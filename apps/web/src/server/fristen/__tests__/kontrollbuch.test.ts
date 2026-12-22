@@ -29,9 +29,17 @@ function createTx() {
   const model = () => ({
     findMany: vi.fn().mockResolvedValue([]),
     count: vi.fn().mockResolvedValue(0),
+    groupBy: vi.fn().mockResolvedValue([]),
   });
+  // Vorabfragen der Bescheide; die Prüfung auf Abschlussangaben ohne passenden
+  // Status (Steuertermine, Anforderungen) beantwortet `abschlussOhneStatus`.
+  const vorab = vi.fn().mockResolvedValue([]);
+  const abschlussOhneStatus = vi.fn().mockResolvedValue([{ vorhanden: false }]);
   return {
-    $queryRaw: vi.fn().mockResolvedValue([]),
+    vorab,
+    abschlussOhneStatus,
+    $queryRaw: (sql: TemplateStringsArray, ...werte: unknown[]) =>
+      (sql.join('?').includes('AS "vorhanden"') ? abschlussOhneStatus : vorab)(sql, ...werte),
     taxDeadline: model(),
     taxNotice: model(),
     request: model(),
@@ -68,11 +76,7 @@ describe('loadKontrollbuch query bounds', () => {
     expect(deadlineArgs).toEqual({
       where: {
         dueDate: { lte: horizont },
-        OR: [
-          { status: { not: 'DONE' } },
-          { status: 'DONE', completedAt: null },
-          { status: 'DONE', completedByStaff: null },
-        ],
+        OR: [{ completedAt: null }, { completedByStaff: null }],
         client: { AND: [clientAccess, responsibleClient] },
       },
       select: {
@@ -192,11 +196,7 @@ describe('loadKontrollbuch query bounds', () => {
       where: {
         // Zeitpunkt-Quelle: bis zum Ende des Horizonttags in Berlin (MESZ).
         dueAt: { lt: new Date('2026-08-15T22:00:00.000Z') },
-        OR: [
-          { status: { not: 'CLOSED' } },
-          { status: 'CLOSED', closedAt: null },
-          { status: 'CLOSED', closedByStaff: null },
-        ],
+        OR: [{ closedAt: null }, { closedByStaff: null }],
         client: { AND: [clientAccess, responsibleClient] },
       },
       select: {
@@ -485,7 +485,7 @@ describe('loadKontrollbuch query bounds', () => {
 
   it('hält eine verspätete Einspruchseinlegung als Wiedereinsetzungs-Prüffall offen', async () => {
     const tx = createTx();
-    tx.$queryRaw
+    tx.vorab
       .mockResolvedValueOnce([{ id: 'notice-late', verspaetet: true, ohneBegruendung: false }])
       .mockResolvedValueOnce([]);
     tx.taxNotice.findMany
@@ -555,6 +555,11 @@ describe('loadKontrollbuchSeite Abfragen', () => {
       { legalFinalReason: null },
     ],
   };
+  // Je Fälligkeitsspalte: sieben überfällige und fünf heute fällige Zeilen.
+  const zwoelf = async ({ by }: { by: string[] }) => [
+    { [by[0]!]: new Date('2026-07-15T00:00:00.000Z'), _count: { _all: 7 } },
+    { [by[0]!]: heute, _count: { _all: 5 } },
+  ];
   const appealOffen = {
     appealDeadline: { lte: horizont },
     AND: [{ OR: [filingMissing, { id: { in: ['notice-late'] } }] }, dispositionMissing],
@@ -567,11 +572,11 @@ describe('loadKontrollbuchSeite Abfragen', () => {
 
   it('zählt und blättert den sicher offenen Zweig, verspätete Einlegungen vollständig', async () => {
     const tx = createTx();
-    tx.$queryRaw
+    tx.vorab
       .mockResolvedValueOnce([{ id: 'notice-late', verspaetet: true, ohneBegruendung: false }])
       .mockResolvedValueOnce([]);
-    tx.taxNotice.count.mockResolvedValue(12);
-    tx.taxDeadline.count.mockResolvedValue(12);
+    tx.taxNotice.groupBy.mockImplementation(zwoelf);
+    tx.taxDeadline.groupBy.mockImplementation(zwoelf);
 
     const seite = await loadKontrollbuchSeite(tx as never, {} as never, {
       tage: 30,
@@ -582,11 +587,17 @@ describe('loadKontrollbuchSeite Abfragen', () => {
     });
 
     const sicher = { ...appealOffen, id: { notIn: ['notice-late'] }, ...visible };
-    expect(tx.taxNotice.count.mock.calls.slice(0, 3)).toEqual([
-      [{ where: sicher }],
-      [{ where: { AND: [sicher, { appealDeadline: { lt: heute } }] } }],
-      [{ where: { AND: [sicher, { appealDeadline: { lte: heute } }] } }],
+    // Eine Zählung je Quelle liefert gesamt, überfällig und bis zum Stichtag.
+    expect(tx.taxNotice.groupBy.mock.calls[0]).toEqual([
+      { by: ['appealDeadline'], where: sicher, _count: { _all: true } },
     ]);
+    expect(tx.taxNotice.groupBy.mock.calls.map(([args]) => args.by[0]).sort()).toEqual([
+      'appealDeadline',
+      'internalRiskDeadline',
+      'klageDeadline',
+    ]);
+    expect(tx.taxDeadline.groupBy).toHaveBeenCalledTimes(1);
+    expect(tx.taxDeadline.count).not.toHaveBeenCalled();
     // [0] Vorbehalt vollständig, danach die Seitenabfragen je Bescheidquelle.
     expect(tx.taxNotice.findMany.mock.calls[0]![0]).toEqual({
       where: { ...appealOffen, id: { in: ['notice-late'] }, ...visible },
@@ -619,16 +630,18 @@ describe('loadKontrollbuchSeite Abfragen', () => {
       offenGesamt: 48,
       seite: 2,
       seitenGroesse: 5,
-      tagesabschluss: { offen: 48, ueberfaellig: 48 },
+      tagesabschluss: { offen: 48, ueberfaellig: 28 },
     });
   });
 
   it('zählt mit Erledigten den sicher erledigten Zweig und blättert ihn absteigend', async () => {
     const tx = createTx();
-    tx.$queryRaw
+    tx.vorab
       .mockResolvedValueOnce([{ id: 'notice-late', verspaetet: true, ohneBegruendung: false }])
       .mockResolvedValueOnce([]);
+    tx.taxDeadline.groupBy.mockImplementation(zwoelf);
     tx.taxDeadline.count.mockResolvedValue(12);
+    tx.request.groupBy.mockResolvedValue([{ dueAt: heute, _count: { _all: 3 } }]);
     tx.request.count.mockResolvedValue(3);
 
     const seite = await loadKontrollbuchSeite(tx as never, {} as never, {
@@ -698,9 +711,37 @@ describe('loadKontrollbuchSeite Abfragen', () => {
     // Einspruch: offener Vorbehalt und Rückschau-Vorbehalt; Klage: Rückschau-Vorbehalt.
     expect(tx.taxNotice.findMany).toHaveBeenCalledTimes(3);
     expect(tx.clientReminder.findMany).not.toHaveBeenCalled();
-    // Ohne Anforderung keine Abschluss-Zählung: offen, überfällig, erledigt.
-    expect(tx.taxDeadline.count).toHaveBeenCalledTimes(3);
+    // Je Zweig eine Zählung.
+    expect(tx.taxDeadline.groupBy).toHaveBeenCalledTimes(1);
+    expect(tx.taxDeadline.count).toHaveBeenCalledTimes(1);
     expect(seite).toMatchObject({ erledigtGesamt: 15, erledigtSeite: 2, offenGesamt: 15 });
+  });
+});
+
+describe('Abschlussangaben ohne passenden Status', () => {
+  // Fachkatalog: TAX-CONTROL-STATUS-001 — ein offener Status hält die Frist offen,
+  // auch wenn Abschlusszeit und Person eingetragen sind.
+  it.each([
+    ['vorhanden', [{ vorhanden: true }]],
+    ['Prüfung ohne Antwort', []],
+  ])('%s: der offene Zweig fragt auch den Status ab', async (_fall, antwort) => {
+    vi.clearAllMocks();
+    mocks.accessibleClientsWhereFor.mockResolvedValue({});
+    const tx = createTx();
+    tx.abschlussOhneStatus.mockResolvedValue(antwort);
+
+    await loadKontrollbuch(tx as never, {} as never, { tage: 30, nurOffene: true });
+
+    expect(tx.taxDeadline.findMany.mock.calls[0]![0].where.OR).toEqual([
+      { completedAt: null },
+      { completedByStaff: null },
+      { status: { not: 'DONE' } },
+    ]);
+    expect(tx.request.findMany.mock.calls[0]![0].where.OR).toEqual([
+      { closedAt: null },
+      { closedByStaff: null },
+      { status: { not: 'CLOSED' } },
+    ]);
   });
 });
 
@@ -748,10 +789,12 @@ describe('Bescheid-Vorabfragen (Review-Finding K-05, Folgepunkte)', () => {
 
     await loadKontrollbuch(tx as never, {} as never, { tage: 30, nurOffene: true });
 
-    const sql = tx.$queryRaw.mock.calls.map(([strings]) =>
+    const sql = tx.vorab.mock.calls.map(([strings]) =>
       (strings as string[]).join('?').replace(/\s+/g, ' '),
     );
-    expect(sql).toHaveLength(2);
+    // Einspruchsfristen, Klagefristen, ungeklärte Fristlagen.
+    expect(sql).toHaveLength(3);
+    expect(sql[2]).toContain('"appeal_deadline" IS NULL AND "internal_risk_deadline" IS NULL');
     expect(sql[0]).toContain(
       `COALESCE( (("appeal_filed_at" AT TIME ZONE 'UTC') AT TIME ZONE 'Europe/Berlin')::date > "appeal_deadline", false )`,
     );
@@ -769,7 +812,7 @@ describe('Bescheid-Vorabfragen (Review-Finding K-05, Folgepunkte)', () => {
 
   it('führt Bestandskraft ohne tragfähige Begründung im offenen Zweig und zählt sie', async () => {
     const tx = createTx();
-    tx.$queryRaw.mockResolvedValueOnce([
+    tx.vorab.mockResolvedValueOnce([
       { id: 'notice-blank', verspaetet: false, ohneBegruendung: true },
     ]);
     tx.taxNotice.findMany.mockResolvedValueOnce([bestandskraftOhneBegruendung]);
@@ -792,7 +835,7 @@ describe('Bescheid-Vorabfragen (Review-Finding K-05, Folgepunkte)', () => {
     });
 
     const zaehlung = createTx();
-    zaehlung.$queryRaw.mockResolvedValueOnce([
+    zaehlung.vorab.mockResolvedValueOnce([
       { id: 'notice-blank', verspaetet: false, ohneBegruendung: true },
     ]);
     await loadKontrollbuchSeite(zaehlung as never, {} as never, {
@@ -802,15 +845,15 @@ describe('Bescheid-Vorabfragen (Review-Finding K-05, Folgepunkte)', () => {
       seitenGroesse: 0,
       tagesabschluss: true,
     });
-    // Seite, Überfällig-Zähler und Tagesabschluss zählen denselben offenen Zweig.
-    for (const [args] of zaehlung.taxNotice.count.mock.calls.slice(0, 3)) {
-      expect(JSON.stringify(args)).toContain('"in":["notice-blank"]');
-    }
+    // Die eine Zählung für Seite, Überfällige und Tagesabschluss liest denselben Zweig.
+    expect(JSON.stringify(zaehlung.taxNotice.groupBy.mock.calls[0])).toContain(
+      '"in":["notice-blank"]',
+    );
   });
 
   it('schließt sie im Rückschau-Zweig nicht als dokumentierte Disposition', async () => {
     const tx = createTx();
-    tx.$queryRaw.mockResolvedValueOnce([
+    tx.vorab.mockResolvedValueOnce([
       { id: 'notice-blank', verspaetet: false, ohneBegruendung: true },
     ]);
 

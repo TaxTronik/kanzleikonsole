@@ -4,18 +4,22 @@ import { ArrowLeft, FileText, Lock, Shield } from 'lucide-react';
 import { requireStaffPage } from '@/server/auth/staff-page';
 import { canAccessClientTx } from '@/server/auth/rbac';
 import { withTenantContext } from '@taxtronik/db';
+import { documentVersionMime } from '@taxtronik/db/document-version-mime';
 import { DocumentPreviewButton } from '@/components/document-preview';
 import { AcknowledgeButton } from '../acknowledge-button';
 import { NewVersionForm } from './new-version-form';
 import { fmtBytes, fmtDateShort, fmtDateTimeShort } from '@/lib/fmt';
 import { DOCUMENT_CLASSIFICATION_LABELS } from '@/lib/domain-labels';
+import { notFoundUnlessUuid } from '@/lib/page-uuid';
 import { TIER_BADGE } from '@/components/document-browser-utils';
 import { documentTier } from '@/server/documents/managed-docs';
+import { hasInlinePreview } from '@/server/storage/preview-mime';
 
 export default async function DocumentDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const session = await requireStaffPage();
 
   const { id } = await params;
+  notFoundUnlessUuid(id);
   const { tenantId, staffId } = session.user;
 
   const doc = await withTenantContext({ tenantId, actorId: staffId, actorType: 'STAFF' }, (tx) =>
@@ -149,7 +153,9 @@ export default async function DocumentDetailPage({ params }: { params: Promise<{
                 </div>
                 {isLatest && (
                   <div className="flex items-center gap-1">
-                    <DocumentPreviewButton documentId={doc.id} documentTitle={doc.title} />
+                    {hasInlinePreview({ ...doc, mimeType: documentVersionMime(doc, v) }) && (
+                      <DocumentPreviewButton documentId={doc.id} documentTitle={doc.title} />
+                    )}
                     <a
                       href={`/api/staff/documents/${doc.id}/download`}
                       className="text-xs text-brand-700 hover:underline px-2"

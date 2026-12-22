@@ -1,13 +1,12 @@
-// Fachkatalog: TAX-CONTROL-STATUS-001 — gemeinsame Teile der drei Bescheidquellen
-// (Einspruchsfrist, Klagefrist, interner Prüftermin).
+// Fachkatalog: TAX-CONTROL-STATUS-001 — gemeinsame Teile der vier Bescheidquellen
+// (Einspruchsfrist, Klagefrist, interner Prüftermin, ungeklärte Fristlage).
 
-import type { Prisma } from '@prisma/client';
+import type { Prisma, TaxNoticeKind } from '@prisma/client';
 import type { TxClient } from '@taxtronik/db';
-import { NOTICE_KIND_LABELS } from '@/lib/domain-labels';
 import { begruendungTragfaehig } from '../eintrag';
 
-const KONTROLLBUCH_NOTICE_KIND_LABELS: Readonly<Record<string, string>> = {
-  ...NOTICE_KIND_LABELS,
+/** Kurzform für Liste, CSV und Abschluss-Snapshot; der Typ verlangt jede Bescheidart. */
+const KURZBEZEICHNUNG: Readonly<Record<TaxNoticeKind, string>> = {
   USTA: 'USt-VA',
   UST_JAHR: 'USt-Jahr',
   EST: 'ESt',
@@ -20,8 +19,8 @@ const KONTROLLBUCH_NOTICE_KIND_LABELS: Readonly<Record<string, string>> = {
   SONSTIGE: 'Bescheid',
 };
 
-export function bescheidTitel(kind: string, period: string): string {
-  return `${KONTROLLBUCH_NOTICE_KIND_LABELS[kind] ?? kind} ${period}`;
+export function bescheidTitel(kind: TaxNoticeKind, period: string): string {
+  return `${KURZBEZEICHNUNG[kind]} ${period}`;
 }
 
 /**
@@ -179,6 +178,24 @@ export function klageVorab(tx: TxClient, horizont: Date): Promise<BescheidVorab>
                AND "klage_deadline" <= ${horizont}
           ) AS "vorab"
          WHERE "verspaetet" OR "ohneBegruendung"
+         ORDER BY "id"
+      `.then(vorabListen);
+}
+
+/**
+ * Vorabfrage der Bescheide ohne Fristdatum: nur Bestandskraft mit einer nicht
+ * tragfähigen Begründung; eine verspätete Einlegung lässt sich ohne Fristende
+ * nicht feststellen.
+ */
+export function ungeklaerteFristlageVorab(tx: TxClient): Promise<BescheidVorab> {
+  return tx.$queryRaw<VorabZeile[]>`
+        SELECT "id", false AS "verspaetet", true AS "ohneBegruendung"
+          FROM public."tax_notice"
+         WHERE "appeal_deadline" IS NULL
+           AND "internal_risk_deadline" IS NULL
+           AND "status" = 'BESTANDSKRAEFTIG'
+           AND "legal_final_reason" IS NOT NULL
+           AND NOT app.legal_final_reason_sufficient("legal_final_reason")
          ORDER BY "id"
       `.then(vorabListen);
 }

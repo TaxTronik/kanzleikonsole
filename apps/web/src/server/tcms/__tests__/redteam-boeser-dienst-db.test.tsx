@@ -432,10 +432,14 @@ interface Antwort {
         owner.tcmsDocumentReference.findUniqueOrThrow({ where: { id } });
       // Weit nach der Mindestgrenze des Abgleichs (5 Minuten).
       const spaeter = new Date(Date.now() + 3_600_000);
+      const gelesen = { id: DID, nachweise: [{ id: 'nwfest01' }] };
 
       // (1) Antwort nennt ein Dokument des anderen Mandanten: keine Entscheidung.
       antwort = () => ok({ dokumentId: andererMandant.id, nachweise: [] });
-      expect(await offeneNachweiseAbgleichen(seite, DID, spaeter), 'S4: Abgleich 1').toMatchObject({
+      expect(
+        await offeneNachweiseAbgleichen(seite, gelesen, spaeter),
+        'S4: Abgleich 1',
+      ).toMatchObject({
         bestaetigt: 0,
         freigegeben: 0,
       });
@@ -445,7 +449,10 @@ interface Antwort {
           dokumentId: offen.id,
           nachweise: [{ id: '../NW', durchfuehrungId: DID, entfernt: false, x: 1 }],
         });
-      expect(await offeneNachweiseAbgleichen(seite, DID, spaeter), 'S4: Abgleich 2').toMatchObject({
+      expect(
+        await offeneNachweiseAbgleichen(seite, gelesen, spaeter),
+        'S4: Abgleich 2',
+      ).toMatchObject({
         bestaetigt: 0,
         freigegeben: 0,
       });
@@ -459,7 +466,7 @@ interface Antwort {
           dokumentId: offen.id,
           nachweise: [{ id: 'nwfest01', durchfuehrungId: DID, entfernt: false }],
         });
-      await offeneNachweiseAbgleichen(seite, DID, spaeter);
+      await offeneNachweiseAbgleichen(seite, gelesen, spaeter);
       expect(
         (await zeile(offen.verknuepfungId)).tcmsEvidenceId,
         'S4: keine doppelte Nachweis-ID',

@@ -2,13 +2,17 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 
-const request = vi.hoisted(() => ({ findMany: vi.fn(), count: vi.fn() }));
+const { request, requestResponse } = vi.hoisted(() => ({
+  request: { findMany: vi.fn(), count: vi.fn() },
+  requestResponse: { groupBy: vi.fn(async (_args: unknown): Promise<unknown[]> => []) },
+}));
 vi.mock('@/server/auth/staff-page', () => ({
   requireStaffPage: async () => ({ user: { tenantId: 'tenant', staffId: 'staff' } }),
 }));
 vi.mock('@/server/auth/rbac', () => ({ accessibleClientsWhereFor: async () => ({}) }));
 vi.mock('@taxtronik/db', () => ({
-  withTenantContext: (_ctx: unknown, run: (tx: unknown) => unknown) => run({ request }),
+  withTenantContext: (_ctx: unknown, run: (tx: unknown) => unknown) =>
+    run({ request, requestResponse }),
 }));
 vi.mock('@/server/request-creation-options', () => ({
   readRequestCreationOptionsTx: async () => ({ requestTemplates: [], requestFormTemplates: [] }),
@@ -24,6 +28,7 @@ import RequestsOverviewPage from '../page';
 describe('Anforderungsliste', () => {
   it('fragt die letzte vorhandene Seite ab und zeigt die tatsächlich geladene Zeile', async () => {
     request.count.mockResolvedValue(51);
+    requestResponse.groupBy.mockResolvedValueOnce([{ requestId: 'request', _count: { _all: 7 } }]);
     request.findMany.mockResolvedValue([
       {
         id: 'request',
@@ -32,7 +37,6 @@ describe('Anforderungsliste', () => {
         priority: 'NORMAL',
         dueAt: null,
         client: { id: 'client', name: 'Beispiel' },
-        _count: { responses: 0 },
       },
     ]);
     const html = renderToStaticMarkup(
@@ -41,6 +45,11 @@ describe('Anforderungsliste', () => {
     expect(request.findMany).toHaveBeenLastCalledWith(
       expect.objectContaining({ skip: 50, take: 50 }),
     );
+    // Antworten zählt die Seite nur für die geladenen Zeilen, nicht über den Bestand.
+    expect(requestResponse.groupBy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ where: { requestId: { in: ['request'] } } }),
+    );
+    expect(html).toContain('<td class="px-6 py-3 text-secondary">7</td>');
     expect(html).toContain('Letzter Treffer');
     expect(html).toContain('51–51 von 51');
   });

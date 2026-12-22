@@ -7,6 +7,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { n8nRejectResponse, runReservedN8nRequest, verifyN8nSignature } from '@/server/n8n/verify';
 import { handleInboundRequestEmail } from '@/server/n8n/operations';
+import { INBOUND_MAIL_FIELDS } from '@/server/n8n/callback-schemas';
 import { log } from '@/server/logger';
 import {
   legacyN8nCallbackDisabledResponse,
@@ -15,9 +16,7 @@ import {
 
 const InboundSchema = z.object({
   tenantId: z.string().uuid(),
-  requestId: z.string().uuid(),
-  fromEmail: z.string().email().max(320),
-  message: z.string().min(1).max(5000),
+  ...INBOUND_MAIL_FIELDS,
 });
 
 export async function POST(req: NextRequest) {

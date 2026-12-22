@@ -141,9 +141,25 @@ describe('GET /poa/sign/document — Versand-Snapshot', () => {
       ContentLength: DOCUMENT_BYTES.length + 1,
     }));
 
-    await expect(call()).rejects.toMatchObject({
-      name: 'StoredObjectError',
-      reason: 'LENGTH_MISMATCH',
+    const response = await call();
+    expect(response.status).toBe(502);
+    await expect(response.json()).resolves.toEqual({
+      error: 'storage_integrity',
+      message:
+        'Die gespeicherte Datei weicht von der hinterlegten Fassung ab und wird nicht ausgeliefert.',
+    });
+  });
+
+  it('meldet einen gestörten Speicher mit 503 statt eines ungefangenen Fehlers', async () => {
+    m.send.mockRejectedValue(new Error('connect ECONNREFUSED'));
+
+    const response = await call();
+
+    expect(response.status).toBe(503);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    await expect(response.json()).resolves.toEqual({
+      error: 'storage_unavailable',
+      message: 'Die Datei ist derzeit nicht abrufbar. Bitte versuchen Sie es später erneut.',
     });
   });
 

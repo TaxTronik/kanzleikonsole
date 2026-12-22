@@ -13,9 +13,26 @@ import { requireModulePage } from '@/server/settings/module-page';
 import { accessibleClientsWhereFor, isStaffAdmin } from '@/server/auth/rbac';
 import { withTenantContext } from '@taxtronik/db';
 
-import { fmtEURRound } from '@/lib/fmt';
+import { fmtEURRound, fmtMinutes } from '@/lib/fmt';
 import { INVOICE_STATUS_LABELS, REQUEST_STATUS_LABELS } from '@/lib/domain-labels';
 import { loadReports } from './data';
+
+function ResponseRateKpi({ answered, total }: { answered: number; total: number }) {
+  const rate = total > 0 ? (answered / total) * 100 : null;
+  return (
+    <Kpi
+      icon={Inbox}
+      label="Antwortrate (90 Tage)"
+      value={rate === null ? '—' : `${rate.toFixed(0)} %`}
+      subtitle={
+        rate === null
+          ? 'Keine Anforderungen im Zeitraum'
+          : `${answered} von ${total} Anforderungen, ohne abgebrochene`
+      }
+      accent={rate !== null && rate < 60 ? 'yellow' : 'gray'}
+    />
+  );
+}
 
 export default async function ReportsPage() {
   const session = await requireStaffPage();
@@ -28,11 +45,6 @@ export default async function ReportsPage() {
     async (tx) => loadReports(tx, canViewBilling, await accessibleClientsWhereFor(tx, session)),
   );
 
-  const fmtMin = (m: number) => {
-    const h = Math.floor(m / 60);
-    const mm = Math.round(m % 60);
-    return h > 0 ? `${h}h ${mm}m` : `${mm}m`;
-  };
   const fmtDuration = (sec: number | null) => {
     if (sec === null) return '—';
     const days = sec / 86400;
@@ -43,9 +55,6 @@ export default async function ReportsPage() {
   // Ableitungen
   const requestStatusMap = new Map(data.requestStatusCounts.map((r) => [r.status, r._count._all]));
   const totalRequests = Array.from(requestStatusMap.values()).reduce((s, n) => s + n, 0);
-  const responded =
-    (requestStatusMap.get('RESPONDED') ?? 0) + (requestStatusMap.get('CLOSED') ?? 0);
-  const responseRate = totalRequests > 0 ? (responded / totalRequests) * 100 : 0;
 
   const billing = data.billing;
   const invoiceMap = new Map(billing?.invoiceStatusSums.map((i) => [i.status, i]) ?? []);
@@ -68,13 +77,7 @@ export default async function ReportsPage() {
       <div
         className={`grid grid-cols-2 gap-4 mb-8 ${billing ? 'lg:grid-cols-4' : 'lg:grid-cols-2 lg:max-w-3xl'}`}
       >
-        <Kpi
-          icon={Inbox}
-          label="Antwortrate (90 Tage)"
-          value={`${responseRate.toFixed(0)} %`}
-          subtitle={`${responded} von ${totalRequests} Anforderungen`}
-          accent={responseRate < 60 ? 'yellow' : 'gray'}
-        />
+        <ResponseRateKpi {...data.recentRequests} />
         <Kpi
           icon={Clock}
           label="Avg. Antwortzeit"
@@ -87,7 +90,9 @@ export default async function ReportsPage() {
               icon={Receipt}
               label="Umsatz lfd. Jahr (netto)"
               value={fmtEURRound(ytdNet)}
-              subtitle={`${billing.invoicesYTD._count._all} Rechnungen`}
+              subtitle={`${billing.invoicesYTD._count._all} ${
+                billing.invoicesYTD._count._all === 1 ? 'Rechnung' : 'Rechnungen'
+              }, ohne Entwürfe und stornierte`}
             />
             <Kpi
               icon={TrendingUp}
@@ -161,7 +166,7 @@ export default async function ReportsPage() {
                   >
                     {c.name}
                   </Link>
-                  <span className="font-mono text-primary">{fmtMin(c.minutes)}</span>
+                  <span className="font-mono text-primary">{fmtMinutes(c.minutes)}</span>
                 </li>
               ))}
             </ul>
@@ -171,9 +176,12 @@ export default async function ReportsPage() {
         {/* Top Mandanten nach Umsatz */}
         {billing && (
           <div className="card p-6">
-            <h2 className="text-sm font-medium text-primary mb-4">
+            <h2 className="text-sm font-medium text-primary">
               Top-Mandanten — Umsatz im lfd. Jahr
             </h2>
+            <p className="text-xs text-muted mb-4">
+              Netto, ohne Entwürfe und stornierte Rechnungen
+            </p>
             {billing.topClientsByRevenue.length === 0 ? (
               <p className="text-sm text-disabled">Keine Daten.</p>
             ) : (

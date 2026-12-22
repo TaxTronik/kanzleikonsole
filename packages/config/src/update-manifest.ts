@@ -174,7 +174,6 @@ const updateManifestSchema = z
     }
   });
 
-export type ReleaseArtifact = z.infer<typeof releaseArtifactSchema>;
 export type VersionEntry = z.infer<typeof versionEntrySchema>;
 
 export type UpdateManifest = z.infer<typeof updateManifestSchema>;

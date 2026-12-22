@@ -4,7 +4,9 @@
 //   - Nur Admins und Partner: Seite über tcmsAdminSeite, Kettenprüfung mit
 //     `nurAdmin` und festem Text bei 403 des Dienstes (VERWALTUNG).
 //   - Die Kette prüft nur der Dienst; die Aktion setzt eine abgebrochene
-//     Prüfung mit `weiterAb` fort und rechnet nichts nach.
+//     Prüfung mit `weiterAb` fort und rechnet nichts nach. Reicht das Zeitbudget
+//     nicht, setzt der nächste Start an dieser Stelle fort (Vollprüfung
+//     2026-12-21, N66).
 //   - Personen mit dem im Protokoll festgehaltenen Namen; Filter nur in
 //     gültiger Form (sonst ohne Filter).
 //   - kk-tcms-s11 Punkt 7 (TCMS s11): maskierte Einträge nur mit den Feldern
@@ -12,7 +14,7 @@
 //     kein Detail, kein Hash; Hashes `null` als „nicht angezeigt“ mit festem
 //     Hinweis auf die Kettenprüfung.
 // Fachkatalog: TCMS-DIENST-001
-import { screen, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { ENDPUNKTE, MAX_AUDIT_POS } from '@taxtronik/tcms-contract';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -21,6 +23,10 @@ const h = vi.hoisted(() => ({
   lesen: vi.fn(),
   mandanten: vi.fn(),
   spec: null as null | Record<string, unknown>,
+  /** Gesetzt: der Helfer führt den Aufruf gegen diesen Dienst aus. */
+  rufe: null as null | ((e: unknown, eingabe: unknown) => Promise<unknown>),
+  /** Gesetzt: Ergebnis des Helfers, wenn der Aufruf wirft. */
+  fehler: { ok: false, error: 'Tax-CMS gestört.' } as object,
 }));
 
 vi.mock('server-only', () => ({}));
@@ -36,7 +42,13 @@ vi.mock('@/server/tcms/seite', () => ({
 vi.mock('@/server/tcms/aktion', () => ({
   tcmsKanzleiAktion: vi.fn(async (spec: Record<string, unknown>) => {
     h.spec = spec;
-    return { ok: true };
+    if (!h.rufe) return { ok: true };
+    try {
+      const aufruf = spec.aufruf as (dienst: unknown) => Promise<object>;
+      return { ok: true, ...(await aufruf({ rufe: h.rufe })) };
+    } catch {
+      return h.fehler;
+    }
   }),
 }));
 
@@ -65,6 +77,7 @@ function seite(sp: Record<string, string> = {}) {
 beforeEach(() => {
   vi.clearAllMocks();
   h.spec = null;
+  h.rufe = null;
   h.seite.mockResolvedValue(SEITE);
   h.lesen.mockResolvedValue({ ok: true, daten: tcmsFixtures.auditAnna(), requestId: null });
   h.mandanten.mockResolvedValue([
@@ -252,10 +265,129 @@ describe('auditPruefenAction', () => {
       expect(jetzt - Date.parse('2026-10-20T10:00:00Z')).toBeLessThanOrEqual(
         AUDIT_PRUEFUNG_BUDGET_MS,
       );
-      expect(r.warnung).toBe('Prüfung nach 5 Einträgen nicht abgeschlossen. Bitte erneut starten.');
+      expect(r.warnung).toBe(
+        'Prüfung nach 5 Einträgen nicht abgeschlossen. „Prüfung fortsetzen“ beginnt an dieser Stelle.',
+      );
     } finally {
       uhr.mockRestore();
     }
+  });
+
+  describe('Fortsetzung über das Zeitbudget hinaus (N66)', () => {
+    const start = Date.parse('2026-10-20T10:00:00Z');
+    let jetzt = start;
+    /** Kette mit `laenge` Einträgen, je Aufruf 1000 Einträge in 20 s, wie der Dienst (`ab` = letzte geprüfte Position). */
+    const kette = (laenge: number, bruchBei: number | null = null) =>
+      vi.fn(async (_e: unknown, { body }: { body: { ab?: number } }) => {
+        jetzt += 20_000;
+        const ab = body.ab ?? 0;
+        const ende = Math.min(ab + 1000, laenge);
+        const basis = { bruchBei: null, grund: null, weiterAb: null };
+        if (bruchBei !== null && bruchBei <= ende) {
+          const grund = 'Inhalt wurde verändert';
+          const daten = { ...basis, status: 'GEBROCHEN', geprueft: bruchBei - ab, bruchBei, grund };
+          return { daten, requestId: 'r' };
+        }
+        const status = ende === laenge ? 'INTAKT' : 'ABGEBROCHEN';
+        const daten = { ...basis, status, geprueft: ende - ab, weiterAb: ende };
+        return {
+          daten: status === 'INTAKT' ? { ...daten, weiterAb: null } : daten,
+          requestId: 'r',
+        };
+      });
+    const abs = (rufe: ReturnType<typeof kette>) => rufe.mock.calls.map(([, e]) => e.body);
+    const fortsetzen = () => {
+      const fd = new FormData();
+      fd.append('absicht', 'fortsetzen');
+      return fd;
+    };
+
+    beforeEach(() => {
+      jetzt = start;
+      vi.spyOn(Date, 'now').mockImplementation(() => jetzt);
+      return () => vi.restoreAllMocks();
+    });
+
+    it('zweiter Start setzt fort, zählt weiter und erreicht das Ende der Kette', async () => {
+      const rufe = kette(4500);
+      h.rufe = rufe as never;
+      const erster = await auditPruefenAction(null, new FormData());
+      expect(erster).toMatchObject({
+        ok: true,
+        warnung: expect.stringContaining('Prüfung nach 3.000 Einträgen nicht abgeschlossen'),
+        fortsetzung: { ab: 3000, geprueft: 3000 },
+      });
+      const zweiter = await auditPruefenAction(erster, fortsetzen());
+      expect(abs(rufe)).toEqual([{}, { ab: 1000 }, { ab: 2000 }, { ab: 3000 }, { ab: 4000 }]);
+      expect(zweiter).toEqual({
+        ok: true,
+        meldung: expect.stringContaining('Hashkette intakt: 4.500 Einträge geprüft'),
+      });
+    });
+
+    it('ein Bruch hinter der ersten Grenze wird gefunden', async () => {
+      h.rufe = kette(9000, 4200) as never;
+      const erster = await auditPruefenAction(null, new FormData());
+      const zweiter = await auditPruefenAction(erster, fortsetzen());
+      expect(zweiter).toEqual({
+        ok: true,
+        warnung: expect.stringContaining('gebrochen bei Eintrag #4200'),
+      });
+    });
+
+    it('„Von vorn prüfen“ und ein unbrauchbarer vorheriger Zustand beginnen beim ersten Eintrag', async () => {
+      const erster = await (async () => {
+        h.rufe = kette(4500) as never;
+        return auditPruefenAction(null, new FormData());
+      })();
+      for (const [vorher, fd] of [
+        [erster, new FormData()],
+        [{ ok: true, fortsetzung: { ab: -5, geprueft: 1 } }, fortsetzen()],
+        [{ ok: true, fortsetzung: { ab: 'x', geprueft: 1 } }, fortsetzen()],
+        [{ ok: true }, fortsetzen()],
+      ] as const) {
+        const rufe = kette(500);
+        h.rufe = rufe as never;
+        const r = await auditPruefenAction(vorher as never, fd);
+        expect(abs(rufe)).toEqual([{}]);
+        expect(r).toMatchObject({ meldung: expect.stringContaining('500 Einträge geprüft') });
+      }
+    });
+
+    it('Störung nach Teilfortschritt: Fehler des Helfers, die erreichte Stelle bleibt nutzbar', async () => {
+      const rufe = kette(4500);
+      let nr = 0;
+      h.rufe = (async (e: unknown, eingabe: { body: { ab?: number } }) => {
+        nr += 1;
+        if (nr === 3) throw new Error('Zeitlimit');
+        return rufe(e, eingabe);
+      }) as never;
+      const erster = await auditPruefenAction(null, new FormData());
+      expect(erster).toEqual({
+        ok: false,
+        error: 'Tax-CMS gestört.',
+        fortsetzung: { ab: 2000, geprueft: 2000 },
+      });
+      await auditPruefenAction(erster, fortsetzen());
+      expect(abs(rufe)).toEqual([{}, { ab: 1000 }, { ab: 2000 }, { ab: 3000 }, { ab: 4000 }]);
+    });
+
+    it('Seite: nach dem Abbruch „Prüfung fortsetzen“ und „Von vorn prüfen“, sonst nur „Hashkette prüfen“', async () => {
+      const rufe = kette(4500);
+      h.rufe = rufe as never;
+      await seite();
+      expect(screen.queryByRole('button', { name: /fortsetzen/ })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: /Hashkette prüfen/ }));
+      const weiter = await screen.findByRole('button', { name: /Prüfung fortsetzen/ });
+      expect(screen.getByRole('button', { name: /Von vorn prüfen/ })).toBeTruthy();
+      expect(screen.queryByRole('button', { name: /Hashkette prüfen/ })).toBeNull();
+      fireEvent.click(weiter);
+      expect(await screen.findByText(/Hashkette intakt: 4\.500 Einträge geprüft/)).toBeTruthy();
+      expect(abs(rufe).at(3)).toEqual({ ab: 3000 });
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: /Hashkette prüfen/ })).toBeTruthy(),
+      );
+    });
   });
 
   it('gebrochene Kette (RT3): Position laut Dienst, Grund nur als fester Text, nie der Rohtext', async () => {

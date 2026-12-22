@@ -49,6 +49,7 @@ beforeEach(() => {
 describe('Dokumentordner — RESTRICTED-Gate', () => {
   it('prüft den Mandantenzugriff vor dem Anlegen', async () => {
     const tx = {
+      $executeRaw: vi.fn(),
       documentFolder: {
         create: vi.fn().mockResolvedValue({ id: 'folder-1' }),
       },
@@ -72,6 +73,7 @@ describe('Dokumentordner — RESTRICTED-Gate', () => {
 
   it('führt bei verweigertem Zugriff keine Umbenennung aus', async () => {
     const tx = {
+      $executeRaw: vi.fn(),
       documentFolder: {
         findFirst: vi.fn().mockResolvedValue({ name: 'Alt', clientId: CLIENT_ID }),
         update: vi.fn(),

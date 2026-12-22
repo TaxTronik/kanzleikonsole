@@ -7,6 +7,11 @@ import { analyzeAction, importDocTextAction, importClientDocAction } from './act
 import { DisclaimerBanner } from './disclaimer-banner';
 import { SubsumtionDocument, type SubsumtionDocumentHandle } from './subsumtion-document';
 import type { SubsumtionWorkspaceProps } from './workspace-types';
+import { callAction } from '@/lib/call-action';
+import { errorWithFields } from '@/lib/field-error-text';
+import { SUBSUMTION_TEXT_LIMITS, clipText } from '@/lib/text-limits';
+
+const FELDER = { title: 'Bezeichnung', text: 'Sachverhalt' };
 
 export function SubsumtionCompose({
   clientId,
@@ -30,19 +35,27 @@ export function SubsumtionCompose({
   function appendToEditor(imported: string) {
     editorRef.current?.appendText(imported);
   }
+  /** Titel-Vorschlag nur übernehmen, wenn noch keiner gesetzt ist. */
+  function suggestTitle(suggestion: string | null) {
+    if (!suggestion) return;
+    const title = clipText(suggestion, SUBSUMTION_TEXT_LIMITS.title);
+    setTitle((current) => (current.trim() ? current : title));
+  }
   // --- Compose-Aktionen ---
   function analyze() {
     setError(null);
     setInfo(null);
     start(async () => {
-      const r = await analyzeAction({
-        clientId,
-        text,
-        title: title.trim() || undefined,
-        doc: editorRef.current?.getDoc() ?? undefined,
-      });
+      const r = await callAction(() =>
+        analyzeAction({
+          clientId,
+          text,
+          title: title.trim() || undefined,
+          doc: editorRef.current?.getDoc() ?? undefined,
+        }),
+      );
       if (!r.ok) {
-        setError(r.error);
+        setError(errorWithFields(r, FELDER));
         return;
       }
       router.push(`/staff/clients/${clientId}/subsumtion/${r.analysisId}`);
@@ -58,14 +71,13 @@ export function SubsumtionCompose({
       const fd = new FormData();
       fd.set('clientId', clientId);
       fd.set('file', file);
-      const r = await importDocTextAction(fd);
+      const r = await callAction(() => importDocTextAction(fd));
       if (!r.ok) {
         setError(r.error);
         return;
       }
       appendToEditor(r.text);
-      // Titel-Vorschlag nur übernehmen, wenn noch keiner gesetzt ist.
-      setTitle((current) => (current.trim() ? current : (r.suggestedTitle ?? current)));
+      suggestTitle(r.suggestedTitle);
       setInfo('Text aus Dokument übernommen.');
     });
   }
@@ -74,13 +86,13 @@ export function SubsumtionCompose({
     setError(null);
     setInfo(null);
     start(async () => {
-      const r = await importClientDocAction({ clientId, documentId: docId });
+      const r = await callAction(() => importClientDocAction({ clientId, documentId: docId }));
       if (!r.ok) {
         setError(r.error);
         return;
       }
       appendToEditor(r.text);
-      setTitle((current) => (current.trim() ? current : (r.suggestedTitle ?? current)));
+      suggestTitle(r.suggestedTitle);
       setInfo('Text aus Mandanten-Dokument übernommen.');
     });
   }
@@ -105,6 +117,7 @@ export function SubsumtionCompose({
             id="subsumtion-title"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
+            maxLength={SUBSUMTION_TEXT_LIMITS.title}
             placeholder="Optional, z. B. „Umstrukturierung M-Gruppe“"
             className="input text-lg font-semibold"
           />

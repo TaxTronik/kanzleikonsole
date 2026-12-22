@@ -1,23 +1,64 @@
 ﻿import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { ArrowLeft, ClipboardList, CheckCircle2 } from 'lucide-react';
+import { loginPath } from '@/server/auth/login-path';
 import { portalAuth } from '@/server/auth/portal';
 import { readInstanzName } from '@/server/settings/instanz-name';
 import { findPortalProfilesForContact } from '@/server/auth/portal-profiles';
 import { AutoProfileSwitch } from './auto-profile-switch';
+import { readModules } from '@/server/settings/modules';
+import { PORTAL_FORM_OPEN_STATUSES } from '@/server/portal/form-open';
+import { portalPage } from '@/components/portal-page';
 import { withTenantContext } from '@taxtronik/db';
 import { PortalResponseForm } from './response-form';
 import { fmtDateShort, fmtDateTimeShort } from '@/lib/fmt';
 import { isUuid } from '@/lib/uuid';
 import { REQUEST_STATUS_LABELS } from '@/lib/domain-labels';
 
-export default async function PortalRequestDetailPage({
-  params,
+function LinkedFormCard({
+  form,
+  missing,
 }: {
-  params: Promise<{ id: string }>;
+  form: { id: string; name: string; submittedAt: Date | null };
+  missing: boolean;
 }) {
+  // Ein zurückgegebenes Formular trägt noch den Zeitpunkt der früheren Abgabe.
+  const submittedAt = missing ? null : form.submittedAt;
+  return (
+    <div className="card p-6 mb-6 border-brand-200 bg-brand-50/30">
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex items-start gap-3">
+          {submittedAt ? (
+            <CheckCircle2 className="h-5 w-5 text-emerald-600 mt-0.5 shrink-0" />
+          ) : (
+            <ClipboardList className="h-5 w-5 text-brand-600 mt-0.5 shrink-0" />
+          )}
+          <div>
+            <h2 className="text-sm font-medium text-primary">Formular zur Anforderung</h2>
+            <p className="text-sm text-secondary mt-0.5">{form.name}</p>
+            {submittedAt ? (
+              <p className="text-xs text-emerald-700 mt-1">
+                Abgesendet am {fmtDateTimeShort(submittedAt)}
+              </p>
+            ) : (
+              <p className="text-xs text-brand-700 mt-1">Bitte ausfüllen und absenden.</p>
+            )}
+          </div>
+        </div>
+        <Link
+          href={`/portal/forms/${form.id}`}
+          className={submittedAt ? 'btn-secondary text-sm' : 'btn-primary text-sm'}
+        >
+          {submittedAt ? 'Ansehen' : 'Formular öffnen'}
+        </Link>
+      </div>
+    </div>
+  );
+}
+
+async function PortalRequestDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const session = await portalAuth();
-  if (!session?.user) redirect('/portal/login');
+  if (!session?.user) redirect(await loginPath('portal'));
 
   const { id } = await params;
   if (!isUuid(id)) notFound();
@@ -101,6 +142,16 @@ export default async function PortalRequestDetailPage({
   }
 
   const isOpen = reqRow.status === 'OPEN' || reqRow.status === 'IN_PROGRESS';
+  // Ohne das Modul gibt es keine Formularseite; dann genügt die Nachricht.
+  const modules = await readModules({
+    tenantId,
+    actorId: contactId,
+    actorType: 'CLIENT_CONTACT',
+  });
+  const form = modules.forms ? reqRow.formSubmission : null;
+  // REQ-LIFECYCLE-001: Eine Nachricht ersetzt das verknüpfte Formular nicht.
+  const formMissing =
+    form !== null && (PORTAL_FORM_OPEN_STATUSES as readonly string[]).includes(form.status);
 
   return (
     <div className="p-8 max-w-3xl">
@@ -136,38 +187,7 @@ export default async function PortalRequestDetailPage({
         <p className="text-sm text-primary whitespace-pre-wrap">{reqRow.description}</p>
       </div>
 
-      {reqRow.formSubmission && (
-        <div className="card p-6 mb-6 border-brand-200 bg-brand-50/30">
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-start gap-3">
-              {reqRow.formSubmission.submittedAt ? (
-                <CheckCircle2 className="h-5 w-5 text-emerald-600 mt-0.5 shrink-0" />
-              ) : (
-                <ClipboardList className="h-5 w-5 text-brand-600 mt-0.5 shrink-0" />
-              )}
-              <div>
-                <h2 className="text-sm font-medium text-primary">Formular zur Anforderung</h2>
-                <p className="text-sm text-secondary mt-0.5">{reqRow.formSubmission.name}</p>
-                {reqRow.formSubmission.submittedAt ? (
-                  <p className="text-xs text-emerald-700 mt-1">
-                    Abgesendet am {fmtDateTimeShort(reqRow.formSubmission.submittedAt)}
-                  </p>
-                ) : (
-                  <p className="text-xs text-brand-700 mt-1">Bitte ausfüllen und absenden.</p>
-                )}
-              </div>
-            </div>
-            <Link
-              href={`/portal/forms/${reqRow.formSubmission.id}`}
-              className={
-                reqRow.formSubmission.submittedAt ? 'btn-secondary text-sm' : 'btn-primary text-sm'
-              }
-            >
-              {reqRow.formSubmission.submittedAt ? 'Ansehen' : 'Formular öffnen'}
-            </Link>
-          </div>
-        </div>
-      )}
+      {form && <LinkedFormCard form={form} missing={formMissing} />}
 
       {reqRow.responses.length > 0 && (
         <div className="card overflow-hidden mb-6">
@@ -200,6 +220,12 @@ export default async function PortalRequestDetailPage({
       {isOpen ? (
         <div className="card p-6">
           <h2 className="text-sm font-medium text-primary mb-3">Antworten</h2>
+          {formMissing && (
+            <p className="text-sm text-secondary mb-3">
+              Hier können Sie eine Rückfrage stellen oder etwas ergänzen. Die Anforderung bleibt
+              offen, bis Sie das Formular abgesendet haben.
+            </p>
+          )}
           <PortalResponseForm requestId={reqRow.id} instanzName={instanzName} />
         </div>
       ) : (
@@ -210,3 +236,5 @@ export default async function PortalRequestDetailPage({
     </div>
   );
 }
+
+export default portalPage(PortalRequestDetailPage);

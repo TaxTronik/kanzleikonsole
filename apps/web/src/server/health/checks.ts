@@ -12,7 +12,13 @@ import { env, riskLayerConfig } from '@taxtronik/config';
 import { ListBucketsCommand } from '@aws-sdk/client-s3';
 import { getS3Client } from '@taxtronik/storage/client';
 import { pingClamAv } from '@taxtronik/storage/clamav-ping';
-import { createRfc3161Adapter, resolveTsaUrl } from '@taxtronik/evidence';
+import {
+  TSA_SETTING_KEY,
+  createRfc3161Adapter,
+  selectTsa,
+  type SelectedTsa,
+  type TsaSource,
+} from '@taxtronik/evidence';
 import { RiskLayerClient } from '@taxtronik/risk-layer';
 import { TcmsNichtAuthentifiziert, TcmsNichtVerfuegbar } from '@taxtronik/tcms-client';
 import { FibuNichtAuthentifiziert, FibuNichtVerfuegbar } from '@taxtronik/fibu-client';
@@ -80,10 +86,6 @@ export async function checkClamAV(): Promise<ServiceStatus> {
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }
-}
-
-export async function checkN8n(): Promise<ServiceStatus> {
-  return checkN8nUrl(env.N8N_WEBHOOK_BASE_URL ?? null);
 }
 
 /** Tenant-spezifisch: bevorzugt die normalisierte n8n-Verbindung. */
@@ -258,8 +260,8 @@ function formatSignalEngineError(e: unknown): string {
  * Tax-CMS (TCMS Stufe 2): `GET /v1/health` mit Dienst-Token, ohne Akteur, mit
  * kurzem Zeitlimit und ohne Wiederholung. `null` bei TCMS_DEPLOYMENT=disabled.
  * Ergebnis ohne Details nach außen: feste Texte, weder URL, Version noch
- * Antwortinhalte oder Ausnahmetexte (die Meldung kann in /api/health/detail
- * und Integrationsseiten landen).
+ * Antwortinhalte oder Ausnahmetexte (Anzeige in /api/health/detail und auf der
+ * Integrationsseite).
  */
 export async function checkTcms(): Promise<ServiceStatus | null> {
   const start = Date.now();
@@ -329,20 +331,7 @@ function isLoopbackUrl(rawUrl: string): boolean {
 
 export interface TsaCheck extends ServiceStatus {
   url?: string | null;
-  source?: 'tenant' | 'env' | 'default';
-}
-
-const DEFAULT_TSA_URL = resolveTsaUrl('globalsign', null);
-
-/**
- * Generischer ENV-only-Check (genutzt vom /api/health-Endpoint, der keinen
- * Tenant-Kontext hat). Pro-Tenant-Check via `checkTsaForTenant`.
- */
-export async function checkTsa(): Promise<TsaCheck> {
-  const envUrl = env.TIMESTAMP_AUTHORITY_URL?.trim();
-  if (envUrl) return roundtripTsa(envUrl, 'env');
-  if (!DEFAULT_TSA_URL) throw new Error('GlobalSign-TSA-Preset fehlt.');
-  return roundtripTsa(DEFAULT_TSA_URL, 'default');
+  source?: TsaSource;
 }
 
 /**
@@ -356,20 +345,12 @@ export async function checkTsaForTenant(tenantId: string): Promise<TsaCheck> {
   // RLS-Backstop: tenant_setting ist mandantenscharf — Read über
   // withTenantContext, sonst gibt die App-Verbindung keine Zeilen aus.
   const value = await withTenantContext({ tenantId, actorId: null, actorType: 'SYSTEM' }, (tx) =>
-    readTenantSettingValue(tx, tenantId, 'evidence.tsa'),
+    readTenantSettingValue(tx, tenantId, TSA_SETTING_KEY),
   );
-  if (value !== undefined) {
-    const v = value as { providerId?: string; customUrl?: string };
-    const url = resolveTsaUrl(v.providerId ?? null, v.customUrl ?? null);
-    if (url) return roundtripTsa(url, 'tenant');
-  }
-  const envUrl = env.TIMESTAMP_AUTHORITY_URL?.trim();
-  if (envUrl) return roundtripTsa(envUrl, 'env');
-  if (!DEFAULT_TSA_URL) throw new Error('GlobalSign-TSA-Preset fehlt.');
-  return roundtripTsa(DEFAULT_TSA_URL, 'default');
+  return roundtripTsa(selectTsa(value, env.TIMESTAMP_AUTHORITY_URL));
 }
 
-async function roundtripTsa(url: string, source: 'tenant' | 'env' | 'default'): Promise<TsaCheck> {
+async function roundtripTsa({ url, source }: SelectedTsa): Promise<TsaCheck> {
   const start = Date.now();
   try {
     // SSRF: kein separater Pre-Check mehr nötig — der RFC-3161-Adapter geht über

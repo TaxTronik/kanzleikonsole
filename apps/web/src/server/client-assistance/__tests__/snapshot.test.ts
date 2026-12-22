@@ -3,6 +3,7 @@
 import { describe, it, expect } from 'vitest';
 import { PDFDocument } from 'pdf-lib';
 import { strFromU8, unzipSync } from 'fflate';
+import { extractText } from 'unpdf';
 import {
   assistanceSnapshotHash,
   checkedAssistanceSnapshot,
@@ -57,6 +58,21 @@ describe('CLIENT-ASSISTANCE-001 immutable source and human confirmation', () => 
       'Unbekanntes Eingabefeld.',
     );
   });
+  // Vollprüfung 2026-12-21 (H10): dieselbe Schreibweise wie alle Betragsfelder.
+  it.each(['1.500', '2.500,00', '2500,00', '12,50', '12.50', '0'])(
+    'nimmt den Betrag „%s“ an',
+    (amount) => {
+      expect(validateCaseAnswers('EIGENBELEG', { amount }, false, false)).toEqual([]);
+    },
+  );
+  it.each(['1,234.56', '-2', '12,345', '10.000.000.000', 'viel'])(
+    'weist den Betrag „%s“ mit dem Feldnamen ab',
+    (amount) => {
+      expect(validateCaseAnswers('EIGENBELEG', { amount }, false, false)).toEqual([
+        expect.stringMatching(/^Betrag in EUR: /),
+      ]);
+    },
+  );
   it('retains the frozen field definitions when the live questionnaire changes', () => {
     expect(
       validateCaseAnswers('PROCEDURE', { legacy: 'answer' }, true, true, [
@@ -91,6 +107,23 @@ describe('CLIENT-ASSISTANCE-001 / DOC-UPLOAD-JOURNAL-001 reproducible output byt
     expect(strFromU8(zip['word/document.xml']!)).toContain('Ältere Beschreibung');
     expect(strFromU8(zip['docProps/custom.xml']!)).toContain('TaxTronikSnapshotHash');
     expect(strFromU8(zip['docProps/core.xml']!)).toContain(at.toISOString());
+  });
+  it('druckt Bearbeitungsstand und Tage in deutscher Schreibweise und Berliner Zeit', async () => {
+    const late: AssistanceReport = {
+      ...report,
+      kind: 'EIGENBELEG',
+      status: 'SUBMITTED',
+      createdAt: '2026-12-21T23:30:00.000Z',
+      answers: { date: '2026-12-21' },
+      fields: [{ key: 'date', label: 'Tag des Geschäftsvorfalls', type: 'date' }],
+    };
+    const pdf = await extractText(new Uint8Array(await assistancePdf(late)), { mergePages: true });
+    const word = strFromU8(unzipSync(await assistanceDocx(late))['word/document.xml']!);
+    for (const text of [pdf.text, word]) {
+      expect(text).toContain('Eingereicht · Fassung 3 · 22.12.2026, 00:30 Uhr');
+      expect(text).toContain('21.12.2026');
+      expect(text).not.toMatch(/SUBMITTED|2026-12-21/);
+    }
   });
   it('paginates long answers without dropping the final section', async () => {
     const bytes = await assistancePdf({

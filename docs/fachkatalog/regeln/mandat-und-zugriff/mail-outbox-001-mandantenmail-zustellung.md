@@ -61,6 +61,7 @@ code_refs:
   - packages/mail/src/outbox.ts
   - packages/mail/src/outbox-purposes.ts
   - packages/mail/src/outbox-relevance.ts
+  - packages/mail/src/outbox-hint.ts
   - apps/worker/src/jobs/mail-outbox.ts
   - apps/worker/src/jobs/mail-outbox-deliver.ts
   - apps/web/src/server/mail/outbox.ts
@@ -80,6 +81,11 @@ code_refs:
   - apps/web/src/app/staff/(protected)/calendar/appointment-mails.tsx
   - packages/db/prisma/migrations/20261012110100_appointment_change_mail_templates/migration.sql
   - packages/mail/src/tcms-vorlagen.ts
+  - packages/mail/src/rechnung-vorlagen.ts
+  - apps/web/src/server/invoicing/sent-mail.ts
+  - apps/web/src/server/invoicing/mail-recipients.ts
+  - apps/web/src/app/staff/(protected)/admin/email-templates/system-vorlagen.ts
+  - packages/db/prisma/migrations/20261222109001_invoice_category_email_template/migration.sql
   - apps/worker/src/jobs/tcms-nachrichten.ts
   - apps/worker/src/jobs/tcms-nachrichten-zustellen.ts
   - apps/worker/src/tcms/systemakteur.ts
@@ -91,6 +97,8 @@ code_refs:
   - packages/mail/src/mail-fehler.ts
   - packages/mail/src/index.ts
   - apps/web/src/server/workflows/execute-step.ts
+  - apps/web/src/server/requests/opened-mail.ts
+  - apps/web/src/app/staff/(protected)/interactions/actions.ts
   - apps/web/src/app/staff/(protected)/admin/email-templates/editor.tsx
   - packages/db/prisma/schema.prisma
   - packages/db/prisma/migrations/20261019150000_notification_kind_tcms/migration.sql
@@ -105,6 +113,8 @@ code_refs:
 test_refs:
   - packages/mail/src/__tests__/outbox.test.ts
   - packages/mail/src/__tests__/outbox-relevance.test.ts
+  - packages/mail/src/__tests__/dispatch-db.test.ts
+  - apps/web/src/server/invoicing/__tests__/rechnungsversand-db.test.tsx
   - apps/worker/src/jobs/__tests__/mail-outbox.test.ts
   - apps/worker/src/jobs/__tests__/mail-outbox-db.test.ts
   - apps/web/src/server/mail/__tests__/outbox.test.ts
@@ -118,6 +128,7 @@ test_refs:
   - apps/web/src/server/appointments/__tests__/client-mail.test.ts
   - apps/web/src/app/staff/(protected)/calendar/__tests__/appointment-actions.test.tsx
   - apps/web/src/app/staff/(protected)/calendar/__tests__/appointment-edit.test.tsx
+  - apps/web/src/app/staff/(protected)/calendar/__tests__/veralteter-dialog-db.test.tsx
   - apps/worker/src/jobs/__tests__/mail-outbox-appointment-db.test.ts
   - apps/web/src/app/staff/(protected)/calendar/__tests__/appointment-mails.test.tsx
   - apps/worker/src/jobs/__tests__/tcms-nachrichten-db.test.ts
@@ -131,8 +142,16 @@ test_refs:
   - packages/db/src/__tests__/restore-security.test.ts
   - apps/web/src/server/backup/__tests__/restore-security.test.ts
   - packages/mail/src/__tests__/mail-fehler.test.ts
+  - packages/mail/src/__tests__/smtp-verbindungsaufbau.test.ts
+  - packages/mail/src/__tests__/smtp-abbruchstufen.test.ts
+  - apps/worker/src/jobs/__tests__/mail-outbox-verbindungsaufbau-db.test.ts
+  - apps/worker/src/jobs/__tests__/mail-outbox-isolation-db.test.ts
+  - apps/worker/src/jobs/__tests__/mail-outbox-deliver.test.ts
+  - apps/worker/src/jobs/__tests__/tcms-nachrichten-zustellen.test.ts
   - apps/worker/src/jobs/__tests__/redteam-zustellung-db.test.ts
   - apps/web/src/server/workflows/__tests__/execute-step.test.ts
+  - apps/web/src/server/workflows/__tests__/schritt-ausfuehrung-db.test.ts
+  - apps/web/src/app/staff/(protected)/interactions/__tests__/bescheid-rueckfrage-db.test.ts
   - apps/web/src/server/fibu/taxone/__tests__/benachrichtigung.test.ts
   - packages/mail/src/__tests__/dispatch-instanzname.test.ts
 feature_refs:
@@ -205,9 +224,10 @@ n8n-Ereignisse ohne Mail und den Posteingang.
 | der Vorgang wird gespeichert                                                                                                                                 | Versandauftrag im selben Commit; ein Rollback verwirft auch den Auftrag                                                                                           | keine Mail ohne gespeicherten Vorgang                                                          |
 | vor einem Versuch ist der Mandant anonymisiert oder der Anlass entfallen                                                                                     | `SKIPPED` mit Begründung, Inhalt entfernt, kein SMTP-Kontakt, keine Kanzlei-Benachrichtigung                                                                      | keine überholte Mail                                                                           |
 | der Versanddienst nimmt alle Empfänger an                                                                                                                    | `PROVIDER_ACCEPTED`, Inhalt entfernt                                                                                                                              | nur technische Annahme                                                                         |
-| eindeutig gescheitert (Ablehnung, Auftrag nicht vorbereitbar, SMTP-Konfiguration)                                                                            | erneuter Versuch mit wachsendem Abstand, nach sechs Versuchen `FAILED` und Kanzlei-Hinweis                                                                        | kein Doppelversand möglich                                                                     |
+| eindeutig gescheitert (Ablehnung, Auftrag nicht vorbereitbar, SMTP-Konfiguration, keine Verbindung zum Mailserver)                                           | erneuter Versuch mit wachsendem Abstand, nach sechs Versuchen `FAILED` und Kanzlei-Hinweis                                                                        | kein Doppelversand möglich                                                                     |
 | Ausgang unklar oder begonnener Versuch nach 30 Minuten nicht abgeschlossen                                                                                   | `UNKNOWN` und Kanzlei-Hinweis, kein automatischer Neuversand                                                                                                      | Doppelversandrisiko                                                                            |
 | nur ein Teil der Kontakte angenommen                                                                                                                         | `PARTIAL_FAILURE` und Kanzlei-Hinweis, kein automatischer Neuversand                                                                                              | Doppelversandrisiko                                                                            |
+| Vorgang des Auftrags besteht nicht mehr, ein Kanzlei-Hinweis ist fällig                                                                                      | Endstatus setzen und den Hinweis am Mandanten anlegen                                                                                                             | ein fehlender Vorgang hält die Zustellung nicht auf                                            |
 | Kontaktmail ohne aktiven, per Portal-Login bestätigten Kontakt mit Benachrichtigungen                                                                        | `NO_RECIPIENT` ohne Kanzlei-Hinweis, am Vorgang sichtbar                                                                                                          | bisheriges Empfängerverhalten                                                                  |
 | Kanzlei wählt „Erneut senden“ bei `FAILED` oder `UNKNOWN`                                                                                                    | gleiche Berechtigung wie der Auslöser, Aktualitätsprüfung, dann `QUEUED` oder `SKIPPED`, auditiert                                                                | bewusste Entscheidung; bei `UNKNOWN` mit Rückfrage                                             |
 | letzter Statuswechsel eines Auftrags im Endstatus liegt mehr als ein Jahr zurück                                                                             | Auftrag samt Metadaten löschen; der Vorgang zeigt für diese Mail keinen Status mehr                                                                               | Entscheidung A8, wie die Versandhistorie                                                       |
@@ -241,6 +261,14 @@ abgesagt, erledigt, bereits begonnen oder seit der Bestätigung verschoben ist.
 Rechnungsmails bleiben gewollt, solange die Rechnung im Mandantenportal
 sichtbar ist, eine Kanzlei-Antwort, solange die Anforderung nicht storniert
 ist.
+
+Rechnungsmails gehen auf jedem Weg (Versand, Storno, hochgeladene
+Fremdrechnung) an die Rechnungsadresse des Mandanten und an jeden aktiven Kontakt
+mit Benachrichtigungen, je Adresse einmal. Fehlt beides, entsteht kein Auftrag und
+die Detailseite der Rechnung weist darauf hin. Der Auftrag trägt die Vorlage des
+Rechnungstyps als ID; ist sie gelöscht oder inaktiv, gilt die System-Vorlage
+`invoice-sent`, für Korrekturbelege immer `invoice-storno`. Das n8n-Ereignis zur
+Rechnung entsteht einmal je Rechnung nach dem Commit und nicht je Mail.
 
 Für „Erneut senden“ bleibt der Inhalt eines `FAILED`- oder `UNKNOWN`-Auftrags
 30 Tage nach der Eskalation erhalten, bei anonymisiertem Mandanten nicht.
@@ -340,6 +368,8 @@ Zeitpunkte. Lässt die Kanzlei eine Uhrzeit im Formular stehen, bleibt auch in
 der doppelten Herbststunde ihr ursprünglicher Zeitpunkt erhalten. Der
 Action-Test prüft einen Termin, der in der ersten 02-Uhr-Stunde beginnt und
 in der zweiten endet.
+Hat sich der Termin seit dem Öffnen des Dialogs geändert, lehnt der Server das
+Speichern ab; es entsteht weder eine Änderung noch ein Versandauftrag.
 
 Die Web-App legt Aufträge über `enqueueDirectMailTx` (eine Adresse) oder
 `enqueueClientContactsMailTx` (alle Kontakte, Auflösung beim Versand) in der
@@ -353,7 +383,12 @@ Statuswechsel aus der Web-App, „Erneut senden“, kapselt die Funktion
 Der Worker beansprucht einen Auftrag per Compare-and-Swap, bevor er den
 Versanddienst kontaktiert, und prüft in derselben Tenant-Transaktion die
 Aktualität. Ein n8n-Ereignis der Mail trägt den Dedupe-Schlüssel des Auftrags,
-sodass Wiederholungen kein zweites Ereignis erzeugen. Mit dem Endstatus
+sodass Wiederholungen kein zweites Ereignis erzeugen. Scheitert ein Auftrag
+unerwartet, bearbeitet der Lauf die übrigen trotzdem und endet danach als
+Fehler; ein nicht beanspruchter Auftrag bleibt fällig, ein begonnener bleibt
+`SENDING` bis zur Eskalation und wird nicht erneut versendet. Im selben Lauf
+rückt ein gescheiterter Auftrag nicht wieder nach vorn, damit viele gescheiterte
+die fälligen dahinter nicht verdrängen. Mit dem Endstatus
 werden Empfänger, Variablen, Anhangsverweise und geheime Variablen entfernt,
 außer bei `FAILED` und `UNKNOWN` innerhalb des Neuversandfensters. Status,
 Zähler, Zeitpunkte und Vorgangsverweis bleiben als Metadaten erhalten.
@@ -414,6 +449,40 @@ nur die festen Texte des Workers, und der Versand eines Workflow-Schritts
 speichert statt des Textes einen festen Vermerk wie „Versand gescheitert
 (Error, EMESSAGE, SMTP 550).“ Ob die Ablehnung eindeutig war, entscheidet
 weiter allein der SMTP-Antwortcode.
+
+Ungeprüfter Entwurf (22. Dezember 2026): Anforderungs- und Formularschritte
+eines Workflows legen im fachlichen Commit denselben Auftrag `request-opened`
+an wie eine manuell angelegte Anforderung, ebenso die persönliche Rückfrage zu
+einem Bescheid (`TAX-NOTICE-DECISION-001`). Ohne Mail bleiben die
+Feedback-Einladung (`CLIENT-FEEDBACK-001`), die Verteilung einer
+Jahreswechsel-Kampagne (`YEAR-END-CAMPAIGN-001`) und die automatische
+Anforderung zu einem ablaufenden Ausweis (`GWG-REVERIFICATION-VALIDITY-001`):
+Ihr Text nennt Person, Ausweisart und Ablauftag. Der E-Mail-Schritt versendet weiter
+selbst und führt den Stand je Empfänger. Er unterscheidet dabei wie der
+Auftrag: Ein eindeutig gescheiterter Versuch gibt den Empfänger für einen neuen
+frei. Jeder andere Fehler und ein Abbruch während des Versands bleiben unklar
+und verlangen vor dem erneuten Versand eine auditierte Entscheidung.
+
+Ungeprüfter Entwurf (22. Dezember 2026): Eindeutig nicht versendet ist eine
+Mail außerdem, wenn der Versuch vor dem SMTP-Dialog endet: beim Vorbereiten
+(Vorlage, Kontakte, Versandmodus oder SMTP-Konfiguration nicht lesbar) oder
+weil keine gesicherte Verbindung zum Server zustande kam (Name nicht auflösbar,
+Verbindung abgelehnt, Verbindungsaufbau abgelaufen). Dazu gehört ein
+Serverzertifikat, das TaxTronik ablehnt: Der Versuch endet dann, bevor
+Anmeldung und Nachricht gesendet sind. Der Auftrag wird wie nach einer
+Ablehnung wiederholt (`RETRY_PENDING`, nach sechs Versuchen `FAILED`). Jeder
+andere Abbruch einer bestehenden Verbindung bleibt ohne Antwortcode unklar, auch
+in der TLS-Aushandlung, weil er sich von einem Abbruch im Dialog nicht
+unterscheiden lässt. Dasselbe gilt für einen Fehler nach dem Versand, etwa beim
+zusätzlichen n8n-Ereignis: `UNKNOWN`, kein automatischer Neuversand. Früher
+galt auch ein nicht erreichbarer Mailserver als unklar, und die Aufträge
+blieben liegen.
+
+Der Kanzlei-Hinweis zu einem gescheiterten Auftrag ist kanzleiweit; jede Person
+liest ihn für sich (`ACCESS-NOTIFICATION-RECIPIENT-001`). Er schließt sich für
+alle, sobald eine spätere Mail zum selben Vorgang angenommen oder verworfen ist
+und kein Auftrag mehr gescheitert ist (Nachtrag 22. Dezember 2026, ungeprüfter
+Entwurf).
 
 Am Vorgang zeigt eine Statuszeile je Anlass den zusammengefassten Stand; bei
 `FAILED` und `UNKNOWN` mit erhaltenem Inhalt bietet sie „Erneut senden“ an.
@@ -476,6 +545,8 @@ zugestellt. Zurückgestellte Mitteilungen belegen den ältesten-zuerst-Abruf
 
 ## Fachliche Prüffragen
 
+- Soll der Mandant auch zur automatischen Ausweisanforderung eine Mail
+  erhalten, dann ohne Person, Ausweisart und Ablauftag?
 - Welche Vorgänge verlangen fachlich eine Mail an den Mandanten, und ist dafür
   eine Rechtsgrundlage zu dokumentieren?
 - Genügt die technische Annahme als Kanzleinachweis, oder ist für einzelne
@@ -496,6 +567,19 @@ zugestellt. Zurückgestellte Mitteilungen belegen den ältesten-zuerst-Abruf
   neu, ein neuer Code ersetzt den alten)?
 
 ## Technische Nachweise
+
+Die Tests zum Verbindungsaufbau belegen mit echtem nodemailer gegen geschlossene
+Ports, nicht auflösbare Namen und eine lokale SMTP-Attrappe die Trennung zwischen
+„keine Verbindung“ (Wiederholung) und „nach Beginn abgebrochen“ (unklar), gegen
+PostgreSQL auch bis zum gespeicherten Auftragsstatus. `smtp-abbruchstufen.test.ts`
+stört den Dialog dafür an jeder Stelle, mit TLS ab der ersten Zeile und mit
+STARTTLS: durch Schließen, Trennen, Verstummen, Ablehnung und unverständliche
+Antwort.
+
+`mail-outbox-isolation-db.test.ts` belegt gegen PostgreSQL, dass ein Auftrag
+ohne bestehenden Vorgang seinen Endstatus samt Hinweis am Mandanten erhält und
+weder er noch ein gescheiterter Auftrag die folgenden aufhält oder doppelt
+versenden lässt.
 
 Die Vertragstests belegen, dass ein Auftrag exakt die bisherigen
 Versandoptionen ergibt und geheime Variablen nur verschlüsselt speichert. Die

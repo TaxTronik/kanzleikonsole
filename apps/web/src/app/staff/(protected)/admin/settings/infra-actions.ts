@@ -14,7 +14,7 @@ import { log } from '@/server/logger';
 import { writeTaxRegionTx } from '@/server/settings/tax-region';
 import { writeTsaConfigTx, type TsaConfig } from '@/server/settings/tsa';
 import { createRfc3161Adapter, getTsaProvider } from '@taxtronik/evidence';
-import type { GermanRegion } from '@taxtronik/tax';
+import { alsRegion } from '@taxtronik/tax';
 import { staffAction, type ActionResult } from '@/server/actions/staff-action';
 import { audit } from '@/server/actions/audit';
 import { formDefault, parseFormData } from '@/server/actions/form-data';
@@ -49,25 +49,6 @@ function tsaTestErrorMessage(error: unknown): string {
 // Bundesland (für Steuertermin-Feiertage)
 // ----------------------------------------------------------------------------
 
-const VALID_REGIONS: GermanRegion[] = [
-  'DE-BW',
-  'DE-BY',
-  'DE-BE',
-  'DE-BB',
-  'DE-HB',
-  'DE-HH',
-  'DE-HE',
-  'DE-MV',
-  'DE-NI',
-  'DE-NW',
-  'DE-RP',
-  'DE-SL',
-  'DE-SN',
-  'DE-ST',
-  'DE-SH',
-  'DE-TH',
-];
-
 const TaxRegionSchema = z.object({
   region: formDefault('', z.string().optional().or(z.literal(''))),
   // Haken „Mariä Himmelfahrt“: gesetzt, sobald das Feld im Formular steht.
@@ -87,9 +68,7 @@ export async function saveTaxRegionAction(
       });
       if (!parsed.ok) return parsed;
 
-      const raw = parsed.data.region ?? '';
-      const region: GermanRegion | null =
-        raw && (VALID_REGIONS as readonly string[]).includes(raw) ? (raw as GermanRegion) : null;
+      const region = alsRegion(parsed.data.region);
 
       // Mariä Himmelfahrt (nur DE-BY relevant, gemeindeabhängig): Checkbox nur dort
       // sichtbar. Für andere Länder immer Default true speichern (irrelevant), damit
@@ -143,7 +122,7 @@ export async function saveTsaAction(
         return {
           ok: false,
           error:
-            'Self-Timestamp ist in Produktion gesperrt. Bitte eine externe RFC-3161-TSA waehlen.',
+            'In Produktion lässt sich nur eine externe Zeitstempelstelle speichern. Bitte einen Anbieter wählen.',
         };
       }
 

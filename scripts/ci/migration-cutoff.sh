@@ -132,6 +132,7 @@ for name in "${AFTER[@]}"; do apply_migration "$name"; done
 echo "[migration-cutoff] Erwartungen pruefen: ${ASSERTS#"$ROOT"/}"
 sql -f "$ASSERTS" || fail "Assert fehlgeschlagen: $ASSERTS"
 
+# shellcheck disable=SC2016 # `${…}` gehoert zum JavaScript-Template, nicht zur Shell.
 ledger_url="$(node -e '
   const { PGHOST, PGPORT, PGUSER, PGPASSWORD } = process.env;
   const auth = encodeURIComponent(PGUSER) +

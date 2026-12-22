@@ -13,10 +13,19 @@
 #
 # P-4: Alle Infra-Ports werden explizit an 127.0.0.1 gebunden. Docker-Compose-
 # Default ist 0.0.0.0 — auf Hosts mit öffentlicher IP ohne sauberes Firewall-
-# Frontend wären Postgres/Redis/SeaweedFS-Admin direkt am Internet erreichbar
-# (SeaweedFS-Master/Filer haben gar keine Authentication). Defense in Depth:
-# zwischen Containern reicht das interne docker-Netzwerk; Host-Mappings nur
-# noch für Dev-Werkzeuge (psql, redis-cli, pgAdmin gegen localhost).
+# Frontend wären Postgres und S3 direkt am Internet erreichbar. Zwischen
+# Containern reichen die Docker-Netze; Host-Mappings brauchen nur die
+# Host-Werkzeuge der Operator-CLI und die lokale Entwicklung. SeaweedFS-Master
+# und -Filer kennen keine Anmeldung und haben deshalb kein Host-Mapping, Redis
+# nur im Dev-Stack (docker-compose.dev.yml).
+#
+# Netze (docs/architecture.md, geprüft in netztrennung-compose.test.mjs):
+#   default  (taxtronik)          Postgres, Redis, SeaweedFS, app, worker
+#   n8n      (taxtronik-n8n)      n8n mit Postgres, app und worker
+#   dienste  (taxtronik-dienste)  ClamAV, Risk-Layer, eric-bridge mit app/worker
+#   proxy    (taxtronik-proxy)    Reverse-Proxy im Container mit app und n8n
+# Ein Dienst ohne `networks` landet in `default` und erreicht damit Redis ohne
+# Passwort. Fremdsoftware braucht deshalb immer einen eigenen networks-Block.
 # =============================================================================
 
 # =============================================================================
@@ -77,6 +86,11 @@ services:
       - log_parameter_max_length=0
       - -c
       - log_lock_waits=on
+      # JIT aus: Die RLS-Policies treiben die geschätzten Kosten kurzer
+      # Abfragen über jit_above_cost. Das Übersetzen dauert dann länger als die
+      # Abfrage selbst.
+      - -c
+      - jit=off
       # F-06: Abfragestatistik je normalisierter Anweisung (pg_stat_statements).
       # Die Bibliothek muss beim Start geladen sein; die Extension legt
       # postgres-init.sh in der Wartungs-DB `postgres` an, nicht in der
@@ -109,6 +123,9 @@ services:
       TAXTRONIK_OWNER_PASSWORD: ${TAXTRONIK_OWNER_PASSWORD:-}
       TAXTRONIK_DRILL_PASSWORD: ${TAXTRONIK_DRILL_PASSWORD:-}
       N8N_DB_PASSWORD: ${N8N_DB_PASSWORD:-n8n}
+    networks:
+      default: {}
+      n8n: {}
     ports:
       - '127.0.0.1:5432:5432'
     volumes:
@@ -141,13 +158,9 @@ services:
       - SETUID
       - SETGID
       - DAC_OVERRIDE
+    # Ohne Passwort: Zugriff haben nur die Dienste im Netz `default`. Ein
+    # Host-Port besteht nur im Dev-Stack (docker-compose.dev.yml).
     command: ['redis-server', '--appendonly', 'yes']
-    ports:
-      # Host-Port 6380 statt 6379, weil oft schon ein System-Redis-Daemon
-      # auf 6379 läuft. Unter Windows können dynamisch reservierte Portbereiche
-      # auch 6380 blockieren; REDIS_HOST_PORT erlaubt dann einen lokalen
-      # Ausweichport. Container-intern bleibt Redis immer auf 6379.
-      - '127.0.0.1:${REDIS_HOST_PORT:-6380}:6379'
     volumes:
       - redis_data:/data
     healthcheck:
@@ -160,6 +173,13 @@ services:
   # Single-Node-Server bündelt Master + Volume + Filer + S3-Gateway. Für
   # produktive Skalierung können diese in separate Services aufgeteilt werden;
   # für die Kanzlei-Größe (10–500 Mitarbeiter) reicht der Single-Node-Setup.
+  #
+  # Zugangsdaten und Object-Lock prüft nur das S3-Gateway. Master, Volume-Server
+  # und Filer nehmen Anfragen ohne Anmeldung an; über den Filer ließe sich auch
+  # eine COMPLIANCE-gesperrte Fassung löschen. Diese Teile lauschen deshalb nur
+  # auf 127.0.0.1 im Container (-ip/-ip.bind). Im Netz steht das S3-Gateway: 8333
+  # und sein gRPC-Port 18333, der unangemeldete Aufrufe abweist.
+  # Verwaltung: docker exec -it taxtronik-seaweedfs weed shell
   seaweedfs:
     <<: [*hardening, *logging]
     image: chrislusf/seaweedfs:4.54@sha256:4b42c212543a0acd4c0e675215ecdcaf62a186ef98def76c7e12701871222d15
@@ -179,6 +199,8 @@ services:
       - FSETID
     command:
       - 'server'
+      - '-ip=127.0.0.1'
+      - '-ip.bind=127.0.0.1'
       - '-dir=/data'
       - '-master.volumeSizeLimitMB=2048'
       # -volume.max: maximale Anzahl Volumes pro Volume-Server. Der Master
@@ -190,19 +212,21 @@ services:
       - '-volume.max=500'
       - '-s3'
       - '-s3.config=/run/seaweedfs/s3.json'
+      - '-s3.ip.bind=0.0.0.0'
       - '-s3.port=8333'
+      # Iceberg-Katalog und Lance-Namensraum starten sonst mit dem S3-Gateway.
+      - '-s3.port.iceberg=0'
+      - '-s3.port.lance=0'
       - '-master.port=9333'
       - '-volume.port=8080'
       - '-filer'
       - '-filer.port=8888'
       - '-metricsPort=9091'
     ports:
-      # P-4: SeaweedFS-Admin-UIs haben keine Authentication. NICHT 0.0.0.0.
-      # Host-Ports überschreibbar, weil Windows den 9000er-Bereich reserviert
-      # (Hyper-V/WSL: 9167–9766 sind blockiert) — Default bleibt für Linux.
-      - '127.0.0.1:${SEAWEED_S3_PORT:-8333}:8333' # S3-API
-      - '127.0.0.1:${SEAWEED_MASTER_PORT:-9333}:9333' # Master UI / API
-      - '127.0.0.1:${SEAWEED_FILER_PORT:-8888}:8888' # Filer UI
+      # Nur die S3-API, nur an Loopback: für die Bereitschaftsprüfung der
+      # Operator-CLI und die lokale Entwicklung. Überschreibbar, falls 8333 auf
+      # dem Host belegt oder (Windows, Hyper-V/WSL) reserviert ist.
+      - '127.0.0.1:${SEAWEED_S3_PORT:-8333}:8333'
     volumes:
       - seaweed_data:/data
       - ../scripts/seaweedfs-s3.template.json:/etc/seaweedfs/s3.template.json:ro
@@ -258,6 +282,10 @@ services:
       - SETGID
       - FOWNER
       - DAC_OVERRIDE
+    # ClamAV verarbeitet fremde Dateien und teilt deshalb kein Netz mit
+    # Object-Store, Redis und Postgres.
+    networks:
+      dienste: {}
     ports:
       # Host-Port überschreibbar (CI: Deploy-Readiness-Job weicht Kollisionen
       # mit parallel laufenden Jobs aus); die App spricht clamav:3310 intern.
@@ -287,3 +315,7 @@ volumes:
 networks:
   default:
     name: taxtronik
+  n8n:
+    name: taxtronik-n8n
+  dienste:
+    name: taxtronik-dienste

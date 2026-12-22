@@ -122,7 +122,7 @@
       "enabled": false
     },
     {
-      "description": "Bewusst zweig- oder linientreu gehaltene Overrides bekommen keine Major-Vorschläge: brace-expansion@1/@5 und nanoid@3/@5 sind je Zweig gepinnt (ESLint bzw. PostCSS/docx brauchen die jeweilige API), effect bleibt 3.x für @prisma/config, fast-uri 3.x für ajv (^3), cross-spawn 7.x für ESLint und foreground-child (^7), js-yaml 4.x für eslintrc und xmlbuilder2 (^4); uuid hat derzeit keinen Bezug, der Override bleibt Schutz auf der 11er-Linie.",
+      "description": "Bewusst zweig- oder linientreu gehaltene Overrides bekommen keine Major-Vorschläge: brace-expansion@1/@5 und nanoid@3/@5 sind je Zweig gepinnt (ESLint bzw. PostCSS/docx brauchen die jeweilige API), effect bleibt 3.x für @prisma/config, fast-uri 3.x für ajv (^3), cross-spawn 7.x für ESLint und foreground-child (^7), js-yaml 4.x für xmlbuilder2 (^4); uuid hat derzeit keinen Bezug, der Override bleibt Schutz auf der 11er-Linie.",
       "matchDepNames": [
         "brace-expansion@1",
         "brace-expansion@5",

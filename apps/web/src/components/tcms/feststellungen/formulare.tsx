@@ -26,6 +26,8 @@ import {
   type Paragraph153Entscheidung,
 } from '@taxtronik/tcms-domain';
 import { FieldError, fieldErrorProps, type FieldErrors } from '@/components/form-errors';
+import { FormRevision } from '@/components/form-revision';
+import { Betragsfeld } from '@/components/ui/betragsfeld';
 import { Modal } from '@/components/ui/modal';
 import {
   Meldung,
@@ -397,6 +399,7 @@ export function WuerdigungDialog({
   auswirkung,
   auswirkungFest,
   ursache,
+  revision,
 }: {
   action: TcmsFormAktion;
   sperre: string | null;
@@ -405,6 +408,8 @@ export function WuerdigungDialog({
   /** Nach dokumentierter §-153-Würdigung ist die Auswirkung nicht mehr änderbar. */
   auswirkungFest: boolean;
   ursache: string | null;
+  /** Stand der drei Angaben (`formRevision`). */
+  revision: string;
 }) {
   return (
     <DialogFormular
@@ -416,9 +421,12 @@ export function WuerdigungDialog({
       disabledGrund={sperre}
       felder={(fe, id) => (
         <>
+          {/* Der Schlüssel zeigt einen neuen Serverstand auch in der Auswahl. */}
+          <FormRevision revision={revision} result={null} />
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Feld id={id} name="schwere" label="Schwere" fe={fe}>
               <select
+                key={schwere}
                 id={`${id}-schwere`}
                 name="schwere"
                 className="input"
@@ -430,6 +438,7 @@ export function WuerdigungDialog({
             </Feld>
             <Feld id={id} name="auswirkung" label="Steuerliche Auswirkung" fe={fe}>
               <select
+                key={auswirkung}
                 id={`${id}-auswirkung`}
                 name={auswirkungFest ? undefined : 'auswirkung'}
                 className="input"
@@ -515,11 +524,9 @@ export function ErklaerungDialog({
               />
             </Feld>
             <Feld id={id} name="auswirkungEur" label="Geschätzte Auswirkung (€)" fe={fe}>
-              <input
+              <Betragsfeld
                 id={`${id}-auswirkungEur`}
                 name="auswirkungEur"
-                className="input"
-                inputMode="decimal"
                 placeholder="leer = zu klären"
                 {...fieldErrorProps('auswirkungEur', fe, { prefix: id })}
               />
@@ -985,9 +992,55 @@ function absendenGrundP153(
   return null;
 }
 
+/**
+ * Auswahl, Begründung und Frist einer Entscheidung. Eigene Komponente, damit
+ * jede Folgeentscheidung (`key` = Stand der letzten Entscheidung) leer beginnt.
+ */
+function P153Eingabe({
+  id,
+  optionen,
+  sperrGrund,
+  heute,
+  fe,
+  laeuft,
+}: {
+  id: string;
+  optionen: readonly P153Option[];
+  sperrGrund: string | null;
+  heute: string;
+  fe: FieldErrors | undefined;
+  laeuft: boolean;
+}) {
+  const [wahl, setWahl] = useState<Paragraph153Entscheidung | null>(null);
+  const [text, setText] = useState('');
+  const gesperrt = sperrGrund !== null;
+  const absendenGrund = absendenGrundP153(sperrGrund, wahl, text);
+  return (
+    <fieldset disabled={gesperrt} title={sperrGrund ?? undefined}>
+      <legend className="sr-only">Ergebnis der §-153-Würdigung</legend>
+      <P153Optionen
+        id={id}
+        optionen={optionen}
+        wahl={wahl}
+        waehle={setWahl}
+        gesperrt={gesperrt}
+        fe={fe}
+      />
+      <P153Felder id={id} text={text} setzeText={setText} wahl={wahl} heute={heute} fe={fe} />
+      <div className="form-actions mt-3">
+        {absendenGrund ? <span className="text-xs text-muted">{absendenGrund}</span> : null}
+        <Absenden disabled={absendenGrund !== null} laeuft={laeuft}>
+          Entscheidung dokumentieren
+        </Absenden>
+      </div>
+    </fieldset>
+  );
+}
+
 export function P153Block({
   action,
   bisher,
+  entschiedenAm,
   optionen,
   sperrGrund,
   sperrHinweis,
@@ -998,6 +1051,8 @@ export function P153Block({
   action: TcmsFormAktion;
   /** Bisherige Entscheidung (nach „weitere Klärung“); der Dienst weist abweichende Stände ab. */
   bisher: Paragraph153Entscheidung | null;
+  /** Zeitpunkt der bisherigen Entscheidung: Danach beginnt das Formular leer. */
+  entschiedenAm: string | null;
   optionen: readonly P153Option[];
   /** null: Würdigung möglich; sonst Grund der sichtbaren Sperre. */
   sperrGrund: string | null;
@@ -1008,16 +1063,12 @@ export function P153Block({
   heute: string;
 }) {
   const id = useId();
-  const [wahl, setWahl] = useState<Paragraph153Entscheidung | null>(null);
-  const [text, setText] = useState('');
   const {
     ergebnis: rueckmeldung,
     laeuft,
     formular,
   } = useTcmsFormular(action, { zuruecksetzen: false });
-  const gesperrt = sperrGrund !== null;
   const fe = rueckmeldung && !rueckmeldung.ok ? rueckmeldung.fieldErrors : undefined;
-  const absendenGrund = absendenGrundP153(sperrGrund, wahl, text);
   return (
     <section className={`card ${offen ? 'border-red-300' : ''}`} aria-labelledby={`${id}-titel`}>
       <P153Kopf id={id} offen={offen} />
@@ -1025,7 +1076,7 @@ export function P153Block({
         {ergebnis ? <P153ErgebnisAnzeige ergebnis={ergebnis} offen={offen} /> : null}
         {offen ? (
           <>
-            {gesperrt && sperrHinweis ? (
+            {sperrGrund !== null && sperrHinweis ? (
               <div className="alert-warning mb-4 flex items-start gap-2.5">
                 <TriangleAlert className="h-5 w-5 shrink-0" aria-hidden="true" />
                 <span>{sperrHinweis}</span>
@@ -1034,33 +1085,15 @@ export function P153Block({
             {rueckmeldung ? <Meldung ergebnis={rueckmeldung} titel="Nicht dokumentiert." /> : null}
             <form {...formular} className="mt-2">
               <input type="hidden" name="bisher" value={bisher ?? ''} />
-              <fieldset disabled={gesperrt} title={sperrGrund ?? undefined}>
-                <legend className="sr-only">Ergebnis der §-153-Würdigung</legend>
-                <P153Optionen
-                  id={id}
-                  optionen={optionen}
-                  wahl={wahl}
-                  waehle={setWahl}
-                  gesperrt={gesperrt}
-                  fe={fe}
-                />
-                <P153Felder
-                  id={id}
-                  text={text}
-                  setzeText={setText}
-                  wahl={wahl}
-                  heute={heute}
-                  fe={fe}
-                />
-                <div className="form-actions mt-3">
-                  {absendenGrund ? (
-                    <span className="text-xs text-muted">{absendenGrund}</span>
-                  ) : null}
-                  <Absenden disabled={absendenGrund !== null} laeuft={laeuft}>
-                    Entscheidung dokumentieren
-                  </Absenden>
-                </div>
-              </fieldset>
+              <P153Eingabe
+                key={entschiedenAm ?? 'erste'}
+                id={id}
+                optionen={optionen}
+                sperrGrund={sperrGrund}
+                heute={heute}
+                fe={fe}
+                laeuft={laeuft}
+              />
             </form>
           </>
         ) : null}

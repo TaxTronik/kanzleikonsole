@@ -1,6 +1,15 @@
 'use client';
-import { useState } from 'react';
+
+// Lohnformulare: gemeinsame Formularhülle (components/action-form.tsx) mit der
+// Ausgabe von Ergebnislink und Arbeitnehmerlink. Scheitert ein Upload nach dem
+// Anlegen des Journals, nennt die Action dessen Kennung (`pendingId`); der
+// nächste Versuch führt diesen Vorgang fort, statt einen neuen anzulegen.
+
+import type { ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
+import { useActionForm } from '@/components/action-form';
+import { ACTION_UNCONFIRMED, callAction } from '@/lib/call-action';
+
 export type PayrollActionResult = {
   ok: boolean;
   error?: string;
@@ -8,47 +17,42 @@ export type PayrollActionResult = {
   link?: string;
   pendingId?: string;
 };
+
 export function PayrollActionForm({
   action,
   label,
   children,
   resumeId,
+  afterSuccess,
   onSuccess,
 }: {
   action: (data: FormData) => Promise<PayrollActionResult>;
   label: string;
-  children: React.ReactNode;
+  children: ReactNode;
   resumeId?: string;
+  /** `keep` nur, wenn jedes Feld einen gespeicherten Wert zeigt (components/action-form.tsx). */
+  afterSuccess?: 'reset' | 'keep';
   onSuccess?: () => void;
 }) {
   const router = useRouter();
-  const [result, setResult] = useState<PayrollActionResult | null>(null);
-  const [busy, setBusy] = useState(false);
+  const {
+    state: result,
+    pending,
+    formProps,
+  } = useActionForm<PayrollActionResult>(
+    async (previous, data) => {
+      const next = await callAction(() => action(data));
+      // Ohne Antwort bleibt der angefangene Upload der zuletzt gemeldete.
+      return next.error === ACTION_UNCONFIRMED ? { ...next, pendingId: previous?.pendingId } : next;
+    },
+    { afterSuccess, onSuccess: () => (onSuccess ? onSuccess() : router.refresh()) },
+  );
   return (
-    <form
-      className="space-y-3"
-      onSubmit={async (event) => {
-        event.preventDefault();
-        const data = new FormData(event.currentTarget);
-        setBusy(true);
-        try {
-          const next = await action(data);
-          setResult(next);
-          if (next.ok) {
-            if (onSuccess) onSuccess();
-            else router.refresh();
-          }
-        } catch {
-          setResult({ ok: false, error: 'Aktion fehlgeschlagen. Bitte erneut versuchen.' });
-        } finally {
-          setBusy(false);
-        }
-      }}
-    >
+    <form className="space-y-3" {...formProps}>
       <input type="hidden" name="resumeId" value={result?.pendingId ?? resumeId ?? ''} />
       {children}
-      <button className="btn btn-primary" disabled={busy} type="submit">
-        {busy ? 'Wird verarbeitet …' : label}
+      <button className="btn btn-primary" disabled={pending} type="submit">
+        {pending ? 'Wird verarbeitet …' : label}
       </button>
       {result && (
         <div role="status" className={result.ok ? 'text-emerald-700' : 'text-red-700'}>

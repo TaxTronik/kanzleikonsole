@@ -60,6 +60,17 @@ export interface ControlRow {
   state: ControlState;
   missingPerson: boolean;
 }
+/** Zeile ohne die Angaben der Ausweise: genug für Gruppen, Suche und Seitenzahl. */
+export type ControlRowOutline = Omit<
+  ControlRow,
+  | 'documentType'
+  | 'number'
+  | 'expiryDate'
+  | 'identityReviewedBy'
+  | 'identityReviewedAt'
+  | 'approvedBy'
+  | 'state'
+>;
 export interface VisiblePersonLink {
   id: string;
   fromAnchorId: string;
@@ -68,10 +79,10 @@ export interface VisiblePersonLink {
 
 /** The callers pass authorized rows, and this helper rejects edges to every
  * absent endpoint as an additional boundary. Hidden vertices never bridge groups. */
-export function groupVisibleControlRows(
-  rows: ControlRow[],
+export function groupVisibleControlRows<Row extends ControlRowOutline>(
+  rows: Row[],
   links: readonly VisiblePersonLink[],
-): ControlRow[] {
+): Row[] {
   const parents = new Map(
     rows.flatMap((row) => (row.anchorId ? [[row.anchorId, row.anchorId] as const] : [])),
   );
@@ -101,18 +112,39 @@ export function groupVisibleControlRows(
   }));
 }
 
-export function filterControlRows(rows: ControlRow[], filters: ControlFilters): ControlRow[] {
+/** Mandant und Suchtext; braucht keine Angaben der Ausweise. */
+export function searchControlRows<Row extends ControlRowOutline>(
+  rows: Row[],
+  filters: ControlFilters,
+): Row[] {
   const query = filters.query.toLocaleLowerCase('de-DE');
   return rows.filter(
     (row) =>
       (!filters.clientId || row.clientId === filters.clientId) &&
-      (filters.state === 'ALL' ||
-        (filters.state === 'OPEN' ? row.state !== 'VALID' : row.state === filters.state)) &&
       (!query ||
         `${row.personName} ${row.clientName} ${row.datevNo}`
           .toLocaleLowerCase('de-DE')
           .includes(query)),
   );
+}
+
+export function filterControlRows(rows: ControlRow[], filters: ControlFilters): ControlRow[] {
+  return searchControlRows(rows, filters).filter(
+    (row) =>
+      filters.state === 'ALL' ||
+      (filters.state === 'OPEN' ? row.state !== 'VALID' : row.state === filters.state),
+  );
+}
+
+/** Personengruppen in der Reihenfolge ihrer ersten Zeile. */
+export function controlGroups<Row extends ControlRowOutline>(rows: Row[]): Map<string, Row[]> {
+  const groups = new Map<string, Row[]>();
+  for (const row of rows) {
+    const entries = groups.get(row.groupId);
+    if (entries) entries.push(row);
+    else groups.set(row.groupId, [row]);
+  }
+  return groups;
 }
 
 export interface ControlEvidence {

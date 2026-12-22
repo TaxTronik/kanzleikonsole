@@ -3,22 +3,20 @@
 //
 // Jeder Passwortversuch kostet genau einen bcrypt-Vergleich — auch bei
 // unbekannter Kanzlei, unbekanntem, deaktiviertem, gesperrtem oder
-// Hardware-only-Konto. Dann wird gegen einen festen Dummy-Hash derselben
-// Kosten verglichen, und alle diese Fälle liefern dieselbe Meldung wie ein
-// falsches Passwort. Vorher kehrten sie vor bcrypt zurück: Antwortzeit (und
-// bei unbekannter Kanzlei der Text) verrieten gültige E-Mail-Adressen.
+// Hardware-only-Konto und bei erschöpftem Passwortkontingent (S-03). Dann wird
+// gegen einen festen Dummy-Hash derselben Kosten verglichen, und alle diese
+// Fälle liefern dieselbe Meldung wie ein falsches Passwort. Vorher kehrten sie
+// vor bcrypt zurück: Antwortzeit (und bei unbekannter Kanzlei der Text)
+// verrieten gültige E-Mail-Adressen.
 //
-// Bewusst unverändert (S-03): Ist das Passwortkontingent eines existierenden
-// Kontos erschöpft, wird ohne Hashvergleich abgewiesen (kein Passworttest und
-// keine bcrypt-Last über das Kontingent hinaus).
-//
-// Der Vergleich läuft nicht im Haupt-Thread, sondern im begrenzten
-// Worker-Thread-Pool (password-hash-pool.ts); Hashformat und Kosten bleiben.
+// Vergleiche und neue Hashes laufen nicht im Haupt-Thread, sondern im begrenzten
+// Worker-Thread-Pool (password-hash-pool.ts); Hashformat und Kosten bleiben. Ist
+// er ausgelastet oder gestört, werfen alle Funktionen hier dessen ActionError.
 // =============================================================================
 
-import { comparePasswordHash } from './password-hash-pool';
+import { comparePasswordHash, hashPassword, hashPasswords } from './password-hash-pool';
 
-/** Kosten aller Staff-Passwort-Hashes (Anlage, Änderung, Reset, Seeds). */
+/** Kosten aller Staff-Hashes (Anlage, Änderung, Reset, Backup-Codes, Seeds). */
 export const STAFF_PASSWORD_HASH_COST = 12;
 
 /**
@@ -50,6 +48,21 @@ export function passwordAuthenticationBlocked(
 /** Das Konto, wenn es sich per Passwort anmelden darf, sonst null. */
 export function passwordLoginAccount<T extends PasswordLoginState>(account: T | null): T | null {
   return account && account.active && !passwordAuthenticationBlocked(account) ? account : null;
+}
+
+/** Hash eines neuen Staff-Passworts. */
+export function hashStaffPassword(password: string): Promise<string> {
+  return hashPassword(password, STAFF_PASSWORD_HASH_COST);
+}
+
+/** Hashes neuer Backup-Codes in derselben Reihenfolge. */
+export function hashStaffBackupCodes(codes: readonly string[]): Promise<string[]> {
+  return hashPasswords(codes, STAFF_PASSWORD_HASH_COST);
+}
+
+/** Passwortabfrage einer bereits angemeldeten Person (Profil, Wiederherstellung). */
+export function compareStaffPassword(password: string, passwordHash: string): Promise<boolean> {
+  return comparePasswordHash(password, passwordHash);
 }
 
 /**

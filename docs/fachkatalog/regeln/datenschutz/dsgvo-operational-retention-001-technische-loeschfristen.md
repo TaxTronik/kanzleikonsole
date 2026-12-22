@@ -44,6 +44,7 @@ code_refs:
   - apps/worker/src/jobs/n8n-retention.ts
   - apps/worker/src/jobs/magic-link-cleanup.ts
   - apps/worker/src/jobs/portal-inbox-cleanup.ts
+  - packages/db/prisma/migrations/20261222103000_portal_inbox_guard_draft_lifecycle/migration.sql
   - apps/web/src/server/inbox/retention-settings.ts
   - apps/worker/src/jobs/mail-outbox-retention.ts
   - packages/db/prisma/migrations/20261012110000_mail_outbox_retention/migration.sql
@@ -57,6 +58,7 @@ test_refs:
   - apps/worker/src/jobs/__tests__/dsgvo-retention.test.ts
   - apps/worker/src/jobs/__tests__/n8n-retention.test.ts
   - apps/worker/src/jobs/__tests__/portal-inbox-cleanup.test.ts
+  - apps/worker/src/jobs/__tests__/portal-inbox-cleanup-db.test.ts
   - apps/worker/src/jobs/__tests__/mail-outbox-retention.test.ts
   - apps/worker/src/jobs/__tests__/mail-outbox-retention-db.test.ts
 feature_refs:
@@ -205,7 +207,11 @@ keine neue pauschale Aufbewahrungsdauer abgeleitet.
 
 Der sichere Mandantenposteingang ergänzt Nachrichten-, Staging-, Scan-,
 Entscheidungs- und Lesedaten. Offene Uploadentwürfe besitzen einen
-24-Stunden-Produktdefault. Abgelehnte oder blockierte Bytes verbleiben sieben
+24-Stunden-Produktdefault. Er gilt auch für Antwort-Entwürfe, deren Verlauf die
+Kanzlei inzwischen erledigt hat; bis zur Migration `20261222103000` lehnte die
+Datenbank ihren Ablauf ab, und der Aufräumjob brach für alle folgenden Kanzleien
+ab. Ein Fehler in einer Kanzlei hält die übrigen nicht mehr auf; der Lauf endet
+danach als fehlgeschlagen. Abgelehnte oder blockierte Bytes verbleiben sieben
 Tage in technischer Quarantäne und werden danach ausschließlich über das
 idempotente Storage-Orphan-Journal zur Löschung vorgemerkt. Angenommene
 Staging-Bytes dürfen nach der hash-erhaltenden Archivübernahme ebenfalls über
@@ -271,3 +277,7 @@ Berlin verschiedene Jahre haben, und prüft Abschlüsse um 22:59:59.999 und
 23:00 UTC am 31. Dezember sowie eine Antwort im Berliner Folgejahr. Weitere
 Fälle belegen den Audit-Eintrag nach einem Abbruch im Request-Purge, die
 Bearbeitung der folgenden Tenants und das Scheitern des Laufs.
+
+`portal-inbox-cleanup-db.test.ts` belegt gegen PostgreSQL den Ablauf von
+Antwort-Entwürfen zu erledigten Verläufen, die Bearbeitung der Kanzlei nach
+einer fehlerhaften und das Scheitern des Jobs am Ende.

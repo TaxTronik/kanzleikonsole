@@ -4,17 +4,12 @@
 // den Status und ob eine Freigabe einen Code braucht, entscheidet der Dienst.
 // =============================================================================
 
+import { TCMS_FREIGABE_ART_LABEL } from '@taxtronik/mail/tcms-vorlagen';
 import type { FreigabeHistorieZeile } from '@taxtronik/tcms-contract';
 
 export type FreigabeArt = FreigabeHistorieZeile['art'];
 
-export const FREIGABE_ART_LABEL: Readonly<Record<FreigabeArt, string>> = {
-  ZIELE: 'Compliance-Ziele',
-  BESCHREIBUNG: 'CMS-Beschreibung',
-  RISIKOAKZEPTANZ: 'Risikoakzeptanz',
-  AUFKLAERUNG: 'Risikoaufklärung',
-  KENNTNISNAHME: 'Kenntnisnahme',
-};
+export const FREIGABE_ART_LABEL: Readonly<Record<FreigabeArt, string>> = TCMS_FREIGABE_ART_LABEL;
 
 export const FREIGABE_STATUS: Readonly<
   Record<FreigabeHistorieZeile['status'], { label: string; badge: string }>

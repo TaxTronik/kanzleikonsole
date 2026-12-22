@@ -49,7 +49,7 @@ import {
 import { Abschnitt, DetailBereich, DetailZustand, SperrHinweis } from '../bereich-b/detail';
 import type { TcmsAktion } from '../bereich-b/ergebnis';
 import { mitStand, selbstBeantragt } from '../bereich-b/seite';
-import { isoDatumText, isoZeitText } from '../format';
+import { isoDatumText, isoZeitpunktText } from '../format';
 import { DesignBadge, DurchfuehrungBadge, SchluesselBadge } from './badges';
 import {
   BETRIEB_BADGE,
@@ -98,10 +98,6 @@ interface Teil {
   risikoHref: (risikoId: string) => string;
   aktionen: KontrollAktionen;
   personen: { seite: readonly PersonOption[]; kanzlei: readonly PersonOption[] } | null;
-}
-
-function zeitpunkt(iso: string | null | undefined): string {
-  return iso && /T00:00:00(\.000)?Z$/.test(iso) ? isoDatumText(iso) : isoZeitText(iso);
 }
 
 function Feld({ label, children }: { label: string; children: ReactNode }) {
@@ -415,7 +411,7 @@ function AbweichungInfo({ t }: { t: Teil }) {
       ) : null}
       <p className="text-xs mt-1">
         {a.beantragtVon
-          ? `beantragt von ${namen.name(a.beantragtVon)}${a.beantragtAm ? ` · ${zeitpunkt(a.beantragtAm)}` : ''}`
+          ? `beantragt von ${namen.name(a.beantragtVon)}${a.beantragtAm ? ` · ${isoZeitpunktText(a.beantragtAm)}` : ''}`
           : ''}
         {a.freigegebenVon ? ` · freigegeben von ${namen.name(a.freigegebenVon)}` : ''}
       </p>
@@ -582,7 +578,7 @@ function DesignAbschnitt({ t }: { t: Teil }) {
             </p>
           ) : null}
           <p className="text-xs text-muted">
-            Designbeurteilung durch {namen.name(k.designVon)} · {zeitpunkt(k.designAm)}
+            Designbeurteilung durch {namen.name(k.designVon)} · {isoZeitpunktText(k.designAm)}
           </p>
         </>
       )}
@@ -761,7 +757,8 @@ function StaendeAbschnitt({ t }: { t: Teil }) {
                   {s.aenderungen.length ? <TcmsTextListe werte={s.aenderungen} /> : 'Erster Stand'}
                 </span>
                 <span className="text-xs text-muted">
-                  {zeitpunkt(s.gueltigAb)} – {s.gueltigBis ? zeitpunkt(s.gueltigBis) : 'aktuell'} ·{' '}
+                  {isoZeitpunktText(s.gueltigAb)} –{' '}
+                  {s.gueltigBis ? isoZeitpunktText(s.gueltigBis) : 'aktuell'} ·{' '}
                   {namen.name(s.erstelltVon)}
                   {s.design !== 'NICHT_BEURTEILT'
                     ? ` · Design ${s.design === 'ANGEMESSEN' ? 'angemessen' : 'Mangel'}`
@@ -796,7 +793,9 @@ function HistorieAbschnitt({ t }: { t: Teil }) {
             const zusatz = kontrolleAuditText(a.detail, (id) => namen.name(id));
             return (
               <li key={a.pos} className="flex flex-wrap items-start gap-2 text-sm">
-                <span className="text-xs font-mono text-muted shrink-0">{zeitpunkt(a.at)}</span>
+                <span className="text-xs font-mono text-muted shrink-0">
+                  {isoZeitpunktText(a.at)}
+                </span>
                 <span className="text-xs text-secondary shrink-0">{namen.name(a.actorId)}</span>
                 <span className="grow">
                   {KONTROLL_AUDIT_LABEL[a.aktion] ?? a.aktion}

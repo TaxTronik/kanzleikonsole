@@ -175,6 +175,38 @@ describe('Legacy-n8n-Aliase melden ihre Nutzung für die Abschaltentscheidung', 
   });
 });
 
+describe('Legacy-n8n-Aliase entfernen Steuerzeichen wie die v1-Schnittstelle', () => {
+  const NUL = String.fromCharCode(0);
+
+  it('in der Mailantwort', async () => {
+    const input = { tenantId: TENANT_ID, requestId: REQUEST_ID, fromEmail: 'anna@example.test' };
+    const route = (message: string) =>
+      postInbound(postRequest('/api/n8n/request-inbound', { ...input, message }));
+    expect((await route(`Zeile 1${NUL}\nZeile 2`)).status).toBe(200);
+    expect(inboundMock.mock.calls.map(([, { message }]) => message)).toEqual(['Zeile 1\nZeile 2']);
+    expect((await route(NUL)).status).toBe(400);
+    expect(inboundMock).toHaveBeenCalledOnce();
+  });
+
+  it('in Titel, Text und Quelle des Rechercheergebnisses', async () => {
+    const response = await postResearch(
+      postRequest('/api/n8n/research-result', {
+        tenantId: TENANT_ID,
+        title: `Titel${NUL}`,
+        body: `Text${NUL}`,
+        source: `Quelle${NUL}`,
+      }),
+    );
+    expect(response.status).toBe(200);
+    expect(researchMock).toHaveBeenCalledWith({
+      tenantId: TENANT_ID,
+      title: 'Titel',
+      body: 'Text',
+      source: 'Quelle',
+    });
+  });
+});
+
 describe('Legacy-n8n-Aliase reservieren erst nach Validierung', () => {
   it('deckt overdue-requests ab', async () => {
     const valid = await getOverdue(

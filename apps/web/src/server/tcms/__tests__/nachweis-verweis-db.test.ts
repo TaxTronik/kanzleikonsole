@@ -25,9 +25,8 @@ vi.mock('@/server/tcms/seite', () => ({ tcmsLesenOptional: vi.fn(), tcmsTenantLe
 
 import {
   meldungsAnlagenFreigeben,
-  meldungsAnlagenZuordnen,
   meldungsAnlageVerknuepfenTx,
-  nachweisAbgleichTx,
+  nachweisAblageStandTx,
   NachweisDokumentUnzulaessig,
   nachweisDokumenteTx,
   nachweisVerknuepfenTx,
@@ -450,9 +449,8 @@ const DURCHF = 'cmvf9pzy3003jfu7d4oo44g6s';
     await dbAbgewiesen(roh({ tcmsSubject: 'ANDERES' }), /subject_check/);
 
     // Ereignis-ID: Format der Objekt-IDs, nur offene, höchstens einmal.
-    await dbAbgewiesen(meldungsAnlagenZuordnen(ctx, [id], 'Ereignis-1'), /event_id_check/);
-    expect(await meldungsAnlagenZuordnen(ctx, [id], 'ereignisaaa1')).toBe(1);
-    expect(await meldungsAnlagenZuordnen(ctx, [id], 'ereignisbbb2')).toBe(0);
+    await dbAbgewiesen(aendern({ tcmsEventId: 'Ereignis-1' }), /event_id_check/);
+    await aendern({ tcmsEventId: 'ereignisaaa1' });
     await dbAbgewiesen(aendern({ tcmsEventId: 'ereignisbbb2' }), /nur einmal/);
     // Freigabe der Nachweise trifft keine Meldungsanlage; „entfernt“ gibt es dort nicht.
     expect(await nachweisVerknuepfungFreigeben(ctx, { verknuepfungId: id }, 'NOT_ATTACHED')).toBe(
@@ -513,7 +511,6 @@ const DURCHF = 'cmvf9pzy3003jfu7d4oo44g6s';
       nachweisAendern({ releasedAt: new Date(), releasedBy: staffId, releaseReason: 'DISCARDED' }),
       /subject_check/,
     );
-    expect(await meldungsAnlagenZuordnen(ctx, [n.verknuepfungId], 'ereignisccc3')).toBe(0);
     // Die Freigabe der Meldungsanlagen trifft nie einen Nachweis.
     expect(
       await meldungsAnlagenFreigeben(ctx, { verknuepfungIds: [n.verknuepfungId] }, 'NOT_ATTACHED'),
@@ -541,8 +538,8 @@ const DURCHF = 'cmvf9pzy3003jfu7d4oo44g6s';
       ],
     });
     const fremd = await dokument({ clientId: andererMandant });
-    const abgleich = await imTenant((tx) =>
-      nachweisAbgleichTx(tx, bezug(), [
+    const { abgleich } = await imTenant((tx) =>
+      nachweisAblageStandTx(tx, bezug(), [
         { id: 'n1', dokumentId: gleich.id, sha256: '07'.repeat(32), groesse: 4821 },
         { id: 'n2', dokumentId: neu.id, sha256: '05'.repeat(32), groesse: 4821 },
         { id: 'n3', dokumentId: gleich.id, sha256: '07'.repeat(32), groesse: 1 },

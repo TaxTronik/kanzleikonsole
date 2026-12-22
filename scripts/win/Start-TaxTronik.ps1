@@ -126,12 +126,10 @@ if ($Build -or -not (Image-Exists $webImg) -or -not (Image-Exists $workerImg)) {
 }
 
 # --- 5. Stack hochfahren -----------------------------------------------------
-# SeaweedFS-Host-Ports: Windows (Hyper-V/WSL) reserviert oft 8333/9333 → freie
-# Defaults setzen, falls in der .env nicht überschrieben. Nur für Host-Zugriff;
+# SeaweedFS-Host-Port: Windows (Hyper-V/WSL) reserviert oft 8333 → freien
+# Default setzen, falls in der .env nicht überschrieben. Nur für Host-Zugriff;
 # die App nutzt seaweedfs:8333 intern (Container-Netz), unabhängig davon.
-if (-not (Get-EnvVal 'SEAWEED_S3_PORT'))     { $env:SEAWEED_S3_PORT     = '38333' }
-if (-not (Get-EnvVal 'SEAWEED_MASTER_PORT')) { $env:SEAWEED_MASTER_PORT = '39333' }
-if (-not (Get-EnvVal 'SEAWEED_FILER_PORT'))  { $env:SEAWEED_FILER_PORT  = '38888' }
+if (-not (Get-EnvVal 'SEAWEED_S3_PORT')) { $env:SEAWEED_S3_PORT = '38333' }
 
 # S-01: Das Init-Skript legt die Datenbankrollen nur beim ersten Start eines
 # Volumes an. Für bestehende Volumes wird es nach dem Postgres-Start erneut

@@ -24,9 +24,9 @@ BEGIN
      OR NOT app.expansion_staff_permission(v_tenant_id, v_actor_id, 'PORTAL_INBOX_MANAGE') THEN
     RETURN;
   END IF;
-  -- Dasselbe Muster wie Prisma `contains` mit `insensitive`: der Begriff steht
-  -- unverändert darin, LIKE-Metazeichen wirken wie in der Listenabfrage.
-  v_pattern := '%' || p_query || '%';
+  -- Teilstringsuche wie die Listenabfrage (containsIgnoringCase): LIKE-Metazeichen
+  -- gelten wörtlich.
+  v_pattern := '%' || replace(replace(replace(p_query, '\', '\\'), '%', '\%'), '_', '\_') || '%';
 
   -- Alle Treffer derselben Felder und Filter wie die Staff-Liste
   -- (inboxMetadataSearch, Thema, Status, Zug, Arbeitsbereich), über den

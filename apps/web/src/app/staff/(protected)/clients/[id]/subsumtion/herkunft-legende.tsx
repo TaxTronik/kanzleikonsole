@@ -6,7 +6,8 @@ export function HerkunftLegende() {
       <span className="badge-green text-[10px]">wörtlich</span> steht so im Gesetz/Katalog
       (deterministisch) · <span className="badge-yellow text-[10px]">Interpretation</span> vom
       LLM/Heuristik als definitionsbedürftig erkannt (zu prüfen) ·{' '}
-      <span className="badge-purple text-[10px]">Berater</span> eigene Definition.{' '}
+      <span className="badge-purple text-[10px]">Berater</span> eigene Definition, in der dabei
+      gewählten Farbe.{' '}
       <span className="text-muted">
         Jede Markierung = eine durchgehende Linie (umschließende oben, verschachtelte darunter);{' '}
         <span className="not-italic">Hover</span> hebt die ganze Spanne hervor,

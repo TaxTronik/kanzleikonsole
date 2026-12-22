@@ -50,7 +50,7 @@ const ROW: ManagedDocRow = {
   folderId: 'folder-1',
   deletedAt: null,
   sharedWithClientAt: new Date('2026-09-02T10:00:00.000Z'),
-  versions: [{ sizeBytes: 2048n }],
+  versions: [{ sizeBytes: 2048n, mimeType: null }],
 };
 
 describe('ein Dokument-DTO für beide Explorer-Varianten', () => {

@@ -1,6 +1,6 @@
 ﻿'use client';
 
-import { useActionState, useState } from 'react';
+import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Plus, X } from 'lucide-react';
 import { FormErrorSummary } from '@/components/form-errors';
@@ -12,6 +12,7 @@ import {
   appointmentFieldIds,
   type AppointmentStaffOption,
 } from './appointment-form-fields';
+import { useActionForm } from '@/components/action-form';
 
 export function NewAppointmentDialog({
   staffOptions,
@@ -24,17 +25,16 @@ export function NewAppointmentDialog({
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
-  const [state, formAction, isPending] = useActionState<AppointmentActionResult | null, FormData>(
-    async (previous, data) => {
-      const result = await createAppointmentAction(previous, data);
-      if (result.ok) {
-        setOpen(false);
-        router.refresh();
-      }
-      return result;
+  const {
+    state,
+    pending: isPending,
+    formProps,
+  } = useActionForm<AppointmentActionResult>(createAppointmentAction, {
+    onSuccess: () => {
+      setOpen(false);
+      router.refresh();
     },
-    null,
-  );
+  });
   const fieldErrors = state?.fieldErrors;
   const actionError = state?.error;
 
@@ -68,7 +68,7 @@ export function NewAppointmentDialog({
               <X className="h-4 w-4" />
             </button>
           </div>
-          <form action={formAction} className="p-5 space-y-3" aria-busy={isPending}>
+          <form {...formProps} className="p-5 space-y-3">
             <FormErrorSummary
               error={actionError}
               fieldErrors={fieldErrors}

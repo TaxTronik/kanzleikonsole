@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from 'react';
 import { decideChangeRequestAction } from './actions';
+import { callAction } from '@/lib/call-action';
 
 export function ChangeRequestRow({ requestId, clientId }: { requestId: string; clientId: string }) {
   const [note, setNote] = useState('');
@@ -15,12 +16,14 @@ export function ChangeRequestRow({ requestId, clientId }: { requestId: string; c
       return;
     }
     start(async () => {
-      const r = await decideChangeRequestAction({
-        requestId,
-        clientId,
-        approve,
-        decisionNote: note.trim() || null,
-      });
+      const r = await callAction(() =>
+        decideChangeRequestAction({
+          requestId,
+          clientId,
+          approve,
+          decisionNote: note.trim() || null,
+        }),
+      );
       if (!r.ok) setError(r.error ?? 'Fehler.');
     });
   }

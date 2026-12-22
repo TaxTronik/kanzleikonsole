@@ -5,7 +5,7 @@
 // des Bearbeiten-Dialogs unverändert durch dieselbe Validierung kommt (die
 // Berlin-Wanduhrzeit trifft wieder denselben Instant).
 //
-// Fachkatalog: MAIL-OUTBOX-001
+// Fachkatalog: MAIL-OUTBOX-001, APPT-CLIENT-VISIBILITY-001
 // Welle 15 („Checkbox im Dialog“): Mit „Mandant per E-Mail informieren“ legen
 // Bearbeiten und Absagen je Empfänger einen Versandauftrag im selben Commit an;
 // ohne Häkchen keine Mail; ohne erreichbaren Kontakt wird nichts gespeichert.
@@ -98,6 +98,7 @@ const CONTACT_B = '77777777-7777-4777-8777-777777777777';
 const REVALIDATED = ['/staff/calendar', '/staff/tax-deadlines', '/portal/appointments'];
 const STARTS = new Date('2026-10-20T08:00:00.000Z'); // 10:00 Berlin (CEST)
 const ENDS = new Date('2026-10-20T09:30:00.000Z');
+const UPDATED = new Date('2026-10-01T07:00:00.123Z');
 
 function staffContext() {
   return {
@@ -113,6 +114,7 @@ function staffContext() {
 function stored(overrides: Record<string, unknown> = {}) {
   return {
     title: 'Jahresgespräch',
+    kind: 'CLIENT_MEETING',
     status: 'CONFIRMED',
     clientId: CLIENT,
     ownerStaffId: OWNER,
@@ -120,6 +122,7 @@ function stored(overrides: Record<string, unknown> = {}) {
     endsAt: ENDS,
     location: 'Büro',
     fromRequestId: REQUEST,
+    updatedAt: UPDATED,
     ...overrides,
   };
 }
@@ -146,6 +149,7 @@ function appointmentTx(
   } = {},
 ) {
   const tx = {
+    $queryRaw: vi.fn().mockResolvedValue([]),
     appointment: {
       findUnique: vi.fn().mockResolvedValue(row),
       updateMany: vi.fn().mockResolvedValue({ count }),
@@ -178,6 +182,7 @@ function editForm(overrides: Record<string, string> = {}): FormData {
   const form = new FormData();
   const fields: Record<string, string> = {
     id: APPOINTMENT_ID,
+    expectedUpdatedAt: UPDATED.toISOString(),
     title: 'Jahresgespräch',
     ownerStaffId: OWNER,
     clientId: CLIENT,
@@ -190,6 +195,13 @@ function editForm(overrides: Record<string, string> = {}): FormData {
   for (const [key, value] of Object.entries(fields)) form.set(key, value);
   return form;
 }
+
+const cancel = (overrides: Partial<Parameters<typeof cancelAppointmentAction>[0]> = {}) =>
+  cancelAppointmentAction({
+    id: APPOINTMENT_ID,
+    expectedUpdatedAt: UPDATED.toISOString(),
+    ...overrides,
+  });
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -215,7 +227,7 @@ describe('cancelAppointmentAction (Absagen statt Löschen)', () => {
   it('setzt CANCELLED bedingt, erledigt die Hinweise und auditiert den Vorher-Stand', async () => {
     const tx = appointmentTx(stored());
 
-    const result = await cancelAppointmentAction({ id: APPOINTMENT_ID });
+    const result = await cancel();
 
     expect(result).toEqual({ ok: true, clientMails: 0 });
     expect(h.guard).toHaveBeenCalledWith({ module: 'appointments' });
@@ -255,7 +267,7 @@ describe('cancelAppointmentAction (Absagen statt Löschen)', () => {
   it('meldet einen bereits abgesagten Termin, ohne erneut zu schreiben oder zu auditieren', async () => {
     const tx = appointmentTx(stored({ status: 'CANCELLED' }));
 
-    const result = await cancelAppointmentAction({ id: APPOINTMENT_ID });
+    const result = await cancel();
 
     expect(result).toEqual({ ok: false, error: 'Der Termin ist bereits abgesagt.' });
     expect(tx.appointment.updateMany).not.toHaveBeenCalled();
@@ -265,7 +277,7 @@ describe('cancelAppointmentAction (Absagen statt Löschen)', () => {
   it('lässt bei einer parallelen Absage nur einen Statuswechsel samt Audit zu', async () => {
     appointmentTx(stored(), 0);
 
-    const result = await cancelAppointmentAction({ id: APPOINTMENT_ID });
+    const result = await cancel();
 
     expect(result).toEqual({ ok: false, error: 'Der Termin ist bereits abgesagt.' });
     expect(h.resolveNotificationsTx).not.toHaveBeenCalled();
@@ -276,7 +288,7 @@ describe('cancelAppointmentAction (Absagen statt Löschen)', () => {
     const tx = appointmentTx(stored({ status: 'CANCELLED' }));
     h.assertClientAccessTx.mockRejectedValueOnce(new ForbiddenError('Kein Zugriff.'));
 
-    const result = await cancelAppointmentAction({ id: APPOINTMENT_ID });
+    const result = await cancel();
 
     expect(result).toEqual({ ok: false, error: 'Kein Zugriff.' });
     expect(tx.appointment.updateMany).not.toHaveBeenCalled();
@@ -285,7 +297,7 @@ describe('cancelAppointmentAction (Absagen statt Löschen)', () => {
   it('sagt einen Termin ohne Mandantenbezug ohne Zugriffsventil ab', async () => {
     const tx = appointmentTx(stored({ clientId: null, fromRequestId: null }));
 
-    await expect(cancelAppointmentAction({ id: APPOINTMENT_ID })).resolves.toEqual({
+    await expect(cancel()).resolves.toEqual({
       ok: true,
       clientMails: 0,
     });
@@ -295,13 +307,13 @@ describe('cancelAppointmentAction (Absagen statt Löschen)', () => {
 
   it('weist unbekannte Termine und ungültige IDs ab', async () => {
     appointmentTx(null);
-    await expect(cancelAppointmentAction({ id: APPOINTMENT_ID })).resolves.toEqual({
+    await expect(cancel()).resolves.toEqual({
       ok: false,
       error: 'Termin nicht gefunden.',
     });
 
     h.withTenantContext.mockClear();
-    await expect(cancelAppointmentAction({ id: 'kein-termin' })).resolves.toMatchObject({
+    await expect(cancel({ id: 'kein-termin' })).resolves.toMatchObject({
       ok: false,
       error: 'Ungültige Termin-ID.',
       errorCode: 'VALIDATION_ERROR',
@@ -385,6 +397,7 @@ describe('updateAppointmentAction (Bearbeiten-Dialog)', () => {
       location: 'Büro "Mitte" & Co',
       notes: 'Unterlagen <mitbringen>',
       fromRequestId: REQUEST,
+      updatedAt: UPDATED,
       clientMail: { recipients: [], unavailableReason: 'Der Mandant ist anonymisiert.' },
     };
     const html = renderToStaticMarkup(
@@ -552,7 +565,7 @@ describe('Welle 15: Mandant per E-Mail informieren', () => {
   it('legt beim Absagen mit Häkchen eine Absagemail an', async () => {
     const tx = appointmentTx(stored());
 
-    const result = await cancelAppointmentAction({ id: APPOINTMENT_ID, notifyClient: true });
+    const result = await cancel({ notifyClient: true });
 
     expect(result).toEqual({ ok: true, clientMails: 1 });
     const [, target, mail] = h.enqueueDirectMailTx.mock.calls[0]!;
@@ -581,7 +594,7 @@ describe('Welle 15: Mandant per E-Mail informieren', () => {
   it('sagt mit Häkchen bei Terminen ohne Mandantenbezug nicht ab, sondern markiert das Feld', async () => {
     const tx = appointmentTx(stored({ clientId: null, fromRequestId: null }));
 
-    const result = await cancelAppointmentAction({ id: APPOINTMENT_ID, notifyClient: true });
+    const result = await cancel({ notifyClient: true });
 
     expect(result).toMatchObject({
       ok: false,
@@ -590,6 +603,43 @@ describe('Welle 15: Mandant per E-Mail informieren', () => {
     });
     expect(tx.appointment.updateMany).not.toHaveBeenCalled();
     expect(h.enqueueDirectMailTx).not.toHaveBeenCalled();
+  });
+
+  // APPT-CLIENT-VISIBILITY-001: Titel, Zeit und Ort eines internen oder
+  // privaten Termins gehen auch mit gesendetem Häkchen nie an den Mandanten.
+  it.each(['INTERNAL', 'PRIVATE'])('teilt einen Termin der Art %s nie mit', async (kind) => {
+    const reason =
+      'Interne und private Termine sind für Mandanten nicht sichtbar und werden nicht mitgeteilt.';
+    const updated = appointmentTx(stored({ kind: 'CLIENT_MEETING' }));
+    expect(await updateAppointmentAction(null, moved({ kind, notifyClient: 'on' }))).toMatchObject({
+      ok: false,
+      fieldErrors: { notifyClient: [reason] },
+    });
+    expect(updated.appointment.updateMany).not.toHaveBeenCalled();
+
+    const cancelled = appointmentTx(stored({ kind }));
+    expect(await cancel({ notifyClient: true })).toMatchObject({
+      ok: false,
+      fieldErrors: { notifyClient: [reason] },
+    });
+    expect(cancelled.appointment.updateMany).not.toHaveBeenCalled();
+    expect(h.enqueueDirectMailTx).not.toHaveBeenCalled();
+  });
+
+  it('hält fest, wenn ein Termin für den Mandanten sichtbar oder unsichtbar wird', async () => {
+    appointmentTx(stored({ kind: 'INTERNAL' }));
+
+    expect(await updateAppointmentAction(null, moved())).toMatchObject({ ok: true });
+
+    expect(h.audit).toHaveBeenCalledWith(
+      expect.anything(),
+      staffContext().ctx,
+      expect.objectContaining({
+        action: 'appointment.update',
+        before: expect.objectContaining({ kind: 'INTERNAL' }),
+        after: expect.objectContaining({ kind: 'CLIENT_MEETING' }),
+      }),
+    );
   });
 });
 

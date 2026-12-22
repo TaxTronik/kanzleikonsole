@@ -33,6 +33,3 @@ export const OptionaleBegruendungFeld = formEmpty(
 
 /** Kontrollkästchen (`on`) als Wahrheitswert; fehlt es, ist es `false`. */
 export const HakenFeld = formFlag();
-
-/** Kalendertag `YYYY-MM-DD` (gültiger Tag). */
-export const TagFeld = z.iso.date();

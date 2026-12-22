@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
   evidence: vi.fn(),
   access: vi.fn(),
   logWarn: vi.fn(),
+  logError: vi.fn(),
 }));
 vi.mock('@taxtronik/db', () => ({ withTenantContext: h.context }));
 // R-05: S3 am Storage-Client mocken — der gemeinsame, prüfende Leseweg
@@ -23,7 +24,7 @@ vi.mock('@/server/actions/portal-action', () => ({ portalActionGuard: h.guard })
 vi.mock('@/server/auth/rbac', () => ({ assertClientAccessTx: h.access }));
 vi.mock('@/server/rate-limit', () => ({ checkRateLimit: h.rate }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: h.evidence } }));
-vi.mock('@/server/logger', () => ({ log: { warn: h.logWarn } }));
+vi.mock('@/server/logger', () => ({ log: { warn: h.logWarn, error: h.logError } }));
 import { formRevisionDownload } from '../revision-download';
 const id = '11111111-1111-4111-8111-111111111111';
 const bytes = Buffer.from('original');
@@ -42,6 +43,7 @@ const source = () => ({
     sha256: hash,
     sizeBytes: BigInt(bytes.length),
     scanStatus: 'CLEAN',
+    immutable: false,
     document: {
       id: 'document',
       clientId: 'client',
@@ -91,6 +93,32 @@ describe('FORM-SCHEMA-SNAPSHOT-001 historical file delivery', () => {
     expect(h.guard).toHaveBeenCalledTimes(2);
     expect(h.evidence).toHaveBeenCalledOnce();
   });
+  // Dateien der Stufe Ohne liegen im Bucket `general`; S3 vergibt dort keine Objektversion.
+  it.each([
+    { storageVersionId: null, immutable: false, status: 200 },
+    { storageVersionId: null, immutable: true, status: 404 },
+    { storageVersionId: ' ', immutable: false, status: 404 },
+  ])(
+    'Objektversion $storageVersionId, geschützt $immutable: Status $status',
+    async ({ status, ...binding }) => {
+      h.source.mockImplementation(async () => ({
+        ...source(),
+        documentVersion: { ...source().documentVersion, ...binding },
+      }));
+
+      const result = await formRevisionDownload('portal', id);
+
+      expect(result.status).toBe(status);
+      if (status === 200) {
+        expect(Buffer.from(await result.arrayBuffer())).toEqual(bytes);
+        expect(h.send.mock.calls[0]![0].input).toEqual({ Bucket: 'bucket', Key: 'old-key' });
+        expect(h.evidence).toHaveBeenCalledOnce();
+      } else {
+        expect(h.send).not.toHaveBeenCalled();
+        expect(h.evidence).not.toHaveBeenCalled();
+      }
+    },
+  );
   it('withholds bytes if access is revoked while storage is read', async () => {
     h.guard.mockResolvedValueOnce(guard).mockResolvedValueOnce({ ok: false });
     const result = await formRevisionDownload('portal', id);
@@ -121,17 +149,23 @@ describe('FORM-SCHEMA-SNAPSHOT-001 historical file delivery', () => {
       expect(JSON.stringify(h.logWarn.mock.calls)).not.toContain('old.pdf');
     },
   );
-  it('F-05: loggt einen Speicherausfall, aber keine fehlende Freigabe', async () => {
+  it('F-05: meldet und loggt einen Speicherausfall, aber keine fehlende Freigabe', async () => {
     h.send.mockRejectedValueOnce(new Error('connect ECONNREFUSED'));
-    expect((await formRevisionDownload('portal', id)).status).toBe(404);
-    expect(h.logWarn).toHaveBeenCalledWith(
-      expect.objectContaining({ err: 'connect ECONNREFUSED' }),
-      'form-revision-download: Fassung nicht lesbar',
+    const response = await formRevisionDownload('portal', id);
+    expect(response.status).toBe(503);
+    await expect(response.json()).resolves.toMatchObject({
+      error: 'storage_unavailable',
+      message: 'Die Datei ist derzeit nicht abrufbar. Bitte versuchen Sie es später erneut.',
+    });
+    expect(h.logError).toHaveBeenCalledWith(
+      expect.objectContaining({ revisionFileId: id, err: 'connect ECONNREFUSED' }),
+      'Objektspeicher: Datei nicht lesbar',
     );
 
-    h.logWarn.mockClear();
+    h.logError.mockClear();
     h.guard.mockResolvedValueOnce({ ok: false });
     expect((await formRevisionDownload('portal', id)).status).toBe(404);
+    expect(h.logError).not.toHaveBeenCalled();
     expect(h.logWarn).not.toHaveBeenCalled();
   });
   it.each(['unshared', 'deleted', 'quarantined'])(

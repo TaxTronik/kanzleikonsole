@@ -8,17 +8,21 @@
 
 import { redirect } from 'next/navigation';
 import { Bell, BellOff } from 'lucide-react';
+import { loginPath } from '@/server/auth/login-path';
 import { portalAuth } from '@/server/auth/portal';
 import { readInstanzName } from '@/server/settings/instanz-name';
 import { withTenantContext } from '@taxtronik/db';
 import { countGranted, countRevocableGranted, parseConsent } from '@/server/privacy/consent';
+import { portalPage } from '@/components/portal-page';
 import { revokeOwnConsentAction, saveNotificationSettingAction } from './actions';
 import { AccessibleDisplaySettings } from '@/components/accessible-display';
 import { ActionForm } from '@/components/action-form';
+import { ShownClientField } from '@/components/shown-client';
+import { SHOWN_CONTACT_FIELD } from '@/lib/shown-client';
 
-export default async function PortalSettingsPage() {
+async function PortalSettingsPage() {
   const session = await portalAuth();
-  if (!session?.user) redirect('/portal/login');
+  if (!session?.user) redirect(await loginPath('portal'));
   const { tenantId, contactId } = session.user;
   const instanzName = await readInstanzName({
     tenantId,
@@ -42,7 +46,7 @@ export default async function PortalSettingsPage() {
       return { contact, consent };
     },
   );
-  if (!data) redirect('/portal/login');
+  if (!data) redirect(await loginPath('portal'));
   const { contact, consent } = data;
   const currentConsent = consent ? parseConsent(consent.consents) : null;
   const activeConsentCount = currentConsent ? countGranted(currentConsent) : 0;
@@ -71,7 +75,13 @@ export default async function PortalSettingsPage() {
           Wenn ausgeschaltet, erhalten Sie keine Mails mehr für neue Anforderungen, Erinnerungen
           oder Bescheid-Eingänge. Alle Inhalte bleiben weiterhin im Portal sichtbar.
         </p>
-        <ActionForm action={saveNotificationSettingAction} errorDisplay="inline">
+        <ActionForm
+          action={saveNotificationSettingAction}
+          afterSuccess="keep"
+          errorDisplay="inline"
+        >
+          <ShownClientField />
+          <input type="hidden" name={SHOWN_CONTACT_FIELD} value={contactId} />
           <div className="flex flex-wrap items-center justify-between gap-3">
             <label className="flex items-center gap-3 text-sm">
               <input
@@ -101,6 +111,8 @@ export default async function PortalSettingsPage() {
         </p>
         {canSelfRevoke && (
           <ActionForm action={revokeOwnConsentAction} errorDisplay="inline">
+            <ShownClientField />
+            <input type="hidden" name={SHOWN_CONTACT_FIELD} value={contactId} />
             <button
               type="submit"
               className="btn-secondary text-red-700 border-red-300 hover:bg-red-50"
@@ -119,3 +131,5 @@ export default async function PortalSettingsPage() {
     </div>
   );
 }
+
+export default portalPage(PortalSettingsPage);

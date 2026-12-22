@@ -1,7 +1,7 @@
 'use client';
 
 import { ChevronDown, ExternalLink, Trash2 } from 'lucide-react';
-import { useActionState, useEffect, useReducer, useState, useTransition } from 'react';
+import { useEffect, useReducer, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import type { N8nEventCatalogEntry } from '@taxtronik/n8n-shared';
 import type { N8nSetupStatus } from '@/server/n8n/status';
@@ -25,6 +25,7 @@ import { useConfirmedAction } from './use-confirmed-action';
 import {
   discoveredRouteCanBeSaved,
   isExplicitConnectionActive,
+  routeReady,
   selectedDiscoveredRouteKey,
 } from './n8n-form-state';
 import {
@@ -39,6 +40,8 @@ import { N8nConnectionSection } from './n8n-connection-section';
 import { N8nCallbackCredentialsSection } from './n8n-callback-credentials-section';
 import { N8nWorkflowsSection } from './n8n-workflows-section';
 import type { BundledWorkflowSummary, N8nBrowserConfig } from './n8n-form-types';
+import { useServerActionState } from '@/components/action-form';
+import { callAction } from '@/lib/call-action';
 
 export type { N8nBrowserConfig } from './n8n-form-types';
 export { discoveredRouteDraft } from './n8n-form-state';
@@ -106,34 +109,34 @@ function n8nSetupProgress(
   const deliberatelyDisabled = Boolean(
     initial.connectionId && initial.routingMode === 'DISABLED' && !initial.enabled,
   );
-  const verifiedActiveRoutes = status.endpoints.filter(
-    (endpoint) => endpoint.enabled && endpoint.verificationOk === true,
-  ).length;
+  const readyRoutes = status.endpoints.filter(routeReady).length;
   // Fünf Stufen, 1:1 auf die Stage-Karten darunter abgebildet (vorher:
   // 4 Pillen vs. 5 nummerierte Sektionen mit verschobener Zuordnung).
   const workflowsReady =
-    status.endpoints.some((endpoint) => endpoint.workflowId) || verifiedActiveRoutes > 0;
+    status.endpoints.some((endpoint) => endpoint.workflowId) || readyRoutes > 0;
+  const secretUnreadable = Boolean(initial.signingSecretUnreadable || initial.apiKeyUnreadable);
   const setupSteps = [
-    { label: 'Verbinden', done: Boolean(initial.connectionId) },
+    // Ein nicht lesbares Geheimnis hält die Stufe samt Hinweis offen.
+    { label: 'Verbinden', done: Boolean(initial.connectionId) && !secretUnreadable },
     {
       label: 'Rückkanal',
       done: deliberatelyDisabled || initial.hasSigningSecret || callbackConfigured,
     },
     { label: 'Workflows', done: deliberatelyDisabled || workflowsReady },
-    { label: 'Routen', done: deliberatelyDisabled || verifiedActiveRoutes > 0 },
+    { label: 'Routen', done: deliberatelyDisabled || readyRoutes > 0 },
     {
       label: 'Betrieb',
       done:
         deliberatelyDisabled ||
         (initial.enabled &&
           initial.routingMode === 'EXPLICIT' &&
-          verifiedActiveRoutes > 0 &&
+          readyRoutes > 0 &&
           status.deliveryCounts.pending === 0 &&
           status.deliveryCounts.failed === 0 &&
           status.deliveryCounts.unrouted === 0),
     },
   ];
-  return { setupSteps, workflowsReady, verifiedActiveRoutes };
+  return { setupSteps, workflowsReady, readyRoutes };
 }
 
 export function N8nForm({ initial, status, events, bundledWorkflows }: Props) {
@@ -144,16 +147,13 @@ export function N8nForm({ initial, status, events, bundledWorkflows }: Props) {
     createN8nConnectionState,
   );
   const { uiBaseUrl, callbackBaseUrl, apiBaseUrl } = connection;
-  const [saveState, saveAction, saving] = useActionState<ActionResult | null, FormData>(
-    saveN8nAction,
-    null,
-  );
+  const [saveState, saveAction, saving] = useServerActionState(saveN8nAction);
   const [busy, startTransition] = useTransition();
   const [apiResult, setApiResult] = useState<ActionResult | null>(null);
 
   useEffect(() => {
     if (saveState?.ok) {
-      dispatchConnection({ type: 'saved' });
+      dispatchConnection({ type: 'saved', revision: saveState.revision });
       router.refresh();
     }
   }, [router, saveState]);
@@ -173,7 +173,7 @@ export function N8nForm({ initial, status, events, bundledWorkflows }: Props) {
   const apiInstanceChanged = Boolean(
     initial.hasApiKey && initialApiOrigin !== '' && urlOrigin(apiBaseUrl) !== initialApiOrigin,
   );
-  const { setupSteps, workflowsReady, verifiedActiveRoutes } = n8nSetupProgress(
+  const { setupSteps, workflowsReady, readyRoutes } = n8nSetupProgress(
     initial,
     status,
     callback.callbackConfigured,
@@ -196,15 +196,19 @@ export function N8nForm({ initial, status, events, bundledWorkflows }: Props) {
   function testApi() {
     setApiResult(null);
     startTransition(async () =>
-      setApiResult(await testN8nApiAction(null, n8nConnectionFormData(connection))),
+      setApiResult(
+        await callAction(() => testN8nApiAction(null, n8nConnectionFormData(connection))),
+      ),
     );
   }
 
   function generateSecret() {
     startTransition(async () => {
-      const result = await generateSigningSecretAction();
+      const result = await callAction(() => generateSigningSecretAction());
       if (result.ok && result.secret) {
         dispatchConnection({ type: 'generated-signing-secret', secret: result.secret });
+      } else {
+        setApiResult(result);
       }
     });
   }
@@ -213,7 +217,11 @@ export function N8nForm({ initial, status, events, bundledWorkflows }: Props) {
     startTransition,
     confirmation: 'n8n deaktivieren und alle Credentials sowie Routen entfernen?',
     action: () => resetN8nAction(),
-    onResult: () => window.location.reload(),
+    onPending: () => setApiResult(null),
+    onResult: (result) => {
+      if (result.ok) window.location.reload();
+      else setApiResult(result);
+    },
   });
 
   return (
@@ -348,8 +356,8 @@ export function N8nForm({ initial, status, events, bundledWorkflows }: Props) {
         title="Routen — Events an Workflows"
         sub="Ein Event darf mehrere Workflows beliefern; ein Workflow darf mehrere Events abonnieren."
         badge={
-          verifiedActiveRoutes > 0 ? (
-            <span className="badge badge-green">{verifiedActiveRoutes} aktiv</span>
+          readyRoutes > 0 ? (
+            <span className="badge badge-green">{readyRoutes} aktiv</span>
           ) : (
             <span className="badge badge-gray">Keine aktive</span>
           )

@@ -12,12 +12,11 @@ import { staffAuth } from '@/server/auth/staff';
 import { accessibleClientsWhereFor } from '@/server/auth/rbac';
 import { optionalClientAccessFilter } from '@/server/auth/client-access-filter';
 import { withTenantContext } from '@taxtronik/db';
-import {
-  MAX_UPLOAD_BYTES,
-  sanitizeFilenameForHeader,
-  streamVerifiedObject,
-} from '@taxtronik/storage';
-import { filenameWithExtension } from '@/server/storage/preview-mime';
+import { documentVersionMime } from '@taxtronik/db/document-version-mime';
+import { MAX_UPLOAD_BYTES, streamVerifiedObject } from '@taxtronik/storage';
+import { attachmentDisposition, filenameWithExtension } from '@/server/storage/preview-mime';
+import { storageFailureResponse } from '@/server/storage/storage-failure';
+import { berlinYmd } from '@/lib/fmt';
 import {
   acquireZipStreamSlot,
   createZipEntryPathAllocator,
@@ -81,6 +80,7 @@ export async function GET(req: NextRequest) {
             storageBucket: true,
             storageKey: true,
             storageVersionId: true,
+            mimeType: true,
             sizeBytes: true,
             sha256: true,
             scanStatus: true,
@@ -193,18 +193,7 @@ export async function GET(req: NextRequest) {
     const d = usableLoose[0]!;
     const v = d.versions[0]!;
     await recordDownloadAudit('file', [d.id]);
-    // R-05: Größe und SHA-256 der gebundenen Fassung werden beim Streamen
-    // geprüft; eine Abweichung bricht die Antwort ab (wie der Einzel-Download).
-    const obj = await streamVerifiedObject(storedObjectRef(v), storedObjectIntegrity(v));
-    const headers: Record<string, string> = {
-      'content-type': d.mimeType || 'application/octet-stream',
-      'content-disposition': `attachment; filename="${sanitizeFilenameForHeader(
-        filenameWithExtension(d.title, d.mimeType),
-      )}"`,
-      'cache-control': 'private, no-store',
-    };
-    if (obj.contentLength !== null) headers['content-length'] = String(obj.contentLength);
-    return new NextResponse(obj.body, { status: 200, headers });
+    return singleFileResponse(d.id, d.title, documentVersionMime(d, v), v);
   }
 
   // DoS-Mitigation: Gesamt-Größe AUS DER DB summieren und cappen, BEVOR auch nur
@@ -254,7 +243,10 @@ export async function GET(req: NextRequest) {
       ...usableLoose.map((doc) => ({ prefix: '', doc })),
       ...usableFolder.map((x) => ({ prefix: x.path, doc: x.doc })),
     ].map(({ prefix, doc }) => ({
-      name: allocatePath(prefix, filenameWithExtension(doc.title, doc.mimeType)),
+      name: allocatePath(
+        prefix,
+        filenameWithExtension(doc.title, documentVersionMime(doc, doc.versions[0])),
+      ),
       version: doc.versions[0]!,
     }));
     const body = createZipStream(storedObjectEntries(objects), {
@@ -264,7 +256,7 @@ export async function GET(req: NextRequest) {
       maxSourceBytes: ZIP_MAX_TOTAL_BYTES,
     });
 
-    const stamp = new Date().toISOString().slice(0, 10);
+    const stamp = berlinYmd(new Date());
     // Ohne content-length: die Archivgröße steht erst nach dem Streamen fest.
     return new NextResponse(body, {
       status: 200,
@@ -278,6 +270,30 @@ export async function GET(req: NextRequest) {
     releaseZipSlot();
     throw e;
   }
+}
+
+/** Eine Datei unverpackt; ist der Speicher gestört, eine feste 503. */
+async function singleFileResponse(
+  documentId: string,
+  title: string,
+  mimeType: string,
+  version: StoredVersion,
+): Promise<NextResponse> {
+  let obj: Awaited<ReturnType<typeof streamVerifiedObject>>;
+  try {
+    // R-05: Größe und SHA-256 der gebundenen Fassung werden beim Streamen
+    // geprüft; eine Abweichung bricht die Antwort ab (wie der Einzel-Download).
+    obj = await streamVerifiedObject(storedObjectRef(version), storedObjectIntegrity(version));
+  } catch (error) {
+    return storageFailureResponse(error, { component: 'document-download', documentId });
+  }
+  const headers: Record<string, string> = {
+    'content-type': mimeType || 'application/octet-stream',
+    'content-disposition': attachmentDisposition(title, mimeType),
+    'cache-control': 'private, no-store',
+  };
+  if (obj.contentLength !== null) headers['content-length'] = String(obj.contentLength);
+  return new NextResponse(obj.body, { status: 200, headers });
 }
 
 interface StoredVersion {

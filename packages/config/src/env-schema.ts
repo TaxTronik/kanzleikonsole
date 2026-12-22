@@ -5,7 +5,7 @@
 // Gesamtschema; der Worker brauchte dadurch Web-Pflichtwerte wie NEXTAUTH_URL.
 // Hier stehen die Teile (Core, DB, Restore-Drill, Redis, Secrets, Portal-Links,
 // Web-Auth, WebAuthn, S3, ClamAV, SMTP, n8n, Risk-Layer, TCMS, fibu, ELSTER, TSA,
-// Lizenz, Update), ihre Produktions-Prüfungen und die Prozessprofile. Das Web-Profil
+// Audit-Archiv, Lizenz, Update), ihre Produktions-Prüfungen und die Prozessprofile. Das Web-Profil
 // umfasst alle Teile und prüft in derselben Reihenfolge mit denselben Meldungen
 // wie zuvor; Schemafehler listet die Konsole nach Teilen geordnet. Prüfungen,
 // die nur ein Prozess braucht, nennen ihre Profile (Restore-Drill: Worker).
@@ -475,7 +475,7 @@ function fibuGeheimnis(
 const ELSTER = {
   // Netzinterner HTTP-Dienst, der die native ERiC-Bibliothek kapselt (eigener
   // Debian-Container; Repo taxtronik-eric-bridge). Beide Werte optional:
-  // ohne Deployment bleibt das ELSTER-Modul inaktiv (elsterConfig === null →
+  // ohne Deployment bleibt das ELSTER-Modul inaktiv (getElsterConfig() → null,
   // der Client wirft ElsterNotConfiguredError). Die Hersteller-ID ist KEIN
   // App-ENV — sie ist ausschließlich Konfiguration der Bridge selbst.
   ELSTER_BRIDGE_URL: z.preprocess(blankAsUndefined, z.string().url().optional()),
@@ -493,6 +493,22 @@ const TSA = {
   // Deploy-Default: GlobalSign. Leer ist nur fuer Dev/Test als lokaler
   // Self-Timestamp gedacht; Settings blockieren Self-Timestamp in Production.
   TIMESTAMP_AUTHORITY_URL: z.preprocess(blankAsUndefined, z.string().url().optional()),
+};
+
+// AUDIT-ARCHIVE-001: Segmentierung des Worker-Jobs audit-rotate. Leer = Vorgabe.
+// Das Mindestalter liegt bei einem Tag, damit kein Segment abschließt, während
+// Einträge mit kleinerer id noch in offenen Transaktionen stehen. HARD wird
+// angenommen, aber wie SOFT behandelt (RF-13, apps/worker/src/jobs/audit-rotate.ts).
+const AUDIT_ARCHIVE = {
+  AUDIT_ARCHIVE_BATCH: z.preprocess(
+    blankOrMissing,
+    z.coerce.number().int().min(1).max(50_000).default(5000),
+  ),
+  AUDIT_ARCHIVE_MIN_AGE_DAYS: z.preprocess(
+    blankOrMissing,
+    z.coerce.number().int().min(1).max(3650).default(90),
+  ),
+  AUDIT_ARCHIVE_MODE: z.preprocess(blankOrMissing, z.enum(['SOFT', 'HARD']).default('SOFT')),
 };
 
 const LICENSE = {
@@ -524,6 +540,7 @@ export const ENV_PARTS = {
   fibu: FIBU,
   elster: ELSTER,
   tsa: TSA,
+  auditArchive: AUDIT_ARCHIVE,
   license: LICENSE,
   update: UPDATE,
 } as const;
@@ -556,6 +573,7 @@ export const ENV_PROFILES = {
     'fibu',
     'elster',
     'tsa',
+    'auditArchive',
     'license',
     'update',
   ],
@@ -580,6 +598,7 @@ export const ENV_PROFILES = {
     'tcms',
     'fibu',
     'tsa',
+    'auditArchive',
     'update',
   ],
   /** `pnpm secret-box:rewrap` (packages/db): Secret-Box-Schlüssel. */
@@ -615,6 +634,7 @@ const PROFILE_SCHEMAS = {
     ...FIBU,
     ...ELSTER,
     ...TSA,
+    ...AUDIT_ARCHIVE,
     ...LICENSE,
     ...UPDATE,
   }),
@@ -634,6 +654,7 @@ const PROFILE_SCHEMAS = {
     ...TCMS,
     ...FIBU,
     ...TSA,
+    ...AUDIT_ARCHIVE,
     ...UPDATE,
   }),
   'cli-secret-box': z.object({ ...CORE, ...SECRETS }),
@@ -918,8 +939,8 @@ const CHECKS: readonly Check[] = [
   },
   {
     // Gleiches Fail-Fast-Pairing wie Risk-Layer: sonst würde ELSTER_BRIDGE_URL
-    // ohne Token still zu elsterConfig=null führen (Modul verschwindet aus der
-    // UI, ohne dass beim Boot ein Fehler sichtbar wird).
+    // ohne Token still zu getElsterConfig() → null führen (Modul verschwindet aus
+    // der UI, ohne dass beim Boot ein Fehler sichtbar wird).
     part: 'elster',
     run(data) {
       if (str(data, 'ELSTER_BRIDGE_URL') && !str(data, 'ELSTER_BRIDGE_TOKEN')) {
@@ -1135,7 +1156,7 @@ export function riskLayerConfigOf(data: {
     : null;
 }
 
-export function elsterConfigOf(data: {
+function elsterConfigOf(data: {
   ELSTER_BRIDGE_URL?: string;
   ELSTER_BRIDGE_TOKEN?: string;
 }): ElsterConfig | null {

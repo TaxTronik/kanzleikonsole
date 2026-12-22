@@ -46,6 +46,7 @@ vi.mock('@/server/tcms/seite', () => ({
 }));
 
 import { DEMO, tcmsFixtures } from '@/__tests__/tcms-fixtures';
+import { tippe } from '@/components/ui/__tests__/tippen';
 import { renderServer } from '@/__tests__/render-helpers';
 import { erwarteIsoliert, markiert } from '@/__tests__/tcms-isolation';
 import { ENDPUNKTE } from '@taxtronik/tcms-contract';
@@ -210,6 +211,46 @@ describe('Einrichtungsassistent', () => {
     const n = within(profil).getAllByRole('combobox', { name: /^Lager \d+: Land$/ }).length;
     const beginn = within(profil).getByLabelText(`Lager ${n}: Beginn`) as HTMLInputElement;
     expect(beginn.value).toBe('2027-03');
+  });
+
+  // Vollprüfung 2026-12-21 (H10): `type="number"` las „1.500“ als 1,5.
+  it.each<[string, number, number]>([
+    ['1.500', 1500, 1500],
+    ['2.500,00', 2500, 2500],
+    ['2500,00', 2500, 2500],
+    ['12,50', 12.5, 12],
+  ])('Beträge: „%s“ geht als %s in Profil und Ziele', async (text, umsatz, grenze) => {
+    const daten = (container: HTMLElement) =>
+      JSON.parse(container.querySelector<HTMLInputElement>('input[name="daten"]')!.value);
+    const feld = (label: string) => screen.getAllByLabelText<HTMLInputElement>(label)[0]!;
+
+    antwort();
+    const profil = await rendern({ schritt: '2' });
+    for (const label of [
+      'Vorjahresumsatz',
+      'EU-Fernverkäufe Vorjahr',
+      'EU-Fernverkäufe laufendes Jahr',
+    ]) {
+      tippe(feld(label), text);
+      expect(feld(label).value).toBe(text);
+    }
+    expect(daten(profil.container).profil.p10).toEqual({
+      vorjahresumsatzEur: umsatz,
+      euFernverkaeufeVorjahrEur: umsatz,
+      euFernverkaeufeLfdEur: umsatz,
+    });
+    profil.unmount();
+
+    // Die Wesentlichkeitsgrenze kennt laut Vertrag nur volle Euro.
+    const ziele = await rendern({ schritt: '3' });
+    tippe(feld('Wesentlichkeitsgrenze (€)'), text);
+    if (Number.isInteger(umsatz)) {
+      expect(feld('Wesentlichkeitsgrenze (€)').validity.valid).toBe(true);
+      expect(daten(ziele.container).ziele[0].wesentlichkeitEur).toBe(grenze);
+    } else {
+      expect(feld('Wesentlichkeitsgrenze (€)').validity.valid).toBe(false);
+      expect(screen.getByText('Bitte keine Nachkommastellen angeben.')).toBeTruthy();
+    }
   });
 
   it('zeigt die offenen Punkte des Dienstes zum geöffneten Schritt', async () => {

@@ -1,14 +1,17 @@
 import { redirect } from 'next/navigation';
+import { loginPath } from '@/server/auth/login-path';
 import { portalAuth } from '@/server/auth/portal';
 import { readInstanzName } from '@/server/settings/instanz-name';
 import { requireModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
 import { readPortalFeatures } from '@/server/settings/portal-features';
+import { BWA_PERIOD_ORDER } from '@/server/bwa/period';
+import { portalPage } from '@/components/portal-page';
 import { BwaDashboard } from '@/components/bwa/bwa-dashboard';
 
-export default async function PortalBwaPage() {
+async function PortalBwaPage() {
   const session = await portalAuth();
-  if (!session?.user) redirect('/portal/login');
+  if (!session?.user) redirect(await loginPath('portal'));
   await requireModulePage('portal', 'bwa');
 
   const { tenantId, contactId, clientId } = session.user;
@@ -30,7 +33,7 @@ export default async function PortalBwaPage() {
       const [periods, plans] = await Promise.all([
         tx.bwaPeriod.findMany({
           where: { clientId },
-          orderBy: [{ periodType: 'asc' }, { fromDate: 'desc' }],
+          orderBy: BWA_PERIOD_ORDER,
           include: { positions: true },
         }),
         tx.bwaPlan.findMany({
@@ -78,3 +81,5 @@ export default async function PortalBwaPage() {
     </div>
   );
 }
+
+export default portalPage(PortalBwaPage);

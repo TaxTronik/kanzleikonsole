@@ -28,9 +28,6 @@ const tx = {
     groupBy: vi.fn(),
     count: vi.fn(),
   },
-  timeEntry: {
-    aggregate: vi.fn(),
-  },
   invoice: {
     groupBy: vi.fn(),
     aggregate: vi.fn(),
@@ -43,7 +40,6 @@ describe('reports billing access', () => {
     vi.clearAllMocks();
     vi.mocked(tx.request.groupBy).mockResolvedValue([]);
     vi.mocked(tx.request.count).mockResolvedValue(0);
-    vi.mocked(tx.timeEntry.aggregate).mockResolvedValue({ _count: { _all: 0 } } as never);
     vi.mocked(tx.invoice.groupBy).mockResolvedValue([]);
     vi.mocked(tx.invoice.aggregate).mockResolvedValue({
       _sum: { totalAmount: null, netAmount: null },

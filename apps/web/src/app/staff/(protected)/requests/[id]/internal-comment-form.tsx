@@ -3,6 +3,7 @@
 import { useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { addRequestInternalCommentAction } from '../../clients/[id]/requests/actions';
+import { callAction } from '@/lib/call-action';
 
 export function InternalCommentForm({ requestId }: { requestId: string }) {
   const router = useRouter();
@@ -19,7 +20,7 @@ export function InternalCommentForm({ requestId }: { requestId: string }) {
         const data = new FormData(event.currentTarget);
         setError(null);
         startTransition(async () => {
-          const result = await addRequestInternalCommentAction(data);
+          const result = await callAction(() => addRequestInternalCommentAction(data));
           if (!result.ok) {
             setError(result.error ?? 'Interner Kommentar konnte nicht gespeichert werden.');
             return;

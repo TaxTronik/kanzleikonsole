@@ -45,8 +45,11 @@ code_refs:
   - packages/tax/src/kalender.ts
   - packages/tax/src/materialize.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/tax-schedule/tax-schedule-form.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/tax-schedule/actions.ts
+  - apps/web/src/server/tax-deadlines/umplanung.ts
 test_refs:
   - packages/tax/src/__tests__/engine.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/tax-schedule/__tests__/actions-db.test.ts
 feature_refs:
   - docs/anwenderdoku/kalender-fristen-bescheide.md
 related_rules:
@@ -124,6 +127,10 @@ Mandant. Der Generator bestimmt den Termin aus dem Besteuerungsjahr und dem
 Tenant-Kalender. Die Konfigurationsseite benennt Fälle, für die die Kanzlei
 einen individuellen Kontrolltermin ermitteln muss.
 
+Wird **Beraten** umgeschaltet, rechnet TaxTronik die offenen Kontrolltermine auf
+die andere Spalte der Tabelle um. Ist der neue Termin schon verstrichen, bleibt
+er als überfällig stehen. Einzelheiten beschreibt `TAX-DEADLINE-AUTOREQUEST-001`.
+
 ## Bekannte Abweichungen und Grenzen
 
 Der bisherige Code wandte für beratene Fälle 2019 die reguläre Februarfrist
@@ -147,3 +154,5 @@ in diesem Entwurf ungeprüft.
 Erklärungsarten im Jahr 2019, den Übergang zur Regelfrist, regionale
 Feiertage, den 29. Februar im Schaltjahr und die Zuordnung zum
 Besteuerungsjahr. Die Prüfdaten für 2019 verweisen auf Art. 97 § 36 EGAO.
+`actions-db.test.ts` belegt das Umschalten von „Beraten“ bei einer Erklärung für
+2025: vom 1. März 2027 auf den 31. Juli 2026 und zurück.

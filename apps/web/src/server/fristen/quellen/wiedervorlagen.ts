@@ -2,7 +2,7 @@
 
 import type { Prisma } from '@prisma/client';
 import { clientAccessFilter } from '@/server/auth/client-access-filter';
-import { type KontrollbuchQuelle, seitenAbfrage } from './typen';
+import { type KontrollbuchQuelle, seitenAbfrage, zaehlwerte } from './typen';
 
 const SELECT = {
   id: true,
@@ -71,8 +71,18 @@ export const wiedervorlagen: KontrollbuchQuelle<Row, Prisma.ClientReminderWhereI
       ),
       select: SELECT,
     }),
-  count: (tx, where, faellig) =>
-    tx.clientReminder.count({ where: faellig ? { AND: [where, { dueDate: faellig }] } : where }),
+  count: (tx, where) => tx.clientReminder.count({ where }),
+  async zaehleOffene(tx, where, heute) {
+    const gruppen = await tx.clientReminder.groupBy({
+      by: ['dueDate'],
+      where,
+      _count: { _all: true },
+    });
+    return zaehlwerte(
+      gruppen.map((g) => ({ faellig: g.dueDate, anzahl: g._count._all })),
+      heute,
+    );
+  },
   bezug: (w) => ({
     clientId: w.clientId,
     staffIds: [...w.assignees.map((a) => a.staffId), w.doneByStaff],

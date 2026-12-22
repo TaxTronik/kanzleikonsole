@@ -13,16 +13,17 @@ import {
   markNotificationReadByIdAction,
 } from '@/server/notifications/actions';
 import type { NotificationItem } from './notifications-bell-model';
+import { callAction } from '@/lib/call-action';
 
 /** Einen Eintrag serverseitig als gelesen markieren; `true` nur bei Bestätigung. */
 export async function confirmRead(id: string): Promise<boolean> {
-  const result = await markNotificationReadByIdAction({ id });
+  const result = await callAction(() => markNotificationReadByIdAction({ id }));
   return result.ok;
 }
 
 /** Alle Einträge serverseitig als gelesen markieren; `true` nur bei Bestätigung. */
 export async function confirmAllRead(): Promise<boolean> {
-  const result = await markAllNotificationsReadAction(null, new FormData());
+  const result = await callAction(() => markAllNotificationsReadAction(null, new FormData()));
   return result.ok;
 }
 

@@ -351,6 +351,13 @@ describe('GWG-OCR-ASSIST-001 Ausstellungsdatum mit zweistelliger Jahreszahl', ()
     expect(completeIssueYear('31.02.24', now)).toBeUndefined();
   });
 
+  it('zählt den heutigen Tag nach Berliner Kalender', () => {
+    // 23. Oktober 2026, 00:30 Uhr in Berlin; in UTC noch der 22. Oktober.
+    const nachMitternacht = new Date('2026-10-22T22:30:00Z');
+    expect(completeIssueYear('23.10.26', nachMitternacht)).toBe('2026-10-23');
+    expect(completeIssueYear('22.10.16', nachMitternacht)).toBeUndefined();
+  });
+
   it('lässt ohne eindeutiges Jahr den Hinweis stehen und schlägt nichts vor', () => {
     const later = parseGermanIdentityText(SPECIMEN_BACK, new Date('2035-01-01T12:00:00Z'));
     expect(later.fields.idIssueDate).toBeUndefined();

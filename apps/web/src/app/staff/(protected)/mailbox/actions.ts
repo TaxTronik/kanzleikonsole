@@ -20,11 +20,20 @@ import {
   type ActionResult,
   type StaffCtx,
 } from '@/server/actions/staff-action';
-import { formFlag, parseFormData, validationFailure } from '@/server/actions/form-data';
-import { assertClientAccessTx } from '@/server/auth/rbac';
+import {
+  formEntries,
+  formFlag,
+  parseFormData,
+  validationFailure,
+} from '@/server/actions/form-data';
+import { assertClientAccessTx, toActionError } from '@/server/auth/rbac';
 import { readBooleanTenantModules } from '@taxtronik/db/tenant-modules';
-import { persistResumableDocumentUpload } from '@/server/documents/resumable-upload';
+import {
+  persistResumableDocumentUpload,
+  ResumableDocumentUploadError,
+} from '@/server/documents/resumable-upload';
 import { carrierClassification } from '@/server/storage/document-type';
+import { storageReadError } from '@/server/storage/storage-failure';
 import type { DocumentClassification } from '@prisma/client';
 import { audit } from '@/server/actions/audit';
 
@@ -55,7 +64,7 @@ export async function saveMailbox(
           entraTenantId: z.union([z.uuid(), z.literal('')]),
           entraClientId: z.union([z.uuid(), z.literal('')]),
         })
-        .safeParse(Object.fromEntries(form));
+        .safeParse(formEntries(form));
       return parsed.success
         ? { ok: true, data: parsed.data }
         : validationFailure(parsed.error.issues);
@@ -130,6 +139,53 @@ export async function setMailboxEnabled(
     revalidate: '/staff/mailbox',
   });
 }
+/**
+ * MAIL-INBOX-001: Ersetzt Passwort bzw. Client-Secret eines bestehenden Profils.
+ * Abrufstand und Empfangsnachweise bleiben erhalten; ob abgerufen wird, ändert
+ * sich nicht – nach einer abgelehnten Anmeldung aktiviert die Administration
+ * den pausierten Abruf selbst wieder.
+ */
+export async function replaceMailboxSecret(
+  _prev: ActionResult | null,
+  form: FormData,
+): Promise<ActionResult> {
+  return staffAction({
+    guard: { requireAdmin: true, module: 'smartMailbox' },
+    parse: () =>
+      parseFormData(
+        z.object({
+          id: z.uuid('Ungültige Postfach-ID.'),
+          secret: z.string().min(1, 'Bitte die neuen Zugangsdaten eingeben.').max(5000),
+        }),
+        form,
+        { absentAsNull: true },
+      ),
+    run: async (g, { id, secret }) => {
+      await withTenantContext(g.ctx, async (tx) => {
+        const account = await tx.inboundMailbox.findFirst({ where: { id, tenantId: g.tenantId } });
+        if (!account) throw new ActionError('Postfach nicht gefunden.');
+        await tx.inboundMailbox.update({
+          where: { id },
+          data: {
+            secretEnc: encryptSecret(
+              secret,
+              secretSlotContext(SECRET_SLOTS.mailboxSecret, { tenantId: g.tenantId, rowId: id }),
+            ),
+            // Eine geänderte Ordnerkennung behebt ein neues Passwort nicht.
+            ...(account.lastError?.startsWith('UIDVALIDITY_CHANGED') ? {} : { lastError: null }),
+          },
+        });
+        await audit(tx, g, {
+          action: 'mailbox.credentials_replaced',
+          resourceType: 'inbound_mailbox',
+          resourceId: id,
+          after: { provider: account.provider, enabled: account.enabled },
+        });
+      });
+    },
+    revalidate: '/staff/mailbox',
+  });
+}
 export async function connectMicrosoft(
   _prev: ActionResult | null,
   form: FormData,
@@ -190,6 +246,16 @@ async function prepareMicrosoftConnect(g: StaffCtx, id: string): Promise<string>
   );
   return url;
 }
+
+/** DOC-UPLOAD-JOURNAL-001: Ein vorgemerktes Dokument lässt sich mit derselben Zuordnung fortsetzen. */
+function importFailure({ cause, pendingDocumentId }: ResumableDocumentUploadError) {
+  if (cause instanceof ActionError || !pendingDocumentId) return toActionError(cause);
+  return {
+    ok: false as const,
+    error: 'Die Übernahme wurde unterbrochen. Bitte mit derselben Auswahl erneut versuchen.',
+  };
+}
+
 export async function importAttachment(
   _prev: ActionResult | null,
   form: FormData,
@@ -199,12 +265,14 @@ export async function importAttachment(
     parse: () => {
       const parsed = z
         .object({ id: z.uuid(), clientId: z.uuid(), documentTypeId: z.uuid() })
-        .safeParse(Object.fromEntries(form));
+        .safeParse(formEntries(form));
       return parsed.success
         ? { ok: true, data: parsed.data }
         : validationFailure(parsed.error.issues);
     },
     run: (g, input) => archiveAttachment(g, input),
+    onError: (error) =>
+      error instanceof ResumableDocumentUploadError ? importFailure(error) : undefined,
     revalidate: '/staff/mailbox',
   });
 }
@@ -227,7 +295,10 @@ async function readInboundAttachmentBytes(attachment: {
   } catch (error) {
     if (error instanceof StoredObjectError && error.integrityViolation)
       throw new ActionError('Anhang-Prüfsumme stimmt nicht.');
-    throw error;
+    throw storageReadError(error, {
+      component: 'mailbox-attachment',
+      storageKey: attachment.storageKey,
+    });
   }
 }
 
@@ -346,7 +417,10 @@ async function archiveAttachment(
       tier: type.tier,
       classification: type.classificationKey ?? undefined,
       expectedMime: attachment.mimeType,
-      retentionYears: type.retentionYears ?? undefined,
+      // Nur GoBD kennt individuelle Jahre (DOC-RETENTION-CLASS-001).
+      ...(type.tier === 'GOBD' && type.retentionYears
+        ? { retentionYears: type.retentionYears }
+        : {}),
     },
     readBytes: () => readInboundAttachmentBytes(attachment),
     guardMutationTx: guardImportTx,

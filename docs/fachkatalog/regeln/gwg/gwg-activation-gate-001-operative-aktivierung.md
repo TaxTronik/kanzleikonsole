@@ -48,10 +48,14 @@ code_refs:
   - packages/db/prisma/migrations/20260801004300_gwg_identity_subjects_and_document_sets/migration.sql
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/actions.ts
   - apps/web/src/server/gwg/check-decisions.ts
+  - apps/web/src/server/gwg/verification.ts
+  - packages/db/prisma/migrations/20261222112000_gwg_confirmed_identity_parity/migration.sql
+  - packages/db/prisma/sql/functions/app.gwg_check_has_confirmed_identity(uuid).sql
 test_refs:
   - packages/db/src/__tests__/gwg-allow-active.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/actions.test.ts
   - apps/web/src/server/gwg/__tests__/services-db.test.ts
+  - apps/web/src/server/gwg/__tests__/freigabe-gleichstand-db.test.ts
 feature_refs:
   - FEATURES.md
   - docs/compliance/gwg.md
@@ -159,6 +163,14 @@ Reviewstands. Erst danach setzt sie den Check auf `VERIFIED` und aktiviert den
 Mandanten. Datenbankfunktionen prüfen zusätzlich Status, Gültigkeit,
 Vernichtungsstatus, Rechtsträgerdaten und bestätigte Identitätszuordnung.
 
+Beim Identitätsnachweis urteilen Anwendung und Datenbank gleich, damit ein
+vollständig gemeldeter Snapshot nicht erst an der Datenbank scheitert: Es zählt der
+bestätigte, nicht abgelöste Ausweis der auftretenden Person oder des ausdrücklich
+mit ihr verknüpften wirtschaftlich Berechtigten derselben Prüfung. Der Ablauftag
+gilt in Kanzleizeit bis zum Tagesende. Die Obergrenzen „höchstens zwei Dateien je
+Ausweissatz“ und „ein aktiver Ausweissatz je Person“ misst die Datenbank nur an
+noch nicht freigegebenen Prüfungen.
+
 Weitere Trigger blockieren neue Anforderungen, Rechnungen und Dokumente bei
 inaktiven Mandanten. Für `GWG_EVIDENCE` gibt es nur den beschriebenen
 vorbereitenden Ausnahmeweg. Statusverlust und Ablauf deaktivieren fail-closed.
@@ -169,6 +181,8 @@ Innerhalb des ausdrücklich beschriebenen Produkt-Gates sind keine bekannten
 technischen Abweichungen festgestellt. Die Schranke ist aber keine vollständige
 Umsetzung des § 10 Abs. 9 GwG:
 
+- Risikobewertung, Vollständigkeit der Personendaten, Eigentumsstruktur-Belege und
+  PEP-Abgleich prüft vor der Freigabe nur die Anwendung.
 - Die Ausnahme für bestimmte Rechtsberatungs- und Prozessvertretungstätigkeiten
   wird nicht fallbezogen modelliert.
 - Die Software entscheidet nicht, ob eine konkrete Tätigkeit bereits eine
@@ -194,5 +208,7 @@ Die Migrations-Trigger belegen die Aktivierungsinvariante und die Sperren für
 die drei Kernobjekte. Der Datenbanktest greift Aktivierung ohne Check,
 unvollständige und abgelaufene Snapshots, Statusverlust, direkte Inserts und den
 engen GwG-Uploadweg an. Die Action-Tests belegen den
-Berufsträger-Entscheidungspfad. Diese Nachweise bestätigen nur das
+Berufsträger-Entscheidungspfad. `freigabe-gleichstand-db.test.ts` vergleicht für
+eine gemeinsame Fallliste das Urteil von Anwendung und Datenbank zum
+Identitätsnachweis. Diese Nachweise bestätigen nur das
 Produktverhalten, nicht dessen fachliche Freigabe.

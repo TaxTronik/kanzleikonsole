@@ -8,7 +8,11 @@ const h = vi.hoisted(() => ({ redis: null as unknown }));
 vi.mock('@/server/redis', () => ({ getRedis: () => h.redis }));
 vi.mock('@/server/logger', () => ({ log: { warn: vi.fn() } }));
 
-import { advanceGlobalSessionRevocation } from '@taxtronik/crypto';
+import {
+  ADVANCE_REVOCATION,
+  GLOBAL_SESSION_REVOCATION_KEY,
+  SESSION_REVOCATION_TTL_SEC,
+} from '@taxtronik/crypto';
 import { getRevocationTimestamp, isTokenRevoked, revokeAllSessions } from '../revocation';
 import { newSessionIssueTime } from '../session-issued-at';
 
@@ -155,7 +159,10 @@ describe.skipIf(!redisUrl)('ACCESS-TENANT-RLS-001: real Redis revocation orderin
       await isTokenRevoked('staff', loggedOut, first.sessionIssuedAt, first.sessionIssuedAtMs),
     ).toBe(false);
 
-    await advanceGlobalSessionRevocation(redis);
+    // Betreiberkommando: scripts/ops/sessions.sh führt wörtlich dieses Skript aus.
+    await expect(
+      redis.eval(ADVANCE_REVOCATION, 1, GLOBAL_SESSION_REVOCATION_KEY, SESSION_REVOCATION_TTL_SEC),
+    ).resolves.toBe('OK');
     for (const [surface, id, issued] of [
       ['staff', loggedOut, first],
       ['portal', other, second],

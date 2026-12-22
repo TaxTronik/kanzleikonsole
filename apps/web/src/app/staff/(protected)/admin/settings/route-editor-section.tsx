@@ -16,9 +16,9 @@ import { OverflowItem, OverflowMenu, OverflowSeparator } from '@/components/over
 import { Modal } from '@/components/ui/modal';
 import { requiresSeparateTestWebhook, type N8nEventCatalogEntry } from '@taxtronik/n8n-shared';
 import type { N8nEndpointView } from '@/server/n8n/status';
-import type { ActionResult } from './n8n-actions';
+import type { ActionResult, N8nEndpointSwitch } from './n8n-actions';
 import { N8nActionResult } from './n8n-form-result';
-import { EMPTY_ROUTE } from './n8n-form-state';
+import { EMPTY_ROUTE, routeHasProductionTest } from './n8n-form-state';
 import type { RouteDraft } from './n8n-form-types';
 
 export { EMPTY_ROUTE };
@@ -40,10 +40,7 @@ interface RouteEditorSectionProps {
   onEditRoute: (endpoint: N8nEndpointView) => void;
   onDeleteRoute: (endpointId: string) => void;
   onTestRoute: (endpointId: string, useTestUrl: boolean, eventName: string) => void;
-  onToggleRoute: (
-    endpoint: N8nEndpointView,
-    patch: { enabled?: boolean; testMode?: boolean },
-  ) => void;
+  onToggleRoute: (endpoint: N8nEndpointView, change: N8nEndpointSwitch) => void;
 }
 
 function routeEditorPresentation(routeDraft: RouteDraft) {
@@ -218,7 +215,7 @@ export function RouteEditorSection({
                       {endpoint.testMode ? 'Test-Modus aus' : 'Test-Modus an'}
                     </OverflowItem>
                   )}
-                  {endpoint.events.includes('taxtronik.ping') && (
+                  {routeHasProductionTest(endpoint) && (
                     <OverflowItem
                       icon={<Send className="h-3.5 w-3.5" />}
                       disabled={busy || saving}
@@ -350,8 +347,8 @@ export function RouteEditorSection({
                 <span className="mt-1 block text-xs text-muted">
                   Die URL muss <code>/webhook-test/</code> enthalten und funktioniert nur, während
                   der Workflow in n8n auf ein Testereignis wartet. Für Fach-Events ist sie Pflicht,
-                  weil TaxTronik synthetische Fachdaten nie an Produktion sendet. Sie wird nie für
-                  echte Zustellungen genutzt.
+                  weil TaxTronik synthetische Fachdaten nie an Produktion sendet. Echte Zustellungen
+                  gehen nur im Test-Modus dorthin.
                 </span>
               </label>
             </div>
@@ -536,6 +533,15 @@ function RouteState({
     return (
       <span className="inline-flex items-center gap-1 text-[10px] text-emerald-700 dark:text-emerald-400">
         <CheckCircle2 className="h-3 w-3" /> verifiziert
+      </span>
+    );
+  if (!routeHasProductionTest(endpoint))
+    return (
+      <span
+        className="text-[10px] text-muted"
+        title="Ohne taxtronik.ping gibt es keine Prüfung der Produktions-URL. Die Test-URL lässt sich im Menü der Route testen."
+      >
+        aktiv, nur über Test-URL prüfbar
       </span>
     );
   return <span className="text-[10px] text-muted">nicht getestet</span>;

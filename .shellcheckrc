@@ -1,5 +1,6 @@
-# ShellCheck-Konfiguration fuer die Shell-Skripte (CI-Job quality, Schritt
-# "shellcheck": taxtronik, scripts/*.sh, scripts/ops/*.sh, infra/scripts/*.sh).
+# ShellCheck-Konfiguration fuer die Shell-Skripte (CI-Job ops, Schritt
+# "shellcheck"). Dass dort jedes Skript ausser den Tests steht, prueft
+# scripts/tests/testaufrufe-ci.test.mjs.
 #
 # Bewusste Abweichungen stehen grundsaetzlich als begruendete
 # `# shellcheck disable=...`-Direktive direkt an der Fundstelle. So bleibt jede

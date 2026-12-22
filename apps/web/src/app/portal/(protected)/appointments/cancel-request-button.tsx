@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { X } from 'lucide-react';
 import { cancelAppointmentRequestAction } from './actions';
 import { confirmDialog, noticeDialog } from '@/components/ui/modal';
+import { callAction } from '@/lib/call-action';
 
 export function CancelRequestButton({ id }: { id: string }) {
   const router = useRouter();
@@ -20,7 +21,7 @@ export function CancelRequestButton({ id }: { id: string }) {
     )
       return;
     start(async () => {
-      const res = await cancelAppointmentRequestAction({ id });
+      const res = await callAction(() => cancelAppointmentRequestAction({ id }));
       if (!res.ok) {
         await noticeDialog(res.error ?? 'Abbrechen fehlgeschlagen.', {
           title: 'Terminanfrage zurücknehmen',

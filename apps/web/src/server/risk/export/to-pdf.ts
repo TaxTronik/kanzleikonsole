@@ -211,7 +211,7 @@ export async function renderPdf(model: ReportModel): Promise<Buffer> {
     }
 
     cells.forEach((t, i) => {
-      doc.fillColor(i === 0 ? m.herkunftColor : '#222222');
+      doc.fillColor(i === 0 ? m.color : '#222222');
       doc.font(i === 0 ? 'Helvetica-Bold' : 'Helvetica');
       doc.text(t, xs[i]! + pad, y + pad, { width: cols[i]!.width - 2 * pad });
     });

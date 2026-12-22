@@ -51,6 +51,7 @@ const INSTANCE = '22222222-2222-4222-8222-222222222222';
 
 function makeTx() {
   return {
+    $queryRaw: vi.fn(async () => []),
     workflowItem: {
       findUnique: vi.fn(async () => ({
         id: ITEM,
@@ -184,7 +185,11 @@ describe('Workflow-Zuweisungen respektieren die Mandanten-Zugriffspolicy', () =>
     h.filterAccess.mockResolvedValueOnce(new Set([TARGET]));
 
     await expect(
-      setWorkflowMembersAction({ instanceId: INSTANCE, memberIds: [TARGET, SECOND] }),
+      setWorkflowMembersAction({
+        instanceId: INSTANCE,
+        loadedMemberIds: [ACTOR],
+        memberIds: [TARGET, SECOND],
+      }),
     ).resolves.toMatchObject({ ok: false, error: expect.stringMatching(/nicht zugreifen/) });
 
     expect(h.filterAccess).toHaveBeenCalledWith(tx, TENANT, [TARGET, SECOND], CLIENT);

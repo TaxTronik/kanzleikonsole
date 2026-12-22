@@ -56,6 +56,7 @@ describe('rotateN8nCallbackCredential', () => {
       data: {
         callbackTokenHash: createHash('sha256').update(result.token, 'utf8').digest('hex'),
         callbackScopes: ['research:write'],
+        callbackUnsyncedSince: expect.any(Date),
       },
       select: {
         id: true,

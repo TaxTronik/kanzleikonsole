@@ -29,6 +29,7 @@ import {
 } from '@/server/auth/session-cookie';
 // Ebenfalls abhängigkeitsfrei: Format und Vergabe der Request-ID.
 import { REQUEST_ID_HEADER, resolveRequestId } from '@/server/log-request-id';
+import { PORTAL_RETURN_TO_MAX } from '@/lib/return-to';
 
 const STAFF_PATH_PREFIX = '/staff';
 const PORTAL_PATH_PREFIX = '/portal';
@@ -165,7 +166,8 @@ export function proxy(request: NextRequest): NextResponse {
     // Nicht eingeloggt → zur Login-Seite des Surface umleiten.
     const loginUrl = request.nextUrl.clone();
     loginUrl.pathname = surface === 'staff' ? STAFF_LOGIN_PATH : PORTAL_LOGIN_PATH;
-    loginUrl.searchParams.set('returnTo', pathname);
+    loginUrl.search = '';
+    loginUrl.searchParams.set('returnTo', loginReturnTo(request, surface));
     return secureResponse(NextResponse.redirect(loginUrl), security, requestId);
   }
 
@@ -183,6 +185,7 @@ export function proxy(request: NextRequest): NextResponse {
       requestId,
       surface,
       tenantSlug,
+      returnTo: loginReturnTo(request, surface),
     },
     security,
   );
@@ -193,6 +196,25 @@ export function proxy(request: NextRequest): NextResponse {
 // -----------------------------------------------------------------------------
 
 type Surface = 'staff' | 'portal';
+
+/**
+ * Rücksprungziel nach der Anmeldung: Pfad samt Query, weil manche Seiten ohne
+ * ihre Parameter nicht existieren und Filter sonst verloren gehen. Die
+ * Anmeldeseiten prüfen den Wert erneut (nur Pfade der eigenen Oberfläche).
+ */
+function loginReturnTo(request: NextRequest, surface: Surface): string {
+  const { pathname, search, searchParams } = request.nextUrl;
+  let query = search;
+  if (searchParams.has('_rsc')) {
+    // Cache-Parameter der Client-Navigation, kein Teil der Seite.
+    const params = new URLSearchParams(search);
+    params.delete('_rsc');
+    query = params.size > 0 ? `?${params}` : '';
+  }
+  const target = `${pathname}${query}`;
+  // Ein zu langes Ziel wiese das Portal-Anmeldeformular samt E-Mail-Adresse ab.
+  return surface === 'portal' && target.length > PORTAL_RETURN_TO_MAX ? pathname : target;
+}
 
 function sessionCookieBase(surface: Surface): string {
   return surface === 'staff' ? STAFF_SESSION_COOKIE_BASE : PORTAL_SESSION_COOKIE_BASE;
@@ -272,6 +294,8 @@ interface DecorationContext {
   requestId: string;
   surface?: Surface;
   tenantSlug?: string | null;
+  /** Aufgerufene Seite samt Query, falls erst das Layout eine ungültige Sitzung feststellt. */
+  returnTo?: string;
 }
 
 /**
@@ -319,12 +343,14 @@ function forwardWithHeaders(
   reqHeaders.delete('x-taxtronik-surface');
   reqHeaders.delete('x-taxtronik-tenant-slug');
   reqHeaders.delete('x-taxtronik-pathname');
+  reqHeaders.delete('x-taxtronik-return-to');
   reqHeaders.delete('x-nonce');
 
   reqHeaders.set(REQUEST_ID_HEADER, ctx.requestId);
   if (ctx.surface) reqHeaders.set('x-taxtronik-surface', ctx.surface);
   if (ctx.tenantSlug) reqHeaders.set('x-taxtronik-tenant-slug', ctx.tenantSlug);
   reqHeaders.set('x-taxtronik-pathname', request.nextUrl.pathname);
+  if (ctx.returnTo) reqHeaders.set('x-taxtronik-return-to', ctx.returnTo);
   // Next.js parses the request CSP and applies this nonce to its framework
   // and RSC bootstrap scripts during dynamic rendering.
   reqHeaders.set('x-nonce', security.nonce);

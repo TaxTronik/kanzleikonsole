@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { listPageCount } from '@/lib/list-page';
 import type { ReminderDetail } from '@/server/reminders/detail';
 
 export function ticketHistoryHref(
@@ -24,7 +25,7 @@ export function TicketHistoryPagination({
   const page = kind === 'comments' ? detail.commentsPage : detail.attachmentsPage;
   const total = kind === 'comments' ? detail.commentsTotal : detail.attachmentsTotal;
   const size = kind === 'comments' ? detail.commentsPageSize : detail.attachmentsPageSize;
-  const pages = Math.max(1, Math.ceil(total / size));
+  const pages = listPageCount(total, size);
   const label = kind === 'comments' ? 'Kommentare' : 'Anhänge';
   const href = (next: number) =>
     ticketHistoryHref(

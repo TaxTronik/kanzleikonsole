@@ -161,6 +161,8 @@ services:
       # LocalTimestampAdapter — in Production verlangt @taxtronik/config aber
       # eine externe TSA. MUSS daher durchgereicht werden (sonst still lokal).
       TIMESTAMP_AUTHORITY_URL: ${TIMESTAMP_AUTHORITY_URL:-}
+      # Anzeige auf der Archivseite; archiviert wird mit dem Wert des Workers.
+      AUDIT_ARCHIVE_MIN_AGE_DAYS: ${AUDIT_ARCHIVE_MIN_AGE_DAYS:-}
       # Zusätzliche TSA-Trust-Anchors liegen in einem festen read-only Mount.
       # Der Wert muss einen Containerpfad unter /etc/taxtronik/tsa-roots nennen.
       TSA_TRUSTED_ROOTS_FILE: ${TSA_TRUSTED_ROOTS_FILE:-}
@@ -189,6 +191,11 @@ services:
       #   APP_BIND_PORT=3001
       # NEXTAUTH_URL bleibt dabei unverändert (zeigt auf die public Subdomain).
       - '${APP_BIND:-127.0.0.1}:${APP_BIND_PORT:-3000}:3000'
+    networks:
+      default: {}
+      n8n: {}
+      dienste: {}
+      proxy: {}
     volumes:
       # Lokale Operator-Kopien im Repo-Root unter ./backups, im read-only
       # Container als gezielt schreibbares Volume. Seit P-22 reiht der
@@ -311,6 +318,11 @@ services:
       TIMESTAMP_AUTHORITY_URL: ${TIMESTAMP_AUTHORITY_URL:-}
       TSA_TRUSTED_ROOTS_FILE: ${TSA_TRUSTED_ROOTS_FILE:-}
       SECRET_BOX_KEY: ${SECRET_BOX_KEY:-}
+      # Audit-Archivierung (Job audit-rotate). Leer = Vorgabe aus
+      # packages/config/src/env-schema.ts (5000 Einträge, 90 Tage, SOFT).
+      AUDIT_ARCHIVE_BATCH: ${AUDIT_ARCHIVE_BATCH:-}
+      AUDIT_ARCHIVE_MIN_AGE_DAYS: ${AUDIT_ARCHIVE_MIN_AGE_DAYS:-}
+      AUDIT_ARCHIVE_MODE: ${AUDIT_ARCHIVE_MODE:-}
       # P-21: update-check ruft das signierte Update-Manifest ab und speichert
       # das Ergebnis für die Admin-Übersicht. Ohne diese Werte meldet sie
       # dauerhaft „nicht konfiguriert" — der Betreiber erführe nie von Updates.
@@ -343,6 +355,10 @@ services:
       # ELSTER / eric-bridge — opt-in, siehe app-Service.
       ELSTER_BRIDGE_URL: ${ELSTER_BRIDGE_URL:-}
       ELSTER_BRIDGE_TOKEN: ${ELSTER_BRIDGE_TOKEN:-}
+    networks:
+      default: {}
+      n8n: {}
+      dienste: {}
     volumes:
       - ${BACKUP_HOST_DIR:-../../backups}:/app/backups
       - ${TSA_TRUSTED_ROOTS_HOST_DIR:-./tsa-roots}:/etc/taxtronik/tsa-roots:ro
@@ -408,6 +424,13 @@ services:
       N8N_BLOCK_FILE_ACCESS_TO_N8N_FILES: 'true'
       N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS: 'true'
       N8N_COMMUNITY_PACKAGES_ENABLED: 'false'
+      # HTTP- und Mail-Nodes erreichen keine privaten Adressen. Freigegeben sind
+      # die App, die eigene Kanzlei-Domain und der Mailserver aus SMTP_HOST (beide
+      # im LAN oft mit privater Adresse), weitere Ziele über N8N_SSRF_ALLOWED_* in
+      # der .env.
+      N8N_SSRF_PROTECTION_ENABLED: 'true'
+      N8N_SSRF_ALLOWED_HOSTNAMES: app${STAFF_COOKIE_DOMAIN:+,}${STAFF_COOKIE_DOMAIN:-}${SMTP_HOST:+,}${SMTP_HOST:-}${N8N_SSRF_ALLOWED_HOSTNAMES:+,}${N8N_SSRF_ALLOWED_HOSTNAMES:-}
+      N8N_SSRF_ALLOWED_IP_RANGES: ${N8N_SSRF_ALLOWED_IP_RANGES:-}
       # Keine Telemetrie oder impliziten externen Katalog-/Versionsabrufe.
       # Updates folgen dem im Release gepinnten Image-Digest.
       N8N_DIAGNOSTICS_ENABLED: 'false'
@@ -439,13 +462,16 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-      # Ohne Runner bleiben Code-Nodes hängen. Die Abhängigkeit startet ihn
-      # mit jedem `up … n8n` der Operator-CLI.
+      # Ohne Runner bleiben Code-Nodes hängen. Die Abhängigkeit startet ihn mit
+      # `up n8n`; deploy und update nutzen --no-deps und nennen ihn selbst.
       n8n-runner:
         condition: service_started
+    # Bewusst nicht in `default`: Workflows sollen weder Object-Store noch
+    # Redis erreichen.
     networks:
-      default: {}
+      n8n: {}
       n8n-runner: {}
+      proxy: {}
     ports:
       # P-4: n8n-UI hinter eigenem Reverse-Proxy-VHost. Verwaltetes Traefik
       # erreicht den Service intern; der Host-Port bleibt auf Loopback.
@@ -500,8 +526,8 @@ services:
   # Risk-Layer / TCMS-Engine (§4).
   #
   # Netzinterne Analyse-Engine (deterministisch + Embedding + optional LLM).
-  # NICHT nach außen exponiert: kein Host-Port, nur die App im internen
-  # taxtronik-Netz spricht sie an — mit Bearer-Token (RISK_LAYER_TOKEN). Daten
+  # NICHT nach außen exponiert: kein Host-Port, nur app und worker sprechen sie
+  # im Netz `dienste` an — mit Bearer-Token (RISK_LAYER_TOKEN). Daten
   # bleiben on-prem (konsistent mit der Ablehnung externer LLMs).
   #
   # Opt-in: startet nur mit dem Profil. Stack ohne Engine:
@@ -577,6 +603,8 @@ services:
       LD_LIBRARY_PATH: /usr/local/lib/python3.12/site-packages/torch/lib
       HF_HUB_OFFLINE: '1'
       TRANSFORMERS_OFFLINE: '1'
+    networks:
+      dienste: {}
     volumes:
       # Nur veränderlicher Operatorstate bleibt außerhalb des Release-Images.
       - risk_layer_definitionen:/app/definitionen
@@ -606,7 +634,7 @@ services:
   #
   # Kapselt die native ERiC-Bibliothek als eigenen Debian-Dienst (glibc-Pflicht;
   # app/worker laufen auf Alpine/musl). NICHT nach außen exponiert: kein
-  # Host-Port, nur app/worker sprechen ihn im internen Netz an — mit
+  # Host-Port, nur app/worker sprechen ihn im Netz `dienste` an — mit
   # Bearer-Token (ELSTER_BRIDGE_TOKEN).
   #
   # Die ERiC-Distribution ist vertraulich (ELSTER-Lizenzvereinbarung § 14) und
@@ -643,6 +671,8 @@ services:
       # (Bridge-Env) — nie in Code, App-Konfiguration oder Beispieldaten.
       # Ohne sie bleibt /v1/abfrage bzw. /v1/kontoabfrage deaktiviert (503).
       ERIC_HERSTELLER_ID: ${ERIC_HERSTELLER_ID:-}
+    networks:
+      dienste: {}
     volumes:
       # ERiC-Distribution (…/Linux-x86_64/lib der entpackten Distribution),
       # z. B. /opt/taxtronik/eric/44.1.6.0/lib. Read-only.
@@ -674,7 +704,12 @@ volumes:
   risk_layer_embedding_cache:
   eric_logs:
 
+# default, n8n und dienste definiert die Basisdatei.
 networks:
+  # Reverse-Proxy im Container (verwaltetes Traefik oder ein eigener) erreicht
+  # hier app:3000 und n8n:5678, sonst nichts.
+  proxy:
+    name: taxtronik-proxy
   # Nur n8n und n8n-runner; ohne Weg ins Internet.
   n8n-runner:
     name: taxtronik-n8n-runner

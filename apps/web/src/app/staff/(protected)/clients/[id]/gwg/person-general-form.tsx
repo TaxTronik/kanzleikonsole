@@ -1,6 +1,6 @@
 'use client';
 
-import { useActionState, useEffect, useReducer } from 'react';
+import { useEffect, useReducer } from 'react';
 import { useRouter } from 'next/navigation';
 import { ContactRound, Pencil, X } from 'lucide-react';
 import {
@@ -19,6 +19,7 @@ import {
   gwgPersonGeneralStateReducer,
   initialGwgPersonGeneralState,
 } from './person-general-conflict';
+import { useActionForm } from '@/components/action-form';
 
 function personSuggestionKey(
   ownerId: string | null,
@@ -112,9 +113,9 @@ export function PersonGeneralForm({
     initialGwgPersonGeneralState(value, revision),
   );
   const { editing, displayValue, draftValue, conflictNotice } = local;
-  const [state, action, pending] = useActionState<GwgPersonGeneralActionResult | null, FormData>(
+  const { state, pending, formProps } = useActionForm<GwgPersonGeneralActionResult>(
     updateGwgPersonGeneralAction,
-    null,
+    { afterSuccess: 'keep' },
   );
   const fieldId = (field: string) => `person-general-${ownerId ?? representativeId}-${field}`;
 
@@ -215,7 +216,7 @@ export function PersonGeneralForm({
             )}
           </>
         ) : (
-          <form action={action} className="space-y-4">
+          <form {...formProps} className="space-y-4">
             <input type="hidden" name="ownerId" value={ownerId ?? ''} />
             <input type="hidden" name="representativeId" value={representativeId ?? ''} />
             <input type="hidden" name="checkId" value={checkId} />

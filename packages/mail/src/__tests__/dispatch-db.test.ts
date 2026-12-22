@@ -267,6 +267,31 @@ describeDb('S-01 mail dispatch reads via the app role', () => {
     expect(h.ownerCalls).toEqual([]);
   });
 
+  it('nimmt die ausgewählte Vorlage nur aus dem eigenen Tenant und nur, solange sie aktiv ist', async () => {
+    const vorlage = (tenantId: string, name: string) =>
+      owner.emailTemplate.create({
+        data: { tenantId, name, subject: `${name} {{nummer}}`, bodyMd: 'Hallo' },
+      });
+    const eigene = await vorlage(a.tenant, 'Eigene Vorlage');
+    const fremde = await vorlage(b.tenant, 'Vorlage eines anderen Tenants');
+    const betreff = async (templateId: string) => {
+      h.sent.length = 0;
+      await sendTemplateMail({
+        tenantId: a.tenant,
+        clientId: a.second,
+        slug,
+        templateId,
+        to: 'einzeln@example.test',
+        vars: { nummer: '7', contact: { fullName: 'Anna Muster' } },
+      });
+      return h.sent[0]!.subject;
+    };
+    expect(await betreff(eigene.id)).toContain('Eigene Vorlage 7');
+    expect(await betreff(fremde.id)).toContain('Neue Nachricht für Anna Muster');
+    await owner.emailTemplate.update({ where: { id: eigene.id }, data: { active: false } });
+    expect(await betreff(eigene.id)).toContain('Neue Nachricht für Anna Muster');
+  });
+
   it('zeigt im SYSTEM-Kontext von Tenant A keine Vorlage und keinen Kontakt von Tenant B', async () => {
     expect(
       await withSystemContext(a.tenant, async (tx) => ({

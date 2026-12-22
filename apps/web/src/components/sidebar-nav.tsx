@@ -85,10 +85,6 @@ export interface NavItem {
   altPaths?: string[];
 }
 
-interface Props {
-  items: NavItem[];
-}
-
 export interface NavGroup {
   id: string;
   label: string;
@@ -129,11 +125,6 @@ function NavLinks({ items, activeHref }: { items: readonly NavItem[]; activeHref
       </Link>
     );
   });
-}
-
-export function SidebarNav({ items }: Props) {
-  const pathname = usePathname();
-  return <NavLinks items={items} activeHref={activeNavHref(items, pathname)} />;
 }
 
 /**

@@ -17,7 +17,6 @@
 // =============================================================================
 
 import type { TenantContext, TxClient } from '@taxtronik/db';
-import { withTenantContext } from '@taxtronik/db';
 import { ActionError } from '@/server/actions/action-error';
 
 /** Feature im Mandantenportal deaktiviert — UI-taugliche Meldung (F-03). */
@@ -88,10 +87,6 @@ export async function readPortalFeaturesTx(
   tenantId: string,
 ): Promise<PortalFeatures> {
   return portalFeaturesFromSetting(await readTenantSettingValue(tx, tenantId, KEY));
-}
-
-export async function writePortalFeatures(ctx: TenantContext, cfg: PortalFeatures): Promise<void> {
-  await withTenantContext(ctx, (tx) => writePortalFeaturesTx(tx, ctx.tenantId, ctx.actorId, cfg));
 }
 
 export async function writePortalFeaturesTx(

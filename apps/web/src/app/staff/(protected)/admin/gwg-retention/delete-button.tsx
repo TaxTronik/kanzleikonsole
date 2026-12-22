@@ -4,6 +4,7 @@ import { useState, useTransition } from 'react';
 import { Trash2 } from 'lucide-react';
 import { confirmGwgDeletionAction, confirmGwgCheckDeletionAction } from './actions';
 import { confirmDialog } from '@/components/ui/modal';
+import { callAction } from '@/lib/call-action';
 
 export function GwgDeleteButton({
   documentId,
@@ -27,7 +28,7 @@ export function GwgDeleteButton({
     if (!ok) return;
     setError(null);
     start(async () => {
-      const r = await confirmGwgDeletionAction({ documentId });
+      const r = await callAction(() => confirmGwgDeletionAction({ documentId }));
       if (!r.ok) setError(r.error ?? 'Fehler bei der Vernichtung.');
     });
   }
@@ -75,7 +76,7 @@ export function GwgCheckDeleteButton({
     if (!ok) return;
     setError(null);
     start(async () => {
-      const r = await confirmGwgCheckDeletionAction({ checkId });
+      const r = await callAction(() => confirmGwgCheckDeletionAction({ checkId }));
       if (!r.ok) setError(r.error ?? 'Fehler bei der Vernichtung.');
     });
   }

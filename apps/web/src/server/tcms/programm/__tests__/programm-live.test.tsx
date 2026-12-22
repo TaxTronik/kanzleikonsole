@@ -209,7 +209,7 @@ function formular(felder: Record<string, string | string[]>): FormData {
           funktion: 'Geschäftsführerin',
         }),
       ),
-    ).toEqual({ ok: true });
+    ).toMatchObject({ ok: true });
 
     /** Rendert den Schritt und liefert dessen Daten (Startwerte des Dienstes). */
     const schritt = async (n: number) => {

@@ -16,6 +16,7 @@ import {
   aggregateN8nOutboxTx,
   createPlannedN8nDeliveriesTx,
   findActiveN8nRouteEndpointsTx,
+  markN8nOutboxUnroutedTx,
   readN8nDeliveryConfig,
 } from '../deliveries';
 
@@ -202,6 +203,48 @@ describe('createPlannedN8nDeliveriesTx', () => {
       }),
       select: { id: true },
     });
+  });
+});
+
+describe('markN8nOutboxUnroutedTx', () => {
+  const zustellung = (id: string, status: string, attempts = 0) => ({ id, status, attempts });
+
+  it.each([
+    ['nur abgebrochene Zustellungen', [zustellung('d-1', 'SKIPPED', 2)], true],
+    [
+      'abgebrochen und nie versucht übersprungen',
+      [zustellung('d-1', 'SKIPPED', 1), zustellung('d-2', 'SKIPPED')],
+      true,
+    ],
+    [
+      'ein Ziel wurde beliefert',
+      [zustellung('d-1', 'SKIPPED'), zustellung('d-2', 'DELIVERED', 1)],
+      false,
+    ],
+    [
+      'ein Ziel ist noch offen',
+      [zustellung('d-1', 'SKIPPED'), zustellung('d-2', 'PENDING')],
+      false,
+    ],
+    [
+      'ein anderes Ziel wurde nach einem Versuch bewusst beendet',
+      [zustellung('d-1', 'SKIPPED'), zustellung('d-2', 'SKIPPED', 6)],
+      false,
+    ],
+  ])('%s', async (_fall, deliveries, erwartet) => {
+    tx.n8nDelivery.findMany.mockResolvedValue(deliveries);
+    await expect(
+      markN8nOutboxUnroutedTx(client, {
+        outboxId: 'o-1',
+        cancelledIds: ['d-1'],
+        reason: 'Route geändert',
+      }),
+    ).resolves.toBe(erwartet);
+    expect(tx.n8nOutbox.update.mock.calls).toEqual(
+      erwartet
+        ? [[{ where: { id: 'o-1' }, data: { status: 'UNROUTED', lastError: 'Route geändert' } }]]
+        : [],
+    );
   });
 });
 

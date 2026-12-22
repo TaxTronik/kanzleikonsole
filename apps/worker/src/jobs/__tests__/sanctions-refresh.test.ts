@@ -181,7 +181,9 @@ describe('F-05: Fehler werden protokolliert und lassen den Lauf scheitern', () =
     h.tenants.mockResolvedValue([{ id: 'tenant-1' }, { id: 'tenant-2' }]);
     h.store.mockRejectedValueOnce(new Error('EU-Stand älter oder Rückgang über 20 %'));
 
-    await expect(runSanctionsRefresh()).rejects.toThrow('incomplete for 1 tenants');
+    await expect(runSanctionsRefresh()).rejects.toThrow(
+      'sanctions-refresh: 1 von 2 Tenants fehlgeschlagen (tenant-1: EU-Stand älter oder Rückgang über 20 %)',
+    );
 
     expect(h.log.error).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -191,5 +193,34 @@ describe('F-05: Fehler werden protokolliert und lassen den Lauf scheitern', () =
       expect.stringContaining('Folgeprüfungen fehlgeschlagen'),
     );
     expect(h.followup).toHaveBeenCalledWith(h.tx, 'tenant-2', 'snapshot-2', PREPARED, undefined);
+  });
+
+  it('scheitert auch der Vermerk des Quellenstands, laufen die übrigen Tenants weiter', async () => {
+    h.tenants.mockResolvedValue([{ id: 'tenant-1' }, { id: 'tenant-2' }]);
+    h.store.mockRejectedValueOnce(new Error('connection terminated'));
+    h.tx.sanctionsSourceState.upsert.mockRejectedValueOnce(new Error('connection terminated'));
+
+    await expect(runSanctionsRefresh()).rejects.toThrow('1 von 2 Tenants fehlgeschlagen');
+
+    expect(h.followup).toHaveBeenCalledWith(h.tx, 'tenant-2', 'snapshot-2', PREPARED, undefined);
+  });
+
+  it('scheitert der Modulschalter eines Tenants, werden die übrigen aktualisiert', async () => {
+    h.tenants.mockResolvedValue([{ id: 'tenant-1' }, { id: 'tenant-2' }]);
+    h.modules.mockRejectedValueOnce(new Error('connection terminated'));
+
+    await expect(runSanctionsRefresh()).rejects.toThrow('tenant-1: connection terminated');
+
+    expect(h.followup).toHaveBeenCalledWith(h.tx, 'tenant-2', 'snapshot-2', PREPARED, undefined);
+  });
+
+  it('Abruf scheitert: der Vermerk eines Tenants hält die übrigen nicht auf', async () => {
+    h.tenants.mockResolvedValue([{ id: 'tenant-1' }, { id: 'tenant-2' }]);
+    h.fetch.mockRejectedValue(new Error('HTTP 503'));
+    h.tx.sanctionsSourceState.upsert.mockRejectedValueOnce(new Error('connection terminated'));
+
+    await expect(runSanctionsRefresh()).rejects.toThrow('EU sanctions refresh failed');
+
+    expect(h.tx.sanctionsSourceState.upsert).toHaveBeenCalledTimes(2);
   });
 });

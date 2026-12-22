@@ -5,9 +5,8 @@ import { saveEmployer, issueEmployeeInvite } from '@/server/payroll/service';
 import { PAYROLL_REVALIDATE_PATHS, payrollActionError } from '@/server/payroll/action-result';
 import type { PayrollActionResult } from '@/components/payroll-action-form';
 import { persistPayrollFile } from '@/server/payroll/storage';
-import { ActionError } from '@/server/actions/action-error';
+import { payrollUploadFromForm } from '@/server/payroll/upload-form';
 import { checkPortalWriteLimit } from '@/server/rate-limit';
-import { payrollGuard } from '@/server/payroll/service';
 
 /**
  * Lohnvorgänge des Arbeitgebers im Portal: Gate (Modul), Schreib-Backstop, dann
@@ -28,12 +27,7 @@ function payrollEmployerAction(
   });
 }
 export async function saveEmployerAction(data: FormData) {
-  return payrollEmployerAction(async () => {
-    const g = await payrollGuard('portal');
-    if (!(await checkPortalWriteLimit(g.ctx.actorId!)).ok)
-      throw new ActionError('Zu viele Aktionen.');
-    await saveEmployer('portal', data);
-  });
+  return payrollEmployerAction(() => saveEmployer('portal', data));
 }
 export async function issueEmployeeInviteAction(data: FormData) {
   return payrollEmployerAction(async () => ({
@@ -45,17 +39,10 @@ export async function issueEmployeeInviteAction(data: FormData) {
 export async function uploadEmployerPayrollAction(data: FormData) {
   return payrollEmployerAction(async () => {
     const id = z.uuid().parse(data.get('id'));
-    const resume = z.union([z.uuid(), z.literal('')]).parse(data.get('resumeId') ?? '');
-    const file = data.get('file');
     const result = await persistPayrollFile({
       surface: 'portal',
       intakeId: id,
-      filename: file instanceof File ? file.name : 'Anlage',
-      bytes: async () => {
-        if (!(file instanceof File)) throw new ActionError('Datei auswählen.');
-        return Buffer.from(await file.arrayBuffer());
-      },
-      ...(resume ? { resumeId: resume } : {}),
+      ...payrollUploadFromForm(data),
     });
     return { message: 'Anlage gespeichert: ' + result.filename };
   });

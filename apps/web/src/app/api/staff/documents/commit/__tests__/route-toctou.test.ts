@@ -133,7 +133,6 @@ function gobdTypeTx() {
     client: { findFirst: vi.fn().mockResolvedValue({ id: CLIENT_ID }) },
     riskAnalysis: { findFirst: vi.fn() },
     workflowItem: { findFirst: vi.fn() },
-    documentFolder: { findFirst: vi.fn() },
   };
 }
 
@@ -167,7 +166,7 @@ describe('POST /api/staff/documents/commit - TOCTOU', () => {
 
     expect(res.status).toBe(400);
     await expect(res.json()).resolves.toEqual({
-      error: 'CLIENT_NOT_FOUND: clientId nicht in diesem Tenant.',
+      error: 'CLIENT_NOT_FOUND: Mandant nicht gefunden.',
     });
     expect(storageJournal.events).toEqual([]);
   });
@@ -380,7 +379,7 @@ describe('POST /api/staff/documents/commit - TOCTOU', () => {
     expect(res.status).toBe(409);
     await expect(res.json()).resolves.toEqual({
       error: 'reference_changed',
-      message: 'Referenz hat sich waehrend des Uploads geaendert.',
+      message: 'Zuordnung hat sich während des Uploads geändert. Bitte die Seite neu laden.',
     });
     expect(m.prepare).toHaveBeenCalledTimes(1);
     expect(m.prepare).toHaveBeenCalledWith(

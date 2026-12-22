@@ -22,7 +22,9 @@ import { fmtEur } from '@taxtronik/tcms-domain';
 import { FieldError, fieldErrorProps } from '@/components/form-errors';
 import { TcmsErgebnisMeldung } from '../ereignisse/aktionen';
 import { useTcmsFormular, type TcmsFormAktion } from '../formular';
-import { alsEingabe, LAGE_BADGE, LAGE_TEXT, type KennzahlPruefung } from '../durchfuehrung/werte';
+import { Betragsfeld } from '@/components/ui/betragsfeld';
+import { alsEingabe } from '@/lib/betrag';
+import { LAGE_BADGE, LAGE_TEXT, type KennzahlPruefung } from '../durchfuehrung/werte';
 import { TCMS_TEXT_ISOLIERT, TcmsText } from '@/components/tcms/text';
 
 export interface EditorSchritt {
@@ -67,6 +69,19 @@ const OPTIONEN: ReadonlyArray<{
     Icon: TriangleAlert,
   },
 ];
+
+/** Meldung des Servers unter dem Feld `name`. */
+function FeldMeldung({
+  name,
+  fieldErrors,
+  formId,
+}: {
+  name: string;
+  fieldErrors: Record<string, string[]> | undefined;
+  formId: string;
+}) {
+  return <FieldError name={name} errors={fieldErrors?.[name]} prefix={formId} />;
+}
 
 /** Kennzahlen der Kontrolle mit Werten, Soll und Bemerkung. */
 function WerteKarte({
@@ -127,6 +142,7 @@ function WerteKarte({
             const w = wertJe.get(k.key);
             const p = pruefungJe.get(k.key);
             const feld = `wert_${k.key}`;
+            const bemerkung = `bemerkung_${k.key}`;
             return (
               <tr key={k.key} className="border-t border-default align-top">
                 <th scope="row" className="px-4 py-2 text-left font-normal">
@@ -143,18 +159,17 @@ function WerteKarte({
                     </span>
                   ) : kannSenden ? (
                     <>
-                      <input
+                      <Betragsfeld
                         id={`${formId}-${feld}`}
                         className="input font-mono text-right w-36"
                         name={feld}
                         form={f}
-                        inputMode="decimal"
                         defaultValue={alsEingabe(w?.wert)}
                         placeholder="0,00"
                         aria-label={k.label}
                         {...fieldErrorProps(feld, fieldErrors, { prefix: formId })}
                       />
-                      <FieldError name={feld} errors={fieldErrors?.[feld]} prefix={formId} />
+                      <FeldMeldung name={feld} fieldErrors={fieldErrors} formId={formId} />
                     </>
                   ) : (
                     fmtEur(w?.wert ?? null)
@@ -168,13 +183,15 @@ function WerteKarte({
                     <div className="space-y-1">
                       <input
                         className="input text-sm"
-                        name={`bemerkung_${k.key}`}
+                        name={bemerkung}
                         form={f}
                         defaultValue={w?.bemerkung ?? ''}
                         placeholder="Erläuterung einer Abweichung"
                         aria-label={`Bemerkung ${k.label}`}
                         maxLength={1000}
+                        {...fieldErrorProps(bemerkung, fieldErrors, { prefix: formId })}
                       />
+                      <FeldMeldung name={bemerkung} fieldErrors={fieldErrors} formId={formId} />
                       <label className="inline-flex items-center gap-1.5 text-xs text-secondary">
                         <input
                           type="checkbox"
@@ -312,18 +329,28 @@ export function AufgabeEditor({
                   </label>
                 </div>
                 {kannSenden ? (
-                  <input
-                    className="input mt-2 text-sm"
-                    name={`schritt_${i}_kommentar`}
-                    form={f}
-                    defaultValue={s.kommentar}
-                    placeholder="Anmerkung (optional)"
-                    aria-label={`Anmerkung zu Schritt ${i + 1}`}
-                    maxLength={2000}
-                  />
+                  <>
+                    <input
+                      className="input mt-2 text-sm"
+                      name={`schritt_${i}_kommentar`}
+                      form={f}
+                      defaultValue={s.kommentar}
+                      placeholder="Kommentar (optional)"
+                      aria-label={`Kommentar zu Schritt ${i + 1}`}
+                      maxLength={2000}
+                      {...fieldErrorProps(`schritt_${i}_kommentar`, fieldErrors, {
+                        prefix: formId,
+                      })}
+                    />
+                    <FeldMeldung
+                      name={`schritt_${i}_kommentar`}
+                      fieldErrors={fieldErrors}
+                      formId={formId}
+                    />
+                  </>
                 ) : s.kommentar ? (
                   <p className="text-xs text-secondary mt-2">
-                    Anmerkung: <TcmsText>{s.kommentar}</TcmsText>
+                    Kommentar: <TcmsText>{s.kommentar}</TcmsText>
                   </p>
                 ) : null}
               </li>
@@ -388,8 +415,12 @@ export function AufgabeEditor({
                 form={f}
                 defaultValue={ergebnisKommentar ?? ''}
                 maxLength={4000}
-                aria-describedby={`${formId}-kommentar-hinweis`}
+                {...fieldErrorProps('ergebnisKommentar', fieldErrors, {
+                  prefix: formId,
+                  describedBy: `${formId}-kommentar-hinweis`,
+                })}
               />
+              <FeldMeldung name="ergebnisKommentar" fieldErrors={fieldErrors} formId={formId} />
               <p id={`${formId}-kommentar-hinweis`} className="hint">
                 Nur bei Auffälligkeiten erforderlich (mindestens {minBefund} Zeichen).
               </p>

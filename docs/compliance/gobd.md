@@ -61,8 +61,11 @@ Aufbewahrungs-Stichtag; eine COMPLIANCE-Über-Aufbewahrung von Rechnungen
 **Vier-Schichten-Schutz**:
 
 1. **Object-Lock COMPLIANCE** im S3-kompatiblen Storage (SeaweedFS).
-   Datei-Inhalt ist physisch nicht überschreibbar/löschbar bis zum
-   Retain-Until-Datum.
+   Über die S3-API lässt sich eine Dateiversion bis zum Retain-Until-Datum
+   weder überschreiben noch löschen. Gegen Personen mit Root- oder
+   Docker-Zugriff auf den Server schützt die Sperre nicht; dafür stehen die
+   folgenden Schichten und die Offsite-Kopien
+   ([ADR 0005](../adr/0005-storage-seaweedfs-objectlock-clamav.md#addendum-2026-12-22-object-lock-gilt-nur-für-die-s3-api)).
 2. **Hash-Chain in `audit_log`** (siehe [`packages/evidence/`](../../packages/evidence)):
    jeder Schreibvorgang erzeugt einen SHA-256-Hash über
    `prev_hash || canonical_json(event)`. Postgres-Trigger blocken UPDATE,
@@ -90,7 +93,9 @@ durch einen globalen Schreib-Lock vergrößert.
 
 - `pnpm verify:chain` rechnet die komplette Kette pro Tenant nach,
   prüft die externe Anchor-Kette, jeden Tagesstempel und re-hashed jeden
-  Archive-Eintrag (U-4).
+  Archive-Eintrag (U-4). Archivdateien vergleicht es zusätzlich mit
+  `audit_log`, Kettenende und Zahl der Tagesstempel mit dem letzten
+  Prüfergebnis.
 - **Täglicher automatischer Lauf** über `audit-verify-check`-Worker um
   02:45 UTC (siehe [`apps/worker/src/scheduler.ts`](../../apps/worker/src/scheduler.ts)).
   Bei Hash-Bruch wird eine `SYSTEM_AUDIT_BREAK`-Notification an alle
@@ -117,7 +122,9 @@ Hash ein (R-3 / H-2).
 **Wartung**:
 
 - Wöchentliche Auslagerung in NDJSON-Segmente (`audit-rotate`-Worker
-  sonntags 03:00 UTC, manueller Trigger unter `/staff/admin/archive`).
+  sonntags 03:00 UTC; Übersicht unter `/staff/admin/archive`).
+  Ausgelagert wird 90 Tage nach dem Ereignis; `AUDIT_ARCHIVE_MIN_AGE_DAYS` ändert
+  das Mindestalter, `AUDIT_ARCHIVE_BATCH` die Segmentgröße.
   Aktuell nur SOFT-Rotation (Datei wird geschrieben, DB bleibt).
   Ein optional erhaltener RFC-3161-Token wird vor dem DB-Insert gegen den
   SHA-256 der NDJSON-Datei und die konfigurierten Trust-Roots geprüft.
@@ -135,7 +142,8 @@ Hash ein (R-3 / H-2).
   ZIP mit Original-Dateien + `index.csv` (DATEV-kompatible Begleitliste)
   - `manifest.txt`. SHA-256 jedes Belegs in `index.csv` für nachträgliche
     Integritätsprüfung. Hard-Cap 1 GB (T-4); größere Mandanten-Exporte
-    benötigen Datums-Eingrenzung.
+    benötigen Datums-Eingrenzung. Belege im Papierkorb und ohne bestandene
+    Virenprüfung sind nicht enthalten; `manifest.txt` nennt Anzahl und Titel.
 - **Verify-CLI** für Wirtschaftsprüfer: `pnpm verify:chain` (s. o.).
 
 Diese beiden Funktionen sind **kein vollständiger Z1-/Z2-/Z3-Nachweis**.

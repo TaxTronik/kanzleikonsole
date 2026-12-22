@@ -20,7 +20,7 @@ import {
 import { createDashboardMutationQueue, snapshotForQueuedDashboardAdd } from './mutation-queue';
 import { dashboardRenderMap, type RenderedWidget } from './dashboard-render-state';
 import { confirmDialog } from '@/components/ui/modal';
-import { mergePointerLayout } from '@/components/ui/grid-layout-geometry';
+import { findFreeSlot, mergePointerLayout } from '@/components/ui/grid-layout-geometry';
 import { DashboardLayoutControls } from './dashboard-layout-controls';
 import {
   adjustDashboardWidget,
@@ -29,6 +29,7 @@ import {
   type DashboardGeometry,
 } from './dashboard-layout-adjustment';
 import { DashboardViewGrid } from './dashboard-view-grid';
+import { callAction } from '@/lib/call-action';
 
 // Bis der Editor-Chunk geladen ist, bleibt die Leseansicht stehen (statt eines
 // leeren Bereichs). next/dynamic rendert `loading` an derselben Stelle im Baum,
@@ -54,43 +55,6 @@ function preloadEditor() {
 // statt Math.random — sauber, kollisionsfrei, ohne Workaround.
 function uid(): string {
   return 'w-' + crypto.randomUUID();
-}
-
-// Erste-passierende freie Position auf dem 12-Spalten-Grid (First-Fit), statt
-// neue Widgets stur unten links anzuhängen (x:0/y:maxY). Nutzt bestehenden
-// Freiraum neben anderen Widgets und hält das Dashboard kompakt — löst das
-// „alles untereinander"-Problem.
-function findFreeSlot(
-  existing: { x: number; y: number; w: number; h: number }[],
-  w: number,
-  h: number,
-  cols = 12,
-): { x: number; y: number } {
-  const occupied = new Set<string>();
-  for (const item of existing) {
-    for (let ix = item.x; ix < item.x + item.w; ix++) {
-      for (let iy = item.y; iy < item.y + item.h; iy++) {
-        occupied.add(`${ix},${iy}`);
-      }
-    }
-  }
-  for (let y = 0; y < 500; y++) {
-    for (let x = 0; x <= cols - w; x++) {
-      let fits = true;
-      for (let ix = x; ix < x + w; ix++) {
-        for (let iy = y; iy < y + h; iy++) {
-          if (occupied.has(`${ix},${iy}`)) {
-            fits = false;
-            break;
-          }
-        }
-        if (!fits) break;
-      }
-      if (fits) return { x, y };
-    }
-  }
-  const maxY = existing.reduce((acc, item) => Math.max(acc, item.y + item.h), 0);
-  return { x: 0, y: maxY };
 }
 
 export function DashboardGrid({
@@ -155,7 +119,9 @@ export function DashboardGrid({
         // Erst bei Ausfuehrung lesen: Waerend des Debounce oder einer zuvor
         // laufenden Add-Action kann das Layout bereits weitergeaendert sein.
         const snapshot = [...widgetsRef.current];
-        const r = await saveDashboardLayoutAction({ version: 2, widgets: snapshot });
+        const r = await callAction(() =>
+          saveDashboardLayoutAction({ version: 2, widgets: snapshot }),
+        );
         if (revision !== saveRevision.current) return;
         if (!r.ok) {
           setError(r.error ?? 'Fehler beim Speichern.');
@@ -217,7 +183,9 @@ export function DashboardGrid({
       // Request darf ein später optimistisch hinzugefügtes Widget noch nicht
       // persistieren. Dessen eigene Queue-Mutation folgt anschließend.
       const snapshot = snapshotForQueuedDashboardAdd(widgetsRef.current, includedSnapshotIds);
-      const r = await addDashboardWidgetAction({ version: 2, widgets: snapshot }, widget.id);
+      const r = await callAction(() =>
+        addDashboardWidgetAction({ version: 2, widgets: snapshot }, widget.id),
+      );
       if (!r.ok || !r.rendered) {
         setError(r.error ?? 'Fehler beim Speichern.');
         const rolledBack = widgetsRef.current.filter((entry) => entry.id !== widget.id);
@@ -275,7 +243,7 @@ export function DashboardGrid({
     }
     try {
       await enqueueMutation(async () => {
-        const r = await resetDashboardLayoutAction();
+        const r = await callAction(() => resetDashboardLayoutAction());
         if (!r.ok) {
           resettingRef.current = false;
           setResetting(false);

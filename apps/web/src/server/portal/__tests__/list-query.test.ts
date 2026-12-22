@@ -5,7 +5,6 @@ import { describe, expect, it } from 'vitest';
 import {
   PORTAL_LIST_PAGE_SIZE,
   clampPortalListPage,
-  escapePortalContainsQuery,
   normalizePortalListQuery,
   parsePortalListPage,
 } from '../list-query';
@@ -28,9 +27,5 @@ describe('Portal-Listenparameter', () => {
     expect(normalizePortalListQuery(`  ${'x'.repeat(200)}  `)).toHaveLength(120);
     expect(clampPortalListPage(9, 26)).toBe(2);
     expect(clampPortalListPage(2, 0)).toBe(1);
-  });
-
-  it('behandelt PostgreSQL-Platzhalter als normale Suchzeichen', () => {
-    expect(escapePortalContainsQuery('50%_A\\B')).toBe('50\\%\\_A\\\\B');
   });
 });

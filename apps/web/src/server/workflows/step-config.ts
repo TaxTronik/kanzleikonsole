@@ -19,7 +19,6 @@ export {
   defaultConfigFor,
   KIND_LABELS,
   KIND_DESCRIPTIONS,
-  type DocumentClassification,
   type WorkflowStepKind,
 } from '@/lib/workflow-step-kinds';
 
@@ -51,9 +50,9 @@ export const DocumentUploadConfig = z
   .strict();
 export const ClientRequestConfig = z
   .object({
-    // Wenn requestTemplateId gesetzt ist, werden Titel/Beschreibung/Priorität
-    // zur Laufzeit aus der Vorlage gelesen — die Inline-Felder sind dann nur
-    // Fallback für den Fall, dass die Vorlage gelöscht wurde.
+    // Wenn requestTemplateId gesetzt ist, kommen Titel, Beschreibung und
+    // Priorität beim Anstoßen aus der Vorlage. Fehlt sie dann oder ist sie
+    // deaktiviert, scheitert der Schritt; die Inline-Felder ersetzen sie nicht.
     requestTemplateId: z.string().uuid().optional(),
     requestTitle: z.string().max(200).default(''),
     requestDescription: z.string().max(5000).default(''),
@@ -73,8 +72,8 @@ export const ClientFormConfig = z
   .strict();
 export const ClientEmailConfig = z
   .object({
-    // Wenn emailTemplateId gesetzt ist, werden Subject/Body zur Laufzeit aus
-    // der Vorlage gelesen. Die Inline-Felder sind dann Fallback.
+    // Wenn emailTemplateId gesetzt ist, kommen Betreff und Text beim Anstoßen
+    // aus der Vorlage (sonst wie bei requestTemplateId).
     emailTemplateId: z.string().uuid().optional(),
     subject: z.string().max(200).default(''),
     bodyMd: z.string().max(10_000).default(''),
@@ -88,14 +87,6 @@ export const N8nTriggerConfig = z
     payload: z.record(z.string(), z.unknown()).optional(),
   })
   .strict();
-
-export type WorkflowStepConfig =
-  | { kind: 'TASK'; config: z.infer<typeof TaskConfig> }
-  | { kind: 'DOCUMENT_UPLOAD'; config: z.infer<typeof DocumentUploadConfig> }
-  | { kind: 'CLIENT_REQUEST'; config: z.infer<typeof ClientRequestConfig> }
-  | { kind: 'CLIENT_FORM'; config: z.infer<typeof ClientFormConfig> }
-  | { kind: 'CLIENT_EMAIL'; config: z.infer<typeof ClientEmailConfig> }
-  | { kind: 'N8N_TRIGGER'; config: z.infer<typeof N8nTriggerConfig> };
 
 // `satisfies Record<WorkflowStepKind, …>`: haelt die Schema-Tabelle in sync
 // mit der Kind-Liste im lib-Modul — ein neuer Kind ohne Schema ist ein Typfehler.

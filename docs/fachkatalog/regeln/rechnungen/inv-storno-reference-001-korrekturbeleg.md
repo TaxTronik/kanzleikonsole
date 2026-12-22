@@ -40,16 +40,34 @@ sources:
 code_refs:
   - apps/web/src/server/invoicing/storno.ts
   - apps/web/src/server/invoicing/xrechnung.ts
+  - apps/web/src/server/invoicing/zugferd.ts
+  - apps/web/src/server/invoicing/sent-mail.ts
+  - apps/web/src/server/invoicing/mail-recipients.ts
+  - packages/mail/src/rechnung-vorlagen.ts
   - packages/taxone-core/src/einvoice/cii.ts
   - apps/web/src/server/invoicing/sample-fixture.ts
   - apps/web/src/app/staff/(protected)/invoices/actions.ts
   - apps/web/src/app/staff/(protected)/invoices/[id]/page.tsx
+  - apps/web/src/app/staff/(protected)/invoices/page.tsx
+  - apps/web/src/app/api/staff/invoices/export/route.ts
+  - apps/web/src/app/staff/(protected)/reports/data.ts
+  - apps/web/src/app/portal/(protected)/dashboard/page.tsx
+  - apps/web/src/app/portal/(protected)/invoices/page.tsx
+  - packages/db/prisma/migrations/20261222109000_invoice_storno_active_unique/migration.sql
+  - packages/db/prisma/migrations/20261222109002_invoice_draft_printed_texts/migration.sql
 test_refs:
   - apps/web/src/server/invoicing/__tests__/storno.test.ts
   - apps/web/src/server/invoicing/__tests__/xrechnung.test.ts
   - apps/web/src/server/invoicing/__tests__/archive.test.ts
   - apps/web/src/server/invoicing/__tests__/invoice-actions.test.ts
   - apps/web/src/app/staff/(protected)/invoices/[id]/__tests__/page.test.tsx
+  - apps/web/src/app/staff/(protected)/invoices/__tests__/liste-db.test.tsx
+  - apps/web/src/app/api/staff/invoices/export/__tests__/datumsspalten.test.ts
+  - apps/web/src/server/invoicing/__tests__/zugferd-beleginhalt.test.ts
+  - apps/web/src/server/invoicing/__tests__/rechnungsversand-db.test.tsx
+  - apps/web/src/server/stbvv/__tests__/entwurf-bestand-db.test.ts
+  - apps/web/src/app/portal/(protected)/__tests__/korrekturbeleg-db.test.tsx
+  - apps/web/src/app/staff/(protected)/reports/__tests__/umsatz-und-antwortrate-db.test.tsx
 feature_refs:
   - docs/development/module/fakturierung.md
   - docs/anwenderdoku/rechnungen.md
@@ -95,21 +113,28 @@ führenden Fremdsystem korrigiert werden.
 
 ## Entscheidungslogik
 
-| Ausgangslage                                   | Ergebnis                                                                                             |
-| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| Original ist noch nicht ausgelieferter Entwurf | Entwurf abbrechen; keinen ausgestellten Korrekturbeleg erzeugen                                      |
-| Original ist ausgelieferte In-App-Rechnung     | genau einen Korrekturbeleg-Entwurf mit neuer Nummer erzeugen                                         |
-| reguläre positive Originalposition             | Menge negieren, Preis positiv lassen und Nettobetrag invertieren                                     |
-| negative Vollkorrektur wird als CII ausgegeben | TypeCode `384` mit Vorgängerreferenz verwenden; keine zusätzliche Gutschriftwirkung durch `381`      |
-| Altposition hat negativen Einzelpreis          | Preis positiv normalisieren und Mengenzeichen so wählen, dass der Zeilenbetrag exakt invertiert wird |
-| Korrekturarchiv oder Festschreibung scheitert  | Original aktiv lassen; Korrekturentwurf erneut bearbeitbar lassen                                    |
-| Korrekturbeleg ist erfolgreich `SENT`          | Original in derselben Transaktion auf `CANCELLED` setzen                                             |
-| Original war bezahlt                           | Rückzahlungsbedarf dokumentieren; keinen automatischen Zahlungsfluss ausführen                       |
-| Original ist externe PDF                       | Korrektur in TaxTronik ablehnen und Fremdsystemprozess verlangen                                     |
+| Ausgangslage                                   | Ergebnis                                                                                                                     |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Original ist noch nicht ausgelieferter Entwurf | Entwurf abbrechen; keinen ausgestellten Korrekturbeleg erzeugen                                                              |
+| Original ist ausgelieferte In-App-Rechnung     | einen Korrekturbeleg-Entwurf mit neuer Nummer erzeugen oder den vorhandenen, nicht abgebrochenen verwenden                   |
+| Korrekturbeleg-Entwurf wurde abgebrochen       | Original bleibt aktiv; ein erneuter Storno erzeugt einen neuen Korrekturbeleg mit neuer Nummer                               |
+| reguläre positive Originalposition             | Menge negieren, Preis positiv lassen und Nettobetrag invertieren                                                             |
+| negative Vollkorrektur wird als CII ausgegeben | TypeCode `384` mit Vorgängerreferenz verwenden; keine zusätzliche Gutschriftwirkung durch `381`                              |
+| Altposition hat negativen Einzelpreis          | Preis positiv normalisieren und Mengenzeichen so wählen, dass der Zeilenbetrag exakt invertiert wird                         |
+| Korrekturarchiv oder Festschreibung scheitert  | Original aktiv lassen; Korrekturentwurf erneut bearbeitbar lassen                                                            |
+| Korrekturbeleg ist erfolgreich `SENT`          | Original in derselben Transaktion auf `CANCELLED` setzen                                                                     |
+| Original war bezahlt                           | Rückzahlungsbedarf auf der Detailseite der Kanzlei nennen, nicht auf dem Beleg; keinen automatischen Zahlungsfluss ausführen |
+| Korrekturbeleg wird als PDF ausgegeben         | als Korrekturbeleg mit Nummer der Originalrechnung bezeichnen; keine Fälligkeit, keine Zahlungsaufforderung                  |
+| Korrekturbeleg ist versendet                   | keine offene Forderung: nicht in offenen Rechnungen des Portals und nicht in offenen Beträgen der Auswertung                 |
+| Jahresumsatz der Auswertung                    | ausgestellte Rechnungen des laufenden Berliner Kalenderjahres ohne Entwürfe, stornierte Originale und Korrekturbelege        |
+| Mandant wird informiert                        | direkter Storno und Versand eines Korrekturentwurfs gleich: ein eigener, neutraler Text ohne Betrag und Fälligkeit           |
+| Original ist externe PDF                       | Korrektur in TaxTronik ablehnen und Fremdsystemprozess verlangen                                                             |
 
 ## Ausnahmen und Grenzfälle
 
-Ein partieller Unique-Index erlaubt höchstens einen Korrekturbeleg je Original.
+Ein partieller Unique-Index erlaubt höchstens einen nicht abgebrochenen
+Korrekturbeleg je Original. Abgebrochene Entwürfe zählen nicht; ihre Nummer
+bleibt belegt.
 Parallele Anlegeversuche verwenden den bereits gewonnenen Beleg. Nicht bezahlte
 Zeiteinträge werden erst nach wirksamer Korrektur wieder freigegeben; bei einem
 bezahlten Original bleiben sie verknüpft, weil die Rückzahlung ein getrennter
@@ -147,8 +172,26 @@ Stand E-Rechnung – 16.12.2026: Die XML schreibt der Generator aus taxone
 Preise bleiben. Geändert: Wie der Stornobeleg in taxone (TX1-STO-001) trägt
 die XML des Korrekturbelegs keine Zahlungsbedingung mit Fälligkeit (BT-20,
 BT-9) und keinen Verwendungszweck (BT-83); BR-CO-25 verlangt sie nur bei
-einem positiven Zahlbetrag. Die PDF nennt weiter „Fällig am“. Diese
-Angleichung ist im Prüfbericht als gemeldete Abweichung geführt.
+einem positiven Zahlbetrag. Die PDF nannte damals weiter „Fällig am“. Diese
+Angleichung war im Prüfbericht als gemeldete Abweichung geführt.
+
+Stand Vollprüfung – 22.12.2026: Neu erzeugte PDF-Fassungen heißen
+„Korrekturbeleg … zur Rechnung …“ und tragen dieselben Angaben wie die XML:
+keine Fälligkeit, keine Bankverbindung als Zahlungsaufforderung, kein
+Verwendungszweck. Ohne erfassten Leistungszeitraum übernimmt der Korrekturbeleg
+das Rechnungsdatum des Originals als Leistungsdatum; zuvor stand dort der Tag
+des Stornos. Der Hinweis auf eine Rückzahlung steht nur noch auf der
+Detailseite der Kanzlei, zuvor wurde er auf den Beleg gedruckt; er entfällt,
+sobald der Korrekturbeleg als bezahlt markiert ist. Liste, Detailseite und
+CSV-Export der Kanzlei nennen für Korrekturbelege keine Fälligkeit. Die Migration
+`20261222109002_invoice_draft_printed_texts` bereinigt offene Entwürfe mit genau
+dem früher erzeugten Text. Ausgestellte Belege bleiben unverändert.
+
+Versand eines Korrekturentwurfs und direkter Storno legen die Mail an den
+Mandanten in derselben Funktion an (`sent-mail.ts`), an die Rechnungsadresse und
+an alle aktiven Kontakte mit Benachrichtigung. Der direkte Storno informierte
+zuvor niemanden, der Versand eines Korrekturentwurfs nannte Betrag und
+Fälligkeit wie bei einer neuen Rechnung.
 
 Die frühere Kombination aus TypeCode 381 und invertierten Beträgen war auch
 in dieser Regel und den Tests hinterlegt. Sie widersprach der amtlichen
@@ -197,6 +240,16 @@ verwendet denselben Korrekturtyp. Ein Archivtest belegt, dass bereits
 ausgestellte Alt-Stornos ohne Neugenerierung ausgeliefert werden. DB-Tests der
 Festschreibung decken den eindeutigen Korrekturbeleg und den terminalen Status
 ab; die direkte Action-Orchestrierung bleibt als Grenze dokumentiert.
+
+`rechnungsversand-db.test.tsx` führt Versand, Storno, Abbruch und erneuten
+Storno mit den echten Actions und Belegen gegen PostgreSQL aus und vergleicht
+Anzahl und Text der Mails beider Wege. `zugferd-beleginhalt.test.ts` liest den
+Text der PDF eines Korrekturbelegs nach Zahlung aus und vergleicht ihn mit der
+XML. `korrekturbeleg-db.test.tsx` prüft Portal-Startseite, Portal-Liste und
+Auswertung mit storniertem Original und versendetem Korrekturbeleg.
+`umsatz-und-antwortrate-db.test.tsx` prüft den Jahresumsatz mit Entwurf, Storno und
+Korrekturbeleg und am Jahreswechsel zwischen Berliner und UTC-Tag. Zuvor zählten
+Entwürfe als Umsatz, und die Jahresgrenze hing von der Zeitzone des Servers ab.
 
 `invoice-actions.test.ts` weist den Storno eines Korrekturbelegs in den
 Status SENT, OVERDUE und PAID ab und prüft, dass weder Nummer noch Beleg

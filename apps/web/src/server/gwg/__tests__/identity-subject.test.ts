@@ -14,18 +14,18 @@ const source = {
   clientName: 'Muster GbR',
   clientKind: 'PERSGES' as const,
   representatives: [
-    { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', fullName: ' Rey   Koxha ', position: 0 },
-    { id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', fullName: 'Rey Koxha', position: 1 },
+    { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', fullName: ' Anna   Muster ', position: 0 },
+    { id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', fullName: 'Anna Muster', position: 1 },
   ],
   beneficialOwners: [
     {
       id: '33333333-3333-4333-8333-333333333333',
-      fullName: 'Rey Koxha',
+      fullName: 'Anna Muster',
       birthDate: new Date('1988-05-06T00:00:00.000Z'),
     },
     {
       id: '44444444-4444-4444-8444-444444444444',
-      fullName: 'Rey Koxha',
+      fullName: 'Anna Muster',
       birthDate: new Date('1992-07-08T00:00:00.000Z'),
     },
   ],
@@ -72,7 +72,7 @@ describe('GwG-Identitaetspersonen', () => {
     expect(allOptions).toHaveLength(4);
     expect(selectable).toHaveLength(3);
     expect(linkedRepresentative).toMatchObject({
-      name: 'Rey Koxha',
+      name: 'Anna Muster',
       roles: ['VERTRETUNGSBERECHTIGT', 'WIRTSCHAFTLICH_BERECHTIGT'],
       linkedBeneficialOwnerId: source.beneficialOwners[0]!.id,
       birthDateLabel: '06.05.1988',
@@ -109,7 +109,7 @@ describe('GwG-Identitaetspersonen', () => {
     expect(
       identitySubjectOptions({
         ...source,
-        clientName: 'Rey Koxha',
+        clientName: 'Anna Muster',
         clientKind: 'NATPERS',
       }),
     ).toEqual([
@@ -117,7 +117,7 @@ describe('GwG-Identitaetspersonen', () => {
         key: 'client:22222222-2222-4222-8222-222222222222',
         id: '22222222-2222-4222-8222-222222222222',
         kind: 'NATURAL_CLIENT',
-        name: 'Rey Koxha',
+        name: 'Anna Muster',
         roles: ['MANDANT'],
       },
     ]);

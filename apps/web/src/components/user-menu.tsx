@@ -6,6 +6,7 @@ import { useRef, useSyncExternalStore } from 'react';
 import { LogOut, UserRound } from 'lucide-react';
 import { useActionMenu } from './ui/use-action-menu';
 
+import { LogoutForm } from './browser-data';
 import { ThemeToggle } from './theme-toggle';
 import { UiModeToggle } from './ui-mode-toggle';
 
@@ -112,7 +113,7 @@ export function UserMenu({ name, email, profileHref, profileLabel, logoutAction 
       </DropdownMenu.Root>
       {/* Das Formular bleibt beim Schließen des Portals gemountet. Dadurch
           kann Radix den auslösenden Menüeintrag nicht vor dem POST entfernen. */}
-      <form ref={logoutFormRef} action={logoutAction} method="post" className="hidden" />
+      <LogoutForm ref={logoutFormRef} action={logoutAction} className="hidden" />
     </>
   );
 }

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 // Fachkatalog: RISK-EXTERNAL-ANONYMIZATION-001
+// Fachkatalog: RISK-CONFIDENTIAL-ANALYSIS-001
 //
 // Subsumtions-Workspace: vier Ansichten über die URL, Recherche-Hub nur in der
 // Recherche-Ansicht sichtbar, Fall-Recherche (anonymisierter Auftrag) über den
@@ -14,7 +15,10 @@ import type { AnalysisDTO } from '../_ui';
 
 const h = vi.hoisted(() => ({
   router: { refresh: vi.fn() },
-  documentProps: [] as Array<{ canEdit: boolean }>,
+  documentProps: [] as Array<{
+    canEdit: boolean;
+    onSaveFormat: (doc: unknown) => Promise<unknown>;
+  }>,
   composerProps: [] as Array<{ analysisId: string; markingId: string | null }>,
 }));
 
@@ -59,7 +63,10 @@ vi.mock('../research-composer', () => ({
   },
 }));
 vi.mock('../subsumtion-document', () => ({
-  SubsumtionDocument: forwardRef(function SubsumtionDocument(props: { canEdit: boolean }, _ref) {
+  SubsumtionDocument: forwardRef(function SubsumtionDocument(
+    props: (typeof h.documentProps)[number],
+    _ref,
+  ) {
     h.documentProps.push(props);
     return <p>Sachverhalt</p>;
   }),
@@ -71,6 +78,7 @@ vi.mock('../stats-bar', () => ({ StatsBar: () => null }));
 vi.mock('../disclaimer-banner', () => ({ DisclaimerBanner: () => null }));
 vi.mock('../herkunft-legende', () => ({ HerkunftLegende: () => null }));
 
+import { reformatAnalysisAction } from '../actions';
 import { SubsumtionWorkspace } from '../subsumtion-workspace';
 
 const ANALYSIS: AnalysisDTO = {
@@ -79,6 +87,7 @@ const ANALYSIS: AnalysisDTO = {
   title: 'Vermietung',
   textHash: 'hash-1',
   sourceDoc: null,
+  sourceDocRevision: 'stand-1',
   vertraulich: false,
   verdeckt: false,
   llmEnrichedAt: null,
@@ -86,20 +95,25 @@ const ANALYSIS: AnalysisDTO = {
   markings: [],
 } as unknown as AnalysisDTO;
 
-function renderWorkspace(overrides: { archivedAt?: string | null; canWrite?: boolean } = {}) {
-  return render(
-    <SubsumtionWorkspace
-      clientId="client-1"
-      staffOptions={[]}
-      clientDocuments={[]}
-      engineConfigured
-      canWrite={overrides.canWrite ?? true}
-      initial={{ ...ANALYSIS, archivedAt: overrides.archivedAt ?? null }}
-      aufgaben={<p>Aufgaben-Inhalt</p>}
-      aktenregal={<p>Aktenregal-Inhalt</p>}
-    />,
-  );
+interface Overrides {
+  initial?: Partial<AnalysisDTO>;
+  canWrite?: boolean;
+  aktenregal?: null;
 }
+
+const workspace = (overrides: Overrides = {}) => (
+  <SubsumtionWorkspace
+    clientId="client-1"
+    staffOptions={[]}
+    clientDocuments={[]}
+    engineConfigured
+    canWrite={overrides.canWrite ?? true}
+    initial={{ ...ANALYSIS, ...overrides.initial }}
+    aufgaben={<p>Aufgaben-Inhalt</p>}
+    aktenregal={overrides.aktenregal === null ? null : <p>Aktenregal-Inhalt</p>}
+  />
+);
+const renderWorkspace = (overrides?: Overrides) => render(workspace(overrides));
 
 /** Nächster Container, der per CSS-Klasse ein- oder ausgeblendet wird. */
 function hidden(text: string): boolean {
@@ -111,12 +125,22 @@ function active(name: RegExp): boolean {
 }
 
 beforeEach(() => {
+  vi.mocked(reformatAnalysisAction).mockReset();
   h.documentProps.length = 0;
   h.composerProps.length = 0;
   window.history.replaceState(null, '', '/staff/clients/client-1/subsumtion/analysis-1');
 });
 
 describe('RISK-EXTERNAL-ANONYMIZATION-001: Workspace mit vier Ansichten', () => {
+  it('RISK-CONFIDENTIAL-ANALYSIS-001: bietet ohne Aktenregal weder Tab noch leere Ansicht', () => {
+    window.history.replaceState(null, '', '?view=aktenregal');
+    renderWorkspace({ aktenregal: null });
+
+    expect(screen.queryByRole('button', { name: /Aktenregal/ })).toBeNull();
+    expect(active(/^Subsumtion$/)).toBe(true);
+    expect(hidden('Sachverhalt')).toBe(false);
+  });
+
   it('schaltet Subsumtion, Recherche, Aufgaben und Aktenregal über die URL um', () => {
     renderWorkspace();
     expect(active(/^Subsumtion$/)).toBe(true);
@@ -156,12 +180,32 @@ describe('RISK-EXTERNAL-ANONYMIZATION-001: Workspace mit vier Ansichten', () => 
     expect(h.composerProps.at(-1)).toMatchObject({ analysisId: 'analysis-1', markingId: null });
   });
 
+  it('RISK-AI-SUGGESTION-001: speichert die Formatierung auf dem Stand des Editors', async () => {
+    const ansicht = renderWorkspace();
+    const speichern = (doc: unknown) => act(() => h.documentProps.at(-1)!.onSaveFormat(doc));
+    const staende = () =>
+      vi.mocked(reformatAnalysisAction).mock.calls.map(([input]) => input.expectedRevision);
+
+    vi.mocked(reformatAnalysisAction).mockResolvedValueOnce({ ok: true, revision: 'stand-2' });
+    await speichern('fett');
+    // Ein Refresh bringt den fremden Stand; der Editor zeigt weiter seinen eigenen.
+    ansicht.rerender(workspace({ initial: { sourceDocRevision: 'stand-3' } }));
+    vi.mocked(reformatAnalysisAction).mockResolvedValueOnce({
+      ok: false,
+      error: 'Die Formatierungen wurden inzwischen geändert.',
+      errorCode: 'CONFLICT',
+    });
+    await speichern('kursiv');
+    expect(staende()).toEqual(['stand-1', 'stand-2']);
+    expect(screen.getByText('Die Formatierungen wurden inzwischen geändert.')).toBeTruthy();
+  });
+
   it('bearbeitet nur nicht archivierte Analysen mit Schreibrecht', () => {
     const editable = renderWorkspace();
     expect(h.documentProps.at(-1)!.canEdit).toBe(true);
     editable.unmount();
 
-    const archived = renderWorkspace({ archivedAt: '2026-10-01T08:00:00.000Z' });
+    const archived = renderWorkspace({ initial: { archivedAt: '2026-10-01T08:00:00.000Z' } });
     expect(h.documentProps.at(-1)!.canEdit).toBe(false);
     archived.unmount();
 

@@ -59,6 +59,12 @@ export function readFormSchema<
   return schema.parse(snapshot);
 }
 
+/** Felder eines eingefrorenen Stands; ein Stand in fremder Form liefert keine. */
+export function frozenFormFields(snapshot: unknown): FrozenFormSchema['fields'] {
+  const parsed = schema.safeParse(snapshot);
+  return parsed.success ? parsed.data.fields : [];
+}
+
 export function freezeFormSchema(template: Parameters<typeof readFormSchema>[1]): FrozenFormSchema {
   return schema.parse({ version: 1, ...template });
 }

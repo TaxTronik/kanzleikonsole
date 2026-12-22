@@ -4,7 +4,8 @@ import { ArrowLeft } from 'lucide-react';
 import { requireClientPageAccess } from '@/server/auth/client-page-access';
 import { requireModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
-import { computeBwaPlanBasis } from '@/server/bwa/plan-basis';
+import { BWA_PERIOD_ORDER } from '@/server/bwa/period';
+import { bwaPlanBases } from '@/server/bwa/plan-basis';
 import { PlanWizard } from '@/components/bwa/plan-wizard';
 import { berlinTodayUtcMidnight } from '@/lib/fmt';
 import { createStaffPlanAction } from '../actions';
@@ -25,7 +26,7 @@ export default async function StaffNewPlanPage({ params }: { params: Promise<{ i
       if (!client) return null;
       const periods = await tx.bwaPeriod.findMany({
         where: { clientId },
-        orderBy: [{ periodType: 'asc' }, { fromDate: 'desc' }],
+        orderBy: BWA_PERIOD_ORDER,
         include: { positions: { select: { number: true, amount: true } } },
       });
       return { client, periods };
@@ -34,13 +35,7 @@ export default async function StaffNewPlanPage({ params }: { params: Promise<{ i
   if (!data) notFound();
   const { client, periods } = data;
 
-  const bases = periods.map((p) => ({
-    id: p.id,
-    periodKey: p.periodKey,
-    label: p.periodKey,
-    periodType: p.periodType,
-    ...computeBwaPlanBasis(p.positions, p.source),
-  }));
+  const { bases, teilperioden } = bwaPlanBases(periods);
 
   const currentYear = berlinTodayUtcMidnight().getUTCFullYear();
 
@@ -56,6 +51,7 @@ export default async function StaffNewPlanPage({ params }: { params: Promise<{ i
       </p>
       <PlanWizard
         bases={bases}
+        teilperioden={teilperioden}
         defaultYear={currentYear + 1}
         onCreate={createStaffPlanAction.bind(null, clientId)}
       />

@@ -61,6 +61,7 @@ code_refs:
   - apps/worker/src/jobs/gwg-object-lock-extend.ts
   - apps/worker/src/maintenance-backlog.ts
   - packages/config/src/job-queues.ts
+  - packages/db/prisma/migrations/20261222121003_gwg_evidence_protected_copy/migration.sql
 test_refs:
   - packages/db/src/__tests__/gwg-open-first-check-retention.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/page-render.test.tsx
@@ -82,6 +83,7 @@ test_refs:
   - packages/storage/src/__tests__/object-lock-extension.test.ts
   - apps/worker/src/jobs/__tests__/gwg-object-lock-extend.test.ts
   - apps/worker/src/jobs/__tests__/gwg-object-lock-extend-db.test.ts
+  - apps/web/src/server/documents/__tests__/retag-db.test.ts
 feature_refs:
   - FEATURES.md
   - docs/compliance/gwg.md
@@ -232,12 +234,16 @@ vollständig sind (gelöscht, vernichtet oder zur Vernichtung angefordert) oder
 deren Mandant anonymisiert ist (`document_mandate_artifact_scope`). Solche Belege
 bleiben löschreif, erscheinen aber nicht in der Queue und lassen sich dort nicht
 vernichten. Der Worker-Hinweis nennt ihre Anzahl deshalb gesondert, ohne sie zu
-bezeichnen; Titel und Gesamtzahl bleiben kanzleiweit.
+bezeichnen; Titel und Gesamtzahl bleiben kanzleiweit. Der gemeinsame Filter nennt die
+Mandantenbedingung zusätzlich als eigenes Glied, damit PostgreSQL bei den wenigen
+infrage kommenden Mandanten beginnt; die Treffermenge bleibt gleich.
 
 Dateien liegen als `GWG_EVIDENCE` in einem eigenen Bucket mit Governance Object
 Lock. Die Action committtet zuerst eine Vernichtungsabsicht, lädt danach die
 gesperrte Versionsliste neu, löscht jede konkrete Storage-Version und setzt
-einen DB-Abschluss. Erst anschließend darf eine SECURITY-DEFINER-Funktion die
+einen DB-Abschluss. Ältere Fassungen, die eine frühere Höherstufung ungeschützt im
+nicht versionierten Bucket ließ, löscht sie unter der Nullversion; eine geschützte
+Fassung ohne Storage-Version bleibt ein Fehler. Erst anschließend darf eine SECURITY-DEFINER-Funktion die
 strukturierten Checkdaten bereinigen. Datenbankprüfungen und Lifecycle-Locks
 sollen zu frühe oder konkurrierende Vernichtung verhindern.
 
@@ -294,7 +300,8 @@ im GwG-Bucket bis zu seinem Aufbewahrungsende
 exakte Version, nur verlängern, nie mit Bypass, nachlesen); den Stand je Version
 hält die Owner-only-Tabelle `gwg_object_lock_extension`, ein Fehlschlag kommt im
 nächsten Lauf wieder und alarmiert ab der Schwelle der Wartungsjobs
-(`SYSTEM_GWG_OBJECT_LOCK_BACKLOG`, Mail an `OPS_ALERT_EMAIL`). Den Altbestand
+(`SYSTEM_GWG_OBJECT_LOCK_BACKLOG`, Mail an `OPS_ALERT_EMAIL`,
+`maintenance` in `/api/health/detail`). Den Altbestand
 verlängert der erste Lauf nach dem Update. Die Vernichtungsaktion übersteuert den
 Lock eines Belegs mit Verweis nicht mehr (`bypassGovernanceRetention: false`);
 nach Ablauf beider Fristen ist er abgelaufen, vorher weist der Speicher das
@@ -305,6 +312,12 @@ als historische `GwgIdDocument`-Zeile erhalten. Das Lösen einer irrtümlichen
 Zuordnung entfernt dagegen nur diese Verknüpfungszeile; das Dokument und seine
 Object-Store-Versionen verbleiben bis zum kontrollierten Vernichtungspfad in
 der Mandantenakte.
+
+Trägt ein zugeordneter Nachweis noch ungeschützte ältere Versionen, sichert die
+erneute Wahl des Datei-Typs sie unter Object-Lock (DOC-VERSION-IMMUTABILITY-001,
+Migration `20261222121003`). Die Datenbank lässt dafür nur die geschützte Kopie
+derselben Bytes zu, nicht während einer Vernichtung. `retag-db.test.ts` belegt
+beides.
 
 Technische mandatsübergreifende Personenverbindungen werden bei Anonymisierung
 des Mandanten getrennt. Beim Abschluss der kontrollierten GwG-Vernichtung

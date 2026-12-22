@@ -134,6 +134,7 @@ vi.mock('@/server/db/prisma-owner', () => ({
 
 import { checkPasswordAction } from '@/app/staff/(auth)/login/actions';
 import { POST as passwordFormRoute } from '@/app/staff/(auth)/login/password/route';
+import { staffPasswordAccountRateLimitKey } from '@/server/rate-limit';
 import { DUMMY_PASSWORD_HASH, STAFF_PASSWORD_HASH_COST } from '../staff-password';
 import {
   PasswordHashPoolSaturatedError,
@@ -170,6 +171,8 @@ interface Attempt {
   email: string;
   password: string;
   account: Account;
+  /** Das Konto hat sein Passwortkontingent (20 Versuche je zehn Minuten) verbraucht. */
+  exhausted?: true;
 }
 
 // Bewusst mit RICHTIGEM Passwort für die unzulässigen Konten: auch dann
@@ -205,6 +208,13 @@ const CASES: Record<string, Attempt> = {
     password: 'richtiges-passwort',
     account: account({ hardwareOnlyEnabledAt: NOW }),
   },
+  'erschöpftes Passwortkontingent': {
+    tenantSlug: 'default',
+    email: 'ziel@example.test',
+    password: 'richtiges-passwort',
+    account: account(),
+    exhausted: true,
+  },
   'falsches Passwort': {
     tenantSlug: 'default',
     email: 'ziel@example.test',
@@ -212,6 +222,18 @@ const CASES: Record<string, Attempt> = {
     account: account(),
   },
 };
+
+/** Ausgangslage eines Falls; IP-Limits sind kontounabhängig und hier nicht Gegenstand. */
+function prepare(attempt: Attempt) {
+  h.account = attempt.account;
+  h.counters.clear();
+  if (attempt.exhausted) {
+    h.counters.set(`rl:${staffPasswordAccountRateLimitKey(attempt.account.id)}`, {
+      count: 20,
+      until: NOW.getTime() + 600_000,
+    });
+  }
+}
 
 const ENTRY_POINTS = {
   checkPasswordAction: (a: Attempt) => checkPasswordAction(a.email, a.password, a.tenantSlug),
@@ -263,7 +285,7 @@ describe('S-09: Staff-Konten sind weder über Meldung noch Antwortzeit ermittelb
       '%s: generische Ablehnung mit genau einem Hashvergleich',
       async (name) => {
         const attempt = CASES[name]!;
-        h.account = attempt.account;
+        prepare(attempt);
 
         await expect(ENTRY_POINTS[entry](attempt)).resolves.toEqual(EXPECTED_REJECTION[entry]);
 
@@ -278,8 +300,7 @@ describe('S-09: Staff-Konten sind weder über Meldung noch Antwortzeit ermittelb
     it('liefert für alle Fälle dieselbe Antwort', async () => {
       const results = [];
       for (const attempt of Object.values(CASES)) {
-        h.account = attempt.account;
-        h.counters.clear(); // IP-Limits sind kontounabhängig und hier nicht Gegenstand
+        prepare(attempt);
         results.push(JSON.stringify(await ENTRY_POINTS[entry](attempt)));
       }
       expect(new Set(results).size).toBe(1);
@@ -296,8 +317,7 @@ describe('S-09: Staff-Konten sind weder über Meldung noch Antwortzeit ermittelb
       const failedBefore = CASES['falsches Passwort']!.account.failedLoginCount;
       for (const entry of Object.keys(ENTRY_POINTS) as Array<keyof typeof ENTRY_POINTS>) {
         for (const attempt of Object.values(CASES)) {
-          h.account = attempt.account;
-          h.counters.clear();
+          prepare(attempt);
           h.compare.mockRejectedValueOnce(error());
           await expect(ENTRY_POINTS[entry](attempt)).resolves.toEqual(EXPECTED_REJECTION[entry]);
         }
@@ -308,6 +328,23 @@ describe('S-09: Staff-Konten sind weder über Meldung noch Antwortzeit ermittelb
       expect(h.compare).toHaveBeenCalledTimes(2 * Object.keys(CASES).length);
     },
   );
+
+  it('erschöpftes Kontingent: kein Passworttest, kein Fehlversuch, keine Sperre', async () => {
+    const attempt = CASES['erschöpftes Passwortkontingent']!;
+    prepare(attempt);
+    // Auch das richtige Passwort wird nicht mehr gegen den Kontohash geprüft.
+    for (const password of ['richtiges-passwort', 'geraten-1', 'geraten-2']) {
+      await expect(ENTRY_POINTS.checkPasswordAction({ ...attempt, password })).resolves.toEqual(
+        EXPECTED_REJECTION.checkPasswordAction,
+      );
+    }
+    expect(h.compare.mock.calls.map(([, hash]) => hash)).toEqual(
+      Array(3).fill(DUMMY_PASSWORD_HASH),
+    );
+    expect(h.evidence).not.toHaveBeenCalled();
+    expect(attempt.account.failedLoginCount).toBe(0);
+    expect(attempt.account.lockedUntil).toBeNull();
+  });
 
   // ACCESS-TENANT-RLS-001: Kanzlei- und Kontolookup laufen am RLS-freien
   // Owner-Client. Server-Action-Argumente sind zur Laufzeit untypisiert; ein

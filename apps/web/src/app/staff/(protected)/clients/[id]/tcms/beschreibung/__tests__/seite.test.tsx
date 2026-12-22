@@ -49,6 +49,7 @@ import { DEMO, tcmsFixtures } from '@/__tests__/tcms-fixtures';
 import { renderServer } from '@/__tests__/render-helpers';
 import { erwarteIsoliert, markiert } from '@/__tests__/tcms-isolation';
 import { ENDPUNKTE } from '@taxtronik/tcms-contract';
+import { formRevision } from '@/server/actions/form-revision';
 import { KEINE_PERSON, UNBEKANNTE_PERSON } from '@/server/tcms/namen';
 import { TCMS_KEIN_RECHT } from '@/server/tcms/zustand';
 import TcmsBeschreibungPage from '../page';
@@ -282,9 +283,15 @@ describe('CMS-Beschreibung', () => {
   });
 
   it('Bearbeiten öffnet den Editor nur für den Entwurf', async () => {
-    daten();
+    const { b } = daten();
     await rendern({ bearbeiten: '1' });
     const karte = abschnitt();
+    const teilbereich = b.versionen
+      .find((v) => v.id === V13)!
+      .abschnitte.find((a) => a.key === 'teilbereich')!;
+    expect(karte.querySelector<HTMLInputElement>('input[name="expectedRevision"]')!.value).toBe(
+      formRevision(teilbereich.bloecke),
+    );
     expect(karte.querySelectorAll('textarea[name="text"]').length).toBeGreaterThan(0);
     expect((karte.querySelector('input[name="versionId"]') as HTMLInputElement).value).toBe(V13);
   });

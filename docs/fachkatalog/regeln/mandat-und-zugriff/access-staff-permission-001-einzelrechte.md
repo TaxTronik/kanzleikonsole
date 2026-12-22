@@ -52,6 +52,7 @@ code_refs:
   - apps/web/src/server/actions/action-runner.ts
   - packages/db/prisma/migrations/20261218150000_fibu_auditor_manage_permission/migration.sql
   - 'apps/web/src/app/staff/(protected)/prueferkonten/actions.ts'
+  - apps/web/src/server/clients/create.ts
 test_refs:
   - apps/web/src/server/documents/__tests__/delivery.test.ts
   - apps/web/src/server/auth/__tests__/rbac.test.ts
@@ -61,9 +62,11 @@ test_refs:
   - apps/e2e/tests/12-accessibility.spec.ts
   - apps/web/src/server/gwg/__tests__/professional-review.test.ts
   - packages/db/src/__tests__/portal-inbox-rls.test.ts
+  - apps/web/src/server/inbox/__tests__/staff-assignment-db.test.ts
   - apps/web/src/server/actions/__tests__/action-runner.test.ts
   - 'apps/web/src/app/staff/(protected)/prueferkonten/__tests__/actions.test.ts'
   - apps/web/src/lib/__tests__/staff-permissions.test.ts
+  - apps/web/src/app/staff/(protected)/clients/__tests__/mandantenanlage-db.test.ts
 feature_refs:
   - FEATURES.md
   - docs/development/module/zugriffsschutz.md
@@ -176,6 +179,9 @@ aktuellen Mandantenzugriff. Das Recht schützt Liste, Detail, Zuweisung,
 Antworten, Entscheidungen und Downloads. Es wird Bestandsmitarbeitern nicht
 automatisch erteilt; ADMIN/PARTNER erfüllen es im bestehenden Rollenmodell
 implizit. Ein Entzug blendet auch vorhandene Inbox-Notifications sofort aus.
+Verliert eine Person durch Deaktivieren, Rollen- oder Rechteentzug den Zugriff,
+gehen ihre offenen Verläufe unmittelbar nach dem gespeicherten Entzug in den
+Teamkorb (`PORTAL-INBOX-SUBMISSION-001`).
 
 Prüferkonten (E18, Entscheidung vom 18.12.2026; `FIBU-AKTEUR-001`) verwaltet nur,
 wer `FIBU_AUDITOR_MANAGE` hat: neue Prüferkonten beim Erteilen eines

@@ -5,7 +5,8 @@
 // Die Struktur (Anzahl Schritte, Kennzahlen) kommt aus der zuvor gelesenen
 // Durchführung des Dienstes, nie aus dem Formular; das Formular liefert nur
 // die Eingaben. Ob gespeichert bzw. eingereicht werden darf und ob die Angaben
-// vollständig sind, prüft der Dienst.
+// vollständig sind, prüft der Dienst. Das Portal liest dasselbe Formular über
+// dieselbe Feldlogik (`eingabenLesen`, server/tcms/portal/aufgabe.ts).
 // =============================================================================
 
 import {
@@ -16,17 +17,13 @@ import {
   type DurchfuehrungDetail,
 } from '@taxtronik/tcms-contract';
 import type { z } from 'zod';
-import { parseDezimal } from '@/components/tcms/durchfuehrung/werte';
-import { germanFieldError, validationFailure } from '@/server/actions/form-data';
+import { BETRAG_FORMAT, leseZahl } from '@/lib/betrag';
+import { BEFUND_FELD } from '@/lib/tcms-befund-felder';
+import { formText, germanFieldError, validationFailure } from '@/server/actions/form-data';
 import type { ActionResult } from '@/server/actions/types';
-import { freitextZeichenFehler, tcmsKuerzen } from '@/server/tcms/zeichen';
+import { freitextFehler } from '@/server/tcms/zeichen';
 
 type Fehlschlag = ActionResult & { ok: false; error: string };
-
-function text(formData: FormData, feld: string): string {
-  const wert = formData.get(feld);
-  return typeof wert === 'string' ? wert : '';
-}
 
 export interface SpeichernEingabe {
   schritte: { erledigt: boolean; kommentar: string }[];
@@ -35,81 +32,79 @@ export interface SpeichernEingabe {
   ergebnisKommentar: string | null;
 }
 
+/** Aufbau laut Dienst (Durchführung der Kanzlei bzw. Kontrollaufgabe im Portal). */
+type Aufbau = Pick<DurchfuehrungDetail, 'schritte'> & {
+  kontrolle: Pick<DurchfuehrungDetail['kontrolle'], 'kennzahlen'>;
+};
+
 /**
- * Liest Schritte, Werte und Ergebnis aus dem Entwurfsformular. Unlesbare
- * Beträge ergeben Feldfehler (`wert_<key>`) ohne Dienstaufruf.
+ * Liest die Felder `schritt_<i>_erledigt|kommentar`, `wert_<key>`,
+ * `bemerkung_<key>`, `erklaert_<key>`, `ergebnis` und `ergebnisKommentar`.
+ * Unlesbare Beträge (`unlesbar`: Bezeichnungen), unzulässige Zeichen und zu
+ * lange Texte sind Feldfehler: Eingaben werden nie still geändert oder gekürzt.
+ * Jede Meldung nennt ihr Feld, weil die Zusammenfassung unter dem Formular steht.
+ * `feld` liefert Texte mit LF-Umbrüchen (`formText` bzw. `parseFormData`).
+ */
+export function eingabenLesen(
+  aufbau: Aufbau,
+  feld: (name: string) => string,
+): { eingabe: SpeichernEingabe; fieldErrors: Record<string, string[]>; unlesbar: string[] } {
+  const fieldErrors: Record<string, string[]> = {};
+  const unlesbar: string[] = [];
+  const freitext = (name: string, bezeichnung: string, max: number): string => {
+    const wert = feld(name).trim();
+    const fehler = freitextFehler(wert, max);
+    if (fehler !== null) fieldErrors[name] = [`${bezeichnung}: ${fehler}`];
+    return wert;
+  };
+  const schritte = aufbau.schritte.map((_, i) => ({
+    erledigt: feld(`schritt_${i}_erledigt`) === 'on',
+    kommentar: freitext(
+      `schritt_${i}_kommentar`,
+      `Kommentar zu Schritt ${i + 1}`,
+      DF_MAX_SCHRITT_KOMMENTAR,
+    ),
+  }));
+  const werte: SpeichernEingabe['werte'] = [];
+  for (const k of aufbau.kontrolle.kennzahlen) {
+    const bemerkung = freitext(`bemerkung_${k.key}`, `Bemerkung ${k.label}`, DF_MAX_WERT_BEMERKUNG);
+    const erklaert = feld(`erklaert_${k.key}`) === 'on';
+    // Differenzkennzahlen berechnet das Tax-CMS.
+    const wert = k.differenzAus ? null : leseZahl(feld(`wert_${k.key}`));
+    if (wert === 'fehler') {
+      unlesbar.push(k.label);
+      fieldErrors[`wert_${k.key}`] = [`${k.label}: ${BETRAG_FORMAT}`];
+    } else werte.push({ key: k.key, wert, bemerkung, erklaert });
+  }
+  const ergebnisKommentar =
+    freitext('ergebnisKommentar', 'Kommentar zum Ergebnis', DF_MAX_ERGEBNIS_KOMMENTAR) || null;
+  const e = feld('ergebnis');
+  const ergebnis = e === 'OHNE_BEFUND' || e === 'MIT_BEFUND' ? e : null;
+  return { eingabe: { schritte, werte, ergebnis, ergebnisKommentar }, fieldErrors, unlesbar };
+}
+
+/**
+ * Entwurfsformular der Kanzlei. Feldfehler (`eingabenLesen`) enden ohne
+ * Dienstaufruf.
  */
 export function speichernAusFormular(
   formData: FormData,
-  d: Pick<DurchfuehrungDetail, 'schritte' | 'kontrolle'>,
+  d: Aufbau,
 ): { ok: true; eingabe: SpeichernEingabe; einreichen: boolean } | Fehlschlag {
-  const fieldErrors: Record<string, string[]> = {};
-  const zeichenFehler: string[] = [];
-  // Freitexte: Basisregel des Vertrags (TCMS s8) als Feldfehler, nie still
-  // geändert; gekürzt wird ohne ein Ersatzpaar zu trennen.
-  const freitext = (feld: string, max: number): string => {
-    const wert = tcmsKuerzen(text(formData, feld).trim(), max).trim();
-    const fehler = freitextZeichenFehler(wert);
-    if (fehler !== null) {
-      fieldErrors[feld] = [fehler];
-      zeichenFehler.push(feld);
-    }
-    return wert;
-  };
-  const schritte = d.schritte.map((_, i) => ({
-    erledigt: formData.get(`schritt_${i}_erledigt`) === 'on',
-    kommentar: freitext(`schritt_${i}_kommentar`, DF_MAX_SCHRITT_KOMMENTAR),
-  }));
-  const werte: SpeichernEingabe['werte'] = [];
-  const unlesbar: string[] = [];
-  for (const k of d.kontrolle.kennzahlen) {
-    const bemerkung = freitext(`bemerkung_${k.key}`, DF_MAX_WERT_BEMERKUNG);
-    const erklaert = formData.get(`erklaert_${k.key}`) === 'on';
-    if (k.differenzAus) {
-      werte.push({ key: k.key, wert: null, bemerkung, erklaert });
-      continue;
-    }
-    const wert = parseDezimal(text(formData, `wert_${k.key}`));
-    if (wert === 'fehler') {
-      unlesbar.push(k.label);
-      fieldErrors[`wert_${k.key}`] = ['Bitte einen Betrag im Format 1.234,56 eingeben.'];
-    } else werte.push({ key: k.key, wert, bemerkung, erklaert });
-  }
-  const ergebnisKommentar = freitext('ergebnisKommentar', DF_MAX_ERGEBNIS_KOMMENTAR) || null;
-  if (unlesbar.length > 0) {
+  const { eingabe, fieldErrors, unlesbar } = eingabenLesen(d, (name) => formText(formData, name));
+  if (Object.keys(fieldErrors).length > 0) {
     return {
       ok: false,
-      error: `Bitte Beträge im Format 1.234,56 eingeben: ${unlesbar.join(', ')}.`,
+      error:
+        unlesbar.length > 0
+          ? `Bitte Beträge im Format 1.234,56 angeben: ${unlesbar.join(', ')}.`
+          : 'Bitte prüfen Sie die markierten Angaben.',
       errorCode: 'VALIDATION_ERROR',
       fieldErrors,
     };
   }
-  if (zeichenFehler.length > 0) {
-    return {
-      ok: false,
-      error: 'Bitte prüfen Sie die markierten Angaben.',
-      errorCode: 'VALIDATION_ERROR',
-      fieldErrors,
-    };
-  }
-  const e = text(formData, 'ergebnis');
-  const ergebnis = e === 'OHNE_BEFUND' || e === 'MIT_BEFUND' ? e : null;
-  return {
-    ok: true,
-    eingabe: { schritte, werte, ergebnis, ergebnisKommentar },
-    einreichen: text(formData, 'absicht') === 'einreichen',
-  };
+  return { ok: true, eingabe, einreichen: formText(formData, 'absicht') === 'einreichen' };
 }
-
-/** Feldnamen der Inline-Feststellung beim Gegenzeichnen mit Befund. */
-const BEFUND_FELD = {
-  titel: 'fTitel',
-  sachverhalt: 'fSachverhalt',
-  klasse: 'fKlasse',
-  schwere: 'fSchwere',
-  auswirkung: 'fAuswirkung',
-  risikoIds: 'fRisiko',
-} as const;
 
 export type BefundEingabe = z.output<typeof GegenzeichnungFeststellungSchema>;
 
@@ -122,11 +117,11 @@ export function befundAusFormular(
 ): { ok: true; feststellung: BefundEingabe | undefined } | Fehlschlag {
   if (!formData.has(BEFUND_FELD.titel)) return { ok: true, feststellung: undefined };
   const roh = {
-    titel: text(formData, BEFUND_FELD.titel),
-    sachverhalt: text(formData, BEFUND_FELD.sachverhalt),
-    klasse: text(formData, BEFUND_FELD.klasse),
-    schwere: text(formData, BEFUND_FELD.schwere),
-    auswirkung: text(formData, BEFUND_FELD.auswirkung),
+    titel: formText(formData, BEFUND_FELD.titel),
+    sachverhalt: formText(formData, BEFUND_FELD.sachverhalt),
+    klasse: formText(formData, BEFUND_FELD.klasse),
+    schwere: formText(formData, BEFUND_FELD.schwere),
+    auswirkung: formText(formData, BEFUND_FELD.auswirkung),
     risikoIds: [
       ...new Set(
         formData.getAll(BEFUND_FELD.risikoIds).filter((v): v is string => typeof v === 'string'),

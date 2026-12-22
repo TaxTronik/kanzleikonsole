@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { AUDIT_CATEGORIES } from '@/server/audit/query';
+import { FilterForm } from '@/components/filter-form';
 import type { SearchParams, AuditPageQuery } from './audit-page-state';
 
 export function AuditFilters({
@@ -23,9 +24,17 @@ export function AuditFilters({
         Filter betreffen nur die Anzeige und den CSV-Auszug. Der Prüfstatus gilt für die
         vollständige Kanzlei-Kette; ein gefilterter Auszug ist kein lückenloses Kettenarchiv.
       </p>
-      <form
+      <FilterForm
+        werte={{
+          category: sp.category,
+          sort: filters.query.sort,
+          action: sp.action,
+          actorType: sp.actorType,
+          resourceType: sp.resourceType,
+          from: sp.from,
+          to: sp.to,
+        }}
         action="/staff/admin/audit"
-        method="get"
         className="card p-4 mb-6 grid grid-cols-2 md:grid-cols-5 gap-3"
       >
         <div>
@@ -134,7 +143,7 @@ export function AuditFilters({
             Zurücksetzen
           </Link>
         </div>
-      </form>
+      </FilterForm>
     </>
   );
 }

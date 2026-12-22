@@ -7,6 +7,7 @@ import {
   saveResultToShelfAction,
 } from './research-actions';
 import type { ResearchResultDTO, Flash } from './_ui';
+import { callAction } from '@/lib/call-action';
 
 /**
  * Prüfung der Rechercheergebnisse — direkt an der Markierung.
@@ -36,7 +37,7 @@ export function ResearchReviewSection(props: {
 
   function run(fn: () => Promise<{ ok: boolean; error?: string }>, ok: string) {
     start(async () => {
-      const r = await fn();
+      const r = await callAction(fn);
       props.flash(r, ok);
       if (r.ok) props.onChanged();
     });

@@ -1,10 +1,15 @@
 ﻿'use client';
 
-import { useState, useTransition, useEffect, type FormEvent } from 'react';
+import { useState, useTransition, useEffect, useRef, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { Upload, X } from 'lucide-react';
 import { useDocumentCommit } from '@/components/use-document-commit';
 import { Modal } from '@/components/ui/modal';
+import {
+  DOCUMENT_TITLE_LIMIT,
+  titleFromFileName,
+  titleKeepingFileType,
+} from '@/lib/document-file-name';
 
 interface Props {
   clientId?: string;
@@ -71,6 +76,9 @@ export function DocumentUploadButton({
   const [progress, setProgress] = useState<'idle' | 'presign' | 'upload' | 'commit'>('idle');
   const [isPending, startTransition] = useTransition();
   const commitDocument = useDocumentCommit();
+  // Zuletzt gespeichertes Dokument mit den Angaben, zu denen es gehört. Scheitert
+  // danach nur `onUploaded`, verknüpft der nächste Versuch dieses Dokument.
+  const uploaded = useRef<{ file: File; typeId: string; title: string; id: string } | null>(null);
 
   // Typen erst beim Öffnen laden (Kern + eigene, nur aktive).
   useEffect(() => {
@@ -100,6 +108,35 @@ export function DocumentUploadButton({
     setTypeId('');
     setError(null);
     setProgress('idle');
+    uploaded.current = null;
+  }
+
+  async function upload(source: File, documentTitle: string): Promise<string> {
+    const previous = uploaded.current;
+    if (
+      previous?.file === source &&
+      previous.typeId === typeId &&
+      previous.title === documentTitle
+    ) {
+      return previous.id;
+    }
+    // Ein einziger POST: Datei + Felder als multipart. Die App
+    // streamt intern zu SeaweedFS (kein presigned-direct mehr).
+    setProgress('upload');
+    const fd = new FormData();
+    fd.set('file', source);
+    fd.set('documentTypeId', typeId);
+    fd.set('title', documentTitle);
+    fd.set('mimeType', source.type || 'application/octet-stream');
+    if (clientId) fd.set('clientId', clientId);
+    if (folderId) fd.set('folderId', folderId);
+    if (analysisId) fd.set('analysisId', analysisId);
+    if (reminderId) fd.set('reminderId', reminderId);
+
+    setProgress('commit');
+    const { documentId } = await commitDocument(fd);
+    uploaded.current = { file: source, typeId, title: documentTitle, id: documentId };
+    return documentId;
   }
 
   function close() {
@@ -125,22 +162,8 @@ export function DocumentUploadButton({
 
     startTransition(async () => {
       try {
-        // Ein einziger POST: Datei + Felder als multipart. Die App
-        // streamt intern zu SeaweedFS (kein presigned-direct mehr).
-        setProgress('upload');
-        const fd = new FormData();
-        fd.set('file', file);
-        fd.set('documentTypeId', typeId);
-        fd.set('title', title || file.name);
-        fd.set('mimeType', file.type || 'application/octet-stream');
-        if (clientId) fd.set('clientId', clientId);
-        if (folderId) fd.set('folderId', folderId);
-        if (analysisId) fd.set('analysisId', analysisId);
-        if (reminderId) fd.set('reminderId', reminderId);
-
-        setProgress('commit');
-        const response = await commitDocument(fd);
-        const uploadedDocument = { id: response.documentId, title: title || file.name };
+        const documentTitle = titleKeepingFileType(title || file.name, file);
+        const uploadedDocument = { id: await upload(file, documentTitle), title: documentTitle };
 
         // Fachdialoge erhalten die ID direkt und können die Zuordnung im
         // selben Nutzerfluss abschließen. Alle bisherigen Aufrufer behalten
@@ -183,7 +206,7 @@ export function DocumentUploadButton({
             onChange={(e) => {
               const f = e.target.files?.[0] ?? null;
               setFile(f);
-              if (f && !title) setTitle(f.name.replace(/\.[^.]+$/, ''));
+              if (f && !title) setTitle(titleFromFileName(f));
             }}
             required
           />
@@ -200,6 +223,7 @@ export function DocumentUploadButton({
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder={file?.name ?? 'Optionaler Titel'}
+            maxLength={DOCUMENT_TITLE_LIMIT}
             required
           />
         </div>

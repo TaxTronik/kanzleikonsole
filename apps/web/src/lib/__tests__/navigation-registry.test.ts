@@ -13,8 +13,6 @@ function moduleConfig(overrides: Partial<ModuleConfig> = {}): ModuleConfig {
   const values = {
     poaMode: 'OFF',
     invoiceMode: 'OFF',
-    poaPdfTemplate: null,
-    invoicePdfTemplate: null,
     subsumtionFloatingToolbarDefault: false,
     ...overrides,
   };

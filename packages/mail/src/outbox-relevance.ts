@@ -34,6 +34,7 @@ import {
   type PortalZugangMangel,
 } from '@taxtronik/db/portal-zugang';
 import { filterStaffAccessClientTx, NUR_PERSONAL } from '@taxtronik/db/staff-client-access';
+import { isUuid } from '@taxtronik/db/uuid';
 import { MAIL_OUTBOX_PURPOSES, type MailOutboxPurpose } from './outbox-purposes';
 import { TCMS_NACHRICHT_RESSOURCE } from './tcms-vorlagen';
 
@@ -248,6 +249,14 @@ function acceptedSlotStart(slot: Prisma.JsonValue | null): string | null {
 }
 
 /**
+ * APPT-CLIENT-VISIBILITY-001: Interne und private Termine erreichen den Mandanten
+ * nie, auch wenn der Auftrag entstand, als der Termin noch ein Mandantentermin war.
+ */
+function hiddenFromClient(kind: string): MailOutboxRelevance | null {
+  return kind === 'CLIENT_MEETING' ? null : obsolete('Der Termin ist kein Mandantentermin.');
+}
+
+/**
  * Terminbestätigung: Die Mail nennt Titel und Beginn des angenommenen
  * Wunschtermins. Ein abgesagter, erledigter, bereits begonnener oder seitdem
  * verschobener Termin macht sie überholt; über die Änderung informiert eine
@@ -259,7 +268,7 @@ const appointmentStillConfirmed: Check = async (db, ref, now) => {
     select: {
       status: true,
       acceptedSlot: true,
-      acceptedAppointment: { select: { status: true, startsAt: true } },
+      acceptedAppointment: { select: { kind: true, status: true, startsAt: true } },
     },
   });
   if (!request) return obsolete('Die Terminanfrage existiert nicht mehr.');
@@ -272,6 +281,8 @@ const appointmentStillConfirmed: Check = async (db, ref, now) => {
   if (appointment.startsAt.getTime() <= now.getTime()) {
     return obsolete('Der Termin hat bereits begonnen.');
   }
+  const hidden = hiddenFromClient(appointment.kind);
+  if (hidden) return hidden;
   const slotStart = acceptedSlotStart(request.acceptedSlot);
   if (slotStart !== null && slotStart !== berlinWallClockMinute(appointment.startsAt)) {
     return obsolete('Der Termin wurde seit der Bestätigung verschoben.');
@@ -326,7 +337,14 @@ function sameInstant(iso: string, instant: Date): boolean {
 const appointmentChangeCurrent: Check = async (db, ref, now, announced) => {
   const appointment = await db.appointment.findFirst({
     where: scope(ref),
-    select: { status: true, startsAt: true, endsAt: true, title: true, location: true },
+    select: {
+      kind: true,
+      status: true,
+      startsAt: true,
+      endsAt: true,
+      title: true,
+      location: true,
+    },
   });
   if (!appointment) return obsolete('Der Termin existiert für diesen Mandanten nicht mehr.');
   if (appointment.status === 'CANCELLED') return obsolete('Der Termin wurde inzwischen abgesagt.');
@@ -334,6 +352,8 @@ const appointmentChangeCurrent: Check = async (db, ref, now, announced) => {
   if (appointment.startsAt.getTime() <= now.getTime()) {
     return obsolete('Der Termin hat bereits begonnen.');
   }
+  const hidden = hiddenFromClient(appointment.kind);
+  if (hidden) return hidden;
   const expected = announcedAppointment(announced);
   if (
     expected &&
@@ -353,14 +373,14 @@ const appointmentChangeCurrent: Check = async (db, ref, now, announced) => {
 const appointmentStillCancelled: Check = async (db, ref, now) => {
   const appointment = await db.appointment.findFirst({
     where: scope(ref),
-    select: { status: true, startsAt: true },
+    select: { kind: true, status: true, startsAt: true },
   });
   if (!appointment) return obsolete('Der Termin existiert für diesen Mandanten nicht mehr.');
   if (appointment.status !== 'CANCELLED') return obsolete('Der Termin ist nicht abgesagt.');
   if (appointment.startsAt.getTime() <= now.getTime()) {
     return obsolete('Der Termin hat bereits begonnen.');
   }
-  return WANTED;
+  return hiddenFromClient(appointment.kind) ?? WANTED;
 };
 
 const formStillOpen: Check = async (db, ref) => {
@@ -374,8 +394,6 @@ const formStillOpen: Check = async (db, ref) => {
   }
   return WANTED;
 };
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function payloadTo(payload: unknown): string | null {
   if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) return null;
@@ -410,7 +428,7 @@ const tcmsMitteilungAktuell: Check = async (db, ref, now, announced, payload) =>
   if (now.getTime() >= bis) return obsolete(TCMS_VERWORFEN_TEXTE.ABGELAUFEN);
   const kontaktId = announced?.['kontaktId'];
   const to = payloadTo(payload);
-  if (typeof kontaktId !== 'string' || !UUID.test(kontaktId) || !to) {
+  if (typeof kontaktId !== 'string' || !isUuid(kontaktId) || !to) {
     return obsolete(TCMS_VERWORFEN_TEXTE.EMPFAENGER_UNBESTIMMT);
   }
   const kontakt = await db.clientContact.findFirst({
@@ -462,7 +480,7 @@ const taxoneRueckfrageOffen: Check = async (db, ref, _now, announced, payload) =
   const texte = TAXONE_RUECKFRAGE_VERWORFEN_TEXTE;
   const staffId = announced?.['staffId'];
   const to = payloadTo(payload);
-  if (typeof staffId !== 'string' || !UUID.test(staffId) || !to) {
+  if (typeof staffId !== 'string' || !isUuid(staffId) || !to) {
     return obsolete(texte.EMPFAENGER_UNBESTIMMT);
   }
   const thread = await db.portalInboxThread.findFirst({

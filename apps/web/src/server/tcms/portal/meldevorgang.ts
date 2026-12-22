@@ -158,6 +158,8 @@ export type Beanspruchung =
   | ({ art: 'wiederholung'; inhalt: MeldungInhalt } & Meldevorgang)
   /** Ein anderer Versuch desselben Vorgangs läuft gerade (Lease). */
   | { art: 'laeuft' }
+  /** Die Meldung dieses Schlüssels ist schon eingegangen (ein anderer Versuch hat sie geklärt). */
+  | { art: 'angenommen'; ereignisId: string }
   /**
    * Fenster abgelaufen bzw. Schlüssel verbraucht (offene Anlagen eines
    * früheren Vorgangs): keine Wiederholung und kein neuer Vorgang mit diesem
@@ -170,7 +172,8 @@ export type Beanspruchung =
  * desselben Absendens (gleicher Schlüssel derselben Person): neu (Vorgang
  * angelegt, noch nicht gesendet, mit eigener Lease), Wiederholung (gesendet,
  * im Fenster, Lease übernommen, Inhalt entschlüsselt), läuft oder abgelaufen
- * (auch: Schlüssel mit offenen Anlagen eines früheren Vorgangs verbraucht).
+ * (auch: Schlüssel mit offenen Anlagen eines früheren Vorgangs verbraucht);
+ * angenommen, wenn eine Klärung die Meldung mit Anlagen inzwischen bestätigt hat.
  * Ein nie gesendeter Vorgang mit abgelaufener Lease wird aufgelöst
  * (Anlagen frei) und neu begonnen. Der erste Lesezugriff wählt nur den Weg;
  * entschieden wird in der Bedingung des jeweiligen Statements (RT3C-K-01).
@@ -237,6 +240,11 @@ export async function meldevorgangBeanspruchen(
  * Annahme ordnete sie seinem Ereignis zu. Neue Anlagen mit diesem Schlüssel
  * bindet nur das Absenden eines bestehenden Vorgangs; der gleichzeitige erste
  * Versuch desselben Absendens scheitert am eindeutigen Schlüssel.
+ * Tragen die Anlagen des Schlüssels eine Ereignis-ID, ist die Meldung
+ * angenommen (auch nach dem Verwerfen des Ereignisses, dann freigegeben): Ein
+ * neuer Vorgang bände die Dateien erneut und scheiterte an
+ * IDEMPOTENZ_ABWEICHUNG (Vollprüfung 2026-12-21, N67). Eine Meldung ohne
+ * Anlagen hinterlässt hier nichts; das Tax-CMS erkennt sie am Schlüssel.
  */
 async function neuBeginnenTx(
   tx: TxClient,
@@ -247,6 +255,19 @@ async function neuBeginnenTx(
   if ((await tx.tcmsDocumentReference.count({ where: anlagenFilter(b, schluessel) })) > 0) {
     return { art: 'abgelaufen' };
   }
+  const angenommen = await tx.tcmsDocumentReference.findFirst({
+    where: {
+      tenantId: b.tenantId,
+      clientId: b.mandantId,
+      createdBy: b.kontaktId,
+      tcmsSubject: 'EVENT',
+      tcmsReportKey: schluessel,
+      tcmsEventId: { not: null },
+    },
+    orderBy: { createdAt: 'asc' },
+    select: { tcmsEventId: true },
+  });
+  if (angenommen?.tcmsEventId) return { art: 'angenommen', ereignisId: angenommen.tcmsEventId };
   const id = randomUUID();
   const lease = neueLease(jetzt, MELDUNG_ABSENDEN_LEASE_MS);
   const { count } = await tx.tcmsPortalReport.createMany({
@@ -470,6 +491,8 @@ export async function offeneMeldevorgaengeTx(
 export interface Klaerung {
   /** Vorgangsnummern angenommener Meldungen. */
   angenommen: string[];
+  /** Ihre Schlüssel: Das Formular einer dieser Meldungen beginnt danach neu. */
+  geklaert: string[];
   /** Nie gesendete Vorgänge, deren Anlagen frei sind. */
   aufgeloest: number;
   /** Weiter offen (wird erneut versucht). */
@@ -615,7 +638,13 @@ export async function offeneMeldungenKlaeren(
   b: MeldevorgangBezug,
   jetzt: Date = new Date(),
 ): Promise<Klaerung> {
-  const ergebnis: Klaerung = { angenommen: [], aufgeloest: 0, offen: 0, ungeklaert: 0 };
+  const ergebnis: Klaerung = {
+    angenommen: [],
+    geklaert: [],
+    aufgeloest: 0,
+    offen: 0,
+    ungeklaert: 0,
+  };
   for (const { vorgang: v, inhalt: verschluesselt } of await faelligeBeanspruchen(
     ctx,
     b,
@@ -645,6 +674,7 @@ export async function offeneMeldungenKlaeren(
     try {
       const r = await meldevorgangWiederholen(dienst, ctx, b, v, inhalt);
       ergebnis.angenommen.push(r.nummer);
+      ergebnis.geklaert.push(v.schluessel);
     } catch (fehler) {
       log.warn(
         { component: 'tcms-meldung', ...tcmsLogFelder(fehler) },

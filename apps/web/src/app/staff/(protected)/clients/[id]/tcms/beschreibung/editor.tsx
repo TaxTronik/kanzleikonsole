@@ -10,26 +10,22 @@
 // =============================================================================
 
 import Link from 'next/link';
-import {
-  startTransition,
-  useActionState,
-  useId,
-  useState,
-  type FormEvent,
-  type ReactNode,
-} from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { Plus, Save } from 'lucide-react';
 import type { BeschreibungAbschnitt } from '@taxtronik/tcms-contract';
 import { BAUSTEIN_LABEL, type BausteinArt } from '@taxtronik/tcms-domain';
 import { FieldError, fieldErrorProps, FormErrorSummary } from '@/components/form-errors';
+import { FormRevision } from '@/components/form-revision';
 import type { TcmsAktionsErgebnis } from '@/components/tcms/programm/dialog';
 import { abschnittSpeichernAction } from './actions';
 import { TCMS_TEXT_ISOLIERT } from '@/components/tcms/text';
+import { useActionForm } from '@/components/action-form';
 
 export function AbschnittEditor({
   mandantId,
   versionId,
   abschnitt,
+  revision,
   titel,
   bausteine,
   fertigHref,
@@ -37,16 +33,22 @@ export function AbschnittEditor({
   mandantId: string;
   versionId: string;
   abschnitt: BeschreibungAbschnitt;
+  /** Stand der Blöcke (`formRevision`). */
+  revision: string;
   titel: string;
   /** Darstellung der Bausteine (Server), in Reihenfolge der Blöcke vom Typ „baustein“. */
   bausteine: Readonly<Record<string, ReactNode>>;
   fertigHref: string;
 }) {
   const id = useId();
-  const [ergebnis, aktion, laeuft] = useActionState<TcmsAktionsErgebnis | null, FormData>(
-    abschnittSpeichernAction.bind(null, mandantId),
-    null,
-  );
+  const {
+    state: ergebnis,
+    pending: laeuft,
+    formProps,
+  } = useActionForm<TcmsAktionsErgebnis>(abschnittSpeichernAction.bind(null, mandantId), {
+    afterSuccess: 'keep',
+    onSuccess: () => setNeuerBaustein(''),
+  });
   const [neuerBaustein, setNeuerBaustein] = useState('');
   const fe = ergebnis && !ergebnis.ok ? ergebnis.fieldErrors : undefined;
   const vorhanden = new Set(
@@ -60,26 +62,15 @@ export function AbschnittEditor({
     ),
   );
 
-  // Eigener Submit: Reacts Formular-Action setzte sonst die Textfelder auch nach
-  // einer Ablehnung zurück (vgl. components/action-form.tsx).
-  function absenden(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (laeuft) return;
-    const formData = new FormData(event.currentTarget);
-    startTransition(() => {
-      aktion(formData);
-      setNeuerBaustein('');
-    });
-  }
-
   let textNr = 0;
   return (
     <form
-      action={aktion}
-      onSubmit={absenden}
+      {...formProps}
       aria-label={`${titel} bearbeiten`}
       className="space-y-3"
+      autoComplete="off"
     >
+      <FormRevision revision={revision} result={ergebnis} />
       <input type="hidden" name="versionId" value={versionId} />
       <input type="hidden" name="key" value={abschnitt.key} />
       <input type="hidden" name="struktur" value={struktur} />

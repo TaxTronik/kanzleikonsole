@@ -1,13 +1,13 @@
 // =============================================================================
 // TOTP-Replay-Schutz (H5)
 //
-// `authenticator.verify(...)` aus otplib akzeptiert jeden Code innerhalb des
-// gültigen 30-s-Fensters (plus ±1 Toleranzfenster). Ein per Shoulder-Surfing
-// oder Mitm abgefangener Code kann bis zum Fensterwechsel ein zweites Mal
-// genutzt werden.
+// verifyTotpCode (totp.ts) akzeptiert jeden Code innerhalb des laufenden
+// 30-s-Fensters und je eines Fensters davor und danach. Ein per
+// Shoulder-Surfing oder Mitm abgefangener Code könnte in dieser Zeit ein
+// zweites Mal genutzt werden.
 //
-// Fix: jeder erfolgreich verifizierte Code wird pro (staffId, fensterID)
-// in Redis für 90 s als „spent" markiert. Zweiter Login-Versuch mit demselben
+// Fix: jeder erfolgreich verifizierte Code wird pro (staffId, code) in Redis
+// für 90 s als „spent" markiert. Zweiter Login-Versuch mit demselben
 // Code → reject.
 //
 // Fail-Mode bei Redis-Ausfall: fail-CLOSED. TOTP-Replay-Schutz ist Security-
@@ -20,7 +20,8 @@
 import { log } from '@/server/logger';
 import { getRedis } from '@/server/redis';
 
-// TTL > 2 × 30s Fenster + Toleranz-Window. 90s deckt Window±1 ab.
+// So lange gilt ein Code höchstens: sein 30-s-Fenster und je ein Fenster davor
+// und danach (TOTP_TOLERANCE_SEC in totp.ts).
 const TOTP_REPLAY_TTL_SEC = 90;
 
 /**

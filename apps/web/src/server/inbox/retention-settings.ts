@@ -36,18 +36,14 @@ function normalize(value: unknown): PortalInboxRetentionConfig {
 export async function readPortalInboxRetention(
   context: TenantContext,
 ): Promise<PortalInboxRetentionConfig> {
-  return withTenantContext(context, async (tx) =>
-    normalize(await readTenantSettingValue(tx, context.tenantId, KEY)),
-  );
+  return withTenantContext(context, (tx) => readPortalInboxRetentionTx(tx, context.tenantId));
 }
 
-export async function writePortalInboxRetention(
-  context: TenantContext,
-  config: PortalInboxRetentionConfig,
-): Promise<void> {
-  await withTenantContext(context, (tx) =>
-    writePortalInboxRetentionTx(tx, context.tenantId, context.actorId, config),
-  );
+export async function readPortalInboxRetentionTx(
+  tx: TxClient,
+  tenantId: string,
+): Promise<PortalInboxRetentionConfig> {
+  return normalize(await readTenantSettingValue(tx, tenantId, KEY));
 }
 
 export async function writePortalInboxRetentionTx(

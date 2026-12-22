@@ -172,7 +172,7 @@ describe('GwG-Onboarding-Tokenstatus', () => {
             fullName: 'Erika Eins',
             birthDate: new Date('1980-01-01T00:00:00.000Z'),
             birthPlace: 'Berlin',
-            residence: 'Einsweg 1, 10115 Berlin, DE',
+            residence: 'Einsweg 1, Hinterhaus, 10115 Berlin, DE',
             nationality: 'DE',
             ownershipPct: { toString: () => '60' },
             isPep: false,
@@ -185,9 +185,9 @@ describe('GwG-Onboarding-Tokenstatus', () => {
             birthPlace: 'Potsdam',
             residence: 'Zweiweg 2, 14467 Potsdam, DE',
             nationality: 'DE',
-            ownershipPct: { toString: () => '40' },
+            ownershipPct: null,
             isPep: false,
-            notes: null,
+            notes: 'Treuhand geprüft\nAnteil: 2 von 5',
           },
         ],
         representatives: [
@@ -242,6 +242,13 @@ describe('GwG-Onboarding-Tokenstatus', () => {
     };
     const draft = await loadBoundDraft(bound);
     expect(draft.owners.map((owner) => owner.id)).toEqual([ownerOne, ownerTwo]);
+    expect(draft.owners.map((owner) => owner.sharePercent)).toEqual(['60', '2 von 5']);
+    expect(draft.owners[0]).toMatchObject({
+      street: 'Einsweg 1, Hinterhaus',
+      postalCode: '10115',
+      city: 'Berlin',
+      countryIso: 'DE',
+    });
     expect(draft.representatives).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ id: representativeOne, linkedOwnerId: ownerOne }),

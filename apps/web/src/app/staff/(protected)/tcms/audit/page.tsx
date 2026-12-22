@@ -30,8 +30,8 @@ import {
   type AuditListenEintrag,
 } from '@taxtronik/tcms-contract';
 import { AdminKopf, Blaettern } from '@/components/tcms/admin/teile';
+import { TcmsAuditPruefung } from '@/components/tcms/audit-pruefung';
 import { HashKurz, VertraulichBadge } from '@/components/tcms/badges';
-import { TcmsAktionsKnopf } from '@/components/tcms/ereignisse/aktionen';
 import { isoZeitText } from '@/components/tcms/format';
 import { TcmsLeer } from '@/components/tcms/leer';
 import { TcmsZustand } from '@/components/tcms/zustand';
@@ -43,6 +43,7 @@ import {
 import { tcmsAdminSeite, tcmsLesen, tcmsTenantLesen } from '@/server/tcms/seite';
 import { auditPruefenAction } from './actions';
 import { TCMS_TEXT_ISOLIERT, TcmsText } from '@/components/tcms/text';
+import { FilterForm } from '@/components/filter-form';
 
 export const metadata = { title: 'Tax-CMS – Audit-Protokoll' };
 
@@ -185,7 +186,11 @@ export default async function TcmsAuditPage({ searchParams }: { searchParams: Pr
           <h2 id="tcms-audit-filter" className="sr-only">
             Filter
           </h2>
-          <form method="get" action="/staff/tcms/audit" className="flex flex-wrap items-end gap-4">
+          <FilterForm
+            werte={{ mandantId: f.mandantId, aktion: f.aktion }}
+            action="/staff/tcms/audit"
+            className="flex flex-wrap items-end gap-4"
+          >
             <div>
               <label htmlFor="audit-mandant" className="label-sm">
                 Mandant
@@ -233,7 +238,7 @@ export default async function TcmsAuditPage({ searchParams }: { searchParams: Pr
                 </Link>
               ) : null}
             </div>
-          </form>
+          </FilterForm>
         </section>
 
         <section className="card p-4 xl:col-span-4" aria-labelledby="tcms-audit-integritaet">
@@ -251,9 +256,7 @@ export default async function TcmsAuditPage({ searchParams }: { searchParams: Pr
               'noch keine Einträge'
             )}
           </p>
-          <TcmsAktionsKnopf aktion={auditPruefenAction}>
-            <ShieldCheck className="h-4 w-4" aria-hidden="true" /> Hashkette prüfen
-          </TcmsAktionsKnopf>
+          <TcmsAuditPruefung aktion={auditPruefenAction} />
         </section>
       </div>
 

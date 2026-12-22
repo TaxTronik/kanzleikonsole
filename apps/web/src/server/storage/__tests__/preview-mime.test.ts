@@ -6,20 +6,18 @@
 // Audit 2026-06 Befund 4 zusätzlich `Content-Security-Policy: sandbox` —
 // die Inline-Anzeige hängt damit nicht mehr allein an nosniff.
 //
-// sanitizeFilenameForHeader (@taxtronik/storage) ist hier gemockt
-// (Identität): der Sanitizer hat eigene Tests im storage-Paket; Unit under
-// test ist die Whitelist-/Header-Logik.
+// sanitizeFilenameForHeader (@taxtronik/storage) läuft echt mit: Kürzung und
+// Endung des Dateinamens greifen ineinander.
 // =============================================================================
 
-import { describe, it, expect, vi } from 'vitest';
-
-vi.mock('@taxtronik/storage', () => ({
-  sanitizeFilenameForHeader: (s: string) => s,
-}));
+import { describe, it, expect } from 'vitest';
 
 import {
+  attachmentDisposition,
+  downloadNameMime,
   effectiveDocumentMime,
   filenameWithExtension,
+  hasInlinePreview,
   isInlineSafeMime,
   isLikelyPoaPdf,
   previewContentType,
@@ -102,6 +100,23 @@ describe('effectiveDocumentMime', () => {
     );
   });
 
+  it('liefert eine Vollmacht mit bekanntem anderem Typ nicht als PDF aus', () => {
+    const vollmacht = { title: 'Vollmacht Muster', classification: 'GOBD_CONTRACT' };
+    const docx = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    for (const source of [vollmacht, { title: 'Vertretung', isPoaDocument: true }]) {
+      expect(effectiveDocumentMime({ ...source, mimeType: docx })).toBe('application/octet-stream');
+      expect(downloadNameMime({ ...source, mimeType: docx })).toBe(docx);
+      expect(effectiveDocumentMime({ ...source, mimeType: 'image/jpeg' })).toBe('image/jpeg');
+      expect(effectiveDocumentMime({ ...source, mimeType: 'text/html' })).toBe(
+        'application/octet-stream',
+      );
+      expect(effectiveDocumentMime({ ...source, mimeType: 'application/x-pdf' })).toBe(
+        'application/pdf',
+      );
+    }
+    expect(hasInlinePreview({ ...vollmacht, mimeType: docx })).toBe(false);
+  });
+
   it('wendet die Vollmacht-Heuristik nicht auf beliebige GoBD-Vertraege an', () => {
     expect(isLikelyPoaPdf({ title: 'Beratungsvertrag', classification: 'GOBD_CONTRACT' })).toBe(
       false,
@@ -152,5 +167,55 @@ describe('previewSecurityHeaders (Audit 2026-06 Befund 4)', () => {
   it('Bilder und unsichere MIME (laufen ohnehin als attachment) → keine Extra-Header', () => {
     expect(previewSecurityHeaders('image/png')).toEqual({});
     expect(previewSecurityHeaders('text/html')).toEqual({});
+  });
+});
+
+describe('Dateiname im Download', () => {
+  const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+
+  it('richtet die Endung nach dem gespeicherten Typ, nicht nach dem neutralen Transporttyp', () => {
+    expect(downloadNameMime({ mimeType: DOCX, title: 'Brief' })).toBe(DOCX);
+    expect(downloadNameMime({ mimeType: 'text/csv', title: 'Liste' })).toBe('text/csv');
+    expect(downloadNameMime({ mimeType: null, title: 'Unbekannt' })).toBeNull();
+    // Vollmachten werden als PDF ausgeliefert, auch wenn ihr Typ fehlt.
+    expect(downloadNameMime({ mimeType: null, title: 'x', isPoaDocument: true })).toBe(
+      'application/pdf',
+    );
+  });
+
+  it('kürzt lange Titel vor der Endung', () => {
+    const lang = 'Ä'.repeat(300);
+    for (const [mimeType, extension] of [
+      [DOCX, '.docx'],
+      ['image/tiff', '.tiff'],
+      ['application/pdf', '.pdf'],
+    ] as const) {
+      const name = /filename="([^"]*)"$/.exec(attachmentDisposition(lang, mimeType))![1]!;
+      expect(name).toHaveLength(200);
+      expect(name.endsWith(`Ä${extension}`)).toBe(true);
+      expect(previewDisposition(mimeType, `${lang}${extension}`)).toContain(`${extension}"`);
+    }
+  });
+
+  it('behält Endung und Schutz vor Steuerzeichen auch bei fremden Zeichen im Titel', () => {
+    expect(attachmentDisposition('Vollmacht — 2026\r\nX-Fremd: 1', 'application/zip')).toBe(
+      'attachment; filename="Vollmacht _ 2026.zip"',
+    );
+  });
+});
+
+describe('hasInlinePreview', () => {
+  it('bietet eine Ansicht nur für Dateien, die der Dialog darstellt', () => {
+    expect(hasInlinePreview({ mimeType: 'application/pdf', title: 'Bescheid' })).toBe(true);
+    expect(hasInlinePreview({ mimeType: 'text/plain', title: 'Notiz' })).toBe(true);
+    expect(hasInlinePreview({ mimeType: 'image/tiff', title: 'Fax' })).toBe(false);
+    // Ausgeliefert wird eine Vollmacht als PDF; danach richtet sich der Dialog.
+    expect(
+      hasInlinePreview({
+        mimeType: 'application/octet-stream',
+        title: 'Vollmacht',
+        classification: 'GOBD_CONTRACT',
+      }),
+    ).toBe(true);
   });
 });

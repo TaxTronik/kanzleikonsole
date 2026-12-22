@@ -37,8 +37,6 @@ export interface TenantSettingDeleter {
   };
 }
 
-export type TenantSettingDb = TenantSettingReader & TenantSettingWriter & TenantSettingDeleter;
-
 export async function readTenantSettingValue(
   db: TenantSettingReader,
   tenantId: string,

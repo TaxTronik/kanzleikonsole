@@ -12,17 +12,9 @@
 import { JOB_QUEUES } from '@taxtronik/config/job-queues';
 
 import { withTimeout } from '@/lib/with-timeout';
+import { PENDING_JOB_STATES } from '@/lib/job-states';
 import { log } from '@/server/logger';
 import { getWebQueue, WEB_QUEUE_TIMEOUT_MS } from './bullmq';
-
-/**
- * Wie BACKUP_STALE_RUNNING_MS des gemeinsamen Backup-Runners (@taxtronik/db/pg-tools):
- * ältere RUNNING-Records gelten als verwaist. Bewusst nicht importiert — der
- * Request-Pfad lädt den pg_dump-Runner nicht (siehe Route-Test).
- */
-export const BACKUP_RUNNING_STALE_MS = 6 * 60 * 60 * 1000;
-
-const PENDING_STATES = new Set(['waiting', 'delayed', 'prioritized', 'waiting-children', 'active']);
 
 export type ManualBackupJobState =
   | 'waiting'
@@ -50,7 +42,7 @@ export async function getManualBackupJobState(
 }
 
 export function isPendingBackupJobState(state: ManualBackupJobState | null): boolean {
-  return state !== null && PENDING_STATES.has(state);
+  return state !== null && PENDING_JOB_STATES.has(state);
 }
 
 /**

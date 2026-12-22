@@ -1,7 +1,9 @@
 import { N8N_EVENT_CATALOG } from '@taxtronik/n8n-shared';
+import { formRevision } from '@/server/actions/form-revision';
 import { requireStaffPage } from '@/server/auth/staff-page';
 import { bundledN8nWorkflowSummaries } from '@/server/n8n/bundled-workflows';
 import { readN8nSetupStatus } from '@/server/n8n/status';
+import { connectionFormValues } from '@/server/n8n-settings/validation';
 import { defaultN8nCallbackBase, resolveN8nConfig } from '@/server/settings/n8n';
 import { readMailDispatch } from '@/server/settings/mail-dispatch';
 import { MailDispatchForm } from '../mail-dispatch-form';
@@ -30,8 +32,10 @@ export default async function N8nSettingsPage() {
     callbackBaseUrl: cfg.callbackBaseUrl || defaultN8nCallbackBase(cfg.kind),
     webhookBaseUrl: cfg.webhookBaseUrl,
     apiBaseUrl: cfg.apiBaseUrl,
-    hasSigningSecret: Boolean(cfg.hmacSecret),
-    hasApiKey: Boolean(cfg.apiKey),
+    hasSigningSecret: Boolean(cfg.hmacSecret || cfg.hmacSecretUnreadable),
+    signingSecretUnreadable: cfg.hmacSecretUnreadable,
+    hasApiKey: Boolean(cfg.apiKey || cfg.apiKeyUnreadable),
+    apiKeyUnreadable: cfg.apiKeyUnreadable,
     callbackKeyId: cfg.callbackKeyId,
     callbackConfigured: cfg.callbackConfigured,
     callbackScopes: cfg.callbackScopes,
@@ -39,6 +43,7 @@ export default async function N8nSettingsPage() {
     healthOk: cfg.healthOk,
     healthError: cfg.healthError,
     source: cfg.source,
+    revision: formRevision(connectionFormValues(cfg)),
   };
 
   return (

@@ -5,12 +5,7 @@ import { isHardwareAccessConfigured } from '@/server/auth/webauthn';
 import { ChangePasswordForm } from './password-form';
 import { HardwareKeySettings } from './hardware-key-settings';
 import { AccessibleDisplaySettings } from '@/components/accessible-display';
-
-const ROLE_LABELS: Record<string, string> = {
-  ADMIN: 'Admin',
-  PARTNER: 'Partner',
-  EMPLOYEE: 'Mitarbeiter',
-};
+import { domainLabel, STAFF_ROLE_LABELS } from '@/lib/domain-labels';
 
 function AccountDetails({
   account,
@@ -40,7 +35,7 @@ function AccountDetails({
         <div>
           <dt className="text-xs text-muted">Rollen</dt>
           <dd className="text-secondary">
-            {user.roles.map((role) => ROLE_LABELS[role] ?? role).join(', ')}
+            {user.roles.map((role) => domainLabel(STAFF_ROLE_LABELS, role)).join(', ')}
           </dd>
         </div>
       </dl>

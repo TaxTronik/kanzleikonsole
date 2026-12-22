@@ -67,8 +67,9 @@ export function N8nCallbackCredentialsSection({
           <strong>Die Key-ID allein ist kein Credential.</strong> In n8n muss „Header Auth“ den
           Header <code>Authorization</code> mit dem vollständigen Wert{' '}
           <code>Bearer &lt;Key-ID&gt;.&lt;Callback-Token&gt;</code> senden. Ist der nur einmal
-          angezeigte Token nicht mehr vorhanden, unten rotieren und anschließend das n8n-Credential
-          aktualisieren.
+          angezeigte Token nicht mehr vorhanden, unten rotieren. Das beim Vorlagenimport angelegte
+          Credential aktualisiert TaxTronik dabei selbst; eigene Credentials bitte in n8n
+          nachtragen.
         </p>
         <fieldset>
           <legend className="label">Berechtigungen des neuen Tokens</legend>

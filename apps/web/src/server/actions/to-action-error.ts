@@ -11,6 +11,7 @@
 // =============================================================================
 
 import { StoredObjectError, UploadRejectedError } from '@taxtronik/storage/errors';
+import { UPLOAD_REJECTIONS } from '@/lib/upload-error';
 import { log } from '@/server/logger';
 import { ActionError, ForbiddenError, UnauthorizedError } from './action-error';
 import type { ActionErrorCode } from './types';
@@ -27,6 +28,8 @@ export interface ActionErrorResult {
   error: string;
   /** Nur von einem ActionError mit errorCode (z. B. STEP_UP_REQUIRED). */
   errorCode?: ActionErrorCode;
+  /** Nur aus der Eingabeprüfung (parseFormData, parseActionInput). */
+  fieldErrors?: Record<string, string[]>;
 }
 
 export const UNEXPECTED_ACTION_ERROR =
@@ -54,11 +57,8 @@ const EXPECTED_DATABASE_ERRORS: ReadonlySet<DatabaseErrorKind> = new Set([
   'FIBU_DOCUMENT_LOCKED',
 ]);
 
-const UPLOAD_REJECTION_MESSAGES: Partial<Record<UploadRejectedError['reason'], string>> = {
-  INFECTED: 'Die Datei wurde vom Virenscanner abgewiesen.',
-  TOO_LARGE: 'Die Datei ist zu groß.',
-  SCAN_ERROR: 'Der Virenscan ist derzeit nicht verfügbar. Bitte versuchen Sie es später erneut.',
-};
+const UPLOAD_REJECTION_MESSAGES: Partial<Record<UploadRejectedError['reason'], string>> =
+  UPLOAD_REJECTIONS;
 
 /**
  * Log-Felder für Datenbankfehler. `meta` wird bewusst nicht roh geloggt: Bei
@@ -80,7 +80,7 @@ function databaseErrorLogFields(info: DatabaseErrorInfo, e: Error) {
 }
 
 function storedObjectMessage(e: StoredObjectError): string {
-  if (e.reason === 'TOO_LARGE') return 'Die Datei ist zu groß.';
+  if (e.reason === 'TOO_LARGE') return UPLOAD_REJECTIONS.TOO_LARGE;
   if (e.reason === 'MISSING_BODY') return 'Datei nicht verfügbar.';
   return 'Dateiintegrität konnte nicht bestätigt werden.';
 }

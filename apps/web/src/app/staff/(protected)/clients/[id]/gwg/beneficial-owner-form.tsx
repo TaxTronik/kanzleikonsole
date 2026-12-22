@@ -1,6 +1,6 @@
 'use client';
 
-import { useActionState, useState } from 'react';
+import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Trash2 } from 'lucide-react';
 import { removeBeneficialOwnerAction, updateBeneficialOwnerAction } from './owner-actions';
@@ -11,7 +11,8 @@ import {
 } from './actions';
 import { useGwgIdentitySubjects } from './identity-subjects-context';
 import { useGwgEditState } from './edit-state-context';
-import { confirmFormSubmission } from '@/components/ui/modal';
+import { confirmDialog } from '@/components/ui/modal';
+import { useActionForm } from '@/components/action-form';
 
 type BeneficialOwnerFormValue = {
   fullName: string;
@@ -23,11 +24,17 @@ type BeneficialOwnerFormValue = {
   isPep: boolean;
 };
 
+function shareText(ownershipPct: string, shareNote: string | null): string {
+  const share = ownershipPct ? `${Number(ownershipPct).toFixed(2)} %` : 'nicht beziffert';
+  return shareNote ? `${share} · laut Selbstauskunft: ${shareNote}` : share;
+}
+
 export function BeneficialOwnerForm({
   ownerId,
   checkId,
   clientId,
   value,
+  shareNote = null,
   revision,
   defaultOpen = false,
 }: {
@@ -35,6 +42,8 @@ export function BeneficialOwnerForm({
   checkId: string;
   clientId: string;
   value: BeneficialOwnerFormValue;
+  /** Anteil im Wortlaut der Selbstauskunft, wenn er keine Prozentangabe ist. */
+  shareNote?: string | null;
   revision: string;
   defaultOpen?: boolean;
 }) {
@@ -45,48 +54,64 @@ export function BeneficialOwnerForm({
   const [displayValue, setDisplayValue] = useState(value);
   const [draftValue, setDraftValue] = useState(value);
   const [currentRevision, setCurrentRevision] = useState(revision);
-  const [state, action, pending] = useActionState<
-    | (ActionResult & {
-        reviewReset?: boolean;
-        revision?: string;
-        saved?: SavedBeneficialOwner;
-        invalidatedIdentitySets?: InvalidatedIdentitySet[];
-      })
-    | null,
-    FormData
-  >(async (previous, data) => {
-    const result = await updateBeneficialOwnerAction(previous, data);
-    if (!result?.ok || !result.saved) return result;
-    updateBeneficialOwner(result.saved);
-    setDisplayValue(result.saved);
-    setDraftValue(result.saved);
-    if (result.revision) setCurrentRevision(result.revision);
-    registerIdentityInvalidations(result.invalidatedIdentitySets ?? []);
-    // Die Server-Action setzt die Risikobewertung zurück (invalidateRisk) —
-    // das Risiko-Formular muss seine CAS-Revision sofort nachziehen.
-    markRiskInvalidated();
-    if (result.reviewReset) markDraft();
-    router.refresh();
-    return result;
-  }, null);
-  const [removeState, removeAction, removePending] = useActionState<
-    | (ActionResult & {
-        removedOwnerId?: string;
-        reviewReset?: boolean;
-        invalidatedIdentitySets?: InvalidatedIdentitySet[];
-      })
-    | null,
-    FormData
-  >(async (previous, data) => {
-    const result = await removeBeneficialOwnerAction(previous, data);
-    if (!result?.ok || !result.removedOwnerId) return result;
-    removeBeneficialOwner(result.removedOwnerId);
-    registerIdentityInvalidations(result.invalidatedIdentitySets ?? []);
-    markRiskInvalidated();
-    if (result.reviewReset) markDraft();
-    router.refresh();
-    return result;
-  }, null);
+  const { state, pending, formProps } = useActionForm<
+    ActionResult & {
+      reviewReset?: boolean;
+      revision?: string;
+      saved?: SavedBeneficialOwner;
+      invalidatedIdentitySets?: InvalidatedIdentitySet[];
+    }
+  >(
+    async (previous, data) => {
+      const result = await updateBeneficialOwnerAction(previous, data);
+      if (!result?.ok || !result.saved) return result;
+      updateBeneficialOwner(result.saved);
+      setDisplayValue(result.saved);
+      setDraftValue(result.saved);
+      if (result.revision) setCurrentRevision(result.revision);
+      registerIdentityInvalidations(result.invalidatedIdentitySets ?? []);
+      // Die Server-Action setzt die Risikobewertung zurück (invalidateRisk) —
+      // das Risiko-Formular muss seine CAS-Revision sofort nachziehen.
+      markRiskInvalidated();
+      if (result.reviewReset) markDraft();
+      router.refresh();
+      return result;
+    },
+    { afterSuccess: 'keep' },
+  );
+  const {
+    state: removeState,
+    pending: removePending,
+    formProps: removeFormProps,
+  } = useActionForm<
+    ActionResult & {
+      removedOwnerId?: string;
+      reviewReset?: boolean;
+      invalidatedIdentitySets?: InvalidatedIdentitySet[];
+    }
+  >(
+    async (previous, data) => {
+      const result = await removeBeneficialOwnerAction(previous, data);
+      if (!result?.ok || !result.removedOwnerId) return result;
+      removeBeneficialOwner(result.removedOwnerId);
+      registerIdentityInvalidations(result.invalidatedIdentitySets ?? []);
+      markRiskInvalidated();
+      if (result.reviewReset) markDraft();
+      router.refresh();
+      return result;
+    },
+    {
+      beforeSubmit: () =>
+        confirmDialog(
+          `${displayValue.fullName} wirklich aus dem aktuellen Prüfsnapshot entfernen? Zugeordnete Ausweise müssen danach neu zugeordnet werden.`,
+          {
+            title: 'Wirtschaftlich Berechtigten entfernen',
+            confirmLabel: 'Entfernen',
+            danger: true,
+          },
+        ),
+    },
+  );
   const id = (field: string) => `owner-${ownerId}-${field}`;
 
   if (removeState?.ok && removeState.removedOwnerId === ownerId) {
@@ -101,10 +126,7 @@ export function BeneficialOwnerForm({
   return (
     <div className="min-w-0 w-full">
       <p className="text-xs text-muted">
-        Anteil:{' '}
-        {displayValue.ownershipPct
-          ? `${Number(displayValue.ownershipPct).toFixed(2)} %`
-          : 'nicht beziffert'}
+        Anteil: {shareText(displayValue.ownershipPct, shareNote)}
       </p>
       <details
         className="mt-3 rounded-md border border-default bg-surface-raised px-3 py-2"
@@ -113,7 +135,7 @@ export function BeneficialOwnerForm({
         <summary className="cursor-pointer text-xs font-medium text-secondary">
           Angaben zur wirtschaftlichen Berechtigung
         </summary>
-        <form action={action} className="mt-3 space-y-3">
+        <form {...formProps} className="mt-3 space-y-3">
           <input type="hidden" name="ownerId" value={ownerId} />
           <input type="hidden" name="checkId" value={checkId} />
           <input type="hidden" name="clientId" value={clientId} />
@@ -161,21 +183,7 @@ export function BeneficialOwnerForm({
             {pending ? 'Speichert…' : 'Rollendaten speichern'}
           </button>
         </form>
-        <form
-          action={removeAction}
-          className="mt-3 border-t border-default pt-3"
-          onSubmit={(event) =>
-            confirmFormSubmission(
-              event,
-              `${displayValue.fullName} wirklich aus dem aktuellen Prüfsnapshot entfernen? Zugeordnete Ausweise müssen danach neu zugeordnet werden.`,
-              {
-                title: 'Wirtschaftlich Berechtigten entfernen',
-                confirmLabel: 'Entfernen',
-                danger: true,
-              },
-            )
-          }
-        >
+        <form {...removeFormProps} className="mt-3 border-t border-default pt-3">
           <input type="hidden" name="ownerId" value={ownerId} />
           <input type="hidden" name="checkId" value={checkId} />
           <input type="hidden" name="clientId" value={clientId} />

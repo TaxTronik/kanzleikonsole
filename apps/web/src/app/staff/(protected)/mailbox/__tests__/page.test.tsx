@@ -10,6 +10,9 @@ const HIDDEN_ID = '22222222-2222-4222-8222-222222222222';
 const m = vi.hoisted(() => ({
   contactFindMany: vi.fn(),
   clientFindMany: vi.fn(),
+  mailboxes: vi.fn(),
+  admin: false,
+  message: {} as Record<string, unknown>,
   access: { OR: [{ vertraulich: false }] },
 }));
 
@@ -36,11 +39,12 @@ vi.mock('@/server/actions/staff-action', () => ({
 }));
 vi.mock('@/server/auth/rbac', () => ({
   accessibleClientsWhereFor: async () => m.access,
-  isStaffAdmin: () => false,
+  isStaffAdmin: () => m.admin,
 }));
 vi.mock('../actions', () => ({
   connectMicrosoft: vi.fn(),
   importAttachment: vi.fn(),
+  replaceMailboxSecret: vi.fn(),
   saveMailbox: vi.fn(),
   setMailboxEnabled: vi.fn(),
 }));
@@ -66,7 +70,7 @@ const attachment = (patch: Record<string, unknown>) => ({
 vi.mock('@taxtronik/db', () => ({
   withTenantContext: async (_ctx: unknown, run: (tx: unknown) => unknown) =>
     run({
-      inboundMailbox: { findMany: async () => [] },
+      inboundMailbox: { findMany: m.mailboxes },
       inboundMessage: {
         findMany: async () => [
           {
@@ -75,6 +79,7 @@ vi.mock('@taxtronik/db', () => ({
             sender: 'Kunde <KUNDE@example.test>',
             recipients: 'kanzlei@example.test',
             bodyText: 'Anbei',
+            bodyTruncated: false,
             status: 'CLEAN',
             mailbox: { name: 'Postfach' },
             attachments: [
@@ -82,6 +87,7 @@ vi.mock('@taxtronik/db', () => ({
               attachment({ part: 2, status: 'CLEAN', clientId: CLIENT_ID }),
               attachment({ part: 3, status: 'IMPORTING', clientId: HIDDEN_ID }),
             ],
+            ...m.message,
           },
         ],
       },
@@ -94,6 +100,9 @@ import MailboxPage from '../page';
 
 beforeEach(() => {
   vi.clearAllMocks();
+  m.admin = false;
+  m.message = {};
+  m.mailboxes.mockResolvedValue([]);
   m.contactFindMany.mockResolvedValue([
     { email: 'kunde@example.test', client: { id: CLIENT_ID, name: 'Kunde GmbH' } },
   ]);
@@ -165,5 +174,50 @@ describe('Interner Posteingang — Mandantenzuordnung', () => {
       },
       select: { email: true, client: { select: { id: true, name: true } } },
     });
+  });
+});
+
+describe('MAIL-INBOX-001 Text und Zustand des Eingangs', () => {
+  it('kennzeichnet einen gekürzten Text', async () => {
+    m.message = { status: 'COMPLETE', bodyText: 'Anfang', bodyTruncated: true };
+    const html = await render();
+    expect(html).toContain('Anfang');
+    expect(html).toContain('Text gekürzt');
+    m.message = { status: 'COMPLETE', bodyText: 'Vollständig', bodyTruncated: false };
+    expect(await render()).not.toContain('Text gekürzt');
+  });
+
+  it.each([
+    ['nicht umgewandeltes HTML', true, 'nur als HTML'],
+    ['ein Eingang ohne gespeicherten Text', false, 'Kein Text gespeichert'],
+  ])(
+    'erklärt ein leeres Textfeld (%s) statt es leer zu zeigen',
+    async (_fall, bodyTruncated, hinweis) => {
+      m.message = { status: 'COMPLETE', bodyText: ' \n', bodyTruncated };
+      const html = await render();
+      expect(html).toContain(hinweis);
+      expect(html).toContain('im Mailprogramm öffnen');
+      expect(html).not.toContain('<pre');
+    },
+  );
+
+  it('bietet nur der Administration das Ersetzen der Zugangsdaten an, ohne sie anzuzeigen', async () => {
+    m.mailboxes.mockResolvedValue([
+      {
+        id: 'mailbox-1',
+        name: 'Kanzlei',
+        provider: 'IMAP',
+        username: 'kanzlei@example.test',
+        enabled: false,
+        lastSuccessAt: null,
+        lastError: 'Anmeldung vom Mailserver abgelehnt.',
+      },
+    ]);
+    expect(await render()).not.toContain('Zugangsdaten ersetzen');
+    m.admin = true;
+    const html = await render();
+    expect(html).toContain('Zugangsdaten ersetzen');
+    expect(html).toMatch(/<input[^>]*id="mailbox-new-secret-mailbox-1"[^>]*type="password"/);
+    expect(m.mailboxes.mock.calls.at(-1)![0].select).not.toHaveProperty('secretEnc');
   });
 });

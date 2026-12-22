@@ -16,7 +16,8 @@ interface Row {
   index: number;
 }
 
-function buildBwaXlsx(rows: Row[]): Uint8Array {
+/** `numberFormat`: Zahlenformat aller Zahlenzellen (SpreadsheetML-Code, XML-maskiert). */
+function buildBwaXlsx(rows: Row[], numberFormat?: string): Uint8Array {
   const shared: string[] = [];
   const sharedIndex = new Map<string, number>();
 
@@ -26,7 +27,9 @@ function buildBwaXlsx(rows: Row[]): Uint8Array {
         .map((value, column) => {
           if (value === null) return '';
           const ref = `${columnName(column)}${index}`;
-          if (typeof value === 'number') return `<c r="${ref}"><v>${value}</v></c>`;
+          if (typeof value === 'number') {
+            return `<c r="${ref}"${numberFormat ? ' s="0"' : ''}><v>${value}</v></c>`;
+          }
           let si = sharedIndex.get(value);
           if (si === undefined) {
             si = shared.length;
@@ -41,6 +44,11 @@ function buildBwaXlsx(rows: Row[]): Uint8Array {
     .join('');
 
   return zipSync({
+    ...(numberFormat && {
+      'xl/styles.xml': strToU8(
+        `<styleSheet><numFmts><numFmt numFmtId="164" formatCode="${numberFormat}"/></numFmts><cellXfs><xf numFmtId="164"/></cellXfs></styleSheet>`,
+      ),
+    }),
     'xl/workbook.xml': strToU8(
       `<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="BWA" sheetId="1" r:id="rId1"/></sheets></workbook>`,
     ),
@@ -48,7 +56,7 @@ function buildBwaXlsx(rows: Row[]): Uint8Array {
       `<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>`,
     ),
     'xl/sharedStrings.xml': strToU8(
-      `<sst>${shared.map((s) => `<si><t>${s.replace(/&/g, '&amp;')}</t></si>`).join('')}</sst>`,
+      `<sst>${shared.map((s) => `<si><t>${s.replace(/&(?!#)/g, '&amp;')}</t></si>`).join('')}</sst>`,
     ),
     'xl/worksheets/sheet1.xml': strToU8(`<worksheet><sheetData>${body}</sheetData></worksheet>`),
   });
@@ -175,6 +183,18 @@ describe('parseDatevBwaXlsx', () => {
     });
   });
 
+  it('liefert Bezeichnungen ohne Zeichen, die PostgreSQL nicht speichert', async () => {
+    const result = await parseDatevBwaXlsx(
+      buildBwaXlsx([
+        { index: 1, cells: ['Zeile', 'Konto', 'Bezeichnung', 'Jan/2026'] },
+        { index: 2, cells: ['1020', null, 'Umsatz\0erlöse&#0;', 100] },
+      ]),
+    );
+    expect(result.periods[0]!.positions).toEqual([
+      { number: 1020, label: 'Umsatzerlöse�', amount: 100, sharePct: null },
+    ]);
+  });
+
   it('laesst leere Textbetraege unbekannt und bewahrt echte Nullwerte', async () => {
     const result = await parseDatevBwaXlsx(
       buildBwaXlsx([
@@ -187,6 +207,36 @@ describe('parseDatevBwaXlsx', () => {
     expect(result.periods[0]!.positions).toEqual([
       { number: 1060, label: 'Material', amount: 0, sharePct: null },
       { number: 1280, label: 'Kostenarten', amount: 0, sharePct: null },
+    ]);
+  });
+
+  // Der Leser hielt „_D“ und „_M“ (Leerraum) für Tag und Monat: Jeder Betrag im
+  // Buchhaltungsformat wurde zum Datum und fehlte im Import.
+  it('liest Beträge im deutschen Buchhaltungsformat', async () => {
+    const format =
+      '_-* #,##0.00\\ _D_M_-;\\-* #,##0.00\\ _D_M_-;_-* &quot;-&quot;??\\ _D_M_-;_-@_-';
+    expect(await parseDatevBwaXlsx(buildBwaXlsx(FIXTURE, format))).toEqual(
+      await parseDatevBwaXlsx(buildBwaXlsx(FIXTURE)),
+    );
+  });
+
+  // Vollprüfung 2026-12-21 (M74, gleiche Ursache): alle Punkte wurden gestrichen.
+  it('verfälscht Textbeträge nicht und meldet unlesbare', async () => {
+    const result = await parseDatevBwaXlsx(
+      buildBwaXlsx([
+        { index: 1, cells: ['Zeile', 'Konto', 'Bezeichnung', 'Jan/2026'] },
+        { index: 2, cells: ['1020', null, 'Umsatzerlöse', '1234.56'] },
+        { index: 3, cells: ['1060', null, 'Material', '1,234.56'] },
+        { index: 4, cells: ['1280', null, 'Kostenarten', '1.234,56'] },
+        { index: 5, cells: ['1300', null, 'Betriebsergebnis', '12,345.00'] },
+      ]),
+    );
+    expect(result.periods[0]!.positions.map(({ number, amount }) => [number, amount])).toEqual([
+      [1020, 1234.56],
+      [1280, 1234.56],
+    ]);
+    expect(result.warnings).toEqual([
+      '2 Beträge sind nicht lesbar und fehlen im Import, z. B. „1,234.56“ (Position 1060, 01/2026).',
     ]);
   });
 });

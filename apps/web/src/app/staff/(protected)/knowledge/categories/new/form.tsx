@@ -1,26 +1,19 @@
 'use client';
 
-import { useActionState, useRef, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { createCategoryAction, type ActionResult } from '../../actions';
+import { createCategoryAction } from '../../actions';
+import { useActionForm } from '@/components/action-form';
 
 export function CategoryForm({ categories }: { categories: Array<{ id: string; name: string }> }) {
   const router = useRouter();
-  const formRef = useRef<HTMLFormElement>(null);
-  const [state, formAction, isPending] = useActionState<ActionResult | null, FormData>(
-    createCategoryAction,
-    null,
-  );
-
-  useEffect(() => {
-    if (state?.ok) {
-      formRef.current?.reset();
-      router.push('/staff/knowledge');
-    }
-  }, [state, router]);
+  const {
+    state,
+    pending: isPending,
+    formProps,
+  } = useActionForm(createCategoryAction, { onSuccess: () => router.push('/staff/knowledge') });
 
   return (
-    <form ref={formRef} action={formAction} className="space-y-3">
+    <form {...formProps} className="space-y-3">
       <div>
         <label className="label" htmlFor="name">
           Name

@@ -213,7 +213,7 @@ function formData() {
 function verificationFormData(check = completeCheck()) {
   const data = formData();
   data.set('professionalAttestation', 'confirmed');
-  data.set('reviewSnapshotVersion', '2');
+  data.set('reviewSnapshotVersion', '3');
   data.set('reviewSnapshotHash', gwgProfessionalReviewSnapshotHash(check));
   return data;
 }
@@ -283,9 +283,13 @@ function makeStartCycleTx(
 function runWithStaffOn(tx: unknown) {
   const mutableTx = tx as {
     $executeRaw?: ReturnType<typeof vi.fn>;
+    $queryRaw?: ReturnType<typeof vi.fn>;
     gwgOnboardingInvite?: { findMany: ReturnType<typeof vi.fn> };
     notification?: { updateMany: ReturnType<typeof vi.fn> };
   };
+  // ACCESS-NOTIFICATION-RECIPIENT-001: resolveNotificationsTx fragt den Akteur ab
+  // und schließt die Hinweise aller Beteiligten dann über eine DB-Funktion.
+  mutableTx.$queryRaw ??= vi.fn().mockResolvedValue([{ actorType: 'STAFF', resolvedCount: 0 }]);
   mutableTx.$executeRaw ??= vi.fn().mockResolvedValue(0);
   mutableTx.gwgOnboardingInvite ??= {
     findMany: vi.fn().mockResolvedValue([]),
@@ -550,12 +554,17 @@ describe('atomare GwG-Bearbeitung', () => {
           representatives: [{ position: 0 }],
         }),
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+        update: vi.fn().mockResolvedValue({}),
       },
       gwgBeneficialOwner: {
         create: vi.fn().mockResolvedValue({ id: ownerId }),
       },
       gwgRepresentative: {
         create: vi.fn().mockResolvedValue({ id: '44444444-4444-4444-8444-444444444444' }),
+        findMany: vi.fn().mockResolvedValue([
+          { id: '44444444-4444-4444-8444-444444444444', fullName: 'Erika Muster', position: 1 },
+          { id: '55555555-5555-4555-8555-555555555555', fullName: 'Max Vertreter', position: 0 },
+        ]),
       },
     };
     runWithStaffOn(tx);
@@ -586,6 +595,10 @@ describe('atomare GwG-Bearbeitung', () => {
         linkedBeneficialOwnerId: ownerId,
       }),
     });
+    expect(tx.gwgCheck.update).toHaveBeenCalledWith({
+      where: { id: CHECK_ID },
+      data: { representativeNames: ['Max Vertreter', 'Erika Muster'] },
+    });
     expect(m.evidenceRecord).toHaveBeenCalledWith(
       tx,
       expect.objectContaining({
@@ -607,9 +620,15 @@ describe('atomare GwG-Bearbeitung', () => {
           representatives: [],
         }),
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+        update: vi.fn().mockResolvedValue({}),
       },
       gwgBeneficialOwner: { create: vi.fn() },
-      gwgRepresentative: { create: vi.fn().mockResolvedValue({ id: 'representative-1' }) },
+      gwgRepresentative: {
+        create: vi.fn().mockResolvedValue({ id: 'representative-1' }),
+        findMany: vi
+          .fn()
+          .mockResolvedValue([{ id: 'representative-1', fullName: 'Max Vertreter', position: 0 }]),
+      },
     };
     runWithStaffOn(tx);
     const data = formData();
@@ -635,6 +654,10 @@ describe('atomare GwG-Bearbeitung', () => {
         position: 0,
         linkedBeneficialOwnerId: null,
       }),
+    });
+    expect(tx.gwgCheck.update).toHaveBeenCalledWith({
+      where: { id: CHECK_ID },
+      data: { representativeNames: ['Max Vertreter'] },
     });
   });
 
@@ -896,6 +919,9 @@ describe('atomare GwG-Bearbeitung', () => {
       },
       gwgRepresentative: {
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+        findMany: vi
+          .fn()
+          .mockResolvedValue([{ id: 'representative-1', fullName: 'Erika Muster', position: 0 }]),
       },
       gwgIdDocument: {
         findMany: vi
@@ -1199,9 +1225,15 @@ describe('atomare GwG-Bearbeitung', () => {
           beneficialOwners: [owner],
         }),
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+        update: vi.fn().mockResolvedValue({}),
       },
       gwgBeneficialOwner: { deleteMany: vi.fn().mockResolvedValue({ count: 1 }) },
-      gwgRepresentative: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+      gwgRepresentative: {
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+        findMany: vi
+          .fn()
+          .mockResolvedValue([{ id: representativeId, fullName: 'Erika Muster', position: 0 }]),
+      },
       gwgIdDocument: {
         findMany: vi
           .fn()
@@ -3237,7 +3269,7 @@ describe('verifyCheckAction – Rechtsträger-Gate', () => {
       expect.objectContaining({
         action: 'gwg.check.verify',
         after: expect.objectContaining({
-          reviewSnapshotVersion: 2,
+          reviewSnapshotVersion: 3,
           reviewSnapshotHash: gwgProfessionalReviewSnapshotHash(check),
         }),
       }),

@@ -32,21 +32,20 @@ export const DEFAULT_LETTERHEAD: LetterheadConfig = {
 };
 
 export async function readLetterhead(ctx: TenantContext): Promise<LetterheadConfig> {
-  return withTenantContext(ctx, async (tx) => {
-    const value = await readTenantSettingValue(tx, ctx.tenantId, KEY);
-    if (value === undefined) return DEFAULT_LETTERHEAD;
-    const v = value as Partial<LetterheadConfig>;
-    return {
-      organisationName: v.organisationName ?? '',
-      addressLines: v.addressLines ?? '',
-      contactLine: v.contactLine ?? '',
-      footnote: v.footnote ?? '',
-    };
-  });
+  return withTenantContext(ctx, (tx) => readLetterheadTx(tx, ctx.tenantId));
 }
 
-export async function writeLetterhead(ctx: TenantContext, cfg: LetterheadConfig): Promise<void> {
-  await withTenantContext(ctx, (tx) => writeLetterheadTx(tx, ctx, cfg));
+/** Verwendet eine bereits geöffnete Tenant-Transaktion (kein zweiter Pool-Slot). */
+export async function readLetterheadTx(tx: TxClient, tenantId: string): Promise<LetterheadConfig> {
+  const value = await readTenantSettingValue(tx, tenantId, KEY);
+  if (value === undefined) return DEFAULT_LETTERHEAD;
+  const v = value as Partial<LetterheadConfig>;
+  return {
+    organisationName: v.organisationName ?? '',
+    addressLines: v.addressLines ?? '',
+    contactLine: v.contactLine ?? '',
+    footnote: v.footnote ?? '',
+  };
 }
 
 /** AUDIT-HASH-CHAIN-001: use the caller transaction to commit setting and audit together. */

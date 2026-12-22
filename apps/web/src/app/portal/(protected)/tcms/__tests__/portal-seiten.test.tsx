@@ -9,6 +9,7 @@
 //     aktivem Code und es wird direkt nach dem Absenden geleert.
 //   - Anlagen nur über den Abruf der kanzleikonsole.
 // Fachkatalog: TCMS-DIENST-001
+import type { ReactNode } from 'react';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { render } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -37,7 +38,9 @@ vi.mock('@/server/settings/portal-instanz-name', () => ({
 }));
 vi.mock('server-only', () => ({}));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
-vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));
+vi.mock('@/server/auth/portal', () => ({
+  portalAuth: async () => ({ user: { clientId: DEMO.talwind } }),
+}));
 vi.mock('@/server/logger', () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock('next/navigation', () => ({
   notFound: () => {
@@ -55,7 +58,7 @@ vi.mock('@/server/tcms/seite', () => ({
   tcmsTenantLesen: (_seite: unknown, f: (tx: unknown) => unknown) =>
     f({ document: { findMany: h.dokumente } }),
 }));
-vi.mock('@/server/tcms/portal/ansprechpartner', () => ({ ansprechpersonenTx: h.ansprech }));
+vi.mock('@/server/tcms/kanzlei-personen', () => ({ zustaendigePersonenTx: h.ansprech }));
 vi.mock('@/server/settings/portal-features', () => ({
   readPortalFeaturesTx: async () => ({ documentUpload: h.upload }),
 }));
@@ -82,7 +85,8 @@ vi.mock('../freigaben/actions', () => ({
 }));
 
 import { DEMO, tcmsFixtures } from '@/__tests__/tcms-fixtures';
-import { renderServer } from '@/__tests__/render-helpers';
+import { underPortalLayout } from '@/__tests__/portal-layout';
+import { renderServer as renderTree } from '@/__tests__/render-helpers';
 import { ENDPUNKTE } from '@taxtronik/tcms-contract';
 import { erwarteIsoliert, markiert } from '@/__tests__/tcms-isolation';
 import { FreigabeCodeFormular, CODE_FELD } from '@/components/tcms/portal/freigabe-formulare';
@@ -101,6 +105,8 @@ const NAMEN: Record<string, string> = {
   [DEMO.sabine]: 'Sabine Musterfrau',
   [DEMO.anna]: 'StB Dr. Anna Muster',
 };
+
+const renderServer = (seite: Promise<ReactNode>) => renderTree(underPortalLayout(seite));
 
 function seiteFuer(contactId: string) {
   return {

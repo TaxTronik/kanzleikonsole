@@ -5,11 +5,12 @@ import { requireClientPageAccess } from '@/server/auth/client-page-access';
 import { requireModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
 import { computeBwaKpis } from '@/server/bwa/addison-parser';
+import { BWA_PERIOD_ORDER, istVollesJahr } from '@/server/bwa/period';
 import { BwaImportForm } from './import-form';
 import { deleteBwaPeriodAction } from './actions';
 import { ActionForm } from '@/components/action-form';
 
-import { fmtDateShort, fmtEURRound } from '@/lib/fmt';
+import { fmtDateShort, fmtEURRound, fmtPercent } from '@/lib/fmt';
 export default async function ClientBwaPage({ params }: { params: Promise<{ id: string }> }) {
   const { id: clientId } = await params;
   const session = await requireClientPageAccess(clientId);
@@ -24,7 +25,7 @@ export default async function ClientBwaPage({ params }: { params: Promise<{ id: 
       const [periods, plans] = await Promise.all([
         tx.bwaPeriod.findMany({
           where: { clientId },
-          orderBy: [{ periodType: 'asc' }, { fromDate: 'desc' }],
+          orderBy: BWA_PERIOD_ORDER,
           include: { positions: true },
         }),
         tx.bwaPlan.findMany({
@@ -47,7 +48,9 @@ export default async function ClientBwaPage({ params }: { params: Promise<{ id: 
   if (!data) notFound();
   const { client, periods, plans } = data;
 
-  const yearPeriods = periods.filter((p) => p.periodType === 'YEAR');
+  // `YEAR` kennzeichnet auch Teiljahre; sie dürfen volle Jahre nicht verdrängen.
+  const yearPeriods = periods.filter((p) => p.periodType === 'YEAR' && istVollesJahr(p));
+  const rangePeriods = periods.filter((p) => p.periodType === 'YEAR' && !istVollesJahr(p));
   const quarterPeriods = periods.filter((p) => p.periodType === 'QUARTER');
 
   return (
@@ -92,6 +95,15 @@ export default async function ClientBwaPage({ params }: { params: Promise<{ id: 
               <h2 className="text-lg font-semibold text-primary mb-3">Jahresübersicht</h2>
               <div className="card overflow-hidden">
                 <PeriodComparisonTable periods={yearPeriods} />
+              </div>
+            </section>
+          )}
+
+          {rangePeriods.length > 0 && (
+            <section className="mb-6">
+              <h2 className="text-lg font-semibold text-primary mb-3">Weitere Zeiträume</h2>
+              <div className="card overflow-hidden">
+                <PeriodComparisonTable periods={rangePeriods} />
               </div>
             </section>
           )}
@@ -198,8 +210,6 @@ function PeriodComparisonTable({
     kpis: computeBwaKpis(p.positions),
   }));
 
-  const fmtPct = (n: number | null) => (n === null ? '—' : `${(n * 100).toFixed(1)} %`);
-
   return (
     <table className="w-full text-sm">
       <thead>
@@ -219,8 +229,8 @@ function PeriodComparisonTable({
             <td className="td-num">{fmtEURRound(r.kpis.revenue)}</td>
             <td className="td-num">{fmtEURRound(r.kpis.costs)}</td>
             <td className="td-num">{fmtEURRound(r.kpis.result)}</td>
-            <td className="td-num">{fmtPct(r.kpis.resultMargin)}</td>
-            <td className="td-num">{fmtPct(r.kpis.personnelRatio)}</td>
+            <td className="td-num">{fmtPercent(r.kpis.resultMargin)}</td>
+            <td className="td-num">{fmtPercent(r.kpis.personnelRatio)}</td>
           </tr>
         ))}
       </tbody>

@@ -37,6 +37,8 @@ implementation:
     unklarem Ausgang klärt die kanzleikonsole beim Öffnen der Durchführung
     über „Nachweise je Dokument“ des Tax-CMS: bestätigen, wenn der Dienst den
     Nachweis führt, freigeben, wenn nicht – nur nach eindeutiger Antwort.
+    Ebenso wird ein Dokument frei, dessen Nachweis im Tax-CMS entfernt oder
+    dessen Ereignis dort verworfen ist, wenn die Antwort darauf verloren ging.
     Eine Ereignismeldung mit offenem Ausgang wiederholt dieselbe Person mit
     demselben Idempotenzschlüssel und dem verschlüsselt gespeicherten Inhalt
     innerhalb von 23 Stunden (TCMS s10); danach bleiben die Anlagen gebunden
@@ -69,16 +71,19 @@ code_refs:
   - apps/web/src/server/tcms/durchfuehrung/nachweis-aktion.ts
   - apps/web/src/server/tcms/durchfuehrung/nachweis-download.ts
   - apps/web/src/server/tcms/durchfuehrung/abgleich.ts
+  - apps/web/src/server/tcms/abruf/auslieferung.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/tcms/durchfuehrungen/[did]/page.tsx
   - apps/web/src/app/api/staff/clients/[id]/tcms/nachweise/[nachweisId]/route.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/tcms/durchfuehrungen/[did]/actions.ts
   - apps/web/src/app/staff/(protected)/documents/actions.ts
   - apps/web/src/app/api/staff/documents/[id]/new-version/commit/route.ts
   - apps/web/src/server/tcms/portal/anlagen.ts
+  - apps/web/src/server/tcms/portal/anlagen-anhaengen.ts
   - apps/web/src/server/tcms/portal/meldung.ts
   - apps/web/src/server/tcms/portal/meldevorgang.ts
   - apps/web/src/components/tcms/portal/meldung-formular.tsx
   - apps/web/src/components/tcms/portal/offene-meldungen.tsx
+  - apps/web/src/components/tcms/portal/meldebereich.tsx
   - apps/web/src/app/portal/(protected)/tcms/ereignis/page.tsx
   - apps/web/src/components/tcms/ereignisse/ungeklaerte-anlagen.tsx
   - apps/web/src/components/tcms/ereignisse/anlage-texte.ts
@@ -119,6 +124,10 @@ code_refs:
   - apps/web/src/app/portal/(protected)/tcms/aufgaben/[id]/page.tsx
 test_refs:
   - apps/web/src/server/tcms/__tests__/nachweis-verweis-db.test.ts
+  - apps/web/src/server/tcms/__tests__/nachweis-freigabe-db.test.ts
+  - apps/web/src/server/tcms/__tests__/abruf.test.ts
+  - apps/web/src/server/tcms/__tests__/abruf-speicherfehler.test.ts
+  - apps/web/src/components/tcms/portal/__tests__/anlagen-upload.test.tsx
   - apps/web/src/server/tcms/__tests__/bereich-c-live.test.tsx
   - apps/web/src/server/tcms/durchfuehrung/__tests__/nachweis-aktion.test.ts
   - apps/web/src/server/tcms/durchfuehrung/__tests__/nachweis-download.test.ts
@@ -267,7 +276,16 @@ Minuten, damit ein noch laufendes Anhängen nicht freigegeben wird); eine
 Durchführung, die niemand öffnet, behält die Sperre. Einen Hintergrundjob
 gibt es nicht: Der Lesepfad ist Kanzleipersonen vorbehalten, und der
 Zustell-Worker bestätigt nur den Systemakteur (TCMS-AKTEUR-001).
-Für Anlagen einer Ereignismeldung gibt es keinen automatischen Abgleich:
+Entfernt das Tax-CMS einen bestätigten Nachweis und geht die Antwort verloren
+(oder scheitert danach die Freigabe), bleibt die Verknüpfung mit Nachweis-ID
+offen. Frei wird sie beim erneuten Entfernen, wenn der Dienst mit 404
+antwortet und die gelesene Durchführung den Nachweis nicht mehr führt, sonst
+beim nächsten Öffnen der Durchführung durch eine Kanzleiperson. Ein 404 ohne
+offene Verknüpfung oder mit ausgeblendeten Nachweisen gibt nichts frei. Für
+ein bereits verworfenes Ereignis gilt das beim Öffnen der Ereignisse des
+Mandanten ebenso.
+Für Anlagen einer Ereignismeldung ohne Ereignis-ID gibt es keinen
+automatischen Abgleich:
 Den Lesepfad „Ereignis-Anlagen je Dokument“ (TCMS s11) nutzt die
 kanzleikonsole nur für die manuelle Freigabe (unten). Seit TCMS s10
 (kk-tcms-s10nach) klärt die kanzleikonsole eine offen gebliebene Meldung
@@ -295,7 +313,11 @@ wenn das Tax-CMS nicht antworten kann. Freigegeben wird sonst nur nach dem
 bestätigten Verwerfen, nicht nach dem Abschließen eines Ereignisses – die
 Meldung verweist weiter. Eine Wiederholung nimmt Änderungen im Formular nicht
 auf (gespeicherter Inhalt); eine neue Meldung braucht ein neues Formular, das
-im Browser je Einhängen einen eigenen Schlüssel erzeugt.
+im Browser je Einhängen einen eigenen Schlüssel erzeugt. Bestätigt die Klärung
+auf der Meldeseite die Meldung eines noch offenen Formulars, beginnt dieses
+Formular mit einem neuen Schlüssel. Wird ein bereits angenommener Schlüssel
+dennoch erneut gesendet, legt die kanzleikonsole nichts ab und meldet nichts,
+sondern nennt die vorhandene Vorgangsnummer.
 Verweise aus der Zeit vor dieser Regel (z. B. Demo-Daten mit
 Ablagepfad statt Dokument-ID) liefert die kanzleikonsole nicht aus. Die
 technische Aufbewahrungsklasse hochgeladener Nachweise ist „Allgemein“ (ohne
@@ -380,10 +402,18 @@ ihre eigene Prüfung ab (409 `locked_by_tcms_evidence`).
 in derselben Commit-Transaktion Audit und Verknüpfung, hängt danach an und
 gibt die Verknüpfung nur bei eindeutiger Ablehnung frei (4xx, offener
 Breaker); Zeitlimit, Transport, 5xx und Protokollfehler lassen sie offen.
-`nachweis-download.ts` liefert nach `tcmsMandantRoute` nur über
-`loadDocumentDelivery` und `documentDownloadResponse` aus und vergleicht
-SHA-256 und Größe vor dem Abrufnachweis und erneut an der geladenen Fassung;
-beim Streamen prüft die Ablage den Objektinhalt (R-05).
+Die Einstufung `eindeutigAbgelehnt` (`server/tcms/zustand.ts`) gilt für die
+Verknüpfung und für die Meldung an die Person gleich (TCMS-DIENST-001).
+`nachweisEntfernenUndFreigeben` und `abgleich.ts` geben auch bestätigte
+Verknüpfungen frei, deren Nachweis der Dienst nachweislich entfernt hat;
+`verworfeneEreignisseFreigeben` tut dasselbe für die Anlagen verworfener
+Ereignisse (Seite der Ereignisse, nur am aktuellen Stand).
+Alle drei Abrufe (Nachweis, Ereignis-Anlage, Portal-Anlage) liefern über
+`tcmsVerweisAusliefern` (`server/tcms/abruf/auslieferung.ts`) aus, nur über
+`loadDocumentDelivery` und `documentDownloadResponse`: SHA-256 und Größe
+werden vor dem Abrufnachweis und erneut an der geladenen Fassung verglichen;
+beim Streamen prüft die Ablage den Objektinhalt (R-05). Ist der
+Objektspeicher gestört, antwortet jeder Abruf mit 503 und festem Text.
 Im Mandantenportal legt `portal/anlagen.ts` (`portalNachweisAblegen`) Anlagen
 einer Kontrollaufgabe über die Portal-Dokumentenpipeline am Sitzungsmandanten
 ab und verknüpft sie in derselben Commit-Transaktion mit der Durchführung
@@ -391,12 +421,16 @@ ab und verknüpft sie in derselben Commit-Transaktion mit der Durchführung
 (`portal/(protected)/tcms/aufgaben/[id]/actions.ts`) hängen über
 `nachweisAnhaengenUndBinden` mit dem Portal-Endpunkt an und geben die
 Verknüpfung nach dem Entfernen über `nachweisEntfernenUndFreigeben` frei.
+Mehrere Dateien sind einzelne Vorgänge (`portal/anlagen-anhaengen.ts`):
+Scheitert eine, bleiben die schon angehängten bestehen, und die Meldung nennt
+je Datei, was hochgeladen, abgewiesen, unbestätigt oder nicht mehr versucht
+ist.
 Anlagen einer Ereignismeldung legt `portalAnlageAblegen` ebenso ab und bindet
 sie über `meldungsAnlageVerknuepfenTx` (Bezug „Ereignis“, ohne Ereignis-ID) in
 der Commit-Transaktion; `portal/meldung.ts` gibt die schon gebundenen
 Anlagen frei, wenn eine weitere Datei scheitert, meldet danach, setzt nach
-Annahme die Ereignis-ID (`meldungsAnlagenZuordnen`) und gibt nach
-eindeutiger Ablehnung frei. Die Bestätigung des Verwerfens
+Annahme die Ereignis-ID (`meldevorgangAbschliessen` in
+`portal/meldevorgang.ts`) und gibt nach eindeutiger Ablehnung frei. Die Bestätigung des Verwerfens
 (`ereignisse/actions.ts`) gibt die Anlagen des Ereignisses frei, wenn die
 Antwort dasselbe Ereignis mit Status „verworfen“ nennt
 (`meldungsAnlagenNachVerwerfen`). Die Migration `20261019190000` ergänzt
@@ -509,7 +543,8 @@ Klärung (`faelligeBeanspruchen`) beansprucht einen als nie gesendet gelesenen
 Vorgang nur mit `sent_at IS NULL` in der Bedingung und erhält den Inhalt eines
 gesendeten aus demselben Update (`RETURNING`). Ein Schlüssel, unter dem noch
 offene Anlagen eines gesendeten, ohne Annahme gelöschten Vorgangs liegen,
-beginnt keinen neuen Vorgang (`neuBeginnenTx`).
+beginnt keinen neuen Vorgang (`neuBeginnenTx`); ein Schlüssel, dessen Anlagen
+schon eine Ereignis-ID tragen, liefert dieses Ereignis (`angenommen`).
 Den Dateinamen eines Nachweises bzw. einer Portal-Anlage zeigt die
 kanzleikonsole aus der eigenen Ablage (Titel und Typ des gebundenen
 Dokuments, `nachweisAblageStandTx`; im Portal nur freigegebene Dokumente des
@@ -586,6 +621,13 @@ Trigger sowie die Freigabe und das parallele Löschen und Verknüpfen.
 Mindestalter, Begrenzung, je Dokument ein Aufruf, unverändert bei
 Lesefehlern), `nachweis-verweis-db.test.ts` dessen Abfrage unter RLS,
 `seiten.test.tsx` der Durchführungen den Aufruf nur am aktuellen Stand.
+`nachweis-freigabe-db.test.ts` belegt gegen PostgreSQL die Freigabe nach
+verlorener Antwort: Entfernen mit Zeitlimit und danach 404 (Kanzlei und
+Portal), Freigabe beim Öffnen der Durchführung bzw. der Ereignisse, und dass
+ohne Bestätigung des Dienstes die Sperre bleibt. `abruf-speicherfehler.test.ts`
+belegt für alle drei Abrufe 503 mit festem Text bei gestörtem Objektspeicher,
+`anlagen-upload.test.tsx` und `portal-aktionen.test.ts` den Teilerfolg mehrerer
+Dateien.
 `nachweis-aktion.test.ts` und `nachweis-download.test.ts` belegen Upload-Weg,
 Freigabe nur nach eindeutiger Ablehnung und den Abgleich vor jeder
 Auslieferung; `bereich-c-live.test.tsx` (Opt-in gegen einen laufenden Dienst)
@@ -671,7 +713,8 @@ Die idempotente Portal-Meldung (kk-tcms-s10nach) belegen
 `meldevorgang-db.test.ts` gegen PostgreSQL mit einem zustandsbehafteten
 Tax-CMS-Ersatz (Transportfehler nach erfolgreicher Anlage: das erneute
 Absenden liefert dasselbe Ereignis, die Bindung ist abgeschlossen, keine
-zweite Ablage; Klärung beim nächsten Öffnen; Ablehnung einer Wiederholung
+zweite Ablage; nach der Klärung liefert dasselbe Formular das vorhandene
+Ereignis; Klärung beim nächsten Öffnen; Ablehnung einer Wiederholung
 klärt nichts; Ablehnung des ersten Versuchs gibt frei;
 `IDEMPOTENZ_ABWEICHUNG` lässt gebunden; nach Ablauf des Fensters keine
 Wiederholung und nie frei; nie gesendete Vorgänge geben frei; nur die eigene
@@ -684,7 +727,8 @@ Schlüssel ergibt den festen Text zu `IDEMPOTENZ_ABWEICHUNG`,
 `portal-meldung.test.ts` den Ablauf je Ausgang, `portal-aktionen.test.ts`
 den Schlüssel aus dem Formular und die Abbildung der Ausgänge,
 `meldung-schluessel.test.tsx` den Schlüssel je Einhängen (auch nach der
-Hydrierung, stabil über Revalidierungen), `portal-seiten.test.tsx` die
+Hydrierung, stabil über Revalidierungen, neu nach bestätigter Klärung),
+`portal-seiten.test.tsx` die
 offenen Meldungen und die einmalige automatische Klärung,
 `ereignisse-aktionen.test.ts`, `ereignisse-seite.test.tsx` und
 `seite.test.tsx` des Arbeitskorbs die ungeklärten Anlagen (Zuordnen nur für

@@ -16,6 +16,7 @@ import type { N8nEventName } from '@taxtronik/n8n-shared';
 import {
   enqueueN8nEventCore,
   n8nDeliveryJob,
+  type N8nEnqueueOptions,
   type N8nEnqueueResult,
   type N8nEnqueueStatus,
 } from '@taxtronik/n8n-shared/outbox-enqueue';
@@ -24,12 +25,12 @@ import { log } from '@/server/logger';
 import { withTimeout } from '@/lib/with-timeout';
 import { getN8nDeliverQueue } from './queue';
 
-export type { N8nEnqueueResult, N8nEnqueueStatus };
+export type { N8nEnqueueOptions, N8nEnqueueResult, N8nEnqueueStatus };
 
 export async function enqueueN8nEvent(
   event: N8nEventName,
   payload: Record<string, unknown>,
-  opts: { tenantId?: string; dedupeKey?: string } = {},
+  opts: N8nEnqueueOptions = {},
 ): Promise<N8nEnqueueResult> {
   return enqueueN8nEventCore(
     {

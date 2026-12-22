@@ -70,11 +70,14 @@ export function AppointmentFormFields({
   staffOptions,
   defaults,
   fieldErrors,
+  onKindChange,
 }: {
   idPrefix: string;
   staffOptions: readonly AppointmentStaffOption[];
   defaults: AppointmentFormDefaults;
   fieldErrors?: FieldErrors;
+  /** Die Art entscheidet, ob der Mandant den Termin sieht und eine Mail bekommen darf. */
+  onKindChange?: (kind: AppointmentFormKind) => void;
 }) {
   const ids = appointmentFieldIds(idPrefix);
   return (
@@ -105,13 +108,17 @@ export function AppointmentFormFields({
             id={ids.kind}
             name="kind"
             defaultValue={defaults.kind ?? 'CLIENT_MEETING'}
+            onChange={(event) => onKindChange?.(event.target.value as AppointmentFormKind)}
             className="input"
-            {...fieldErrorProps('kind', fieldErrors)}
+            {...fieldErrorProps('kind', fieldErrors, { describedBy: `${ids.kind}-hint` })}
           >
             <option value="CLIENT_MEETING">Mandantentermin</option>
             <option value="INTERNAL">Intern</option>
             <option value="PRIVATE">Privat / blocken</option>
           </select>
+          <p id={`${ids.kind}-hint`} className="mt-1 text-xs text-muted">
+            Mandanten sehen nur Mandantentermine, nie die Notizen.
+          </p>
           <AppointmentFieldError name="kind" fieldErrors={fieldErrors} />
         </div>
         <div>

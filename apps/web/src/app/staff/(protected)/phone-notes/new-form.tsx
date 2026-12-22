@@ -1,9 +1,10 @@
 ﻿'use client';
 
-import { useActionState, useRef, useState, useId } from 'react';
+import { useState, useId } from 'react';
 import { ClientCombobox, type ClientComboboxValue } from '@/components/ui/client-combobox';
 import { FieldError, FormErrorSummary, fieldErrorProps } from '@/components/form-errors';
-import { createPhoneNoteAction, type ActionResult } from './actions';
+import { createPhoneNoteAction } from './actions';
+import { useActionForm } from '@/components/action-form';
 
 interface Caller {
   name: string;
@@ -19,24 +20,21 @@ interface Props {
 }
 
 export function NewPhoneNoteForm({ staff, currentStaffId, callers }: Props) {
-  const formRef = useRef<HTMLFormElement>(null);
   const datalistId = useId();
   const [callerName, setCallerName] = useState('');
   const [callerPhone, setCallerPhone] = useState('');
   const [client, setClient] = useState<ClientComboboxValue | null>(null);
-  const [state, formAction, isPending] = useActionState<ActionResult | null, FormData>(
-    async (previous, data) => {
-      const result = await createPhoneNoteAction(previous, data);
-      if (result.ok) {
-        formRef.current?.reset();
-        setCallerName('');
-        setCallerPhone('');
-        setClient(null);
-      }
-      return result;
+  const {
+    state,
+    pending: isPending,
+    formProps,
+  } = useActionForm(createPhoneNoteAction, {
+    onSuccess: () => {
+      setCallerName('');
+      setCallerPhone('');
+      setClient(null);
     },
-    null,
-  );
+  });
 
   const fieldErrors = state?.fieldErrors;
 
@@ -50,7 +48,7 @@ export function NewPhoneNoteForm({ staff, currentStaffId, callers }: Props) {
   }
 
   return (
-    <form ref={formRef} action={formAction} className="space-y-3">
+    <form {...formProps} className="space-y-3">
       <FormErrorSummary
         error={state?.error}
         fieldErrors={fieldErrors}

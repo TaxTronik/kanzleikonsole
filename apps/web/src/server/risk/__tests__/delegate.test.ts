@@ -100,6 +100,21 @@ describe('delegateMarking', () => {
     );
   });
 
+  it('rechnet die Standardfälligkeit in Berliner Kalendertagen', async () => {
+    // 15. Juli 2026, 00:30 Uhr in Berlin; in UTC noch der 14. Juli.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-07-14T22:30:00.000Z') });
+    try {
+      const tx = mockTx();
+      await delegateMarking(ctx, input, session);
+      expect(tx.clientReminder.create.mock.calls[0]![0].data.dueDate).toEqual(
+        new Date('2026-07-29T00:00:00.000Z'),
+      );
+      expect(mocks.notify.mock.calls[0]![1].body).toContain('fällig 29.7.2026');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('benachrichtigt die zugewiesene Person sofort mit Sprung auf die Markierung', async () => {
     mockTx();
     await delegateMarking(ctx, input, session);

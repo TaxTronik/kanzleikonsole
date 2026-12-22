@@ -53,6 +53,8 @@ interface Beobachtung {
 const m = vi.hoisted(() => ({
   staff: null as unknown,
   geloescht: [] as string[],
+  /** Objektversion je gelöschtem Schlüssel. */
+  versionen: new Map<string, string>(),
   /** RT3D-K-01: Übersteuerung des GOVERNANCE-Locks je gelöschtem Schlüssel. */
   bypass: new Map<string, boolean | undefined>(),
   beobachtet: [] as unknown[],
@@ -83,11 +85,12 @@ vi.mock('@taxtronik/storage', async (original) => ({
     async (
       _bucket: string,
       key: string,
-      _version: string,
+      version: string,
       options: { bypassGovernanceRetention?: boolean } = {},
     ) => {
       if (m.beobachten) m.beobachtet.push(await m.beobachten(key));
       m.geloescht.push(key);
+      m.versionen.set(key, version);
       m.bypass.set(key, options.bypassGovernanceRetention);
     },
   ),
@@ -147,8 +150,11 @@ const DURCHF = 'cmvfgwgfix30000000001';
     return clientId;
   }
 
-  /** GwG-Beleg (2019, Object-Lock abgelaufen) mit zwei geschützten Versionen. */
-  async function gwgBeleg(clientId: string) {
+  /**
+   * GwG-Beleg (2019, Object-Lock abgelaufen) mit zwei Versionen. Frühere
+   * Höherstufungen ließen die erste ungeschützt im nicht versionierten Bucket.
+   */
+  async function gwgBeleg(clientId: string, ungeschuetzteErste = false) {
     const doc = await owner.document.create({
       data: {
         tenantId,
@@ -163,17 +169,18 @@ const DURCHF = 'cmvfgwgfix30000000001';
     });
     const keys: string[] = [];
     for (const versionNo of [1, 2]) {
+      const geschuetzt = versionNo > 1 || !ungeschuetzteErste;
       const key = `tenants/${tenantId}/gwg/${doc.id}-${versionNo}.pdf`;
       await owner.documentVersion.create({
         data: {
           documentId: doc.id,
           versionNo,
-          storageBucket: 'gwg',
+          storageBucket: geschuetzt ? 'gwg' : 'general',
           storageKey: key,
-          storageVersionId: `v${versionNo}`,
+          storageVersionId: geschuetzt ? `v${versionNo}` : null,
           sha256: Buffer.alloc(32, versionNo),
           sizeBytes: 100n,
-          immutable: true,
+          immutable: geschuetzt,
           scanStatus: 'CLEAN',
           scanCompletedAt: new Date(),
           createdById: admin,
@@ -285,6 +292,7 @@ const DURCHF = 'cmvfgwgfix30000000001';
   beforeEach(() => {
     m.geloescht.length = 0;
     m.bypass.clear();
+    m.versionen.clear();
     m.beobachtet.length = 0;
     m.beobachten = null;
     m.eingeordnet.length = 0;
@@ -292,6 +300,19 @@ const DURCHF = 'cmvfgwgfix30000000001';
 
   afterAll(async () => {
     await Promise.all([owner?.$disconnect(), app?.$disconnect()]);
+  });
+
+  it('vernichtet auch eine ältere Fassung im nicht versionierten Bucket', async () => {
+    const beleg = await gwgBeleg(altMandant, true);
+
+    expect(await confirmGwgDeletionAction({ documentId: beleg.id })).toEqual({ ok: true });
+
+    // S3 führt das Objekt dort unter der Nullversion; ein Object-Lock besteht nicht.
+    expect(beleg.keys.map((key) => m.versionen.get(key))).toEqual(['null', 'v2']);
+    expect(beleg.keys.map((key) => m.bypass.get(key))).toEqual([false, true]);
+    const nachher = await owner.document.findUniqueOrThrow({ where: { id: beleg.id } });
+    expect(nachher).toMatchObject({ title: 'VERNICHTET', gwgDestructionError: null });
+    expect(await owner.documentVersion.count({ where: { documentId: beleg.id } })).toBe(0);
   });
 
   it('RT3B-K-02: vernichtet einen fälligen GwG-Beleg in der Reihenfolge Claim → Commit → Bytes → DB-Abschluss', async () => {

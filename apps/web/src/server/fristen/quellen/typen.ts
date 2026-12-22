@@ -48,8 +48,8 @@ export interface KontrollbuchKontext {
  *   Grenze bis zum Horizont, ohne `nurOffene` zusätzlich nachgewiesen Erledigte
  *   im Rückschau-Fenster.
  * - `offen`: Teil des offenen Zweigs, dessen Zeilen nach `toEintrag` immer offen
- *   sind. Wird seitenweise (Fälligkeit aufsteigend) geladen und per `count`
- *   gezählt.
+ *   sind. Wird seitenweise (Fälligkeit aufsteigend) geladen und per
+ *   `zaehleOffene` gezählt.
  * - `offenVorbehalt`: Rest des offenen Zweigs, dessen Abschluss erst `toEintrag`
  *   entscheidet (nach Fristende dokumentierte Einlegungen). Kleine Menge, wird
  *   vollständig geladen; `null`, wenn es ihn nicht gibt.
@@ -79,8 +79,12 @@ export interface Seitenabfrage {
   absteigend?: boolean;
 }
 
-/** Zusätzliche Grenze auf die Fälligkeitsspalte einer Quelle. */
-export type FaelligGrenze = { lt: Date } | { lte: Date };
+/** Zeilen einer offenen Teilmenge gesamt, vor dem Stichtag und bis einschließlich Stichtag. */
+export interface OffeneZaehler {
+  gesamt: number;
+  vorStichtag: number;
+  bisStichtag: number;
+}
 
 /** Personenbezug eines Eintrags, aufgelöst nach dem Laden aller Quellzeilen. */
 export interface Personen {
@@ -103,16 +107,45 @@ export interface QuellBezug {
 export interface KontrollbuchQuelle<Row, Where, Vorab = undefined> {
   /** Bisherige Einfügereihenfolge; ordnet Einträge gleicher Fälligkeit. */
   readonly rang: number;
+  /** Einträge dieser Quelle haben kein Fristdatum; `bisStichtag` umfasst sie alle. */
+  readonly ohneDatum?: true;
   aktiv(quellen: KontrollbuchQuellen): boolean;
   /** Optionale Vorabfrage im selben Transaktions-Snapshot wie die Hauptabfragen. */
   vorab?(tx: TxClient, k: KontrollbuchKontext): Promise<Vorab>;
   where(k: KontrollbuchKontext, vorab: Vorab): QuellFilter<Where>;
   /** Mit `seite`: nach Fälligkeit (siehe `Seitenabfrage`) und ID, höchstens `take` Zeilen. */
   query(tx: TxClient, where: Where, seite?: Seitenabfrage): Promise<Row[]>;
-  count(tx: TxClient, where: Where, faellig?: FaelligGrenze): Promise<number>;
+  count(tx: TxClient, where: Where): Promise<number>;
+  /** Alle drei Zählwerte aus einer Abfrage, gruppiert nach der Fälligkeit. */
+  zaehleOffene(tx: TxClient, where: Where, heute: Date): Promise<OffeneZaehler>;
   bezug(row: Row): QuellBezug;
-  /** `null` überspringt eine Zeile ohne Fälligkeit. */
+  /** `null` überspringt eine Zeile, der die Fälligkeit dieser Quelle fehlt. */
   toEintrag(row: Row, personen: Personen): FristEintrag | null;
+}
+
+const TAG_MS = 86_400_000;
+
+/**
+ * Zählwerte aus Fälligkeitsgruppen. Ohne `grenzen` sind die Fälligkeiten
+ * Kalendertage (UTC-Mitternacht) wie `heute`; eine Quelle mit Zeitpunkten nennt
+ * Beginn und Ende des Stichtags selbst.
+ */
+export function zaehlwerte(
+  gruppen: ReadonlyArray<{ faellig: Date | null; anzahl: number }>,
+  heute: Date,
+  grenzen: { beginn: Date; ende: Date } = {
+    beginn: heute,
+    ende: new Date(heute.getTime() + TAG_MS),
+  },
+): OffeneZaehler {
+  const zaehler: OffeneZaehler = { gesamt: 0, vorStichtag: 0, bisStichtag: 0 };
+  for (const { faellig, anzahl } of gruppen) {
+    zaehler.gesamt += anzahl;
+    if (faellig === null) continue;
+    if (faellig < grenzen.beginn) zaehler.vorStichtag += anzahl;
+    if (faellig < grenzen.ende) zaehler.bisStichtag += anzahl;
+  }
+  return zaehler;
 }
 
 /** Verantwortliche Person: Hauptbearbeiter des Mandanten. */

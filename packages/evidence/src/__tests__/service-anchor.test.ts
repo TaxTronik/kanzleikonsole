@@ -8,7 +8,7 @@ import {
 } from '../service';
 import { ANCHOR_LEASE_TTL_MS } from '../anchor-lease';
 import { anchorGenesisHash } from '../anchor';
-import { immediateAnchorLikePatterns, isImmediateAnchorAction } from '../anchor-schedule';
+import { IMMEDIATE_ANCHOR_ACTIONS, immediateAnchorLikePatterns } from '../anchor-schedule';
 import {
   LocalTimestampAdapter,
   type TimestampPort,
@@ -183,26 +183,14 @@ describe('anchorLatest mit Tenant-Lease', () => {
   });
 });
 
-// Fachkatalog: AUDIT-RFC3161-ANCHOR-001 — Klassen ohne Mindestabstand (eine Definition).
+// Fachkatalog: AUDIT-RFC3161-ANCHOR-001 — Klassen ohne Mindestabstand (eine
+// Definition). Die Auswahl je Aktion belegt anchor-schedule-db.test.ts.
 describe('Sofort zu verankernde Aktionen', () => {
-  it.each([
-    'invoice.send',
-    'gwg.check.verify',
-    'client.update.gwg_relevant',
-    'client.deactivate.gwg_expired',
-    'stbvv.invoice.draft',
-  ])('verankert %s ohne Mindestabstand', (action) => {
-    expect(isImmediateAnchorAction(action)).toBe(true);
-  });
-
-  it.each(['client.update', 'client.update.gwgXrelevant', 'stbvv.quote.create', 'invoices'])(
-    'wartet bei %s den Mindestabstand ab',
-    (action) => {
-      expect(isImmediateAnchorAction(action)).toBe(false);
-    },
-  );
-
   it('bildet für jedes Präfix ein LIKE-Muster', () => {
+    expect(IMMEDIATE_ANCHOR_ACTIONS.exact).toEqual([
+      'client.update.gwg_relevant',
+      'client.deactivate.gwg_expired',
+    ]);
     expect(immediateAnchorLikePatterns()).toEqual(['invoice.%', 'gwg.%', 'stbvv.invoice.%']);
   });
 });

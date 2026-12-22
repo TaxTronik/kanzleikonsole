@@ -40,6 +40,8 @@ import { DEMO, tcmsFixtures } from '@/__tests__/tcms-fixtures';
 import { renderServer } from '@/__tests__/render-helpers';
 import { erwarteIsoliert, markiert } from '@/__tests__/tcms-isolation';
 import { ENDPUNKTE } from '@taxtronik/tcms-contract';
+import { formRevision } from '@/server/actions/form-revision';
+import { kontaktRollenStand } from '@/server/tcms/kontakt-rollen';
 import { UNBEKANNTE_PERSON, KEINE_PERSON } from '@/server/tcms/namen';
 import { TCMS_KEIN_RECHT } from '@/server/tcms/zustand';
 import TcmsCockpitPage from '../page';
@@ -277,7 +279,13 @@ describe('Kontakte & Rollen', () => {
   it('mit Recht laut Dienst: Formulare bedienbar, kein Sperrhinweis', async () => {
     const { container } = await renderServer(TcmsKontaktePage({ params }));
     expect(container.textContent).not.toContain(TCMS_KEIN_RECHT.BEARBEITEN);
+    const { kontakte } = tcmsFixtures.kontakteTalwind();
     for (const formular of screen.getAllByRole('form', { name: /Tax-CMS-Rollen von/ })) {
+      // Der geladene Stand geht mit: Er schützt vor dem Überschreiben fremder Änderungen.
+      const { kontaktId, expectedRevision } = Object.fromEntries(
+        new FormData(formular as HTMLFormElement),
+      );
+      expect(expectedRevision).toBe(formRevision(kontaktRollenStand(kontakte, String(kontaktId))));
       const knopf = within(formular).getByRole('button', { name: 'Rollen speichern' });
       expect((knopf as HTMLButtonElement).matches(':disabled')).toBe(false);
       expect(within(formular).getByLabelText('Funktion (optional)').matches(':disabled')).toBe(

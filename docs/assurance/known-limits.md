@@ -84,6 +84,15 @@ erfolgreicher TSA-Antwort bleibt jedoch ein sichtbares, nicht vollständig
 eliminierbares Fenster von bis zu rund einer Minute. Bei TSA-/Netzausfall wächst der im Admin-Status überwachte Rückstand.
 Der zusätzliche tägliche Seal ersetzt diese rollende Verankerung nicht.
 
+Wer Owner-Rechte an der Datenbank besitzt, kann Einträge ändern, die Kette neu
+berechnen und Siegel und Anker neu stempeln lassen. Die Token tragen dann eine
+spätere Zeit; `pnpm verify:chain` und die Prüfseite weisen einen Abstand über
+48 Stunden als Hinweis aus, weil auch ein TSA-Ausfall ihn erzeugt
+(`AUDIT-RFC3161-ANCHOR-001`). Umgeschriebene Einträge ohne externen Anker und
+gelöschte Enden erkennt eine Prüfung ab Genesis allein nicht, sondern erst der
+Abgleich mit Prüf-Checkpoint und letztem Prüfergebnis
+(`AUDIT-VERIFY-ALERT-001`).
+
 Der tägliche Prüflauf rechnet nur den Zuwachs ab einem gespeicherten
 Prüf-Checkpoint nach. Eine Änderung an bereits geprüfter Historie, die den
 Checkpoint-Abgleich nicht berührt, meldet erst die nächste Vollprüfung; sie

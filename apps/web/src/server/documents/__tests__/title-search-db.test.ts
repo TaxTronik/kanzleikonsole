@@ -13,6 +13,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '@taxtronik/db/prisma-adapter';
 import type { TxClient } from '@taxtronik/db';
+import { containsIgnoringCase } from '@taxtronik/db/like-pattern';
 import { createVerifiedLegalEntityGwgFixture } from '../../../../../../packages/db/src/__tests__/gwg-test-fixture';
 
 vi.mock('@/server/logger', () => ({ log: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
@@ -139,14 +140,14 @@ if (!enabled && process.env.CI === 'true') {
     );
   }
 
-  /** Bisherige einstufige Abfrage der Seite (page.tsx vor Welle 15), wörtlich. */
+  /** Einstufige Abfrage der Seite (page.tsx vor Welle 15), Suchbegriff wörtlich. */
   async function bisherigeSeite(tx: TxClient, scope: DocumentScope) {
     const docWhere = {
       tenantId: scope.tenantId,
       clientId: scope.clientId,
       folderId: scope.folderId,
       deletedAt: scope.deleted ? { not: null } : null,
-      ...(scope.q ? { title: { contains: scope.q, mode: 'insensitive' as const } } : {}),
+      ...(scope.q ? { title: containsIgnoringCase(scope.q) } : {}),
     };
     const docs = await tx.document.findMany({
       where: docWhere,

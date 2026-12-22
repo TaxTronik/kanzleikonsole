@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { Users, X } from 'lucide-react';
 import { Modal } from '@/components/ui/modal';
 import { setWorkflowMembersAction } from './actions';
+import { callAction } from '@/lib/call-action';
 
 interface StaffOption {
   id: string;
@@ -29,6 +30,7 @@ export function TeamEditorButton({
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set(currentMemberIds));
+  const [loadedMemberIds, setLoadedMemberIds] = useState(currentMemberIds);
   const [error, setError] = useState<string | null>(null);
   const [isPending, start] = useTransition();
 
@@ -36,6 +38,7 @@ export function TeamEditorButton({
     // Jeder neue Entwurf beginnt mit dem aktuellen Serverstand. Weitere
     // Renders während der Bearbeitung überschreiben die Auswahl nicht.
     setSelected(new Set(currentMemberIds));
+    setLoadedMemberIds(currentMemberIds);
     setError(null);
     setOpen(true);
   }
@@ -53,10 +56,13 @@ export function TeamEditorButton({
   function save() {
     setError(null);
     start(async () => {
-      const r = await setWorkflowMembersAction({
-        instanceId,
-        memberIds: Array.from(selected),
-      });
+      const r = await callAction(() =>
+        setWorkflowMembersAction({
+          instanceId,
+          memberIds: Array.from(selected),
+          loadedMemberIds,
+        }),
+      );
       if (!r.ok) {
         setError(r.error ?? 'Fehler.');
         return;

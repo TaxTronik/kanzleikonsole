@@ -1,6 +1,5 @@
 'use server';
 
-import { compare, hash } from 'bcryptjs';
 import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
 import { withTenantContext } from '@taxtronik/db';
@@ -20,6 +19,7 @@ import {
 import { parseFormData } from '@/server/actions/form-data';
 import { validateStaffPasswordPair } from '@/lib/staff-password-policy';
 import { lockStaffHardwareAuthState } from '@/server/auth/staff-account-recovery-lock';
+import { compareStaffPassword, hashStaffPassword } from '@/server/auth/staff-password';
 import {
   assertStoredHardwareCredentialTrusted,
   beginHardwareModeAssertion,
@@ -183,14 +183,14 @@ export async function changeOwnPasswordAction(
           'Im Modus „Nur Sicherheitsschlüssel“ ist das Passwort als Zugang deaktiviert.',
         );
       }
-      if (!(await compare(currentPassword, current.passwordHash))) {
+      if (!(await compareStaffPassword(currentPassword, current.passwordHash))) {
         return { ok: false, error: 'Das aktuelle Passwort ist nicht korrekt.' };
       }
-      if (await compare(newPassword, current.passwordHash)) {
+      if (await compareStaffPassword(newPassword, current.passwordHash)) {
         return { ok: false, error: 'Das neue Passwort muss sich vom aktuellen unterscheiden.' };
       }
 
-      const passwordHash = await hash(newPassword, 12);
+      const passwordHash = await hashStaffPassword(newPassword);
       await withTenantContext(ctx, async (tx) => {
         await lockStaffHardwareAuthState(tx, tenantId, staffId);
         const revokedHardwareKeys = await tx.staffWebAuthnCredential.updateMany({
@@ -280,7 +280,7 @@ export async function beginHardwareKeyRegistrationAction(input: {
           `Es können höchstens ${HARDWARE_KEY_LIMIT} Schlüssel hinterlegt werden.`,
         );
       }
-      if (!(await compare(parsed.data.currentPassword, account.passwordHash))) {
+      if (!(await compareStaffPassword(parsed.data.currentPassword, account.passwordHash))) {
         return { ok: false, error: 'Das aktuelle Passwort ist nicht korrekt.' };
       }
       return await beginHardwareRegistration({

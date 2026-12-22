@@ -36,6 +36,7 @@ test_refs:
   - apps/web/src/server/invoicing/__tests__/portal-visibility.test.ts
   - apps/web/src/server/invoicing/__tests__/archive.test.ts
   - apps/web/src/server/invoicing/__tests__/draft-archive.test.ts
+  - apps/web/src/app/portal/(protected)/__tests__/korrekturbeleg-db.test.tsx
 feature_refs:
   - FEATURES.md
   - docs/anwenderdoku/rechnungen.md
@@ -111,6 +112,8 @@ Die Portalliste verwendet die zentrale Positivregel
 anhand von `sentAt`, ob ein stornierter Beleg zuvor geteilt wurde. PDF und XML
 werden über explizite Dokument-IDs gefunden;
 Entwurfsbereinigung entfernt beide Verknüpfungen atomar.
+Die Liste kennzeichnet einen versendeten Korrekturbeleg als „Korrekturbeleg“ statt
+als „Offen“; der Filter „Offen“ führt ihn nicht (INV-STORNO-REFERENCE-001).
 
 ## Bekannte Abweichungen und Grenzen
 

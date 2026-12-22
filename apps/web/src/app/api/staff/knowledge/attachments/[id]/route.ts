@@ -1,11 +1,15 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { withTenantContext } from '@taxtronik/db';
-import { sanitizeFilenameForHeader, streamVerifiedObject } from '@taxtronik/storage';
+import { documentVersionMime } from '@taxtronik/db/document-version-mime';
+import { streamVerifiedObject } from '@taxtronik/storage';
 import { staffActionGuard } from '@/server/actions/staff-action';
 import { evidenceService } from '@/server/container';
 import { isUuid } from '@/lib/uuid';
 import { isDocumentVersionReady } from '@/server/documents/delivery-readiness';
+import { storageFailureResponse } from '@/server/storage/storage-failure';
 import {
+  attachmentDisposition,
+  downloadNameMime,
   effectiveDocumentMime,
   filenameWithExtension,
   previewDisposition,
@@ -37,6 +41,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
                 storageBucket: true,
                 storageKey: true,
                 storageVersionId: true,
+                mimeType: true,
                 sha256: true,
                 sizeBytes: true,
                 scanStatus: true,
@@ -75,21 +80,31 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 
   // R-05: Größe und SHA-256 der Fassung werden beim Streamen geprüft; eine
   // Abweichung bricht die Antwort ab (wie beim Dokument-Download).
-  const object = await streamVerifiedObject(
-    {
-      bucket: version.storageBucket,
-      key: version.storageKey,
-      versionId: version.storageVersionId,
-    },
-    { sizeBytes: version.sizeBytes, sha256: version.sha256 },
-  );
-  const mimeType = effectiveDocumentMime(attachment.document);
-  const filename = filenameWithExtension(attachment.displayName, mimeType);
+  let object: Awaited<ReturnType<typeof streamVerifiedObject>>;
+  try {
+    object = await streamVerifiedObject(
+      {
+        bucket: version.storageBucket,
+        key: version.storageKey,
+        versionId: version.storageVersionId,
+      },
+      { sizeBytes: version.sizeBytes, sha256: version.sha256 },
+    );
+  } catch (error) {
+    return storageFailureResponse(error, { component: 'kb-attachment', attachmentId: id });
+  }
+  const stored = {
+    ...attachment.document,
+    mimeType: documentVersionMime(attachment.document, version),
+  };
+  const mimeType = effectiveDocumentMime(stored);
+  const nameMime = downloadNameMime(stored);
+  const filename = filenameWithExtension(attachment.displayName, nameMime);
   const download = req.nextUrl.searchParams.get('download') === '1';
   const headers: Record<string, string> = {
     'content-type': mimeType,
     'content-disposition': download
-      ? `attachment; filename="${sanitizeFilenameForHeader(filename)}"`
+      ? attachmentDisposition(attachment.displayName, nameMime)
       : previewDisposition(mimeType, filename),
     'cache-control': 'private, no-store',
     'x-content-type-options': 'nosniff',

@@ -8,6 +8,7 @@ import { renderServer } from '@/__tests__/render-helpers';
 const h = vi.hoisted(() => ({
   modules: { signalEngine: true } as Record<string, boolean>,
   signalEngine: { ok: true } as { ok: boolean } | null,
+  tcms: null as { ok: boolean; latencyMs?: number; error?: string } | null,
   config: {
     riskLayerConfig: { url: 'http://signal:8000', operatorToken: 'op' } as null | {
       url: string;
@@ -31,7 +32,7 @@ vi.mock('@taxtronik/config', () => ({
     CLAMAV_HOST: 'clamav',
     CLAMAV_PORT: 3310,
     NEXTAUTH_URL: 'https://kanzlei.example',
-    AUTH_SECRET: 'x'.repeat(32),
+    AUTH_SECRET: 'Synthetisches-Sitzungsgeheimnis-9Z',
   },
   get riskLayerConfig() {
     return h.config.riskLayerConfig;
@@ -53,6 +54,7 @@ vi.mock('@/server/health/checks', () => ({
   checkN8nForTenant: vi.fn(async () => ({ ok: false, url: null, source: 'none' })),
   checkTsaForTenant: vi.fn(async () => ({ ok: true, url: null, source: 'none' })),
   checkSignalEngine: vi.fn(async () => h.signalEngine),
+  checkTcms: vi.fn(async () => h.tcms),
 }));
 vi.mock('@/server/settings/modules', () => ({ readModules: vi.fn(async () => h.modules) }));
 vi.mock('@/server/logger', () => ({ log: { warn: h.warn } }));
@@ -76,8 +78,50 @@ beforeEach(() => {
   h.cards.length = 0;
   h.modules = { signalEngine: true };
   h.signalEngine = { ok: true };
+  h.tcms = null;
   h.config.riskLayerConfig = { url: 'http://signal:8000', operatorToken: 'op' };
   h.embeddingStatus.mockResolvedValue(STATUS);
+});
+
+describe('Integrationsseite: Geheimnisse der Server-Umgebung', () => {
+  it('zeigt von AUTH_SECRET nur, dass es gesetzt ist', async () => {
+    await renderPage();
+    const eintrag = [...document.querySelectorAll('dt')].find(
+      (element) => element.textContent === 'AUTH_SECRET',
+    );
+    expect(eintrag?.nextElementSibling?.textContent).toBe('gesetzt');
+    expect(document.body.textContent).not.toContain('Synt');
+  });
+});
+
+// Fachkatalog: TCMS-DIENST-001 (Vollprüfung 2026-12-21, N114)
+describe('Integrationsseite: Tax-CMS', () => {
+  const zeile = () =>
+    [...document.querySelectorAll('li')].find((li) => li.textContent?.includes('Tax-CMS'))
+      ?.textContent;
+
+  it('ohne Dienst und ohne Modul keine Zeile', async () => {
+    await renderPage();
+    expect(zeile()).toBeUndefined();
+  });
+
+  it('Modul an, Dienst nicht konfiguriert: Hinweis statt Fehler', async () => {
+    h.modules = { signalEngine: false, tcms: true };
+    await renderPage();
+    expect(zeile()).toContain('Nicht konfiguriert');
+    expect(zeile()).toContain('TCMS_DEPLOYMENT');
+  });
+
+  it('konfiguriert: erreichbar mit Dauer bzw. fester Fehlertext', async () => {
+    h.tcms = { ok: true, latencyMs: 7 };
+    await renderPage();
+    expect(zeile()).toContain('Erreichbar(7 ms)');
+    document.body.innerHTML = '';
+    h.tcms = { ok: false, error: 'TCMS hat das Dienst-Token abgewiesen.' };
+    await renderPage();
+    expect(zeile()).toContain('Fehler');
+    expect(zeile()).toContain('TCMS hat das Dienst-Token abgewiesen.');
+  });
 });
 
 describe('Integrationsseite: Signal-Embedding', () => {

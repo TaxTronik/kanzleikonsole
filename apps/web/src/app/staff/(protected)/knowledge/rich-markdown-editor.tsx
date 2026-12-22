@@ -20,16 +20,24 @@ import {
   Italic,
   Link as LinkIcon,
   List,
+  ListChecks,
   ListOrdered,
   Palette,
   Quote,
   Redo2,
   RemoveFormatting,
   Strikethrough,
+  Table2,
   Underline,
   Undo2,
 } from 'lucide-react';
-import { knowledgeEditorExtensions } from './knowledge-editor-extensions';
+import { articleContent, articleMarkdown, keepsArticle } from './article-document';
+import { changeTable, insertTable, type TableChange } from './article-table';
+import {
+  isTaskList,
+  knowledgeEditorExtensions,
+  toggleTaskList,
+} from './knowledge-editor-extensions';
 import { promptDialog } from '@/components/ui/modal';
 
 export interface RichMarkdownEditorHandle {
@@ -117,6 +125,16 @@ function handleToolbarKeyDown(event: KeyboardEvent<HTMLDivElement>) {
   controls[nextIndex]?.focus();
 }
 
+const HEADING_LEVELS = [1, 2, 3, 4, 5, 6] as const;
+
+const TABLE_BUTTONS: ReadonlyArray<[TableChange, string, string]> = [
+  ['addRow', '+ Zeile', 'Zeile darunter einfügen'],
+  ['addColumn', '+ Spalte', 'Spalte rechts einfügen'],
+  ['deleteRow', '− Zeile', 'Zeile löschen'],
+  ['deleteColumn', '− Spalte', 'Spalte löschen'],
+  ['deleteTable', '− Tabelle', 'Tabelle löschen'],
+];
+
 function RichToolbar({ editor }: { editor: Editor }) {
   const state = useEditorState({
     editor,
@@ -127,15 +145,11 @@ function RichToolbar({ editor }: { editor: Editor }) {
       strike: editor.isActive('strike'),
       bullet: editor.isActive('bulletList'),
       ordered: editor.isActive('orderedList'),
+      tasks: isTaskList(editor),
+      table: editor.isActive('table'),
       quote: editor.isActive('blockquote'),
       code: editor.isActive('code'),
-      heading: editor.isActive('heading', { level: 1 })
-        ? '1'
-        : editor.isActive('heading', { level: 2 })
-          ? '2'
-          : editor.isActive('heading', { level: 3 })
-            ? '3'
-            : '0',
+      heading: String((editor.getAttributes('heading').level as number | undefined) ?? 0),
       color: editor.getAttributes('textStyle').color as string | undefined,
       backgroundColor: editor.getAttributes('textStyle').backgroundColor as string | undefined,
       fontSize: editor.getAttributes('textStyle').fontSize as string | undefined,
@@ -147,7 +161,7 @@ function RichToolbar({ editor }: { editor: Editor }) {
   function setHeading(value: string) {
     const chain = editor.chain().focus();
     if (value === '0') chain.setParagraph().run();
-    else chain.setHeading({ level: Number(value) as 1 | 2 | 3 }).run();
+    else chain.setHeading({ level: HEADING_LEVELS[Number(value) - 1]! }).run();
   }
 
   async function setLink() {
@@ -182,9 +196,11 @@ function RichToolbar({ editor }: { editor: Editor }) {
         title="Absatzformat"
       >
         <option value="0">Normaler Text</option>
-        <option value="1">Überschrift 1</option>
-        <option value="2">Überschrift 2</option>
-        <option value="3">Überschrift 3</option>
+        {HEADING_LEVELS.map((level) => (
+          <option key={level} value={level}>
+            Überschrift {level}
+          </option>
+        ))}
       </select>
 
       <ToolButton
@@ -235,6 +251,13 @@ function RichToolbar({ editor }: { editor: Editor }) {
         <ListOrdered className="h-4 w-4" aria-hidden="true" />
       </ToolButton>
       <ToolButton
+        active={state?.tasks}
+        onClick={() => toggleTaskList(editor)}
+        title="Aufgabenliste"
+      >
+        <ListChecks className="h-4 w-4" aria-hidden="true" />
+      </ToolButton>
+      <ToolButton
         active={state?.quote}
         onClick={() => editor.chain().focus().toggleBlockquote().run()}
         title="Zitat"
@@ -248,6 +271,24 @@ function RichToolbar({ editor }: { editor: Editor }) {
       >
         <Code2 className="h-4 w-4" aria-hidden="true" />
       </ToolButton>
+      {state?.table ? (
+        TABLE_BUTTONS.map(([change, label, title]) => (
+          <ToolButton
+            key={change}
+            onClick={() => {
+              changeTable(editor, change);
+              editor.commands.focus();
+            }}
+            title={title}
+          >
+            <span className="text-xs">{label}</span>
+          </ToolButton>
+        ))
+      ) : (
+        <ToolButton onClick={() => insertTable(editor)} title="Tabelle einfügen">
+          <Table2 className="h-4 w-4" aria-hidden="true" />
+        </ToolButton>
+      )}
 
       <span aria-hidden="true" className="mx-1 h-5 w-px bg-gray-200" />
       <label
@@ -330,7 +371,14 @@ function RichToolbar({ editor }: { editor: Editor }) {
 
 export const RichMarkdownEditor = forwardRef<RichMarkdownEditorHandle, Props>(
   function RichMarkdownEditor({ value, onChange, onChooseUpload, uploading }, ref) {
-    const [mode, setMode] = useState<'inline' | 'source'>('inline');
+    // Nur was den Rundlauf übersteht, darf in die Inline-Ansicht.
+    const [locked, setLocked] = useState(() => !keepsArticle(value));
+    const [mode, setMode] = useState<'inline' | 'source'>(locked ? 'source' : 'inline');
+    const [initial] = useState(() => {
+      const content = articleContent(value);
+      return { content, markdown: articleMarkdown(content) };
+    });
+    const written = useRef(initial.markdown);
     const sourceRef = useRef<HTMLTextAreaElement>(null);
     const inlinePanelId = useId();
     const sourcePanelId = useId();
@@ -338,8 +386,7 @@ export const RichMarkdownEditor = forwardRef<RichMarkdownEditorHandle, Props>(
     const uploadStatusId = useId();
     const editor = useEditor({
       extensions: knowledgeEditorExtensions,
-      content: value,
-      contentType: 'markdown',
+      content: initial.content,
       immediatelyRender: false,
       editorProps: {
         attributes: {
@@ -350,6 +397,9 @@ export const RichMarkdownEditor = forwardRef<RichMarkdownEditorHandle, Props>(
             '[&_h3]:mb-2 [&_h3]:mt-6 [&_h3]:text-xl [&_h3]:font-semibold ' +
             '[&_p]:my-3 [&_ul]:my-3 [&_ul]:ml-6 [&_ul]:list-disc ' +
             '[&_ol]:my-3 [&_ol]:ml-6 [&_ol]:list-decimal [&_blockquote]:my-4 ' +
+            '[&_table]:my-4 [&_table]:w-full [&_table]:border-collapse [&_td]:border ' +
+            '[&_td]:border-default [&_td]:px-2.5 [&_td]:py-1.5 [&_td]:align-top [&_td_p]:my-0 ' +
+            '[&_tr:first-child>td]:font-semibold [&_td.selectedCell]:bg-brand-600/10 ' +
             '[&_blockquote]:border-l-4 [&_blockquote]:border-strong [&_blockquote]:pl-4 ' +
             '[&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-gray-100 [&_pre]:p-4 ' +
             '[&_img]:my-6 [&_img]:max-h-[38rem] [&_img]:max-w-full [&_img]:rounded-lg ' +
@@ -359,7 +409,13 @@ export const RichMarkdownEditor = forwardRef<RichMarkdownEditorHandle, Props>(
           'aria-multiline': 'true',
         },
       },
-      onUpdate: ({ editor }) => onChange(editor.getMarkdown()),
+      onUpdate: ({ editor }) => {
+        // Klicken und Ergänzungen des Editors am Textende sind keine Änderung.
+        const markdown = articleMarkdown(editor.getJSON());
+        if (markdown === written.current) return;
+        written.current = markdown;
+        onChange(markdown);
+      },
     });
 
     useImperativeHandle(
@@ -367,8 +423,15 @@ export const RichMarkdownEditor = forwardRef<RichMarkdownEditorHandle, Props>(
       () => ({
         insertMarkdown(markdown: string) {
           if (mode === 'inline' && editor) {
-            editor.commands.insertContent(markdown, { contentType: 'markdown' });
-            editor.commands.focus();
+            const { from, to, empty, $from } = editor.state.selection;
+            const { size } = $from.parent.content;
+            const inText = empty && size > 0 && $from.parent.isTextblock;
+            // Am Rand eines Absatzes davor oder danach einfügen, ohne ihn zu teilen.
+            let position: number | { from: number; to: number } = { from, to };
+            if (inText && $from.parentOffset === 0) position = $from.before();
+            else if (inText && $from.parentOffset === size) position = $from.after();
+            const { content = [] } = articleContent(markdown);
+            editor.chain().insertContentAt(position, content).focus().run();
             return;
           }
           const textarea = sourceRef.current;
@@ -388,9 +451,13 @@ export const RichMarkdownEditor = forwardRef<RichMarkdownEditorHandle, Props>(
 
     function switchMode(nextMode: 'inline' | 'source') {
       if (nextMode === mode) return;
-      if (nextMode === 'source' && editor) onChange(editor.getMarkdown());
       if (nextMode === 'inline' && editor) {
-        editor.commands.setContent(value, { contentType: 'markdown', emitUpdate: false });
+        const lossy = !keepsArticle(value);
+        setLocked(lossy);
+        if (lossy) return;
+        const content = articleContent(value);
+        written.current = articleMarkdown(content);
+        editor.commands.setContent(content, { emitUpdate: false });
       }
       setMode(nextMode);
     }
@@ -465,6 +532,12 @@ export const RichMarkdownEditor = forwardRef<RichMarkdownEditorHandle, Props>(
           </div>
         </div>
 
+        {locked && mode === 'source' && (
+          <p className="alert-warning mx-4 mt-3 text-sm" role="status">
+            Die Inline-Ansicht kann diesen Text nicht verlustfrei bearbeiten. Bitte im
+            Markdown-Quelltext weiterarbeiten.
+          </p>
+        )}
         {mode === 'inline' ? (
           editor ? (
             <div id={inlinePanelId}>
@@ -490,7 +563,7 @@ export const RichMarkdownEditor = forwardRef<RichMarkdownEditorHandle, Props>(
             onChange={(event) => onChange(event.target.value)}
             maxLength={100000}
             aria-label="Markdown-Quelltext"
-            placeholder="# Überschrift\n\nMarkdown-Quelltext"
+            placeholder={'# Überschrift\n\nMarkdown-Quelltext'}
           />
         )}
       </div>

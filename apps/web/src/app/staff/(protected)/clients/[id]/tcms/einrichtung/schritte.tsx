@@ -52,6 +52,7 @@ import {
 } from '@/components/tcms/programm/profil-formular';
 import { profilFeldBezeichnung } from '@/components/tcms/programm/profil-fehler';
 import { useTcmsFormular } from '@/components/tcms/formular';
+import { BetragsfeldZahl } from '@/components/ui/betragsfeld';
 import { einrichtungSpeichernAction } from './actions';
 import { TCMS_TEXT_ISOLIERT, TcmsText } from '@/components/tcms/text';
 import {
@@ -618,19 +619,13 @@ export function SchrittZiele({
                         <label className="label-sm" htmlFor={`${id}-w-${z.key}`}>
                           Wesentlichkeitsgrenze (€)
                         </label>
-                        <input
+                        <BetragsfeldZahl
                           id={`${id}-w-${z.key}`}
-                          type="number"
-                          min={0}
-                          step={100}
                           className="input w-32 text-right font-mono"
-                          value={z.wesentlichkeitEur}
-                          onChange={(e) =>
-                            aendere(z.key, {
-                              wesentlichkeitEur:
-                                e.target.value === '' ? 0 : Math.round(Number(e.target.value)),
-                            })
-                          }
+                          regel={{ min: 0, max: 1_000_000_000, nachkommastellen: 0 }}
+                          wert={z.wesentlichkeitEur}
+                          leerAls={0}
+                          onWert={(n) => aendere(z.key, { wesentlichkeitEur: n ?? 0 })}
                         />
                       </div>
                       <div>

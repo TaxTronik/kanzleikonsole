@@ -23,7 +23,9 @@
 // Akteurstyp, Endstatus, Mindestalter und Stapelgröße selbst erzwingt. Nur die
 // Tenant-Liste (IDs) liest der Owner-Client. Idempotent: Ein zweiter Lauf
 // findet nichts mehr. Ein Lauf endet am Zeitbudget der Wartungsjobs (P-17) und
-// meldet den verbleibenden Rückstand; Zähler und Stichtag stehen im Log.
+// meldet den verbleibenden Rückstand; Zähler und Stichtag stehen im Log. Der
+// Fehler eines Tenants hält die übrigen nicht auf, beendet den Job aber danach
+// als fehlgeschlagen (TenantRun).
 // =============================================================================
 
 import type { Worker } from 'bullmq';
@@ -35,6 +37,7 @@ import { connection } from '../queues';
 import { prismaOwner } from '../prisma-owner';
 import { log } from '../logger';
 import { isWorkerClosing, startRunBudget, type RunBudget } from '../run-budget';
+import { TenantRun } from '../tenant-run';
 
 export const MAIL_OUTBOX_RETENTION_YEARS = 1;
 /** Aufträge je Aufruf von app.mail_outbox_purge_terminal (die Funktion erlaubt bis 1.000). */
@@ -123,10 +126,12 @@ async function purgeTenant(
 
 /**
  * Ein Lauf über alle Tenants (geplanter Job) oder nur über `tenantIds`
- * (gezielter Lauf, Tests).
+ * (gezielter Lauf, Tests). `run` sammelt Fehler einzelner Tenants; der Job
+ * beendet den Lauf danach als fehlgeschlagen.
  */
 export async function runMailOutboxRetention(
   input: { now?: Date; budget?: RunBudget; tenantIds?: readonly string[] } = {},
+  run = new TenantRun('mail-outbox-retention'),
 ): Promise<MailOutboxRetentionResult> {
   const cutoff = mailOutboxRetentionCutoff(input.now ?? new Date());
   const budget = input.budget ?? startRunBudget();
@@ -139,34 +144,45 @@ export async function runMailOutboxRetention(
 
   let deleted = 0;
   let tenantsWithDeletions = 0;
-  let budgetExhausted = false;
-  for (const { id } of tenants) {
+  const progress = { budgetExhausted: false };
+  const purge = async (id: string) => {
+    if (progress.budgetExhausted) return;
     const tenantDeleted = { count: 0 };
-    const finished = await purgeTenant(id, cutoff, budget, tenantDeleted);
-    if (tenantDeleted.count > 0) {
-      tenantsWithDeletions += 1;
-      deleted += tenantDeleted.count;
-      log.info(
-        {
-          component: 'mail-outbox-retention',
-          tenantId: id,
-          deleted: tenantDeleted.count,
-          cutoff: cutoff.toISOString(),
-        },
-        'mail-outbox-retention: terminal outbox rows deleted',
-      );
+    // Bereits gelöschte Stapel zählen auch, wenn ein späterer Stapel scheitert.
+    try {
+      progress.budgetExhausted = !(await purgeTenant(id, cutoff, budget, tenantDeleted));
+    } finally {
+      if (tenantDeleted.count > 0) {
+        tenantsWithDeletions += 1;
+        deleted += tenantDeleted.count;
+        log.info(
+          {
+            component: 'mail-outbox-retention',
+            tenantId: id,
+            deleted: tenantDeleted.count,
+            cutoff: cutoff.toISOString(),
+          },
+          'mail-outbox-retention: terminal outbox rows deleted',
+        );
+      }
     }
-    if (!finished) {
-      budgetExhausted = true;
-      break;
-    }
-  }
+  };
+  await run.forEachTenant(
+    tenants.map(({ id }) => id),
+    purge,
+  );
 
   let backlog = 0;
   for (const { id } of tenants) {
-    backlog += await withSystemContext(id, (tx) =>
-      tx.mailOutbox.count({ where: dueMailOutboxWhere(id, cutoff) }),
+    const due = await run.step(
+      { tenantId: id },
+      () =>
+        withSystemContext(id, (tx) =>
+          tx.mailOutbox.count({ where: dueMailOutboxWhere(id, cutoff) }),
+        ),
+      'Rückstand nicht ermittelt',
     );
+    if (due.ok) backlog += due.value;
   }
 
   const result: MailOutboxRetentionResult = {
@@ -174,10 +190,10 @@ export async function runMailOutboxRetention(
     tenantsWithDeletions,
     cutoff: cutoff.toISOString(),
     backlog,
-    budgetExhausted,
+    budgetExhausted: progress.budgetExhausted,
   };
   const summary = { component: 'mail-outbox-retention', ...result };
-  if (budgetExhausted) {
+  if (result.budgetExhausted) {
     log.warn(summary, 'mail-outbox-retention: Zeitbudget erreicht, Rückstand im nächsten Lauf');
   } else {
     log.info(summary, 'mail-outbox-retention finished');
@@ -190,9 +206,14 @@ export const mailOutboxRetentionWorker: Worker<Record<string, never>> = createWo
   Record<string, never>
 >(
   JOB_QUEUES.mailOutboxRetention.name,
-  async () =>
-    runMailOutboxRetention({
-      budget: startRunBudget({ stop: () => isWorkerClosing(mailOutboxRetentionWorker) }),
-    }),
+  async () => {
+    const run = new TenantRun('mail-outbox-retention');
+    const result = await runMailOutboxRetention(
+      { budget: startRunBudget({ stop: () => isWorkerClosing(mailOutboxRetentionWorker) }) },
+      run,
+    );
+    run.throwIfFailed();
+    return result;
+  },
   { connection, concurrency: 1 },
 );

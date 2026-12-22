@@ -23,6 +23,7 @@ vi.mock('@/server/tcms/seite', () => ({
   tcmsLesenOptional: h.lesenOptional,
 }));
 vi.mock('../verweis', () => ({
+  meldungsAnlagenFreigeben: vi.fn(),
   nachweisVerknuepfungBestaetigen: h.bestaetigen,
   nachweisVerknuepfungFreigeben: h.freigeben,
 }));
@@ -31,6 +32,7 @@ import {
   ABGLEICH_MAX_JE_AUFRUF,
   ABGLEICH_MIN_ALTER_MS,
   abgleichEntscheidung,
+  nachweisEntfernt,
   offeneNachweiseAbgleichen,
   offeneVerknuepfungenTx,
 } from '../abgleich';
@@ -48,6 +50,9 @@ const SEITE = {
   mandantId: MANDANT,
   session: { user: { tenantId: TENANT, staffId: STAFF } },
 } as never;
+
+/** Gelesene Durchführung mit einem aktiven Nachweis. */
+const GELESEN = { id: DF, nachweise: [{ id: 'aktiv' }] };
 
 const v = (id: string, documentId = DOK) => ({ id, documentId, tcmsExecutionId: DF });
 const antwort = (
@@ -105,6 +110,24 @@ describe('abgleichEntscheidung', () => {
   });
 });
 
+describe('nachweisEntfernt (Vollprüfung 2026-12-21, M73)', () => {
+  const bestaetigt = { ...v('r1'), tcmsEvidenceId: 'n1' };
+
+  it('nur genau dieser Nachweis dieser Durchführung und als entfernt geführt', () => {
+    const fall = (n: { id?: string; durchfuehrungId?: string; entfernt?: boolean }, dok = DOK) =>
+      nachweisEntfernt(
+        bestaetigt,
+        antwort([{ id: 'n1', durchfuehrungId: DF, entfernt: true, ...n }], dok),
+      );
+    expect(fall({})).toBe(true);
+    expect(fall({ entfernt: false })).toBe(false);
+    expect(fall({ id: 'n2' })).toBe(false);
+    expect(fall({ durchfuehrungId: ANDERE_DF })).toBe(false);
+    expect(fall({}, DOK2)).toBe(false);
+    expect(nachweisEntfernt(bestaetigt, antwort([]))).toBe(false);
+  });
+});
+
 describe('offeneVerknuepfungenTx', () => {
   it('nur offene ohne Nachweis-ID dieser Durchführung, älter als die Grenze, begrenzt; gebundene IDs je Dokument', async () => {
     const findMany = vi
@@ -151,7 +174,10 @@ describe('offeneNachweiseAbgleichen', () => {
       const findMany = vi
         .fn()
         .mockResolvedValueOnce(liste)
-        .mockResolvedValueOnce(gebunden.map((tcmsEvidenceId) => ({ tcmsEvidenceId })));
+        .mockResolvedValueOnce(gebunden.map((tcmsEvidenceId) => ({ tcmsEvidenceId })))
+        // Bestätigte Verknüpfungen ohne aktiven Nachweis: keine (DB-Suite:
+        // nachweis-freigabe-db.test.ts).
+        .mockResolvedValue([]);
       return fn({ tcmsDocumentReference: { findMany } });
     });
   }
@@ -174,7 +200,7 @@ describe('offeneNachweiseAbgleichen', () => {
         requestId: 'r',
       }),
     );
-    const r = await offeneNachweiseAbgleichen(SEITE, DF, jetzt);
+    const r = await offeneNachweiseAbgleichen(SEITE, GELESEN, jetzt);
     expect(r).toEqual({ bestaetigt: 1, freigegeben: 2, offen: 0 });
     expect(h.lesenOptional).toHaveBeenCalledTimes(2);
     expect(h.lesenOptional.mock.calls[0]![1]).toMatchObject({ name: 'nachweiseJeDokumentLesen' });
@@ -201,7 +227,7 @@ describe('offeneNachweiseAbgleichen', () => {
         },
       }),
     );
-    await offeneNachweiseAbgleichen(SEITE, DF, jetzt);
+    await offeneNachweiseAbgleichen(SEITE, GELESEN, jetzt);
     expect(bis!.getTime()).toBe(jetzt.getTime() - ABGLEICH_MIN_ALTER_MS);
     expect(h.lesenOptional).not.toHaveBeenCalled();
   });
@@ -211,7 +237,7 @@ describe('offeneNachweiseAbgleichen', () => {
     h.lesenOptional
       .mockResolvedValueOnce({ ok: false, zustand: { art: 'NICHT_ERREICHBAR', requestId: null } })
       .mockResolvedValueOnce({ ok: true, daten: null, requestId: 'r' });
-    const r = await offeneNachweiseAbgleichen(SEITE, DF, jetzt);
+    const r = await offeneNachweiseAbgleichen(SEITE, GELESEN, jetzt);
     expect(r).toEqual({ bestaetigt: 0, freigegeben: 0, offen: 2 });
     expect(h.bestaetigen).not.toHaveBeenCalled();
     expect(h.freigeben).not.toHaveBeenCalled();
@@ -219,7 +245,7 @@ describe('offeneNachweiseAbgleichen', () => {
 
   it('wirft nie: Fehler der Datenbank → unverändert, Protokoll ohne Inhalte', async () => {
     h.tenantLesen.mockRejectedValue(new Error('verbindung weg 4711'));
-    await expect(offeneNachweiseAbgleichen(SEITE, DF, jetzt)).resolves.toEqual({
+    await expect(offeneNachweiseAbgleichen(SEITE, GELESEN, jetzt)).resolves.toEqual({
       bestaetigt: 0,
       freigegeben: 0,
       offen: 0,

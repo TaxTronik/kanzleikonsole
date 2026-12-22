@@ -44,6 +44,7 @@ vi.mock('../../logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
+import { withTenantContext } from '@taxtronik/db';
 import { prismaOwner } from '../../prisma-owner';
 import { withWorkerTenantContext } from '../../tenant-context';
 import { notify } from '../../notify';
@@ -222,6 +223,48 @@ describeDb('F-08 mail-outbox-deliver against PostgreSQL', () => {
         href: `/staff/clients/${clientId}`,
       },
     ]);
+  });
+
+  it('schließt den Kanzlei-Hinweis, sobald kein Auftrag zum Vorgang mehr gescheitert ist', async () => {
+    const ids = [await enqueue(), await enqueue()];
+    await prismaOwner.mailOutbox.updateMany({
+      where: { id: { in: ids } },
+      data: { status: 'RETRY_PENDING', attemptCount: MAIL_OUTBOX_MAX_ATTEMPTS - 1 },
+    });
+    sendTemplateMail.mockResolvedValue({
+      ok: false,
+      sentViaTemplate: true,
+      uncertainFailure: false,
+    });
+    expect((await processMailOutbox(deps, { tenantId })).escalated).toBe(2);
+    const openHints = () =>
+      prismaOwner.notification.count({
+        where: { tenantId, kind: 'SYSTEM_MAIL_FAILED', readAt: null },
+      });
+    expect(await openHints()).toBe(1);
+
+    // „Erneut senden“ aus der Web-App, je Auftrag.
+    const resend = (id: string) =>
+      withTenantContext(
+        { tenantId, actorId: staffId, actorType: 'STAFF' },
+        (tx) => tx.$executeRaw`SELECT app.mail_outbox_resend(${id}::uuid, 'FAILED', NULL)`,
+      );
+    sendTemplateMail.mockResolvedValue({
+      ok: true,
+      sentViaTemplate: true,
+      uncertainFailure: false,
+    });
+    await resend(ids[0]!);
+    expect((await processMailOutbox(deps, { tenantId })).providerAccepted).toBe(1);
+    expect(await openHints()).toBe(1);
+
+    await resend(ids[1]!);
+    await prismaOwner.clientHandover.update({
+      where: { id: handoverId },
+      data: { status: 'PICKED_UP' },
+    });
+    expect((await processMailOutbox(deps, { tenantId })).skipped).toBe(1);
+    expect(await openHints()).toBe(0);
   });
 
   it('eskaliert einen hängenden Versuch als UNKNOWN, ohne erneut zu senden', async () => {

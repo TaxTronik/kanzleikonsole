@@ -18,6 +18,7 @@ import {
   type InvalidatedIdentitySet,
 } from './invalidated-identity-sets';
 import { assertLegalEntityClientKind } from './persons';
+import { syncGwgRepresentativeNamesTx } from './representatives';
 import { gwgBeneficialOwnerRevision } from './revisions';
 
 export interface SavedBeneficialOwner {
@@ -288,7 +289,6 @@ function updatedOwnerRevision(data: BeneficialOwnerUpdateInput): string {
 
 interface CheckRepresentativeRow {
   id: string;
-  fullName: string;
   linkedBeneficialOwnerId: string | null;
 }
 
@@ -297,7 +297,6 @@ async function synchronizeLinkedRepresentativesTx(
   tx: TxClient,
   data: BeneficialOwnerUpdateInput,
   owner: StoredOwnerSnapshot,
-  representatives: CheckRepresentativeRow[],
   linkedRepresentatives: CheckRepresentativeRow[],
   identityFieldsChanged: boolean,
 ): Promise<void> {
@@ -324,16 +323,7 @@ async function synchronizeLinkedRepresentativesTx(
     }
   }
   if (owner.fullName !== data.fullName && linkedRepresentatives.length > 0) {
-    await tx.gwgCheck.update({
-      where: { id: data.checkId },
-      data: {
-        representativeNames: representatives.map((representative) =>
-          representative.linkedBeneficialOwnerId === data.ownerId
-            ? data.fullName
-            : representative.fullName,
-        ),
-      },
-    });
+    await syncGwgRepresentativeNamesTx(tx, data.checkId);
   }
 }
 
@@ -401,8 +391,7 @@ export async function updateBeneficialOwnerTx(
         status: true,
         beneficialOwners: { where: { id: data.ownerId }, select: OWNER_SNAPSHOT_SELECT },
         representatives: {
-          select: { id: true, fullName: true, position: true, linkedBeneficialOwnerId: true },
-          orderBy: [{ position: 'asc' }, { id: 'asc' }],
+          select: { id: true, linkedBeneficialOwnerId: true },
         },
       },
       beforeEditable: (check) => requireBeneficialOwner(check.beneficialOwners),
@@ -430,15 +419,13 @@ export async function updateBeneficialOwnerTx(
       }
 
       await mutation.claim({ invalidateRisk: true });
-      const representatives = check.representatives ?? [];
-      const linkedRepresentatives = representatives.filter(
+      const linkedRepresentatives = (check.representatives ?? []).filter(
         (representative) => representative.linkedBeneficialOwnerId === data.ownerId,
       );
       await synchronizeLinkedRepresentativesTx(
         tx,
         data,
         owner,
-        representatives,
         linkedRepresentatives,
         identityFieldsChanged,
       );
@@ -586,6 +573,9 @@ export async function removeBeneficialOwnerTx(
           isPep: owner.isPep,
         },
       });
+      if (unlinkedRepresentativeRoles.count > 0) {
+        await syncGwgRepresentativeNamesTx(tx, data.checkId);
+      }
       const removed = await tx.gwgBeneficialOwner.deleteMany({
         where: { id: data.ownerId, gwgCheckId: data.checkId },
       });

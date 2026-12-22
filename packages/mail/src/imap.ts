@@ -1,12 +1,15 @@
 import { createHash } from 'node:crypto';
-import { ImapFlow, type FetchMessageObject } from 'imapflow';
+import { ImapFlow, type FetchMessageObject, type ImapFlowError } from 'imapflow';
 import { simpleParser, type Attachment, type ParsedMail } from 'mailparser';
 import { ConfidentialClientApplication } from '@azure/msal-node';
 import { withSystemContext } from '@taxtronik/db';
+import { databaseErrorInfo } from '@taxtronik/db/database-error';
 import { readBooleanTenantModules } from '@taxtronik/db/tenant-modules';
 import { encryptSecret, decryptSecret, SECRET_SLOTS, secretSlotContext } from '@taxtronik/crypto';
 import { scanBytes, putObjectBytes, getBucketForTier, MAX_UPLOAD_BYTES } from '@taxtronik/storage';
 import { classifyInboundAttachment } from './attachments';
+import { cleanLine } from './foreign-text';
+import { extractMailText, MAIL_PARSER_OPTIONS } from './inbound-text';
 export { classifyInboundAttachment } from './attachments';
 import type { InboundAttachment, InboundMailbox, InboundMessage } from '@prisma/client';
 
@@ -16,6 +19,35 @@ export const IMAP_SCOPES = [
   'openid',
   'profile',
 ];
+/** Nachrichten je Kopfdatenabruf; mindestens ein Stapel läuft je Postfach und Lauf. */
+const POLL_BATCH_SIZE = 10;
+/**
+ * Zeitbudget eines Abruflaufs. Es liegt unter dem Fünf-Minuten-Takt und unter
+ * dem zehnminütigen Claim, damit ein großer Rückstand weder den nächsten Lauf
+ * noch andere Postfächer aufhält.
+ */
+export const MAILBOX_POLL_BUDGET_MS = 4 * 60_000;
+/** So lange nach dem ersten Versuch gilt eine nicht ausgelieferte Nachricht als Störung. */
+const UNDELIVERED_RETRY_MS = 24 * 60 * 60_000;
+const SUBJECT_MAX = 500;
+const ADDRESSES_MAX = 1000;
+const FILENAME_MAX = 200;
+
+/**
+ * MAIL-INBOX-001: Fehler am Inhalt einer Nachricht, der bei jedem Lauf gleich
+ * auftritt. Er sperrt nur diese Nachricht; der Text steht im Eingangskorb.
+ */
+class PermanentContentError extends Error {}
+
+/** Grund einer dauerhaften Ablehnung; `null` für wiederholbare Fehler. */
+function permanentContentReason(error: unknown): string | null {
+  if (error instanceof PermanentContentError) return error.message;
+  // SQLSTATE-Klasse 22 (data exception): Die Datenbank lehnt den Wert selbst ab.
+  return databaseErrorInfo(error)?.sqlState?.startsWith('22')
+    ? 'Inhalt kann nicht gespeichert werden. Bitte die Nachricht im Mailprogramm öffnen.'
+    : null;
+}
+
 /** S-08: secrets are bound to tenant, mailbox row and column (AAD). */
 function mailboxContext(
   account: Pick<InboundMailbox, 'id' | 'tenantId'>,
@@ -105,6 +137,9 @@ export async function connectMailbox(account: InboundMailbox): Promise<ImapFlow>
     greetingTimeout: 15000,
     socketTimeout: 30000,
   });
+  // Bricht die Verbindung ab oder verstummt der Server, meldet imapflow das auch als
+  // Ereignis; ohne Empfänger beendet es den Worker. Der nächste Befehl scheitert daran.
+  connection.on('error', () => undefined);
   await connection.connect();
   return connection;
 }
@@ -141,6 +176,26 @@ async function boundedMessage(connection: ImapFlow, uid: number): Promise<Buffer
   return Buffer.concat(chunks, length);
 }
 
+/**
+ * MAIL-INBOX-001: Verweigert der Server bei bestehender Verbindung nur diese
+ * eine Nachricht (beschädigter oder leerer Eintrag), hält sie das Postfach
+ * höchstens 24 Stunden an. Verbindungsabbrüche bleiben immer wiederholbar.
+ */
+async function loadMessageSource(
+  connection: ImapFlow,
+  message: InboundMessage,
+): Promise<Buffer | null> {
+  try {
+    return await boundedMessage(connection, message.uid);
+  } catch (error) {
+    const pendingMs = Date.now() - message.receivedAt.getTime();
+    if (!connection.usable || pendingMs < UNDELIVERED_RETRY_MS) throw error;
+    throw new PermanentContentError(
+      'Der Mailserver liefert diese Nachricht nicht aus. Bitte im Mailprogramm öffnen.',
+    );
+  }
+}
+
 async function claimMailbox(tenantId: string, id: string): Promise<InboundMailbox | null> {
   return withSystemContext(tenantId, async (tx) => {
     if (!(await readBooleanTenantModules(tx, tenantId)).smartMailbox) return null;
@@ -170,46 +225,78 @@ async function updateMailbox(
 ): Promise<boolean> {
   const updated = await withSystemContext(tenantId, (tx) =>
     tx.inboundMailbox.updateMany({
-      where: { id: account.id, tenantId, claimedUntil: account.claimedUntil, enabled: true },
+      where: {
+        id: account.id,
+        tenantId,
+        claimedUntil: account.claimedUntil,
+        enabled: true,
+        // Inzwischen ersetzte Zugangsdaten sind durch diesen Lauf nicht widerlegt.
+        ...(data.enabled === false ? { secretEnc: account.secretEnc } : {}),
+      },
       data,
     }),
   );
   return updated.count === 1;
 }
 
+/** Aufsteigende UIDs nach dem Cursor; Kopfdaten lädt erst fetchMailboxMetadata. */
+async function searchPendingUids(connection: ImapFlow, lastUid: number): Promise<number[]> {
+  const found = await connection.search({ uid: String(lastUid + 1) + ':*' }, { uid: true });
+  if (!found) throw new Error('Nachrichtenliste nicht lesbar.');
+  // `n:*` enthält immer auch die größte vorhandene UID, selbst wenn sie kleiner als n ist.
+  return found.filter((uid) => uid > lastUid).sort((a, b) => a - b);
+}
+
 async function fetchMailboxMetadata(
   connection: ImapFlow,
-  lastUid: number,
+  uids: number[],
 ): Promise<FetchMessageObject[]> {
-  const metadata: FetchMessageObject[] = [];
+  const wanted = new Set(uids);
+  const metadata = new Map<number, FetchMessageObject>();
   for await (const item of connection.fetch(
-    String(lastUid + 1) + ':*',
+    uids.join(','),
     { uid: true, size: true, envelope: true },
     { uid: true },
   )) {
-    if (item.uid > lastUid) metadata.push(item);
-    if (metadata.length >= 10) break;
+    if (wanted.has(item.uid)) metadata.set(item.uid, item);
   }
-  return metadata;
+  // Der Cursor darf keine UID überspringen, deshalb nie in Antwortreihenfolge.
+  return [...metadata.values()].sort((a, b) => a.uid - b.uid);
+}
+
+/**
+ * Ausstehende Nachrichten in UID-Reihenfolge. Kopfdaten werden je Stapel
+ * geladen; ab dem zweiten Stapel endet die Folge mit dem Zeitbudget.
+ */
+async function* pendingMessages(
+  connection: ImapFlow,
+  lastUid: number,
+  deadline: number,
+): AsyncGenerator<FetchMessageObject> {
+  const uids = await searchPendingUids(connection, lastUid);
+  const exhausted = (start: number) => start > 0 && Date.now() >= deadline;
+  for (let start = 0; start < uids.length && !exhausted(start); start += POLL_BATCH_SIZE) {
+    const batch = uids.slice(start, start + POLL_BATCH_SIZE);
+    for (const item of await fetchMailboxMetadata(connection, batch)) {
+      if (exhausted(start)) return;
+      yield item;
+    }
+  }
 }
 
 async function upsertInboundMessage(
   tenantId: string,
   mailboxId: string,
   uidValidity: string,
-  item: FetchMessageObject,
+  uid: number,
+  subject: string,
 ): Promise<InboundMessage> {
   return withSystemContext(tenantId, (tx) =>
     tx.inboundMessage.upsert({
       where: {
-        mailboxId_uidValidity_uid: { mailboxId, uidValidity, uid: item.uid },
+        mailboxId_uidValidity_uid: { mailboxId, uidValidity, uid },
       },
-      create: {
-        mailboxId,
-        uidValidity,
-        uid: item.uid,
-        subject: (item.envelope?.subject ?? '').slice(0, 500),
-      },
+      create: { mailboxId, uidValidity, uid, subject },
       update: {},
     }),
   );
@@ -231,18 +318,23 @@ async function blockInboundMessage(
 async function persistParsedMessage(
   tenantId: string,
   messageId: string,
+  source: Buffer,
   parsed: ParsedMail,
 ): Promise<void> {
+  const body = await extractMailText(source, parsed);
   await withSystemContext(tenantId, (tx) =>
     tx.inboundMessage.update({
       where: { id: messageId },
       data: {
-        sender: (parsed.from?.text ?? '').slice(0, 1000),
-        recipients: (Array.isArray(parsed.to)
-          ? parsed.to.map((recipient) => recipient.text).join(', ')
-          : (parsed.to?.text ?? '')
-        ).slice(0, 1000),
-        bodyText: (parsed.text ?? '').slice(0, 20000),
+        sender: cleanLine(parsed.from?.text ?? '', ADDRESSES_MAX),
+        recipients: cleanLine(
+          Array.isArray(parsed.to)
+            ? parsed.to.map((recipient) => recipient.text).join(', ')
+            : (parsed.to?.text ?? ''),
+          ADDRESSES_MAX,
+        ),
+        bodyText: body.text,
+        bodyTruncated: body.truncated,
       },
     }),
   );
@@ -262,7 +354,7 @@ async function upsertInboundAttachment(
       create: {
         messageId,
         part,
-        filename: (attachment.filename ?? 'Anhang').slice(0, 200),
+        filename: cleanLine(attachment.filename ?? '', FILENAME_MAX) || 'Anhang',
         mimeType,
         sha256,
         sizeBytes: attachment.content.length,
@@ -327,8 +419,12 @@ async function processInboundAttachment(
     kind.mime,
     sha256,
   );
-  if (row.sha256 !== sha256 || row.sizeBytes !== attachment.content.length)
-    throw new Error('Anhangdaten haben sich bei gleicher Nachrichtenkennung geändert.');
+  if (row.sha256 !== sha256 || row.sizeBytes !== attachment.content.length) {
+    // Der Empfangsnachweis ist unveränderlich; ein bereits geprüfter Anhang bleibt es auch.
+    const reason = 'Anhangdaten haben sich bei gleicher Nachrichtenkennung geändert.';
+    await updateInboundAttachment(tenantId, row.id, { status: 'BLOCKED', error: reason });
+    throw new PermanentContentError(reason);
+  }
   if (['CLEAN', 'IMPORTING', 'IMPORTED', 'BLOCKED'].includes(row.status)) return true;
 
   const scan = kind.blocked ? 'ERROR' : await scanBytes(attachment.content);
@@ -381,6 +477,17 @@ async function processInboundAttachments(
   return true;
 }
 
+async function parseMessage(source: Buffer): Promise<ParsedMail> {
+  try {
+    return await simpleParser(source, MAIL_PARSER_OPTIONS);
+  } catch {
+    // Die Nachricht liegt vollständig vor: Ein Parserfehler wiederholt sich bei jedem Lauf.
+    throw new PermanentContentError(
+      'Nachricht ist nicht lesbar aufgebaut. Bitte im Mailprogramm öffnen.',
+    );
+  }
+}
+
 async function processInboundMessage(
   tenantId: string,
   account: InboundMailbox,
@@ -388,23 +495,25 @@ async function processInboundMessage(
   uidValidity: string,
   item: FetchMessageObject,
 ): Promise<'ADVANCE' | 'STOP'> {
-  const message = await upsertInboundMessage(tenantId, account.id, uidValidity, item);
+  const message = await upsertInboundMessage(
+    tenantId,
+    account.id,
+    uidValidity,
+    item.uid,
+    cleanLine(item.envelope?.subject ?? '', SUBJECT_MAX),
+  );
   if (message.status === 'COMPLETE' || message.status === 'BLOCKED') return 'ADVANCE';
   if ((item.size ?? MAX_UPLOAD_BYTES + 1) > MAX_UPLOAD_BYTES) {
     await blockInboundMessage(tenantId, message.id, 'Nachricht überschreitet das Größenlimit.');
     return 'ADVANCE';
   }
 
-  const source = await boundedMessage(connection, item.uid);
+  const source = await loadMessageSource(connection, message);
   if (!source) {
     await blockInboundMessage(tenantId, message.id, 'Nachricht überschreitet das Größenlimit.');
     return 'ADVANCE';
   }
-  const parsed = await simpleParser(source, {
-    skipHtmlToText: true,
-    skipTextToHtml: true,
-    skipImageLinks: true,
-  });
+  const parsed = await parseMessage(source);
   // MAIL-INBOX-001: A permanent content limit must not hold the mailbox cursor
   // forever. Keep the receipt blocked and continue with subsequent messages.
   if (parsed.attachments.length > 50) {
@@ -415,7 +524,7 @@ async function processInboundMessage(
     );
     return 'ADVANCE';
   }
-  await persistParsedMessage(tenantId, message.id, parsed);
+  await persistParsedMessage(tenantId, message.id, source, parsed);
   const released = await processInboundAttachments(
     tenantId,
     account.id,
@@ -429,10 +538,34 @@ async function processInboundMessage(
   return 'ADVANCE';
 }
 
+/**
+ * MAIL-INBOX-001: Dauerhafte Inhaltsfehler sperren nur die betroffene
+ * Nachricht, der Cursor läuft weiter. Transport-, Scanner- und Speicherfehler
+ * bleiben wiederholbar und halten ihn an.
+ */
+async function importInboundMessage(
+  tenantId: string,
+  account: InboundMailbox,
+  connection: ImapFlow,
+  uidValidity: string,
+  item: FetchMessageObject,
+): Promise<'ADVANCE' | 'STOP'> {
+  try {
+    return await processInboundMessage(tenantId, account, connection, uidValidity, item);
+  } catch (error) {
+    const reason = permanentContentReason(error);
+    if (reason === null) throw error;
+    const message = await upsertInboundMessage(tenantId, account.id, uidValidity, item.uid, '');
+    await blockInboundMessage(tenantId, message.id, reason);
+    return 'ADVANCE';
+  }
+}
+
 async function runMailboxPoll(
   tenantId: string,
   account: InboundMailbox,
   connection: ImapFlow,
+  deadline: number,
 ): Promise<void> {
   const mailbox = await connection.mailboxOpen(account.folder, { readOnly: true });
   const uidValidity = String(mailbox.uidValidity);
@@ -441,14 +574,29 @@ async function runMailboxPoll(
       'UIDVALIDITY_CHANGED: Synchronisierung angehalten. Kontrollierter Neuabgleich erforderlich.',
     );
   if (!(await updateMailbox(tenantId, account, { uidValidity }))) return;
-  const metadata = await fetchMailboxMetadata(connection, account.lastUid);
-  for (const item of metadata) {
+  for await (const item of pendingMessages(connection, account.lastUid, deadline)) {
     if (!(await stillEnabled(tenantId, account.id))) break;
-    const outcome = await processInboundMessage(tenantId, account, connection, uidValidity, item);
+    const outcome = await importInboundMessage(tenantId, account, connection, uidValidity, item);
     if (outcome === 'STOP') return;
     if (!(await updateMailbox(tenantId, account, { lastUid: item.uid }))) return;
   }
   await updateMailbox(tenantId, account, { lastSuccessAt: new Date(), lastError: null });
+}
+
+/** Antwortcodes (RFC 5530), mit denen ein Server vorübergehend ablehnt. */
+const TEMPORARY_LOGIN_CODES = new Set(['UNAVAILABLE', 'INUSE', 'LIMIT', 'SERVERBUG']);
+
+/**
+ * Hat der Server die Anmeldung selbst abgelehnt? imapflow meldet das nur in
+ * eigenen Feldern; die Fehlermeldung lautet dann bloß „Command failed“.
+ */
+function loginRejected(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const { authenticationFailed, serverResponseCode } = error as ImapFlowError;
+  return (
+    authenticationFailed === true &&
+    !TEMPORARY_LOGIN_CODES.has(serverResponseCode?.toUpperCase() ?? '')
+  );
 }
 
 function mailboxErrorState(
@@ -459,10 +607,18 @@ function mailboxErrorState(
   enabled?: false;
 } {
   const text = error instanceof Error ? error.message : '';
+  const rejected = loginRejected(error);
+  // Jede weitere Anmeldung mit abgelehnten Zugangsdaten kann das Konto sperren.
+  if (rejected && account.provider !== 'MICROSOFT365')
+    return {
+      lastError:
+        'Anmeldung vom Mailserver abgelehnt, Abruf pausiert. Zugangsdaten und IMAP-Freigabe prüfen, Zugangsdaten bei Bedarf ersetzen und den Abruf wieder aktivieren.',
+      enabled: false,
+    };
   const reconnect =
     /interaction_required|invalid_grant|RECONNECT|invalid_client/.test(text) ||
     (account.provider === 'MICROSOFT365' &&
-      /AUTHENTICATE|AUTHENTICATION|authentication failed/i.test(text));
+      (rejected || /AUTHENTICATE|AUTHENTICATION|authentication failed/i.test(text)));
   const lastError = reconnect
     ? 'Microsoft-Verbindung erneuern.'
     : text.startsWith('UIDVALIDITY_CHANGED')
@@ -474,13 +630,18 @@ function mailboxErrorState(
 }
 
 /** Read-only IMAP. Durable receipts survive process crashes independently of the cursor. */
-export async function pollMailbox(tenantId: string, id: string): Promise<void> {
+export async function pollMailbox(
+  tenantId: string,
+  id: string,
+  { budgetMs = MAILBOX_POLL_BUDGET_MS }: { budgetMs?: number } = {},
+): Promise<void> {
+  const deadline = Date.now() + budgetMs;
   const account = await claimMailbox(tenantId, id);
   if (!account) return;
   let connection: ImapFlow | undefined;
   try {
     connection = await connectMailbox(account);
-    await runMailboxPoll(tenantId, account, connection);
+    await runMailboxPoll(tenantId, account, connection, deadline);
   } catch (error) {
     // Do not leak provider errors, tokens, subjects or credentials into logs.
     const state = mailboxErrorState(account, error);

@@ -51,6 +51,8 @@ export interface QueueAddCall {
 
 export const queueAdds: QueueAddCall[] = [];
 export const queueCloses: string[] = [];
+/** Vom Test vorgegebene Jobs, die `getJob`/`getJobs` in der Queue vorfinden. */
+export const queueJobs: Array<{ id: string; data: any; state: string }> = [];
 
 export class Queue {
   constructor(
@@ -62,6 +64,14 @@ export class Queue {
     queueAdds.push({ queue: this.name, jobName, data, opts });
   }
 
+  async getJob(id: string) {
+    return queueJobs.find((job) => job.id === id);
+  }
+
+  async getJobs(states: string[]) {
+    return queueJobs.filter((job) => states.includes(job.state));
+  }
+
   async close(): Promise<void> {
     queueCloses.push(this.name);
   }
@@ -71,4 +81,5 @@ export class Queue {
 export function resetQueueRecords(): void {
   queueAdds.length = 0;
   queueCloses.length = 0;
+  queueJobs.length = 0;
 }

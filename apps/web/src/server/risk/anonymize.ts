@@ -2,29 +2,56 @@
 // Anonymisierungsschicht (§ 203 StGB) — bevor irgendetwas TaxTronik Richtung
 // n8n verlässt.
 //
-// Zwei Stufen:
-//  1. DETERMINISTISCH (Garantie): bekannte Mandanten-/Kontakt-Entitäten +
-//     Kennnummern werden zuverlässig durch stabile Platzhalter ersetzt. Das ist
-//     die belastbare Schicht — sie kommt aus den strukturierten Stammdaten.
-//  2. HEURISTISCH (best-effort): Firmen-Suffixe, IBAN, Steuernummer, Beträge,
-//     Datumsangaben. Imperfekt → die UI hebt diese Treffer in der Vorschau
-//     hervor und der Berater prüft/schwärzt vor dem Senden.
+// Drei Stufen, jeweils auf dem normalisierten Text (NFC, einfacher Leerraum):
+//  1. DETERMINISTISCH: bekannte Personen, Adressen und Kennnummern aus den
+//     Stammdaten werden durch stabile Platzhalter ersetzt, auch gebeugt,
+//     anders gruppiert oder umschrieben.
+//  2. HEURISTISCH (best-effort): Firmen-Suffixe, IBAN, Steuernummern, Beträge,
+//     Datumsangaben, Telefonnummern Dritter.
+//  3. NAMENSTEILE: einzeln stehende Nach- und Vornamen bekannter Personen und
+//     der Firmenname ohne Rechtsform. Sie können auch ein gewöhnliches Wort sein.
+// Stufe 2 und 3 sind unsicher → die UI hebt diese Treffer in der Vorschau
+// hervor und der Berater prüft/schwärzt vor dem Senden.
 //
 // `mapping` (Platzhalter→Original) verlässt TaxTronik NIE — es dient nur der
 // De-Anonymisierung der n8n-Antwort (`deanonymize`) und wird RLS-geschützt am
-// RiskResearchRequest gespeichert.
+// RiskResearchRequest gespeichert. Es enthält nur verwendete Platzhalter.
 // =============================================================================
+
+import {
+  companyCore,
+  exactPattern,
+  HEURISTICS,
+  nameParts,
+  normalizeText,
+  numberPattern,
+  parsePersonName,
+  personPattern,
+  phonePattern,
+  properNamePattern,
+  streetName,
+  streetPattern,
+  wordPattern,
+} from './anonymize-patterns';
 
 export interface AnonymizeClient {
   name: string;
+  /** Bei natürlichen Personen werden auch Vor- und Nachname einzeln ersetzt. */
+  kind?: 'NATPERS' | 'JURPERS' | 'PERSGES';
   datevNo?: string | null;
   addisonNo?: string | null;
   vatId?: string | null;
+  /** Registernummern aus den GwG-Prüfungen. */
+  registerNumbers?: Array<string | null>;
+  /** Je Steuernummer alle bekannten Schreibweisen (Bundes- und Länderformat). */
+  taxNumbers?: string[][];
+  email?: string | null;
   street?: string | null;
   postalCode?: string | null;
   city?: string | null;
 }
 
+/** Bekannte Person zum Mandanten: Kontakt, Vertretung, Unterzeichnung. */
 export interface AnonymizeContact {
   fullName: string;
   email?: string | null;
@@ -40,48 +67,148 @@ export interface AnonymizeResult {
   heuristicHits: string[];
 }
 
+/** Ersetzungsregel: jeder Treffer wird zum Platzhalter aus `placeholder`. */
+interface Rule {
+  pattern: RegExp;
+  placeholder: (match: string) => string;
+  uncertain: boolean;
+}
+
+/** „-" oder „unbekannt" im Telefonfeld ergäben ein Muster, das überall trifft. */
+const LETTERS_AND_DIGITS = /[\p{L}\p{N}]/gu;
+const DIGITS = /\d/g;
+
+/** Gesetzte Platzhalter sind feste Abschnitte; keine Regel sieht ihren Text. */
+type Segment = string | { placeholder: string };
+
 function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-const FIRMA_SUFFIX = 'GmbH|gGmbH|AG|KGaA|KG|OHG|GbR|UG|mbH|SE';
+function splitAtPlaceholders(text: string, placeholders: Iterable<string>): Segment[] {
+  const known = [...placeholders];
+  if (known.length === 0) return [text];
+  const pattern = new RegExp(`(${known.map(escapeRegExp).join('|')})`);
+  // split() mit Gruppe liefert Text und Platzhalter abwechselnd.
+  return text.split(pattern).map((part, i) => (i % 2 === 1 ? { placeholder: part } : part));
+}
 
-// Heuristik-Muster: [Regex, Kategorie].
-const HEURISTICS: Array<[RegExp, string]> = [
-  // E-Mail-Adressen Dritter (Lieferanten, Gegenseite, Behörden). Kontakt-Mails
-  // sind oben bereits deterministisch ersetzt — hier bleibt nur, was NICHT in den
-  // Stammdaten steht. E-Mail ist eindeutige PII (§ 203): präzises Muster, kaum
-  // Falsch-Positive. Teilt sich den [EMAIL_n]-Namensraum mit Stufe 1 (s. u.).
-  [/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, 'EMAIL'],
-  // Bindestrich-Firmen wie „M-GmbH", „T-GmbH".
-  [new RegExp(`\\b[A-ZÄÖÜ][\\wÄÖÜäöüß]*-(?:${FIRMA_SUFFIX})\\b`, 'g'), 'FIRMA'],
-  // Mehrwort-Firmen wie „Mustermann GmbH", „Beispiel & Co. KG".
-  [
-    new RegExp(
-      `\\b[A-ZÄÖÜ][\\wÄÖÜäöüß&.'-]*(?:\\s+[A-ZÄÖÜ&][\\wÄÖÜäöüß&.'-]*){0,4}\\s+(?:${FIRMA_SUFFIX}(?:\\s*&\\s*Co\\.?\\s*KG)?)\\b`,
-      'g',
-    ),
-    'FIRMA',
-  ],
-  // IBAN (DE.. + 18–32 Stellen, ggf. mit Leerzeichen).
-  [/\b[A-Z]{2}\d{2}(?:[ ]?\d){12,30}\b/g, 'IBAN'],
-  // Steuernummer (12/345/67890).
-  [/\b\d{2,3}\/\d{3}\/\d{4,5}\b/g, 'STNR'],
-  // €-Beträge. Kein trailing \b nach „€" (€ ist kein Wortzeichen).
-  [/\b\d{1,3}(?:[.\s]\d{3})*(?:,\d{2})?\s?(?:€|EUR\b|Euro\b)/g, 'BETRAG'],
-  // Datum numerisch (1.4.2026) + mit Monatsname.
-  [/\b\d{1,2}\.\s?\d{1,2}\.\s?\d{2,4}\b/g, 'DATUM'],
-  [
-    /\b\d{1,2}\.\s?(?:Januar|Februar|März|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember)\s?\d{2,4}\b/g,
-    'DATUM',
-  ],
-];
+function applyRule(segment: Segment, rule: Rule): Segment[] {
+  if (typeof segment !== 'string') return [segment];
+  const out: Segment[] = [];
+  let end = 0;
+  for (const match of segment.matchAll(rule.pattern)) {
+    out.push(segment.slice(end, match.index), { placeholder: rule.placeholder(match[0]) });
+    end = match.index + match[0].length;
+  }
+  return end === 0 ? [segment] : [...out, segment.slice(end)];
+}
 
-export function anonymize(
-  text: string,
-  input: { client: AnonymizeClient; contacts: AnonymizeContact[] },
-): AnonymizeResult {
-  return createAnonymizer(input)(text);
+/** Bekannte Werte mit ihren Platzhaltern; gleiche Werte teilen sich einen. */
+function knownValues(input: { client: AnonymizeClient; contacts: AnonymizeContact[] }) {
+  /** Platzhalter → Original in der gepflegten Schreibweise. */
+  const originals = new Map<string, string>();
+  const rules: Array<Rule & { length: number }> = [];
+  const seen = new Set<string>();
+  const counts: Record<string, number> = {};
+  /** Namensteil → Platzhalter, zu denen er gehört, und sein Muster. */
+  const parts = new Map<string, { owners: Set<string>; pattern: RegExp }>();
+
+  const numbered = (category: string) => {
+    counts[category] = (counts[category] ?? 0) + 1;
+    return `[${category}_${counts[category]}]`;
+  };
+  const add = (
+    values: Array<string | null | undefined>,
+    placeholder: () => string,
+    toPattern: (value: string) => RegExp,
+    minLength = 1,
+    counted = LETTERS_AND_DIGITS,
+  ): string | null => {
+    const spellings = values
+      .map((value) => normalizeText(value ?? '').trim())
+      .filter(
+        (value) =>
+          (value.match(counted)?.length ?? 0) >= minLength && !seen.has(value.toLowerCase()),
+      );
+    if (spellings.length === 0) return null;
+    const name = placeholder();
+    originals.set(name, spellings[0]!);
+    for (const value of spellings) {
+      seen.add(value.toLowerCase());
+      rules.push({
+        pattern: toPattern(value),
+        placeholder: () => name,
+        uncertain: false,
+        length: value.length,
+      });
+    }
+    return name;
+  };
+  const addPart = (value: string, partOf: string, toPattern = properNamePattern) => {
+    if (seen.has(value.toLowerCase())) return;
+    const part = parts.get(value) ?? { owners: new Set(), pattern: toPattern(value) };
+    parts.set(value, { ...part, owners: part.owners.add(partOf) });
+  };
+  const addPerson = (fullName: string, placeholder: () => string) => {
+    const person = parsePersonName(normalizeText(fullName));
+    const name = add([fullName], placeholder, (value) =>
+      person ? personPattern(value, person) : wordPattern(value),
+    );
+    if (!name || !person) return;
+    for (const { kind, value } of nameParts(person)) addPart(value, name.replace(']', `_${kind}]`));
+  };
+
+  const { client } = input;
+  if (client.kind === 'NATPERS') addPerson(client.name, () => '[MANDANT]');
+  else add([client.name], () => '[MANDANT]', wordPattern);
+  for (const contact of input.contacts) {
+    addPerson(contact.fullName, () => numbered('PERSON'));
+    add([contact.email], () => numbered('EMAIL'), wordPattern);
+    add([contact.phone], () => numbered('TEL'), phonePattern, 5, DIGITS);
+  }
+  add([client.email], () => numbered('EMAIL'), wordPattern);
+  add([client.vatId], () => '[USTID]', numberPattern, 5);
+  for (const number of client.registerNumbers ?? []) {
+    add([number], () => numbered('REGISTER'), numberPattern, 4);
+  }
+  for (const spellings of client.taxNumbers ?? []) {
+    add(spellings, () => numbered('STNR'), numberPattern, 8, DIGITS);
+  }
+  // Kurze Zahlen nicht blind ersetzen (würden harmlose Zahlen im Text treffen).
+  add([client.datevNo], () => '[DATEV_NR]', exactPattern, 4);
+  add([client.addisonNo], () => '[ADDISON_NR]', exactPattern, 4);
+  add([client.street], () => '[STRASSE]', streetPattern);
+  add([client.city], () => '[ORT]', wordPattern);
+  add([client.postalCode], () => '[PLZ]', exactPattern, 4);
+  const core = companyCore(normalizeText(client.name));
+  if (core) addPart(core, '[MANDANT_KURZ]');
+  const street = streetName(normalizeText(client.street ?? ''));
+  if (street) addPart(street, '[STRASSE_KURZ]', streetPattern);
+
+  const partRules: typeof rules = [];
+  for (const [value, { owners, pattern }] of parts) {
+    // Ein gemeinsamer Nachname (Eheleute, Firma und Inhaber) gehört niemandem allein.
+    const name = owners.size === 1 ? [...owners][0]! : numbered('NAME');
+    // Zwei Vornamen einer Person brauchen eigene Platzhalter.
+    const unique = originals.has(name) ? numbered('NAME') : name;
+    originals.set(unique, value);
+    partRules.push({
+      pattern,
+      placeholder: () => unique,
+      uncertain: true,
+      length: value.length,
+    });
+  }
+  // Längste Originale zuerst, damit Teilstücke (z. B. der Mandantenname in einem
+  // Kontaktnamen) nicht zuerst greifen.
+  const longestFirst = (a: { length: number }, b: { length: number }) => b.length - a.length;
+  return {
+    originals,
+    counts,
+    rules: rules.sort(longestFirst),
+    partRules: partRules.sort(longestFirst),
+  };
 }
 
 /** RISK-EXTERNAL-ANONYMIZATION-001: One namespace for all fields of one request. */
@@ -89,83 +216,47 @@ export function createAnonymizer(input: {
   client: AnonymizeClient;
   contacts: AnonymizeContact[];
 }): (text: string) => AnonymizeResult {
+  // Heuristische Treffer setzen die Nummerierung der bekannten Werte fort, sonst
+  // stünden zwei Originale unter einem Platzhalter.
+  const { originals, counts, rules, partRules } = knownValues(input);
+  const heuristicUsed = new Map<string, string>();
+  const heuristicRules = HEURISTICS.map(([pattern, category]): Rule => ({
+    pattern,
+    uncertain: true,
+    placeholder: (match) => {
+      const token = match.trim();
+      const key = `${category}::${token}`;
+      let name = heuristicUsed.get(key);
+      if (!name) {
+        counts[category] = (counts[category] ?? 0) + 1;
+        name = `[${category}_${counts[category]}]`;
+        heuristicUsed.set(key, name);
+        originals.set(name, token);
+      }
+      return name;
+    },
+  }));
   const mapping: Record<string, string> = {};
 
-  // --- Stufe 1: deterministisch -------------------------------------------
-  // (original, placeholder, caseInsensitive). Längste Originale zuerst ersetzen,
-  // damit Teilstücke (z. B. Mandantenname IN einem Kontaktnamen) nicht zuerst
-  // greifen.
-  const repl: Array<{ original: string; placeholder: string; ci: boolean }> = [];
-  const seen = new Map<string, string>();
-  let personN = 0;
-  let emailN = 0;
-  let telN = 0;
-
-  const add = (
-    original: string | null | undefined,
-    make: () => string,
-    opts: { ci?: boolean; minLen?: number } = {},
-  ) => {
-    const o = (original ?? '').trim();
-    if (!o || o.length < (opts.minLen ?? 1)) return;
-    const key = o.toLowerCase();
-    if (seen.has(key)) return;
-    const ph = make();
-    seen.set(key, ph);
-    mapping[ph] = o;
-    repl.push({ original: o, placeholder: ph, ci: opts.ci ?? true });
-  };
-
-  add(input.client.name, () => '[MANDANT]');
-  for (const c of input.contacts) {
-    add(c.fullName, () => `[PERSON_${++personN}]`);
-    add(c.email, () => `[EMAIL_${++emailN}]`);
-    add(c.phone, () => `[TEL_${++telN}]`, { ci: false, minLen: 5 });
-  }
-  add(input.client.vatId, () => '[USTID]');
-  // Kurze Zahlen nicht blind ersetzen (würden harmlose Zahlen im Text treffen).
-  add(input.client.datevNo, () => '[DATEV_NR]', { ci: false, minLen: 4 });
-  add(input.client.addisonNo, () => '[ADDISON_NR]', { ci: false, minLen: 4 });
-  add(input.client.street, () => '[STRASSE]');
-  add(input.client.city, () => '[ORT]');
-  add(input.client.postalCode, () => '[PLZ]', { ci: false, minLen: 4 });
-
-  repl.sort((a, b) => b.original.length - a.original.length);
-  // Unicode-bewusste Wortgrenzen (\p{L}\p{N}, u-Flag): ein Original wird nur als
-  // GANZES Token ersetzt, nicht als Teilstück. Sonst würde z. B. eine kurze Stadt
-  // („Au", „Hof") jedes Vorkommen in „auch"/„Hofladen" zerschießen.
-  const TOKEN = '[\\p{L}\\p{N}]';
-
-  // --- Stufe 2: heuristisch ------------------------------------------------
-  const heurCount: Record<string, number> = {};
-  // Heuristische E-Mails setzen die deterministische [EMAIL_n]-Nummerierung fort,
-  // sonst kollidierten die Platzhalter (zwei verschiedene Originale unter einem
-  // Schlüssel → kaputter De-Anonymisierungs-Round-Trip).
-  heurCount['EMAIL'] = emailN;
-  const heurUsed = new Map<string, string>();
   return (text) => {
-    let out = text;
-    const heuristicHits: string[] = [];
-    for (const r of repl) {
-      const pattern = `(?<!${TOKEN})(?:${escapeRegExp(r.original)})(?!${TOKEN})`;
-      out = out.replace(new RegExp(pattern, r.ci ? 'giu' : 'gu'), r.placeholder);
-    }
-    for (const [re, cat] of HEURISTICS) {
-      out = out.replace(re, (m) => {
-        const token = m.trim();
-        const key = cat + '::' + token;
-        let ph = heurUsed.get(key);
-        if (!ph) {
-          heurCount[cat] = (heurCount[cat] ?? 0) + 1;
-          ph = `[${cat}_${heurCount[cat]}]`;
-          heurUsed.set(key, ph);
-          mapping[ph] = token;
+    const heuristicHits = new Set<string>();
+    let segments = splitAtPlaceholders(normalizeText(text), originals.keys());
+    for (const rule of [...rules, ...heuristicRules, ...partRules]) {
+      segments = segments.flatMap((segment) => {
+        const next = applyRule(segment, rule);
+        if (rule.uncertain && next.length > 1) {
+          for (const part of next)
+            if (typeof part !== 'string') heuristicHits.add(part.placeholder);
         }
-        heuristicHits.push(ph);
-        return ph;
+        return next;
       });
     }
-    return { text: out, mapping: { ...mapping }, heuristicHits: [...new Set(heuristicHits)] };
+    const out = segments.map((segment) => {
+      if (typeof segment === 'string') return segment;
+      mapping[segment.placeholder] = originals.get(segment.placeholder)!;
+      return segment.placeholder;
+    });
+    return { text: out.join(''), mapping: { ...mapping }, heuristicHits: [...heuristicHits] };
   };
 }
 

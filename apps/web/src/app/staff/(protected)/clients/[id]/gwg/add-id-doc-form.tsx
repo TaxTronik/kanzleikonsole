@@ -1,6 +1,6 @@
 'use client';
 
-import { useActionState, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { FileSearch, Loader2, X } from 'lucide-react';
 import { addIdDocumentAction } from './id-document-actions';
@@ -19,8 +19,10 @@ import {
 import { useGwgIdentitySubjects } from './identity-subjects-context';
 import { Modal } from '@/components/ui/modal';
 import { IdentityCapture } from '@/components/gwg/identity-capture';
+import { fmtDateShort } from '@/lib/fmt';
 import type { IdentitySourceView } from '@/lib/gwg/identity-viewport';
 import type { IdentitySuggestions } from '@/lib/gwg/identity-ocr';
+import { useActionForm } from '@/components/action-form';
 
 const identityTypes = [
   { value: 'PERSONALAUSWEIS', label: 'Personalausweis' },
@@ -84,7 +86,6 @@ export function AddIdDocumentForm({
     () => selectableIdentitySubjectOptions(allSubjects),
     [allSubjects],
   );
-  const formRef = useRef<HTMLFormElement>(null);
   const primaryDocumentIdRef = useRef<HTMLInputElement>(null);
   const submittingRef = useRef(false);
   const types = variant === 'identity' ? identityTypes : entityTypes;
@@ -98,20 +99,20 @@ export function AddIdDocumentForm({
     initialIdentitySubject(availableSubjects, defaultSubjectKey),
   );
   const router = useRouter();
-  const [state, formAction, isPending] = useActionState<ActionResult | null, FormData>(
-    async (previous, data) => {
-      const result = await addIdDocumentAction(previous, data);
-      if (result.ok) {
-        formRef.current?.reset();
-        setType(initialType);
-        setSelectedDocuments([]);
-        setViews([]);
-        setOcrValues({});
-      }
-      return result;
-    },
-    null,
-  );
+  const {
+    state,
+    pending: isPending,
+    formProps,
+  } = useActionForm<ActionResult>(async (previous, data) => {
+    const result = await addIdDocumentAction(previous, data);
+    if (result.ok) {
+      setType(initialType);
+      setSelectedDocuments([]);
+      setViews([]);
+      setOcrValues({});
+    }
+    return result;
+  });
 
   if (!availableSubjects.some((option) => option.key === selectedSubjectKey)) {
     const nextSubjectKey = initialIdentitySubject(availableSubjects, defaultSubjectKey);
@@ -153,7 +154,7 @@ export function AddIdDocumentForm({
     // die native Formularvalidierung das konkrete Feld; kein zweiter
     // Zuordnungsdialog ist nötig.
     queueMicrotask(() => {
-      const form = formRef.current;
+      const form = primaryDocumentIdRef.current?.form;
       if (!form || submittingRef.current || !form.checkValidity()) {
         form?.reportValidity();
         return;
@@ -190,11 +191,7 @@ export function AddIdDocumentForm({
 
   return (
     <>
-      <form
-        ref={formRef}
-        action={formAction}
-        className="space-y-4 rounded-md border border-dashed border-strong p-4"
-      >
+      <form {...formProps} className="space-y-4 rounded-md border border-dashed border-strong p-4">
         <AddEvidenceIntro variant={variant} replacement={replacement} />
         <input type="hidden" name="checkId" value={checkId} />
         <input type="hidden" name="clientId" value={clientId} />
@@ -458,7 +455,7 @@ export function AddIdDocumentForm({
               } as const;
               for (const [source, target] of Object.entries(mapping)) {
                 const value = fields[source as keyof typeof mapping];
-                const element = formRef.current?.elements.namedItem(target);
+                const element = primaryDocumentIdRef.current?.form?.elements.namedItem(target);
                 if (value !== undefined && element instanceof HTMLInputElement)
                   element.value = value;
               }
@@ -612,7 +609,7 @@ function AddEvidencePicker({
                     <div className="min-w-0">
                       <p className="truncate text-sm font-medium text-primary">{document.title}</p>
                       <p className="text-xs text-muted">
-                        {new Intl.DateTimeFormat('de-DE').format(new Date(document.createdAt))}
+                        {fmtDateShort(new Date(document.createdAt))}
                       </p>
                     </div>
                     <DocumentPreviewButton

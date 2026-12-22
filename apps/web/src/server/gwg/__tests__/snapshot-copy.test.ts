@@ -15,7 +15,6 @@ function source(overrides: Partial<GwgSnapshotCopySource> = {}): GwgSnapshotCopy
     registerNumber: 'HRB 42',
     registerAuthority: 'AG Berlin',
     noRegisterEntry: false,
-    representativeNames: ['Rita Rolle'],
     ownershipStructureNotes: 'Direkte Beteiligung',
     beneficialOwners: [
       {
@@ -34,6 +33,11 @@ function source(overrides: Partial<GwgSnapshotCopySource> = {}): GwgSnapshotCopy
       {
         id: '66666666-6666-4666-8666-666666666666',
         fullName: 'Rita Rolle',
+        birthDate: new Date('1975-05-05T00:00:00.000Z'),
+        birthPlace: 'Potsdam',
+        residence: 'Musterweg 2, 14467 Potsdam, DE',
+        nationality: 'AT',
+        isPep: true,
         position: 0,
         linkedBeneficialOwnerId: OWNER_ID,
       },
@@ -136,7 +140,14 @@ describe('copyGwgSnapshotTx', () => {
     });
     expect(copiedOwner.id).not.toBe(OWNER_ID);
     const copiedRepresentative = tx.gwgRepresentative.createMany.mock.calls[0]![0].data[0]!;
-    expect(copiedRepresentative.linkedBeneficialOwnerId).toBe(copiedOwner.id);
+    expect(copiedRepresentative).toMatchObject({
+      linkedBeneficialOwnerId: copiedOwner.id,
+      birthDate: new Date('1975-05-05T00:00:00.000Z'),
+      birthPlace: 'Potsdam',
+      residence: 'Musterweg 2, 14467 Potsdam, DE',
+      nationality: 'AT',
+      isPep: true,
+    });
     const copiedDocuments = tx.gwgIdDocument.createMany.mock.calls[0]![0].data as Array<{
       documentSetId: string;
       documentId: string | null;
@@ -160,6 +171,33 @@ describe('copyGwgSnapshotTx', () => {
       copiedDocumentCount: 3,
       copiedLinkedDocumentCount: 2,
     });
+  });
+
+  it('GWG-REPRESENTATIVE-AUTHORITY-001: bildet die Namensliste aus den Vertretungen in ihrer Reihenfolge', async () => {
+    const tx = makeTx();
+    const [first] = source().representatives;
+    await copyGwgSnapshotTx(tx as unknown as TxClient, {
+      tenantId: TENANT_ID,
+      clientId: CLIENT_ID,
+      targetCheckId: TARGET_CHECK_ID,
+      source: source({
+        representatives: [
+          {
+            ...first!,
+            id: '55555555-5555-4555-8555-555555555555',
+            fullName: 'Max Muster',
+            linkedBeneficialOwnerId: null,
+            position: 1,
+          },
+          first!,
+        ],
+      }),
+    });
+
+    expect(tx.gwgCheck.update.mock.calls[0]![0].data.representativeNames).toEqual([
+      'Rita Rolle',
+      'Max Muster',
+    ]);
   });
 
   it('materialisiert einen vernichteten Snapshot nicht erneut', async () => {

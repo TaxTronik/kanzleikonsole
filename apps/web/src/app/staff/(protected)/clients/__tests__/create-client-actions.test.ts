@@ -12,6 +12,7 @@ const h = vi.hoisted(() => ({
   withTenantContext: vi.fn(),
   evidenceRecord: vi.fn(),
   areProfessionalAssigneesEligibleTx: vi.fn(),
+  canAccessClientTx: vi.fn(),
   redirect: vi.fn((url: string) => {
     throw new Error(`NEXT_REDIRECT:${url}`);
   }),
@@ -27,6 +28,7 @@ vi.mock('@/server/auth/rbac', async () => {
   return {
     // F-03: echtes Fehler-Mapping statt Nachbau (toActionError, Fehlerklassen).
     ...(await import('@/server/actions/to-action-error')),
+    canAccessClientTx: h.canAccessClientTx,
   };
 });
 vi.mock('@/server/actions/staff-action', async () => {
@@ -99,13 +101,23 @@ describe.each(actions)('%s — Rückkanal statt Redirect/Wurf', (_name, action, 
     expect(h.redirect).not.toHaveBeenCalled();
   });
 
+  it('lehnt einen Namen ab, den Bearbeitung und Portal nicht mehr annehmen', async () => {
+    const result = await action(null, clientForm({ name: 'x'.repeat(256) }));
+
+    expect(result).toMatchObject({
+      ok: false,
+      fieldErrors: { name: [expect.stringMatching(/Höchstens \d+ Zeichen\.$/)] },
+    });
+    expect(h.withTenantContext).not.toHaveBeenCalled();
+  });
+
   // Review-Befund F-07: Das Einzelrecht CLIENT_CREATE genügt (ADMIN/PARTNER
   // implizit); vorher warf die Action alle Nicht-Admins trotz Grant ab.
   it('verlangt das Einzelrecht CLIENT_CREATE und keine zusätzliche Admin-Rolle', async () => {
     const tx = {
       staffUser: { count: vi.fn().mockResolvedValue(1) },
       client: {
-        findFirst: vi.fn().mockResolvedValue(null),
+        findMany: vi.fn().mockResolvedValue([]),
         create: vi.fn().mockResolvedValue({ id: 'client-2' }),
       },
       clientResponsibility: { create: vi.fn() },
@@ -137,7 +149,7 @@ describe.each(actions)('%s — Rückkanal statt Redirect/Wurf', (_name, action, 
   it('meldet eine ungültige Zuständigkeit aus der Transaktion ohne Anlage', async () => {
     const tx = {
       staffUser: { count: vi.fn().mockResolvedValue(0) },
-      client: { findFirst: vi.fn(), create: vi.fn() },
+      client: { findMany: vi.fn(), create: vi.fn() },
       clientResponsibility: { create: vi.fn() },
     };
     h.withTenantContext.mockImplementation(async (_ctx, fn: (txArg: unknown) => unknown) => fn(tx));
@@ -155,7 +167,7 @@ describe.each(actions)('%s — Rückkanal statt Redirect/Wurf', (_name, action, 
     const tx = {
       staffUser: { count: vi.fn().mockResolvedValue(1) },
       client: {
-        findFirst: vi.fn().mockResolvedValue(null),
+        findMany: vi.fn().mockResolvedValue([]),
         create: vi.fn().mockResolvedValue({ id: 'client-1' }),
       },
       clientResponsibility: { create: vi.fn() },
@@ -171,44 +183,26 @@ describe.each(actions)('%s — Rückkanal statt Redirect/Wurf', (_name, action, 
       expect.objectContaining({ action: 'client.created', resourceId: 'client-1' }),
     );
   });
-});
 
-describe('createClientAction — Doppel-Mandant und DATEV-Konflikt', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    h.staffActionGuard.mockResolvedValue({
-      ok: true,
-      tenantId: 'tenant-1',
-      staffId: 'staff-1',
-      ctx: { tenantId: 'tenant-1', actorId: 'staff-1', actorType: 'STAFF' },
-      session: { user: { id: 'staff-1' } },
-    });
-    h.areProfessionalAssigneesEligibleTx.mockResolvedValue(true);
-  });
-
-  it('meldet den möglichen Doppel-Mandanten im Formular', async () => {
+  // Vollprüfung 2026-12-21 (M105, N1): gilt für beide Anlagewege.
+  it.each([
+    [true, /^Möglicher Doppel-Mandant \(„Muster GmbH“\)/],
+    [false, /^Möglicher Doppel-Mandant\. Bitte bei der Kanzleileitung/],
+  ])('meldet den möglichen Doppel-Mandanten (Zugriff: %s)', async (zugriff, meldung) => {
     const tx = {
       staffUser: { count: vi.fn().mockResolvedValue(1) },
       client: {
-        findFirst: vi.fn().mockResolvedValue({ name: 'Muster GmbH' }),
+        findMany: vi.fn().mockResolvedValue([{ id: 'client-0', name: 'Muster GmbH' }]),
         create: vi.fn(),
       },
     };
+    h.canAccessClientTx.mockResolvedValue(zugriff);
     h.withTenantContext.mockImplementation(async (_ctx, fn: (txArg: unknown) => unknown) => fn(tx));
 
-    const result = await createClientAction(null, clientForm());
-
-    expect(result.ok).toBe(false);
-    expect(result.error).toContain('Möglicher Doppel-Mandant');
-    expect(tx.client.create).not.toHaveBeenCalled();
-  });
-
-  it('behält die freundliche Meldung für eine vergebene DATEV-Nummer', async () => {
-    h.withTenantContext.mockRejectedValue(Object.assign(new Error('unique'), { code: 'P2002' }));
-
-    await expect(createClientAction(null, clientForm({ datevNo: '12345' }))).resolves.toEqual({
+    await expect(action(null, clientForm())).resolves.toEqual({
       ok: false,
-      error: 'DATEV-Nr. ist bereits vergeben.',
+      error: expect.stringMatching(meldung),
     });
+    expect(tx.client.create).not.toHaveBeenCalled();
   });
 });

@@ -45,6 +45,7 @@ vi.mock('next/navigation', () => ({
 import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '@taxtronik/db/prisma-adapter';
 import { DEMO } from '@/__tests__/tcms-fixtures';
+import { underPortalLayout } from '@/__tests__/portal-layout';
 import { renderServerMarkup } from '@/__tests__/render-helpers';
 import { createVerifiedLegalEntityGwgFixture } from '../../../../../../packages/db/src/__tests__/gwg-test-fixture';
 
@@ -236,7 +237,7 @@ async function rendern(seite: ReactNode | Promise<ReactNode>) {
 
   it('Portal: Übersicht der gesetzlichen Vertretung', async () => {
     const { default: Seite } = await import('@/app/portal/(protected)/tcms/page');
-    const { screen } = await rendern(Seite());
+    const { screen } = await rendern(underPortalLayout(Seite()));
     expect(screen.getByRole('region', { name: 'Ihre Aufgaben' })).toBeTruthy();
     expect(screen.getByRole('link', { name: /Ereignis melden/ })).toBeTruthy();
     expect(screen.getByRole('region', { name: 'Letzte Meldungen' })).toBeTruthy();
@@ -269,9 +270,9 @@ async function rendern(seite: ReactNode | Promise<ReactNode>) {
       daten.set('funktion', 'Geschäftsführerin');
       return daten;
     };
-    expect(await kontaktRollenSetzenAction(neuerMandant, null, formular(neuerKontakt))).toEqual({
-      ok: true,
-    });
+    expect(
+      await kontaktRollenSetzenAction(neuerMandant, null, formular(neuerKontakt)),
+    ).toMatchObject({ ok: true });
     // Kontakt eines anderen Mandanten: abgewiesen, bevor das TCMS gefragt wird.
     expect(await kontaktRollenSetzenAction(neuerMandant, null, formular(DEMO.jana))).toMatchObject({
       ok: false,

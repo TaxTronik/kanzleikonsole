@@ -24,6 +24,7 @@ const h = vi.hoisted(() => ({
   tenantLesen: vi.fn(),
   personen: vi.fn(),
   ungeklaert: vi.fn(),
+  verworfene: vi.fn(),
 }));
 
 vi.mock('server-only', () => ({}));
@@ -41,6 +42,9 @@ vi.mock('next/navigation', () => ({
 }));
 vi.mock('@/server/tcms/portal/meldevorgang', () => ({
   ungeklaerteMeldungsAnlagenTx: h.ungeklaert,
+}));
+vi.mock('@/server/tcms/durchfuehrung/abgleich', () => ({
+  verworfeneEreignisseFreigeben: h.verworfene,
 }));
 vi.mock('../ereignisse/actions', async (original) => ({
   ...(await original<typeof import('../ereignisse/actions')>()),
@@ -163,6 +167,19 @@ describe('Ereigniseingang', () => {
       .filter((v) => v?.startsWith('K:') || v?.startsWith('M:'));
     expect(new Set(optionen)).toEqual(new Set([`K:${DEMO.leon}`, `M:${DEMO.murat}`]));
     expect(screen.getByRole('button', { name: 'In Prüfung nehmen' })).toBeTruthy();
+  });
+
+  // Vollprüfung 2026-12-21 (M73): Freigabe nach verlorener Antwort beim Verwerfen
+  // (gegen PostgreSQL: server/tcms/__tests__/nachweis-freigabe-db.test.ts).
+  it('Anlagen verworfener Ereignisse werden am aktuellen Stand freigegeben, nie am historischen', async () => {
+    await seite();
+    expect(h.verworfene).toHaveBeenCalledTimes(1);
+    expect(h.verworfene).toHaveBeenCalledWith(SEITE, tcmsFixtures.ereignisseTalwind().ereignisse);
+    h.verworfene.mockClear();
+    document.body.innerHTML = '';
+    kontext.historisch = true;
+    await seite({ stand: '2026-10-01' });
+    expect(h.verworfene).not.toHaveBeenCalled();
   });
 
   it('Auswahl nur aus der Liste; unbekannte ID → erstes offenes Ereignis', async () => {

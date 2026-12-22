@@ -16,6 +16,8 @@ import { MANDANT_ROLLE_LABEL, MANDANT_ROLLEN } from '@taxtronik/tcms-domain';
 import { TcmsLeer } from '@/components/tcms/leer';
 import { TcmsZustand } from '@/components/tcms/zustand';
 import { OHNE_PORTALZUGANG } from '@/components/tcms/empfaenger';
+import { formRevision } from '@/server/actions/form-revision';
+import { kontaktRollenStand } from '@/server/tcms/kontakt-rollen';
 import { kontakteDesMandantenTx } from '@/server/tcms/personen';
 import { tcmsLesen, tcmsMandantSeite, tcmsTenantLesen } from '@/server/tcms/seite';
 import { TCMS_KEIN_RECHT } from '@/server/tcms/zustand';
@@ -141,6 +143,7 @@ export default async function TcmsKontaktePage({ params }: { params: Promise<{ i
                         rollen={ROLLEN_AUSWAHL}
                         aktiveRollen={aktiv.map((r) => r.rolle)}
                         funktion={aktiv[0]?.funktion ?? null}
+                        revision={formRevision(kontaktRollenStand(rollen.daten.kontakte, k.id))}
                         rollenZuweisbar={k.aktiv}
                         gesperrt={gesperrt}
                       />

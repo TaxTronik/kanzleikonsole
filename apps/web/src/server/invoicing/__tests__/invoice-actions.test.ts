@@ -27,7 +27,7 @@ const invoiceId = '00000000-0000-4000-8000-000000000003';
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@taxtronik/db', () => ({ withTenantContext: m.context }));
 vi.mock('@taxtronik/db/notification', () => ({ resolveNotificationsTx: m.resolve }));
-vi.mock('@taxtronik/storage', () => ({ commitDocumentFromBytes: m.storage }));
+vi.mock('@taxtronik/storage', () => ({ commitPreparedBytes: m.storage }));
 vi.mock('@taxtronik/config', () => ({ portalBaseUrl: () => 'https://portal.test' }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: m.record } }));
 vi.mock('@/server/n8n/emit', () => ({ emitN8nEvent: vi.fn() }));
@@ -162,6 +162,41 @@ describe('INV-VAT-TOTALS-001: Eingabe und gespeicherte Dezimalpräzision', () =>
       }),
     );
   });
+  // Vollprüfung 2026-12-21 (H10): Text wird gelesen wie im Eingabefeld.
+  it.each([
+    ['1.500', '2.500,00', 1500, 2500],
+    ['12,50', '1500,5', 12.5, 1500.5],
+  ])(
+    'liest Menge „%s“ und Einzelpreis „%s“ in deutscher Schreibweise',
+    async (menge, preis, quantity, unitPrice) => {
+      const data = input();
+      const positions = [{ ...data.positions[0]!, quantity: menge, unitPrice: preis }];
+      await expect(createInvoiceAction({ ...data, positions })).resolves.toMatchObject({
+        ok: true,
+      });
+      expect(m.tx.invoice.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            positions: { create: [expect.objectContaining({ quantity, unitPrice })] },
+          }),
+        }),
+      );
+    },
+  );
+  it.each([
+    ['1,234.56', '1', 'Menge: Bitte eine Zahl'],
+    ['1', '1,234.56', 'Einzelpreis: Bitte einen Betrag'],
+    ['1', '', 'Einzelpreis: Pflichtfeld.'],
+    ['1', '-5', 'Einzelpreis: Mindestens 0.'],
+  ])('weist Menge „%s“ mit Einzelpreis „%s“ ab', async (quantity, unitPrice, meldung) => {
+    const data = input();
+    const positions = [{ ...data.positions[0]!, quantity, unitPrice }];
+    await expect(createInvoiceAction({ ...data, positions })).resolves.toMatchObject({
+      ok: false,
+      error: expect.stringContaining(meldung),
+    });
+    expect(m.context).not.toHaveBeenCalled();
+  });
   it.each(['gross', 'net'] as const)(
     'rejects a Decimal(12,2) %s total overflow before opening a transaction',
     async (field) => {
@@ -174,6 +209,27 @@ describe('INV-VAT-TOTALS-001: Eingabe und gespeicherte Dezimalpräzision', () =>
       expect(m.context).not.toHaveBeenCalled();
       expect(m.tx.invoice.create).not.toHaveBeenCalled();
       expect(m.record).not.toHaveBeenCalled();
+    },
+  );
+  it.each(['1,234.56', '1.234.5', ''])(
+    'weist den externen Bruttobetrag „%s“ vor dem Object-Lock-Upload zurück',
+    async (totalAmount) => {
+      m.modules.mockResolvedValue({ invoiceMode: 'EXTERNAL' });
+      await expect(
+        uploadExternalInvoiceAction(
+          {
+            clientId,
+            number: 'EXT-1',
+            subject: 'Import',
+            issueDate: '2026-06-01',
+            dueDate: '2026-07-01',
+            totalAmount,
+            vatRatePct: 19,
+          },
+          pdfUpload(),
+        ),
+      ).resolves.toMatchObject({ ok: false, error: expect.stringContaining('Bruttobetrag') });
+      expect(m.storage).not.toHaveBeenCalled();
     },
   );
   it('weist einen externen Bruttobetrag mit Subcent-Präzision vor dem Object-Lock-Upload zurück', async () => {

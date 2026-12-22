@@ -13,9 +13,10 @@
 // weder Ausstellung noch Einlösung (fail-closed).
 // =============================================================================
 
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { log } from '@/server/logger';
 import { getRedis } from '@/server/redis';
+import { hashToken } from './token-hash';
 
 export const STAFF_LOGIN_TICKET_TTL_SECONDS = 5 * 60;
 
@@ -39,6 +40,7 @@ interface StoredTicket {
   staffId: string;
   tenantId: string;
   authRevision: number;
+  /** SHA-256 des gespeicherten Passwort-Hashes, nie des Passworts. */
   passwordHashDigest: string;
 }
 
@@ -49,12 +51,8 @@ export class StaffLoginTicketUnavailableError extends Error {
   }
 }
 
-function sha256(value: string): string {
-  return createHash('sha256').update(value).digest('hex');
-}
-
 function ticketKey(ticket: string): string {
-  return `staff-login-ticket:${sha256(ticket)}`;
+  return `staff-login-ticket:${hashToken(ticket)}`;
 }
 
 function isStoredTicket(value: unknown): value is StoredTicket {
@@ -85,7 +83,7 @@ export async function issueStaffLoginTicket(
     staffId: account.id,
     tenantId: account.tenantId,
     authRevision: account.authRevision,
-    passwordHashDigest: sha256(account.passwordHash),
+    passwordHashDigest: hashToken(account.passwordHash),
   };
   try {
     const result = await redis.set(
@@ -150,6 +148,6 @@ export function staffLoginTicketMatches(
     binding.staffId === account.id &&
     binding.tenantId === account.tenantId &&
     binding.authRevision === account.authRevision &&
-    binding.passwordHashDigest === sha256(account.passwordHash)
+    binding.passwordHashDigest === hashToken(account.passwordHash)
   );
 }

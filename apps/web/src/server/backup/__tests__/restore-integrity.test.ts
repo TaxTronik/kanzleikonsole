@@ -20,6 +20,8 @@ const h = vi.hoisted(() => ({
   s3Send: vi.fn(),
   findFirst: vi.fn(),
   spawn: vi.fn(),
+  /** Ziel-DB: leer und ohne eigene Standardrechte, sofern ein Test nichts anderes setzt. */
+  target: { hasUserObjects: false, present: false },
 }));
 
 vi.mock('@taxtronik/config', () => ({
@@ -47,9 +49,8 @@ vi.mock('@aws-sdk/client-s3', () => {
 vi.mock('node:child_process', () => ({ spawn: h.spawn }));
 
 vi.mock('@taxtronik/db/prisma-client', () => ({
-  // Ziel-DB-Sonde: leere Ziel-Datenbank.
   PrismaClient: class PrismaClient {
-    $queryRaw = vi.fn().mockResolvedValue([{ hasUserObjects: false }]);
+    $queryRaw = vi.fn().mockImplementation(async () => [{ ...h.target }]);
     $disconnect = vi.fn().mockResolvedValue(undefined);
   },
 }));
@@ -66,6 +67,10 @@ vi.mock('@/server/db/prisma-owner', () => ({
   prismaOwner: { backupRecord: { findFirst: h.findFirst } },
 }));
 
+import {
+  applyCanonicalRoleSettings,
+  assertRestoreRolesPresent,
+} from '@taxtronik/db/restore-security';
 import { decideRestoreIntegrity, main, parseRestoreArgs } from '../restore';
 
 const TARGET = ['--target-url', 'postgresql://db.example/restore', '--no-smoke-test'];
@@ -197,6 +202,54 @@ describe('restore --key: ohne verifizierbaren Hash kein pg_restore', () => {
   });
 });
 
+describe('restore --check-source: Quelle prüfen, bevor Dienste stoppen', () => {
+  const PRODUCTION = [
+    '--production-target',
+    '--confirm-production-restore',
+    'RESTORE_TAXTRONIK_PRODUCTION_DATABASE',
+    '--release-version',
+    '1.2.3',
+    '--confirm-overwrite',
+    '--check-source',
+  ];
+  async function checkSource(...args: string[]): Promise<void> {
+    vi.spyOn(process, 'argv', 'get').mockReturnValue([
+      'node',
+      'restore.ts',
+      ...args,
+      ...PRODUCTION,
+    ]);
+    await main();
+  }
+
+  it('liest den Dump vollständig, ohne das Ziel zu berühren', async () => {
+    stage(ONE, { [KEY]: DUMP_SHA });
+    await checkSource('--key', KEY);
+    expect(h.spawn).toHaveBeenCalledOnce();
+    expect(h.spawn.mock.calls[0]?.[1]).toEqual(['--file=/dev/null', expect.any(String)]);
+    expect(assertRestoreRolesPresent).not.toHaveBeenCalled();
+    expect(applyCanonicalRoleSettings).not.toHaveBeenCalled();
+    expect(output).toContain('nichts verändert');
+  });
+
+  it('scheitert bei fehlendem Objekt, fehlendem Eintrag und beschädigtem Archiv', async () => {
+    stage(ONE);
+    await expect(checkSource('--key', 'pgdump/falsch.dump')).rejects.toThrow('NoSuchKey');
+    await expect(checkSource('--key', KEY)).rejects.toThrow(/Kein erfolgreicher BackupRecord/);
+    expect(h.spawn).not.toHaveBeenCalled();
+    stage(ONE, { [KEY]: DUMP_SHA });
+    h.spawn.mockImplementation(() => {
+      const child = Object.assign(new EventEmitter(), {
+        stdout: new EventEmitter(),
+        stderr: new EventEmitter(),
+      });
+      setImmediate(() => child.emit('exit', 1));
+      return child;
+    });
+    await expect(checkSource('--key', KEY)).rejects.toThrow('pg_restore exit 1');
+  });
+});
+
 describe('restore --key: ausdrückliche Freigabe des Betreibers', () => {
   it('--allow-unverified ohne BackupRecord → läuft und warnt mit vollem Hash', async () => {
     stage(ONE);
@@ -297,6 +350,43 @@ describe('restore --latest: nur Objekte mit erfolgreichem BackupRecord', () => {
       /Hash-Mismatch gegen --expect-sha256/,
     );
     expect(h.spawn).not.toHaveBeenCalled();
+  });
+});
+
+describe('restore --target-url auf die Produktivdatenbank', () => {
+  const production = 'postgresql://taxtronik:geheim@localhost:5432/taxtronik?schema=public';
+
+  async function restoreInto(targetUrl: string): Promise<void> {
+    vi.stubEnv('DATABASE_URL', production);
+    stage(ONE, { [KEY]: DUMP_SHA });
+    const args = [
+      '--key',
+      KEY,
+      '--target-url',
+      targetUrl,
+      '--confirm-overwrite',
+      '--no-smoke-test',
+    ];
+    vi.spyOn(process, 'argv', 'get').mockReturnValue(['node', 'restore.ts', ...args]);
+    await main();
+  }
+
+  afterEach(() => {
+    h.target.hasUserObjects = false;
+    vi.unstubAllEnvs();
+  });
+
+  it('gefüllt: nur --production-target ersetzt sie, weil es die Dienste stoppt', async () => {
+    h.target.hasUserObjects = true;
+    await expect(restoreInto('postgres://taxtronik:geheim@127.0.0.1/taxtronik')).rejects.toThrow(
+      /gefüllte Produktivdatenbank.*--production-target/s,
+    );
+    expect(h.spawn).not.toHaveBeenCalled();
+  });
+
+  it('leer, etwa auf einem neuen Server: läuft', async () => {
+    await restoreInto(production);
+    expect(h.spawn).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -1,4 +1,4 @@
-import type { Prisma } from '@prisma/client';
+import type { ClientKind, Prisma } from '@prisma/client';
 import type { TxClient } from '@taxtronik/db';
 import type { StaffSession } from '@/server/auth/staff';
 import { ActionError, assertClientAccessTx } from '@/server/auth/rbac';
@@ -42,6 +42,56 @@ export async function visibleMandatesWhereTx(
 ): Promise<Prisma.ClientWhereInput> {
   return clientPickerWhereTx(tx, session, ['notAnonymized']);
 }
+
+const ANONYMISIERTER_MANDANT = 'Anonymisierter Mandant';
+
+/** MANDATE-STRUCTURE-001: Neue Nachweise nennen, was die bearbeitende Person sieht. */
+export const STRUKTUR_ANONYMISIERT =
+  'Ein verknüpfter Mandant wurde anonymisiert. Bitte zuerst eine neue Strukturversion speichern.';
+
+/**
+ * Ersetzt anonymisierte Mandanten durch neutrale Knoten ohne Aktenbezug. Die
+ * gespeicherte Version bleibt unverändert; ihre frühere Bezeichnung verlässt den
+ * Server nicht, auch nicht über Vermerke, die sie wörtlich nennen. Eine neue
+ * Version übernimmt den neutralen Knoten und ist damit wieder vollständig nutzbar.
+ */
+function neutraleStruktur(
+  input: StructureInput,
+  anonymisiert: ReadonlyMap<string, ClientKind>,
+): StructureInput {
+  const frueher = new Map(
+    input.nodes.flatMap((n) => {
+      const art = n.linkedClientId ? anonymisiert.get(n.linkedClientId) : undefined;
+      return art ? [[n.key, { art, label: n.label }] as const] : [];
+    }),
+  );
+  if (frueher.size === 0) return input;
+  const namen = [...frueher.values()]
+    .sort((a, b) => b.label.length - a.label.length)
+    .map(({ label }) => label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('|');
+  const nennung = new RegExp(`(?<![\\p{L}\\p{N}])(?:${namen})(?![\\p{L}\\p{N}])`, 'giu');
+  const ohneNamen = (text: string) => text.replace(nennung, ANONYMISIERTER_MANDANT);
+  return {
+    ...input,
+    note: ohneNamen(input.note),
+    nodes: input.nodes.map((n) => {
+      const knoten = frueher.get(n.key);
+      if (!knoten) return n.linkedClientId ? n : { ...n, label: ohneNamen(n.label) };
+      return {
+        ...n,
+        kind: knoten.art === 'NATPERS' ? 'PERSON' : 'ORGANIZATION',
+        label: ANONYMISIERTER_MANDANT,
+        linkedClientId: null,
+      };
+    }),
+    edges: input.edges.map((e) => ({
+      ...e,
+      note: frueher.has(e.from) || frueher.has(e.to) ? '' : ohneNamen(e.note),
+    })),
+  };
+}
+
 export async function loadStructureTx(
   tx: TxClient,
   session: StaffSession,
@@ -63,17 +113,18 @@ export async function loadStructureTx(
   });
   if (!version) return null;
   // Full-snapshot read is all-or-nothing. Hidden nodes cannot leak through labels, counts or paths.
+  // Only the former name of an anonymized mandate is replaced; missing access still hides all.
+  const anonymisiert = new Map<string, ClientKind>();
   for (const id of new Set(
     version.nodes.flatMap((n) => (n.linkedClientId ? [n.linkedClientId] : [])),
   )) {
     await assertClientAccessTx(tx, session, id);
-    if (
-      !(await tx.client.findFirst({
-        where: { id, tenantId: session.user.tenantId, anonymizedAt: null },
-        select: { id: true },
-      }))
-    )
-      throw new ActionError('Verknüpfte Akte nicht verfügbar.');
+    const verknuepft = await tx.client.findFirst({
+      where: { id, tenantId: session.user.tenantId },
+      select: { kind: true, anonymizedAt: true },
+    });
+    if (!verknuepft) throw new ActionError('Verknüpfte Akte nicht verfügbar.');
+    if (verknuepft.anonymizedAt) anonymisiert.set(id, verknuepft.kind);
   }
   const keys = new Map(version.nodes.map((n) => [n.id, n.nodeKey]));
   const input: StructureInput = {
@@ -105,7 +156,9 @@ export async function loadStructureTx(
     revision: version.revision,
     contentHash: version.contentHash,
     createdAt: version.createdAt.toISOString(),
-    input,
+    input: neutraleStruktur(input, anonymisiert),
+    /** Diese Version enthält einen inzwischen anonymisierten Mandanten. */
+    anonymisiert: anonymisiert.size > 0,
   };
 }
 export async function saveStructureTx(tx: TxClient, session: StaffSession, raw: unknown) {
@@ -125,7 +178,10 @@ export async function saveStructureTx(tx: TxClient, session: StaffSession, raw: 
         where: { id: node.linkedClientId, tenantId: session.user.tenantId, anonymizedAt: null },
         select: { name: true },
       });
-      if (!c) throw new ActionError('Mandant nicht verfügbar.');
+      if (!c)
+        throw new ActionError(
+          'Ein verknüpfter Mandant ist nicht mehr verfügbar oder wurde anonymisiert. Bitte neu laden.',
+        );
       node.label = c.name;
     }
   const hash = structureHash(input);

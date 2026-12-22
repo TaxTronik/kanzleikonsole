@@ -1,4 +1,5 @@
 import { requireStaffPage } from '@/server/auth/staff-page';
+import { formRevision } from '@/server/actions/form-revision';
 import { readSellerInfo } from '@/server/settings/tenant-settings';
 import { SellerForm } from '../seller-form';
 import { SectionCard } from '../section-card';
@@ -13,7 +14,7 @@ export default async function SellerSettingsPage() {
       title="Kanzlei-Stammdaten"
       description="Name, Anschrift, USt-ID oder Steuernummer und Bankverbindung als Rechnungssteller. Werden für XRechnung / ZUGFeRD und alle Rechnungs-Exports benötigt."
     >
-      <SellerForm initial={seller} />
+      <SellerForm initial={seller} revision={formRevision(seller)} />
     </SectionCard>
   );
 }

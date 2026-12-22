@@ -131,7 +131,7 @@ describe('generateZugferdPdf — Factur-X-Hybrid (iter/P2-8)', () => {
 });
 
 describe('generateZugferdPdf — eingebettete Unicode-Schriften (F-02)', () => {
-  const NAMES = ['Örnek Yapı GmbH', 'Şirket', 'Łódź', 'Příklad', 'Mustermühle', 'Çarşı'];
+  const NAMES = ['Örnek Yapı GmbH', 'Şirket', 'Łódź', 'Příklad', 'Çarşı'];
   // Synthetische Stammdaten; jeder Name steht an einer anderen gezeichneten Stelle.
   const buyer = {
     ...SAMPLE_BUYER,
@@ -142,9 +142,10 @@ describe('generateZugferdPdf — eingebettete Unicode-Schriften (F-02)', () => {
   const seller = { ...SAMPLE_SELLER, name: 'Kanzlei Příklad', bankName: 'Mustermühle Bank' };
 
   it.each([
-    ['Rechnung', SAMPLE_INVOICE],
-    ['Storno', SAMPLE_STORNO_INVOICE],
-  ])('setzt Namen außerhalb von WinAnsi in der %s-PDF', async (_kind, base) => {
+    // Der Korrekturbeleg nennt keine Bankverbindung (INV-STORNO-REFERENCE-001).
+    ['Rechnung', SAMPLE_INVOICE, 'Rechnung 2026-0042', [...NAMES, 'Mustermühle']],
+    ['Storno', SAMPLE_STORNO_INVOICE, 'Korrekturbeleg 2026-0044 zur Rechnung 2026-0042', NAMES],
+  ])('setzt Namen außerhalb von WinAnsi in der %s-PDF', async (_kind, base, title, names) => {
     const invoice = {
       ...base,
       positions: base.positions.map((p) => ({ ...p, description: `${p.description} für Çarşı` })),
@@ -153,8 +154,8 @@ describe('generateZugferdPdf — eingebettete Unicode-Schriften (F-02)', () => {
     const pdfBytes = await generateZugferdPdf(invoice, seller, buyer, cii);
     await expect(extractFacturXXml(pdfBytes)).resolves.toEqual(Buffer.from(cii, 'utf8'));
     const { text } = await extractText(await getDocumentProxy(pdfBytes), { mergePages: true });
-    for (const name of NAMES) expect(text, name).toContain(name);
-    expect(text).toContain(`Rechnung ${invoice.number}`);
+    for (const name of names) expect(text, name).toContain(name);
+    expect(text).toContain(title);
   });
 
   it('sperrt Emoji und nur von der CJK-Ersatzschrift abgedeckte Zeichen ausdrücklich', async () => {
@@ -236,12 +237,12 @@ describe('generateZugferdPdf — Ablehnung nennt Zeichen und Feld (C5)', () => {
     expect(error.findings).toEqual([
       { field: 'Mandant – Name', characters: [E] },
       { field: 'Position 1 – Beschreibung', characters: [E, '李', '👍🏽'] },
-      { field: 'Notizen', characters: ['李'] },
+      { field: 'Hinweise', characters: ['李'] },
     ]);
     expect(error.message).toBe(
       'Die Zeichen „😀“ (U+1F600), „李“ (U+674E), „👍🏽“ (U+1F44D U+1F3FD) sind mit der ' +
         'eingebetteten PDF-Schrift nicht darstellbar (Felder: Mandant – Name, ' +
-        'Position 1 – Beschreibung, Notizen). Zeichen werden nicht still ersetzt; bitte ' +
+        'Position 1 – Beschreibung, Hinweise). Zeichen werden nicht still ersetzt; bitte ' +
         'die betroffenen Angaben prüfen.',
     );
   });
@@ -288,7 +289,13 @@ describe('generateZugferdPdf — Ablehnung nennt Zeichen und Feld (C5)', () => {
     ['Betreff', { invoice: { subject: `Betreff ${E}` } }],
     ['Position 1 – Einheit', { position: { unit: `Std. ${E}` } }],
     ['Position 1 – Beschreibung', { position: { description: `Beratung\n${E}` } }],
-    ['Notizen', { invoice: { notes: `Hinweis ${E}` } }],
+    ['Hinweise', { invoice: { notes: `Hinweis ${E}` } }],
+    ['Mandant – USt-ID', { buyer: { vatId: `DE${E}` } }],
+    ['Befreiungsgrund', { invoice: { vatExemptionReason: `steuerfrei ${E}` } }],
+    [
+      'Originalrechnungsnummer',
+      { invoice: { typeCode: '384', precedingInvoiceNumber: `R-${E}` }, seller: { iban: null } },
+    ],
     ['Kanzlei-Stammdaten – Bankname', { seller: { bankName: `Bank ${E}` } }],
     ['Kanzlei-Stammdaten – IBAN', { seller: { iban: `DE89 ${E}` } }],
     ['Kanzlei-Stammdaten – BIC', { seller: { bic: `COBA ${E}` } }],

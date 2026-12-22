@@ -13,6 +13,11 @@ import { z } from 'zod';
 import type { TxClient } from '@taxtronik/db';
 import { IDENTITY_FIELD_LABELS, type IdentityField } from '@/lib/gwg/identity-ocr';
 import { IdentityViewportSchema } from '@/lib/gwg/identity-viewport';
+import {
+  GWG_ONBOARDING_FILE_NAME_LIMIT,
+  GWG_ONBOARDING_MASTER_LIMITS as MASTER,
+  GWG_ONBOARDING_PERSON_LIMITS as PERSON,
+} from '@/lib/text-limits';
 
 const text = (max: number) => z.string().max(max);
 const IDENTITY_FIELDS = Object.keys(IDENTITY_FIELD_LABELS) as [IdentityField, ...IdentityField[]];
@@ -20,7 +25,7 @@ const IDENTITY_FIELDS = Object.keys(IDENTITY_FIELD_LABELS) as [IdentityField, ..
 const DraftFileSchema = z
   .object({
     documentId: z.string().uuid(),
-    fileName: text(255),
+    fileName: text(GWG_ONBOARDING_FILE_NAME_LIMIT),
     versionId: z.string().uuid().optional(),
     viewport: IdentityViewportSchema.optional(),
   })
@@ -28,19 +33,19 @@ const DraftFileSchema = z
 
 const DraftOwnerSchema = z.object({
   id: text(100),
-  fullName: text(200),
+  fullName: text(PERSON.fullName),
   birthDate: text(10),
-  birthPlace: text(200),
-  nationality: text(50),
-  street: text(255),
-  postalCode: text(20),
-  city: text(100),
-  countryIso: text(10),
-  sharePercent: text(50),
+  birthPlace: text(PERSON.birthPlace),
+  nationality: text(PERSON.nationality),
+  street: text(PERSON.street),
+  postalCode: text(PERSON.postalCode),
+  city: text(PERSON.city),
+  countryIso: text(PERSON.countryIso),
+  sharePercent: text(PERSON.sharePercent),
   isPep: z.boolean().nullable(),
   idType: z.enum(['PERSONALAUSWEIS', 'REISEPASS']),
-  idNumber: text(100),
-  idIssuedBy: text(200),
+  idNumber: text(PERSON.idNumber),
+  idIssuedBy: text(PERSON.idIssuedBy),
   idIssueDate: text(10),
   idExpiryDate: text(10),
   idFront: DraftFileSchema,
@@ -50,11 +55,11 @@ const DraftOwnerSchema = z.object({
 
 const DraftRepresentativeSchema = z.object({
   id: text(100),
-  fullName: text(200),
+  fullName: text(PERSON.fullName),
   linkedOwnerId: text(100).nullable().optional(),
   idType: z.enum(['PERSONALAUSWEIS', 'REISEPASS']),
-  idNumber: text(100),
-  idIssuedBy: text(200),
+  idNumber: text(PERSON.idNumber),
+  idIssuedBy: text(PERSON.idIssuedBy),
   idIssueDate: text(10),
   idExpiryDate: text(10),
   idFront: DraftFileSchema,
@@ -62,16 +67,25 @@ const DraftRepresentativeSchema = z.object({
   identityApplied: z.array(z.enum(IDENTITY_FIELDS)).max(30).optional(),
 });
 
+/** Weitere Unterlagen neben den Ausweisen; gilt für Entwurf und Einreichung. */
+export const GwgOnboardingExtraDocumentTypeSchema = z.enum([
+  'HANDELSREGISTERAUSZUG',
+  'GESELLSCHAFTSVERTRAG',
+  'TRANSPARENZREGISTER_AUSZUG',
+  'VOLLMACHT',
+  'SONSTIGES',
+]);
+
 export const OnboardingDraftPayloadSchema = z.object({
   version: z.literal(1),
   step: z.number().int().min(0).max(4),
   reached: z.number().int().min(0).max(4),
   master: z.object({
-    companyName: text(200),
-    street: text(255),
-    postalCode: text(20),
-    city: text(100),
-    countryIso: text(10),
+    companyName: text(MASTER.companyName),
+    street: text(MASTER.street),
+    postalCode: text(MASTER.postalCode),
+    city: text(MASTER.city),
+    countryIso: text(MASTER.countryIso),
   }),
   owners: z.array(DraftOwnerSchema).max(50),
   representatives: z.array(DraftRepresentativeSchema).max(50),
@@ -79,14 +93,8 @@ export const OnboardingDraftPayloadSchema = z.object({
     .array(
       z.object({
         documentId: z.string().uuid(),
-        fileName: text(255),
-        type: z.enum([
-          'HANDELSREGISTERAUSZUG',
-          'GESELLSCHAFTSVERTRAG',
-          'TRANSPARENZREGISTER_AUSZUG',
-          'VOLLMACHT',
-          'SONSTIGES',
-        ]),
+        fileName: text(GWG_ONBOARDING_FILE_NAME_LIMIT),
+        type: GwgOnboardingExtraDocumentTypeSchema,
       }),
     )
     .max(20),

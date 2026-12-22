@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => {
   const tx = {
+    $executeRaw: vi.fn(),
     n8nConnection: { findUnique: vi.fn(), update: vi.fn() },
     n8nWebhookEndpoint: { findFirst: vi.fn(), create: vi.fn(), updateMany: vi.fn() },
     n8nEventSubscription: { deleteMany: vi.fn(), createMany: vi.fn() },
@@ -94,6 +95,7 @@ vi.mock('@/server/settings/n8n', () => ({
   N8N_CALLBACK_SCOPES: [],
   readN8nConfig: h.readN8nConfig,
   resolveN8nConfig: vi.fn(),
+  resolveN8nConfigTx: vi.fn(async () => CONFIG),
   writeN8nConfigTx: vi.fn(),
 }));
 vi.mock('@/server/settings/smtp', () => ({
@@ -327,6 +329,7 @@ describe('saveN8nEndpointAction — Aktivierung', () => {
     expect(result).toEqual({
       ok: true,
       connectionActivated: true,
+      connectionRevision: { from: expect.any(String), to: expect.any(String) },
       message: 'Workflow-Route gespeichert; n8n ist jetzt für explizite Routen aktiviert.',
     });
     expect(h.tx.n8nWebhookEndpoint.create).toHaveBeenCalledWith(
@@ -349,9 +352,6 @@ describe('saveN8nEndpointAction — Aktivierung', () => {
     expect(h.tx.n8nWebhookEndpoint.create).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ enabled: false }) }),
     );
-    expect(h.tx.n8nConnection.update).toHaveBeenCalledWith({
-      where: { id: 'connection-1' },
-      data: {},
-    });
+    expect(h.tx.n8nConnection.update).not.toHaveBeenCalled();
   });
 });

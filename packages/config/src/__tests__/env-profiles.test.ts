@@ -345,7 +345,6 @@ describe('Profilwahl und Zugriffsschutz (./env.ts)', () => {
       url: 'http://risk-layer:8000',
       token: 'r'.repeat(32),
     });
-    expect(config.elsterConfig).toBeNull();
     for (const key of [
       'NEXTAUTH_TRUST_HOST',
       'STAFF_COOKIE_DOMAIN',

@@ -33,6 +33,7 @@ import { stepUpActionLabel, type StepUpAction } from '@/lib/step-up-catalog';
 import type { ActionResult } from '@/server/actions/types';
 import type { StepUpChallenge } from '@/server/auth/step-up';
 import { beginStepUpAction, confirmStepUpAction } from '@/server/auth/step-up-actions';
+import { callAction } from '@/lib/call-action';
 
 export const STEP_UP_CANCELLED_MESSAGE = 'Die Bestätigung wurde abgebrochen.';
 const BEGIN_FAILED_MESSAGE =
@@ -124,7 +125,7 @@ export function StepUpDialog({ action, onConfirmed, onCancel }: StepUpDialogProp
   }
 
   async function submit(proof: Parameters<typeof confirmStepUpAction>[0]['proof']) {
-    const result = await confirmStepUpAction({ action, proof });
+    const result = await callAction(() => confirmStepUpAction({ action, proof }));
     if (result.ok) {
       onConfirmed();
       return true;

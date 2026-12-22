@@ -139,6 +139,24 @@ describe('verifyTotpCode', () => {
     expect(verifyTotpCode(code, SECRET_B32)).toBe(false);
   });
 
+  // Ein 30-Sekunden-Schritt Toleranz in beide Richtungen; FIXED_NOW ist ein Fensterwechsel.
+  it.each([
+    [0, -31, false],
+    [0, -30, true],
+    [0, 29, true],
+    [29, 30, true],
+    [35, 29, true],
+    [0, 59, true],
+    [0, 60, false],
+    [60, 29, false],
+  ])('Telefon bei %i s, Server bei %i s: %s', (phone, server, accepted) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(FIXED_NOW.getTime() + phone * 1000));
+    const code = generateSync({ secret: SECRET_B32 });
+    vi.setSystemTime(new Date(FIXED_NOW.getTime() + server * 1000));
+    expect(verifyTotpCode(code, SECRET_B32)).toBe(accepted);
+  });
+
   it('Garbage-Input → false statt Exception (try/catch-Pfad)', () => {
     expect(verifyTotpCode('abcdef', SECRET_B32)).toBe(false);
     expect(verifyTotpCode('', SECRET_B32)).toBe(false);

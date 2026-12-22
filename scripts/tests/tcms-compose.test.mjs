@@ -23,7 +23,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, URL } from 'node:url';
 import yaml from 'js-yaml';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -206,17 +206,22 @@ function managedModel(values = { ...BASE_ENV, ...TCMS_ENV }) {
 }
 
 const networksOf = (service) => Object.keys(service.networks ?? { default: null }).sort();
+// Netze von app und worker ohne angebundene Dienste (netztrennung-compose.test.mjs).
+const KONSOLE_NETZE = {
+  app: ['default', 'dienste', 'n8n', 'proxy'],
+  worker: ['default', 'dienste', 'n8n'],
+};
 
 test(
-  'ohne TCMS-Datei: keine TCMS-Dienste, App nur im Standardnetz, keine Pflichtwerte',
+  'ohne TCMS-Datei: keine TCMS-Dienste, App nur in den Netzen der Konsole, keine Pflichtwerte',
   dynamic,
   () => {
     const result = composeConfig([BASE, APP], BASE_ENV, { profile: false });
     assert.equal(result.status, 0, result.stderr);
     const model = JSON.parse(result.stdout);
     for (const name of TCMS_SERVICES) assert.equal(model.services[name], undefined, name);
-    assert.deepEqual(networksOf(model.services.app), ['default']);
-    assert.deepEqual(networksOf(model.services.worker), ['default']);
+    assert.deepEqual(networksOf(model.services.app), KONSOLE_NETZE.app);
+    assert.deepEqual(networksOf(model.services.worker), KONSOLE_NETZE.worker);
     assert.equal(model.services.app.environment.TCMS_DEPLOYMENT, 'disabled');
   },
 );
@@ -234,7 +239,11 @@ test('verwaltet: keine App-Dienste im Backend-Netz, beide Netze intern', dynamic
   assert.deepEqual(networksOf(model.services['tcms-migrate']), ['tcms-backend']);
   assert.deepEqual(networksOf(model.services['tcms-api']), ['tcms-backend', 'tcms-frontend']);
   for (const name of ['app', 'worker']) {
-    assert.deepEqual(networksOf(model.services[name]), ['default', 'tcms-frontend'], name);
+    assert.deepEqual(
+      networksOf(model.services[name]),
+      [...KONSOLE_NETZE[name], 'tcms-frontend'],
+      name,
+    );
   }
   for (const name of ['postgres', 'redis', 'seaweedfs', 'clamav', 'n8n', 'migrate']) {
     assert.ok(!networksOf(model.services[name]).some((n) => n.startsWith('tcms-')), name);
@@ -309,6 +318,38 @@ test('verwaltet: Haertung, Nicht-root, Healthchecks und Startreihenfolge', dynam
   const command = model.services['tcms-db'].command.join(' ');
   assert.match(command, /log_min_error_statement=panic/);
   assert.match(command, /log_error_verbosity=terse/);
+});
+
+// `compose restart` startet alle Dienste zugleich, ausser die Abhaengigkeit
+// traegt `restart: true`: Dann laeuft tcms-migrate erst wieder, wenn tcms-db
+// gesund ist, statt mit Exit 2 zu enden. tcms-api verbindet sich selbst neu und
+// soll weder auf einen Neustart noch auf ein Neuerzeugen von tcms-db folgen.
+test('verwaltet: ein Neustart wiederholt tcms-migrate erst nach gesunder tcms-db', dynamic, () => {
+  const { services } = managedModel();
+  assert.equal(services['tcms-migrate'].depends_on['tcms-db'].restart, true);
+  for (const name of ['tcms-db', 'tcms-migrate']) {
+    assert.notEqual(services['tcms-api'].depends_on[name].restart, true, name);
+  }
+});
+
+// `./taxtronik tcms restore` migriert die neue Datenbank, bevor sie eingesetzt
+// wird; tcms-api kennt immer nur tcms.
+test('verwaltet: nur tcms-migrate folgt der Datenbank eines Restores', dynamic, () => {
+  const datenbanken = (extra = {}) => {
+    const { services } = managedModel({ ...BASE_ENV, ...TCMS_ENV, ...extra });
+    const migrate = services['tcms-migrate'].environment;
+    return [
+      migrate.TCMS_DB_SUPERUSER_URL,
+      migrate.TCMS_DB_OWNER_URL,
+      services['tcms-api'].environment.DATABASE_URL,
+    ].map((url) => new URL(url).pathname);
+  };
+  assert.deepEqual(datenbanken(), ['/tcms', '/tcms', '/tcms']);
+  assert.deepEqual(datenbanken({ _TAXTRONIK_INTERNAL_TCMS_MIGRATE_DB: 'tcms_restore_neu' }), [
+    '/tcms_restore_neu',
+    '/tcms_restore_neu',
+    '/tcms',
+  ]);
 });
 
 test('verwaltet: jeder Dienst erhaelt nur seine eigenen Geheimnisse', dynamic, () => {

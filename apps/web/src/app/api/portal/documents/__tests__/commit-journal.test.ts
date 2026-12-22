@@ -59,8 +59,9 @@ import {
 const contexts: unknown[] = [];
 const tx = { $executeRaw: storageJournal.executeRaw };
 
-function request(content = 'Beleg vom Mandanten') {
+function request(content = 'Beleg vom Mandanten', shownClientId: string | null = 'client-1') {
   const form = new FormData();
+  if (shownClientId !== null) form.set('shownClientId', shownClientId);
   form.set('file', new Blob([content], { type: 'application/pdf' }), 'beleg.pdf');
   form.set('title', 'Beleg');
   form.set('mimeType', 'application/pdf');
@@ -96,6 +97,21 @@ describe('POST /api/portal/documents/commit — Journal-first', () => {
     await expect(response.json()).resolves.toEqual({ error: 'feature_disabled' });
     expect(storageJournal.events).toEqual([]);
   });
+
+  // Profilwechsel in einem zweiten Tab: Die Seite zeigt noch den früheren Mandanten.
+  it.each(['client-2', null])(
+    'lehnt den Upload einer Seite mit anderem Mandanten ab (%s)',
+    async (shownClientId) => {
+      const response = await POST(request('Beleg', shownClientId));
+
+      expect(response.status).toBe(409);
+      await expect(response.json()).resolves.toMatchObject({
+        message: expect.stringContaining('Das Mandantenprofil wurde inzwischen gewechselt.'),
+      });
+      expect(storageJournal.events).toEqual([]);
+      expect(m.createDocumentWithVersion).not.toHaveBeenCalled();
+    },
+  );
 
   it('schliesst die Absicht im Mandantenkontext zusammen mit dem Dokument ab', async () => {
     const response = await POST(request());

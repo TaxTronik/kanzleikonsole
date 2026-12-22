@@ -15,9 +15,8 @@
 # dessen Checkout und Container best-effort wieder her.
 rollback_failure_recover() {
   local rc="${1:-1}" restore_commit="${_TAXTRONIK_ROLLBACK_LAST_GOOD_COMMIT:-}" restored=0
-  trap - EXIT INT TERM
+  shield_exit_cleanup
   [[ "${_TAXTRONIK_ROLLBACK_CHECKOUT_CHANGED:-0}" == "1" ]] || exit "$rc"
-  set +e
   warn "Rollback-Aktivierung fehlgeschlagen; Last-Good-Checkout und -Container werden wiederhergestellt."
   if [[ -z "$restore_commit" ]]; then restore_commit="${_TAXTRONIK_ROLLBACK_SOURCE_COMMIT:-}"; fi
   # Git-Fehler bleiben sichtbar (frueher 2>/dev/null): Ohne zurueckgesetzten
@@ -61,9 +60,11 @@ rollback_failure_recover() {
       compose stop app worker n8n || \
         warn "Writer konnten nach fehlgeschlagener Rollback-Aktivierung nicht vollstaendig gestoppt werden."
     fi
-    # TCMS Stufe 2: tcms-api ebenfalls auf die Last-Good-Images zurueck.
-    tcms_rollback_recover
-    fibu_rollback_recover
+    # TCMS Stufe 2: tcms-api ebenfalls auf die Last-Good-Images zurueck, ebenso
+    # fibu. Je eine Subshell: Endete ein Start mit `die`, bliebe sonst der
+    # andere Dienst auf dem Ziel-Stand, und der Exit-Code ginge verloren.
+    ( tcms_rollback_recover ) || warn "Last-Good-tcms-api konnte nicht wiederhergestellt werden; ./taxtronik tcms status pruefen."
+    ( fibu_rollback_recover ) || warn "Last-Good-fibu konnte nicht wiederhergestellt werden; ./taxtronik fibu status pruefen."
   fi
   exit "$rc"
 }
@@ -245,6 +246,7 @@ cmd_rollback() {
   # Sonde: leer (abgetrennter HEAD oder Fehler) stellt per --detach den Commit her.
   _TAXTRONIK_ROLLBACK_SOURCE_BRANCH="$(git -C "$ROOT" branch --show-current 2>/dev/null || true)"
   trap 'rollback_failure_recover $?' EXIT
+  trap 'exit 129' HUP
   trap 'exit 130' INT TERM
   (umask 022; git -C "$ROOT" switch --detach "$state_commit")
   export _TAXTRONIK_ROLLBACK_CHECKOUT_CHANGED=1
@@ -261,7 +263,7 @@ cmd_rollback() {
 
   # Die Aktivierung ist fachlich erfolgreich. Ab hier keinen automatischen
   # Ruecksprung mehr; STATE/.env werden als neuer Last-Good-Stand verankert.
-  trap - EXIT INT TERM
+  trap - EXIT HUP INT TERM
   export TAXTRONIK_ROLLBACK_REQUIRES_DB_RESTORE=false
   finalize_release_contract
   unset TAXTRONIK_ROLLBACK_REQUIRES_DB_RESTORE

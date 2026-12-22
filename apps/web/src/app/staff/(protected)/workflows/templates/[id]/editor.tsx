@@ -9,11 +9,12 @@ import {
   DOCUMENT_CLASSIFICATIONS,
   KIND_LABELS,
   KIND_DESCRIPTIONS,
+  WORKFLOW_STEP_KINDS,
   defaultConfigFor,
+  type WorkflowStepKind,
 } from '@/lib/workflow-step-kinds';
-
-type StepKind =
-  'TASK' | 'DOCUMENT_UPLOAD' | 'CLIENT_REQUEST' | 'CLIENT_FORM' | 'CLIENT_EMAIL' | 'N8N_TRIGGER';
+import { callAction } from '@/lib/call-action';
+import { n8nEventTiming } from '@/lib/workflow-step-state';
 
 interface StepDraft {
   wikiArticleIds?: string[];
@@ -21,7 +22,7 @@ interface StepDraft {
   description: string;
   dueAfterDays: number | null;
   skillId: string;
-  kind: StepKind;
+  kind: WorkflowStepKind;
   config: Record<string, unknown>;
   n8nEvent: string;
 }
@@ -40,15 +41,6 @@ interface NamedTpl {
   category: string | null;
 }
 
-const ALL_KINDS: StepKind[] = [
-  'TASK',
-  'DOCUMENT_UPLOAD',
-  'CLIENT_REQUEST',
-  'CLIENT_FORM',
-  'CLIENT_EMAIL',
-  'N8N_TRIGGER',
-];
-
 function emptyStep(): StepDraft {
   return {
     title: '',
@@ -63,6 +55,7 @@ function emptyStep(): StepDraft {
 
 export function TemplateEditor({
   templateId,
+  revision,
   initialDescription,
   initialDefaultSkillId,
   initialSteps,
@@ -72,6 +65,8 @@ export function TemplateEditor({
   emailTemplates,
 }: {
   templateId: string;
+  /** Stand der geladenen Vorlage (server/actions/form-revision.ts). */
+  revision: string;
   initialDescription: string;
   initialDefaultSkillId: string;
   initialSteps: StepDraft[];
@@ -85,6 +80,11 @@ export function TemplateEditor({
   const [steps, setSteps] = useState<StepDraft[]>(
     initialSteps.length > 0 ? initialSteps : [emptyStep()],
   );
+  // Stand, aus dem die Eingaben stammen: zuerst der geladene, danach der eigene.
+  const [loaded, setLoaded] = useState(() => ({
+    expectedRevision: revision,
+    loadedArticleIds: initialSteps.map((s) => s.wikiArticleIds ?? []),
+  }));
   const [error, setError] = useState<string | null>(null);
   const [savedAt, setSavedAt] = useState<number | null>(null);
   const [isPending, start] = useTransition();
@@ -99,7 +99,7 @@ export function TemplateEditor({
       ),
     );
   }
-  function changeKind(i: number, kind: StepKind) {
+  function changeKind(i: number, kind: WorkflowStepKind) {
     setSteps((s) =>
       s.map((step, idx) =>
         idx === i
@@ -132,25 +132,32 @@ export function TemplateEditor({
       return;
     }
     start(async () => {
-      const r = await saveTemplateAction({
-        templateId,
-        description: description.trim() || null,
-        defaultSkillId: defaultSkillId || null,
-        steps: cleaned.map((s) => ({
-          wikiArticleIds: s.wikiArticleIds ?? [],
-          title: s.title,
-          description: s.description.trim() || undefined,
-          dueAfterDays: s.dueAfterDays,
-          skillId: s.skillId || null,
-          kind: s.kind,
-          config: s.config,
-          n8nEvent: s.n8nEvent.trim() || null,
-        })),
-      });
+      const r = await callAction(() =>
+        saveTemplateAction({
+          templateId,
+          ...loaded,
+          description: description.trim() || null,
+          defaultSkillId: defaultSkillId || null,
+          steps: cleaned.map((s) => ({
+            wikiArticleIds: s.wikiArticleIds ?? [],
+            title: s.title,
+            description: s.description.trim() || undefined,
+            dueAfterDays: s.dueAfterDays,
+            skillId: s.skillId || null,
+            kind: s.kind,
+            config: s.config,
+            n8nEvent: s.n8nEvent.trim() || null,
+          })),
+        }),
+      );
       if (!r.ok) {
         setError(r.error ?? 'Fehler beim Speichern.');
         return;
       }
+      setLoaded({
+        expectedRevision: r.revision ?? loaded.expectedRevision,
+        loadedArticleIds: cleaned.map((s) => s.wikiArticleIds ?? []),
+      });
       setSavedAt(Date.now());
     });
   }
@@ -243,10 +250,10 @@ export function TemplateEditor({
                       <select
                         id={`workflow-template-step-${i}-kind`}
                         value={s.kind}
-                        onChange={(e) => changeKind(i, e.target.value as StepKind)}
+                        onChange={(e) => changeKind(i, e.target.value as WorkflowStepKind)}
                         className="input"
                       >
-                        {ALL_KINDS.map((k) => (
+                        {WORKFLOW_STEP_KINDS.map((k) => (
                           <option key={k} value={k}>
                             {KIND_LABELS[k]}
                           </option>
@@ -334,7 +341,8 @@ export function TemplateEditor({
                       <p className="text-[10px] text-disabled mt-1">
                         Kleinbuchstaben, Ziffern, <code>_</code> oder <code>-</code>; beginnt mit
                         einem Buchstaben, maximal 41 Zeichen. Wird als{' '}
-                        <code>workflow.step.&lt;event&gt;</code> an n8n geschickt.
+                        <code>workflow.step.&lt;event&gt;</code> an n8n geschickt.{' '}
+                        {n8nEventTiming(s.kind)}
                       </p>
                     </div>
                   </div>
@@ -380,6 +388,12 @@ export function TemplateEditor({
 // ---------------------------------------------------------------------------
 // Kind-spezifische Konfig-Felder
 // ---------------------------------------------------------------------------
+
+/** Gelöschte oder deaktivierte Vorlage: Die Ausführung lehnt den Schritt damit ab. */
+function UnavailableTemplateOption({ id, templates }: { id: string; templates: FormTpl[] }) {
+  if (!id || templates.some((template) => template.id === id)) return null;
+  return <option value={id}>Nicht verfügbare Vorlage (bitte ersetzen)</option>;
+}
 
 function KindConfigFields({
   step,
@@ -448,6 +462,7 @@ function KindConfigFields({
               className="input text-sm"
             >
               <option value="">— Inline-Felder verwenden —</option>
+              <UnavailableTemplateOption id={requestTemplateId} templates={requestTemplates} />
               {requestTemplates.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.category ? `[${t.category}] ` : ''}
@@ -456,8 +471,8 @@ function KindConfigFields({
               ))}
             </select>
             <p className="text-[10px] text-disabled mt-1">
-              Wenn eine Vorlage gewählt ist, werden Titel/Beschreibung/Priorität zur Laufzeit aus
-              der Vorlage gelesen — die Felder unten dienen nur als Fallback.
+              Wenn eine Vorlage gewählt ist, werden Titel/Beschreibung/Priorität beim Anstoßen aus
+              der Vorlage gelesen. Die Felder unten gelten dann nicht.
             </p>
           </div>
           <input
@@ -525,6 +540,10 @@ function KindConfigFields({
             className="input"
           >
             <option value="">— Formular auswählen —</option>
+            <UnavailableTemplateOption
+              id={String(cfg['formTemplateId'] ?? '')}
+              templates={formTemplates}
+            />
             {formTemplates.map((f) => (
               <option key={f.id} value={f.id}>
                 {f.name}
@@ -567,6 +586,7 @@ function KindConfigFields({
               className="input text-sm"
             >
               <option value="">— Inline-Text verwenden —</option>
+              <UnavailableTemplateOption id={emailTemplateId} templates={emailTemplates} />
               {emailTemplates.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.category ? `[${t.category}] ` : ''}

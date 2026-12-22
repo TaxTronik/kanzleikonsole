@@ -44,6 +44,7 @@ import { DOCUMENT_CLASSIFICATION_LABELS } from '@/lib/domain-labels';
 import { DeleteDocumentsDialog } from './delete-dialog';
 import { OpErrorBanner, ShareBadge, TruncationHint, type DocumentOps } from './ops';
 import type { EmbeddedProps, EmbeddedServerFilter, ManagedDoc } from './types';
+import { callAction } from '@/lib/call-action';
 
 // ---------------------------------------------------------------------------
 // Variante „embedded" — Mandanten-Tab (Ordner/Suche serverseitig über alle
@@ -164,7 +165,7 @@ export function EmbeddedView({
       danger: true,
       action: async () => {
         // Die Action revalidiert; ihre Antwort rendert die Liste neu (P-18).
-        const r = await deleteFolderAction({ folderId: f.id });
+        const r = await callAction(() => deleteFolderAction({ folderId: f.id }));
         if (r.ok && sel === f.id) setSel('all');
         return r;
       },

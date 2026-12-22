@@ -265,3 +265,8 @@ const NAMES = new Map(COUNTRIES);
 export function countryName(code: string): string | undefined {
   return NAMES.get(code.trim().toUpperCase());
 }
+
+/** Ländercode in der gespeicherten Schreibweise („ at“ → „AT“); leer → null. */
+export function normalizeCountryIso(value: string | null | undefined): string | null {
+  return value?.trim().toUpperCase() || null;
+}

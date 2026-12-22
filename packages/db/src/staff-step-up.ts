@@ -17,6 +17,7 @@
 // =============================================================================
 
 import type { Prisma } from '@prisma/client';
+import { isUuid } from './uuid';
 
 type Tx = Prisma.TransactionClient;
 
@@ -27,7 +28,6 @@ export const STAFF_STEP_UP_MAX_TTL_SECONDS = 15 * 60;
 
 const ACTION_PATTERN = /^[A-Z][A-Z0-9_]{1,63}$/;
 const SESSION_REF_PATTERN = /^[0-9a-f]{64}$/;
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const METHODS: ReadonlySet<string> = new Set(['totp', 'security_key', 'dev_skip_totp']);
 
 /** Wofür und für wen eine Bestätigung gilt. */
@@ -55,8 +55,8 @@ export interface ConsumedStaffStepUpGrant {
 
 function assertBinding(binding: StaffStepUpBinding): void {
   if (
-    !UUID_PATTERN.test(binding.tenantId) ||
-    !UUID_PATTERN.test(binding.staffUserId) ||
+    !isUuid(binding.tenantId) ||
+    !isUuid(binding.staffUserId) ||
     !SESSION_REF_PATTERN.test(binding.sessionRef) ||
     !ACTION_PATTERN.test(binding.action)
   ) {

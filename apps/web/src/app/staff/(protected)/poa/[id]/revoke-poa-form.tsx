@@ -1,24 +1,11 @@
 'use client';
 
-import { useActionState, useState } from 'react';
+import { useState } from 'react';
 import { Send, X } from 'lucide-react';
 import { ConfirmModal } from '@/components/ui/modal';
-import { revokePoaAction, sendForSignatureAction, type ActionResult } from '../actions';
-
-function actionError(error: unknown, fallback: string): string {
-  return error instanceof Error && error.message ? error.message : fallback;
-}
-
-async function sendPoa(_previous: ActionResult | null, formData: FormData): Promise<ActionResult> {
-  try {
-    return await sendForSignatureAction(formData);
-  } catch (error) {
-    return {
-      ok: false,
-      error: actionError(error, 'Die Vollmacht konnte nicht versendet werden.'),
-    };
-  }
-}
+import { useActionForm } from '@/components/action-form';
+import { callAction } from '@/lib/call-action';
+import { revokePoaAction, sendForSignatureAction } from '../actions';
 
 export function SendPoaForm({
   poaId,
@@ -29,10 +16,12 @@ export function SendPoaForm({
   isResend: boolean;
   expectedUpdatedAt: string;
 }) {
-  const [state, formAction, pending] = useActionState<ActionResult | null, FormData>(sendPoa, null);
+  const { state, pending, formProps } = useActionForm((_previous, formData) =>
+    sendForSignatureAction(formData),
+  );
 
   return (
-    <form action={formAction}>
+    <form {...formProps}>
       <input type="hidden" name="poaId" value={poaId} />
       <input type="hidden" name="expectedUpdatedAt" value={expectedUpdatedAt} />
       <button type="submit" className="btn-primary" disabled={pending}>
@@ -60,18 +49,11 @@ export function RevokePoaForm({ poaId, subject }: { poaId: string; subject: stri
     formData.set('poaId', poaId);
     formData.set('reason', trimmedReason);
 
-    try {
-      // Erfolg nur melden, wenn der Widerruf bestätigt ist — eine Ablehnung
-      // (Rolle, Status, Lock-Konflikt) bleibt im Dialog sichtbar.
-      const result = await revokePoaAction(null, formData);
-      if (result.ok) return { ok: true };
-      return { ok: false, error: result.error ?? 'Die Vollmacht konnte nicht widerrufen werden.' };
-    } catch (error) {
-      return {
-        ok: false,
-        error: actionError(error, 'Die Vollmacht konnte nicht widerrufen werden.'),
-      };
-    }
+    // Erfolg nur melden, wenn der Widerruf bestätigt ist — eine Ablehnung
+    // (Rolle, Status, Lock-Konflikt) bleibt im Dialog sichtbar.
+    const result = await callAction(() => revokePoaAction(null, formData));
+    if (result.ok) return { ok: true };
+    return { ok: false, error: result.error ?? 'Die Vollmacht konnte nicht widerrufen werden.' };
   }
 
   return (

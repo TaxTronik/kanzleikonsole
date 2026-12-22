@@ -10,7 +10,8 @@ export interface ReportMarking {
   fundstelle: string;
   begriff: string;
   herkunftLabel: string;
-  herkunftColor: string; // #rrggbb
+  /** Farbe der Markierung (#rrggbb), wie im Sachverhalt. */
+  color: string;
   engineStatusLabel: string | null;
   streitig: boolean;
   normAnker: string[];

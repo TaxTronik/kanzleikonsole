@@ -6,6 +6,9 @@
 //   - Zuständigkeit: Berufsträger:in nur aktiv, qualifiziert und mit Rolle;
 //     Hauptbearbeitung nur aktiv; Kanzleipersonen nur aktiv und mit Zugriff
 //     auf den Mandanten (OPEN/vertraulich); deterministische Reihenfolge.
+//     Portal (Ansprechpersonen) und Triage (Vorbelegung) nennen dieselben
+//     Personen, auch nach Entzug der Berufsträger-Eigenschaft (Vollprüfung
+//     2026-12-21, N113).
 //   - Namen für den eingefrorenen Inhalt: alle Mitarbeitenden des Tenants
 //     (auch inaktive) und Kontakte genau dieses Mandanten; über der Grenze
 //     des Vertrags Abbruch statt Kürzung.
@@ -23,6 +26,8 @@ vi.mock('@/server/logger', () => ({ log: { error: vi.fn(), warn: vi.fn(), info: 
 
 import { createVerifiedLegalEntityGwgFixture } from '../../../../../../../packages/db/src/__tests__/gwg-test-fixture';
 import { ActionError } from '@/server/actions/action-error';
+import { zustaendigkeitTx } from '../../ereignisse/personen';
+import { zustaendigePersonenTx } from '../../kanzlei-personen';
 import { TcmsPersonUnzulaessig } from '../../personen';
 import { pruefeFreigabeEmpfaengerTx, pruefeKontrollPersonenTx } from '../einrichtung';
 import {
@@ -139,6 +144,7 @@ if (!enabled && process.env.CI === 'true') {
     };
     await neu('vertraulich', tenantId, { vertraulich: true });
     await neu('offen', tenantId);
+    await neu('entzug', tenantId);
     await neu('fremd', fremderTenant);
     // Ältere, nicht berücksichtigte Zuordnungen zuerst: Reihenfolge allein entscheidet nicht.
     await zuordnen('vertraulich', 'btUnqualifiziert', 'BERUFSTRAEGER');
@@ -175,8 +181,12 @@ if (!enabled && process.env.CI === 'true') {
   }, 120_000);
 
   /** Transaktion der App-Rolle im Tenant-Kontext (wie im Request). */
-  function imTenant<T>(tenant: string, run: (tx: TxClient) => Promise<T>): Promise<T> {
-    return db.withTenantContext({ tenantId: tenant, actorId: null, actorType: 'STAFF' }, run);
+  function imTenant<T>(
+    tenant: string,
+    run: (tx: TxClient) => Promise<T>,
+    actorType: 'STAFF' | 'CLIENT_CONTACT' = 'STAFF',
+  ): Promise<T> {
+    return db.withTenantContext({ tenantId: tenant, actorId: null, actorType }, run);
   }
 
   const bezug = (key: string) => ({ tenantId, mandantId: mandant[key]! });
@@ -215,6 +225,62 @@ if (!enabled && process.env.CI === 'true') {
         tcmsZustaendigkeitTx(tx, { tenantId, mandantId: mandant.fremd! }),
       );
       expect(z).toEqual({ berufstraeger: null, bearbeitung: null, kanzlei: [], vertretung: null });
+    });
+  });
+
+  describe('eine Zuständigkeit für Einrichtung, Triage und Portal (N113)', () => {
+    async function dreiSichten(key: string) {
+      // Das Portal liest in der eigenen Sitzung (RLS als CLIENT_CONTACT).
+      const portal = await imTenant(
+        tenantId,
+        (tx) => zustaendigePersonenTx(tx, bezug(key)),
+        'CLIENT_CONTACT',
+      );
+      return imTenant(tenantId, async (tx) => {
+        const programm = await tcmsZustaendigkeitTx(tx, bezug(key));
+        return {
+          programm: {
+            berufstraeger: programm.berufstraeger,
+            hauptbearbeitung: programm.bearbeitung,
+          },
+          portal,
+          triage: await zustaendigkeitTx(tx, bezug(key)),
+        };
+      });
+    }
+
+    it('nicht mehr qualifizierte, inaktive und rollenlose Zuordnungen nennt keine Sicht', async () => {
+      const erwartet = {
+        berufstraeger: eintrag('bt', 'StB Berta Beruf'),
+        hauptbearbeitung: eintrag('hb', 'Hanna Haupt'),
+      };
+      expect(await dreiSichten('vertraulich')).toEqual({
+        programm: erwartet,
+        portal: erwartet,
+        triage: { berufstraeger: `K:${staff.bt}`, hauptbearbeitung: `K:${staff.hb}` },
+      });
+    });
+
+    it('Berufsträger-Eigenschaft entzogen: alle Sichten wechseln zur jüngeren Zuordnung, ohne sie zu niemandem', async () => {
+      await person('btAlt', tenantId, 'Alma Alt', { isProfessional: true });
+      await person('btNeu', tenantId, 'Nora Neu', { isProfessional: true });
+      await zuordnen('entzug', 'btAlt', 'BERUFSTRAEGER');
+      await zuordnen('entzug', 'btNeu', 'BERUFSTRAEGER');
+      const sichten = async () => {
+        const s = await dreiSichten('entzug');
+        return [s.programm.berufstraeger?.id, s.portal.berufstraeger?.id, s.triage.berufstraeger];
+      };
+      expect(await sichten()).toEqual([staff.btAlt, staff.btAlt, `K:${staff.btAlt}`]);
+      await owner.staffUser.update({
+        where: { id: staff.btAlt! },
+        data: { isProfessional: false },
+      });
+      expect(await sichten()).toEqual([staff.btNeu, staff.btNeu, `K:${staff.btNeu}`]);
+      await owner.staffUser.update({
+        where: { id: staff.btNeu! },
+        data: { isProfessional: false },
+      });
+      expect(await sichten()).toEqual([undefined, undefined, null]);
     });
   });
 

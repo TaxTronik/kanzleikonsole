@@ -8,6 +8,8 @@
 // ins DOM (Stored-XSS-Schutz, früher C1 per Escape + Rückwandlung).
 // =============================================================================
 
+import { unescapeMarkdown } from '@/lib/markdown-inline';
+
 /** Trenner für ts_headline; müssen zu den Optionen der Suchabfrage passen. */
 export const SNIPPET_START_SEL = '<mark>';
 export const SNIPPET_STOP_SEL = '</mark>';
@@ -21,7 +23,8 @@ export interface SnippetSegment {
 const SELECTOR = /(<mark>|<\/mark>)/;
 
 /**
- * Zerlegt die ts_headline-Ausgabe in Text- und Treffersegmente. Ein im
+ * Zerlegt die ts_headline-Ausgabe in Text- und Treffersegmente und löst
+ * Markdown-Maskierungen auf (`&amp;`, `\_`), wie die Artikelansicht. Ein im
  * Artikeltext wörtlich stehendes `<mark>` schaltet nur die Hervorhebung um;
  * jeder andere Inhalt bleibt Text.
  */
@@ -34,9 +37,10 @@ export function parseSearchSnippet(raw: string): SnippetSegment[] {
       continue;
     }
     if (!part) continue;
+    const text = unescapeMarkdown(part);
     const last = segments.at(-1);
-    if (last?.mark === mark) last.text += part;
-    else segments.push({ text: part, mark });
+    if (last?.mark === mark) last.text += text;
+    else segments.push({ text, mark });
   }
   return segments;
 }

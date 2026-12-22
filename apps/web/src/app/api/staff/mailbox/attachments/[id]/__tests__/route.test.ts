@@ -117,6 +117,20 @@ describe('Smart-Postfach-Anhang: geprüfter Abruf (R-05)', () => {
     expect(h.record).not.toHaveBeenCalled();
   });
 
+  it('meldet einen gestörten Speicher mit 503 und verständlicher Meldung', async () => {
+    h.send.mockRejectedValueOnce(new Error('connect ECONNREFUSED'));
+
+    const response = await call();
+
+    expect(response.status).toBe(503);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    await expect(response.json()).resolves.toEqual({
+      error: 'storage_unavailable',
+      message: 'Die Datei ist derzeit nicht abrufbar. Bitte versuchen Sie es später erneut.',
+    });
+    expect(h.record).not.toHaveBeenCalled();
+  });
+
   it('liest einen nicht geprüften Anhang nicht aus dem Speicher (404 wie bisher)', async () => {
     h.attachment.mockResolvedValue(null);
 

@@ -5,6 +5,8 @@ import { Upload, X, CheckCircle2, AlertCircle } from 'lucide-react';
 import { useDocumentCommit } from '@/components/use-document-commit';
 import { Modal } from '@/components/ui/modal';
 import { DOCUMENT_CLASSIFICATION_LABELS } from '@/lib/domain-labels';
+import { titleFromFileName } from '@/lib/document-file-name';
+import { fmtBytes } from '@/lib/fmt';
 import { isGobdClassification } from '@taxtronik/storage/tiers';
 
 interface Props {
@@ -87,7 +89,7 @@ export function WorkflowUploadButton({
       const fd = new FormData();
       fd.set('file', job.file);
       fd.set('classification', expectedClassification);
-      fd.set('title', job.file.name.replace(/\.[^.]+$/, ''));
+      fd.set('title', titleFromFileName(job.file));
       fd.set('mimeType', job.file.type || 'application/octet-stream');
       fd.set('clientId', clientId);
       fd.set('workflowItemId', itemId);
@@ -161,10 +163,13 @@ export function WorkflowUploadButton({
         {jobs.length > 0 && (
           <ul className="divide-y divide-border-subtle max-h-60 overflow-y-auto">
             {jobs.map((j) => (
-              <li key={j.id} className="py-2 flex items-center justify-between gap-3 text-xs">
+              <li
+                key={j.id}
+                className="py-2 flex flex-wrap items-center justify-between gap-x-3 text-xs"
+              >
                 <span className="truncate flex-1 text-secondary">
                   {j.file.name}
-                  <span className="text-disabled ml-2">({(j.file.size / 1024).toFixed(0)} KB)</span>
+                  <span className="text-disabled ml-2">({fmtBytes(j.file.size)})</span>
                 </span>
                 <span className="shrink-0">
                   {j.status === 'pending' && <span className="text-disabled">wartet</span>}
@@ -177,14 +182,16 @@ export function WorkflowUploadButton({
                     </span>
                   )}
                   {j.status === 'error' && (
-                    <span
-                      className="inline-flex items-center gap-1 text-red-700 dark:text-red-400"
-                      title={j.error}
-                    >
+                    <span className="inline-flex items-center gap-1 text-red-700 dark:text-red-400">
                       <AlertCircle className="h-3 w-3" /> Fehler
                     </span>
                   )}
                 </span>
+                {j.error && (
+                  <p role="alert" className="w-full mt-1 text-red-700 dark:text-red-400">
+                    {j.error}
+                  </p>
+                )}
               </li>
             ))}
           </ul>

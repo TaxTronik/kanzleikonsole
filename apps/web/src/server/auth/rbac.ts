@@ -7,7 +7,6 @@
 //
 // Konvention:
 //  - `requireStaffSession()` — wirft `UnauthorizedError`, wenn nicht eingeloggt
-//  - `requireStaffAdmin()`   — wirft `ForbiddenError`, wenn nicht ADMIN/PARTNER
 //  - `isStaffAdmin(session)` — Boolean-Check für UI-Filter
 //
 // Server Actions, die per `_prev/formData`-Pattern Ergebnis-Objekte liefern,
@@ -55,7 +54,6 @@ export function isStaffAdmin(session: StaffSession | null | undefined): boolean 
 // (reines Daten-Modul, auch im Client-Bundle/Unit-Test ohne @prisma/client
 // nutzbar). Hier nur re-exportiert, damit bestehende Importpfade stabil bleiben.
 export type { StaffPermissionName } from '@/lib/staff-permissions';
-export { PERMISSION_LABELS } from '@/lib/staff-permissions';
 import type { StaffPermissionName } from '@/lib/staff-permissions';
 
 /**
@@ -77,15 +75,6 @@ export function hasStaffPermission(
 export async function requireStaffSession(): Promise<StaffSession> {
   const session = await staffAuth();
   if (!session?.user) throw new UnauthorizedError();
-  return session;
-}
-
-/**
- * Liefert die aktive StaffSession und prüft ADMIN/PARTNER. Wirft sonst.
- */
-export async function requireStaffAdmin(): Promise<StaffSession> {
-  const session = await requireStaffSession();
-  if (!isStaffAdmin(session)) throw new ForbiddenError();
   return session;
 }
 

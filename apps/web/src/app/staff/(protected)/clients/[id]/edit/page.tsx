@@ -17,6 +17,7 @@ import { requireClientPageAccess } from '@/server/auth/client-page-access';
 import { isStaffAdmin } from '@/server/auth/rbac';
 import { withTenantContext } from '@taxtronik/db';
 import { CustomFieldsForm } from './custom-fields-form';
+import { SavedMessageScope } from '@/components/saved-message';
 import { TaxMasterDataForm } from '@/components/tax-master-data-form';
 import { loadTaxMasterDataTx } from '@/server/tax-master-data/service';
 import { saveTaxMasterDataAction } from './tax-actions';
@@ -30,6 +31,11 @@ import {
 } from './stammdaten-forms';
 import { ProvidedFieldError } from '@/components/form-errors';
 import { CLIENT_KIND_LABELS } from '@/lib/domain-labels';
+import { CLIENT_TEXT_LIMITS } from '@/lib/text-limits';
+import { readOptions } from '@/lib/auswahl-optionen';
+import { formRevision } from '@/server/actions/form-revision';
+import { loadFormerStaffTx } from '@/server/util/former-staff';
+import { adminFields, gwgFields, responsibilityIds } from './stammdaten-stand';
 
 export default async function ClientEditPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -59,9 +65,15 @@ export default async function ClientEditPage({ params }: { params: Promise<{ id:
           where: { clientId: id },
         }),
       ]);
+      const { berufstraegerIds, hauptbearbeiterIds } = responsibilityIds(client.responsibilities);
       return {
         client,
         staff,
+        formerStaff: await loadFormerStaffTx(
+          tx,
+          [...berufstraegerIds, ...hauptbearbeiterIds],
+          staff,
+        ),
         customDefs,
         customValues,
         taxData: await loadTaxMasterDataTx(tx, tenantId, id),
@@ -69,19 +81,16 @@ export default async function ClientEditPage({ params }: { params: Promise<{ id:
     },
   );
   if (!data) notFound();
-  const { client, staff, customDefs, customValues, taxData } = data;
+  const { client, staff, formerStaff, customDefs, customValues, taxData } = data;
   const isAdmin = isStaffAdmin(session);
 
   const customDefsForKind = customDefs.filter(
     (d) => d.appliesTo.length === 0 || d.appliesTo.includes(client.kind),
   );
   const valuesById = new Map(customValues.map((v) => [v.fieldId, v.value]));
-  const berufstraegerIds = new Set(
-    client.responsibilities.filter((r) => r.role === 'BERUFSTRAEGER').map((r) => r.staffId),
-  );
-  const hauptbearbeiterIds = new Set(
-    client.responsibilities.filter((r) => r.role === 'HAUPTBEARBEITER').map((r) => r.staffId),
-  );
+  const assigned = responsibilityIds(client.responsibilities);
+  const berufstraegerIds = new Set(assigned.berufstraegerIds);
+  const hauptbearbeiterIds = new Set(assigned.hauptbearbeiterIds);
 
   return (
     <div className="p-8 pb-16 max-w-4xl">
@@ -93,7 +102,7 @@ export default async function ClientEditPage({ params }: { params: Promise<{ id:
       <p className="text-muted text-sm mb-6">{client.name}</p>
 
       {/* Sektion 1: Verwaltungsdaten (frei änderbar) */}
-      <AdminFieldsForm clientId={client.id}>
+      <AdminFieldsForm clientId={client.id} revision={formRevision(adminFields(client))}>
         <div className="grid grid-cols-2 gap-4">
           <Field label="DATEV-Nr." name="datevNo" defaultValue={client.datevNo ?? ''} />
           <Field label="Addison-Nr." name="addisonNo" defaultValue={client.addisonNo ?? ''} />
@@ -108,6 +117,7 @@ export default async function ClientEditPage({ params }: { params: Promise<{ id:
               Priorität
             </label>
             <select
+              key={client.priority ?? ''}
               id="client-priority"
               name="priority"
               defaultValue={client.priority ?? ''}
@@ -131,7 +141,7 @@ export default async function ClientEditPage({ params }: { params: Promise<{ id:
             name="internalNotes"
             defaultValue={client.internalNotes ?? ''}
             rows={4}
-            maxLength={10_000}
+            maxLength={CLIENT_TEXT_LIMITS.internalNotes}
             className="input w-full font-mono text-sm"
             placeholder="Markdown — Hintergrundinformationen, Hinweise zum Mandanten, persönliche Eigenheiten…"
           />
@@ -174,17 +184,24 @@ export default async function ClientEditPage({ params }: { params: Promise<{ id:
           Die steuerlichen Stammdaten dieses Mandanten wurden anonymisiert.
         </p>
       ) : (
-        <TaxMasterDataForm
-          key={taxData.revision}
-          clientId={client.id}
-          initial={taxData.draft}
-          revision={taxData.revision}
-          action={saveTaxMasterDataAction}
-        />
+        <SavedMessageScope key={client.id}>
+          <TaxMasterDataForm
+            key={taxData.revision}
+            clientId={client.id}
+            initial={taxData.draft}
+            revision={taxData.revision}
+            action={saveTaxMasterDataAction}
+          />
+        </SavedMessageScope>
       )}
 
       {/* Bearbeiter-Zuordnung */}
-      <ResponsibilitiesForm clientId={client.id}>
+      <ResponsibilitiesForm clientId={client.id} revision={formRevision(assigned)}>
+        {formerStaff.length > 0 && (
+          <p className="mb-3 text-sm text-amber-700">
+            {`Bisher zuständig, nicht mehr wählbar: ${formerStaff.map((s) => s.fullName).join(', ')}. Speichern entfernt diese Zuordnung.`}
+          </p>
+        )}
         {Array.from(berufstraegerIds).some(
           (assignedId) =>
             !staff.some((person) => person.id === assignedId && person.isProfessional),
@@ -250,9 +267,7 @@ export default async function ClientEditPage({ params }: { params: Promise<{ id:
               type: d.type as
                 'TEXT' | 'TEXTAREA' | 'NUMBER' | 'MONEY' | 'DATE' | 'SELECT' | 'CHECKBOX' | 'URL',
               helpText: d.helpText,
-              options: Array.isArray(d.options)
-                ? (d.options as Array<{ value: string; label: string }>)
-                : null,
+              options: readOptions(d.options),
             }))}
             initialValues={Object.fromEntries(
               customDefsForKind.map((d) => [d.id, valuesById.get(d.id) ?? null]),
@@ -262,7 +277,7 @@ export default async function ClientEditPage({ params }: { params: Promise<{ id:
       )}
 
       {/* Sektion 2: GwG-relevante Daten */}
-      <GwgFieldsForm clientId={client.id}>
+      <GwgFieldsForm clientId={client.id} revision={formRevision(gwgFields(client))}>
         <div className="flex items-start gap-3 mb-4">
           <AlertTriangle className="h-5 w-5 text-amber-600 mt-0.5 shrink-0" />
           <div>
@@ -281,6 +296,7 @@ export default async function ClientEditPage({ params }: { params: Promise<{ id:
               Rechtsform
             </label>
             <select
+              key={client.kind}
               id="client-kind"
               name="kind"
               defaultValue={client.kind}
@@ -298,7 +314,7 @@ export default async function ClientEditPage({ params }: { params: Promise<{ id:
           <Field label="Straße" name="street" defaultValue={client.street ?? ''} colspan={2} />
           <Field label="PLZ" name="postalCode" defaultValue={client.postalCode ?? ''} />
           <Field label="Ort" name="city" defaultValue={client.city ?? ''} />
-          <Field label="Land (ISO 2)" name="countryIso" defaultValue={client.countryIso ?? 'DE'} />
+          <Field label="Land (ISO 2)" name="countryIso" defaultValue={client.countryIso ?? ''} />
         </div>
       </GwgFieldsForm>
 

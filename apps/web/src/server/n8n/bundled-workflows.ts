@@ -91,7 +91,7 @@ export const BUNDLED_N8N_WORKFLOWS: readonly BundledN8nWorkflow[] = [
   },
   {
     templateId: 'taxtronik.request-reminder',
-    version: 1,
+    version: 2,
     name: '01 — Request Reminder (täglich)',
     description: 'Ruft fällige Mandantenanfragen ab und stößt eine Erinnerung an.',
     events: [],
@@ -102,7 +102,7 @@ export const BUNDLED_N8N_WORKFLOWS: readonly BundledN8nWorkflow[] = [
   },
   {
     templateId: 'taxtronik.gwg-expiry-check',
-    version: 1,
+    version: 2,
     name: '02 — GwG-Ablauf-Warnung (täglich)',
     description: 'Prüft tenantgebunden ablaufende GwG-Identifizierungen.',
     events: [],
@@ -184,6 +184,35 @@ export function materializeBundledN8nWorkflow(
   }) as Record<string, unknown>;
 }
 
+type JsonObject = Record<string, unknown>;
+
+function isJsonObject(value: unknown): value is JsonObject {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Trägt das Credential unter `slot` in alle Nodes ein, die `applies` auswählt. */
+function bindCredential(
+  workflow: JsonObject,
+  credential: N8nCredentialBinding | null,
+  slot: string,
+  applies: (node: JsonObject, parameters: JsonObject, bound: JsonObject) => boolean,
+): JsonObject {
+  const nodes = workflow['nodes'];
+  if (!credential || !Array.isArray(nodes)) return workflow;
+  return {
+    ...workflow,
+    nodes: nodes.map((node: unknown) => {
+      if (!isJsonObject(node) || !isJsonObject(node['parameters'])) return node;
+      const bound = isJsonObject(node['credentials']) ? node['credentials'] : {};
+      if (!applies(node, node['parameters'], bound)) return node;
+      return {
+        ...node,
+        credentials: { ...bound, [slot]: { id: credential.id, name: credential.name } },
+      };
+    }),
+  };
+}
+
 /**
  * Bindet das automatisch angelegte Header-Auth-Credential ausschließlich an
  * passende HTTP-Request-Nodes. Andere Credentials (SMTP, HMAC, Anbieter) sind
@@ -193,36 +222,14 @@ export function bindN8nHeaderCredential(
   workflow: Record<string, unknown>,
   credential: N8nCredentialBinding | null,
 ): Record<string, unknown> {
-  if (!credential) return workflow;
-  const rawNodes = workflow['nodes'];
-  if (!Array.isArray(rawNodes)) return workflow;
-  return {
-    ...workflow,
-    nodes: rawNodes.map((rawNode) => {
-      if (!rawNode || typeof rawNode !== 'object' || Array.isArray(rawNode)) return rawNode;
-      const node = rawNode as Record<string, unknown>;
-      const parameters = node['parameters'];
-      if (!parameters || typeof parameters !== 'object' || Array.isArray(parameters)) return node;
-      const params = parameters as Record<string, unknown>;
-      if (
-        params['authentication'] !== 'genericCredentialType' ||
-        params['genericAuthType'] !== 'httpHeaderAuth'
-      ) {
-        return node;
-      }
-      const existing =
-        node['credentials'] && typeof node['credentials'] === 'object'
-          ? (node['credentials'] as Record<string, unknown>)
-          : {};
-      return {
-        ...node,
-        credentials: {
-          ...existing,
-          httpHeaderAuth: { id: credential.id, name: credential.name },
-        },
-      };
-    }),
-  };
+  return bindCredential(
+    workflow,
+    credential,
+    'httpHeaderAuth',
+    (_node, parameters) =>
+      parameters['authentication'] === 'genericCredentialType' &&
+      parameters['genericAuthType'] === 'httpHeaderAuth',
+  );
 }
 
 /**
@@ -234,29 +241,15 @@ export function bindN8nSigningCredential(
   workflow: Record<string, unknown>,
   credential: N8nCredentialBinding | null,
 ): Record<string, unknown> {
-  if (!credential) return workflow;
-  const rawNodes = workflow['nodes'];
-  if (!Array.isArray(rawNodes)) return workflow;
-  return {
-    ...workflow,
-    nodes: rawNodes.map((rawNode) => {
-      if (!rawNode || typeof rawNode !== 'object' || Array.isArray(rawNode)) return rawNode;
-      const node = rawNode as Record<string, unknown>;
-      const parameters = node['parameters'];
-      if (node['type'] !== 'n8n-nodes-base.crypto') return node;
-      if (!parameters || typeof parameters !== 'object' || Array.isArray(parameters)) return node;
-      if ((parameters as Record<string, unknown>)['action'] !== 'hmac') return node;
-      const existing =
-        node['credentials'] && typeof node['credentials'] === 'object'
-          ? (node['credentials'] as Record<string, unknown>)
-          : {};
-      if (existing['crypto']) return node;
-      return {
-        ...node,
-        credentials: { ...existing, crypto: { id: credential.id, name: credential.name } },
-      };
-    }),
-  };
+  return bindCredential(
+    workflow,
+    credential,
+    'crypto',
+    (node, parameters, bound) =>
+      node['type'] === 'n8n-nodes-base.crypto' &&
+      parameters['action'] === 'hmac' &&
+      !bound['crypto'],
+  );
 }
 
 /** Enthält die Vorlage Crypto-Nodes, die das Signatur-Credential brauchen? */

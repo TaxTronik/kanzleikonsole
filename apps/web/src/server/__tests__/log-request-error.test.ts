@@ -3,7 +3,12 @@
 import { Writable } from 'node:stream';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const h = vi.hoisted(() => ({ lines: [] as Array<Record<string, unknown>> }));
+const h = vi.hoisted(() => {
+  // Wie der Next-Server, damit der Request-Store ein echter AsyncLocalStorage ist.
+  const { AsyncLocalStorage } = process.getBuiltinModule('node:async_hooks');
+  (globalThis as { AsyncLocalStorage?: unknown }).AsyncLocalStorage = AsyncLocalStorage;
+  return { lines: [] as Array<Record<string, unknown>> };
+});
 
 vi.mock('@taxtronik/config', () => ({ env: { NODE_ENV: 'production', LOG_LEVEL: 'info' } }));
 vi.mock('../logger', async (importOriginal) => {
@@ -19,8 +24,8 @@ vi.mock('../logger', async (importOriginal) => {
   return { ...actual, log: actual.createLogger(stream) };
 });
 
-import { runWithRequestId } from '../log-context';
 import { logRequestError } from '../log-request-error';
+import { runInNextRequest } from './next-request-store';
 
 const REQUEST_ID = '3f2b8c1e-5d4a-4e6f-9a7b-1c2d3e4f5a6b';
 const context = {
@@ -43,7 +48,9 @@ describe('F-06 logRequestError', () => {
   it('loggt Routenmuster, Fehler und die Request-ID des laufenden Requests', () => {
     const error = Object.assign(new Error('kaputt'), { digest: '12345' });
 
-    runWithRequestId(REQUEST_ID, () => logRequestError(error, request(), context));
+    runInNextRequest({ 'x-request-id': REQUEST_ID }, () =>
+      logRequestError(error, request(), context),
+    );
 
     expect(h.lines).toHaveLength(1);
     expect(h.lines[0]).toMatchObject({

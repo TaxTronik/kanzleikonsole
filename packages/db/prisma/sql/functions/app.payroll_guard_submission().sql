@@ -16,6 +16,9 @@ BEGIN
   IF NEW.audience='STAFF' AND i.status='REVIEWED' THEN
    IF NEW.revision<>i.revision THEN RAISE EXCEPTION 'Reviewed payroll revision changed'; END IF;
    IF TG_OP='UPDATE' AND NOT EXISTS(SELECT 1 FROM public.payroll_export e WHERE e.attachment_id=NEW.id AND e.intake_id=i.id AND e.revision=i.revision AND e.kind IN ('PDF','ZIP') AND e.status='PENDING') THEN RAISE EXCEPTION 'Reviewed upload requires a bound export'; END IF;
+  ELSIF TG_OP='UPDATE' AND NEW.audience='STAFF' AND i.status='SUBMITTED'
+    AND NOT EXISTS(SELECT 1 FROM public.payroll_export e WHERE e.attachment_id=NEW.id) THEN
+   NULL; -- begonnene Kanzleianlage: abschließen, bevor die Prüfung abgeschlossen wird
   ELSE
    IF i.status NOT IN ('DRAFT','RETURNED') OR i.expires_at<=CURRENT_TIMESTAMP
      OR (NEW.audience='EMPLOYER' AND i.employer_confirmed_at IS NOT NULL)

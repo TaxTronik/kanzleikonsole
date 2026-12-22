@@ -1,6 +1,7 @@
 import type { Client, GwgCheck, GwgRepresentative } from '@prisma/client';
 import { fmtDateShort, fmtDateTimeShort } from '@/lib/fmt';
 import { gwgLegalEntityRevision } from '@/server/gwg/revisions';
+import { SavedMessageScope } from '@/components/saved-message';
 import { LegalEntityDetailsForm } from './legal-entity-details-form';
 import {
   changeScopeLabels,
@@ -125,30 +126,32 @@ export function GwgMasterData({
             Stammdaten bearbeiten
           </summary>
           <div className="border-t border-default p-4">
-            <LegalEntityDetailsForm
-              key={gwgLegalEntityRevision(check)}
-              checkId={check.id}
-              clientId={client.id}
-              current={{
-                legalForm: check.legalForm,
-                registerNumber: check.registerNumber,
-                registerAuthority: check.registerAuthority,
-                noRegisterEntry: check.noRegisterEntry,
-                representatives: check.representatives.map((representative) => ({
-                  id: representative.id,
-                  fullName: representative.fullName,
-                  position: representative.position,
-                  linkedBeneficialOwnerId: representative.linkedBeneficialOwnerId,
-                })),
-                ownershipStructureNotes: check.ownershipStructureNotes,
-              }}
-              currentRevision={gwgLegalEntityRevision(check)}
-              disabled={
-                check.status === 'VERIFIED' ||
-                check.status === 'REJECTED' ||
-                check.status === 'EXPIRED'
-              }
-            />
+            <SavedMessageScope key={check.id}>
+              <LegalEntityDetailsForm
+                key={gwgLegalEntityRevision(check)}
+                checkId={check.id}
+                clientId={client.id}
+                current={{
+                  legalForm: check.legalForm,
+                  registerNumber: check.registerNumber,
+                  registerAuthority: check.registerAuthority,
+                  noRegisterEntry: check.noRegisterEntry,
+                  representatives: check.representatives.map((representative) => ({
+                    id: representative.id,
+                    fullName: representative.fullName,
+                    position: representative.position,
+                    linkedBeneficialOwnerId: representative.linkedBeneficialOwnerId,
+                  })),
+                  ownershipStructureNotes: check.ownershipStructureNotes,
+                }}
+                currentRevision={gwgLegalEntityRevision(check)}
+                disabled={
+                  check.status === 'VERIFIED' ||
+                  check.status === 'REJECTED' ||
+                  check.status === 'EXPIRED'
+                }
+              />
+            </SavedMessageScope>
           </div>
         </details>
       )}

@@ -16,12 +16,7 @@ vi.mock('@/server/auth/rbac', () => ({ assertClientAccessTx: access.assertClient
 import { ActionError } from '@/server/actions/action-error';
 import { toActionError } from '@/server/actions/to-action-error';
 import type { StaffSession } from '@/server/auth/staff';
-import {
-  assertGwgEditable,
-  claimCheckMutation,
-  confirmUnchangedCheck,
-  gwgCheckActionError,
-} from '../check-mutation';
+import { assertGwgEditable, claimCheckMutation, gwgCheckActionError } from '../check-mutation';
 import { withEditableGwgCheckTx } from '../editable-check';
 
 const NOT_EDITABLE =
@@ -62,10 +57,6 @@ describe('Web-Adapter check-mutation', () => {
     );
     expect(claim).toBeInstanceOf(ActionError);
     expect(toActionError(claim)).toEqual({ ok: false, error: STATUS_CHANGED });
-    const unchanged = await rejection(
-      confirmUnchangedCheck(fakeTx(null), { checkId: 'c', clientId: 'k', expectedStatus: 'DRAFT' }),
-    );
-    expect(unchanged).toEqual(new ActionError(STATUS_CHANGED));
   });
 
   it('lässt andere Fehler unverändert durch', () => {

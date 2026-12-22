@@ -3,12 +3,14 @@ import { requireStaffPage } from '@/server/auth/staff-page';
 import { withTenantContext } from '@taxtronik/db';
 import { requireModulePage } from '@/server/settings/module-page';
 import { accessibleClientsWhereFor } from '@/server/auth/rbac';
-import { ExpansionForm } from '@/components/expansion-form';
+import { clientAccessFilter } from '@/server/auth/client-access-filter';
+import { ActionForm } from '@/components/action-form';
 import {
   inviteNoticeDecisionAction,
   configureFeedbackAction,
   reviewInteractionAction,
 } from './actions';
+import { SourceContactFields } from './source-contact-fields';
 import { fmtDateTimeShort } from '@/lib/fmt';
 import { feedbackMonthlyTrend, feedbackMonthWindow } from '@/server/workflows/dashboard-policy';
 
@@ -20,21 +22,13 @@ export default async function InteractionsPage() {
   const trendNow = new Date();
   const trendWindow = feedbackMonthWindow(trendNow);
   const data = await withTenantContext(ctx, async (tx) => {
-    const clients = await tx.client.findMany({
-      where: await accessibleClientsWhereFor(tx, session),
-      select: { id: true, name: true },
-    });
-    const clientIds = clients.map((c) => c.id);
-    const contacts = await tx.clientContact.findMany({
-      where: { clientId: { in: clientIds }, active: true },
-      select: { id: true, fullName: true, clientId: true },
-      orderBy: { fullName: 'asc' },
-    });
+    const access = clientAccessFilter(await accessibleClientsWhereFor(tx, session));
+    const client = { select: { name: true } } as const;
     const notices =
       modules.noticeDecisions && modules.taxNotices
         ? await tx.taxNotice.findMany({
-            where: { clientId: { in: clientIds }, status: 'GEPRUEFT' },
-            select: { id: true, kind: true, period: true, clientId: true },
+            where: { ...access, status: 'GEPRUEFT' },
+            select: { id: true, kind: true, period: true, client },
             orderBy: { createdAt: 'desc' },
             take: 200,
           })
@@ -42,18 +36,15 @@ export default async function InteractionsPage() {
     const workflows =
       modules.feedbackSurveys && modules.workflows
         ? await tx.workflowInstance.findMany({
-            where: {
-              clientId: { in: clientIds },
-              status: { in: ['ACTIVE', 'PAUSED', 'COMPLETED'] },
-            },
-            select: { id: true, name: true, status: true, clientId: true, feedbackContactId: true },
+            where: { ...access, status: { in: ['ACTIVE', 'PAUSED', 'COMPLETED'] } },
+            select: { id: true, name: true, status: true, client, feedbackContactId: true },
             orderBy: { startedAt: 'desc' },
             take: 200,
           })
         : [];
     const rows = await tx.clientInteraction.findMany({
       where: {
-        clientId: { in: clientIds },
+        ...access,
         kind: {
           in: [
             ...(modules.noticeDecisions ? ['NOTICE'] : []),
@@ -61,13 +52,14 @@ export default async function InteractionsPage() {
           ],
         },
       },
+      include: { client, contact: { select: { fullName: true, active: true } } },
       orderBy: { createdAt: 'desc' },
       take: 200,
     });
     const trendRows = modules.feedbackSurveys
       ? await tx.clientInteraction.findMany({
           where: {
-            clientId: { in: clientIds },
+            ...access,
             kind: 'FEEDBACK',
             createdAt: { gte: trendWindow.start, lte: trendNow },
           },
@@ -76,17 +68,9 @@ export default async function InteractionsPage() {
           take: 5001,
         })
       : [];
-    return { clients, contacts, notices, workflows, rows, trendRows };
+    return { notices, workflows, rows, trendRows };
   });
-  // Map statt clients.find je Option/Zeile (vorher O(Zeilen × Mandanten)).
-  const clientNames = new Map(data.clients.map((c) => [c.id, c.name]));
-  const clientName = (id: string) => clientNames.get(id) ?? 'Mandant';
   const trend = feedbackMonthlyTrend(data.trendRows.slice(0, 5000), trendNow);
-  const contactOptions = data.contacts.map((c) => (
-    <option key={c.id} value={c.id}>
-      {clientName(c.clientId)}: {c.fullName}
-    </option>
-  ));
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-6xl space-y-6">
       <header className="space-y-1">
@@ -94,34 +78,30 @@ export default async function InteractionsPage() {
         <p className="text-sm text-muted">Bescheidentscheidungen und Feedback von Mandanten.</p>
       </header>
       <p className="text-sm text-muted">
-        Antwort, Kanzleiprüfung und fachliche Fristerledigung bleiben getrennt. Anfragen werden im
-        Portal bereitgestellt; kein zusätzlicher E-Mail-Versand.
+        Antwort, Kanzleiprüfung und fachliche Fristerledigung bleiben getrennt. Zu einer
+        Bescheidanfrage erhält der Mandant dieselbe E-Mail wie zu jeder Anforderung. Feedback wird
+        nur im Portal angefragt, ohne E-Mail.
       </p>
       {modules.noticeDecisions && modules.taxNotices && (
         <details className="card p-5">
           <summary className="font-semibold">Bescheidentscheidung anfragen</summary>
-          <ExpansionForm
-            action={inviteNoticeDecisionAction}
-            label="Persönliche Anfrage im Portal bereitstellen"
+          <ActionForm
+            dataAction={inviteNoticeDecisionAction}
+            submitLabel="Persönliche Anfrage im Portal bereitstellen"
+            successMessage="Gespeichert."
+            refreshOnSuccess
+            className="space-y-3"
           >
-            <label className="block">
-              Geprüfter Bescheid
-              <select className="input" required name="noticeId">
-                <option value="">Bitte wählen</option>
-                {data.notices.map((n) => (
-                  <option key={n.id} value={n.id}>
-                    {clientName(n.clientId)}: {n.kind} {n.period}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="block">
-              Antwortberechtigter Kontakt
-              <select className="input" required name="contactId">
-                <option value="">Bitte wählen</option>
-                {contactOptions}
-              </select>
-            </label>
+            <SourceContactFields
+              source="notice"
+              name="noticeId"
+              label="Geprüfter Bescheid"
+              contactLabel="Antwortberechtigter Kontakt"
+              options={data.notices.map((n) => ({
+                id: n.id,
+                label: `${n.client.name}: ${n.kind} ${n.period}`,
+              }))}
+            />
             <label className="block">
               Mandantensichtbare Abweichungsanalyse / Erläuterung
               <textarea
@@ -136,7 +116,7 @@ export default async function InteractionsPage() {
               Antworttermin (Berlin, spätestens am Fristende)
               <input className="input" name="due" type="datetime-local" required />
             </label>
-          </ExpansionForm>
+          </ActionForm>
         </details>
       )}
       {modules.feedbackSurveys && modules.workflows && (
@@ -147,27 +127,24 @@ export default async function InteractionsPage() {
             werden sofort angefragt. Mindestens 90 Tage Abstand pro Mandant, eine Anfrage pro
             Workflow und keine automatischen Mahnungen.
           </p>
-          <ExpansionForm action={configureFeedbackAction} label="Feedback einrichten / anfragen">
-            <label className="block">
-              Workflow
-              <select required className="input" name="instanceId">
-                <option value="">Bitte wählen</option>
-                {data.workflows.map((w) => (
-                  <option key={w.id} value={w.id}>
-                    {clientName(w.clientId)}: {w.name} ({w.status}
-                    {w.feedbackContactId ? ', Feedback eingerichtet' : ''})
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="block">
-              Kontakt
-              <select className="input" required name="contactId">
-                <option value="">Bitte wählen</option>
-                {contactOptions}
-              </select>
-            </label>
-          </ExpansionForm>
+          <ActionForm
+            dataAction={configureFeedbackAction}
+            submitLabel="Feedback einrichten / anfragen"
+            successMessage="Gespeichert."
+            refreshOnSuccess
+            className="space-y-3"
+          >
+            <SourceContactFields
+              source="workflow"
+              name="instanceId"
+              label="Workflow"
+              contactLabel="Kontakt"
+              options={data.workflows.map((w) => ({
+                id: w.id,
+                label: `${w.client.name}: ${w.name} (${w.status}${w.feedbackContactId ? ', Feedback eingerichtet' : ''})`,
+              }))}
+            />
+          </ActionForm>
         </details>
       )}
       {modules.feedbackSurveys && (
@@ -240,7 +217,7 @@ export default async function InteractionsPage() {
           <article key={r.id} className="card p-5">
             <div className="flex justify-between gap-3">
               <h2 className="font-semibold">
-                {clientName(r.clientId)} ·{' '}
+                {r.client.name} ·{' '}
                 {r.kind === 'NOTICE' ? 'Bescheidentscheidung' : 'Service-Feedback'}
               </h2>
               <span>
@@ -256,9 +233,8 @@ export default async function InteractionsPage() {
               </span>
             </div>
             <p className="text-sm text-muted">
-              {data.contacts.find((c) => c.id === r.contactId)?.fullName ?? 'Historischer Kontakt'}{' '}
-              · angefragt {fmtDateTimeShort(r.createdAt)} · Antworttermin{' '}
-              {fmtDateTimeShort(r.expiresAt)}
+              {r.contact.active ? r.contact.fullName : 'Historischer Kontakt'} · angefragt{' '}
+              {fmtDateTimeShort(r.createdAt)} · Antworttermin {fmtDateTimeShort(r.expiresAt)}
             </p>
             {r.response && (
               <p className="mt-2">
@@ -275,17 +251,26 @@ export default async function InteractionsPage() {
               Zugehörige Anforderung
             </Link>
             {r.status === 'OPEN' ? (
-              <ExpansionForm action={reviewInteractionAction} label="Anfrage zurückziehen">
-                <input type="hidden" name="id" value={r.id} />
-                <input type="hidden" name="revoke" value="1" />
-              </ExpansionForm>
-            ) : r.status === 'RESPONDED' && !r.reviewedAt ? (
-              <ExpansionForm
-                action={reviewInteractionAction}
-                label="Rückmeldung geprüft (keine Fristerledigung)"
+              <ActionForm
+                dataAction={reviewInteractionAction}
+                submitLabel="Anfrage zurückziehen"
+                successMessage="Gespeichert."
+                refreshOnSuccess
+                className="space-y-3"
               >
                 <input type="hidden" name="id" value={r.id} />
-              </ExpansionForm>
+                <input type="hidden" name="revoke" value="1" />
+              </ActionForm>
+            ) : r.status === 'RESPONDED' && !r.reviewedAt ? (
+              <ActionForm
+                dataAction={reviewInteractionAction}
+                submitLabel="Rückmeldung geprüft (keine Fristerledigung)"
+                successMessage="Gespeichert."
+                refreshOnSuccess
+                className="space-y-3"
+              >
+                <input type="hidden" name="id" value={r.id} />
+              </ActionForm>
             ) : null}
           </article>
         ))}

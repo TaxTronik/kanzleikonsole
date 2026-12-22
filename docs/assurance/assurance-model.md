@@ -114,7 +114,9 @@ zu `isStaffAdmin(session)`. AST-Guard (`server-action-authz.test.ts`)
 **Guard-Skripte (CI-Job `quality`, keine lokalen Hooks):**
 `check-no-focused-tests`, `check-paranoid-e2e`,
 `check-ci-images-pinned`, `check-ci-actions-pinned`, `check-no-real-datev`,
-`check-no-eric-spec`, `check-docker-bases-pinned`.
+`check-no-eric-spec`, `check-docker-bases-pinned`. `pnpm guard:selbsttest` prüft die
+Pin- und Lieferketten-Guards mit Gegenproben und meldet Testdateien unter
+`scripts/`, die kein CI-Job aufruft.
 
 ## 6. Evidence / Audit Guaranties
 

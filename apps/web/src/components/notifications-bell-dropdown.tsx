@@ -11,6 +11,7 @@ import { useEffect, useState, type CSSProperties, type RefObject } from 'react';
 import Link from 'next/link';
 import { CheckCheck, X } from 'lucide-react';
 import { fmtDateTimeShort } from '@/lib/fmt';
+import { unreadLabel } from '@/lib/notification-feed';
 import { relativeTime, type NotificationItem } from './notifications-bell-model';
 
 export function useNotificationsDropdown({
@@ -114,7 +115,9 @@ export function NotificationsDropdown({
       <div className="px-4 py-3 border-b border-default flex flex-wrap items-center justify-between gap-2">
         <h3 id={`${panelId}-heading`} className="text-sm font-medium text-primary">
           Benachrichtigungen
-          {unread > 0 && <span className="ml-2 text-xs text-muted">({unread} neu)</span>}
+          {unread > 0 && (
+            <span className="ml-2 text-xs text-muted">({unreadLabel(unread)} neu)</span>
+          )}
         </h3>
         {unread > 0 && (
           <button

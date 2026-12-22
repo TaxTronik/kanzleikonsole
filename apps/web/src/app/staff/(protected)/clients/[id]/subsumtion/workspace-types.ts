@@ -10,7 +10,10 @@ export interface SubsumtionWorkspaceProps {
   researchRequests?: ResearchRequestDTO[];
   /** Server-gerenderter Inhalt des „Aufgaben"-Tabs (Workflows dieses Sachverhalts). */
   aufgaben?: ReactNode;
-  /** Server-gerenderter Inhalt des „Aktenregal"-Tabs (Dokumente dieses Sachverhalts). */
+  /**
+   * Server-gerenderter Inhalt des „Aktenregal"-Tabs (Dokumente dieses Sachverhalts).
+   * Fehlt er (vertrauliche Analyse ohne volle Stufe), entfällt auch der Tab.
+   */
   aktenregal?: ReactNode;
   engineConfigured: boolean;
   floatingToolbarDefault?: boolean;

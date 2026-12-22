@@ -1,6 +1,6 @@
 // =============================================================================
 // Unit-Tests: materializeTenantTaxDeadlines (gemeinsamer Kern Web/Worker).
-// Fachkatalog: TAX-DEADLINE-AUTOREQUEST-001
+// Fachkatalog: TAX-DEADLINE-AUTOREQUEST-001, CLIENT-MANDATE-LIFECYCLE-001
 //
 // DB + Evidence kommen per Dependency-Injection — die Tests injizieren einen
 // Fake-Client (vi.fn pro Query) und einen separaten Fake-Tx für runAtomic,
@@ -8,7 +8,8 @@
 // in DERSELBEN Transaktion laufen. Abgedeckt:
 //   - Upsert: EIN createMany(skipDuplicates) über den Unique-Key (P-4 —
 //     vorher findUnique+create pro Kandidat), Duplikate zählen nicht
-//   - Mandant ohne allowActive (GwG) wird übersprungen
+//   - Mandant ohne allowActive (GwG), mit beendetem Mandat oder anonymisiert
+//     wird übersprungen
 //   - Zweistufige Auto-Anforderung: (3a) Vorwarnung genau einmal an
 //     HAUPTBEARBEITER (Fallback ADMIN/PARTNER), (3b) Versand erst nach
 //     mindestens einem vollen Tageslauf Stopp-Fenster; Stopp blockt
@@ -27,6 +28,9 @@ const STAFF = 'staff-system-1';
 // Dienstag, kein Feiertag — Folgetag (10.06.2026, Mittwoch) ebenfalls Werktag.
 const NOW = new Date('2026-06-09T10:00:00.000Z');
 const TODAY = new Date(Date.UTC(2026, 5, 9));
+// Nach dem Mandatsende entsteht nichts Neues; dieselben Tore in Read und Claims.
+const MANDAT_LAEUFT = { allowActive: true, mandateEndedAt: null, anonymizedAt: null };
+const laufendesMandat = () => ({ id: 'client-1', ...MANDAT_LAEUFT });
 
 interface HarnessOptions {
   configs?: unknown[];
@@ -121,7 +125,7 @@ function ustaMonthlyConfig(overrides: Record<string, unknown> = {}) {
     autoRequest: true,
     reminderDaysBefore: 10,
     staffLeadDays: 3,
-    client: { id: 'client-1', allowActive: true },
+    client: laufendesMandat(),
     ...overrides,
   };
 }
@@ -195,8 +199,12 @@ describe('Upsert — Termine aus aktiven Configs', () => {
     expect(stats.deadlinesCreated).toBe(0);
   });
 
-  it('überspringt Mandanten ohne allowActive (GwG-Sperre)', async () => {
-    const cfg = ustaMonthlyConfig({ client: { id: 'client-1', allowActive: false } });
+  it.each([
+    ['ohne allowActive (GwG-Sperre)', { allowActive: false }],
+    ['nach dem Mandatsende', { mandateEndedAt: new Date('2026-05-31T00:00:00.000Z') }],
+    ['nach der Anonymisierung', { anonymizedAt: new Date('2026-05-31T00:00:00.000Z') }],
+  ])('überspringt Mandanten %s', async (_fall, client) => {
+    const cfg = ustaMonthlyConfig({ client: { ...laufendesMandat(), ...client } });
     const { db, deps } = makeHarness({ configs: [cfg] });
 
     const stats = await materializeTenantTaxDeadlines(deps, {
@@ -227,7 +235,11 @@ describe('P-14: mandantenbezogener Lauf (Speichern eines Zeitplans)', () => {
     expect(tx.$executeRaw).toHaveBeenCalledBefore(db.taxScheduleConfig.findMany);
     expect(db.taxScheduleConfig.findMany).toHaveBeenCalledWith({
       where: { tenantId: TENANT, active: true, clientId: 'client-1' },
-      include: { client: { select: { id: true, allowActive: true } } },
+      include: {
+        client: {
+          select: { id: true, allowActive: true, mandateEndedAt: true, anonymizedAt: true },
+        },
+      },
     });
     expect(db.taxDeadline.createMany).toHaveBeenCalledWith({
       data: [
@@ -301,7 +313,7 @@ describe('Auto-Anforderung (3b) — Versand atomar', () => {
         requestId: null,
         autoRequestSuppressedAt: null,
         config: { active: true, autoRequest: true },
-        client: { allowActive: true },
+        client: MANDAT_LAEUFT,
         dueDate: { gte: TODAY, lte: TODAY },
       },
       include: {
@@ -342,6 +354,7 @@ describe('Auto-Anforderung (3b) — Versand atomar', () => {
         id: 'dl-1',
         tenantId: TENANT,
         status: 'PLANNED',
+        dueDate: new Date(Date.UTC(2026, 5, 20)),
         requestId: null,
         autoRequestSuppressedAt: null,
         autoRequestClaimedAt: null,
@@ -351,7 +364,7 @@ describe('Auto-Anforderung (3b) — Versand atomar', () => {
           reminderDaysBefore: 14,
           staffLeadDays: 0,
         },
-        client: { allowActive: true },
+        client: MANDAT_LAEUFT,
       },
       data: { autoRequestClaimedAt: expect.any(Date) },
     });
@@ -383,7 +396,7 @@ describe('Auto-Anforderung (3b) — Versand atomar', () => {
     const cfg = ustaMonthlyConfig({
       reminderDaysBefore: 14,
       staffLeadDays: 3,
-      client: { id: 'client-1', allowActive: false },
+      client: { ...laufendesMandat(), allowActive: false },
     });
     const { db, deps } = makeHarness({ configs: [cfg] });
 
@@ -551,6 +564,58 @@ describe('Auto-Anforderung (3b) — Versand atomar', () => {
   });
 });
 
+describe('Fehler eines Termins hält die übrigen nicht auf (Worker)', () => {
+  function zweiTermine() {
+    const harness = makeHarness({
+      upcoming: [
+        { ...upcomingDeadline(14), id: 'dl-defekt' },
+        { ...upcomingDeadline(14), id: 'dl-gesund' },
+      ],
+      overdueCount: 2,
+    });
+    harness.tx.request.create
+      .mockRejectedValueOnce(new Error('connection terminated'))
+      .mockResolvedValueOnce({ id: 'req-gesund' });
+    return harness;
+  }
+
+  it('meldet den Fehler, fordert den gesunden Termin an und markiert Überfälliges', async () => {
+    const { db, deps, recordEvidence } = zweiTermine();
+    const reportDeadlineFailure = vi.fn();
+
+    const stats = await materializeTenantTaxDeadlines(
+      { ...deps, reportDeadlineFailure },
+      { tenantId: TENANT, systemStaffId: STAFF, now: NOW },
+    );
+
+    expect(reportDeadlineFailure).toHaveBeenCalledExactlyOnceWith({
+      tenantId: TENANT,
+      deadlineId: 'dl-defekt',
+      error: expect.objectContaining({ message: 'connection terminated' }),
+    });
+    expect(recordEvidence).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      expect.objectContaining({ resourceId: 'dl-gesund' }),
+    );
+    expect(db.taxDeadline.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { status: 'OVERDUE' } }),
+    );
+    expect(stats).toMatchObject({ requestsCreated: 1, markedOverdue: 2 });
+  });
+
+  it('ohne Meldeweg (eine gemeinsame Transaktion im Web) bricht der Lauf ab', async () => {
+    const { db, deps } = zweiTermine();
+
+    await expect(
+      materializeTenantTaxDeadlines(deps, { tenantId: TENANT, systemStaffId: STAFF, now: NOW }),
+    ).rejects.toThrow('connection terminated');
+
+    expect(db.taxDeadline.updateMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({ data: { status: 'OVERDUE' } }),
+    );
+  });
+});
+
 describe('Vorwarnung (3a) — interne Benachrichtigung vor dem Versand', () => {
   it('warnt genau einmal, setzt staffNotifiedAt und versendet NICHT im selben Lauf', async () => {
     // sendFrom = 10.06. (> heute), warnFrom = 07.06. (≤ heute) → nur warnen.
@@ -570,6 +635,7 @@ describe('Vorwarnung (3a) — interne Benachrichtigung vor dem Versand', () => {
         id: 'dl-1',
         tenantId: TENANT,
         status: 'PLANNED',
+        dueDate: new Date(Date.UTC(2026, 5, 20)),
         requestId: null,
         staffNotifiedAt: null,
         autoRequestSuppressedAt: null,
@@ -579,7 +645,7 @@ describe('Vorwarnung (3a) — interne Benachrichtigung vor dem Versand', () => {
           reminderDaysBefore: 10,
           staffLeadDays: 3,
         },
-        client: { allowActive: true },
+        client: MANDAT_LAEUFT,
       },
       data: { staffNotifiedAt: NOW },
     });
@@ -859,5 +925,36 @@ describe('OVERDUE — § 108 (1) AO Tagesgrenze', () => {
     // Jetzt liegt die Grenze HINTER dem 10.06. — dueDate 10.06. < 11.06. ✓
     expect(arg.where.dueDate.lt).toEqual(new Date(Date.UTC(2026, 5, 11)));
     expect(arg.where.dueDate.lt.getTime()).toBeGreaterThan(Date.UTC(2026, 5, 10));
+  });
+
+  it.each([
+    // Winterzeit, 23:30 UTC: in Berlin bereits der Folgetag.
+    ['2027-03-10T22:59:59.000Z', '2027-03-10'],
+    ['2027-03-10T23:30:00.000Z', '2027-03-11'],
+    // Beginn der Sommerzeit am 28.03.2027: Der Tag endet schon um 22:00 UTC.
+    ['2027-03-27T23:30:00.000Z', '2027-03-28'],
+    ['2027-03-28T21:59:59.000Z', '2027-03-28'],
+    ['2027-03-28T22:00:00.000Z', '2027-03-29'],
+    // Ende der Sommerzeit am 31.10.2027: Der Tag endet erst um 23:00 UTC.
+    ['2027-10-30T22:00:00.000Z', '2027-10-31'],
+    ['2027-10-31T22:59:59.000Z', '2027-10-31'],
+    ['2027-10-31T23:30:00.000Z', '2027-11-01'],
+  ])('Tagesgrenze an der Uhr %s ist der Berliner Tag %s', async (uhr, tag) => {
+    const { db, deps } = makeHarness({ configs: [ustaMonthlyConfig()] });
+    await materializeTenantTaxDeadlines(deps, {
+      tenantId: TENANT,
+      systemStaffId: STAFF,
+      now: new Date(uhr),
+    });
+    const heute = new Date(`${tag}T00:00:00.000Z`);
+    expect(db.taxDeadline.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ dueDate: { lt: heute } }) }),
+    );
+    // Ein heute fälliger Termin wird noch angefordert, ein gestriger nicht mehr.
+    expect(db.taxDeadline.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ dueDate: expect.objectContaining({ gte: heute }) }),
+      }),
+    );
   });
 });

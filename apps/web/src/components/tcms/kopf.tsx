@@ -9,6 +9,7 @@ import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { History } from 'lucide-react';
 import { PHASEN } from '@taxtronik/tcms-domain';
+import { FilterForm } from '@/components/filter-form';
 import { isoDatumText } from './format';
 import { TCMS_TEXT_ISOLIERT } from './text';
 
@@ -49,7 +50,7 @@ export function TcmsKopf({
           ) : null}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <form method="get" className="flex items-center gap-2">
+          <FilterForm werte={daten.stand} className="flex items-center gap-2">
             <label htmlFor="tcms-stand" className="text-xs text-secondary">
               Stichtag
             </label>
@@ -64,7 +65,7 @@ export function TcmsKopf({
             <button type="submit" className="btn-secondary text-xs py-1">
               Anzeigen
             </button>
-          </form>
+          </FilterForm>
           {rechts}
         </div>
       </div>

@@ -25,8 +25,6 @@ export const DOCUMENT_CLASSIFICATIONS = [
   'GENERAL',
 ] as const;
 
-export type DocumentClassification = (typeof DOCUMENT_CLASSIFICATIONS)[number];
-
 export const WORKFLOW_STEP_KINDS = [
   'TASK',
   'DOCUMENT_UPLOAD',
@@ -78,9 +76,9 @@ export const KIND_DESCRIPTIONS: Record<WorkflowStepKind, string> = {
   DOCUMENT_UPLOAD:
     'Mitarbeiter lädt ein Dokument hoch. Die Klassifizierung ist vorgegeben — das Dokument landet automatisch im richtigen Bucket.',
   CLIENT_REQUEST:
-    'Beim Anstoßen wird eine Anforderung an den Mandanten erzeugt. Der Schritt ist erledigt, sobald die Anforderung geschlossen wird.',
+    'Beim Anstoßen wird eine Anforderung erzeugt und der Mandant per E-Mail benachrichtigt. Der Schritt ist erledigt, sobald die Anforderung geschlossen wird.',
   CLIENT_FORM:
-    'Beim Anstoßen wird ein Formular an den Mandanten geschickt. Erledigt, sobald der Mandant es abgeschickt hat.',
+    'Beim Anstoßen wird ein Formular im Portal bereitgestellt und der Mandant per E-Mail benachrichtigt. Erledigt, sobald der Mandant es abgeschickt hat.',
   CLIENT_EMAIL: 'Sendet eine vordefinierte E-Mail an alle aktiven Portal-Kontakte des Mandanten.',
   N8N_TRIGGER: 'Feuert ausschließlich den hinterlegten n8n-Webhook. Was dort passiert, regelt n8n.',
 };

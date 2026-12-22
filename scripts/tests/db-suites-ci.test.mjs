@@ -22,6 +22,7 @@ import {
   findDbSuites,
   isolatedDbSuitesOf,
   repositoryReader,
+  unstableNodeWarning,
 } from '../ci/db-suites.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -55,6 +56,13 @@ test('listet alle DB-Suiten und findet fuer jede genau einen db-Schritt', (t) =>
     const step = dbJobStepFor(workflow, file);
     t.diagnostic(`${file} -> ${step.name}`);
   }
+});
+
+test('nennt unter Windows die Node-Version, deren Testprozess abstürzen kann', () => {
+  assert.match(unstableNodeWarning('win32', '1.51.0'), /Worker exited unexpectedly.*\.nvmrc/s);
+  assert.equal(unstableNodeWarning('win32', '1.52.1'), null);
+  assert.equal(unstableNodeWarning('win32', '2.0.0'), null);
+  assert.equal(unstableNodeWarning('linux', '1.51.0'), null);
 });
 
 test('Paket-Skripte trennen Unit- und Glob-Lauf, die Configs nutzen denselben Glob', () => {

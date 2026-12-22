@@ -10,9 +10,11 @@
 //
 // Fensterlogik: OFFENE Fristen erscheinen bis zum Horizont (heute + tage)
 // OHNE untere Grenze — eine überfällige Frist verschwindet nie durch
-// Zeitablauf. ERLEDIGTE erscheinen nur im Fenster [heute − tage, Horizont]
-// (Kontrollsicht der jüngeren Vergangenheit). Der CSV-Export ist ein
-// auditierter Kontrollauszug, aber kein Nachweis der fristwahrenden Handlung.
+// Zeitablauf. Bescheide mit ungeklärter Fristlage haben kein Datum und
+// erscheinen in jedem Fenster. ERLEDIGTE erscheinen nur im Fenster
+// [heute − tage, Horizont] (Kontrollsicht der jüngeren Vergangenheit). Der
+// CSV-Export ist ein auditierter Kontrollauszug, aber kein Nachweis der
+// fristwahrenden Handlung.
 //
 // Zugriffsmodell: RESTRICTED-/vertrauliche Mandanten werden über die
 // Sichtbarkeitsregel (Relationsfilter) ausgeblendet (identisch zu
@@ -30,9 +32,10 @@ import type { StaffSession } from '@/server/auth/staff';
 import { accessibleClientsWhereFor } from '@/server/auth/rbac';
 import { clientAccessFilter } from '@/server/auth/client-access-filter';
 import { berlinTodayUtcMidnight } from '@/lib/fmt';
+import { clampListPage } from '@/lib/list-page';
 import { type FristEintrag, sortEintraege } from './eintrag';
-import { type AnyKontrollbuchQuelle, KONTROLLBUCH_QUELLEN } from './quellen';
-import type { KontrollbuchKontext, Personen, QuellFilter } from './quellen/typen';
+import { type AnyKontrollbuchQuelle, BESCHEIDQUELLEN, KONTROLLBUCH_QUELLEN } from './quellen';
+import type { KontrollbuchKontext, OffeneZaehler, Personen, QuellFilter } from './quellen/typen';
 
 export interface KontrollbuchOptions {
   /** Horizont in Tagen (Zukunft) und Rückschau für Erledigte. */
@@ -189,6 +192,39 @@ export async function loadKontrollbuch(
   return ordnen(abbilden(kandidaten, personen)).map((g) => g.eintrag);
 }
 
+const OHNE_HORIZONT = new Date('9999-12-31T00:00:00.000Z');
+
+/**
+ * Offene Bescheidfristen eines Mandanten (Einspruch, Klage, interner Prüftermin,
+ * ungeklärte Fristlage) ohne Horizont, für die Mandatsübergabe. Den Zugriff auf
+ * den Mandanten prüft der Aufrufer; Personen werden nicht aufgelöst.
+ */
+export async function ladeOffeneBescheidfristen(
+  tx: TxClient,
+  clientId: string,
+): Promise<FristEintrag[]> {
+  const heute = berlinTodayUtcMidnight();
+  const kontext: KontrollbuchKontext = {
+    heute,
+    horizont: OHNE_HORIZONT,
+    rueckschau: heute,
+    nurOffene: true,
+    nurStaffId: null,
+    clientAccess: {},
+    responsibleClient: undefined,
+    visibleClient: { client: { id: clientId } },
+  };
+  const kandidaten = await Promise.all(
+    BESCHEIDQUELLEN.map(async (quelle) => {
+      const { fenster } = quelle.where(kontext, await quelle.vorab?.(tx, kontext));
+      return (await quelle.query(tx, fenster)).map((row) => ({ quelle, row }));
+    }),
+  );
+  return ordnen(abbilden(kandidaten.flat(), OHNE_PERSONEN))
+    .map((g) => g.eintrag)
+    .filter((eintrag) => !eintrag.erledigt);
+}
+
 // --- Seitenansicht ------------------------------------------------------------
 
 export interface KontrollbuchSeitenOptionen extends KontrollbuchOptions {
@@ -202,10 +238,11 @@ export interface KontrollbuchSeitenOptionen extends KontrollbuchOptions {
   tagesabschluss?: boolean;
 }
 
-/** Offene Einträge bis einschließlich Stichtag und davon überfällige. */
+/** Offene Einträge des Abschlusses, davon überfällige und solche ohne Fristdatum. */
 export interface Stichtagszaehler {
   offen: number;
   ueberfaellig: number;
+  ohneDatum: number;
 }
 
 export interface KontrollbuchSeite {
@@ -218,6 +255,8 @@ export interface KontrollbuchSeite {
   offenGesamt: number;
   /** Offene Einträge mit Fälligkeit vor dem Stichtag (gesamt, nicht nur die Seite). */
   ueberfaellig: number;
+  /** Offene Einträge ohne Fristdatum (gesamt). */
+  ohneDatum: number;
   /** Erledigte Einträge über alle Seiten. */
   erledigtGesamt: number;
   seite: number;
@@ -225,17 +264,16 @@ export interface KontrollbuchSeite {
   seitenGroesse: number;
   /**
    * Zählwerte des Tagesabschlusses (offener Quellzweig bis einschließlich
-   * Stichtag), wenn angefordert und die Seite alle Quellen ohne
+   * Stichtag und ohne Fristdatum), wenn angefordert und die Seite alle Quellen ohne
    * Zuständigkeitsfilter umfasst; sonst null.
    */
   tagesabschluss: Stichtagszaehler | null;
 }
 
-interface Teilergebnis {
-  /** Sicher offene Zeilen (`offen`) gesamt, vor dem Stichtag und bis einschließlich Stichtag. */
-  gesamt: number;
-  vorStichtag: number;
-  bisStichtag: number;
+/** Zählwerte der sicher offenen Zeilen (`offen`) und Umfang der übrigen Zweige. */
+interface Teilergebnis extends OffeneZaehler {
+  /** Sicher offene Zeilen ohne Fristdatum. */
+  ohneDatum: number;
   /** Sicher erledigte Zeilen (`erledigt`) gesamt. */
   erledigtGesamt: number;
   /**
@@ -252,26 +290,21 @@ async function ladeTeile(
   tx: TxClient,
   { quelle, filter }: Quelllauf,
   heute: Date,
-  stichtag: boolean,
 ): Promise<Teilergebnis> {
-  const [gesamt, vorStichtag, bisStichtag, erledigtGesamt, vorbehalt, erledigtVorbehalt] =
-    await Promise.all([
-      quelle.count(tx, filter.offen),
-      quelle.count(tx, filter.offen, { lt: heute }),
-      stichtag ? quelle.count(tx, filter.offen, { lte: heute }) : 0,
-      filter.erledigt ? quelle.count(tx, filter.erledigt) : 0,
-      filter.offenVorbehalt ? quelle.query(tx, filter.offenVorbehalt) : [],
-      filter.erledigtVorbehalt ? quelle.query(tx, filter.erledigtVorbehalt) : [],
-    ]);
+  const [offene, erledigtGesamt, vorbehalt, erledigtVorbehalt] = await Promise.all([
+    quelle.zaehleOffene(tx, filter.offen, heute),
+    filter.erledigt ? quelle.count(tx, filter.erledigt) : 0,
+    filter.offenVorbehalt ? quelle.query(tx, filter.offenVorbehalt) : [],
+    filter.erledigtVorbehalt ? quelle.query(tx, filter.erledigtVorbehalt) : [],
+  ]);
   const vorlauf = (rows: unknown[], istVorbehalt: boolean) =>
     abbilden(
       rows.map((row) => ({ quelle, row })),
       OHNE_PERSONEN,
     ).map((g) => ({ ...g, vorbehalt: istVorbehalt }));
   return {
-    gesamt,
-    vorStichtag,
-    bisStichtag,
+    ...offene,
+    ohneDatum: quelle.ohneDatum ? offene.gesamt : 0,
     erledigtGesamt,
     zusatz: [...vorlauf(vorbehalt, true), ...vorlauf(erledigtVorbehalt, false)],
   };
@@ -279,7 +312,7 @@ async function ladeTeile(
 
 function summe(
   teile: readonly Teilergebnis[],
-  feld: 'gesamt' | 'vorStichtag' | 'bisStichtag' | 'erledigtGesamt',
+  feld: 'gesamt' | 'vorStichtag' | 'bisStichtag' | 'ohneDatum' | 'erledigtGesamt',
 ) {
   return teile.reduce((total, teil) => total + teil[feld], 0);
 }
@@ -291,29 +324,28 @@ function zaehle(
   heute: Date,
   stichtag: boolean,
 ) {
-  const vor = (g: Geordnet) => g.eintrag.faelligAm.getTime() < heute.getTime();
-  const bis = (g: Geordnet) => g.eintrag.faelligAm.getTime() <= heute.getTime();
+  // Zusatzzeilen (nachgewiesene Einlegungen) haben immer ein Fristdatum.
+  const abstand = (g: Geordnet) => (g.eintrag.faelligAm?.getTime() ?? Infinity) - heute.getTime();
+  const vor = (g: Geordnet) => abstand(g) < 0;
+  const bis = (g: Geordnet) => abstand(g) <= 0;
   // Der Tagesabschluss liest nur den offenen Quellzweig: Zusatzzeilen aus dem
   // Rückschau-Zweig zählen für die Seite, aber nicht für den Abschluss.
   const vorbehalt = zusatzOffen.filter((g) => g.vorbehalt);
   const ueberfaellig = summe(teile, 'vorStichtag');
+  const ohneDatum = summe(teile, 'ohneDatum');
   return {
     offenGesamt: summe(teile, 'gesamt') + zusatzOffen.length,
     ueberfaellig: ueberfaellig + zusatzOffen.filter(vor).length,
+    ohneDatum,
     erledigtGesamt: summe(teile, 'erledigtGesamt') + zusatzErledigt.length,
     tagesabschluss: stichtag
       ? {
           offen: summe(teile, 'bisStichtag') + vorbehalt.filter(bis).length,
           ueberfaellig: ueberfaellig + vorbehalt.filter(vor).length,
+          ohneDatum,
         }
       : null,
   };
-}
-
-function begrenzeSeite(angefragt: number, gesamt: number, seitenGroesse: number): number {
-  const letzte = seitenGroesse > 0 ? Math.max(1, Math.ceil(gesamt / seitenGroesse)) : 1;
-  const seite = Number.isSafeInteger(angefragt) && angefragt >= 1 ? angefragt : 1;
-  return Math.min(seite, letzte);
 }
 
 /**
@@ -323,8 +355,9 @@ function begrenzeSeite(angefragt: number, gesamt: number, seitenGroesse: number)
  * sicher erledigten Zeilen (Fälligkeit absteigend) geladen. Die kleinen
  * Vorbehalte, deren Zustand erst `toEintrag` entscheidet (verspätete bzw. laut
  * Vorabfrage fristgerechte Einlegungen), werden vollständig geladen und nach
- * ihrem abgeleiteten Zustand eingeordnet. Gesamtzahlen kommen aus
- * `count`-Abfragen mit demselben Filter. Alle Seiten zusammen ergeben genau die
+ * ihrem abgeleiteten Zustand eingeordnet. Gesamtzahlen kommen aus einer
+ * Zählung je Zweig mit demselben Filter; die offene liefert auch die Werte zum
+ * Stichtag. Alle Seiten zusammen ergeben genau die
  * Einträge von `loadKontrollbuch` in derselben Reihenfolge.
  */
 export async function loadKontrollbuchSeite(
@@ -338,18 +371,14 @@ export async function loadKontrollbuchSeite(
     Boolean(opts.tagesabschluss) &&
     kontext.nurStaffId === null &&
     laeufe.length === KONTROLLBUCH_QUELLEN.length;
-  const teile = await Promise.all(laeufe.map((lauf) => ladeTeile(tx, lauf, heute, stichtag)));
+  const teile = await Promise.all(laeufe.map((lauf) => ladeTeile(tx, lauf, heute)));
   const zusatz = teile.flatMap((teil) => teil.zusatz);
   const zusatzOffen = zusatz.filter((g) => !g.eintrag.erledigt);
   const zusatzErledigt = zusatz.filter((g) => g.eintrag.erledigt);
   const zaehler = zaehle(teile, zusatzOffen, zusatzErledigt, heute, stichtag);
   const seitenGroesse = Math.max(0, opts.seitenGroesse);
-  const seite = begrenzeSeite(opts.seite, zaehler.offenGesamt, seitenGroesse);
-  const erledigtSeite = begrenzeSeite(
-    opts.erledigtSeite ?? 1,
-    zaehler.erledigtGesamt,
-    seitenGroesse,
-  );
+  const seite = clampListPage(opts.seite, zaehler.offenGesamt, seitenGroesse);
+  const erledigtSeite = clampListPage(opts.erledigtSeite, zaehler.erledigtGesamt, seitenGroesse);
   const ergebnis = { heute, ...zaehler, seite, erledigtSeite, seitenGroesse };
   if (seitenGroesse === 0) return { ...ergebnis, offen: [], erledigt: [] };
 

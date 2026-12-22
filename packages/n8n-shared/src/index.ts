@@ -355,11 +355,6 @@ export const N8N_EVENT_CATALOG: readonly N8nEventCatalogEntry[] = STATIC_EVENT_N
   (name) => ({ name, ...STATIC_EVENT_DETAILS[name] }),
 );
 
-/** Direkter Lookup ohne eine zweite, driftanfällige Event-Liste. */
-export const N8N_EVENT_CATALOG_BY_NAME = Object.fromEntries(
-  N8N_EVENT_CATALOG.map((entry) => [entry.name, entry]),
-) as Readonly<Record<StaticN8nEventName, N8nEventCatalogEntry>>;
-
 export const STATIC_EVENT_WHITELIST = new Set<string>(STATIC_EVENT_NAMES);
 
 /**

@@ -56,6 +56,9 @@ const ALLOWED_PRISMA_CLIENT_FILES = new Set<string>([
   // RISK-ARCHIVE-SNAPSHOT-001: isolated owner fixtures and two app connections
   // exercise actual concurrent archive writers, RLS and transaction rollback.
   'packages/db/src/__tests__/risk-archive-consistency.test.ts',
+  // Vertrauliche Subsumtionen: Owner legt Fixtures an, die App-Rolle prüft die
+  // Dokument-Policy je Rolle und Zuweisung.
+  'packages/db/src/__tests__/risk-confidential-documents.test.ts',
   // DOC-UPLOAD-JOURNAL-001 (K-06): owner journals synthetic upload intents; app
   // transactions settle them per actor context and race a worker-style claim.
   'packages/db/src/__tests__/storage-upload-intent.test.ts',
@@ -94,6 +97,9 @@ const ALLOWED_PRISMA_CLIENT_FILES = new Set<string>([
   // ACCESS-CLIENT-MODE-001 (P-20): Owner-Fixtures in einem frischen Tenant; die App-Rolle
   // vergleicht Monats-groupBy und frühere Zählung über findMany unter echter RLS.
   'apps/web/src/server/tax-deadlines/__tests__/day-groups-db.test.ts',
+  // TAX-CONTROL-STATUS-001: Owner-Fixtures in einem frischen Tenant; ein eigener App-Client
+  // mit Query-Log zählt die Abfragen des Kontrollbuchs unter RLS und liest ihren Plan.
+  'apps/web/src/server/fristen/__tests__/kontrollbuch-zaehlung-db.test.ts',
   // DOC-PORTAL-SHARING-001 (P-18): Owner-Fixtures in einem frischen Tenant; die App-Rolle
   // führt die Dokument-Bulk-Actions unter RLS, Triggern und Audit-Lock aus.
   'apps/web/src/app/staff/(protected)/documents/__tests__/bulk-actions-db.test.ts',
@@ -115,6 +121,12 @@ const ALLOWED_PRISMA_CLIENT_FILES = new Set<string>([
   // ACCESS-TENANT-RLS-001 / AUDIT-HASH-CHAIN-001: isolated restore-target
   // probes and deliberately unsafe privilege fixtures that always roll back.
   'packages/db/src/__tests__/restore-security.test.ts',
+  // ACCESS-TENANT-RLS-001: Superuser-Verbindung in eine eigene Wegwerf-DB; die
+  // Restore-Abnahme prüft dort jeden älteren Migrationsstand.
+  'packages/db/src/__tests__/restore-security-altstand.test.ts',
+  // ACCESS-TENANT-RLS-001: Verwaltungsverbindung für das Ersetzen einer gefüllten
+  // DB beim Restore, nur gegen eigene Wegwerf-Datenbanken.
+  'packages/db/src/__tests__/restore-target.test.ts',
   // New workflow/notice/campaign policies are exercised with isolated owner
   // fixtures and a separate non-owner application connection.
   'packages/db/src/__tests__/workflow-expansion.test.ts',
@@ -123,6 +135,9 @@ const ALLOWED_PRISMA_CLIENT_FILES = new Set<string>([
   // WORKFLOW-LIFECYCLE-001: isolierte Owner-Fixtures und separate App-Rolle
   // beweisen konkurrierende Abschlüsse, Portaltrigger und Feedback-Atomarität.
   'packages/db/src/__tests__/workflow-lifecycle.test.ts',
+  // Bestandskorrektur an n8n-Verbindung und -Routen: Der Owner legt Fixtures an und
+  // führt das SQL der Migration erneut aus. Kein App-Request-Pfad.
+  'packages/db/src/__tests__/n8n-bestand-migration.test.ts',
   // Explicitly isolated expansion database: owner fixture, unchanged production services on the app role.
   'apps/web/src/server/mandate-expansion/__tests__/service-db.test.ts',
   // MAIL-INBOX-001: owner creates synthetic fixtures, app connection proves RLS.
@@ -142,6 +157,24 @@ const ALLOWED_PRISMA_CLIENT_FILES = new Set<string>([
   // AUDIT-HASH-CHAIN-001: zweiter Schreiber und Kettenprüfung als Owner neben
   // der Transaktion mit festem Snapshot; Aufräumen über die Admin-Verbindung.
   'packages/evidence/src/__tests__/record-isolation-db.test.ts',
+  // AUDIT-VERIFY-ALERT-001: Admin-Verbindung der DB-Suiten; entfernt committete
+  // Audit-Fixtures in einer lokalen Wegwerf-Datenbank. Kein App-Request-Pfad.
+  'packages/db/src/testing/audit-aufraeumen.ts',
+  // AUDIT-VERIFY-ALERT-001: Owner legt Ketten und manipulierte Anker in frischen
+  // Tenants an; die Prüfseite selbst liest als App-Rolle unter RLS.
+  'apps/web/src/app/audit-verify/[token]/__tests__/page-db.test.tsx',
+  // AUDIT-ARCHIVE-001: Owner legt Einträge und Archivsegmente zweier frischer
+  // Tenants an; die Archivübersicht selbst liest als App-Rolle unter RLS.
+  'apps/web/src/app/staff/(protected)/admin/archive/__tests__/page-db.test.tsx',
+  // GOBD-VERFAHRENSDOKU-001: Owner legt Einstellungen und Sicherungsläufe in
+  // frischen Tenants an; der Collector liest als App-Rolle unter RLS.
+  'apps/web/src/server/compliance/__tests__/verfahrensdoku-db.test.ts',
+  // AUDIT-RFC3161-ANCHOR-001: Owner legt Ketten mit gültigen und fremden Token in
+  // frischen Tenants an; geprüft wird der CLI-Prozess verify:chain.
+  'packages/evidence/src/__tests__/cli-verify-db.test.ts',
+  // AUDIT-HASH-CHAIN-001: Verwaltungsverbindung für Manipulationsversuche an
+  // Kette, Siegeln und Ankern; jeder Fall läuft in einer zurückgerollten Transaktion.
+  'packages/evidence/src/__tests__/chain-tampering-db.test.ts',
   // ACCESS-CLIENT-MODE-001: Fixtures (Mandanten, Zeiteinträge, fremder Tenant)
   // für die zugriffsgefilterte Stundenauswertung.
   'apps/web/src/app/staff/(protected)/reports/__tests__/top-clients-db.test.ts',
@@ -165,7 +198,11 @@ const ALLOWED_PRISMA_CLIENT_FILES = new Set<string>([
   'packages/db/src/__tests__/notification-batch.test.ts',
   // Isolated synthetic fixtures; assertions use the restricted App connection.
   'packages/db/src/__tests__/mandate-assistance-expansion.test.ts',
+  // CLIENT-OFFBOARDING-001: Grunddaten ohne Trigger und veraltete Statistik in einer
+  // stets zurückgerollten Transaktion; geprüft wird darin als Rolle taxtronik_app.
+  'packages/db/src/__tests__/mandate-handover-checks.test.ts',
   'packages/db/src/__tests__/payroll-intake.test.ts',
+  'packages/db/src/__tests__/payroll-part-guards.test.ts',
   'packages/db/src/__tests__/screening-fees-rls.test.ts',
   // Der App-Client selbst — fail-closed via resolveAppDatasourceUrl.
   'packages/db/src/client.ts',
@@ -248,6 +285,15 @@ const ALLOWED_PRISMA_CLIENT_FILES = new Set<string>([
   // Notification-Client-Scope-RLS: Owner legt isolierte Fixtures an; die
   // App-Rolle beweist die CLIENT_CONTACT-/STAFF-Grenzen der neuen Scopes.
   'packages/db/src/__tests__/notification-client-scope-rls.test.ts',
+  // APPT-CLIENT-VISIBILITY-001: Owner legt Termine jeder Kategorie an; die App-Rolle
+  // belegt, welche ein Kontakt lesen und dass er keinen ändern kann.
+  'packages/db/src/__tests__/appointment-contact-rls.test.ts',
+  // ACCESS-TENANT-RLS-001: Owner legt Terminanfragen zweier Mandanten an; die App-Rolle
+  // belegt, dass ein Kontakt nur die eigenen liest, stellt und zurücknimmt.
+  'packages/db/src/__tests__/appointment-request-contact-rls.test.ts',
+  // ACCESS-NOTIFICATION-RECIPIENT-001: Owner legt Fixtures an und liest alle Hinweise;
+  // die App-Rolle legt sie als Person, Kontakt und System an und schließt sie.
+  'packages/db/src/__tests__/notification-staff-write-path.test.ts',
   // Reminders-Daily-Source-Lock: Owner fuer Fixtures, App-Rolle als Beweis —
   // selbes Muster wie die uebrigen RLS-Regressionstests.
   'packages/db/src/__tests__/reminders-daily-source-lock.test.ts',
@@ -364,6 +410,8 @@ const ALLOWED_PRISMA_CLIENT_FILES = new Set<string>([
   // FIBU-AKTEUR-001 (E18): Owner-Fixtures in frischen Tenants; die App-Rolle prüft mit
   // Staff-, System- und Portal-Kontext den Trigger staff_user_auditor_account_guard.
   'packages/db/src/__tests__/staff-auditor-account-guard.test.ts',
+  // INV-TIME-ENTRY-CLAIM-001: Spaltenabbau an time_entry; Migrationstext und Fixtures
+  // laufen als Superuser nur in zurückgerollten Transaktionen. Kein Request-Pfad.
   // FIBU-AKTEUR-001 (F5): Owner-Fixtures in frischen Tenants; die App-Rolle bildet unter
   // RLS Kanzlei-, Prüfer- und Portal-Akteure ab und löst erneute Anmeldungen ein.
   'apps/web/src/server/fibu/__tests__/akteur-db.test.ts',
@@ -509,6 +557,54 @@ const ALLOWED_PRISMA_OWNER_IMPORTS = new Set<string>([
   // Einmaliger Operator-Cutover: SQL-Migrationsmarker tenantübergreifend lesen
   // und idempotent auditieren. Kein Request-Import, keine externen Nachrichten.
   'apps/web/src/server/gwg-onboarding/migrate-invite-v2-audit.ts <- @/server/db/prisma-owner',
+  // DB-Suiten der Mandantenpost (PORTAL-INBOX-SUBMISSION-001): Der Owner legt nur
+  // Fixtures in frischen Tenants an und liest Ergebnisse gegen; die geprüften Wege
+  // laufen als App-Rolle im Kontakt- bzw. Kanzleikontext. Kein App-Request-Pfad.
+  'apps/web/src/server/inbox/__tests__/accept-attachment-db.test.ts <- @taxtronik/db',
+  'apps/web/src/server/inbox/__tests__/client-notification-db.test.ts <- @taxtronik/db',
+  'apps/web/src/server/inbox/__tests__/portal-flow-db.test.ts <- @taxtronik/db',
+  'apps/web/src/server/inbox/__tests__/staff-assignment-db.test.ts <- @taxtronik/db',
+  // PAYROLL-INTAKE-001, CLIENT-ASSISTANCE-001, POA-SIGNING-SNAPSHOT-001: Owner nur für
+  // synthetische Fixtures und Nachweise; Seiten und Actions laufen als taxtronik_app.
+  'apps/web/src/components/client-assistance/__tests__/assistance-page-db.test.tsx <- @taxtronik/db',
+  'apps/web/src/server/payroll/__tests__/payroll-flow-db.test.tsx <- @taxtronik/db',
+  'apps/web/src/server/poa/__tests__/poa-resend-db.test.ts <- @taxtronik/db',
+  // DB-Suite der GwG-Freigabesperre (GWG-SCREENING-001): Der Owner legt nur Fixtures in
+  // frischen Tenants an und liest Sperren aus pg_stat_activity; die Prüfung läuft als
+  // App-Rolle im Kanzleikontext. Kein App-Request-Pfad.
+  'apps/web/src/server/screening/__tests__/gwg-gate-db.test.ts <- @taxtronik/db',
+  // DB-Suiten der GwG-Freigabe und der GwG-Einladung (GWG-ACTIVATION-GATE-001,
+  // GWG-SELF-ONBOARDING-001): Der Owner legt nur Fixtures in frischen Tenants an und liest
+  // Ergebnisse gegen; Services, Actions und Datenbankfunktionen laufen als App-Rolle.
+  'apps/web/src/server/gwg/__tests__/freigabe-gleichstand-db.test.ts <- @taxtronik/db',
+  'apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts <- @taxtronik/db',
+  // TAX-DEADLINE-AUTOREQUEST-001, TAX-CONTROL-STATUS-001: Der Owner legt Mandanten, Termine
+  // und Anforderungen in frischen Tenants an und liest das Ergebnis gegen; Terminplan-Action
+  // und Auswertung laufen als App-Rolle unter RLS. Kein App-Request-Pfad. Beim Erledigen
+  // spielt der Owner außerdem die gleichzeitige Änderung des Termins.
+  'apps/web/src/app/staff/(protected)/clients/[id]/tax-schedule/__tests__/actions-db.test.ts <- @taxtronik/db',
+  'apps/web/src/app/staff/(protected)/tax-deadlines/__tests__/erledigen-db.test.ts <- @taxtronik/db',
+  'apps/web/src/app/staff/(protected)/reports/__tests__/ueberfaellige-anforderungen-db.test.ts <- @taxtronik/db',
+  // DB-Suiten zu Zugangsdaten von Mailversand, n8n und Postfach (AUDIT-HASH-CHAIN-001,
+  // MAIL-INBOX-001): Der Owner legt nur Fixtures in frischen Tenants an und liest die
+  // gespeicherten Geheimtexte gegen; Seiten und Actions laufen als App-Rolle unter RLS.
+  'apps/web/src/app/staff/(protected)/admin/settings/__tests__/n8n-unlesbar-db.test.ts <- @taxtronik/db',
+  'apps/web/src/server/n8n-settings/__tests__/rueckkanal-db.test.ts <- @taxtronik/db',
+  // n8n-Routen und Rückruf-Eingänge (AUDIT-HASH-CHAIN-001, ACCESS-TENANT-RLS-001): Der
+  // Owner legt Fixtures an und liest gegen; Actions und Routen laufen als App-Rolle.
+  'apps/web/src/app/staff/(protected)/admin/settings/__tests__/n8n-routen-db.test.ts <- @taxtronik/db',
+  'apps/web/src/server/n8n/__tests__/rueckruf-eingang-db.test.ts <- @taxtronik/db',
+  'apps/web/src/app/staff/(protected)/admin/settings/__tests__/smtp-passwort-db.test.ts <- @taxtronik/db',
+  'apps/web/src/app/staff/(protected)/mailbox/__tests__/zugangsdaten-db.test.ts <- @taxtronik/db',
+  // DOC-VERSION-IMMUTABILITY-001, DOC-RETENTION-CLASS-001: Der Owner legt nur Fixtures in
+  // frischen Tenants an und liest Ergebnisse gegen; Routen und Actions laufen als App-Rolle.
+  'apps/web/src/app/api/staff/clients/[id]/datev-belege-export/__tests__/route-db.test.ts <- @taxtronik/db',
+  'apps/web/src/app/staff/(protected)/documents/__tests__/folder-concurrency-db.test.ts <- @taxtronik/db',
+  'apps/web/src/app/staff/(protected)/mailbox/__tests__/import-db.test.ts <- @taxtronik/db',
+  'apps/web/src/server/documents/__tests__/version-mime-db.test.ts <- @taxtronik/db',
+  // Speichermeldungen über den Neuaufbau der Seite (Mandantenhilfe, GwG-Rechtsträger):
+  // Der Owner legt nur Fixtures an und liest gegen; Seiten und Actions laufen als App-Rolle.
+  'apps/web/src/components/__tests__/speichermeldung-db.test.tsx <- @taxtronik/db',
   // Installationsbindung der Lizenz: Slug des aeltesten Tenants, sonst nichts.
   'apps/web/src/server/license/state.ts <- @/server/db/prisma-owner',
   // Externe n8n-Callbacks haben vor der Credential-Pruefung noch keinen

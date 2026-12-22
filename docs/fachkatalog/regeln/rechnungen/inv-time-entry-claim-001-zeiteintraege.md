@@ -30,9 +30,12 @@ sources:
 code_refs:
   - apps/web/src/server/invoicing/time-billing.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/billing/actions.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/billing/page.tsx
 test_refs:
   - apps/web/src/server/invoicing/__tests__/time-billing.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/billing/__tests__/actions.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/billing/__tests__/page-db.test.tsx
+  - apps/web/src/server/invoicing/__tests__/create-draft.test.ts
   - packages/db/src/__tests__/invoice-festschreibung.test.ts
 feature_refs:
   - docs/development/module/fakturierung.md
@@ -71,7 +74,7 @@ abrechenbar ist.
 - Mandanten-ID und autorisierter Mitarbeiter
 - abgeschlossene, als abrechenbar markierte Zeiteinträge mit `invoiceId = null`
 - optional ausgewählte Eintrags-IDs
-- Beginn, Ende, Beschreibung und individueller oder vorgegebener Stundensatz
+- Beginn, Ende und Beschreibung je Eintrag; ein Stundensatz für die Rechnung
 - Positionsstrategie Einzelzeilen oder Sammelposition
 - Rechnungs-, Fälligkeits- und Steuerangaben
 - neu angelegte Rechnungs-ID innerhalb derselben Transaktion
@@ -127,6 +130,16 @@ Beträge, legt den Entwurf an und behandelt einen unvollständigen Claim als
 transaktionsabbrechenden Fachfehler.
 Vor Speicherung des Leistungszeitraums bildet `berlinCalendarDate` die
 Zeitpunkte auf die UTC-Mitternachtskodierung des tatsächlichen Berlin-Tags ab.
+
+Alle Einträge einer Rechnung werden mit dem Stundensatz abgerechnet, der im
+Formular steht. Ein eigener Satz je Zeiteintrag war als Spalte und Lesezweig
+angelegt, konnte aber nie erfasst werden; der Lesezweig ist entfallen. Die Spalte
+`time_entry.hourly_rate` bleibt ungelesen stehen, damit ein Rückfall auf das
+vorige Image möglich ist (`docs/operations/release.md`, Abschnitt 4), und entfällt
+in einem späteren Release. Verschiedene Sätze in einer Rechnung unterstützt die
+Stundenabrechnung nicht. Stunden und Satz stehen in deutscher Schreibweise in der
+Positionsbeschreibung („70 Min. × 120,00 €/Std.“, „1,7 Std.“); früher trennte dort
+ein Punkt die Nachkommastellen.
 
 ## Bekannte Abweichungen und Grenzen
 

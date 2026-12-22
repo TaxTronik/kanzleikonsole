@@ -60,7 +60,42 @@ function ManagedN8nProvisionNotice({ initial }: { initial: N8nBrowserConfig }) {
   );
 }
 
+/** Hinweis zu einem gespeicherten, aber nicht entschlüsselbaren Geheimnis. */
+function UnreadableSecretNotice({ text }: { text: string }) {
+  return (
+    <span
+      role="alert"
+      className="mt-2 block rounded bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:bg-amber-950/30 dark:text-amber-200"
+    >
+      {text} Beim Speichern anderer Felder bleibt der gespeicherte Wert unverändert erhalten.
+    </span>
+  );
+}
+
+/** Zustand des gespeicherten Signatur-Secrets, solange kein neues eingegeben ist. */
+function StoredHmacStatus({ keepHmac, unreadable }: { keepHmac: boolean; unreadable: boolean }) {
+  if (!keepHmac) {
+    return (
+      <p className="mt-2 rounded bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+        Das aktuell gespeicherte HMAC-Secret wird beim nächsten Speichern entfernt.
+      </p>
+    );
+  }
+  if (unreadable) {
+    return (
+      <UnreadableSecretNotice text="Das gespeicherte HMAC-Signatur-Secret ist nicht lesbar, etwa nach einem Schlüsselwechsel. TaxTronik kann Events erst nach der Neueingabe oder mit dem früheren Schlüssel signieren." />
+    );
+  }
+  return (
+    <p className="mt-2 rounded bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200">
+      Ein aktuelles HMAC-Signatur-Secret ist gespeichert. Der geheime Wert wird nicht erneut
+      angezeigt.
+    </p>
+  );
+}
+
 function HmacSecretEditor({
+  unreadable,
   hmacSecret,
   hasSigningSecret,
   keepHmac,
@@ -71,7 +106,9 @@ function HmacSecretEditor({
   generateSecret,
   copy,
 }: Pick<N8nConnectionState, 'hmacSecret' | 'hasSigningSecret' | 'keepHmac'> &
-  Pick<Props, 'busy' | 'saving' | 'copied' | 'dispatchConnection' | 'generateSecret' | 'copy'>) {
+  Pick<Props, 'busy' | 'saving' | 'copied' | 'dispatchConnection' | 'generateSecret' | 'copy'> & {
+    unreadable: boolean;
+  }) {
   return (
     <div className="rounded-md border border-default bg-surface-raised p-3">
       <div className="flex items-end gap-2">
@@ -127,16 +164,8 @@ function HmacSecretEditor({
           <CopyButton label="HMAC" value={hmacSecret} copied={copied} onCopy={copy} />
         </div>
       )}
-      {!hmacSecret && hasSigningSecret && keepHmac && (
-        <p className="mt-2 rounded bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200">
-          Ein aktuelles HMAC-Signatur-Secret ist gespeichert. Der geheime Wert wird nicht erneut
-          angezeigt.
-        </p>
-      )}
-      {!hmacSecret && hasSigningSecret && !keepHmac && (
-        <p className="mt-2 rounded bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
-          Das aktuell gespeicherte HMAC-Secret wird beim nächsten Speichern entfernt.
-        </p>
+      {!hmacSecret && hasSigningSecret && (
+        <StoredHmacStatus keepHmac={keepHmac} unreadable={unreadable} />
       )}
     </div>
   );
@@ -211,6 +240,7 @@ export function N8nConnectionSection({
         {enabled && routingMode !== 'DISABLED' && <input type="hidden" name="enabled" value="on" />}
         {keepApiKey && <input type="hidden" name="keepApiKey" value="on" />}
         {keepHmac && <input type="hidden" name="keepHmac" value="on" />}
+        <input type="hidden" name="expectedRevision" value={connection.revision} />
 
         <div className="grid gap-4 @xl:grid-cols-2">
           <label className="block">
@@ -410,6 +440,9 @@ export function N8nConnectionSection({
                 label="Gespeicherten API-Key beibehalten"
               />
             )}
+            {initial.apiKeyUnreadable && keepApiKey && (
+              <UnreadableSecretNotice text="Der gespeicherte API-Key ist nicht lesbar, etwa nach einem Schlüsselwechsel. Import und Erkennung brauchen eine Neueingabe oder den früheren Schlüssel." />
+            )}
             <span className="mt-1 block text-xs text-muted">
               Für den vollständigen Ein-Schritt-Import benötigt der Key <code>workflow:list</code>,{' '}
               <code>workflow:create</code>, <code>credential:list</code> und{' '}
@@ -427,6 +460,7 @@ export function N8nConnectionSection({
         </div>
 
         <HmacSecretEditor
+          unreadable={Boolean(initial.signingSecretUnreadable)}
           hmacSecret={hmacSecret}
           hasSigningSecret={hasSigningSecret}
           keepHmac={keepHmac}

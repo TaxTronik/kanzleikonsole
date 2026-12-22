@@ -189,6 +189,10 @@ class FakeDb {
         throw new Error(`FakeDb: unerwartetes SQL ${sql}`);
       },
       $executeRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        if (strings.join('?').includes('pg_advisory_xact_lock')) {
+          this.trace.push(`lock:tree:${values[0] as string}`);
+          return 1;
+        }
         const { storageJournal } =
           await import('@/server/documents/__tests__/storage-journal-fake');
         return storageJournal.executeRaw(strings, ...values);
@@ -202,7 +206,8 @@ class FakeDb {
           return {
             ...doc,
             documentType: type ? { tier: type.tier, retentionYears: type.retentionYears } : null,
-            versions: version ? [version] : [],
+            // Wie Prisma: eigener Stand, spätere Updates ändern ihn nicht.
+            versions: version ? [{ ...version }] : [],
           };
         },
         update: async ({ where, data }: { where: { id: string }; data: Partial<DocRow> }) => {
@@ -254,7 +259,8 @@ class FakeDb {
           ) ?? null,
       },
       documentVersion: {
-        findFirst: async ({ where }: { where: { documentId: string } }) => latest(where.documentId),
+        findMany: async ({ where }: { where: { documentId: string } }) =>
+          s().versions.filter((version) => version.documentId === where.documentId),
         update: async ({ where, data }: { where: { id: string }; data: Partial<VersionRow> }) => {
           const version = s().versions.find((candidate) => candidate.id === where.id)!;
           Object.assign(version, data);
@@ -649,7 +655,10 @@ describe('moveDocumentItemsAction', () => {
       ],
     });
     expect(m.db.transactions).toBe(1);
-    expect(m.db.trace.slice(0, 4)).toEqual([
+    // Die Baumsperre kommt vor jeder Zeilensperre (folder-lock.ts).
+    const tree = 'lock:tree:document-folders:tenant-1';
+    expect(m.db.trace[0]).toBe(tree);
+    expect(m.db.trace.filter((step) => step !== tree).slice(0, 4)).toEqual([
       `lock:document:${[A, B].join(',')}`,
       `lock:folder:${[FOLDER_ROOT, FOLDER_OTHER].join(',')}`,
       `lock:target:${FOLDER_TARGET}`,

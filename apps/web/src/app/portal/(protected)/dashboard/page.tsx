@@ -12,17 +12,20 @@ import {
   Receipt,
   UserCheck,
 } from 'lucide-react';
+import { loginPath } from '@/server/auth/login-path';
 import { portalAuth } from '@/server/auth/portal';
 import { readInstanzName } from '@/server/settings/instanz-name';
 import { withTenantContext } from '@taxtronik/db';
-import { fmtDateShort, fmtEUR } from '@/lib/fmt';
+import { berlinTodayUtcMidnight, fmtDateShort, fmtEUR } from '@/lib/fmt';
 import { REQUEST_STATUS_LABELS } from '@/lib/domain-labels';
 import { readModules, type ModuleConfig } from '@/server/settings/modules';
 import { portalDashboardVisibility } from '@/server/dashboard/portal-visibility';
 import { readPortalFeatures } from '@/server/settings/portal-features';
 import { countPortalInboxNeedsClientTx } from '@/server/inbox/queries';
+import { isSentInvoicePastDue } from '@/server/invoicing/due-status';
 import { isPortalFormOpen, PORTAL_FORM_OPEN_STATUSES } from '@/server/portal/form-open';
 import { noticeDecisionSnapshot } from '@/server/workflows/interactions';
+import { portalPage } from '@/components/portal-page';
 
 // Startseite zeigt nur einen Ausschnitt; die vollständigen Listen liegen unter
 // /portal/requests, /portal/forms und /portal/invoices.
@@ -63,6 +66,8 @@ async function loadPortalDashboard(
   const openInvoiceWhere: Prisma.InvoiceWhereInput = {
     clientId,
     status: { in: ['SENT', 'OVERDUE'] },
+    // Ein Korrekturbeleg ist keine Forderung (INV-STORNO-REFERENCE-001).
+    stornoOfId: null,
   };
   const openInteractionWhere: Prisma.ClientInteractionWhereInput = {
     clientId,
@@ -143,7 +148,14 @@ async function loadPortalDashboard(
       visibility.invoices
         ? tx.invoice.findMany({
             where: openInvoiceWhere,
-            select: { id: true, number: true, dueDate: true, totalAmount: true, status: true },
+            select: {
+              id: true,
+              number: true,
+              dueDate: true,
+              totalAmount: true,
+              status: true,
+              stornoOfId: true,
+            },
             orderBy: { dueDate: 'asc' },
             take: OPEN_INVOICES_CAP,
           })
@@ -182,9 +194,9 @@ async function loadPortalDashboard(
   };
 }
 
-export default async function PortalDashboardPage() {
+async function PortalDashboardPage() {
   const session = await portalAuth();
-  if (!session?.user) redirect('/portal/login');
+  if (!session?.user) redirect(await loginPath('portal'));
 
   const { tenantId, contactId, clientId } = session.user;
   const ctx = { tenantId, actorId: contactId, actorType: 'CLIENT_CONTACT' as const };
@@ -208,6 +220,7 @@ export default async function PortalDashboardPage() {
     openInteractionCount,
   } = await loadPortalDashboard(ctx, clientId, modules, portalFeatures.clientInbox);
 
+  const today = berlinTodayUtcMidnight();
   const todoCount = openRequestCount + openFormCount + openInteractionCount;
   const todoShown = todoRequests.length + todoForms.length + todoInteractions.length;
 
@@ -377,7 +390,9 @@ export default async function PortalDashboardPage() {
                   <span className="text-xs text-muted shrink-0 flex items-center gap-3">
                     <span>{fmtEUR(Number(inv.totalAmount.toString()))}</span>
                     {inv.dueDate && <span>fällig {fmtDateShort(inv.dueDate)}</span>}
-                    {inv.status === 'OVERDUE' && <span className="badge-red">überfällig</span>}
+                    {(inv.status === 'OVERDUE' || isSentInvoicePastDue(inv, today)) && (
+                      <span className="badge-red">überfällig</span>
+                    )}
                   </span>
                 </li>
               ))}
@@ -485,3 +500,5 @@ function KpiCard({
     card
   );
 }
+
+export default portalPage(PortalDashboardPage);

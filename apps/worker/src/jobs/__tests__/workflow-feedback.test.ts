@@ -25,7 +25,7 @@ vi.mock('@taxtronik/evidence', () => ({
   },
   LocalTimestampAdapter: class {},
 }));
-vi.mock('../../logger', () => ({ log: { warn: vi.fn() } }));
+vi.mock('../../logger', () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 import { runWorkflowFeedback } from '../workflow-feedback';
 const NOW = new Date('2026-09-06T12:00:00Z');
 const candidate = (id: string) => ({ id, tenantId: 'tenant', feedbackPendingAt: NOW });
@@ -43,7 +43,7 @@ describe('persistent workflow feedback recovery', () => {
   });
   it('ignores a completion already processed or reopened after the scan', async () => {
     h.current.mockResolvedValue(null);
-    expect(await runWorkflowFeedback(NOW)).toEqual({ processed: 0, invited: 0, failed: 0 });
+    expect(await runWorkflowFeedback(NOW)).toEqual({ processed: 0, invited: 0 });
     expect(h.feedback).not.toHaveBeenCalled();
     expect(h.defer).not.toHaveBeenCalled();
   });
@@ -52,7 +52,9 @@ describe('persistent workflow feedback recovery', () => {
     h.feedback
       .mockRejectedValueOnce(new Error('synthetic transient failure'))
       .mockResolvedValueOnce('INVITED');
-    expect(await runWorkflowFeedback(NOW)).toEqual({ processed: 1, invited: 1, failed: 1 });
+    await expect(runWorkflowFeedback(NOW)).rejects.toThrow(
+      'workflow-feedback: 1 Eintrag fehlgeschlagen (tenant: synthetic transient failure)',
+    );
     expect(h.defer).toHaveBeenCalledWith({
       where: {
         id: 'failed',
@@ -63,6 +65,15 @@ describe('persistent workflow feedback recovery', () => {
       },
       data: { feedbackPendingAt: new Date(NOW.getTime() + 5 * 60_000) },
     });
+    expect(h.feedback).toHaveBeenCalledTimes(2);
+  });
+  it('continues when even the deferral of a failed candidate fails', async () => {
+    h.candidates.mockResolvedValue([candidate('failed'), candidate('healthy')]);
+    h.feedback
+      .mockRejectedValueOnce(new Error('connection terminated'))
+      .mockResolvedValueOnce('INVITED');
+    h.defer.mockRejectedValueOnce(new Error('connection terminated'));
+    await expect(runWorkflowFeedback(NOW)).rejects.toThrow('workflow-feedback: 2 Einträge');
     expect(h.feedback).toHaveBeenCalledTimes(2);
   });
 });

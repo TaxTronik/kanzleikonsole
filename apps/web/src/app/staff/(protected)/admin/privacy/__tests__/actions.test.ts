@@ -32,9 +32,15 @@ vi.mock('@/server/auth/rbac', async () => ({
   // F-03: echtes Fehler-Mapping statt Nachbau (toActionError, Fehlerklassen).
   ...(await import('@/server/actions/to-action-error')),
 }));
-vi.mock('@/server/privacy/notice', () => ({ writePrivacyConfigTx: mocks.writePrivacyConfigTx }));
+vi.mock('@/server/privacy/notice', () => ({
+  readPrivacyConfigTx: async () => GESPEICHERT,
+  writePrivacyConfigTx: mocks.writePrivacyConfigTx,
+}));
 
+import { formRevision } from '@/server/actions/form-revision';
 import { saveConsentOptionsAction, savePrivacyConfigAction } from '../actions';
+
+const GESPEICHERT = { responsibleBody: 'Kanzlei Beispiel' };
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -56,10 +62,11 @@ describe('savePrivacyConfigAction', () => {
     formData.set('responsibleBody', 'Musterkanzlei, Musterstraße 1');
     formData.set('supervisoryAuthority', 'Aufsichtsbehörde');
     formData.set('privacyContact', 'datenschutz@example.test');
+    formData.set('expectedRevision', formRevision(GESPEICHERT));
 
     const result = await savePrivacyConfigAction(null, formData);
 
-    expect(result).toEqual({ ok: true });
+    expect(result).toEqual({ ok: true, revision: formRevision(GESPEICHERT) });
     expect(tx.$executeRaw).toHaveBeenCalledOnce();
     expect(mocks.writePrivacyConfigTx).toHaveBeenCalledWith(
       tx,

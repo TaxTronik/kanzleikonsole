@@ -1,4 +1,5 @@
-// Fachkatalog: AUDIT-ARCHIVE-001, DSGVO-OPERATIONAL-RETENTION-001, FIBU-DIENST-001
+// Fachkatalog: AUDIT-ARCHIVE-001, DSGVO-OPERATIONAL-RETENTION-001, FIBU-DIENST-001,
+// TCMS-DIENST-001
 // B14 (P-17): GET /api/health/detail — die admin-gegatete Health-Ausgabe meldet
 // den Rückstand der Wartungsjobs (`maintenance`). Ohne Sitzung 401, ohne
 // ADMIN/PARTNER 403, beides ohne Statuslesen. Ein Rückstand ist kein
@@ -10,6 +11,7 @@ const h = vi.hoisted(() => ({
   maintenance: vi.fn(),
   postgresOk: true,
   fibu: null as null | { ok: boolean; latencyMs?: number; error?: string },
+  tcms: null as null | { ok: boolean; latencyMs?: number; error?: string },
 }));
 
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => h.session }));
@@ -20,6 +22,7 @@ vi.mock('@/server/health/checks', () => ({
   checkClamAV: async () => ({ ok: true, latencyMs: 1 }),
   checkSignalEngine: async () => null,
   checkFibu: async () => h.fibu,
+  checkTcms: async () => h.tcms,
 }));
 vi.mock('@/server/settings/modules', () => ({
   readModules: async () => ({ signalEngine: false }),
@@ -55,6 +58,7 @@ beforeEach(() => {
   h.session = null;
   h.postgresOk = true;
   h.fibu = null;
+  h.tcms = null;
   h.maintenance.mockReset();
   h.maintenance.mockResolvedValue(MAINTENANCE);
 });
@@ -111,6 +115,25 @@ describe('GET /api/health/detail', () => {
     expect(await res.json()).toMatchObject({
       status: 'degraded',
       services: { fibu: { ok: false, error: 'fibu hat das Dienst-Token abgewiesen.' } },
+    });
+  });
+
+  // Tax-CMS (Vollprüfung 2026-12-21, N114): wie fibu, vorher nirgends sichtbar.
+  it('Tax-CMS: ohne Dienst kein Eintrag; konfiguriert mit Status, gestört 503', async () => {
+    h.session = session(['ADMIN']);
+    let body = (await (await GET()).json()) as { services: Record<string, unknown> };
+    expect(body.services).not.toHaveProperty('tcms');
+
+    h.tcms = { ok: true, latencyMs: 7 };
+    body = (await (await GET()).json()) as { services: Record<string, unknown> };
+    expect(body.services['tcms']).toEqual({ ok: true, latencyMs: 7 });
+
+    h.tcms = { ok: false, error: 'TCMS hat das Dienst-Token abgewiesen.' };
+    const res = await GET();
+    expect(res.status).toBe(503);
+    expect(await res.json()).toMatchObject({
+      status: 'degraded',
+      services: { tcms: { ok: false, error: 'TCMS hat das Dienst-Token abgewiesen.' } },
     });
   });
 });

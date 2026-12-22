@@ -4,22 +4,25 @@ import { useState, useTransition } from 'react';
 import { Plus, Trash2, Pencil, Receipt, Lock } from 'lucide-react';
 import { saveInvoiceCategoryAction, deleteInvoiceCategoryAction } from './actions';
 import { confirmDialog } from '@/components/ui/modal';
+import { callAction } from '@/lib/call-action';
 
 interface Category {
   id: string;
   name: string;
   slug: string;
-  emailTemplateSlug: string | null;
+  emailTemplateId: string | null;
   active: boolean;
+  /** Stand der geladenen Angaben; fehlt bei einem neuen Typ. */
+  revision?: string;
 }
 
 interface TemplateOption {
-  slug: string;
+  id: string;
   name: string;
 }
 
 function emptyDraft(): Category {
-  return { id: '', name: '', slug: '', emailTemplateSlug: null, active: true };
+  return { id: '', name: '', slug: '', emailTemplateId: null, active: true };
 }
 
 export function InvoiceCategoryEditor({
@@ -33,16 +36,23 @@ export function InvoiceCategoryEditor({
   const [isPending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
 
+  /** Formular öffnen oder schließen; eine frühere Meldung gilt dann nicht mehr. */
+  function openForm(category: Category | null) {
+    setError(null);
+    setEditing(category);
+  }
+
   async function remove(id: string) {
     if (
       !(await confirmDialog(
-        'Rechnungstyp wirklich löschen? Bestehende Rechnungen behalten ihren Typ als „— gelöscht —".',
+        'Rechnungstyp wirklich löschen? Das geht nur, solange ihn keine versendete oder stornierte Rechnung trägt; andernfalls bitte deaktivieren. Entwürfe verlieren den Typ.',
         { title: 'Rechnungstyp löschen', confirmLabel: 'Löschen', danger: true },
       ))
     )
       return;
+    setError(null);
     start(async () => {
-      const r = await deleteInvoiceCategoryAction({ id });
+      const r = await callAction(() => deleteInvoiceCategoryAction({ id }));
       if (!r.ok) setError(r.error ?? 'Fehler.');
     });
   }
@@ -51,13 +61,16 @@ export function InvoiceCategoryEditor({
     if (!editing) return;
     setError(null);
     start(async () => {
-      const r = await saveInvoiceCategoryAction({
-        id: editing.id || null,
-        name: editing.name.trim(),
-        slug: editing.slug.trim(),
-        emailTemplateSlug: editing.emailTemplateSlug ?? '',
-        active: editing.active,
-      });
+      const r = await callAction(() =>
+        saveInvoiceCategoryAction({
+          id: editing.id || null,
+          expectedRevision: editing.revision,
+          name: editing.name.trim(),
+          slug: editing.slug.trim(),
+          emailTemplateId: editing.emailTemplateId,
+          active: editing.active,
+        }),
+      );
       if (!r.ok) {
         setError(r.error ?? 'Fehler.');
         return;
@@ -84,10 +97,12 @@ export function InvoiceCategoryEditor({
                       <span className="min-w-0">{t.name}</span>
                     </span>
                     <code className="text-[10px] text-disabled font-mono">{t.slug}</code>
-                    {t.emailTemplateSlug && (
+                    {t.emailTemplateId && (
                       <span className="badge-gray text-[10px] inline-flex items-center gap-1">
                         <Lock className="h-3 w-3 shrink-0" />
-                        Mail-Vorlage: {t.emailTemplateSlug}
+                        Mail-Vorlage:{' '}
+                        {emailTemplates.find((v) => v.id === t.emailTemplateId)?.name ??
+                          'deaktiviert, es gilt der Standard'}
                       </span>
                     )}
                     {!t.active && <span className="badge-yellow">deaktiviert</span>}
@@ -96,7 +111,7 @@ export function InvoiceCategoryEditor({
                 <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
-                    onClick={() => setEditing(t)}
+                    onClick={() => openForm(t)}
                     className="icon-action"
                     title="Bearbeiten"
                     aria-label={`Rechnungstyp „${t.name}“ bearbeiten`}
@@ -120,10 +135,17 @@ export function InvoiceCategoryEditor({
         </ul>
       )}
 
+      {/* Abgelehntes Löschen; beim Bearbeiten steht die Meldung im Formular. */}
+      {error && !editing && (
+        <div className="alert-error-sm" role="alert">
+          {error}
+        </div>
+      )}
+
       {!editing && (
         <button
           type="button"
-          onClick={() => setEditing(emptyDraft())}
+          onClick={() => openForm(emptyDraft())}
           className="btn-primary inline-flex items-center gap-1.5"
         >
           <Plus className="h-4 w-4" />
@@ -176,22 +198,26 @@ export function InvoiceCategoryEditor({
             <select
               id="invoice-category-email-template"
               className="input min-w-0"
-              value={editing.emailTemplateSlug ?? ''}
-              onChange={(e) =>
-                setEditing({ ...editing, emailTemplateSlug: e.target.value || null })
-              }
+              value={editing.emailTemplateId ?? ''}
+              onChange={(e) => setEditing({ ...editing, emailTemplateId: e.target.value || null })}
               aria-describedby="invoice-category-email-template-hint"
             >
-              <option value="">— Standard-Rechnungstemplate —</option>
+              <option value="">— Standardvorlage „Rechnung versendet“ —</option>
+              {editing.emailTemplateId &&
+                !emailTemplates.some((t) => t.id === editing.emailTemplateId) && (
+                  <option value={editing.emailTemplateId}>
+                    Deaktivierte Vorlage (es gilt der Standard)
+                  </option>
+                )}
               {emailTemplates.map((t) => (
-                <option key={t.slug} value={t.slug}>
-                  {t.name} ({t.slug})
+                <option key={t.id} value={t.id}>
+                  {t.name}
                 </option>
               ))}
             </select>
             <p id="invoice-category-email-template-hint" className="text-xs text-muted mt-1">
-              Pro Rechnungstyp eine eigene Mail-Vorlage. Ohne Auswahl wird das allgemeine
-              Rechnungs-Template aus den Einstellungen verwendet.
+              Wählbar sind aktive Vorlagen der Kategorie „Rechnung“ aus Administration →
+              E-Mail-Vorlagen. Ohne Auswahl gilt die Standardvorlage „Rechnung versendet“.
             </p>
           </div>
 
@@ -220,11 +246,7 @@ export function InvoiceCategoryEditor({
             >
               {isPending ? 'Speichere…' : 'Speichern'}
             </button>
-            <button
-              type="button"
-              onClick={() => setEditing(null)}
-              className="btn-secondary text-sm"
-            >
+            <button type="button" onClick={() => openForm(null)} className="btn-secondary text-sm">
               Abbrechen
             </button>
           </div>

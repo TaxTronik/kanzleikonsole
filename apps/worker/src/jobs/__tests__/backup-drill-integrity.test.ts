@@ -15,6 +15,8 @@ const h = vi.hoisted(() => ({
   backup: vi.fn(),
   verify: vi.fn(),
   record: vi.fn(),
+  notify: vi.fn(),
+  tenants: [] as Array<{ id: string; createdAt: Date }>,
   disconnect: vi.fn(),
   adminDisconnect: vi.fn(),
   clientUrls: [] as string[],
@@ -35,7 +37,7 @@ vi.mock('@aws-sdk/client-s3', () => ({
 vi.mock('@taxtronik/config', () => ({ env: h.env }));
 vi.mock('../../prisma-owner', () => ({
   prismaOwner: {
-    tenant: { findMany: async () => [{ id: 'tenant-1', createdAt: new Date('2020-01-01') }] },
+    tenant: { findMany: async () => h.tenants },
     backupRecord: { findFirst: h.backup },
     // S-01: Die Owner-Verbindung darf keine Datenbanken anlegen.
     $executeRawUnsafe: () => {
@@ -45,7 +47,7 @@ vi.mock('../../prisma-owner', () => ({
 }));
 vi.mock('@taxtronik/db/prisma-client', () => ({
   PrismaClient: class {
-    tenant = { findUnique: async () => ({ id: 'tenant-1' }) };
+    tenant = { findUnique: async ({ where }: { where: { id: string } }) => where };
     $transaction = async (callback: (tx: object) => unknown) => callback({});
     $executeRawUnsafe = h.ddl;
     $disconnect: () => Promise<void>;
@@ -65,18 +67,19 @@ vi.mock('@taxtronik/db/tenant-settings', () => ({ writeTenantSettingValue: vi.fn
 vi.mock('@taxtronik/db/notification', () => ({ resolveNotificationsTx: vi.fn() }));
 vi.mock('@taxtronik/evidence', () => ({
   EvidenceService: class {
-    verifyChain = h.verify;
     record = h.record;
   },
+  // Die Prüfung selbst belegt backup-drill-verify-db.test.ts gegen PostgreSQL.
+  verifyChainInSegments: h.verify,
   LocalTimestampAdapter: class {},
   BACKUP_DRILL_RESULT_SETTING_KEY: 'backup_drill_result',
 }));
 // S-01: Ergebnis, Audit und Hinweise im SYSTEM-Kontext des Tenants (App-Rolle).
 vi.mock('@taxtronik/db', () => ({
   withSystemContext: async (_tenant: string, fn: (tx: object) => unknown) =>
-    fn({ staffUser: { findMany: async () => [] } }),
+    fn({ staffUser: { findMany: async () => [{ id: 'admin-1' }] } }),
 }));
-vi.mock('../../notify', () => ({ notify: vi.fn() }));
+vi.mock('../../notify', () => ({ notify: h.notify }));
 vi.mock('../../tsa-port', () => ({ timestampPortFor: vi.fn() }));
 vi.mock('../../logger', () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 
@@ -115,6 +118,7 @@ describe('BACKUP-DRILL-INTEGRITY-001: real job rejects altered S3 bytes before p
   beforeEach(async () => {
     vi.clearAllMocks();
     h.clientUrls.length = 0;
+    h.tenants = [{ id: 'tenant-1', createdAt: new Date('2020-01-01') }];
     h.env.DATABASE_URL = OWNER_URL;
     h.env.NODE_ENV = 'development';
     directory = await mkdtemp(join(tmpdir(), 'drill-job-test-'));
@@ -144,8 +148,9 @@ describe('BACKUP-DRILL-INTEGRITY-001: real job rejects altered S3 bytes before p
     const changed = Buffer.from(original);
     changed[0] = changed[0]! ^ 1;
     h.send.mockResolvedValue({ Body: Readable.from([changed]) });
-    const result = await processors.get('backup-drill')!({ data: {} });
-    expect(result).toMatchObject({ ok: false });
+    await expect(processors.get('backup-drill')!({ data: {} })).rejects.toThrow(
+      /^backup-drill: 1 Eintrag fehlgeschlagen \(ohne Tenant: Restore fehlgeschlagen: /,
+    );
     expect(h.spawn).not.toHaveBeenCalled();
     expect(h.ddl.mock.calls.some(([sql]) => String(sql).startsWith('CREATE DATABASE'))).toBe(false);
     expect(h.record).toHaveBeenCalledWith(
@@ -249,9 +254,9 @@ describe('BACKUP-DRILL-INTEGRITY-001: real job rejects altered S3 bytes before p
   it('S-01: fails closed in production without the drill role and never runs drill DDL', async () => {
     h.env.DATABASE_DRILL_URL = undefined;
     h.env.NODE_ENV = 'production';
-    await expect(processors.get('backup-drill')!({ data: {} })).resolves.toMatchObject({
-      ok: false,
-    });
+    await expect(processors.get('backup-drill')!({ data: {} })).rejects.toThrow(
+      'DATABASE_DRILL_URL fehlt',
+    );
     expect(h.send).not.toHaveBeenCalled();
     expect(h.spawn).not.toHaveBeenCalled();
     expect(h.ddl).not.toHaveBeenCalled();
@@ -290,9 +295,7 @@ describe('BACKUP-DRILL-INTEGRITY-001: real job rejects altered S3 bytes before p
     process.chdir(directory);
     try {
       vi.stubEnv('BACKUP_DRILL_TMP_DIR', '-spool');
-      await expect(processors.get('backup-drill')!({ data: {} })).resolves.toMatchObject({
-        ok: false,
-      });
+      await expect(processors.get('backup-drill')!({ data: {} })).rejects.toThrow('absoluter Pfad');
     } finally {
       process.chdir(cwd);
     }
@@ -312,9 +315,7 @@ describe('BACKUP-DRILL-INTEGRITY-001: real job rejects altered S3 bytes before p
 
   it('reports a missing S3 response body without creating a scratch database', async () => {
     h.send.mockResolvedValueOnce({});
-    await expect(processors.get('backup-drill')!({ data: {} })).resolves.toMatchObject({
-      ok: false,
-    });
+    await expect(processors.get('backup-drill')!({ data: {} })).rejects.toThrow('Dump-Body');
     expect(h.spawn).not.toHaveBeenCalled();
     expect(h.record).toHaveBeenCalledWith(
       expect.anything(),
@@ -324,5 +325,106 @@ describe('BACKUP-DRILL-INTEGRITY-001: real job rejects altered S3 bytes before p
         }),
       }),
     );
+  });
+
+  describe('Fehler eines Laufs mit Wiederholung (BACKUP_RETRY: zwei Versuche)', () => {
+    const attempt = (attemptsMade: number) =>
+      processors.get('backup-drill')!({ data: {}, attemptsMade, opts: { attempts: 2 } });
+    const failedAudits = () =>
+      h.record.mock.calls.filter(([, entry]) => entry.action === 'backup.drill.failed').length;
+    const hints = () =>
+      h.notify.mock.calls.flatMap(([, entries]) =>
+        (entries as Array<{ tenantId: string; resourceId: string; body: string }>).map(
+          ({ tenantId, resourceId, body }) => ({ tenantId, resourceId, body }),
+        ),
+      );
+
+    it('scheitert bei einem S3-Fehler, protokolliert jeden Versuch und mahnt erst nach dem letzten', async () => {
+      h.send.mockRejectedValue(new Error('S3 timeout'));
+
+      await expect(attempt(0)).rejects.toThrow('Restore fehlgeschlagen: S3 timeout');
+      expect(failedAudits()).toBe(1);
+      expect(h.notify).not.toHaveBeenCalled();
+
+      await expect(attempt(1)).rejects.toThrow('Restore fehlgeschlagen: S3 timeout');
+      expect(failedAudits()).toBe(2);
+      expect(h.notify).toHaveBeenCalledOnce();
+      expect(h.notify).toHaveBeenCalledWith(expect.anything(), [
+        expect.objectContaining({
+          tenantId: 'tenant-1',
+          kind: 'SYSTEM_BACKUP_FAILED',
+          body: 'Restore fehlgeschlagen: S3 timeout',
+        }),
+      ]);
+    });
+
+    it('meldet einen Kettenbruch sofort, auch wenn die Prüfung eines anderen Tenants abbricht', async () => {
+      h.tenants.push({ id: 'tenant-2', createdAt: new Date('2020-01-01') });
+      h.verify
+        .mockRejectedValueOnce(new Error('connection terminated'))
+        .mockResolvedValueOnce({ ok: false, checked: 1, firstBreak: { auditId: 7n } });
+
+      await expect(attempt(0)).rejects.toThrow(
+        'backup-drill: 1 von 2 Tenants fehlgeschlagen (tenant-1: connection terminated)',
+      );
+
+      expect(h.verify).toHaveBeenCalledTimes(2);
+      expect(failedAudits()).toBe(2);
+      // Der Abbruch bei tenant-1 wartet auf die Wiederholung, der Befund von tenant-2 nicht.
+      expect(hints()).toEqual([
+        { tenantId: 'tenant-2', resourceId: 'backup.dump', body: expect.stringContaining('7') },
+      ]);
+
+      // Scheitert die Wiederholung schon am Restore, bleibt der Befund stehen:
+      // Der Abbruch hat einen eigenen Schlüssel und ersetzt ihn nicht.
+      h.notify.mockClear();
+      h.send.mockRejectedValue(new Error('S3 timeout'));
+      await expect(attempt(1)).rejects.toThrow('Restore fehlgeschlagen: S3 timeout');
+      expect(hints()).toEqual(
+        ['tenant-1', 'tenant-2'].map((tenantId) => ({
+          tenantId,
+          resourceId: 'backup.dump#abbruch',
+          body: 'Restore fehlgeschlagen: S3 timeout',
+        })),
+      );
+    });
+
+    it('meldet die abgebrochene Prüfung eines Tenants nach dem letzten Versuch', async () => {
+      h.verify.mockRejectedValue(new Error('connection terminated'));
+
+      await expect(attempt(0)).rejects.toThrow('connection terminated');
+      expect(h.notify).not.toHaveBeenCalled();
+
+      await expect(attempt(1)).rejects.toThrow('connection terminated');
+      expect(hints()).toEqual([
+        {
+          tenantId: 'tenant-1',
+          resourceId: 'backup.dump#abbruch',
+          body: 'Drill-Verifikation fehlgeschlagen: connection terminated',
+        },
+      ]);
+    });
+
+    it('meldet ein fehlendes Backup sofort und wiederholt es nicht', async () => {
+      h.backup.mockResolvedValue(null);
+
+      await expect(attempt(0)).resolves.toEqual({ ok: false, tenants: 1 });
+
+      expect(hints()).toEqual([
+        {
+          tenantId: 'tenant-1',
+          resourceId: 'none',
+          body: 'Kein erfolgreiches Backup vorhanden — Restore-Test nicht möglich.',
+        },
+      ]);
+    });
+
+    it('wiederholt einen echten Kettenbruch nicht, sondern mahnt sofort', async () => {
+      h.verify.mockResolvedValue({ ok: false, checked: 1, firstBreak: { auditId: 7n } });
+
+      await expect(attempt(0)).resolves.toEqual({ ok: false, tenants: 1 });
+
+      expect(h.notify).toHaveBeenCalledOnce();
+    });
   });
 });

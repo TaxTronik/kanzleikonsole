@@ -107,22 +107,6 @@ export async function findPortalProfilesForContactTx(
 }
 
 /** Fail-closed Aufloesung eines Profilwechsels innerhalb derselben Identitaet. */
-export async function resolvePortalProfileSwitch(input: {
-  tenantId: string;
-  currentContactId: string;
-  targetContactId: string;
-  email: string;
-}): Promise<PortalProfileOption | null> {
-  return withTenantContext(
-    {
-      tenantId: input.tenantId,
-      actorId: input.currentContactId,
-      actorType: 'CLIENT_CONTACT',
-    },
-    (tx) => resolvePortalProfileSwitchTx(tx, input),
-  );
-}
-
 export async function resolvePortalProfileSwitchTx(
   tx: TxClient,
   input: { tenantId: string; currentContactId: string; targetContactId: string; email: string },

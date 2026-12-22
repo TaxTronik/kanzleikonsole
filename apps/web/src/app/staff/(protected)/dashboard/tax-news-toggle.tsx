@@ -3,6 +3,7 @@
 import { useState, useTransition } from 'react';
 import { Bell, BellOff, RefreshCw } from 'lucide-react';
 import { toggleTaxNewsNotifyAction, triggerTaxNewsFetchAction } from './tax-news-actions';
+import { callAction } from '@/lib/call-action';
 
 export function TaxNewsToggle({ enabled }: { enabled: boolean }) {
   const [on, setOn] = useState(enabled);
@@ -16,7 +17,7 @@ export function TaxNewsToggle({ enabled }: { enabled: boolean }) {
     const next = !on;
     setOn(next);
     start(async () => {
-      const r = await toggleTaxNewsNotifyAction({ enabled: next });
+      const r = await callAction(() => toggleTaxNewsNotifyAction({ enabled: next }));
       if (!r.ok) {
         setError(r.error ?? 'Fehler.');
         setOn(!next);
@@ -28,7 +29,7 @@ export function TaxNewsToggle({ enabled }: { enabled: boolean }) {
     setError(null);
     setInfo(null);
     start(async () => {
-      const r = await triggerTaxNewsFetchAction();
+      const r = await callAction(() => triggerTaxNewsFetchAction());
       if (!r.ok) {
         setError(r.error ?? 'Fehler.');
         return;

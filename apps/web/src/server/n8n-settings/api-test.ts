@@ -9,7 +9,11 @@
 import { withTenantContext } from '@taxtronik/db';
 import { N8nApiClient } from '@/server/n8n/client';
 import { resolveN8nConfig } from '@/server/settings/n8n';
-import { storedApiKeyLeavesInstance, type N8nConnectionInput } from './validation';
+import {
+  API_KEY_UNREADABLE,
+  storedApiKeyLeavesInstance,
+  type N8nConnectionInput,
+} from './validation';
 import {
   n8nAdminErrorMessage,
   revalidateN8nSettings,
@@ -45,6 +49,9 @@ export async function testN8nApi(
       error:
         'Der gespeicherte API-Key wird nicht an eine andere n8n-Instanz gesendet. Bitte den API-Key der neuen Instanz eingeben und erneut testen.',
     };
+  }
+  if (data.keepApiKey && previous.apiKeyUnreadable) {
+    return { ok: false, error: API_KEY_UNREADABLE };
   }
   const apiKey = data.keepApiKey ? previous.apiKey : data.apiKey;
   const apiBaseUrl = data.apiBaseUrl.trim();

@@ -64,6 +64,7 @@ code_refs:
   - apps/web/src/server/gwg-onboarding/owner-submission.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/gwg-page-persons.tsx
 test_refs:
+  - apps/web/src/app/gwg-onboarding/__tests__/identity-manual-entry.test.tsx
   - apps/e2e/tests/16-identity-local.spec.ts
   - apps/web/src/server/gwg-onboarding/__tests__/owner-submission.test.ts
   - apps/web/src/app/gwg-onboarding/__tests__/bound-draft-submit.test.ts
@@ -118,6 +119,7 @@ Drehung. Die Hilfe verarbeitet höchstens 25 MiB und 100 PDF-Seiten; der
 | --------------------------------------------------------------- | -------------------------------------------------------------------------------- |
 | OCR liefert Werte                                               | Als ungeprüfte, einzeln auswählbare Vorschläge zeigen                            |
 | Bestehender Wert unterscheidet sich                             | Bestehenden Wert zeigen; nur ausgewählte Felder ersetzen                         |
+| Angehaktes Feld wird vor der Übernahme gleichlautend eingetippt | Vorschlag und Auswahl entfallen; nur noch angebotene Felder übernehmen           |
 | Unterschied nur Groß-/Kleinschreibung oder Umlaut im Bestand    | Nicht zum Ersetzen anbieten; als übereinstimmend nennen                          |
 | Name, Ort oder Behörde in Großbuchstaben gelesen                | In üblicher Schreibweise vorschlagen; Ausweisfassung daneben zeigen              |
 | Datum, Prüfziffer oder Feld ist widersprüchlich                 | Warnen; keine Bestätigung ableiten                                               |
@@ -214,6 +216,9 @@ Nutzung sind Kanzleiablauf und Aufbewahrung fachlich zu beurteilen.
   höchstens zehn Jahre alt, ausdrückliche Übernahme) fachlich vertretbar?
 
 ## Technische Nachweise
+
+`identity-manual-entry.test.tsx` hakt im echten Wizard einen ausgelesenen Namen an,
+tippt ihn gleichlautend ein und übernimmt danach die übrige Auswahl.
 
 Tests prüfen Kalenderdaten, fehlende und widersprüchliche Werte, begrenzte
 Seitenverweise, eindeutige Zuordnung, eine PDF mit zwei Ansichten und die

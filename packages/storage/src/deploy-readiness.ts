@@ -17,7 +17,9 @@
 //      erkannt werden — ohne Signaturen liefe jeder Scan „clean" und echte
 //      Malware landete im GwG-/GoBD-Store.
 //   5. Echter Storage-Roundtrip (put → get → delete) im `general`-Bucket —
-//      beweist Schreiben/Lesen/Löschen mit den konfigurierten Credentials.
+//      beweist Schreiben/Lesen/Löschen mit den konfigurierten Credentials. Ein
+//      abgelehntes Löschen ist ein Fehler: Das Löschrecht fehlt dann auch im
+//      Betrieb, und das Testobjekt bleibt liegen.
 //
 // Read-only bei den geschützten Buckets: Es wird NIE in gobd/gwg geschrieben,
 // weil Testobjekte dort eine langfristige Retention erhielten. Der kontrollierte
@@ -162,6 +164,29 @@ async function checkClamavEicar(): Promise<ReadinessCheck> {
   });
 }
 
+const errorText = (e: unknown): string =>
+  e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+
+/** Meldung, wenn das Testobjekt nicht mit denselben Bytes zurückkommt; sonst null. */
+async function readBackProblem(bucket: string, key: string, payload: Buffer) {
+  try {
+    const read = await fetchObjectBytes(bucket, key);
+    return read.equals(payload) ? null : 'Gelesene Bytes weichen von den geschriebenen ab.';
+  } catch (e) {
+    return `Lesen fehlgeschlagen (${errorText(e)}).`;
+  }
+}
+
+/** Meldung, wenn das Testobjekt nicht gelöscht werden konnte; sonst null. */
+async function deleteProblem(bucket: string, key: string) {
+  try {
+    await deleteObject(bucket, key);
+    return null;
+  } catch (e) {
+    return `Löschen fehlgeschlagen (${errorText(e)}) — Löschrecht der S3-Zugangsdaten prüfen. Das Testobjekt ${bucket}/${key} liegt noch im Speicher.`;
+  }
+}
+
 async function checkStorageRoundtrip(): Promise<ReadinessCheck> {
   return timed('storage:roundtrip', async () => {
     const bucket = storageConfig().S3_BUCKET_GENERAL;
@@ -178,20 +203,14 @@ async function checkStorageRoundtrip(): Promise<ReadinessCheck> {
         ContentType: 'application/octet-stream',
       }),
     );
-    try {
-      const read = await fetchObjectBytes(bucket, key);
-      if (!read.equals(payload)) {
-        return {
-          status: 'fail' as const,
-          detail: 'Gelesene Bytes weichen von den geschriebenen ab.',
-        };
-      }
-      return { status: 'ok' as const, detail: `put→get→delete ok (${bucket})` };
-    } finally {
-      await deleteObject(bucket, key).catch(() => {
-        // Testobjekt konnte nicht gelöscht werden — nur relevant fürs Aufräumen.
-      });
-    }
+    // Gelöscht wird auch nach einem Lesefehler; gemeldet wird beides.
+    const problems = [
+      await readBackProblem(bucket, key, payload),
+      await deleteProblem(bucket, key),
+    ].filter((problem) => problem !== null);
+    return problems.length > 0
+      ? { status: 'fail', detail: problems.join(' ') }
+      : { status: 'ok', detail: `put→get→delete ok (${bucket})` };
   });
 }
 

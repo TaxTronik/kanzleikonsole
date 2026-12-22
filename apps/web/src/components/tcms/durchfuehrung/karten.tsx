@@ -10,7 +10,6 @@
 // =============================================================================
 
 import Link from 'next/link';
-import type { ReactNode } from 'react';
 import { Lock, Upload } from 'lucide-react';
 import type { DurchfuehrungDetail } from '@taxtronik/tcms-contract';
 import {
@@ -23,6 +22,7 @@ import {
 } from '@taxtronik/tcms-domain';
 import { AnzeigeBadge } from '@/components/tcms/badges';
 import { isoDatumText, isoZeitText } from '@/components/tcms/format';
+import { KartenKopf } from '@/components/tcms/karten-kopf';
 import type { TcmsNamen } from '@/server/tcms/namen';
 import {
   NachweisAuswahl,
@@ -36,17 +36,6 @@ import { TcmsText } from '@/components/tcms/text';
 
 /** Abgleich eines Nachweises mit der Ablage (aus verweis.ts, hier als Anzeige). */
 export type { NachweisZustand } from './nachweis-liste';
-
-function KartenKopf({ id, titel, children }: { id: string; titel: string; children?: ReactNode }) {
-  return (
-    <div className="card-header">
-      <h3 id={id} className="text-sm font-semibold text-primary">
-        {titel}
-      </h3>
-      {children}
-    </div>
-  );
-}
 
 // ---------------------------------------------------------------------------
 // Nachweise

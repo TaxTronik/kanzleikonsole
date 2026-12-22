@@ -5,7 +5,13 @@
 // QR-Code zum Weitermachen auf dem Smartphone.
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { LoadedOnboardingDraft, OnboardingDraftPayload } from '@/server/gwg-onboarding/draft';
+import {
+  OnboardingDraftPayloadSchema,
+  type LoadedOnboardingDraft,
+  type OnboardingDraftPayload,
+} from '@/server/gwg-onboarding/draft';
+import { parseActionInput } from '@/server/actions/form-data';
+import { z } from 'zod';
 
 const h = vi.hoisted(() => ({
   save: vi.fn(),
@@ -97,6 +103,19 @@ function renderWizard(savedDraft: LoadedOnboardingDraft | null) {
       consentDisplayRevision="rev-1"
     />,
   );
+}
+
+/** Echte Eingabeprüfung der Action, ohne Datenbank. */
+const DraftInput = z.object({
+  token: z.string(),
+  revision: z.number(),
+  payload: OnboardingDraftPayloadSchema,
+});
+async function pruefeWieServer(input: { revision: number }) {
+  const parsed = parseActionInput(DraftInput, input);
+  return parsed.ok
+    ? { ok: true, revision: input.revision + 1, updatedAt: '2026-10-22T09:00:00.000Z' }
+    : parsed;
 }
 
 const stepHeading = (name: string) => screen.getByRole('heading', { level: 2, name });
@@ -251,6 +270,60 @@ describe('GwG-Onboarding – automatisch speichern', () => {
     await flushSave(5_100);
     expect(h.save).toHaveBeenCalledTimes(2);
     expect(screen.getByRole('status').textContent).toContain('Zwischenstand gespeichert');
+  });
+
+  it('nennt ein zu langes Feld und wartet auf die Korrektur statt es zu wiederholen', async () => {
+    h.save.mockImplementation(pruefeWieServer);
+    // Wert aus einem älteren Stand; das Feld selbst nimmt nur noch 50 Zeichen an.
+    const owner = { ...savedPayload().owners[0]!, sharePercent: 'a'.repeat(51) };
+    renderWizard(saved({ step: 1, reached: 1, owners: [owner] }));
+    fireEvent.click(screen.getByRole('button', { name: /^Person 1: / }));
+    fireEvent.click(screen.getByRole('button', { name: /Beteiligung/ }));
+    const share = screen.getByRole<HTMLInputElement>('textbox', { name: /^Anteil/ });
+    expect(share.maxLength).toBe(50);
+
+    fireEvent.change(share, { target: { value: 'b'.repeat(51) } });
+    await flushSave();
+    expect(h.save).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('alert').textContent).toContain(
+      'Person 1, Anteil: Höchstens 50 Zeichen.',
+    );
+    expect(leave()).toBe(true);
+    // Dieselbe Eingabe bleibt unzulässig: kein weiterer Versuch.
+    await flushSave(30_000);
+    expect(h.save).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(share, { target: { value: 'b'.repeat(50) } });
+    expect(screen.queryByRole('alert')).toBeNull();
+    await flushSave();
+    expect(h.save).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('status').textContent).toContain('Zwischenstand gespeichert');
+    expect(leave()).toBe(false);
+  });
+
+  it('speichert nach dem Ende der Einladung nicht weiter und sagt es', async () => {
+    h.save.mockResolvedValue({ ok: false, unavailable: true, error: 'Einladung ungültig.' });
+    renderWizard(null);
+    fireEvent.change(screen.getByRole('textbox', { name: /Ort/ }), { target: { value: 'Fulda' } });
+    await flushSave();
+    expect(screen.getByRole('alert').textContent).toContain(
+      'Diese Einladung ist abgelaufen, widerrufen oder bereits eingereicht.',
+    );
+    fireEvent.change(screen.getByRole('textbox', { name: /Ort/ }), { target: { value: 'Köln' } });
+    await flushSave(30_000);
+    expect(h.save).toHaveBeenCalledTimes(1);
+  });
+
+  it('meldet nach dem Zurücknehmen einer abgelehnten Eingabe keinen Fehler mehr', async () => {
+    h.save.mockImplementation(pruefeWieServer);
+    renderWizard(null);
+    const city = screen.getByRole<HTMLInputElement>('textbox', { name: /Ort/ });
+    fireEvent.change(city, { target: { value: 'c'.repeat(101) } });
+    await flushSave();
+    expect(screen.getByRole('alert').textContent).toContain('Ort: Höchstens 100 Zeichen.');
+    fireEvent.change(city, { target: { value: CLIENT.city } });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('status').textContent).toContain('automatisch zwischengespeichert');
   });
 });
 

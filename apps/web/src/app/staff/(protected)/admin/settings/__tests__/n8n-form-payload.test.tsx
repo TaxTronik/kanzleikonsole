@@ -57,6 +57,7 @@ const INITIAL: N8nBrowserConfig = {
   healthOk: null,
   healthError: null,
   source: 'CONNECTION',
+  revision: 'stand-1',
 };
 
 const STATUS: N8nSetupStatus = {

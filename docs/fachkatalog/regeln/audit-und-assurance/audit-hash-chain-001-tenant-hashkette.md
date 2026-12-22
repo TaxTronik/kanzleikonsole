@@ -80,6 +80,8 @@ code_refs:
 test_refs:
   - apps/web/src/server/settings/__tests__/settings-atomicity-db.test.ts
   - apps/web/src/server/settings/__tests__/settings-atomicity-ci.test.ts
+  - apps/web/src/app/staff/(protected)/admin/settings/__tests__/smtp-passwort-db.test.ts
+  - apps/web/src/app/staff/(protected)/admin/settings/__tests__/n8n-unlesbar-db.test.ts
   - apps/web/src/server/backup/__tests__/restore-security.test.ts
   - apps/web/src/server/backup/__tests__/restore.test.ts
   - packages/db/src/__tests__/restore-security.test.ts
@@ -93,6 +95,8 @@ test_refs:
   - packages/evidence/src/__tests__/chain-walk.test.ts
   - packages/evidence/src/__tests__/verify-checkpoint-db.test.ts
   - packages/evidence/src/__tests__/record-isolation-db.test.ts
+  - packages/evidence/src/__tests__/chain-tampering-db.test.ts
+  - packages/evidence/src/__tests__/cli-verify-db.test.ts
   - apps/web/src/server/audit/__tests__/query.test.ts
   - apps/web/src/app/api/staff/admin/audit/export/__tests__/route.test.ts
   - apps/worker/src/jobs/__tests__/portal-inbox-cleanup.test.ts
@@ -155,6 +159,7 @@ dass jeder denkbare Schreibpfad bereits ein Audit-Ereignis erzeugt.
 | Objekt enthält unterschiedlich sortierte Schlüssel | Schlüssel kanonisch sortieren und identisch serialisieren        |
 | Nicht endliche Zahl oder nicht unterstützter Wert  | Kanonisierung ablehnen statt einen mehrdeutigen Hash zu erzeugen |
 | Nachrechnung weicht ab                             | Kettenprüfung als fehlerhaft melden                              |
+| Audit-ID kleiner als 1                             | als eingeschobene Zeile melden; IDs vergibt nur die Sequenz ab 1 |
 
 ## Ausnahmen und Grenzfälle
 
@@ -168,6 +173,14 @@ interne Aufrufer als Wrapper verfügbar. Eine eigene verschachtelte Transaktion
 darf den Einstellungswert nicht vor dem Audit committen. Die Revalidierung des
 Next-Caches erfolgt erst nach erfolgreichem Commit. SMTP- und IBM-Geheimnisse bleiben
 verschlüsselt gespeichert und im Audit maskiert.
+
+„Gespeichertes Passwort beibehalten“ gilt in den SMTP-Einstellungen nur für
+denselben Server und Benutzernamen; bei einem anderen Zugang lehnen Speichern
+und Testversand die Übernahme ab. Die Einstellungsseite erhält das Passwort nie,
+nur seinen Zustand. Ein nicht entschlüsselbares SMTP-Passwort, Signatur-Secret
+oder n8n-API-Key wird als „nicht lesbar“ angezeigt; beim Speichern anderer
+Felder bleibt der Geheimtext unverändert, und das Audit führt ihn weiter als
+vorhanden (`***`). Entfernt oder ersetzt wird er nur ausdrücklich.
 
 Der verpflichtende CI-Datenbanktest verwendet echte Actions, Rollenprüfung,
 Writer, Verschlüsselung, Evidence-Service und PostgreSQL-App-Rolle. Ein
@@ -212,8 +225,9 @@ Schreibsperren auf `audit_log`, `audit_seal`, `audit_archive` und
 Wiederherstellen können Ziel-Defaultprivilegien sonst entzogene Rechte erneut
 erteilen, obwohl der Dump die ursprünglichen ACLs enthält. Diese obligatorische
 Sicherheitsabnahme bleibt bei `--no-smoke-test` aktiv. Abweichungen sperren die
-Erfolgsmeldung und weisen ausdrücklich darauf hin, dass der Restore bereits
-angewendet wurde und Dienste nicht gestartet werden dürfen. Historische
+Erfolgsmeldung. In einer gefüllten Ziel-Datenbank gilt dann der bisherige Stand
+weiter; in einer leeren weist die Meldung ausdrücklich darauf hin, dass der
+Restore bereits angewendet wurde und Dienste nicht gestartet werden dürfen. Historische
 Auditdaten und Hashes werden dabei nicht geändert. Die Rechteprüfung ist
 zusätzlich zur gesonderten inhaltlichen Kettenprüfung erforderlich
 (`ACCESS-TENANT-RLS-001`).
@@ -239,6 +253,9 @@ dieselbe Ereignisform aus den gespeicherten Spalten. `verifyChain` rechnet die
 Kette ab Genesis nach. Der tägliche Prüflauf rechnet mit derselben Abbildung
 nur den Zuwachs ab einem Prüf-Checkpoint nach und die gesamte Kette erst in der
 periodischen Vollprüfung erneut (`AUDIT-VERIFY-ALERT-001`).
+Jede Prüfung ab Genesis hat keine untere ID-Grenze: Eine an der Anwendung
+vorbei eingefügte Zeile mit negativer ID oder der ID 0 gehört zum Prüfumfang und
+ist ein Bruch.
 
 Die Objektaufbereitung verwendet ein Wörterbuch ohne geerbte Setter.
 Dadurch bleibt auch ein eigener JSON-Schlüssel `__proto__` vollständig in
@@ -377,6 +394,14 @@ Schreiben, rechnet nach dem Restore mit `verify:chain` nach und vergleicht die
 Spitze mit dem vorab festgehaltenen SHA-256. Ein zweiter Restore verwirft den
 um ein Hexzeichen abweichenden Erwartungswert. Ein leeres Audit-Log enthält
 keine Ereignisfolge, deren Wiederherstellung sich so nachweisen ließe.
+
+`chain-tampering-db.test.ts` führt Manipulationen an einer verankerten und
+versiegelten Kette in PostgreSQL aus: Lücken, vertauschte Reihenfolge,
+geänderte Inhalte mit und ohne neu berechnete Kette, Zeilen einer fremden
+Kanzlei, ausgetauschte Siegel und Anker, gekürzte Enden und eingeschobene
+Zeilen. Für jeden Fall ist festgelegt, ob ihn die Prüfung ab Genesis, der
+tägliche Lauf und der manuelle Lauf melden. Vollprüfung in einem Durchgang und
+in Abschnitten liefern dabei dasselbe Ergebnis.
 
 Die PostgreSQL-Regression `record-isolation-db.test.ts` lässt unter
 REPEATABLE READ und SERIALIZABLE einen zweiten Schreiber nach dem Snapshot

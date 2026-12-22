@@ -270,13 +270,19 @@ export function serviceImageDecision(image, report, counts, readHash = readGosuH
   };
 }
 
-function readSource(url) {
+// Zählerstände der GitHub-API; ohne sie bleibt offen, ob ein HTTP 403 das
+// Anfragelimit der Runner-Adresse ist.
+const limitHeaders = ['x-ratelimit-remaining', 'x-ratelimit-reset', 'retry-after'];
+
+export function readSource(url) {
   return execFileSync(
     'curl',
     [
       '--fail',
       '--silent',
       '--show-error',
+      '--write-out',
+      `%{onerror}%{stderr}${limitHeaders.map((name) => `${name}=%header{${name}} `).join('')}\\n`,
       '--retry',
       '3',
       '--max-time',

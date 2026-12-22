@@ -12,7 +12,9 @@ vi.mock('../actions', () => ({ saveBrandingAction: h.save }));
 import { BrandingForm } from '../branding-form';
 
 function setup() {
-  render(<BrandingForm initial={{ ...DEFAULT_BRANDING, accentColor: '#2563eb' }} />);
+  render(
+    <BrandingForm initial={{ ...DEFAULT_BRANDING, accentColor: '#2563eb' }} revision="stand-1" />,
+  );
   const group = screen.getByRole('group', { name: 'Akzent-Farbe' });
   const hex = within(group).getByLabelText('Akzent-Farbe als Hex-Wert') as HTMLInputElement;
   const picker = within(group).getByLabelText('Akzent-Farbe auswählen') as HTMLInputElement;
@@ -80,5 +82,19 @@ describe('Barrierefreiheit der Branding-Einstellungen', () => {
     expect(saved.getAttribute('role')).toBe('status');
     expect(saved.getAttribute('aria-live')).toBe('polite');
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  // Vollprüfung 2026-12-21 (N85): Der State der Felder folgt einem Refresh nicht.
+  it('sendet nach einem Refresh mit fremder Änderung weiter den Stand der angezeigten Werte', () => {
+    const formular = (accentColor: string, revision: string) => (
+      <BrandingForm initial={{ ...DEFAULT_BRANDING, accentColor }} revision={revision} />
+    );
+    const { container, rerender } = render(formular('#112233', 'stand-1'));
+    rerender(formular('#445566', 'stand-2'));
+    const daten = new FormData(container.querySelector('form')!);
+    expect([daten.get('accentColor'), daten.get('expectedRevision')]).toEqual([
+      '#112233',
+      'stand-1',
+    ]);
   });
 });

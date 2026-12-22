@@ -45,6 +45,7 @@ import { workflowFeedbackWorker } from './jobs/workflow-feedback';
 import { workflowAutoResumeWorker } from './jobs/workflow-auto-resume';
 import { storageOrphanCleanupWorker } from './jobs/storage-orphan-cleanup';
 import { portalInboxCleanupWorker } from './jobs/portal-inbox-cleanup';
+import { documentVersionMimeBackfillWorker } from './jobs/document-version-mime-backfill';
 import { pdfPageCountBackfillWorker } from './jobs/pdf-page-count-backfill';
 import { gwgObjectLockExtendWorker } from './jobs/gwg-object-lock-extend';
 import { mailboxPollWorker, sanctionsRefreshWorker } from './jobs/expansion';
@@ -82,6 +83,7 @@ const WORKERS_BY_QUEUE = {
   workflowAutoResume: workflowAutoResumeWorker,
   storageOrphanCleanup: storageOrphanCleanupWorker,
   portalInboxCleanup: portalInboxCleanupWorker,
+  documentVersionMimeBackfill: documentVersionMimeBackfillWorker,
   pdfPageCountBackfill: pdfPageCountBackfillWorker,
   gwgObjectLockExtend: gwgObjectLockExtendWorker,
   n8nRetention: n8nRetentionWorker,

@@ -1,15 +1,15 @@
 import { NextResponse } from 'next/server';
 import { portalAuth } from '@/server/auth/portal';
 import { withTenantContext } from '@taxtronik/db';
-import {
-  bytesResponseBody,
-  fetchVerifiedObjectBytes,
-  sanitizeFilenameForHeader,
-} from '@taxtronik/storage';
+import { documentVersionMime } from '@taxtronik/db/document-version-mime';
+import { bytesResponseBody, fetchVerifiedObjectBytes, StoredObjectError } from '@taxtronik/storage';
+import { attachmentDisposition } from '@/server/storage/preview-mime';
 import { readModules } from '@/server/settings/modules';
 import { noticeDecisionSnapshot } from '@/server/workflows/interactions';
 import { evidenceService } from '@/server/container';
+import { storageObjectBound } from '@/server/documents/storage-binding';
 import { checkPortalReadLimit } from '@/server/rate-limit';
+import { storageFailureResponse } from '@/server/storage/storage-failure';
 import { log } from '@/server/logger';
 import { isUuid } from '@/lib/uuid';
 
@@ -46,7 +46,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     if (
       !document ||
       !version ||
-      !version.storageVersionId ||
+      !storageObjectBound(version) ||
       Buffer.from(version.sha256).toString('hex') !== snapshot.documentSha256
     )
       return null;
@@ -56,14 +56,24 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   try {
     // R-05: gebundene Fassung über den gemeinsamen Leseweg — Größe und
     // SHA-256 des Entscheidungs-Snapshots werden vor Audit und Auslieferung geprüft.
-    const bytes = await fetchVerifiedObjectBytes(
-      {
-        bucket: source.version.storageBucket,
-        key: source.version.storageKey,
-        versionId: source.version.storageVersionId!,
-      },
-      { sizeBytes: source.version.sizeBytes, sha256: source.snapshot.documentSha256 },
-    );
+    let bytes: Buffer<ArrayBuffer>;
+    try {
+      bytes = await fetchVerifiedObjectBytes(
+        {
+          bucket: source.version.storageBucket,
+          key: source.version.storageKey,
+          versionId: source.version.storageVersionId,
+        },
+        { sizeBytes: source.version.sizeBytes, sha256: source.snapshot.documentSha256 },
+      );
+    } catch (error) {
+      if (error instanceof StoredObjectError && error.integrityViolation) throw error;
+      return storageFailureResponse(error, {
+        component: 'notice-decision-document',
+        interactionId: id,
+        documentVersionId: source.version.id,
+      });
+    }
     await withTenantContext(ctx, (tx) =>
       evidenceService.record(tx, {
         tenantId,
@@ -75,16 +85,17 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
         after: { documentVersionId: source.version.id },
       }),
     );
+    const mimeType = documentVersionMime(source.document, source.version);
     return new NextResponse(bytesResponseBody(bytes), {
       headers: {
-        'content-type': source.document.mimeType,
-        'content-disposition': `attachment; filename="${sanitizeFilenameForHeader(source.document.title)}"`,
+        'content-type': mimeType,
+        'content-disposition': attachmentDisposition(source.document.title, mimeType),
         'cache-control': 'private, no-store',
         'x-content-type-options': 'nosniff',
       },
     });
   } catch (error) {
-    // F-05: Speicher-, Prüfsummen- oder Audit-Fehler nicht still verschlucken.
+    // F-05: Prüfsummen- oder Audit-Fehler nicht still verschlucken.
     log.warn(
       {
         component: 'notice-decision-document',

@@ -58,9 +58,10 @@
       "parameters": {
         "fromEmail": "__SMTP_FROM__",
         "toEmail": "__GWG_OFFICER_EMAIL__",
-        "subject": "{{ $json.checks.length }} GwG-Prüfungen laufen in <30 Tagen ab",
-        "text": "Folgende GwG-Prüfungen laufen demnächst ab und müssen erneuert werden:\n\n{{ $json.checks.map(c => '- ' + c.clientName + ': gültig bis ' + c.validUntil).join('\\n') }}\n\nBitte öffnen Sie die GwG-Übersicht über Ihren gewohnten TaxTronik-Zugang.\n\n— TaxTronik",
-        "options": {}
+        "emailFormat": "text",
+        "subject": "={{ $json.checks.length }} GwG-Prüfungen laufen in <30 Tagen ab",
+        "text": "=Folgende GwG-Prüfungen laufen demnächst ab und müssen erneuert werden:\n\n{{ $json.checks.map(c => '- ' + c.clientName + ': gültig bis ' + DateTime.fromISO(c.validUntil, { zone: 'Europe/Berlin' }).toFormat('dd.MM.yyyy')).join('\\n') }}\n\nBitte öffnen Sie die GwG-Übersicht über Ihren gewohnten TaxTronik-Zugang.\n\n— TaxTronik",
+        "options": { "appendAttribution": false }
       },
       "id": "send-warning-mail",
       "name": "Warn-Mail an GwG-Beauftragten",

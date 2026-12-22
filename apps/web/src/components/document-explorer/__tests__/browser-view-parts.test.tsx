@@ -8,6 +8,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Entry, FolderNode } from '@/components/document-browser-utils';
 import type { DocumentBulkResult } from '@/server/documents/document-bulk';
+import { UPLOAD_BUSY } from '@/lib/upload-error';
 import type { DocumentOps } from '../ops';
 import {
   dragPayload,
@@ -184,7 +185,7 @@ describe('Such-Ziel und Downloads', () => {
     expect(defaultDropTypeId([])).toBe('');
   });
 
-  it('lädt Drops ohne Endung im Titel und mit Ersatz-MIME-Typ in Bereich und Ordner', () => {
+  it('kürzt die Endung im Titel nur bei bekanntem Dateityp', () => {
     const data = dropUploadFormData(
       new File(['x'], 'Beleg.2026.pdf'),
       'type-1',
@@ -193,7 +194,8 @@ describe('Such-Ziel und Downloads', () => {
     );
     expect(Object.fromEntries([...data.entries()].filter(([key]) => key !== 'file'))).toEqual({
       documentTypeId: 'type-1',
-      title: 'Beleg.2026',
+      // Ohne gemeldeten Typ könnte der Download die Endung nicht ergänzen.
+      title: 'Beleg.2026.pdf',
       mimeType: 'application/octet-stream',
       clientId: 'client-1',
       folderId: 'folder-1',
@@ -204,6 +206,7 @@ describe('Such-Ziel und Downloads', () => {
       null,
       null,
     );
+    expect(internal.get('title')).toBe('a');
     expect(internal.get('mimeType')).toBe('application/pdf');
     expect(internal.has('clientId')).toBe(false);
     expect(internal.has('folderId')).toBe(false);
@@ -471,22 +474,34 @@ describe('Sammelaktionen (P-18)', () => {
         });
       }
       const title = (init?.body as FormData).get('title');
+      // Der Reverse-Proxy begrenzt gleichzeitige Uploads und antwortet ohne JSON.
+      if (title === 'voll') return new Response('max connections reached: 6', { status: 429 });
+      if (title === 'gross') return Response.json({ error: 'TOO_LARGE' }, { status: 413 });
       return title === 'kaputt'
-        ? Response.json({ error: 'Virus gefunden' }, { status: 422 })
+        ? Response.json({ error: 'INFECTED: Testsignatur' }, { status: 422 })
         : Response.json({});
     });
     vi.stubGlobal('fetch', fetchMock);
     const { operations, ops, settle } = probeOperations({});
 
-    operations.uploadDropped([new File(['a'], 'gut.pdf'), new File(['b'], 'kaputt.pdf')]);
+    operations.uploadDropped(
+      ['gut.pdf', 'kaputt.pdf', 'voll.pdf', 'gross.pdf'].map(
+        (name) => new File(['a'], name, { type: 'application/pdf' }),
+      ),
+    );
     await vi.waitFor(() => expect(ops.start).toHaveBeenCalledTimes(1));
     await settle();
     await vi.waitFor(() => expect(ops.router.refresh).toHaveBeenCalledTimes(1));
 
     const commits = fetchMock.mock.calls.filter(([url]) => url === '/api/staff/documents/commit');
-    expect(commits).toHaveLength(2);
+    expect(commits).toHaveLength(4);
     expect((commits[0]![1]!.body as FormData).get('folderId')).toBe('b');
-    expect(ops.setOpError).toHaveBeenLastCalledWith('Upload-Fehler:\nkaputt.pdf: Virus gefunden');
+    expect(ops.setOpError).toHaveBeenLastCalledWith(
+      'Upload-Fehler:\n' +
+        'kaputt.pdf: Die Datei wurde vom Virenscanner abgewiesen.\n' +
+        `voll.pdf: ${UPLOAD_BUSY}\n` +
+        'gross.pdf: Die Datei ist zu groß.',
+    );
   });
 
   it('lädt ohne Bereich, im Gelöscht-Modus oder ohne Datei-Typ nichts hoch', async () => {

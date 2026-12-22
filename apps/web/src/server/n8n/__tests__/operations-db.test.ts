@@ -1,4 +1,5 @@
 // Fachkatalog: ACCESS-TENANT-RLS-001
+// Fachkatalog: CLIENT-MANDATE-LIFECYCLE-001, TAX-DEADLINE-AUTOREQUEST-001, TAX-CONTROL-STATUS-001
 // =============================================================================
 // S-01 (Folgearbeit): n8n-Callback-Lesepfade über die App-Rolle.
 //
@@ -226,6 +227,69 @@ describeDb('S-01 n8n callback reads via the app role', () => {
     expect(result.checks.map((check) => check.id)).toEqual([a.check]);
     expect(result.checks[0]).toMatchObject({ clientId: a.client, clientName: 'Mandant a' });
     expect(owner.calls).toEqual([]);
+  });
+
+  // Fachkatalog: GWG-REVERIFICATION-VALIDITY-001, CLIENT-MANDATE-LIFECYCLE-001
+  it.each(['mandateEndedAt', 'anonymizedAt'] as const)(
+    'liefert bei gesetztem %s keine ablaufende GwG-Prüfung',
+    async (field) => {
+      const setField = (value: Date | null) =>
+        fixtures.client.update({ where: { id: a.client }, data: { [field]: value } });
+      await setField(new Date(now.getTime() - DAY_MS));
+      try {
+        expect(await getExpiringGwgChecks(a.tenant, 30, now)).toEqual({ count: 0, checks: [] });
+      } finally {
+        await setField(null);
+      }
+      expect(await getExpiringGwgChecks(a.tenant, 30, now)).toMatchObject({ count: 1 });
+    },
+  );
+
+  // Fachkatalog: CLIENT-MANDATE-LIFECYCLE-001 — nach dem Mandatsende, ohne
+  // Freischaltung und nach der Anonymisierung gibt es keine Erinnerung mehr.
+  it.each([
+    ['beendetes Mandat', { mandateEndedAt: new Date(now.getTime() - DAY_MS) }],
+    ['gesperrter Mandant', { allowActive: false }],
+    ['anonymisierter Mandant', { anonymizedAt: new Date(now.getTime() - DAY_MS) }],
+  ])('%s: keine überfällige Anforderung und kein Mailziel', async (_fall, data) => {
+    const laufend = { mandateEndedAt: null, anonymizedAt: null, allowActive: true };
+    await fixtures.client.update({ where: { id: a.client }, data });
+    try {
+      expect(await getOverdueRequestsForTenant(a.tenant, now)).toEqual({ count: 0, requests: [] });
+      expect(await getRequestDetailForTenant(a.tenant, a.request)).toMatchObject({
+        id: a.request,
+        status: 'OPEN',
+        notifiableContacts: [],
+      });
+    } finally {
+      await fixtures.client.update({ where: { id: a.client }, data: laufend });
+    }
+    expect(await getOverdueRequestsForTenant(a.tenant, now)).toMatchObject({ count: 1 });
+  });
+
+  // Fachkatalog: TAX-DEADLINE-AUTOREQUEST-001 — automatische Anforderungen
+  // stehen auf 00:00 Uhr UTC des Fälligkeitstags.
+  it('meldet eine automatische Anforderung erst am Tag nach der Fälligkeit', async () => {
+    const vorher = await fixtures.request.findUniqueOrThrow({ where: { id: a.request } });
+    const setDueAt = (dueAt: Date | null) =>
+      fixtures.request.update({ where: { id: a.request }, data: { dueAt } });
+    await setDueAt(new Date('2027-01-11T00:00:00.000Z'));
+    try {
+      const liste = async (uhr: string) =>
+        (await getOverdueRequestsForTenant(a.tenant, new Date(uhr))).requests.map(
+          (r) => r.daysOverdue,
+        );
+      expect(await liste('2027-01-10T08:00:00.000Z')).toEqual([]);
+      // 11.01.2027, 09:00 und 23:59 Uhr in Berlin: noch nicht überfällig.
+      expect(await liste('2027-01-11T08:00:00.000Z')).toEqual([]);
+      expect(await liste('2027-01-11T22:59:00.000Z')).toEqual([]);
+      // 12.01.2027, 00:30 (UTC noch der 11.) und 09:00 Uhr.
+      expect(await liste('2027-01-11T23:30:00.000Z')).toEqual([1]);
+      expect(await liste('2027-01-12T08:00:00.000Z')).toEqual([1]);
+      expect(await liste('2027-01-14T08:00:00.000Z')).toEqual([3]);
+    } finally {
+      await setDueAt(vorher.dueAt);
+    }
   });
 
   it('findet abgeschlossene Receipts nur im eigenen Tenant', async () => {

@@ -10,6 +10,7 @@ import { NextResponse } from 'next/server';
 import { staffAuth } from '@/server/auth/staff';
 import { isStaffAdmin } from '@/server/auth/rbac';
 import { withTenantContext } from '@taxtronik/db';
+import { berlinYmd } from '@/lib/fmt';
 import { evidenceService } from '@/server/container';
 import { checkStaffExportLimit } from '@/server/rate-limit';
 import { buildVerfahrensdoku, collectVerfahrensdokuData } from '@/server/compliance/verfahrensdoku';
@@ -52,7 +53,7 @@ export async function GET() {
     }),
   );
 
-  const date = new Date().toISOString().slice(0, 10);
+  const date = berlinYmd(new Date());
   return new NextResponse(markdown, {
     status: 200,
     headers: {

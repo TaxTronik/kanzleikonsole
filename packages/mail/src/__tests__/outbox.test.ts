@@ -108,6 +108,21 @@ describe('Mail-Outbox-Vertrag', () => {
     ]);
   });
 
+  it('gibt die ausgewählte Vorlage weiter und weist einen anderen Datentyp ab', async () => {
+    const { tx, rows } = writer();
+    const templateId = '55555555-5555-4555-8555-555555555555';
+    await enqueueDirectMailTx(tx, target, {
+      slug: 'invoice-sent',
+      templateId,
+      to: 'buchhaltung@example.test',
+      vars: {},
+    });
+    expect(roundTrip(rows[0]!)).toMatchObject({ options: { slug: 'invoice-sent', templateId } });
+    expect(() =>
+      parseMailOutboxPayload({ ...(rows[0]!.payload as object), templateId: 7 }),
+    ).toThrow(MailOutboxPayloadError);
+  });
+
   it('bindet geheime Variablen an Tenant und Auftrag', async () => {
     const { tx, rows } = writer();
     await enqueueDirectMailTx(tx, target, {

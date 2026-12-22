@@ -5,8 +5,7 @@
 // Aktiv ist das TCMS für einen Tenant nur mit Modulschalter `tcms` an UND
 // TCMS_DEPLOYMENT != disabled (istTcmsAktiv aus @taxtronik/tcms-client; dieselbe
 // Regel im Worker: isWorkerTcmsActive in apps/worker/src/module-gate.ts).
-// Server-Aktionen rufen `assertTcmsAktivTx` bzw. `assertTcmsAktiv` vor jedem
-// TCMS-Aufruf; die Akteursbestätigung kommt aus ./akteur.ts.
+// Server-Aktionen rufen `assertTcmsAktivTx` vor jedem TCMS-Aufruf; die Akteursbestätigung kommt aus ./akteur.ts.
 //
 // Konfiguration und Client entstehen beim ersten Zugriff einmal: Der private
 // Schlüssel wird dabei genau einmal als KeyObject geladen (getTcmsConfig) und
@@ -14,11 +13,10 @@
 // =============================================================================
 
 import type { TxClient } from '@taxtronik/db';
-import type { TenantContext } from '@taxtronik/db/tenant-context';
 import { getTcmsConfig, type TcmsConfig } from '@taxtronik/config/env-schema';
 import { PERSONEN_AKTEURE, TcmsClient, istTcmsAktiv } from '@taxtronik/tcms-client';
 import { ActionError } from '@/server/actions/action-error';
-import { readModules, readModulesTx } from '@/server/settings/modules';
+import { readModulesTx } from '@/server/settings/modules';
 
 interface Dienst {
   config: TcmsConfig | null;
@@ -75,9 +73,4 @@ export async function tcmsAktivTx(tx: TxClient, tenantId: string): Promise<boole
 
 export async function assertTcmsAktivTx(tx: TxClient, tenantId: string): Promise<void> {
   if (!(await tcmsAktivTx(tx, tenantId))) throw new TcmsInaktivError();
-}
-
-/** Wie `assertTcmsAktivTx`, mit eigener (request-gecachter) Modul-Abfrage. */
-export async function assertTcmsAktiv(ctx: TenantContext): Promise<void> {
-  if (!istTcmsAktiv((await readModules(ctx)).tcms, laden().config)) throw new TcmsInaktivError();
 }

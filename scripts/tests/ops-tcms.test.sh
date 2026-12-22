@@ -423,6 +423,8 @@ tcms_isolated() {
     STATE="${INSTALL_STATE:-$TMP_DIR/no-install-state}"
     # kk-tcms-s11: nie die echte crontab, der echte Stempel oder backups/ des Checkouts.
     TCMS_BACKUP_STAMP="${BACKUP_STAMP:-$TMP_DIR/no-backup-stamp}"
+    TCMS_RESTORE_STATE="${RESTORE_STATE:-$TMP_DIR/no-restore-state}"
+    TCMS_RESTORE_LOCK="$TCMS_RESTORE_STATE.lock"
     export BACKUP_HOST_DIR="${BACKUP_HOST_DIR:-$TMP_DIR/backups-host}"
     eval "$(fake_crontab_stubs)"
     "$@"
@@ -1092,6 +1094,99 @@ test_external_setup_requires_https_and_prints_only_the_public_key() {
   pass "external setup requires HTTPS and a real token and prints only the public key"
 }
 
+# Regel: Bei external liegt der oeffentliche Schluessel
+# beim Betreiber des externen Tax-CMS. deploy/update legen dort nie ein Paar an
+# und ersetzen keines, egal welcher der beiden Werte fehlt; das tut nur das
+# ausdrueckliche `tcms setup external`, mit Hinweis auf die neue Hinterlegung.
+test_external_keys_change_only_with_an_explicit_setup() {
+  local env_file="$TMP_DIR/extern-schluessel.env" out="$TMP_DIR/extern-schluessel.out" fall privat kid oeffentlich vorher
+  for fall in ohne-kid falsche-kid ohne-privat falscher-privat ohne-beide; do
+    tcms_base_env "$env_file"
+    tcms_isolated "$env_file" eval 'load_env; TCMS_URL=https://tcms.example.test; TCMS_SERVICE_TOKEN=externTokenMitGenugZeichen0123456789ab; tcms_configure_external' </dev/null >"$out" 2>&1 || {
+      cat "$out" >&2; test_fail "$fall: external setup failed"
+    }
+    privat="$(env_value "$env_file" TCMS_ACTOR_PRIVATE_KEY)"; kid="$(env_value "$env_file" TCMS_ACTOR_KEY_ID)"
+    oeffentlich="$(tcms_public_key_for_private "$privat")"
+    # Vollstaendig: deploy aendert nichts.
+    vorher="$(sha256sum "$env_file")"
+    tcms_isolated "$env_file" eval 'load_env; configure_tcms_for_env' >"$out" 2>&1 || { cat "$out" >&2; test_fail "$fall: deploy with a complete pair failed"; }
+    [[ "$vorher" == "$(sha256sum "$env_file")" ]] || test_fail "$fall: deploy changed a complete configuration"
+    case "$fall" in
+      ohne-kid) sed -i 's/^TCMS_ACTOR_KEY_ID=.*/TCMS_ACTOR_KEY_ID=/' "$env_file" ;;
+      falsche-kid) sed -i 's/^TCMS_ACTOR_KEY_ID=.*/TCMS_ACTOR_KEY_ID=un gueltig/' "$env_file" ;;
+      ohne-privat) sed -i 's/^TCMS_ACTOR_PRIVATE_KEY=.*/TCMS_ACTOR_PRIVATE_KEY=/' "$env_file" ;;
+      falscher-privat) sed -i 's/^TCMS_ACTOR_PRIVATE_KEY=.*/TCMS_ACTOR_PRIVATE_KEY=abgeschnitten/' "$env_file" ;;
+      ohne-beide) sed -i -E 's/^(TCMS_ACTOR_PRIVATE_KEY|TCMS_ACTOR_KEY_ID)=.*/\1=/' "$env_file" ;;
+    esac
+    vorher="$(sha256sum "$env_file")"
+    if tcms_isolated "$env_file" eval 'load_env; configure_tcms_for_env' >"$out" 2>&1; then
+      test_fail "$fall: deploy accepted an incomplete key pair of an external Tax-CMS"
+    fi
+    [[ "$vorher" == "$(sha256sum "$env_file")" ]] || test_fail "$fall: deploy changed the key material before refusing"
+    assert_contains "$out" "./taxtronik tcms setup external"
+    assert_no_secret "$out" "$privat" TCMS_ACTOR_PRIVATE_KEY
+    # doctor nennt denselben Weg.
+    run_tcms_doctor "$env_file" "$out.doctor" '_TAXTRONIK_INTERNAL_DOCTOR_CONFIG_ONLY=1'
+    grep -Eq 'FEHLT +TCMS_ACTOR_(PRIVATE_KEY|KEY_ID) .*\./taxtronik tcms setup external' "$out.doctor" || {
+      cat "$out.doctor" >&2; test_fail "$fall: doctor does not name the way out"
+    }
+    case "$fall" in
+      *-kid)
+        # Der oeffentliche Schluessel fuehrt den Betreiber zur hinterlegten Kennung.
+        assert_contains "$out" "$oeffentlich"
+        assert_contains "$out" "TCMS_ACTOR_KEY_ID"
+        sed -i "s/^TCMS_ACTOR_KEY_ID=.*/TCMS_ACTOR_KEY_ID=$kid/" "$env_file"
+        tcms_isolated "$env_file" eval 'load_env; configure_tcms_for_env' >"$out" 2>&1 || { cat "$out" >&2; test_fail "$fall: deploy with the restored kid failed"; }
+        assert_key_equals "$env_file" TCMS_ACTOR_PRIVATE_KEY "$privat"
+        # Ausdrueckliches setup: neues Paar, mit Hinweis auf den bisherigen Schluessel.
+        sed -i 's/^TCMS_ACTOR_KEY_ID=.*/TCMS_ACTOR_KEY_ID=/' "$env_file" ;;
+    esac
+    tcms_isolated "$env_file" cmd_tcms_setup external --no-start </dev/null >"$out" 2>&1 || { cat "$out" >&2; test_fail "$fall: explicit setup failed"; }
+    [[ "$(env_value "$env_file" TCMS_ACTOR_PRIVATE_KEY)" != "$privat" ]] || test_fail "$fall: explicit setup did not create a new pair"
+    assert_contains "$out" "$(env_value "$env_file" TCMS_ACTOR_KEY_ID)=MCowBQYDK2VwAyEA"
+    case "$fall" in
+      *-kid) assert_contains "$out" "$oeffentlich gilt nicht mehr" ;;
+      *) assert_not_contains "$out" "gilt nicht mehr" ;;
+    esac
+    # Ein vollstaendiges Paar bleibt auch beim erneuten setup.
+    privat="$(env_value "$env_file" TCMS_ACTOR_PRIVATE_KEY)"
+    tcms_isolated "$env_file" cmd_tcms_setup external --no-start </dev/null >"$out" 2>&1 || test_fail "$fall: repeated setup failed"
+    assert_key_equals "$env_file" TCMS_ACTOR_PRIVATE_KEY "$privat"
+  done
+  pass "an external Tax-CMS keeps its registered key pair: deploy/update refuse, only setup external creates a new one"
+}
+
+# managed: Auch hier wird ein vorhandener, aber unbrauchbarer Wert nicht
+# ersetzt; deploy/update nennen den Weg, statt am doctor-Gate zu scheitern.
+test_managed_keys_are_never_replaced_silently() {
+  local env_file="$TMP_DIR/managed-schluessel.env" out="$TMP_DIR/managed-schluessel.out" fall vorher token code
+  for fall in ohne-kid falsche-kid falscher-privat ohne-privat; do
+    managed_env "$env_file"
+    case "$fall" in
+      ohne-kid) sed -i 's/^TCMS_ACTOR_KEY_ID=.*/TCMS_ACTOR_KEY_ID=/' "$env_file" ;;
+      falsche-kid) sed -i 's/^TCMS_ACTOR_KEY_ID=.*/TCMS_ACTOR_KEY_ID=un gueltig/' "$env_file" ;;
+      falscher-privat) sed -i 's/^TCMS_ACTOR_PRIVATE_KEY=.*/TCMS_ACTOR_PRIVATE_KEY=abgeschnitten/' "$env_file" ;;
+      ohne-privat) sed -i 's/^TCMS_ACTOR_PRIVATE_KEY=.*/TCMS_ACTOR_PRIVATE_KEY=/' "$env_file" ;;
+    esac
+    vorher="$(sha256sum "$env_file")"
+    if tcms_isolated "$env_file" eval 'load_env; configure_tcms_for_env' >"$out" 2>&1; then
+      test_fail "$fall: deploy accepted an unusable managed key pair"
+    fi
+    [[ "$vorher" == "$(sha256sum "$env_file")" ]] || test_fail "$fall: deploy changed the managed key material"
+    assert_contains "$out" "TCMS_ACTOR_PRIVATE_KEY, TCMS_ACTOR_KEY_ID und TCMS_ACTOR_PUBLIC_KEYS in .env leeren"
+    assert_contains "$out" "./taxtronik tcms setup managed"
+  done
+  # Der genannte Weg fuehrt zu einem neuen, zusammengehoerigen Paar; Token und
+  # Code-Schluessel bleiben.
+  token="$(env_value "$env_file" TCMS_SERVICE_TOKEN)"; code="$(code_key_of "$env_file")"
+  sed -i -E 's/^(TCMS_ACTOR_PRIVATE_KEY|TCMS_ACTOR_KEY_ID|TCMS_ACTOR_PUBLIC_KEYS)=.*/\1=/' "$env_file"
+  tcms_isolated "$env_file" cmd_tcms_setup managed --no-start </dev/null >"$out" 2>&1 || { cat "$out" >&2; test_fail "setup managed with emptied key values failed"; }
+  assert_contract_keys "$env_file"
+  assert_key_equals "$env_file" TCMS_SERVICE_TOKEN "$token"
+  [[ "$(code_key_of "$env_file")" == "$code" ]] || test_fail "new key pair replaced the code key"
+  pass "managed: an unusable key pair stops deploy/update with the way out and is never replaced"
+}
+
 test_disable_restarts_writers_first_and_keeps_the_database_volume() {
   local env_file="$TMP_DIR/disable.env" calls="$TMP_DIR/disable.calls" super
   managed_env "$env_file"; : >"$calls"
@@ -1281,6 +1376,42 @@ test_doctor_flags_app_in_the_tcms_backend_network() {
   pass "doctor flags an app container attached to the TCMS backend network"
 }
 
+# Der Migrationsschritt ist nach einem Neustart aller Dienste der haeufigste
+# Rest: doctor nennt je Endstand den naechsten Schritt, ohne Migration am
+# Pflichtbackup vorbei.
+test_doctor_names_the_next_step_for_the_tcms_migration_container() {
+  local env_file="$TMP_DIR/doctor-migrate.env" out="$TMP_DIR/doctor-migrate.out" stand
+  managed_env "$env_file"
+  migrate_stand() {
+    run_tcms_doctor "$env_file" "$out" '
+      docker() {
+        case "$*" in
+          *".State.ExitCode"*) printf "%s\n" "'"$1"'" ;;
+          *"network inspect"*) printf "true\n" ;;
+          *"Health"*) printf "healthy\n" ;;
+        esac
+      }'
+  }
+  migrate_stand "exited 0"; assert_contains "$out" "OK       TCMS_MIGRATE"
+  migrate_stand "exited 2"
+  assert_contains "$out" "FEHLT    TCMS_MIGRATE"
+  # Exit 2 deckt auch andere Ursachen ab (etwa ein falsches Passwort).
+  assert_contains "$out" "nichts migriert, meist war tcms-db nach einem Neustart noch nicht erreichbar"
+  assert_contains "$out" "./taxtronik compose --profile tcms restart tcms-migrate"
+  for stand in "exited 3" "exited 65" "exited 137"; do
+    migrate_stand "$stand"
+    assert_contains "$out" "FEHLT    TCMS_MIGRATE"
+    assert_contains "$out" "nicht erfolgreich ($stand)"
+    assert_contains "$out" "./taxtronik compose --profile tcms logs tcms-migrate"
+    assert_contains "$out" "./taxtronik deploy"
+    assert_not_contains "$out" "restart tcms-migrate"
+  done
+  migrate_stand "running 0"
+  assert_contains "$out" "WARN     TCMS_MIGRATE"
+  assert_not_contains "$out" "FEHLT    TCMS_MIGRATE"
+  pass "doctor names the next step for every end state of the TCMS migration container"
+}
+
 test_external_health_check_sends_the_token_only_via_stdin() {
   local env_file="$TMP_DIR/doctor-ext.env" out="$TMP_DIR/doctor-ext.out" spies="$TMP_DIR/doctor-ext-spies"
   local log="$TMP_DIR/doctor-ext.log" stdin_log="$TMP_DIR/doctor-ext.stdin"
@@ -1289,7 +1420,7 @@ test_external_health_check_sends_the_token_only_via_stdin() {
     printf 'TCMS_DEPLOYMENT=external\nTCMS_URL=https://tcms.example.test\n'
     printf 'TCMS_SERVICE_TOKEN=externTokenMitGenugZeichen0123456789ab\n'
   } >>"$env_file"
-  tcms_isolated "$env_file" eval 'load_env; configure_tcms_for_env' >/dev/null
+  tcms_isolated "$env_file" eval 'load_env; tcms_configure_external' </dev/null >/dev/null
   mkdir -p "$spies"
   printf '#!/usr/bin/env bash\nprintf "curl %%s\\n" "$*" >>%q\ncat >>%q\nexit 0\n' "$log" "$stdin_log" >"$spies/curl"
   chmod +x "$spies/curl"
@@ -1303,7 +1434,7 @@ test_external_health_check_sends_the_token_only_via_stdin() {
 }
 
 test_initial_setup_asks_for_the_tax_cms() {
-  local env_file="$TMP_DIR/setup-plan-tcms.env" plan_root="$TMP_DIR/setup-plan-tcms"
+  local env_file="$TMP_DIR/setup-plan-tcms.env" plan_root="$TMP_DIR/setup-plan-tcms" out="$TMP_DIR/setup-plan-tcms.out"
   mkdir -p "$plan_root"; : >"$plan_root/.env.example"
   [[ "$( _SETUP_DEPLOY_CHANNEL=source; configure_setup_tcms <<<'' >/dev/null; printf '%s' "$_SETUP_TCMS_MODE")" == "disabled" ]] || \
     test_fail "Enter did not keep the Tax-CMS disabled"
@@ -1323,11 +1454,17 @@ test_initial_setup_asks_for_the_tax_cms() {
     _SETUP_SIGNAL_IMAGE="" _SETUP_SIGNAL_GIT_URL="" _SETUP_SIGNAL_GIT_REF="" _SETUP_SIGNAL_GIT_DIR=""
     _SETUP_SIGNAL_URL="" _SETUP_SIGNAL_TOKEN="" _SETUP_SIGNAL_OPERATOR_TOKEN=""
     _SETUP_TENANT_NAME=Test _SETUP_ADMIN_EMAIL=admin@example.de
+    unset "${TCMS_CONFIG_VARS[@]}"
     apply_initial_setup_plan
-  ) >/dev/null
+  ) >"$out"
   assert_key_equals "$env_file" TCMS_DEPLOYMENT external
   assert_key_equals "$env_file" TCMS_URL https://tcms.example.test
   assert_key_equals "$env_file" TCMS_SERVICE_TOKEN externTokenMitGenugZeichen0123456789ab
+  # Das Initialsetup legt das eigene Paar ausdruecklich an und nennt den
+  # oeffentlichen Teil; deploy setzt danach ohne weiteren Eingriff fort.
+  assert_contains "$out" "$(env_value "$env_file" TCMS_ACTOR_KEY_ID)=MCowBQYDK2VwAyEA"
+  assert_no_secret "$out" "$(env_value "$env_file" TCMS_ACTOR_PRIVATE_KEY)" TCMS_ACTOR_PRIVATE_KEY
+  tcms_isolated "$env_file" eval 'load_env; configure_tcms_for_env' >"$out" 2>&1 || { cat "$out" >&2; test_fail "deploy after the initial setup refused the new pair"; }
   pass "initial setup asks for the Tax-CMS like Signal and defaults to disabled"
 }
 
@@ -1462,17 +1599,41 @@ test_deploy_and_update_start_tcms_between_migrations_and_writers() {
   pass "deploy and update provide TCMS images before migrations and start TCMS before the writers"
 }
 
+# Antworten der Zustandssonde (tcms_db_bestand) fuer BESTAND: schema, leer,
+# fremd, fehlt, unlesbar oder stumm (Server antwortet nicht).
+tcms_bestand_antwort() {
+  case "$*" in
+    *"datname = 'tcms')"*)
+      case "$BESTAND" in stumm) return 2 ;; fehlt) printf 'f\n' ;; *) printf 't\n' ;; esac ;;
+    *"_prisma_migrations') IS NOT NULL"*)
+      case "$BESTAND" in unlesbar) return 2 ;; schema) printf 't\n' ;; *) printf 'f\n' ;; esac ;;
+    *"FROM pg_class c"*)
+      case "$BESTAND" in fremd) printf 't\n' ;; *) printf 'f\n' ;; esac ;;
+  esac
+}
+
+# Inhaltsverzeichnis eines TCMS-Dumps, wie pg_restore --list es ausgibt.
+TCMS_DUMP_INHALT=';
+; Archive created at 2026-12-22 01:30:00 UTC
+;
+201; 1259 16385 TABLE public AuditEvent tcms_owner
+202; 1259 16386 TABLE public TcmsProgramm tcms_owner
+203; 1259 16387 TABLE public _prisma_migrations tcms_owner'
+
 test_start_tcms_runs_migration_before_api_and_falls_back() {
   local env_file="$TMP_DIR/start-tcms.env" calls="$TMP_DIR/start-tcms.calls" out="$TMP_DIR/start-tcms.out"
+  local ablage="$TMP_DIR/start-tcms-ablage" bestand
   printf 'TCMS_DEPLOYMENT=managed\nTCMS_VERSION=1.3.0\nTCMS_API_DIGEST_SUFFIX=@%s\nTCMS_MIGRATE_DIGEST_SUFFIX=@%s\n' \
     "$DIGEST_MIGRATE" "$DIGEST_API" >"$env_file"
   start_with() (
-    ENVFILE="$env_file"; MIGRATE_EXIT="$1"; API_RESULT="$2"; LEDGER="${3:-f}"
+    ENVFILE="$env_file"; MIGRATE_EXIT="$1"; API_RESULT="$2"; BESTAND="${3:-leer}"
+    BACKUP_HOST_DIR="$ablage"; TCMS_BACKUP_STAMP="$ablage/stempel"
+    TCMS_RESTORE_STATE="$ablage/merker"; TCMS_RESTORE_LOCK="$ablage/merker.lock"
     TCMS_DEPLOYMENT=managed TCMS_VERSION=1.4.0 TCMS_API_DIGEST_SUFFIX="@$DIGEST_API" TCMS_MIGRATE_DIGEST_SUFFIX="@$DIGEST_MIGRATE"
     TCMS_CODE_SCHLUESSEL="${CODE_KEY-wegwerfCodeSchluesselStart$(printf '%s' 0123456789abcdefgh)}"
     backup_tcms_with_upload() { printf 'tcms-backup\n' >>"$calls"; }
     compose() {
-      printf 'compose %s version=%s\n' "$*" "$TCMS_VERSION" >>"$calls"
+      printf 'compose %s version=%s db=%s\n' "$*" "$TCMS_VERSION" "$(printenv _TAXTRONIK_INTERNAL_TCMS_MIGRATE_DB)" >>"$calls"
       if [[ "$*" == *"tcms-api"* && "$TCMS_VERSION" == 1.4.0 ]]; then return "$API_RESULT"; fi
       return 0
     }
@@ -1481,7 +1642,7 @@ test_start_tcms_runs_migration_before_api_and_falls_back() {
       case "$1" in
         wait) printf '%s\n' "$MIGRATE_EXIT" ;;
         inspect) printf 'healthy\n' ;;
-        exec) printf '%s\n' "$LEDGER" ;;
+        exec) if [[ "$*" == *"pg_restore --list" ]]; then printf '%s\n' "$TCMS_DUMP_INHALT"; else tcms_bestand_antwort "$*"; return; fi ;;
       esac
       return 0
     }
@@ -1491,6 +1652,9 @@ test_start_tcms_runs_migration_before_api_and_falls_back() {
   start_with 0 0 >/dev/null 2>&1 || test_fail "healthy TCMS start failed"
   assert_before "$calls" "compose --profile tcms up -d --no-deps tcms-db" "compose --profile tcms up -d --no-deps tcms-migrate"
   assert_before "$calls" "docker wait taxtronik-tcms-migrate" "tcms-api version=1.4.0"
+  # Der Datenbankname steht immer in der Prozessumgebung: Ein gleichnamiger
+  # Eintrag der .env wuerde sonst von docker compose gelesen.
+  grep -q 'tcms-migrate version=1.4.0 db=tcms$' "$calls" || test_fail "tcms-migrate started without an explicit database name"
   : >"$calls"
   if start_with 3 0 >"$out" 2>&1; then test_fail "failed migration did not stop the start"; fi
   assert_contains "$out" "tcms-migrate fehlgeschlagen (Exit 3)"
@@ -1502,16 +1666,27 @@ test_start_tcms_runs_migration_before_api_and_falls_back() {
   assert_not_contains "$calls" "tcms-backup"
   # Vorhandenes Schema: Backup vor tcms-migrate; unklare Antwort: keine Migration.
   : >"$calls"
-  start_with 0 0 t >/dev/null 2>&1 || test_fail "TCMS start with existing schema failed"
+  start_with 0 0 schema >/dev/null 2>&1 || test_fail "TCMS start with existing schema failed"
   assert_before "$calls" "tcms-backup" "compose --profile tcms up -d --no-deps tcms-migrate"
+  for bestand in unlesbar stumm fehlt fremd; do
+    : >"$calls"
+    if start_with 0 0 "$bestand" >"$out" 2>&1; then test_fail "TCMS migrated a database that is $bestand"; fi
+    assert_contains "$out" "Ohne Backup wird nicht migriert"
+    [[ "$bestand" == stumm ]] || assert_contains "$out" "./taxtronik tcms restore"
+    assert_not_contains "$calls" "tcms-migrate"
+  done
+  # Leere Datenbank, aber ein Dump in der Ablage: kein erster Start.
+  mkdir -p "$ablage/tcms-zeitplan"; printf 'PGDMP' >"$ablage/tcms-zeitplan/tcms-db-20261221-013000-abc.dump"
   : >"$calls"
-  if start_with 0 0 unklar >"$out" 2>&1; then test_fail "TCMS migrated without a clear schema answer"; fi
+  if start_with 0 0 leer >"$out" 2>&1; then test_fail "an empty database with earlier dumps counted as first start"; fi
+  assert_contains "$out" "kein erster Start"
   assert_not_contains "$calls" "tcms-migrate"
+  rm -rf "$ablage"
   # TCMS s8 (H5): ohne gueltigen Code-Schluessel weder Datenbank noch Backup,
   # Migration oder Dienstwechsel; der alte tcms-api laeuft weiter.
   for bad in "" "kurz0123456789"; do
     : >"$calls"
-    if CODE_KEY="$bad" start_with 0 0 t >"$out" 2>&1; then test_fail "TCMS start without a valid code key succeeded"; fi
+    if CODE_KEY="$bad" start_with 0 0 schema >"$out" 2>&1; then test_fail "TCMS start without a valid code key succeeded"; fi
     assert_contains "$out" "TCMS_CODE_SCHLUESSEL:"
     assert_contains "$out" "der laufende Dienst bleibt unveraendert"
     [[ ! -s "$calls" ]] || test_fail "TCMS start touched services without a valid code key"
@@ -1664,6 +1839,58 @@ test_failed_rollback_restores_the_last_good_tcms_images() {
   pass "a failed rollback restores the last-good TCMS images together with the last-good writers"
 }
 
+# Gescheiterter Rollback: Bricht der Start eines Zusatzdienstes mit `die` ab,
+# kommt der andere trotzdem auf Last-Good zurueck, und der Exit-Code bleibt.
+test_failed_rollback_recovers_each_extra_service_on_its_own() {
+  local calls="$TMP_DIR/rb-einzeln.calls" out="$TMP_DIR/rb-einzeln.out" fall rc
+  for fall in tcms fibu; do
+    : >"$calls"
+    set +e
+    (
+      set -e
+      _TAXTRONIK_ROLLBACK_CHECKOUT_CHANGED=1; _TAXTRONIK_ROLLBACK_LAST_GOOD_COMMIT=wegwerf
+      _TAXTRONIK_ROLLBACK_LAST_GOOD_VERSION=1.1.0
+      _TAXTRONIK_ROLLBACK_TCMS_CHANGED=1; _TAXTRONIK_ROLLBACK_LAST_GOOD_TCMS_VERSION=1.1.0
+      _TAXTRONIK_ROLLBACK_FIBU_CHANGED=1; _TAXTRONIK_ROLLBACK_LAST_GOOD_FIBU_VERSION=1.1.0
+      git() { :; }
+      start_apps_for_activation() { printf 'apps\n' >>"$calls"; }
+      tcms_restart_api_with() { printf 'tcms\n' >>"$calls"; [[ "$fall" != tcms ]] || die "Start verweigert"; }
+      fibu_restart_services_with() { printf 'fibu\n' >>"$calls"; [[ "$fall" != fibu ]] || die "Start verweigert"; }
+      rollback_failure_recover 42
+    ) >"$out" 2>&1
+    rc=$?
+    set -e
+    [[ "$(tr '\n' ' ' <"$calls")" == "apps tcms fibu " ]] || test_fail "$fall: recovery stopped after: $(tr '\n' ' ' <"$calls")"
+    (( rc == 42 )) || test_fail "$fall: exit code $rc hides the original error"
+    assert_contains "$out" "Last-Good-$fall"
+    assert_contains "$out" "./taxtronik $fall status"
+  done
+  pass "a failed rollback recovers Tax-CMS and fibu independently and keeps the original exit code"
+}
+
+# Auch hier: Ein zweites Signal waehrend der Wiederherstellung bricht sie nicht ab.
+test_failed_rollback_recovery_survives_repeated_signals() {
+  local calls="$TMP_DIR/rb-signal.calls" out="$TMP_DIR/rb-signal.out" signal rc
+  for signal in HUP INT PIPE; do
+    : >"$calls"; rc=0
+    (
+      ziel="$BASHPID"
+      _TAXTRONIK_ROLLBACK_CHECKOUT_CHANGED=1; _TAXTRONIK_ROLLBACK_LAST_GOOD_COMMIT=wegwerf
+      _TAXTRONIK_ROLLBACK_LAST_GOOD_VERSION=1.1.0
+      _TAXTRONIK_ROLLBACK_TCMS_CHANGED=1; _TAXTRONIK_ROLLBACK_LAST_GOOD_TCMS_VERSION=1.1.0
+      git() { :; }
+      start_apps_for_activation() { printf 'apps\n' >>"$calls"; kill -s "$signal" "$ziel"; }
+      tcms_restart_api_with() { printf 'tcms\n' >>"$calls"; }
+      rollback_failure_recover 42
+    ) >"$out" 2>&1 || rc=$?
+    [[ "$(tr '\n' ' ' <"$calls")" == "apps tcms " ]] || test_fail "$signal: recovery stopped after: $(tr '\n' ' ' <"$calls")"
+    (( rc == 42 )) || test_fail "$signal: exit code $rc hides the original error"
+  done
+  # shellcheck disable=SC2016 # sucht Quelltext
+  assert_before "$REPO_ROOT/scripts/ops/rollback.sh" "trap 'exit 129' HUP" 'switch --detach "$state_commit")'
+  pass "a failed rollback recovers completely after repeated signals"
+}
+
 # ---------------------------------------------------------------------------
 # Backup und Restore der verwalteten TCMS-Datenbank
 # ---------------------------------------------------------------------------
@@ -1674,10 +1901,11 @@ docker() {
   case "$*" in
     "inspect --format {{.State.Running}} taxtronik-tcms-db") printf 'true\n' ;;
     "exec taxtronik-tcms-db pg_dump"*) [[ -z "${FAIL_DUMP:-}" ]] || return 1; printf 'PGDMP-wegwerf-archiv\n' ;;
-    "exec -i taxtronik-tcms-db pg_restore --list") cat >/dev/null; [[ -z "${FAIL_LIST:-}" ]] || return 1 ;;
+    "exec -i taxtronik-tcms-db pg_restore --list") cat >/dev/null; [[ -z "${FAIL_LIST:-}" ]] || return 1; printf '%s\n' "$TCMS_DUMP_INHALT" ;;
     "exec -i taxtronik-tcms-db psql"*) cat >>"$PSQL_STDIN" ;;
     "exec -i taxtronik-tcms-db pg_restore -U tcms"*) cat >/dev/null; [[ -z "${FAIL_RESTORE:-}" ]] || return 1 ;;
-    "exec taxtronik-tcms-db psql"*) printf '%s\n' "${LEDGER:-t}" ;;
+    "exec taxtronik-tcms-db psql"*"SELECT CASE"*) printf 'ok\n' ;;
+    "exec taxtronik-tcms-db psql"*) BESTAND="${BESTAND:-schema}"; tcms_bestand_antwort "$*"; return ;;
     "inspect taxtronik-tcms-api") return 0 ;;
   esac
   return 0
@@ -1837,17 +2065,225 @@ test_backup_update_and_full_backup_include_tcms() {
   pass "backup, update backup and full backup include the managed TCMS database"
 }
 
+# Wiederanlauf nach dem Full-Backup: Redis und SeaweedFS sind Voraussetzung.
+# Danach haelt kein Zusatzdienst die Konsole auf, auch nicht mit `die`; der
+# Lauf endet trotzdem mit Fehler und nennt jeden offenen Dienst samt naechstem
+# Schritt.
+test_restart_after_full_backup_tries_every_service() {
+  local steps="$TMP_DIR/wiederanlauf.steps" out="$TMP_DIR/wiederanlauf.out" art kaputt
+  local alle="infra tcms-api fibu-api fibu-worker konsole health "
+  wiederanlauf() (
+    TCMS_DEPLOYMENT=managed
+    schritt() {
+      printf '%s\n' "$1" >>"$steps"
+      [[ " $kaputt " == *" $1 "* ]] || return 0
+      [[ "$art" == return ]] || die "$1 verweigert"
+      return 1
+    }
+    fibu_managed() { return 0; }
+    restart_backup_infra() { schritt infra; }
+    tcms_restart_api() { schritt tcms-api; }
+    fibu_restart_api() { schritt fibu-api; }
+    fibu_restart_worker() { schritt fibu-worker; }
+    start_apps() { schritt konsole; }
+    smoke_health() { schritt health; }
+    restart_after_full_backup
+  )
+  kaputt=""; : >"$steps"
+  wiederanlauf >"$out" 2>&1 || { cat "$out" >&2; test_fail "healthy restart failed"; }
+  [[ "$(tr '\n' ' ' <"$steps")" == "$alle" ]] || test_fail "restart order: $(tr '\n' ' ' <"$steps")"
+  assert_not_contains "$out" "!!"
+  for art in return die; do
+    for kaputt in tcms-api fibu-api fibu-worker "tcms-api fibu-api fibu-worker" health; do
+      : >"$steps"
+      if wiederanlauf >"$out" 2>&1; then test_fail "$art $kaputt: failed restart reported success"; fi
+      [[ "$(tr '\n' ' ' <"$steps")" == "$alle" ]] || \
+        { cat "$out" >&2; test_fail "$art $kaputt: only these were tried: $(tr '\n' ' ' <"$steps")"; }
+      # Genau die gescheiterten Dienste, jeder mit seinem Befehl.
+      if [[ "$kaputt" == *tcms-api* ]]; then assert_contains "$out" "tcms-api: Ursache beheben (Meldung oben), dann $TCMS_API_START --force-recreate"
+      else assert_not_contains "$out" "tcms-api: "; fi
+      if [[ "$kaputt" == *fibu-api* ]]; then assert_contains "$out" "./taxtronik compose --profile fibu up -d --no-deps --force-recreate fibu-api"
+      else assert_not_contains "$out" "fibu-api: "; fi
+      if [[ "$kaputt" == *fibu-worker* ]]; then assert_contains "$out" "./taxtronik compose --profile fibu up -d --no-deps --force-recreate fibu-worker"
+      else assert_not_contains "$out" "fibu-worker: "; fi
+      if [[ "$kaputt" == health ]]; then assert_contains "$out" "/api/health"; assert_contains "$out" "./taxtronik doctor"; fi
+      assert_not_contains "$out" "./taxtronik up -d"
+    done
+    kaputt=konsole; : >"$steps"
+    if wiederanlauf >"$out" 2>&1; then test_fail "$art: console did not start, but restart reported success"; fi
+    [[ "$(tr '\n' ' ' <"$steps")" == "infra tcms-api fibu-api fibu-worker konsole " ]] || test_fail "$art konsole: $(tr '\n' ' ' <"$steps")"
+    assert_contains "$out" "Konsole (app, worker, n8n): "
+    assert_contains "$out" "./taxtronik up -d"
+    # Ohne Infrastruktur startet nichts; genannt werden trotzdem alle.
+    kaputt=infra; : >"$steps"
+    if wiederanlauf >"$out" 2>&1; then test_fail "$art: missing infrastructure reported success"; fi
+    [[ "$(tr '\n' ' ' <"$steps")" == "infra " ]] || test_fail "$art infra: $(tr '\n' ' ' <"$steps")"
+    assert_contains "$out" "Redis und SeaweedFS: "
+    assert_contains "$out" "./taxtronik --infra up -d --wait redis seaweedfs"
+    for kaputt in tcms-api fibu-api fibu-worker "Konsole (app, worker, n8n)"; do assert_contains "$out" "$kaputt (nicht versucht): danach ./taxtronik "; done
+  done
+  pass "restart after a full backup: infrastructure first, then every service on its own, failures named with the next step"
+}
+
+# cmd_backup_full mit Attrappen fuer alles ausser Ablauf, Trap, Staging und
+# TCMS-Pruefungen; $CALLS haelt die Reihenfolge fest.
+full_backup_run() {
+  local env_file="$1" vorher="${2:-}"
+  tcms_isolated "$env_file" eval "$(tcms_db_docker_stub)"'
+    protokoll() { printf "%s\n" "$*" >>"$CALLS"; }
+    preflight_common() { :; }; assert_production_env() { :; }; require_cmd() { :; }
+    wait_postgres_healthy() { :; }; wait_seaweedfs_healthy() { :; }; sync_postgres_roles_from_env() { :; }
+    full_backup_capacity_preflight() { :; }; prepare_backup_host_dir() { mkdir -p "$BACKUP_HOST_DIR"; }
+    start_infra() { protokoll start_infra; }
+    compose() { protokoll "compose $*"; }
+    tcms_database_volume_exists() { return 0; }; tcms_wait_db_healthy() { :; }
+    run_backup() { protokoll run_backup; printf klartext >"$1/taxtronik.sql.gz"; }
+    run_backup_n8n() { :; }; run_backup_files() { :; }; run_cold_volume_snapshots() { :; }
+    run_backup_tcms() { protokoll run_backup_tcms; }
+    encrypt_full_backup_payload() { :; }; seal_full_backup() { protokoll versiegelt; }
+    offsite_backup_configured() { return 0; }; upload_full_backup_offsite() { protokoll offsite; }
+    restart_backup_infra() { :; }; smoke_health() { :; }
+    tcms_restart_api() { protokoll anlauf-tcms; }; start_apps() { protokoll start_apps; }
+    '"$vorher"'
+    cmd_backup_full'
+}
+
+# Scheitert nur ein Zusatzdienst, startet die Konsole genau einmal, und die
+# versiegelte Sicherung geht trotzdem offsite. Bricht der Lauf vorher ab,
+# raeumt der Exit-Trap das Klartext-Staging auch dann, wenn ein Start mit `die`
+# endet.
+test_full_backup_brings_the_console_back_without_a_healthy_extra_service() {
+  local dir="$TMP_DIR/voll-anlauf" env_file="$TMP_DIR/voll-anlauf.env" out="$TMP_DIR/voll-anlauf.out" fall
+  export CALLS="$TMP_DIR/voll-anlauf.calls" PSQL_STDIN="$TMP_DIR/voll-anlauf.stdin" BACKUP_HOST_DIR="$dir"
+  managed_env "$env_file"
+  for fall in 'return 1' 'die "Start verweigert"'; do
+    rm -rf "$dir"; : >"$CALLS"
+    if full_backup_run "$env_file" "tcms_restart_api() { protokoll anlauf-tcms; $fall; }" >"$out" 2>&1; then
+      cat "$out" >&2; test_fail "$fall: full backup hides the stopped tcms-api"
+    fi
+    assert_before "$CALLS" "versiegelt" "anlauf-tcms"
+    assert_before "$CALLS" "anlauf-tcms" "start_apps"
+    [[ "$(grep -c '^start_apps$' "$CALLS")" == "1" ]] || { cat "$CALLS" >&2; test_fail "$fall: the console was not started exactly once"; }
+    [[ "$(grep -c '^anlauf-tcms$' "$CALLS")" == "1" ]] || test_fail "$fall: tcms-api was not tried exactly once"
+    assert_contains "$CALLS" "offsite"
+    assert_contains "$out" "tcms-api: "
+    assert_contains "$out" "Full-Backup ist versiegelt"
+    assert_not_contains "$out" "Vollbackup fertig"
+    [[ -z "$(find "$dir" -name .staging)" ]] || test_fail "$fall: plaintext staging left behind"
+  done
+  for fall in 'tcms_restart_api() { protokoll anlauf-tcms; die "Start verweigert"; }' 'start_apps() { protokoll start_apps; die "Writer-Start blockiert"; }'; do
+    rm -rf "$dir"; : >"$CALLS"
+    if full_backup_run "$env_file" "$fall"'; run_backup() { printf klartext >"$1/x"; return 1; }' >"$out" 2>&1; then
+      test_fail "failed dump reported success"
+    fi
+    assert_contains "$out" "TaxTronik-DB-Dump im Full-Backup fehlgeschlagen"
+    assert_contains "$CALLS" "start_apps"
+    assert_contains "$out" "Notfall-Wiederanlauf"
+    [[ -d "$dir/full" && -z "$(find "$dir" -name .staging)" ]] || test_fail "aborted full backup left plaintext staging behind"
+  done
+  : >"$CALLS"
+  full_backup_run "$env_file" >"$out" 2>&1 || { cat "$out" >&2; test_fail "healthy full backup failed"; }
+  assert_contains "$out" "Vollbackup fertig"
+  [[ "$(grep -c '^start_apps$' "$CALLS")" == "1" ]] || test_fail "healthy full backup started the console more than once"
+  pass "full backup: the console returns once although tcms-api fails, the sealed backup goes offsite, no plaintext remains"
+}
+
+# Ein geschlossenes Terminal sendet SIGHUP meist zweimal, Strg-C wird wiederholt,
+# hinter `| tee` kommt SIGPIPE: Der Notfall-Wiederanlauf laeuft trotzdem zu Ende.
+test_full_backup_restart_survives_repeated_signals_and_a_closed_terminal() {
+  local dir="$TMP_DIR/voll-signal" env_file="$TMP_DIR/voll-signal.env" out="$TMP_DIR/voll-signal.out" fall erst dann soll rc
+  export CALLS="$TMP_DIR/voll-signal.calls" PSQL_STDIN="$TMP_DIR/voll-signal.stdin" BACKUP_HOST_DIR="$dir/ablage"
+  managed_env "$env_file"
+  for fall in HUP:HUP:129 HUP:INT:129 INT:INT:130 INT:HUP:130 TERM:HUP:143 PIPE:PIPE:0; do
+    IFS=: read -r erst dann soll <<<"$fall"
+    rm -rf "$dir"; mkdir -p "$dir"; : >"$CALLS"; rc=0
+    signallauf() (
+      export SIGNAL_ZIEL="$BASHPID" SIGNAL_ERST="$erst" SIGNAL_DANN="$dann" SIGNAL_DIR="$dir"
+      # shellcheck disable=SC2016 # Expansion erst in tcms_isolated
+      full_backup_run "$env_file" '
+        SIGNAL_ZIEL="$BASHPID"
+        run_backup() {
+          printf klartext >"$1/x"
+          if [[ "$SIGNAL_ERST" == PIPE ]]; then
+            : >"$SIGNAL_DIR/schliessen"
+            until [[ -e "$SIGNAL_DIR/zu" ]]; do sleep 0.05; done
+            info "niemand liest mehr"
+          else
+            # Das Signal kommt mitten im Dump: Erst endet dieser, dann startet etwas.
+            ( sleep 0.3; kill -s "$SIGNAL_ERST" "$SIGNAL_ZIEL" ) &
+            bash -c "sleep 1; echo dump-beendet >>\"\$CALLS\""
+          fi
+        }
+        tcms_restart_api() { protokoll anlauf-tcms; kill -s "$SIGNAL_DANN" "$SIGNAL_ZIEL"; info "tcms-api startet"; protokoll tcms-fertig; }
+        start_apps() { info "Konsole startet"; protokoll start_apps; }'
+    )
+    if [[ "$erst" == PIPE ]]; then
+      # Der Leser geht erst, wenn die Dienste schon stehen.
+      signallauf 2>&1 | { until [[ -e "$dir/schliessen" ]]; do sleep 0.05; done; exec <&-; : >"$dir/zu"; } || true
+    else
+      signallauf >"$out" 2>&1 || rc=$?
+      (( rc == soll )) || { cat "$out" >&2; test_fail "$fall: exit code $rc"; }
+    fi
+    assert_not_contains "$CALLS" "versiegelt"
+    [[ "$erst" == PIPE ]] || assert_before "$CALLS" "dump-beendet" "anlauf-tcms"
+    assert_before "$CALLS" "anlauf-tcms" "start_apps"
+    [[ -d "$dir/ablage/full" && -z "$(find "$dir/ablage" -name .staging)" ]] || test_fail "$fall: plaintext staging left behind"
+  done
+  pass "full backup: the console returns and no plaintext remains after repeated signals or a closed terminal"
+}
+
+# Ohne sicherbaren TCMS-Stand gibt es keinen gemeinsamen Wiederanlaufpunkt:
+# Das Full-Backup lehnt ab, solange noch alles laeuft.
+test_full_backup_refuses_an_unusable_tcms_state_before_stopping_anything() {
+  local dir="$TMP_DIR/voll-merker" env_file="$TMP_DIR/voll-merker.env" out="$TMP_DIR/voll-merker.out" fall
+  export CALLS="$TMP_DIR/voll-merker.calls" PSQL_STDIN="$TMP_DIR/voll-merker.stdin" BACKUP_HOST_DIR="$dir"
+  export RESTORE_STATE="$TMP_DIR/voll-merker.offen" BACKUP_STAMP="$TMP_DIR/voll-merker.stempel"
+  managed_env "$env_file"
+  printf 'format=1\nbegonnen=2026-12-22T01:02:03Z\nquelle=/ablage/tcms-db-x.dump\nvorab=\n' >"$RESTORE_STATE"
+  : >"$CALLS"
+  if full_backup_run "$env_file" >"$out" 2>&1; then test_fail "full backup succeeded despite an open TCMS restore"; fi
+  [[ ! -s "$CALLS" ]] || { cat "$CALLS" >&2; test_fail "full backup had effects before the refusal"; }
+  [[ ! -e "$dir/full" ]] || test_fail "refused full backup left a directory behind"
+  assert_contains "$out" "TCMS-Wiederherstellung nicht abgeschlossen"
+  assert_contains "$out" "Kein Full-Backup."
+  assert_contains "$out" "./taxtronik tcms restore --file"
+  rm -f "$RESTORE_STATE"
+  # Daten verloren (leer trotz Stempel), Datenbank fehlt, fremd oder unlesbar.
+  printf 'zeit=1767231900\ndatei=tcms-db-20260101-014500-abc.dump\n' >"$BACKUP_STAMP"
+  for fall in leer fehlt fremd unlesbar; do
+    : >"$CALLS"
+    if BESTAND="$fall" full_backup_run "$env_file" >"$out" 2>&1; then test_fail "$fall: full backup succeeded"; fi
+    assert_not_contains "$CALLS" "compose stop"
+    assert_not_contains "$CALLS" "stop tcms-api"
+    [[ ! -e "$dir/full" ]] || test_fail "$fall: refused full backup left a directory behind"
+    assert_contains "$out" "Kein Full-Backup."
+  done
+  # Erster Start (leer ohne Beleg) und ein abgeschaltetes Tax-CMS mit Merker sichern.
+  rm -f "$BACKUP_STAMP"; : >"$CALLS"
+  BESTAND=leer full_backup_run "$env_file" >"$out" 2>&1 || { cat "$out" >&2; test_fail "first start blocks the full backup"; }
+  assert_not_contains "$CALLS" "run_backup_tcms"
+  assert_contains "$CALLS" "versiegelt"
+  printf 'format=1\n' >"$RESTORE_STATE"
+  sed -i 's/^TCMS_DEPLOYMENT=.*/TCMS_DEPLOYMENT=disabled/' "$env_file"; : >"$CALLS"
+  full_backup_run "$env_file" >"$out" 2>&1 || { cat "$out" >&2; test_fail "disabled Tax-CMS blocks the full backup"; }
+  assert_before "$CALLS" "versiegelt" "start_apps"
+  pass "full backup refuses an open TCMS restore or an unusable TCMS database while everything still runs"
+}
+
 # TCMS s8 (H5): Der Code-Schluessel steht nur in der .env; das Full-Backup
-# verschluesselt sie und, falls eine Rotation laeuft, deren Zustand mit.
-test_full_backup_keeps_env_and_a_running_code_key_rotation() {
+# verschluesselt sie und, falls eine Rotation laeuft, deren Zustand mit. Die
+# .env nennt dann alt und neu; ohne den Zustand setzt kein Host die Rotation fort.
+test_full_backup_keeps_env_and_the_state_of_running_rotations() {
   local root="$TMP_DIR/full-ck" payload="$TMP_DIR/full-ck-payload" dest="$TMP_DIR/full-ck-dest" entries
   mkdir -p "$root" "$payload/database" "$dest"
   printf 'TCMS_CODE_SCHLUESSEL=wegwerf\n' >"$root/.env"
   write_code_rotation_state "$root/.taxtronik.tcms-code-key-rotation" published \
     "csk:$(printf '1%.0s' {1..16})" "csk:$(printf '2%.0s' {1..16})" 1700000000 1700000000
+  printf 'format=1\nkind=token\nphase=published\n' >"$root/.taxtronik.tcms-rotation"
   full_backup_entries() (
     ROOT="$root"; STATE="$root/.taxtronik.state"
     TCMS_CODE_KEY_ROTATION_STATE="$root/.taxtronik.tcms-code-key-rotation"
+    TCMS_ROTATION_STATE="$root/.taxtronik.tcms-rotation"
     BACKUP_AGE_RECIPIENT=age1wegwerf
     require_cmd() { :; }
     # age-Attrappe: schreibt den Klartext-Strom, damit der Inhalt pruefbar ist.
@@ -1863,10 +2299,117 @@ test_full_backup_keeps_env_and_a_running_code_key_rotation() {
   entries="$(full_backup_entries)"
   grep -qx '.env' <<<"$entries" || test_fail ".env missing in the full backup"
   grep -qx '.taxtronik.tcms-code-key-rotation' <<<"$entries" || test_fail "running code key rotation missing in the full backup"
-  rm -f "$root/.taxtronik.tcms-code-key-rotation"
+  grep -qx '.taxtronik.tcms-rotation' <<<"$entries" || test_fail "running token or actor key rotation missing in the full backup"
+  rm -f "$root/.taxtronik.tcms-code-key-rotation" "$root/.taxtronik.tcms-rotation"
   entries="$(full_backup_entries)"
-  ! grep -q 'tcms-code-key-rotation' <<<"$entries" || test_fail "full backup lists a rotation state that does not exist"
-  pass "full backup encrypts .env with the code key and a running code key rotation state"
+  ! grep -q 'rotation' <<<"$entries" || test_fail "full backup lists a rotation state that does not exist"
+  pass "full backup encrypts .env with the code key and the state of running rotations"
+}
+
+# Die Dateiliste im DR-Runbook (Abschnitt 4) nennt jede Datei aus root_files.
+test_recovery_runbook_lists_every_root_file_of_the_full_backup() {
+  local liste="$TMP_DIR/runbook-liste" namen name
+  sed -n '/^### Bevorzugt: versiegeltes Full-Backup/,/^## /p' "$REPO_ROOT/docs/operations/disaster-recovery.md" | \
+    tr -d '\r' | sed -n '/^```text$/,/^```$/p' >"$liste"
+  namen="$(declare -f encrypt_full_backup_payload | grep -o 'root_files\(+\)\?=(\.[a-z.-]*)' | sed 's/.*(\(.*\))/\1/')"
+  [[ "$(wc -l <<<"$namen")" -ge 6 ]] || test_fail "file names not found in encrypt_full_backup_payload"
+  while IFS= read -r name; do
+    grep -Eq "^${name//./\\.}( |\$)" "$liste" || test_fail "disaster-recovery.md, section 4, does not list $name"
+  done <<<"$namen"
+  grep -q '^\.taxtronik/fibu-geheim/ ' "$liste" || test_fail "disaster-recovery.md does not list the fibu secrets"
+  pass "the recovery runbook lists every root file of the full backup"
+}
+
+# Der Sicherungsstempel belegt, dass es schon TCMS-Daten gab. Geprueft ueber den
+# ganzen Weg: verschluesseln, backup-decrypt, Stempel auf dem neuen Host zuruecklegen.
+# Fehlt er (Zeitplan aus, Bucket nie erreicht), belegt der Dump im Archiv dasselbe.
+test_full_backup_carries_the_tcms_backup_stamp_to_a_new_host() {
+  local dir="$TMP_DIR/stempel-weg" out="$TMP_DIR/stempel-weg.out" stempel=.taxtronik.tcms-backup-stamp fall name ziel
+  local dump=tcms-db-20260102-030000-ab12c.dump
+  export CALLS="$dir/calls" PSQL_STDIN="$dir/stdin" BACKUP_HOST_DIR="$dir/ablage" BESTAND=leer
+  mkdir -p "$dir/payload/database" "$dir/payload/volumes"
+  managed_env "$dir/env"; : >"$CALLS"
+  : >"$dir/identity"; : >"$dir/public.pem"
+  for name in taxtronik-20260101-030000-ffa012.sql.gz n8n-db-20260101T030000Z.dump; do printf 'PGDMPwegwerf' >"$dir/payload/database/$name"; done
+  for name in seaweedfs redis n8n; do tar -czf "$dir/payload/volumes/$name-data.tar.gz" -C "$dir/payload" database; done
+  for fall in mit ohne nur-dump; do
+    ziel="$dir/$fall-ziel"
+    [[ "$fall" != nur-dump ]] || printf 'PGDMPwegwerf' >"$dir/payload/database/$dump"
+    mkdir -p "$dir/$fall" "$dir/$fall-archiv"
+    printf 'X=1\n' >"$dir/$fall/.env"
+    if [[ "$fall" == mit ]]; then
+      printf 'zeit=1767231900\ndatei=tcms-db-20260101-014500-abc.dump\n' >"$dir/$fall/$stempel"
+      chmod 0600 "$dir/$fall/$stempel"
+    fi
+    # shellcheck disable=SC2016 # Expansion erst in tcms_isolated
+    BACKUP_STAMP="$dir/$fall/$stempel" tcms_isolated "$dir/env" eval "$(tcms_db_docker_stub)"'
+      ROOT="$dir/$fall"; BACKUP_AGE_RECIPIENT=age1wegwerf; TCMS_DEPLOYMENT=managed
+      require_cmd() { :; }; cmd_backup_verify() { :; }
+      # age-Attrappe: reicht den Klartext durch.
+      age() {
+        local ausgabe=""
+        if [[ "$1" == --decrypt ]]; then cat -- "${!#}"; return; fi
+        while (( $# > 0 )); do [[ "$1" != --output ]] || ausgabe="$2"; shift; done
+        cat >"$ausgabe"
+      }
+      encrypt_full_backup_payload "$dir/payload" "$dir/$fall-archiv"
+      cmd_backup_decrypt "$dir/$fall-archiv" "$ziel" "$dir/identity" "$dir/public.pem"' \
+      >"$out" 2>&1 || { cat "$out" >&2; test_fail "$fall: full backup round trip failed"; }
+  done
+  [[ ! -e "$dir/ohne-ziel/$stempel" ]] || test_fail "full backup invents a stamp"
+  cmp -- "$dir/mit/$stempel" "$dir/mit-ziel/$stempel" || test_fail "backup stamp missing in the decrypted full backup"
+  [[ ! -e "$dir/nur-dump/$stempel" ]] || test_fail "full backup wrote a stamp on the source host"
+  [[ "$(grep -c "^datei=$dump\$" "$dir/nur-dump-ziel/$stempel")" == "1" && "$(grep -c '^zeit=[0-9]*$' "$dir/nur-dump-ziel/$stempel")" == "1" ]] || \
+    test_fail "archive with a TCMS dump carries no stamp naming it"
+  for fall in mit nur-dump; do
+    [[ "$(file_mode "$dir/$fall-ziel/$stempel")" == "600" ]] || test_fail "$fall: decrypted stamp is not 0600"
+  done
+  # Neuer Host: leere Datenbank, Ablage noch ohne Dump.
+  for fall in mit nur-dump; do
+    if BACKUP_STAMP="$dir/$fall-ziel/$stempel" tcms_isolated "$dir/env" eval "$(tcms_db_docker_stub)"'
+        load_env; tcms_backup_before_migration' >"$out" 2>&1; then
+      test_fail "$fall: new host starts with an empty TCMS database despite the stamp"
+    fi
+    assert_contains "$out" "kein erster Start"
+  done
+  BACKUP_STAMP="$dir/ohne-ziel/$stempel" tcms_isolated "$dir/env" eval "$(tcms_db_docker_stub)"'
+    load_env; tcms_backup_before_migration' >"$out" 2>&1 || { cat "$out" >&2; test_fail "first start without any stamp refused"; }
+  assert_contains "$out" "Erster TCMS-Start erkannt"
+  pass "full backup carries the TCMS backup stamp, and a new host refuses a first start before its dump is restored"
+}
+
+# Ein Stempel, der einen Dump ohne jede Tabelle nennt, ist kein Beleg; nur auf
+# dem Quellhost liegt der Dump daneben. Ein neuer Host verlangte sonst einen
+# Restore, fuer den es keinen Dump gibt. Im Zweifel bleibt der Stempel im Archiv.
+test_full_backup_omits_the_tcms_stamp_of_a_proven_empty_dump() {
+  local dir="$TMP_DIR/leerer-stempel" out="$TMP_DIR/leerer-stempel.out" stempel=.taxtronik.tcms-backup-stamp fall bestand list inhalt
+  mkdir -p "$dir/host" "$dir/payload"
+  export CALLS="$dir/calls" PSQL_STDIN="$dir/stdin" BACKUP_HOST_DIR="$dir/ablage" BACKUP_STAMP="$dir/host/$stempel"
+  managed_env "$dir/host/.env"
+  for fall in leer daten stumm dump-fehlt dump-mit-tabellen abgeschaltet; do
+    rm -rf "$BACKUP_HOST_DIR"; mkdir -p "$BACKUP_HOST_DIR/tcms-zeitplan" "$dir/$fall"
+    printf 'zeit=1767231900\ndatei=tcms-db-20260101-014500-abc.dump\n' >"$BACKUP_STAMP"
+    [[ "$fall" == dump-fehlt ]] || printf 'PGDMPleer' >"$BACKUP_HOST_DIR/tcms-zeitplan/tcms-db-20260101-014500-abc.dump"
+    case "$fall" in daten) bestand=schema ;; stumm) bestand=stumm ;; *) bestand=leer ;; esac
+    inhalt="${TCMS_DUMP_INHALT%%$'\n'201;*}"
+    [[ "$fall" != dump-mit-tabellen ]] || inhalt="$TCMS_DUMP_INHALT"
+    list="$dir/$fall.liste"; : >"$CALLS"
+    # shellcheck disable=SC2016 # Expansion erst in tcms_isolated
+    TCMS_DUMP_INHALT="$inhalt" BESTAND="$bestand" tcms_isolated "$dir/host/.env" eval "$(tcms_db_docker_stub)"'
+      load_env
+      [[ "$fall" != abgeschaltet ]] || TCMS_DEPLOYMENT=disabled
+      ROOT="$dir/host"; BACKUP_AGE_RECIPIENT=age1wegwerf
+      require_cmd() { :; }; age() { tar -tf - >"$list"; }
+      encrypt_full_backup_payload "$dir/payload" "$dir/$fall"' >"$out" 2>&1 || \
+      { cat "$out" >&2; test_fail "$fall: full backup payload failed"; }
+    [[ -f "$BACKUP_STAMP" ]] || test_fail "$fall: the full backup removed the stamp of the source host"
+    if [[ "$fall" == leer ]]; then
+      ! grep -Fxq -- "$stempel" "$list" || test_fail "full backup carries the stamp of an empty dump"
+    else
+      grep -Fxq -- "$stempel" "$list" || test_fail "$fall: full backup dropped a stamp that may be evidence"
+    fi
+  done
+  pass "full backup leaves out the TCMS stamp only when database and named dump are proven empty"
 }
 
 # Regel: Restore-Argumente vor jeder Seitenwirkung pruefen.
@@ -1928,7 +2471,7 @@ test_tcms_restore_restores_roles_then_data_then_migrates() {
       tcms_wait_db_healthy() { :; }
       resolve_backup_host_dir() { printf "%s" "'"$TMP_DIR"'/restore-run-backups"; }
       run_backup_tcms() { printf "pre-restore-backup %s\n" "$1" >>"$CALLS"; _TCMS_BACKUP_FILE="$1/x.dump"; }
-      run_tcms_migrate() { printf "tcms-migrate\n" >>"$CALLS"; }
+      tcms_migrate_lauf() { printf "tcms-migrate in %s\n" "$1" >>"$CALLS"; }
       tcms_restart_api() { printf "tcms-api-restart\n" >>"$CALLS"; }
       cmd_tcms_restore --file "'"$dump"'" --confirm-overwrite RESTORE_TCMS_DATABASE
     '
@@ -1938,26 +2481,193 @@ test_tcms_restore_restores_roles_then_data_then_migrates() {
   assert_before "$CALLS" "compose --profile tcms up -d --no-deps tcms-db" "pg_restore --list"
   assert_before "$CALLS" "pg_restore --list" "pre-restore-backup $TMP_DIR/restore-run-backups/tcms-pre-restore"
   assert_before "$CALLS" "pre-restore-backup" "docker exec -i taxtronik-tcms-db psql -X -q -U tcms -d postgres"
-  assert_before "$CALLS" "psql -X -q -U tcms -d postgres" "pg_restore -U tcms -d tcms --exit-on-error --single-transaction"
-  assert_before "$CALLS" "pg_restore -U tcms -d tcms" "tcms-migrate"
-  assert_before "$CALLS" "tcms-migrate" "tcms-api-restart"
+  # Einspielen und Migration treffen nur die neue Datenbank; erst dann der Tausch.
+  assert_before "$CALLS" "psql -X -q -U tcms -d postgres" "pg_restore -U tcms -d tcms_restore_neu --exit-on-error --single-transaction"
+  assert_before "$CALLS" "pg_restore -U tcms -d tcms_restore_neu" "tcms-migrate in tcms_restore_neu"
+  assert_before "$CALLS" "tcms-migrate in tcms_restore_neu" "tcms-api-restart"
+  assert_not_contains "$CALLS" "pg_restore -U tcms -d tcms "
   assert_contains "$PSQL_STDIN" "ALTER ROLE tcms_owner WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD %L"
   assert_contains "$PSQL_STDIN" "tcms_app WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT"
   assert_contains "$PSQL_STDIN" "REVOKE tcms_owner FROM tcms_app"
-  assert_contains "$PSQL_STDIN" "DROP DATABASE IF EXISTS tcms WITH (FORCE);"
-  assert_before "$PSQL_STDIN" "tcms_owner" "DROP DATABASE"
+  assert_not_contains "$PSQL_STDIN" "DROP DATABASE IF EXISTS tcms WITH (FORCE);"
+  assert_before "$PSQL_STDIN" "tcms_owner" "CREATE DATABASE tcms_restore_neu OWNER tcms TEMPLATE template0;"
+  assert_before "$PSQL_STDIN" "CREATE DATABASE tcms_restore_neu" "ALTER DATABASE tcms RENAME TO tcms_vor_restore_"
+  assert_before "$PSQL_STDIN" "RENAME TO tcms_vor_restore_" "ALTER DATABASE tcms_restore_neu RENAME TO tcms;"
   for key in TCMS_DB_OWNER_PASSWORD TCMS_DB_APP_PASSWORD; do
     value="$(env_value "$env_file" "$key")"
     assert_not_contains "$CALLS" "$value"
     assert_not_contains "$TMP_DIR/restore-run.out" "$value"
     assert_contains "$PSQL_STDIN" "'$value'"
   done
-  # Fehlerhafter Restore: kein Migrationsschritt, tcms-api bleibt gestoppt.
-  : >"$CALLS"
+  # Fehlerhafter Restore: kein Migrationsschritt, kein Tausch, tcms-api bleibt gestoppt.
+  : >"$CALLS"; : >"$PSQL_STDIN"
   if FAIL_RESTORE=1 restore_run >"$TMP_DIR/restore-run.out" 2>&1; then test_fail "failed pg_restore reported success"; fi
-  assert_not_contains "$CALLS" "tcms-migrate"
+  assert_not_contains "$CALLS" "tcms-migrate in"
   assert_not_contains "$CALLS" "tcms-api-restart"
-  pass "TCMS restore: api stopped, current state saved, roles from .env, data, then migration and api"
+  assert_not_contains "$PSQL_STDIN" "RENAME"
+  pass "TCMS restore: api stopped, current state saved, roles from .env, data and migration in a new database, then swap and api"
+}
+
+# Neuer Host im Release-Kanal: Ohne Installationsstand loest der Restore den
+# signierten Release-Vertrag selbst auf; fehlende Images bezieht er, bevor
+# irgendein Dienst angefasst wird.
+test_tcms_restore_provides_release_and_images_first() {
+  local steps="$TMP_DIR/restore-release.steps" out="$TMP_DIR/restore-release.out" fall
+  bereitstellen() (
+    TAXTRONIK_IMAGE_PREFIX=registry.example/taxtronik; TCMS_VERSION=1.4.0
+    TCMS_API_DIGEST_SUFFIX="@$DIGEST_API"; TCMS_MIGRATE_DIGEST_SUFFIX="@$DIGEST_MIGRATE"
+    STATE="$TMP_DIR/restore-release.state"
+    case "$1" in source) images_from_registry() { return 1; } ;; *) images_from_registry() { return 0; } ;; esac
+    prepare_release_contract() { printf 'vertrag\n' >>"$steps"; }
+    ensure_compose_image_pinning() { printf 'pins\n' >>"$steps"; }
+    provide_tcms_images() { printf 'images\n' >>"$steps"; }
+    docker() { [[ "$FEHLT" != "$3" ]]; }
+    tcms_restore_release_bereitstellen
+  )
+  rm -f "$TMP_DIR/restore-release.state"; : >"$steps"
+  FEHLT="" bereitstellen release >"$out" 2>&1 || test_fail "release preparation failed"
+  [[ "$(tr '\n' ' ' <"$steps")" == "vertrag pins " ]] || test_fail "new host: $(tr '\n' ' ' <"$steps")"
+  : >"$TMP_DIR/restore-release.state"
+  for fall in "api:1.4.0@$DIGEST_API" "migrate:1.4.0@$DIGEST_MIGRATE"; do
+    : >"$steps"
+    FEHLT="registry.example/taxtronik/tcms-$fall" bereitstellen release >"$out" 2>&1 || test_fail "providing tcms-$fall failed"
+    [[ "$(tr '\n' ' ' <"$steps")" == "pins images " ]] || test_fail "missing tcms-$fall: $(tr '\n' ' ' <"$steps")"
+  done
+  : >"$steps"; rm -f "$TMP_DIR/restore-release.state"
+  FEHLT="" bereitstellen source >"$out" 2>&1 || test_fail "source channel failed"
+  [[ "$(tr '\n' ' ' <"$steps")" == "pins " ]] || test_fail "source channel: $(tr '\n' ' ' <"$steps")"
+  pass "TCMS restore resolves the signed release and missing images before it touches a service"
+}
+
+# Derselbe Weg am Kommando: neuer Host ohne ein einziges Tax-CMS-Image. Der
+# Restore holt beide per signiertem Digest, bevor er etwas startet oder
+# stoppt; gelingt das nicht, bricht er mit der Ursache ab und hat nichts
+# veraendert (pull_policy never liesse ihn sonst mitten im Ablauf scheitern).
+test_tcms_restore_on_a_new_host_pulls_images_or_stops_before_any_change() {
+  local dir="$TMP_DIR/neuer-host" images="$TMP_DIR/neuer-host.images" env_file="$TMP_DIR/neuer-host.env" out="$TMP_DIR/neuer-host.out" dump pin_commit fall soll
+  export CALLS="$TMP_DIR/neuer-host.calls" PSQL_STDIN="$TMP_DIR/neuer-host.stdin" RESTORE_STATE="$TMP_DIR/neuer-host.merker"
+  export INSTALL_STATE="$TMP_DIR/neuer-host.state" BACKUP_HOST_DIR="$TMP_DIR/neuer-host.ablage" BESTAND=leer
+  pin_commit="$(pin_repo "$dir" "$(pins_text 1.4.0 "$DIGEST_API" "$DIGEST_MIGRATE")")"
+  managed_env "$env_file"
+  sed -i -E '/^(TAXTRONIK_|TCMS_VERSION|TCMS_API_DIGEST|TCMS_MIGRATE_DIGEST)/d' "$env_file"
+  {
+    printf 'TAXTRONIK_DEPLOY_CHANNEL=release\nTAXTRONIK_IMAGE_PREFIX=registry.example/taxtronik\nTAXTRONIK_VERSION=2.0.0\n'
+    printf 'TAXTRONIK_WEB_DIGEST_SUFFIX=@sha256:%s\nTAXTRONIK_WORKER_DIGEST_SUFFIX=@sha256:%s\n' "$(printf 'a%.0s' {1..64})" "$(printf 'b%.0s' {1..64})"
+    printf 'TAXTRONIK_RELEASE_COMMIT=%s\nTCMS_VERSION=1.4.0\n' "$pin_commit"
+    printf 'TCMS_API_DIGEST_SUFFIX=@%s\nTCMS_MIGRATE_DIGEST_SUFFIX=@%s\n' "$DIGEST_API" "$DIGEST_MIGRATE"
+  } >>"$env_file"
+  dump="$TMP_DIR/neuer-host-dump/tcms-db.dump"; mkdir -p "$(dirname "$dump")"
+  printf 'PGDMP-wegwerf' >"$dump"; ( cd "$(dirname "$dump")" && sha256sum tcms-db.dump >tcms-db.dump.sha256 )
+  # shellcheck disable=SC2016 # Expansion erst in tcms_isolated
+  neuer_host() {
+    local lauf="$1"
+    rm -rf "$images"; mkdir -p "$images"; : >"$CALLS"
+    rm -f "$RESTORE_STATE" "$INSTALL_STATE"
+    if [[ "$lauf" == mit-stand ]]; then
+      printf 'current=2.0.0\ncurrent_web_digest_suffix=@sha256:%s\ncurrent_worker_digest_suffix=@sha256:%s\ncurrent_commit=%s\n' \
+        "$(printf 'a%.0s' {1..64})" "$(printf 'b%.0s' {1..64})" "$pin_commit" >"$INSTALL_STATE"
+    fi
+    tcms_isolated "$env_file" eval "$(tcms_db_docker_stub)"'
+      ROOT="$dir"
+      eval "db_$(declare -f docker)"
+      docker() {
+        local ref="${*: -1}" datei
+        datei="$images/$(printf "%s" "$ref" | tr "/:@" "___")"
+        case "$1 ${2:-}" in
+          "image inspect") [[ -e "$datei" ]] || return 1; [[ "$*" != *image.version* ]] || printf "1.4.0\n" ;;
+          "pull "*) printf "docker pull %s\n" "$ref" >>"$CALLS"; [[ "$lauf" != ohne-registry ]] || return 1; : >"$datei" ;;
+          "inspect taxtronik-tcms-"*) return 1 ;;
+          *) db_docker "$@" ;;
+        esac
+      }
+      compose() { printf "compose %s\n" "$*" >>"$CALLS"; }
+      tcms_wait_db_healthy() { :; }; tcms_restart_api() { printf "tcms-api-restart\n" >>"$CALLS"; }
+      tcms_migrate_lauf() { printf "tcms-migrate in %s\n" "$1" >>"$CALLS"; }
+      resolve_release_contract() {
+        printf "vertrag\n" >>"$CALLS"; UPDATE_COMMIT_SHA="$pin_commit"
+        UPDATE_WEB_DIGEST="sha256:$(printf "a%.0s" {1..64})"; UPDATE_WORKER_DIGEST="sha256:$(printf "b%.0s" {1..64})"
+      }
+      cmd_tcms_restore --file "$dump" --confirm-overwrite RESTORE_TCMS_DATABASE'
+  }
+  for fall in mit-stand ohne-stand; do
+    neuer_host "$fall" >"$out" 2>&1 || { cat "$out" >&2; test_fail "$fall: restore on a new host failed"; }
+    [[ "$fall" == mit-stand ]] || assert_before "$CALLS" "vertrag" "docker pull"
+    for soll in "api:1.4.0@$DIGEST_API" "migrate:1.4.0@$DIGEST_MIGRATE"; do
+      assert_before "$CALLS" "docker pull registry.example/taxtronik/tcms-$soll" "compose --profile tcms up -d --no-deps tcms-db"
+    done
+    assert_before "$CALLS" "compose --profile tcms up -d --no-deps tcms-db" "tcms-migrate in tcms_restore_neu"
+    assert_before "$CALLS" "tcms-migrate in tcms_restore_neu" "tcms-api-restart"
+    [[ ! -e "$RESTORE_STATE" ]] || test_fail "$fall: restore marker left behind"
+  done
+  if neuer_host ohne-registry >"$out" 2>&1; then test_fail "restore continued without the Tax-CMS images"; fi
+  assert_contains "$out" "konnte nicht bezogen werden (Registry-Zugang pruefen)"
+  assert_not_contains "$CALLS" "compose "
+  assert_not_contains "$CALLS" "psql"
+  assert_not_contains "$CALLS" "docker stop"
+  [[ ! -e "$RESTORE_STATE" ]] || test_fail "refused restore left the marker behind"
+  # Source-Kanal: nichts zu holen; die Meldung nennt das fehlende Image.
+  sed -i 's/^TAXTRONIK_DEPLOY_CHANNEL=.*/TAXTRONIK_DEPLOY_CHANNEL=source/; /DIGEST_SUFFIX=/d; s/^TAXTRONIK_IMAGE_PREFIX=.*/TAXTRONIK_IMAGE_PREFIX=taxtronik/' "$env_file"
+  if neuer_host source >"$out" 2>&1; then test_fail "restore continued without local Tax-CMS images"; fi
+  assert_contains "$out" "Lokales Image taxtronik/tcms-api:1.4.0 fehlt"
+  assert_not_contains "$CALLS" "docker pull"
+  assert_not_contains "$CALLS" "compose "
+  pass "tcms restore on a new host pulls the signed images first, or stops before any change and names the cause"
+}
+
+# Regel: Solange der Merker steht (kein gueltiger TCMS-Stand), startet nichts
+# tcms-api oder tcms-migrate, und nichts sichert; jede Meldung nennt den
+# naechsten Schritt. Die Konsole selbst bleibt bedienbar.
+test_open_restore_blocks_every_tcms_start_and_backup() {
+  local env_file="$TMP_DIR/merker.env" out="$TMP_DIR/merker.out" befehl vorher
+  export CALLS="$TMP_DIR/merker.calls" PSQL_STDIN="$TMP_DIR/merker.stdin" RESTORE_STATE="$TMP_DIR/merker.offen"
+  managed_env "$env_file"
+  printf 'format=1\nbegonnen=2026-12-22T01:02:03Z\nquelle=/ablage/tcms-db-x.dump\nvorab=\n' >"$RESTORE_STATE"
+  vorher="$(sha256sum "$env_file")"
+  gesperrt_lauf() {
+    : >"$CALLS"
+    tcms_isolated "$env_file" eval "$(tcms_db_docker_stub)"'
+      render_s3_config() { :; }; reconcile_n8n_encryption_key_from_volume() { :; }
+      ensure_compose_image_pinning() { :; }; assert_writer_start_authorized() { :; }
+      prepare_backup_host_dir() { :; }
+      load_env; '"$1" >"$out" 2>&1
+  }
+  for befehl in configure_tcms_for_env tcms_preflight_for_deploy start_tcms_services start_tcms_for_deploy \
+    cmd_tcms_backup "cmd_tcms_backup --zeitplan" backup_tcms_with_upload "cmd_tcms_rotate token" "cmd_tcms_rotate key" \
+    cmd_tcms_rotate_code_key "tcms_prepare_rollback HEAD HEAD" \
+    "compose --profile tcms up -d --no-deps tcms-api" "compose --profile tcms up -d" "compose --profile=tcms up -d" \
+    "compose --profile tcms restart tcms-api" "compose start" "compose --profile tcms run --rm tcms-migrate" \
+    "compose --profile tcms scale tcms-api=1" "compose scale --no-deps tcms-migrate=1" \
+    "compose --profile tcms restart tcms-db" "compose --profile tcms restart --timeout 5 app tcms-db" \
+    "COMPOSE_PROFILES=risk-layer,tcms; compose up -d"; do
+    if gesperrt_lauf "$befehl"; then cat "$out" >&2; test_fail "open restore did not stop: $befehl"; fi
+    assert_contains "$out" "TCMS-Wiederherstellung nicht abgeschlossen"
+    assert_contains "$out" "begonnen 2026-12-22T01:02:03Z"
+    assert_contains "$out" "./taxtronik tcms restore --file"
+    assert_not_contains "$CALLS" "pg_dump"
+    assert_not_contains "$CALLS" "docker compose"
+  done
+  [[ "$vorher" == "$(sha256sum "$env_file")" ]] || test_fail "a refused command changed .env"
+  # Konsole, Datenbankserver und Diagnose bleiben erreichbar.
+  for befehl in "compose up -d app worker" "compose restart app" "compose --profile tcms up -d --no-deps tcms-db" \
+    "compose --profile tcms restart --no-deps tcms-db" "compose --profile tcms start tcms-db" \
+    "compose --profile tcms logs tcms-api" "compose --profile tcms stop tcms-api" "compose up -d"; do
+    gesperrt_lauf "$befehl" || { cat "$out" >&2; test_fail "open restore blocked: $befehl"; }
+    assert_contains "$CALLS" "docker compose"
+  done
+  # Wiederanlauf nach dem Full-Backup: Hinweis statt Start, damit app/worker folgen.
+  gesperrt_lauf tcms_restart_api || test_fail "open restore stopped the restart of the console"
+  assert_contains "$out" "tcms-api bleibt gestoppt"
+  assert_not_contains "$CALLS" "docker compose"
+  gesperrt_lauf cmd_tcms_status || { cat "$out" >&2; test_fail "status failed"; }
+  assert_contains "$out" "Wiederherstellung: NICHT ABGESCHLOSSEN (begonnen 2026-12-22T01:02:03Z, aus /ablage/tcms-db-x.dump)"
+  # Abschalten bleibt moeglich und laesst den Merker fuer eine Rueckkehr stehen.
+  tcms_isolated "$env_file" eval 'tcms_installed() { return 1; }; tcms_remove_containers() { :; }; load_env; cmd_tcms_disable' >"$out" 2>&1 || test_fail "disable failed"
+  [[ -e "$RESTORE_STATE" ]] || test_fail "disable removed the restore marker"
+  gesperrt_lauf configure_tcms_for_env || test_fail "open restore blocked deploy although the Tax-CMS is disabled"
+  gesperrt_lauf "_DOCTOR_ERRS=0; _DOCTOR_WARNS=0; _doctor_tcms"
+  assert_contains "$out" "INFO     TCMS_RESTORE"
+  assert_not_contains "$out" "FEHLT    TCMS_RESTORE"
+  pass "an open TCMS restore blocks deploy, update, rollback, rotation, backup and direct compose starts, not the console"
 }
 
 # ---------------------------------------------------------------------------
@@ -2105,9 +2815,12 @@ test_scheduled_tcms_backup_rotates_only_its_directory_and_stamps() {
       upload_tcms_backup() { [[ -z "${FAIL_UPLOAD:-}" ]]; }
       cmd_tcms_backup --zeitplan'
   }
-  # Fehlgeschlagener Upload: keine Rotation, kein Stempel.
+  # Fehlgeschlagener Upload: Fehler, kein Stempel, aber Rotation (sonst laeuft
+  # die Platte voll, solange der Bucket nicht erreichbar ist).
   if FAIL_UPLOAD=1 rotation_run >"$out" 2>&1; then test_fail "failed upload reported success"; fi
-  [[ "$(find "$dir" -name 'tcms-db-*.dump' | wc -l)" == "6" ]] || test_fail "rotation ran after a failed upload"
+  assert_contains "$out" "TCMS-Backup fehlgeschlagen"
+  [[ "$(find "$dir" -name 'tcms-db-*.dump' | wc -l)" == "3" ]] || \
+    test_fail "no rotation after a failed upload: $(find "$dir" -name 'tcms-db-*.dump' | wc -l) dumps instead of 3"
   [[ ! -e "$BACKUP_STAMP" ]] || test_fail "stamp written after a failed upload"
   # Der Lauf mit gescheitertem Upload hat seinen Dump lokal hinterlassen.
   local ungeladen
@@ -2134,6 +2847,21 @@ test_scheduled_tcms_backup_rotates_only_its_directory_and_stamps() {
     assert_not_contains "$BACKUP_STAMP" "$(env_value "$env_file" "$key")"
     assert_not_contains "$out" "$(env_value "$env_file" "$key")"
   done
+  # Gescheiterter Dump (volle Platte, z. B. Altbestand aus Laeufen ohne
+  # Bucket): Die Rotation schafft Platz fuer den naechsten Lauf, die neuesten 3
+  # bleiben.
+  for i in 1 2 3; do
+    name="tcms-db-2026010$i-013000-abc$i.dump"
+    printf 'alt\n' >"$dir/$name"; printf 'x  %s\n' "$name" >"$dir/$name.sha256"
+  done
+  rm -f -- "$BACKUP_STAMP"
+  for i in erster zweiter; do
+    if FAIL_DUMP=1 rotation_run >"$out" 2>&1; then test_fail "failed dump reported success"; fi
+    assert_contains "$out" "TCMS-Backup fehlgeschlagen"
+    [[ "$(find "$dir" -name 'tcms-db-*.dump' | wc -l)" == "3" && -f "$dir/$neu" && -f "$dir/$ungeladen" && \
+       -f "$dir/tcms-db-20260105-013000-abc5.dump" ]] || test_fail "$i failed dump: $(find "$dir" -name 'tcms-db-*.dump' -printf '%f ')"
+  done
+  [[ ! -e "$BACKUP_STAMP" ]] || test_fail "stamp written after a failed dump"
   # Ungueltige Aufbewahrung: Abbruch vor jedem Dump.
   : >"$CALLS"
   sed -i 's/^TCMS_BACKUP_KEEP=3$/TCMS_BACKUP_KEEP=0/' "$env_file"
@@ -2147,7 +2875,65 @@ test_scheduled_tcms_backup_rotates_only_its_directory_and_stamps() {
     cmd_tcms_backup' >"$out" 2>&1 || test_fail "manual backup failed"
   [[ "$(find "$dir" -name 'tcms-db-*.dump' | wc -l)" == "3" ]] || test_fail "manual backup rotated the schedule directory"
   [[ "$(find "$host" -maxdepth 1 -name 'tcms-db-*.dump' | wc -l)" == "2" ]] || test_fail "manual dump not in backups/"
-  pass "scheduled TCMS backup: own directory, newest TCMS_BACKUP_KEEP kept after upload, stamp 0600"
+  pass "scheduled TCMS backup: own directory, newest TCMS_BACKUP_KEEP kept with or without upload, stamp 0600"
+}
+
+# Regel: Ist der Backup-Bucket nicht erreichbar, entsteht der lokale Dump
+# trotzdem, die Rotation haelt den Platzbedarf begrenzt, und der Lauf endet mit
+# Fehler. Nicht hochgeladene Dumps bleiben erkennbar und werden nachgeladen.
+test_unreachable_bucket_keeps_local_dumps_and_catches_up() {
+  local env_file="$TMP_DIR/nurlokal.env" host="$TMP_DIR/nurlokal-host" out="$TMP_DIR/nurlokal.out" dir i neu
+  export CALLS="$TMP_DIR/nurlokal.calls" PSQL_STDIN="$TMP_DIR/nurlokal.stdin" BACKUP_STAMP="$TMP_DIR/nurlokal.stamp"
+  export UPLOADS="$TMP_DIR/nurlokal.uploads"
+  managed_env "$env_file"; : >"$CALLS"; : >"$UPLOADS"
+  printf 'TCMS_BACKUP_KEEP=2\n' >>"$env_file"
+  dir="$host/tcms-zeitplan"
+  zeitplan_lauf() {
+    BACKUP_HOST_DIR="$host" tcms_isolated "$env_file" eval "$(tcms_db_docker_stub)"'
+      prepare_backup_host_dir() { :; }
+      tcms_prepare_db_for_backup() { return 0; }
+      ensure_s3_ready_for_backup() { [[ -z "${BUCKET_WEG:-}" ]] || die "S3-Preflight fehlgeschlagen"; }
+      upload_tcms_backup() { [[ -z "${BUCKET_WEG:-}" && -f "$1" && -f "$1.sha256" ]] || return 1; printf "%s\n" "${1##*/}" >>"$UPLOADS"; }
+      cmd_tcms_backup --zeitplan'
+  }
+  for i in 1 2 3; do
+    if BUCKET_WEG=1 zeitplan_lauf >"$out" 2>&1; then test_fail "run $i without bucket reported success"; fi
+    assert_contains "$out" "TCMS-Backup fehlgeschlagen"
+    [[ "$(find "$dir" -name 'tcms-db-*.dump' | wc -l)" == "$(( i < 2 ? i : 2 ))" ]] || \
+      test_fail "run $i without bucket: $(find "$dir" -name 'tcms-db-*.dump' 2>/dev/null | wc -l) local dumps"
+  done
+  [[ ! -e "$BACKUP_STAMP" ]] || test_fail "stamp written without an upload"
+  # Die Rotation meldet, dass der entfernte Dump nie im Bucket lag.
+  assert_contains "$out" "nicht im Bucket"
+  # doctor nennt die Zahl; keine verwaisten Beidateien.
+  export FAKE_CRONTAB="$TMP_DIR/nurlokal.crontab"
+  BACKUP_HOST_DIR="$host" run_tcms_doctor "$env_file" "$out" 'docker() { return 1; }'
+  assert_contains "$out" "WARN     TCMS_BACKUP_UPLOAD"
+  assert_contains "$out" "2 Sicherungen"
+  # Bucket wieder da: der neue Dump und der verbliebene aeltere gehen hinaus.
+  zeitplan_lauf >"$out" 2>&1 || { cat "$out" >&2; test_fail "run with a reachable bucket failed"; }
+  [[ "$(sort "$UPLOADS" | uniq | wc -l)" == "3" ]] || { cat "$UPLOADS" >&2; test_fail "earlier dumps were not uploaded"; }
+  neu="$(sed -n 's/^datei=//p' "$BACKUP_STAMP")"
+  [[ "$(head -n1 "$UPLOADS")" == "$neu" ]] || test_fail "the new dump was not uploaded first"
+  [[ "$(find "$dir" -name 'tcms-db-*' | wc -l)" == "4" ]] || { find "$dir" >&2; test_fail "expected two complete pairs and no marker"; }
+  BACKUP_HOST_DIR="$host" run_tcms_doctor "$env_file" "$out" 'docker() { return 1; }'
+  assert_not_contains "$out" "TCMS_BACKUP_UPLOAD"
+  pass "an unreachable backup bucket neither prevents the local TCMS dump nor fills the disk; missed uploads are caught up"
+}
+
+# Regel: Die Rotation entfernt nie den Dump des laufenden Laufs, auch wenn die
+# Uhr zurueckgestellt wurde und aeltere Namen neuer wirken.
+test_rotation_never_removes_the_dump_of_this_run() {
+  local dir="$TMP_DIR/rot-uhr" name
+  mkdir -p "$dir"
+  for name in tcms-db-20270101-013000-abc1.dump tcms-db-20270102-013000-abc2.dump tcms-db-20261222-013000-neu.dump; do
+    printf 'x\n' >"$dir/$name"; printf 'x\n' >"$dir/$name.sha256"
+  done
+  tcms_backup_rotate "$dir" 1 tcms-db-20261222-013000-neu.dump >/dev/null || test_fail "rotation failed"
+  [[ -f "$dir/tcms-db-20261222-013000-neu.dump" && -f "$dir/tcms-db-20261222-013000-neu.dump.sha256" ]] || \
+    test_fail "rotation removed the dump of the current run"
+  [[ "$(find "$dir" -name '*.dump' | wc -l)" == "1" ]] || test_fail "rotation kept a wrong number of dumps"
+  pass "rotation keeps the dump of the current run even after the clock was set back"
 }
 
 # Regel: Der Stempel entsteht atomar (Temp-Datei, 0600, mv). Scheitert ein
@@ -2246,11 +3032,14 @@ run_test test_code_key_rotation_publish_refuses_a_list_that_does_not_match_the_s
 run_test test_new_code_keys_are_43_char_base64url_and_valid
 run_test test_rotation_refuses_inconsistent_or_unmanaged_configuration
 run_test test_external_setup_requires_https_and_prints_only_the_public_key
+run_test test_external_keys_change_only_with_an_explicit_setup
+run_test test_managed_keys_are_never_replaced_silently
 run_test test_disable_restarts_writers_first_and_keeps_the_database_volume
 run_test test_configure_tcms_for_env_persists_disabled_and_fills_only_gaps
 run_test test_doctor_checks_tcms_formats_without_printing_values
 run_test test_doctor_and_status_check_the_code_key_without_values
 run_test test_doctor_flags_app_in_the_tcms_backend_network
+run_test test_doctor_names_the_next_step_for_the_tcms_migration_container
 run_test test_external_health_check_sends_the_token_only_via_stdin
 run_test test_initial_setup_asks_for_the_tax_cms
 run_test test_registry_release_stages_tcms_pins_from_the_signed_commit
@@ -2259,17 +3048,31 @@ run_test test_deploy_and_update_start_tcms_between_migrations_and_writers
 run_test test_start_tcms_runs_migration_before_api_and_falls_back
 run_test test_registry_rollback_switches_tcms_to_the_signed_target_pins
 run_test test_failed_rollback_restores_the_last_good_tcms_images
+run_test test_failed_rollback_recovers_each_extra_service_on_its_own
+run_test test_failed_rollback_recovery_survives_repeated_signals
 run_test test_tcms_backup_dumps_in_container_with_0600_and_checksum
 run_test test_tcms_backup_publishes_only_complete_pairs_and_preserves_collisions
 run_test test_tcms_backup_upload_passes_s3_secrets_only_by_name
 run_test test_backup_update_and_full_backup_include_tcms
-run_test test_full_backup_keeps_env_and_a_running_code_key_rotation
+run_test test_restart_after_full_backup_tries_every_service
+run_test test_full_backup_brings_the_console_back_without_a_healthy_extra_service
+run_test test_full_backup_restart_survives_repeated_signals_and_a_closed_terminal
+run_test test_full_backup_refuses_an_unusable_tcms_state_before_stopping_anything
+run_test test_full_backup_keeps_env_and_the_state_of_running_rotations
+run_test test_recovery_runbook_lists_every_root_file_of_the_full_backup
+run_test test_full_backup_carries_the_tcms_backup_stamp_to_a_new_host
+run_test test_full_backup_omits_the_tcms_stamp_of_a_proven_empty_dump
 run_test test_tcms_restore_validates_before_side_effects
 run_test test_tcms_restore_restores_roles_then_data_then_migrates
+run_test test_tcms_restore_provides_release_and_images_first
+run_test test_tcms_restore_on_a_new_host_pulls_images_or_stops_before_any_change
+run_test test_open_restore_blocks_every_tcms_start_and_backup
 run_test test_tcms_backup_schedule_installs_idempotently_and_keeps_other_entries
 run_test test_tcms_backup_schedule_preserves_crontab_on_read_or_marker_errors
 run_test test_setup_deploy_and_disable_manage_the_backup_schedule
 run_test test_scheduled_tcms_backup_rotates_only_its_directory_and_stamps
+run_test test_unreachable_bucket_keeps_local_dumps_and_catches_up
+run_test test_rotation_never_removes_the_dump_of_this_run
 run_test test_tcms_backup_stamp_is_written_atomically_or_not_at_all
 run_test test_doctor_checks_tcms_backup_schedule_and_age
 

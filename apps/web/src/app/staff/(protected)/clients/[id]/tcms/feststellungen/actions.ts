@@ -27,14 +27,16 @@ import {
 } from '@taxtronik/tcms-contract';
 import { FESTSTELLUNG_STATUS_LABEL, P153_LABEL } from '@taxtronik/tcms-domain';
 import { z } from 'zod';
-import { parseDezimal } from '@/components/tcms/durchfuehrung/werte';
+import { betragOptional } from '@/server/actions/betrag-schema';
 import type { TcmsErgebnis } from '@/components/tcms/durchfuehrung/formulare';
 import { ActionError } from '@/server/actions/action-error';
 import type { ActionFailure } from '@/server/actions/action-runner';
-import { parseFormData } from '@/server/actions/form-data';
+import { formOptional, parseFormData } from '@/server/actions/form-data';
+import { assertFormRevision } from '@/server/actions/form-revision';
 import { tcmsKanzleiAktion } from '@/server/tcms/aktion';
 import { personAusWert } from '@/server/tcms/feststellungen/personen';
 import { WEITER_KONFLIKT, weiterGesperrtText } from '@/server/tcms/feststellungen/weiter';
+import { wuerdigungStand } from '@/server/tcms/feststellungen/wuerdigung';
 import { kanzleiPersonenFuerMandantTx, mandantKontakteTx } from '@/server/tcms/personen';
 
 type Ausgang = { meldung: string } | ActionFailure;
@@ -210,6 +212,8 @@ const WuerdigungFormular = z.object({
   schwere: SchwereSchema,
   auswirkung: AuswirkungSchema,
   ursache: z.preprocess(leerAlsNull, freitext(0, 2000).nullable()),
+  /** Stand, aus dem die Eingaben stammen; ohne Angabe kein Vergleich. */
+  expectedRevision: formOptional(z.string().optional()),
 });
 
 export async function wuerdigungAction(
@@ -223,11 +227,14 @@ export async function wuerdigungAction(
     keinRecht: 'BEARBEITEN',
     felder: { schwere: 'schwere', auswirkung: 'auswirkung', ursache: 'ursache' },
     parse: () => parseFormData(WuerdigungFormular, formData, { absentAsNull: true }),
-    aufruf: async (dienst, daten) => {
-      await dienst.rufe(ENDPUNKTE.wuerdigungAktualisieren, {
-        params: { feststellungId: objekt(feststellungId) },
-        body: daten,
-      });
+    aufruf: async (dienst, { expectedRevision, ...body }) => {
+      const params = { feststellungId: objekt(feststellungId) };
+      // Der Dienst kennt hier keinen gesehenen Stand; den Vergleich macht die Konsole.
+      if (expectedRevision) {
+        const { daten } = await dienst.rufe(ENDPUNKTE.feststellungLesen, { params, query: {} });
+        assertFormRevision(expectedRevision, wuerdigungStand(daten), 'Die Würdigungsangaben');
+      }
+      await dienst.rufe(ENDPUNKTE.wuerdigungAktualisieren, { params, body });
       return { meldung: 'Würdigungsangaben gespeichert.' };
     },
   });
@@ -239,14 +246,7 @@ const ErklaerungFormular = z.object({
   steuerart: ErklaerungBodySchema.shape.steuerart,
   land: ErklaerungBodySchema.shape.land,
   zeitraum: ErklaerungBodySchema.shape.zeitraum,
-  auswirkungEur: z.string().transform((roh, ctx) => {
-    const wert = parseDezimal(roh);
-    if (wert === 'fehler') {
-      ctx.addIssue({ code: 'custom', message: 'Die geschätzte Auswirkung ist keine Zahl.' });
-      return z.NEVER;
-    }
-    return wert;
-  }),
+  auswirkungEur: betragOptional(),
 });
 
 export async function erklaerungAction(

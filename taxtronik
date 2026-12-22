@@ -29,6 +29,13 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# cron startet mit PATH=/usr/bin:/bin. Die 1-Klick-Installation legt node und
+# pnpm unter /usr/local/bin ab (scripts/ops/provision.sh); ohne diesen Eintrag
+# fielen die geplanten Sicherungen aus.
+case ":$PATH:" in
+  *:/usr/local/bin:*) ;;
+  *) export PATH="/usr/local/bin:$PATH" ;;
+esac
 # shellcheck disable=SC1091
 source "$ROOT/scripts/ops-lib.sh"
 
@@ -55,6 +62,8 @@ Nutze:
   ./taxtronik restore (--latest | --key <s3-key> | --file <dump>) \
       --target-url <postgres-url> [--confirm-overwrite]
       [--expect-sha256 <hex> | --allow-unverified]
+                                    Gefuellte Ziel-DB: Austausch erst nach der
+                                    Abnahme, bisheriger Stand bleibt erhalten
                                     S3-Dump ohne passenden Backup-Eintrag (z. B. DB
                                     verloren): Abbruch, ausser erwarteter Hash aus
                                     eigener Aufzeichnung oder ausdrueckliche Freigabe
@@ -86,10 +95,18 @@ Nutze:
 EOF
 }
 
+# Kurzbefehle laden die .env wie deploy und update woertlich in die Umgebung;
+# Prozesswerte haben bei Compose Vorrang. Wertete Compose die Datei selbst aus,
+# kuerzte es Werte mit `$` oder ` #` (etwa SMTP_PASSWORD), und neu erstellte
+# Container liefen mit anderen Werten als nach deploy.
+compose_passthrough() {
+  load_env
+  compose "$@"
+}
+
 # --infra als erstes Argument: nur Basis-Services (ohne app/worker/n8n).
 if [[ "${1:-}" == "--infra" ]]; then
-  shift
-  compose --infra "$@"
+  compose_passthrough "$@"
   exit
 fi
 
@@ -119,10 +136,10 @@ case "$cmd" in
   compose)
     shift || true
     [[ $# -gt 0 ]] || die "Nutzung: ./taxtronik compose <docker-compose-subcommand> [...]"
-    compose "$@"
+    compose_passthrough "$@"
     ;;
   up|down|stop|restart|ps|logs|exec|pull|top|port|images|stats)
-    shift || true; compose "$cmd" "$@" ;;
+    shift || true; compose_passthrough "$cmd" "$@" ;;
   help|-h|--help) usage ;;
   *) echo "Unbekanntes Kommando: $cmd" >&2; echo >&2; usage >&2; exit 1 ;;
 esac

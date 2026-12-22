@@ -1,5 +1,10 @@
 import type { TxClient } from '@taxtronik/db';
 import {
+  stepCompletable,
+  WORKFLOW_STEP_STATE_SELECT,
+  workflowStepState,
+} from '@/lib/workflow-step-state';
+import {
   clientAccessFilter,
   optionalClientAccessFilter,
   type ClientAccessWhere,
@@ -16,6 +21,8 @@ export type MyDayEntry =
       context: string;
       dueAt: Date | null;
       sortAt: Date | null;
+      /** Direkt abhakbar: manuelle Aufgabe oder bereits ausgeführter Schritt. */
+      completable: boolean;
     }
   | {
       kind: 'reminder';
@@ -97,6 +104,7 @@ export async function loadMyDayCandidates(
           orderBy: [{ dueDate: { sort: 'asc', nulls: 'last' } }, { createdAt: 'asc' }],
           take: queryLimit,
           select: {
+            ...WORKFLOW_STEP_STATE_SELECT,
             id: true,
             title: true,
             dueDate: true,
@@ -173,6 +181,7 @@ export async function loadMyDayCandidates(
       context: `${item.instance.client.name} · ${item.instance.name}`,
       dueAt: item.dueDate,
       sortAt: item.dueDate,
+      completable: stepCompletable(item.kind, workflowStepState(item, now)),
     })),
     ...reminders.map((reminder) => ({
       kind: 'reminder' as const,

@@ -30,13 +30,12 @@ const EINSTIEGE: Readonly<Record<string, number>> = {
   'apps/worker/src/jobs/reminders-daily.ts': 1,
   'apps/web/src/server/db/assert-tenant.ts': 1,
   'apps/web/src/server/auth/magic-link.ts': 1,
-  'apps/web/src/server/reminders/service.ts': 4,
+  'apps/web/src/server/reminders/service.ts': 3,
   'apps/web/src/server/workflows/queries.ts': 1,
   'apps/web/src/server/tcms/personen.ts': 1,
-  'apps/web/src/server/tcms/bereich-b/personen-auswahl.ts': 1,
-  'apps/web/src/server/tcms/ereignisse/personen.ts': 1,
-  'apps/web/src/server/tcms/feststellungen/personen.ts': 1,
-  'apps/web/src/server/tcms/programm/zustaendigkeit.ts': 2,
+  // Auswahllisten und Zuständigkeit aller Tax-CMS-Bereiche und des Portals.
+  'apps/web/src/server/tcms/kanzlei-personen.ts': 1,
+  'apps/web/src/server/tcms/programm/zustaendigkeit.ts': 1,
   'apps/web/src/app/portal/(protected)/appointments/staff-options.ts': 1,
   'apps/web/src/app/staff/(protected)/absences/calendar/page.tsx': 1,
   'apps/web/src/app/staff/(protected)/admin/users/actions.ts': 3,
@@ -57,10 +56,6 @@ const EINSTIEGE: Readonly<Record<string, number>> = {
 const AUSNAHMEN: Readonly<Record<string, string>> = {
   'apps/web/src/server/compliance/verfahrensdoku.ts#{ active: true }':
     'Mengengerüst der Verfahrensdokumentation zählt aktive Anmeldekonten; ob Prüferkonten getrennt ausgewiesen werden, ist offen (F6-Bericht)',
-  'apps/web/src/app/staff/(protected)/absences/page.tsx#{ active: true }':
-    'Namensauflösung für Abwesenheiten; Prüferkonten haben keine Abwesenheiten',
-  'apps/web/src/app/staff/(protected)/workflows/page.tsx#{ active: true }':
-    'Namensauflösung gespeicherter Bearbeiter; Prüferkonten sind nicht zuweisbar (assertStaffInTenant, Zugriffsregel)',
 };
 
 const QUELLEN = ['apps/web/src', 'apps/worker/src', 'packages/db/src', 'packages/tax/src'];

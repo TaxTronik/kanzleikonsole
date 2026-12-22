@@ -5,10 +5,9 @@
 // DOC-OBJECT-LOCK-001, DOC-UPLOAD-JOURNAL-001, TCMS-NACHWEIS-001,
 // FIBU-NACHWEIS-001
 //
-// Die Bulk-Action (retagDocumentsAction) und retagDocument (ein Dokument)
-// laufen über dieselben Schritte dieses Moduls; die Action parst nur noch,
-// ruft den Service und revalidiert. Die frühere Einzel-Action entfiel mit
-// P-18 (der Explorer ruft nur noch die Bulk-Action).
+// Einziger Einstieg ist retagDocuments: Die Bulk-Action (retagDocumentsAction)
+// parst nur noch, ruft den Service und revalidiert. Auch ein einzelnes Dokument
+// geht im Explorer als Auswahl über diesen Weg (P-18).
 //
 // Schutzstufen-Logik (iter55: Stufe statt roher Klassifikation). Die Stufe
 // steuert Bucket + Object-Lock + Aufbewahrung:
@@ -16,33 +15,44 @@
 //   Rang 1: GWG   → gwg-Bucket, GOVERNANCE; fachliche Löschung über Queue
 //   Rang 2: GOBD  → gobd-Bucket, COMPLIANCE 6/8/10 J. je Datei-Typ
 //
-//  - neuer Rang  >  alter Rang → Re-Store (Bytes in korrekten Bucket
-//    umkopieren, Version-Pointer + Retention aktualisieren).
-//  - gleicher GOBD-Rang, längere Frist → Re-Store mit verlängertem Lock.
+//  - neuer Rang  >  alter Rang → Re-Store ALLER Versionen (Bytes in den
+//    korrekten Bucket umkopieren, Version-Pointer + Retention aktualisieren).
+//  - gleicher GOBD-Rang, längere Frist → die neueste Version kommt mit
+//    verlängertem Lock als weitere Version hinzu; der Lock der bestehenden
+//    geschützten Versionen steigt auf dasselbe Ende.
 //  - gleicher GOBD-Rang, kürzere Frist → blockiert (bestehender Lock bleibt).
-//  - sonst gleicher Rang → reine Metadatenänderung.
+//  - sonst gleicher Rang → reine Metadatenänderung. Trägt ein bereits
+//    geschütztes Dokument noch ungeschützte Versionen (früher sicherte die
+//    Höherstufung nur die neueste), holt jede Umklassifizierung sie nach, auch
+//    die erneute Wahl desselben Typs.
 //  - neuer Rang  <  alter Rang → BLOCKIERT (angewandte Aufbewahrung ist
 //    nicht entfernbar; Bytes sind ohnehin Object-Lock-gehalten).
 //
 // Ablauf je Dokument:
-//   1. Stand laden (Dokument, Typ, neueste Version) und Ziel auflösen
+//   1. Stand laden (Dokument, Typ, alle Versionen) und Ziel auflösen
 //   2. retagStep entscheidet vor jedem Write: unverändert, Metadaten,
 //      Re-Store oder Ablehnung
 //   3a. Metadaten: eine Transaktion (Zeilensperre → Typ FOR SHARE → Audit)
-//   3b. Re-Store: journal-first (K-06) zwischen Vor- und Nachprüfung, danach
-//      best-effort Entfernen des alten ungeschützten Objekts
+//   3b. Re-Store: journal-first (K-06) zwischen Vor- und Nachprüfung, ein
+//      Commit für alle Versionen, danach best-effort Entfernen der alten
+//      ungeschützten Objekte
 // =============================================================================
 
+import type { DocumentVersion } from '@prisma/client';
 import { withTenantContext, type TxClient } from '@taxtronik/db';
 import {
   fetchVerifiedObjectBytes,
   deleteObject,
   deleteObjectVersion,
   classificationToTier,
+  extendObjectLockRetention,
   gobdRetentionYears,
+  ObjectLockExtensionError,
   UploadRejectedError,
+  type CommitDocumentResult,
   type ProtectionTier,
 } from '@taxtronik/storage';
+import { documentVersionMime } from '@taxtronik/db/document-version-mime';
 import { evidenceService } from '@/server/container';
 import { prismaBytes } from '@/server/db/prisma-bytes';
 import { carrierClassification } from '@/server/storage/document-type';
@@ -50,7 +60,11 @@ import { documentRetagDecision } from '@/server/storage/retag-policy';
 import { toActionError, type ActionErrorResult } from '@/server/auth/rbac';
 import { ActionError, type StaffCtx } from '@/server/actions/staff-action';
 import { log } from '@/server/logger';
-import { runJournaledUpload, uploadFailureCause } from '@/server/documents/journaled-upload';
+import {
+  runJournaledUploads,
+  uploadFailureCause,
+  type JournaledFile,
+} from '@/server/documents/journaled-upload';
 import {
   clientAccessCheck,
   lockDocumentRows,
@@ -68,6 +82,7 @@ import {
   istFibuAusgeschlossen,
   istFibuGebundenTx,
 } from '@/server/fibu/sperre';
+import { storageReadError } from '@/server/storage/storage-failure';
 
 type StaffActor = Pick<StaffCtx, 'tenantId' | 'staffId'>;
 
@@ -98,22 +113,32 @@ export interface RetagTarget {
   newRetentionYears: number | null;
 }
 
-/** Stand des Dokuments und seiner neuesten Version beim Laden. */
+const VERSION_SELECT = {
+  id: true,
+  versionNo: true,
+  storageBucket: true,
+  storageKey: true,
+  storageVersionId: true,
+  // R-05: Größe und SHA-256 der Quellfassung; ein Re-Store liest nur geprüfte Bytes.
+  sha256: true,
+  sizeBytes: true,
+  immutable: true,
+  scanStatus: true,
+  mimeType: true,
+} as const;
+
+type RetagVersion = Pick<DocumentVersion, keyof typeof VERSION_SELECT>;
+
+/** Stand des Dokuments und seiner Versionen beim Laden. */
 export interface RetagSnapshot {
   oldTier: ProtectionTier;
   oldTypeId: string | null;
   oldClassification: string;
   clientId: string | null;
-  versionId: string;
-  versionNo: number;
-  bucket: string;
-  key: string;
-  storageVersionId: string | null;
-  /** R-05: Größe und SHA-256 der Quellfassung; ein Re-Store liest nur geprüfte Bytes. */
-  sha256: Uint8Array;
-  sizeBytes: bigint;
-  immutable: boolean;
-  scanStatus: string;
+  mimeType: string;
+  /** Alle Versionen in aufsteigender Reihenfolge; `latest` ist die letzte davon. */
+  versions: RetagVersion[];
+  latest: RetagVersion;
   createdAt: Date;
   oldRetentionYears: number | null;
 }
@@ -152,7 +177,7 @@ export async function resolveRetagTarget(
   };
 }
 
-/** Dokument + aktuellen Typ + neueste Version laden; null, wenn nicht vorhanden. */
+/** Dokument + aktuellen Typ + alle Versionen laden; null, wenn nicht vorhanden. */
 export async function loadRetagSnapshot(
   tx: TxClient,
   tenantId: string,
@@ -166,25 +191,13 @@ export async function loadRetagSnapshot(
       documentTypeId: true,
       clientId: true,
       createdAt: true,
+      mimeType: true,
       documentType: { select: { tier: true, retentionYears: true } },
-      versions: {
-        orderBy: { versionNo: 'desc' },
-        take: 1,
-        select: {
-          id: true,
-          versionNo: true,
-          storageBucket: true,
-          storageKey: true,
-          storageVersionId: true,
-          sha256: true,
-          sizeBytes: true,
-          immutable: true,
-          scanStatus: true,
-        },
-      },
+      versions: { orderBy: { versionNo: 'asc' }, select: VERSION_SELECT },
     },
   });
-  if (!d || !d.versions[0]) return null;
+  const latest = d?.versions.at(-1);
+  if (!d || !latest) return null;
   // Vertraulich-/RESTRICTED-Ventil (ForbiddenError wird via toActionError
   // gemappt).
   if (d.clientId) await assertAccess(d.clientId);
@@ -195,15 +208,9 @@ export async function loadRetagSnapshot(
     oldTypeId: d.documentTypeId,
     oldClassification: d.classification,
     clientId: d.clientId,
-    versionId: d.versions[0].id,
-    versionNo: d.versions[0].versionNo,
-    bucket: d.versions[0].storageBucket,
-    key: d.versions[0].storageKey,
-    storageVersionId: d.versions[0].storageVersionId,
-    sha256: d.versions[0].sha256,
-    sizeBytes: d.versions[0].sizeBytes,
-    immutable: d.versions[0].immutable,
-    scanStatus: d.versions[0].scanStatus,
+    mimeType: d.mimeType,
+    versions: d.versions,
+    latest,
     createdAt: d.createdAt,
     oldRetentionYears:
       d.documentType?.retentionYears ??
@@ -211,21 +218,41 @@ export async function loadRetagSnapshot(
   };
 }
 
+/**
+ * Kopie einer Version in die Zielstufe. REPLACE: Eine ungeschützte Version zeigt
+ * danach auf ihre geschützte Kopie. APPEND: Geschützte Versionen sind in der
+ * Datenbank unveränderbar; die neueste kommt deshalb mit der längeren Frist als
+ * weitere Version hinzu, die geschützte Historie bleibt erhalten.
+ */
+interface RetagCopy {
+  kind: 'REPLACE' | 'APPEND';
+  source: RetagVersion;
+}
+
 export type RetagStep =
   | { kind: 'NOOP' }
   | { kind: 'METADATA_ONLY' }
-  | { kind: 'RESTORE' }
+  | { kind: 'RESTORE'; copies: RetagCopy[] }
   | { kind: 'REJECT'; error: string };
 
 /** Entscheidung vor jedem Write: unverändert, Metadaten, Re-Store oder Ablehnung. */
 export function retagStep(plan: RetagPlan): RetagStep {
-  if (plan.scanStatus !== 'CLEAN') {
+  if (plan.versions.some((version) => version.scanStatus !== 'CLEAN')) {
     return {
       kind: 'REJECT',
       error: 'Dokument-Upload ist noch nicht abgeschlossen. Bitte zuerst den Upload fortsetzen.',
     };
   }
-  if (plan.newTypeId && plan.newTypeId === plan.oldTypeId) return { kind: 'NOOP' };
+  // DOC-VERSION-IMMUTABILITY-001: Die Höherstufung sichert jede Version.
+  const unprotected: RetagCopy[] =
+    plan.newTier === 'NONE'
+      ? []
+      : plan.versions
+          .filter((version) => !version.immutable)
+          .map((source) => ({ kind: 'REPLACE', source }));
+  if (plan.newTypeId && plan.newTypeId === plan.oldTypeId) {
+    return unprotected.length > 0 ? { kind: 'RESTORE', copies: unprotected } : { kind: 'NOOP' };
+  }
 
   switch (
     documentRetagDecision({
@@ -259,9 +286,16 @@ export function retagStep(plan: RetagPlan): RetagStep {
           `läuft bereits ${plan.oldRetentionYears} Jahre. Bitte Klassifikation beibehalten.`,
       };
     case 'METADATA_ONLY':
-      return { kind: 'METADATA_ONLY' };
+      return unprotected.length > 0
+        ? { kind: 'RESTORE', copies: unprotected }
+        : { kind: 'METADATA_ONLY' };
     default:
-      return { kind: 'RESTORE' };
+      return {
+        kind: 'RESTORE',
+        copies: plan.latest.immutable
+          ? [...unprotected, { kind: 'APPEND', source: plan.latest }]
+          : unprotected,
+      };
   }
 }
 
@@ -279,9 +313,8 @@ async function assertRetagTcmsBindung(
   tx: TxClient,
   documentId: string,
   plan: RetagPlan,
-  restore: boolean,
+  neueVersion: boolean,
 ): Promise<void> {
-  const neueVersion = restore && plan.immutable;
   if (!istNachweisAusgeschlossen(plan.newClassification) && !neueVersion) return;
   if (await istNachweisDokumentTx(tx, documentId)) {
     throw new ActionError(TCMS_NACHWEIS_UMKLASSIFIZIERUNGSSPERRE);
@@ -302,18 +335,28 @@ async function assertRetagFibuBindung(
   tx: TxClient,
   documentId: string,
   plan: RetagPlan,
-  restore: boolean,
+  neueVersion: boolean,
 ): Promise<void> {
-  const neueVersion = restore && plan.immutable;
   if (!istFibuAusgeschlossen(plan.newClassification) && !neueVersion) return;
   if (await istFibuGebundenTx(tx, documentId)) {
     throw new ActionError(FIBU_UMKLASSIFIZIERUNGSSPERRE);
   }
 }
 
+const versionIdentity = (version: Omit<RetagVersion, 'sha256' | 'sizeBytes' | 'mimeType'>) =>
+  JSON.stringify([
+    version.id,
+    version.versionNo,
+    version.storageBucket,
+    version.storageKey,
+    version.storageVersionId,
+    version.immutable,
+    version.scanStatus,
+  ]);
+
 /**
  * Sperrt das Dokument und prüft, dass es seit dem Laden unverändert ist
- * (Mandant, Klassifikation, Typ; für den Re-Store auch die neueste Version).
+ * (Mandant, Klassifikation, Typ; für den Re-Store auch jede Version).
  */
 async function lockRetagDocument(
   tx: TxClient,
@@ -321,8 +364,8 @@ async function lockRetagDocument(
   documentId: string,
   plan: RetagPlan,
   assertAccess: AssertClientAccess,
-  requireLatestSnapshot: boolean,
-) {
+  copies: readonly RetagCopy[],
+): Promise<void> {
   const lockedRows = await tx.$queryRaw<
     Array<{
       id: string;
@@ -355,8 +398,9 @@ async function lockRetagDocument(
   }
   if (locked.clientId) await assertAccess(locked.clientId);
 
-  await assertRetagTcmsBindung(tx, documentId, plan, requireLatestSnapshot);
-  await assertRetagFibuBindung(tx, documentId, plan, requireLatestSnapshot);
+  const neueVersion = copies.some((copy) => copy.kind === 'APPEND');
+  await assertRetagTcmsBindung(tx, documentId, plan, neueVersion);
+  await assertRetagFibuBindung(tx, documentId, plan, neueVersion);
 
   if (plan.newTypeId) {
     // Der Typ ist Teil der Storage-/Retention-Entscheidung. Ein bloßes
@@ -394,35 +438,20 @@ async function lockRetagDocument(
     }
   }
 
-  const latest = await tx.documentVersion.findFirst({
+  if (copies.length === 0) return;
+  const current = await tx.documentVersion.findMany({
     where: { documentId },
-    orderBy: { versionNo: 'desc' },
-    select: {
-      id: true,
-      versionNo: true,
-      storageBucket: true,
-      storageKey: true,
-      storageVersionId: true,
-      immutable: true,
-      scanStatus: true,
-    },
+    orderBy: { versionNo: 'asc' },
+    select: VERSION_SELECT,
   });
   if (
-    requireLatestSnapshot &&
-    (!latest ||
-      latest.id !== plan.versionId ||
-      latest.versionNo !== plan.versionNo ||
-      latest.storageBucket !== plan.bucket ||
-      latest.storageKey !== plan.key ||
-      latest.storageVersionId !== plan.storageVersionId ||
-      latest.immutable !== plan.immutable ||
-      latest.scanStatus !== plan.scanStatus)
+    current.length !== plan.versions.length ||
+    current.some((version, i) => versionIdentity(version) !== versionIdentity(plan.versions[i]!))
   ) {
     throw new ActionError(
       'Neue Dokumentversion während der Umklassifizierung erkannt. Bitte erneut versuchen.',
     );
   }
-  return latest;
 }
 
 /** Gleiche Stufe → reine Metadatenänderung (Bucket/Lock bleiben). */
@@ -433,7 +462,7 @@ export async function applyMetadataRetagTx(
   plan: RetagPlan,
   assertAccess: AssertClientAccess,
 ): Promise<{ clientId: string | null }> {
-  await lockRetagDocument(tx, tenantId, documentId, plan, assertAccess, false);
+  await lockRetagDocument(tx, tenantId, documentId, plan, assertAccess, []);
   await tx.document.update({
     where: { id: documentId },
     data: {
@@ -454,43 +483,127 @@ export async function applyMetadataRetagTx(
   return { clientId: plan.clientId };
 }
 
+/** Übernimmt die geschriebenen Kopien: Versionen umhängen oder die neueste anhängen. */
+async function applyCopiesTx(
+  tx: TxClient,
+  staffId: string,
+  documentId: string,
+  plan: RetagPlan,
+  files: ReadonlyArray<JournaledFile<RetagCopy>>,
+): Promise<void> {
+  for (const { item, commit } of files) {
+    const stored = {
+      storageBucket: commit.targetBucket,
+      storageKey: commit.targetKey,
+      storageVersionId: commit.storageVersionId,
+      immutable: commit.immutable,
+      sha256: prismaBytes(commit.sha256),
+      sizeBytes: commit.sizeBytes,
+    };
+    if (item.kind === 'REPLACE') {
+      await tx.documentVersion.update({ where: { id: item.source.id }, data: stored });
+    } else {
+      await tx.documentVersion.create({
+        data: {
+          ...stored,
+          documentId,
+          versionNo: item.source.versionNo + 1,
+          scanStatus: 'CLEAN',
+          scanCompletedAt: new Date(),
+          mimeType: documentVersionMime(plan, item.source),
+          createdById: staffId,
+        },
+      });
+    }
+  }
+}
+
+/**
+ * Zieht den Object-Lock der bereits geschützten Versionen auf das neue Ende nach.
+ * Sie liegen im selben Bucket und behalten Objekt und Modus. Vor dem Commit:
+ * Ohne nachgewiesenen Lock trägt das Dokument die längere Frist nicht.
+ */
+async function extendProtectedVersions(
+  plan: RetagPlan,
+  files: ReadonlyArray<JournaledFile<RetagCopy>>,
+): Promise<void> {
+  const retainUntil = files.find(({ item }) => item.kind === 'APPEND')?.commit.retentionUntil;
+  if (!retainUntil) return;
+  for (const version of plan.versions) {
+    if (!version.immutable) continue;
+    await extendObjectLockRetention(
+      {
+        bucket: version.storageBucket,
+        key: version.storageKey,
+        versionId: version.storageVersionId ?? '',
+      },
+      retainUntil,
+    );
+  }
+}
+
+/** Die alten ungeschützten Objekte gescheiterter Löschungen meldet das Betriebslog. */
+async function removeReplacedObjects(
+  tenantId: string,
+  documentId: string,
+  copies: readonly RetagCopy[],
+): Promise<void> {
+  for (const { kind, source } of copies) {
+    if (kind !== 'REPLACE') continue;
+    try {
+      if (source.storageVersionId) {
+        await deleteObjectVersion(source.storageBucket, source.storageKey, source.storageVersionId);
+      } else {
+        await deleteObject(source.storageBucket, source.storageKey);
+      }
+    } catch (cleanupError) {
+      log.error(
+        {
+          component: 'document-retag',
+          tenantId,
+          documentId,
+          orphanedBucket: source.storageBucket,
+          orphanedKey: source.storageKey,
+          cleanupErr: (cleanupError as Error).message,
+        },
+        'document-retag: altes ungeschütztes Objekt konnte nicht entfernt werden',
+      );
+    }
+  }
+}
+
 /**
  * Höherstufung → Re-Store: Bytes holen und tier-getrieben mit Object-Lock +
  * Retention neu schreiben. Storage AUSSERHALB der DB-Tx.
  * K-06 / DOC-UPLOAD-JOURNAL-001: dieselbe Dokumentprüfung vor und nach dem
- * Write; die Speicherabsicht steht vor dem PUT im Journal und wird mit dem
- * Versionsbezug atomar abgeschlossen.
+ * Write; die Speicherabsichten stehen vor dem ersten PUT im Journal und werden
+ * mit dem Versionsbezug atomar abgeschlossen. Alle Versionen oder keine.
  */
 export async function restoreRetagDocument(
   g: StaffCtx,
   documentId: string,
   plan: RetagPlan,
+  copies: readonly RetagCopy[],
 ): Promise<void> {
   const { tenantId, staffId } = g;
-  const checkCurrentVersion = async (tx: TxClient) => {
-    const latest = await lockRetagDocument(
-      tx,
-      tenantId,
-      documentId,
-      plan,
-      clientAccessCheck(tx, g.session),
-      true,
-    );
-    if (!latest) {
-      throw new ActionError('Dokumentversion nicht mehr vorhanden. Bitte erneut versuchen.');
-    }
-    return latest;
-  };
-  await runJournaledUpload({
+  await runJournaledUploads<void, RetagCopy, void>({
     context: g.ctx,
     source: 'staff.document.retag',
-    check: checkCurrentVersion,
+    check: (tx) =>
+      lockRetagDocument(tx, tenantId, documentId, plan, clientAccessCheck(tx, g.session), copies),
+    items: () => copies,
     // R-05: Quellbytes nur nach Größen- und SHA-256-Prüfung der gebundenen Fassung.
-    readBytes: () =>
+    readBytes: ({ source }) =>
       fetchVerifiedObjectBytes(
-        { bucket: plan.bucket, key: plan.key, versionId: plan.storageVersionId },
-        { sizeBytes: plan.sizeBytes, sha256: plan.sha256 },
-      ),
+        {
+          bucket: source.storageBucket,
+          key: source.storageKey,
+          versionId: source.storageVersionId,
+        },
+        { sizeBytes: source.sizeBytes, sha256: source.sha256 },
+      ).catch((error: unknown) => {
+        throw storageReadError(error, { component: 'document-retag', documentId });
+      }),
     storage: () => ({
       tier: plan.newTier,
       classification: plan.newClassification,
@@ -499,39 +612,9 @@ export async function restoreRetagDocument(
         : {}),
       retentionAnchor: plan.createdAt,
     }),
-    commitTx: async (tx, { commit, checked: latest }) => {
-      if (plan.immutable) {
-        // Bereits geschützte Versionen (z. B. GWG → GoBD) sind DB-seitig
-        // unveränderbar. Die höher geschützte Kopie wird deshalb als neue
-        // Version appendiert; die alte geschützte Historie bleibt erhalten.
-        await tx.documentVersion.create({
-          data: {
-            documentId,
-            versionNo: latest.versionNo + 1,
-            storageBucket: commit.targetBucket,
-            storageKey: commit.targetKey,
-            storageVersionId: commit.storageVersionId,
-            immutable: commit.immutable,
-            sha256: prismaBytes(commit.sha256),
-            sizeBytes: commit.sizeBytes,
-            scanStatus: 'CLEAN',
-            scanCompletedAt: new Date(),
-            createdById: staffId,
-          },
-        });
-      } else {
-        await tx.documentVersion.update({
-          where: { id: plan.versionId },
-          data: {
-            storageBucket: commit.targetBucket,
-            storageKey: commit.targetKey,
-            storageVersionId: commit.storageVersionId,
-            immutable: commit.immutable,
-            sha256: prismaBytes(commit.sha256),
-            sizeBytes: commit.sizeBytes,
-          },
-        });
-      }
+    beforeCommit: (files) => extendProtectedVersions(plan, files),
+    commitTx: async (tx, { files }) => {
+      await applyCopiesTx(tx, staffId, documentId, plan, files);
       await tx.document.update({
         where: { id: documentId },
         data: {
@@ -539,19 +622,7 @@ export async function restoreRetagDocument(
           documentTypeId: plan.newTypeId,
         },
       });
-      if (commit.retentionUntil) {
-        // DOC-RETENTION-CLASS-001: Der Retag ankert an der ursprünglichen
-        // Anlage. Eine spätere Version kann das Aufbewahrungsende bereits
-        // weiter hinausgeschoben haben; ihr Object-Lock bleibt bestehen. Wie
-        // die Route für neue Versionen deshalb nur monoton verlängern.
-        await tx.document.updateMany({
-          where: {
-            id: documentId,
-            OR: [{ retentionUntil: null }, { retentionUntil: { lt: commit.retentionUntil } }],
-          },
-          data: { retentionUntil: commit.retentionUntil },
-        });
-      }
+      await raiseRetentionTx(tx, documentId, files[0]!.commit);
       await evidenceService.record(tx, {
         tenantId,
         actorType: 'STAFF',
@@ -565,37 +636,41 @@ export async function restoreRetagDocument(
           tier: plan.newTier,
           reStored: true,
           retentionYears: plan.newRetentionYears,
-          storageBucket: commit.targetBucket,
-          appendedVersion: plan.immutable,
+          storageBucket: files[0]!.commit.targetBucket,
+          appendedVersion: copies.some((copy) => copy.kind === 'APPEND'),
+          // Versionen, die mit dieser Umklassifizierung ihren Löschschutz erhielten.
+          securedVersions: copies
+            .filter((copy) => copy.kind === 'REPLACE')
+            .map((copy) => copy.source.versionNo),
         },
       });
     },
   });
 
-  // Bei NONE → geschützte Stufe zeigt die bestehende Versionszeile nach
-  // erfolgreichem Commit auf die neue Kopie. Das alte ungeschützte Objekt
-  // darf danach best-effort physisch entfernt werden.
-  if (!plan.immutable) {
-    try {
-      if (plan.storageVersionId) {
-        await deleteObjectVersion(plan.bucket, plan.key, plan.storageVersionId);
-      } else {
-        await deleteObject(plan.bucket, plan.key);
-      }
-    } catch (cleanupError) {
-      log.error(
-        {
-          component: 'document-retag',
-          tenantId,
-          documentId,
-          orphanedBucket: plan.bucket,
-          orphanedKey: plan.key,
-          cleanupErr: (cleanupError as Error).message,
-        },
-        'document-retag: altes ungeschütztes Objekt konnte nicht entfernt werden',
-      );
-    }
-  }
+  // Die Versionszeilen zeigen nach dem Commit auf die neuen Kopien. Die alten
+  // ungeschützten Objekte dürfen danach best-effort physisch entfernt werden.
+  await removeReplacedObjects(tenantId, documentId, copies);
+}
+
+/**
+ * DOC-RETENTION-CLASS-001: Der Retag ankert an der ursprünglichen Anlage. Eine
+ * spätere Version kann das Aufbewahrungsende bereits weiter hinausgeschoben
+ * haben; ihr Object-Lock bleibt bestehen. Wie die Route für neue Versionen
+ * deshalb nur monoton verlängern. Alle Kopien tragen dasselbe Ende.
+ */
+async function raiseRetentionTx(
+  tx: TxClient,
+  documentId: string,
+  { retentionUntil }: CommitDocumentResult,
+): Promise<void> {
+  if (!retentionUntil) return;
+  await tx.document.updateMany({
+    where: {
+      id: documentId,
+      OR: [{ retentionUntil: null }, { retentionUntil: { lt: retentionUntil } }],
+    },
+    data: { retentionUntil },
+  });
 }
 
 /**
@@ -614,66 +689,10 @@ export function retagFailureMessage(error: unknown): string {
   if (cause instanceof UploadRejectedError && cause.reason === 'SCAN_ERROR') {
     return 'Virus-Scan fehlgeschlagen — Retag abgebrochen.';
   }
+  if (cause instanceof ObjectLockExtensionError) {
+    return 'Der Löschschutz älterer Versionen ließ sich nicht verlängern — Retag abgebrochen.';
+  }
   return toActionError(cause).error;
-}
-
-/**
- * Ergebnis der Einzel-Umklassifizierung. `changed: false`: das Dokument hat
- * den Ziel-Typ bereits (nichts geschrieben, nichts zu revalidieren).
- */
-export type RetagDocumentResult =
-  | { ok: true; changed: false }
-  | { ok: true; changed: true; clientId: string | null }
-  | ActionErrorResult;
-
-/**
- * Einzel-Umklassifizierung. Mehrstufig (DB-Tx ↔ Storage ↔ DB-Tx) mit
- * Sonderfehlern (INFECTED/SCAN): Laden und Ziel in einer Transaktion,
- * danach Metadaten-Transaktion oder journal-first Re-Store.
- */
-export async function retagDocument(
-  g: StaffCtx,
-  documentId: string,
-  input: RetagInput,
-): Promise<RetagDocumentResult> {
-  const { tenantId } = g;
-
-  // 1. Dokument + aktuellen Typ + neueste Version laden, danach das Ziel
-  //    auflösen (Stufe + Carrier-Klassifikation + Typ-ID).
-  let loaded: RetagPlan | null;
-  try {
-    loaded = await withTenantContext(g.ctx, async (tx) => {
-      const snapshot = await loadRetagSnapshot(
-        tx,
-        tenantId,
-        documentId,
-        clientAccessCheck(tx, g.session),
-      );
-      if (!snapshot) return null;
-      return { ...snapshot, ...(await resolveRetagTarget(tx, tenantId, input)) };
-    });
-  } catch (e) {
-    return toActionError(e);
-  }
-  if (!loaded) return { ok: false, error: 'Dokument oder Version nicht gefunden.' };
-  const plan = loaded;
-
-  const step = retagStep(plan);
-  if (step.kind === 'REJECT') return { ok: false, error: step.error };
-  if (step.kind === 'NOOP') return { ok: true, changed: false };
-
-  try {
-    if (step.kind === 'METADATA_ONLY') {
-      await withTenantContext(g.ctx, (tx) =>
-        applyMetadataRetagTx(tx, g, documentId, plan, clientAccessCheck(tx, g.session)),
-      );
-    } else {
-      await restoreRetagDocument(g, documentId, plan);
-    }
-  } catch (error) {
-    return { ok: false, error: retagFailureMessage(error) };
-  }
-  return { ok: true, changed: true, clientId: plan.clientId };
 }
 
 /**
@@ -734,13 +753,14 @@ export async function retagDocuments(
   const rejected = [...loaded.rejected];
   let done = 0;
   const metadata: Array<{ id: string; plan: RetagPlan }> = [];
-  const restores: Array<{ id: string; plan: RetagPlan }> = [];
+  const restores: Array<{ id: string; plan: RetagPlan; copies: RetagCopy[] }> = [];
   for (const { id, value } of loaded.done) {
     const plan: RetagPlan = { ...value, ...target };
     const step = retagStep(plan);
     if (step.kind === 'REJECT') rejected.push({ id, error: step.error });
     else if (step.kind === 'NOOP') done += 1;
-    else (step.kind === 'METADATA_ONLY' ? metadata : restores).push({ id, plan });
+    else if (step.kind === 'METADATA_ONLY') metadata.push({ id, plan });
+    else restores.push({ id, plan, copies: step.copies });
   }
 
   // 2. Gleiche Stufe: alle Metadatenänderungen in einer Transaktion.
@@ -763,14 +783,14 @@ export async function retagDocuments(
   // 3. Höherstufung: je Dokument journal-first, nacheinander, im Zeitbudget.
   const pending: string[] = [];
   let attempted = 0;
-  for (const { id, plan } of restores) {
+  for (const { id, plan, copies } of restores) {
     if (attempted > 0 && Date.now() - startedAt > RETAG_RESTORE_BUDGET_MS) {
       pending.push(id);
       continue;
     }
     attempted += 1;
     try {
-      await restoreRetagDocument(g, id, plan);
+      await restoreRetagDocument(g, id, plan, copies);
       done += 1;
       changedClients.push(plan.clientId);
     } catch (error) {

@@ -3,6 +3,7 @@
 import { useState, useTransition, type SubmitEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { Upload } from 'lucide-react';
+import { sendUpload } from '@/lib/upload-error';
 
 interface Props {
   documentId: string;
@@ -34,18 +35,7 @@ export function NewVersionForm({ documentId }: Props) {
         if (changeNote) fd.set('changeNote', changeNote);
 
         setProgress('commit');
-        const commitRes = await fetch(`/api/staff/documents/${documentId}/new-version/commit`, {
-          method: 'POST',
-          body: fd,
-        });
-        if (!commitRes.ok) {
-          const body = await commitRes.json().catch(() => ({}));
-          throw new Error(
-            (body as { message?: string; error?: string }).message ??
-              (body as { error?: string }).error ??
-              'Upload fehlgeschlagen',
-          );
-        }
+        await sendUpload(`/api/staff/documents/${documentId}/new-version/commit`, fd);
 
         setFile(null);
         setChangeNote('');

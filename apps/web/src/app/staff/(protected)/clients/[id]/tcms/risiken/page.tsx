@@ -270,6 +270,7 @@ export default async function TcmsRisikenPage({
 
         {auswahl ? (
           <RisikoDetailBereich
+            key={auswahl.id}
             r={auswahl}
             detail={detail}
             ctx={ctx}

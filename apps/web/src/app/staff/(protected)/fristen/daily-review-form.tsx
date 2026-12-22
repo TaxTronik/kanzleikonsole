@@ -1,17 +1,18 @@
 'use client';
 
-import { useActionState } from 'react';
 import { CheckCircle2 } from 'lucide-react';
 import { completeDailyReviewAction, type DailyReviewActionResult } from './actions';
+import { useActionForm } from '@/components/action-form';
 
 export function DailyReviewForm({ openCount }: { openCount: number }) {
-  const [state, formAction, isPending] = useActionState<DailyReviewActionResult | null, FormData>(
-    completeDailyReviewAction,
-    null,
-  );
+  const {
+    state,
+    pending: isPending,
+    formProps,
+  } = useActionForm<DailyReviewActionResult>(completeDailyReviewAction);
 
   return (
-    <form action={formAction} className="space-y-3">
+    <form {...formProps} className="space-y-3">
       {openCount > 0 ? (
         <div>
           <label htmlFor="daily-review-escalation" className="label">
@@ -28,12 +29,12 @@ export function DailyReviewForm({ openCount }: { openCount: number }) {
             placeholder="Wie werden die offenen Fälligkeiten nachverfolgt, wer übernimmt und bis wann?"
           />
           <p className="mt-1 text-xs text-muted">
-            Pflichtangabe, solange heute fällige oder überfällige Fristen offen sind.
+            Pflichtangabe, solange heute fällige, überfällige oder ungeklärte Fristen offen sind.
           </p>
         </div>
       ) : (
         <p className="text-sm text-secondary">
-          Aktuell sind keine heute fälligen oder überfälligen Fristen offen.
+          Aktuell sind keine heute fälligen, überfälligen oder ungeklärten Fristen offen.
         </p>
       )}
 

@@ -52,6 +52,37 @@ export function escapeMarkdownVariable(s: string): string {
   return backslashed.replace(/:\/\//g, `:${SENT_SCHEME_SEP}//`);
 }
 
+/** Satzzeichen, Auslassungspunkte und typografische Anführungszeichen am Ende einer Adresse. */
+const AUTOLINK_TRAILING = '.,:;!?…“”„‘’‚»«›‹';
+
+/**
+ * Länge der Adresse am Anfang des Treffers. Satzzeichen am Ende und eine
+ * schließende Klammer ohne öffnende gehören zum umgebenden Satz (auch in der
+ * Schreibweise `[Text](Adresse)`); sonst zeigt der Link auf eine falsche
+ * Adresse. Der Text ist hier schon HTML-escaped: `<`, `>` und Anführungszeichen
+ * stehen als Entity da und beenden die Adresse, `&amp;` gehört zu ihr.
+ */
+function autolinkLength(match: string): number {
+  const breaker = match.search(/&(?:lt|gt|quot|#39);/);
+  let end = breaker === -1 ? match.length : breaker;
+  const count = (char: string) => match.slice(0, end).split(char).length - 1;
+  const surplus: Record<string, number> = {
+    ')': count(')') - count('('),
+    ']': count(']') - count('['),
+  };
+  while (end > 0) {
+    const last = match[end - 1]!;
+    if (last in surplus) {
+      if (surplus[last]! <= 0) break;
+      surplus[last]! -= 1;
+    } else if (!AUTOLINK_TRAILING.includes(last) || match.startsWith('&amp;', end - 5)) {
+      break;
+    }
+    end -= 1;
+  }
+  return end;
+}
+
 export function renderSafeMarkdown(md: string): string {
   // Defense-in-Depth: auch hier private-use raus (falls ein Aufrufer den
   // Renderer direkt mit potenziell unsicherem Input füttert — escape sollte
@@ -69,11 +100,11 @@ export function renderSafeMarkdown(md: string): string {
   const withInline = protectedText
     .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
     .replace(/\*([^*]+)\*/g, '<em>$1</em>')
-    .replace(
-      /(https?:\/\/[^\s<"'`]+)/g,
-      (_, u: string) =>
-        `<a href="${safeHref(u)}" target="_blank" rel="noopener noreferrer">${u}</a>`,
-    );
+    .replace(/https?:\/\/[^\s<"'`]+/g, (match: string) => {
+      const end = autolinkLength(match);
+      const url = match.slice(0, end);
+      return `<a href="${safeHref(url)}" target="_blank" rel="noopener noreferrer">${url}</a>${match.slice(end)}`;
+    });
   // M-2: Sentinel-Restore. SENT_SCHEME_SEP wird rückstandslos entfernt —
   // der eingefügte Disarm-Marker hinterlässt keine sichtbare Spur.
   const restored = withInline

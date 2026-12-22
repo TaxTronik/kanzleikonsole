@@ -80,12 +80,13 @@ export const SAMPLE_BUYER: XRechnungBuyer = {
 
 // Reverse-Charge-Fixture (§ 13b UStG, EN16931-Kategorie AE) — alle Positionen
 // 0 %, Käufer MIT USt-IdNr (BR-AE-01 verlangt Verkäufer- UND Käufer-USt-IdNr).
-// Zweiter KoSIT-Validierungsfall (iter107).
+// Zweiter KoSIT-Validierungsfall (iter107). Der Betreff bleibt neutral: Den Hinweis
+// auf die Steuerschuldnerschaft müssen XML und PDF aus den Kennzeichen bilden.
 export const SAMPLE_RC_INVOICE: XRechnungInvoice = {
   number: '2026-0043',
   issueDate: new Date('2026-06-10T00:00:00Z'),
   dueDate: new Date('2026-07-10T00:00:00Z'),
-  subject: 'Beratungsleistung (Reverse-Charge § 13b UStG)',
+  subject: 'Beratungsleistung Juni 2026',
   notes: null,
   currency: 'EUR',
   reverseCharge: true,
@@ -115,7 +116,7 @@ export const SAMPLE_RC_BUYER: XRechnungBuyer = {
 export const SAMPLE_SMALL_BUSINESS_INVOICE: XRechnungInvoice = {
   ...SAMPLE_INVOICE,
   number: '2026-0045',
-  subject: 'Beratungsleistungen Juni 2026 (Kleinunternehmer)',
+  subject: 'Beratungsleistungen Juni 2026',
   vatExemptionReason: '§ 19 UStG Kleinunternehmer',
   netAmount: 150,
   vatAmount: 0,

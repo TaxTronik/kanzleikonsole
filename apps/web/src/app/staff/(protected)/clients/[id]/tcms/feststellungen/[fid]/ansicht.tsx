@@ -63,6 +63,8 @@ import {
 import { TcmsKopf, type TcmsKopfDaten } from '@/components/tcms/kopf';
 import { TcmsLeer } from '@/components/tcms/leer';
 import { badgeKlasse } from '@/components/tcms/ton';
+import { formRevision } from '@/server/actions/form-revision';
+import { wuerdigungStand } from '@/server/tcms/feststellungen/wuerdigung';
 import type { TcmsNamen } from '@/server/tcms/namen';
 import type { TcmsMandantSeite } from '@/server/tcms/seite';
 import { TCMS_KEIN_RECHT } from '@/server/tcms/zustand';
@@ -384,6 +386,7 @@ function Sachverhalt({ l }: { l: Lage }) {
             auswirkung={f.auswirkung}
             auswirkungFest={f.p153 !== null}
             ursache={f.ursache}
+            revision={formRevision(wuerdigungStand(f))}
           />
         ) : null
       }
@@ -674,6 +677,7 @@ function P153Karte({ l }: { l: Lage }) {
     <P153Block
       action={l.binden(p153EntscheidenAction)}
       bisher={f.p153?.entscheidung ?? null}
+      entschiedenAm={f.p153?.am ?? null}
       optionen={P153_OPTIONEN.map((o) => ({
         wert: o,
         titel: p153OptionTitel(o),

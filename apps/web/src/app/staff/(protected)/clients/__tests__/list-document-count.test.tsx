@@ -6,7 +6,15 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
-  tx: { client: { findMany: vi.fn(), count: vi.fn() } },
+  tx: {
+    client: { findMany: vi.fn(), count: vi.fn() },
+    document: { groupBy: vi.fn() },
+    clientContact: { groupBy: vi.fn() },
+    gwgCheck: { groupBy: vi.fn() },
+    gwgOnboardingInvite: { groupBy: vi.fn() },
+    powerOfAttorney: { groupBy: vi.fn() },
+    request: { groupBy: vi.fn() },
+  },
 }));
 
 vi.mock('@/server/auth/staff-page', () => ({
@@ -38,12 +46,21 @@ vi.mock('@/app/staff/(protected)/clients/[id]/requests/actions', () => ({
 
 import ClientsPage from '../page';
 
+const CLIENT_ID = '01234567-89ab-4def-8abc-0123456789ab';
+const anzahl = (_all: number) => (_all ? [{ clientId: CLIENT_ID, _count: { _all } }] : []);
+
 beforeEach(() => {
   vi.clearAllMocks();
+  h.tx.document.groupBy.mockResolvedValue(anzahl(4));
+  h.tx.clientContact.groupBy.mockResolvedValue(anzahl(1));
+  h.tx.gwgCheck.groupBy.mockResolvedValue(anzahl(1));
+  h.tx.gwgOnboardingInvite.groupBy.mockResolvedValue(anzahl(0));
+  h.tx.powerOfAttorney.groupBy.mockResolvedValue(anzahl(0));
+  h.tx.request.groupBy.mockResolvedValue(anzahl(2));
   h.tx.client.count.mockResolvedValue(1);
   h.tx.client.findMany.mockResolvedValue([
     {
-      id: '01234567-89ab-4def-8abc-0123456789ab',
+      id: CLIENT_ID,
       name: 'Muster GmbH',
       kind: 'JURPERS',
       datevNo: '10001',
@@ -52,7 +69,6 @@ beforeEach(() => {
       onboardingCompletedAt: new Date('2026-01-01T00:00:00.000Z'),
       priority: null,
       createdAt: new Date('2026-01-01T00:00:00.000Z'),
-      _count: { documents: 4, contacts: 1, gwgChecks: 1, gwgInvites: 0, poas: 0, requests: 2 },
     },
   ]);
 });
@@ -72,16 +88,17 @@ describe('Mandantenliste — Dokumentzähler', () => {
   it('zählt nur nicht gelöschte Dokumente und zeigt den Zähler unverändert an', async () => {
     const html = renderToStaticMarkup(await ClientsPage({ searchParams: Promise.resolve({}) }));
 
-    const args = h.tx.client.findMany.mock.calls[0]![0];
-    expect(args.select._count.select.documents).toEqual({ where: { deletedAt: null } });
-    // Die übrigen Onboarding-Zähler bleiben unverändert.
-    expect(args.select._count.select).toMatchObject({
-      contacts: { where: { active: true } },
-      gwgChecks: true,
-      gwgInvites: true,
-      poas: true,
-      requests: true,
-    });
+    // Alle Zähler nur für die Mandanten dieser Seite; die Liste selbst zählt nicht mit.
+    const seite = { clientId: { in: [CLIENT_ID] } };
+    const where = (model: keyof typeof h.tx) =>
+      (h.tx[model] as { groupBy: ReturnType<typeof vi.fn> }).groupBy.mock.calls.map(
+        ([args]) => args.where,
+      );
+    expect(where('document')).toEqual([{ ...seite, deletedAt: null }]);
+    expect(where('clientContact')).toEqual([{ ...seite, active: true }]);
+    for (const model of ['gwgCheck', 'gwgOnboardingInvite', 'powerOfAttorney', 'request'] as const)
+      expect(where(model)).toEqual([seite]);
+    expect(h.tx.client.findMany.mock.calls[0]![0].select).not.toHaveProperty('_count');
     expect(html).toContain('<td class="px-6 py-3 text-secondary">4</td>');
   });
 });

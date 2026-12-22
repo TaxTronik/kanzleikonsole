@@ -7,15 +7,29 @@ import { revalidatePath } from 'next/cache';
 import { isStaffAdmin, assertClientAccessTx } from '@/server/auth/rbac';
 import { withTenantContext } from '@taxtronik/db';
 import { staffAction, ActionError } from '@/server/actions/staff-action';
+import { nullableCountryIso } from '@/server/actions/country-iso';
 import { formFlag, formList, parseFormData } from '@/server/actions/form-data';
+import { clientNumberConflict } from '@/server/clients/create';
+import { changedGwgFields, postalCodeError } from '@/server/clients/master-data';
+import { lockClientRowTx } from '@/server/clients/row-lock';
+import { CLIENT_TEXT_LIMITS as LIMITS } from '@/lib/text-limits';
 import { lockGwgCheckLifecycleTx, requireGwgReverificationTx } from '@/server/gwg/reverification';
+import {
+  cancelOpenGwgInvitesTx,
+  GWG_INVITE_MANDATE_ENDED,
+} from '@/server/gwg-onboarding/invite-lifecycle';
 import { audit } from '@/server/actions/audit';
+import { assertFormRevision, formRevision } from '@/server/actions/form-revision';
+import type { ActionResult as BaseActionResult } from '@/server/actions/types';
+import { ADMIN_FIELDS_SELECT, GWG_FIELDS_SELECT, responsibilityIds } from './stammdaten-stand';
 
-export interface ActionResult {
-  ok: boolean;
-  error?: string;
+export interface ActionResult extends BaseActionResult {
   savedAt?: string;
+  /** Gespeicherter Stand nach dieser Speicherung (`FormRevision`). */
+  revision?: string;
 }
+
+const expectedRevision = z.string().optional().nullable();
 
 // ----------------------------------------------------------------------------
 // Sektion 1: Verwaltungsdaten — frei änderbar, kein GwG-Trigger
@@ -23,11 +37,12 @@ export interface ActionResult {
 
 const AdminSchema = z.object({
   clientId: z.string().uuid(),
-  datevNo: z.string().max(50).optional().nullable(),
-  addisonNo: z.string().max(50).optional().nullable(),
-  invoiceEmail: z.string().email().max(255).optional().nullable().or(z.literal('')),
+  expectedRevision,
+  datevNo: z.string().max(LIMITS.datevNo).optional().nullable(),
+  addisonNo: z.string().max(LIMITS.addisonNo).optional().nullable(),
+  invoiceEmail: z.string().email().max(LIMITS.invoiceEmail).optional().nullable().or(z.literal('')),
   priority: z.enum(['A', 'B', 'C']).nullable().optional().or(z.literal('')),
-  internalNotes: z.string().max(10_000).optional().nullable(),
+  internalNotes: z.string().max(LIMITS.internalNotes).optional().nullable(),
   // Zugriffs-Ventil (vertraulicher Mandant). Wird nur von Admin/Partner übernommen.
   vertraulich: formFlag('on', z.boolean().optional()),
 });
@@ -43,6 +58,7 @@ export async function saveAdminFieldsAction(
   formData: FormData,
 ): Promise<ActionResult> {
   return staffAction({
+    onError: clientNumberConflict,
     run: async ({ ctx, session }) => {
       const parsed = parseFormData(AdminSchema, formData, {
         absentAsNull: true,
@@ -53,20 +69,17 @@ export async function saveAdminFieldsAction(
       // Die Vertraulich-Markierung ist eine Zugriffssteuerung → nur Admin/Partner.
       const isAdmin = isStaffAdmin(session);
 
-      await withTenantContext(ctx, async (tx) => {
+      const revision = await withTenantContext(ctx, async (tx) => {
         await assertClientAccessTx(tx, session, clientId);
+        await lockClientRowTx(tx, clientId);
         const before = await tx.client.findUnique({
           where: { id: clientId },
-          select: {
-            datevNo: true,
-            addisonNo: true,
-            invoiceEmail: true,
-            priority: true,
-            internalNotes: true,
-            vertraulich: true,
-          },
+          select: ADMIN_FIELDS_SELECT,
         });
         if (!before) throw new ActionError('Mandant nicht gefunden.');
+        // ACCESS-CLIENT-MODE-001: Das Formular ersetzt auch die Vertraulich-
+        // Markierung und die Akten-Notiz; ein veralteter Stand höbe sie auf.
+        assertFormRevision(parsed.data.expectedRevision, before, 'Die Verwaltungsdaten');
 
         const prio = parsed.data.priority;
         const after = {
@@ -93,11 +106,12 @@ export async function saveAdminFieldsAction(
             _gwgReverificationTriggered: false,
           },
         });
+        return formRevision(after);
       });
 
       revalidatePath(`/staff/clients/${clientId}`);
       revalidatePath(`/staff/clients/${clientId}/edit`);
-      return { savedAt: new Date().toISOString() };
+      return { savedAt: new Date().toISOString(), revision };
     },
   });
 }
@@ -110,12 +124,13 @@ const GWG_KINDS = ['NATPERS', 'JURPERS', 'PERSGES'] as const;
 
 const GwgSchema = z.object({
   clientId: z.string().uuid(),
-  name: z.string().min(1).max(255),
+  expectedRevision,
+  name: z.string().trim().min(1).max(LIMITS.name),
   kind: z.enum(GWG_KINDS),
-  street: z.string().max(255).optional().nullable(),
-  postalCode: z.string().max(20).optional().nullable(),
-  city: z.string().max(100).optional().nullable(),
-  countryIso: z.string().length(2).optional().nullable().or(z.literal('')),
+  street: z.string().max(LIMITS.street).optional().nullable(),
+  postalCode: z.string().max(LIMITS.postalCode).optional().nullable(),
+  city: z.string().max(LIMITS.city).optional().nullable(),
+  countryIso: nullableCountryIso,
 });
 
 export async function saveGwgFieldsAction(
@@ -131,35 +146,31 @@ export async function saveGwgFieldsAction(
       if (!parsed.ok) return parsed;
       const { clientId } = parsed.data;
 
-      await withTenantContext(ctx, async (tx) => {
+      const revision = await withTenantContext(ctx, async (tx) => {
         await assertClientAccessTx(tx, session, clientId);
         await lockGwgCheckLifecycleTx(tx, { tenantId, clientId });
+        await lockClientRowTx(tx, clientId);
         const before = await tx.client.findUnique({
           where: { id: clientId },
-          select: {
-            name: true,
-            kind: true,
-            street: true,
-            postalCode: true,
-            city: true,
-            countryIso: true,
-          },
+          select: GWG_FIELDS_SELECT,
         });
         if (!before) throw new ActionError('Mandant nicht gefunden.');
+        assertFormRevision(parsed.data.expectedRevision, before, 'Die GwG-Stammdaten');
 
         const after = {
-          name: parsed.data.name.trim(),
+          name: parsed.data.name,
           kind: parsed.data.kind,
           street: emptyToNull(parsed.data.street),
           postalCode: emptyToNull(parsed.data.postalCode),
           city: emptyToNull(parsed.data.city),
-          countryIso: emptyToNull(parsed.data.countryIso),
+          countryIso: parsed.data.countryIso,
         };
 
         // Diff: Was hat sich tatsächlich geändert? Wenn nichts → kein Re-Trigger.
-        const changed: string[] = [];
-        for (const k of ['name', 'kind', 'street', 'postalCode', 'city', 'countryIso'] as const) {
-          if (before[k] !== after[k]) changed.push(k);
+        const changed = changedGwgFields(before, after);
+        if (changed.includes('postalCode') || changed.includes('countryIso')) {
+          const invalidPostalCode = postalCodeError(after.postalCode, after.countryIso);
+          if (invalidPostalCode) throw new ActionError(invalidPostalCode, 'VALIDATION_ERROR');
         }
 
         await tx.client.update({ where: { id: clientId }, data: after });
@@ -188,12 +199,13 @@ export async function saveGwgFieldsAction(
             _gwgInvalidatedIdentityDocuments: gwgInvalidatedIdentityDocuments,
           },
         });
+        return formRevision(after);
       });
 
       revalidatePath(`/staff/clients/${clientId}`);
       revalidatePath(`/staff/clients/${clientId}/edit`);
       revalidatePath(`/staff/clients/${clientId}/gwg`);
-      return { savedAt: new Date().toISOString() };
+      return { savedAt: new Date().toISOString(), revision };
     },
   });
 }
@@ -204,6 +216,7 @@ export async function saveGwgFieldsAction(
 
 const RespSchema = z.object({
   clientId: z.string().uuid(),
+  expectedRevision,
   berufstraegerIds: formList(z.array(z.string().uuid())),
   hauptbearbeiterIds: formList(z.array(z.string().uuid())),
 });
@@ -260,12 +273,19 @@ export async function setResponsibilitiesAction(
             'Als Berufsträger sind nur aktive, als Berufsträger qualifizierte Mitarbeiter zulässig.',
           );
         }
-        const before = await tx.clientResponsibility.findMany({ where: { clientId } });
+        await lockClientRowTx(tx, clientId);
+        const { berufstraegerIds: oldBeruf, hauptbearbeiterIds: oldHaupt } = responsibilityIds(
+          await tx.clientResponsibility.findMany({ where: { clientId } }),
+        );
+        assertFormRevision(
+          parsed.data.expectedRevision,
+          { berufstraegerIds: oldBeruf, hauptbearbeiterIds: oldHaupt },
+          'Die Zuständigkeiten',
+        );
 
         // 1. Berufsträger — Diff. Mehrere möglich (Gesellschafter-Konstellationen,
         //    fachlich geteilte Mandate). Schema-unique ist (clientId, staffId, role),
         //    also pro Staff genau 1 Eintrag — beliebig viele Staffs.
-        const oldBeruf = before.filter((b) => b.role === 'BERUFSTRAEGER').map((b) => b.staffId);
         const oldBerufSet = new Set(oldBeruf);
         const newBerufSet = new Set(berufIds);
         const berufToRemove = oldBeruf.filter((id) => !newBerufSet.has(id));
@@ -283,7 +303,6 @@ export async function setResponsibilitiesAction(
         }
 
         // 2. Hauptbearbeiter — Diff
-        const oldHaupt = before.filter((b) => b.role === 'HAUPTBEARBEITER').map((b) => b.staffId);
         const oldHauptSet = new Set(oldHaupt);
         const newHauptSet = new Set(hauptbearbeiterIds);
         const toRemove = oldHaupt.filter((id) => !newHauptSet.has(id));
@@ -318,7 +337,13 @@ export async function setResponsibilitiesAction(
 
       revalidatePath(`/staff/clients/${clientId}`);
       revalidatePath(`/staff/clients/${clientId}/edit`);
-      return { savedAt: new Date().toISOString() };
+      return {
+        savedAt: new Date().toISOString(),
+        revision: formRevision({
+          berufstraegerIds: berufIds.sort(),
+          hauptbearbeiterIds: hauptbearbeiterIds.sort(),
+        }),
+      };
     },
   });
 }
@@ -349,6 +374,8 @@ export async function setMandateEndAction(
 
       await withTenantContext(ctx, async (tx) => {
         await assertClientAccessTx(tx, session, clientId);
+        // Wie Ausstellen und Absenden einer GwG-Einladung: Sperre vor der Mandantenzeile.
+        await lockGwgCheckLifecycleTx(tx, { tenantId: ctx.tenantId, clientId });
         const before = await tx.client.findUnique({
           where: { id: clientId },
           select: { mandateEndedAt: true },
@@ -359,12 +386,23 @@ export async function setMandateEndAction(
         // Ende hängen), wenn erneut „beendet" geklickt wird.
         const next = ended ? (before.mandateEndedAt ?? new Date()) : null;
         await tx.client.update({ where: { id: clientId }, data: { mandateEndedAt: next } });
+        const cancelledGwgInvites = ended
+          ? await cancelOpenGwgInvitesTx(tx, {
+              tenantId: ctx.tenantId,
+              clientId,
+              cancelledByStaff: session.user.staffId,
+              cancellationReason: GWG_INVITE_MANDATE_ENDED,
+            })
+          : 0;
         await audit(tx, ctx, {
           action: ended ? 'client.mandate.end' : 'client.mandate.reopen',
           resourceType: 'client',
           resourceId: clientId,
           before: { mandateEndedAt: before.mandateEndedAt?.toISOString() ?? null },
-          after: { mandateEndedAt: next?.toISOString() ?? null },
+          after: {
+            mandateEndedAt: next?.toISOString() ?? null,
+            ...(ended ? { cancelledGwgInvites } : {}),
+          },
         });
       });
 

@@ -12,13 +12,17 @@
 //   - Nur eindeutig gescheiterte Versuche ohne angenommenen Empfänger werden
 //     wiederholt (RETRY_PENDING, exponentieller Backoff, höchstens sechs
 //     Versuche wie die n8n-Zustellung); danach FAILED. Eindeutig ist eine
-//     ausdrückliche Provider-Ablehnung, ein Fehler beim Vorbereiten des Auftrags
-//     und (A7) eine nicht lesbare oder ungültige SMTP-Konfiguration der Kanzlei
-//     — die beiden letzten entstehen vor jedem SMTP-Kontakt.
+//     ausdrückliche Provider-Ablehnung, ein Fehler beim Vorbereiten von Auftrag
+//     oder Mail, (A7) eine nicht lesbare oder ungültige SMTP-Konfiguration der
+//     Kanzlei und ein Mailserver, zu dem keine gesicherte Verbindung zustande
+//     kam (Namensauflösung, Verbindungsaufbau, abgelehntes Zertifikat) — außer
+//     der Ablehnung alles, bevor Anmeldung und Nachricht gesendet sind.
 //   - Unklarer Ausgang (UNKNOWN) und Teilzustellung (PARTIAL_FAILURE) werden
 //     wegen des Doppelversandrisikos nie automatisch wiederholt.
 //   - FAILED, UNKNOWN und PARTIAL_FAILURE erzeugen eine Kanzlei-Benachrichtigung
-//     (SYSTEM_MAIL_FAILED) am Vorgang. NO_RECIPIENT (kein bestätigter Kontakt
+//     (SYSTEM_MAIL_FAILED) am Vorgang. Sie schließt sich, sobald eine spätere
+//     Mail zum Vorgang angenommen oder verworfen ist und kein Auftrag mehr
+//     gescheitert ist (outbox-hint.ts). NO_RECIPIENT (kein bestätigter Kontakt
 //     mit Benachrichtigungen) bleibt wie bisher ohne Mail und ohne Hinweis,
 //     ist aber am Vorgang sichtbar.
 //   - Vor jedem Versuch (auch jedem Retry) prüft der Claim in derselben
@@ -51,13 +55,18 @@ import {
   MAIL_OUTBOX_NO_RESEND_RESOURCE_TYPES,
   MAIL_OUTBOX_PURPOSE_LABELS,
   mailOutboxDispatch,
+  mailOutboxHintResource,
   mailOutboxSkipVermerk,
   openMailOutboxSecretVars,
   parseMailOutboxPayload,
+  resolveMailOutboxHintTx,
   type MailOutboxPurpose,
   type OutboxAttachmentRef,
 } from '@taxtronik/mail/outbox';
+import { versandVorSmtpAbgebrochen } from '@taxtronik/mail/mail-fehler';
+import { isDatabaseError } from '@taxtronik/db/database-error';
 import type { NotifyInput } from '../notify';
+import { TenantRun } from '../tenant-run';
 
 /** Wie DELIVERY_JOB_OPTIONS der n8n-Zustellung: sechs Versuche, Basis 60 s. */
 export const MAIL_OUTBOX_MAX_ATTEMPTS = 6;
@@ -74,17 +83,6 @@ const DAY_MS = 24 * 60 * 60_000;
 const DEFAULT_BATCH_SIZE = 25;
 
 type Db = Prisma.TransactionClient;
-
-/** Ressourcentypen, die app.notification_resource_scope kennt; sonst der Mandant. */
-const NOTIFICATION_RESOURCE_TYPES: ReadonlySet<string> = new Set([
-  'invoice',
-  'request',
-  'gwg_check',
-  'gwg_onboarding_invite',
-  'appointment_request',
-  // Welle 15: Änderungs- und Absagemails zu Kanzleiterminen.
-  'appointment',
-]);
 
 export interface MailOutboxDeliveryDeps {
   /** Owner-Client (BYPASSRLS) für den mandantenübergreifenden Scan. */
@@ -148,6 +146,10 @@ function retryDelayMs(attemptNo: number): number {
 const SMTP_CONFIG_UNAVAILABLE_REASON =
   'Die SMTP-Konfiguration war nicht lesbar oder ungültig; der Versand wurde vor jedem SMTP-Kontakt abgebrochen.';
 
+/** Keine gesicherte Verbindung zum Mailserver; nichts wurde übergeben. */
+const SMTP_UNREACHABLE_REASON =
+  'Der Mailserver war nicht erreichbar (Namensauflösung, Verbindungsaufbau oder Zertifikat); die Nachricht wurde nicht übergeben.';
+
 interface DefiniteFailure {
   reason: string;
   /** Zusatz für die Kanzlei-Benachrichtigung nach dem letzten Versuch. */
@@ -158,11 +160,28 @@ function definiteFailure(reason: string): DefiniteFailure {
   return { reason };
 }
 
-function smtpConfigFailure(detail?: string): DefiniteFailure {
-  return {
-    reason: detail ? `${SMTP_CONFIG_UNAVAILABLE_REASON} ${detail}` : SMTP_CONFIG_UNAVAILABLE_REASON,
-    staffHint: 'Bitte die SMTP-Einstellungen prüfen.',
-  };
+/** Fehlschlag, bevor ein SMTP-Dialog begann; null, wenn der Provider abgelehnt hat. */
+function failureBeforeSmtpDialog(
+  result: Pick<TemplateMailResult, 'smtpConfigUnavailable' | 'smtpUnreachable'>,
+  contacts?: number,
+): DefiniteFailure | null {
+  const withContacts = (reason: string, outcome: string) =>
+    contacts === undefined
+      ? reason
+      : `${reason} Keiner von ${contacts} Mail-Einzelversuchen wurde ${outcome}.`;
+  if (result.smtpConfigUnavailable) {
+    return {
+      reason: withContacts(SMTP_CONFIG_UNAVAILABLE_REASON, 'an den Mail-Provider übergeben'),
+      staffHint: 'Bitte die SMTP-Einstellungen prüfen.',
+    };
+  }
+  if (result.smtpUnreachable) {
+    return {
+      reason: withContacts(SMTP_UNREACHABLE_REASON, 'vom Provider angenommen'),
+      staffHint: 'Der Mailserver war nicht erreichbar.',
+    };
+  }
+  return null;
 }
 
 /** Terminalstatus: Inhalt und geheime Variablen verlassen den Auftrag. */
@@ -213,9 +232,6 @@ function staffNotification(
   row: Pick<Candidate, 'tenantId' | 'clientId' | 'resourceType' | 'resourceId' | 'staffHref'>,
   escalation: Escalation,
 ): NotifyInput {
-  const resource = NOTIFICATION_RESOURCE_TYPES.has(row.resourceType)
-    ? { resourceType: row.resourceType, resourceId: row.resourceId }
-    : { resourceType: 'client', resourceId: row.clientId };
   return {
     tenantId: row.tenantId,
     clientId: row.clientId,
@@ -224,14 +240,47 @@ function staffNotification(
     title: escalation.title,
     body: escalation.body,
     href: row.staffHref,
-    ...resource,
+    ...mailOutboxHintResource(row),
   };
+}
+
+/**
+ * Statuswechsel und Kanzlei-Hinweis in EINER Tenant-Transaktion. Gibt es den
+ * Vorgang nicht mehr (etwa nach einer Anonymisierung), lehnt der
+ * Notification-Trigger den Link als Fremdschlüsselverletzung ab, und beides
+ * wird zurückgerollt; dann hängt der Hinweis im zweiten Anlauf am Mandanten.
+ */
+async function changeStatusAndNotify(
+  deps: MailOutboxDeliveryDeps,
+  row: Pick<Candidate, 'tenantId' | 'clientId' | 'resourceType' | 'resourceId' | 'staffHref'>,
+  escalation: Escalation | undefined,
+  change: (tx: Db) => Promise<boolean>,
+): Promise<boolean> {
+  const apply = (hint: NotifyInput | null) =>
+    deps.runAtomic(row.tenantId, async (tx) => {
+      if (!(await change(tx))) return false;
+      if (hint) await deps.notifyStaff(tx, hint);
+      return true;
+    });
+  const hint = escalation ? staffNotification(row, escalation) : null;
+  try {
+    return await apply(hint);
+  } catch (error) {
+    if (!hint || !isDatabaseError(error, 'FOREIGN_KEY_VIOLATION')) throw error;
+    return apply({
+      ...hint,
+      resourceType: 'client',
+      resourceId: row.clientId,
+      href: `/staff/clients/${row.clientId}`,
+    });
+  }
 }
 
 type TenantScope = { tenantId?: string };
 
 async function escalateStrandedSending(
   deps: MailOutboxDeliveryDeps,
+  run: TenantRun,
   now: Date,
   batchSize: number,
   scope: TenantScope,
@@ -255,28 +304,29 @@ async function escalateStrandedSending(
 
   let escalated = 0;
   for (const row of stranded) {
-    const changed = await deps.runAtomic(row.tenantId, async (tx) => {
-      const update = await tx.mailOutbox.updateMany({
-        where: { id: row.id, status: 'SENDING', lastAttemptAt: row.lastAttemptAt },
-        data: {
-          ...terminalContent('UNKNOWN', row.resourceType),
-          status: 'UNKNOWN',
-          escalatedAt: now,
-          lastError:
-            'Ein gestarteter Versandversuch wurde nicht eindeutig abgeschlossen; kein automatischer Neuversand.',
-        },
-      });
-      if (update.count !== 1) return false;
-      await deps.notifyStaff(
-        tx,
-        staffNotification(row, {
-          title: 'Versandstatus einer Mandanten-E-Mail unklar',
-          body: `${purposeLabel(row.purpose)}: Der Versandversuch wurde nicht eindeutig abgeschlossen. Wegen des Doppelversandrisikos sendet TaxTronik nicht automatisch erneut; bitte Empfang beim Mandanten prüfen.`,
+    const escalation = {
+      title: 'Versandstatus einer Mandanten-E-Mail unklar',
+      body: `${purposeLabel(row.purpose)}: Der Versandversuch wurde nicht eindeutig abgeschlossen. Wegen des Doppelversandrisikos sendet TaxTronik nicht automatisch erneut; bitte Empfang beim Mandanten prüfen.`,
+    };
+    const step = await run.step(
+      { tenantId: row.tenantId, outboxId: row.id },
+      () =>
+        changeStatusAndNotify(deps, row, escalation, async (tx) => {
+          const update = await tx.mailOutbox.updateMany({
+            where: { id: row.id, status: 'SENDING', lastAttemptAt: row.lastAttemptAt },
+            data: {
+              ...terminalContent('UNKNOWN', row.resourceType),
+              status: 'UNKNOWN',
+              escalatedAt: now,
+              lastError:
+                'Ein gestarteter Versandversuch wurde nicht eindeutig abgeschlossen; kein automatischer Neuversand.',
+            },
+          });
+          return update.count === 1;
         }),
-      );
-      return true;
-    });
-    if (changed) escalated += 1;
+      'hängender Versandversuch nicht eskaliert',
+    );
+    if (step.ok && step.value) escalated += 1;
   }
   return escalated;
 }
@@ -313,7 +363,9 @@ async function claimOrSkip(
           lastError: mailOutboxSkipVermerk(relevance.reason),
         },
       });
-      return skipped.count === 1 ? { kind: 'skipped', reason: relevance.reason } : { kind: 'lost' };
+      if (skipped.count !== 1) return { kind: 'lost' };
+      await resolveMailOutboxHintTx(tx, candidate);
+      return { kind: 'skipped', reason: relevance.reason };
     }
     const claimed = await tx.mailOutbox.updateMany({
       where: unchanged,
@@ -352,7 +404,7 @@ async function persistTerminal(
     escalation?: Escalation;
   },
 ): Promise<boolean> {
-  return deps.runAtomic(row.tenantId, async (tx) => {
+  return changeStatusAndNotify(deps, row, input.escalation, async (tx) => {
     const update = await tx.mailOutbox.updateMany({
       where: ownClaim(row),
       data: {
@@ -366,7 +418,7 @@ async function persistTerminal(
       },
     });
     if (update.count !== 1) return false;
-    if (input.escalation) await deps.notifyStaff(tx, staffNotification(row, input.escalation));
+    if (input.status === 'PROVIDER_ACCEPTED') await resolveMailOutboxHintTx(tx, row);
     return true;
   });
 }
@@ -457,13 +509,12 @@ async function persistDirectResult(
   await persistDefiniteFailure(
     deps,
     row,
-    result.smtpConfigUnavailable
-      ? smtpConfigFailure()
-      : definiteFailure(
-          result.sentViaTemplate || hasFallback
-            ? 'Der Mail-Provider hat die Nachricht ausdrücklich abgelehnt.'
-            : 'Weder aktive Vorlage noch Ersatztext vorhanden.',
-        ),
+    failureBeforeSmtpDialog(result) ??
+      definiteFailure(
+        result.sentViaTemplate || hasFallback
+          ? 'Der Mail-Provider hat die Nachricht ausdrücklich abgelehnt.'
+          : 'Weder aktive Vorlage noch Ersatztext vorhanden.',
+      ),
     1,
     stats,
   );
@@ -522,13 +573,10 @@ async function persistContactResult(
   await persistDefiniteFailure(
     deps,
     row,
-    result.smtpConfigUnavailable
-      ? smtpConfigFailure(
-          `Keiner von ${result.attempted} Mail-Einzelversuchen wurde an den Mail-Provider übergeben.`,
-        )
-      : definiteFailure(
-          `Keiner von ${result.attempted} Mail-Einzelversuchen wurde vom Provider angenommen.`,
-        ),
+    failureBeforeSmtpDialog(result, result.attempted) ??
+      definiteFailure(
+        `Keiner von ${result.attempted} Mail-Einzelversuchen wurde vom Provider angenommen.`,
+      ),
     result.attempted,
     stats,
   );
@@ -580,6 +628,24 @@ async function deliver(
         ? { kind: 'DIRECT', result: await deps.sendTemplateMail(dispatch.options) }
         : { kind: 'CLIENT_CONTACTS', result: await deps.notifyClientContacts(dispatch.options) };
   } catch (error) {
+    if (versandVorSmtpAbgebrochen(error)) {
+      // Vorlage, Empfänger oder Einstellungen nicht lesbar: kein Mailserver
+      // wurde angesprochen, also eindeutig nicht versendet.
+      deps.log.warn(
+        { outboxId: row.id, tenantId: row.tenantId, errName: (error as Error).name },
+        'mail-outbox: Versand vor dem SMTP-Kontakt abgebrochen',
+      );
+      await persistDefiniteFailure(
+        deps,
+        row,
+        definiteFailure(
+          'Die Mail konnte nicht vorbereitet werden (Vorlage, Empfänger oder Einstellungen nicht lesbar); kein Mailserver wurde angesprochen.',
+        ),
+        undefined,
+        stats,
+      );
+      return;
+    }
     // Eine Exception kann nach tatsächlicher Provider-Annahme auftreten
     // (z. B. beim nachgelagerten n8n-Ereignis): niemals blind erneut senden.
     deps.log.error(
@@ -606,29 +672,49 @@ async function deliver(
  * Liefert die Zahl der bearbeiteten (`processed`) und verworfenen (`skipped`)
  * Aufträge, damit der Job bei vollem Batch weiterlaufen kann. Ohne `tenantId`
  * mandantenübergreifend (Regelbetrieb), sonst nur dieser Tenant.
+ *
+ * Ein Fehler an einem Auftrag hält die übrigen nicht auf. Er landet in `run`,
+ * das der Job am Ende als Fehler meldet; ohne `run` wirft der Lauf selbst.
+ * `failedIds` sammelt diese Aufträge über die Batches eines Laufs: Sie bleiben
+ * fällig und stünden sonst in jedem weiteren Batch wieder vorn.
  */
 export async function processMailOutbox(
   deps: MailOutboxDeliveryDeps,
-  input: { now?: Date; batchSize?: number; tenantId?: string } = {},
+  input: {
+    now?: Date;
+    batchSize?: number;
+    tenantId?: string;
+    run?: TenantRun;
+    failedIds?: Set<string>;
+  } = {},
 ): Promise<MailOutboxStats> {
   const now = input.now ?? new Date();
   const batchSize = input.batchSize ?? DEFAULT_BATCH_SIZE;
   const scope: TenantScope = input.tenantId ? { tenantId: input.tenantId } : {};
+  const run = input.run ?? new TenantRun('mail-outbox-deliver');
+  const failedIds = input.failedIds ?? new Set<string>();
   const stats: MailOutboxStats = {
     processed: 0,
     providerAccepted: 0,
     retryPending: 0,
     noRecipient: 0,
-    escalated: await escalateStrandedSending(deps, now, batchSize, scope),
+    escalated: await escalateStrandedSending(deps, run, now, batchSize, scope),
     skipped: 0,
-    resendContentCleared: await clearExpiredResendContent(deps, now, scope),
+    resendContentCleared: 0,
   };
+  const cleared = await run.step(
+    { tenantId: input.tenantId ?? null },
+    () => clearExpiredResendContent(deps, now, scope),
+    'erhaltene Inhalte nicht entfernt',
+  );
+  if (cleared.ok) stats.resendContentCleared = cleared.value;
 
   const candidates = await deps.db.mailOutbox.findMany({
     where: {
       ...scope,
       status: { in: ['QUEUED', 'RETRY_PENDING'] },
       nextAttemptAt: { lte: now },
+      ...(failedIds.size > 0 ? { id: { notIn: [...failedIds] } } : {}),
     },
     orderBy: [{ nextAttemptAt: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
     take: batchSize,
@@ -636,23 +722,40 @@ export async function processMailOutbox(
   });
 
   for (const candidate of candidates) {
-    const outcome = await claimOrSkip(deps, candidate, now);
-    if (outcome.kind === 'skipped') {
-      stats.skipped += 1;
-      deps.log.info(
-        {
-          outboxId: candidate.id,
-          tenantId: candidate.tenantId,
-          purpose: candidate.purpose,
-          reason: outcome.reason,
-        },
-        'mail-outbox: Versandauftrag verworfen, Vorgang nicht mehr aktuell',
-      );
-      continue;
-    }
-    if (outcome.kind === 'lost') continue;
-    stats.processed += 1;
-    await deliver(deps, outcome.row, stats);
+    // Vor dem Claim bleibt der Auftrag fällig, danach SENDING bis zur Eskalation:
+    // In beiden Fällen sendet kein Lauf dieselbe Mail ein zweites Mal.
+    const step = await run.step(
+      { tenantId: candidate.tenantId, outboxId: candidate.id },
+      () => deliverCandidate(deps, candidate, now, stats),
+      'Versandauftrag nicht abgeschlossen',
+    );
+    if (!step.ok) failedIds.add(candidate.id);
   }
+  if (!input.run) run.throwIfFailed();
   return stats;
+}
+
+async function deliverCandidate(
+  deps: MailOutboxDeliveryDeps,
+  candidate: Candidate,
+  now: Date,
+  stats: MailOutboxStats,
+): Promise<void> {
+  const outcome = await claimOrSkip(deps, candidate, now);
+  if (outcome.kind === 'skipped') {
+    stats.skipped += 1;
+    deps.log.info(
+      {
+        outboxId: candidate.id,
+        tenantId: candidate.tenantId,
+        purpose: candidate.purpose,
+        reason: outcome.reason,
+      },
+      'mail-outbox: Versandauftrag verworfen, Vorgang nicht mehr aktuell',
+    );
+    return;
+  }
+  if (outcome.kind === 'lost') return;
+  stats.processed += 1;
+  await deliver(deps, outcome.row, stats);
 }

@@ -78,24 +78,6 @@ export const s3: Pick<S3Client, 'send'> = {
   }) as S3Client['send'],
 };
 
-export function getBucketForClassification(classification: string): string {
-  switch (classification) {
-    case 'GOBD_INVOICE':
-    case 'GOBD_CONTRACT':
-    case 'GOBD_TAX':
-      return storageConfig().S3_BUCKET_GOBD;
-    case 'GWG_EVIDENCE':
-      // B-1: Eigener Bucket — GwG-Daten haben eine fünfjährige Regelfrist;
-      // andere Gesetze können länger verpflichten, spätestens nach zehn
-      // Jahren ist zu vernichten (§ 8 Abs. 4 GwG). Separater Lifecycle nötig.
-      return storageConfig().S3_BUCKET_GWG;
-    case 'STAFF_PRIVATE':
-      return storageConfig().S3_BUCKET_STAFF_PRIVATE;
-    default:
-      return storageConfig().S3_BUCKET_GENERAL;
-  }
-}
-
 export function getBucketForTier(tier: ProtectionTier): string {
   switch (tier) {
     case 'GOBD':

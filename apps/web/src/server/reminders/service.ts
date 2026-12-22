@@ -11,6 +11,7 @@ import type { TxClient } from '@taxtronik/db';
 import { NUR_PERSONAL } from '@taxtronik/db/staff-client-access';
 import { resolveNotificationsTx } from '@taxtronik/db/notification';
 import { ActionError } from '@/server/actions/staff-action';
+import { fmtDateShort } from '@/lib/fmt';
 import type { ReminderPriority } from '@/lib/reminder-priority';
 import { notify } from '@/server/notifications/service';
 import { extractMentions } from '@/lib/reminder-mentions';
@@ -83,6 +84,31 @@ async function filterCurrentReminderRecipientsTx(
   return unique.filter((staffId) => allowed.has(staffId));
 }
 
+/** Aktive Mitarbeitende der Kanzlei; Prüferkonten gehören nicht dazu (F6). */
+async function activeStaffIdsTx(
+  tx: TxClient,
+  tenantId: string,
+  staffIds: string[],
+): Promise<string[]> {
+  const rows = await tx.staffUser.findMany({
+    where: { id: { in: staffIds }, tenantId, active: true, ...NUR_PERSONAL },
+    select: { id: true },
+  });
+  const active = new Set(rows.map((row) => row.id));
+  return staffIds.filter((id) => active.has(id));
+}
+
+/** Bisherige Zuständige, die eine neue Aufgabe noch übernehmen können. */
+async function filterAssignableStaffTx(
+  tx: TxClient,
+  tenantId: string,
+  staffIds: string[],
+  clientId: string | null,
+): Promise<string[]> {
+  const active = await activeStaffIdsTx(tx, tenantId, staffIds);
+  return filterCurrentReminderRecipientsTx(tx, tenantId, active, clientId);
+}
+
 /**
  * Legt eine Wiedervorlage samt Zuständigen an.
  *
@@ -114,10 +140,7 @@ export async function createReminderTx(
   // entstünde eine Zuweisung an eine fremde oder inaktive Staff-ID. Prüfer-
   // konten sind keine Mitarbeitenden (NUR_PERSONAL, F6), auch bei internen
   // Aufgaben ohne Mandant, für die kein Zugriffsfilter greift.
-  const gueltig = await tx.staffUser.findMany({
-    where: { id: { in: wirksam }, tenantId: input.tenantId, active: true, ...NUR_PERSONAL },
-    select: { id: true },
-  });
+  const gueltig = await activeStaffIdsTx(tx, input.tenantId, wirksam);
   if (gueltig.length !== wirksam.length) {
     throw new ActionError('Mindestens eine zuständige Person ist unbekannt oder inaktiv.');
   }
@@ -219,7 +242,7 @@ export async function notifyAssigneesTx(
       staffId,
       kind: 'CLIENT_REMINDER_ASSIGNED',
       title: `Neue Wiedervorlage: ${input.subject}`,
-      body: `${vonName} hat dir eine Aufgabe zugewiesen · ${wo} · fällig ${input.dueDate.toISOString().slice(0, 10)}`,
+      body: `${vonName} hat dir eine Aufgabe zugewiesen · ${wo} · fällig ${fmtDateShort(input.dueDate)}`,
       // Zielt auf die Detailseite — dort stehen Kette, Rückfragen und Anhänge.
       href: `/staff/reminders/${input.reminderId}`,
       resourceType: 'client_reminder',
@@ -278,7 +301,16 @@ export async function cloneReminderTx(
   const subject =
     opts.subject?.trim() || (opts.alsNachfrage ? nachfrageTitel(quelle.subject) : quelle.subject);
 
-  const zustaendige = opts.assigneeStaffIds ?? quelle.assignees.map((a) => a.staffId);
+  // Ohne ausdrückliche Auswahl zählt, wer heute noch zugewiesen werden kann.
+  // Bleibt niemand übrig, ist die anlegende Person zuständig (createReminderTx).
+  const zustaendige =
+    opts.assigneeStaffIds ??
+    (await filterAssignableStaffTx(
+      tx,
+      actor.tenantId,
+      quelle.assignees.map((a) => a.staffId),
+      quelle.clientId,
+    ));
   const neu = await createReminderTx(
     tx,
     {
@@ -325,7 +357,7 @@ export async function cloneReminderTx(
           staffId,
           kind: 'CLIENT_REMINDER_FOLLOWUP',
           title: `Nachgefasst: ${quelle.subject}`,
-          body: `${vonName} hat eine Folgestufe angelegt · fällig ${opts.dueDate.toISOString().slice(0, 10)}`,
+          body: `${vonName} hat eine Folgestufe angelegt · fällig ${fmtDateShort(opts.dueDate)}`,
           href: `/staff/reminders/${neu.id}`,
           resourceType: 'client_reminder',
           resourceId: neu.id,
@@ -453,10 +485,7 @@ export async function setReminderAssigneesTx(
   if (ziel.length > MAX_ASSIGNEES) {
     throw new ActionError(`Höchstens ${MAX_ASSIGNEES} Zuständige je Wiedervorlage.`);
   }
-  const gueltig = await tx.staffUser.findMany({
-    where: { id: { in: ziel }, tenantId: input.tenantId, active: true, ...NUR_PERSONAL },
-    select: { id: true },
-  });
+  const gueltig = await activeStaffIdsTx(tx, input.tenantId, ziel);
   if (gueltig.length !== ziel.length) {
     throw new ActionError('Mindestens eine zuständige Person ist unbekannt oder inaktiv.');
   }

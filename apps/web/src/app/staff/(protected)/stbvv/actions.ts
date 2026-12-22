@@ -3,7 +3,11 @@ import { z } from 'zod';
 import { withStaff, ActionError, requireUuidParam } from '@/server/actions/staff-action';
 import { assertClientAccessTx } from '@/server/auth/rbac';
 import { readModulesTx } from '@/server/settings/modules';
-import { dueDateError, INVOICE_DATES_INVALID } from '@/server/invoicing/create-draft';
+import {
+  dueDateError,
+  INVOICE_DATES_INVALID,
+  servicePeriodError,
+} from '@/server/invoicing/create-draft';
 import { createFeeInvoice, validateFeeCalculation, feeJson } from '@/server/stbvv/service';
 import { audit } from '@/server/actions/audit';
 export async function saveStbvvQuoteAction(clientId: string, title: string, raw: unknown) {
@@ -53,6 +57,8 @@ export async function createStbvvDraftAction(
   quoteId: string,
   issueDate: string,
   dueDate: string,
+  servicePeriodStart = '',
+  servicePeriodEnd = '',
 ) {
   return withStaff(
     async (tx, g) => {
@@ -71,6 +77,17 @@ export async function createStbvvDraftAction(
       // Anlagepfade (der Anlageservice prüft sie erneut).
       if (!dates.success || dueDateError(new Date(issueDate), new Date(dueDate)))
         throw new ActionError(INVOICE_DATES_INVALID);
+      const optionalDate = z.union([z.literal('').transform(() => null), z.iso.date()]);
+      const period = z
+        .object({ start: optionalDate, end: optionalDate })
+        .safeParse({ start: servicePeriodStart, end: servicePeriodEnd });
+      if (!period.success) throw new ActionError('Leistungszeitraum ist ungültig.');
+      const { start, end } = period.data;
+      const periodError = servicePeriodError(
+        start ? new Date(start) : null,
+        end ? new Date(end) : null,
+      );
+      if (periodError) throw new ActionError(periodError);
       return createFeeInvoice(
         tx,
         g.tenantId,
@@ -79,6 +96,7 @@ export async function createStbvvDraftAction(
         requireUuidParam(quoteId, 'Honorarangebot nicht gefunden.'),
         issueDate,
         dueDate,
+        start && end ? { start, end } : null,
       );
     },
     {

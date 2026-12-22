@@ -5,27 +5,20 @@ import Link from 'next/link';
 import { Plus, FileText, Eye, EyeOff, Trash2, Save, X, Pencil, ArrowRight } from 'lucide-react';
 import { saveTaxFilingAction, shareTaxFilingAction, deleteTaxFilingAction } from './actions';
 
-import { fmtDateShort, fmtEUR } from '@/lib/fmt';
-import { NOTICE_KIND_LABELS } from '@/lib/domain-labels';
+import { Betragsfeld } from '@/components/ui/betragsfeld';
+import { alsEingabe } from '@/lib/betrag';
+import { berlinYmd, fmtDateShort, fmtEUR } from '@/lib/fmt';
+import { NOTICE_KIND_LABELS, NOTICE_KINDS } from '@/lib/domain-labels';
 import { confirmDialog, noticeDialog } from '@/components/ui/modal';
 import { MAX_UPLOAD_BYTES_BY_KIND, formatUploadLimit } from '@/lib/upload-limits.mjs';
+import { callAction } from '@/lib/call-action';
+import { erwarteterSaldo } from '@/lib/steuer-saldo';
+import type { PortalAbruf } from '@/server/documents/delivery-readiness';
 
 // F-09: dieselbe Grenze wie die serverseitige Prüfung (binärer FormData-Upload).
 const MAX_PDF_BYTES = MAX_UPLOAD_BYTES_BY_KIND.taxFilingPdf;
 const MAX_PDF_LABEL = formatUploadLimit(MAX_PDF_BYTES);
-const KIND_KEYS = [
-  'USTA',
-  'UST_JAHR',
-  'EST',
-  'KST',
-  'GEWST_MESSBESCHEID',
-  'GEWST',
-  'LSTA',
-  'FESTSTELLUNG',
-  'ZERLEGUNG',
-  'SONSTIGE',
-] as const;
-type Kind = (typeof KIND_KEYS)[number];
+type Kind = (typeof NOTICE_KINDS)[number];
 
 interface Filing {
   id: string;
@@ -40,7 +33,7 @@ interface Filing {
   internalNote: string | null;
   sharedWithClient: boolean;
   sharedAt: Date | null;
-  document: { id: string; title: string } | null;
+  document: { id: string; title: string; portalAbruf: PortalAbruf } | null;
   matchedNoticeId: string | null;
 }
 
@@ -49,16 +42,15 @@ export function FilingsSection({ clientId, filings }: { clientId: string; filing
   const [isPending, start] = useTransition();
   const [busyId, setBusyId] = useState<string | null>(null);
 
-  // ESLint hint — `KIND_KEYS` ist nur in der Form-Subkomponente referenziert,
-  // hier oben referenzieren wir es einmal in der Sektion, falls noch nicht.
-  void KIND_KEYS;
-
   function toggleShare(filing: Filing, share: boolean) {
     setBusyId(filing.id);
     start(async () => {
-      const r = await shareTaxFilingAction({ filingId: filing.id, clientId, share });
+      const r = await callAction(() =>
+        shareTaxFilingAction({ filingId: filing.id, clientId, share }),
+      );
       setBusyId(null);
       if (!r.ok) await noticeDialog(r.error ?? 'Fehler.', { title: 'Freigabe ändern' });
+      else if (r.hinweis) await noticeDialog(r.hinweis, { title: 'PDF nicht im Portal' });
     });
   }
 
@@ -72,7 +64,7 @@ export function FilingsSection({ clientId, filings }: { clientId: string; filing
       return;
     setBusyId(filing.id);
     start(async () => {
-      const r = await deleteTaxFilingAction({ filingId: filing.id, clientId });
+      const r = await callAction(() => deleteTaxFilingAction({ filingId: filing.id, clientId }));
       setBusyId(null);
       if (!r.ok) await noticeDialog(r.error ?? 'Fehler.', { title: 'Steuererklärung löschen' });
     });
@@ -102,6 +94,7 @@ export function FilingsSection({ clientId, filings }: { clientId: string; filing
 
       {editing && (
         <FilingForm
+          key={editing === 'NEW' ? 'neu' : editing.id}
           initial={editing === 'NEW' ? null : editing}
           clientId={clientId}
           onCancel={() => setEditing(null)}
@@ -138,7 +131,7 @@ export function FilingsSection({ clientId, filings }: { clientId: string; filing
             </thead>
             <tbody className="divide-y divide-border-subtle">
               {filings.map((f) => {
-                const saldo = f.expectedRefund ?? (f.expectedPay !== null ? -f.expectedPay : null);
+                const saldo = erwarteterSaldo(f.expectedRefund, f.expectedPay);
                 const busy = busyId === f.id && isPending;
                 return (
                   <tr key={f.id} className="hover:bg-gray-50">
@@ -202,6 +195,18 @@ export function FilingsSection({ clientId, filings }: { clientId: string; filing
                           Privat
                         </button>
                       )}
+                      {f.sharedWithClient &&
+                        f.document &&
+                        f.document.portalAbruf !== 'abrufbar' && (
+                          <Link
+                            href={`/staff/documents?client=${clientId}`}
+                            className="mt-1 block text-xs text-amber-700 hover:underline"
+                          >
+                            {f.document.portalAbruf === 'nicht_freigegeben'
+                              ? 'PDF nicht freigegeben'
+                              : 'PDF nicht abrufbar'}
+                          </Link>
+                        )}
                     </td>
                     <td className="px-4 py-3 text-right">
                       <button
@@ -246,14 +251,16 @@ function FilingForm({
   onSaved: () => void;
 }) {
   const [kind, setKind] = useState<Kind>((initial?.kind as Kind) ?? 'EST');
-  const [period, setPeriod] = useState(initial?.period ?? String(new Date().getFullYear() - 1));
+  const [period, setPeriod] = useState(
+    initial?.period ?? String(Number(berlinYmd(new Date()).slice(0, 4)) - 1),
+  );
   const [filingDate, setFilingDate] = useState(
     initial?.filingDate ? initial.filingDate.toISOString().slice(0, 10) : '',
   );
-  const [expectedAssessed, setExpectedAssessed] = useState(numToStr(initial?.expectedAssessed));
-  const [expectedPrepaid, setExpectedPrepaid] = useState(numToStr(initial?.expectedPrepaid));
-  const [expectedRefund, setExpectedRefund] = useState(numToStr(initial?.expectedRefund));
-  const [expectedPay, setExpectedPay] = useState(numToStr(initial?.expectedPay));
+  const [expectedAssessed, setExpectedAssessed] = useState(alsEingabe(initial?.expectedAssessed));
+  const [expectedPrepaid, setExpectedPrepaid] = useState(alsEingabe(initial?.expectedPrepaid));
+  const [expectedRefund, setExpectedRefund] = useState(alsEingabe(initial?.expectedRefund));
+  const [expectedPay, setExpectedPay] = useState(alsEingabe(initial?.expectedPay));
   const [clientNote, setClientNote] = useState(initial?.clientNote ?? '');
   const [internalNote, setInternalNote] = useState(initial?.internalNote ?? '');
   const [pdfFile, setPdfFile] = useState<File | null>(null);
@@ -274,21 +281,23 @@ function FilingForm({
     }
 
     start(async () => {
-      const r = await saveTaxFilingAction(
-        {
-          filingId: initial?.id ?? null,
-          clientId,
-          kind,
-          period: period.trim(),
-          filingDate: filingDate || null,
-          expectedAssessed: strToNum(expectedAssessed),
-          expectedPrepaid: strToNum(expectedPrepaid),
-          expectedRefund: strToNum(expectedRefund),
-          expectedPay: strToNum(expectedPay),
-          clientNote: clientNote.trim() || null,
-          internalNote: internalNote.trim() || null,
-        },
-        upload,
+      const r = await callAction(() =>
+        saveTaxFilingAction(
+          {
+            filingId: initial?.id ?? null,
+            clientId,
+            kind,
+            period: period.trim(),
+            filingDate: filingDate || null,
+            expectedAssessed,
+            expectedPrepaid,
+            expectedRefund,
+            expectedPay,
+            clientNote: clientNote.trim() || null,
+            internalNote: internalNote.trim() || null,
+          },
+          upload,
+        ),
       );
       if (!r.ok) {
         setError(r.error ?? 'Fehler beim Speichern.');
@@ -312,7 +321,7 @@ function FilingForm({
             className="input"
             disabled={!!initial}
           >
-            {KIND_KEYS.map((k) => (
+            {NOTICE_KINDS.map((k) => (
               <option key={k} value={k}>
                 {NOTICE_KIND_LABELS[k]}
               </option>
@@ -458,31 +467,7 @@ function Money({
       <label className="label-sm" htmlFor={id}>
         {label}
       </label>
-      <div className="relative">
-        <input
-          id={id}
-          type="number"
-          step="0.01"
-          value={v}
-          onChange={(e) => set(e.target.value)}
-          className="input pr-8 text-sm"
-        />
-        <span
-          className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted"
-          aria-hidden="true"
-        >
-          €
-        </span>
-      </div>
+      <Betragsfeld id={id} value={v} onChange={set} einheit="€" className="input text-sm" />
     </div>
   );
-}
-
-function numToStr(n: number | null | undefined): string {
-  return n === null || n === undefined ? '' : String(n);
-}
-function strToNum(s: string): number | null {
-  if (s.trim() === '') return null;
-  const n = Number(s);
-  return Number.isFinite(n) ? n : null;
 }

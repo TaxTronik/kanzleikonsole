@@ -142,8 +142,12 @@ JPG); die Dateiauswahl nimmt kein HEIC mehr an, damit iPhones JPG liefern.
 „Seiten tauschen“ vertauscht Dateien und Seitenverweise. Der Zwischenstand
 (`draft-sync.tsx`, `server/gwg-onboarding/draft.ts`, Tabelle
 `gwg_onboarding_draft`, Migration 20261022200000) wird 1,5 s nach der letzten
-Änderung per `saveOnboardingDraftAction` gespeichert (nach einem Fehler alle
-10 s erneut) und von `page.tsx` beim Öffnen des Links geladen. Er hat Vorrang
+Änderung per `saveOnboardingDraftAction` gespeichert und von `page.tsx` beim
+Öffnen des Links geladen. Nach einem Verbindungs- oder Serverfehler folgt alle
+10 s ein neuer Versuch. Eine abgelehnte Eingabe sendet der Wizard erst nach einer
+Änderung erneut und nennt Person, Feld und Grund; nach dem Ende der Einladung
+speichert er nicht mehr. Die Höchstlängen stehen für Formular und Server in
+`lib/text-limits.ts`. Der Zwischenstand hat Vorrang
 vor dem Prüfentwurf der Kanzlei. Gespeichert werden Angaben, Schritt und
 Dateiverweise ohne `localFile`/`previewUrl`; Datenschutz-Bestätigung und
 Auswahl nie, deshalb beginnt ein wiederhergestellter Stand höchstens beim

@@ -62,8 +62,3 @@ export async function getLicenseInfo(): Promise<LicenseInfo> {
   cached = { info, until: Date.now() + TTL_MS };
   return info;
 }
-
-/** Cache invalidieren — z. B. nach Update des LICENSE_KEY zur Laufzeit. */
-export function invalidateLicenseCache(): void {
-  cached = null;
-}

@@ -11,7 +11,8 @@
 //    calc(100% - …) → immer unter der Grundlinie, schriftgrößen-unabhängig.
 // =============================================================================
 
-import { type MarkingDTO, herkunftColor } from './_ui';
+import { markColor } from '@/lib/risk-marking-color';
+import type { MarkingDTO } from './_ui';
 
 // Geometrie der gestapelten Linien (px, getunt bei text-sm/14px).
 export const LINE_PAD = 9; // verlängert die Span-Unterkante nach unten (Platz für Linien)
@@ -31,8 +32,6 @@ export function hexToRgba(hex: string, alpha: number): string {
   const b = parseInt(h.slice(4, 6), 16);
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
-
-export const markColor = (m: MarkingDTO) => (m.streitig ? '#ef4444' : herkunftColor(m.herkunft));
 
 /**
  * Globale Spur je Markierung für DURCHGEHENDE Linien. Sortierung start↑, end↓ +

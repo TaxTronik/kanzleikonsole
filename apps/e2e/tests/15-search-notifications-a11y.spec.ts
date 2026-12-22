@@ -238,7 +238,7 @@ test.describe('Such- und Benachrichtigungspanels: Tastatur und Lesen', () => {
         // gemockte /count-Abruf kommt erst nach 30 s (P-08). Der Name der Glocke
         // kann deshalb ungelesene Einträge aus der Datenbank enthalten.
         const trigger = page.getByRole('button', {
-          name: /^(?:\d+ ungelesene )?Benachrichtigungen$/,
+          name: /^(?:\d+\+? ungelesene )?Benachrichtigungen$/,
         });
         await expect(trigger).toBeVisible();
         await trigger.focus();
@@ -329,7 +329,7 @@ test.describe('Such- und Benachrichtigungspanels: Tastatur und Lesen', () => {
       // publishThroughPolling advances the clock until the poll has run.
       await reloadReady(
         page,
-        page.getByRole('button', { name: /^(?:\d+ ungelesene )?Benachrichtigungen$/ }),
+        page.getByRole('button', { name: /^(?:\d+\+? ungelesene )?Benachrichtigungen$/ }),
       );
       await page.clock.pauseAt(new Date(Date.now() + 1000));
       const search = page.getByRole('combobox', { name: 'Globale Suche' });

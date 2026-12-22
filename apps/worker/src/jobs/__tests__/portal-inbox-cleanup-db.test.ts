@@ -1,4 +1,5 @@
 // Fachkatalog: DSGVO-OPERATIONAL-RETENTION-001, DOC-UPLOAD-JOURNAL-001, ACCESS-TENANT-RLS-001
+// Fachkatalog: PORTAL-INBOX-SUBMISSION-001
 // =============================================================================
 // S-01 (Folgearbeit): portal-inbox-cleanup über die App-Rolle.
 //
@@ -10,11 +11,17 @@
 // Staging-Objekt journalisiert wie zuvor, und die Batches eines fremden
 // Tenants bleiben im Kontext von Tenant A unsichtbar.
 //
+// Dazu der Ablauf von Antwort-Entwürfen, deren Zielverlauf die Kanzlei
+// inzwischen erledigt hat, die Trennung der Kanzleien bei einem Fehler, die
+// Rückgabe verwaister Zuweisungen in den Teamkorb und der Abschluss von
+// Mailhinweisen, deren Versand ohne Ergebnis abbrach.
+//
 // Die Entwürfe legt der Kontakt selbst über die App-Rolle an (wie im Portal).
 // Nur mit ausdrücklichem Opt-in im db-Job (WORKER_DB_TEST=1); Tenants mit
 // Posteingangszeilen bleiben in der Wegwerf-Datenbank (keine Löschkaskade).
 // =============================================================================
 
+import { randomUUID } from 'node:crypto';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   assertAppRoleConnection,
@@ -56,6 +63,9 @@ vi.mock('@taxtronik/db', async (importOriginal) => {
 });
 
 import { prisma, withSystemContext, withTenantContext } from '@taxtronik/db';
+import { anwendungAbgewiesen } from '@taxtronik/db/testing/db-fehler';
+import { EvidenceService, LocalTimestampAdapter } from '@taxtronik/evidence';
+import { processors } from './mocks/bullmq';
 import { runPortalInboxCleanup } from '../portal-inbox-cleanup';
 
 const describeDb = enabled ? describe : describe.skip;
@@ -181,5 +191,234 @@ describeDb('S-01 portal-inbox-cleanup via the app role', () => {
         select: { status: true },
       }),
     ).toEqual({ status: 'OPEN' });
+  });
+
+  const asContact = <T>(fixture: typeof a, run: Parameters<typeof withTenantContext<T>>[1]) =>
+    withTenantContext(
+      { tenantId: fixture.tenant, actorId: fixture.contact, actorType: 'CLIENT_CONTACT' },
+      run,
+    );
+
+  /** Verlauf des Kontakts mit einem offenen Antwort-Entwurf. */
+  async function threadWithReplyDraft(fixture: typeof a) {
+    return asContact(fixture, async (tx) => {
+      const scopeOf = { tenantId: fixture.tenant, clientId: fixture.client };
+      const thread = await tx.portalInboxThread.create({
+        data: { ...scopeOf, subject: 'Rückfrage', createdByContactId: fixture.contact },
+        select: { id: true },
+      });
+      const batch = await tx.portalInboxUploadBatch.create({
+        data: {
+          ...scopeOf,
+          createdByContactId: fixture.contact,
+          purpose: 'REPLY',
+          targetThreadId: thread.id,
+        },
+        select: { id: true },
+      });
+      return { thread: thread.id, batch: batch.id };
+    });
+  }
+
+  const statusOf = async (id: string) =>
+    (
+      await owner.portalInboxUploadBatch.findUniqueOrThrow({
+        where: { id },
+        select: { status: true },
+      })
+    ).status;
+
+  it('lässt Antwort-Entwürfe zu erledigten Verläufen ablaufen und bearbeitet auch die folgende Kanzlei', async () => {
+    const c = { tenant: '', client: '', contact: '', batch: '', attachment: '' };
+    const d = { ...c };
+    await draft(c, 'inbox-cleanup-c');
+    await draft(d, 'inbox-cleanup-d');
+    const reply = await threadWithReplyDraft(c);
+    const adminId = await createStaffFixture(owner, c.tenant, { name: 'leitung', role: 'ADMIN' });
+    await withTenantContext({ tenantId: c.tenant, actorId: adminId, actorType: 'STAFF' }, (tx) =>
+      tx.portalInboxThread.update({
+        where: { id: reply.thread },
+        data: {
+          status: 'RESOLVED',
+          attention: 'NONE',
+          resolvedAt: new Date(),
+          resolvedByStaffId: adminId,
+        },
+      }),
+    );
+    scope.tenants = [c.tenant, d.tenant];
+    const result = await runPortalInboxCleanup(new Date(Date.now() + 3 * DAY_MS));
+    expect(result).toMatchObject({ expiredBatches: 3, queuedObjects: 2, failed: 0 });
+    expect(await Promise.all([reply.batch, c.batch, d.batch].map(statusOf))).toEqual([
+      'EXPIRED',
+      'EXPIRED',
+      'EXPIRED',
+    ]);
+  });
+
+  it('bearbeitet nach dem Fehler einer Kanzlei die folgende und meldet den Lauf als fehlgeschlagen', async () => {
+    const e = { tenant: '', client: '', contact: '', batch: '', attachment: '' };
+    await draft(e, 'inbox-cleanup-e');
+    // Eine unbrauchbare Kennung lässt den Lauf dieser Kanzlei sicher scheitern.
+    scope.tenants = ['keine-kanzlei', e.tenant];
+    const result = await runPortalInboxCleanup(new Date(Date.now() + 3 * DAY_MS));
+    expect(result).toMatchObject({ expiredBatches: 1, queuedObjects: 1 });
+    expect(result.failed).toBeGreaterThan(0);
+    expect(await statusOf(e.batch)).toBe('EXPIRED');
+
+    // Der Job selbst endet als Fehler, damit Wiederholung und Alarm greifen.
+    await anwendungAbgewiesen(
+      () => processors.get('portal-inbox-cleanup')!({ data: {} }),
+      /portal-inbox-cleanup: 1 von 2 Tenants fehlgeschlagen/,
+    );
+  });
+
+  // Fachkatalog: ACCESS-STAFF-PERMISSION-001
+  it('gibt offene Verläufe ohne berechtigte Zuweisung mit Audit-Eintrag in den Teamkorb', async () => {
+    const g = { tenant: '', client: '', contact: '', batch: '', attachment: '' };
+    await draft(g, 'inbox-cleanup-g');
+    const adminId = await createStaffFixture(owner, g.tenant, { name: 'leitung', role: 'ADMIN' });
+    const assigned = async (name: string) => {
+      const staffId = await createStaffFixture(owner, g.tenant, { name });
+      await owner.staffPermission.create({
+        data: { staffUserId: staffId, permission: 'PORTAL_INBOX_MANAGE' },
+      });
+      const { threadId } = await asContact(g, async (tx) => ({
+        threadId: (
+          await tx.portalInboxThread.create({
+            data: {
+              tenantId: g.tenant,
+              clientId: g.client,
+              subject: `Rückfrage ${randomUUID()}`,
+              createdByContactId: g.contact,
+            },
+            select: { id: true },
+          })
+        ).id,
+      }));
+      await withTenantContext({ tenantId: g.tenant, actorId: adminId, actorType: 'STAFF' }, (tx) =>
+        tx.portalInboxThread.update({
+          where: { id: threadId },
+          data: { assignedStaffId: staffId },
+        }),
+      );
+      return { staffId, threadId };
+    };
+    const kept = await assigned('bleibt');
+    const orphaned = await assigned('geht');
+    // Altbestand: vor dieser Version deaktiviert, die Zuweisung blieb stehen.
+    await owner.staffUser.update({ where: { id: orphaned.staffId }, data: { active: false } });
+
+    scope.tenants = [g.tenant];
+    resetOwnerAccess();
+    expect(await runPortalInboxCleanup()).toMatchObject({ failed: 0 });
+    const assignee = async (id: string) =>
+      (await owner.portalInboxThread.findUniqueOrThrow({ where: { id } })).assignedStaffId;
+    expect(await assignee(orphaned.threadId)).toBeNull();
+    expect(await assignee(kept.threadId)).toBe(kept.staffId);
+    expect(
+      await owner.auditLog.findMany({
+        where: { tenantId: g.tenant, action: 'portal_inbox.thread_released' },
+        select: { actorType: true, resourceId: true, before: true, after: true },
+      }),
+    ).toEqual([
+      {
+        actorType: 'SYSTEM',
+        resourceId: orphaned.threadId,
+        before: { assignedStaffId: orphaned.staffId },
+        after: { assignedStaffId: null },
+      },
+    ]);
+    expect(ownerAccess.denied).toEqual([]);
+  });
+
+  // Fachkatalog: ACCESS-NOTIFICATION-RECIPIENT-001
+  it('schließt einen hängen gebliebenen Mailhinweis als fehlgeschlagen ab, ohne erneut zu senden', async () => {
+    const m = { tenant: '', client: '', contact: '', batch: '', attachment: '' };
+    await draft(m, 'inbox-cleanup-m');
+    const staffCtx = (actorId: string) => ({
+      tenantId: m.tenant,
+      actorId,
+      actorType: 'STAFF' as const,
+    });
+    const author = await createStaffFixture(owner, m.tenant, { name: 'antwortet', role: 'ADMIN' });
+    const former = await createStaffFixture(owner, m.tenant, { name: 'geht', role: 'ADMIN' });
+    /** Kanzleiantwort, deren Hinweismail nur vorgemerkt wurde (Abbruch vor dem Ergebnis). */
+    const claimed = async (staffId: string, actions = ['claimed']) => {
+      const { thread } = await threadWithReplyDraft(m);
+      const message = await withTenantContext(staffCtx(staffId), async (tx) => {
+        const row = await tx.portalInboxMessage.create({
+          data: {
+            tenantId: m.tenant,
+            clientId: m.client,
+            threadId: thread,
+            authorType: 'STAFF',
+            authorId: staffId,
+            body: 'Antwort',
+            clientMutationId: randomUUID(),
+          },
+          select: { id: true, createdAt: true },
+        });
+        await tx.portalInboxThread.update({
+          where: { id: thread },
+          data: { attention: 'CLIENT', lastMessageAt: row.createdAt },
+        });
+        for (const action of actions) {
+          await new EvidenceService(new LocalTimestampAdapter()).record(tx, {
+            tenantId: m.tenant,
+            actorType: 'STAFF',
+            actorId: staffId,
+            action: `portal_inbox.client_activity_mail_${action}`,
+            resourceType: 'portal_inbox_message',
+            resourceId: row.id,
+          });
+        }
+        return row.id;
+      });
+      return { thread, messageId: message };
+    };
+    const stuck = await claimed(author);
+    const orphaned = await claimed(former);
+    const finished = await claimed(author, ['claimed', 'completed']);
+    await owner.staffUser.update({ where: { id: former }, data: { active: false } });
+
+    const failures = () =>
+      owner.auditLog.findMany({
+        where: { tenantId: m.tenant, action: 'portal_inbox.client_activity_mail_failed' },
+        orderBy: { id: 'asc' },
+        select: { actorType: true, resourceId: true, after: true },
+      });
+    scope.tenants = [m.tenant];
+    // Ein gerade laufender Versand bleibt unberührt.
+    expect(await runPortalInboxCleanup()).toMatchObject({ failed: 0 });
+    expect(await failures()).toEqual([]);
+
+    const later = new Date(Date.now() + 2 * 60 * 60 * 1000);
+    expect(await runPortalInboxCleanup(later)).toMatchObject({ failed: 0 });
+    const after = { uncertainFailure: true, safeToRetry: false, reasonCode: 'CLAIM_ABANDONED' };
+    expect(await failures()).toEqual([
+      { actorType: 'SYSTEM', resourceId: stuck.messageId, after },
+      { actorType: 'SYSTEM', resourceId: orphaned.messageId, after },
+    ]);
+    const hints = await owner.notification.findMany({
+      where: { tenantId: m.tenant, kind: 'SYSTEM_MAIL_FAILED' },
+      select: { staffId: true, clientId: true, resourceId: true, href: true, body: true },
+    });
+    const hint = (thread: string, staffId: string | null) => ({
+      staffId,
+      clientId: m.client,
+      resourceId: thread,
+      href: `/staff/inbox/${thread}`,
+      body: expect.stringContaining('manuell geprüft'),
+    });
+    expect(hints).toHaveLength(2);
+    expect(hints).toEqual(
+      expect.arrayContaining([hint(stuck.thread, author), hint(orphaned.thread, null)]),
+    );
+    expect(hints.map((entry) => entry.resourceId)).not.toContain(finished.thread);
+
+    // Ein weiterer Lauf findet nichts mehr.
+    await runPortalInboxCleanup(later);
+    expect(await failures()).toHaveLength(2);
   });
 });

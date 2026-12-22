@@ -11,12 +11,14 @@ import type { ReactNode } from 'react';
 import Link from 'next/link';
 import { GWG_EXPIRY_STAGE2_DAYS, gwgCheckDaysLeft } from '@taxtronik/gwg/expiry';
 import { ClientContactsPanel } from '@/components/client-contacts-panel';
-import { fmtDateShort, fmtEUR } from '@/lib/fmt';
+import { fmtDateShort, fmtDecimal, fmtEUR } from '@/lib/fmt';
+import { readOptions } from '@/lib/auswahl-optionen';
 import { CLIENT_KIND_LABELS } from '@/lib/domain-labels';
 import {
   deactivateContactAction,
   inviteContactAction,
   rotateIcalTokenAction,
+  sendLoginLinkAction,
   updateContactAction,
 } from './contacts/actions';
 import type { ClientCockpitClient, ClientCockpitHeaderData } from './_data';
@@ -24,24 +26,37 @@ import type { ClientCockpitClient, ClientCockpitHeaderData } from './_data';
 type CustomFieldDef = ClientCockpitHeaderData['customDefs'][number];
 type GwgCheck = ClientCockpitClient['gwgChecks'][number];
 
+/** Dieselben Bedingungen, unter denen der Versand einen Link ausstellt (portal-profiles.ts). */
+function loginLinkBlocked(
+  client: Pick<ClientCockpitClient, 'allowActive' | 'anonymizedAt' | 'mandateEndedAt'>,
+): string | null {
+  if (client.anonymizedAt || client.mandateEndedAt) {
+    return 'Das Mandat ist beendet, der Portalzugang ist gesperrt.';
+  }
+  return client.allowActive ? null : 'Erst nach abgeschlossener GwG-Verifikation möglich.';
+}
+
 export function ContactsCockpitCard({
-  clientId,
-  contacts,
+  client,
 }: {
-  clientId: string;
-  contacts: ClientCockpitClient['contacts'];
+  client: Pick<
+    ClientCockpitClient,
+    'id' | 'contacts' | 'allowActive' | 'anonymizedAt' | 'mandateEndedAt'
+  >;
 }) {
   return (
     <ClientContactsPanel
       key="contacts"
-      clientId={clientId}
+      clientId={client.id}
+      loginLinkBlocked={loginLinkBlocked(client)}
       actions={{
         invite: inviteContactAction,
         deactivate: deactivateContactAction,
         update: updateContactAction,
         rotateIcalToken: rotateIcalTokenAction,
+        sendLoginLink: sendLoginLinkAction,
       }}
-      contacts={contacts.map((c) => ({
+      contacts={client.contacts.map((c) => ({
         id: c.id,
         email: c.email,
         fullName: c.fullName,
@@ -93,13 +108,17 @@ export function customFieldsForKind(
   return defs.filter((d) => d.appliesTo.length === 0 || d.appliesTo.includes(kind));
 }
 
-export function formatCustomValue(type: string, value: unknown): ReactNode {
+export function formatCustomValue(type: string, value: unknown, options?: unknown): ReactNode {
   if (value === null || value === undefined || value === '') {
     return <span className="text-disabled font-normal">—</span>;
   }
   if (type === 'CHECKBOX') return value ? 'Ja' : 'Nein';
+  // Eine inzwischen entfernte Option erscheint mit ihrem gespeicherten Wert.
+  if (type === 'SELECT') {
+    return readOptions(options).find((option) => option.value === value)?.label ?? String(value);
+  }
   if (type === 'MONEY' && typeof value === 'number') return fmtEUR(value);
-  if (type === 'NUMBER' && typeof value === 'number') return value.toLocaleString('de-DE');
+  if (type === 'NUMBER' && typeof value === 'number') return fmtDecimal(value, 6);
   if (type === 'DATE' && typeof value === 'string') {
     const d = new Date(value);
     return Number.isNaN(d.getTime()) ? value : fmtDateShort(d);
@@ -135,7 +154,7 @@ export function CustomFieldsCockpitCard({
           <div key={d.id} className="flex justify-between gap-3">
             <dt className="text-muted">{d.label}</dt>
             <dd className="text-primary font-medium text-right break-words">
-              {formatCustomValue(d.type, valuesById.get(d.id))}
+              {formatCustomValue(d.type, valuesById.get(d.id), d.options)}
             </dd>
           </div>
         ))}

@@ -20,7 +20,7 @@ const h = vi.hoisted(() => {
     write,
     audits: [] as unknown[],
     revalidated: [] as unknown[][],
-    readSmtpConfig: vi.fn(),
+    readKeptSmtpPasswordTx: vi.fn(),
   };
 });
 vi.mock('next/cache', () => ({
@@ -28,7 +28,8 @@ vi.mock('next/cache', () => ({
 }));
 vi.mock('@taxtronik/config', () => ({ env: { NODE_ENV: 'test' } }));
 vi.mock('@taxtronik/db', () => ({
-  withTenantContext: (_ctx: unknown, fn: (tx: unknown) => unknown) => fn({}),
+  withTenantContext: (_ctx: unknown, fn: (tx: unknown) => unknown) =>
+    fn({ $executeRaw: async () => 0 }),
 }));
 vi.mock('@/server/container', () => ({
   evidenceService: { record: async (_tx: unknown, event: unknown) => h.audits.push(event) },
@@ -36,23 +37,33 @@ vi.mock('@/server/container', () => ({
 vi.mock('@/server/logger', () => ({
   log: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
 }));
-vi.mock('@/server/settings/tenant-settings', () => ({ writeSellerInfoTx: h.write('seller') }));
+vi.mock('@/server/settings/tenant-settings', () => ({
+  readSellerInfoTx: async () => STORED,
+  writeSellerInfoTx: h.write('seller'),
+}));
 vi.mock('@/server/settings/branding', () => ({
   writeBrandingTx: h.write('branding'),
   invalidateBrandingCache: vi.fn(),
 }));
 vi.mock('@/server/settings/letterhead', () => ({ writeLetterheadTx: h.write('letterhead') }));
-vi.mock('@/server/settings/legal', () => ({ writeLegalTx: h.write('legal') }));
+vi.mock('@/server/settings/legal', () => ({
+  readLegalTx: async () => STORED,
+  writeLegalTx: h.write('legal'),
+}));
 vi.mock('@/server/settings/tax-region', () => ({ writeTaxRegionTx: h.write('taxRegion') }));
 vi.mock('@/server/settings/tsa', () => ({ writeTsaConfigTx: h.write('tsa') }));
 vi.mock('@/server/settings/smtp', () => ({
-  readSmtpConfig: h.readSmtpConfig,
+  readKeptSmtpPasswordTx: h.readKeptSmtpPasswordTx,
+  readSmtpFormConfigTx: async () => null,
   writeSmtpConfigTx: h.write('smtp'),
   deleteSmtpConfigTx: h.write('smtpReset'),
 }));
 vi.mock('@/server/mail/send', () => ({ sendTestMail: vi.fn() }));
 vi.mock('@/server/settings/mail-dispatch', () => ({ writeMailDispatchTx: h.write('dispatch') }));
-vi.mock('@/server/settings/modules', () => ({ writeModulesTx: h.write('modules') }));
+vi.mock('@/server/settings/modules', () => ({
+  readModulesTx: async () => ({ bwa: false }),
+  writeModulesTx: h.write('modules'),
+}));
 vi.mock('@/server/settings/access-policy', () => ({ writeAccessPolicyTx: h.write('access') }));
 vi.mock('@/server/settings/client-layout', () => ({
   writeClientLayoutTx: h.write('layout'),
@@ -60,9 +71,11 @@ vi.mock('@/server/settings/client-layout', () => ({
   DEFAULT_CLIENT_LAYOUT: { items: [] },
 }));
 vi.mock('@/server/settings/portal-features', () => ({
+  readPortalFeaturesTx: async () => ({ bwaView: true }),
   writePortalFeaturesTx: h.write('portalFeatures'),
 }));
 vi.mock('@/server/inbox/retention-settings', () => ({
+  readPortalInboxRetentionTx: async () => ({ messageRetentionDays: 365 }),
   writePortalInboxRetentionTx: h.write('retention'),
 }));
 vi.mock('@/server/http/ssrf-guard', () => ({
@@ -96,6 +109,16 @@ import {
   saveModulesAction,
   savePortalFeaturesAction,
 } from '../modules-actions';
+import { formRevision } from '@/server/actions/form-revision';
+
+const STORED = { stand: 'gespeichert' };
+const STORED_REVISION = formRevision(STORED);
+const SMTP_REVISION = formRevision({ smtp: null });
+const MODULES_REVISION = formRevision({ bwa: false });
+const PORTAL_REVISION = formRevision({
+  features: { bwaView: true },
+  retention: { messageRetentionDays: 365 },
+});
 
 type Entries = Array<[string, string | File]>;
 
@@ -127,23 +150,34 @@ beforeEach(() => {
     session: { user: {} },
     ctx: { tenantId: 'tenant-1', actorId: 'staff-1', actorType: 'STAFF' },
   });
-  h.readSmtpConfig.mockResolvedValue({ password: 'gespeichert' });
+  h.readKeptSmtpPasswordTx.mockResolvedValue({
+    state: 'STORED',
+    password: 'gespeichert',
+    passwordEncrypted: 'geheimtext',
+  });
 });
 
 describe('Kanzlei-Identität', () => {
   it('speichert fehlende Angaben als null, den Ländercode groß und fehlend als DE', async () => {
-    expect(await saveSellerInfoAction(null, form([['name', 'Kanzlei Muster']]))).toEqual({
-      ok: true,
-    });
+    expect(
+      await saveSellerInfoAction(
+        null,
+        form([
+          ['name', 'Kanzlei Muster'],
+          ['expectedRevision', STORED_REVISION],
+        ]),
+      ),
+    ).toEqual({ ok: true, revision: STORED_REVISION });
     expect(
       await saveSellerInfoAction(
         null,
         form([
           ['name', 'Kanzlei Muster'],
           ['countryIso', 'at'],
+          ['expectedRevision', STORED_REVISION],
         ]),
       ),
-    ).toEqual({ ok: true });
+    ).toEqual({ ok: true, revision: STORED_REVISION });
 
     expect(h.staffActionGuard).toHaveBeenCalledWith({ requireAdmin: true });
     expect(h.writes).toEqual([
@@ -229,7 +263,10 @@ describe('Kanzlei-Identität', () => {
   });
 
   it('lässt rechtliche Hinweise leer zu und meldet sonst die erste Ursache', async () => {
-    expect(await saveLegalAction(null, form([]))).toEqual({ ok: true });
+    expect(await saveLegalAction(null, form([['expectedRevision', STORED_REVISION]]))).toEqual({
+      ok: true,
+      revision: STORED_REVISION,
+    });
     expect(h.writes).toEqual([
       ['legal', [expect.anything(), { impressumUrl: '', privacyUrl: '' }]],
     ]);
@@ -284,11 +321,12 @@ describe('E-Mail-Versand', () => {
           ['secure', 'on'],
           ['from', 'kanzlei@example.de'],
           ['keepPassword', 'on'],
+          ['expectedRevision', SMTP_REVISION],
         ]),
       ),
-    ).toEqual({ ok: true });
+    ).toEqual({ ok: true, revision: SMTP_REVISION });
 
-    expect(h.readSmtpConfig).toHaveBeenCalledOnce();
+    expect(h.readKeptSmtpPasswordTx).toHaveBeenCalledOnce();
     expect(h.writes).toEqual([
       [
         'smtp',
@@ -299,10 +337,12 @@ describe('E-Mail-Versand', () => {
             port: 587,
             secure: true,
             user: '',
-            password: 'gespeichert',
+            password: '',
             from: 'kanzlei@example.de',
             replyTo: '',
           },
+          // „Beibehalten“ schreibt den vorhandenen Geheimtext unverändert weiter.
+          'geheimtext',
         ],
       ],
     ]);
@@ -330,7 +370,7 @@ describe('E-Mail-Versand', () => {
 });
 
 describe('Module, Zugriffsmodell und Portal', () => {
-  it('liest Modul-Haken `enabled.<Modul>` nur bei „on“ und setzt den PDF-Betreff-Default', async () => {
+  it('liest Modul-Haken `enabled.<Modul>` nur bei „on“', async () => {
     expect(
       await saveModulesAction(
         null,
@@ -340,9 +380,10 @@ describe('Module, Zugriffsmodell und Portal', () => {
           ['enabled.risk', '1'],
           ['poaMode', 'PDF_TEMPLATE'],
           ['invoiceMode', 'OFF'],
+          ['expectedRevision', MODULES_REVISION],
         ]),
       ),
-    ).toEqual({ ok: true });
+    ).toEqual({ ok: true, revision: MODULES_REVISION });
 
     const [[, [, cfg]]] = h.writes as [[string, [unknown, Record<string, unknown>]]];
     expect(cfg).toMatchObject({
@@ -352,10 +393,10 @@ describe('Module, Zugriffsmodell und Portal', () => {
       knowledge: false,
       subsumtionFloatingToolbarDefault: false,
       poaMode: 'PDF_TEMPLATE',
-      poaPdfTemplate: { subject: 'Vollmacht zur Unterzeichnung', bodyMd: '' },
       invoiceMode: 'OFF',
-      invoicePdfTemplate: null,
     });
+    // Mailtexte stehen allein in der Vorlagenverwaltung.
+    expect(Object.keys(cfg).filter((key) => key.endsWith('PdfTemplate'))).toEqual([]);
     expect(h.revalidated).toEqual([['/staff/admin/settings'], ['/staff', 'layout']]);
   });
 
@@ -372,7 +413,15 @@ describe('Module, Zugriffsmodell und Portal', () => {
   });
 
   it('nimmt eine fehlende Aufbewahrungsdauer als 365 Tage, lehnt eine leere ab', async () => {
-    expect(await savePortalFeaturesAction(null, form([['bwaView', 'on']]))).toEqual({ ok: true });
+    expect(
+      await savePortalFeaturesAction(
+        null,
+        form([
+          ['bwaView', 'on'],
+          ['expectedRevision', PORTAL_REVISION],
+        ]),
+      ),
+    ).toEqual({ ok: true, revision: PORTAL_REVISION });
     expect(h.writes[0]).toEqual([
       'retention',
       ['tenant-1', 'staff-1', { messageRetentionDays: 365, organizationallyDocumented: false }],
@@ -390,6 +439,22 @@ describe('Module, Zugriffsmodell und Portal', () => {
       errorCode: 'VALIDATION_ERROR',
       fieldErrors: { retentionDocumented: [expect.any(String)] },
     });
+  });
+
+  it('speichert Module und Portalschalter nicht ohne den Stand des Formulars', async () => {
+    const modes: Entries = [
+      ['poaMode', 'OFF'],
+      ['invoiceMode', 'OFF'],
+    ];
+    for (const result of [
+      await saveModulesAction(null, form(modes)),
+      await saveModulesAction(null, form([...modes, ['expectedRevision', PORTAL_REVISION]])),
+      await savePortalFeaturesAction(null, form([['bwaView', 'on']])),
+    ]) {
+      expect(result).toMatchObject({ ok: false, errorCode: 'CONFLICT' });
+    }
+    expect(h.writes).toEqual([]);
+    expect(h.audits).toEqual([]);
   });
 
   it('gibt die Ablehnung des Gates unverändert zurück', async () => {

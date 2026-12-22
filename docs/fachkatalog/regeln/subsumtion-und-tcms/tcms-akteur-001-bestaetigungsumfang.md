@@ -48,6 +48,7 @@ code_refs:
   - apps/web/src/server/tcms/seite.ts
   - apps/web/src/server/tcms/aktion.ts
   - apps/web/src/server/tcms/personen.ts
+  - apps/web/src/server/tcms/kanzlei-personen.ts
   - apps/web/src/server/tcms/namen.ts
   - apps/web/src/server/tcms/mandant.ts
   - apps/web/src/server/tcms/feststellungen/personen.ts
@@ -86,6 +87,7 @@ test_refs:
   - apps/web/src/server/tcms/feststellungen/__tests__/personen.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/tcms/feststellungen/__tests__/actions.test.ts
   - apps/web/src/server/tcms/programm/__tests__/zustaendigkeit-db.test.ts
+  - apps/web/src/server/tcms/__tests__/bereich-d-db.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/tcms/einrichtung/__tests__/aktionen.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/tcms/profil/__tests__/aktionen.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/tcms/beschreibung/__tests__/aktionen.test.ts
@@ -205,6 +207,11 @@ wenn dessen `akteure` im Register des Vertrags die Art der Fläche nennen
 (Kanzlei: `KANZLEI`, Portal: `MANDANT`). Die Web-App bestätigt nur Personen
 (KANZLEI, MANDANT); den Systemakteur bildet allein der Zustell-Worker
 (MAIL-OUTBOX-001).
+Wer als zuständige Berufsträgerin oder Hauptbearbeitung angezeigt oder
+vorbelegt wird (Einrichtung, Profil, Beschreibung, Triage, Portal), bestimmt
+allein `zustaendigePersonenTx` (`server/tcms/kanzlei-personen.ts`): die älteste
+Zuordnung einer aktiven Person, bei Berufsträgern nur mit aktueller
+Berufsträgereigenschaft und Rolle wie bei `bt`.
 Personen aus Formularen prüft `server/tcms/personen.ts`, Namen in Antworten
 löst `server/tcms/namen.ts` nur im Tenant bzw. beim Mandanten auf. Name,
 Rechtsform und DATEV-Nummer des Mandantenankers stammen aus
@@ -255,7 +262,9 @@ dieselben Helfer.
 `seite.test.ts` belegt Reihenfolge und Bindung der Seiten-Helfer,
 `aktion.test.ts` die der Aktions-Helfer, `zustand.test.ts` die festen
 Meldungen bei Verweigerung. `namen-personen-db.test.ts` prüft gegen
-PostgreSQL Namensauflösung und Personenprüfung, `akteur-db.test.ts` die
+PostgreSQL Namensauflösung und Personenprüfung, `zustaendigkeit-db.test.ts`
+dieselbe zuständige Person in Einrichtung, Triage und Portal, auch nach dem
+Entzug der Berufsträgereigenschaft, `akteur-db.test.ts` die
 Akteursabbildung selbst. `client-page-authz.test.ts` erzwingt den
 Zugriffs-Guard als ersten Aufruf auch im Tax-CMS-Helfer. `actions.test.ts`
 belegt, dass die Aktionen den gebundenen Mandanten statt Formularwerten

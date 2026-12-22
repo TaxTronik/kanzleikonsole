@@ -23,6 +23,8 @@ const h = vi.hoisted(() => {
     $queryRaw: vi.fn(),
     powerOfAttorney: { findMany: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn() },
     staffUser: { findMany: vi.fn() },
+    // Vollmachtenmodus der Kanzlei (tenant_setting `modules`)
+    tenantSetting: { findUnique: vi.fn() },
   };
   const withSystemContext = vi.fn(async (_tenantId: string, fn: (t: unknown) => Promise<unknown>) =>
     fn(tx),
@@ -79,8 +81,8 @@ interface PoaResult {
   expired: number;
 }
 
-function run(): Promise<PoaResult> {
-  return processors.get('poa-expiry-check')!({ data: { tenantId: TENANT } }) as Promise<PoaResult>;
+function run(data: { tenantId?: string } = { tenantId: TENANT }): Promise<PoaResult> {
+  return processors.get('poa-expiry-check')!({ data }) as Promise<PoaResult>;
 }
 
 function poa(validUntil: Date, overrides: Record<string, unknown> = {}) {
@@ -251,6 +253,39 @@ describe('RF-8: Ablauf — Statuswechsel + Audit-Record in einer Tx', () => {
 
     expect(h.record).not.toHaveBeenCalled();
     expect(h.upsertNotification).not.toHaveBeenCalled();
+  });
+});
+
+describe('Fehler einer Vollmacht oder eines Tenants', () => {
+  it('hält die übrigen nicht auf, der Lauf scheitert danach', async () => {
+    const expired = new Date('2026-06-08T00:00:00.000Z');
+    h.prismaOwner.tenant.findMany.mockResolvedValue([
+      { id: 'tenant-a' },
+      { id: 'tenant-b' },
+      { id: 'tenant-c' },
+    ]);
+    h.tx.powerOfAttorney.findMany
+      .mockResolvedValueOnce([{ id: 'poa-defekt' }, { id: 'poa-a' }])
+      .mockRejectedValueOnce(new Error('statement timeout'))
+      .mockResolvedValueOnce([{ id: 'poa-c' }]);
+    h.tx.powerOfAttorney.findFirst.mockImplementation(async (args) =>
+      poa(expired, { id: args.where.id }),
+    );
+    h.record.mockRejectedValueOnce(new Error('audit chain locked'));
+
+    await expect(run({})).rejects.toThrow(
+      'poa-expiry-check: 2 von 3 Tenants fehlgeschlagen (tenant-a: audit chain locked; tenant-b: statement timeout)',
+    );
+
+    expect(h.record.mock.calls.map((call) => call[1].resourceId)).toEqual([
+      'poa-defekt',
+      'poa-a',
+      'poa-c',
+    ]);
+    expect(h.upsertNotification.mock.calls.map((call) => call[1].resourceId)).toEqual([
+      'poa-a',
+      'poa-c',
+    ]);
   });
 });
 

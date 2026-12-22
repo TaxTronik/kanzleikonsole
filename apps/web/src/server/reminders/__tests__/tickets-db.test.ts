@@ -285,6 +285,35 @@ if (!enabled && process.env['CI'] === 'true') {
     }
   });
 
+  it('sorts urgent tickets first, even against an earlier due date', async () => {
+    const fixture = [
+      { subject: 'Rangfolge normal früh', priority: 'NORMAL' as const, due: '2026-08-01' },
+      { subject: 'Rangfolge dringend spät', priority: 'URGENT' as const, due: '2026-12-31' },
+      { subject: 'Rangfolge normal spät', priority: 'NORMAL' as const, due: '2026-09-10' },
+      { subject: 'Rangfolge hoch mittel', priority: 'HIGH' as const, due: '2026-09-01' },
+    ];
+    await db.prismaOwner.clientReminder.createMany({
+      data: fixture.map(({ subject, priority, due }) => ({
+        tenantId,
+        subject,
+        priority,
+        createdByStaff: employeeId,
+        dueDate: new Date(due),
+      })),
+    });
+    const { rows } = await queries.loadReminderOverview(ctx(), session, {
+      scope: 'vonmir',
+      status: 'open',
+      q: 'Rangfolge',
+    });
+    expect(rows.map((row) => row.subject)).toEqual([
+      'Rangfolge dringend spät',
+      'Rangfolge hoch mittel',
+      'Rangfolge normal früh',
+      'Rangfolge normal spät',
+    ]);
+  });
+
   it('keeps the newest comment and every older page reachable after archiving', async () => {
     const base = Date.parse('2026-09-01T12:00:00.000Z');
     await db.prismaOwner.clientReminderNote.createMany({

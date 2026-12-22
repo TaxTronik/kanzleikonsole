@@ -30,7 +30,12 @@ const mocks = vi.hoisted(() => {
   };
 });
 
-vi.mock('bcryptjs', () => ({ compare: mocks.compare, hash: mocks.hash }));
+// Hash und Vergleich laufen im Worker-Thread-Pool; die Fehlerklassen bleiben echt.
+vi.mock('@/server/auth/password-hash-pool', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/server/auth/password-hash-pool')>()),
+  comparePasswordHash: mocks.compare,
+  hashPassword: mocks.hash,
+}));
 vi.mock('@taxtronik/config', () => ({ env: { AUTH_SECRET: 'test-auth-secret' } }));
 vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidatePath }));
 vi.mock('@taxtronik/db', () => ({
@@ -91,6 +96,13 @@ import {
   setRolesAction,
   setProfessionalProfileAction,
 } from '../actions';
+import { formRevision } from '@/server/actions/form-revision';
+import { professionalProfileState } from '@/server/actions/record-states';
+import { PasswordHashPoolSaturatedError } from '@/server/auth/password-hash-pool';
+
+const PROFIL_STAND = formRevision(
+  professionalProfileState({ isProfessional: true, datevAdvisorNumber: '00123' }),
+);
 
 function guardFor(roles: string[], staffId = ADMIN_ID) {
   return {
@@ -165,6 +177,7 @@ describe('ACCESS-STAFF-PERMISSION-001 / GWG-RISK-REVIEW-001: professional profil
     const tx = transaction();
     const result = await setProfessionalProfileAction({
       userId: USER_ID,
+      expectedRevision: PROFIL_STAND,
       isProfessional: true,
       datevAdvisorNumber: ' 00123 ',
     });
@@ -195,6 +208,7 @@ describe('ACCESS-STAFF-PERMISSION-001 / GWG-RISK-REVIEW-001: professional profil
     const tx = transaction();
     const result = await setProfessionalProfileAction({
       userId: USER_ID,
+      expectedRevision: PROFIL_STAND,
       isProfessional: false,
       datevAdvisorNumber: '',
     });
@@ -217,10 +231,12 @@ describe('ACCESS-STAFF-PERMISSION-001 / GWG-RISK-REVIEW-001: professional profil
     tx.staffUser.updateMany.mockResolvedValueOnce({ count: 0 });
     const result = await setProfessionalProfileAction({
       userId: USER_ID,
+      expectedRevision: PROFIL_STAND,
       isProfessional: true,
       datevAdvisorNumber: '44',
     });
     expect(result.ok).toBe(false);
+    expect(tx.staffUser.updateMany).toHaveBeenCalledOnce();
     expect(mocks.evidenceRecord).not.toHaveBeenCalled();
   });
   it('keeps partner restrictions on management of admin accounts', async () => {
@@ -258,6 +274,32 @@ describe('resetPasswordAction', () => {
     expect(result).toEqual({ ok: false, error: 'Nur ADMIN/PARTNER.' });
     expect(mocks.hash).not.toHaveBeenCalled();
     expect(mocks.withTenantContext).not.toHaveBeenCalled();
+  });
+
+  it('meldet einen ausgelasteten Passwort-Pool und ändert nichts', async () => {
+    const tx = {
+      staffUser: {
+        findUnique: vi.fn().mockResolvedValue({ id: USER_ID, roles: [{ role: 'EMPLOYEE' }] }),
+        updateMany: vi.fn(),
+      },
+    };
+    mocks.withTenantContext.mockImplementation(
+      async (_ctx: unknown, fn: (transaction: typeof tx) => unknown) => fn(tx),
+    );
+    mocks.hash.mockRejectedValueOnce(new PasswordHashPoolSaturatedError());
+
+    await expect(
+      resetPasswordAction({
+        userId: USER_ID,
+        password: 'Neues-Passwort-2026!',
+        confirmPassword: 'Neues-Passwort-2026!',
+      }),
+    ).resolves.toEqual({
+      ok: false,
+      error: 'Die Passwortprüfung ist ausgelastet. Bitte gleich erneut versuchen.',
+    });
+    expect(tx.staffUser.updateMany).not.toHaveBeenCalled();
+    expect(mocks.revokeStaffHardwareCredentialsForSecurityReset).not.toHaveBeenCalled();
   });
 
   it('setzt das Passwort ohne Geheimnisse im Audit und widerruft alle Sitzungen', async () => {
@@ -1115,6 +1157,7 @@ describe('ADMIN-Rollenhierarchie', () => {
     tx.staffRole.findMany.mockResolvedValueOnce([{ role: 'EMPLOYEE' }]);
     const grantResult = await setRolesAction({
       userId: USER_ID,
+      expectedRevision: formRevision(['EMPLOYEE']),
       roles: ['EMPLOYEE', 'ADMIN'],
     });
     expect(grantResult).toEqual({
@@ -1123,7 +1166,11 @@ describe('ADMIN-Rollenhierarchie', () => {
     });
 
     tx.staffRole.findMany.mockResolvedValueOnce([{ role: 'EMPLOYEE' }, { role: 'ADMIN' }]);
-    const removeResult = await setRolesAction({ userId: USER_ID, roles: ['EMPLOYEE'] });
+    const removeResult = await setRolesAction({
+      userId: USER_ID,
+      expectedRevision: formRevision(['ADMIN', 'EMPLOYEE']),
+      roles: ['EMPLOYEE'],
+    });
     expect(removeResult).toEqual({
       ok: false,
       error: 'Die ADMIN-Rolle kann nur durch einen ADMIN verwaltet werden.',
@@ -1150,7 +1197,11 @@ describe('ADMIN-Rollenhierarchie', () => {
       async (_ctx: unknown, fn: (transaction: typeof tx) => unknown) => fn(tx),
     );
 
-    const result = await setRolesAction({ userId: USER_ID, roles: ['EMPLOYEE'] });
+    const result = await setRolesAction({
+      userId: USER_ID,
+      expectedRevision: formRevision(['ADMIN', 'EMPLOYEE']),
+      roles: ['EMPLOYEE'],
+    });
 
     expect(result).toEqual({
       ok: false,
@@ -1174,7 +1225,11 @@ describe('ADMIN-Rollenhierarchie', () => {
       async (_ctx: unknown, fn: (transaction: typeof tx) => unknown) => fn(tx),
     );
 
-    const result = await setRolesAction({ userId: USER_ID, roles: ['EMPLOYEE'] });
+    const result = await setRolesAction({
+      userId: USER_ID,
+      expectedRevision: formRevision(['EMPLOYEE', 'PARTNER']),
+      roles: ['EMPLOYEE'],
+    });
 
     expect(result).toEqual({
       ok: false,
@@ -1298,6 +1353,8 @@ describe('E18: Kontoaktionen der Benutzerverwaltung weisen Prüferkonten ab', ()
         }),
         update: vi.fn().mockResolvedValue({}),
       },
+      // Keine zugewiesene Mandantenpost (Freigabe: staff-assignment-db.test.ts).
+      $queryRaw: vi.fn().mockResolvedValue([]),
     });
     expect(await setActiveAction({ userId: USER_ID, active: false })).toEqual({ ok: true });
     expect(tx.staffUser.update).toHaveBeenCalledWith({

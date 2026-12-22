@@ -14,10 +14,10 @@
 // =============================================================================
 
 import type { Prisma } from '@prisma/client';
+import { isUuid } from './uuid';
 
 type Tx = Prisma.TransactionClient;
 
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 
 export interface ElsterPrivacyBinding {
@@ -34,8 +34,8 @@ export interface ElsterPrivacyAcknowledgementRow {
 
 function assertBinding(binding: ElsterPrivacyBinding): void {
   if (
-    !UUID_PATTERN.test(binding.tenantId) ||
-    !UUID_PATTERN.test(binding.staffUserId) ||
+    !isUuid(binding.tenantId) ||
+    !isUuid(binding.staffUserId) ||
     !SHA256_PATTERN.test(binding.noticeSha256)
   ) {
     throw new TypeError('Ungültige Bindung einer ELSTER-Kenntnisnahme.');

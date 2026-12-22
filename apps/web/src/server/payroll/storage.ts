@@ -12,6 +12,7 @@ import {
 import { payrollTx, type PayrollSurface } from './service';
 import { requireGuestHash, guestRead, withPayrollCapability } from './capability';
 import { ActionError } from '@/server/actions/action-error';
+import { StorageUnavailableError } from '@/server/storage/storage-failure';
 import type { PayrollIntake } from '@prisma/client';
 export type PayrollFile = {
   id: string;
@@ -61,11 +62,11 @@ function fromGuest(raw: unknown): PayrollFile {
     sizeBytes: BigInt(a.size_bytes),
   };
 }
-export async function getPayrollFile(
+async function findPayrollFile(
   surface: PayrollSurface | 'employee',
   id: string,
   intakeId?: string,
-): Promise<PayrollFile> {
+): Promise<PayrollFile | null> {
   if (surface === 'employee') {
     const hash = await requireGuestHash();
     const result = await withPayrollCapability(
@@ -76,22 +77,36 @@ export async function getPayrollFile(
           >`SELECT app.payroll_guest_attachment(${hash},${id}::uuid) AS data`
         )[0]?.data,
     );
-    if (!result) throw new ActionError('Anlage nicht verfügbar.');
-    return fromGuest(result);
+    return result ? fromGuest(result) : null;
   }
   if (!intakeId) throw new ActionError('Vorgang fehlt.');
-  return payrollTx(surface, intakeId, async (tx, item) => {
-    const a = await tx.payrollAttachment.findFirst({ where: { id, intakeId: item.id } });
-    if (!a) throw new ActionError('Anlage nicht verfügbar.');
-    return a;
-  });
+  return payrollTx(surface, intakeId, (tx, item) =>
+    tx.payrollAttachment.findFirst({ where: { id, intakeId: item.id } }),
+  );
 }
+export async function getPayrollFile(
+  surface: PayrollSurface | 'employee',
+  id: string,
+  intakeId?: string,
+): Promise<PayrollFile> {
+  const file = await findPayrollFile(surface, id, intakeId);
+  if (!file) throw new ActionError('Anlage nicht verfügbar.');
+  return file;
+}
+/** Abbruch nach dem Journaleintrag. Fachliche Gründe nennt die Meldung, technische das Log. */
 export class PayrollUploadError extends Error {
-  constructor(readonly pendingId: string) {
+  constructor(
+    readonly pendingId: string,
+    cause: unknown,
+  ) {
     super(
-      'Upload gespeichert, aber noch nicht abgeschlossen. Dieselbe Datei mit dieser Upload-ID erneut versuchen: ' +
-        pendingId,
+      cause instanceof ActionError
+        ? cause.message
+        : 'Upload gespeichert, aber noch nicht abgeschlossen. Dieselbe Datei mit dieser Upload-ID erneut versuchen: ' +
+            pendingId,
+      { cause },
     );
+    this.name = 'PayrollUploadError';
   }
 }
 
@@ -117,7 +132,12 @@ function assertPayrollArtifactInput(input: PersistPayrollFileInput): void {
 }
 
 async function resumedPayrollUpload(input: PersistPayrollFileInput): Promise<PendingPayrollUpload> {
-  const row = await getPayrollFile(input.surface, input.resumeId!, input.intakeId);
+  const row = await findPayrollFile(input.surface, input.resumeId!, input.intakeId);
+  // Ein noch offenes Formular kennt die Kennung eines inzwischen verworfenen Uploads.
+  if (!row)
+    throw new ActionError(
+      'Der begonnene Upload wurde verworfen. Bitte die Datei erneut hochladen.',
+    );
   return {
     row,
     prepared: {
@@ -253,6 +273,9 @@ function assertStaffPayrollFinalizationAllowed(
       throw new ActionError('Upload nicht mehr für diesen Stand zulässig.');
     return;
   }
+  // Eine begonnene Kanzleianlage darf den eingereichten Vorgang noch erreichen;
+  // sie hielte sonst die Kanzleiprüfung dauerhaft auf.
+  if (input.surface === 'staff' && item.status === 'SUBMITTED') return;
   if (
     !['DRAFT', 'RETURNED'].includes(item.status) ||
     item.expiresAt <= new Date() ||
@@ -264,7 +287,7 @@ function assertStaffPayrollFinalizationAllowed(
 async function finishPayrollUpload(
   input: PersistPayrollFileInput,
   row: PayrollFile,
-  storageVersionId: string,
+  storageVersionId: string | null,
 ): Promise<void> {
   if (input.surface === 'employee') {
     const hash = await requireGuestHash();
@@ -273,10 +296,10 @@ async function finishPayrollUpload(
         (
           await tx.$queryRaw<
             Array<{ done: boolean }>
-          >`SELECT app.payroll_guest_upload_finish(${hash},${row.id}::uuid,${storageVersionId}) AS done`
+          >`SELECT app.payroll_guest_upload_finish(${hash},${row.id}::uuid,${storageVersionId}::text) AS done`
         )[0]?.done,
     );
-    if (!done) throw new Error('Finalize denied');
+    if (!done) throw new ActionError('Upload nicht mehr für diesen Stand zulässig.');
     return;
   }
   await payrollTx(input.surface, input.intakeId, async (tx, item) => {
@@ -307,7 +330,8 @@ async function commitPayrollUpload(
       prepared: pending.prepared,
       fileData: pending.bytes ?? (await input.bytes()),
     }));
-  if (!commit.storageVersionId) throw new Error('Missing storage version');
+  // Der Bucket `general` führt keine Objektversionen; Speicherort, Größe und
+  // SHA-256 binden die Datei auch ohne Versionskennung.
   await finishPayrollUpload(input, pending.row, commit.storageVersionId);
   return { ...pending.row, status: 'COMPLETE', storageVersionId: commit.storageVersionId };
 }
@@ -320,21 +344,21 @@ export async function persistPayrollFile(input: PersistPayrollFileInput): Promis
   if (pending.row.status === 'COMPLETE') return pending.row;
   try {
     return await commitPayrollUpload(input, pending);
-  } catch {
-    throw new PayrollUploadError(pending.row.id);
+  } catch (error) {
+    throw new PayrollUploadError(pending.row.id, error);
   }
 }
 /** R-05: gebundene Fassung über den gemeinsamen, immer prüfenden Leseweg. */
 export async function payrollFileBytes(row: PayrollFile): Promise<Buffer<ArrayBuffer>> {
-  if (row.status !== 'COMPLETE' || !row.storageVersionId)
-    throw new ActionError('Anlage noch nicht verfügbar.');
+  if (row.status !== 'COMPLETE') throw new ActionError('Anlage noch nicht verfügbar.');
   try {
     return await fetchVerifiedObjectBytes(
       { bucket: row.storageBucket, key: row.storageKey, versionId: row.storageVersionId },
       { sizeBytes: row.sizeBytes, sha256: row.sha256 },
     );
   } catch (error) {
-    if (!(error instanceof StoredObjectError)) throw error;
+    if (!(error instanceof StoredObjectError))
+      throw new StorageUnavailableError(error, { component: 'payroll-file', attachmentId: row.id });
     if (error.reason === 'MISSING_BODY') throw new ActionError('Datei nicht verfügbar.');
     if (error.reason === 'TOO_LARGE') throw new ActionError('Datei zu groß.');
     throw new ActionError('Dateiintegrität konnte nicht bestätigt werden.');

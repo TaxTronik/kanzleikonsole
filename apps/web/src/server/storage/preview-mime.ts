@@ -12,6 +12,13 @@
 // =============================================================================
 
 import { sanitizeFilenameForHeader } from '@taxtronik/storage';
+import { filenameWithExtension } from '@/lib/document-file-name';
+import { deliveredPreviewKind } from '@/components/document-preview-kind';
+
+export { filenameWithExtension };
+
+/** Längengrenze aus sanitizeFilenameForHeader (@taxtronik/storage). */
+const MAX_HEADER_FILE_NAME = 200;
 
 // Bewusst NICHT enthalten:
 //  - text/html, application/xhtml+xml — würden gerendert werden
@@ -26,30 +33,8 @@ const INLINE_MIME_WHITELIST = new Set<string>([
   'text/plain',
 ]);
 
-// MIME → Dateiendung. Beim Upload strippt das Formular die Endung aus dem
-// Titel (Titel ist ein Anzeigename), und der Storage-Key endet generisch auf
-// `.bin`. Ohne Rückableitung lädt der Browser die Datei ohne Endung herunter
-// und Windows/macOS wissen nicht, womit sie zu öffnen ist. Darum aus der
-// MIME die kanonische Endung ergänzen.
-const MIME_TO_EXT: Readonly<Record<string, string>> = {
-  'application/pdf': 'pdf',
-  'image/png': 'png',
-  'image/jpeg': 'jpg',
-  'image/gif': 'gif',
-  'image/webp': 'webp',
-  'image/tiff': 'tiff',
-  'text/plain': 'txt',
-  'text/csv': 'csv',
-  'application/xml': 'xml',
-  'application/json': 'json',
-  'application/zip': 'zip',
-  'application/msword': 'doc',
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
-  'application/vnd.ms-excel': 'xls',
-  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
-  'application/vnd.ms-powerpoint': 'ppt',
-  'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx',
-};
+/** Der Typ sagt nichts über den Inhalt; dann dürfen Titel und Herkunft entscheiden. */
+const UNTYPED = new Set<string | null>([null, 'application/octet-stream', 'binary/octet-stream']);
 
 function normalizedMimeType(
   mimeType: string | null | undefined,
@@ -65,29 +50,10 @@ function normalizedMimeType(
   ) {
     return 'application/pdf';
   }
-  if (
-    (normalized === null ||
-      normalized === 'application/octet-stream' ||
-      normalized === 'binary/octet-stream') &&
-    fileName?.trim().toLowerCase().endsWith('.pdf')
-  ) {
+  if (UNTYPED.has(normalized) && fileName?.trim().toLowerCase().endsWith('.pdf')) {
     return 'application/pdf';
   }
   return normalized;
-}
-
-/**
- * Stellt sicher, dass `name` eine zur `mimeType` passende Endung trägt.
- * Hat der Name bereits die korrekte Endung (case-insensitive), bleibt er
- * unverändert. Unbekannte MIME → Name unverändert (kein erratenes `.bin`).
- */
-export function filenameWithExtension(name: string, mimeType: string | null | undefined): string {
-  const base = name.trim() || 'download';
-  const normalized = normalizedMimeType(mimeType, base);
-  const ext = normalized ? MIME_TO_EXT[normalized] : undefined;
-  if (!ext) return base;
-  if (base.toLowerCase().endsWith(`.${ext}`)) return base;
-  return `${base}.${ext}`;
 }
 
 export function isInlineSafeMime(
@@ -115,8 +81,59 @@ export function effectiveDocumentMime(input: {
   classification?: string | null;
   isPoaDocument?: boolean | null;
 }): string {
-  if (isLikelyPoaPdf(input)) return 'application/pdf';
+  // Nur wo der Typ fehlt: Eine neue Fassung als Word-Datei oder Scan ist kein PDF.
+  if (UNTYPED.has(normalizedMimeType(input.mimeType)) && isLikelyPoaPdf(input)) {
+    return 'application/pdf';
+  }
   return previewContentType(input.mimeType ?? '', input.title);
+}
+
+/**
+ * Typ, aus dem der Dateiname seine Endung erhält. Ausgeliefert wird alles
+ * außerhalb der Inline-Whitelist als `application/octet-stream`; die Endung
+ * richtet sich dann nach dem gespeicherten Typ, sonst verlören Office-, CSV-,
+ * ZIP- und TIFF-Dateien sie. Vollmachten ohne gespeicherten Typ gelten als PDF.
+ */
+export function downloadNameMime(input: {
+  mimeType: string | null | undefined;
+  title?: string | null;
+  classification?: string | null;
+  isPoaDocument?: boolean | null;
+}): string | null {
+  const delivered = effectiveDocumentMime(input);
+  return delivered === 'application/octet-stream' ? (input.mimeType ?? null) : delivered;
+}
+
+/**
+ * Ob der Vorschaudialog die Datei darstellt; er wählt nach ausgeliefertem,
+ * ersatzweise nach gespeichertem Typ. Ohne Darstellung bleibt nur der Download.
+ */
+export function hasInlinePreview(input: {
+  mimeType: string;
+  title: string;
+  classification?: string | null;
+}): boolean {
+  return deliveredPreviewKind(effectiveDocumentMime(input), input.mimeType, input.title) !== null;
+}
+
+/** Sichere Fassung des Dateinamens; der Sanitizer kürzt lange Titel, die Endung bleibt. */
+function headerFileName(fileName: string, mimeType: string | null | undefined): string {
+  const complete = filenameWithExtension(fileName, mimeType);
+  const safe = sanitizeFilenameForHeader(complete);
+  const extension = /\.[a-z0-9]{1,8}$/i.exec(complete)?.[0];
+  if (!extension || safe.endsWith(extension)) return safe;
+  return `${safe.slice(0, MAX_HEADER_FILE_NAME - extension.length)}${extension}`;
+}
+
+/**
+ * Header für einen Download, dessen Inhalt nicht im Browser gerendert werden darf.
+ * `fileName` erhält die Endung zum gespeicherten Typ.
+ */
+export function attachmentDisposition(
+  fileName: string,
+  mimeType: string | null | undefined,
+): string {
+  return `attachment; filename="${headerFileName(fileName, mimeType)}"`;
 }
 
 /**
@@ -128,7 +145,7 @@ export function previewDisposition(mimeType: string, fileName: string): string {
   // N6: identische Sanitizer-Whitelist wie storage/service.ts
   // (sanitizeFilenameForHeader) — vorher strippte preview-mime nur \r\n",
   // service strippte zusätzlich Backslash + Control-Chars. Jetzt eine Quelle.
-  const safeName = sanitizeFilenameForHeader(filenameWithExtension(fileName, mimeType));
+  const safeName = headerFileName(fileName, mimeType);
   const mode = isInlineSafeMime(mimeType, fileName) ? 'inline' : 'attachment';
   return `${mode}; filename="${safeName}"`;
 }

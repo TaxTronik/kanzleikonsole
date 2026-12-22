@@ -7,25 +7,41 @@
 import { z } from 'zod';
 import { EXPANSION_MODULES } from '@/lib/expansion-modules';
 import { revalidatePath } from 'next/cache';
-import { withTenantContext } from '@taxtronik/db';
+import { withTenantContext, type TxClient } from '@taxtronik/db';
 import { staffAction, type ActionResult } from '@/server/actions/staff-action';
+import { assertFormRevision, formRevision } from '@/server/actions/form-revision';
 import { audit } from '@/server/actions/audit';
-import { formDefault, formFlag, parseFormData } from '@/server/actions/form-data';
+import { formFlag, parseFormData } from '@/server/actions/form-data';
+import { lockTenantSettingFormTx } from '@/server/settings/form-lock';
 import {
+  readModulesTx,
   writeModulesTx,
   type BooleanModuleKey,
   type ModuleConfig,
 } from '@/server/settings/modules';
 import { writeAccessPolicyTx, type ClientAccessMode } from '@/server/settings/access-policy';
 import {
+  readClientLayoutTx,
   writeClientLayoutTx,
   ALL_CLIENT_BLOCKS,
   DEFAULT_CLIENT_LAYOUT,
   type ClientBlockKey,
   type ClientGridItem,
 } from '@/server/settings/client-layout';
-import { writePortalFeaturesTx, type PortalFeatures } from '@/server/settings/portal-features';
-import { writePortalInboxRetentionTx } from '@/server/inbox/retention-settings';
+import {
+  readPortalFeaturesTx,
+  writePortalFeaturesTx,
+  type PortalFeatures,
+} from '@/server/settings/portal-features';
+import {
+  readPortalInboxRetentionTx,
+  writePortalInboxRetentionTx,
+} from '@/server/inbox/retention-settings';
+
+// Modul- und Portalschalter sowie das Cockpit-Layout ersetzen immer den ganzen Satz
+// (ACCESS-CLIENT-MODE-001: auch die Freigaben für Mandanten). Ohne Vergleich schaltete
+// ein länger offenes Formular zurück, was eine andere Person inzwischen geändert hat.
+type SettingsResult = ActionResult & { revision?: string };
 
 // ----------------------------------------------------------------------------
 // Module + Vollmachten-Modus
@@ -54,25 +70,22 @@ const MODULE_FLAGS = [
 type ModuleFlag = (typeof MODULE_FLAGS)[number];
 
 // Formularfelder heißen wie im Formular: Modul-Haken `enabled.<Modul>` (an nur
-// bei „on“), PDF-Vorlagentexte fehlend → '' (R-12).
+// bei „on“).
 const ModulesSchema = z.object({
+  expectedRevision: z.string().optional().nullable(),
   ...(Object.fromEntries(MODULE_FLAGS.map((key) => [`enabled.${key}`, formFlag()])) as Record<
     `enabled.${ModuleFlag}`,
     ReturnType<typeof formFlag<z.ZodBoolean>>
   >),
   subsumtionFloatingToolbarDefault: formFlag(),
   poaMode: z.enum(['OFF', 'MARKDOWN_OTP', 'PDF_TEMPLATE']),
-  poaPdfSubject: formDefault('', z.string().max(200).optional()),
-  poaPdfBodyMd: formDefault('', z.string().max(5000).optional()),
   invoiceMode: z.enum(['OFF', 'IN_APP', 'EXTERNAL']),
-  invoicePdfSubject: formDefault('', z.string().max(200).optional()),
-  invoicePdfBodyMd: formDefault('', z.string().max(5000).optional()),
 });
 
 export async function saveModulesAction(
-  _prev: ActionResult | null,
+  _prev: SettingsResult | null,
   formData: FormData,
-): Promise<ActionResult> {
+): Promise<SettingsResult> {
   return staffAction({
     guard: { requireAdmin: true },
     run: async (g) => {
@@ -119,24 +132,16 @@ export async function saveModulesAction(
         fibu: enabled('fibu'),
         subsumtionFloatingToolbarDefault: parsed.data.subsumtionFloatingToolbarDefault,
         poaMode: parsed.data.poaMode,
-        poaPdfTemplate:
-          parsed.data.poaMode === 'PDF_TEMPLATE'
-            ? {
-                subject: (parsed.data.poaPdfSubject ?? '').trim() || 'Vollmacht zur Unterzeichnung',
-                bodyMd: (parsed.data.poaPdfBodyMd ?? '').trim(),
-              }
-            : null,
         invoiceMode: parsed.data.invoiceMode,
-        invoicePdfTemplate:
-          parsed.data.invoiceMode === 'EXTERNAL'
-            ? {
-                subject: (parsed.data.invoicePdfSubject ?? '').trim() || 'Ihre Rechnung',
-                bodyMd: (parsed.data.invoicePdfBodyMd ?? '').trim(),
-              }
-            : null,
       };
 
-      await withTenantContext(ctx, async (tx) => {
+      const revision = await withTenantContext(ctx, async (tx) => {
+        await lockTenantSettingFormTx(tx, ctx.tenantId, 'modules');
+        assertFormRevision(
+          parsed.data.expectedRevision,
+          await readModulesTx(tx, ctx.tenantId),
+          'Die Modul-Einstellungen',
+        );
         await writeModulesTx(tx, ctx, cfg);
         await audit(tx, g, {
           action: 'tenant.settings.modules.update',
@@ -144,10 +149,12 @@ export async function saveModulesAction(
           resourceId: 'modules',
           after: cfg,
         });
+        return formRevision(await readModulesTx(tx, ctx.tenantId));
       });
 
       revalidatePath('/staff/admin/settings');
       revalidatePath('/staff', 'layout');
+      return { revision };
     },
   });
 }
@@ -208,11 +215,13 @@ const ClientLayoutSchema = z.object({
     )
     .min(1)
     .max(20),
+  expectedRevision: z.string(),
 });
 
 export async function saveClientLayoutAction(input: {
   items: ClientGridItem[];
-}): Promise<ActionResult> {
+  expectedRevision: string;
+}): Promise<SettingsResult> {
   return staffAction({
     guard: { requireAdmin: true },
     run: async (g) => {
@@ -220,17 +229,25 @@ export async function saveClientLayoutAction(input: {
       if (!parsed.success) return { ok: false, error: 'Validierungsfehler.' };
 
       const { ctx } = g;
-      await withTenantContext(ctx, async (tx) => {
-        await writeClientLayoutTx(tx, ctx, { items: parsed.data.items });
+      const revision = await withTenantContext(ctx, async (tx) => {
+        await lockTenantSettingFormTx(tx, ctx.tenantId, 'client-layout');
+        assertFormRevision(
+          parsed.data.expectedRevision,
+          await readClientLayoutTx(tx, ctx.tenantId),
+          'Die Cockpit-Blöcke',
+        );
+        const stored = await writeClientLayoutTx(tx, ctx, { items: parsed.data.items });
         await audit(tx, g, {
           action: 'tenant.settings.client_layout.update',
           resourceType: 'tenant_setting',
           resourceId: 'client_detail.layout',
-          after: { itemCount: parsed.data.items.length },
+          after: { itemCount: stored.items.length, hidden: stored.hidden },
         });
+        return formRevision(await readClientLayoutTx(tx, ctx.tenantId));
       });
       revalidatePath('/staff/admin/settings/modules');
       revalidatePath('/staff/clients', 'layout');
+      return { revision };
     },
   });
 }
@@ -241,6 +258,7 @@ export async function resetClientLayoutAction(): Promise<ActionResult> {
     run: async (g) => {
       const { ctx } = g;
       await withTenantContext(ctx, async (tx) => {
+        await lockTenantSettingFormTx(tx, ctx.tenantId, 'client-layout');
         await writeClientLayoutTx(tx, ctx, DEFAULT_CLIENT_LAYOUT);
         await audit(tx, g, {
           action: 'tenant.settings.client_layout.update',
@@ -260,6 +278,7 @@ export async function resetClientLayoutAction(): Promise<ActionResult> {
 // ----------------------------------------------------------------------------
 
 const PortalFeaturesSchema = z.object({
+  expectedRevision: z.string().optional().nullable(),
   appointmentRequests: formFlag(),
   bwaView: formFlag(),
   bwaPlanning: formFlag(),
@@ -275,10 +294,18 @@ const PortalFeaturesSchema = z.object({
   retentionDocumented: formFlag(),
 });
 
+/** Gespeicherter Stand des Formulars: Schalter und Nachrichtenretention zusammen. */
+async function portalFormStateTx(tx: TxClient, tenantId: string) {
+  return {
+    features: await readPortalFeaturesTx(tx, tenantId),
+    retention: await readPortalInboxRetentionTx(tx, tenantId),
+  };
+}
+
 export async function savePortalFeaturesAction(
-  _prev: ActionResult | null,
+  _prev: SettingsResult | null,
   formData: FormData,
-): Promise<ActionResult> {
+): Promise<SettingsResult> {
   return staffAction({
     guard: { requireAdmin: true },
     run: async (g) => {
@@ -299,9 +326,16 @@ export async function savePortalFeaturesAction(
       }
 
       const { tenantId, staffId, ctx } = g;
-      const { messageRetentionDays, retentionDocumented, ...portalFeatureData } = parsed.data;
+      const { expectedRevision, messageRetentionDays, retentionDocumented, ...portalFeatureData } =
+        parsed.data;
       const cfg: PortalFeatures = portalFeatureData;
-      await withTenantContext(ctx, async (tx) => {
+      const revision = await withTenantContext(ctx, async (tx) => {
+        await lockTenantSettingFormTx(tx, tenantId, 'portal.features');
+        assertFormRevision(
+          expectedRevision,
+          await portalFormStateTx(tx, tenantId),
+          'Die Portal-Einstellungen',
+        );
         // Flag, organisatorischer Retention-Nachweis und Audit bilden eine
         // Transaktion. So kann ein Teilfehler kein weiterhin aktives Inbox-Flag
         // mit gleichzeitig zurückgenommener Dokumentation hinterlassen.
@@ -320,9 +354,11 @@ export async function savePortalFeaturesAction(
             inboxMessageRetentionDays: messageRetentionDays,
           },
         });
+        return formRevision(await portalFormStateTx(tx, tenantId));
       });
       revalidatePath('/staff/admin/settings/portal');
       revalidatePath('/portal', 'layout');
+      return { revision };
     },
   });
 }

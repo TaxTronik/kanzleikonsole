@@ -2,12 +2,14 @@
 
 import { SettingsForm } from '@/components/settings-form-guard';
 
-import { useActionState, useState } from 'react';
-import { saveBrandingAction, type ActionResult } from './actions';
+import { useState } from 'react';
+import { saveBrandingAction } from './actions';
 import type { BrandingInfo } from '@/server/settings/branding';
 import { TenantLogo } from '@/components/tenant-logo';
 import { FileButton } from '@/components/file-button';
 import { brandContrastInfo } from '@/lib/brand-palette';
+import { useServerActionState } from '@/components/action-form';
+import { FormRevision } from '@/components/form-revision';
 
 const MAX_LOGO_BYTES = 200 * 1024; // 200 KB nach base64
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
@@ -16,11 +18,8 @@ function safeHexColor(value: string): string {
   return HEX_COLOR_RE.test(value) ? value : '#2563eb';
 }
 
-export function BrandingForm({ initial }: { initial: BrandingInfo }) {
-  const [state, formAction, isPending] = useActionState<ActionResult | null, FormData>(
-    saveBrandingAction,
-    null,
-  );
+export function BrandingForm({ initial, revision }: { initial: BrandingInfo; revision: string }) {
+  const [state, formAction, isPending] = useServerActionState(saveBrandingAction);
   const [accent, setAccent] = useState(initial.accentColor);
   const [displayName, setDisplayName] = useState(initial.displayName);
   const [subtitle, setSubtitle] = useState(initial.subtitle ?? '');
@@ -61,6 +60,7 @@ export function BrandingForm({ initial }: { initial: BrandingInfo }) {
 
   return (
     <SettingsForm result={state} pending={isPending} action={formAction} className="space-y-4">
+      <FormRevision revision={revision} result={state} ownState />
       <div>
         <label className="label" htmlFor="displayName">
           Anzeige-Name

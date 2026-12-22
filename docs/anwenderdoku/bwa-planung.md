@@ -19,6 +19,31 @@ nach dem Import insbesondere:
    Ergebnis vor Steuern und vorläufiges Ergebnis,
 4. auffällige Lücken oder Vorzeichen.
 
+Beträge, die sich nicht sicher lesen lassen (z. B. „1,234.56“), fehlen im
+Import. Eine Warnung nennt ihre Anzahl und den ersten Wert mit Position und
+Periode. Ein nachgestelltes Minus („300,00-“) wird als negativer Betrag gelesen.
+
+CSV-Dateien aus Addison dürfen in UTF-8 oder Windows-1252 (ANSI) gespeichert
+sein. Eine Datei in UTF-16 lehnt der Import mit einem Hinweis auf den
+Zeichensatz ab. Fehlt in der Kompaktform eine der Spalten Summe Erlöse,
+Betriebseinnahmen, Summe Personalkosten, Summe der Kosten oder Vorläufiges
+Ergebnis, nennt eine Warnung die fehlende Spalte; die übrigen Werte werden
+importiert. Kommt eine Position in einer Periode mehrfach vor, wird nichts
+importiert und die Meldung nennt Position und Periode.
+
+Frühere Versionen haben Windows-1252-Dateien falsch gelesen: Der kompakten
+Addison-BWA fehlt dann das vorläufige Ergebnis, Bezeichnungen enthalten
+Ersatzzeichen. Bereits gespeicherte Zeiträume korrigiert das Update nicht, und
+ein erneuter Import überspringt sie. Löschen Sie den betroffenen Zeitraum unter
+**Alle Perioden** und importieren Sie die Datei noch einmal. Planungen, denen er
+als Basis diente, bleiben mit ihren Beträgen erhalten.
+
+Als aktueller Stand gilt der Zeitraum mit dem jüngsten Ende. Liegen Januar–Juni
+und Januar–September vor, zeigt die Übersicht also den Stand September. Verglichen
+wird mit demselben Zeitraum des Vorjahres; fehlt er, entfällt der Vergleich. Die
+Jahresübersicht enthält nur volle Jahre, Teiljahre stehen unter **Weitere
+Zeiträume**.
+
 Die Periodenansicht zeigt Kennzahlen, Vergleiche und Liquiditätsindikatoren.
 Portalnutzer sehen BWA-Daten nur, wenn das Portal-Feature **BWA-Ansicht** für
 die Kanzlei aktiviert ist.
@@ -63,9 +88,9 @@ der Periodenansicht verwendet kein vorläufiges Nachsteuerergebnis als Ersatz
 Für die Jahresschätzung benötigt die Periodenansicht eine BWA vom 1. Januar
 bis zum 31. Dezember 2025 oder 2026. Bei Teilperioden, abweichenden
 Wirtschaftsjahren und anderen Jahren zeigt die Karte den Grund für die
-fehlende Schätzung. Bei gewerblicher Tätigkeit lässt sich der voreingestellte
-Hebesatz von 400 Prozent durch den Gemeindesatz im Modellbereich von 200 bis
-900 Prozent ersetzen. Die ausgewiesene Summe umfasst die berechneten
+fehlende Schätzung. Bei gewerblicher Tätigkeit ist der Hebesatz der Gemeinde
+einzugeben, im Modellbereich von 200 bis 900 Prozent; ohne ihn nennt die Karte
+keine Beträge. Die ausgewiesene Summe umfasst die berechneten
 Ertragsteuern und gegebenenfalls den Solidaritätszuschlag. Umsatzsteuerbeträge
 stehen gesondert in der Tabelle.
 
@@ -74,10 +99,11 @@ stehen gesondert in der Tabelle.
 Unter **BWA → Planungen** können Kanzleimitarbeiter mehrere benannte
 Jahresplanungen mit Gesamtwerten je Planachse anlegen und gegen Ist und die
 bevorzugte verfügbare Hochrechnung vergleichen.
-Mandanten können eigene Planungen nur erstellen, wenn zusätzlich das
-Portal-Feature **BWA-Planung** aktiviert ist. Herkunft, Ersteller und
-Änderungszeitpunkt bleiben sichtbar; eine Mandantenplanung überschreibt keine
-Kanzleiplanung.
+Mandanten können eigene Planungen nur erstellen, ändern und löschen, wenn
+**BWA-Ansicht** und **BWA-Planung** im Portal aktiviert sind. Planungen der
+Kanzlei sehen sie nur lesend. Ist die BWA-Planung abgeschaltet, gilt das auch
+für ihre eigenen Planungen. Herkunft, Ersteller und Änderungszeitpunkt bleiben
+sichtbar; eine Mandantenplanung überschreibt keine Kanzleiplanung.
 
 Empfohlener Ablauf:
 
@@ -86,6 +112,14 @@ Empfohlener Ablauf:
 3. Plan gegen Ist und die bevorzugte verfügbare Hochrechnung vergleichen.
 4. Annahmen mit dem Mandanten abstimmen und fachlich dokumentieren.
 5. Veraltete Szenarien nicht als aktuelle Prognose weiterverwenden.
+
+Als Planbasis stehen nur volle Jahre zur Auswahl, auch abweichende
+Wirtschaftsjahre mit zwölf Monaten. Der Assistent nennt nicht angebotene
+Teilperioden; ihre Werte sind keine Jahreswerte und werden nicht hochgerechnet.
+
+Beim Vergleich mit der Hochrechnung ist die Planung für das Hochrechnungsjahr
+vorausgewählt, eine finale vor einem Entwurf. Gilt die gewählte Planung für ein
+anderes Jahr, steht darüber ein Hinweis mit beiden Jahren.
 
 Eine automatische Vorbelegung steht nur für vollständige, zu den Planachsen
 passende Ausgangswerte zur Verfügung. Fehlen Einzelpositionen oder stimmt die
@@ -103,7 +137,9 @@ Bereits gespeicherte und manuell bearbeitete Planungen bleiben unverändert.
 Die korrigierte Kennzahlzuordnung wird beim erneuten Lesen auch auf historische
 BWA-Rohpositionen angewendet. Prüfen Sie frühere Planvorbelegungen gegen die
 Original-BWA; insbesondere können zuvor Gesamtleistung als Umsatz oder
-Betriebsergebnis als Vorsteuerergebnis übernommen worden sein.
+Betriebsergebnis als Vorsteuerergebnis übernommen worden sein. Diente ein
+Quartal, ein Monat oder ein Teiljahr als Basis, stehen dessen Beträge
+unverändert als Jahreswerte in der Planung.
 
 ## 4. Grenzen
 

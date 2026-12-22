@@ -15,23 +15,20 @@
 // Quelle ist ausschließlich die Datenbank der kanzleikonsole, nie ein
 // Formularfeld; Namen wie `nam` der Akteursbestätigung (`anzeigename`).
 //
-//   Berufsträger:in  erste Zuordnung BERUFSTRAEGER (älteste zuerst, dann ID)
-//                    einer aktiven, qualifizierten Person mit Rolle – dieselben
-//                    Bedingungen wie `canStaffReviewGwgTx` (cli.bt).
-//   Bearbeitung      erste Zuordnung HAUPTBEARBEITER einer aktiven Person (wie
-//                    cli.hb; Reihenfolge wie im Fristenkontrollbuch).
-//   Kanzlei          aktive Mitarbeiter des Tenants mit Zugriff auf den
-//                    Mandanten nach ACCESS-CLIENT-MODE-001
-//                    (`filterStaffAccessClientTx`, wie personen.ts), nach Name.
-//   Vertretung       erste Person aus „Kanzlei“, die weder Berufsträger:in noch
-//                    Bearbeitung ist (Vorschlagsreihenfolge des Dienstes).
+// Berufsträger:in, Bearbeitung und Kanzleipersonen kommen aus
+// ../kanzlei-personen.ts (dieselben Personen wie in Triage und Portal);
+// Vertretung ist die erste Kanzleiperson, die weder Berufsträger:in noch
+// Bearbeitung ist (Vorschlagsreihenfolge des Dienstes).
 // =============================================================================
 
 import type { TxClient } from '@taxtronik/db';
 import { NUR_PERSONAL } from '@taxtronik/db/staff-client-access';
 import { ActionError } from '@/server/actions/action-error';
-import { filterStaffAccessClientTx } from '@/server/auth/rbac';
-import { anzeigename } from '../akteur';
+import {
+  kanzleiPersonenMitZugriffTx,
+  namensEintrag,
+  zustaendigePersonenTx,
+} from '../kanzlei-personen';
 import type { TcmsMandantBezug, TcmsNamensEintrag } from '../personen';
 
 /** Grenze des Vertrags für Personenlisten (`EinrichtungPersonenSchema.kanzlei`, `namen`). */
@@ -49,66 +46,14 @@ export interface TcmsZustaendigkeit {
 export const ZU_VIELE_PERSONEN =
   'Für diesen Mandanten sind mehr Personen erfasst, als das Tax-CMS in einem Schritt annimmt. Bitte wenden Sie sich an die Administration.';
 
-function eintrag(id: string, roh: string): TcmsNamensEintrag | null {
-  try {
-    return { id: id.toLowerCase(), name: anzeigename(roh) };
-  } catch {
-    // Leerer Name: wie bei der Akteursbestätigung keine Weitergabe.
-    return null;
-  }
-}
-
-const nachName = (a: TcmsNamensEintrag, b: TcmsNamensEintrag) =>
-  a.name.localeCompare(b.name, 'de') || a.id.localeCompare(b.id);
-
 /** Zuständigkeit und Kanzleipersonen eines Mandanten (eine Tenant-Transaktion). */
 export async function tcmsZustaendigkeitTx(
   tx: TxClient,
   bezug: TcmsMandantBezug,
 ): Promise<TcmsZustaendigkeit> {
-  const { tenantId, mandantId } = bezug;
-  const reihenfolge = [{ createdAt: 'asc' as const }, { staffId: 'asc' as const }];
-  const bt = await tx.clientResponsibility.findFirst({
-    where: {
-      tenantId,
-      clientId: mandantId,
-      role: 'BERUFSTRAEGER',
-      staff: { tenantId, active: true, isProfessional: true, roles: { some: {} } },
-    },
-    orderBy: reihenfolge,
-    select: { staff: { select: { id: true, fullName: true } } },
-  });
-  const hb = await tx.clientResponsibility.findFirst({
-    where: {
-      tenantId,
-      clientId: mandantId,
-      role: 'HAUPTBEARBEITER',
-      staff: { tenantId, active: true },
-    },
-    orderBy: reihenfolge,
-    select: { staff: { select: { id: true, fullName: true } } },
-  });
-
-  // Nie Prüferkonten (NUR_PERSONAL, F6); sie zählen auch nicht zur Grenze.
-  const aktive = await tx.staffUser.findMany({
-    where: { tenantId, active: true, ...NUR_PERSONAL },
-    select: { id: true, fullName: true },
-    orderBy: { id: 'asc' },
-  });
-  const erlaubt = await filterStaffAccessClientTx(
-    tx,
-    tenantId,
-    aktive.map((s) => s.id),
-    mandantId,
-  );
-  const kanzlei = aktive
-    .filter((s) => erlaubt.has(s.id))
-    .flatMap((s) => eintrag(s.id, s.fullName) ?? [])
-    .sort(nachName);
+  const { berufstraeger, hauptbearbeitung: bearbeitung } = await zustaendigePersonenTx(tx, bezug);
+  const kanzlei = await kanzleiPersonenMitZugriffTx(tx, bezug);
   if (kanzlei.length > MAX_PERSONEN_JE_AUFRUF) throw new ActionError(ZU_VIELE_PERSONEN);
-
-  const berufstraeger = bt ? eintrag(bt.staff.id, bt.staff.fullName) : null;
-  const bearbeitung = hb ? eintrag(hb.staff.id, hb.staff.fullName) : null;
   const vertretung =
     kanzlei.find((p) => p.id !== berufstraeger?.id && p.id !== bearbeitung?.id) ?? null;
   return { berufstraeger, bearbeitung, kanzlei, vertretung };
@@ -182,7 +127,7 @@ export async function freigabeNamenTx(
   });
   const namen = new Map<string, TcmsNamensEintrag>();
   for (const p of [...staff, ...kontakte]) {
-    const e = eintrag(p.id, p.fullName);
+    const e = namensEintrag(p);
     if (e && !namen.has(e.id)) namen.set(e.id, e);
   }
   if (namen.size > MAX_PERSONEN_JE_AUFRUF) throw new ActionError(ZU_VIELE_PERSONEN);

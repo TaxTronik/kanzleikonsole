@@ -58,6 +58,7 @@ test_refs:
   - apps/web/src/app/poa/sign/document/__tests__/route-snapshot.test.ts
   - packages/db/src/__tests__/poa-signing-integrity.test.ts
   - apps/web/src/server/poa/__tests__/poa-services-db.test.ts
+  - apps/web/src/server/poa/__tests__/poa-resend-db.test.ts
 feature_refs:
   - FEATURES.md
   - docs/adr/0009-eidas-aes-via-token-und-otp.md
@@ -113,6 +114,7 @@ Vollmachtsdatenbanken oder Signaturdienste.
 | Snapshot ist vollständig                              | kanonisches JSON hashen und zusammen mit dem Snapshot speichern              | Integritätsanker für den Abschluss                                |
 | Vollmacht ist versandt                                | inhaltsbezogene Felder, Snapshot und Hash nicht mehr ändern                  | nachträgliche Austauschbarkeit verhindern                         |
 | öffentliche Ansicht oder PDF-Download wird aufgerufen | ausschließlich Snapshot beziehungsweise gebundene Version ausliefern         | Anzeige und Nachweis müssen dieselbe Fassung betreffen            |
+| versandte Vollmacht wird erneut versandt              | neuen Link ausgeben, die beim ersten Versand gebundene Fassung beibehalten   | eine spätere Fassung wurde nicht versandt                         |
 | Bestätigung wird abgeschlossen                        | gespeicherten Snapshot-Hash erneut prüfen und als signierten Hash festhalten | atomare Bindung von Erklärung und Inhalt                          |
 
 ## Ausnahmen und Grenzfälle
@@ -150,6 +152,10 @@ die gebundenen Daten nach Versand. Die öffentliche Seite sowie die Download-
 Route lesen nicht den später veränderbaren Live-Text oder die neueste
 Dokumentversion, sondern ausschließlich den gespeicherten Snapshot.
 
+Der erneute Versand lädt die gebundene Dokumentversion, nicht die neueste. Eine
+Umklassierung nach dem Versand erzeugt eine neue Fassung; sie ändert den
+versandten Stand nicht und hält den Ersatz des Links nicht auf.
+
 Der öffentliche PDF-Abruf prüft auch die aktuelle Scanfreigabe der gebundenen
 Version (`CLEAN` und finalisierter Abschlusszeitpunkt) und reicht eine
 vorhandene `storageVersionId` bis an S3 weiter. Eine spätere Quarantäne sperrt
@@ -182,3 +188,5 @@ Unveränderlichkeit; sie treffen keine Aussage zur rechtlichen Wirksamkeit.
 Die Downloadregression prüft zusätzlich die S3-Version-Weitergabe und sperrt
 PENDING-, Fehler-/Infektions- sowie CLEAN-Versionen ohne Abschlusszeitpunkt
 vor dem Storagezugriff.
+`poa-resend-db.test.ts` versendet nach einer Umklassierung erneut, sowohl nach
+zugestellter als auch nach fehlgeschlagener Einladung.

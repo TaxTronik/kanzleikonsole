@@ -1,8 +1,8 @@
 // Fachkatalog: ACCESS-TENANT-RLS-001
-// Staff-Passwortvergleiche laufen in einem begrenzten worker_threads-Pool:
-// identische Ergebnisse wie bcryptjs.compare, echte Parallelität, sofortige
-// Abweisung bei voller Warteschlange, Neustart nach Thread-Ausfall und eine
-// reaktionsfähige Event-Loop, während Vergleiche mit Produktionskosten laufen.
+// Staff-Passwortvergleiche und neue Hashes laufen in einem begrenzten
+// worker_threads-Pool: identische Ergebnisse wie bcryptjs, echte Parallelität,
+// sofortige Abweisung bei voller Warteschlange, Neustart nach Thread-Ausfall
+// und eine reaktionsfähige Event-Loop bei Produktionskosten.
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import type { Worker } from 'node:worker_threads';
 import bcrypt from 'bcryptjs';
@@ -24,7 +24,10 @@ import {
   type PasswordHashPoolOptions,
 } from '../password-hash-pool';
 import {
+  compareStaffPassword,
   DUMMY_PASSWORD_HASH,
+  hashStaffBackupCodes,
+  hashStaffPassword,
   STAFF_PASSWORD_HASH_COST,
   verifyStaffPassword,
 } from '../staff-password';
@@ -259,6 +262,52 @@ describe('Passwort-Pool: Backup-Codes, je Versuch alle Hashes (S-09)', () => {
   }, 30_000);
 });
 
+describe('Passwort-Pool: neue Hashes', () => {
+  it('liefert Hashes mit den verlangten Kosten, die bcryptjs bestätigt', async () => {
+    const { pool: created } = pool({ size: 1 });
+    for (const password of ['richtiges-passwort', 'Grüße 🔐 Kanzlei', 'a'.repeat(80)]) {
+      const hash = await created.hash(password, 5);
+      expect(bcrypt.getRounds(hash)).toBe(5);
+      expect(bcrypt.compareSync(password, hash)).toBe(true);
+      expect(bcrypt.compareSync('falsch', hash)).toBe(false);
+      await expect(created.compare(password, hash)).resolves.toBe(true);
+    }
+    // Je Aufruf ein eigenes Salz.
+    expect(await created.hash('gleich', 4)).not.toBe(await created.hash('gleich', 4));
+  }, 30_000);
+
+  it('hasht mehrere Codes in ihrer Reihenfolge, gemeinsam oder gar nicht', async () => {
+    const codes = ['BACKUP0001', 'BACKUP0002', 'BACKUP0003', 'BACKUP0004'];
+    const { pool: created } = pool({ size: 1, maxQueue: 2 });
+    await expect(created.hashEach(codes, 4)).rejects.toBeInstanceOf(PasswordHashPoolSaturatedError);
+    expect(created.stats()).toMatchObject({ active: 0, queued: 0 });
+
+    const hashes = await created.hashEach(codes.slice(0, 3), 4);
+    expect(hashes.map((hash, index) => bcrypt.compareSync(codes[index]!, hash))).toEqual([
+      true,
+      true,
+      true,
+    ]);
+    await expect(created.hashEach([], 4)).resolves.toEqual([]);
+
+    await created.close();
+    await expect(created.hash('passwort', 4)).rejects.toBeInstanceOf(
+      PasswordHashPoolUnavailableError,
+    );
+  }, 30_000);
+
+  it('hasht Staff-Passwörter und Backup-Codes mit den Produktionskosten', async () => {
+    const [password, [code]] = await Promise.all([
+      hashStaffPassword('Neues-Passwort-2026!'),
+      hashStaffBackupCodes(['BACKUP0001']),
+    ]);
+    expect(bcrypt.getRounds(password)).toBe(STAFF_PASSWORD_HASH_COST);
+    expect(bcrypt.getRounds(code!)).toBe(STAFF_PASSWORD_HASH_COST);
+    await expect(compareStaffPassword('Neues-Passwort-2026!', password)).resolves.toBe(true);
+    await expect(compareStaffPassword('BACKUP0002', code!)).resolves.toBe(false);
+  }, 30_000);
+});
+
 describe('Passwort-Pool: Ausfall und Neustart', () => {
   it('lässt nur den laufenden Vergleich scheitern und startet einen neuen Thread', async () => {
     const { pool: created, workers } = pool({ size: 1 });
@@ -302,7 +351,7 @@ describe('Passwort-Pool: Ausfall und Neustart', () => {
 });
 
 describe('Passwort-Pool: Event-Loop bleibt reaktionsfähig', () => {
-  it('blockiert den Haupt-Thread nicht, während zehn Vergleiche mit Kosten 12 laufen', async () => {
+  it('blockiert den Haupt-Thread nicht, während Vergleiche und Hashes mit Kosten 12 laufen', async () => {
     // Vergleichsmaß: ein einziger Vergleich im Haupt-Thread blockiert ihn so lange.
     const started = performance.now();
     expect(bcrypt.compareSync('richtiges-passwort', SLOW_HASH)).toBe(false);
@@ -317,10 +366,16 @@ describe('Passwort-Pool: Event-Loop bleibt reaktionsfähig', () => {
     }, 10);
     const startedAll = performance.now();
     try {
-      const results = await Promise.all(
-        Array.from({ length: 10 }, (_, index) => created.compare(`versuch-${index}`, SLOW_HASH)),
-      );
-      expect(results).toEqual(Array.from({ length: 10 }, () => false));
+      // Zwei Anmeldeversuche und acht neue Backup-Codes.
+      const [results, hashes] = await Promise.all([
+        Promise.all([0, 1].map((index) => created.compare(`versuch-${index}`, SLOW_HASH))),
+        created.hashEach(
+          Array.from({ length: 8 }, (_, index) => `BACKUP000${index}`),
+          STAFF_PASSWORD_HASH_COST,
+        ),
+      ]);
+      expect(results).toEqual([false, false]);
+      expect(new Set(hashes).size).toBe(8);
     } finally {
       clearInterval(ticker);
       delay.disable();
@@ -328,7 +383,7 @@ describe('Passwort-Pool: Event-Loop bleibt reaktionsfähig', () => {
     const totalMs = performance.now() - startedAll;
     const maxDelayMs = delay.max / 1e6;
 
-    // Im Haupt-Thread hätten zehn Vergleiche ihn ~10 × blockingMs belegt; im
+    // Im Haupt-Thread hätten zehn Berechnungen ihn ~10 × blockingMs belegt; im
     // Pool bleibt jede Verzögerung weit unter einem einzigen Vergleich.
     expect(maxDelayMs).toBeLessThan(blockingMs / 2);
     expect(ticks).toBeGreaterThan(totalMs / 10 / 3);

@@ -26,7 +26,6 @@ vi.mock('@taxtronik/db', () => ({ withSystemContext: withSystemContextMock }));
 import {
   claimN8nCallbackReceipt,
   getCompletedN8nCallbackReceipt,
-  hasCompletedN8nCallbackReceipt,
   N8N_CALLBACK_OPERATIONS,
   N8nCallbackReceiptConflictError,
   setN8nCallbackReceiptResult,
@@ -122,13 +121,12 @@ describe('durable n8n callback receipts', () => {
       resultId,
     });
     await expect(getCompletedN8nCallbackReceipt(key)).resolves.toEqual({ resultId });
-    await expect(hasCompletedN8nCallbackReceipt(key)).resolves.toBe(true);
     expect(withSystemContextMock).toHaveBeenCalledWith(key.tenantId, expect.any(Function));
 
     recoveryFindUniqueMock.mockResolvedValue({
       tenantId: key.tenantId,
       operation: 'request-inbound',
     });
-    await expect(hasCompletedN8nCallbackReceipt(key)).resolves.toBe(false);
+    await expect(getCompletedN8nCallbackReceipt(key)).resolves.toBeNull();
   });
 });

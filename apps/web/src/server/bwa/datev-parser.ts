@@ -18,6 +18,7 @@
 
 import { readXlsx, type XlsxValue } from '@/lib/xlsx/read-xlsx';
 import type { ParsedBwa, ParsedBwaPeriod, ParsedBwaPosition } from './addison-parser';
+import { importbetraege } from './import-betrag';
 
 const MONTH_DE: Record<string, number> = {
   jan: 1,
@@ -95,16 +96,9 @@ function parseDatevColumnHeader(raw: string): Omit<DatevColumnSpec, 'index'> | n
   return null;
 }
 
-function cellNumber(value: XlsxValue): number | null {
-  if (value === null || value === '') return null;
-  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
-  if (typeof value === 'string') {
-    const cleaned = value.trim().replace(/\./g, '').replace(',', '.');
-    if (!cleaned) return null;
-    const n = Number(cleaned);
-    return Number.isFinite(n) ? n : null;
-  }
-  return null;
+function cellNumber(value: XlsxValue, lies: (text: string) => number | null): number | null {
+  if (typeof value === 'string') return lies(value);
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
 function cellAt(rows: XlsxValue[][], row: number, column: number): XlsxValue {
@@ -160,6 +154,7 @@ export async function parseDatevBwaXlsx(buffer: Buffer | Uint8Array): Promise<Pa
     positions: [],
   }));
 
+  const betraege = importbetraege();
   // Datenzeilen ab headerRowIdx + 1
   for (let r = headerRowIdx + 1; r < rows.length; r++) {
     const row = rows[r]!;
@@ -170,7 +165,9 @@ export async function parseDatevBwaXlsx(buffer: Buffer | Uint8Array): Promise<Pa
     if (!label) continue;
 
     colSpecs.forEach((spec, pi) => {
-      const amount = cellNumber(row[spec.index] ?? null);
+      const amount = cellNumber(row[spec.index] ?? null, (text) =>
+        betraege.lies(text, number, spec.label),
+      );
       if (amount === null) return;
       const p: ParsedBwaPosition = { number, label, amount, sharePct: null };
       periods[pi]!.positions.push(p);
@@ -181,5 +178,6 @@ export async function parseDatevBwaXlsx(buffer: Buffer | Uint8Array): Promise<Pa
   if (filtered.length === 0) {
     warnings.push('Datenzeilen erkannt, aber keine Werte konvertierbar.');
   }
+  warnings.push(...betraege.warnungen());
   return { periods: filtered, warnings };
 }

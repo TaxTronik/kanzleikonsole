@@ -17,6 +17,13 @@ import { readUploadFile } from '@/server/documents/upload-file';
 import { validateFormAnswers } from '@/server/forms/validate-answers';
 import { readFormSchema } from '@/server/forms/schema-snapshot';
 import { answerProgressColumns } from '@/server/forms/answer-progress';
+import { answersRevision, assertAnswersUnchanged } from '@/server/forms/answers-revision';
+import {
+  BETREUENDE_ROLLEN,
+  resolveClientEventRecipientsTx,
+} from '@/server/notifications/client-recipients';
+import { notifyMany } from '@/server/notifications/service';
+import { notifyClientResponseTx } from '@/server/requests/client-response';
 import { audit } from '@/server/actions/audit';
 import { log } from '@/server/logger';
 
@@ -32,6 +39,8 @@ const Schema = z.object({
         return false;
       }
     }, 'Formularantworten sind zu groß.'),
+  /** Stand der Antworten (`answersRevision`), aus dem die Eingaben stammen; ohne Angabe kein Vergleich. */
+  expectedRevision: z.string().optional(),
 });
 
 async function loadSubmissionAndCheckTx(tx: TxClient, submissionId: string, clientId: string) {
@@ -155,7 +164,7 @@ async function validateAnswersTx(
 
 export async function saveSubmissionDraftAction(
   input: z.infer<typeof Schema>,
-): Promise<ActionResult> {
+): Promise<ActionResult & { revision?: string }> {
   return portalAction({
     guard: { module: 'forms' },
     run: async (g) => {
@@ -173,8 +182,9 @@ export async function saveSubmissionDraftAction(
       const parsed = Schema.safeParse(input);
       if (!parsed.success) return { ok: false, error: 'Validierungsfehler.' };
 
-      await withTenantContext(ctx, async (tx) => {
+      const revision = await withTenantContext(ctx, async (tx) => {
         const sub = await loadSubmissionAndCheckTx(tx, parsed.data.submissionId, clientId);
+        assertAnswersUnchanged(sub.template.fields, answerRecord(sub.answers), parsed.data);
         await validateAnswersTx(tx, sub, parsed.data.answers, clientId, false);
         const saved = await tx.formSubmission.updateMany({
           where: {
@@ -192,9 +202,45 @@ export async function saveSubmissionDraftAction(
         if (saved.count === 0) {
           throw new ActionError('Formular wurde bereits übermittelt.');
         }
+        return answersRevision(sub.template.fields, parsed.data.answers);
       });
       revalidatePath(`/portal/forms/${parsed.data.submissionId}`);
+      return { revision };
     },
+  });
+}
+
+/** ACCESS-NOTIFICATION-RECIPIENT-001: Hinweis auf ein eingegangenes Formular. */
+async function notifyFormSubmittedTx(
+  tx: TxClient,
+  sub: Awaited<ReturnType<typeof loadSubmissionAndCheckTx>>,
+): Promise<void> {
+  const { tenantId, clientId } = sub;
+  for (const { id: requestId } of sub.linkedRequests) {
+    await notifyClientResponseTx(tx, {
+      tenantId,
+      clientId,
+      requestId,
+      event: 'Formular eingegangen',
+      body: sub.name,
+      formSubmissionId: sub.id,
+    });
+  }
+  if (sub.linkedRequests.length > 0) return;
+
+  const recipients = await resolveClientEventRecipientsTx(tx, {
+    tenantId,
+    clientId,
+    preferredStaffId: sub.createdByStaff,
+    roles: BETREUENDE_ROLLEN,
+  });
+  await notifyMany(tx, recipients, {
+    tenantId,
+    kind: 'REQUEST_RESPONDED',
+    title: `${sub.name} — Formular eingegangen`,
+    href: `/staff/forms/submissions/${sub.id}`,
+    resourceType: 'form_submission',
+    resourceId: sub.id,
   });
 }
 
@@ -209,6 +255,7 @@ export async function submitSubmissionAction(input: z.infer<typeof Schema>): Pro
 
       const linkedRequestIds = await withTenantContext(ctx, async (tx) => {
         const sub = await loadSubmissionAndCheckTx(tx, parsed.data.submissionId, clientId);
+        assertAnswersUnchanged(sub.template.fields, answerRecord(sub.answers), parsed.data);
         // Typen, Optionen, Grenzen und Pflichtfelder werden innerhalb derselben
         // Transaktion wie der atomare Statuswechsel geprüft.
         await validateAnswersTx(tx, sub, parsed.data.answers, clientId, true);
@@ -270,6 +317,7 @@ export async function submitSubmissionAction(input: z.infer<typeof Schema>): Pro
           resourceId: parsed.data.submissionId,
           after: { fieldCount: sub.template.fields.length },
         });
+        await notifyFormSubmittedTx(tx, sub);
         return linkedRequests.map((request) => request.id);
       });
 
@@ -445,10 +493,9 @@ export async function uploadFormFileAction(
             nextVersionNo = existing.versions[0].versionNo + 1;
             doc = await tx.document.update({
               where: { id: existing.id },
-              data: {
-                title: parsed.data.fileName,
-                mimeType: committed.detectedMime ?? parsed.data.mimeType,
-              },
+              // Der Typ gehört zur neuen Fassung (documentVersion.mimeType); der
+              // Dokumenttyp bleibt der Rückfall für ältere Fassungen ohne Typ.
+              data: { title: parsed.data.fileName },
               select: { id: true },
             });
           } else
@@ -483,6 +530,7 @@ export async function uploadFormFileAction(
               immutable: committed.immutable,
               scanStatus: 'CLEAN',
               scanCompletedAt: new Date(),
+              mimeType: committed.detectedMime ?? parsed.data.mimeType,
               createdById: contactId,
             },
           });

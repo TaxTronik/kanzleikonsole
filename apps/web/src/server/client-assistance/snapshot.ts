@@ -2,8 +2,13 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { CASE_KINDS } from './definitions';
 
-export const ASSISTANCE_GENERATOR = 'client-assistance/1';
+/** Bei jeder Änderung der erzeugten Bytes erhöhen; Ausgaben sind daran gebunden. */
+export const ASSISTANCE_GENERATOR = 'client-assistance/2';
 export const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+/** Word-Fassungen: Typ genau dieser Version, ohne eigene Angabe der des Dokuments. */
+export const DOCX_VERSION_WHERE = {
+  OR: [{ mimeType: DOCX_MIME }, { mimeType: null, document: { mimeType: DOCX_MIME } }],
+};
 export const AssistanceSnapshotSchema = z.object({
   version: z.literal(1),
   caseId: z.uuid(),

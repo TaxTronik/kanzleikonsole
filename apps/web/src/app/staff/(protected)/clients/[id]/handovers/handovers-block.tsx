@@ -1,16 +1,16 @@
 'use client';
 
-import { useActionState } from 'react';
 import { Inbox, Mail } from 'lucide-react';
 
+import { HANDOVER_STATUS_LABELS } from '@/lib/domain-labels';
 import { fmtDateShort } from '@/lib/fmt';
 import type { MailDeliverySummary } from '@/lib/mail-delivery-status';
 import { MailDeliveryStatus } from '@/components/mail-delivery-status';
 import { confirmDialog } from '@/components/ui/modal';
-import type { ActionResult } from '@/server/actions/staff-action';
 
 import { ClientStatusFlowCard, type ClientStatusFlowDefinition } from '../status-flow-card';
 import { createHandoverAction, deleteHandoverAction, updateHandoverStatusAction } from './actions';
+import { useActionForm } from '@/components/action-form';
 
 type HandoverStatus = 'RECEIVED' | 'IN_PROGRESS' | 'READY' | 'PICKED_UP';
 
@@ -30,12 +30,7 @@ interface Handover {
 
 const HANDOVER_FLOW = {
   terminalStatus: 'PICKED_UP',
-  labels: {
-    RECEIVED: 'Eingegangen',
-    IN_PROGRESS: 'In Bearbeitung',
-    READY: 'Abholbereit',
-    PICKED_UP: 'Abgeholt',
-  },
+  labels: HANDOVER_STATUS_LABELS,
   badgeClasses: {
     RECEIVED: 'badge-gray',
     IN_PROGRESS: 'badge-yellow',
@@ -57,10 +52,7 @@ const HANDOVER_FLOW = {
 } satisfies ClientStatusFlowDefinition<HandoverStatus>;
 
 export function HandoversBlock({ clientId, initial }: { clientId: string; initial: Handover[] }) {
-  const [state, formAction, isPending] = useActionState<ActionResult | null, FormData>(
-    createHandoverAction,
-    null,
-  );
+  const { state, pending: isPending, formProps } = useActionForm(createHandoverAction);
 
   return (
     <ClientStatusFlowCard<HandoverStatus, Handover>
@@ -87,7 +79,7 @@ export function HandoversBlock({ clientId, initial }: { clientId: string; initia
       }
       renderCreateForm={(close) => (
         <form
-          action={formAction}
+          {...formProps}
           className="p-4 border-b border-default bg-gray-50/50 dark:bg-gray-900/30 space-y-2"
         >
           <input type="hidden" name="clientId" value={clientId} />

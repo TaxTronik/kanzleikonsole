@@ -8,9 +8,7 @@ import {
   OVERDUE_PAGE_SIZE,
   UPCOMING_PAGE_SIZE,
   UPCOMING_STATUSES,
-  clampListPage,
   loadDeadlineListTx,
-  parseListPage,
 } from '../_list-data';
 
 const tx = {
@@ -91,26 +89,5 @@ describe('loadDeadlineListTx', () => {
     expect(result.pages).toEqual({ overdue: 2, upcoming: 1 });
     expect(findManyArgs(0).skip).toBe(OVERDUE_PAGE_SIZE);
     expect(findManyArgs(1).skip).toBe(0);
-  });
-});
-
-describe('parseListPage / clampListPage', () => {
-  it.each([
-    [undefined, 1],
-    ['', 1],
-    ['0', 1],
-    ['-2', 1],
-    ['1.5', 1],
-    ['abc', 1],
-    [['4', '5'], 4],
-    ['12', 12],
-  ])('normalisiert %j zu %i', (value, expected) => {
-    expect(parseListPage(value)).toBe(expected);
-  });
-
-  it('liefert mindestens Seite 1, auch ohne Treffer', () => {
-    expect(clampListPage(5, 0, 100)).toBe(1);
-    expect(clampListPage(2, 100, 100)).toBe(1);
-    expect(clampListPage(2, 101, 100)).toBe(2);
   });
 });

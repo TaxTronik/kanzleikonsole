@@ -71,6 +71,12 @@ const LEGACY_SCHEDULES: Record<string, [string, object, object | undefined]> = {
   workflowAutoResume: ['workflow-auto-resume', { every: 5 * MINUTE }, undefined],
   storageOrphanCleanup: ['storage-orphan-cleanup', { every: 6 * 60 * MINUTE }, DAILY_RETRY],
   portalInboxCleanup: ['portal-inbox-cleanup', { every: 6 * 60 * MINUTE }, DAILY_RETRY],
+  // DOC-VERSION-IMMUTABILITY-001: nightly, before pdfPageCountBackfill (it relies on this type).
+  documentVersionMimeBackfill: [
+    'daily-document-version-mime-backfill',
+    { pattern: '15 3 * * *', tz: UTC },
+    DAILY_RETRY,
+  ],
   // P-13: new nightly scheduler (S3 reads and PDF parsing outside office hours).
   pdfPageCountBackfill: [
     'daily-pdf-page-count-backfill',

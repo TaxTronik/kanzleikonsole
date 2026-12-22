@@ -23,6 +23,7 @@
 // =============================================================================
 import { totalmem } from 'node:os';
 import { crc32 } from 'node:zlib';
+import { berlinOffsetMs, fmtBytes } from '@/lib/fmt';
 
 export interface ZipEntry {
   name: string; // Dateiname im Archiv (UTF-8, Vorwärts-Slashes)
@@ -72,8 +73,8 @@ export class ZipTooLargeError extends Error {
   readonly limitBytes: number;
   constructor(totalBytes: number, limitBytes: number) {
     super(
-      `ZIP-Größe ${(totalBytes / 1024 / 1024).toFixed(1)} MB überschreitet das Limit ` +
-        `(${(limitBytes / 1024 / 1024).toFixed(0)} MB). Bitte den Datumsbereich enger fassen.`,
+      `ZIP-Größe ${fmtBytes(totalBytes)} überschreitet das Limit (${fmtBytes(limitBytes)}). ` +
+        'Bitte den Datumsbereich enger fassen.',
     );
     this.name = 'ZipTooLargeError';
     this.totalBytes = totalBytes;
@@ -274,9 +275,17 @@ function endOfCentralDirectory(entryCount: number, size: number, offset: number)
   return eocd;
 }
 
-function toDosDateTime(d: Date): DosDateTime {
-  const time = (d.getHours() << 11) | (d.getMinutes() << 5) | Math.floor(d.getSeconds() / 2);
-  const date = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+// Der DOS-Zeitstempel deckt 1980–2099 ab; außerhalb liegende Werte liefen über.
+const DOS_MIN_MS = Date.UTC(1980, 0, 1);
+const DOS_MAX_MS = Date.UTC(2099, 11, 31, 23, 59, 58);
+
+/** Das ZIP-Format speichert Ortszeit ohne Zone: hier die Kanzleizeit, nicht die des Servers. */
+function toDosDateTime(instant: Date): DosDateTime {
+  const wallMs = instant.getTime() + berlinOffsetMs(instant.getTime());
+  const d = new Date(Math.min(Math.max(wallMs, DOS_MIN_MS), DOS_MAX_MS));
+  const time =
+    (d.getUTCHours() << 11) | (d.getUTCMinutes() << 5) | Math.floor(d.getUTCSeconds() / 2);
+  const date = ((d.getUTCFullYear() - 1980) << 9) | ((d.getUTCMonth() + 1) << 5) | d.getUTCDate();
   return { date, time };
 }
 
@@ -515,7 +524,7 @@ class StreamingZipWriter {
   private emit(entry: ZipStreamEntry, chunks: Uint8Array[], size: number, crc: number): void {
     const name = Buffer.from(entry.name, 'utf8');
     if (name.length > 0xffff) throw new ZipStreamError('Ein Dateiname überschreitet 65.535 Bytes.');
-    const dt = toDosDateTime(zipTimestamp(entry.modifiedAt));
+    const dt = toDosDateTime(entry.modifiedAt ?? new Date());
     const header = localFileHeader(name, crc, size, dt);
     const offset = this.reserve(header.length + size);
     this.central.push(centralDirectoryHeader(name, crc, size, dt, offset));
@@ -582,15 +591,6 @@ class StreamingZipWriter {
   }
 }
 
-/** DOS-Zeitstempel decken 1980–2099 ab; außerhalb würde der Header-Schreiber werfen. */
-function zipTimestamp(date: Date | undefined): Date {
-  const value = date ?? new Date();
-  const year = value.getFullYear();
-  if (year < 1980) return new Date(1980, 0, 1);
-  if (year > 2099) return new Date(2099, 11, 31, 23, 59, 58);
-  return value;
-}
-
 function discardEntry(entry: ZipStreamEntry): void {
   if (!(entry.data instanceof Uint8Array)) void entry.data.cancel().catch(() => undefined);
 }
@@ -605,6 +605,12 @@ function closeIterator(iterator: Iterator<unknown> | AsyncIterator<unknown>): vo
   }
 }
 
+/** Trennt die Dateiendung ab; Text nach einem Punkt im Satz ist keine. */
+function splitExtension(name: string): [stem: string, extension: string] {
+  const extension = /(?<=.)\.[a-z0-9]{1,8}$/i.exec(name)?.[0] ?? '';
+  return [name.slice(0, name.length - extension.length), extension];
+}
+
 /**
  * Säubert einen Dateinamen für die Verwendung im ZIP — entfernt
  * Pfad-Trenner, Steuerzeichen und problematische Zeichen.
@@ -613,7 +619,8 @@ function closeIterator(iterator: Iterator<unknown> | AsyncIterator<unknown>): vo
  * zusammen (pathOf/addEntry im Dokument-Download). Ein Ordner-/Dateiname wie
  * '..' wäre dort nach dem Join ein Pfad-Navigations-Segment beim Entpacken —
  * reine Punkt-Segmente werden daher neutralisiert, führende Punkte ersetzt
- * (sonst entstehen versteckte Unix-Dotfiles).
+ * (sonst entstehen versteckte Unix-Dotfiles). Zu lange Namen verlieren Zeichen
+ * vor der Dateiendung, nicht die Endung selbst.
  */
 export function sanitizeZipFileName(name: string, maxLen = 100): string {
   const cleaned = name
@@ -623,7 +630,10 @@ export function sanitizeZipFileName(name: string, maxLen = 100): string {
     .trim();
   if (cleaned.length === 0) return 'datei';
   if (/^\.+$/.test(cleaned)) return 'datei';
-  return cleaned.replace(/^\.+/, '_').slice(0, maxLen);
+  const safe = cleaned.replace(/^\.+/, '_');
+  if (safe.length <= maxLen) return safe;
+  const [stem, extension] = splitExtension(safe);
+  return stem.slice(0, Math.max(1, maxLen - extension.length)) + extension;
 }
 
 /**
@@ -644,12 +654,12 @@ export function createZipEntryPathAllocator(folderPaths: readonly string[]) {
 
   return (prefix: string, filename: string): string => {
     const base = sanitizeZipFileName(filename);
-    const dot = base.lastIndexOf('.');
+    const [stem, extension] = splitExtension(base);
     let leaf = base;
     let suffix = 1;
     const fullPath = () => (prefix ? `${prefix}/${leaf}` : leaf);
     while (reserved.has(pathKey(fullPath()))) {
-      leaf = dot > 0 ? `${base.slice(0, dot)}_${suffix}${base.slice(dot)}` : `${base}_${suffix}`;
+      leaf = `${stem}_${suffix}${extension}`;
       suffix += 1;
     }
     const path = fullPath();

@@ -11,7 +11,7 @@
 // Dazu die Formulare der Bereiche C und 3a, die vorher Eingaben verloren.
 // Fachkatalog: TCMS-DIENST-001
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { useLayoutEffect } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { confirmDialog } from '@/components/ui/modal';
 import { describe, expect, it, vi } from 'vitest';
 import type { TcmsAktionsErgebnis } from '../ergebnis';
@@ -47,12 +47,12 @@ function Formular({
   nachErfolg?: (form: HTMLFormElement) => void;
 }) {
   const { ergebnis, laeuft, formular } = useTcmsFormular(aktion, optionen);
-  const { ref } = formular;
+  const ref = useRef<HTMLFormElement>(null);
   useLayoutEffect(() => {
     if (ergebnis?.ok && !laeuft && ref.current) nachErfolg?.(ref.current);
-  }, [ergebnis, laeuft, nachErfolg, ref]);
+  }, [ergebnis, laeuft, nachErfolg]);
   return (
-    <form {...formular} aria-label="Testformular">
+    <form {...formular} ref={ref} aria-label="Testformular">
       <input type="hidden" name="antrag" value={antrag} />
       <label htmlFor="titel">Titel</label>
       <input id="titel" name="titel" defaultValue="" />
@@ -303,6 +303,7 @@ describe('Formulare der Bereiche mit dem gemeinsamen Baustein', () => {
         rollen={[{ wert: 'GESETZLICHER_VERTRETER', label: 'Gesetzliche Vertretung' }]}
         aktiveRollen={[]}
         funktion={null}
+        revision="stand"
         rollenZuweisbar
       />,
     );

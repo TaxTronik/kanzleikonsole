@@ -74,6 +74,42 @@ Clusterrechte und BYPASSRLS, `taxtronik_owner` mit genau den Attributen der
 Migration `20261006160000` (NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION
 BYPASSRLS) und ohne Rollenmitgliedschaften.
 
+#### Gefüllte Zieldatenbank
+
+Ein Dump kennt nur die Tabellen seines eigenen Standes. In eine Datenbank mit
+späteren Migrationen lässt er sich nicht einspielen, weil deren Objekte auf den
+älteren aufbauen. Der Restore ersetzt eine gefüllte Zieldatenbank deshalb:
+
+1. Er legt daneben eine neue Datenbank an, spielt den Dump dort ein und führt
+   die Sicherheitsabnahme aus. Die bisherige Datenbank bleibt dabei unberührt.
+2. Erst nach bestandener Abnahme tauscht er beide Namen in einer Transaktion.
+3. Der bisherige Stand bleibt als `<datenbank>_vor_restore_<zeitpunkt>_<kennung>`
+   erhalten. Verbindungen dorthin sind gesperrt; der Name steht in der Ausgabe.
+
+Scheitert der Lauf oder wird er abgebrochen, gilt weiter die bisherige
+Datenbank. Reste eines abgebrochenen Laufs (`<datenbank>_restore_neu_…`)
+entfernt der nächste Restore in dasselbe Ziel.
+
+Platzbedarf: Bis zum Löschen des bisherigen Stands liegen beide Datenbanken im
+Postgres-Volume. Vorher den freien Platz prüfen. Nach der fachlichen Abnahme
+den bisherigen Stand löschen, weil er personenbezogene Daten enthält, für die
+weder Löschläufe noch Sicherungen gelten:
+
+```bash
+docker exec -it taxtronik-postgres psql -U taxtronik -d postgres \
+  -c 'DROP DATABASE "<name aus der Ausgabe>"'
+```
+
+Dasselbe Verfahren gilt für die Datenbank eines neuen Servers: Sie ist leer,
+trägt aber Standardrechte der Erstinstallation, die sonst auf die eingespielten
+Tabellen übergingen. `--confirm-overwrite` ist dafür nur mit
+`--production-target` nötig.
+
+Eine gefüllte Produktivdatenbank (Datenbank aus `DATABASE_URL`) lehnt
+`--target-url` ab, auch mit `--confirm-overwrite`: Nur `--production-target`
+stoppt die Dienste vor dem Austausch und sperrt ihren Start bis zum passenden
+Release.
+
 Datenbankbezogene Rolleneinstellungen (`ALTER ROLE … IN DATABASE … SET`,
 derzeit nur `lock_timeout = 5s` für `taxtronik_app` aus Migration
 `20261007140000`, F-06) liegen in `pg_db_role_setting` des Clusters und sind
@@ -103,12 +139,14 @@ DML auf `tenant` aus dem Dump, keine UPDATE-/DELETE-/TRUNCATE-Rechte auf
 `audit_archive`, `_prisma_migrations` nur lesbar und auf keiner Tabelle
 TRUNCATE, REFERENCES, TRIGGER oder MAINTAIN. Ein Dump von vor S-01 enthält
 die Grants der Owner-Rolle nicht; die Abnahme scheitert dann mit dem Hinweis
-auf diesen Ablauf. Solche Dumps werden wie andere ältere Dumps mit dem
-passenden alten Release wiederhergestellt und anschließend per
-`./taxtronik update` kontrolliert angehoben (die Migration vergibt die
-Grants). Wie bei jeder gescheiterten Abnahme ist der Restore dann bereits
-angewendet; Dienste nicht starten und mit dem alten Release erneut
-wiederherstellen. `./taxtronik doctor` meldet fehlende Grants im laufenden
+auf diesen Ablauf. Solche Dumps werden mit dem passenden alten Release
+wiederhergestellt und anschließend per `./taxtronik update` kontrolliert
+angehoben (die Migration vergibt die Grants). Dumps ab S-01 nimmt die aktuelle
+CLI auch an, wenn ihnen Tabellen späterer Migrationen fehlen; das
+Migrationsledger des Dumps muss dazu passen. Bei gescheiterter Abnahme gilt bei
+einer gefüllten Zieldatenbank weiter der bisherige Stand. In einer leeren
+Zieldatenbank ist der Restore dann bereits angewendet: Dienste nicht starten und
+erneut wiederherstellen. `./taxtronik doctor` meldet fehlende Grants im laufenden
 Betrieb als `DB_ROLE_LIVE_owner`.
 
 Die S3-CLI vergleicht den Dump-Hash mit `BackupRecord`, solange die bisherige
@@ -140,7 +178,8 @@ Verfügbare Backups (12, neueste zuerst):
 ./taxtronik restore --latest --target-url postgresql://taxtronik:...@localhost:5432/taxtronik_restore
 ```
 
-Wenn die Ziel-DB nicht leer ist (z. B. Teil-Schaden), explizit bestätigen:
+Wenn die Ziel-DB nicht leer ist (z. B. Teil-Schaden), explizit bestätigen. Sie
+wird dann [ersetzt](#gefüllte-zieldatenbank):
 
 ```bash
 ./taxtronik restore --latest \
@@ -167,10 +206,13 @@ soll, läuft der Restore bewusst ohne S3-Preflight:
   --target-url postgresql://taxtronik:...@localhost:5432/taxtronik_restore
 ```
 
+Ein relativer Pfad gilt ab dem Verzeichnis, in dem der Befehl aufgerufen wird.
+
 ### Schritt 3.5 — In-place-Produktionsrestore (nur DR)
 
 Nur wenn ein isolierter Restore nicht genügt, darf die konfigurierte
-Produktivdatenbank explizit gewählt werden:
+Produktivdatenbank explizit gewählt werden. `--confirm-overwrite` ist dabei
+immer Pflicht:
 
 ```bash
 ./taxtronik restore --latest \
@@ -180,13 +222,31 @@ Produktivdatenbank explizit gewählt werden:
   --release-version 1.2.3
 ```
 
-Der Wrapper stoppt App, Worker und n8n vor `pg_restore`, verifiziert deren
+Bei laufendem Betrieb prüft der Wrapper zuerst Release-Vertrag und
+Compose-Konfiguration, dann die Quelle: Er lädt den Dump, vergleicht den Hash
+und liest das Archiv vollständig. Scheitert eine dieser Prüfungen, bricht er ab,
+ohne einen Dienst zu stoppen oder einen Marker zu setzen. Sind Datenbank oder
+Object Store nicht erreichbar, meldet er das und prüft die Quelle erst nach dem
+Stopp. Ein neuer Server hat noch keinen Release-Vertrag (`.taxtronik.state`);
+dort gilt die [Checkliste](#8-checkliste-server-kompletter-neuaufbau) mit
+`--target-url`.
+
+Danach stoppt der Wrapper App, Worker und n8n vor `pg_restore`, verifiziert deren
 Stillstand und lässt alle drei Dienste auch bei Fehler oder Erfolg gestoppt.
 `--release-version` ist die explizite Betreiberbestätigung, zu welchem
 Release-Vertrag das gewählte Backup gehört. Noch vor der Restore-Mutation wird
 `.taxtronik.database-restored` mit Status `pending` angelegt. Ein Fehler lässt
 diese persistente Writer-Sperre bestehen; nur ein vollständig erfolgreicher
 Restore setzt den Status auf `ready`.
+
+Scheitert der Restore nach dem Stopp, ist die Produktivdatenbank unverändert,
+der Status bleibt aber `pending`. Rückweg: Ursache beheben und denselben Befehl
+wiederholen. Soll stattdessen der unveränderte Stand weiterlaufen, sichert ihn
+`./taxtronik backup`; dieser Dump wird mit der `--release-version` des laufenden
+Releases eingespielt und mit `./taxtronik rollback <dieselbe-version>`
+aktiviert. Das gilt nicht nach einer gescheiterten Migration; dann ist der Dump
+von vor der Migration einzuspielen. Der Vermerk über diese Migration
+(`.taxtronik.migration-pending`) bleibt bis zum erfolgreichen Restore bestehen.
 
 Nach dem Restore zuerst Audit-Chain, RLS/Rollen und Migrationsstand prüfen;
 anschließend aktiviert `./taxtronik rollback 1.2.3` genau diesen einmalig
@@ -245,29 +305,53 @@ gestoppt.
 
 Ablauf: Argumente, Bestätigung und die SHA-256-Datei (Pflicht; genau eine
 Zeile, die genau diesen Dump nennt – aus dem Bucket also Dump und `.sha256`
-zusammen holen) werden vor jeder Wirkung geprüft. Dann wird `tcms-api` gestoppt, `tcms-db`
-gestartet, das Archiv gelesen und der bisherige Stand nach
-`backups/tcms-pre-restore/` gesichert. Danach werden die Rollen `tcms_owner`
-und `tcms_app` samt Passwörtern aus `.env` angelegt bzw. angeglichen (Werte
-nur über stdin), die Datenbank `tcms` neu angelegt und der Dump in einer
-Transaktion eingespielt (Abbruch beim ersten Fehler; `tcms-api` bleibt dann
-gestoppt). Zum Schluss stellt der Migrationsschritt Rechte und ausstehende
-Migrationen her und prüft die Laufzeitrolle; erst dann startet `tcms-api`.
+zusammen holen) werden vor jeder Wirkung geprüft, ebenso Code-Schlüssel und
+Images (auf einem neuen Host holt der Restore die Images des signierten
+Releases). Dann:
+
+1. `tcms-api` stoppen, `tcms-db` starten, im Archiv die Tabellen des Tax-CMS
+   suchen.
+2. Bisherigen Stand nach `backups/tcms-pre-restore/` sichern.
+3. Rollen `tcms_owner` und `tcms_app` samt Passwörtern aus `.env` anlegen bzw.
+   angleichen (Werte nur über stdin).
+4. Dump in einer Transaktion in die neue Datenbank `tcms_restore_neu`
+   einspielen.
+5. Dort läuft der Migrationsschritt: Rechte, ausstehende Migrationen, Prüfung
+   der Laufzeitrolle. Danach prüft die CLI Kerntabellen und Migrationsstand.
+6. Beide Datenbanken in einer Transaktion umbenennen, den Migrationsschritt
+   unter dem endgültigen Namen wiederholen (ändert nichts mehr) und `tcms-api`
+   starten. Ist er gesund, wird die bisherige Datenbank gelöscht.
+
+Bis Schritt 6 bleibt die Datenbank `tcms` unverändert; das Volume von `tcms-db`
+braucht so lange Platz für beide Datenbanken. Bei jedem Abbruch nennt
+die Meldung den nächsten Schritt; derselbe Aufruf darf jederzeit wiederholt
+werden. Gibt es keinen gültigen Stand (neuer Host, fehlende oder beschädigte
+Datenbank), sperrt der Merker `.taxtronik.tcms-restore` bis zum Erfolg `deploy`,
+`update` und die TCMS-Sicherung
+([Tax-CMS-Betrieb, Wiederherstellung](tcms-betrieb.md#wiederherstellung)).
 Aus dem Bucket wird ein Dump vorher mit `aws s3 cp` (Image wie bei
 `backup-files`) in das Backup-Verzeichnis geholt.
 
 Bei einem vollständigen DR zuerst die kanzleikonsole-Datenbank (3.5), dann den
 TCMS-Dump **desselben** Sicherungszeitpunkts einspielen: Das Tax-CMS
 referenziert Tenant-, Personen- und Mandanten-IDs der kanzleikonsole.
+Vorher die Dumps nach `backups/` und den Sicherungsstempel
+`.taxtronik.tcms-backup-stamp` aus dem Full-Backup in das Checkout zurücklegen:
+Solange es eines von beiden gibt, hält `deploy` ein leeres `tcms-db` nicht für
+einen ersten Start, sondern bricht ab und verweist auf den Restore. Der Restore
+selbst braucht kein vorheriges `deploy`: Er bezieht fehlende Images per
+signiertem Digest, bevor er etwas startet, stoppt oder ändert. Gelingt das nicht,
+nennt die Meldung die Ursache (Registry-Zugang, im Source-Kanal das fehlende
+lokale Image), und es ist nichts verändert.
 `TCMS_DB_SUPERUSER_PASSWORD` muss zum Volume `tcms-db-data` passen; auf einem
 neuen, leeren Volume gilt der Wert aus der wiederhergestellten `.env`.
 `TCMS_CODE_SCHLUESSEL` steht nur in der `.env`, nie im Dump. Fehlt er oder
 passt er nicht zum Sicherungszeitpunkt, laufen nur offene Bestätigungscodes ab
 (keine Datenverluste); ein neuer entsteht mit `./taxtronik tcms setup managed`
 ([Tax-CMS-Betrieb, Abschnitt 7](tcms-betrieb.md#7-backup-und-restore)). Lief
-beim Backup eine Code-Schlüssel-Rotation, die Datei
-`.taxtronik.tcms-code-key-rotation` aus dem Full-Backup zusammen mit der `.env`
-zurücklegen.
+beim Backup eine Rotation, die Datei `.taxtronik.tcms-code-key-rotation` bzw.
+`.taxtronik.tcms-rotation` aus dem Full-Backup zusammen mit der `.env`
+zurücklegen; ohne sie lässt sich die Rotation nicht fortsetzen.
 
 ### Schritt 3.8 — fibu-Datenbank (verwaltet)
 
@@ -342,8 +426,14 @@ Nach erfolgreicher Strukturprüfung enthält
 
 ```text
 .env
+.taxtronik.state                   # Release-Stand: Version, Digests, Commit
+.taxtronik.tcms-backup-stamp       # nur Tax-CMS: Beleg, dass es schon Daten gab
 .taxtronik.tcms-code-key-rotation  # nur während einer TCMS-Code-Schlüssel-Rotation
-database/                       # taxtronik- und n8n-Custom-Dumps
+.taxtronik.tcms-rotation           # nur während einer TCMS-Token- oder Schlüsselrotation
+.taxtronik.fibu-rotation           # nur während einer fibu-Rotation
+.taxtronik/fibu-geheim/            # nur fibu: Siegel-Schlüsselring, Geheimnisse
+database/                       # Custom-Dumps: taxtronik, n8n, verwaltet auch
+                                # Tax-CMS und fibu (diese mit .sha256)
 object-store-byte-export/       # sichtbare Bytes als Notfallquelle
 volumes/
   seaweedfs-data.tar.gz         # inkl. Versionen/Delete Marker/Lock-Metadaten
@@ -352,14 +442,26 @@ volumes/
   traefik-acme.tar.gz             # nur bei DEPLOYMENT_METHOD=traefik
 ```
 
+Vor dem ersten `./taxtronik`-Aufruf mit Wirkung die Dateien mit Punkt am Anfang
+in das Checkout zurücklegen (Dateien `0600`, Verzeichnisse `0700`). Mit einem
+TCMS-Dump enthält das Archiv immer auch `.taxtronik.tcms-backup-stamp`. Fehlt er
+in einem älteren Archiv, den Dump aus `database/` vor dem ersten `deploy` nach
+`backups/` legen (Schritt 3.7).
+
 Die Named Volumes ausschließlich in einer **leeren isolierten Installation**
-rehydrieren. Zielvolumen zuerst explizit ermitteln (`docker inspect … .Mounts`),
-Leere prüfen und dann mit dem gepinnten Alpine-Image entpacken; niemals über
-ein bestehendes Produktivvolume schreiben:
+rehydrieren, bevor SeaweedFS, Redis oder n8n dort zum ersten Mal starten;
+niemals über ein bestehendes Produktivvolume schreiben. Auf einem neuen Host
+gibt es noch keinen Container, dessen Mounts `docker inspect` zeigen könnte. Die
+Namen stehen trotzdem fest: `compose_seaweed_data`, `compose_redis_data`,
+`compose_n8n_data` und beim Traefik-Weg `compose_traefik_acme`. Setzt die
+Installation `COMPOSE_PROJECT_NAME`, steht dessen Wert anstelle von `compose`.
+`docker run -v` legt ein fehlendes Volume leer an, und Compose verwendet es beim
+ersten Start samt Inhalt weiter. Der Befehl prüft vor dem Entpacken, ob das
+Volume leer ist:
 
 ```bash
 docker run --rm \
-  -v <leeres-seaweed-volume>:/target \
+  -v compose_seaweed_data:/target \
   -v /restore/<id>/volumes:/backup:ro \
   alpine:3.24@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6 \
   sh -ec 'test -z "$(ls -A /target)"; tar -xzf /backup/seaweedfs-data.tar.gz -C /target'
@@ -469,6 +571,14 @@ Das konkrete Verfahren muss gegen die eingesetzte SeaweedFS-Version getestet
 werden. Weder ein generischer S3-Mirror noch bloße Filer-Replikation darf ohne
 Restore-Nachweis als Garantie für S3-Version-IDs, Delete Marker und
 Object-Lock-Retention dokumentiert werden.
+
+Master und Filer hören nur auf dem Loopback des Containers. Werkzeuge wie
+`weed filer.sync` oder `weed filer.backup` laufen deshalb im Netz-Namensraum des
+Dienstes: `docker run --rm --network container:taxtronik-seaweedfs …` mit dem
+Image aus `infra/compose/docker-compose.yml`, Filer-Adresse `127.0.0.1:8888`.
+Der Filer verlangt signierte Aufrufe mit Schlüsseln, die bei jedem Start neu
+entstehen. Ob das gewählte Werkzeug damit arbeitet, gehört zum Test des
+Verfahrens; der Cold-Snapshot aus `backup-full` braucht den Filer nicht.
 
 Restore: nach dem gewählten SeaweedFS-Verfahren in einen isolierten Zielcluster;
 danach Versionen, Retention und Stichproben-Downloads prüfen, bevor die App auf
@@ -590,6 +700,19 @@ Code-Pfad — kein Parallel-Reimplementat:
    `taxtronik_drill` ohne die `DEFAULT ACL`-Einträge, Zeilenzahl-Vergleich für
    `tenant`, `audit_log` und `client` (Artefakt `testbericht-restore-drill.log`).
 
+**Tax-CMS-Restore** (`scripts/tests/tcms-restore-postgres.test.sh`, gleicher
+CI-Job): `./taxtronik tcms restore` gegen PostgreSQL 18 mit Abbruch und Signalen
+an jeder Stelle, beschädigter, leerer und fehlender Datenbank und voller Ablage
+(Artefakt `testbericht-restore-tcms.log`).
+
+**Älterer Schemastand** (`scripts/ci/restore-altstand.sh`, gleicher CI-Job):
+Der Test spielt über denselben Weg wie `./taxtronik restore` einen Dump eines
+älteren Migrationsstands auf das aktuelle Schema ein. Er prüft die verlangte
+Bestätigung, einen harten Abbruch mitten im Einspielen mit Wiederanlauf, Daten
+und App-Rechte, den erhaltenen bisherigen Stand, das erneute Ausführen der
+späteren Migrationen, einen beschädigten Dump und die Datenbank einer
+Erstinstallation (Artefakt `testbericht-restore-altstand.log`).
+
 > Hinweis: `pg_restore --clean --if-exists` in eine frische DB erzeugt
 > harmlose Notices (`DROP … IF EXISTS` auf noch nicht existente Objekte). Das
 > ist normal; nur echte Fehler brechen den Restore via `--exit-on-error`.
@@ -627,15 +750,24 @@ pnpm --filter @taxtronik/web exec tsx src/server/backup/runner.ts \
       pinnt das passende Release-Image (Registry-Modus: kein Build nötig)
 - [ ] Full-Backup mit offline Public Key verifiziert und mit offline age-Identity
       in ein leeres, geschütztes Ziel entschlüsselt
-- [ ] `.env` aus dem verschlüsselten Backup wiederhergestellt
-- [ ] Leere `seaweed_data`-/`redis_data`-/`n8n_data`-Volumes aus Cold-Snapshots
-      rehydriert; Version-/Retention-Stichprobe vorbereitet
-- [ ] `docker compose up -d postgres redis seaweedfs clamav` (Infra)
+- [ ] `.env` und `.taxtronik.state` aus dem verschlüsselten Backup in das Checkout
+      zurückgelegt (`0600`); bei verwaltetem Tax-CMS auch
+      `.taxtronik.tcms-backup-stamp`, `.taxtronik.tcms-code-key-rotation` und
+      `.taxtronik.tcms-rotation`, soweit im Archiv
+- [ ] Leere Volumes `compose_seaweed_data`, `compose_redis_data` und
+      `compose_n8n_data` (Traefik: `compose_traefik_acme`) aus Cold-Snapshots
+      rehydriert, bevor die Infrastruktur startet (Namen: Abschnitt 4);
+      Version-/Retention-Stichprobe vorbereitet
+- [ ] `./taxtronik --infra up -d --wait postgres redis seaweedfs clamav` (Infra);
+      nur so verwendet Compose die rehydrierten Volumes
 - [ ] `./taxtronik revoke-all-sessions` nach dem Rehydrieren von `redis_data`
       ([Redis-Stand und Sitzungen](#redis-stand-und-sitzungen))
 - [ ] `pnpm install`
-- [ ] `pnpm db:migrate:deploy` (DB-Schema bauen)
-- [ ] `./taxtronik restore --latest --target-url <postgres-url>`
+- [ ] `./taxtronik restore --latest --target-url <postgres-url>` mit
+      `--expect-sha256 <hex>` aus dem getrennten Manifest. Das Schema kommt aus
+      dem Dump; vorher keine Migrationen ausführen
+- [ ] Erst danach `pnpm db:migrate:deploy`, falls das Release neuer ist als der
+      Dump
 - [ ] Rolleneinstellung `lock_timeout=5s` für `taxtronik_app` gesetzt: Sie
       liegt im Cluster, nicht im Dump. `./taxtronik restore` setzt und prüft sie
       seit Welle 15 selbst (Ausgabe „Rolleneinstellungen gesetzt“ oder „bereits
@@ -651,7 +783,7 @@ pnpm --filter @taxtronik/web exec tsx src/server/backup/runner.ts \
       `./taxtronik fibu restore` eingespielt; doctor ohne `FEHLT FIBU_SIEGEL` (Schritt 3.8)
 - [ ] SeaweedFS-Cold-Snapshot gestartet; Byte-Export nur als Notfallalternative
 - [ ] `pnpm verify:chain` läuft sauber durch
-- [ ] App + Worker starten: `pnpm dev` (oder Production-Setup)
+- [ ] App + Worker starten: `./taxtronik deploy`
 - [ ] Manueller Passwort/TOTP-Login und ggf. Hardware-only-Login mit passender
       RP-ID/Origin, wiederhergestellter AAGUID-Allowlist (App und Worker),
       erfolgreichem FIDO-MDS-/CA-CRL-Egress und erfolgreichem Lauf von
@@ -686,7 +818,8 @@ N−1-Code.
 1. Backup von **vor** der Migration einspielen (Abschnitt 3; bei gefüllter
    Produktiv-DB ausschließlich mit `--production-target`, exakter
    Produktionsbestätigung, `--confirm-overwrite` und passender
-   `--release-version`)
+   `--release-version`). Der Stand nach der Migration bleibt als gesperrte
+   Datenbank erhalten ([Einzelheiten](#gefüllte-zieldatenbank))
 2. `./taxtronik rollback <vorherige-version>` explizit ausführen; die CLI prüft Tag,
    Commit sowie Web- und Worker-Digest gemeinsam und startet keine Migration
 3. `pnpm verify:chain` — Audit-Kette muss intakt sein

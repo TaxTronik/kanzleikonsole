@@ -4,6 +4,13 @@ export type InboxThreadStatus = 'OPEN' | 'RESOLVED';
 export type InboxAttention = 'STAFF' | 'CLIENT' | 'NONE';
 export type InboxAttachmentDecision = 'PENDING_REVIEW' | 'ACCEPTED' | 'REJECTED' | 'BLOCKED';
 
+/** Zuordnung einer begonnenen, noch nicht abgeschlossenen Übernahme. */
+export interface BegunInboxAcceptance {
+  title: string;
+  documentTypeId: string;
+  documentTypeName: string;
+}
+
 export interface InboxAttachmentView {
   id: string;
   originalName: string;
@@ -14,6 +21,8 @@ export interface InboxAttachmentView {
   acceptedDocumentId: string | null;
   rejectionReason: string | null;
   downloadHref: string | null;
+  /** Nur in der Kanzleiansicht; Titel und Typ der Übernahme stehen dann fest. */
+  begunAcceptance?: BegunInboxAcceptance | null;
 }
 
 export interface InboxMessageView {

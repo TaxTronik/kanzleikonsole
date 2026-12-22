@@ -33,7 +33,6 @@ export {
   type DispatchOptions,
 } from './dispatch';
 export {
-  notifyRequestOpened,
   requestOpenedMail,
   notifyAutomaticTaxRequestOpened,
   REQUEST_OPENED_FALLBACK,
@@ -43,19 +42,20 @@ export {
 } from './request-opened';
 export {
   readSmtpConfig,
-  writeSmtpConfig,
+  readSmtpFormConfig,
+  readSmtpFormConfigTx,
+  readKeptSmtpPasswordTx,
   writeSmtpConfigTx,
-  deleteSmtpConfig,
   deleteSmtpConfigTx,
   getSmtpStatus,
   getSmtpStatusTx,
-  DEFAULT_SMTP_CONFIG,
   type SmtpConfig,
+  type SmtpFormConfig,
+  type SmtpPasswordState,
   type SmtpStatus,
 } from './smtp-settings';
 export {
   readMailDispatch,
-  writeMailDispatch,
   writeMailDispatchTx,
   DEFAULT_DISPATCH,
   type MailDispatchMode,

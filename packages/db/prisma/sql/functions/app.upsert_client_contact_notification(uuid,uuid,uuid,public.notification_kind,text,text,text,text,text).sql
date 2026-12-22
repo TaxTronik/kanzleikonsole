@@ -16,11 +16,14 @@ BEGIN
       USING ERRCODE = 'insufficient_privilege';
   END IF;
 
+  -- active steuert den Portalzugang. Die Vollmacht wird ohne Portalsitzung über
+  -- Signaturlink und Code bestätigt; ihr Hinweis verlangt weiter unten stattdessen
+  -- die eigene, soeben unterschriebene Vollmacht.
   SELECT contact."client_id" INTO contact_client_id
     FROM public."client_contact" contact
    WHERE contact."id" = app.current_actor_id()
      AND contact."tenant_id" = p_tenant_id
-     AND contact."active" = TRUE
+     AND (contact."active" = TRUE OR p_kind = 'POA_SIGNED')
    FOR SHARE;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Aktiver Portal-Kontakt nicht gefunden'
@@ -37,7 +40,10 @@ BEGIN
   -- Neue Portal-Producer müssen bewusst klassifiziert und getestet werden.
   IF NOT (
     (p_kind = 'APPOINTMENT_REQUESTED' AND p_resource_type = 'appointment_request')
-    OR (p_kind = 'REQUEST_RESPONDED' AND p_resource_type = 'request')
+    OR (
+      p_kind = 'REQUEST_RESPONDED'
+      AND p_resource_type IN ('request', 'form_submission')
+    )
     OR (
       p_kind = 'CLIENT_MASTER_CHANGE_REQUEST'
       AND p_resource_type = 'client_master_change_request'
@@ -46,6 +52,7 @@ BEGIN
       p_kind = 'GWG_ONBOARDING_SUBMITTED'
       AND p_resource_type = 'gwg_onboarding_invite'
     )
+    OR (p_kind = 'POA_SIGNED' AND p_resource_type = 'power_of_attorney')
   ) THEN
     RAISE EXCEPTION 'Nicht freigegebene Portal-Notification (%:%)',
       p_kind, p_resource_type
@@ -62,6 +69,36 @@ BEGIN
      OR NOT scope.resource_was_found
      OR scope.resolved_client_id IS DISTINCT FROM contact_client_id THEN
     RAISE EXCEPTION 'Notification-Ressource gehört nicht zum Portal-Mandanten'
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
+
+  -- Nur die unterzeichnende Person meldet die eigene, in dieser Transaktion oder
+  -- zuvor abgeschlossene Vollmacht, und nur an die Person, die sie angelegt hat.
+  -- Ist diese inaktiv oder ohne Zugriff auf den Mandanten, tritt eine andere
+  -- berechtigte Person oder der kanzleiweite Hinweis an ihre Stelle.
+  IF p_kind = 'POA_SIGNED' AND NOT EXISTS (
+    SELECT 1
+      FROM public."power_of_attorney" poa
+     WHERE poa."tenant_id" = p_tenant_id
+       AND poa."id" = app.canonical_uuid_or_null(p_resource_id)
+       AND poa."signer_contact_id" = app.current_actor_id()
+       AND poa."status" = 'SIGNED'
+       AND (
+         poa."created_by_staff" IS NOT DISTINCT FROM p_staff_id
+         OR (
+           NOT app.notification_recipient_has_access(
+             p_tenant_id, poa."created_by_staff", contact_client_id
+           )
+           AND (
+             p_staff_id IS NULL
+             OR app.notification_recipient_has_access(
+               p_tenant_id, p_staff_id, contact_client_id
+             )
+           )
+         )
+       )
+  ) THEN
+    RAISE EXCEPTION 'Signaturhinweis nur zur eigenen unterschriebenen Vollmacht'
       USING ERRCODE = 'insufficient_privilege';
   END IF;
 
@@ -98,6 +135,13 @@ BEGIN
        AND notification."resource_type" IS NOT DISTINCT FROM p_resource_type
        AND notification."resource_id" IS NOT DISTINCT FROM p_resource_id
        AND notification."read_at" IS NULL
+       -- Kanzleiweit und schon von jemandem gelesen: Das neue Ereignis braucht
+       -- einen neuen Hinweis.
+       AND NOT EXISTS (
+         SELECT 1
+           FROM public."notification_read" seen
+          WHERE seen."notification_id" = notification."id"
+       )
   ) THEN
     RETURN TRUE;
   END IF;

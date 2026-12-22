@@ -46,8 +46,15 @@ export default async function TimeTrackingPage() {
           ])
         : [[], []];
       const hiddenIds = new Set(hidden.map((c) => c.id));
+      const current = runningEntries[0];
       return [
-        withoutHiddenClients(runningEntries, hiddenIds)[0] ?? null,
+        // Wurde der Mandant während des Laufs gesperrt, bleibt der eigene Eintrag
+        // beendbar, aber ohne Angaben zum Mandat.
+        current && {
+          startedAt: current.startedAt,
+          description:
+            withoutHiddenClients([current], hiddenIds)[0]?.description ?? 'Gesperrter Mandant',
+        },
         withoutHiddenClients(entries, hiddenIds),
         new Map(named.map((c) => [c.id, c.name])),
       ] as const;

@@ -2,11 +2,12 @@
 
 import { z } from 'zod';
 import { slugify as slugifyLib } from '@/lib/slugify';
+import { searchTerm } from '@/lib/list-page';
 import { randomBytes } from 'node:crypto';
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
-import { Prisma } from '@taxtronik/db/prisma-client';
-import { withTenantContext } from '@taxtronik/db';
+import { withTenantContext, type TxClient } from '@taxtronik/db';
+import { isUniqueViolation } from '@taxtronik/db/database-error';
 import {
   staffAction,
   staffActionGuard,
@@ -14,8 +15,10 @@ import {
   ActionError,
   parseFormData,
   type ActionResult as BaseActionResult,
+  type StaffCtx,
 } from '@/server/actions/staff-action';
 import { audit } from '@/server/actions/audit';
+import { articleUsageTx, removeArticleLinksTx } from '@/server/knowledge/article-links';
 import { parseSearchSnippet, type SnippetSegment } from './search-snippet';
 
 const withKnowledgeStaff = withStaffModule('knowledge');
@@ -109,6 +112,67 @@ const ArticleSchema = z
     }
   });
 
+type ArticleInput = z.infer<typeof ArticleSchema>;
+
+async function createArticleTx(
+  tx: TxClient,
+  g: StaffCtx,
+  data: ArticleInput,
+  slug: string,
+): Promise<string> {
+  // categoryId Tenant-Sanity, falls gesetzt (symmetrisch zu Q-4).
+  if (data.categoryId) {
+    const cat = await tx.kbCategory.findFirst({
+      where: { id: data.categoryId },
+      select: { id: true },
+    });
+    if (!cat) throw new ActionError('Kategorie nicht in diesem Tenant.');
+  }
+  const article = await tx.kbArticle.create({
+    data: {
+      tenantId: g.tenantId,
+      title: data.title,
+      slug,
+      body: data.body,
+      categoryId: data.categoryId || null,
+      published: !!data.published,
+      authorId: g.staffId,
+    },
+  });
+  if (data.attachmentIds.length > 0) {
+    if (!data.attachmentDraftToken) {
+      throw new ActionError('Anhangszuordnung fehlt. Bitte Seite neu laden.');
+    }
+    const claimed = await tx.kbAttachment.updateMany({
+      where: {
+        id: { in: data.attachmentIds },
+        tenantId: g.tenantId,
+        articleId: null,
+        draftToken: data.attachmentDraftToken,
+        uploadedBy: g.staffId,
+      },
+      data: { articleId: article.id },
+    });
+    if (claimed.count !== data.attachmentIds.length) {
+      throw new ActionError(
+        'Mindestens ein Anhang gehört nicht zu diesem Artikelentwurf. Bitte Seite neu laden.',
+      );
+    }
+  }
+  await audit(tx, g, {
+    action: 'kb.article.create',
+    resourceType: 'kb_article',
+    resourceId: article.id,
+    after: {
+      title: data.title,
+      slug,
+      published: !!data.published,
+      attachmentCount: data.attachmentIds.length,
+    },
+  });
+  return article.id;
+}
+
 export async function createArticleAction(
   _prev: ActionResult | null,
   formData: FormData,
@@ -116,85 +180,24 @@ export async function createArticleAction(
   const result = await staffAction({
     guard: { module: 'knowledge' },
     parse: () => parseFormData(ArticleSchema, formData),
-    run: async ({ tenantId, staffId, ctx }, data) => {
-      const attachmentDraftToken = data.attachmentDraftToken;
-      if (data.attachmentIds.length > 0 && !attachmentDraftToken) {
-        return { ok: false, error: 'Anhangszuordnung fehlt. Bitte Seite neu laden.' };
-      }
-
+    run: async (g, data) => {
       const baseSlug = slugify(data.title);
-      let slug = baseSlug;
-
-      // Q-6: Optimistischer Insert mit Suffix-Retry bei P2002. Vorher: bis zu 50
-      // sequenzielle findUnique-Roundtrips + Race-Lücke zwischen findUnique und
-      // create (zwei parallele Creates für denselben Title konnten denselben
-      // Suffix picken und einer crashte ungefangen).
-      const id = await withTenantContext(ctx, async (tx) => {
-        // categoryId Tenant-Sanity, falls gesetzt (symmetrisch zu Q-4).
-        if (data.categoryId) {
-          const cat = await tx.kbCategory.findFirst({
-            where: { id: data.categoryId },
-            select: { id: true },
-          });
-          if (!cat) throw new ActionError('Kategorie nicht in diesem Tenant.');
+      // Q-6: Der Unique-Index entscheidet über den Slug. Sein Konflikt bricht die
+      // Transaktion ab (25P02), deshalb beginnt jeder Versuch eine neue.
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const slug = attempt === 0 ? baseSlug : `${baseSlug}-${randomBytes(2).toString('hex')}`;
+        try {
+          return {
+            id: await withTenantContext(g.ctx, (tx) => createArticleTx(tx, g, data, slug)),
+          };
+        } catch (error) {
+          if (!isUniqueViolation(error)) throw error;
         }
-        for (let attempt = 0; attempt < 5; attempt++) {
-          try {
-            const article = await tx.kbArticle.create({
-              data: {
-                tenantId,
-                title: data.title,
-                slug,
-                body: data.body,
-                categoryId: data.categoryId || null,
-                published: !!data.published,
-                authorId: staffId,
-              },
-            });
-            if (data.attachmentIds.length > 0) {
-              const claimed = await tx.kbAttachment.updateMany({
-                where: {
-                  id: { in: data.attachmentIds },
-                  tenantId,
-                  articleId: null,
-                  draftToken: attachmentDraftToken,
-                  uploadedBy: staffId,
-                },
-                data: { articleId: article.id },
-              });
-              if (claimed.count !== data.attachmentIds.length) {
-                throw new ActionError(
-                  'Mindestens ein Anhang gehört nicht zu diesem Artikelentwurf. Bitte Seite neu laden.',
-                );
-              }
-            }
-            await audit(tx, ctx, {
-              action: 'kb.article.create',
-              resourceType: 'kb_article',
-              resourceId: article.id,
-              after: {
-                title: data.title,
-                slug,
-                published: !!data.published,
-                attachmentCount: data.attachmentIds.length,
-              },
-            });
-            return article.id;
-          } catch (err) {
-            // P2002 = unique-Constraint. Slug ist hier der einzige unique-Index
-            // mit user-input, also kein Mehrdeutigkeits-Problem.
-            if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
-              slug = `${baseSlug}-${randomBytes(2).toString('hex')}`;
-              continue;
-            }
-            throw err;
-          }
-        }
-        throw new ActionError(
-          'Slug konnte nach mehreren Versuchen nicht eindeutig gemacht werden.',
-        );
-      });
-      return { id };
+      }
+      return {
+        ok: false,
+        error: 'Der Artikel konnte nicht angelegt werden. Bitte einen anderen Titel wählen.',
+      };
     },
     revalidate: '/staff/knowledge',
   });
@@ -202,7 +205,11 @@ export async function createArticleAction(
   redirect(`/staff/knowledge/${result.id}`); // wirft (never) — NACH der Tx
 }
 
-const UpdateArticleSchema = ArticleSchema.extend({ id: z.string().uuid() });
+const UpdateArticleSchema = ArticleSchema.extend({
+  id: z.string().uuid(),
+  /** `updatedAt` des Artikels beim Öffnen des Formulars. */
+  expectedUpdatedAt: z.iso.datetime().transform((value) => new Date(value)),
+});
 
 export async function updateArticleAction(
   _prev: ActionResult | null,
@@ -220,6 +227,22 @@ export async function updateArticleAction(
       await withTenantContext(ctx, async (tx) => {
         const before = await tx.kbArticle.findUnique({ where: { id: data.id } });
         if (!before) throw new ActionError('Artikel nicht gefunden.');
+        // Nur auf dem geöffneten Stand speichern, sonst ginge die Fassung einer
+        // anderen Person verloren.
+        const updated = await tx.kbArticle.updateMany({
+          where: { id: data.id, updatedAt: data.expectedUpdatedAt },
+          data: {
+            title: data.title,
+            body: data.body,
+            categoryId: data.categoryId || null,
+            published: !!data.published,
+          },
+        });
+        if (updated.count === 0) {
+          throw new ActionError(
+            'Der Artikel wurde inzwischen geändert. Bitte die eigenen Änderungen sichern und die Seite neu laden.',
+          );
+        }
         if (data.attachmentIds.length > 0) {
           const attachments = await tx.kbAttachment.findMany({
             where: { id: { in: data.attachmentIds }, tenantId },
@@ -248,23 +271,14 @@ export async function updateArticleAction(
             data: { articleId: data.id },
           });
         }
-        const updated = await tx.kbArticle.update({
-          where: { id: data.id },
-          data: {
-            title: data.title,
-            body: data.body,
-            categoryId: data.categoryId || null,
-            published: !!data.published,
-          },
-        });
         await audit(tx, ctx, {
           action: 'kb.article.update',
           resourceType: 'kb_article',
-          resourceId: updated.id,
+          resourceId: data.id,
           before: { title: before.title, published: before.published },
           after: {
-            title: updated.title,
-            published: updated.published,
+            title: data.title,
+            published: !!data.published,
             attachmentCount: data.attachmentIds.length,
           },
         });
@@ -276,6 +290,15 @@ export async function updateArticleAction(
   });
   if (!result.ok) return result;
   redirect(`/staff/knowledge/${result.id}`); // wirft (never) — NACH der Tx
+}
+
+/** KNOWLEDGE-CONTEXT-001: Verwendungen als Leitfaden, für die Rückfrage vor dem Löschen. */
+export async function articleUsageAction(input: { id: string }) {
+  const parsed = z.object({ id: z.string().uuid() }).safeParse(input);
+  if (!parsed.success) return { ok: false as const, error: 'Artikel nicht gefunden.' };
+  return withKnowledgeStaff(async (tx) => ({ usage: await articleUsageTx(tx, parsed.data.id) }), {
+    requireAdmin: true,
+  });
 }
 
 export async function deleteArticleAction(
@@ -291,11 +314,14 @@ export async function deleteArticleAction(
         const before = await tx.kbArticle.findUnique({ where: { id } });
         if (!before) throw new ActionError('Artikel nicht gefunden.');
         await tx.kbArticle.delete({ where: { id } });
+        // KNOWLEDGE-CONTEXT-001: ohne verwaiste Verweise in Vorlagen und Vorgängen.
+        const removedLinks = await removeArticleLinksTx(tx, id);
         await audit(tx, ctx, {
           action: 'kb.article.delete',
           resourceType: 'kb_article',
           resourceId: id,
           before: { title: before.title },
+          after: { removedLinks },
         });
       });
     },
@@ -318,6 +344,8 @@ export interface SearchHit {
   categoryName: string | null;
   authorName: string;
   createdAt: Date;
+  /** Entwürfe sind auffindbar wie über ihre Adresse und tragen das Kennzeichen „Entwurf“. */
+  published: boolean;
 }
 
 /**
@@ -328,7 +356,7 @@ export interface SearchHit {
 export async function searchArticles(query: string): Promise<SearchHit[]> {
   const g = await staffActionGuard({ module: 'knowledge' });
   if (!g.ok) return [];
-  const q = query.trim();
+  const q = searchTerm(query);
   if (!q) return [];
 
   return withTenantContext(g.ctx, async (tx) => {
@@ -342,6 +370,7 @@ export async function searchArticles(query: string): Promise<SearchHit[]> {
         category_name: string | null;
         author_name: string;
         created_at: Date;
+        published: boolean;
       }>
     >`
       SELECT
@@ -357,12 +386,12 @@ export async function searchArticles(query: string): Promise<SearchHit[]> {
         ts_rank(a.search_vec, plainto_tsquery('german', ${q})) AS rank,
         c.name AS category_name,
         COALESCE(s.full_name, 'Unbekannter Verfasser') AS author_name,
-        a.created_at
+        a.created_at,
+        a.published
       FROM kb_article a
       LEFT JOIN kb_category c ON c.id = a.category_id
       LEFT JOIN staff_user s ON s.id = a.author_id AND s.tenant_id = a.tenant_id
-      WHERE a.published = TRUE
-        AND a.search_vec @@ plainto_tsquery('german', ${q})
+      WHERE a.search_vec @@ plainto_tsquery('german', ${q})
       ORDER BY rank DESC
       LIMIT 30
     `;
@@ -375,6 +404,7 @@ export async function searchArticles(query: string): Promise<SearchHit[]> {
       categoryName: r.category_name,
       authorName: r.author_name,
       createdAt: r.created_at,
+      published: r.published,
     }));
   });
 }

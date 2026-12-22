@@ -25,6 +25,7 @@ import {
   ElsterNotConfiguredError,
   ElsterKontoabfrageInputError,
   ElsterBridgeHttpError,
+  KontoSteuerartSchema,
   type KontoabfrageTeil,
   type Uebertragung,
 } from '@taxtronik/elster';
@@ -36,13 +37,11 @@ import { audit } from '@/server/actions/audit';
 import { formDefault, formFlag, parseFormData } from '@/server/actions/form-data';
 import { log } from '@/server/logger';
 
-const STEUERARTEN = ['ESt', 'KSt', 'USt', 'LSt', 'GewSt', 'ZaSt', 'KapESt'] as const;
-
 const Schema = z.object({
   clientId: z.string().uuid(),
   taxRegistrationId: z.string().uuid(),
   art: z.enum(['I', 'O', 'ZS']),
-  steuerart: formDefault('', z.enum(STEUERARTEN).optional().or(z.literal(''))),
+  steuerart: formDefault('', KontoSteuerartSchema.optional().or(z.literal(''))),
   /** ZS: vierstelliges Jahr. */
   jahr: formDefault(
     '',

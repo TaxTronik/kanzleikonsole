@@ -9,7 +9,7 @@
 export { saveAnalysis } from './persistence';
 export type { SaveAnalysisInput, SaveAnalysisResult } from './persistence';
 
-export { runDeterministicAnalysis, runLlmAnalysis } from './run-analysis';
+export { runDeterministicAnalysis } from './run-analysis';
 export type { RunAnalysisInput, RunAnalysisOutput, AnalyseCapableClient } from './run-analysis';
 
 export { delegateMarking } from './delegate';
@@ -81,7 +81,7 @@ export type { PromptTemplateDTO } from './prompt-templates';
 
 export { archiveAnalysis, AlreadyArchivedError } from './archive';
 
-export { reformatSourceDoc } from './reformat';
+export { reformatSourceDoc, sourceDocRevision } from './reformat';
 export type { ReformatInput, ReformatResult } from './reformat';
 
 export { reanalyzeAnalysis } from './reanalyze';
@@ -101,7 +101,7 @@ export {
 
 export { extractText, UnsupportedDocumentTypeError } from './extract-text';
 
-export { anonymize, deanonymize } from './anonymize';
+export { deanonymize } from './anonymize';
 export type { AnonymizeClient, AnonymizeContact, AnonymizeResult } from './anonymize';
 
 export {
@@ -109,7 +109,6 @@ export {
   sendResearchToN8n,
   receiveResearchResult,
   receiveTenantResearchResult,
-  suggestMarkingsForResult,
   assignResultToMarkingTx,
 } from './research';
 export type { ResearchInput, ResearchPreview, ResearchScope, InboundResult } from './research';

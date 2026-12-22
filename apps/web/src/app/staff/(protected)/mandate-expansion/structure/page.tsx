@@ -2,9 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { withTenantContext } from '@taxtronik/db';
 import { requireStaffPage } from '@/server/auth/staff-page';
 import { isUuid } from '@/lib/uuid';
-import { loadStructureTx, visibleMandateTx } from '@/server/mandate-expansion/service';
+import {
+  loadStructureTx,
+  STRUKTUR_ANONYMISIERT,
+  visibleMandateTx,
+} from '@/server/mandate-expansion/service';
 import { expansionPage, ExpansionNavigation, ClientSelect } from '../common';
-import { ActionForm } from '@/components/mandate-expansion/action-form';
+import { ActionForm } from '@/components/action-form';
+import { SavedMessageScope } from '@/components/saved-message';
 import { archiveStructureAction } from '../actions';
 import StructureEditor from './editor';
 import { GwgStructurePanel } from '@/components/mandate-expansion/gwg-structure-panel';
@@ -69,41 +74,59 @@ export default async function StructurePage({
       ) : (
         client && (
           <>
-            {saved && (
+            {saved?.anonymisiert && (
+              <section className="card p-5">
+                <h2 className="font-semibold">Version {saved.revision}</h2>
+                <p>
+                  {STRUKTUR_ANONYMISIERT} Er steht unten als neutraler Knoten; Vermerke seiner
+                  Verbindungen sind ausgeblendet. Freie Texte vor dem Speichern auf frühere Namen
+                  prüfen. Bereits abgelegte PDF mit seinem Namen bleiben gesperrt.
+                </p>
+              </section>
+            )}
+            {saved && !saved.anonymisiert && (
               <section className="card p-5">
                 <h2 className="font-semibold">Version {saved.revision}</h2>
                 <p>
                   PDF mit Grafik, vollständiger Tabelle, Generator- und Quellenbindung ausdrücklich
                   ablegen. Derselbe Aufruf setzt eine unvollständige Ablage fort.
                 </p>
-                <ActionForm action={archiveStructureAction}>
+                <ActionForm
+                  action={archiveStructureAction}
+                  errorDisplay="inline"
+                  successMessage="Gespeichert."
+                  refreshOnSuccess
+                  className="space-y-4"
+                >
                   <input type="hidden" name="clientId" value={clientId} />
                   <input type="hidden" name="versionId" value={saved.id} />
                   <button className="btn-secondary">PDF dieser Version ablegen / fortsetzen</button>
                 </ActionForm>
               </section>
             )}
-            <StructureEditor
-              key={`${clientId}:${saved?.revision ?? 0}`}
-              initial={
-                saved?.input ?? {
-                  clientId,
-                  expectedRevision: 0,
-                  note: '',
-                  nodes: [
-                    {
-                      key: randomUUID(),
-                      kind: 'CLIENT',
-                      label: client.name,
-                      linkedClientId: clientId,
-                      x: 400,
-                      y: 250,
-                    },
-                  ],
-                  edges: [],
+            <SavedMessageScope key={clientId}>
+              <StructureEditor
+                key={saved?.revision ?? 0}
+                initial={
+                  saved?.input ?? {
+                    clientId,
+                    expectedRevision: 0,
+                    note: '',
+                    nodes: [
+                      {
+                        key: randomUUID(),
+                        kind: 'CLIENT',
+                        label: client.name,
+                        linkedClientId: clientId,
+                        x: 400,
+                        y: 250,
+                      },
+                    ],
+                    edges: [],
+                  }
                 }
-              }
-            />
+              />
+            </SavedMessageScope>
           </>
         )
       )}

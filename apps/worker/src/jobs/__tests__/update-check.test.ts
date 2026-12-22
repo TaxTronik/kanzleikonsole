@@ -107,6 +107,22 @@ describe('runUpdateCheck', () => {
   });
 });
 
+describe('runUpdateCheck bei Fehlern eines Tenants', () => {
+  it('speichert für die übrigen Tenants und scheitert danach', async () => {
+    const { stored, deps: d } = deps(async () => ({ ok: false, error: 'nicht konfiguriert' }));
+    const store: UpdateCheckDeps['store'] = async (tenantId, result) => {
+      if (tenantId === 'tenant-a') throw new Error('connection terminated');
+      await d.store(tenantId, result);
+    };
+
+    await expect(runUpdateCheck({ ...d, store })).rejects.toThrow(
+      'update-check: 1 von 2 Tenants fehlgeschlagen (tenant-a: connection terminated)',
+    );
+
+    expect(stored.map(([tenantId]) => tenantId)).toEqual(['tenant-b']);
+  });
+});
+
 describe('storeUpdateCheckResult', () => {
   it('schreibt das Ergebnis im SYSTEM-Kontext genau dieses Tenants', async () => {
     const persisted = { checkedAt: NOW.toISOString(), ok: false, error: 'x' } as const;

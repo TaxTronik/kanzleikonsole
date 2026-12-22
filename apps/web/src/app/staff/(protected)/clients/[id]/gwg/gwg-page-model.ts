@@ -2,6 +2,7 @@ import type { GwgCheck, GwgRepresentative, GwgBeneficialOwner } from '@prisma/cl
 import { withActiveStep } from '@/components/stepper';
 import { fmtDateShort } from '@/lib/fmt';
 import { identityViewports } from '@/lib/gwg/identity-viewport';
+import { ownershipShareNote } from '@/server/gwg-onboarding/ownership-share';
 import {
   displaySubjectKeyForAssignment,
   identitySubjectOptions,
@@ -352,6 +353,7 @@ export function ownerRoleValue(owner: GwgBeneficialOwner | null) {
         residence: owner.residence ?? '',
         nationality: owner.nationality ?? '',
         ownershipPct: owner.ownershipPct?.toString() ?? '',
+        shareNote: ownershipShareNote(owner.notes),
         isPep: owner.isPep,
         revision: gwgBeneficialOwnerRevision(owner),
       }

@@ -1,11 +1,11 @@
 'use client';
 
-import { useActionState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { Check, Loader2 } from 'lucide-react';
 import { selectCurrentIdentityDocumentSetAction } from './id-document-actions';
 import type { ActionResult } from './actions';
-import { confirmFormSubmission } from '@/components/ui/modal';
+import { confirmDialog } from '@/components/ui/modal';
+import { useActionForm } from '@/components/action-form';
 
 export function SelectCurrentIdentitySetButton({
   checkId,
@@ -17,26 +17,20 @@ export function SelectCurrentIdentitySetButton({
   documentSetId: string;
 }) {
   const router = useRouter();
-  const [state, action, pending] = useActionState<
-    (ActionResult & { reviewReset?: boolean }) | null,
-    FormData
-  >(selectCurrentIdentityDocumentSetAction, null);
-
-  useEffect(() => {
-    if (state?.ok) router.refresh();
-  }, [router, state]);
-
-  return (
-    <form
-      action={action}
-      onSubmit={(event) =>
-        confirmFormSubmission(
-          event,
+  const { state, pending, formProps } = useActionForm<ActionResult & { reviewReset?: boolean }>(
+    selectCurrentIdentityDocumentSetAction,
+    {
+      beforeSubmit: () =>
+        confirmDialog(
           'Diesen Ausweissatz als aktuell festlegen? Alle anderen aktiven Ausweise dieser Person werden unter „Alte Ausweise“ abgelegt.',
           { title: 'Aktuellen Ausweissatz festlegen', confirmLabel: 'Festlegen' },
-        )
-      }
-    >
+        ),
+      onSuccess: () => router.refresh(),
+    },
+  );
+
+  return (
+    <form {...formProps}>
       <input type="hidden" name="checkId" value={checkId} />
       <input type="hidden" name="clientId" value={clientId} />
       <input type="hidden" name="documentSetId" value={documentSetId} />

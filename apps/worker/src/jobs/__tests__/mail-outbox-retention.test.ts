@@ -14,6 +14,7 @@ const h = vi.hoisted(() => ({
   backlog: new Map<string, number>(),
   countWheres: [] as unknown[],
   tenants: vi.fn(),
+  brokenTenants: new Set<string>(),
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
@@ -22,8 +23,9 @@ vi.mock('../../queues', () => ({ connection: {} }));
 vi.mock('../../logger', () => ({ log: h.log }));
 vi.mock('../../prisma-owner', () => ({ prismaOwner: { tenant: { findMany: h.tenants } } }));
 vi.mock('@taxtronik/db', () => ({
-  withSystemContext: async (tenantId: string, run: (tx: unknown) => unknown) =>
-    run({
+  withSystemContext: async (tenantId: string, run: (tx: unknown) => unknown) => {
+    if (h.brokenTenants.has(tenantId)) throw new Error('connection terminated');
+    return run({
       $queryRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
         expect(strings.join('?')).toContain('app.mail_outbox_purge_terminal(');
         h.calls.push({ tenantId, cutoff: values[0] as Date, limit: values[1] as number });
@@ -36,7 +38,8 @@ vi.mock('@taxtronik/db', () => ({
           return h.backlog.get(tenantId) ?? 0;
         },
       },
-    }),
+    });
+  },
 }));
 
 import { processors } from './mocks/bullmq';
@@ -59,6 +62,7 @@ beforeEach(() => {
   h.calls.length = 0;
   h.backlog.clear();
   h.countWheres.length = 0;
+  h.brokenTenants.clear();
   h.tenants.mockResolvedValue([{ id: 'tenant-a' }, { id: 'tenant-b' }]);
 });
 
@@ -144,6 +148,22 @@ describe('mail-outbox-retention: Lauf', () => {
       'mail-outbox-retention finished',
     );
     expect(h.log.info).toHaveBeenCalledTimes(2);
+  });
+
+  it('Worker: ein gescheiterter Tenant hält die übrigen nicht auf, der Job scheitert danach', async () => {
+    h.brokenTenants.add('tenant-a');
+    h.purges.set('tenant-b', [3]);
+    h.backlog.set('tenant-b', 2);
+
+    await expect(processors.get('mail-outbox-retention')!({ data: {} })).rejects.toThrow(
+      'mail-outbox-retention: 1 von 2 Tenants fehlgeschlagen (tenant-a: connection terminated',
+    );
+
+    expect(h.calls.map((call) => call.tenantId)).toEqual(['tenant-b']);
+    expect(h.log.info).toHaveBeenCalledWith(
+      expect.objectContaining({ deleted: 3, backlog: 2 }),
+      'mail-outbox-retention finished',
+    );
   });
 
   it('ist idempotent: ohne fällige Aufträge löscht ein Lauf nichts', async () => {

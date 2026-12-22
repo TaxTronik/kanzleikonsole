@@ -27,6 +27,7 @@ import {
   presentEmbeddingCurrent,
   safeEmbeddingJobError,
 } from './signal-embedding-presentation';
+import { callAction } from '@/lib/call-action';
 
 type ScheduleChoice = 'off' | 'weekly' | 'custom';
 
@@ -245,8 +246,10 @@ function ScheduleControls({
     if (choice === 'custom') return;
     setResult(null);
     startTransition(async () => {
-      const actionResult = await updateSignalEmbeddingScheduleAction(
-        choice === 'weekly' ? { enabled: true, intervalDays: 7 } : { enabled: false },
+      const actionResult = await callAction(() =>
+        updateSignalEmbeddingScheduleAction(
+          choice === 'weekly' ? { enabled: true, intervalDays: 7 } : { enabled: false },
+        ),
       );
       setResult(actionResult);
       if (actionResult.ok) router.refresh();
@@ -313,7 +316,7 @@ function RefreshControls({
 
   async function trigger(): Promise<{ ok: boolean; error?: string }> {
     setResult(null);
-    const actionResult = await triggerSignalEmbeddingAction({ confirmed: true });
+    const actionResult = await callAction(() => triggerSignalEmbeddingAction({ confirmed: true }));
     setResult(actionResult);
     if (actionResult.ok) router.refresh();
     return actionResult;
@@ -322,7 +325,7 @@ function RefreshControls({
   async function cancel(): Promise<{ ok: boolean; error?: string }> {
     if (!job?.id) return { ok: false, error: 'Der aktive Job hat keine gültige Job-ID.' };
     setResult(null);
-    const actionResult = await cancelSignalEmbeddingAction({ jobId: job.id });
+    const actionResult = await callAction(() => cancelSignalEmbeddingAction({ jobId: job.id }));
     setResult(actionResult);
     if (actionResult.ok) router.refresh();
     return actionResult;

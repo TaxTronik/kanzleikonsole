@@ -6,6 +6,7 @@ import { checkRateLimit } from '@/server/rate-limit';
 import { bytesResponseBody, sanitizeFilenameForHeader } from '@taxtronik/storage';
 import { isUuid } from '@/lib/uuid';
 import { ActionError } from '@/server/actions/action-error';
+import { StorageUnavailableError } from '@/server/storage/storage-failure';
 import { log } from '@/server/logger';
 export async function payrollDownload(
   surface: PayrollSurface | 'employee',
@@ -36,8 +37,11 @@ export async function payrollDownload(
       },
     });
   } catch (error) {
+    // Zugriff und Freigabe sind geprüft; nur der Objektspeicher ist gestört.
+    if (error instanceof StorageUnavailableError)
+      return NextResponse.json({ error: error.message }, { status: 503 });
     // Nicht verfügbare, gesperrte oder fremde Anlagen enden bewusst gleich
-    // (ActionError → 404). F-05: Speicher- und Datenbankfehler zusätzlich ins Log.
+    // (ActionError → 404). F-05: Integritäts- und Datenbankfehler zusätzlich ins Log.
     if (!(error instanceof ActionError)) {
       log.warn(
         {

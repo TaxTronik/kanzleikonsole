@@ -1,8 +1,7 @@
 'use client';
 
-import { useActionState, useRef, useEffect } from 'react';
 import { createSkillAction } from './actions';
-import type { ActionResult } from '@/server/actions/staff-action';
+import { useActionForm } from '@/components/action-form';
 
 const COLOR_OPTIONS: Array<{ value: string; label: string }> = [
   { value: '', label: '— Keine —' },
@@ -17,18 +16,10 @@ const COLOR_OPTIONS: Array<{ value: string; label: string }> = [
 ];
 
 export function CreateSkillForm() {
-  const ref = useRef<HTMLFormElement>(null);
-  const [state, formAction, isPending] = useActionState<ActionResult | null, FormData>(
-    createSkillAction,
-    null,
-  );
-
-  useEffect(() => {
-    if (state?.ok) ref.current?.reset();
-  }, [state]);
+  const { state, pending: isPending, formProps } = useActionForm(createSkillAction);
 
   return (
-    <form ref={ref} action={formAction} className="min-w-0 space-y-4">
+    <form {...formProps} className="min-w-0 space-y-4">
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 [&>*]:min-w-0">
         <div>
           <label className="label" htmlFor="skill-slug">

@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { rotateMock, grantMock } = vi.hoisted(() => ({
+const { rotateMock, grantMock, syncMock } = vi.hoisted(() => ({
   rotateMock: vi.fn(),
   grantMock: vi.fn(),
+  syncMock: vi.fn(),
 }));
 
 vi.mock('@/server/settings/n8n', () => ({
@@ -12,6 +13,7 @@ vi.mock('@/server/settings/n8n', () => ({
 vi.mock('@/server/n8n/callback-credentials', () => ({
   rotateN8nCallbackCredential: rotateMock,
   grantN8nCallbackScopes: grantMock,
+  recordN8nCallbackSync: syncMock,
 }));
 
 import { managedCallbackCredentialName, prepareN8nCallbackImport } from '../callback-import-setup';
@@ -72,6 +74,7 @@ describe('n8n callback import setup', () => {
     });
     expect(result).toMatchObject({ binding: { id: 'cred-1' }, configured: true });
     expect(result.credential).toBeUndefined();
+    expect(syncMock).toHaveBeenCalledWith(context, expect.anything(), 'created');
   });
 
   it('zeigt das Token bei fehlendem credential:create einmalig zur manuellen Anlage', async () => {
@@ -93,6 +96,49 @@ describe('n8n callback import setup', () => {
       scopes: ['requests:read'],
     });
     expect(result.warning).toMatch(/credential:create/);
+    expect(syncMock).toHaveBeenCalledWith(context, expect.anything(), 'failed');
+  });
+
+  it('legt auch ohne credential:list an', async () => {
+    const createCredential = vi.fn().mockResolvedValue({ id: 'cred-1', name: 'n', type: 't' });
+    const result = await prepareN8nCallbackImport(
+      context,
+      config,
+      client({
+        createCredential,
+        listCredentials: vi.fn().mockRejectedValue(new Error('403 forbidden')),
+      } as Partial<N8nApiClient>),
+      ['gwg:read'],
+    );
+    expect(result).toMatchObject({ binding: { id: 'cred-1' }, configured: true });
+  });
+
+  it.each([
+    ['älter als das Token', '2026-12-01T09:59:59.000Z', true],
+    ['ohne Änderungszeit', undefined, true],
+    ['danach geändert', '2026-12-01T10:00:01.000Z', false],
+  ])('Credential %s (%s): Warnung %s', async (_fall, updatedAt, warnt) => {
+    const name = managedCallbackCredentialName(KEY_ID);
+    const result = await prepareN8nCallbackImport(
+      context,
+      {
+        ...config,
+        callbackConfigured: true,
+        callbackScopes: ['gwg:read'],
+        callbackUnsyncedSince: new Date('2026-12-01T10:00:00.000Z'),
+      },
+      client({
+        listCredentials: vi.fn().mockResolvedValue(
+          [
+            { id: 'cred-alt', name, type: 'httpHeaderAuth', updatedAt: '2026-11-01T00:00:00.000Z' },
+            { id: 'cred-1', name, type: 'httpHeaderAuth', updatedAt },
+          ].filter((credential) => updatedAt || credential.id === 'cred-1'),
+        ),
+      } as Partial<N8nApiClient>),
+      ['gwg:read'],
+    );
+    expect(result.binding).toEqual({ id: 'cred-1', name, type: 'httpHeaderAuth' });
+    expect(result.warning !== undefined).toBe(warnt);
   });
 
   it('erweitert einen bestehenden Token und bindet das bekannte Credential erneut', async () => {

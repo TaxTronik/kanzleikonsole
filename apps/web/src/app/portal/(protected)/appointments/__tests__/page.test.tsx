@@ -1,6 +1,7 @@
 // Review-Befund C1: Ein von der Kanzlei abgesagter Termin verschwindet aus den
 // bestätigten Terminen des Portals, und die zugehörige Anfrage steht nicht mehr
 // als „Bestätigt" da. Eine verschobene Anfrage nennt die aktuelle Startzeit.
+// Fachkatalog: APPT-CLIENT-VISIBILITY-001, APPT-BERLIN-WALLCLOCK-001
 
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -33,6 +34,7 @@ vi.mock('../request-form', () => ({ AppointmentRequestForm: () => null }));
 vi.mock('../cancel-request-button', () => ({ CancelRequestButton: () => null }));
 vi.mock('../ical-subscribe', () => ({ IcalSubscribe: () => null }));
 
+import { underPortalLayout } from '@/__tests__/portal-layout';
 import PortalAppointmentsPage from '../page';
 
 function request(overrides: Record<string, unknown>) {
@@ -62,7 +64,7 @@ describe('Portal-Termine', () => {
     vi.stubEnv('TZ', 'UTC');
     try {
       h.tx.appointmentRequest.findMany.mockResolvedValue([request({ status: 'PENDING' })]);
-      const html = renderToStaticMarkup(await PortalAppointmentsPage());
+      const html = renderToStaticMarkup(await underPortalLayout(PortalAppointmentsPage()));
       expect(html).toContain('20.10.2026, 10:00 – 20.10.2026, 11:00');
     } finally {
       vi.unstubAllEnvs();
@@ -76,9 +78,24 @@ describe('Portal-Termine', () => {
 
     expect(h.tx.appointment.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: expect.objectContaining({ clientId: 'client-1', status: { not: 'CANCELLED' } }),
+        where: expect.objectContaining({
+          clientId: 'client-1',
+          kind: 'CLIENT_MEETING',
+          status: { not: 'CANCELLED' },
+        }),
       }),
     );
+    // Interne Notizen werden gar nicht erst geladen.
+    const query = h.tx.appointment.findMany.mock.calls[0]![0];
+    expect(query).not.toHaveProperty('include');
+    expect(Object.keys(query.select).sort()).toEqual([
+      'endsAt',
+      'id',
+      'location',
+      'owner',
+      'startsAt',
+      'title',
+    ]);
     expect(h.tx.appointmentRequest.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         include: expect.objectContaining({
@@ -88,6 +105,38 @@ describe('Portal-Termine', () => {
     );
   });
 
+  it('gibt interne Notizen eines Termins nie aus', async () => {
+    h.tx.appointmentRequest.findMany.mockResolvedValue([]);
+    h.tx.appointment.findMany.mockResolvedValue([
+      {
+        id: 'appointment-1',
+        title: 'Jahresgespräch',
+        startsAt: new Date('2099-10-20T08:00:00Z'),
+        endsAt: new Date('2099-10-20T09:00:00Z'),
+        location: 'Büro',
+        notes: 'Honorarrückstand ansprechen',
+        owner: { fullName: 'Person Beispiel' },
+      },
+    ]);
+
+    const html = renderToStaticMarkup(await underPortalLayout(PortalAppointmentsPage()));
+
+    expect(html).toContain('Jahresgespräch');
+    expect(html).toContain('Büro');
+    expect(html).not.toContain('Honorarrückstand');
+  });
+
+  it('nennt für eine Anfrage, deren Termin nicht mehr sichtbar ist, keine Bestätigungszeit', async () => {
+    h.tx.appointmentRequest.findMany.mockResolvedValue([
+      request({ acceptedAppointmentId: 'appointment-1', acceptedAppointment: null }),
+    ]);
+
+    const html = renderToStaticMarkup(await underPortalLayout(PortalAppointmentsPage()));
+
+    expect(html).not.toContain('Bestätigt für');
+    expect(html).toContain('Termin nicht mehr aktuell');
+  });
+
   it('zeigt die Anfrage eines abgesagten Termins als „Termin abgesagt" ohne Bestätigungszeit', async () => {
     h.tx.appointmentRequest.findMany.mockResolvedValue([
       request({
@@ -95,7 +144,7 @@ describe('Portal-Termine', () => {
       }),
     ]);
 
-    const html = renderToStaticMarkup(await PortalAppointmentsPage());
+    const html = renderToStaticMarkup(await underPortalLayout(PortalAppointmentsPage()));
 
     expect(html).toContain('Termin abgesagt');
     expect(html).not.toContain('Bestätigt für');
@@ -110,7 +159,7 @@ describe('Portal-Termine', () => {
       }),
     ]);
 
-    const html = renderToStaticMarkup(await PortalAppointmentsPage());
+    const html = renderToStaticMarkup(await underPortalLayout(PortalAppointmentsPage()));
 
     expect(html).toContain('Bestätigt für: 21.10.2026, 14:30');
     expect(html).not.toContain('Termin abgesagt');

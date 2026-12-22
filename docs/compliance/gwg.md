@@ -23,9 +23,18 @@ bleibt organisatorische Pflicht der Kanzlei.
 - **GwG-Onboarding-Einladung**: token-basierter 4-Schritt-Wizard, mit dem
   sich der Mandant ohne Portal-Account selbst identifiziert (Stammdaten →
   wirtschaftlich Berechtigte → Ausweis-Uploads → Zusatz-Dokumente);
-  Audit-Trail mit IP + User-Agent.
+  Audit-Trail mit IP + User-Agent. Sie setzt ein laufendes Mandat voraus; das
+  Mandatsende widerruft offene Einladungen. Einen Anteil, der keine
+  Prozentangabe ist („1/3“), speichert TaxTronik im Wortlaut als „Anteil laut
+  Selbstauskunft“; den Prozentwert trägt die Kanzlei ein.
+- **PEP-Angabe einer Vertretung**: Steht der PEP-Faktor der Risikobewertung
+  auf „Keine PEP“, weist TaxTronik vor der Freigabe darauf hin. Risikostufe und
+  Freigabe ändern sich dadurch nicht; die fachliche Einordnung ist als
+  Prüffrage offen (GWG-RISK-REVIEW-001).
 - Periodische Wiederholung: Hochrisiko jährlich, sonst alle 3 Jahre;
-  Worker-Eskalation bei Ablauf (90/30 Tage, Deaktivierung bei Expiry).
+  Worker-Eskalation bei Ablauf (90/30 Tage, Deaktivierung bei Expiry). Für
+  beendete und anonymisierte Mandate läuft die Prüfung ohne Warnungen,
+  Hinweise und Ausweisanforderungen aus.
 - GwG-relevante Stammdaten-Änderungen setzen einen VERIFIED-Check
   automatisch auf IN_REVIEW zurück (Re-Verifikation).
 

@@ -8,7 +8,8 @@ const fixture = vi.hoisted(() => ({
   periods: [] as Array<{
     id: string;
     periodKey: string;
-    periodType: 'YEAR';
+    fromDate: Date;
+    toDate: Date;
     source: 'DATEV' | 'ADDISON' | 'MANUAL';
     positions: Array<{ number: number; amount: number }>;
   }>,
@@ -28,7 +29,7 @@ vi.mock('@/server/auth/client-page-access', () => ({
   }),
 }));
 vi.mock('@/server/settings/portal-features', () => ({
-  readPortalFeatures: async () => ({ bwaPlanning: true }),
+  readPortalFeatures: async () => ({ bwaView: true, bwaPlanning: true }),
 }));
 vi.mock('@taxtronik/db', () => ({ withTenantContext: fixture.withTenantContext }));
 // Modul-Gate der Seiten (requireModulePage) ist separat getestet; hier aktiv.
@@ -45,6 +46,7 @@ vi.mock('@/app/staff/(protected)/clients/[id]/bwa/[periodId]/tax-estimator-card'
   },
 }));
 
+import { underPortalLayout } from '@/__tests__/portal-layout';
 import PortalNewPlanPage from '@/app/portal/(protected)/bwa/plan/new/page';
 import StaffNewPlanPage from '@/app/staff/(protected)/clients/[id]/bwa/plans/new/page';
 import BwaPeriodDetailPage from '@/app/staff/(protected)/clients/[id]/bwa/[periodId]/page';
@@ -78,17 +80,29 @@ const addison = [
 beforeEach(() => {
   vi.clearAllMocks();
   fixture.taxProps = null;
+  const jahr = (id: string, year: number) => ({
+    id,
+    periodKey: String(year),
+    fromDate: new Date(Date.UTC(year, 0, 1)),
+    toDate: new Date(Date.UTC(year, 11, 31)),
+  });
   fixture.periods = [
-    { id: 'datev', periodKey: '2025', periodType: 'YEAR', source: 'DATEV', positions: datev },
-    { id: 'addison', periodKey: '2024', periodType: 'YEAR', source: 'ADDISON', positions: addison },
+    { ...jahr('datev', 2025), source: 'DATEV', positions: datev },
+    { ...jahr('addison', 2024), source: 'ADDISON', positions: addison },
     {
-      id: 'incomplete',
-      periodKey: '2023',
-      periodType: 'YEAR',
+      ...jahr('incomplete', 2023),
       source: 'DATEV',
       positions: datev.filter((p) => p.number !== 1020),
     },
-    { id: 'manual', periodKey: '2022', periodType: 'YEAR', source: 'MANUAL', positions: addison },
+    { ...jahr('manual', 2022), source: 'MANUAL', positions: addison },
+    {
+      id: 'quartal',
+      periodKey: '2026-Q3',
+      fromDate: new Date('2026-07-01'),
+      toDate: new Date('2026-09-30'),
+      source: 'DATEV',
+      positions: datev,
+    },
   ];
   fixture.findMany.mockImplementation(async () => fixture.periods);
   fixture.withTenantContext.mockImplementation(async (_context, run) =>
@@ -105,7 +119,7 @@ describe('BWA-IMPORT-MAPPING-001 / BWA-PROJECTION-001: beide Planseiten verwende
   for (const mode of ['portal', 'staff'] as const) {
     const openPage = () =>
       mode === 'portal'
-        ? PortalNewPlanPage()
+        ? underPortalLayout(PortalNewPlanPage())
         : StaffNewPlanPage({ params: Promise.resolve({ id: 'client-test' }) });
 
     it.each([
@@ -152,6 +166,7 @@ describe('BWA-IMPORT-MAPPING-001 / BWA-PROJECTION-001: beide Planseiten verwende
           otherIncome: null,
         },
       ]);
+      expect(vi.mocked(PlanWizard).mock.lastCall?.[0].teilperioden).toEqual(['2026-Q3']);
       expect(fixture.withTenantContext).toHaveBeenCalledWith(
         {
           tenantId: 'tenant-test',
@@ -188,7 +203,10 @@ describe('BWA-TAX-ESTIMATE-001: Periodenseite gibt die verfügbare Vorsteuerbasi
       });
       renderToStaticMarkup(
         await BwaPeriodDetailPage({
-          params: Promise.resolve({ id: 'client-test', periodId: 'datev' }),
+          params: Promise.resolve({
+            id: 'client-test',
+            periodId: '00000000-0000-4000-8000-000000000001',
+          }),
         }),
       );
       expect(fixture.taxProps).toMatchObject({ resultBeforeTax: basis });

@@ -13,7 +13,7 @@ import {
   klageVorab,
   kontrollzustand,
 } from './bescheid';
-import { type KontrollbuchQuelle, seitenAbfrage, verantwortung } from './typen';
+import { type KontrollbuchQuelle, seitenAbfrage, verantwortung, zaehlwerte } from './typen';
 
 const SELECT = {
   id: true,
@@ -140,8 +140,18 @@ export const klagefristen: KontrollbuchQuelle<Row, Prisma.TaxNoticeWhereInput, B
       ),
       select: SELECT,
     }),
-  count: (tx, where, faellig) =>
-    tx.taxNotice.count({ where: faellig ? { AND: [where, { klageDeadline: faellig }] } : where }),
+  count: (tx, where) => tx.taxNotice.count({ where }),
+  async zaehleOffene(tx, where, heute) {
+    const gruppen = await tx.taxNotice.groupBy({
+      by: ['klageDeadline'],
+      where,
+      _count: { _all: true },
+    });
+    return zaehlwerte(
+      gruppen.map((g) => ({ faellig: g.klageDeadline, anzahl: g._count._all })),
+      heute,
+    );
+  },
   bezug: (k) => ({ clientId: k.clientId, staffIds: [k.klageFiledBy, k.legalFinalBy] }),
   toEintrag(k, personen) {
     if (!k.klageDeadline) return null;

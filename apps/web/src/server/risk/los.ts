@@ -51,6 +51,8 @@ import {
 import { evidenceService } from '@/server/container';
 import { ActionError } from '@/server/actions/action-error';
 import { ACTION_LABELS } from '@/server/audit/labels';
+import { berlinDayEndUtc, berlinDayStartUtc, berlinYmdAfterDays } from '@/lib/fmt';
+import { VERTRAULICHER_TITEL } from '@/lib/subsumtion-redaction';
 import { log } from '@/server/logger';
 import {
   claimLosPendingTx,
@@ -221,7 +223,7 @@ export async function buildLosRahmen(
   if (typ === 'audit') {
     const rows = await withTenantContext(ctx, (tx) =>
       tx.auditLog.findMany({
-        where: { occurredAt: { gte: startOfDay(zeitraum.von), lte: endOfDay(zeitraum.bis) } },
+        where: { occurredAt: berlinerTage(zeitraum) },
         select: { id: true },
         orderBy: { id: 'asc' },
         take: MAX_AUDIT_RAHMEN + 1,
@@ -236,7 +238,7 @@ export async function buildLosRahmen(
   }
   const rows = await withTenantContext(ctx, (tx) =>
     tx.riskAnalysis.findMany({
-      where: { createdAt: { gte: startOfDay(zeitraum.von), lte: endOfDay(zeitraum.bis) } },
+      where: { createdAt: berlinerTage(zeitraum) },
       select: { id: true },
       orderBy: { id: 'asc' },
     }),
@@ -648,7 +650,7 @@ async function finalisiereZiehung(
     } else {
       const analysen = await tx.riskAnalysis.findMany({
         where: { id: { in: nachweis.stichprobe } },
-        select: { id: true, clientId: true, title: true },
+        select: { id: true, clientId: true, title: true, vertraulich: true },
       });
       const byId = new Map(analysen.map((a) => [a.id, a]));
 
@@ -664,8 +666,8 @@ async function finalisiereZiehung(
 
       // Review-Aufgabe je Treffer — als ClientReminder (Repo-Muster für interne
       // Aufgaben). Ohne Mandantenbezug keine Wiedervorlage möglich → Hinweis.
-      const due = new Date();
-      due.setDate(due.getDate() + REVIEW_DUE_DAYS);
+      // Fällig ist ein Kalendertag in Berlin (DATE-Spalte), kein Zeitpunkt.
+      const dueDate = new Date(berlinYmdAfterDays(new Date(), REVIEW_DUE_DAYS));
       for (const e of eintraege) {
         if (!e.clientId) {
           hinweise.push(
@@ -675,21 +677,22 @@ async function finalisiereZiehung(
           );
           continue;
         }
+        // Die Wiedervorlage lesen alle mit Mandantenzugriff: der Titel einer
+        // vertraulichen Analyse gehört nicht hinein.
+        const titel = byId.get(e.analysisId)?.vertraulich
+          ? VERTRAULICHER_TITEL
+          : (e.titel ?? `Subsumtion ${e.analysisId.slice(0, 8)}…`);
         const r = await tx.clientReminder.create({
           data: {
             tenantId: ctx.tenantId,
             clientId: e.clientId,
-            dueDate: due,
-            subject:
-              `Quantenlos-Review: ${e.titel ?? `Subsumtion ${e.analysisId.slice(0, 8)}…`}`.slice(
-                0,
-                200,
-              ),
+            dueDate,
+            subject: `Quantenlos-Review: ${titel}`.slice(0, 200),
             notes:
               `Blind gezogene Compliance-Stichprobe (Quantenlos, Commitment ${nachweis.rahmen.commitment.slice(0, 16)}…). ` +
               `Bitte fachlich reviewen: /staff/clients/${e.clientId}/subsumtion/${e.analysisId}`,
             createdByStaff: staffId,
-            assigneeStaffId: staffId,
+            assignees: { create: { staffId } },
           },
           select: { id: true },
         });
@@ -901,10 +904,8 @@ function toZiehung(
   };
 }
 
-function startOfDay(ymd: string): Date {
-  return new Date(`${ymd}T00:00:00.000Z`);
-}
-
-function endOfDay(ymd: string): Date {
-  return new Date(`${ymd}T23:59:59.999Z`);
+/** Zeitraum in Berliner Kalendertagen, Beginn und Ende eingeschlossen. */
+function berlinerTage({ von, bis }: LosZeitraum): { gte: Date; lte: Date } {
+  // `buildLosRahmen` hat beide Werte als Kalendertage geprüft.
+  return { gte: berlinDayStartUtc(von)!, lte: berlinDayEndUtc(bis)! };
 }

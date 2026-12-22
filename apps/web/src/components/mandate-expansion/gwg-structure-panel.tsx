@@ -2,10 +2,12 @@ import Link from 'next/link';
 import { withTenantContext } from '@taxtronik/db';
 import type { StaffSession } from '@/server/auth/staff';
 import { readModules } from '@/server/settings/modules';
-import { loadStructureTx } from '@/server/mandate-expansion/service';
+import { loadStructureTx, STRUKTUR_ANONYMISIERT } from '@/server/mandate-expansion/service';
+import { ActionError, ForbiddenError } from '@/server/actions/action-error';
 import { loadGwgStructureHistoryTx } from '@/server/mandate-expansion/gwg-structure';
 import type { FormAction } from '@/components/action-form';
-import { ActionForm } from '@/components/mandate-expansion/action-form';
+import { ActionForm } from '@/components/action-form';
+import { berlinYmd } from '@/lib/fmt';
 
 export async function GwgStructurePanel({
   session,
@@ -30,16 +32,28 @@ export async function GwgStructurePanel({
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     });
     let current: Awaited<ReturnType<typeof loadStructureTx>> = null;
+    let gesperrt = false;
     try {
       current = await loadStructureTx(tx, session, clientId);
-    } catch {
-      /* No partial structure data. */
+    } catch (error) {
+      if (!(error instanceof ActionError || error instanceof ForbiddenError)) throw error;
+      // No partial structure data; the reason is shown below.
+      gesperrt = true;
     }
-    return { history, check, current };
+    return { history, check, current, gesperrt };
   });
   const open =
     data.check && !data.check.destroyedAt && ['DRAFT', 'IN_REVIEW'].includes(data.check.status);
   const latest = data.history.find((row) => row.binding.gwgCheckId === data.check?.id);
+  const hinweis = data.gesperrt
+    ? 'Die gespeicherte Struktur ist mit Ihren aktuellen Zugriffsrechten nicht verfügbar.'
+    : !data.current
+      ? 'Zuerst eine zugängliche Strukturversion speichern.'
+      : !open
+        ? 'Die neueste GwG-Prüfung ist nicht offen. Für neue Angaben einen neuen Prüfzyklus beginnen; frühere Prüfungen bleiben unverändert.'
+        : data.current.anonymisiert
+          ? STRUKTUR_ANONYMISIERT
+          : null;
   return (
     <section className="card p-5 mb-6 space-y-4">
       <h2 className="font-semibold text-lg">Gebundene Beteiligungsstruktur in der GwG-Prüfung</h2>
@@ -52,10 +66,13 @@ export async function GwgStructurePanel({
       <Link className="underline" href={`/staff/mandate-expansion/structure?clientId=${clientId}`}>
         Grafik und Tabellenstruktur bearbeiten
       </Link>
-      {open && data.current ? (
+      {data.current && !hinweis ? (
         <ActionForm
           key={`${data.check!.id}:${latest?.binding.revision ?? 0}:${data.current.id}`}
           action={bindAction}
+          afterSuccess="keep"
+          successMessage="Gespeichert."
+          refreshOnSuccess
           className="border rounded p-4 space-y-3"
         >
           <input type="hidden" name="clientId" value={clientId} />
@@ -68,7 +85,7 @@ export async function GwgStructurePanel({
           />
           <p>
             Strukturversion {data.current.revision} ausdrücklich in die offene Prüfung vom{' '}
-            {data.check!.createdAt.toISOString().slice(0, 10)} übernehmen.
+            {berlinYmd(data.check!.createdAt)} übernehmen.
           </p>
           <p className="text-xs break-all">Struktur SHA-256: {data.current.contentHash}</p>
           <label className="label">
@@ -83,11 +100,7 @@ export async function GwgStructurePanel({
           <button className="btn-secondary">Version für diese GwG-Prüfung binden</button>
         </ActionForm>
       ) : (
-        <p className="text-sm">
-          {!data.current
-            ? 'Zuerst eine zugängliche Strukturversion speichern.'
-            : 'Die neueste GwG-Prüfung ist nicht offen. Für neue Angaben einen neuen Prüfzyklus beginnen; frühere Prüfungen bleiben unverändert.'}
-        </p>
+        <p className="text-sm">{hinweis}</p>
       )}
       <h3 className="font-semibold">Zugängliche Übernahmehistorie</h3>
       {data.history.length === 0 && (
@@ -98,8 +111,8 @@ export async function GwgStructurePanel({
         return (
           <details key={binding.id} open={index === 0} className="border rounded p-3">
             <summary>
-              Prüfung {binding.check.createdAt.toISOString().slice(0, 10)} ({binding.check.status})
-              · Übernahme {binding.revision} · Strukturversion {version.revision}
+              Prüfung {berlinYmd(binding.check.createdAt)} ({binding.check.status}) · Übernahme{' '}
+              {binding.revision} · Strukturversion {version.revision}
             </summary>
             <p className="my-2 whitespace-pre-wrap">{binding.note}</p>
             <p className="text-xs break-all">

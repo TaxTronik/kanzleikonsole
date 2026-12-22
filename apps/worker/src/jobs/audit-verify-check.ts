@@ -32,17 +32,18 @@ import {
   type PersistedVerifyResult,
   type VerificationResult,
 } from '@taxtronik/evidence';
+import { requiresExternalTsa } from '@taxtronik/evidence/tsa-policy';
 import { connection, type ChecksJob } from '../queues';
 import { log } from '../logger';
 import { notify } from '../notify';
+import { errorMessage, isFinalAttempt, TenantRun } from '../tenant-run';
 import { timestampPortFor } from '../tsa-port';
 
 // RF-5: Produktivmodus → externe TSA verpflichtend (Self-Timestamp = harter
 // Fail). Symmetrisch zur CLI (packages/evidence/src/cli/verify.ts) — vorher
 // lief der tägliche Check immer ohne Policy-Prüfung und ein Self-Timestamp
 // in Produktion wäre nie aufgefallen.
-const requireExternalTsa =
-  env.NODE_ENV === 'production' || process.env['EVIDENCE_REQUIRE_TSA'] === 'true';
+const requireExternalTsa = requiresExternalTsa(env.NODE_ENV, process.env['EVIDENCE_REQUIRE_TSA']);
 
 // P-1/P-04: Der Prisma-Default (5 s) riss beim Walk P2028. Seit P-04 läuft
 // jeder Prüfabschnitt (höchstens 5.000 Einträge bzw. 250 Rolling-Anker) in
@@ -534,21 +535,25 @@ export function failedRunVerifyResult(input: {
   };
 }
 
+/**
+ * Abgebrochener Prüflauf: Der Fehlerstatus steht nach jedem Versuch fest, der
+ * Hinweis folgt erst nach dem letzten. Den Job beendet der Aufrufer als Fehler.
+ */
 async function handleTenantVerifyError(input: {
   tenantId: string;
   requestId: string | null;
   previous: PersistedVerifyResult | null;
   error: unknown;
-}): Promise<AuditVerifyEntry> {
-  const errorMessage = input.error instanceof Error ? input.error.message : String(input.error);
-  log.error({ tenantId: input.tenantId, err: errorMessage }, 'audit-verify: tenant failed');
+  finalAttempt: boolean;
+}): Promise<void> {
+  const reason = errorMessage(input.error);
   await persistVerifyResult(
     input.tenantId,
     failedRunVerifyResult({
       checkedAt: new Date(),
       requestId: input.requestId,
       previous: input.previous,
-      errorMessage,
+      errorMessage: reason,
     }),
   ).catch((error) =>
     log.warn(
@@ -556,17 +561,19 @@ async function handleTenantVerifyError(input: {
       'audit-verify: persist failed',
     ),
   );
+  if (!input.finalAttempt) return;
   await notifyAuditBreak(input.tenantId, {
     title: '⚠ Audit-Prüflauf fehlgeschlagen!',
-    body: `Audit-Prueflauf fehlgeschlagen: ${errorMessage}`,
-    resourceId: null,
+    body: `Audit-Prueflauf fehlgeschlagen: ${reason}`,
+    // Eigener Schlüssel: Ein ungelesener Befund ohne Bruchstelle (Siegel, Anker,
+    // Policy) trägt null und würde sonst durch diesen Text ersetzt.
+    resourceId: 'pruefabbruch',
   }).catch((error) =>
     log.warn(
       { tenantId: input.tenantId, err: (error as Error).message },
       'audit-verify: notify failed',
     ),
   );
-  return { tenantId: input.tenantId, ok: false, broken: 'verify-error' };
 }
 
 async function processAuditVerifyTenant(input: {
@@ -574,6 +581,7 @@ async function processAuditVerifyTenant(input: {
   requestId: string | null;
   manualSingleTenant: boolean;
   requestedByStaffId: string | null;
+  finalAttempt: boolean;
 }): Promise<AuditVerifyEntry> {
   let previous: PersistedVerifyResult | null = null;
   try {
@@ -622,7 +630,8 @@ async function processAuditVerifyTenant(input: {
   } catch (error) {
     // P-04: Kein Lauf wird übersprungen. Ein paralleler Lauf desselben Tenants
     // wird im Prüflauf selbst übernommen; jede Exception ist ein Alarm.
-    return handleTenantVerifyError({ ...input, previous, error });
+    await handleTenantVerifyError({ ...input, previous, error });
+    throw error;
   }
 }
 
@@ -639,20 +648,25 @@ export const auditVerifyWorker = createWorker<ChecksJob>(
   JOB_QUEUES.auditVerify.name,
   async (job) => {
     const results: AuditVerifyEntry[] = [];
+    const run = new TenantRun('audit-verify-check');
+    const finalAttempt = isFinalAttempt(job);
     const tenantBatches = await tenantBatchesFor(job.data.tenantId);
     for await (const tenantIds of tenantBatches) {
-      for (const tenantId of tenantIds) {
+      await run.forEachTenant(tenantIds, async (tenantId) => {
         results.push(
           await processAuditVerifyTenant({
             tenantId,
             requestId: job.data.requestId ?? null,
             manualSingleTenant: Boolean(job.data.tenantId),
             requestedByStaffId: job.data.requestedByStaffId ?? null,
+            finalAttempt,
           }),
         );
-      }
+      });
     }
-    log.info({ results }, 'audit-verify: done');
+    log.info({ results, failed: run.failed }, 'audit-verify: done');
+    // Nur abgebrochene Prüfläufe; ein Kettenbefund ist gemeldet und endgültig.
+    run.throwIfFailed();
     return { results };
   },
   { connection, concurrency: 1 },

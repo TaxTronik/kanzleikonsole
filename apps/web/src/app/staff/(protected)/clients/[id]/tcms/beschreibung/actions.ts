@@ -13,7 +13,10 @@
 //     Dienst),
 //   - Zuständigkeit (Baustein VERANTWORTUNG) und Namen für den eingefrorenen
 //     Inhalt aus ihren eigenen Daten (server/tcms/programm/zustaendigkeit.ts),
-//     nie aus dem Formular.
+//     nie aus dem Formular,
+//   - den Vergleich beim Speichern eines Abschnitts: Der Vertrag kennt dort
+//     keinen gesehenen Stand, ein länger offener Editor überschriebe sonst den
+//     inzwischen gespeicherten Text einer anderen Person.
 // =============================================================================
 
 import { redirect } from 'next/navigation';
@@ -30,6 +33,7 @@ import {
 import { BAUSTEIN_LABEL, type BausteinArt } from '@taxtronik/tcms-domain';
 import type { TcmsAktionsErgebnis } from '@/components/tcms/programm/dialog';
 import type { ActionParseResult } from '@/server/actions/action-runner';
+import { assertFormRevision, formRevision } from '@/server/actions/form-revision';
 import { formList, formOptional, parseFormData } from '@/server/actions/form-data';
 import { tcmsKanzleiAktion } from '@/server/tcms/aktion';
 import { vertragsZeichenMeldung } from '@/server/tcms/zeichen';
@@ -89,9 +93,14 @@ const AbschnittFormular = z.object({
   entfernen: formList(z.array(z.string().regex(/^\d{1,2}$/)).max(40)),
   textNeu: formOptional(z.string().optional()),
   neuerBaustein: formOptional(z.enum(BAUSTEINE).or(z.literal('')).optional()),
+  expectedRevision: formOptional(z.string().optional()),
 });
 
-type Abschnitt = z.output<typeof AbschnittSpeichernBodySchema> & { versionId: string };
+type Abschnitt = z.output<typeof AbschnittSpeichernBodySchema> & {
+  versionId: string;
+  /** Stand der Blöcke, aus dem die Eingaben stammen; ohne Angabe kein Vergleich. */
+  expectedRevision?: string | undefined;
+};
 
 function abschnittAus(formData: FormData): ActionParseResult<Abschnitt> {
   const f = parseFormData(AbschnittFormular, formData, {
@@ -153,7 +162,8 @@ function abschnittAus(formData: FormData): ActionParseResult<Abschnitt> {
       fieldErrors: { text: ['Bitte kürzen Sie den Text.'] },
     };
   }
-  return { ok: true, data: { ...body.data, versionId: f.data.versionId } };
+  const { versionId, expectedRevision } = f.data;
+  return { ok: true, data: { ...body.data, versionId, expectedRevision } };
 }
 
 export async function abschnittSpeichernAction(
@@ -167,11 +177,25 @@ export async function abschnittSpeichernAction(
     felder: { bloecke: 'text', key: 'text' },
     parse: () => abschnittAus(formData),
     aufruf: async (dienst, a) => {
+      if (a.expectedRevision) {
+        const { daten: stand } = await dienst.rufe(ENDPUNKTE.beschreibungLesen, { query: {} });
+        // Eine unbekannte Version weist der Dienst beim Speichern ab.
+        const version = stand.versionen.find((v) => v.id === a.versionId);
+        if (version) {
+          const gespeichert = version.abschnitte.find((x) => x.key === a.key);
+          assertFormRevision(
+            a.expectedRevision,
+            gespeichert?.bloecke ?? [],
+            'Die Angaben des Abschnitts',
+          );
+        }
+      }
       const { daten } = await dienst.rufe(ENDPUNKTE.beschreibungsabschnittSpeichern, {
         params: { versionId: a.versionId },
         body: { key: a.key, bloecke: a.bloecke },
       });
       return {
+        revision: formRevision(a.bloecke),
         meldung: daten.geaendert
           ? `Abschnitt in Version ${daten.nummer} gespeichert.`
           : 'Keine Änderungen.',

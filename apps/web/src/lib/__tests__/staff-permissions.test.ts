@@ -1,10 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { StaffPermissionName as PrismaPermission } from '@prisma/client';
-import {
-  STAFF_PERMISSIONS,
-  STAFF_PERMISSION_VALUES,
-  PERMISSION_LABELS,
-} from '../staff-permissions';
+import { STAFF_PERMISSIONS, STAFF_PERMISSION_VALUES } from '../staff-permissions';
 
 // Drift-Guard: die zentrale TS-Quelle (lib/staff-permissions) MUSS exakt das
 // DB-Enum StaffPermissionName spiegeln. Fügt jemand ein Recht in der Migration
@@ -23,7 +19,6 @@ describe('staff-permissions ↔ Prisma-Enum', () => {
     for (const p of STAFF_PERMISSIONS) {
       expect(p.label.length).toBeGreaterThan(0);
       expect(p.short.length).toBeGreaterThan(0);
-      expect(PERMISSION_LABELS[p.key]).toBe(p.label);
     }
   });
 });

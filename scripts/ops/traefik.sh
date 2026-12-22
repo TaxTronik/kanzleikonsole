@@ -32,6 +32,32 @@ valid_setup_email() {
   [[ "$value" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]]
 }
 
+# Router eines Anwendungs-Hosts: Uploads mit Puffer und Obergrenze, alles
+# andere ohne Buffering.
+#
+# Das Buffering-Middleware legt Anfrage und Antwort in /tmp ab (tmpfs in
+# docker-compose.traefik.yml). Durch den Upload-Router laufen deshalb nur
+# Anfragen mit grossem (ab 1.000.000 Byte) oder unbekanntem Koerper; Downloads,
+# Seiten und kleine Formulare zaehlen nicht mit und belegen keinen Puffer.
+# shellcheck disable=SC2016 # Backticks sind Traefik-Regelsyntax, keine Kommandosubstitution
+_traefik_app_routers() {
+  local name="$1" host="$2"
+  printf '    taxtronik-%s-upload:\n' "$name"
+  printf '      rule: "Host(`%s`) && (HeaderRegexp(`Content-Length`, `^[0-9]{7,}$`) || (!HeaderRegexp(`Content-Length`, `^[0-9]`) && (Method(`POST`) || Method(`PUT`) || Method(`PATCH`))))"\n' "$host"
+  printf '      priority: 90\n'
+  printf '      entryPoints: [websecure]\n'
+  printf '      middlewares: [taxtronik-upload-kennung, taxtronik-upload-anzahl, taxtronik-app-body-limit]\n'
+  printf '      service: taxtronik-app\n'
+  printf '      tls:\n'
+  printf '        certResolver: letsencrypt\n'
+  printf '    taxtronik-%s:\n' "$name"
+  printf '      rule: "Host(`%s`)"\n' "$host"
+  printf '      entryPoints: [websecure]\n'
+  printf '      service: taxtronik-app\n'
+  printf '      tls:\n'
+  printf '        certResolver: letsencrypt\n'
+}
+
 render_traefik_dynamic_config() {
   [[ "$(deployment_method)" == "traefik" ]] || return 0
   local staff_url portal_url staff_host portal_host n8n_host acme_email tmp
@@ -65,6 +91,21 @@ render_traefik_dynamic_config() {
     printf '      buffering:\n'
     printf '        maxRequestBodyBytes: 27262976\n'
     printf '        memRequestBodyBytes: 1048576\n'
+    # Hoechstens sechs grosse Uploads je Host zugleich (wie taxtronik_upload_global
+    # im nginx-Beispiel); weitere erhalten 429 statt eines vollen Puffers (500).
+    # Anzahl x Koerpergrenze x 2 Hosts muss in den tmpfs passen
+    # (scripts/tests/traefik-upload.test.mjs). Der Zaehler haengt an einem fest
+    # gesetzten Header: Host liesse sich je Anfrage mit Port oder Schreibweise
+    # variieren und die Grenze damit umgehen.
+    printf '    taxtronik-upload-kennung:\n'
+    printf '      headers:\n'
+    printf '        customRequestHeaders:\n'
+    printf '          X-Taxtronik-Upload: "1"\n'
+    printf '    taxtronik-upload-anzahl:\n'
+    printf '      inFlightReq:\n'
+    printf '        amount: 6\n'
+    printf '        sourceCriterion:\n'
+    printf '          requestHeaderName: X-Taxtronik-Upload\n'
     printf '    taxtronik-login-body-limit:\n'
     printf '      buffering:\n'
     printf '        maxRequestBodyBytes: 65536\n'
@@ -86,20 +127,8 @@ render_traefik_dynamic_config() {
     printf '      service: taxtronik-app\n'
     printf '      tls:\n'
     printf '        certResolver: letsencrypt\n'
-    printf '    taxtronik-staff:\n'
-    printf '      rule: "Host(`%s`)"\n' "$staff_host"
-    printf '      entryPoints: [websecure]\n'
-    printf '      middlewares: [taxtronik-app-body-limit]\n'
-    printf '      service: taxtronik-app\n'
-    printf '      tls:\n'
-    printf '        certResolver: letsencrypt\n'
-    printf '    taxtronik-portal:\n'
-    printf '      rule: "Host(`%s`)"\n' "$portal_host"
-    printf '      entryPoints: [websecure]\n'
-    printf '      middlewares: [taxtronik-app-body-limit]\n'
-    printf '      service: taxtronik-app\n'
-    printf '      tls:\n'
-    printf '        certResolver: letsencrypt\n'
+    _traefik_app_routers staff "$staff_host"
+    _traefik_app_routers portal "$portal_host"
     printf '    taxtronik-n8n:\n'
     printf '      rule: "Host(`%s`)"\n' "$n8n_host"
     printf '      entryPoints: [websecure]\n'

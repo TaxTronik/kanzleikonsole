@@ -3,6 +3,7 @@
 import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
 import { withTenantContext } from '@taxtronik/db';
+import { resolveNotificationsTx } from '@taxtronik/db/notification';
 import type { FormFieldType, Prisma } from '@prisma/client';
 import { enqueueClientContactsMailTx, kickMailOutboxDelivery } from '@/server/mail/outbox';
 import { portalBaseUrl } from '@taxtronik/config';
@@ -16,6 +17,10 @@ import {
   type ActionResult as BaseActionResult,
 } from '@/server/actions/staff-action';
 import { audit } from '@/server/actions/audit';
+import { assertFormRevision, formRevision } from '@/server/actions/form-revision';
+import { formTemplateState } from '@/server/actions/record-states';
+import { assertTemplateUnusedTx } from '@/server/workflows/template-usage';
+import { GRENZFELDER, pruefeGrenzen, vorlagenfehler } from '@/server/forms/zahlen-und-grenzen';
 
 const withFormsStaff = withStaffModule('forms');
 
@@ -105,17 +110,30 @@ export async function deleteFormTemplateAction(input: { id: string }): Promise<A
   if (!parsed.success) return { ok: false, error: 'Validierungsfehler.' };
 
   return withFormsStaff(
-    async (tx, { ctx }) => {
+    async (tx, { tenantId, ctx }) => {
       const t = await tx.formTemplate.findUnique({
         where: { id: parsed.data.id },
-        include: { _count: { select: { submissions: true } } },
+        include: { _count: { select: { submissions: true, requestTemplates: true } } },
       });
       if (!t) throw new ActionError('Vorlage nicht gefunden.');
-      if (t._count.submissions > 0) {
-        throw new ActionError(
-          `${t._count.submissions} Anfrage${t._count.submissions === 1 ? '' : 'n'} vorhanden.`,
-        );
-      }
+      const campaigns = await tx.yearEndCampaign.count({ where: { tenantId, templateId: t.id } });
+      await assertTemplateUnusedTx(tx, tenantId, 'formTemplateId', t.id, [
+        {
+          count: t._count.submissions,
+          singular: 'versendetes Formular',
+          plural: 'versendete Formulare',
+        },
+        {
+          count: campaigns,
+          singular: 'Jahresabschluss-Kampagne',
+          plural: 'Jahresabschluss-Kampagnen',
+        },
+        {
+          count: t._count.requestTemplates,
+          singular: 'Anforderungsvorlage',
+          plural: 'Anforderungsvorlagen',
+        },
+      ]);
       await tx.formTemplate.delete({ where: { id: parsed.data.id } });
       await audit(tx, ctx, {
         action: 'form.template.delete',
@@ -132,26 +150,39 @@ export async function deleteFormTemplateAction(input: { id: string }): Promise<A
 // Felder speichern
 // ----------------------------------------------------------------------------
 
-const FieldSchema = z.object({
-  key: z
-    .string()
-    .min(1)
-    .max(60)
-    .regex(/^[a-z0-9_]+$/),
-  label: z.string().min(1).max(200),
-  type: z.enum(FIELD_TYPES as [FormFieldType, ...FormFieldType[]]),
-  required: z.boolean(),
-  helpText: z.string().max(300).nullable(),
-  defaultValue: z.string().max(500).nullable(),
-  minValue: z.string().max(50).nullable(),
-  maxValue: z.string().max(50).nullable(),
-  options: z
-    .array(z.object({ value: z.string().min(1).max(100), label: z.string().min(1).max(200) }))
-    .nullable(),
-});
+// Fachkatalog: FORM-SCHEMA-SNAPSHOT-001. Minimum und Maximum werden hier geprüft und
+// vereinheitlicht: Nach der Zuweisung ist der Vorlagenstand unveränderlich.
+const FieldSchema = z
+  .object({
+    key: z
+      .string()
+      .min(1)
+      .max(60)
+      .regex(/^[a-z0-9_]+$/),
+    label: z.string().min(1).max(200),
+    type: z.enum(FIELD_TYPES as [FormFieldType, ...FormFieldType[]]),
+    required: z.boolean(),
+    helpText: z.string().max(300).nullable(),
+    defaultValue: z.string().max(500).nullable(),
+    minValue: z.string().max(50).nullable(),
+    maxValue: z.string().max(50).nullable(),
+    options: z
+      .array(z.object({ value: z.string().min(1).max(100), label: z.string().min(1).max(200) }))
+      .nullable(),
+  })
+  .transform((feld, ctx) => {
+    const grenzen = pruefeGrenzen(feld);
+    if (!grenzen.ok) {
+      ctx.addIssue({ code: 'custom', message: grenzen.fehler });
+      return z.NEVER;
+    }
+    return { ...feld, minValue: grenzen.minValue, maxValue: grenzen.maxValue };
+  });
 
 const SaveTemplateSchema = z.object({
   templateId: z.string().uuid(),
+  /** Stand, aus dem die Eingaben stammen (`formRevision`). */
+  expectedRevision: z.string().optional(),
   description: z.string().max(500).nullable(),
   introMd: z.string().max(5000).nullable(),
   fields: z.array(FieldSchema).min(1),
@@ -159,7 +190,7 @@ const SaveTemplateSchema = z.object({
 
 export async function saveFormTemplateAction(
   input: z.infer<typeof SaveTemplateSchema>,
-): Promise<ActionResult> {
+): Promise<ActionResult & { revision?: string }> {
   const parsed = SaveTemplateSchema.safeParse(input);
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues.map((i) => i.message).join('; ') };
@@ -167,6 +198,18 @@ export async function saveFormTemplateAction(
 
   return withFormsStaff(
     async (tx, { ctx }) => {
+      const gespeichert = {
+        where: { id: parsed.data.templateId },
+        include: { fields: { orderBy: { position: 'asc' as const } } },
+      };
+      await tx.$queryRaw`SELECT id FROM form_template WHERE id = ${parsed.data.templateId}::uuid FOR NO KEY UPDATE`;
+      const bisher = await tx.formTemplate.findUnique(gespeichert);
+      if (!bisher) throw new ActionError('Vorlage nicht gefunden.');
+      assertFormRevision(
+        parsed.data.expectedRevision,
+        formTemplateState(bisher),
+        'Die Angaben der Vorlage',
+      );
       await tx.formTemplate.update({
         where: { id: parsed.data.templateId },
         data: {
@@ -199,6 +242,8 @@ export async function saveFormTemplateAction(
         resourceId: parsed.data.templateId,
         after: { fieldCount: parsed.data.fields.length },
       });
+      const neu = await tx.formTemplate.findUniqueOrThrow(gespeichert);
+      return { revision: formRevision(formTemplateState(neu)) };
     },
     { requireAdmin: true, revalidate: ['/staff/forms', `/staff/forms/${parsed.data.templateId}`] },
   );
@@ -230,11 +275,12 @@ export async function createSubmissionAction(
         await assertClientAccessTx(tx, g.session, parsed.data.clientId);
         const tpl = await tx.formTemplate.findUnique({
           where: { id: parsed.data.templateId },
-          include: { _count: { select: { fields: true } } },
+          include: { fields: { select: GRENZFELDER, orderBy: { position: 'asc' } } },
         });
         if (!tpl) throw new ActionError('Vorlage nicht gefunden.');
         if (!tpl.active) throw new ActionError('Vorlage ist deaktiviert.');
-        if (tpl._count.fields === 0) throw new ActionError('Vorlage hat keine Felder.');
+        const mangel = vorlagenfehler(tpl.fields);
+        if (mangel) throw new ActionError(mangel);
         const sub = await tx.formSubmission.create({
           data: {
             tenantId,
@@ -297,11 +343,14 @@ export async function createSubmissionAction(
 
 export async function reviewSubmissionAction(input: {
   id: string;
+  /** Stand der geöffneten Seite: Geprüft gelten nur die dort gezeigten Antworten. */
+  updatedAt: string;
   notes?: string;
 }): Promise<ActionResult> {
   const parsed = z
     .object({
       id: z.string().uuid(),
+      updatedAt: z.iso.datetime().transform((value) => new Date(value)),
       notes: z.string().max(2000).optional(),
     })
     .safeParse(input);
@@ -309,7 +358,7 @@ export async function reviewSubmissionAction(input: {
 
   // R-6: Prisma-Error-Mapping (P2025 = not found / cross-tenant) via withStaff.
   return withFormsStaff(
-    async (tx, { session, staffId }) => {
+    async (tx, { session, staffId, ctx }) => {
       // Vertraulich-/RESTRICTED-Ventil: Submission zuerst inkl. clientId lesen.
       const sub = await tx.formSubmission.findUnique({
         where: { id: parsed.data.id },
@@ -317,14 +366,36 @@ export async function reviewSubmissionAction(input: {
       });
       if (!sub) throw new ActionError('Formular nicht gefunden.');
       await assertClientAccessTx(tx, session, sub.clientId);
-      await tx.formSubmission.update({
-        where: { id: parsed.data.id },
+      // Nur den angezeigten, eingereichten Stand: Eine veraltete Seite darf weder ein
+      // zurückgegebenes Formular für den Mandanten sperren noch eine Prüfung
+      // überschreiben noch ungesehene neue Antworten als geprüft führen.
+      const { count } = await tx.formSubmission.updateMany({
+        where: {
+          id: parsed.data.id,
+          status: 'SUBMITTED',
+          updatedAt: parsed.data.updatedAt,
+        },
         data: {
           status: 'REVIEWED',
           reviewedAt: new Date(),
           reviewedByStaff: staffId,
           reviewNotes: parsed.data.notes ?? null,
         },
+      });
+      if (count === 0) {
+        throw new ActionError(
+          'Das Formular wurde zwischenzeitlich geändert oder bereits geprüft. Bitte die Seite neu laden.',
+        );
+      }
+      await resolveNotificationsTx(tx, {
+        tenantId: ctx.tenantId,
+        resources: [{ resourceType: 'form_submission', resourceId: parsed.data.id }],
+      });
+      await audit(tx, ctx, {
+        action: 'form.submission.review',
+        resourceType: 'form_submission',
+        resourceId: parsed.data.id,
+        after: { status: 'REVIEWED', hasNotes: Boolean(parsed.data.notes) },
       });
     },
     { revalidate: ['/staff/forms', `/staff/forms/submissions/${parsed.data.id}`] },

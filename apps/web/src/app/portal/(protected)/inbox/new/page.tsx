@@ -1,14 +1,16 @@
 import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { ArrowLeft } from 'lucide-react';
+import { loginPath } from '@/server/auth/login-path';
 import { portalAuth } from '@/server/auth/portal';
 import { readInstanzName } from '@/server/settings/instanz-name';
 import { readPortalFeatures } from '@/server/settings/portal-features';
+import { portalPage } from '@/components/portal-page';
 import { InboxComposer } from '../composer';
 
-export default async function NewPortalInboxThreadPage() {
+async function NewPortalInboxThreadPage() {
   const session = await portalAuth();
-  if (!session?.user) redirect('/portal/login');
+  if (!session?.user) redirect(await loginPath('portal'));
   const { tenantId, contactId } = session.user;
   const ctx = { tenantId, actorId: contactId, actorType: 'CLIENT_CONTACT' as const };
   const [features, instanzName] = await Promise.all([
@@ -39,3 +41,5 @@ export default async function NewPortalInboxThreadPage() {
     </div>
   );
 }
+
+export default portalPage(NewPortalInboxThreadPage);

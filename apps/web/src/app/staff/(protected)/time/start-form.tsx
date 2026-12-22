@@ -1,18 +1,15 @@
 ﻿'use client';
 
-import { useActionState } from 'react';
 import { Play } from 'lucide-react';
 import { ClientCombobox } from '@/components/ui/client-combobox';
-import { startTimerAction, type ActionResult } from './actions';
+import { startTimerAction } from './actions';
+import { useActionForm } from '@/components/action-form';
 
 export function StartTimerForm() {
-  const [state, formAction, isPending] = useActionState<ActionResult | null, FormData>(
-    startTimerAction,
-    null,
-  );
+  const { state, pending: isPending, formProps } = useActionForm(startTimerAction);
 
   return (
-    <form action={formAction} className="space-y-3">
+    <form {...formProps} className="space-y-3">
       <div>
         <label className="label" htmlFor="description">
           Was wird gemacht?

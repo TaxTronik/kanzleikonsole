@@ -20,6 +20,7 @@ const tx = vi.hoisted(() => ({
     updateMany: h.update,
   },
   staffUser: { findMany: vi.fn() },
+  tenantSetting: { findUnique: vi.fn() },
 }));
 vi.mock('bullmq', () => import('./mocks/bullmq'));
 vi.mock('../../queues', () => ({ connection: {} }));

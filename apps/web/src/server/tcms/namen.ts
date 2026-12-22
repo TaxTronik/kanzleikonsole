@@ -18,14 +18,13 @@
 // =============================================================================
 
 import type { TxClient } from '@taxtronik/db';
+import { isUuid } from '@/lib/uuid';
 
 export const UNBEKANNTE_PERSON = 'Unbekannte Person';
 export const KEINE_PERSON = '—';
 
 /** Höchstzahl IDs je Batch (eine Seite zeigt nie mehr Personen). */
 export const MAX_NAMEN_JE_ABFRAGE = 2000;
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type IdQuelle = Iterable<string | null | undefined>;
 
@@ -62,7 +61,7 @@ function gueltigeIds(quelle: IdQuelle | undefined): string[] {
   if (!quelle) return [];
   const ids = new Set<string>();
   for (const id of quelle) {
-    if (typeof id === 'string' && UUID.test(id)) ids.add(id.toLowerCase());
+    if (typeof id === 'string' && isUuid(id)) ids.add(id.toLowerCase());
     if (ids.size > MAX_NAMEN_JE_ABFRAGE) {
       throw new Error(`tcmsNamen: mehr als ${MAX_NAMEN_JE_ABFRAGE} Personen-IDs in einer Abfrage`);
     }
@@ -90,7 +89,7 @@ export async function tcmsNamen(tx: TxClient, anfrage: TcmsNamenAnfrage): Promis
     });
     for (const s of staff) namen.set(s.id.toLowerCase(), anzeige(s.fullName));
   }
-  if (kontaktIds.length > 0 && anfrage.kontakte && UUID.test(anfrage.kontakte.mandantId)) {
+  if (kontaktIds.length > 0 && anfrage.kontakte && isUuid(anfrage.kontakte.mandantId)) {
     const kontakte = await tx.clientContact.findMany({
       where: {
         tenantId: anfrage.tenantId,

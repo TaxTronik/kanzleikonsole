@@ -25,6 +25,11 @@ vi.mock('@taxtronik/db', () => ({
     }),
   ),
 }));
+vi.mock('@/server/settings/modules', () => ({ readModulesTx: vi.fn(async () => ({})) }));
+vi.mock('@/server/staff/open-work', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/server/staff/open-work')>()),
+  loadOpenWorkTx: vi.fn(async () => new Map()),
+}));
 vi.mock('../actions', () => ({
   beginHardwareRecoveryStepUpAction: vi.fn(),
   recoverHardwareAccessAction: vi.fn(),

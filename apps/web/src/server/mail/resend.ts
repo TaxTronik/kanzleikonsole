@@ -19,6 +19,7 @@ import type { TxClient } from '@taxtronik/db';
 import {
   checkMailOutboxRelevanceTx,
   MAIL_OUTBOX_NO_RESEND_RESOURCE_TYPES,
+  resolveMailOutboxHintTx,
   type MailOutboxPurpose,
 } from '@taxtronik/mail/outbox';
 import { ActionError } from '@/server/actions/action-error';
@@ -158,7 +159,7 @@ export async function resendMailOutboxTx(
       after: skipReason ? { status: 'SKIPPED', reason: skipReason } : { status: 'QUEUED' },
     });
   }
-  return skipReason
-    ? { kind: 'skipped', count: rows.length, reason: skipReason }
-    : { kind: 'requeued', count: rows.length };
+  if (!skipReason) return { kind: 'requeued', count: rows.length };
+  await resolveMailOutboxHintTx(tx, first);
+  return { kind: 'skipped', count: rows.length, reason: skipReason };
 }

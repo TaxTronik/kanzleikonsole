@@ -14,7 +14,7 @@
 
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { EvidenceService } from '../service';
+import { EvidenceService, LATE_TIMESTAMP_MS } from '../service';
 import { eventHash } from '../chain';
 import { anchorGenesisHash, anchorPayload, anchorTokenHash } from '../anchor';
 import type { TimestampPort, TimestampResult } from '../ports/timestamp';
@@ -54,12 +54,12 @@ function genesis(tenantId: string): Buffer {
 }
 
 /** Konsistente Kette mit lückenhaften IDs (andere Tenants teilen die Sequenz). */
-function buildChain(n: number): AuditRow[] {
+function buildChain(n: number, stepMs = 1000): AuditRow[] {
   const rows: AuditRow[] = [];
   let prev = genesis(TENANT);
   const base = Date.UTC(2026, 3, 1);
   for (let i = 0; i < n; i++) {
-    const occurredAt = new Date(base + i * 1000);
+    const occurredAt = new Date(base + i * stepMs);
     const after = { seq: i, nested: { flag: i % 2 === 0 } };
     const thisHash = eventHash(prev, {
       tenantId: TENANT,
@@ -95,7 +95,7 @@ function idAt(rows: AuditRow[], index: number): bigint {
 }
 
 /**
- * Fake-tx: Batch-Abfrage respektiert `id > cursor` und LIMIT, die Checkpoint-
+ * Fake-tx: Batch-Abfrage respektiert `id >= from` und LIMIT, die Checkpoint-
  * Abfrage `id = X`, die Recovery-Siegelabfrage `top_audit_id >= X`.
  */
 function makeTx(rows: AuditRow[], seals: SealRow[], anchors: unknown[] = []) {
@@ -111,11 +111,11 @@ function makeTx(rows: AuditRow[], seals: SealRow[], anchors: unknown[] = []) {
         return Promise.resolve(seals);
       }
       if (sql.includes('FROM audit_anchor')) return Promise.resolve(anchors);
-      if (sql.includes('FROM audit_log') && sql.includes('id > ?')) {
-        const cursor = values[1] as bigint;
+      if (sql.includes('FROM audit_log') && sql.includes('id >= ?')) {
+        const from = values[1] as bigint;
         const limit = Number(values[2]);
-        batchCalls.push(cursor);
-        return Promise.resolve(rows.filter((r) => r.id > cursor).slice(0, limit));
+        batchCalls.push(from);
+        return Promise.resolve(rows.filter((r) => r.id >= from).slice(0, limit));
       }
       if (sql.includes('FROM audit_log') && sql.includes('id = ?')) {
         const id = values[1] as bigint;
@@ -167,9 +167,10 @@ describe('R-15: gemeinsamer Ketten-Walker', () => {
 
     expect(chain).toMatchObject({ ok: true, checked: 2_501, lastAuditId: idAt(rows, 2_500) });
     expect(recovery).toMatchObject({ ok: true, checked: 1_501, lastAuditId: idAt(rows, 2_500) });
-    // Drei volle Chunks plus Abschluss: Cursor ist jeweils die letzte ID des Vorchunks.
-    expect(full.batchCalls).toEqual([-1n, idAt(rows, 999), idAt(rows, 1_999)]);
-    expect(segment.batchCalls).toEqual([recoveryStart - 1n, idAt(rows, 1_999)]);
+    // Jeder Chunk beginnt hinter der letzten ID des Vorchunks. Die Vollprüfung hat
+    // keine untere Grenze: Auch eine Zeile mit negativer ID gehört zum Prüfumfang.
+    expect(full.batchCalls).toEqual([-(2n ** 63n), idAt(rows, 999) + 1n, idAt(rows, 1_999) + 1n]);
+    expect(segment.batchCalls).toEqual([recoveryStart, idAt(rows, 1_999) + 1n]);
   });
 
   it('meldet einen Ereignis-Hash-Bruch in beiden Einstiegen identisch', async () => {
@@ -240,7 +241,8 @@ describe('R-15: gemeinsamer Ketten-Walker', () => {
 
 describe('R-15: gemeinsame Siegelprüfung gegen den rekonstruierten Hash', () => {
   it('zählt gültige und trust-verankerte Siegel in beiden Einstiegen gleich', async () => {
-    const rows = buildChain(12);
+    // Alle drei Stunden ein Eintrag: Zeile 5 am 1. April, Zeile 11 am 2. April.
+    const rows = buildChain(12, 3 * 60 * 60 * 1000);
     const seals = [sealFor(rows[5]!, 1), sealFor(rows[11]!, 2)];
 
     const chain = await service.verifyChain(makeTx(rows, seals).tx, TENANT);
@@ -254,6 +256,57 @@ describe('R-15: gemeinsame Siegelprüfung gegen den rekonstruierten Hash', () =>
       expect(result).toMatchObject({ ok: true, sealsChecked: 2, sealsTrustAnchored: 2 });
       expect(result.sealBreaks).toEqual([]);
     }
+  });
+
+  it('weist ein gültiges Siegel ab, das unter einem anderen Tag gespeichert ist', async () => {
+    const rows = buildChain(12);
+    const seals = [sealFor(rows[11]!, 1), sealFor(rows[5]!, 9)];
+
+    const chain = await service.verifyChain(makeTx(rows, seals).tx, TENANT);
+    const recovery = await service.verifyRecoverySegment(
+      makeTx(rows, seals).tx,
+      TENANT,
+      idAt(rows, 3),
+    );
+
+    for (const result of [chain, recovery]) {
+      expect(result).toMatchObject({ ok: false, sealsChecked: 2 });
+      expect(result.sealBreaks).toEqual([
+        {
+          sealDate: seals[1]!.seal_date,
+          reason:
+            `versiegelter Eintrag (audit_id ${idAt(rows, 5)} vom 2026-04-01) ` +
+            'gehört nicht zum versiegelten Tag',
+        },
+      ]);
+    }
+  });
+
+  it('weist nur Token aus, die mehr als 48 Stunden nach dem Eintrag ausgestellt sind', async () => {
+    const rows = buildChain(2);
+    const seals = [sealFor(rows[1]!, 1)];
+    const port = new BindingTsa();
+    const occurredAt = rows[1]!.occurred_at;
+    const issuedAfter = async (ms: number) => {
+      const genTime = new Date(occurredAt.getTime() + ms);
+      const dated = new EvidenceService(
+        Object.assign(new BindingTsa(), {
+          verifyDetailed: async (payload: Uint8Array, response: Uint8Array | null) => ({
+            ...(await port.verifyDetailed(payload, response)),
+            genTime,
+          }),
+        }),
+      );
+      const result = await dated.verifyChain(makeTx(rows, seals).tx, TENANT);
+      expect(result.ok).toBe(true);
+      return result.lateTimestamps;
+    };
+
+    expect(await issuedAfter(LATE_TIMESTAMP_MS)).toBeUndefined();
+    expect(await issuedAfter(LATE_TIMESTAMP_MS + 1)).toEqual({
+      count: 1,
+      largest: { occurredAt, genTime: new Date(occurredAt.getTime() + LATE_TIMESTAMP_MS + 1) },
+    });
   });
 
   it('verwendet je Kontext eigene Begründungen bei identischer Prüflogik', async () => {

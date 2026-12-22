@@ -1,4 +1,5 @@
 'use server';
+import { formText } from '@/server/actions/form-data';
 import { staffAction } from '@/server/actions/staff-action';
 import {
   saveAssistance,
@@ -27,7 +28,7 @@ export async function reviewAction(data: FormData) {
         kind: String(data.get('kind')),
         expectedRevision: Number(data.get('revision')),
         decision: String(data.get('decision')),
-        note: String(data.get('note')),
+        note: formText(data, 'note'),
       });
     },
     revalidate: ['/staff/client-assistance', '/portal/client-assistance'],

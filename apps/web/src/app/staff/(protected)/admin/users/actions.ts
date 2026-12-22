@@ -2,7 +2,6 @@
 
 import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
-import { compare, hash } from 'bcryptjs';
 import type {
   AuthenticationResponseJSON,
   PublicKeyCredentialRequestOptionsJSON,
@@ -25,6 +24,7 @@ import {
   revokeStaffHardwareCredentialsForRecovery,
   revokeStaffHardwareCredentialsForSecurityReset,
 } from '@/server/auth/staff-account-recovery-lock';
+import { compareStaffPassword, hashStaffPassword } from '@/server/auth/staff-password';
 import { decryptTotpSecret, verifyTotpCode } from '@/server/auth/totp';
 import { consumeTotpCode } from '@/server/auth/totp-replay';
 import { checkRateLimit } from '@/server/rate-limit';
@@ -38,6 +38,9 @@ import {
   verifyHardwareAssertion,
 } from '@/server/auth/webauthn';
 import { audit } from '@/server/actions/audit';
+import { assertFormRevision, formRevision } from '@/server/actions/form-revision';
+import { idSetState, professionalProfileState } from '@/server/actions/record-states';
+import { releaseStaleInboxAssignments } from '@/server/inbox/release-assignments';
 import { formFlag, parseFormData } from '@/server/actions/form-data';
 
 const LIST = '/staff/admin/users';
@@ -155,7 +158,7 @@ export async function createUserAction(
         return { ok: false, error: 'Die ADMIN-Rolle kann nur durch einen ADMIN vergeben werden.' };
       }
 
-      const passwordHash = await hash(parsed.data.password, 12);
+      const passwordHash = await hashStaffPassword(parsed.data.password);
 
       const roles: StaffRole[] = ['EMPLOYEE'];
       if (parsed.data.partner) roles.push('PARTNER');
@@ -211,6 +214,8 @@ export async function setProfessionalProfileAction(input: {
   userId: string;
   isProfessional: boolean;
   datevAdvisorNumber: string;
+  /** Stand der Angaben, aus denen die Eingaben stammen (`formRevision`). */
+  expectedRevision?: string;
 }): Promise<ActionResult & { assignmentGaps?: Array<{ id: string; name: string }> }> {
   return staffAction({
     guard: { requireAdmin: true },
@@ -220,6 +225,7 @@ export async function setProfessionalProfileAction(input: {
           userId: z.string().uuid(),
           isProfessional: z.boolean(),
           datevAdvisorNumber: z.string().trim().max(40),
+          expectedRevision: z.string().optional(),
         })
         .safeParse(input);
       if (!parsed.success)
@@ -240,6 +246,11 @@ export async function setProfessionalProfileAction(input: {
         });
         if (!before) throw new ActionError('Benutzer nicht gefunden.');
         assertPartnerCannotManageAdmin(session.user.roles, roleNames(before));
+        assertFormRevision(
+          parsed.data.expectedRevision,
+          professionalProfileState(before),
+          'Die Angaben zum beruflichen Profil',
+        );
         const after = {
           isProfessional: parsed.data.isProfessional,
           datevAdvisorNumber: parsed.data.datevAdvisorNumber || null,
@@ -357,7 +368,7 @@ export async function resetPasswordAction(input: {
         );
       }
 
-      const passwordHash = await hash(parsed.data.password, 12);
+      const passwordHash = await hashStaffPassword(parsed.data.password);
       await withTenantContext(ctx, async (tx) => {
         const revokedHardwareKeys = await revokeStaffHardwareCredentialsForSecurityReset(
           tx,
@@ -707,7 +718,7 @@ async function verifyPasswordTotpRecoveryStepUp(input: {
   if (!actorPassword || !actorTotpCode || !totpSecretEnc || !totpEnrolledAt) {
     throw new ActionError(RECOVERY_STEP_UP_FAILED);
   }
-  const passwordOk = await compare(actorPassword, input.actor.passwordHash);
+  const passwordOk = await compareStaffPassword(actorPassword, input.actor.passwordHash);
   let totpOk: boolean;
   try {
     const secret = decryptTotpSecret(totpSecretEnc, input.tenantId, env.AUTH_SECRET);
@@ -974,7 +985,7 @@ export async function recoverHardwareAccessAction(input: {
             actorTotpCode: parsed.data.actorTotpCode,
           });
 
-      const passwordHash = await hash(parsed.data.newPassword, 12);
+      const passwordHash = await hashStaffPassword(parsed.data.newPassword);
       // Der Moduswechsel samt authRevision-Inkrement ist hier der autoritative
       // Session-Cutoff. Ein vorgelagerter externer Widerruf könnte bei einer
       // anschließend unter DB-Locks abgewiesenen Recovery einen unberechtigten
@@ -1052,6 +1063,7 @@ export async function setActiveAction(input: {
           after: { active: parsed.data.active },
         });
       });
+      if (!parsed.data.active) await releaseStaleInboxAssignments(ctx, parsed.data.userId);
     },
     revalidate: LIST,
   });
@@ -1064,7 +1076,9 @@ export async function setActiveAction(input: {
 export async function setRolesAction(input: {
   userId: string;
   roles: string[];
-}): Promise<ActionResult> {
+  /** Stand der Rollen, aus dem die Auswahl stammt (`formRevision`). */
+  expectedRevision?: string;
+}): Promise<ActionResult & { revision?: string }> {
   return staffAction({
     guard: { requireAdmin: true },
     run: async ({ staffId, ctx, session }) => {
@@ -1076,6 +1090,7 @@ export async function setRolesAction(input: {
           roles: z
             .array(z.enum(ROLE_VALUES))
             .min(1, 'Mindestens eine Rolle muss zugewiesen bleiben.'),
+          expectedRevision: z.string().optional(),
         })
         .safeParse(input);
       if (!parsed.success) {
@@ -1085,7 +1100,7 @@ export async function setRolesAction(input: {
         return { ok: false, error: 'Eigene Rollen nicht ändern.' };
       }
 
-      await withTenantContext(ctx, async (tx) => {
+      const withdrawn = await withTenantContext(ctx, async (tx) => {
         await lockStaffAccountRecovery(tx, parsed.data.userId);
         // Prüferkonten erhalten keine Rollen (Trigger staff_reject_auditor_rights);
         // hier mit verständlicher Meldung statt Datenbankfehler (F6).
@@ -1096,6 +1111,12 @@ export async function setRolesAction(input: {
         if (!ziel) throw new ActionError('Benutzer nicht gefunden.');
         const before = await tx.staffRole.findMany({ where: { staffUserId: parsed.data.userId } });
         const beforeRoles = before.map((b) => b.role);
+        // Sonst erhielte die Person eine inzwischen entzogene Rolle zurück.
+        assertFormRevision(
+          parsed.data.expectedRevision,
+          idSetState(beforeRoles),
+          'Die Rollen der Person',
+        );
         const actorIsAdmin = isActualAdmin(session.user.roles);
         if (
           !actorIsAdmin &&
@@ -1140,7 +1161,10 @@ export async function setRolesAction(input: {
             after: { roles: parsed.data.roles },
           });
         }
+        return toRemove.length > 0;
       });
+      if (withdrawn) await releaseStaleInboxAssignments(ctx, parsed.data.userId);
+      return { revision: formRevision(idSetState([...new Set(parsed.data.roles)])) };
     },
     revalidate: LIST,
   });
@@ -1153,7 +1177,9 @@ export async function setRolesAction(input: {
 export async function setPermissionsAction(input: {
   userId: string;
   permissions: string[];
-}): Promise<ActionResult> {
+  /** Stand der Einzelrechte, aus dem die Auswahl stammt (`formRevision`). */
+  expectedRevision?: string;
+}): Promise<ActionResult & { revision?: string }> {
   return staffAction({
     guard: { requireAdmin: true },
     run: async ({ staffId, ctx }) => {
@@ -1163,6 +1189,7 @@ export async function setPermissionsAction(input: {
           // Leeres Array ist hier ERLAUBT (anders als Rollen): alle Einzelrechte
           // entziehen ist ein legitimer Zustand — ADMIN/PARTNER bleiben implizit.
           permissions: z.array(z.enum(STAFF_PERMISSION_VALUES)),
+          expectedRevision: z.string().optional(),
         })
         .safeParse(input);
       if (!parsed.success) {
@@ -1172,7 +1199,7 @@ export async function setPermissionsAction(input: {
         return { ok: false, error: 'Eigene Berechtigungen nicht ändern.' };
       }
 
-      await withTenantContext(ctx, async (tx) => {
+      const withdrawn = await withTenantContext(ctx, async (tx) => {
         // Existenz + Tenant-Zugehörigkeit prüfen: das leere permissions-Array ist
         // erlaubt und schreibt ggf. gar nichts — ohne diese Prüfung würde die
         // Action für eine fremde/erfundene userId mit ok:true enden (RLS schlägt
@@ -1184,10 +1211,17 @@ export async function setPermissionsAction(input: {
         });
         if (!target) throw new ActionError('Benutzer nicht gefunden.');
 
+        await lockStaffAccountRecovery(tx, parsed.data.userId);
         const before = await tx.staffPermission.findMany({
           where: { staffUserId: parsed.data.userId },
         });
         const beforePerms = before.map((b) => b.permission);
+        // Sonst erhielte die Person ein inzwischen entzogenes Recht zurück.
+        assertFormRevision(
+          parsed.data.expectedRevision,
+          idSetState(beforePerms),
+          'Die Berechtigungen der Person',
+        );
         const newSet = new Set(parsed.data.permissions);
         const oldSet = new Set(beforePerms);
         const toRemove = beforePerms.filter((p) => !newSet.has(p));
@@ -1217,7 +1251,10 @@ export async function setPermissionsAction(input: {
             after: { permissions: parsed.data.permissions },
           });
         }
+        return toRemove.includes('PORTAL_INBOX_MANAGE');
       });
+      if (withdrawn) await releaseStaleInboxAssignments(ctx, parsed.data.userId);
+      return { revision: formRevision(idSetState([...new Set(parsed.data.permissions)])) };
     },
     revalidate: LIST,
   });

@@ -66,6 +66,7 @@ function expectLinkedFieldError(form: HTMLFormElement, field: string) {
 function appointment() {
   return {
     id: 'appt-1',
+    updatedAt: '2026-10-01T07:00:00.000Z',
     title: 'Jahresgespräch',
     kind: 'CLIENT_MEETING' as const,
     status: 'CONFIRMED' as const,
@@ -112,7 +113,14 @@ describe('zentrale Formularfehler in den 0.3.0-Migrationspfaden', () => {
       <ClientContactsPanel
         clientId="client-1"
         contacts={[]}
-        actions={{ invite, deactivate: vi.fn(), update: vi.fn(), rotateIcalToken: vi.fn() }}
+        loginLinkBlocked={null}
+        actions={{
+          invite,
+          deactivate: vi.fn(),
+          update: vi.fn(),
+          rotateIcalToken: vi.fn(),
+          sendLoginLink: vi.fn(),
+        }}
       />,
     );
     fireEvent.click(screen.getByRole('button', { name: 'Anlegen' }));

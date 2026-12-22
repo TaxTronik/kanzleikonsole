@@ -49,14 +49,13 @@ beforeEach(() => {
 });
 
 describe('F-13 workflow-auto-resume job', () => {
-  it('selects only elapsed pauses across tenants, bounded per run', async () => {
+  it('selects only elapsed pauses across tenants', async () => {
     h.candidates.mockResolvedValue([]);
     await runWorkflowAutoResume(NOW);
     expect(h.candidates).toHaveBeenCalledWith({
       where: { status: 'PAUSED', pausedUntil: { not: null, lte: NOW } },
       select: { id: true, tenantId: true },
       orderBy: [{ tenantId: 'asc' }, { pausedUntil: 'asc' }, { id: 'asc' }],
-      take: 500,
     });
     expect(h.log.info).not.toHaveBeenCalled();
   });
@@ -118,26 +117,13 @@ describe('F-13 workflow-auto-resume job', () => {
 
   describe('rows that cannot be processed do not block the selection', () => {
     type Row = { id: string; tenantId: string };
-    type Query = {
-      where: { tenantId?: { notIn: string[] }; id?: { notIn: string[] } };
-      take: number;
-    };
 
-    /** Behaves like the table: resumed rows are no longer PAUSED, filters and take apply. */
+    /** Behaves like the table: resumed rows are no longer PAUSED. */
     function useTable(rows: Row[]): void {
       const resumed = new Set<string>();
-      h.candidates.mockImplementation(async ({ where, take }: Query) =>
-        rows
-          .filter(
-            (row) =>
-              !resumed.has(row.id) &&
-              !(where.tenantId?.notIn ?? []).includes(row.tenantId) &&
-              !(where.id?.notIn ?? []).includes(row.id),
-          )
-          .slice(0, take),
-      );
+      h.candidates.mockImplementation(async () => rows.filter((row) => !resumed.has(row.id)));
       h.resume.mockImplementation(async (_tx: unknown, input: { instanceId: string }) => {
-        if (input.instanceId === 'broken') throw new Error('could not serialize access');
+        if (input.instanceId.startsWith('broken')) throw new Error('could not serialize access');
         resumed.add(input.instanceId);
         return { status: 'ACTIVE', completedAt: null };
       });
@@ -157,15 +143,6 @@ describe('F-13 workflow-auto-resume job', () => {
         { tenantId: 'b-on' },
         { tenantId: 'b-on', instanceId: 'due', now: NOW },
       );
-      expect(h.candidates).toHaveBeenCalledTimes(2);
-      expect(h.candidates.mock.calls[1]![0]).toMatchObject({
-        where: {
-          status: 'PAUSED',
-          pausedUntil: { not: null, lte: NOW },
-          tenantId: { notIn: ['a-off'] },
-        },
-        take: 500,
-      });
       expect(h.moduleEnabled).toHaveBeenCalledTimes(2);
       expect(result).toEqual({
         due: 501,
@@ -176,27 +153,39 @@ describe('F-13 workflow-auto-resume job', () => {
       });
     });
 
-    it('does not retry a failed instance within the run when it reads on', async () => {
+    it('does not retry a failed instance within the run', async () => {
       useTable([
-        ...offRows(499),
+        ...offRows(498),
         { id: 'broken', tenantId: 'b-on' },
         { id: 'next', tenantId: 'b-on' },
       ]);
 
-      const result = await runWorkflowAutoResume(NOW);
+      await expect(runWorkflowAutoResume(NOW)).rejects.toThrow(
+        'workflow-auto-resume: 1 Eintrag fehlgeschlagen (b-on: ',
+      );
 
       expect(h.resume.mock.calls.map((call) => call[1].instanceId)).toEqual(['broken', 'next']);
-      expect(h.candidates.mock.calls[1]![0]).toMatchObject({
-        where: { tenantId: { notIn: ['a-off'] }, id: { notIn: ['broken'] } },
-        take: 499,
-      });
-      expect(result).toEqual({
-        due: 501,
-        resumed: 1,
-        unchanged: 0,
-        moduleDisabled: 499,
-        failed: 1,
-      });
+      expect(h.log.info).toHaveBeenCalledWith(
+        { due: 500, resumed: 1, unchanged: 0, moduleDisabled: 498, failed: 1 },
+        'workflow-auto-resume: done',
+      );
+    });
+
+    it('reaches other instances although 500 older ones fail in every run', async () => {
+      useTable([
+        ...Array.from({ length: 500 }, (_, index) => ({ id: `broken-${index}`, tenantId: 'a-on' })),
+        { id: 'due', tenantId: 'b-on' },
+      ]);
+      const resumed = () => h.resume.mock.calls.some((call) => call[1].instanceId === 'due');
+
+      // Je Lauf fehlt sie nur mit Wahrscheinlichkeit 1/501.
+      for (let runs = 0; runs < 8 && !resumed(); runs += 1) {
+        await expect(runWorkflowAutoResume(NOW)).rejects.toThrow(
+          /(499|500) Einträge fehlgeschlagen/,
+        );
+      }
+
+      expect(resumed()).toBe(true);
     });
 
     it('still processes at most 500 instances per run', async () => {
@@ -206,9 +195,8 @@ describe('F-13 workflow-auto-resume job', () => {
 
       const result = await runWorkflowAutoResume(NOW);
 
-      expect(h.candidates).toHaveBeenCalledTimes(1);
       expect(result).toEqual({
-        due: 500,
+        due: 600,
         resumed: 500,
         unchanged: 0,
         moduleDisabled: 0,
@@ -217,19 +205,23 @@ describe('F-13 workflow-auto-resume job', () => {
     });
   });
 
-  it('logs a failing instance and still resumes the others', async () => {
+  it('logs a failing instance, still resumes the others and fails the run', async () => {
     h.candidates.mockResolvedValue([
       { id: 'broken', tenantId: 'tenant-1' },
       { id: 'b', tenantId: 'tenant-1' },
     ]);
     h.resume.mockRejectedValueOnce(new Error('could not serialize access'));
 
-    const result = await runWorkflowAutoResume(NOW);
+    await expect(runWorkflowAutoResume(NOW)).rejects.toThrow(
+      'workflow-auto-resume: 1 Eintrag fehlgeschlagen (tenant-1: could not serialize access)',
+    );
 
-    expect(result).toMatchObject({ resumed: 1, failed: 1 });
+    expect(h.log.info).toHaveBeenCalledWith(
+      expect.objectContaining({ resumed: 1, failed: 1 }),
+      'workflow-auto-resume: done',
+    );
     expect(h.log.error).toHaveBeenCalledWith(
       {
-        component: 'workflow-auto-resume',
         tenantId: 'tenant-1',
         workflowId: 'broken',
         err: 'could not serialize access',

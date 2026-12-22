@@ -9,28 +9,43 @@
 // =============================================================================
 
 import { randomBytes } from 'node:crypto';
-import { withTenantContext } from '@taxtronik/db';
+import { withTenantContext, type TxClient } from '@taxtronik/db';
 import { deleteTenantSettingValue } from '@taxtronik/db/tenant-settings';
+import { ActionError } from '@/server/actions/action-error';
+import { assertFormRevision, formRevision } from '@/server/actions/form-revision';
 import { evidenceService } from '@/server/container';
-import { cancelPendingN8nDeliveries } from '@/server/n8n/deliveries';
-import { rotateN8nCallbackCredential } from '@/server/n8n/callback-credentials';
-import type { N8nCallbackCredentialDisplay } from '@/server/n8n/callback-import-setup';
+import {
+  cancelPendingN8nDeliveries,
+  type CancelPendingN8nDeliveriesResult,
+} from '@/server/n8n/deliveries';
+import {
+  rotateN8nCallbackCredential,
+  type RotatedN8nCallbackCredential,
+} from '@/server/n8n/callback-credentials';
+import {
+  syncN8nCallbackCredential,
+  type N8nCallbackCredentialDisplay,
+} from '@/server/n8n/callback-import-setup';
 import { N8nApiClient } from '@/server/n8n/client';
 import { syncN8nSigningCredential } from '@/server/n8n/signing-credential';
+import { lockTenantSettingFormTx } from '@/server/settings/form-lock';
 import {
   defaultN8nCallbackBase,
   resolveN8nConfig,
+  resolveN8nConfigTx,
   writeN8nConfigTx,
   type N8nConfig,
 } from '@/server/settings/n8n';
 import {
   connectionChange,
+  connectionFormValues,
   connectionSaveRejection,
   effectiveConnectionSecrets,
   normalizedConnectionConfig,
   type N8nConnectionInput,
 } from './validation';
 import {
+  cancelledDeliveriesNote,
   n8nAdminErrorMessage,
   revalidateN8nSettings,
   validateStoredUrl,
@@ -58,6 +73,38 @@ async function connectionUrlRejection(data: N8nConnectionInput): Promise<string 
   return null;
 }
 
+/** Gespeicherter Stand der Verbindung; ein Formular aus einem älteren wird abgewiesen. */
+async function currentConnectionTx(
+  tx: TxClient,
+  ctx: N8nAdminContext,
+  data: N8nConnectionInput,
+): Promise<N8nConfig> {
+  const current = await resolveN8nConfigTx(tx, ctx.tenantId);
+  assertFormRevision(
+    data.expectedRevision,
+    connectionFormValues(current),
+    'Die Angaben zur n8n-Verbindung',
+  );
+  return current;
+}
+
+/** Zu speichernde Verbindung auf Grundlage des gespeicherten Stands; wirft bei Ablehnung. */
+function plannedConnection(previous: N8nConfig, data: N8nConnectionInput): N8nConfig {
+  const secrets = effectiveConnectionSecrets(previous, data);
+  const rejection = connectionSaveRejection(previous, data, secrets);
+  if (rejection) throw new ActionError(rejection);
+  const callbackBaseUrl = data.callbackBaseUrl.trim() || defaultN8nCallbackBase(data.kind);
+  return normalizedConnectionConfig(previous, data, secrets, callbackBaseUrl);
+}
+
+interface SavedConnection {
+  previous: N8nConfig;
+  cfg: N8nConfig;
+  signingSecretChanged: boolean;
+  cancelled: CancelPendingN8nDeliveriesResult;
+  revision: string;
+}
+
 /**
  * Speichert Verbindung, Änderungsfolgen und Audit in einer Transaktion: bei
  * zustellrelevanten Änderungen werden wartende Zustellungen abgebrochen, bei
@@ -65,18 +112,22 @@ async function connectionUrlRejection(data: N8nConnectionInput): Promise<string 
  */
 async function writeN8nConnectionTx(
   ctx: N8nAdminContext,
-  previous: N8nConfig,
-  cfg: N8nConfig,
-): Promise<number> {
-  const { signingSecretChanged, deliveryConfigurationChanged } = connectionChange(previous, cfg);
+  data: N8nConnectionInput,
+): Promise<SavedConnection> {
   return withTenantContext(ctx, async (tx) => {
+    await lockTenantSettingFormTx(tx, ctx.tenantId, 'n8n');
+    const previous = await currentConnectionTx(tx, ctx, data);
+    const cfg = plannedConnection(previous, data);
+    const { signingSecretChanged, deliveryConfigurationChanged, deliveriesAssignable } =
+      connectionChange(previous, cfg);
     const connectionId = await writeN8nConfigTx(tx, ctx, cfg);
     const cancelled = deliveryConfigurationChanged
       ? await cancelPendingN8nDeliveries(tx, {
           tenantId: ctx.tenantId,
           reason: 'n8n-Verbindungs- oder Signaturkonfiguration wurde geändert',
+          keepAssignable: deliveriesAssignable,
         })
-      : { deliveryCount: 0, outboxIds: [] };
+      : { deliveryCount: 0, outboxIds: [], unroutedCount: 0 };
     if (signingSecretChanged) {
       await tx.n8nWebhookEndpoint.updateMany({
         where: { tenantId: ctx.tenantId },
@@ -104,13 +155,15 @@ async function writeN8nConnectionTx(
         callbackBaseUrl: cfg.callbackBaseUrl,
         webhookBaseUrl: cfg.webhookBaseUrl || null,
         apiBaseUrl: cfg.apiBaseUrl || null,
-        signingSecret: cfg.hmacSecret ? '***' : null,
-        apiKey: cfg.apiKey ? '***' : null,
+        signingSecret: cfg.hmacSecret || cfg.hmacSecretUnreadable ? '***' : null,
+        apiKey: cfg.apiKey || cfg.apiKeyUnreadable ? '***' : null,
         signingSecretChanged,
         cancelledPendingDeliveries: cancelled.deliveryCount,
       },
     });
-    return cancelled.deliveryCount;
+    const stored = await resolveN8nConfigTx(tx, ctx.tenantId);
+    const revision = formRevision(connectionFormValues(stored));
+    return { previous, cfg, signingSecretChanged, cancelled, revision };
   });
 }
 
@@ -150,23 +203,23 @@ async function syncSigningCredentialAfterRotation(
   return ' Das Signatur-Credential in n8n konnte nicht aktualisiert werden; bitte von Hand auf das neue Secret setzen.';
 }
 
-/** Verbindung speichern: fachliche Prüfung, SSRF-Prüfung, Transaktion, Meldung. */
+/**
+ * Verbindung speichern: fachliche Prüfung, SSRF-Prüfung, Transaktion, Meldung.
+ * Die Adressprüfung löst Namen auf und läuft deshalb vor der Transaktion; Stand
+ * und fachliche Prüfung gelten dort erneut.
+ */
 export async function saveN8nConnection(
   ctx: N8nAdminContext,
   data: N8nConnectionInput,
 ): Promise<N8nSettingsResult> {
-  const previous = await resolveN8nConfig(ctx);
-  const secrets = effectiveConnectionSecrets(previous, data);
-  const callbackBaseUrl = data.callbackBaseUrl.trim() || defaultN8nCallbackBase(data.kind);
-
-  const rejection = connectionSaveRejection(previous, data, secrets);
-  if (rejection) return { ok: false, error: rejection };
+  plannedConnection(await withTenantContext(ctx, (tx) => currentConnectionTx(tx, ctx, data)), data);
   const urlRejection = await connectionUrlRejection(data);
   if (urlRejection) return { ok: false, error: urlRejection };
 
-  const cfg = normalizedConnectionConfig(previous, data, secrets, callbackBaseUrl);
-  const { signingSecretChanged } = connectionChange(previous, cfg);
-  const cancelledPendingDeliveries = await writeN8nConnectionTx(ctx, previous, cfg);
+  const { previous, cfg, signingSecretChanged, cancelled, revision } = await writeN8nConnectionTx(
+    ctx,
+    data,
+  );
   // Bei einer Erstanlage kann es noch kein von TaxTronik angelegtes Credential geben.
   const credentialNote =
     signingSecretChanged && previous.connectionId
@@ -175,15 +228,19 @@ export async function saveN8nConnection(
   revalidateN8nSettings();
   return {
     ok: true,
-    message: signingSecretChanged
-      ? `Verbindung gespeichert; Routen müssen wegen des neuen Signatur-Secrets erneut getestet werden (${cancelledPendingDeliveries} wartende Zustellungen abgebrochen).${credentialNote}`
-      : 'Verbindung gespeichert.',
+    revision,
+    message: `${
+      signingSecretChanged
+        ? 'Verbindung gespeichert; Routen müssen wegen des neuen Signatur-Secrets erneut getestet werden.'
+        : 'Verbindung gespeichert.'
+    }${cancelledDeliveriesNote(cancelled)}${credentialNote}`,
   };
 }
 
 /** Integration deaktivieren: Routen, Credentials und Legacy-Eintrag entfernen. */
 export async function resetN8nConnection(ctx: N8nAdminContext): Promise<N8nSettingsResult> {
   const reset = await withTenantContext(ctx, async (tx) => {
+    await lockTenantSettingFormTx(tx, ctx.tenantId, 'n8n');
     const current = await tx.n8nConnection.findUnique({
       where: { tenantId: ctx.tenantId },
       select: { id: true },
@@ -213,6 +270,7 @@ export async function resetN8nConnection(ctx: N8nAdminContext): Promise<N8nSetti
         apiKeyEncrypted: null,
         signingSecretEncrypted: null,
         callbackTokenHash: null,
+        callbackUnsyncedSince: null,
         callbackScopes: [],
         healthCheckedAt: null,
         healthOk: null,
@@ -235,18 +293,42 @@ export async function resetN8nConnection(ctx: N8nAdminContext): Promise<N8nSetti
         cancelledPendingDeliveries: cancelled.deliveryCount,
       },
     });
-    return cancelled.deliveryCount;
+    return cancelled;
   });
   revalidateN8nSettings();
   return {
     ok: true,
-    message: `Integration deaktiviert; Credentials und Routen entfernt (${reset} wartende Zustellungen abgebrochen).`,
+    message: `Integration deaktiviert; Credentials und Routen entfernt.${cancelledDeliveriesNote(reset)}`,
   };
 }
 
 /** Neues Signatur-Secret zum Eintragen im Formular (nicht gespeichert, nicht geloggt). */
 export function generateN8nSigningSecret(): string {
   return randomBytes(32).toString('base64url');
+}
+
+/**
+ * Nach der Rotation das beim Import angelegte Credential in n8n nachziehen
+ * (best effort, außerhalb der Transaktion). Das neue Token gilt in jedem Fall.
+ */
+async function callbackCredentialNote(
+  ctx: N8nAdminContext,
+  rotated: RotatedN8nCallbackCredential,
+): Promise<string> {
+  const cfg = await resolveN8nConfig(ctx);
+  if (!cfg.apiBaseUrl || !cfg.apiKey) return 'Das Token bitte in n8n von Hand eintragen.';
+  const { outcome, superseded } = await syncN8nCallbackCredential(
+    ctx,
+    new N8nApiClient(cfg.apiBaseUrl, cfg.apiKey),
+    rotated,
+    { createIfAbsent: false },
+  );
+  if (superseded) return superseded;
+  if (outcome === 'updated') return 'Das Rückkanal-Credential in n8n wurde aktualisiert.';
+  if (outcome === 'absent') {
+    return 'In n8n gibt es kein von TaxTronik angelegtes Rückkanal-Credential; das Token bitte dort von Hand eintragen.';
+  }
+  return 'Das Rückkanal-Credential in n8n konnte nicht aktualisiert werden; das Token bitte dort von Hand eintragen.';
 }
 
 /** Rotiert das Callback-Token. Der Klartext steht genau in diesem Ergebnis. */
@@ -269,10 +351,11 @@ export async function rotateN8nCallbackAccess(
   }
 
   const { token, connection } = rotated;
+  const credentialNote = await callbackCredentialNote(ctx, rotated);
   revalidateN8nSettings();
   return {
     ok: true,
-    message: 'Callback-Zugang neu erzeugt. Das Token wird nur jetzt angezeigt.',
+    message: `Callback-Zugang neu erzeugt. ${credentialNote} Das Token wird nur jetzt angezeigt.`,
     credential: {
       keyId: connection.callbackKeyId,
       token,

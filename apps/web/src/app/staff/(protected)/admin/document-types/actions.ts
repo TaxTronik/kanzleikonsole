@@ -3,6 +3,8 @@
 import { z } from 'zod';
 import { withStaff, ActionError, type ActionResult } from '@/server/actions/staff-action';
 import { audit } from '@/server/actions/audit';
+import { assertFormRevision } from '@/server/actions/form-revision';
+import { documentTypeState } from '@/server/actions/record-states';
 
 const REVALIDATE = '/staff/admin/document-types';
 const NAME_TAKEN = 'Ein Typ mit diesem Namen existiert bereits.';
@@ -91,6 +93,8 @@ export async function createDocumentTypeAction(
 // ---------------------------------------------------------------------------
 const UpdateSchema = z.object({
   id: z.string().uuid(),
+  /** Stand, aus dem die Eingaben stammen (`formRevision`). */
+  expectedRevision: z.string().optional(),
   name: z.string().trim().min(1).max(120),
   active: z.boolean(),
 });
@@ -104,12 +108,18 @@ export async function updateDocumentTypeAction(
 
   return withStaff(
     async (tx, { tenantId, ctx }) => {
+      await tx.$queryRaw`SELECT id FROM document_type WHERE id = ${parsed.data.id}::uuid FOR NO KEY UPDATE`;
       const t = await tx.documentType.findFirst({
         where: { id: parsed.data.id, tenantId },
         select: { builtin: true, name: true, active: true },
       });
       if (!t) throw new ActionError('Typ nicht gefunden.');
       if (t.builtin) throw new ActionError('Kern-Typen sind nicht veränderbar.');
+      assertFormRevision(
+        parsed.data.expectedRevision,
+        documentTypeState(t),
+        'Die Angaben des Datei-Typs',
+      );
       await tx.documentType.update({
         where: { id: parsed.data.id },
         data: { name, active: parsed.data.active },

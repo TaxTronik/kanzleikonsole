@@ -3,11 +3,16 @@
 import { z } from 'zod';
 import { withStaff, ActionError, type ActionResult } from '@/server/actions/staff-action';
 import { audit } from '@/server/actions/audit';
+import { assertFormRevision } from '@/server/actions/form-revision';
+import { requestTemplateState } from '@/server/actions/record-states';
+import { assertTemplateUnusedTx } from '@/server/workflows/template-usage';
 
 const REVALIDATE = '/staff/admin/request-templates';
 
 const SaveSchema = z.object({
   id: z.string().uuid().nullable(),
+  /** Stand, aus dem die Eingaben stammen (`formRevision`); nur beim Bearbeiten. */
+  expectedRevision: z.string().optional(),
   name: z.string().min(2).max(120),
   category: z.string().max(60).nullable(),
   title: z.string().min(2).max(200),
@@ -24,13 +29,19 @@ export async function saveRequestTemplateAction(
   const parsed = SaveSchema.safeParse(input);
   if (!parsed.success)
     return { ok: false, error: parsed.error.issues[0]?.message ?? 'Validierungsfehler.' };
-  const data = parsed.data;
+  const { expectedRevision, ...data } = parsed.data;
 
   return withStaff(
     async (tx, { tenantId, staffId, ctx }) => {
       if (data.id) {
+        await tx.$queryRaw`SELECT id FROM request_template WHERE id = ${data.id}::uuid FOR NO KEY UPDATE`;
         const before = await tx.requestTemplate.findUnique({ where: { id: data.id } });
         if (!before) throw new ActionError('Vorlage nicht gefunden.');
+        assertFormRevision(
+          expectedRevision,
+          requestTemplateState(before),
+          'Die Angaben der Vorlage',
+        );
         await tx.requestTemplate.update({
           where: { id: data.id },
           data: {
@@ -90,9 +101,10 @@ export async function deleteRequestTemplateAction(input: { id: string }): Promis
   if (!parsed.success) return { ok: false, error: 'Validierungsfehler.' };
 
   return withStaff(
-    async (tx, { ctx }) => {
+    async (tx, { tenantId, ctx }) => {
       const t = await tx.requestTemplate.findUnique({ where: { id: parsed.data.id } });
       if (!t) throw new ActionError('Vorlage nicht gefunden.');
+      await assertTemplateUnusedTx(tx, tenantId, 'requestTemplateId', t.id);
       await tx.requestTemplate.delete({ where: { id: parsed.data.id } });
       await audit(tx, ctx, {
         action: 'request_template.delete',

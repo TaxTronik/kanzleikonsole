@@ -9,6 +9,7 @@ import { ActionError, staffAction, type ActionResult } from '@/server/actions/st
 import { formDefault, parseFormData } from '@/server/actions/form-data';
 import {
   ConsentSelectionsSchema,
+  consentInputError,
   countGranted,
   countRevocableGranted,
   hasConsentRevocation,
@@ -17,12 +18,15 @@ import {
   type ConsentSelections,
 } from '@/server/privacy/consent';
 import { resolveConsentSelectionsTx } from '@/server/privacy/consent-catalog';
+import { lockClientConsentTx } from '@/server/privacy/consent-lock';
 import { renderNoticeForTenantTx } from '@/server/privacy/service';
 import { isPrivacyConfigComplete, readPrivacyConfigTx } from '@/server/privacy/notice';
 import { audit } from '@/server/actions/audit';
 
 const SaveSchema = z.object({
   clientId: z.string().uuid(),
+  // Nachweis, dessen Auswahl das Formular zeigte; leer: noch keine Erklärung.
+  basedOnConsentId: z.string().uuid().or(z.literal('')),
   consentsJson: z.string().min(2).max(50_000),
   signedByName: z.string().min(1).max(300),
   signedByContact: formDefault('', z.string().uuid().optional().or(z.literal(''))),
@@ -50,7 +54,7 @@ export async function saveConsentAction(
       }
       const consentsInput = ConsentSelectionsSchema.safeParse(rawConsents);
       if (!consentsInput.success) {
-        return { ok: false, error: 'Einwilligungsdaten konnten nicht gelesen werden.' };
+        return { ok: false, error: consentInputError(consentsInput.error) };
       }
       const submittedConsents: ConsentSelections = consentsInput.data;
 
@@ -77,11 +81,19 @@ export async function saveConsentAction(
           );
         }
 
+        await lockClientConsentTx(tx, d.clientId);
         const previous = await tx.clientConsent.findFirst({
           where: { clientId: d.clientId },
-          select: { consents: true },
+          select: { id: true, consents: true },
           orderBy: { createdAt: 'desc' },
         });
+        // Sonst erteilt ein Formular, das vor einem Widerruf geöffnet wurde, die
+        // widerrufenen Einwilligungen mit dem nächsten Speichern neu.
+        if ((previous?.id ?? '') !== d.basedOnConsentId) {
+          throw new ActionError(
+            'Der Einwilligungsstand wurde inzwischen geändert. Bitte Seite neu laden und die Auswahl erneut prüfen.',
+          );
+        }
         const isRevocation = previous
           ? hasConsentRevocation(parseConsent(previous.consents), consents)
           : false;
@@ -146,6 +158,7 @@ export async function revokeAllConsentAction(
       await withTenantContext(ctx, async (tx) => {
         await assertClientAccessTx(tx, session, d.clientId);
         await assertClientInTenant(tx, d.clientId);
+        await lockClientConsentTx(tx, d.clientId);
         const previous = await tx.clientConsent.findFirst({
           where: { clientId: d.clientId },
           select: { consents: true },

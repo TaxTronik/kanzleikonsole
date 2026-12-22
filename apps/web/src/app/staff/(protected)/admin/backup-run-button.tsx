@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Play } from 'lucide-react';
+import { PENDING_JOB_STATES } from '@/lib/job-states';
 
 // P-22: Der Button reiht den Worker-Job backup-run nur ein (202) und fragt den
 // gespeicherten Zustand ab; kein HTTP-Request wartet mehr auf pg_dump/Upload.
@@ -11,7 +12,6 @@ import { Play } from 'lucide-react';
 // Hinweis unter dem Button sagt das, damit niemand eine Kopie dort erwartet.
 const POLL_INTERVAL_MS = 3_000;
 const POLL_LIMIT_MS = 2 * 60 * 60 * 1000;
-const PENDING = new Set(['waiting', 'delayed', 'prioritized', 'waiting-children', 'active']);
 
 type Phase = 'idle' | 'starting' | 'queued' | 'running';
 
@@ -54,7 +54,7 @@ export function BackupRunButton() {
     } catch {
       body = { job: 'unknown', latest: null };
     }
-    if (body.job !== null && PENDING.has(body.job)) {
+    if (body.job !== null && PENDING_JOB_STATES.has(body.job)) {
       setPhase(body.job === 'active' ? 'running' : 'queued');
       if (Date.now() - startedPolling < POLL_LIMIT_MS) {
         timer.current = setTimeout(() => void poll(startedPolling), POLL_INTERVAL_MS);

@@ -26,11 +26,19 @@
 //   - Mutierende Aufrufe verlangen explizit --target-url oder --production-target.
 //     Es gibt keinen stillen DATABASE_URL-Fallback.
 //   - --production-target wird nur vom quieszierten Operator-Wrapper akzeptiert.
-//   - Skript verlangt explizit `--confirm-overwrite`, wenn es Tabellen findet
+//   - --production-target verlangt immer --confirm-overwrite, jedes andere Ziel
+//     dann, wenn es nicht leer ist
+//   - Eine gefüllte oder mit Standardrechten vorbereitete Ziel-DB (neuer Server)
+//     wird ersetzt, nicht überschrieben: Der Dump kommt in eine neue Datenbank
+//     und erst nach bestandener Abnahme an deren Stelle
+//     (packages/db/src/restore-target.ts). Der bisherige Stand bleibt als
+//     gesperrte Datenbank `<name>_vor_restore_<zeit>` erhalten.
 //   - pg_restore muss im PATH sein
 //   - Die Ziel-Verbindung braucht das Recht auf ALTER ROLE (Migrationsrolle/
 //     Superuser): Die Rolleneinstellungen der Ziel-DB setzt die CLI selbst
 //     (Welle 15, CANONICAL_ROLE_SETTINGS), weil pg_dump sie nicht enthält.
+//     Für das Ersetzen zusätzlich CREATE DATABASE und Zugriff auf die
+//     Wartungsdatenbank `postgres`.
 // =============================================================================
 
 import { spawn } from 'node:child_process';
@@ -54,6 +62,7 @@ import {
   assertRestoreRolesPresent,
   assertRestoreTargetSecurity,
 } from '@taxtronik/db/restore-security';
+import { isSameDatabase, replaceDatabase } from '@taxtronik/db/restore-target';
 
 const BACKUP_BUCKET = process.env['S3_BUCKET_BACKUPS'] ?? 'backups';
 
@@ -74,6 +83,8 @@ export interface CliArgs {
   expectSha256?: string;
   /** Ausdrückliche Freigabe: S3-Objekt ohne verifizierbaren Hash einspielen. */
   allowUnverified?: boolean;
+  /** Nur Quelle laden und prüfen, kein Ziel berühren (Operator-Wrapper vor dem Dienststopp). */
+  checkSource?: boolean;
 }
 
 function requiredOptionValue(argv: string[], index: number, option: string): string {
@@ -104,10 +115,11 @@ function explicitTargetUrl(value: string): string {
 }
 
 /**
- * Integritäts-Optionen (--expect-sha256, --allow-unverified); jede andere
- * Option ist unbekannt. Liefert die Zahl der zusätzlich verbrauchten Argumente.
+ * Optionen zur Prüfung der Quelle (--expect-sha256, --allow-unverified,
+ * --check-source); jede andere Option ist unbekannt. Liefert die Zahl der
+ * zusätzlich verbrauchten Argumente.
  */
-function parseIntegrityOption(
+function parseSourceCheckOption(
   argv: string[],
   index: number,
   out: CliArgs,
@@ -128,6 +140,11 @@ function parseIntegrityOption(
     out.allowUnverified = true;
     return 0;
   }
+  if (a === '--check-source') {
+    claim(a);
+    out.checkSource = true;
+    return 0;
+  }
   throw new Error(`Unbekannte Restore-Option: ${a ?? '<leer>'}`);
 }
 
@@ -141,6 +158,33 @@ function assertIntegrityOptions(out: CliArgs): void {
     throw new Error(
       '--allow-unverified gilt nur für S3-Quellen (--latest, --key); eine --file-Quelle wird nie gegen einen BackupRecord geprüft.',
     );
+  }
+}
+
+function assertProductionOptions(out: CliArgs): void {
+  if (out.productionTarget) {
+    if (out.productionConfirmation !== PRODUCTION_RESTORE_CONFIRMATION) {
+      throw new Error(
+        '--production-target erfordert die exakte Bestaetigung ' +
+          `--confirm-production-restore ${PRODUCTION_RESTORE_CONFIRMATION}.`,
+      );
+    }
+    if (!out.releaseVersion || !/^\d+\.\d+\.\d+$/.test(out.releaseVersion)) {
+      throw new Error(
+        '--production-target erfordert --release-version X.Y.Z passend zum wiederhergestellten Backup.',
+      );
+    }
+    if (!out.confirmOverwrite) {
+      throw new Error(
+        '--production-target ersetzt die Produktivdatenbank und erfordert --confirm-overwrite.',
+      );
+    }
+  } else if (out.productionConfirmation !== undefined) {
+    throw new Error(
+      '--confirm-production-restore ist nur zusammen mit --production-target erlaubt.',
+    );
+  } else if (out.releaseVersion !== undefined) {
+    throw new Error('--release-version ist nur zusammen mit --production-target erlaubt.');
   }
 }
 
@@ -202,7 +246,7 @@ export function parseRestoreArgs(argv: string[]): CliArgs {
       claim(a);
       out.smokeTest = false;
     } else {
-      i += parseIntegrityOption(argv, i, out, claim);
+      i += parseSourceCheckOption(argv, i, out, claim);
     }
   }
 
@@ -228,25 +272,7 @@ export function parseRestoreArgs(argv: string[]): CliArgs {
     );
   }
 
-  if (out.productionTarget) {
-    if (out.productionConfirmation !== PRODUCTION_RESTORE_CONFIRMATION) {
-      throw new Error(
-        '--production-target erfordert die exakte Bestaetigung ' +
-          `--confirm-production-restore ${PRODUCTION_RESTORE_CONFIRMATION}.`,
-      );
-    }
-    if (!out.releaseVersion || !/^\d+\.\d+\.\d+$/.test(out.releaseVersion)) {
-      throw new Error(
-        '--production-target erfordert --release-version X.Y.Z passend zum wiederhergestellten Backup.',
-      );
-    }
-  } else if (out.productionConfirmation !== undefined) {
-    throw new Error(
-      '--confirm-production-restore ist nur zusammen mit --production-target erlaubt.',
-    );
-  } else if (out.releaseVersion !== undefined) {
-    throw new Error('--release-version ist nur zusammen mit --production-target erlaubt.');
-  }
+  assertProductionOptions(out);
 
   return out;
 }
@@ -490,6 +516,45 @@ async function fetchVerifiedBackup(
   return { path: dl.path, cleanup: dl.cleanup };
 }
 
+interface DumpSource {
+  /** Pfad der Dump-Datei, die pg_restore liest. */
+  path: string;
+  /** Nur für Temp-Downloads: Die --file-Quelle gehört dem Aufrufer und bleibt erhalten. */
+  cleanup?: () => Promise<void>;
+}
+
+/** Lokale Datei (--file) oder S3-Objekt (--key/--latest), jeweils mit Hash-Prüfung. */
+async function obtainDump(args: CliArgs): Promise<DumpSource> {
+  if (!args.file) return fetchVerifiedBackup(args);
+  // P-6-Hinweis: Im Datei-Modus entfällt die Hash-Verifikation gegen den
+  // BackupRecord — die Quelle ist eine Datei, kein S3-Objekt mit DB-Referenz.
+  // Wir berechnen den lokalen SHA trotzdem und geben ihn für die manuelle
+  // Nachverfolgung (Air-Gapped-Transfer) aus.
+  process.stdout.write(`Lokale Dump-Datei: ${args.file}\n`);
+  const { sha, size } = await hashLocalFile(args.file);
+  process.stdout.write(`  ${(size / 1024 / 1024).toFixed(2)} MB, sha256=${sha.slice(0, 16)}…\n`);
+  if (args.expectSha256 && args.expectSha256 !== sha) {
+    throw new Error(
+      `Hash-Mismatch gegen --expect-sha256: erwartet ${args.expectSha256}, gelesen ${sha}. ` +
+        'Die Datei ist nicht der erwartete Dump. Restore abgebrochen.',
+    );
+  }
+  process.stdout.write(
+    args.expectSha256
+      ? `  Hash gegen --expect-sha256 verifiziert ✓\n`
+      : `  HINWEIS: Datei-Quelle → keine Hash-Verifikation gegen BackupRecord (DB-Referenz entfällt).\n`,
+  );
+  return { path: args.file };
+}
+
+async function releaseDump(source: DumpSource): Promise<void> {
+  try {
+    await source.cleanup?.();
+  } catch {
+    console.warn('[restore] Temp-Datei konnte nicht gelöscht werden:', source.path);
+  }
+}
+
 interface TargetProbe {
   $queryRaw<T>(query: TemplateStringsArray): Promise<T>;
   $disconnect(): Promise<void>;
@@ -505,8 +570,10 @@ export async function targetIsEmpty(
   const probe = probeFactory(targetUrl);
   try {
     // Nicht nur Prisma betrachten: Auch eine fremd/vorher manuell angelegte
-    // Tabelle, View oder Sequenz macht `pg_restore --clean` destruktiv. System-
-    // Schemas und TOAST-Interna sind die einzigen Ausnahmen.
+    // Tabelle, View oder Sequenz macht `pg_restore --clean` destruktiv. Eigene
+    // Schemas und Funktionen zählen ebenso: Reste davon können Objekte des Dumps
+    // festhalten. Ausnahmen sind Systemschemas, TOAST-Interna und Funktionen aus
+    // Extensions (postgres-init.sh legt drei an).
     const rows = await probe.$queryRaw<{ hasUserObjects: boolean }[]>`
       SELECT EXISTS (
         SELECT 1
@@ -515,6 +582,20 @@ export async function targetIsEmpty(
          WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
            AND n.nspname NOT LIKE 'pg_toast%'
            AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')
+      ) OR EXISTS (
+        SELECT 1 FROM pg_catalog.pg_namespace AS n
+         WHERE n.nspname NOT IN ('pg_catalog', 'information_schema', 'public')
+           AND n.nspname NOT LIKE 'pg\\_%'
+      ) OR EXISTS (
+        SELECT 1
+          FROM pg_catalog.pg_proc AS p
+          JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
+         WHERE n.nspname = 'public'
+           AND NOT EXISTS (
+             SELECT 1 FROM pg_catalog.pg_depend AS d
+              WHERE d.classid = 'pg_catalog.pg_proc'::regclass
+                AND d.objid = p.oid AND d.deptype = 'e'
+           )
       ) AS "hasUserObjects"
     `;
     if (typeof rows[0]?.hasUserObjects !== 'boolean') {
@@ -536,11 +617,17 @@ async function runPgRestore(filePath: string, targetUrl: string): Promise<void> 
   // rollt den gesamten Restore zurück, statt einen halb-konsistenten Zustand
   // zu hinterlassen. Bei Compliance-Software die einzig richtige Strategie.
   // R-02: dieselbe Flag-Liste wie der Restore-Drill des Workers (pgRestoreArgs).
-  const args = pgRestoreArgs(connArgs.args, filePath);
+  await runPgRestoreProcess(pgRestoreArgs(connArgs.args, filePath), connArgs.env);
+}
+
+async function runPgRestoreProcess(
+  args: string[],
+  env: Record<string, string> = {},
+): Promise<void> {
   const path = process.env['PG_RESTORE_PATH'] ?? 'pg_restore';
   const child = spawn(path, args, {
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, ...connArgs.env },
+    env: { ...process.env, ...env },
   });
   let stderr = '';
   child.stderr.on('data', (c: Buffer) => {
@@ -603,22 +690,124 @@ async function applyRoleSettingsBeforeRestore(targetUrl: string): Promise<void> 
   );
 }
 
+/**
+ * Spielt den Dump in eine leere Datenbank ein und nimmt sie ab. `consequence`
+ * beschreibt den Zustand nach einer gescheiterten Abnahme.
+ */
+async function restoreIntoEmpty(
+  path: string,
+  targetUrl: string,
+  options: { smokeTest: boolean; consequence?: string },
+): Promise<void> {
+  // Welle 15: Rolleneinstellungen (pg_db_role_setting, z. B. lock_timeout der
+  // App-Rolle) sind nicht Teil des Dumps. Erst nach allen Vorprüfungen und
+  // vor pg_restore setzen: Fehlt das Recht dazu, bleiben die Daten unberührt.
+  await applyRoleSettingsBeforeRestore(targetUrl);
+  process.stdout.write(`Spiele in DB ein …\n`);
+  await runPgRestore(path, targetUrl);
+  await assertRestoreTargetSecurity(
+    targetUrl,
+    (url) => new PrismaClient({ adapter: createPostgresAdapter(url) }),
+    options.consequence,
+  );
+  if (options.smokeTest) await smokeTest(targetUrl);
+}
+
+/**
+ * Standardrechte (ALTER DEFAULT PRIVILEGES) der Ziel-DB gelten für jede Tabelle,
+ * die pg_restore anlegt; der Dump nimmt sie nicht zurück, und die Abnahme lehnt
+ * die zu weiten Rechte ab. infra/scripts/postgres-init.sh setzt sie auf jedem
+ * neuen Server, also genau im Fall des Totalverlusts.
+ */
+async function targetHasDefaultPrivileges(targetUrl: string): Promise<boolean> {
+  const probe = new PrismaClient({ adapter: createPostgresAdapter(targetUrl) });
+  try {
+    const rows = await probe.$queryRaw<{ present: boolean }[]>`
+      SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_default_acl) AS "present"
+    `;
+    return rows[0]?.present !== false;
+  } finally {
+    await probe.$disconnect();
+  }
+}
+
+/** Unberührte Ziel-DB: direkt einspielen. Sonst: neue Datenbank, dann Austausch. */
+async function restoreIntoTarget(path: string, targetUrl: string, args: CliArgs): Promise<void> {
+  const empty = await targetIsEmpty(targetUrl);
+  if (empty && !(await targetHasDefaultPrivileges(targetUrl))) {
+    await restoreIntoEmpty(path, targetUrl, args);
+    return;
+  }
+  if (!empty && !args.confirmOverwrite) {
+    throw new Error(
+      'ZIEL-DB IST NICHT LEER. Der Restore ersetzt sie durch den Stand des Dumps. ' +
+        'Bitte erneut mit --confirm-overwrite aufrufen, wenn das gewollt ist.',
+    );
+  }
+  // Nur --production-target stoppt App, Worker und n8n und sperrt den Start bis
+  // zum passenden Release. Sonst tauschte der Restore ihnen die Datenbank aus.
+  const productionUrl = process.env['DATABASE_URL'];
+  if (!empty && args.targetUrl && productionUrl && isSameDatabase(args.targetUrl, productionUrl)) {
+    throw new Error(
+      'Das Ziel ist die gefüllte Produktivdatenbank (DATABASE_URL). ' +
+        'Sie wird nur mit --production-target ersetzt; nichts verändert.',
+    );
+  }
+  // Der Austausch verlangt, dass niemand mit der Ziel-DB verbunden ist.
+  await prismaOwner.$disconnect();
+  process.stdout.write(
+    `Ziel-DB ${empty ? 'hat eigene Standardrechte' : 'ist gefüllt'}: ` +
+      'Der Dump wird in eine neue Datenbank eingespielt und erst nach der Abnahme übernommen.\n',
+  );
+  const retained = await replaceDatabase({
+    targetUrl,
+    createAdmin: (url) => new PrismaClient({ adapter: createPostgresAdapter(url) }),
+    fill: (url) =>
+      restoreIntoEmpty(path, url, {
+        smokeTest: args.smokeTest,
+        consequence: 'Der eingespielte Stand wird nicht übernommen.',
+      }),
+    log: (message) => process.stdout.write(`  ${message}\n`),
+  });
+  process.stdout.write(
+    `  Bisheriger Stand: Datenbank ${retained} (Verbindungen gesperrt, belegt Speicherplatz).\n` +
+      `  Nach der fachlichen Abnahme löschen: DROP DATABASE "${retained}";\n`,
+  );
+}
+
+async function printBackupList(): Promise<void> {
+  const backups = await listBackups();
+  if (backups.length === 0) {
+    process.stdout.write(`Keine Backups in Bucket „${BACKUP_BUCKET}" gefunden.\n`);
+    return;
+  }
+  process.stdout.write(`Verfügbare Backups (${backups.length}, neueste zuerst):\n`);
+  for (const b of backups.slice(0, 50)) {
+    process.stdout.write(
+      `  ${b.modified.toISOString()}  ${(b.size / 1024 / 1024).toFixed(2)} MB  ${b.key}\n`,
+    );
+  }
+}
+
 export async function main() {
   const args = parseRestoreArgs(process.argv.slice(2));
 
   if (args.list) {
-    const backups = await listBackups();
-    if (backups.length === 0) {
-      process.stdout.write(`Keine Backups in Bucket „${BACKUP_BUCKET}" gefunden.\n`);
-      process.exit(0);
-    }
-    process.stdout.write(`Verfügbare Backups (${backups.length}, neueste zuerst):\n`);
-    for (const b of backups.slice(0, 50)) {
-      process.stdout.write(
-        `  ${b.modified.toISOString()}  ${(b.size / 1024 / 1024).toFixed(2)} MB  ${b.key}\n`,
-      );
-    }
+    await printBackupList();
     process.exit(0);
+  }
+
+  if (args.checkSource) {
+    const source = await obtainDump(args);
+    try {
+      // Ausgabe nach /dev/null statt --list: liest auch alle Daten, nicht nur das
+      // Inhaltsverzeichnis, und findet damit abgeschnittene Archive.
+      await runPgRestoreProcess(['--file=/dev/null', source.path]);
+    } finally {
+      await releaseDump(source);
+    }
+    process.stdout.write('✓ Restore-Quelle vollständig lesbar; nichts verändert.\n');
+    return;
   }
 
   if (args.productionTarget && process.env['TAXTRONIK_PRODUCTION_RESTORE_QUIESCED'] !== '1') {
@@ -639,76 +828,15 @@ export async function main() {
     (url) => new PrismaClient({ adapter: createPostgresAdapter(url) }),
   );
 
-  // Quelle bestimmen: entweder lokale Datei oder S3-Objekt.
-  // `path`     = Pfad der Dump-Datei, die pg_restore liest.
-  // `cleanup`  = ob die Datei nach dem Restore gelöscht wird (nur Temp-Downloads,
-  //              NICHT die vom Anwender bereitgestellte --file-Quelle).
-  let path: string;
-  let cleanup: (() => Promise<void>) | undefined;
-
-  if (args.file) {
-    // P-6-Hinweis: Im Datei-Modus entfällt die Hash-Verifikation gegen den
-    // BackupRecord — die Quelle ist eine Datei, kein S3-Objekt mit DB-Referenz.
-    // Wir berechnen den lokalen SHA trotzdem und geben ihn für die manuelle
-    // Nachverfolgung (Air-Gapped-Transfer) aus.
-    process.stdout.write(`Lokale Dump-Datei: ${args.file}\n`);
-    const { sha, size } = await hashLocalFile(args.file);
-    process.stdout.write(`  ${(size / 1024 / 1024).toFixed(2)} MB, sha256=${sha.slice(0, 16)}…\n`);
-    if (args.expectSha256 && args.expectSha256 !== sha) {
-      throw new Error(
-        `Hash-Mismatch gegen --expect-sha256: erwartet ${args.expectSha256}, gelesen ${sha}. ` +
-          'Die Datei ist nicht der erwartete Dump. Restore abgebrochen.',
-      );
-    }
-    process.stdout.write(
-      args.expectSha256
-        ? `  Hash gegen --expect-sha256 verifiziert ✓\n`
-        : `  HINWEIS: Datei-Quelle → keine Hash-Verifikation gegen BackupRecord (DB-Referenz entfällt).\n`,
-    );
-    path = args.file;
-    cleanup = undefined;
-  } else {
-    ({ path, cleanup } = await fetchVerifiedBackup(args));
-  }
-
+  const source = await obtainDump(args);
   try {
-    const empty = await targetIsEmpty(targetUrl);
-    if (!empty && !args.confirmOverwrite) {
-      throw new Error(
-        'ZIEL-DB IST NICHT LEER. Restore würde bestehende Tabellen droppen+ersetzen. ' +
-          'Bitte erneut mit --confirm-overwrite aufrufen, wenn das gewollt ist.',
-      );
-    }
-
-    // Welle 15: Rolleneinstellungen (pg_db_role_setting, z. B. lock_timeout der
-    // App-Rolle) sind nicht Teil des Dumps. Erst nach allen Vorprüfungen und
-    // vor pg_restore setzen: Fehlt das Recht dazu, bleibt die Ziel-DB unberührt.
-    await applyRoleSettingsBeforeRestore(targetUrl);
-
-    process.stdout.write(`Spiele in DB ein …\n`);
-    await runPgRestore(path, targetUrl);
+    await restoreIntoTarget(source.path, targetUrl, args);
   } finally {
-    // Nur heruntergeladene Temp-Dateien löschen — die --file-Quelle gehört dem
-    // Anwender und bleibt erhalten.
-    if (cleanup) {
-      try {
-        await cleanup();
-      } catch {
-        console.warn('[restore] Temp-Datei konnte nicht gelöscht werden:', path);
-      }
-    }
+    await releaseDump(source);
   }
-  await assertRestoreTargetSecurity(
-    targetUrl,
-    (url) => new PrismaClient({ adapter: createPostgresAdapter(url) }),
-  );
   process.stdout.write(
     `✓ Restore abgeschlossen; Rollenrechte, Rolleneinstellungen und RLS geprüft.\n`,
   );
-
-  if (args.smokeTest) {
-    await smokeTest(targetUrl);
-  }
 
   if (args.productionTarget) {
     process.stdout.write(
@@ -731,8 +859,11 @@ const invokedAsCli =
   process.argv[1] !== undefined && import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
 
 if (invokedAsCli) {
-  main().catch((err) => {
-    process.stderr.write(`Restore fehlgeschlagen: ${(err as Error).message}\n`);
-    process.exit(1);
-  });
+  main()
+    // Sonst wartet der Prozess noch auf das Leerlauf-Limit des Verbindungspools.
+    .then(() => prismaOwner.$disconnect())
+    .catch((err) => {
+      process.stderr.write(`Restore fehlgeschlagen: ${(err as Error).message}\n`);
+      process.exit(1);
+    });
 }

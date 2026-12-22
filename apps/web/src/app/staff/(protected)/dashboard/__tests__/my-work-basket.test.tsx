@@ -17,7 +17,11 @@ vi.mock('@/app/staff/(protected)/clients/[id]/workflows/actions', () => ({
   toggleItemDoneAction: vi.fn(),
 }));
 vi.mock('@/components/work/my-day-toggle', () => ({
-  MyDayToggle: ({ id }: { id: string }) => <button data-workflow-id={id}>Erledigen</button>,
+  MyDayToggle: ({ id, completable }: { id: string; completable: boolean }) => (
+    <button data-workflow-id={id} data-completable={completable}>
+      Erledigen
+    </button>
+  ),
 }));
 vi.mock('../widgets/list-widgets', () => ({
   RecentActivity: vi.fn(),
@@ -100,7 +104,16 @@ describe('Mein Arbeitskorb im Dashboard', () => {
       {
         id: 'workflow-a',
         title: 'Erklärung vorbereiten',
+        kind: 'TASK',
         dueDate: new Date('2026-01-01T12:00:00Z'),
+        instance: { clientId: 'client-a', name: 'Jahresabschluss', client: { name: 'Mandat A' } },
+      },
+      {
+        id: 'workflow-b',
+        title: 'Unterlagen anfordern',
+        kind: 'CLIENT_REQUEST',
+        startedAt: null,
+        dueDate: null,
         instance: { clientId: 'client-a', name: 'Jahresabschluss', client: { name: 'Mandat A' } },
       },
     ]);
@@ -123,7 +136,8 @@ describe('Mein Arbeitskorb im Dashboard', () => {
     expect(db.portalInboxThread.findMany).not.toHaveBeenCalled();
     expect(html).toContain('Erklärung vorbereiten');
     expect(html).toContain('href="/staff/clients/client-a/workflows"');
-    expect(html).toContain('data-workflow-id="workflow-a"');
+    expect(html).toContain('data-workflow-id="workflow-a" data-completable="true"');
+    expect(html).toContain('data-workflow-id="workflow-b" data-completable="false"');
     expect(html).toContain('Überfällig');
     expect(html).toContain('href="/staff/work"');
   });

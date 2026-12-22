@@ -28,7 +28,7 @@ describe('renderMarkdown robuste Textverarbeitung', () => {
       '<p>| Text</p>',
       '<p>Vorher | a | b | kein Trenner</p>',
       '<p>|</p>',
-      '<p>   | unfertig</p>\n<h1>Danach</h1>',
+      '<p>| unfertig</p>\n<h1>Danach</h1>',
     ]);
   });
 

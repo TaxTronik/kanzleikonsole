@@ -58,7 +58,7 @@ function shareOfRevenue(value: number | null, revenue: number | null): number | 
 
 /**
  * Liefert Liquiditäts-Indikatoren für eine Referenz-Periode + Vergleich
- * zur gleichartigen Vorperiode (Jahr/Quartal/Monat).
+ * zum gleich langen Zeitraum des Vorjahres (`vorjahresPeriode`).
  */
 export function computeLiquidity(
   current: PeriodInput,

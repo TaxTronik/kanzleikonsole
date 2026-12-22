@@ -4,6 +4,7 @@ import { useState, useTransition } from 'react';
 import { updateSkillAction, deleteSkillAction } from './actions';
 import { SkillBadge } from '@/components/skill-badge';
 import { confirmDialog } from '@/components/ui/modal';
+import { callAction } from '@/lib/call-action';
 
 interface Props {
   id: string;
@@ -13,6 +14,8 @@ interface Props {
   isSystem: boolean;
   assignments: number;
   colorHint: string;
+  /** Stand von Name und Farbe, wie sie geladen wurden. */
+  revision: string;
 }
 
 const COLOR_OPTIONS = ['', 'blue', 'amber', 'emerald', 'purple', 'pink', 'red', 'yellow', 'gray'];
@@ -20,13 +23,27 @@ const COLOR_OPTIONS = ['', 'blue', 'amber', 'emerald', 'purple', 'pink', 'red', 
 export function SkillRow(p: Props) {
   const [label, setLabel] = useState(p.label);
   const [color, setColor] = useState(p.color ?? '');
+  const [revision, setRevision] = useState(p.revision);
   const [editing, setEditing] = useState(false);
   const [isPending, start] = useTransition();
+  const [error, setError] = useState<string | null>(null);
+
+  /** Formular mit dem aktuellen Serverstand öffnen; dessen Vergleichswert gilt bis zum Speichern. */
+  function startEdit() {
+    setLabel(p.label);
+    setColor(p.color ?? '');
+    setRevision(p.revision);
+    setEditing(true);
+  }
 
   function save() {
+    setError(null);
     start(async () => {
-      await updateSkillAction({ id: p.id, label, color: color || null });
-      setEditing(false);
+      const result = await callAction(() =>
+        updateSkillAction({ id: p.id, label, color: color || null, expectedRevision: revision }),
+      );
+      if (result.ok) setEditing(false);
+      else setError(result.error ?? 'Speichern fehlgeschlagen.');
     });
   }
 
@@ -38,8 +55,10 @@ export function SkillRow(p: Props) {
       ))
     )
       return;
+    setError(null);
     start(async () => {
-      await deleteSkillAction({ id: p.id });
+      const result = await callAction(() => deleteSkillAction({ id: p.id }));
+      if (!result.ok) setError(result.error ?? 'Löschen fehlgeschlagen.');
     });
   }
 
@@ -114,8 +133,7 @@ export function SkillRow(p: Props) {
                 type="button"
                 onClick={() => {
                   setEditing(false);
-                  setLabel(p.label);
-                  setColor(p.color ?? '');
+                  setError(null);
                 }}
                 className="btn-secondary text-xs"
               >
@@ -124,11 +142,7 @@ export function SkillRow(p: Props) {
             </>
           ) : (
             <>
-              <button
-                type="button"
-                onClick={() => setEditing(true)}
-                className="btn-secondary text-xs"
-              >
+              <button type="button" onClick={startEdit} className="btn-secondary text-xs">
                 Bearbeiten
               </button>
               {!p.isSystem && (
@@ -144,6 +158,11 @@ export function SkillRow(p: Props) {
             </>
           )}
         </div>
+        {error && (
+          <p role="alert" className="mt-1 text-xs text-red-700 dark:text-red-400">
+            {error}
+          </p>
+        )}
       </td>
     </tr>
   );

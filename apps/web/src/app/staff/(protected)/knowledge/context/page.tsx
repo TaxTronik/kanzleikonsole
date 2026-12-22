@@ -7,8 +7,8 @@ export default async function ContextPage() {
   const { tenantId, staffId } = session.user;
   const ctx = { tenantId, actorId: staffId, actorType: 'STAFF' as const };
   await requireModulePage('staff', 'knowledgeContext');
-  const [steps, templates, articles] = await withTenantContext(ctx, (tx) =>
-    Promise.all([
+  const { steps, templates, articles, unpublished } = await withTenantContext(ctx, async (tx) => {
+    const [steps, templates, articles] = await Promise.all([
       tx.workflowStep.findMany({
         include: { template: { select: { name: true } } },
         orderBy: { position: 'asc' },
@@ -19,8 +19,16 @@ export default async function ContextPage() {
         select: { id: true, title: true },
         orderBy: { title: 'asc' },
       }),
-    ]),
-  );
+    ]);
+    const unpublished = await tx.kbArticle.findMany({
+      where: {
+        published: false,
+        id: { in: [...steps, ...templates].flatMap((target) => target.wikiArticleIds) },
+      },
+      select: { id: true, title: true },
+    });
+    return { steps, templates, articles, unpublished };
+  });
   return (
     <div className="p-8 max-w-4xl">
       <h1 className="text-2xl font-bold mb-3">Kanzleileitfäden verknüpfen</h1>
@@ -29,6 +37,7 @@ export default async function ContextPage() {
       </p>
       <ContextEditor
         articles={articles}
+        unpublished={unpublished}
         targets={[
           ...steps.map((s) => ({
             id: s.id,

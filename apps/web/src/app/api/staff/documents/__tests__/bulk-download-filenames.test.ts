@@ -1,5 +1,5 @@
 // Fachkatalog: DOC-VERSION-IMMUTABILITY-001 (finalisierte Ausgaben bleiben vollständig entpackbar).
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import { unzipSync } from 'fflate';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -189,6 +189,10 @@ describe('Sammeldownload: Dateinamen dürfen keine anderen Dokumentbytes beim En
       label: 'unterschiedliche Originalnamen werden gleich bereinigt',
       titles: ['beleg?.pdf', 'beleg*.pdf', 'beleg__1.pdf'],
     },
+    {
+      label: 'gleich gekürzte lange Titel behalten ihre Endung',
+      titles: ['x'.repeat(200), `${'x'.repeat(180)}.pdf`, 'x'.repeat(150)],
+    },
   ])('$label', async ({ titles }) => {
     const documents = titles.map((title, index) => ({
       id: `00000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`,
@@ -216,6 +220,7 @@ describe('Sammeldownload: Dateinamen dürfen keine anderen Dokumentbytes beim En
     const extracted = unzipSync(new Uint8Array(await response.arrayBuffer()));
     const names = Object.keys(extracted);
     expect(names).toHaveLength(documents.length);
+    expect(names.filter((name) => !/\.pdf$/i.test(name))).toEqual([]);
     expect(new Set(names.map((name) => name.normalize('NFC').toLowerCase())).size).toBe(
       documents.length,
     );
@@ -229,6 +234,40 @@ describe('Sammeldownload: Dateinamen dürfen keine anderen Dokumentbytes beim En
     expect(mocks.evidenceRecord).toHaveBeenCalledTimes(1);
     expect(mocks.evidenceRecord.mock.calls[0]![1].after.documentIds).toEqual(
       documents.map((document) => document.id),
+    );
+  });
+});
+
+describe('Sammeldownload: Name des Archivs', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('nennt den Berliner Kalendertag, nicht den UTC-Tag', async () => {
+    // 15. Juli 2026, 00:30 Uhr in Berlin.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-07-14T22:30:00.000Z') });
+    const ids = ['00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002'];
+    mocks.tx.document.findMany.mockResolvedValue(
+      ids.map((id) => ({
+        id,
+        title: 'Beleg',
+        mimeType: 'application/pdf',
+        folderId: null,
+        versions: [
+          {
+            storageBucket: 'synthetic',
+            storageKey: id,
+            sizeBytes: 32n,
+            scanStatus: 'CLEAN',
+            scanCompletedAt: new Date(),
+          },
+        ],
+      })),
+    );
+    const response = await GET(
+      new NextRequest(`https://local.test/api/staff/documents/download?ids=${ids.join(',')}`),
+    );
+    await response.arrayBuffer();
+    expect(response.headers.get('content-disposition')).toBe(
+      'attachment; filename="dokumente_2026-07-15.zip"',
     );
   });
 });

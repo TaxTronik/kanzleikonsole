@@ -172,6 +172,9 @@ describe('DOC-UPLOAD-JOURNAL-001 / DOC-VERSION-IMMUTABILITY-001: only completed 
         'manifest.txt',
       ]);
       expect(Buffer.from(files['index.csv']!).toString()).not.toContain('Unvollstaendig');
+      expect(Buffer.from(files['manifest.txt']!).toString()).toContain(
+        'Nicht exportiert: Belege ohne bestandene Virenprüfung (1)\r\n- Unvollstaendig\r\n',
+      );
       expect(h.streamVerifiedObject).toHaveBeenCalledExactlyOnceWith(
         { bucket: 'synthetic', key: 'ready', versionId: undefined },
         { sizeBytes: 5n, sha256: version.sha256 },
@@ -198,7 +201,7 @@ describe('DATEV-Belege-Export: echte Datumsgrenzen', () => {
     expect(h.streamVerifiedObject).not.toHaveBeenCalled();
   });
 
-  it('behält gültige inklusive UTC-Filter einschließlich Schalttag bei', async () => {
+  it('filtert nach Kalendertagen der Kanzlei, auch am Schalttag', async () => {
     const response = await call('?from=2024-02-29&to=2024-02-29');
     expect(response.status).toBe(200);
     // Body abnehmen: der gestreamte Export hält seinen Slot bis zum Ende.
@@ -209,8 +212,8 @@ describe('DATEV-Belege-Export: echte Datumsgrenzen', () => {
           tenantId: 'tenant-1',
           clientId: CLIENT_ID,
           createdAt: {
-            gte: new Date('2024-02-29T00:00:00.000Z'),
-            lte: new Date('2024-02-29T23:59:59.999Z'),
+            gte: new Date('2024-02-28T23:00:00.000Z'),
+            lte: new Date('2024-02-29T22:59:59.999Z'),
           },
         }),
       }),
@@ -290,6 +293,8 @@ describe('F-18: Audit erst nach Größen-, Eintrags- und Slot-Prüfung', () => {
     expect(h.evidenceRecord.mock.calls[0]![1].after).toEqual({
       documents: 1,
       documentIds: ['document-1'],
+      omittedInTrash: 0,
+      omittedNotReady: 0,
       from: '2026-09-01',
       to: '2026-09-30',
     });
@@ -487,6 +492,8 @@ describe('A10: Abrufnachweis des DATEV-Belegexports mit Dokument-IDs', () => {
     expect(h.evidenceRecord.mock.calls[0]![1].after).toEqual({
       documents: 3,
       documentIds: ['document-3', 'document-1', 'document-2'],
+      omittedInTrash: 0,
+      omittedNotReady: 0,
       from: null,
       to: null,
     });

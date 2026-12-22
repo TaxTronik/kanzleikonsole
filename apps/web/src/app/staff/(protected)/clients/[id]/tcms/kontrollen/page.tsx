@@ -254,6 +254,7 @@ export default async function TcmsKontrollenPage({
 
         {auswahl ? (
           <KontrolleDetailBereich
+            key={auswahl.id}
             eintrag={auswahl}
             detail={detail}
             ctx={ctx}

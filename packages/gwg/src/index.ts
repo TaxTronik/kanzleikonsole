@@ -11,5 +11,6 @@
 
 export * from './check-lifecycle';
 export * from './expiry';
+export * from './id-document-labels';
 export * from './retention';
 export * from './review-queue';

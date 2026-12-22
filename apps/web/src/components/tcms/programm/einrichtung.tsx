@@ -22,8 +22,6 @@ export const SCHRITTE = [
   { nr: 5, titel: 'Kontrollvorschlag', sub: 'Zuständigkeiten und Frequenzen' },
 ] as const;
 
-export type SchrittNr = (typeof SCHRITTE)[number]['nr'];
-
 export const STUFEN_UNTERTITEL: Readonly<Record<number, string>> = {
   1: 'Festlegen, welcher Teilbereich mit welcher Paketvorlage eingerichtet wird; dazu Angemessenheits-Stichtag und Wirksamkeitszeitraum.',
   2: 'Die Antworten steuern Risikovorschlag (Schritt 4) und Kontrollvorschlag (Schritt 5).',

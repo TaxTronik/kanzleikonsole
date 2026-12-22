@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { loadWorkBasket, workBasketBucket, WORK_BASKET_SOURCE_SLOTS } from '../basket';
+import { loadWorkBasket, workBasketBucket } from '../basket';
 
 describe('PORTAL-INBOX-SUBMISSION-001: Arbeitskorb', () => {
   const now = new Date('2026-09-01T12:00:00.000Z');
@@ -37,7 +37,6 @@ describe('PORTAL-INBOX-SUBMISSION-001: Arbeitskorb', () => {
   });
 
   it('haelt portal-inbox fuer Meine- und Team-Slots erweiterbar', async () => {
-    expect(WORK_BASKET_SOURCE_SLOTS['portal-inbox']).toEqual(['mine', 'team']);
     const load = vi.fn().mockResolvedValue([
       {
         key: 'portal-inbox:1',

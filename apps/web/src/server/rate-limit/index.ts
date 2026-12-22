@@ -50,10 +50,12 @@ export async function checkStaffSecondFactorAccountLimit(
 }
 
 /**
- * Pre-bcrypt Account-Bucket fuer Staff-Logins. Das IP-Limit schuetzt einzelne
- * Quellen; dieser Bucket deckelt verteilte Versuche gegen dasselbe Konto,
- * bevor bcrypt CPU kostet. Bewusst grosszuegig, damit legitime Tippfehler nicht
- * sofort zum Account-DoS werden.
+ * Account-Bucket fuer Staff-Logins vor der Passwortpruefung. Das IP-Limit
+ * schuetzt einzelne Quellen; dieser Bucket deckelt verteilte Versuche gegen
+ * dasselbe Konto. Darueber hinaus wird das Passwort nicht mehr geprueft, der
+ * Versuch kostet nur noch den Dummy-Vergleich wie bei unbekannten Konten.
+ * Bewusst grosszuegig, damit legitime Tippfehler nicht sofort zum Account-DoS
+ * werden.
  */
 export async function checkStaffPasswordAccountLimit(
   staffUserId: string,
@@ -235,10 +237,10 @@ export async function checkRateLimit(key: string, cfg: RateLimitConfig): Promise
  *    Lookups bzw. eine HMAC-Prüfung; Login-Mails haben eine eigene
  *    Versandobergrenze (requestMagicLink). Ausnahme ist der Staff-
  *    Passwortschritt: Seit S-09 kostet dort jede Anfrage genau einen
- *    bcrypt-Vergleich (Dummy-Hash für unbekannte oder unzulässige Konten),
- *    damit die Antwortzeit kein Konto verrät. Ohne Client-IP bedeuten 10/s
- *    dort spürbare CPU-Last; nur existierende Konten deckelt zusätzlich ihr
- *    Passwortkontingent vor bcrypt.
+ *    bcrypt-Vergleich (Dummy-Hash für unbekannte oder unzulässige Konten und
+ *    bei erschöpftem Passwortkontingent), damit die Antwortzeit kein Konto
+ *    verrät. Ohne Client-IP bedeuten 10/s dort spürbare CPU-Last; sie bleibt im
+ *    begrenzten Worker-Thread-Pool (password-hash-pool.ts).
  */
 export const STORM_CEILING_PER_SECOND = 10;
 
@@ -352,6 +354,30 @@ export async function resetRateLimit(key: string): Promise<void> {
   }
 }
 
+const RELEASE_LUA = `
+if tonumber(redis.call('GET', KEYS[1]) or '0') > 0 then
+  return redis.call('DECR', KEYS[1])
+end
+return 0
+`;
+
+/**
+ * Bucht einen Verbrauch zurück, wenn der begrenzte Vorgang sicher nicht
+ * stattfand. Das Zeitfenster bleibt; ein abgelaufener Zähler entsteht nicht neu.
+ */
+export async function releaseRateLimit(key: string): Promise<void> {
+  const r = getRedis();
+  if (!r) return;
+  try {
+    await r.eval(RELEASE_LUA, 1, `rl:${key}`);
+  } catch (err) {
+    log.warn(
+      { component: 'rate-limit', keyKind: key.split(':')[0], err: (err as Error).message },
+      'rate-limit: Zurückbuchen fehlgeschlagen',
+    );
+  }
+}
+
 const BRACKETED_IPV6 = /^\[([^\]]+)\](?::\d{1,5})?$/;
 const IPV4_WITH_PORT = /^(\d{1,3}(?:\.\d{1,3}){3}):\d{1,5}$/;
 const IPV4_MAPPED_IPV6 = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/;
@@ -453,24 +479,4 @@ export function getClientIp(headers: Headers): string | null {
     );
   }
   return null;
-}
-
-export class MissingClientIpError extends Error {
-  constructor() {
-    super('Client-IP konnte nicht ermittelt werden — Reverse-Proxy-Header fehlen.');
-    this.name = 'MissingClientIpError';
-  }
-}
-
-/**
- * R-3: Strikte Variante. Wenn die App ohne vertrauenswürdigen Reverse-Proxy
- * direkt am Internet läuft und keine Client-IP zu sehen ist, wirft diese
- * Funktion — der Aufrufer sollte mit HTTP 503 antworten.
- */
-export function requireClientIp(headers: Headers): string {
-  const ip = getClientIp(headers);
-  if (ip === null && env.TRUST_PROXY_REQUIRED) {
-    throw new MissingClientIpError();
-  }
-  return ip ?? 'unknown';
 }

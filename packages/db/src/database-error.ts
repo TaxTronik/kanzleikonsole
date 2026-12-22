@@ -101,15 +101,24 @@ function classify(
   return 'OTHER';
 }
 
+/**
+ * Mit Zeilenrechten (RLS) unterdrückt Postgres die Angabe der Felder; der
+ * Indexname steht weiterhin in der Meldung des Eindeutigkeitskonflikts.
+ */
+function uniqueIndexFromMessage(sqlState: string | null, message: string | null) {
+  return sqlState === '23505' ? /constraint "([^"]+)"/.exec(message ?? '')?.[1] : undefined;
+}
+
 /** Prisma-/Postgres-Fehler einordnen; `null` für alles andere. */
 export function databaseErrorInfo(error: unknown): DatabaseErrorInfo | null {
   if (!(error instanceof Prisma.PrismaClientKnownRequestError)) return null;
   const cause = objectField(objectField(error.meta, 'driverAdapterError'), 'cause');
   const sqlState = stringField(cause, 'originalCode');
+  const message = stringField(cause, 'originalMessage');
   const constraint = objectField(cause, 'constraint');
   const modelName = error.meta?.['modelName'];
   return {
-    kind: classify(error.code, sqlState, stringField(cause, 'originalMessage')),
+    kind: classify(error.code, sqlState, message),
     prismaCode: error.code,
     sqlState,
     modelName: typeof modelName === 'string' ? modelName : null,
@@ -117,6 +126,7 @@ export function databaseErrorInfo(error: unknown): DatabaseErrorInfo | null {
       stringOrStringList(constraint?.['fields']) ??
       stringOrStringList(constraint?.['index']) ??
       stringOrStringList(error.meta?.['target']) ??
+      uniqueIndexFromMessage(sqlState, message) ??
       null,
   };
 }

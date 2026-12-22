@@ -22,6 +22,7 @@ import { log } from '../logger';
 import { notifyClientContacts, sendTemplateMail } from '../mail';
 import { notify } from '../notify';
 import { prismaOwner } from '../prisma-owner';
+import { TenantRun } from '../tenant-run';
 import { withWorkerTenantContext } from '../tenant-context';
 import { processMailOutbox, type MailOutboxDeliveryDeps } from './mail-outbox';
 
@@ -84,8 +85,11 @@ export const mailOutboxDeliverWorker = createWorker(
       skipped: 0,
       resendContentCleared: 0,
     };
+    const run = new TenantRun('mail-outbox-deliver');
+    const failedIds = new Set<string>();
     for (let batch = 0; batch < MAX_BATCHES_PER_RUN; batch++) {
-      const stats = await processMailOutbox(deps, { batchSize: BATCH_SIZE });
+      const failedBefore = failedIds.size;
+      const stats = await processMailOutbox(deps, { batchSize: BATCH_SIZE, run, failedIds });
       totals.processed += stats.processed;
       totals.providerAccepted += stats.providerAccepted;
       totals.retryPending += stats.retryPending;
@@ -93,8 +97,10 @@ export const mailOutboxDeliverWorker = createWorker(
       totals.escalated += stats.escalated;
       totals.skipped += stats.skipped;
       totals.resendContentCleared += stats.resendContentCleared;
-      // Verworfene Aufträge zählen zum Batch: auch dann können weitere fällig sein.
-      if (stats.processed + stats.skipped < BATCH_SIZE) break;
+      // Verworfene und gescheiterte Aufträge zählen zum Batch: auch dann können
+      // weitere fällig sein. Gescheiterte lässt der nächste Batch aus.
+      const handled = stats.processed + stats.skipped + failedIds.size - failedBefore;
+      if (handled < BATCH_SIZE) break;
     }
     if (
       totals.processed > 0 ||
@@ -104,6 +110,7 @@ export const mailOutboxDeliverWorker = createWorker(
     ) {
       log.info(totals, 'mail-outbox-deliver: done');
     }
+    run.throwIfFailed();
     return totals;
   },
   { connection, concurrency: 1 },

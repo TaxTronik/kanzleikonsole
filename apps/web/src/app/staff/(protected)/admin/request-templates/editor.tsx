@@ -5,6 +5,7 @@ import { Plus, Trash2, Save, X, FileText, Pencil } from 'lucide-react';
 import { saveRequestTemplateAction, deleteRequestTemplateAction } from './actions';
 import { confirmDialog } from '@/components/ui/modal';
 import { PRIORITY_LABELS } from '@/lib/domain-labels';
+import { callAction } from '@/lib/call-action';
 
 type Priority = 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT';
 
@@ -19,6 +20,8 @@ interface Template {
   formTemplateId: string | null;
   formTemplateName: string | null;
   active: boolean;
+  /** Stand der geladenen Angaben; fehlt bei einer neuen Vorlage. */
+  revision?: string;
 }
 
 interface FormTpl {
@@ -62,7 +65,7 @@ export function RequestTemplateEditor({
     )
       return;
     start(async () => {
-      const r = await deleteRequestTemplateAction({ id });
+      const r = await callAction(() => deleteRequestTemplateAction({ id }));
       if (!r.ok) setError(r.error ?? 'Fehler.');
     });
   }
@@ -140,6 +143,7 @@ export function RequestTemplateEditor({
 
       {editing && (
         <Form
+          key={editing.id || 'neu'}
           draft={editing}
           formTemplates={formTemplates}
           onCancel={() => setEditing(null)}
@@ -186,17 +190,20 @@ function Form({
       return;
     }
     start(async () => {
-      const r = await saveRequestTemplateAction({
-        id: t.id || null,
-        name: t.name.trim(),
-        category: t.category?.trim() || null,
-        title: t.title.trim(),
-        description: t.description.trim(),
-        priority: t.priority,
-        dueAfterDays: t.dueAfterDays,
-        formTemplateId: t.formTemplateId,
-        active: t.active,
-      });
+      const r = await callAction(() =>
+        saveRequestTemplateAction({
+          id: t.id || null,
+          expectedRevision: t.revision,
+          name: t.name.trim(),
+          category: t.category?.trim() || null,
+          title: t.title.trim(),
+          description: t.description.trim(),
+          priority: t.priority,
+          dueAfterDays: t.dueAfterDays,
+          formTemplateId: t.formTemplateId,
+          active: t.active,
+        }),
+      );
       if (!r.ok) {
         setError(r.error ?? 'Fehler beim Speichern.');
         return;

@@ -253,10 +253,9 @@ Sicherheitskritisch: Das TCMS leitet seine Rechte (`kannLesen`,
 serverseitig geprüfte Sitzung (`staffAuth`/`portalAuth`) und der aktuelle
 Datenbestand; einziger Eingabewert ist die Mandanten-ID des Aufrufziels, für
 die der Zugriff geprüft wird. Es laufen ausschließlich vorhandene Prüfungen
-der kanzleikonsole. Einstiege: `kanzleiAkteur({ mandantId? })`,
-`kanzleiMandantenListe()`, `portalAkteur()` (prüfen die Sitzung selbst);
-die `…Tx`-Varianten nehmen eine bereits geprüfte Sitzung und eine
-Tenant-Transaktion.
+der kanzleikonsole. Einstiege: `kanzleiAkteurTx(tx, session, { mandantId? })`,
+`kanzleiMandantenListeTx(tx, session)`, `portalAkteurTx(tx, session)`; sie
+nehmen eine bereits geprüfte Sitzung und eine Tenant-Transaktion.
 
 | Claim     | Quelle in der kanzleikonsole                                                                                                | Begründung                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | --------- | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -287,9 +286,8 @@ Fehlversuche Dritter einer angemeldeten Person das TCMS sperren.
   TCMS für einen Tenant nur mit Schalter an **und**
   `TCMS_DEPLOYMENT != disabled` (`istTcmsAktiv` aus
   `@taxtronik/tcms-client`).
-- **Gate für Server-Aktionen:** `assertTcmsAktivTx(tx, tenantId)` bzw.
-  `assertTcmsAktiv(ctx)` aus `apps/web/src/server/tcms/dienst.ts`
-  (`TcmsInaktivError` mit UI-Meldung); der Modulschalter allein wirkt
+- **Gate für Server-Aktionen:** `assertTcmsAktivTx(tx, tenantId)` aus
+  `apps/web/src/server/tcms/dienst.ts` (`TcmsInaktivError` mit UI-Meldung); der Modulschalter allein wirkt
   zusätzlich über die `module`-Option der Action-Guards. **Worker:**
   `isWorkerTcmsActive(tenantId)` aus `apps/worker/src/module-gate.ts`
   (Modulschalter über `isWorkerTenantModuleEnabled`, dieselbe Regel
@@ -310,8 +308,10 @@ Fehlversuche Dritter einer angemeldeten Person das TCMS sperren.
 - **Health-Check:** `checkTcms()` in `apps/web/src/server/health/checks.ts`:
   `GET /v1/health` mit Dienst-Token, Zeitlimit 3 s, ohne Wiederholung und ohne
   Breaker; `null` bei `disabled`. Das Ergebnis enthält nur feste Texte (kein
-  Ausnahmetext, keine URL, keine Version). Noch in keine Seite und nicht in
-  `/api/health/detail` eingebunden (Betrieb bzw. Stufe 3).
+  Ausnahmetext, keine URL, keine Version). `/api/health/detail` führt es unter
+  `services.tcms` und zählt es zum Gesamtstatus, _Einstellungen →
+  Integrationen_ zeigt die Zeile „Tax-CMS“. Nicht in `/api/health`: Ein
+  Ausfall des Tax-CMS nimmt die Web-App nicht aus dem Betrieb.
 
 ## 6. Vertragstest gegen den echten Dienst
 

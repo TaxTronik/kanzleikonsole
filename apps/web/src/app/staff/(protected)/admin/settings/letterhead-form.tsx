@@ -2,18 +2,23 @@
 
 import { SettingsForm } from '@/components/settings-form-guard';
 
-import { useActionState } from 'react';
-import { saveLetterheadAction, type ActionResult } from './actions';
+import { saveLetterheadAction } from './actions';
 import type { LetterheadConfig } from '@/server/settings/letterhead';
+import { useServerActionState } from '@/components/action-form';
+import { FormRevision } from '@/components/form-revision';
 
-export function LetterheadForm({ initial }: { initial: LetterheadConfig }) {
-  const [state, formAction, isPending] = useActionState<ActionResult | null, FormData>(
-    saveLetterheadAction,
-    null,
-  );
+export function LetterheadForm({
+  initial,
+  revision,
+}: {
+  initial: LetterheadConfig;
+  revision: string;
+}) {
+  const [state, formAction, isPending] = useServerActionState(saveLetterheadAction);
 
   return (
     <SettingsForm result={state} pending={isPending} action={formAction} className="space-y-4">
+      <FormRevision revision={revision} result={state} />
       <div>
         <label className="label" htmlFor="lh-org">
           Kanzlei-Name

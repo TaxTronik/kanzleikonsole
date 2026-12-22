@@ -9,7 +9,8 @@
 // der geprüften Wrapper (Mandatsorganisation, Subsumtion, Seiten-Helfer des
 // Tax-CMS und von fibu), der das tut. Die Seiten-Helfer zählen nur als Import
 // aus ihrem kanonischen Modul; ihren Modulbereich prüft der Test im Helfer
-// selbst.
+// selbst. Portalseiten stehen in der Hülle `portalPage(Seite)`
+// (components/portal-page.tsx); geprüft wird die übergebene Seitenfunktion.
 //
 // Geprüft werden alle Seiten unter app/staff und app/portal, auch außerhalb
 // von `(protected)`: Die Prüferansicht /staff/pruefer (F6) ist ein Registry-
@@ -124,11 +125,25 @@ function isExportDefault(node: ts.Node): boolean {
   );
 }
 
+/** Name der Seitenfunktion in `export default portalPage(Seite)`, sonst null. */
+function wrappedPageName(source: ts.SourceFile): string | null {
+  for (const statement of source.statements) {
+    if (!ts.isExportAssignment(statement) || !ts.isCallExpression(statement.expression)) continue;
+    const [page, ...rest] = statement.expression.arguments;
+    if (callName(statement.expression) === 'portalPage' && page && rest.length === 0) {
+      return ts.isIdentifier(page) ? page.text : null;
+    }
+  }
+  return null;
+}
+
 /** Aufrufe im Rumpf der Default-Export-Seite (ohne verschachtelte Funktionen). */
 function pageCalls(source: ts.SourceFile): ts.CallExpression[] {
+  const wrapped = wrappedPageName(source);
   const page = source.statements.find(
     (statement): statement is ts.FunctionDeclaration =>
-      ts.isFunctionDeclaration(statement) && isExportDefault(statement),
+      ts.isFunctionDeclaration(statement) &&
+      (isExportDefault(statement) || (wrapped !== null && statement.name?.text === wrapped)),
   );
   if (!page?.body) return [];
   const calls: ts.CallExpression[] = [];
@@ -403,6 +418,19 @@ describe('Prüflogik des Guardrails (Gegenproben)', () => {
         'staff',
       ),
     ).toEqual([]);
+  });
+
+  it('prüft in der Hülle portalPage die übergebene Seitenfunktion', () => {
+    const huelle = (rumpf: string, ende = 'export default portalPage(Seite);') =>
+      parseText('page.tsx', `async function Seite() {\n${rumpf}\n}\n\n${ende}\n`);
+    const modul = "await requireModulePage('portal', 'forms');";
+    expect(checkedAreasOf(huelle(modul), 'portal')).toEqual(['forms']);
+    expect(checkedAreasOf(huelle('return null;'), 'portal')).toEqual([]);
+    // Die Prüfung steht in einer anderen Funktion als der Seite, oder die Hülle ist fremd.
+    expect(checkedAreasOf(huelle(modul, 'export default portalPage(Andere);'), 'portal')).toEqual(
+      [],
+    );
+    expect(checkedAreasOf(huelle(modul, 'export default umhuellt(Seite);'), 'portal')).toEqual([]);
   });
 
   it('meldet einen fibu-Helfer ohne oder mit falscher Modulprüfung', () => {

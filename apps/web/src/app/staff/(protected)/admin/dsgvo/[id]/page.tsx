@@ -9,7 +9,10 @@ import { updateStatusAction } from '../actions';
 import { ExportContactButton, type ExportJobView } from './export-button';
 import { isDsgvoExportStale } from '@/server/dsgvo/export-status';
 import { AnonymizeContactButton } from './anonymize-contact-button';
+import { FormVersion } from './form-version';
+import { DSGVO_REQUEST_STATUS_LABELS, DSGVO_REQUEST_TYPE_LABELS } from '@/lib/domain-labels';
 import { fmtDateShort } from '@/lib/fmt';
+import { notFoundUnlessUuid } from '@/lib/page-uuid';
 
 // Zod-Feldname → Element-ID für die verlinkte Fehlerzusammenfassung.
 const STATUS_FIELD_IDS: Record<string, string> = Object.fromEntries(
@@ -23,15 +26,6 @@ const STATUS_FIELD_IDS: Record<string, string> = Object.fromEntries(
   ].map((name) => [name, name]),
 );
 
-const typeLabels: Record<string, string> = {
-  ACCESS: 'Auskunft (Art. 15)',
-  RECTIFICATION: 'Berichtigung (Art. 16)',
-  ERASURE: 'Löschung (Art. 17)',
-  RESTRICTION: 'Einschränkung (Art. 18)',
-  PORTABILITY: 'Datenübertragbarkeit (Art. 20)',
-  OBJECTION: 'Widerspruch (Art. 21)',
-};
-
 const subjectLabels: Record<string, string> = {
   CLIENT_CONTACT: 'Mandanten-Ansprechpartner',
   STAFF_USER: 'Mitarbeiter',
@@ -39,20 +33,14 @@ const subjectLabels: Record<string, string> = {
   EXTERNAL: 'Extern',
 };
 
-const statusLabels: Record<string, string> = {
-  RECEIVED: 'Eingegangen',
-  IN_PROGRESS: 'In Bearbeitung',
-  COMPLETED: 'Erledigt',
-  REJECTED: 'Abgelehnt',
-};
-
 export default async function DsgvoDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const session = await requireStaffPage({ admin: true });
 
   const { id } = await params;
+  notFoundUnlessUuid(id);
   const { tenantId, staffId } = session.user;
 
-  const { req, latestExport, storedExport } = await withTenantContext(
+  const { req, reviewedBy, latestExport, storedExport } = await withTenantContext(
     { tenantId, actorId: staffId, actorType: 'STAFF' },
     (tx) => loadRequestWithExports(tx, id),
   );
@@ -79,18 +67,20 @@ export default async function DsgvoDetailPage({ params }: { params: Promise<{ id
         </Link>
         <div className="flex-1">
           <div className="flex items-center gap-3 mb-1">
-            <h1 className="text-2xl font-bold text-primary">{typeLabels[req.type]}</h1>
+            <h1 className="text-2xl font-bold text-primary">
+              {DSGVO_REQUEST_TYPE_LABELS[req.type]}
+            </h1>
             {req.status === 'RECEIVED' && (
-              <span className="badge-yellow">{statusLabels[req.status]}</span>
+              <span className="badge-yellow">{DSGVO_REQUEST_STATUS_LABELS[req.status]}</span>
             )}
             {req.status === 'IN_PROGRESS' && (
-              <span className="badge-yellow">{statusLabels[req.status]}</span>
+              <span className="badge-yellow">{DSGVO_REQUEST_STATUS_LABELS[req.status]}</span>
             )}
             {req.status === 'COMPLETED' && (
-              <span className="badge-green">{statusLabels[req.status]}</span>
+              <span className="badge-green">{DSGVO_REQUEST_STATUS_LABELS[req.status]}</span>
             )}
             {req.status === 'REJECTED' && (
-              <span className="badge-gray">{statusLabels[req.status]}</span>
+              <span className="badge-gray">{DSGVO_REQUEST_STATUS_LABELS[req.status]}</span>
             )}
           </div>
           <p className="text-muted text-sm">
@@ -173,123 +163,8 @@ export default async function DsgvoDetailPage({ params }: { params: Promise<{ id
         </div>
       )}
 
-      {/* Status-Update */}
       {req.status !== 'COMPLETED' && req.status !== 'REJECTED' && (
-        <div className="card p-6">
-          <h2 className="text-sm font-medium text-primary mb-3">Bearbeitung</h2>
-          <ActionForm action={updateStatusAction} fieldIds={STATUS_FIELD_IDS} className="space-y-3">
-            <input type="hidden" name="requestId" value={req.id} />
-            <div>
-              <label className="label" htmlFor="status">
-                Neuer Status
-              </label>
-              <select id="status" name="status" className="input" defaultValue={req.status}>
-                <option value="RECEIVED">Eingegangen</option>
-                <option value="IN_PROGRESS">In Bearbeitung</option>
-                <option value="COMPLETED">Erledigt</option>
-                <option value="REJECTED">Abgelehnt</option>
-              </select>
-            </div>
-            <div>
-              <label className="label" htmlFor="notes">
-                Notizen / Maßnahmen
-              </label>
-              <textarea
-                id="notes"
-                name="notes"
-                rows={3}
-                className="input"
-                defaultValue={req.notes ?? ''}
-                maxLength={5000}
-              />
-              <p className="text-xs text-muted mt-1">
-                Für „Erledigt“ müssen die konkret durchgeführten Maßnahmen dokumentiert sein.
-              </p>
-            </div>
-            {(req.type === 'ACCESS' || req.type === 'PORTABILITY') && (
-              <>
-                <div>
-                  <label className="label" htmlFor="resultDocumentId">
-                    Ergebnisdokument-ID{' '}
-                    <span className="text-muted font-normal">
-                      (alternativ zum generierten JSON)
-                    </span>
-                  </label>
-                  <input
-                    id="resultDocumentId"
-                    name="resultDocumentId"
-                    className="input"
-                    defaultValue={req.resultDocumentId ?? ''}
-                    placeholder="UUID eines im System hinterlegten Ergebnisdokuments"
-                  />
-                </div>
-                <label className="flex items-start gap-2 rounded border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-                  <input
-                    type="checkbox"
-                    name="resultReviewConfirmed"
-                    className="switch mt-0.5"
-                    defaultChecked={req.resultReviewedAt !== null}
-                  />
-                  <span>
-                    Ich habe Datenklassen, Freitexte, Dokumentinhalte, mögliche Drittdaten,
-                    Empfänger und fallbezogene Aufbewahrungsfristen personell auf Vollständigkeit
-                    geprüft. Die Prüfung zunächst im Status „In Bearbeitung“ speichern; erst danach
-                    versenden und abschließen.
-                  </span>
-                </label>
-              </>
-            )}
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="label" htmlFor="responseSentAt">
-                  Antwort versandt am
-                </label>
-                <input id="responseSentAt" name="responseSentAt" type="date" className="input" />
-              </div>
-              <div>
-                <label className="label" htmlFor="responseMethod">
-                  Antwortweg
-                </label>
-                <input
-                  id="responseMethod"
-                  name="responseMethod"
-                  className="input"
-                  maxLength={200}
-                  placeholder="z. B. Mandantenportal / Einschreiben"
-                />
-              </div>
-            </div>
-            <div>
-              <label className="label" htmlFor="rejectionReason">
-                Ablehnungsbegründung
-              </label>
-              <textarea
-                id="rejectionReason"
-                name="rejectionReason"
-                rows={3}
-                className="input"
-                maxLength={5000}
-                placeholder="Zwingend bei Status „Abgelehnt“"
-              />
-            </div>
-            <label className="flex items-start gap-2 rounded border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-              <input type="checkbox" name="rejectionNoticeComplete" className="switch mt-0.5" />
-              <span>
-                Bei Ablehnung enthält die versandte Mitteilung die Gründe sowie Hinweise auf das
-                Beschwerderecht bei einer Aufsichtsbehörde und auf einen gerichtlichen Rechtsbehelf
-                (Art. 12 Abs. 4 DSGVO).
-              </span>
-            </label>
-            <p className="text-xs text-muted">
-              „Erledigt“ und „Abgelehnt“ verlangen Versandtag und Antwortweg; Auskunft/Portabilität
-              zusätzlich ein Ergebnis und eine zuvor gespeicherte personelle Prüfung. Bei Ablehnung
-              sind Begründung und Rechtsbehelfshinweise Pflicht.
-            </p>
-            <button type="submit" className="btn-primary">
-              Speichern
-            </button>
-          </ActionForm>
-        </div>
+        <StatusForm req={req} reviewedBy={reviewedBy} />
       )}
 
       {(req.status === 'COMPLETED' || req.status === 'REJECTED') && (
@@ -333,8 +208,14 @@ type DetailTx = Parameters<Parameters<typeof withTenantContext>[1]>[0];
  */
 async function loadRequestWithExports(tx: DetailTx, id: string) {
   const req = await tx.dsgvoRequest.findUnique({ where: { id } });
-  if (!req) return { req, latestExport: null, storedExport: null };
-  const [latestExport, storedExport] = await Promise.all([
+  if (!req) return { req, reviewedBy: null, latestExport: null, storedExport: null };
+  const [reviewer, latestExport, storedExport] = await Promise.all([
+    req.resultReviewedBy
+      ? tx.staffUser.findUnique({
+          where: { id: req.resultReviewedBy },
+          select: { fullName: true },
+        })
+      : null,
     tx.dsgvoExport.findFirst({
       where: { requestId: req.id },
       orderBy: { requestedAt: 'desc' },
@@ -346,10 +227,175 @@ async function loadRequestWithExports(tx: DetailTx, id: string) {
       select: { sha256: true },
     }),
   ]);
-  return { req, latestExport, storedExport };
+  return { req, reviewedBy: reviewer?.fullName ?? null, latestExport, storedExport };
 }
 
 type LoadedExports = Awaited<ReturnType<typeof loadRequestWithExports>>;
+
+type LoadedRequest = NonNullable<LoadedExports['req']>;
+
+/** Bearbeitung eines offenen Antrags; der gelesene Stand geht als Vergleichswert mit. */
+function StatusForm({ req, reviewedBy }: { req: LoadedRequest; reviewedBy: string | null }) {
+  return (
+    <div className="card p-6">
+      <h2 className="text-sm font-medium text-primary mb-3">Bearbeitung</h2>
+      <ActionForm action={updateStatusAction} fieldIds={STATUS_FIELD_IDS} className="space-y-3">
+        <input type="hidden" name="requestId" value={req.id} />
+        <FormVersion
+          updatedAt={req.updatedAt.toISOString()}
+          savedInput={JSON.stringify([
+            req.notes,
+            req.resultDocumentId,
+            req.responseSentAt,
+            req.responseMethod,
+            req.rejectionReason,
+          ])}
+        />
+        <div>
+          <label className="label" htmlFor="status">
+            Neuer Status
+          </label>
+          <select
+            key={req.status}
+            id="status"
+            name="status"
+            className="input"
+            defaultValue={req.status}
+          >
+            <option value="RECEIVED">Eingegangen</option>
+            <option value="IN_PROGRESS">In Bearbeitung</option>
+            <option value="COMPLETED">Erledigt</option>
+            <option value="REJECTED">Abgelehnt</option>
+          </select>
+        </div>
+        <div>
+          <label className="label" htmlFor="notes">
+            Notizen / Maßnahmen
+          </label>
+          <textarea
+            id="notes"
+            name="notes"
+            rows={3}
+            className="input"
+            defaultValue={req.notes ?? ''}
+            maxLength={5000}
+          />
+          <p className="text-xs text-muted mt-1">
+            Für „Erledigt“ müssen die konkret durchgeführten Maßnahmen dokumentiert sein.
+          </p>
+        </div>
+        {(req.type === 'ACCESS' || req.type === 'PORTABILITY') && (
+          <ResultFields req={req} reviewedBy={reviewedBy} />
+        )}
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className="label" htmlFor="responseSentAt">
+              Antwort versandt am
+            </label>
+            <input
+              id="responseSentAt"
+              name="responseSentAt"
+              type="date"
+              className="input"
+              defaultValue={req.responseSentAt?.toISOString().slice(0, 10) ?? ''}
+            />
+          </div>
+          <div>
+            <label className="label" htmlFor="responseMethod">
+              Antwortweg
+            </label>
+            <input
+              id="responseMethod"
+              name="responseMethod"
+              className="input"
+              defaultValue={req.responseMethod ?? ''}
+              maxLength={200}
+              placeholder="z. B. Mandantenportal / Einschreiben"
+            />
+          </div>
+        </div>
+        <div>
+          <label className="label" htmlFor="rejectionReason">
+            Ablehnungsbegründung
+          </label>
+          <textarea
+            id="rejectionReason"
+            name="rejectionReason"
+            rows={3}
+            className="input"
+            defaultValue={req.rejectionReason ?? ''}
+            maxLength={5000}
+            placeholder="Zwingend bei Status „Abgelehnt“"
+          />
+        </div>
+        <label className="flex items-start gap-2 rounded border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+          <input type="checkbox" name="rejectionNoticeComplete" className="switch mt-0.5" />
+          <span>
+            Bei Ablehnung enthält die versandte Mitteilung die Gründe sowie Hinweise auf das
+            Beschwerderecht bei einer Aufsichtsbehörde und auf einen gerichtlichen Rechtsbehelf
+            (Art. 12 Abs. 4 DSGVO).
+          </span>
+        </label>
+        <p className="text-xs text-muted">
+          „Erledigt“ und „Abgelehnt“ verlangen Versandtag und Antwortweg; Auskunft/Portabilität
+          zusätzlich ein Ergebnis und eine zuvor gespeicherte personelle Prüfung. Bei Ablehnung sind
+          Begründung und Rechtsbehelfshinweise Pflicht.
+        </p>
+        <button type="submit" className="btn-primary">
+          Speichern
+        </button>
+      </ActionForm>
+    </div>
+  );
+}
+
+/** Ergebnisdokument und Prüfvermerk bei Auskunft und Datenübertragbarkeit. */
+function ResultFields({ req, reviewedBy }: { req: LoadedRequest; reviewedBy: string | null }) {
+  // Der Haken gilt nur für das angezeigte Ergebnis. Kommt beim Neuladen während eines
+  // laufenden Auftrags ein anderes, beginnt die Bestätigung von vorn.
+  const resultKey = [
+    req.resultDocumentId,
+    req.resultSha256 && Buffer.from(req.resultSha256).toString('hex'),
+    req.resultPreparedAt?.toISOString(),
+  ].join('|');
+  return (
+    <>
+      <div>
+        <label className="label" htmlFor="resultDocumentId">
+          Ergebnisdokument-ID{' '}
+          <span className="text-muted font-normal">(alternativ zum generierten JSON)</span>
+        </label>
+        <input
+          id="resultDocumentId"
+          name="resultDocumentId"
+          className="input"
+          defaultValue={req.resultDocumentId ?? ''}
+          placeholder="UUID eines im System hinterlegten Ergebnisdokuments"
+        />
+      </div>
+      {req.resultReviewedAt && (
+        <p className="text-xs text-secondary">
+          Personell geprüft am {fmtDateShort(req.resultReviewedAt)} von {reviewedBy ?? 'unbekannt'}.
+          Ein anderes Ergebnis braucht eine neue Prüfung.
+        </p>
+      )}
+      <label className="flex items-start gap-2 rounded border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+        <input
+          key={resultKey}
+          type="checkbox"
+          name="resultReviewConfirmed"
+          className="switch mt-0.5"
+        />
+        <span>
+          {req.resultReviewedAt ? 'Nur bei erneuter Prüfung ankreuzen: ' : null}Ich habe
+          Datenklassen, Freitexte, Dokumentinhalte, mögliche Drittdaten, Empfänger und fallbezogene
+          Aufbewahrungsfristen personell auf Vollständigkeit geprüft. Die Prüfung zunächst im Status
+          „In Bearbeitung“ speichern; erst danach versenden und abschließen.
+        </span>
+      </label>
+    </>
+  );
+}
 
 /** Statuszeile der Auskunft; herunterladbar nur das am Antrag gebundene Paket. */
 function toExportJobView(

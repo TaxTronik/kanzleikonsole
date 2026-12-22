@@ -18,7 +18,9 @@ vi.mock('@taxtronik/db', () => ({
       staffUser: { findUnique: async () => null },
     }),
 }));
-vi.mock('@/components/document-preview', () => ({ DocumentPreviewButton: () => null }));
+vi.mock('@/components/document-preview', () => ({
+  DocumentPreviewButton: () => <button>Vorschau</button>,
+}));
 vi.mock('../../acknowledge-button', () => ({ AcknowledgeButton: () => null }));
 vi.mock('../new-version-form', () => ({ NewVersionForm: () => null }));
 
@@ -26,8 +28,9 @@ import DocumentDetailPage from '../page';
 
 function documentRow(classification: string, typeTier: string | null) {
   return {
-    id: 'd1',
+    id: '00000000-0000-4000-8000-000000000001',
     title: 'Beleg',
+    mimeType: 'application/pdf',
     classification,
     documentType: typeTier ? { tier: typeTier } : null,
     client: null,
@@ -42,13 +45,18 @@ function documentRow(classification: string, typeTier: string | null) {
         sizeBytes: 10n,
         sha256: new Uint8Array(32),
         scanStatus: 'CLEAN',
+        mimeType: null as string | null,
       },
     ],
   };
 }
 
 async function renderPage(): Promise<string> {
-  return renderToStaticMarkup(await DocumentDetailPage({ params: Promise.resolve({ id: 'd1' }) }));
+  return renderToStaticMarkup(
+    await DocumentDetailPage({
+      params: Promise.resolve({ id: '00000000-0000-4000-8000-000000000001' }),
+    }),
+  );
 }
 
 describe('Dokument-Detailseite: Schutzstufen-Badge', () => {
@@ -78,5 +86,18 @@ describe('Dokument-Detailseite: Schutzstufen-Badge', () => {
     const html = await renderPage();
     expect(html).not.toContain('GoBD-immutable');
     expect(html).not.toContain('GwG·5J+Prüfung');
+  });
+});
+
+describe('Dokument-Detailseite: Vorschau-Auge', () => {
+  it('erscheint nach dem Typ der neuesten Fassung nur für darstellbare Dateien', async () => {
+    const doc = documentRow('GENERAL', null);
+    h.doc = doc;
+    expect(await renderPage()).toContain('Vorschau');
+
+    doc.versions[0]!.mimeType = 'application/zip';
+    const html = await renderPage();
+    expect(html).not.toContain('Vorschau');
+    expect(html).toContain('/api/staff/documents/00000000-0000-4000-8000-000000000001/download');
   });
 });

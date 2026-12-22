@@ -39,7 +39,7 @@ describe('cancelPendingN8nDeliveries', () => {
 
     expect(tx.n8nDelivery.findMany).toHaveBeenNthCalledWith(1, {
       where: { tenantId: 'tenant-1', status: 'PENDING', endpointId: 'endpoint-1' },
-      select: { id: true, outboxId: true },
+      select: { id: true, outboxId: true, targetUrl: true, outbox: { select: { event: true } } },
     });
     expect(tx.n8nDelivery.updateMany).toHaveBeenCalledWith({
       where: { tenantId: 'tenant-1', status: 'PENDING', id: { in: ['delivery-1'] } },
@@ -49,7 +49,7 @@ describe('cancelPendingN8nDeliveries', () => {
       where: { id: 'outbox-1' },
       data: { status: 'SKIPPED', deliveredAt: null, lastError: 'Route entfernt' },
     });
-    expect(result).toEqual({ deliveryCount: 1, outboxIds: ['outbox-1'] });
+    expect(result).toEqual({ deliveryCount: 1, outboxIds: ['outbox-1'], unroutedCount: 0 });
   });
 
   it('cancelt beim Connection-Reset tenantweit und aggregiert gemischte Ziele PARTIAL', async () => {
@@ -71,13 +71,13 @@ describe('cancelPendingN8nDeliveries', () => {
 
     expect(tx.n8nDelivery.findMany).toHaveBeenNthCalledWith(1, {
       where: { tenantId: 'tenant-1', status: 'PENDING' },
-      select: { id: true, outboxId: true },
+      select: { id: true, outboxId: true, targetUrl: true, outbox: { select: { event: true } } },
     });
     expect(tx.n8nOutbox.update).toHaveBeenCalledWith({
       where: { id: 'outbox-1' },
       data: { status: 'PARTIAL', deliveredAt: null, lastError: 'Integration entfernt' },
     });
-    expect(result).toEqual({ deliveryCount: 2, outboxIds: ['outbox-1'] });
+    expect(result).toEqual({ deliveryCount: 2, outboxIds: ['outbox-1'], unroutedCount: 0 });
   });
 });
 

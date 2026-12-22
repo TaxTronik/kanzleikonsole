@@ -14,6 +14,7 @@
 // nicht aufhält.
 // =============================================================================
 
+import { cleanLine } from '@taxtronik/mail/foreign-text';
 import { safeFetchN8n } from '@/server/http/ssrf-guard';
 
 const TIMEOUT_MS = 10_000;
@@ -77,6 +78,8 @@ export interface N8nCredentialSummary {
   id: string;
   name: string;
   type: string;
+  /** Letzte Änderung (ISO 8601); fehlt bei älteren n8n-Versionen. */
+  updatedAt?: string;
 }
 
 export interface N8nCredentialBinding {
@@ -118,7 +121,8 @@ export class N8nApiClient {
       const text = await res.text();
       if (!res.ok) {
         throw new N8nApiError(
-          `n8n ${method} ${path} → ${res.status}: ${text.slice(0, 200)}`,
+          // Gespeichert als Status und im Protokoll: ohne Steuerzeichen.
+          `n8n ${method} ${path} → ${res.status}: ${cleanLine(text, 200)}`,
           res.status,
         );
       }

@@ -25,6 +25,7 @@ export interface CalendarAppointment {
   location: string | null;
   notes: string | null;
   fromRequestId: string | null;
+  updatedAt: Date;
   /** Welle 15: Empfänger einer Mandanten-Mail bei Änderung oder Absage. */
   clientMail: AppointmentClientMailOption;
 }
@@ -42,6 +43,7 @@ export function editableAppointment(
 ): EditableAppointment {
   return {
     id: appointment.id,
+    updatedAt: appointment.updatedAt.toISOString(),
     title: appointment.title,
     kind: appointment.kind,
     status,

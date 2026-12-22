@@ -4,23 +4,8 @@ import { Shield, Plus, AlertTriangle } from 'lucide-react';
 import { requireStaffPage } from '@/server/auth/staff-page';
 
 import { withTenantContext } from '@taxtronik/db';
-import { fmtDateShort } from '@/lib/fmt';
-
-const typeLabels: Record<string, string> = {
-  ACCESS: 'Auskunft (Art. 15)',
-  RECTIFICATION: 'Berichtigung (Art. 16)',
-  ERASURE: 'Löschung (Art. 17)',
-  RESTRICTION: 'Einschränkung (Art. 18)',
-  PORTABILITY: 'Datenübertragbarkeit (Art. 20)',
-  OBJECTION: 'Widerspruch (Art. 21)',
-};
-
-const statusLabels: Record<string, string> = {
-  RECEIVED: 'Eingegangen',
-  IN_PROGRESS: 'In Bearbeitung',
-  COMPLETED: 'Erledigt',
-  REJECTED: 'Abgelehnt',
-};
+import { DSGVO_REQUEST_STATUS_LABELS, DSGVO_REQUEST_TYPE_LABELS } from '@/lib/domain-labels';
+import { fmtDateShort, isOverdueDay } from '@/lib/fmt';
 
 export default async function DsgvoPage() {
   const session = await requireStaffPage({ admin: true });
@@ -72,7 +57,7 @@ export default async function DsgvoPage() {
               {requests.map((r) => {
                 const overdue =
                   r.dueDate &&
-                  r.dueDate < new Date() &&
+                  isOverdueDay(r.dueDate) &&
                   r.status !== 'COMPLETED' &&
                   r.status !== 'REJECTED';
                 return (
@@ -82,7 +67,7 @@ export default async function DsgvoPage() {
                         href={`/staff/admin/dsgvo/${r.id}`}
                         className="font-medium text-primary hover:underline"
                       >
-                        {typeLabels[r.type]}
+                        {DSGVO_REQUEST_TYPE_LABELS[r.type]}
                       </Link>
                     </td>
                     <td className="px-6 py-3">
@@ -91,16 +76,20 @@ export default async function DsgvoPage() {
                     </td>
                     <td className="px-6 py-3">
                       {r.status === 'RECEIVED' && (
-                        <span className="badge-yellow">{statusLabels[r.status]}</span>
+                        <span className="badge-yellow">
+                          {DSGVO_REQUEST_STATUS_LABELS[r.status]}
+                        </span>
                       )}
                       {r.status === 'IN_PROGRESS' && (
-                        <span className="badge-yellow">{statusLabels[r.status]}</span>
+                        <span className="badge-yellow">
+                          {DSGVO_REQUEST_STATUS_LABELS[r.status]}
+                        </span>
                       )}
                       {r.status === 'COMPLETED' && (
-                        <span className="badge-green">{statusLabels[r.status]}</span>
+                        <span className="badge-green">{DSGVO_REQUEST_STATUS_LABELS[r.status]}</span>
                       )}
                       {r.status === 'REJECTED' && (
-                        <span className="badge-gray">{statusLabels[r.status]}</span>
+                        <span className="badge-gray">{DSGVO_REQUEST_STATUS_LABELS[r.status]}</span>
                       )}
                     </td>
                     <td className={overdue ? 'px-6 py-3 text-red-700' : 'px-6 py-3 text-secondary'}>
@@ -109,7 +98,7 @@ export default async function DsgvoPage() {
                         {r.dueDate ? fmtDateShort(r.dueDate) : '—'}
                       </div>
                     </td>
-                    <td className="px-6 py-3 text-secondary">{fmtDateShort(r.createdAt)}</td>
+                    <td className="px-6 py-3 text-secondary">{fmtDateShort(r.receivedAt)}</td>
                   </tr>
                 );
               })}

@@ -55,7 +55,7 @@ function cleanName(value: string): string {
   return value.normalize('NFKC').trim().replace(/\s+/g, ' ');
 }
 
-function formatBirthDate(value: Date | string | null): string | undefined {
+export function formatBirthDate(value: Date | string | null): string | undefined {
   if (!value) return undefined;
   const date = value instanceof Date ? value : new Date(value);
   if (!Number.isFinite(date.getTime())) return undefined;

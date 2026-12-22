@@ -251,4 +251,3 @@ export function useNotificationFeed({
     },
   };
 }
-export type NotificationFeed = ReturnType<typeof useNotificationFeed>;

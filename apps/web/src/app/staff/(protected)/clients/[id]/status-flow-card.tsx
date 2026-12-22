@@ -3,6 +3,8 @@
 import { useState, useTransition, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowRight, Check, Plus, Trash2, type LucideIcon } from 'lucide-react';
+import { callAction } from '@/lib/call-action';
+import type { ActionResult } from '@/server/actions/types';
 
 export interface ClientStatusFlowItem<Status extends string> {
   id: string;
@@ -36,8 +38,8 @@ interface ClientStatusFlowCardProps<
   transitionTitle?: (item: Item, next: Status, label: string) => string;
   confirmTransition?: (item: Item, next: Status) => boolean | Promise<boolean>;
   confirmDelete: (item: Item) => boolean | Promise<boolean>;
-  updateStatus: (id: string, next: Status) => Promise<unknown>;
-  deleteItem: (id: string) => Promise<unknown>;
+  updateStatus: (id: string, next: Status) => Promise<ActionResult>;
+  deleteItem: (id: string) => Promise<ActionResult>;
 }
 
 /** Shared shell for the small, linear client status lists on the cockpit. */
@@ -64,23 +66,29 @@ export function ClientStatusFlowCard<
   const router = useRouter();
   const [isMutating, startMutation] = useTransition();
   const [createOpen, setCreateOpen] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const active = items.filter((item) => item.status !== flow.terminalStatus);
   const completed = items.filter((item) => item.status === flow.terminalStatus);
 
-  async function advance(item: Item, next: Status) {
-    if (confirmTransition && !(await confirmTransition(item, next))) return;
+  function mutate(call: () => Promise<ActionResult>, item: Item) {
+    setError(null);
     startMutation(async () => {
-      await updateStatus(item.id, next);
+      const result = await callAction(call);
+      if (!result.ok) {
+        setError(`„${item.label}“: ${result.error ?? 'Änderung fehlgeschlagen.'}`);
+      }
+      // Auch nach einer Ablehnung: Der Eintrag kann inzwischen anderswo geändert sein.
       router.refresh();
     });
   }
 
+  async function advance(item: Item, next: Status) {
+    if (confirmTransition && !(await confirmTransition(item, next))) return;
+    mutate(() => updateStatus(item.id, next), item);
+  }
+
   async function remove(item: Item) {
-    if (!(await confirmDelete(item))) return;
-    startMutation(async () => {
-      await deleteItem(item.id);
-      router.refresh();
-    });
+    if (await confirmDelete(item)) mutate(() => deleteItem(item.id), item);
   }
 
   return (
@@ -99,6 +107,12 @@ export function ClientStatusFlowCard<
           Neu
         </button>
       </div>
+
+      {error && (
+        <p role="alert" className="alert-error-sm m-4">
+          {error}
+        </p>
+      )}
 
       {createOpen && renderCreateForm(() => setCreateOpen(false))}
 

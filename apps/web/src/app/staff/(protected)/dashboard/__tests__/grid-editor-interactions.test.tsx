@@ -54,7 +54,12 @@ it.each(['Dashboard', 'ACP'])(
         />,
       );
     } else {
-      render(<ClientLayoutForm initial={{ items: DEFAULT_CLIENT_LAYOUT.items.slice(1, 3) }} />);
+      render(
+        <ClientLayoutForm
+          initial={{ items: DEFAULT_CLIENT_LAYOUT.items.slice(1, 3) }}
+          revision="r1"
+        />,
+      );
     }
     fireEvent.click(screen.getByRole('button', { name: 'Anpassen' }));
     await waitFor(() => expect(h.grid).toBeTruthy());

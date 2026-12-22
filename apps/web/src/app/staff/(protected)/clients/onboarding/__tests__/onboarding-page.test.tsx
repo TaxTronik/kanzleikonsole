@@ -6,6 +6,7 @@
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderServer } from '@/__tests__/render-helpers';
+import { formRevision } from '@/server/actions/form-revision';
 
 const CLIENT_ID = '22222222-2222-4222-8222-222222222222';
 
@@ -17,6 +18,7 @@ const h = vi.hoisted(() => ({
   captureInOffice: vi.fn(),
   client: {} as Record<string, unknown>,
   contactCount: 0,
+  firstContact: null as Record<string, unknown> | null,
   gwgCheck: null as Record<string, unknown> | null,
   invite: null as Record<string, unknown> | null,
   poaCount: 0,
@@ -48,7 +50,7 @@ vi.mock('@taxtronik/db', () => ({
       client: { findUnique: vi.fn(async () => h.client) },
       clientContact: {
         count: vi.fn(async () => h.contactCount),
-        findFirst: vi.fn(async () => null),
+        findFirst: vi.fn(async () => h.firstContact),
       },
       gwgOnboardingInvite: { findFirst: vi.fn(async () => h.invite) },
       gwgCheck: { findFirst: vi.fn(async () => h.gwgCheck) },
@@ -107,11 +109,11 @@ function verifiedCheck(overrides: Record<string, unknown> = {}) {
   };
 }
 
-async function renderStep(step: string) {
+async function renderStep(step: string, search: { loginLink?: string } = {}) {
   return renderServer(
     OnboardingStepPage({
       params: Promise.resolve({ id: CLIENT_ID }),
-      searchParams: Promise.resolve({ step }),
+      searchParams: Promise.resolve({ step, ...search }),
     }),
   );
 }
@@ -142,6 +144,7 @@ beforeEach(() => {
     onboardingCompletedAt: null,
   };
   h.contactCount = 0;
+  h.firstContact = null;
   h.gwgCheck = null;
   h.invite = null;
   h.poaCount = 0;
@@ -181,6 +184,79 @@ describe('Ansprechpartner-Schritt im Onboarding', () => {
     });
     expect(formData(h.addContact)).toMatchObject({ clientId: CLIENT_ID, fullName: 'Max Muster' });
     expect(h.skip).toHaveBeenCalledOnce();
+  });
+});
+
+describe('Ansprechpartner-Schritt erneut geöffnet', () => {
+  const contact = {
+    id: '33333333-3333-4333-8333-333333333333',
+    fullName: 'Anna Muster',
+    email: 'anna@mandant.example',
+    phone: '06631 1234',
+    role: 'Geschäftsführerin',
+  };
+
+  it('belegt Telefon und Rolle vor und schickt sie unverändert mit', async () => {
+    h.contactCount = 1;
+    h.firstContact = contact;
+    await renderStep('contact');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Anlegen & weiter' }));
+    });
+    expect(formData(h.addContact)).toMatchObject({
+      prefilledContactId: contact.id,
+      prefilledRevision: formRevision({
+        fullName: contact.fullName,
+        email: contact.email,
+        phone: contact.phone,
+        role: contact.role,
+      }),
+      fullName: contact.fullName,
+      email: contact.email,
+      phone: contact.phone,
+      role: contact.role,
+    });
+  });
+});
+
+// Vollprüfung 2026-12-21 (N79, M92). Fachkatalog: ACCESS-TENANT-RLS-001.
+describe('Ansprechpartner mit vorhandener E-Mail und Login-Link', () => {
+  it('fragt nach und sendet die Bestätigung für genau diesen Ansprechpartner', async () => {
+    const id = '44444444-4444-4444-8444-444444444444';
+    h.addContact.mockResolvedValue({
+      ok: false,
+      errorCode: 'CONFLICT',
+      error: 'Mit dieser E-Mail ist bereits Anna Muster als Ansprechpartner hinterlegt.',
+      existingContact: { id, active: true },
+    });
+    await renderStep('contact');
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'Anna Beispiel' } });
+    fireEvent.change(screen.getByLabelText(/^E-Mail/), { target: { value: 'anna@example.test' } });
+    const weiter = () =>
+      act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Anlegen & weiter' }));
+      });
+    await weiter();
+    expect(formData(h.addContact)).not.toHaveProperty('confirmedContactId');
+    expect(screen.getByRole('alert').textContent).toContain('bereits Anna Muster');
+
+    fireEvent.click(screen.getByLabelText(/Vorhandenen Ansprechpartner aktualisieren/));
+    await weiter();
+    expect(Object.fromEntries(h.addContact.mock.calls[1]![1] as FormData)).toMatchObject({
+      confirmedContactId: id,
+      fullName: 'Anna Beispiel',
+      email: 'anna@example.test',
+    });
+  });
+
+  it('nennt im GwG-Schritt, wenn der Login-Link nicht versendet wurde', async () => {
+    await renderStep('gwg', { loginLink: 'failed' });
+    expect(screen.getByRole('alert').textContent).toMatch(/Mailversand ist fehlgeschlagen/);
+  });
+
+  it.each([{}, { loginLink: 'toString' }])('zeigt für %o keinen Hinweis', async (search) => {
+    await renderStep('gwg', search);
+    expect(screen.queryByText(/Login-Link/)).toBeNull();
   });
 });
 

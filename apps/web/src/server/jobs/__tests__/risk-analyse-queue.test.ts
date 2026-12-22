@@ -17,6 +17,12 @@ vi.mock('@/server/logger', () => ({ log: h.log }));
 import { enqueueRiskAnalyseLlm } from '../risk-analyse-queue';
 
 const sourceText = 'Mandant M verkauft am 1.3. sein Grundstück an die Tochter-GmbH.';
+const request = {
+  tenantId: 'tenant-1',
+  analysisId: 'analysis-1',
+  sourceText,
+  staffId: 'staff-1',
+};
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -25,8 +31,8 @@ beforeEach(() => {
 });
 
 describe('S-06 risk LLM job payload', () => {
-  it('enqueues only tenant, analysis and the hash of the facts, with age-bounded history', async () => {
-    await enqueueRiskAnalyseLlm({ tenantId: 'tenant-1', analysisId: 'analysis-1', sourceText });
+  it('enqueues only IDs and the hash of the facts, with age-bounded history', async () => {
+    await enqueueRiskAnalyseLlm(request);
 
     expect(h.remove).toHaveBeenCalledWith('risk-llm-analysis-1');
     expect(h.add).toHaveBeenCalledWith(
@@ -35,6 +41,7 @@ describe('S-06 risk LLM job payload', () => {
         tenantId: 'tenant-1',
         analysisId: 'analysis-1',
         sourceHash: createHash('sha256').update(sourceText, 'utf8').digest('hex'),
+        staffId: 'staff-1',
       },
       {
         jobId: 'risk-llm-analysis-1',
@@ -50,7 +57,7 @@ describe('S-06 risk LLM job payload', () => {
   it('logs a job that could not be removed and still enqueues idempotently', async () => {
     h.remove.mockRejectedValue(new Error('Job risk-llm-analysis-1 is locked'));
 
-    await enqueueRiskAnalyseLlm({ tenantId: 'tenant-1', analysisId: 'analysis-1', sourceText });
+    await enqueueRiskAnalyseLlm(request);
 
     expect(h.log.warn).toHaveBeenCalledWith(
       {

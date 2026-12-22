@@ -1,19 +1,28 @@
 ﻿'use client';
 
-import { useState, useMemo } from 'react';
+import { useState } from 'react';
 import Link from 'next/link';
 import { TrendingUp, TrendingDown, Minus } from 'lucide-react';
 import type { PlanForCompare } from './plan-comparison';
 import { savedPlanTotals } from '@/lib/bwa-plan';
-import { fmtEURRound } from '@/lib/fmt';
+import { fmtDecimal, fmtEURRound } from '@/lib/fmt';
 
 interface ProjectedKpis {
+  /** Jahr, für das hochgerechnet wird. */
+  year: number;
   revenue: number | null;
   costs: number | null; // ohne Steuern
   personnelCost: number | null;
   resultBeforeTax: number | null;
   taxes: number | null;
   resultAfterTax: number | null;
+}
+
+/** Planung des Hochrechnungsjahres, sonst die neueste; jeweils final vor Entwurf. */
+function vorauswahl(plans: PlanForCompare[], jahr: number): string {
+  const imJahr = plans.filter((p) => p.year === jahr);
+  const kandidaten = imJahr.length > 0 ? imJahr : plans;
+  return (kandidaten.find((p) => p.status === 'FINAL') ?? kandidaten[0])?.id ?? '';
 }
 
 export function PlanVsProjection({
@@ -27,14 +36,7 @@ export function PlanVsProjection({
   projectionLabel: string;
   linkPrefix?: string;
 }) {
-  // Default: neuester FINAL-Plan, sonst neuester Plan
-  const defaultPlanId = useMemo(() => {
-    const finals = plans.filter((p) => p.status === 'FINAL');
-    const ordered = (finals.length > 0 ? finals : plans).slice();
-    return ordered[0]?.id ?? '';
-  }, [plans]);
-
-  const [planId, setPlanId] = useState<string>(defaultPlanId);
+  const [planId, setPlanId] = useState<string>(() => vorauswahl(plans, projection.year));
   const selectedPlan = plans.find((p) => p.id === planId) ?? null;
 
   if (plans.length === 0) return null;
@@ -106,6 +108,13 @@ export function PlanVsProjection({
           </select>
         </div>
       </div>
+
+      {selectedPlan && selectedPlan.year !== projection.year && (
+        <p className="text-sm text-secondary mb-3" role="status">
+          Die Planung gilt für {selectedPlan.year}, die Hochrechnung für {projection.year}. Die
+          Abweichungen vergleichen verschiedene Jahre.
+        </p>
+      )}
 
       {!plan ? (
         <div className="card p-6 text-center text-sm text-disabled">
@@ -232,7 +241,7 @@ function Row({
         )}
       </td>
       <td className="whitespace-nowrap px-4 py-2 text-right font-mono tabular-nums text-xs text-muted">
-        {deltaPct === null ? '—' : `${deltaPct > 0 ? '+' : ''}${deltaPct.toFixed(1)} %`}
+        {deltaPct === null ? '—' : `${deltaPct > 0 ? '+' : ''}${fmtDecimal(deltaPct, 1)} %`}
       </td>
     </tr>
   );

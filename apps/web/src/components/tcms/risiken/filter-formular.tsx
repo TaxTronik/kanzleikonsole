@@ -12,6 +12,7 @@ import {
   SCHADEN_LABEL,
   WAHRSCHEINLICHKEIT_LABEL,
 } from '@taxtronik/tcms-domain';
+import { FilterForm } from '@/components/filter-form';
 import { RISIKO_GRUPPEN, risikoFilterAktiv, type RisikoFilter } from './filter';
 
 export function RisikoFilterFormular({
@@ -32,8 +33,8 @@ export function RisikoFilterFormular({
   zuruecksetzenHref: string;
 }) {
   return (
-    <form
-      method="get"
+    <FilterForm
+      werte={filter}
       action={pfad}
       className="card p-4 mb-4 flex flex-wrap items-end gap-4"
       aria-label="Risiken filtern"
@@ -141,6 +142,6 @@ export function RisikoFilterFormular({
           <Search className="h-4 w-4" aria-hidden="true" /> Anwenden
         </button>
       </div>
-    </form>
+    </FilterForm>
   );
 }

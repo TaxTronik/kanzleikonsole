@@ -52,7 +52,7 @@ function matches(row: Record<string, unknown>, where: Record<string, unknown>): 
 }
 
 function database(rows: Partial<Record<Model, Row[]>>) {
-  const tx = Object.fromEntries(
+  const tx: Record<string, unknown> = Object.fromEntries(
     MODELS.map((model) => [
       model,
       {
@@ -75,6 +75,7 @@ function database(rows: Partial<Record<Model, Row[]>>) {
       },
     ]),
   );
+  tx.riskMarking = { groupBy: vi.fn(async () => []) };
   m.withTenantContext.mockImplementation(
     (_ctx: TenantContext, callback: (tx: unknown) => unknown) => callback(tx),
   );
@@ -153,7 +154,6 @@ const CASES: Array<{
       katalogVersion: 'v1',
       vertraulich: false,
       archivedAt: null,
-      _count: { markings: 0 },
     },
   },
 ];

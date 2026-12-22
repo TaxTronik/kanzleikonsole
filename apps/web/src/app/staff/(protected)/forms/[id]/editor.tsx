@@ -6,6 +6,15 @@ import { Plus, Trash2 } from 'lucide-react';
 import { saveFormTemplateAction } from '../actions';
 import { SortableList, DragHandle } from '@/components/sortable-list';
 import { fmtTimeMedium } from '@/lib/fmt';
+import { Betragsfeld } from '@/components/ui/betragsfeld';
+import { parseOptions } from '@/lib/auswahl-optionen';
+import {
+  grenzart,
+  grenzeAlsText,
+  istZahlenfeld,
+  zahlformat,
+} from '@/server/forms/zahlen-und-grenzen';
+import { callAction } from '@/lib/call-action';
 
 type FieldType =
   | 'TEXT'
@@ -67,25 +76,54 @@ function slugify(s: string): string {
   return slugifyLib(s, { maxLength: 60 });
 }
 
-function parseOptions(text: string): Array<{ value: string; label: string }> {
-  return text
-    .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean)
-    .map((l) => {
-      const idx = l.indexOf('=');
-      if (idx < 0) return { value: l, label: l };
-      return { value: l.slice(0, idx).trim(), label: l.slice(idx + 1).trim() };
-    });
+const ISO_DATUM = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Minimum oder Maximum in der Eingabeart des Feldtyps. */
+function Grenzfeld({
+  id,
+  type,
+  value,
+  onChange,
+}: {
+  id: string;
+  type: FieldType;
+  value: string;
+  onChange: (wert: string) => void;
+}) {
+  if (istZahlenfeld(type)) {
+    return (
+      <Betragsfeld
+        id={id}
+        value={value}
+        regel={zahlformat(type)}
+        {...(type === 'MONEY' ? { einheit: '€' } : {})}
+        onChange={onChange}
+      />
+    );
+  }
+  // Eine unlesbare ältere Angabe bleibt als Text sichtbar, bis sie ersetzt ist.
+  const alsDatum = value === '' || ISO_DATUM.test(value);
+  return (
+    <input
+      id={id}
+      type={alsDatum ? 'date' : 'text'}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      className="input"
+    />
+  );
 }
 
 export function FormEditor({
   templateId,
+  revision,
   initialDescription,
   initialIntroMd,
   initialFields,
 }: {
   templateId: string;
+  /** Stand der geladenen Vorlage (server/actions/form-revision.ts). */
+  revision: string;
   initialDescription: string;
   initialIntroMd: string;
   initialFields: FieldDraft[];
@@ -93,8 +131,16 @@ export function FormEditor({
   const [description, setDescription] = useState(initialDescription);
   const [introMd, setIntroMd] = useState(initialIntroMd);
   const [fields, setFields] = useState<FieldDraft[]>(
-    initialFields.length > 0 ? initialFields : [emptyField()],
+    initialFields.length > 0
+      ? initialFields.map((f) => ({
+          ...f,
+          minValue: grenzeAlsText(f.type, f.minValue),
+          maxValue: grenzeAlsText(f.type, f.maxValue),
+        }))
+      : [emptyField()],
   );
+  // Stand, aus dem die Eingaben stammen: zuerst der geladene, danach der eigene.
+  const [expectedRevision, setExpectedRevision] = useState(revision);
   const [error, setError] = useState<string | null>(null);
   const [savedAt, setSavedAt] = useState<number | null>(null);
   const [isPending, start] = useTransition();
@@ -141,26 +187,31 @@ export function FormEditor({
     }
 
     start(async () => {
-      const r = await saveFormTemplateAction({
-        templateId,
-        description: description.trim() || null,
-        introMd: introMd.trim() || null,
-        fields: cleaned.map((f) => ({
-          key: f.key,
-          label: f.label,
-          type: f.type,
-          required: f.required,
-          helpText: f.helpText.trim() || null,
-          defaultValue: f.defaultValue.trim() || null,
-          minValue: f.minValue.trim() || null,
-          maxValue: f.maxValue.trim() || null,
-          options: f.type === 'SELECT' || f.type === 'MULTISELECT' ? parseOptions(f.options) : null,
-        })),
-      });
+      const r = await callAction(() =>
+        saveFormTemplateAction({
+          templateId,
+          expectedRevision,
+          description: description.trim() || null,
+          introMd: introMd.trim() || null,
+          fields: cleaned.map((f) => ({
+            key: f.key,
+            label: f.label,
+            type: f.type,
+            required: f.required,
+            helpText: f.helpText.trim() || null,
+            defaultValue: f.defaultValue.trim() || null,
+            minValue: f.minValue.trim() || null,
+            maxValue: f.maxValue.trim() || null,
+            options:
+              f.type === 'SELECT' || f.type === 'MULTISELECT' ? parseOptions(f.options) : null,
+          })),
+        }),
+      );
       if (!r.ok) {
         setError(r.error ?? 'Fehler beim Speichern.');
         return;
       }
+      if (r.revision) setExpectedRevision(r.revision);
       setSavedAt(Date.now());
     });
   }
@@ -244,7 +295,11 @@ export function FormEditor({
                       <select
                         id={`form-field-${i}-type`}
                         value={f.type}
-                        onChange={(e) => update(i, { type: e.target.value as FieldType })}
+                        onChange={(e) => {
+                          const type = e.target.value as FieldType;
+                          const passt = grenzart(type) === grenzart(f.type);
+                          update(i, { type, ...(passt ? {} : { minValue: '', maxValue: '' }) });
+                        }}
                         className="input"
                       >
                         {Object.entries(TYPE_LABELS).map(([v, l]) => (
@@ -323,12 +378,11 @@ export function FormEditor({
                         >
                           Min
                         </label>
-                        <input
+                        <Grenzfeld
                           id={`form-field-${i}-min`}
-                          type="text"
+                          type={f.type}
                           value={f.minValue}
-                          onChange={(e) => update(i, { minValue: e.target.value })}
-                          className="input"
+                          onChange={(minValue) => update(i, { minValue })}
                         />
                       </div>
                       <div>
@@ -338,12 +392,11 @@ export function FormEditor({
                         >
                           Max
                         </label>
-                        <input
+                        <Grenzfeld
                           id={`form-field-${i}-max`}
-                          type="text"
+                          type={f.type}
                           value={f.maxValue}
-                          onChange={(e) => update(i, { maxValue: e.target.value })}
-                          className="input"
+                          onChange={(maxValue) => update(i, { maxValue })}
                         />
                       </div>
                     </div>

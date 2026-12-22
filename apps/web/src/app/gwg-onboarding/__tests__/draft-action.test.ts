@@ -146,7 +146,11 @@ describe('saveOnboardingDraftAction', () => {
     m.revalidate.mockResolvedValue(false);
     expect(
       await saveOnboardingDraftAction({ token: 'token-1234567890', revision: 0, payload: PAYLOAD }),
-    ).toEqual({ ok: false, error: 'Einladung ungültig oder nicht mehr verfügbar.' });
+    ).toEqual({
+      ok: false,
+      unavailable: true,
+      error: 'Einladung ungültig oder nicht mehr verfügbar.',
+    });
     expect(m.draftCreateMany).not.toHaveBeenCalled();
   });
 
@@ -160,7 +164,11 @@ describe('saveOnboardingDraftAction', () => {
     });
     expect(
       await saveOnboardingDraftAction({ token: 'token-1234567890', revision: 1, payload: PAYLOAD }),
-    ).toEqual({ ok: false, error: 'Einladung ungültig oder nicht mehr verfügbar.' });
+    ).toEqual({
+      ok: false,
+      unavailable: true,
+      error: 'Einladung ungültig oder nicht mehr verfügbar.',
+    });
     expect(m.withSystemContext).not.toHaveBeenCalled();
   });
 

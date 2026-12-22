@@ -2,9 +2,10 @@
 // Kernfunktion: unabhängig von Modulschaltern immer aktiv.
 
 import type { Prisma } from '@prisma/client';
+import type { TxClient } from '@taxtronik/db';
 import { berlinDayStartUtc } from '@/lib/fmt';
 import { requestErledigt } from '../eintrag';
-import { type FaelligGrenze, type KontrollbuchQuelle, seitenAbfrage, verantwortung } from './typen';
+import { type KontrollbuchQuelle, seitenAbfrage, verantwortung, zaehlwerte } from './typen';
 
 const TAG_MS = 86_400_000;
 
@@ -21,13 +22,6 @@ function berlinTagesbeginn(tag: Date, tage = 0): Date {
   const beginn = berlinDayStartUtc(ymd);
   if (!beginn) throw new Error(`Berliner Tagesbeginn für ${ymd} nicht bestimmbar.`);
   return beginn;
-}
-
-/** „Vor dem Tag“ bzw. „bis einschließlich des Tags“ als Grenze auf den Zeitpunkt. */
-function zeitpunktGrenze(faellig: FaelligGrenze): Prisma.DateTimeNullableFilter {
-  return 'lt' in faellig
-    ? { lt: berlinTagesbeginn(faellig.lt) }
-    : { lt: berlinTagesbeginn(faellig.lte, 1) };
 }
 
 const SELECT = {
@@ -48,23 +42,40 @@ function kontrollhinweis(r: Row, erledigt: boolean): string | null {
   return r.status === 'CLOSED' && !erledigt ? 'Abschlusszeit oder handelnde Person fehlt.' : null;
 }
 
-export const anforderungen: KontrollbuchQuelle<Row, Prisma.RequestWhereInput> = {
+/**
+ * Gibt es Anforderungen mit Abschlusszeit und Person, deren Status nicht
+ * „geschlossen“ ist (Altbestand, Import)? Grund und Wirkung wie bei
+ * `abschlussOhneStatus` der Steuertermine.
+ */
+async function abschlussOhneStatus(tx: TxClient, horizont: Date): Promise<boolean> {
+  const [zeile] = await tx.$queryRaw<Array<{ vorhanden: boolean }>>`
+    SELECT EXISTS (
+      SELECT 1 FROM public."request"
+       WHERE "status" <> 'CLOSED' AND "closed_at" IS NOT NULL
+         AND "closed_by_staff" IS NOT NULL AND "due_at" < ${berlinTagesbeginn(horizont, 1)}
+    ) AS "vorhanden"`;
+  return zeile?.vorhanden ?? true;
+}
+
+export const anforderungen: KontrollbuchQuelle<Row, Prisma.RequestWhereInput, boolean> = {
   rang: 4,
   aktiv: () => true,
-  where(k) {
+  vorab: (tx, k) => abschlussOhneStatus(tx, k.horizont),
+  where(k, mitAbschlussOhneStatus) {
+    const nachHorizont = berlinTagesbeginn(k.horizont, 1);
     const offen: Prisma.RequestWhereInput = {
-      dueAt: zeitpunktGrenze({ lte: k.horizont }),
+      dueAt: { lt: nachHorizont },
       OR: [
-        { status: { not: 'CLOSED' } },
-        { status: 'CLOSED', closedAt: null },
-        { status: 'CLOSED', closedByStaff: null },
+        { closedAt: null },
+        { closedByStaff: null },
+        ...(mitAbschlussOhneStatus ? [{ status: { not: 'CLOSED' as const } }] : []),
       ],
     };
     const erledigt: Prisma.RequestWhereInput = {
       status: 'CLOSED',
       closedAt: { not: null },
       closedByStaff: { not: null },
-      dueAt: { gte: berlinTagesbeginn(k.rueckschau), ...zeitpunktGrenze({ lte: k.horizont }) },
+      dueAt: { gte: berlinTagesbeginn(k.rueckschau), lt: nachHorizont },
     };
     const basis: Prisma.RequestWhereInput = { dueAt: { not: null } };
     const fenster = k.nurOffene ? offen : { OR: [offen, erledigt] };
@@ -86,10 +97,15 @@ export const anforderungen: KontrollbuchQuelle<Row, Prisma.RequestWhereInput> = 
       ),
       select: SELECT,
     }),
-  count: (tx, where, faellig) =>
-    tx.request.count({
-      where: faellig ? { AND: [where, { dueAt: zeitpunktGrenze(faellig) }] } : where,
-    }),
+  count: (tx, where) => tx.request.count({ where }),
+  async zaehleOffene(tx, where, heute) {
+    const gruppen = await tx.request.groupBy({ by: ['dueAt'], where, _count: { _all: true } });
+    return zaehlwerte(
+      gruppen.map((g) => ({ faellig: g.dueAt, anzahl: g._count._all })),
+      heute,
+      { beginn: berlinTagesbeginn(heute), ende: berlinTagesbeginn(heute, 1) },
+    );
+  },
   bezug: (r) => ({ clientId: r.clientId, staffIds: [r.closedByStaff] }),
   toEintrag(r, personen) {
     const verantwortlich = verantwortung(personen, r.clientId);

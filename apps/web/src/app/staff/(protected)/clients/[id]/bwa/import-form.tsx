@@ -4,6 +4,8 @@ import { useState, useTransition, type SubmitEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { Upload } from 'lucide-react';
 import { importAddisonCsvAction, importDatevXlsxAction, type ImportResult } from './actions';
+import { callAction } from '@/lib/call-action';
+import { leseCsvDatei } from '@/lib/csv-text';
 import { MAX_UPLOAD_BYTES_BY_KIND, formatUploadLimit } from '@/lib/upload-limits.mjs';
 
 // F-09: dieselbe Grenze wie die serverseitige Prüfung (binärer FormData-Upload).
@@ -11,6 +13,13 @@ const MAX_XLSX_BYTES = MAX_UPLOAD_BYTES_BY_KIND.bwaXlsx;
 const MAX_XLSX_LABEL = formatUploadLimit(MAX_XLSX_BYTES);
 
 type Source = 'ADDISON' | 'DATEV';
+
+/** Binär als File in FormData statt base64 im Action-Body (F-09). */
+function xlsxUpload(file: File): FormData {
+  const upload = new FormData();
+  upload.set('file', file);
+  return upload;
+}
 
 export function BwaImportForm({ clientId }: { clientId: string }) {
   const router = useRouter();
@@ -43,27 +52,15 @@ export function BwaImportForm({ clientId }: { clientId: string }) {
     }
 
     startTransition(async () => {
-      try {
-        let r: ImportResult;
-        if (source === 'ADDISON') {
-          const text = await file.text();
-          r = await importAddisonCsvAction({
-            clientId,
-            fileName: file.name,
-            csv: text,
-          });
-        } else {
-          // Binär als File in FormData statt base64 im Action-Body (F-09).
-          const upload = new FormData();
-          upload.set('file', file);
-          r = await importDatevXlsxAction({ clientId }, upload);
-        }
-        setResult(r);
-        if (r.error) setError(r.error);
-        else router.refresh();
-      } catch (err) {
-        setError((err as Error).message);
-      }
+      const r = await callAction(async (): Promise<ImportResult> => {
+        if (source === 'DATEV') return importDatevXlsxAction({ clientId }, xlsxUpload(file));
+        const csv = await leseCsvDatei(file);
+        if (!csv.ok) return csv;
+        return importAddisonCsvAction({ clientId, fileName: file.name, csv: csv.text });
+      });
+      setResult(r);
+      if (r.error) setError(r.error);
+      else router.refresh();
     });
   }
 
@@ -115,20 +112,26 @@ export function BwaImportForm({ clientId }: { clientId: string }) {
           unter das Eingabefeld. */}
       <p className="text-xs text-muted">{hint}</p>
 
-      {error && <div className="alert-error-sm">{error}</div>}
-      {result?.ok && (
-        <div className="alert-success-sm">
-          {result.imported} Periode{result.imported === 1 ? '' : 'n'} importiert
-          {result.skipped ? `, ${result.skipped} übersprungen (bereits vorhanden)` : ''}.
+      {error && (
+        <div className="alert-error-sm" role="alert">
+          {error}
         </div>
       )}
-      {result?.warnings && result.warnings.length > 0 && (
-        <div className="rounded-md bg-yellow-50 p-3 text-xs text-yellow-800">
-          {result.warnings.map((w, i) => (
-            <p key={i}>· {w}</p>
-          ))}
-        </div>
-      )}
+      <div role="status" className="space-y-3">
+        {result?.ok && (
+          <div className="alert-success-sm">
+            {result.imported} Periode{result.imported === 1 ? '' : 'n'} importiert
+            {result.skipped ? `, ${result.skipped} übersprungen (bereits vorhanden)` : ''}.
+          </div>
+        )}
+        {result?.warnings && result.warnings.length > 0 && (
+          <div className="rounded-md bg-yellow-50 p-3 text-xs text-yellow-800">
+            {result.warnings.map((w, i) => (
+              <p key={i}>· {w}</p>
+            ))}
+          </div>
+        )}
+      </div>
     </form>
   );
 }

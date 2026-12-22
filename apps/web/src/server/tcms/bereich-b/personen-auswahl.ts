@@ -10,12 +10,8 @@
 // =============================================================================
 
 import type { TxClient } from '@taxtronik/db';
-import { NUR_PERSONAL } from '@taxtronik/db/staff-client-access';
-import { filterStaffAccessClientTx } from '@/server/auth/rbac';
+import { kanzleiPersonenMitZugriffTx } from '../kanzlei-personen';
 import { kontakteDesMandantenTx, type TcmsMandantBezug } from '../personen';
-
-/** Höchstzahl Einträge je Auswahlliste (eine Kanzlei hat nicht mehr Mitarbeitende im Mandat). */
-export const MAX_AUSWAHL = 500;
 
 export interface PersonAuswahl {
   id: string;
@@ -24,29 +20,13 @@ export interface PersonAuswahl {
   funktion: string | null;
 }
 
-/** Aktive Mitarbeitende des Tenants mit Zugriff auf genau diesen Mandanten, nach Name (getrimmt). */
+/** Kanzleipersonen mit Zugriff auf genau diesen Mandanten, nach Name. */
 export async function kanzleiPersonenAuswahlTx(
   tx: TxClient,
   bezug: TcmsMandantBezug,
 ): Promise<PersonAuswahl[]> {
-  // Nie Prüferkonten (NUR_PERSONAL, F6).
-  const staff = await tx.staffUser.findMany({
-    where: { tenantId: bezug.tenantId, active: true, ...NUR_PERSONAL },
-    select: { id: true, fullName: true },
-    orderBy: { fullName: 'asc' },
-    take: MAX_AUSWAHL,
-  });
-  if (staff.length === 0) return [];
-  const erlaubt = await filterStaffAccessClientTx(
-    tx,
-    bezug.tenantId,
-    staff.map((s) => s.id),
-    bezug.mandantId,
-  );
-  return staff
-    .filter((s) => erlaubt.has(s.id) && s.fullName.trim() !== '')
-    .map((s) => ({ id: s.id, name: s.fullName.trim(), funktion: null }))
-    .sort((a, b) => a.name.localeCompare(b.name, 'de'));
+  const personen = await kanzleiPersonenMitZugriffTx(tx, bezug);
+  return personen.map((p) => ({ ...p, funktion: null }));
 }
 
 /**

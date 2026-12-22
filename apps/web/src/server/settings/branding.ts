@@ -7,13 +7,13 @@
 // =============================================================================
 
 import type { TxClient } from '@taxtronik/db';
-import type { TenantContext } from '@taxtronik/db';
-import { withTenantContext } from '@taxtronik/db';
+import { withTenantContext, type TenantContext } from '@taxtronik/db';
 import { readTenantSettingValue, writeTenantSettingValue } from '@taxtronik/db/tenant-settings';
 import { prismaOwner } from '@/server/db/prisma-owner';
 import {
   invalidateBrandingCache,
   readBrandingSourceTx,
+  readStoredBrandingSourceTx,
   readLayoutSettingsSource,
   SETTING_KEY_BRANDING,
   type BrandingSource,
@@ -71,6 +71,18 @@ export async function readBrandingTx(tx: TxClient, tenantId: string): Promise<Br
 }
 
 /**
+ * Gespeicherter Stand ohne Prozess-Cache, für das Bearbeiten: Der Cache kann bis
+ * zum TTL noch den Stand vor einer Änderung aus einem anderen Prozess liefern.
+ */
+export async function readStoredBrandingTx(tx: TxClient, tenantId: string): Promise<BrandingInfo> {
+  return brandingFromSource(await readStoredBrandingSourceTx(tx, tenantId));
+}
+
+export async function readStoredBranding(ctx: TenantContext): Promise<BrandingInfo> {
+  return withTenantContext(ctx, (tx) => readStoredBrandingTx(tx, ctx.tenantId));
+}
+
+/**
  * Public-safe Reader: resolved den Tenant über den Slug. Wird auf Login-Seiten
  * verwendet, bevor eine Session existiert (Staff- und Portal-Login zeigen das
  * Kanzlei-Branding).
@@ -88,11 +100,6 @@ export async function readBrandingForSlug(slug: string): Promise<BrandingInfo> {
   if (!tenant) return DEFAULT_BRANDING;
   const value = await readTenantSettingValue(prismaOwner, tenant.id, KEY_BRANDING);
   return brandingFromSource({ stored: value, tenantName: tenant.name });
-}
-
-export async function writeBranding(ctx: TenantContext, info: BrandingInfo): Promise<void> {
-  await withTenantContext(ctx, (tx) => writeBrandingTx(tx, ctx, info));
-  invalidateBrandingCache(ctx.tenantId);
 }
 
 /**

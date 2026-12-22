@@ -7,6 +7,7 @@ import { ModulesForm } from '../modules-form';
 import { ClientLayoutForm } from '../client-layout-form';
 import { AccessPolicyForm } from '../access-policy-form';
 import { SectionCard } from '../section-card';
+import { formRevision } from '@/server/actions/form-revision';
 
 export default async function ModulesSettingsPage() {
   const session = await requireStaffPage({ admin: true });
@@ -25,7 +26,7 @@ export default async function ModulesSettingsPage() {
         title="Module"
         description={`Welche Bereiche der App nutzt ${instanzName}? Deaktivierte Module verschwinden aus der Seitenleiste und sind für Mitarbeiter und Mandanten unsichtbar.`}
       >
-        <ModulesForm initial={modules} />
+        <ModulesForm initial={modules} revision={formRevision(modules)} />
       </SectionCard>
 
       <SectionCard
@@ -39,7 +40,7 @@ export default async function ModulesSettingsPage() {
         title="Mandanten-Cockpit Layout"
         description="Position und Größe der Karten im Mandanten-Cockpit ändern — über beschriftete Eingabefelder oder durch Ziehen. Die Anordnung gilt für alle Mitarbeitenden."
       >
-        <ClientLayoutForm initial={layout} />
+        <ClientLayoutForm initial={layout} revision={formRevision(layout)} />
       </SectionCard>
     </div>
   );

@@ -24,4 +24,24 @@ sed \
 chown 1000:1000 /run/seaweedfs/s3.json
 chmod 0400 /run/seaweedfs/s3.json
 
+# Zweite Sperre hinter der Loopback-Bindung (docker-compose.yml): Filer und
+# Volume-Server verlangen signierte Anfragen. Alle Teile laufen in diesem einen
+# Prozess, deshalb genügen Schlüssel, die nur bis zum nächsten Start gelten und
+# nirgends gespeichert werden. Der Master kennt keine solche Prüfung.
+zufallsschluessel() {
+  head -c 32 /dev/urandom | od -An -v -tx1 | tr -d ' \n'
+}
+WEED_JWT_SIGNING_KEY="$(zufallsschluessel)"
+WEED_JWT_FILER_SIGNING_KEY="$(zufallsschluessel)"
+WEED_JWT_FILER_SIGNING_READ_KEY="$(zufallsschluessel)"
+for schluessel in "$WEED_JWT_SIGNING_KEY" "$WEED_JWT_FILER_SIGNING_KEY" "$WEED_JWT_FILER_SIGNING_READ_KEY"; do
+  if [ "${#schluessel}" -ne 64 ]; then
+    echo "FATAL: SeaweedFS-Schluessel konnten nicht erzeugt werden." >&2
+    exit 1
+  fi
+done
+export WEED_JWT_SIGNING_KEY
+export WEED_JWT_FILER_SIGNING_KEY
+export WEED_JWT_FILER_SIGNING_READ_KEY
+
 exec /entrypoint.sh "$@"

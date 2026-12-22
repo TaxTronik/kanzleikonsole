@@ -8,7 +8,6 @@ import {
   INBOX_MAX_ATTACHMENTS,
   INBOX_MAX_OPEN_BATCHES,
   INBOX_MAX_TOTAL_BYTES,
-  inboxBatchExpiresAt,
   type InboxTopic,
 } from './constants';
 import { resolveInboxNotificationRecipientsTx } from './routing';
@@ -48,6 +47,14 @@ function manifestHash(attachments: readonly ConsumableAttachment[]): Buffer {
   return createHash('sha256').update(canonical, 'utf8').digest();
 }
 
+/** Verworfen, ersetzt oder abgelaufen. Die Portalseite überträgt bei CONFLICT neu. */
+function batchUnavailable(): ActionError {
+  return new ActionError(
+    'Der Upload ist abgelaufen oder wurde ersetzt. Beim erneuten Senden werden die Dateien neu übertragen.',
+    'CONFLICT',
+  );
+}
+
 async function consumeUploadBatchTx(
   tx: TxClient,
   actor: PortalInboxActor,
@@ -69,7 +76,7 @@ async function consumeUploadBatchTx(
        AND "created_by_contact_id" = ${actor.contactId}::uuid
      FOR UPDATE
   `;
-  if (!locked[0]) throw new ActionError('Uploadentwurf nicht verfügbar.');
+  if (!locked[0]) throw batchUnavailable();
 
   const batch = await tx.portalInboxUploadBatch.findFirst({
     where: {
@@ -100,7 +107,7 @@ async function consumeUploadBatchTx(
       },
     },
   });
-  if (!batch) throw new ActionError('Uploadentwurf nicht verfügbar oder abgelaufen.');
+  if (!batch) throw batchUnavailable();
   if (batch.attachments.length > INBOX_MAX_ATTACHMENTS) {
     throw new ActionError('Der Uploadentwurf überschreitet die Dateigrenze.');
   }
@@ -262,6 +269,33 @@ async function lockClientMutationTx(
   `;
 }
 
+/**
+ * Macht bei erreichtem Limit Platz für den neuen Entwurf. Nach dem Neuladen
+ * kennt die Seite ihren Entwurf nicht mehr; drei verlassene sperrten Anlagen
+ * sonst bis zum Ablauf. Verworfen wird der älteste ohne laufenden Upload.
+ */
+async function discardAbandonedBatchTx(tx: TxClient, actor: PortalInboxActor) {
+  const open = await tx.portalInboxUploadBatch.findMany({
+    where: {
+      tenantId: actor.tenantId,
+      clientId: actor.clientId,
+      createdByContactId: actor.contactId,
+      status: 'OPEN',
+      expiresAt: { gt: new Date() },
+    },
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    select: { id: true, attachments: { where: { scanStatus: 'PENDING' }, select: { id: true } } },
+  });
+  if (open.length < INBOX_MAX_OPEN_BATCHES) return [];
+  const abandoned = open.find((batch) => batch.attachments.length === 0);
+  if (!abandoned) {
+    throw new ActionError(
+      'Es sind bereits drei Uploads offen. Nicht abgesendete Uploads verfallen nach 24 Stunden.',
+    );
+  }
+  return (await discardPortalInboxUploadBatchTx(tx, actor, abandoned.id)).attachments;
+}
+
 export async function createPortalInboxUploadBatchTx(
   tx: TxClient,
   actor: PortalInboxActor,
@@ -273,18 +307,7 @@ export async function createPortalInboxUploadBatchTx(
       hashtextextended(${'portal-inbox-open-batches:' + actor.contactId}, 0)
     )
   `;
-  const openCount = await tx.portalInboxUploadBatch.count({
-    where: {
-      tenantId: actor.tenantId,
-      clientId: actor.clientId,
-      createdByContactId: actor.contactId,
-      status: 'OPEN',
-      expiresAt: { gt: new Date() },
-    },
-  });
-  if (openCount >= INBOX_MAX_OPEN_BATCHES) {
-    throw new ActionError('Es sind bereits drei offene Uploadentwürfe vorhanden.');
-  }
+  const discardedAttachments = await discardAbandonedBatchTx(tx, actor);
 
   const targetThreadId = input.targetThreadId ?? null;
   if (input.purpose === 'NEW_THREAD' && targetThreadId) {
@@ -311,7 +334,8 @@ export async function createPortalInboxUploadBatchTx(
       createdByContactId: actor.contactId,
       purpose: input.purpose,
       targetThreadId,
-      expiresAt: inboxBatchExpiresAt(),
+      // Die Frist (24 h) setzt die Datenbank ab Transaktionsbeginn. Eine in der
+      // App berechnete läge immer etwas später und scheiterte am Trigger.
     },
     select: { id: true, expiresAt: true },
   });
@@ -324,7 +348,7 @@ export async function createPortalInboxUploadBatchTx(
     resourceId: batch.id,
     after: { purpose: input.purpose, targetThreadId },
   });
-  return batch;
+  return { ...batch, discardedAttachments };
 }
 
 export async function discardPortalInboxUploadBatchTx(
@@ -333,6 +357,9 @@ export async function discardPortalInboxUploadBatchTx(
   batchId: string,
 ) {
   await assertActivePortalInboxIdentityTx(tx, { ...actor, requireUpload: true });
+  // Unter RLS liefert FOR UPDATE nur Zeilen, die der Kontakt noch ändern darf,
+  // hier also nur offene Entwürfe. Kein Treffer heißt deshalb „nicht mehr offen
+  // oder nicht vorhanden“; was davon gilt, entscheidet erst das Lesen danach.
   const locked = await tx.$queryRaw<Array<{ id: string }>>`
     SELECT "id"
       FROM "portal_inbox_upload_batch"
@@ -342,7 +369,6 @@ export async function discardPortalInboxUploadBatchTx(
        AND "created_by_contact_id" = ${actor.contactId}::uuid
      FOR UPDATE
   `;
-  if (!locked[0]) throw new ActionError('Uploadentwurf nicht verfügbar.');
   const batch = await tx.portalInboxUploadBatch.findFirst({
     where: {
       id: batchId,
@@ -367,8 +393,13 @@ export async function discardPortalInboxUploadBatchTx(
     },
   });
   if (!batch) throw new ActionError('Uploadentwurf nicht verfügbar.');
-  if (batch.status === 'DISCARDED') return { discarded: false, attachments: [] };
-  if (batch.status !== 'OPEN') throw new ActionError('Der Uploadentwurf wurde bereits verwendet.');
+  // Schon verworfen (Wiederholung) oder abgelaufen: Es bleibt nichts zu tun.
+  if (batch.status === 'DISCARDED' || batch.status === 'EXPIRED') {
+    return { discarded: false, attachments: [] };
+  }
+  if (batch.status !== 'OPEN' || !locked[0]) {
+    throw new ActionError('Der Uploadentwurf wurde bereits verwendet.');
+  }
   if (batch.attachments.some((attachment) => attachment.scanStatus === 'PENDING')) {
     throw new ActionError('Ein Upload wird noch abgeschlossen. Bitte versuchen Sie es erneut.');
   }
@@ -501,15 +532,17 @@ export async function addPortalInboxMessageTx(
     return { threadId: existing.threadId, messageId: existing.id, idempotent: true };
   }
 
-  const locked = await tx.$queryRaw<Array<{ id: string }>>`
-    SELECT "id"
-      FROM "portal_inbox_thread"
-     WHERE "id" = ${input.threadId}::uuid
-       AND "tenant_id" = ${actor.tenantId}::uuid
-       AND "client_id" = ${actor.clientId}::uuid
-     FOR UPDATE
+  // Portal-Kontakte haben auf Verläufe bewusst keine UPDATE-Policy; ein eigenes
+  // SELECT … FOR UPDATE fände deshalb unter RLS nie eine Zeile. Die Funktion
+  // sperrt nur die eine Zeile des eigenen Mandanten, gegen die Kanzleiwege.
+  const [lock] = await tx.$queryRaw<Array<{ found: boolean }>>`
+    SELECT app.portal_inbox_lock_contact_thread(
+      ${actor.tenantId}::uuid,
+      ${actor.clientId}::uuid,
+      ${input.threadId}::uuid
+    ) AS found
   `;
-  if (!locked[0]) throw new ActionError('Verlauf nicht gefunden.');
+  if (!lock?.found) throw new ActionError('Verlauf nicht gefunden.');
   const thread = await tx.portalInboxThread.findFirst({
     where: {
       id: input.threadId,

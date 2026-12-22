@@ -3,19 +3,30 @@ import { ArrowLeft } from 'lucide-react';
 import { requireStaffPage } from '@/server/auth/staff-page';
 
 import { withTenantContext } from '@taxtronik/db';
+import { countsBy, idsOf } from '@/server/db/counts-by';
+import { formRevision } from '@/server/actions/form-revision';
+import { documentTypeState } from '@/server/actions/record-states';
 import { DocumentTypeEditor } from './editor';
 
 export default async function DocumentTypesPage() {
   const session = await requireStaffPage({ admin: true });
   const { tenantId, staffId } = session.user;
 
-  const types = await withTenantContext({ tenantId, actorId: staffId, actorType: 'STAFF' }, (tx) =>
-    tx.documentType.findMany({
-      orderBy: [{ builtin: 'desc' }, { sortOrder: 'asc' }, { name: 'asc' }],
+  const { types, documentCount } = await withTenantContext(
+    { tenantId, actorId: staffId, actorType: 'STAFF' },
+    async (tx) => {
+      const types = await tx.documentType.findMany({
+        orderBy: [{ builtin: 'desc' }, { sortOrder: 'asc' }, { name: 'asc' }],
+      });
       // Nur aktive Dokumente zählen — soft-gelöschte sind aus Sicht der
       // Verwaltung „weg" (Aufbewahrung läuft im Object-Store separat).
-      include: { _count: { select: { documents: { where: { deletedAt: null } } } } },
-    }),
+      const documents = await tx.document.groupBy({
+        by: ['documentTypeId'],
+        where: { documentTypeId: { in: idsOf(types) }, deletedAt: null },
+        _count: { _all: true },
+      });
+      return { types, documentCount: countsBy(documents, 'documentTypeId') };
+    },
   );
 
   return (
@@ -43,7 +54,8 @@ export default async function DocumentTypesPage() {
           retentionYears: t.retentionYears,
           builtin: t.builtin,
           active: t.active,
-          docCount: t._count.documents,
+          docCount: documentCount(t.id),
+          revision: formRevision(documentTypeState(t)),
         }))}
       />
     </div>

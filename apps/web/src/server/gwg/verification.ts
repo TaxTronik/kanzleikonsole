@@ -1,4 +1,4 @@
-import { berlinCalendarDate } from '@taxtronik/tax';
+import { berlinCalendarDate, startOfUtcDay } from '@taxtronik/tax';
 
 export interface VerificationDocument {
   gwgCheckId: string;
@@ -66,10 +66,6 @@ export interface GwgDecisionGateSnapshot extends GwgVerificationSnapshot {
   riskScore: number | null;
   riskLevel: string | null;
   riskAnswers: unknown;
-}
-
-function startOfUtcDay(value: Date): number {
-  return Date.UTC(value.getUTCFullYear(), value.getUTCMonth(), value.getUTCDate());
 }
 
 function hasAttachedEvidence(doc: VerificationDocument, clientId: string): boolean {
@@ -141,7 +137,7 @@ function personalIdSets(
         Boolean(entry.issuedBy?.trim()) &&
         entry.issueDate !== null &&
         entry.expiryDate !== null &&
-        startOfUtcDay(entry.expiryDate) >= today &&
+        startOfUtcDay(entry.expiryDate).getTime() >= today &&
         hasAttachedEvidence(entry, clientId),
     );
     if (

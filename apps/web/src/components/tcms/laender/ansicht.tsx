@@ -25,17 +25,19 @@ import type { TcmsNamen } from '@/server/tcms/namen';
 import { DetailBereich, SperrHinweis } from '../bereich-b/detail';
 import { isoDatumText, isoZeitText } from '../format';
 import { SchwellenAnzeige } from '../visual';
-import { lagerArt, profilP9, REG_BADGE, REG_LABEL, REG_LANG, standUnterschiede } from './anzeige';
+import {
+  lagerArt,
+  profilP9,
+  REG_BADGE,
+  REG_LABEL,
+  REG_LANG,
+  SCHWELLE_BADGE,
+  standUnterschiede,
+} from './anzeige';
 import { TcmsText } from '@/components/tcms/text';
 
 type Land = KontextAntwort['laender'][number];
 type Feststellung = Laender['feststellungen'][number]['eintraege'][number];
-
-const SCHWELLE_BADGE = {
-  UEBERSCHRITTEN: 'badge-red',
-  WARNUNG: 'badge-yellow',
-  UNTERSCHRITTEN: 'badge-green',
-} as const;
 
 const prozent = (anteil: number) => `${Math.round(Math.max(0, anteil) * 100)} %`;
 

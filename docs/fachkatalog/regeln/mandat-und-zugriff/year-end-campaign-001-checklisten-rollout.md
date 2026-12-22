@@ -44,6 +44,8 @@ code_refs:
   - packages/db/prisma/migrations/20260831280000_form_submission_revisions/migration.sql
   - packages/db/prisma/migrations/20260831300000_form_revision_source_guard/migration.sql
   - packages/db/prisma/migrations/20261007160100_form_submission_answer_progress/migration.sql
+  - packages/db/prisma/migrations/20261222129000_form_revision_unversioned_source/migration.sql
+  - apps/web/src/server/documents/storage-binding.ts
 test_refs:
   - apps/web/src/server/forms/__tests__/schema-snapshot.test.ts
   - apps/web/src/server/workflows/__tests__/dashboard-policy.test.ts
@@ -51,10 +53,13 @@ test_refs:
   - apps/web/src/server/forms/__tests__/revision-download.test.ts
   - apps/web/src/app/portal/(protected)/forms/[id]/__tests__/actions.test.ts
   - apps/web/src/server/forms/__tests__/answer-progress.test.ts
+  - apps/web/src/lib/__tests__/fmt.test.ts
   - apps/web/src/server/workflows/__tests__/year-end-overview.test.ts
   - apps/web/src/server/workflows/__tests__/year-end-rollout.test.ts
   - apps/web/src/server/workflows/__tests__/year-end-db.test.ts
+  - apps/web/src/server/forms/__tests__/formular-zuweisung-db.test.ts
   - packages/db/src/__tests__/workflow-expansion.test.ts
+  - apps/web/src/app/staff/(protected)/year-end/__tests__/jahresvorgabe.test.tsx
 feature_refs:
   - docs/development/module/workflow-expansion.md
 related_rules:
@@ -89,9 +94,11 @@ Die Übersicht unterscheidet noch nicht begonnen, in Bearbeitung, Rückfrage mit
 
 Eine aktuell berechtigte Kanzleiperson kann einen eingereichten, nicht abgebrochenen Kampagnenvorgang mit ausdrücklicher mandantensichtbarer Rückfrage erneut freigeben. Vor der Freigabe sichert dieselbe Transaktion unveränderlich die ursprüngliche Fragenfassung, Antworten, Abgabezeit, Kontakt-ID und die zum Abgabezeitpunkt letzte aufgezeichnete saubere Dateiversion je Dateifeld. Ist ein solcher Quellstand nicht eindeutig verfügbar oder fehlt der historische Schema-Snapshot, scheitert die Rückgabe vollständig; die aktuelle Vorlage wird nie als frühere Abgabe ausgegeben. Die Transaktion setzt erst danach den vorhandenen Formularstatus auf DRAFT und die Anforderung auf IN_PROGRESS. Die letzte Abgabezeit bleibt erkennbar, die Kanzleiprüfung wird zurückgesetzt, und die Rückfrage wird als öffentliche RequestResponse gespeichert. Interne Reviewnotizen werden nicht veröffentlicht. Korrekturen bearbeiten den aktuellen Antwortstand, während die vor jeder Rückfrage gesicherte Einreichung in Staff und Portal getrennt einsehbar bleibt. Die Darstellung „Rückfrage“ wird aus DRAFT mit vorhandener früherer Abgabe abgeleitet. Steuerliche Fristen und andere Workflow-Erledigungen werden nicht geändert.
 
-Historische Dateiverweise binden DocumentVersion-ID, Storage-Version und Hash; spätere Uploads ersetzen diese Quellen nicht. Der historische Download verwendet den eingefrorenen Dateinamen, prüft aktuelle Formular-/Mandantenrechte und Freigabe vor und nach dem Storagezugriff und verweigert inzwischen gelöschte oder quarantänisierte Quellen. Ein Entfernen nach Rückfrage löst nur die aktuelle Antwortreferenz. Ersatzdateien werden nach ausdrücklichem Lösen als neue Version desselben gebundenen Dokuments angefügt. Diese Semantik erhält die alten Bytes und vermeidet einen Konflikt mit der eindeutigen Feldbindung. Die gebundene Version darf auch durch allgemeines Retagging nicht auf andere Bytes umgebogen werden; eine solche Änderung scheitert kontrolliert.
+Historische Dateiverweise binden DocumentVersion-ID und Hash, dazu die Storage-Version, wenn der Speicher eine vergibt. Dateien der Schutzstufe Ohne liegen im nicht versionierten Bucket `general` und haben keine; ihr Schlüssel wird nur einmal beschrieben, und jeder Abruf prüft Größe und Hash. Eine geschützte Fassung ohne Storage-Version bleibt gesperrt. Spätere Uploads ersetzen diese Quellen nicht. Der historische Download verwendet den eingefrorenen Dateinamen, prüft aktuelle Formular-/Mandantenrechte und Freigabe vor und nach dem Storagezugriff und verweigert inzwischen gelöschte oder quarantänisierte Quellen. Ein Entfernen nach Rückfrage löst nur die aktuelle Antwortreferenz. Ersatzdateien werden nach ausdrücklichem Lösen als neue Version desselben gebundenen Dokuments angefügt. Diese Semantik erhält die alten Bytes und vermeidet einen Konflikt mit der eindeutigen Feldbindung. Die gebundene Version darf auch durch allgemeines Retagging nicht auf andere Bytes umgebogen werden; eine solche Änderung scheitert kontrolliert. Eine Höherstufung des Dokuments sichert auch die gebundene Version: Sie zeigt danach auf eine geschützte Kopie mit gleichem Hash und gleicher Größe (DOC-VERSION-IMMUTABILITY-001).
 
 Bereitstellung erfolgt im Portal ohne gesonderten Massen-E-Mail-Versand. Bestehende Anforderungsreminder folgen dem internen Zieltermin. Es erfolgt keine steuerrechtliche Fristberechnung und keine automatische Kanzleiprüfung. Kampagnen sind nach Anlage unveränderlich; Korrekturen benötigen eine neue Kampagne.
+
+Trägt der eingefrorene Formularstand unlesbare oder vertauschte Mindest- und Höchstwerte, könnte kein Mandant das Feld ausfüllen. Anlage und Verteilung lehnen einen solchen Stand mit dem Namen des Feldes ab (FORM-SCHEMA-SNAPSHOT-001). Bei einer schon angelegten Kampagne sind die Vorlage zu korrigieren und die Kampagne neu anzulegen.
 
 ## Ausnahmen und Grenzfälle
 

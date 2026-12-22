@@ -44,8 +44,3 @@ export async function ensureBackupLocalPathForKey(key: string): Promise<string> 
   await mkdir(dirname(target), { recursive: true, mode: 0o700 });
   return target;
 }
-
-export function backupDownloadFilename(key: string): string {
-  const leaf = key.replace(/\\/g, '/').split('/').filter(Boolean).pop();
-  return leaf || 'taxtronik-backup.dump';
-}

@@ -23,11 +23,14 @@ import {
   aggregateN8nOutboxTx,
   checkPlannedN8nRoute,
   legacyN8nTargetUrl,
+  markN8nOutboxUnroutedTx,
+  N8N_ROUTE_CHANGE_REASONS,
   n8nDeliveryJob,
   n8nLegacyOutboxJob,
   n8nRoutingState,
   readN8nDeliveryConfig,
   resolveN8nSigningSecret,
+  type N8nDeliverQueueJob,
   type N8nRoutingState,
   type N8nSecretFieldReader,
 } from '@taxtronik/n8n-shared/outbox-enqueue';
@@ -40,7 +43,10 @@ import { prismaOwner } from '../prisma-owner';
 // an das zufällige Token gebunden.
 const DELIVERY_LEASE_MS = 2 * 60_000;
 
-/** Only a short diagnostic is persisted; never buffer a complete webhook error body. */
+/**
+ * Only a short diagnostic is persisted; never buffer a complete webhook error
+ * body. PostgreSQL text cannot hold NUL characters.
+ */
 export async function readErrorPrefix(response: Response): Promise<string> {
   if (!response.body) return '';
   const reader = response.body.getReader();
@@ -54,7 +60,7 @@ export async function readErrorPrefix(response: Response): Promise<string> {
       prefix.set(value.subarray(0, count), size);
       size += count;
     }
-    return new TextDecoder().decode(prefix.subarray(0, size)).slice(0, 200);
+    return new TextDecoder().decode(prefix.subarray(0, size)).replaceAll('\0', '').slice(0, 200);
   } finally {
     await reader.cancel().catch(() => undefined);
     reader.releaseLock();
@@ -170,6 +176,8 @@ async function markDeliveryTerminal(
   leaseToken: string,
   status: 'DELIVERED' | 'FAILED' | 'SKIPPED',
   data: { httpStatus?: number | null; latencyMs?: number | null; lastError?: string | null } = {},
+  /** Ohne verbliebenes Ziel bleibt das Ereignis als UNROUTED zuordenbar. */
+  keepAssignable = false,
 ): Promise<boolean> {
   return prismaOwner.$transaction(async (tx) => {
     const updated = await tx.n8nDelivery.updateMany({
@@ -186,6 +194,13 @@ async function markDeliveryTerminal(
     });
     if (updated.count === 0) return false;
     await aggregateN8nOutboxTx(tx, outboxId);
+    if (keepAssignable) {
+      await markN8nOutboxUnroutedTx(tx, {
+        outboxId,
+        cancelledIds: [deliveryId],
+        reason: data.lastError ?? N8N_ROUTE_CHANGE_REASONS.explicitRouteChanged,
+      });
+    }
     return true;
   });
 }
@@ -367,6 +382,12 @@ async function readDelivery(deliveryId: string) {
   });
 }
 
+/** Die geplante Route entfiel oder änderte sich; die Integration selbst läuft weiter. */
+const ROUTE_WITHDRAWN: ReadonlySet<string> = new Set([
+  N8N_ROUTE_CHANGE_REASONS.explicitRouteChanged,
+  N8N_ROUTE_CHANGE_REASONS.connectionReplaced,
+]);
+
 async function deliver(deliveryId: string, leaseToken: string): Promise<void> {
   const delivery = await readDelivery(deliveryId);
   if (!delivery) {
@@ -385,13 +406,6 @@ async function deliver(deliveryId: string, leaseToken: string): Promise<void> {
     });
     return;
   }
-  if (delivery.endpoint && !delivery.endpoint.enabled) {
-    await markDeliveryTerminal(delivery.id, outbox.id, leaseToken, 'SKIPPED', {
-      lastError: 'n8n-Endpoint wurde deaktiviert',
-    });
-    return;
-  }
-
   const state = await resolveSigningState(outbox.tenantId);
   // Dieselbe Snapshot-Prüfung wie die Retry-Action (R-01): Zielauswahl über
   // plannedN8nTarget, also auch für Routen im testMode.
@@ -405,9 +419,16 @@ async function deliver(deliveryId: string, leaseToken: string): Promise<void> {
     state,
   );
   if (!target.ok) {
-    await markDeliveryTerminal(delivery.id, outbox.id, leaseToken, 'SKIPPED', {
-      lastError: target.reason,
-    });
+    await markDeliveryTerminal(
+      delivery.id,
+      outbox.id,
+      leaseToken,
+      'SKIPPED',
+      { lastError: target.reason },
+      // Wie beim Ändern der Route in den Einstellungen. Außerhalb des expliziten
+      // Routings gibt es nichts, dem das Ereignis zuzuordnen wäre.
+      state.routingMode === 'EXPLICIT' && ROUTE_WITHDRAWN.has(target.reason),
+    );
     return;
   }
 
@@ -499,6 +520,40 @@ export const n8nDeliverWorker = createWorker<N8nDeliverJob>(
   { connection, concurrency: 4 },
 );
 
+/**
+ * Zustellungen und Alt-Ereignisse, für die schon ein Job läuft oder wartet,
+ * unter welcher Kennung auch immer. Ein zweiter Job würde ihren Backoff
+ * übergehen.
+ */
+async function waitingJobTargets(): Promise<ReadonlySet<string>> {
+  // R-01: die langlebige Producer-Queue des Workers statt einer je Lauf neu
+  // erzeugten und wieder geschlossenen Queue-Instanz.
+  const jobs = await queues.n8nDeliver.getJobs(['active', 'waiting', 'delayed', 'paused']);
+  const targets = new Set<string>();
+  for (const { data } of jobs) {
+    const target = deliveryIdFrom(data) ?? data.outboxId;
+    if (target) targets.add(target);
+  }
+  return targets;
+}
+
+/**
+ * Reiht unter der ursprünglichen Kennung ein. Bewahrt BullMQ darunter noch den
+ * beendeten Job auf (gescheitert bis zu sieben Tage), nähme es dort nichts an;
+ * dann gilt die Kennung des Reconcile-Fensters, ebenso nach abgelaufenem Lease.
+ */
+async function requeue(
+  jobFor: (variant: { kind: 'initial' } | { kind: 'recovery'; now: Date }) => N8nDeliverQueueJob,
+  now: Date,
+  leaseExpired = false,
+): Promise<void> {
+  const queue = queues.n8nDeliver;
+  const initial = jobFor({ kind: 'initial' });
+  const blocked = leaseExpired || (await queue.getJob(initial.opts.jobId)) !== undefined;
+  const job = blocked ? jobFor({ kind: 'recovery', now }) : initial;
+  await queue.add(job.name, job.data, job.opts);
+}
+
 // Findet Deliveries, die zwischen DB-Commit und BullMQ-Add liegen geblieben
 // sind oder deren Worker nach dem DB-Claim abgestürzt ist.
 export const n8nOutboxReconcileWorker = createWorker(
@@ -535,29 +590,21 @@ export const n8nOutboxReconcileWorker = createWorker(
     ]);
     if (stuckDeliveries.length === 0 && legacyOutboxes.length === 0) return;
 
-    // R-01: die langlebige Producer-Queue des Workers statt einer je Lauf neu
-    // erzeugten und wieder geschlossenen Queue-Instanz.
-    const queue = queues.n8nDeliver;
-    for (const row of stuckDeliveries) {
-      // PENDING behält den deduplizierenden Key (und damit seinen BullMQ-
-      // Backoff); ein abgelaufener PROCESSING-Lease erhält einen Fenster-Key.
-      const job = n8nDeliveryJob(
-        row.id,
-        row.status === 'PROCESSING' ? { kind: 'recovery', now } : { kind: 'initial' },
-      );
-      await queue.add(job.name, job.data, job.opts);
+    const waiting = await waitingJobTargets();
+    let deliveriesRequeued = 0;
+    for (const { id, status } of stuckDeliveries) {
+      if (status === 'PENDING' && waiting.has(id)) continue;
+      await requeue((variant) => n8nDeliveryJob(id, variant), now, status === 'PROCESSING');
+      deliveriesRequeued += 1;
     }
-    for (const row of legacyOutboxes) {
-      const job = n8nLegacyOutboxJob(row.id);
-      await queue.add(job.name, job.data, job.opts);
+    let legacyOutboxesRequeued = 0;
+    for (const { id } of legacyOutboxes) {
+      if (waiting.has(id)) continue;
+      await requeue((variant) => n8nLegacyOutboxJob(id, variant), now);
+      legacyOutboxesRequeued += 1;
     }
-    log.info(
-      {
-        deliveriesRequeued: stuckDeliveries.length,
-        legacyOutboxesRequeued: legacyOutboxes.length,
-      },
-      'n8n-delivery: reconciliation',
-    );
+    if (deliveriesRequeued === 0 && legacyOutboxesRequeued === 0) return;
+    log.info({ deliveriesRequeued, legacyOutboxesRequeued }, 'n8n-delivery: reconciliation');
   },
   { connection },
 );

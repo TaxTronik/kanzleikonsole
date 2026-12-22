@@ -8,7 +8,7 @@
 // Quellen / Stand 2026:
 //   - KSt: 15 %  (§ 23 KStG) + 5,5 % SolZ darauf
 //   - GewSt: Steuermesszahl 3,5 %, kommunaler Hebesatz konfigurierbar
-//            (UI-Vorbelegung 400 %, kommunal zu prüfen); Freibetrag 24.500 €
+//            (Pflichteingabe, keine Vorbelegung); Freibetrag 24.500 €
 //            nur für natürliche Personen/Personengesellschaften.
 //   - USt-Zahllast: Erlöse * 19 % - Vorsteuer (vereinfacht)
 //   - ESt: progressiv, vereinfachte Approximation für Einkommen aus Gewerbebetrieb

@@ -184,6 +184,7 @@ async function seedFixture(
         immutable: true,
         scanStatus: 'CLEAN',
         scanCompletedAt: new Date(),
+        mimeType: 'application/pdf',
         createdById: staffId,
       },
     });

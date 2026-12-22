@@ -255,9 +255,26 @@ describe('GET /api/staff/invoices/[id]/zugferd – geprüfte Bytes ohne Pufferko
     m.ensureZugferdArchive.mockResolvedValue(archived());
     stored(ARCHIVED, ARCHIVED.length + 1);
 
-    await expect(request()).rejects.toMatchObject({
-      name: 'StoredObjectError',
-      reason: 'LENGTH_MISMATCH',
+    const response = await request();
+    expect(response.status).toBe(502);
+    await expect(response.json()).resolves.toEqual({
+      error: 'storage_integrity',
+      message:
+        'Die gespeicherte Datei weicht von der hinterlegten Fassung ab und wird nicht ausgeliefert.',
+    });
+  });
+
+  it('meldet einen gestörten Speicher mit 503 statt eines ungefangenen Fehlers', async () => {
+    m.ensureZugferdArchive.mockResolvedValue(archived());
+    m.send.mockRejectedValueOnce(new Error('connect ECONNREFUSED'));
+
+    const response = await request();
+
+    expect(response.status).toBe(503);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    await expect(response.json()).resolves.toEqual({
+      error: 'storage_unavailable',
+      message: 'Die Datei ist derzeit nicht abrufbar. Bitte versuchen Sie es später erneut.',
     });
   });
 });

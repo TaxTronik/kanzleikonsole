@@ -3,11 +3,15 @@
 import { useState, useTransition, useMemo } from 'react';
 import { useInstanzName } from '@/components/instanz-name';
 import { Save, ArrowLeft, ArrowRight, AlertCircle } from 'lucide-react';
-import { fmtEURRound } from '@/lib/fmt';
+import { Betragsfeld } from '@/components/ui/betragsfeld';
+import { alsZahltext, pruefeZahl, vorschaubetrag } from '@/lib/betrag';
+import { fmtDecimal, fmtEURRound } from '@/lib/fmt';
 import type { BwaPlanBasis } from '@/server/bwa/plan-basis';
 
+import { unlesbarePlanbetraege } from './plan-betraege';
 import { PlanSummary } from './plan-summary';
 import { BWA_PLAN_AXES, PLAN_AXIS_LABELS, planTotals, type PlanAxis } from '@/lib/bwa-plan';
+import { callAction } from '@/lib/call-action';
 export type { PlanAxis } from '@/lib/bwa-plan';
 
 export interface CreatePlanInput {
@@ -23,30 +27,40 @@ export type CreatePlanFn = (
   input: CreatePlanInput,
 ) => Promise<{ ok: boolean; error?: string; id?: string }>;
 
-type Base = BwaPlanBasis & {
-  id: string;
-  periodKey: string;
-  label: string;
-  periodType: 'YEAR' | 'QUARTER' | 'MONTH';
-};
+type Base = BwaPlanBasis & { id: string; label: string };
+
+/** Mehr Schlüssel nennt der Hinweis nicht; ein Jahr Monats-BWAs sind schon zwölf. */
+const GENANNTE_TEILPERIODEN = 5;
+
+function teilperiodenHinweis(teilperioden: readonly string[]): string | null {
+  if (teilperioden.length === 0) return null;
+  const weitere = teilperioden.length - GENANNTE_TEILPERIODEN;
+  const genannt = teilperioden.slice(0, GENANNTE_TEILPERIODEN).join(', ');
+  return (
+    `Als Basis dienen nur volle Jahre. Nicht angeboten: ${genannt}` +
+    `${weitere > 0 ? ` und ${weitere} weitere` : ''}. ` +
+    'Ihre Beträge sind keine Jahreswerte und werden nicht hochgerechnet.'
+  );
+}
 
 const REVENUE_AXES: PlanAxis[] = ['REVENUE', 'OTHER_INCOME'];
 const COST_AXES: PlanAxis[] = ['PERSONNEL', 'OTHER_COSTS', 'DEPRECIATION', 'MATERIAL'];
 
 interface LineState {
-  amount: number;
+  /** Eingegebener Text; leer zählt 0. */
+  amount: string;
   note: string;
 }
 
 function emptyLines(): Record<PlanAxis, LineState> {
   return {
-    REVENUE: { amount: 0, note: '' },
-    PERSONNEL: { amount: 0, note: '' },
-    OTHER_COSTS: { amount: 0, note: '' },
-    DEPRECIATION: { amount: 0, note: '' },
-    MATERIAL: { amount: 0, note: '' },
-    OTHER_INCOME: { amount: 0, note: '' },
-    TAXES: { amount: 0, note: '' },
+    REVENUE: { amount: '', note: '' },
+    PERSONNEL: { amount: '', note: '' },
+    OTHER_COSTS: { amount: '', note: '' },
+    DEPRECIATION: { amount: '', note: '' },
+    MATERIAL: { amount: '', note: '' },
+    OTHER_INCOME: { amount: '', note: '' },
+    TAXES: { amount: '', note: '' },
   };
 }
 
@@ -62,10 +76,14 @@ function estimateTaxes(resultBeforeTax: number): number {
 
 export function PlanWizard({
   bases,
+  teilperioden = [],
   defaultYear,
   onCreate,
 }: {
+  /** Volle Jahre (`bwaPlanBases`). */
   bases: Base[];
+  /** Schlüssel der BWA-Perioden, die kein volles Jahr sind. */
+  teilperioden?: string[];
   defaultYear: number;
   onCreate: CreatePlanFn;
 }) {
@@ -84,6 +102,7 @@ export function PlanWizard({
   const [isPending, start] = useTransition();
 
   const selectedBase = bases.find((b) => b.id === baseId) ?? null;
+  const nichtAngeboten = teilperiodenHinweis(teilperioden);
 
   function applyBase(percentageBump = 0) {
     if (!selectedBase?.canApply) return;
@@ -93,7 +112,7 @@ export function PlanWizard({
       selectedBase.personnelCost -
       selectedBase.depreciation -
       selectedBase.material;
-    const updated = {
+    const angepasst = {
       REVENUE: { amount: Math.round(selectedBase.revenue * factor), note: '' },
       OTHER_INCOME: { amount: Math.round(selectedBase.otherIncome * factor), note: '' },
       PERSONNEL: { amount: Math.round(selectedBase.personnelCost * factor), note: '' },
@@ -102,43 +121,68 @@ export function PlanWizard({
       MATERIAL: { amount: Math.round(selectedBase.material * factor), note: '' },
       TAXES: { amount: 0, note: 'Schätzung ~30 % auf Ergebnis vor Steuern' },
     };
-    updated.TAXES.amount = estimateTaxes(
-      planTotals((axis) => updated[axis].amount).resultBeforeTax,
+    angepasst.TAXES.amount = estimateTaxes(
+      planTotals((axis) => angepasst[axis].amount).resultBeforeTax,
     );
+    const updated = emptyLines();
+    for (const axis of BWA_PLAN_AXES) {
+      const { amount, note } = angepasst[axis];
+      updated[axis] = { amount: alsZahltext(amount), note };
+    }
     setLines(updated);
     setLastAppliedPct(percentageBump);
   }
 
   function applyCustomPct() {
-    const n = Number(customPct.replace(',', '.'));
-    if (!Number.isFinite(n)) return;
-    applyBase(n);
+    const pruefung = pruefeZahl(customPct, { art: 'zahl', bezeichnung: 'Prozentuale Anpassung' });
+    setError(pruefung.ok ? null : pruefung.fehler);
+    if (pruefung.ok && pruefung.wert !== null) applyBase(pruefung.wert);
   }
 
-  const totals = useMemo(() => planTotals((axis) => lines[axis].amount), [lines]);
+  const totals = useMemo(() => planTotals((axis) => vorschaubetrag(lines[axis].amount)), [lines]);
 
   function setAxis(a: PlanAxis, patch: Partial<LineState>) {
     setLines((s) => ({ ...s, [a]: { ...s[a], ...patch } }));
   }
 
+  /** Unlesbare Beträge halten den Schritt an; sonst ginge der Plan mit 0 weiter. */
+  function weiterZumSpeichern() {
+    const unlesbar = unlesbarePlanbetraege(lines);
+    setError(unlesbar);
+    if (!unlesbar) setStep(3);
+  }
+
+  function zeigeSchritt(schritt: 1 | 2) {
+    setError(null);
+    setStep(schritt);
+  }
+
   function submit() {
     setError(null);
     start(async () => {
-      const r = await onCreate({
-        name: name.trim(),
-        year,
-        basePeriodId: baseId || null,
-        notes: notes.trim() || null,
-        status,
-        lines: BWA_PLAN_AXES.map((a) => ({
-          axis: a,
-          amount: lines[a].amount,
-          note: lines[a].note.trim() || null,
-        })),
-      });
+      const r = await callAction(() =>
+        onCreate({
+          name: name.trim(),
+          year,
+          basePeriodId: baseId || null,
+          notes: notes.trim() || null,
+          status,
+          lines: BWA_PLAN_AXES.map((a) => ({
+            axis: a,
+            amount: vorschaubetrag(lines[a].amount),
+            note: lines[a].note.trim() || null,
+          })),
+        }),
+      );
       if (!r.ok) setError(r.error ?? 'Fehler beim Speichern.');
     });
   }
+
+  const meldung = error && (
+    <div className="alert-error-sm" role="alert">
+      {error}
+    </div>
+  );
 
   return (
     <div className="@container space-y-4">
@@ -195,12 +239,15 @@ export function PlanWizard({
                 setLastAppliedPct(null);
               }}
               className="input"
-              aria-describedby="bwa-plan-wizard-base-hint"
+              aria-describedby={
+                'bwa-plan-wizard-base-hint' +
+                (nichtAngeboten ? ' bwa-plan-wizard-teilperioden' : '')
+              }
             >
               <option value="">— Basis frei / leere Werte —</option>
               {bases.map((b) => (
                 <option key={b.id} value={b.id}>
-                  {b.label} ({b.periodType.toLowerCase()})
+                  {b.label}
                 </option>
               ))}
             </select>
@@ -213,6 +260,11 @@ export function PlanWizard({
             {!selectedBase && (
               <p id="bwa-plan-wizard-base-hint" className="text-xs text-muted mt-1">
                 Ohne Basis startest du in Schritt 2 mit Null-Werten.
+              </p>
+            )}
+            {nichtAngeboten && (
+              <p id="bwa-plan-wizard-teilperioden" className="text-xs text-muted mt-1">
+                {nichtAngeboten}
               </p>
             )}
           </div>
@@ -280,16 +332,16 @@ export function PlanWizard({
                   <p className="text-xs text-muted mb-1.5">
                     Vorbelegung übernommen
                     {lastAppliedPct !== 0
-                      ? ` (${lastAppliedPct > 0 ? '+' : ''}${lastAppliedPct} %)`
+                      ? ` (${lastAppliedPct > 0 ? '+' : ''}${fmtDecimal(lastAppliedPct)} %)`
                       : ''}
                     :
                   </p>
                   <div className="grid grid-cols-3 gap-2 text-xs">
-                    <Preview label="Erlöse" v={lines.REVENUE.amount} />
-                    <Preview label="Personal" v={lines.PERSONNEL.amount} />
+                    <Preview label="Erlöse" v={vorschaubetrag(lines.REVENUE.amount)} />
+                    <Preview label="Personal" v={vorschaubetrag(lines.PERSONNEL.amount)} />
                     <Preview label="Erg. vor St." v={totals.resultBeforeTax} accent />
-                    <Preview label="Sonst. Kosten" v={lines.OTHER_COSTS.amount} />
-                    <Preview label="Steuern (~30 %)" v={lines.TAXES.amount} />
+                    <Preview label="Sonst. Kosten" v={vorschaubetrag(lines.OTHER_COSTS.amount)} />
+                    <Preview label="Steuern (~30 %)" v={vorschaubetrag(lines.TAXES.amount)} />
                     <Preview label="Erg. nach St." v={totals.resultAfterTax} accent />
                   </div>
                 </div>
@@ -297,10 +349,11 @@ export function PlanWizard({
             </div>
           )}
 
+          {meldung}
           <div className="flex justify-end">
             <button
               type="button"
-              onClick={() => setStep(2)}
+              onClick={() => zeigeSchritt(2)}
               disabled={!name.trim() || !year}
               className="btn-primary"
             >
@@ -350,12 +403,13 @@ export function PlanWizard({
           <div className="border-t border-default pt-3 mt-3 grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
             <PlanSummary totals={totals} />
           </div>
+          {meldung}
           <div className="flex justify-between">
-            <button type="button" onClick={() => setStep(1)} className="btn-secondary">
+            <button type="button" onClick={() => zeigeSchritt(1)} className="btn-secondary">
               <ArrowLeft className="h-4 w-4" />
               Zurück
             </button>
-            <button type="button" onClick={() => setStep(3)} className="btn-primary">
+            <button type="button" onClick={weiterZumSpeichern} className="btn-primary">
               Weiter
               <ArrowRight className="h-4 w-4" />
             </button>
@@ -420,15 +474,11 @@ export function PlanWizard({
               {instanzName} kann das deutlich präziser rechnen.
             </span>
           </div>
-          {error && (
-            <div className="alert-error-sm" role="alert">
-              {error}
-            </div>
-          )}
+          {meldung}
           <div className="flex justify-between">
             <button
               type="button"
-              onClick={() => setStep(2)}
+              onClick={() => zeigeSchritt(2)}
               disabled={isPending}
               className="btn-secondary"
             >
@@ -460,20 +510,15 @@ function AxisRow({
       <label className="text-sm text-secondary" htmlFor={`bwa-wizard-axis-${axis}-amount`}>
         {PLAN_AXIS_LABELS[axis]}
       </label>
-      <div className="relative">
-        <input
+      <div>
+        <Betragsfeld
           id={`bwa-wizard-axis-${axis}-amount`}
-          type="number"
           value={line.amount}
-          onChange={(e) => onChange({ amount: Number(e.target.value) || 0 })}
-          className="input pr-8 text-sm font-mono"
+          onChange={(amount) => onChange({ amount })}
+          placeholder="0"
+          einheit="€"
+          className="input text-sm font-mono"
         />
-        <span
-          className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted"
-          aria-hidden="true"
-        >
-          €
-        </span>
       </div>
       <input
         id={`bwa-wizard-axis-${axis}-note`}

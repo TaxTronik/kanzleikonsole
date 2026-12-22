@@ -14,11 +14,12 @@
 
 import { useState, type ReactNode } from 'react';
 import { fmtEur } from '@taxtronik/tcms-domain';
+import { Betragsfeld } from '@/components/ui/betragsfeld';
+import { alsEingabe } from '@/lib/betrag';
 import {
-  alsEingabe,
+  entwurfFeldId,
   LAGE_BADGE,
   LAGE_TEXT,
-  parseDezimal,
   werteZeilen,
   type KennzahlDef,
   type KennzahlPruefung,
@@ -103,7 +104,6 @@ function WertTabellenZeile({
   const differenz = z.def.differenzAus != null;
   const pruefbar = z.abweichung != null || differenz || z.def.sollEur != null;
   const eingebbar = bearbeitbar && !differenz;
-  const unlesbar = eingebbar && parseDezimal(eingabe) === 'fehler';
   return (
     <tr className="border-t border-default align-top">
       <th
@@ -114,16 +114,15 @@ function WertTabellenZeile({
       </th>
       <td className={`td-num${differenz ? ' font-semibold' : ''}`}>
         {eingebbar ? (
-          <input
+          <Betragsfeld
+            id={entwurfFeldId(`wert_${z.def.key}`)}
             className="input w-32 py-1 text-right font-mono"
             name={`wert_${z.def.key}`}
             form={formId}
-            inputMode="decimal"
             value={eingabe}
-            onChange={(e) => setzeEingabe(e.target.value)}
+            onChange={setzeEingabe}
             placeholder="0,00"
             aria-label={z.def.label}
-            aria-invalid={unlesbar || undefined}
           />
         ) : (
           fmtEur(z.wert)
@@ -138,6 +137,7 @@ function WertTabellenZeile({
         {bearbeitbar ? (
           <div className="flex min-w-[14rem] flex-col gap-1">
             <input
+              id={entwurfFeldId(`bemerkung_${z.def.key}`)}
               className="input py-1 text-sm"
               name={`bemerkung_${z.def.key}`}
               form={formId}
@@ -290,6 +290,7 @@ export function DurchfuehrungEditor({
                 </div>
                 {bearbeitbar ? (
                   <input
+                    id={entwurfFeldId(`schritt_${i}_kommentar`)}
                     className="input mt-2 py-1 text-xs"
                     name={`schritt_${i}_kommentar`}
                     form={f}
@@ -437,12 +438,12 @@ export function DurchfuehrungEditor({
         </fieldset>
         {bearbeitbar ? (
           <div className="mt-3">
-            <label htmlFor="df-ergebnis-kommentar" className="sr-only">
+            <label htmlFor={entwurfFeldId('ergebnisKommentar')} className="sr-only">
               Kommentar zum Ergebnis
             </label>
             <textarea
               {...TCMS_TEXT_ISOLIERT}
-              id="df-ergebnis-kommentar"
+              id={entwurfFeldId('ergebnisKommentar')}
               className="input"
               rows={3}
               name="ergebnisKommentar"

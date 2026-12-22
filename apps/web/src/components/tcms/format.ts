@@ -29,6 +29,11 @@ export function isoZeitText(iso: string | null | undefined): string {
   return fmtDatumZeit(alsDatum(iso));
 }
 
+/** Zeitpunkt mit Uhrzeit; reine Tagesdaten (UTC-Mitternacht) ohne Uhrzeit. */
+export function isoZeitpunktText(iso: string | null | undefined): string {
+  return iso && /T00:00:00(\.000)?Z$/.test(iso) ? isoDatumText(iso) : isoZeitText(iso);
+}
+
 /** Tage von `von` bis `bis` (beide ISO), null bei ungültigem Wert. */
 export function isoTageZwischen(
   von: string | null | undefined,

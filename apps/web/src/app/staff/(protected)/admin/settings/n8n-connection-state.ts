@@ -13,6 +13,11 @@ export interface N8nConnectionState {
   /** Persistierter Status; der Secret-Inhalt bleibt ausschließlich serverseitig. */
   hasSigningSecret: boolean;
   keepHmac: boolean;
+  /**
+   * Stand, aus dem diese Angaben stammen. Liefert ein Refresh einen neueren,
+   * bleibt er stehen, weil auch die Felder ihre Werte behalten.
+   */
+  revision: string;
 }
 
 interface N8nConnectionInitialConfig {
@@ -26,12 +31,18 @@ interface N8nConnectionInitialConfig {
   apiBaseUrl: N8nConnectionState['apiBaseUrl'];
   hasApiKey: boolean;
   hasSigningSecret: boolean;
+  revision: N8nConnectionState['revision'];
 }
 
 export type N8nConnectionAction =
   | { type: 'patch'; value: Partial<N8nConnectionState> }
   | { type: 'generated-signing-secret'; secret: string }
-  | { type: 'saved' };
+  | { type: 'saved'; revision?: string }
+  | {
+      type: 'route-released';
+      activated: boolean;
+      revision: { from: string; to: string };
+    };
 
 export function createN8nConnectionState(initial: N8nConnectionInitialConfig): N8nConnectionState {
   return {
@@ -48,6 +59,7 @@ export function createN8nConnectionState(initial: N8nConnectionInitialConfig): N
     hmacSecret: '',
     hasSigningSecret: initial.hasSigningSecret,
     keepHmac: initial.hasSigningSecret,
+    revision: initial.revision,
   };
 }
 
@@ -71,6 +83,7 @@ export function n8nConnectionFormData(state: N8nConnectionState): FormData {
   data.set('hmacSecret', state.hmacSecret);
   if (state.keepApiKey) data.set('keepApiKey', 'on');
   if (state.keepHmac) data.set('keepHmac', 'on');
+  data.set('expectedRevision', state.revision);
   return data;
 }
 
@@ -81,6 +94,15 @@ export function n8nConnectionReducer(
   switch (action.type) {
     case 'patch':
       return { ...state, ...action.value };
+    // Der Server hat das Routing beim Speichern einer Route umgestellt. Passte das
+    // Formular vorher nicht zum gespeicherten Stand, bleibt es veraltet.
+    case 'route-released':
+      return {
+        ...state,
+        routingMode: 'EXPLICIT',
+        enabled: action.activated || state.enabled,
+        revision: state.revision === action.revision.from ? action.revision.to : state.revision,
+      };
     case 'generated-signing-secret':
       return { ...state, hmacSecret: action.secret, keepHmac: false };
     case 'saved': {
@@ -94,6 +116,7 @@ export function n8nConnectionReducer(
         keepApiKey: true,
         hasSigningSecret,
         keepHmac: hasSigningSecret,
+        revision: action.revision ?? state.revision,
       };
     }
   }

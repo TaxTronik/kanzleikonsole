@@ -56,6 +56,28 @@ describe('PAYROLL-INTAKE-001 deliberately bounded plausibility', () => {
     );
     expect(errors).toHaveLength(4);
   });
+  // Vollprüfung 2026-12-21 (H10): dieselbe Schreibweise wie alle Betragsfelder.
+  it.each(['3.500,00', '3.500', '3500', '3500,5', '3500.50', '38,5'])(
+    'nimmt „%s“ als Wochenstunden und Vergütung an',
+    (value) => {
+      expect(
+        validatePayrollAnswers(
+          'employer',
+          { weeklyHours: value, grossPay: value },
+          false,
+          PAYROLL_SCHEMA.employer,
+        ),
+      ).toEqual([]);
+    },
+  );
+  it.each(['3,500.00', '0', '0,00', '-1', '1,234', '100.000.000', 'viel'])(
+    'weist „%s“ als Vergütung ab',
+    (grossPay) => {
+      expect(
+        validatePayrollAnswers('employer', { grossPay }, false, PAYROLL_SCHEMA.employer),
+      ).toEqual([expect.stringMatching(/^Vereinbarte Bruttovergütung in EUR: /)]);
+    },
+  );
   it('accepts explicit unassigned numbers without inventing identifiers', () => {
     const fields = PAYROLL_SCHEMA.employee.filter((f) =>
       ['taxIdState', 'taxId', 'svState', 'svNumber'].includes(f.key),

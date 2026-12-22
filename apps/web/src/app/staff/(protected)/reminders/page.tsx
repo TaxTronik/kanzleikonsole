@@ -12,6 +12,8 @@ import {
   type ReminderStatus,
 } from '@/server/reminders/queries';
 import { OffsetPagination } from '@/components/offset-pagination';
+import { FilterForm } from '@/components/filter-form';
+import { searchTerm } from '@/lib/list-page';
 import { RemindersOverview } from './reminders-overview';
 import { NewReminderForm } from './new-reminder-form';
 import { NotifyModeToggle } from './notify-mode-toggle';
@@ -40,7 +42,7 @@ export default async function RemindersPage({
   const scope: ReminderScope = sp.scope === 'vonmir' || sp.scope === 'alle' ? sp.scope : 'mir';
   const status: ReminderStatus =
     sp.status === 'done' || sp.status === 'archived' ? sp.status : 'open';
-  const q = (sp.q ?? '').trim().slice(0, 200);
+  const q = searchTerm(sp.q);
   const requestedPage = Number(sp.page ?? 1);
   const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
   const ctx: TenantContext = { tenantId, actorId: staffId, actorType: 'STAFF' };
@@ -113,15 +115,14 @@ export default async function RemindersPage({
             </Link>
           ))}
         </nav>
-        <form
+        <FilterForm
+          werte={{ scope, status, q }}
           action="/staff/reminders"
-          method="get"
           className="flex min-w-0 flex-wrap items-center gap-2"
         >
           <input type="hidden" name="scope" value={scope} />
           <input type="hidden" name="status" value={status} />
           <input
-            key={`${scope}:${status}:${q}`}
             type="search"
             name="q"
             aria-label="Tickets nach Nummer oder Titel suchen"
@@ -142,7 +143,7 @@ export default async function RemindersPage({
               Zurücksetzen
             </Link>
           )}
-        </form>
+        </FilterForm>
       </div>
       <div className="card overflow-hidden">
         <RemindersOverview

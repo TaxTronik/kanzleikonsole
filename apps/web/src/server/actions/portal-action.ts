@@ -29,6 +29,7 @@ import {
   ModuleDisabledError,
   type BooleanModuleKey,
 } from '@/server/settings/modules';
+import { PROFILE_SWITCHED } from '@/lib/shown-client';
 
 // Domänen-Fehler mit UI-tauglicher Message — im withPortalContext-Callback werfen.
 export { ActionError };
@@ -46,7 +47,18 @@ export interface PortalCtx {
 }
 
 export type PortalGuardResult = ({ ok: true } & PortalCtx) | { ok: false; error: string };
-export type PortalGuardOptions = { module?: BooleanModuleKey };
+export type PortalGuardOptions = {
+  module?: BooleanModuleKey;
+  /**
+   * Mandant, den die Seite beim Absenden zeigte (Feld SHOWN_CLIENT_FIELD). Pflicht
+   * für Aktionen ohne Bezug auf einen vorhandenen Vorgang: Die Sitzung gilt für
+   * alle Tabs und kann seit dem Öffnen der Seite gewechselt haben. Ein fehlender
+   * Wert (`null`) gilt als Abweichung.
+   */
+  shownClientId?: FormDataEntryValue | null;
+  /** Ebenso der Kontakt (SHOWN_CONTACT_FIELD), wenn die Angaben zur Person gehören. */
+  shownContactId?: FormDataEntryValue | null;
+};
 export type WithPortalOptions = PortalGuardOptions & { revalidate?: string | string[] };
 
 /**
@@ -58,6 +70,10 @@ export async function portalActionGuard(opts: PortalGuardOptions = {}): Promise<
   const session = await portalAuth();
   if (!session?.user) return { ok: false, error: 'Nicht eingeloggt.' };
   const { tenantId, contactId, clientId } = session.user;
+  const { shownClientId = clientId, shownContactId = contactId } = opts;
+  if (shownClientId !== clientId || shownContactId !== contactId) {
+    return { ok: false, error: PROFILE_SWITCHED };
+  }
   const ctx: TenantContext = {
     tenantId,
     actorId: contactId,
@@ -118,8 +134,4 @@ export function withPortalModule(module: BooleanModuleKey) {
   ): Promise<ActionResult & Partial<T>> {
     return withPortalContext(fn, { ...opts, module });
   };
-}
-
-export function portalModuleActionGuard(module: BooleanModuleKey): Promise<PortalGuardResult> {
-  return portalActionGuard({ module });
 }

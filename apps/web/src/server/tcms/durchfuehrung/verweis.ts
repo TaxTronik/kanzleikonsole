@@ -38,6 +38,7 @@
 // =============================================================================
 
 import type { TenantContext, TxClient } from '@taxtronik/db';
+import { documentVersionMime } from '@taxtronik/db/document-version-mime';
 import { withTenantContext } from '@taxtronik/db/tenant-context';
 import {
   DF_MAX_NACHWEIS_BYTES,
@@ -45,6 +46,7 @@ import {
   NachweisVerweisSchema,
   type NachweisVerweisEingabe,
 } from '@taxtronik/tcms-contract';
+import { isUuid } from '@/lib/uuid';
 import { ActionError } from '@/server/actions/action-error';
 import { isDocumentVersionReady } from '@/server/documents/delivery-readiness';
 import { filenameWithExtension } from '@/server/storage/preview-mime';
@@ -143,6 +145,7 @@ export async function nachweisQuelleTx(
         take: 1,
         select: {
           id: true,
+          mimeType: true,
           sha256: true,
           sizeBytes: true,
           scanStatus: true,
@@ -155,11 +158,12 @@ export async function nachweisQuelleTx(
   if (!dokument || !version || !isDocumentVersionReady(version)) {
     throw new NachweisDokumentUnzulaessig();
   }
+  const mime = documentVersionMime(dokument, version);
   const groesse = Number(version.sizeBytes);
   const verweis = NachweisVerweisSchema.safeParse({
     dokumentId: dokument.id.toLowerCase(),
-    dateiname: nachweisDateiname(dokument.title, dokument.mimeType),
-    mime: nachweisMime(dokument.mimeType),
+    dateiname: nachweisDateiname(dokument.title, mime),
+    mime: nachweisMime(mime),
     groesse: groesse >= 1 && groesse <= DF_MAX_NACHWEIS_BYTES ? groesse : 0,
     sha256: Buffer.from(version.sha256).toString('hex'),
   });
@@ -279,31 +283,6 @@ export async function meldungsAnlageVerknuepfenTx(
   return id;
 }
 
-/**
- * Annahme der Meldung durch den Dienst: Ereignis-ID an den offenen
- * Verknüpfungen setzen (eigene Transaktion). Liefert die Zahl der zugeordneten.
- */
-export async function meldungsAnlagenZuordnen(
-  ctx: TenantContext,
-  verknuepfungIds: readonly string[],
-  ereignisId: string,
-): Promise<number> {
-  if (verknuepfungIds.length === 0) return 0;
-  const { count } = await withTenantContext(ctx, (tx) =>
-    tx.tcmsDocumentReference.updateMany({
-      where: {
-        tenantId: ctx.tenantId,
-        id: { in: [...verknuepfungIds] },
-        tcmsSubject: 'EVENT',
-        releasedAt: null,
-        tcmsEventId: null,
-      },
-      data: { tcmsEventId: ereignisId },
-    }),
-  );
-  return count;
-}
-
 /** NOT_ATTACHED: Meldung abgewiesen bzw. nie gesendet; DISCARDED: Ereignis verworfen. */
 export type MeldungsAnlageFreigabeGrund = 'NOT_ATTACHED' | 'DISCARDED';
 
@@ -361,7 +340,7 @@ export async function nachweisDokumenteTx(
       versions: {
         orderBy: { versionNo: 'desc' },
         take: 1,
-        select: { sizeBytes: true, scanStatus: true, scanCompletedAt: true },
+        select: { mimeType: true, sizeBytes: true, scanStatus: true, scanCompletedAt: true },
       },
     },
   });
@@ -372,7 +351,7 @@ export async function nachweisDokumenteTx(
       {
         id: d.id,
         titel: d.title,
-        mime: d.mimeType,
+        mime: documentVersionMime(d, version),
         groesse: Number(version.sizeBytes),
         erstelltAm: d.createdAt.toISOString(),
       },
@@ -382,8 +361,6 @@ export async function nachweisDokumenteTx(
 
 /** Abgleich eines Nachweises mit der Ablage (nur Anzeige; die Route prüft selbst). */
 export type NachweisAbgleich = 'OK' | 'ABWEICHUNG' | 'FEHLT';
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Stand der Nachweise in der eigenen Ablage: Abgleich und Dateiname je Nachweis-ID. */
 export interface NachweisAblageStand {
@@ -402,7 +379,8 @@ export interface NachweisAblageStand {
  * neueste Version sauber) und SHA-256/Größe gleich dem Verweis, mit
  * `mitDateinamen` dazu der Dateiname aus der Ablage. `nurFreigegeben`
  * (Portal): nur für den Mandanten freigegebene Dokumente, wie bei der
- * Auslieferung im Portal (DOC-PORTAL-SHARING-001).
+ * Auslieferung im Portal (DOC-PORTAL-SHARING-001). Nur für die Anzeige; die
+ * Auslieferung prüft selbst (server/tcms/abruf/auslieferung.ts).
  */
 export async function nachweisAblageStandTx(
   tx: TxClient,
@@ -410,7 +388,7 @@ export async function nachweisAblageStandTx(
   nachweise: ReadonlyArray<{ id: string; dokumentId: string; sha256: string; groesse: number }>,
   optionen: { nurFreigegeben?: boolean; mitDateinamen?: boolean } = {},
 ): Promise<NachweisAblageStand> {
-  const ids = [...new Set(nachweise.map((n) => n.dokumentId).filter((id) => UUID.test(id)))];
+  const ids = [...new Set(nachweise.map((n) => n.dokumentId).filter(isUuid))];
   const dokumente =
     ids.length === 0
       ? []
@@ -429,7 +407,13 @@ export async function nachweisAblageStandTx(
             versions: {
               orderBy: { versionNo: 'desc' },
               take: 1,
-              select: { sha256: true, sizeBytes: true, scanStatus: true, scanCompletedAt: true },
+              select: {
+                mimeType: true,
+                sha256: true,
+                sizeBytes: true,
+                scanStatus: true,
+                scanCompletedAt: true,
+              },
             },
           },
         });
@@ -437,9 +421,12 @@ export async function nachweisAblageStandTx(
   const abgleich = new Map<string, NachweisAbgleich>();
   const dateinamen = new Map<string, string>();
   for (const n of nachweise) {
-    const dokument = UUID.test(n.dokumentId) ? je.get(n.dokumentId.toLowerCase()) : undefined;
+    const dokument = isUuid(n.dokumentId) ? je.get(n.dokumentId.toLowerCase()) : undefined;
     if (dokument && optionen.mitDateinamen) {
-      dateinamen.set(n.id, nachweisDateiname(dokument.title, dokument.mimeType));
+      dateinamen.set(
+        n.id,
+        nachweisDateiname(dokument.title, documentVersionMime(dokument, dokument.versions[0])),
+      );
     }
     const version = dokument?.versions[0];
     if (!version || !isDocumentVersionReady(version)) abgleich.set(n.id, 'FEHLT');
@@ -451,17 +438,4 @@ export async function nachweisAblageStandTx(
     } else abgleich.set(n.id, 'OK');
   }
   return { abgleich, dateinamen };
-}
-
-/**
- * Abgleich je Nachweis (siehe nachweisAblageStandTx). Die Seite zeigt danach
- * Download, Abweichung oder „nicht verfügbar“; die Route prüft vor jeder
- * Auslieferung selbst.
- */
-export async function nachweisAbgleichTx(
-  tx: TxClient,
-  bezug: Pick<NachweisBezug, 'tenantId' | 'mandantId'>,
-  nachweise: ReadonlyArray<{ id: string; dokumentId: string; sha256: string; groesse: number }>,
-): Promise<Map<string, NachweisAbgleich>> {
-  return (await nachweisAblageStandTx(tx, bezug, nachweise)).abgleich;
 }

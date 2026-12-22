@@ -22,11 +22,13 @@ import { berlinTodayUtcMidnight, fmtDateShort, fmtDateTimeShort, fmtTimeShort } 
 import { NOTIFICATION_KIND_LABELS } from '@/lib/domain-labels';
 import { resourceLabel } from '@/server/audit/labels';
 import { loadMyDayEntries, type MyDayEntry } from '@/server/dashboard/my-day';
+import { readLatestNotificationsTx } from '@/server/notifications/latest';
 import { NotificationOpenLink } from '@/components/notification-open-link';
 import { BookmarkRemoveButton } from '../bookmark-remove-button';
 import { MyDayToggle } from '@/components/work/my-day-toggle';
 import { toggleItemDoneAction } from '../../clients/[id]/workflows/actions';
 import { NotesEditor } from '../notes-editor';
+import { countsBy, idsOf } from '@/server/db/counts-by';
 import { clientAccessFilter, optionalClientAccessFilter } from '@/server/auth/client-access-filter';
 import { ListShell, type RenderCtx } from './_shared';
 
@@ -87,19 +89,7 @@ export async function Bookmarks({ tx, staffId }: RenderCtx): Promise<ReactNode> 
 // --- LatestNotifications ------------------------------------------------------
 
 export async function LatestNotifications({ tx, staffId }: RenderCtx): Promise<ReactNode> {
-  const items = await tx.notification.findMany({
-    where: { OR: [{ staffId }, { staffId: null }] },
-    orderBy: { createdAt: 'desc' },
-    take: 20,
-    select: {
-      id: true,
-      kind: true,
-      title: true,
-      href: true,
-      readAt: true,
-      createdAt: true,
-    },
-  });
+  const items = await readLatestNotificationsTx(tx, staffId, 20);
   return (
     <ListShell
       icon={Bell}
@@ -203,7 +193,13 @@ export async function MyDay({ tx, staffId, clientAccess, modules }: RenderCtx): 
 
   function leading(entry: MyDayEntry): ReactNode {
     if (entry.kind === 'workflow') {
-      return <MyDayToggle id={entry.id} complete={toggleItemDoneAction} />;
+      return (
+        <MyDayToggle
+          id={entry.id}
+          completable={entry.completable}
+          complete={toggleItemDoneAction}
+        />
+      );
     }
     const Icon =
       entry.kind === 'reminder'
@@ -301,20 +297,24 @@ export async function MyWorkflows({ tx, staffId, clientAccess }: RenderCtx): Pro
     take: 15,
     include: {
       client: { select: { id: true, name: true } },
-      _count: {
-        select: { items: { where: { doneAt: { not: null } } } },
-      },
     },
   });
 
-  const itemTotals = instances.length
-    ? await tx.workflowItem.groupBy({
-        by: ['instanceId'],
-        where: { instanceId: { in: instances.map((instance) => instance.id) } },
-        _count: { _all: true },
-      })
-    : [];
-  const totalByInstanceId = new Map(itemTotals.map((row) => [row.instanceId, row._count._all]));
+  const instanceId = { in: idsOf(instances) };
+  const [itemTotals, itemsDone] = await Promise.all([
+    tx.workflowItem.groupBy({
+      by: ['instanceId'],
+      where: { instanceId },
+      _count: { _all: true },
+    }),
+    tx.workflowItem.groupBy({
+      by: ['instanceId'],
+      where: { instanceId, doneAt: { not: null } },
+      _count: { _all: true },
+    }),
+  ]);
+  const totalCount = countsBy(itemTotals, 'instanceId');
+  const doneCount = countsBy(itemsDone, 'instanceId');
 
   return (
     <ListShell
@@ -337,10 +337,9 @@ export async function MyWorkflows({ tx, staffId, clientAccess }: RenderCtx): Pro
           startedAt: Date;
           startedByStaff: string;
           client: { id: string; name: string };
-          _count: { items: number };
         }) => {
-          const done = inst._count.items;
-          const total = totalByInstanceId.get(inst.id) ?? 0;
+          const done = doneCount(inst.id);
+          const total = totalCount(inst.id);
           const pct = total > 0 ? Math.round((done / total) * 100) : 0;
           const startedByMe = inst.startedByStaff === staffId;
           return (

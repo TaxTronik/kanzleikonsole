@@ -207,7 +207,7 @@ describe('zieheLosStichprobe', () => {
     expect(remArgs.data).toMatchObject({
       clientId: 'cl-1',
       createdByStaff: 's1',
-      assigneeStaffId: 's1',
+      assignees: { create: { staffId: 's1' } },
       subject: 'Quantenlos-Review: GmbH-Umwandlung',
     });
 

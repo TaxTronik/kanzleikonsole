@@ -1,18 +1,27 @@
 ﻿'use client';
 
-import { useState, useTransition, type ReactNode, type ChangeEvent } from 'react';
+import { useRef, useState, useTransition, type ReactNode, type ChangeEvent } from 'react';
 import { FileText, Upload, X } from 'lucide-react';
 import type { FormFieldType } from '@prisma/client';
 import { fmtTimeMedium } from '@/lib/fmt';
 import { confirmDialog } from '@/components/ui/modal';
+import { Betragsfeld } from '@/components/ui/betragsfeld';
+import { alsEingabe, alsZahltext } from '@/lib/betrag';
 import { MAX_UPLOAD_BYTES_BY_KIND, formatUploadLimit } from '@/lib/upload-limits.mjs';
-import { FormAnswersError, validateFormAnswers } from '@/server/forms/validate-answers';
+import { FormAnswersError, mitZahlen, validateFormAnswers } from '@/server/forms/validate-answers';
+import {
+  gespeicherteZahlAlsText,
+  grenzeAlsText,
+  istZahlenfeld,
+  zahlregel,
+} from '@/server/forms/zahlen-und-grenzen';
 import {
   discardFormFileAction,
   saveSubmissionDraftAction,
   submitSubmissionAction,
   uploadFormFileAction,
 } from './actions';
+import { callAction } from '@/lib/call-action';
 
 interface FieldDef {
   id: string;
@@ -34,27 +43,40 @@ interface FileAnswer {
 
 type AnswerValue = string | number | boolean | string[] | FileAnswer | null;
 
+/** Zahlenfelder führen den eingegebenen Text; gespeichert werden Zahlen (`mitZahlen`). */
+function alsFeldwert(f: FieldDef, wert: AnswerValue): AnswerValue {
+  if (typeof wert === 'number') return f.type === 'MONEY' ? alsEingabe(wert) : alsZahltext(wert, 6);
+  return istZahlenfeld(f.type) && typeof wert === 'string'
+    ? gespeicherteZahlAlsText(f.type, wert)
+    : wert;
+}
+
 export function PortalFormFiller({
   submissionId,
   submitted,
   requestClosed,
   initialAnswers,
+  revision,
   fields,
 }: {
   submissionId: string;
   submitted: boolean;
   requestClosed: boolean;
   initialAnswers: Record<string, unknown>;
+  /** Stand von `initialAnswers` (`answersRevision`). */
+  revision: string;
   fields: FieldDef[];
 }) {
+  // Die Felder zeigen den Stand vom Öffnen; nur das eigene Speichern führt ihn weiter.
+  const expectedRevision = useRef(revision);
   const [answers, setAnswers] = useState<Record<string, AnswerValue>>(() => {
     const out: Record<string, AnswerValue> = {};
     for (const f of fields) {
       const v = initialAnswers[f.key];
       if (v !== undefined) {
-        out[f.key] = v as AnswerValue;
+        out[f.key] = alsFeldwert(f, v as AnswerValue);
       } else if (f.defaultValue) {
-        out[f.key] = f.defaultValue;
+        out[f.key] = alsFeldwert(f, f.defaultValue);
       } else if (f.type === 'CHECKBOX') {
         out[f.key] = false;
       } else if (f.type === 'MULTISELECT') {
@@ -73,27 +95,44 @@ export function PortalFormFiller({
     setAnswers((a) => ({ ...a, [key]: value }));
   }
 
+  /** Antworten zum Speichern; `null`, wenn eine Eingabe gemeldet wurde. */
+  function gepruefteAntworten(vollstaendig: boolean): Record<string, AnswerValue> | null {
+    try {
+      const gelesen = mitZahlen(fields, answers);
+      if (vollstaendig) validateFormAnswers(fields, gelesen, { requireRequired: true });
+      return gelesen;
+    } catch (validationError) {
+      if (!(validationError instanceof FormAnswersError)) throw validationError;
+      setError(validationError.message);
+      return null;
+    }
+  }
+
   function saveDraft() {
     setError(null);
+    const gelesen = gepruefteAntworten(false);
+    if (!gelesen) return;
     start(async () => {
-      const r = await saveSubmissionDraftAction({ submissionId, answers });
+      const r = await callAction(() =>
+        saveSubmissionDraftAction({
+          submissionId,
+          answers: gelesen,
+          expectedRevision: expectedRevision.current,
+        }),
+      );
       if (!r.ok) {
         setError(r.error ?? 'Fehler beim Speichern.');
         return;
       }
+      if (r.revision) expectedRevision.current = r.revision;
       setSavedAt(Date.now());
     });
   }
 
   async function send() {
     setError(null);
-    try {
-      validateFormAnswers(fields, answers, { requireRequired: true });
-    } catch (validationError) {
-      if (!(validationError instanceof FormAnswersError)) throw validationError;
-      setError(validationError.message);
-      return;
-    }
+    const gelesen = gepruefteAntworten(true);
+    if (!gelesen) return;
     if (
       !(await confirmDialog('Formular jetzt absenden? Danach sind keine Änderungen mehr möglich.', {
         title: 'Formular absenden',
@@ -102,7 +141,13 @@ export function PortalFormFiller({
     )
       return;
     start(async () => {
-      const r = await submitSubmissionAction({ submissionId, answers });
+      const r = await callAction(() =>
+        submitSubmissionAction({
+          submissionId,
+          answers: gelesen,
+          expectedRevision: expectedRevision.current,
+        }),
+      );
       if (!r.ok) {
         setError(r.error ?? 'Fehler beim Absenden.');
         return;
@@ -239,34 +284,16 @@ function renderField(
         />
       );
     case 'NUMBER':
-      return (
-        <input
-          {...control}
-          type="number"
-          value={(v as number | string | undefined) ?? ''}
-          min={f.minValue ?? undefined}
-          max={f.maxValue ?? undefined}
-          onChange={(e) => set(e.target.value === '' ? null : Number(e.target.value))}
-          disabled={disabled}
-          className="input"
-        />
-      );
     case 'MONEY':
       return (
-        <div className="relative">
-          <input
-            {...control}
-            type="number"
-            step="0.01"
-            value={(v as number | string | undefined) ?? ''}
-            min={f.minValue ?? undefined}
-            max={f.maxValue ?? undefined}
-            onChange={(e) => set(e.target.value === '' ? null : Number(e.target.value))}
-            disabled={disabled}
-            className="input pr-10"
-          />
-          <span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-muted">€</span>
-        </div>
+        <Betragsfeld
+          {...control}
+          value={(v as string | null) ?? ''}
+          regel={zahlregel({ type: f.type, minValue: f.minValue, maxValue: f.maxValue })}
+          {...(f.type === 'MONEY' ? { einheit: '€' } : {})}
+          onChange={set}
+          disabled={disabled}
+        />
       );
     case 'DATE':
       return (
@@ -274,8 +301,8 @@ function renderField(
           {...control}
           type="date"
           value={(v as string | undefined) ?? ''}
-          min={f.minValue ?? undefined}
-          max={f.maxValue ?? undefined}
+          min={grenzeAlsText('DATE', f.minValue ?? '') || undefined}
+          max={grenzeAlsText('DATE', f.maxValue ?? '') || undefined}
           onChange={(e) => set(e.target.value)}
           disabled={disabled}
           className="input"

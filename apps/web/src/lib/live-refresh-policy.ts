@@ -17,6 +17,8 @@
 //      (`onNotificationsGrew`, z. B. RemindersBlock) bzw. eigene Poller.
 // =============================================================================
 
+import { normalizedInternalPath } from './notification-feed';
+
 export const REFRESH_INTERVAL_MS = 120_000;
 /** Rückkehr in den Tab: erst nach so langer Abwesenheit sofort neu laden. */
 export const RESUME_REFRESH_AFTER_HIDDEN_MS = 60_000;
@@ -71,12 +73,6 @@ const NO_FULL_REFRESH_ROUTES: readonly RegExp[] = [
   /^\/staff\/admin\/audit(?:\/|$)/,
 ];
 
-function normalizedPath(value: string | null | undefined): string | null {
-  if (!value?.startsWith('/') || value.startsWith('//')) return null;
-  const path = value.split(/[?#]/, 1)[0]!.replace(/\/+$/, '');
-  return path || '/';
-}
-
 /** Periodischer Refresh (AutoRefresh) für diese Route? */
 export function isAutomaticRefreshEnabled(pathname: string): boolean {
   return LIVE_REFRESH_ROUTES.some((route) => route.pattern.test(pathname));
@@ -91,8 +87,8 @@ export function notificationTargetsPage(
   href: string | null | undefined,
   pathname: string,
 ): boolean {
-  const target = normalizedPath(href);
-  const page = normalizedPath(pathname);
+  const target = normalizedInternalPath(href);
+  const page = normalizedInternalPath(pathname);
   if (!target || !page || page.split('/').length < 3) return false;
   return target === page || target.startsWith(`${page}/`);
 }
@@ -106,7 +102,7 @@ export function shouldRefreshForNotifications(
   targetHrefs: ReadonlyArray<string | null | undefined>,
 ): boolean {
   if (isAutomaticRefreshEnabled(pathname)) return true;
-  const page = normalizedPath(pathname) ?? pathname;
+  const page = normalizedInternalPath(pathname) ?? pathname;
   if (NO_FULL_REFRESH_ROUTES.some((route) => route.test(page))) return false;
   if (page === '/staff/notifications') return targetHrefs.length > 0;
   return targetHrefs.some((href) => notificationTargetsPage(href, page));

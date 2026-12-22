@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  N8N_EVENT_CATALOG,
-  N8N_EVENT_CATALOG_BY_NAME,
-  requiresSeparateTestWebhook,
-  STATIC_EVENT_NAMES,
-} from '../index';
+import { N8N_EVENT_CATALOG, requiresSeparateTestWebhook, STATIC_EVENT_NAMES } from '../index';
 
 describe('N8N_EVENT_CATALOG', () => {
   it('bildet alle statischen Events exakt einmal und in stabiler Reihenfolge ab', () => {
@@ -12,13 +7,6 @@ describe('N8N_EVENT_CATALOG', () => {
 
     expect(catalogNames).toEqual([...STATIC_EVENT_NAMES]);
     expect(new Set(catalogNames).size).toBe(STATIC_EVENT_NAMES.length);
-    expect(Object.keys(N8N_EVENT_CATALOG_BY_NAME)).toEqual([...STATIC_EVENT_NAMES]);
-  });
-
-  it('liefert für jeden Namen denselben Eintrag über den Lookup', () => {
-    for (const entry of N8N_EVENT_CATALOG) {
-      expect(N8N_EVENT_CATALOG_BY_NAME[entry.name]).toBe(entry);
-    }
   });
 
   it('enthält vollständige deutsche Anzeigetexte und JSON-fähige Beispielpayloads', () => {
@@ -53,14 +41,13 @@ describe('N8N_EVENT_CATALOG', () => {
   });
 
   it('führt GwG-Einladung und Berufsträger-Freigabe als eigene Compliance-Events', () => {
-    expect(N8N_EVENT_CATALOG_BY_NAME['gwg.invite.created']).toMatchObject({
+    const eintrag = (name: string) => N8N_EVENT_CATALOG.find((entry) => entry.name === name);
+    expect(eintrag('gwg.invite.created')).toMatchObject({
       category: 'COMPLIANCE',
       dataClass: 'PROFESSIONAL_SECRET',
     });
-    expect(N8N_EVENT_CATALOG_BY_NAME['gwg.invite.created'].examplePayload).not.toHaveProperty(
-      'link',
-    );
-    expect(N8N_EVENT_CATALOG_BY_NAME['gwg.verified']).toMatchObject({
+    expect(eintrag('gwg.invite.created')?.examplePayload).not.toHaveProperty('link');
+    expect(eintrag('gwg.verified')).toMatchObject({
       category: 'COMPLIANCE',
       dataClass: 'PROFESSIONAL_SECRET',
     });

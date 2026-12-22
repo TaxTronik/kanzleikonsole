@@ -18,6 +18,7 @@ import { eventHash } from '../chain';
 import { anchorGenesisHash, anchorPayload, anchorTokenHash } from '../anchor';
 import {
   LocalTimestampAdapter,
+  LocalVerificationAdapter,
   type TimestampPort,
   type TimestampResult,
 } from '../ports/timestamp';
@@ -178,7 +179,7 @@ describe('verifyChain — Bindung an die rekonstruierte Kette (Review Punkt 2)',
   });
 
   it('DB-Angriff (lokaler Adapter): Spalte veraltet → Spalten-Integrität fängt es OHNE Krypto', async () => {
-    // verify() des LocalTimestampAdapter gibt IMMER true zurück. Trotzdem muss die
+    // Der LocalTimestampAdapter bestätigt Siegel ohne Token. Trotzdem muss die
     // Manipulation auffallen — über den Abgleich rekonstruierter Hash vs. Spalte.
     const t = 'tenant-c';
     const { rows } = buildChain(t, 3);
@@ -302,6 +303,8 @@ describe('verifyChain — gekoppelte externe Anchor-Kette', () => {
 
 describe('verifyChain — Adapter-Modus & Produktiv-Guard (Review Fall 7)', () => {
   const t = 'tenant-mode';
+  /** UTC-Tag der ersten Zeile aus buildChain. */
+  const DAY_ONE = new Date(Date.UTC(2026, 0, 1));
   const fresh = () => {
     const { rows, top } = buildChain(t, 1);
     return { rows, top };
@@ -310,7 +313,7 @@ describe('verifyChain — Adapter-Modus & Produktiv-Guard (Review Fall 7)', () =
   it('Modus wird IMMER ausgewiesen (local)', async () => {
     const { rows, top } = fresh();
     const seals: SealRow[] = [
-      { seal_date: new Date(), top_audit_id: 1n, top_hash: top, tsa_response_blob: null },
+      { seal_date: DAY_ONE, top_audit_id: 1n, top_hash: top, tsa_response_blob: null },
     ];
     const r = await new EvidenceService(new LocalTimestampAdapter()).verifyChain(
       makeTx(rows, seals),
@@ -322,7 +325,7 @@ describe('verifyChain — Adapter-Modus & Produktiv-Guard (Review Fall 7)', () =
   it('Self-Timestamp im Produktivmodus → harter FAIL + policyBreak', async () => {
     const { rows, top } = fresh();
     const seals: SealRow[] = [
-      { seal_date: new Date(), top_audit_id: 1n, top_hash: top, tsa_response_blob: null },
+      { seal_date: DAY_ONE, top_audit_id: 1n, top_hash: top, tsa_response_blob: null },
     ];
     const r = await new EvidenceService(new LocalTimestampAdapter()).verifyChain(
       makeTx(rows, seals),
@@ -339,7 +342,7 @@ describe('verifyChain — Adapter-Modus & Produktiv-Guard (Review Fall 7)', () =
   it('Self-Timestamp im Dev-Modus (requireExternalTsa:false) → kein Policy-Fail', async () => {
     const { rows, top } = fresh();
     const seals: SealRow[] = [
-      { seal_date: new Date(), top_audit_id: 1n, top_hash: top, tsa_response_blob: null },
+      { seal_date: DAY_ONE, top_audit_id: 1n, top_hash: top, tsa_response_blob: null },
     ];
     const r = await new EvidenceService(new LocalTimestampAdapter()).verifyChain(
       makeTx(rows, seals),
@@ -352,10 +355,31 @@ describe('verifyChain — Adapter-Modus & Produktiv-Guard (Review Fall 7)', () =
     expect(r.ok).toBe(true);
   });
 
+  it('vorhandenes Token gilt im lokalen Modus nie als bestätigt', async () => {
+    const { rows, top } = fresh();
+    const seals: SealRow[] = [
+      { seal_date: DAY_ONE, top_audit_id: 1n, top_hash: top, tsa_response_blob: sha256(top) },
+    ];
+    const unchecked = await new EvidenceService(new LocalTimestampAdapter()).verifyChain(
+      makeTx(rows, seals),
+      t,
+    );
+    expect(unchecked.ok).toBe(false);
+    expect(unchecked.sealBreaks).toHaveLength(1);
+    // Der Prüfport für lokale Ketten gibt es an den externen Prüfer weiter.
+    const local = new EvidenceService(new LocalVerificationAdapter(new StubTsa()));
+    expect(await local.verifyChain(makeTx(rows, seals), t)).toMatchObject({
+      ok: true,
+      tsaMode: 'local',
+    });
+    const foreign = [{ ...seals[0]!, tsa_response_blob: sha256('fremd') }];
+    expect((await local.verifyChain(makeTx(rows, foreign), t)).ok).toBe(false);
+  });
+
   it('externe TSA im Produktivmodus → kein Policy-Fail', async () => {
     const { rows, top } = fresh();
     const seals: SealRow[] = [
-      { seal_date: new Date(), top_audit_id: 1n, top_hash: top, tsa_response_blob: sha256(top) },
+      { seal_date: DAY_ONE, top_audit_id: 1n, top_hash: top, tsa_response_blob: sha256(top) },
     ];
     const r = await new EvidenceService(new StubTsa()).verifyChain(makeTx(rows, seals), t, {
       requireExternalTsa: true,

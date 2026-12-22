@@ -12,7 +12,8 @@
     "./chain": "./src/chain.ts",
     "./service": "./src/service.ts",
     "./canonical-json": "./src/canonical-json.ts",
-    "./ports/timestamp": "./src/ports/timestamp.ts"
+    "./ports/timestamp": "./src/ports/timestamp.ts",
+    "./tsa-policy": "./src/tsa-policy.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

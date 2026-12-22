@@ -49,17 +49,20 @@ function stripCData(s: string): string {
  * String.fromCodePoint statt fromCharCode: Codepoints > U+FFFF (Emoji etc.)
  * brauchen Surrogate-Paare. fromCodePoint wirft RangeError für ungültige
  * Codepoints (> U+10FFFF, NaN) — kaputte Entities → U+FFFD statt Item-Verlust.
+ * NUL ebenso: PostgreSQL nimmt es in Textfeldern nicht an.
  */
 function fromCodePointSafe(cp: number): string {
-  if (!Number.isInteger(cp) || cp < 0 || cp > 0x10ffff) return '�';
+  if (!Number.isInteger(cp) || cp <= 0 || cp > 0x10ffff) return '�';
   return String.fromCodePoint(cp);
 }
 
-function decodeEntities(s: string): string {
+/** Löst HTML-/XML-Zeichenreferenzen auf; auch für den Word-Import der Subsumtion. */
+export function decodeEntities(s: string): string {
   // &amp; MUSS zuletzt aufgelöst werden: sonst würde `&amp;#60;` (die
   // Escapesequenz für den Literaltext `&#60;`) erst zu `&#60;` und dann fälsch-
   // lich zu `<` doppelt-dekodiert. Named/numerische Entities daher zuerst,
-  // &amp; als Abschluss.
+  // &amp; als Abschluss. Davor einzelne Surrogate: Als Paar kodierte Emoji
+  // (&#xD83D;&#xDE00;) sind dann ganz, der Ausdruck mit Flag `u` trifft sie nicht.
   return s
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
@@ -67,7 +70,13 @@ function decodeEntities(s: string): string {
     .replace(/&apos;/g, "'")
     .replace(/&#x([0-9a-f]+);/gi, (_, n) => fromCodePointSafe(parseInt(n, 16)))
     .replace(/&#(\d+);/g, (_, n) => fromCodePointSafe(Number(n)))
+    .replace(/\p{Surrogate}/gu, '�')
     .replace(/&amp;/g, '&');
+}
+
+/** Kürzt auf `max` UTF-16-Einheiten, ohne ein Surrogat-Paar zu teilen. */
+function clip(s: string, max: number): string {
+  return s.slice(0, max).replace(/\p{Surrogate}$/u, '');
 }
 
 /** Sucht `re` (Flag `g`) ab `from`; die Suche nach einem festen Literal ist linear. */
@@ -139,7 +148,8 @@ function isSafeHttpUrl(s: string): boolean {
   }
 }
 
-export function parseRss(xml: string, sourceUrl: string): FetchedRssItem[] {
+export function parseRss(rawXml: string, sourceUrl: string): FetchedRssItem[] {
+  const xml = rawXml.replaceAll('\0', '');
   const items: FetchedRssItem[] = [];
   // Linearer Ersatz für /<item\b[\s\S]*?<\/item>/gi mit gleichen Blöcken: Ohne
   // `</item>` hinter einem `<item` gibt es auch für spätere Starts keinen Block.
@@ -165,8 +175,8 @@ export function parseRss(xml: string, sourceUrl: string): FetchedRssItem[] {
     items.push({
       source: sourceUrl,
       guid,
-      title: stripTags(title).slice(0, 500),
-      summary: description ? stripTags(description).slice(0, 2000) : null,
+      title: clip(stripTags(title), 500),
+      summary: description ? clip(stripTags(description), 2000) : null,
       link,
       publishedAt: parsePubDate(pubDate),
     });
@@ -225,6 +235,27 @@ export async function fetchRssFeed(
       chunks.push(value);
     }
   }
-  const xml = Buffer.concat(chunks).toString('utf8');
+  const xml = decodeFeed(Buffer.concat(chunks), res.headers.get('content-type'));
   return parseRss(xml, url);
+}
+
+/**
+ * Gültiges UTF-8 gilt immer; falsche Angaben zum Zeichensatz sind verbreitet.
+ * Sonst zählt der Zeichensatz aus dem HTTP-Kopf, dann der aus der
+ * XML-Deklaration. Unbekannte Bytes werden zu U+FFFD statt den Feed abzuweisen.
+ */
+function decodeFeed(bytes: Uint8Array, contentType: string | null): string {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    const head = new TextDecoder('latin1').decode(bytes.subarray(0, 200));
+    const charset =
+      /charset=["']?([\w.:-]+)/i.exec(contentType ?? '')?.[1] ??
+      /^\s*<\?xml[^>]*\sencoding=["']([\w.:-]+)/i.exec(head)?.[1];
+    try {
+      return new TextDecoder(charset ?? 'utf-8').decode(bytes);
+    } catch {
+      return new TextDecoder('utf-8').decode(bytes);
+    }
+  }
 }

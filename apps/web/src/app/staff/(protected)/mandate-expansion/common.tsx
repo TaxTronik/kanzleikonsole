@@ -5,6 +5,7 @@ import { readModules } from '@/server/settings/modules';
 import { requireModulePage } from '@/server/settings/module-page';
 import { resolveMandateExpansionItems } from '@/lib/navigation-registry';
 import { ClientCombobox } from '@/components/ui/client-combobox';
+import { FilterForm } from '@/components/filter-form';
 /** Seiten-Gate der Unterseiten: Registry-Bereich je Unterseite (requireModulePage). */
 export async function expansionPage(
   area: 'mandateStructure' | 'workflowDependencies' | 'mandateOffboarding' | 'vdbPreparation',
@@ -43,7 +44,7 @@ export async function ExpansionNavigation() {
 export function ClientSelect({ selected }: { selected: { id: string; name: string } | null }) {
   // Serversuche statt der alphabetisch ersten 1.000 Mandanten.
   return (
-    <form method="get" className="card flex flex-wrap items-end gap-3 p-5">
+    <FilterForm werte={selected} className="card flex flex-wrap items-end gap-3 p-5">
       <div className="block min-w-0 flex-1 sm:max-w-md">
         <label className="label" htmlFor="mandate-expansion-client">
           Mandant
@@ -58,6 +59,6 @@ export function ClientSelect({ selected }: { selected: { id: string; name: strin
       <button className="btn-secondary" type="submit">
         Öffnen
       </button>
-    </form>
+    </FilterForm>
   );
 }

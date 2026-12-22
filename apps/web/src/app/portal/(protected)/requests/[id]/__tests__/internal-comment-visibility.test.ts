@@ -17,6 +17,7 @@ vi.mock('@/server/settings/instanz-name', () => ({
   readInstanzName: async () => 'Muster Steuerberatung',
   readInstanzNameTx: async () => 'Muster Steuerberatung',
 }));
+vi.mock('@/server/settings/modules', () => ({ readModules: async () => ({ forms: true }) }));
 vi.mock('@/server/auth/portal', () => ({
   portalAuth: vi.fn(async () => ({
     user: {
@@ -53,6 +54,7 @@ vi.mock('next/navigation', () => ({
 vi.mock('../auto-profile-switch', () => ({ AutoProfileSwitch: () => null }));
 vi.mock('../response-form', () => ({ PortalResponseForm: () => null }));
 
+import { underPortalLayout } from '@/__tests__/portal-layout';
 import PortalRequestDetailPage from '../page';
 
 const REQUEST_ID = '11111111-1111-4111-8111-111111111111';
@@ -79,7 +81,9 @@ beforeEach(() => {
 
 describe('Anforderungsdetail (Portal)', () => {
   it('lädt und zeigt keine internen Kanzlei-Kommentare', async () => {
-    await renderServer(PortalRequestDetailPage({ params: Promise.resolve({ id: REQUEST_ID }) }));
+    await renderServer(
+      underPortalLayout(PortalRequestDetailPage({ params: Promise.resolve({ id: REQUEST_ID }) })),
+    );
     expect(screen.getByRole('heading', { level: 1, name: 'Belege Q3' })).toBeTruthy();
     const [args] = h.findFirst.mock.calls[0]!;
     expect(Object.keys(args.include)).not.toContain('internalComments');

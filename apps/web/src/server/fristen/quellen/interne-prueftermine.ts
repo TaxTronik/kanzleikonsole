@@ -10,7 +10,7 @@
 
 import type { Prisma } from '@prisma/client';
 import { bescheidTitel } from './bescheid';
-import { type KontrollbuchQuelle, seitenAbfrage, verantwortung } from './typen';
+import { type KontrollbuchQuelle, seitenAbfrage, verantwortung, zaehlwerte } from './typen';
 
 const SELECT = {
   id: true,
@@ -47,10 +47,18 @@ export const internePrueftermine: KontrollbuchQuelle<Row, Prisma.TaxNoticeWhereI
       ),
       select: SELECT,
     }),
-  count: (tx, where, faellig) =>
-    tx.taxNotice.count({
-      where: faellig ? { AND: [where, { internalRiskDeadline: faellig }] } : where,
-    }),
+  count: (tx, where) => tx.taxNotice.count({ where }),
+  async zaehleOffene(tx, where, heute) {
+    const gruppen = await tx.taxNotice.groupBy({
+      by: ['internalRiskDeadline'],
+      where,
+      _count: { _all: true },
+    });
+    return zaehlwerte(
+      gruppen.map((g) => ({ faellig: g.internalRiskDeadline, anzahl: g._count._all })),
+      heute,
+    );
+  },
   bezug: (n) => ({ clientId: n.clientId, staffIds: [] }),
   toEintrag(n, personen) {
     if (!n.internalRiskDeadline) return null;

@@ -1,4 +1,4 @@
-// Fachkatalog: AUDIT-VERIFY-ALERT-001, AUDIT-RFC3161-ANCHOR-001
+// Fachkatalog: AUDIT-HASH-CHAIN-001, AUDIT-VERIFY-ALERT-001, AUDIT-RFC3161-ANCHOR-001
 // Die PostgreSQL-Suiten der checkpointgestützten Kettenprüfung (P-04) und des
 // Rolling-Anchor-Takts (P-05) findet der db-Job per Glob (scripts/ci/db-suites.mjs,
 // B-02) und führt sie mit DB_TESTS=1 nach den Migrationen aus; lokal schaltet
@@ -37,6 +37,8 @@ const specs = [
   'packages/evidence/src/__tests__/verify-checkpoint-db.test.ts',
   'packages/evidence/src/__tests__/anchor-schedule-db.test.ts',
   'packages/evidence/src/__tests__/record-isolation-db.test.ts',
+  'packages/evidence/src/__tests__/cli-verify-db.test.ts',
+  'packages/evidence/src/__tests__/chain-tampering-db.test.ts',
 ];
 
 describe('Evidence-PostgreSQL-Suiten im CI', () => {

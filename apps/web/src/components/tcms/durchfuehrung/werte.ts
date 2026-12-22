@@ -1,12 +1,11 @@
 // =============================================================================
 // Kennzahlen einer Kontrolldurchführung (TCMS Stufe 3, Bereich C; portiert aus
 // der Demo components/durchfuehrung/werte.ts). Reine Helfer ohne I/O für die
-// Werte-Tabelle und das Lesen der Beträge im Formular. Differenzen,
+// Werte-Tabelle; Beträge liest und schreibt `lib/betrag.ts`. Differenzen,
 // Abweichungen und Toleranzlage berechnet seit TCMS s7 nur der Dienst
 // (`pruefung.kennzahlen` des gespeicherten Stands); die Seiten zeigen diese
 // Werte an und rechnen nichts nach (vorher eine Anzeige-Vorschau im Browser).
-// Eingabe und Formatierung (parseDezimal, alsEingabe, fmtGroesse) und die
-// Zeilen der Tabelle nutzen Kanzlei (Bereich C) und Portal (Bereich D).
+// Die Zeilen der Tabelle nutzen Kanzlei (Bereich C) und Portal (Bereich D).
 // =============================================================================
 
 export interface KennzahlDef {
@@ -53,33 +52,6 @@ export function werteAusListe(
   for (const w of liste)
     out[w.key] = { wert: w.wert, bemerkung: w.bemerkung, erklaert: w.erklaert };
   return out;
-}
-
-/** Vertragsgrenze für Beträge (DF_MAX_BETRAG des Vertrags, Euro, exklusiv). */
-const MAX_BETRAG = 1e12;
-
-/**
- * Deutsche Dezimaleingabe („412.380,15", „-12,5", „0") → Zahl mit zwei
- * Nachkommastellen. Leer → null; unlesbar oder zu groß → 'fehler'. Eine
- * Umwandlung für Kanzlei (Durchführung, Feststellung) und Portal
- * (Kontrollaufgabe); Integration TCMS Stufe 3.
- */
-export function parseDezimal(eingabe: string): number | null | 'fehler' {
-  let s = eingabe.replace(/[\s\u00a0\u20ac]/g, '');
-  if (s === '') return null;
-  s = s.replace(/^[\u2212\u2013]/, '-');
-  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
-  else if (/^-?\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
-  if (!/^-?\d+(\.\d+)?$/.test(s)) return 'fehler';
-  const n = Number(s);
-  if (!Number.isFinite(n) || Math.abs(n) >= MAX_BETRAG) return 'fehler';
-  return Math.round(n * 100) / 100;
-}
-
-/** Zahl → Eingabetext im de-DE-Format ohne Tausenderpunkte. */
-export function alsEingabe(n: number | null | undefined): string {
-  if (n == null) return '';
-  return n.toFixed(2).replace('.', ',');
 }
 
 /** Kennzahl der Prüfung des Dienstes (`pruefung.kennzahlen`, TCMS s7). */
@@ -130,12 +102,9 @@ export const LAGE_BADGE: Readonly<Record<Toleranzlage, string>> = {
   AUSSERHALB: 'badge-red',
 };
 
-/** Dateigröße kompakt in de-DE. */
-export function fmtGroesse(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024)
-    return `${(bytes / 1024).toLocaleString('de-DE', { maximumFractionDigits: 1 })} KB`;
-  return `${(bytes / 1024 / 1024).toLocaleString('de-DE', { maximumFractionDigits: 1 })} MB`;
+/** Kennung eines Eingabefelds im Entwurf; Meldungen führen darüber zum Feld. */
+export function entwurfFeldId(name: string): string {
+  return `df-feld-${name}`;
 }
 
 /** Kurzform der Periode für die Spaltenüberschrift („September 2026“ → „Sep 2026“). */

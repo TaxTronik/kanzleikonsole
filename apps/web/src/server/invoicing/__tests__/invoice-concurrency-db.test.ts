@@ -21,7 +21,7 @@ vi.mock('@taxtronik/db', () => ({
   withTenantContext: (ctx: TenantContext, run: (tx: TxClient) => unknown) => h.run(ctx, run),
 }));
 vi.mock('@taxtronik/db/notification', () => ({ resolveNotificationsTx: vi.fn() }));
-vi.mock('@taxtronik/storage', () => ({ commitDocumentFromBytes: vi.fn() }));
+vi.mock('@taxtronik/storage', () => ({ commitPreparedBytes: vi.fn() }));
 vi.mock('@taxtronik/config', () => ({ portalBaseUrl: 'https://portal.test' }));
 vi.mock('@/server/container', () => ({
   evidenceService: { record: (tx: TxClient, event: AuditEventInput) => h.record(tx, event) },

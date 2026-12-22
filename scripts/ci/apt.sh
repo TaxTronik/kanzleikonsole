@@ -51,18 +51,35 @@ filtere_liste() {
   done <"$datei"
 }
 
-# deb822 (*.sources): die Datei nur, wenn jede URI erlaubt ist.
+# deb822 (*.sources): die Datei nur, wenn jede URI erlaubt ist. Gelesen wie von
+# apt (FP-G1-N07): Feldnamen ohne Gross-/Kleinschreibung; eine Zeile mit
+# fuehrendem Leerraum setzt das Feld fort, auch hinter Kommentaren; jeder
+# Leerraum trennt URIs. Eine Zeile in anderer Form verwirft die Datei.
 deb822_erlaubt() {
-  local datei=$1 name uri gesehen=0
+  local datei=$1 name zeile feld='' uri gesehen=0
   name=$(basename "$datei")
-  while IFS= read -r uri; do
-    [[ -n $uri ]] || continue
-    if ! erlaubt "$uri"; then
-      melde "Quelle uebergangen: $(host_von "$uri") ($name)"
+  while IFS= read -r zeile || [[ -n $zeile ]]; do
+    [[ $zeile != '#'* ]] || continue
+    if [[ -z $zeile ]]; then
+      feld=''
+      continue
+    elif [[ $zeile =~ ^([A-Za-z0-9-]+)[[:space:]]*:(.*)$ ]]; then
+      feld=${BASH_REMATCH[1],,}
+      zeile=${BASH_REMATCH[2]}
+    elif [[ $zeile != [[:space:]]* || -z $feld ]]; then
+      melde "Quelle uebergangen: unbekannte Form ($name)"
       return 1
     fi
-    gesehen=1
-  done < <(sed -nE 's/^URIs:[[:space:]]*//p' "$datei" | tr -s '[:blank:]' '\n')
+    [[ $feld == uris ]] || continue
+    while IFS= read -r uri; do
+      [[ -n $uri ]] || continue
+      if ! erlaubt "$uri"; then
+        melde "Quelle uebergangen: $(host_von "$uri") ($name)"
+        return 1
+      fi
+      gesehen=1
+    done < <(tr -s '[:space:]' '\n' <<<"$zeile")
+  done <"$datei"
   ((gesehen == 1))
 }
 

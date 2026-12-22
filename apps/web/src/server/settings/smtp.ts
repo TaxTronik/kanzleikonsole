@@ -8,13 +8,14 @@
 
 export {
   readSmtpConfig,
-  writeSmtpConfig,
+  readSmtpFormConfig,
+  readSmtpFormConfigTx,
+  readKeptSmtpPasswordTx,
   writeSmtpConfigTx,
-  deleteSmtpConfig,
   deleteSmtpConfigTx,
   getSmtpStatus,
   getSmtpStatusTx,
-  DEFAULT_SMTP_CONFIG,
   type SmtpConfig,
+  type SmtpFormConfig,
   type SmtpStatus,
 } from '@taxtronik/mail';

@@ -1,4 +1,5 @@
 /** GWG-OCR-ASSIST-001: suggestions only; this module never produces verification state. */
+import { berlinYmd, isCalendarDay } from '../fmt';
 import { mrzCheckDigit, parseGermanTd1, type IdentityMrz } from './identity-mrz';
 
 export { mrzCheckDigit };
@@ -83,8 +84,8 @@ const MAX_ID_VALIDITY_YEARS = 10;
 export function completeIssueYear(short: string, now: Date): string | undefined {
   const match = /^(\d{2})\.(\d{2})\.(\d{2})$/.exec(short);
   if (!match) return;
-  const today = now.toISOString().slice(0, 10);
-  const oldest = `${now.getUTCFullYear() - MAX_ID_VALIDITY_YEARS}${today.slice(4)}`;
+  const today = berlinYmd(now);
+  const oldest = `${Number(today.slice(0, 4)) - MAX_ID_VALIDITY_YEARS}${today.slice(4)}`;
   const candidates = ['19', '20']
     .map((century) => isoDate(`${match[1]}.${match[2]}.${century}${match[3]}`))
     .filter((iso): iso is string => Boolean(iso && iso <= today && iso >= oldest));
@@ -95,10 +96,7 @@ function isoDate(text: string): string | undefined {
   const match = text.match(/\b(\d{2})[. /-](\d{2})[. /-](\d{4})\b/);
   if (!match) return;
   const iso = `${match[3]}-${match[2]}-${match[1]}`;
-  const date = new Date(`${iso}T00:00:00Z`);
-  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === iso
-    ? iso
-    : undefined;
+  return isCalendarDay(iso) ? iso : undefined;
 }
 
 /**

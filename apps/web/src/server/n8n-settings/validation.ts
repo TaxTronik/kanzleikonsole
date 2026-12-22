@@ -63,11 +63,41 @@ export const ConnectionSchema = z.object({
   apiKey: z.string().max(2_000),
   keepHmac: z.boolean(),
   keepApiKey: z.boolean(),
+  /** Stand der Verbindung beim Laden (formRevision über connectionFormValues). */
+  expectedRevision: z.string().max(64).default(''),
 });
 
 export type N8nConnectionInput = z.infer<typeof ConnectionSchema>;
 
 const EventName = z.string().min(1).max(80).refine(isAllowedN8nEvent, 'Unbekanntes Event.');
+
+/** Fehlt der Route die Test-URL, die Test-Modus oder Fach-Events verlangen? */
+export function missingTestUrl(route: {
+  testUrl: string;
+  testMode: boolean;
+  events: string[];
+}): { field: 'testMode' | 'testUrl'; message: string }[] {
+  if (route.testUrl) return [];
+  return [
+    ...(route.testMode
+      ? [
+          {
+            field: 'testMode' as const,
+            message: 'Der Test-Modus benötigt eine gespeicherte Test-URL (/webhook-test).',
+          },
+        ]
+      : []),
+    ...(requiresSeparateTestWebhook(route.events)
+      ? [
+          {
+            field: 'testUrl' as const,
+            message:
+              'Für Fach-Events ist die getrennte n8n-Test-URL erforderlich; Produktionstests sind nur für taxtronik.ping erlaubt.',
+          },
+        ]
+      : []),
+  ];
+}
 
 /** Formular einer Workflow-Route. */
 export const EndpointSchema = z
@@ -83,22 +113,12 @@ export const EndpointSchema = z
     enabled: z.boolean(),
     testMode: z.boolean(),
     events: z.array(EventName).min(1, 'Mindestens ein Event auswählen.'),
+    /** Stand der Route beim Laden (formRevision); leer bei einer neuen Route. */
+    expectedRevision: z.string().max(64).default(''),
   })
   .superRefine((data, ctx) => {
-    if (data.testMode && !data.testUrl) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['testMode'],
-        message: 'Der Test-Modus benötigt eine gespeicherte Test-URL (/webhook-test).',
-      });
-    }
-    if (!data.testUrl && requiresSeparateTestWebhook(data.events)) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['testUrl'],
-        message:
-          'Für Fach-Events ist die getrennte n8n-Test-URL erforderlich; Produktionstests sind nur für taxtronik.ping erlaubt.',
-      });
+    for (const { field, message } of missingTestUrl(data)) {
+      ctx.addIssue({ code: 'custom', path: [field], message });
     }
   });
 
@@ -119,8 +139,23 @@ export function sameUrlOrigin(left: string, right: string): boolean {
   }
 }
 
-export function n8nApiConfigurationError(apiBaseUrl: string, apiKey: string): string | null {
-  return apiKey && !apiBaseUrl ? 'Zum n8n-API-Key fehlt die Public-API-Adresse.' : null;
+export function n8nApiConfigurationError(apiBaseUrl: string, hasApiKey: boolean): string | null {
+  return hasApiKey && !apiBaseUrl ? 'Zum n8n-API-Key fehlt die Public-API-Adresse.' : null;
+}
+
+export const API_KEY_UNREADABLE =
+  'Der gespeicherte n8n-API-Key ist nicht lesbar. Bitte in den n8n-Einstellungen neu eingeben.';
+const SIGNING_SECRET_UNREADABLE =
+  'Das gespeicherte Signatur-Secret ist nicht lesbar. Bitte in den n8n-Einstellungen neu eingeben.';
+
+/** Grund, warum die Public API nicht aufgerufen werden kann. */
+export function missingApiAccess(cfg: Pick<N8nConfig, 'apiKeyUnreadable'> | null): string {
+  return cfg?.apiKeyUnreadable ? API_KEY_UNREADABLE : 'n8n-API ist nicht konfiguriert.';
+}
+
+/** Grund, warum kein signiertes Event gesendet werden kann. */
+export function missingSigningSecret(cfg: Pick<N8nConfig, 'hmacSecretUnreadable'> | null): string {
+  return cfg?.hmacSecretUnreadable ? SIGNING_SECRET_UNREADABLE : 'Signatur-Secret fehlt.';
 }
 
 /**
@@ -130,25 +165,54 @@ export function n8nApiConfigurationError(apiBaseUrl: string, apiKey: string): st
  * leere Alt-URL blockierte sonst jede Neueingabe dauerhaft.
  */
 export function storedApiKeyLeavesInstance(
-  previous: Pick<N8nConfig, 'apiKey' | 'apiBaseUrl'>,
+  previous: Pick<N8nConfig, 'apiKey' | 'apiKeyUnreadable' | 'apiBaseUrl'>,
   data: Pick<N8nConnectionInput, 'keepApiKey' | 'apiBaseUrl'>,
 ): boolean {
   return Boolean(
     data.keepApiKey &&
-    previous.apiKey &&
+    (previous.apiKey || previous.apiKeyUnreadable) &&
     previous.apiBaseUrl &&
     !sameUrlOrigin(data.apiBaseUrl, previous.apiBaseUrl),
   );
 }
 
-/** Wirksame Secrets: „beibehalten“ übernimmt den gespeicherten Wert. */
+/**
+ * Angaben, die das Verbindungsformular ersetzt. Von den Geheimnissen zählt nur,
+ * ob sie hinterlegt sind; ihr Wert erreicht den Browser auch nicht als Hash.
+ */
+export function connectionFormValues(cfg: N8nConfig) {
+  return {
+    name: cfg.name,
+    kind: cfg.kind,
+    routingMode: cfg.routingMode,
+    enabled: cfg.enabled,
+    uiBaseUrl: cfg.uiBaseUrl,
+    callbackBaseUrl: cfg.callbackBaseUrl,
+    webhookBaseUrl: cfg.webhookBaseUrl,
+    apiBaseUrl: cfg.apiBaseUrl,
+    hasSigningSecret: Boolean(cfg.hmacSecret || cfg.hmacSecretUnreadable),
+    hasApiKey: Boolean(cfg.apiKey || cfg.apiKeyUnreadable),
+  };
+}
+
+type ConnectionSecrets = Pick<
+  N8nConfig,
+  'hmacSecret' | 'hmacSecretUnreadable' | 'apiKey' | 'apiKeyUnreadable'
+>;
+
+/**
+ * Wirksame Secrets: „beibehalten“ übernimmt den gespeicherten Wert, auch den
+ * Zustand „nicht lesbar“. Beides gilt sonst nicht mehr.
+ */
 export function effectiveConnectionSecrets(
-  previous: Pick<N8nConfig, 'hmacSecret' | 'apiKey'>,
+  previous: ConnectionSecrets,
   data: Pick<N8nConnectionInput, 'keepHmac' | 'hmacSecret' | 'keepApiKey' | 'apiKey'>,
-): { hmacSecret: string; apiKey: string } {
+): ConnectionSecrets {
   return {
     hmacSecret: data.keepHmac ? previous.hmacSecret : data.hmacSecret,
+    hmacSecretUnreadable: data.keepHmac ? previous.hmacSecretUnreadable : undefined,
     apiKey: data.keepApiKey ? previous.apiKey : data.apiKey,
+    apiKeyUnreadable: data.keepApiKey ? previous.apiKeyUnreadable : undefined,
   };
 }
 
@@ -157,23 +221,33 @@ export function effectiveConnectionSecrets(
  * gespeichert werden darf.
  */
 export function connectionSaveRejection(
-  previous: Pick<N8nConfig, 'apiKey' | 'apiBaseUrl'>,
+  previous: Pick<N8nConfig, 'connectionId' | 'apiKey' | 'apiKeyUnreadable' | 'apiBaseUrl'>,
   data: N8nConnectionInput,
-  { hmacSecret, apiKey }: { hmacSecret: string; apiKey: string },
+  { hmacSecret, hmacSecretUnreadable, apiKey, apiKeyUnreadable }: ConnectionSecrets,
 ): string | null {
+  const hasSigningSecret = Boolean(hmacSecret || hmacSecretUnreadable);
   if (hmacSecret && hmacSecret.length < 32) {
     return 'Das Signatur-Secret muss mindestens 32 Zeichen lang sein.';
+  }
+  // Der alte Einstellungseintrag wird beim Speichern durch die Verbindung
+  // ersetzt; ein nicht lesbares Geheimnis lässt sich dabei nicht mitnehmen.
+  if (previous.connectionId === null) {
+    if (hmacSecretUnreadable) return SIGNING_SECRET_UNREADABLE;
+    if (apiKeyUnreadable) return API_KEY_UNREADABLE;
   }
   // Eine verwaltete Compose-Instanz wird schon beim Deploy mit ihrer internen
   // API-URL provisioniert. Den Key kann n8n erst nach der Owner-Anmeldung
   // ausgeben; deshalb darf die Adresse zunächst ohne Key gespeichert bleiben.
   // Umgekehrt wäre ein Key ohne Zieladresse unbrauchbar und bleibt verboten.
-  const apiConfigurationError = n8nApiConfigurationError(data.apiBaseUrl, apiKey);
+  const apiConfigurationError = n8nApiConfigurationError(
+    data.apiBaseUrl,
+    Boolean(apiKey || apiKeyUnreadable),
+  );
   if (apiConfigurationError) return apiConfigurationError;
   if (storedApiKeyLeavesInstance(previous, data)) {
     return 'Die Public-API-Adresse zeigt auf eine andere n8n-Instanz. Bitte den API-Key dieser Instanz eingeben — der gespeicherte Key wird nicht an einen fremden Host gesendet.';
   }
-  if (data.routingMode === 'LEGACY' && (!data.webhookBaseUrl || !hmacSecret)) {
+  if (data.routingMode === 'LEGACY' && !(data.webhookBaseUrl && hasSigningSecret)) {
     return 'Der Legacy-Modus benötigt Webhook-Präfix und Signatur-Secret.';
   }
   return null;
@@ -187,7 +261,7 @@ export function connectionSaveRejection(
 export function normalizedConnectionConfig(
   previous: N8nConfig,
   data: N8nConnectionInput,
-  { hmacSecret, apiKey }: { hmacSecret: string; apiKey: string },
+  secrets: ConnectionSecrets,
   callbackBaseUrl: string,
 ): N8nConfig {
   return {
@@ -199,9 +273,11 @@ export function normalizedConnectionConfig(
     uiBaseUrl: data.uiBaseUrl.trim().replace(/\/$/, ''),
     callbackBaseUrl: callbackBaseUrl.replace(/\/$/, ''),
     webhookBaseUrl: data.webhookBaseUrl.trim().replace(/\/$/, ''),
-    hmacSecret,
+    hmacSecret: secrets.hmacSecret,
+    hmacSecretUnreadable: secrets.hmacSecretUnreadable,
     apiBaseUrl: data.apiBaseUrl.trim().replace(/\/$/, ''),
-    apiKey,
+    apiKey: secrets.apiKey,
+    apiKeyUnreadable: secrets.apiKeyUnreadable,
     source: 'CONNECTION',
   };
 }
@@ -209,13 +285,21 @@ export function normalizedConnectionConfig(
 /**
  * Folgen einer gespeicherten Verbindungsänderung: Ein neues Signatur-Secret
  * verlangt neu getestete Routen; Zustell-relevante Änderungen brechen wartende
- * Zustellungen ab (die Outbox plant mit der neuen Konfiguration neu).
+ * Zustellungen ab. Bleibt explizites Routing aktiv (`deliveriesAssignable`),
+ * lassen sich ihre Ereignisse danach neu zuordnen; von selbst plant sie nichts
+ * neu.
  */
 export function connectionChange(
   previous: N8nConfig,
   cfg: N8nConfig,
-): { signingSecretChanged: boolean; deliveryConfigurationChanged: boolean } {
-  const signingSecretChanged = previous.hmacSecret !== cfg.hmacSecret;
+): {
+  signingSecretChanged: boolean;
+  deliveryConfigurationChanged: boolean;
+  deliveriesAssignable: boolean;
+} {
+  const signingSecretChanged =
+    previous.hmacSecret !== cfg.hmacSecret ||
+    Boolean(previous.hmacSecretUnreadable) !== Boolean(cfg.hmacSecretUnreadable);
   const deliveryConfigurationChanged =
     signingSecretChanged ||
     previous.connectionId === null ||
@@ -223,13 +307,18 @@ export function connectionChange(
     previous.routingMode !== cfg.routingMode ||
     (previous.webhookBaseUrl !== cfg.webhookBaseUrl &&
       (previous.routingMode === 'LEGACY' || cfg.routingMode === 'LEGACY'));
-  return { signingSecretChanged, deliveryConfigurationChanged };
+  return {
+    signingSecretChanged,
+    deliveryConfigurationChanged,
+    deliveriesAssignable: cfg.enabled && cfg.routingMode === 'EXPLICIT',
+  };
 }
 
 /**
  * Änderung einer gespeicherten Route. `routeChanged` (Ziel-URLs oder Events)
- * setzt die Verifikation zurück; `cancelReason` ist gesetzt, wenn wartende
- * Zustellungen der Route abgebrochen werden.
+ * setzt die Verifikation zurück. `cancelReason` ist gesetzt, wenn wartende
+ * Zustellungen der Route ihr Ziel verloren haben können; welche das sind,
+ * entscheidet n8nRouteStillTargets je Zustellung.
  */
 export function endpointRouteChange(
   exists: {
@@ -250,9 +339,8 @@ export function endpointRouteChange(
     exists.productionUrl !== data.productionUrl ||
     (exists.testUrl ?? '') !== data.testUrl ||
     previousEvents !== nextEvents;
-  // Test-Modus-Wechsel ändert das Zustellziel bereits geplanter
-  // Deliveries — sie werden storniert (Outbox plant neu), setzt aber
-  // NICHT die Verifikation zurück (URLs sind unverändert).
+  // Der Test-Modus wechselt das Zustellziel, setzt aber die Verifikation nicht
+  // zurück: Die URLs sind unverändert.
   const testModeChanged = exists.testMode !== data.testMode;
   if (!(routeChanged || testModeChanged || (exists.enabled && !data.enabled))) {
     return { routeChanged, cancelReason: null };

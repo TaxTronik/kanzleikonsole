@@ -32,15 +32,14 @@ const TENANT = { tenantId: 'tenant-1', actorId: 'staff-1', actorType: 'STAFF' as
 const VORHER = 'Streng geheimer Vorspann mit Namen und Zahlen. ';
 const MARKE = 'Bargeschäfte';
 const NACHHER = ' Und danach folgt noch mehr Vertrauliches.';
-const TEXT = VORHER + MARKE + NACHHER;
 
-function mockTx(vertraulich: boolean) {
+function mockTx(vertraulich: boolean, vorher = VORHER, nachher = NACHHER) {
   const tx = {
     riskAnalysis: {
       findFirst: vi.fn().mockResolvedValue({
         id: 'analysis-1',
         clientId: 'client-1',
-        sourceText: TEXT,
+        sourceText: vorher + MARKE + nachher,
         katalogVersion: 'v1',
         vertraulich,
       }),
@@ -54,17 +53,20 @@ function mockTx(vertraulich: boolean) {
         street: null,
         postalCode: null,
         city: null,
+        contacts: [],
+        taxRegistrations: [],
+        gwgChecks: [],
+        poas: [],
       }),
     },
-    clientContact: { findMany: vi.fn().mockResolvedValue([]) },
     riskMarking: {
       findFirst: vi.fn().mockResolvedValue({
         id: 'marking-1',
         begriff: 'Kassenführung',
         normAnker: ['§ 146 AO'],
         governanceTyp: null,
-        start: VORHER.length,
-        end: VORHER.length + MARKE.length,
+        start: vorher.length,
+        end: vorher.length + MARKE.length,
       }),
     },
   };
@@ -105,6 +107,19 @@ describe('Rechercheauftrag bei vertraulicher Analyse', () => {
 
     expect(p.anonymizedText).toContain('Vorspann');
     expect(p.anonymizedText).toContain('Vertrauliches');
+  });
+
+  // Fachkatalog: RISK-EXTERNAL-ANONYMIZATION-001
+  it('schneidet den Auszug nicht mitten in Name oder Kennnummer ab', async () => {
+    // 500 Zeichen vor und nach der Stelle endeten sonst im Namen und in der IBAN.
+    const vorher = `Inhaber ist Beispielmann ${'x '.repeat(247)}`;
+    const nachher = ` ${'x '.repeat(244)}DE89370400440532013000 Ende`;
+    mockTx(false, vorher, nachher);
+    const p = await previewResearch(TENANT, INPUT);
+
+    expect(p.anonymizedText).toContain(MARKE);
+    expect(p.anonymizedText).not.toMatch(/mann|DE89/);
+    expect(p.anonymizedText).toMatch(/Sachverhalt-Auszug:\n… x .* x …$/);
   });
 
   it('verhält sich ohne Scope-Angabe wie bisher (Default: volle Einsicht)', async () => {

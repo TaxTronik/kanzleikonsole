@@ -19,9 +19,10 @@ import { TcmsErgebnisMeldung } from '../ereignisse/aktionen';
 import { useTcmsFormular, type TcmsFormAktion } from '../formular';
 import type { MeldeKachel } from '../ereignisse/texte';
 import { auswahlProblem } from './anlagen-upload';
-import { fmtGroesse } from '../durchfuehrung/werte';
+import { fmtBytes } from '@/lib/fmt';
 import { TCMS_TEXT_ISOLIERT, TcmsText } from '@/components/tcms/text';
 import { useInstanzName } from '@/components/instanz-name';
+import { ShownClientField } from '@/components/shown-client';
 
 /** Kein Abonnement: `useSyncExternalStore` unterscheidet nur Server und Browser. */
 function ohneAbo(): () => void {
@@ -105,7 +106,7 @@ function AnlagenFeld({
       </p>
       {dateien.length ? (
         <p className="text-xs text-secondary mt-1">
-          {dateien.map((d) => `${d.name} (${fmtGroesse(d.size)})`).join(' · ')}
+          {dateien.map((d) => `${d.name} (${fmtBytes(d.size)})`).join(' · ')}
         </p>
       ) : null}
       <FieldError name="anlagen" errors={fehler?.['anlagen']} prefix={id} />
@@ -113,18 +114,7 @@ function AnlagenFeld({
   );
 }
 
-export function MeldungFormular({
-  aktion,
-  schluessel,
-  kacheln,
-  heute,
-  darf,
-  sperrHinweis,
-  upload,
-  grenzen,
-  accept,
-  uploadHinweis,
-}: {
+interface MeldungFormularProps {
   aktion: TcmsFormAktion;
   /**
    * Idempotenzschlüssel dieser Meldung (kk-tcms-s10nach, TCMS s10), vom Server
@@ -135,6 +125,11 @@ export function MeldungFormular({
    * ändern ihn nicht.
    */
   schluessel: string;
+  /**
+   * Schlüssel von Meldungen, die eine Klärung eben bestätigt hat. Steht die
+   * eigene darunter, beginnt das Formular leer mit neuem Schlüssel.
+   */
+  geklaert?: readonly string[];
   kacheln: readonly MeldeKachel[];
   heute: string;
   darf: boolean;
@@ -150,15 +145,21 @@ export function MeldungFormular({
   };
   accept: string;
   uploadHinweis: string;
-}) {
-  const id = useId();
-  // E21: Name der Instanz aus dem Portal-Layout (InstanzNameProvider).
-  const instanzName = useInstanzName();
+}
+
+const KEINE_GEKLAERT: readonly string[] = [];
+
+/** Idempotenzschlüssel des Formulars; die Eingaben hängen an ihm (`key`). */
+export function MeldungFormular({
+  schluessel,
+  geklaert = KEINE_GEKLAERT,
+  ...felder
+}: MeldungFormularProps) {
   // Je Einhängen ein eigener Schlüssel (nie der einer früheren Meldung, auch
   // nicht aus einer im Verlauf gespeicherten Seite); er bleibt über
   // Revalidierungen stehen (spätere Props ändern ihn nicht). Bis zur
   // Hydrierung gilt der Schlüssel des Servers (gleiches Markup).
-  const [eigenerSchluessel] = useState(neuerSchluessel);
+  const [eigenerSchluessel, setEigenerSchluessel] = useState(neuerSchluessel);
   const [serverSchluessel] = useState(schluessel);
   const imBrowser = useSyncExternalStore(
     ohneAbo,
@@ -166,6 +167,34 @@ export function MeldungFormular({
     () => false,
   );
   const idempotenzSchluessel = (imBrowser ? eigenerSchluessel : null) ?? serverSchluessel;
+  // Fassung der Eingaben: Der Wechsel vom Schlüssel des Servers auf den eigenen
+  // (Hydrierung) lässt sie stehen, erst eine geklärte Meldung beginnt neu.
+  const [fassung, setFassung] = useState(0);
+  if (geklaert.includes(idempotenzSchluessel)) {
+    const naechster = neuerSchluessel() ?? schluessel;
+    if (!geklaert.includes(naechster)) {
+      setEigenerSchluessel(naechster);
+      setFassung(fassung + 1);
+    }
+  }
+  return <MeldungEingaben key={fassung} {...felder} idempotenzSchluessel={idempotenzSchluessel} />;
+}
+
+function MeldungEingaben({
+  aktion,
+  idempotenzSchluessel,
+  kacheln,
+  heute,
+  darf,
+  sperrHinweis,
+  upload,
+  grenzen,
+  accept,
+  uploadHinweis,
+}: Omit<MeldungFormularProps, 'schluessel' | 'geklaert'> & { idempotenzSchluessel: string }) {
+  const id = useId();
+  // E21: Name der Instanz aus dem Portal-Layout (InstanzNameProvider).
+  const instanzName = useInstanzName();
   const { ergebnis, laeuft, onSubmit } = useTcmsFormular(aktion, { zuruecksetzen: false });
   const [typ, setTyp] = useState<string | null>(null);
   const [titel, setTitel] = useState('');
@@ -186,6 +215,7 @@ export function MeldungFormular({
 
   return (
     <form onSubmit={onSubmit} className="space-y-4" aria-label="Ereignis melden">
+      <ShownClientField />
       <input type="hidden" name="idempotenzSchluessel" value={idempotenzSchluessel} />
       <fieldset disabled={!darf || laeuft} className="space-y-4 min-w-0">
         <section className="card" aria-labelledby={`${id}-art`}>

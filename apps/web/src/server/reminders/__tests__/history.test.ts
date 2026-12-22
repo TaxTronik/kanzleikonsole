@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { loadReminderHistoryTx, reminderPage } from '../history';
+import { loadReminderHistoryTx } from '../history';
 
 describe('REMINDER-TICKET-001 — vollständige paginierte Ticketgeschichte', () => {
   function fixture() {
@@ -14,6 +14,8 @@ describe('REMINDER-TICKET-001 — vollständige paginierte Ticketgeschichte', ()
       ownerStaffId: 'staff',
       title: `Datei ${i + 1}`,
       mimeType: 'text/plain',
+      // Nur der neueste Anhang hat eine Fassung mit eigenem Typ.
+      versions: [{ mimeType: i === 50 ? 'application/pdf' : null }],
       createdAt: new Date(2026, 0, 1, 0, i),
     }));
     const window = <T>(rows: T[], input: { skip: number; take: number }) =>
@@ -38,6 +40,11 @@ describe('REMINDER-TICKET-001 — vollständige paginierte Ticketgeschichte', ()
     expect(latest.discussion.at(-1)?.body).toBe('Kommentar 201');
     expect(latest.attachments).toHaveLength(50);
     expect(latest.attachments.at(-1)?.title).toBe('Datei 51');
+    // DOC-VERSION-IMMUTABILITY-001: Typ der neuesten Fassung, sonst der des Dokuments.
+    expect(latest.attachments.slice(-2).map((document) => document.mimeType)).toEqual([
+      'text/plain',
+      'application/pdf',
+    ]);
     expect(latest.pagination).toEqual({
       commentsPage: 1,
       commentsTotal: 201,
@@ -80,16 +87,5 @@ describe('REMINDER-TICKET-001 — vollständige paginierte Ticketgeschichte', ()
         take: 50,
       }),
     );
-  });
-
-  it.each([undefined, NaN, Infinity, -1, 0, 1.5, Number.MAX_SAFE_INTEGER + 1])(
-    'normalisiert ungültige Seiten %s auf1',
-    (page) => {
-      expect(reminderPage(page, 201, 200)).toBe(1);
-    },
-  );
-
-  it('liefert auch für leere Geschichte Seite1', () => {
-    expect(reminderPage(999, 0, 200)).toBe(1);
   });
 });

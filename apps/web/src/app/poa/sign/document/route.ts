@@ -15,11 +15,12 @@
 // =============================================================================
 
 import { NextResponse, type NextRequest } from 'next/server';
-import { createHash } from 'node:crypto';
 import { getClientIp, checkIpOrGlobalLimit } from '@/server/rate-limit';
 import { prismaOwner } from '@/server/db/prisma-owner';
+import { documentVersionMime } from '@taxtronik/db/document-version-mime';
 import { streamVerifiedObject } from '@taxtronik/storage';
 import { isDocumentVersionReady } from '@/server/documents/delivery-readiness';
+import { storageFailureResponse } from '@/server/storage/storage-failure';
 import {
   effectiveDocumentMime,
   previewContentType,
@@ -31,10 +32,7 @@ import {
   readPoaSigningSnapshot,
   snapshotDocumentMatches,
 } from '@/server/poa/signing-snapshot';
-
-function hashToken(raw: string): string {
-  return createHash('sha256').update(raw).digest('hex');
-}
+import { hashToken } from '@/server/auth/token-hash';
 
 // Frische Response je Aufruf — eine NextResponse-Instanz ist nur EINMAL
 // konsumierbar und darf nicht über Requests wiederverwendet werden.
@@ -91,11 +89,11 @@ export async function GET(req: NextRequest) {
   const doc = version.document;
 
   // Sichere Inline-Auslieferung: effectiveDocumentMime liefert für ein
-  // PoA-Dokument application/pdf; previewDisposition/-ContentType erzwingen die
-  // Inline-Whitelist (Nicht-PDF würde als attachment heruntergeladen statt
-  // gerendert — kein Stored-XSS).
+  // PoA-Dokument ohne gespeicherten Typ application/pdf; previewDisposition und
+  // previewContentType erzwingen die Inline-Whitelist (Nicht-PDF würde als
+  // attachment heruntergeladen statt gerendert — kein Stored-XSS).
   const mime = effectiveDocumentMime({
-    mimeType: doc.mimeType,
+    mimeType: documentVersionMime(doc, version),
     title: doc.title,
     classification: doc.classification,
     isPoaDocument: true,
@@ -103,14 +101,20 @@ export async function GET(req: NextRequest) {
   // R-05: Ausgeliefert werden nur Bytes, die Größe und SHA-256 der im
   // Signatur-Snapshot gebundenen Version entsprechen; eine Abweichung bricht
   // die Antwort ab (wie beim Dokument-Download).
-  const obj = await streamVerifiedObject(
-    {
-      bucket: version.storageBucket,
-      key: version.storageKey,
-      versionId: version.storageVersionId,
-    },
-    { sizeBytes: version.sizeBytes, sha256: version.sha256 },
-  );
+  let obj: Awaited<ReturnType<typeof streamVerifiedObject>>;
+  try {
+    obj = await streamVerifiedObject(
+      {
+        bucket: version.storageBucket,
+        key: version.storageKey,
+        versionId: version.storageVersionId,
+      },
+      { sizeBytes: version.sizeBytes, sha256: version.sha256 },
+    );
+  } catch (error) {
+    // Token und Snapshot sind hier bereits bestätigt; die Meldung verrät nichts darüber hinaus.
+    return storageFailureResponse(error, { component: 'poa-sign-document', poaId: poa.id });
+  }
   const headers: Record<string, string> = {
     'content-type': previewContentType(mime, doc.title),
     'content-disposition': previewDisposition(mime, doc.title),

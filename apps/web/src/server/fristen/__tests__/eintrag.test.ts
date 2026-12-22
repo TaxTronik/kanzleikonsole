@@ -7,6 +7,7 @@ import {
   taxNoticeKlageFristErledigt,
   requestErledigt,
   bucketFor,
+  faelligkeitstag,
   sortEintraege,
   begruendungTragfaehig,
   filingWithinDeadline,
@@ -251,6 +252,11 @@ describe('bucketFor (UTC-Tagesgrenzen)', () => {
     expect(bucketFor(new Date('2026-06-16T00:00:00Z'), heute)).toBe('DIESE_WOCHE');
     expect(bucketFor(new Date('2026-06-17T00:00:00Z'), heute)).toBe('SPAETER');
   });
+
+  it('ohne Fristdatum → eigene Gruppe, nie überfällig oder später', () => {
+    const ungeklaert = eintrag({ quelle: 'EINSPRUCHSFRIST', faelligAm: null });
+    expect(bucketFor(faelligkeitstag(ungeklaert), heute)).toBe('OHNE_DATUM');
+  });
 });
 
 function eintrag(over: Partial<FristEintrag>): FristEintrag {
@@ -283,5 +289,15 @@ describe('sortEintraege', () => {
       eintrag({ id: 'offen-frueh', faelligAm: new Date('2026-04-01') }),
     ]);
     expect(sorted.map((e) => e.id)).toEqual(['offen-frueh', 'offen-spaet', 'done-neu', 'done-alt']);
+  });
+
+  it('offene ohne Fristdatum ganz vorn, auch vor überfälligen', () => {
+    const sorted = sortEintraege([
+      eintrag({ id: 'ueberfaellig', faelligAm: new Date('1960-01-01') }),
+      eintrag({ id: 'done', erledigt: true }),
+      eintrag({ id: 'unklar-1', faelligAm: null }),
+      eintrag({ id: 'unklar-2', faelligAm: null }),
+    ]);
+    expect(sorted.map((e) => e.id)).toEqual(['unklar-1', 'unklar-2', 'ueberfaellig', 'done']);
   });
 });

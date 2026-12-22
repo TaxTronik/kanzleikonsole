@@ -1,6 +1,7 @@
 import type { Prisma } from '@prisma/client';
+import { containsIgnoringCase } from '@taxtronik/db/like-pattern';
 import { REQUEST_STATUS_LABELS } from '@/lib/domain-labels';
-import { firstListParam as first, type ListParam } from '@/lib/list-page';
+import { firstListParam as first, searchTerm, type ListParam } from '@/lib/list-page';
 import { clientAccessFilter, type ClientAccessWhere } from '@/server/auth/client-access-filter';
 
 export interface RequestListParams {
@@ -26,7 +27,7 @@ export function parseRequestListFilters(params: RequestListParams) {
       : 'created';
   return {
     status,
-    q: first(params.q) || null,
+    q: searchTerm(params.q) || null,
     mine: first(params.mine) === '1',
     sort,
     dir: first(params.dir) === 'asc' ? 'asc' : 'desc',
@@ -46,7 +47,7 @@ export function requestListWhere(
   );
   if (status) where.status = status === 'OUTSTANDING' ? { in: ['OPEN', 'IN_PROGRESS'] } : status;
   if (q) {
-    const contains = { contains: q, mode: 'insensitive' } as const;
+    const contains = containsIgnoringCase(q);
     where.OR = [
       { title: contains },
       { client: { name: contains } },

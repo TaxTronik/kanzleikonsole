@@ -25,6 +25,7 @@ import {
   type ArchiveRouteFailureCode,
 } from '@/server/invoicing/archive-failure';
 import { UnsupportedPdfTextError } from '@/server/documents/pdf-fonts';
+import { storageFailureResponse } from '@/server/storage/storage-failure';
 import { readSellerInfo } from '@/server/settings/tenant-settings';
 import { isUuid } from '@/lib/uuid';
 import { isModeModuleEnabled, readModules } from '@/server/settings/modules';
@@ -256,10 +257,15 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!archive) return archiveFailureResponse('archive_failed', detail);
   // R-05: Größe und SHA-256 der Archivfassung werden beim Streamen geprüft;
   // eine Abweichung bricht die Antwort ab (wie beim Dokument-Download).
-  const object = await streamVerifiedObject(
-    { bucket: archive.bucket, key: archive.key, versionId: archive.storageVersionId },
-    { sizeBytes: archive.sizeBytes, sha256: archive.sha256 },
-  );
+  let object: Awaited<ReturnType<typeof streamVerifiedObject>>;
+  try {
+    object = await streamVerifiedObject(
+      { bucket: archive.bucket, key: archive.key, versionId: archive.storageVersionId },
+      { sizeBytes: archive.sizeBytes, sha256: archive.sha256 },
+    );
+  } catch (error) {
+    return storageFailureResponse(error, { component: 'invoice-xrechnung', invoiceId: id });
+  }
   const responseHeaders: Record<string, string> = {
     'Content-Type': 'application/xml; charset=utf-8',
     'Content-Disposition': `attachment; filename="${fileName}"`,

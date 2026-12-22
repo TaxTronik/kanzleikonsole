@@ -2,6 +2,7 @@
 
 import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
+import { WORKFLOW_STEP_KINDS } from '@/lib/workflow-step-kinds';
 import { parseStepConfig, WorkflowN8nEventSchema } from '@/server/workflows/step-config';
 import { startInstanceAction } from '../clients/[id]/workflows/actions';
 import { assertModuleEnabledTx } from '@/server/settings/modules';
@@ -12,6 +13,12 @@ import {
   type ActionResult as BaseActionResult,
 } from '@/server/actions/staff-action';
 import { audit } from '@/server/actions/audit';
+import { assertFormRevision, formRevision } from '@/server/actions/form-revision';
+import { workflowTemplateState } from '@/server/actions/record-states';
+import {
+  assertArticleLinksUnchangedTx,
+  availableArticleIdsTx,
+} from '@/server/knowledge/article-links';
 
 const withWorkflowsStaff = withStaffModule('workflows');
 
@@ -113,17 +120,14 @@ export async function deleteTemplateAction(input: { id: string }): Promise<Actio
 // Step-Verwaltung (vom Detail-Editor aufgerufen)
 // ----------------------------------------------------------------------------
 
-const StepKindSchema = z.enum([
-  'TASK',
-  'DOCUMENT_UPLOAD',
-  'CLIENT_REQUEST',
-  'CLIENT_FORM',
-  'CLIENT_EMAIL',
-  'N8N_TRIGGER',
-]);
+const StepKindSchema = z.enum(WORKFLOW_STEP_KINDS);
 
 const SaveStepsSchema = z.object({
   templateId: z.string().uuid(),
+  /** Stand, aus dem die Eingaben stammen (`formRevision`). */
+  expectedRevision: z.string().optional(),
+  /** Geladene Leitfäden je gespeichertem Schritt, in dessen Reihenfolge. */
+  loadedArticleIds: z.array(z.array(z.string().uuid())).optional(),
   description: z.string().max(500).nullable(),
   defaultSkillId: z.string().uuid().nullable(),
   steps: z
@@ -144,13 +148,37 @@ const SaveStepsSchema = z.object({
 
 export async function saveTemplateAction(
   input: z.infer<typeof SaveStepsSchema>,
-): Promise<ActionResult> {
+): Promise<ActionResult & { revision?: string }> {
   const parsed = SaveStepsSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: 'Validierungsfehler.' };
 
   const r = await withWorkflowsStaff(
     async (tx, { tenantId, ctx }) => {
-      if (parsed.data.steps.some((s) => (s.wikiArticleIds?.length ?? 0) > 0)) {
+      const gespeichert = {
+        where: { id: parsed.data.templateId },
+        include: { steps: { orderBy: { position: 'asc' as const } } },
+      };
+      await tx.$queryRaw`SELECT id FROM workflow_template WHERE id = ${parsed.data.templateId}::uuid FOR NO KEY UPDATE`;
+      const bisher = await tx.workflowTemplate.findUnique(gespeichert);
+      if (!bisher) throw new ActionError('Vorlage nicht gefunden.');
+      assertFormRevision(
+        parsed.data.expectedRevision,
+        workflowTemplateState(bisher),
+        'Die Angaben der Vorlage',
+      );
+      await assertArticleLinksUnchangedTx(
+        tx,
+        parsed.data.loadedArticleIds,
+        bisher.steps.map((step) => step.wikiArticleIds),
+      );
+      // KNOWLEDGE-CONTEXT-001: Der offene Editor kann noch einen gelöschten
+      // Leitfaden halten. Nur neue Verknüpfungen brauchen die Module; vorhandene
+      // überstehen das Speichern auch nach dem Abschalten.
+      const leitfaeden = await availableArticleIdsTx(
+        tx,
+        parsed.data.steps.flatMap((s) => s.wikiArticleIds ?? []),
+      );
+      if (leitfaeden.some((id) => !bisher.steps.some((step) => step.wikiArticleIds.includes(id)))) {
         await assertModuleEnabledTx(tx, tenantId, 'knowledgeContext');
         await assertModuleEnabledTx(tx, tenantId, 'knowledge');
       }
@@ -175,7 +203,7 @@ export async function saveTemplateAction(
             templateId: parsed.data.templateId,
             position: i,
             title: s.title,
-            wikiArticleIds: s.wikiArticleIds ?? [],
+            wikiArticleIds: (s.wikiArticleIds ?? []).filter((id) => leitfaeden.includes(id)),
             description: s.description?.trim() || null,
             dueAfterDays: s.dueAfterDays,
             skillId: s.skillId,
@@ -191,6 +219,8 @@ export async function saveTemplateAction(
         resourceId: parsed.data.templateId,
         after: { stepCount: parsed.data.steps.length },
       });
+      const neu = await tx.workflowTemplate.findUniqueOrThrow(gespeichert);
+      return { revision: formRevision(workflowTemplateState(neu)) };
     },
     { requireAdmin: true, revalidate: '/staff/workflows/templates' },
   );

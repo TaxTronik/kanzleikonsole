@@ -23,8 +23,7 @@ import {
 import { isoDatumText, isoZeitText } from '@/components/tcms/format';
 import { KatalogIcon } from '@/components/tcms/icon';
 import { TcmsLeer } from '@/components/tcms/leer';
-import { MeldungFormular } from '@/components/tcms/portal/meldung-formular';
-import { OffeneMeldungen } from '@/components/tcms/portal/offene-meldungen';
+import { Meldebereich } from '@/components/tcms/portal/meldebereich';
 import {
   NUR_EIGENE_MELDUNGEN,
   PORTAL_ANLAGE_ACCEPT,
@@ -34,12 +33,13 @@ import { badgeKlasse, tonChip } from '@/components/tcms/ton';
 import { TcmsZustand } from '@/components/tcms/zustand';
 import { readPortalFeaturesTx } from '@/server/settings/portal-features';
 import { personIdsAus } from '@/server/tcms/namen';
-import { ansprechpersonenTx } from '@/server/tcms/portal/ansprechpartner';
+import { zustaendigePersonenTx } from '@/server/tcms/kanzlei-personen';
 import { PORTAL_ANLAGEN_GESAMT_BYTES } from '@/server/tcms/portal/anlagen';
 import { neuerMeldeSchluessel, offeneMeldevorgaengeTx } from '@/server/tcms/portal/meldevorgang';
 import { tcmsLesen, tcmsNamenLesen, tcmsPortalSeite, tcmsTenantLesen } from '@/server/tcms/seite';
 import { readInstanzNameTx } from '@/server/settings/instanz-name';
 import { TCMS_KEIN_RECHT } from '@/server/tcms/zustand';
+import { portalPage } from '@/components/portal-page';
 import { portalEreignisMeldenAction, portalMeldungenKlaerenAction } from './actions';
 import { TcmsText } from '@/components/tcms/text';
 
@@ -61,7 +61,7 @@ function Rahmen({ children }: { children: ReactNode }) {
   );
 }
 
-export default async function PortalEreignisPage({
+async function PortalEreignisPage({
   searchParams,
 }: {
   searchParams: Promise<{ gemeldet?: string | string[] }>;
@@ -99,7 +99,7 @@ export default async function PortalEreignisPage({
     tcmsTenantLesen(seite, async (tx) => {
       const bezug = { tenantId: seite.session.user.tenantId, mandantId: seite.mandantId };
       const [personen, funktionen, offen, instanzName] = await Promise.all([
-        ansprechpersonenTx(tx, bezug),
+        zustaendigePersonenTx(tx, bezug),
         readPortalFeaturesTx(tx, bezug.tenantId),
         // Eigene Meldungen mit offenem Ausgang (kk-tcms-s10nach), ohne Inhalt.
         offeneMeldevorgaengeTx(tx, { ...bezug, kontaktId: seite.session.user.contactId }),
@@ -201,31 +201,34 @@ export default async function PortalEreignisPage({
                     {instanzName}.
                   </p>
                 ) : null}
-                <OffeneMeldungen vorgaenge={kanzlei.offen} aktion={portalMeldungenKlaerenAction} />
-                <MeldungFormular
+                <Meldebereich
                   // Nach einer angenommenen Meldung (neue Vorgangsnummer) ein neues
                   // Formular mit neuem Idempotenzschlüssel (kk-tcms-s10nach).
                   key={`meldung-${gemeldet ?? ''}`}
-                  aktion={portalEreignisMeldenAction}
-                  schluessel={neuerMeldeSchluessel()}
-                  kacheln={PORTAL_KACHELN}
-                  heute={u.heute}
-                  darf={darf}
-                  sperrHinweis={sperrHinweis}
-                  upload={kanzlei.upload}
-                  grenzen={{
-                    maxDateien: PORTAL_MAX_ANLAGEN,
-                    maxBytes: PORTAL_MAX_ANLAGE_BYTES,
-                    maxGesamt: PORTAL_ANLAGEN_GESAMT_BYTES,
-                    minTitel: MIN_TITEL,
-                    minBeschreibung: MIN_BESCHREIBUNG,
+                  offene={kanzlei.offen}
+                  klaeren={portalMeldungenKlaerenAction}
+                  formular={{
+                    aktion: portalEreignisMeldenAction,
+                    schluessel: neuerMeldeSchluessel(),
+                    kacheln: PORTAL_KACHELN,
+                    heute: u.heute,
+                    darf,
+                    sperrHinweis,
+                    upload: kanzlei.upload,
+                    grenzen: {
+                      maxDateien: PORTAL_MAX_ANLAGEN,
+                      maxBytes: PORTAL_MAX_ANLAGE_BYTES,
+                      maxGesamt: PORTAL_ANLAGEN_GESAMT_BYTES,
+                      minTitel: MIN_TITEL,
+                      minBeschreibung: MIN_BESCHREIBUNG,
+                    },
+                    accept: PORTAL_ANLAGE_ACCEPT,
+                    uploadHinweis: portalAnlageHinweis({
+                      maxDateien: PORTAL_MAX_ANLAGEN,
+                      maxBytes: PORTAL_MAX_ANLAGE_BYTES,
+                      maxGesamt: PORTAL_ANLAGEN_GESAMT_BYTES,
+                    }),
                   }}
-                  accept={PORTAL_ANLAGE_ACCEPT}
-                  uploadHinweis={portalAnlageHinweis({
-                    maxDateien: PORTAL_MAX_ANLAGEN,
-                    maxBytes: PORTAL_MAX_ANLAGE_BYTES,
-                    maxGesamt: PORTAL_ANLAGEN_GESAMT_BYTES,
-                  })}
                 />
               </>
             )}
@@ -291,3 +294,5 @@ export default async function PortalEreignisPage({
     </Rahmen>
   );
 }
+
+export default portalPage(PortalEreignisPage);

@@ -103,6 +103,15 @@ code_refs:
   - apps/web/src/server/fristen/quellen/wiedervorlagen.ts
   - packages/db/prisma/migrations/20261007110000_tax_notice_berlin_filing_day/migration.sql
   - packages/db/prisma/sql/functions/app.tax_notice_require_progress_evidence().sql
+  - packages/db/prisma/migrations/20261222110000_fristen_unerledigt_indexes/migration.sql
+  - apps/web/src/server/fristen/quellen/ungeklaerte-fristlage.ts
+  - packages/db/prisma/migrations/20261222111000_daily_review_unresolved_deadline/migration.sql
+  - apps/web/src/server/tax-deadlines/umplanung.ts
+  - apps/web/src/app/staff/(protected)/tax-deadlines/group/page.tsx
+  - apps/web/src/app/staff/(protected)/tax-deadlines/actions.ts
+  - apps/web/src/server/requests/ueberfaellig.ts
+  - apps/web/src/server/n8n/operations.ts
+  - apps/web/src/app/staff/(protected)/reports/data.ts
 test_refs:
   - apps/e2e/tests/client-operational-dates.spec.ts
   - apps/web/src/server/actions/__tests__/calendar-date-input.test.ts
@@ -122,6 +131,15 @@ test_refs:
   - apps/web/src/server/fristen/__tests__/bescheid-vorab-db.test.ts
   - apps/web/src/server/fristen/__tests__/anforderungen-berliner-tag.test.ts
   - apps/web/src/server/fristen/__tests__/anforderungen-berliner-tag-db.test.ts
+  - apps/web/src/server/fristen/__tests__/kontrollbuch-zaehlung-db.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/tax-schedule/__tests__/actions-db.test.ts
+  - apps/web/src/app/staff/(protected)/tax-deadlines/__tests__/group-page.test.tsx
+  - apps/web/src/app/staff/(protected)/tax-deadlines/__tests__/erledigen-db.test.ts
+  - apps/web/src/server/requests/__tests__/ueberfaellig.test.ts
+  - apps/web/src/server/n8n/__tests__/operations-db.test.ts
+  - apps/web/src/app/staff/(protected)/reports/__tests__/ueberfaellige-anforderungen-db.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/notices/__tests__/bekanntgabewege-db.test.tsx
+  - apps/worker/src/jobs/__tests__/reminders-daily-app-role-db.test.ts
 feature_refs:
   - FEATURES.md
   - docs/anwenderdoku/kalender-fristen-bescheide.md
@@ -215,6 +233,7 @@ werden.
 | Teilabhilfebescheid                                        | Einspruchsverfahren bleibt grundsätzlich anhängig; keine automatische Klagefrist |
 | Einspruchs- oder Teil-Einspruchsentscheidung               | gesonderte Klagefrist aus deren Bekanntgabe erzeugen                             |
 | keine berechenbare Rechtsfrist, aber interner Risikotermin | als offenen internen Prüftermin führen; ausdrücklich keine Rechtsbehelfsfrist    |
+| weder Rechtsfrist noch interner Risikotermin               | ohne Datum als offene ungeklärte Fristlage führen; kein Datum schätzen           |
 
 Ein Änderungs- oder Teilabhilfebescheid wird nach § 365 Abs. 3 AO grundsätzlich
 Gegenstand des laufenden Einspruchsverfahrens. Er ist nicht mit einer
@@ -252,6 +271,9 @@ aussteht.
   Wiedereinsetzung benötigen eigene fachliche Ereignisse.
 - Zugriffsfilter dürfen eine Frist nicht für die zuständige Kontrollperson
   unsichtbar machen.
+- Eine Änderung des Terminplans darf eine offene Frist verschieben, aber nicht
+  aus der Kontrolle nehmen. Ausgenommen ist die ausdrückliche Abwahl der
+  Terminart (`TAX-DEADLINE-AUTOREQUEST-001`).
 
 ### Terminologie
 
@@ -279,13 +301,18 @@ Snapshot aller heute fälligen und bereits überfälligen offenen Fristen
 dokumentieren. Sind offene Fristen vorhanden, ist eine Eskalationsnotiz Pflicht.
 Der Snapshot enthält aus Datenschutzgründen nur Quelle, eine der technischen
 Kontrollarten `CALCULATED_CONTROL_PROPOSAL`,
-`REVIEW_PENDING_CONTROL_PROPOSAL`, `INTERNAL_RISK` oder
+`REVIEW_PENDING_CONTROL_PROPOSAL`, `INTERNAL_RISK`, `UNRESOLVED_DEADLINE` oder
 `OPERATIONAL_DUE_DATE`, Fälligkeit und pseudonyme UUID-Referenzen auf Vorgang,
 Mandant und Verantwortlichen; Namen und
 fachliche Klartexttitel sind sowohl im Anwendungscode als auch durch eine
 Datenbank-Positivliste ausgeschlossen. Er ist im App-Datenbankzugriff
 append-only und erzeugt zusätzlich das auditierte Ereignis
 `fristen.daily_review.complete`.
+
+Bescheide mit ungeklärter Fristlage gehören ohne Fälligkeit zu jedem
+Abschluss. Sie zählen als offen, nicht als überfällig oder heute fällig, und
+machen die Eskalationsnotiz ebenfalls zur Pflicht. Nur diese Kontrollart darf
+im Snapshot (seit Version 2) ein leeres Datum tragen.
 
 Alle Quellabfragen und der Insert laufen unter `REPEATABLE READ`. `snapshot_at`
 wird von der Datenbank auf den Transaktionsbeginn gesetzt und bezeichnet den
@@ -387,6 +414,16 @@ Wahrheitstabellen lauten insbesondere:
   Einspruchsfrist verdrängt diesen Prüffall. Ein eigener strukturierter
   Abschlussgrund „nicht anwendbar“ ist hierfür noch nicht implementiert; bis
   dahin bleibt der Prüffall fail-closed offen.
+- Fehlt auch ein interner Risikotermin (Ausgangstag nur behauptet, Bekanntgabe
+  sonst ungeklärt, Altbestand ohne Berechnung), führt die Kontrollsicht den
+  Bescheid ohne Datum als **Fristlage ungeklärt**. Seite, CSV und
+  Tagesabschluss zeigen ihn unabhängig vom gewählten Zeitraum. Er bleibt offen,
+  bis eine Einspruchsfrist oder ein interner Prüftermin gespeichert ist oder
+  eine vollständige Bestandskraft-Disposition vorliegt. Eine Einlegung allein
+  schließt ihn nicht, weil ohne Fristende ihre Rechtzeitigkeit nicht prüfbar
+  ist. Frist und Prüftermin lassen sich in der Anwendung nicht nachtragen
+  (siehe Grenzen). Diese Behandlung ist seit Dezember 2026 ein ungeprüfter
+  Entwurf.
 - Eine Klagefrist entsteht nur bei `TEILEINSPRUCHSENTSCHEIDUNG` oder
   `ZURUECKGEWIESEN`; `TEILABHILFE` allein erzeugt keine. Sie schließt nur mit
   dokumentierter Klageeinreichung oder Bestandskraft-Disposition. Aus
@@ -415,6 +452,15 @@ DB-Stichtag, pseudonymisierte Eintragsstruktur einschließlich der stabilen
 Kontrollart, Zugriff, Eindeutigkeit je Tag und Auditierung werden server- beziehungsweise
 datenbankseitig durchgesetzt.
 
+Der tägliche Reminder-Worker erinnert an Einspruchs- und Klagefristen 14, 7
+und 1 Tag vor Fristende und holt eine ausgefallene Stufe beim nächsten Lauf
+einmal nach (`TAX-NOTICE-APPEAL-001`), an Bescheide mit ungeklärter Fristlage an
+jedem Tag bis zur Klärung. Für die Klagefrist gilt das bei `TEILEINSPRUCHSENTSCHEIDUNG`,
+`ZURUECKGEWIESEN` und `ABGEHOLFEN` ohne dokumentierte Klage. Empfänger und
+erneute Prüfung vor dem Versand sind dieselben wie bei der Einspruchsfrist
+(`TAX-NOTICE-APPEAL-001`). Die Erinnerung ist eine interne Produktentscheidung
+und ein ungeprüfter Entwurf; sie trifft keine Aussage über den Lauf der Frist.
+
 Der tägliche Reminder-Worker revalidiert bei Wiedervorlagen unmittelbar im
 Notification-Insert-Tx den weiterhin offenen Quellvorgang, die unveränderte
 Fälligkeit und die aktuelle Zuweisung. Für Pendelordner werden Status
@@ -427,11 +473,28 @@ Die Fälligkeit einer Anforderung ist ein Zeitpunkt mit Uhrzeit. Sie zählt zu
 dem Berliner Kalendertag, in den dieser Zeitpunkt fällt: heute fällig ist sie
 vom Tagesbeginn in Berlin bis zum Tagesbeginn des Folgetags, überfällig davor.
 Fenster, Zähler, Einordnung, CSV-Auszug und Tagesabschluss-Snapshot verwenden
-diesen Tag. Bis zum Code-Sweep vom 01.12.2026 verglich die Quelle den Zeitpunkt
+diesen Tag, ebenso die Abfrage überfälliger Anforderungen für n8n und die
+Seite **Auswertungen**. Bis zum Code-Sweep vom 01.12.2026 verglich die Quelle den Zeitpunkt
 mit der UTC-Mitternacht des Tages; eine am Abend fällige Anforderung fehlte
 dadurch im Abschluss ihres Fälligkeitstags. Bereits geschriebene Abschlüsse
 werden nicht nachträglich geändert. Die übrigen Quellen speichern Kalenderdaten
 und sind unverändert.
+
+Seite, Überfälligenzahl und Zahl für den Tagesabschluss stammen je Quelle aus
+einer einzigen Zählung nach Fälligkeit. Offen ist dabei jede Zeile, der
+Abschlusszeit oder Person fehlt. Zeilen mit beiden Angaben, aber noch offenem
+Status, bleiben ebenfalls offen; eine Vorabfrage stellt fest, ob es sie gibt.
+Teilindizes über die unerledigten Zeilen halten die Kosten vom Umfang der
+erledigten Historie unabhängig.
+
+Die Gruppenansicht eines Steuertermins nennt die Fälligkeit je Mandant, weil
+Dauerfrist und Beratung sie verschieben. Weichen die Termine voneinander ab,
+steht im Kopf der Zeitraum statt eines einzelnen Datums.
+
+Ändert der Tageslauf oder eine Umplanung einen Steuertermin, während eine Person
+ihn als erledigt markiert, wartet das Erledigen auf die laufende Änderung und
+schließt danach den aktuellen Stand. Bis zum 22. Dezember 2026 blieb der Termin
+in diesem Fall offen, obwohl die Aktion Erfolg meldete.
 
 Wiedervorlagen und überfällige Pendelordner mit Mandantenbezug gehen an aktive,
 für den Mandanten berechtigte ADMIN- und PARTNER-Konten, wenn kein Zugewiesener
@@ -446,6 +509,14 @@ danach als fehlgeschlagen.
   Gründe für Nichtvornahme, Nichtanwendbarkeit, Ersatz und Stornierung sind
   nicht implementiert. Deshalb bleiben `SKIPPED` und `CANCELLED` bewusst offen,
   selbst wenn außerhalb des Kontrollmodells ein Freitextgrund existiert.
+- Eine ungeklärte Fristlage lässt sich nicht durch nachgetragene Nachweise
+  klären: Eine Aktion zum Ändern oder Neubewerten der Bekanntgabe fehlt
+  (`TAX-NOTICE-APPEAL-001`), und Bestandskraft ist aus `GEPRUEFT` nur mit
+  berechneter Frist möglich. In der Anwendung endet der Fall deshalb nur über
+  ein dokumentiertes Einspruchsverfahren mit anschließender Bestandskraft.
+  Ohne Einspruch bleiben Kontrollbucheintrag, Eskalationsnotiz im
+  Tagesabschluss und tägliche Erinnerung bestehen. Das Erfassungsformular
+  weist vor dem Speichern darauf hin.
 - Zeit und Person sind ein stärkerer Quellnachweis als ein Status allein, aber
   noch keine Referenz auf Versandprotokoll, Eingangsbeleg oder anderes
   unveränderbares Beweisdokument.
@@ -490,6 +561,14 @@ Der Implementierungsstatus ist deshalb **teilweise**.
 
 ## Technische Nachweise
 
+`bekanntgabewege-db.test.tsx` legt einen Bescheid mit nur behauptetem
+Aufgabetag über das Formular an und findet ihn ohne Datum in Seite, CSV,
+Vorschau und Snapshot; erst die vollständige Disposition beendet ihn.
+`deadline-daily-review.test.ts` prüft Zählung, Notizpflicht und das nur dort
+zulässige leere Datum in der Datenbank. `reminders-daily-app-role-db.test.ts`
+prüft die Erinnerungen an Klagefrist und ungeklärte Fristlage als
+Anwendungsrolle.
+
 Der Chromium-Test in `client-operational-dates.spec.ts` öffnet das
 Pendelordnerformular in einem US-Browser am 20. November 2026 um 00:30 Uhr
 Berliner Zeit. Der 19. November wird beim Absenden abgewiesen, der 20. und
@@ -524,3 +603,13 @@ Fenster sowie den Tag der Zeitumstellung. Die PostgreSQL-Regression
 `anforderungen-berliner-tag-db.test.ts` prüft dieselben Grenzen unter vier
 Sitzungszeitzonen. Den Rückfall der Wiedervorlagen und die Fehlerisolierung je
 Tenant belegen `reminders-daily.test.ts` und `reminders-daily-db.test.ts`.
+
+`kontrollbuch-zaehlung-db.test.ts` vergleicht gegen PostgreSQL Liste und Zählung
+für alle Kombinationen aus Status, Abschlusszeit und Person und prüft, dass jede
+Quelle genau einmal zählt und dabei den Teilindex liest. `actions-db.test.ts`
+belegt, dass beim Umschalten des Terminplans keine offene Frist verschwindet.
+`group-page.test.tsx` prüft die Fälligkeit je Mandant, `erledigen-db.test.ts` das
+Erledigen während einer gleichzeitigen Änderung. `ueberfaellig.test.ts`,
+`operations-db.test.ts` und `ueberfaellige-anforderungen-db.test.ts` prüfen den
+Berliner Kalendertag für n8n und Auswertung um 23:30 Uhr UTC und an den
+Umstellungstagen.

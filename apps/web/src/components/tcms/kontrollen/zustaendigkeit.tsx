@@ -69,24 +69,7 @@ function Personenwahl({
   );
 }
 
-export function ZustaendigkeitFormular({
-  aktion,
-  kontrolleId,
-  standId,
-  partei,
-  parteiLabel,
-  schluessel,
-  seitePersonen,
-  kanzleiPersonen,
-  durchfuehrendId,
-  vertretungId,
-  gegenzeichnerId,
-  gegenzeichnungMandant,
-  gesperrt,
-}: {
-  aktion: TcmsAktion;
-  kontrolleId: string;
-  standId: string;
+interface Zustaendigkeit {
   partei: 'KANZLEI' | 'MANDANT';
   parteiLabel: string;
   schluessel: boolean;
@@ -96,23 +79,91 @@ export function ZustaendigkeitFormular({
   vertretungId: string | null;
   gegenzeichnerId: string | null;
   gegenzeichnungMandant: boolean;
+}
+
+/** Auswahlfelder zu genau einem Kontrollstand (Vorbelegung nur beim Einhängen). */
+function PersonenFelder({
+  id,
+  fieldErrors,
+  partei,
+  parteiLabel,
+  schluessel,
+  seitePersonen,
+  kanzleiPersonen,
+  durchfuehrendId,
+  vertretungId,
+  gegenzeichnerId,
+  gegenzeichnungMandant,
+}: Zustaendigkeit & { id: string; fieldErrors: Record<string, string[]> | undefined }) {
+  const [beimMandanten, setBeimMandanten] = useState(gegenzeichnungMandant);
+  return (
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <Personenwahl
+        id={id}
+        name="durchfuehrendId"
+        label={`Durchführend (${parteiLabel})`}
+        personen={seitePersonen}
+        wert={durchfuehrendId}
+        fieldErrors={fieldErrors}
+      />
+      <Personenwahl
+        id={id}
+        name="vertretungId"
+        label={`Vertretung (${parteiLabel})`}
+        personen={seitePersonen}
+        wert={vertretungId}
+        fieldErrors={fieldErrors}
+      />
+      <Personenwahl
+        id={id}
+        name="gegenzeichnerId"
+        label="Gegenzeichnung (Kanzlei)"
+        personen={kanzleiPersonen}
+        wert={gegenzeichnerId}
+        fieldErrors={fieldErrors}
+        deaktiviert={beimMandanten}
+        {...(schluessel ? {} : { leer: '– keine –' })}
+      />
+      {partei === 'MANDANT' ? (
+        <div className="flex items-end">
+          <label className="inline-flex items-center gap-2 text-sm" htmlFor={`${id}-gzm`}>
+            <input
+              id={`${id}-gzm`}
+              type="checkbox"
+              name="gegenzeichnungMandant"
+              value="on"
+              defaultChecked={gegenzeichnungMandant}
+              onChange={(e) => setBeimMandanten(e.target.checked)}
+              {...fieldErrorProps('gegenzeichnungMandant', fieldErrors, { prefix: id })}
+            />
+            Gegenzeichnung durch die Vertretung beim Mandanten
+          </label>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function ZustaendigkeitFormular({
+  aktion,
+  kontrolleId,
+  standId,
+  gesperrt,
+  ...zustaendigkeit
+}: Zustaendigkeit & {
+  aktion: TcmsAktion;
+  kontrolleId: string;
+  standId: string;
   gesperrt: string | null;
 }) {
   const id = useId();
-  const { ergebnis, laeuft, formular } = useTcmsFormular(aktion);
-  const [beimMandanten, setBeimMandanten] = useState(gegenzeichnungMandant);
+  const { ergebnis, laeuft, formular } = useTcmsFormular(aktion, { zuruecksetzen: false });
   const fieldErrors = ergebnis && !ergebnis.ok ? ergebnis.fieldErrors : undefined;
   return (
-    <form
-      {...formular}
-      // Nach Erfolg setzt useTcmsFormular das Formular auf die neuen Werte zurück.
-      onReset={() => setBeimMandanten(gegenzeichnungMandant)}
-      className="space-y-3"
-      aria-label="Zuständigkeiten ändern"
-    >
+    <form {...formular} className="space-y-3" aria-label="Zuständigkeiten ändern">
       <input type="hidden" name="kontrolleId" value={kontrolleId} />
       <input type="hidden" name="standId" value={standId} />
-      <input type="hidden" name="partei" value={partei} />
+      <input type="hidden" name="partei" value={zustaendigkeit.partei} />
       {ergebnis && !ergebnis.ok ? (
         <FormErrorSummary
           title="Zuständigkeiten nicht gespeichert."
@@ -127,50 +178,14 @@ export function ZustaendigkeitFormular({
       ) : null}
       <fieldset disabled={gesperrt !== null || laeuft} className="space-y-3">
         <legend className="sr-only">Zuständige Personen</legend>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <Personenwahl
-            id={id}
-            name="durchfuehrendId"
-            label={`Durchführend (${parteiLabel})`}
-            personen={seitePersonen}
-            wert={durchfuehrendId}
-            fieldErrors={fieldErrors}
-          />
-          <Personenwahl
-            id={id}
-            name="vertretungId"
-            label={`Vertretung (${parteiLabel})`}
-            personen={seitePersonen}
-            wert={vertretungId}
-            fieldErrors={fieldErrors}
-          />
-          <Personenwahl
-            id={id}
-            name="gegenzeichnerId"
-            label="Gegenzeichnung (Kanzlei)"
-            personen={kanzleiPersonen}
-            wert={gegenzeichnerId}
-            fieldErrors={fieldErrors}
-            deaktiviert={beimMandanten}
-            {...(schluessel ? {} : { leer: '– keine –' })}
-          />
-          {partei === 'MANDANT' ? (
-            <div className="flex items-end">
-              <label className="inline-flex items-center gap-2 text-sm" htmlFor={`${id}-gzm`}>
-                <input
-                  id={`${id}-gzm`}
-                  type="checkbox"
-                  name="gegenzeichnungMandant"
-                  value="on"
-                  defaultChecked={gegenzeichnungMandant}
-                  onChange={(e) => setBeimMandanten(e.target.checked)}
-                  {...fieldErrorProps('gegenzeichnungMandant', fieldErrors, { prefix: id })}
-                />
-                Gegenzeichnung durch die Vertretung beim Mandanten
-              </label>
-            </div>
-          ) : null}
-        </div>
+        {/* Eine andere Kontrolle oder ein neuer Stand beginnt mit den gespeicherten
+            Personen; Ablehnungen und die Rückmeldung lassen die Eingaben stehen. */}
+        <PersonenFelder
+          key={`${kontrolleId}:${standId}`}
+          id={id}
+          fieldErrors={fieldErrors}
+          {...zustaendigkeit}
+        />
         <p className="hint">
           Die Gegenzeichnung erfolgt nie durch die durchführende Person derselben Durchführung;
           Schlüsselkontrollen brauchen eine Gegenzeichnung. Die Änderung erzeugt einen neuen

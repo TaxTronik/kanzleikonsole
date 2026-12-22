@@ -6,12 +6,13 @@
 // (notifications-bell-feed.ts, notifications-bell-ack.ts) führen sie aus.
 // =============================================================================
 
-import { fmtDateTimeShort } from '@/lib/fmt';
+import { fmtDateTimeShort, fmtRelative } from '@/lib/fmt';
 import {
   hasNewUnreadNotification,
   newUnreadNotifications,
   notificationTimestamp,
   shouldAcknowledgeCompletionOnCurrentPage,
+  UNREAD_COUNT_LIMIT,
 } from '@/lib/notification-feed';
 import type { UnreadSummary } from '@/lib/notification-count-poller';
 
@@ -113,20 +114,15 @@ export function withAllRead(
   return items ? items.map((item) => (item.readAt ? item : { ...item, readAt })) : items;
 }
 
-/** Ein bestätigt gelesener Eintrag weniger, nie unter null. */
+/**
+ * Ein bestätigt gelesener Eintrag weniger, nie unter null. An der Zählgrenze sind
+ * es mindestens so viele: Der Wert bleibt stehen, sonst gälte der nächste
+ * Zählerstand als Zuwachs und löste einen Hinweis ohne neue Nachricht aus.
+ */
 export function unreadAfterRead(unread: number): number {
-  return Math.max(0, unread - 1);
+  return unread >= UNREAD_COUNT_LIMIT ? unread : Math.max(0, unread - 1);
 }
 
 export function relativeTime(iso: string, now: number): string {
-  const t = Date.parse(iso);
-  const diff = now - t;
-  const mins = Math.floor(diff / 60_000);
-  if (mins < 1) return 'gerade eben';
-  if (mins < 60) return `vor ${mins} Min.`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `vor ${hrs} Std.`;
-  const days = Math.floor(hrs / 24);
-  if (days < 7) return `vor ${days} Tag${days === 1 ? '' : 'en'}`;
-  return fmtDateTimeShort(new Date(t));
+  return fmtRelative(new Date(iso), new Date(now), fmtDateTimeShort);
 }

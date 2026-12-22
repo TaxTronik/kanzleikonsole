@@ -1,26 +1,23 @@
 'use client';
 
-import { useActionState, useRef, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { createFormTemplateAction, type ActionResult } from './actions';
+import { createFormTemplateAction } from './actions';
+import { useActionForm } from '@/components/action-form';
 
 export function CreateFormForm() {
   const router = useRouter();
-  const ref = useRef<HTMLFormElement>(null);
-  const [state, formAction, isPending] = useActionState<ActionResult | null, FormData>(
-    createFormTemplateAction,
-    null,
-  );
-
-  useEffect(() => {
-    if (state?.ok && state.id) {
-      ref.current?.reset();
-      router.push(`/staff/forms/${state.id}`);
-    }
-  }, [state, router]);
+  const {
+    state,
+    pending: isPending,
+    formProps,
+  } = useActionForm(createFormTemplateAction, {
+    onSuccess: ({ id }) => {
+      if (id) router.push(`/staff/forms/${id}`);
+    },
+  });
 
   return (
-    <form ref={ref} action={formAction} className="space-y-3">
+    <form {...formProps} className="space-y-3">
       <div>
         <label className="label" htmlFor="form-name">
           Name

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ForbiddenError } from '@/server/actions/action-error';
+import { formRevision } from '@/server/actions/form-revision';
 
 const mocks = vi.hoisted(() => ({
   staffActionGuard: vi.fn(),
@@ -23,7 +24,7 @@ vi.mock('@/server/container', () => ({ evidenceService: { record: mocks.evidence
 vi.mock('@/server/gwg-onboarding/manual-capture', () => ({
   startManualGwgCaptureTx: mocks.manualCapture,
 }));
-vi.mock('@/server/auth/magic-link', () => ({ requestMagicLink: vi.fn() }));
+vi.mock('@/server/auth/magic-link', () => ({ sendMagicLinkToContact: vi.fn() }));
 vi.mock('@/server/mail/dispatch', () => ({ sendTemplateMail: vi.fn() }));
 vi.mock('@/server/util/fire-and-forget', () => ({ fireAndForget: vi.fn() }));
 vi.mock('@/server/n8n/emit', () => ({ emitN8nEvent: mocks.emitN8nEvent }));
@@ -221,6 +222,58 @@ describe('GWG-SELF-ONBOARDING-001: manual collection action', () => {
     });
     expect(mocks.manualCapture).not.toHaveBeenCalled();
     expect(mocks.redirect).not.toHaveBeenCalled();
+  });
+});
+
+describe('Ansprechpartner erneut speichern', () => {
+  const EXISTING = {
+    id: '33333333-3333-4333-8333-333333333333',
+    fullName: 'Anna Muster',
+    email: 'anna@example.test',
+    phone: '06631 1234',
+    role: 'Geschäftsführerin',
+    active: true,
+  };
+
+  async function save(fields: Record<string, string>) {
+    const update = vi.fn();
+    mocks.withTenantContext.mockImplementation(
+      async (_ctx: unknown, fn: (value: unknown) => unknown) =>
+        fn({
+          $queryRaw: vi.fn(async () => []),
+          client: { findUnique: vi.fn(async () => ({ allowActive: true })) },
+          clientContact: { findFirst: vi.fn(async () => EXISTING), update },
+        }),
+    );
+    const data = formData();
+    data.set('fullName', 'Anna Muster');
+    data.set('email', EXISTING.email);
+    for (const [name, value] of Object.entries(fields)) data.set(name, value);
+    await expect(onboardingAddContactAction(null, data)).rejects.toThrow('NEXT_REDIRECT');
+    return update.mock.calls[0]![0].data as Record<string, unknown>;
+  }
+
+  it('lässt Telefon und Rolle stehen, wenn das Formular den Kontakt nicht vorbelegt hat', async () => {
+    const confirmedContactId = EXISTING.id;
+    expect(await save({ confirmedContactId, phone: '', role: '' })).toMatchObject({
+      phone: EXISTING.phone,
+      role: EXISTING.role,
+    });
+    expect(await save({ confirmedContactId, phone: '06631 5678', role: '' })).toMatchObject({
+      phone: '06631 5678',
+      role: EXISTING.role,
+    });
+  });
+
+  it('entfernt Telefon und Rolle, wenn sie beim vorbelegten Kontakt geleert wurden', async () => {
+    const { id: prefilledContactId, fullName, email, phone, role } = EXISTING;
+    const prefilledRevision = formRevision({ fullName, email, phone, role });
+    expect(
+      await save({ prefilledContactId, prefilledRevision, phone: '', role: '' }),
+    ).toMatchObject({
+      phone: null,
+      role: null,
+    });
   });
 });
 

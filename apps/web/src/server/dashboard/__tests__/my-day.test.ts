@@ -94,6 +94,59 @@ describe('PORTAL-INBOX-SUBMISSION-001: loadMyDayEntries', () => {
     );
   });
 
+  // Fachkatalog: WORKFLOW-LIFECYCLE-001
+  it('erlaubt den Haken nur für Aufgaben und ausgeführte Schritte', async () => {
+    const schritt = (id: string, kind: string, data: object = {}) => ({
+      id,
+      title: id,
+      dueDate: null,
+      kind,
+      startedAt: null,
+      documents: [],
+      emailRecipients: [],
+      n8nDispatch: null,
+      instance: { clientId: 'client-1', name: 'Jahresabschluss', client: { name: 'Muster GmbH' } },
+      ...data,
+    });
+    const versendet = new Date('2026-08-05T10:00:00.000Z');
+    tx.workflowItem.findMany.mockResolvedValue([
+      schritt('aufgabe', 'TASK'),
+      schritt('mail-offen', 'CLIENT_EMAIL'),
+      schritt('mail-versendet', 'CLIENT_EMAIL', {
+        startedAt: versendet,
+        emailRecipients: [{ claimedAt: versendet, sentAt: versendet }],
+      }),
+      schritt('mail-unklar', 'CLIENT_EMAIL', {
+        startedAt: null,
+        emailRecipients: [{ claimedAt: versendet, sentAt: null }],
+      }),
+      schritt('anforderung-offen', 'CLIENT_REQUEST'),
+      schritt('upload-leer', 'DOCUMENT_UPLOAD'),
+      schritt('upload-da', 'DOCUMENT_UPLOAD', { documents: [{ id: 'dokument-1' }] }),
+    ]);
+
+    const result = await loadMyDayEntries(
+      tx as never,
+      'staff-1',
+      restrictedAccess,
+      new Date('2026-08-05T12:00:00.000Z'),
+    );
+
+    expect(
+      Object.fromEntries(
+        result.map((entry) => [entry.id, entry.kind === 'workflow' && entry.completable]),
+      ),
+    ).toEqual({
+      aufgabe: true,
+      'mail-offen': false,
+      'mail-versendet': true,
+      'mail-unklar': false,
+      'anforderung-offen': false,
+      'upload-leer': false,
+      'upload-da': true,
+    });
+  });
+
   it('grenzt jede Quelle auf Zuständigkeit und sichtbare Mandanten ein', async () => {
     const now = new Date('2026-08-05T12:00:00.000Z');
 

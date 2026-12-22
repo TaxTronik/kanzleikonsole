@@ -103,6 +103,14 @@ wird nicht als Cachekennung abgelegt oder protokolliert. Der Regressionstest
 `packages/mail/src/__tests__/send-cache.test.ts` prüft Rotation, unveränderte
 Konfiguration und Tenanttrennung ohne echte Zustellung.
 
+Ist ein gespeichertes Passwort nach einem Schlüsselwechsel nicht lesbar, zeigt
+die E-Mail-Einstellung das an, und der Versand bricht vor jedem SMTP-Kontakt ab.
+Wer dort nur andere Felder speichert, lässt den Geheimtext unverändert; mit dem
+früheren Schlüssel im Schlüsselbund ist das Passwort wieder lesbar. Dasselbe gilt
+für das Signatur-Secret und den API-Key der n8n-Verbindung. „Beibehalten“ ist nur
+für denselben SMTP-Server und Benutzernamen möglich, ein neuer Zugang verlangt
+sein Passwort.
+
 Der ENV-Fallback `SMTP_PASSWORD` bleibt Prozesskonfiguration und verlangt nach
 einem Wechsel den regulären Neustart der betreffenden App-/Worker-Prozesse.
 
@@ -375,6 +383,8 @@ Betreiber gehören):
    sichern. Der externe Betreiber hängt den neuen Eintrag an und startet neu,
    dann app/worker neu starten (`setup external` erneut) und frühestens
    5 Minuten danach den alten Eintrag beim externen Betreiber entfernen.
+   Zwischen dem Leeren und `setup external` brechen `deploy` und `update` ab:
+   Sie legen für ein externes Tax-CMS nie selbst ein Schlüsselpaar an.
 
 **Datenbankpasswörter** (`managed`, Wartungsfenster):
 

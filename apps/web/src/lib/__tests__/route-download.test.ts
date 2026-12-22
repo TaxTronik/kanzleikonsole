@@ -38,10 +38,33 @@ describe('downloadFromRoute', () => {
     expect(link.click).not.toHaveBeenCalled();
   });
 
-  it('falls back to the error code, the status and a network message', async () => {
+  it('sends a payload as a POST body instead of the URL', async () => {
     stubDocument();
-    vi.stubGlobal('fetch', async () => Response.json({ error: 'rate_limited' }, { status: 429 }));
-    await expect(downloadFromRoute('/a', 'a.pdf')).resolves.toBe('rate_limited');
+    const fetchMock = vi.fn(async () => new Response('%PDF-1.7'));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(downloadFromRoute('/a', 'a.pdf', { markingIds: ['m1'] })).resolves.toBeNull();
+    expect(fetchMock).toHaveBeenCalledWith('/a', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ markingIds: ['m1'] }),
+      cache: 'no-store',
+    });
+  });
+
+  it.each([
+    [401, 'unauthorized', 'Ihre Anmeldung ist abgelaufen. Bitte neu anmelden.'],
+    [403, 'forbidden', 'Für diesen Abruf fehlt die Berechtigung.'],
+    [404, 'not found', 'Die Datei wurde nicht gefunden oder ist nicht mehr zugänglich.'],
+    [429, 'rate_limited', 'Zu viele Abrufe in kurzer Zeit. Bitte später erneut versuchen.'],
+    [400, 'invalid_query', 'Fehler (400)'],
+  ])('shows a message instead of the code of a %i response', async (status, error, message) => {
+    stubDocument();
+    vi.stubGlobal('fetch', async () => Response.json({ error }, { status }));
+    await expect(downloadFromRoute('/a', 'a.pdf')).resolves.toBe(message);
+  });
+
+  it('falls back to the status and a network message', async () => {
+    stubDocument();
     vi.stubGlobal('fetch', async () => new Response('Internal Server Error', { status: 500 }));
     await expect(downloadFromRoute('/a', 'a.pdf')).resolves.toBe('Fehler (500)');
     vi.stubGlobal('fetch', async () => {

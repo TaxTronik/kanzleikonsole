@@ -75,6 +75,7 @@ import {
   skipUnroutedN8nEvent,
 } from '../deliveries';
 import { deleteN8nEndpoint, saveN8nEndpoint } from '../endpoints';
+import { n8nRouteRevision } from '@/server/n8n/status';
 import type { N8nEndpointInput } from '../validation';
 
 // Der normale Qualitätsjob hat keine Datenbank; der db-Job schaltet die Suite
@@ -191,6 +192,7 @@ const SETTINGS_PAGES = ['/staff/admin/settings/n8n', '/staff/admin/settings/inte
       enabled: true,
       testMode: false,
       events: ['client.created'],
+      expectedRevision: '',
       ...patch,
     };
   }
@@ -222,10 +224,11 @@ const SETTINGS_PAGES = ['/staff/admin/settings/n8n', '/staff/admin/settings/inte
     expect(result.ok).toBe(true);
     const row = await owner.n8nWebhookEndpoint.findFirstOrThrow({
       where: { tenantId, name: input.name },
+      include: { subscriptions: true },
     });
     // Die Anlage selbst revalidiert; die Tests prüfen nur ihren eigenen Aufruf.
     fixture.revalidated = [];
-    return { input, id: row.id, row };
+    return { input: { ...input, expectedRevision: n8nRouteRevision(row) }, id: row.id };
   }
 
   async function outbox(event: string, status: 'PENDING' | 'UNROUTED' | 'FAILED') {
@@ -261,6 +264,7 @@ const SETTINGS_PAGES = ['/staff/admin/settings/n8n', '/staff/admin/settings/inte
     expect(result).toEqual({
       ok: true,
       connectionActivated: true,
+      connectionRevision: { from: expect.any(String), to: expect.any(String) },
       message: 'Workflow-Route gespeichert; n8n ist jetzt für explizite Routen aktiviert.',
     });
     const row = await owner.n8nWebhookEndpoint.findFirstOrThrow({
@@ -328,7 +332,8 @@ const SETTINGS_PAGES = ['/staff/admin/settings/n8n', '/staff/admin/settings/inte
     expect(result).toEqual({
       ok: true,
       connectionActivated: false,
-      message: 'Workflow-Route gespeichert.',
+      message:
+        'Workflow-Route gespeichert. 1 wartende Zustellung abgebrochen; 1 Ereignis steht unter „Betrieb“ zum Zuordnen.',
     });
     expect(
       await owner.n8nWebhookEndpoint.findUniqueOrThrow({
@@ -379,7 +384,8 @@ const SETTINGS_PAGES = ['/staff/admin/settings/n8n', '/staff/admin/settings/inte
 
     await expect(deleteN8nEndpoint(ctx, id)).resolves.toEqual({
       ok: true,
-      message: 'Route entfernt.',
+      message:
+        'Route entfernt. 1 wartende Zustellung abgebrochen; 1 Ereignis steht unter „Betrieb“ zum Zuordnen.',
     });
 
     expect(await owner.n8nWebhookEndpoint.findUnique({ where: { id } })).toBeNull();
@@ -603,7 +609,7 @@ const SETTINGS_PAGES = ['/staff/admin/settings/n8n', '/staff/admin/settings/inte
 
     expect(result.ok).toBe(true);
     expect(result.message).toMatch(
-      /^Integration deaktiviert; Credentials und Routen entfernt \(\d+ wartende Zustellungen abgebrochen\)\.$/,
+      /^Integration deaktiviert; Credentials und Routen entfernt\. \d+ wartende Zustellung(en)? abgebrochen\.$/,
     );
     expect(await owner.n8nWebhookEndpoint.count({ where: { tenantId } })).toBe(0);
     expect((await owner.n8nDelivery.findUniqueOrThrow({ where: { id: pending.id } })).status).toBe(

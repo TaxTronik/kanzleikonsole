@@ -8,7 +8,7 @@ function snapshot() {
     client: {
       id: 'client-1',
       kind: 'PERSGES',
-      name: 'Koxha GbR',
+      name: 'Muster GbR',
       street: 'Teststraße 1',
       postalCode: '10115',
       city: 'Berlin',
@@ -27,13 +27,24 @@ function snapshot() {
     registerNumber: null,
     registerAuthority: null,
     noRegisterEntry: true,
-    representativeNames: ['Rey Koxha'],
-    representatives: [{ id: 'rep-1', fullName: 'Rey Koxha', position: 0 }],
+    representativeNames: ['Anna Muster'],
+    representatives: [
+      {
+        id: 'rep-1',
+        fullName: 'Anna Muster',
+        birthDate: new Date('1990-01-01T00:00:00.000Z') as Date | null,
+        birthPlace: 'Berlin' as string | null,
+        residence: 'Berlin' as string | null,
+        nationality: 'deutsch' as string | null,
+        isPep: false as boolean | null,
+        position: 0,
+      },
+    ],
     ownershipStructureNotes: '50 Prozent',
     beneficialOwners: [
       {
         id: 'owner-1',
-        fullName: 'Rey Koxha',
+        fullName: 'Anna Muster',
         birthDate: new Date('1990-01-01T00:00:00.000Z'),
         birthPlace: 'Berlin',
         residence: 'Berlin',
@@ -49,7 +60,7 @@ function snapshot() {
         documentSetId: 'set-1',
         documentId: 'document-1',
         type: 'PERSONALAUSWEIS',
-        ownerName: 'Rey Koxha',
+        ownerName: 'Anna Muster',
         number: 'ABC123',
         issuedBy: 'Berlin',
         issueDate: new Date('2025-01-01T00:00:00.000Z'),
@@ -80,7 +91,14 @@ function snapshot() {
 }
 
 describe('GwG-Berufsträger-Snapshot', () => {
-  it('GWG-REVERIFICATION-VALIDITY-001: USt-ID ist nicht Teil der v2-Prüfgrundlage', () => {
+  it('GWG-RISK-REVIEW-001: der Hash bleibt bei unveränderter Fassung v3 derselbe', () => {
+    // Mit der Normalisierung vor snapshot-normalize.ts berechnet. Ändert er sich
+    // ohne neue Fassung, scheitert die Bestätigung auf jeder geöffneten Seite.
+    expect(gwgProfessionalReviewSnapshotHash(snapshot())).toBe(
+      'e2672d0e94f3a987295bf4c30a16d7c72644d490b2f9ed95b71360be2b81c9af',
+    );
+  });
+  it('GWG-REVERIFICATION-VALIDITY-001: USt-ID ist nicht Teil der Prüfgrundlage', () => {
     const source = snapshot();
     expect(
       gwgProfessionalReviewSnapshotHash({
@@ -89,6 +107,25 @@ describe('GwG-Berufsträger-Snapshot', () => {
       }),
     ).toBe(gwgProfessionalReviewSnapshotHash(source));
   });
+  it.each([
+    { birthDate: new Date('1991-01-01T00:00:00.000Z') },
+    { birthPlace: 'Potsdam' },
+    { residence: 'Musterweg 2, 14467 Potsdam, DE' },
+    { nationality: 'AT' },
+    { isPep: true },
+    { isPep: null },
+  ])(
+    'GWG-REPRESENTATIVE-AUTHORITY-001: geänderte Angaben einer Vertretung verlangen eine neue Bestätigung (%o)',
+    (change) => {
+      const source = snapshot();
+      expect(
+        gwgProfessionalReviewSnapshotHash({
+          ...source,
+          representatives: [{ ...source.representatives[0]!, ...change }],
+        }),
+      ).not.toBe(gwgProfessionalReviewSnapshotHash(source));
+    },
+  );
   it('GWG-RISK-REVIEW-001: eine geänderte Ansicht bindet eine neue Bestätigung', () => {
     const source = snapshot();
     const cropped = {
@@ -119,7 +156,7 @@ describe('GwG-Berufsträger-Snapshot', () => {
     });
     const changedClient = gwgProfessionalReviewSnapshotHash({
       ...source,
-      client: { ...source.client, kind: 'JURPERS', name: 'Koxha GmbH' },
+      client: { ...source.client, kind: 'JURPERS', name: 'Muster GmbH' },
     });
     const changedScope = gwgProfessionalReviewSnapshotHash({
       ...source,

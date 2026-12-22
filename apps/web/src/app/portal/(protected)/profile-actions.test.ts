@@ -7,12 +7,14 @@ const m = vi.hoisted(() => ({
   resolveSwitch: vi.fn(),
   writeSession: vi.fn(),
   evidenceRecord: vi.fn(),
+  revalidatePath: vi.fn(),
   redirect: vi.fn((path: string) => {
     throw new Error(`REDIRECT:${path}`);
   }),
 }));
 
 vi.mock('next/navigation', () => ({ redirect: m.redirect }));
+vi.mock('next/cache', () => ({ revalidatePath: m.revalidatePath }));
 vi.mock('@taxtronik/db', () => ({ withTenantContext: m.withTenantContext }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: m.portalAuth }));
 vi.mock('@/server/auth/portal-profiles', () => ({
@@ -35,7 +37,7 @@ describe('Portal-Profilwechsel', () => {
       user: {
         tenantId: 'tenant-1',
         contactId: CURRENT_ID,
-        email: 'rey@example.test',
+        email: 'max.beispiel@example.test',
         sessionIssuedAt: 1_783_333_333,
         sessionOriginContactId: CURRENT_ID,
       },
@@ -46,9 +48,9 @@ describe('Portal-Profilwechsel', () => {
     m.resolveSwitch.mockResolvedValue({
       contactId: TARGET_ID,
       clientId: '33333333-3333-4333-8333-333333333333',
-      clientName: 'Hirschmann & Koxha GbR',
-      contactName: 'Rey Koxha',
-      email: 'rey@example.test',
+      clientName: 'Max Beispiel GmbH',
+      contactName: 'Max Beispiel',
+      email: 'max.beispiel@example.test',
     });
   });
 
@@ -61,7 +63,7 @@ describe('Portal-Profilwechsel', () => {
     expect(m.resolveSwitch).toHaveBeenCalledWith(tx, {
       tenantId: 'tenant-1',
       currentContactId: CURRENT_ID,
-      email: 'rey@example.test',
+      email: 'max.beispiel@example.test',
       targetContactId: TARGET_ID,
     });
     expect(m.evidenceRecord).toHaveBeenCalledWith(
@@ -77,11 +79,24 @@ describe('Portal-Profilwechsel', () => {
         id: TARGET_ID,
         tenantId: 'tenant-1',
         clientId: '33333333-3333-4333-8333-333333333333',
-        email: 'rey@example.test',
-        fullName: 'Rey Koxha',
+        email: 'max.beispiel@example.test',
+        fullName: 'Max Beispiel',
       },
       { sessionIssuedAt: 1_783_333_333, sessionOriginContactId: CURRENT_ID },
     );
+  });
+
+  // Tab 2 hat schon gewechselt, Tab 1 zeigt noch das frühere Profil und wählt dasselbe Ziel.
+  it('laedt bei schon aktivem Zielprofil Name und Navigation neu', async () => {
+    const data = new FormData();
+    data.set('contactId', CURRENT_ID);
+    data.set('returnTo', '/portal/requests');
+
+    await expect(switchPortalProfileAction(data)).rejects.toThrow('REDIRECT:/portal/requests');
+
+    expect(m.revalidatePath).toHaveBeenCalledWith('/portal', 'layout');
+    expect(m.writeSession).not.toHaveBeenCalled();
+    expect(m.evidenceRecord).not.toHaveBeenCalled();
   });
 
   it('veraendert bei einem unzulaessigen Ziel weder Session noch Audit', async () => {

@@ -257,7 +257,7 @@ const CheckDecisionSchema = z.object({
 });
 
 const VerifyDecisionSchema = CheckDecisionSchema.extend({
-  reviewSnapshotVersion: z.literal('2'),
+  reviewSnapshotVersion: z.literal('3'),
   reviewSnapshotHash: z.string().regex(/^[a-f0-9]{64}$/),
   professionalAttestation: z.literal('confirmed'),
 });
@@ -301,7 +301,7 @@ export async function verifyCheckAction(
       const { tenantId, ctx } = g;
 
       const parsed = parseFormData(VerifyDecisionSchema, formData);
-      // Eine ältere Fassung des Prüfsnapshots (reviewSnapshotVersion ≠ '2')
+      // Eine ältere Fassung des Prüfsnapshots (reviewSnapshotVersion ≠ '3')
       // weist das Formular vor allen übrigen Angaben zum Neuladen zurück.
       if (!parsed.ok && parsed.fieldErrors.reviewSnapshotVersion) {
         return {

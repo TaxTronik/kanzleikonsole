@@ -109,10 +109,61 @@ describe('Wissensanlage über den geprüften Leseweg (R-05)', () => {
   it('liefert bei abweichender angekündigter Länge kein Byte aus', async () => {
     stored(BYTES, BYTES.length + 1);
 
-    await expect(call()).rejects.toMatchObject({
-      name: 'StoredObjectError',
-      reason: 'LENGTH_MISMATCH',
+    const response = await call();
+    expect(response.status).toBe(502);
+    await expect(response.json()).resolves.toEqual({
+      error: 'storage_integrity',
+      message:
+        'Die gespeicherte Datei weicht von der hinterlegten Fassung ab und wird nicht ausgeliefert.',
     });
+  });
+
+  it('meldet einen gestörten Speicher mit 503 statt eines ungefangenen Fehlers', async () => {
+    h.send.mockRejectedValueOnce(new Error('connect ECONNREFUSED'));
+
+    const response = await call();
+
+    expect(response.status).toBe(503);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    await expect(response.json()).resolves.toEqual({
+      error: 'storage_unavailable',
+      message: 'Die Datei ist derzeit nicht abrufbar. Bitte versuchen Sie es später erneut.',
+    });
+  });
+
+  it.each([
+    [
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      null,
+      'Arbeitshilfe.docx',
+    ],
+    ['text/csv', null, 'Arbeitshilfe.csv'],
+    ['application/zip', null, 'Arbeitshilfe.zip'],
+    ['application/pdf', null, 'Arbeitshilfe.pdf'],
+    ['application/pdf', 'image/tiff', 'Arbeitshilfe.tiff'],
+  ])('nennt %s (Fassung: %s) mit Endung', async (mimeType, versionMimeType, fileName) => {
+    const base = entry();
+    h.findFirst.mockResolvedValue({
+      ...base,
+      document: {
+        ...base.document,
+        mimeType,
+        versions: [{ ...base.document.versions[0], mimeType: versionMimeType }],
+      },
+    });
+    for (const query of ['', '?download=1']) {
+      stored(BYTES);
+      const response = await GET(
+        new NextRequest(
+          `https://local.test/api/staff/knowledge/attachments/${ATTACHMENT_ID}${query}`,
+        ),
+        { params: Promise.resolve({ id: ATTACHMENT_ID }) },
+      );
+      const inline = fileName.endsWith('.pdf') && query === '';
+      expect(response.headers.get('content-disposition')).toBe(
+        `${inline ? 'inline' : 'attachment'}; filename="${fileName}"`,
+      );
+    }
   });
 
   it('fragt nur Anlagen des eigenen Mandantenkontexts ab und liefert sie privat aus', async () => {

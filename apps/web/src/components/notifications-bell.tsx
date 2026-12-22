@@ -15,6 +15,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { Bell } from 'lucide-react';
 import { useAccessibleDisplayEnabled } from './accessible-display';
 import { useAnchoredPanel } from './ui/use-anchored-panel';
+import { unreadLabel } from '@/lib/notification-feed';
 import { useNotificationFeed } from './notifications-bell-feed';
 import { useNotificationAcknowledgement } from './notifications-bell-ack';
 import { useNotificationSound } from './notifications-bell-sound';
@@ -73,7 +74,9 @@ export function NotificationsBell({ initialUnread, initialLatestUnreadAt }: Prop
         type="button"
         onClick={toggle}
         className="relative p-2 text-muted hover:text-primary hover:bg-gray-100 rounded-md transition-colors"
-        aria-label={unread > 0 ? `${unread} ungelesene Benachrichtigungen` : 'Benachrichtigungen'}
+        aria-label={
+          unread > 0 ? `${unreadLabel(unread)} ungelesene Benachrichtigungen` : 'Benachrichtigungen'
+        }
         aria-haspopup="dialog"
         aria-controls={open ? panelId : undefined}
         aria-expanded={open}
@@ -82,9 +85,9 @@ export function NotificationsBell({ initialUnread, initialLatestUnreadAt }: Prop
         {unread > 0 && (
           <span
             aria-hidden="true"
-            className="absolute top-1 right-1 min-w-[16px] h-4 px-1 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center"
+            className="absolute top-1 right-1 min-w-[16px] h-4 px-1 rounded-full bg-red-600 text-white text-[10px] font-bold flex items-center justify-center"
           >
-            {unread > 99 ? '99+' : unread}
+            {unreadLabel(unread)}
           </span>
         )}
       </button>

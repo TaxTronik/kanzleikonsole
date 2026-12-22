@@ -25,21 +25,11 @@ import {
   type RiskStufe,
   type RiskWahrscheinlichkeit,
 } from '@/lib/domain-labels';
+import { markColor } from '@/lib/risk-marking-color';
 
 // Typen leben DB-frei in report-types (die Renderer hängen nur daran); hier
 // re-exportiert, damit die bestehende Import-Fläche stabil bleibt.
 export type { ReportMarking, ReportToken, ReportModel } from './report-types';
-
-const HERKUNFT_COLOR: Record<string, string> = {
-  WOERTLICH: '#10b981',
-  MUSTER: '#3b82f6',
-  TRIGGER: '#0ea5e9',
-  EMBEDDING: '#f59e0b',
-  LLM: '#f97316',
-  BERATER: '#14b8a6',
-};
-const STREIT_COLOR = '#ef4444';
-const FALLBACK_COLOR = '#6b7280';
 
 interface PositionedMarking {
   nr: number;
@@ -129,7 +119,7 @@ export async function buildReportModel(
       fundstelle: m.matchedText,
       begriff: m.begriff,
       herkunftLabel: RISK_HERKUNFT_LABELS[m.herkunft as RiskHerkunft] ?? m.herkunft,
-      herkunftColor: HERKUNFT_COLOR[m.herkunft] ?? FALLBACK_COLOR,
+      color: markColor(m),
       engineStatusLabel: m.engineStatus
         ? (RISK_ENGINE_STATUS_LABELS[m.engineStatus] ?? m.engineStatus)
         : null,
@@ -156,7 +146,7 @@ export async function buildReportModel(
         nr: i + 1,
         start: m.start,
         end: m.end,
-        color: m.streitig ? STREIT_COLOR : (HERKUNFT_COLOR[m.herkunft] ?? FALLBACK_COLOR),
+        color: markColor(m),
         streitig: m.streitig,
       })),
     );

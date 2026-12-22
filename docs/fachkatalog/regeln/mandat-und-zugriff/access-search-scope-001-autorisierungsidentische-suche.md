@@ -37,6 +37,7 @@ code_refs:
   - apps/web/src/components/recent-clients.tsx
   - apps/web/src/components/saved-views.tsx
   - apps/web/src/components/use-browser-storage.ts
+  - apps/web/src/lib/browser-data.ts
   - apps/web/src/app/staff/(protected)/tax-deadlines/page.tsx
   - apps/web/src/app/staff/(protected)/clients/page.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/page.tsx
@@ -55,11 +56,14 @@ code_refs:
   - packages/db/prisma/sql/functions/app.portal_inbox_contact_search_candidates(text,text,text,text,int4).sql
   - apps/web/src/app/portal/(protected)/inbox/page.tsx
   - apps/web/src/app/staff/(protected)/inbox/page.tsx
+  - packages/db/src/like-pattern.ts
+  - packages/db/prisma/migrations/20261222125000_search_terms_literal/migration.sql
 test_refs:
   - apps/web/src/app/staff/(protected)/tax-deadlines/__tests__/page-render.test.tsx
   - apps/e2e/tests/recent-clients-state.spec.ts
   - apps/e2e/tests/saved-views-state.spec.ts
   - apps/web/src/components/__tests__/browser-storage.test.tsx
+  - apps/web/src/components/__tests__/browser-data.test.tsx
   - apps/e2e/tests/12-accessibility.spec.ts
   - packages/db/src/__tests__/portal-inbox-rls.test.ts
   - packages/db/src/__tests__/portal-inbox-staff-search-candidates.test.ts
@@ -69,9 +73,14 @@ test_refs:
   - apps/web/src/server/inbox/__tests__/portal-search-db.test.ts
   - packages/db/src/__tests__/rls-cross-tenant.test.ts
   - apps/web/src/app/api/staff/search/__tests__/route.test.ts
+  - apps/web/src/app/staff/(protected)/knowledge/__tests__/articles-db.test.tsx
   - apps/web/src/app/portal/(protected)/__tests__/list-ux.test.ts
   - apps/web/src/server/inbox/__tests__/queries.test.ts
   - apps/web/src/server/portal/__tests__/list-query.test.ts
+  - packages/db/src/__tests__/like-pattern.test.ts
+  - packages/db/src/__tests__/document-title-search-candidates.test.ts
+  - apps/web/src/server/db/__tests__/suchbegriffe-db.test.tsx
+  - apps/web/src/__tests__/suchbegriffe-guard.test.ts
 feature_refs:
   - docs/development/module/zugriffsschutz.md
   - docs/development/module/portal-inbox.md
@@ -156,6 +165,12 @@ eines anderen Kontakts desselben Mandanten bleibt ebenfalls unsichtbar.
 
 ## Umsetzung in TaxTronik
 
+Die Kanzleisuche und die Suche der Wissensdatenbank liefern auch
+unveröffentlichte Wissensartikel und kennzeichnen sie als Entwurf. Die
+Detailseite zeigt Entwürfe allen Kanzleikonten mit aktivem Modul; Treffer und
+direkter Aufruf haben damit denselben Scope. Als Leitfaden verknüpfen lassen
+sich weiterhin nur veröffentlichte Artikel (KNOWLEDGE-CONTEXT-001).
+
 Der Tagesdialog im Steuerkalender zeigt die weiteren Gruppen aus derselben
 gefilterten Monatsabfrage. Die Links zur Gruppenansicht übernehmen den
 gewählten Mandantenbereich und den Suchbegriff.
@@ -174,6 +189,8 @@ keine Ansichten des vorherigen Kontos an. Ungebundene Altbestände werden ohne
 Übernahme geleert, da ihre Urheberschaft nicht rekonstruierbar ist. Beschädigte
 Einträge werden verworfen. Suchansichten sind persönliche Filtervorlagen;
 der erneute Seitenaufruf prüft die aktuelle serverseitige Berechtigung.
+Beide Einträge bleiben beim Abmelden erhalten; alle nicht ausdrücklich
+ausgenommenen Angaben im Browser fallen dabei weg (`lib/browser-data.ts`).
 
 Beim Bestätigen des Ansichtsnamens liest der Browser den aktuellen Stand des
 Kontos erneut. So bleibt eine zwischen Öffnen und Bestätigen des Dialogs in
@@ -218,6 +235,13 @@ Autorisierungsscope ändern sich dadurch nicht; die Begrenzung lässt höchstens
 `app.portal_inbox_staff_search_candidates` bleibt bis zum Contract-Schritt
 eines Folgerelease für das Image des Vorreleases bestehen.
 
+Suchbegriffe gelten wörtlich: `%`, `_` und der umgekehrte Schrägstrich sind keine
+Platzhalter. Prisma maskiert sie nicht; alle Textfilter entstehen deshalb über
+`packages/db/src/like-pattern.ts`. Die Vorauswahlfunktionen maskieren seit der
+Migration `20261222125000_search_terms_literal` gleich. Aus der Adresse kommt der
+Begriff nur über `searchTerm` (`lib/list-page.ts`): Bei doppeltem Parameter gilt der
+erste Wert, Nullbytes entfallen.
+
 Die Suchfelddefinition ist nach Oberfläche getrennt. Portalabfragen enthalten
 nur Betreff und Mandantenname. DATEV- und Addison-Nummern werden ausschließlich
 der Staff-Abfrage hinzugefügt und können im Portal weder Treffer noch Zähler
@@ -233,6 +257,10 @@ Kanzleisuche besitzt eigene Kategorien; ihre Aufnahme in diese Regel verlangt
 je Kategorie eine gesonderte Scope-Inventur. Nachrichtenvolltextsuche ist kein
 Bestandteil von Version 0.3.
 
+Bis zum 22. Dezember 2026 wirkten `%` und `_` in den meisten Suchfeldern als
+Platzhalter: `kunde_1` traf auch „Kunde 21“, ein einzelnes `%` jeden Eintrag. Die
+Treffer blieben dabei im erlaubten Scope.
+
 ## Fachliche Prüffragen
 
 - Welche Metadaten dürfen je Suchoberfläche überhaupt als Treffer erscheinen?
@@ -242,6 +270,10 @@ Bestandteil von Version 0.3.
 - Welche zukünftigen Inhaltsindizes würden eine neue Datenschutz- und Berechtigungsprüfung auslösen?
 
 ## Technische Nachweise
+
+`articles-db.test.tsx` prüft gegen PostgreSQL für Leitung und Mitarbeit, dass
+Übersicht, Suche und Kanzleisuche zum Entwurf führen und die Detailseite ihn
+öffnet.
 
 Der Seitentest für den Steuerkalender prüft den Mandantenzugriffsfilter der
 Monatsabfrage und die Weitergabe von Bereich und Suchtext an den Gruppenlink
@@ -269,6 +301,12 @@ erfolgreiche Antwort auf der angeforderten Route. Bei 320 Pixeln prüft die
 Browserregression zusätzlich zur Dokumentwurzel die Breite sichtbarer
 Hauptbereiche, damit seitlich ausgelagerte Kopfaktionen erkannt werden.
 Dieser Darstellungsnachweis ersetzt keine Autorisierungsprüfung.
+
+`suchbegriffe-db.test.tsx` prüft an neun Einstiegen gegen PostgreSQL, dass
+`50%G`, `kunde_1` und ein Pfad mit umgekehrtem Schrägstrich nur wörtliche Treffer
+liefern, und an acht Seiten doppelte Parameter und Nullbytes in der Adresse.
+`suchbegriffe-guard.test.ts` meldet jeden Textfilter, der an der gemeinsamen
+Maskierung vorbei entsteht, und jeden Suchbegriff, der `searchTerm` umgeht.
 
 RLS-Tests belegen Cross-Tenant-, Cross-Client-, Kontakt- und Staff-Permission-
 Grenzen sowie sofortigen Rechteentzug. Der Query-Test belegt, dass Portal und

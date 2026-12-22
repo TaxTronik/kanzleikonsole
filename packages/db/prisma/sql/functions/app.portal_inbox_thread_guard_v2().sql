@@ -94,7 +94,11 @@ BEGIN
     END IF;
   END IF;
 
+  -- Geprüft wird nur eine neue Zuordnung. Eine unveränderte darf veraltet sein
+  -- (Konto deaktiviert, Recht oder Mandantenzugriff entzogen); sonst könnte
+  -- niemand mehr antworten, erledigen oder wieder öffnen.
   IF NEW.assigned_staff_id IS NOT NULL
+     AND (TG_OP = 'INSERT' OR NEW.assigned_staff_id IS DISTINCT FROM OLD.assigned_staff_id)
      AND NOT app.portal_inbox_staff_recipient_access(
        NEW.tenant_id,
        NEW.assigned_staff_id,
@@ -103,6 +107,7 @@ BEGIN
     RAISE EXCEPTION 'Thread-Zuweisung vermittelt keinen Inbox-/Mandantenzugriff';
   END IF;
   IF NEW.resolved_by_staff_id IS NOT NULL
+     AND (TG_OP = 'INSERT' OR NEW.resolved_by_staff_id IS DISTINCT FROM OLD.resolved_by_staff_id)
      AND NOT app.portal_inbox_staff_recipient_access(
        NEW.tenant_id,
        NEW.resolved_by_staff_id,

@@ -1,12 +1,14 @@
 ﻿// =============================================================================
 // /portal/appointments — Mandanten-Terminanfragen
 //
-// Mandant sieht NUR seine eigenen Termine und Anfragen — keine Einsicht in
-// den Kanzleikalender (DSGVO-Vorgabe). Formular: 1–3 Wunschtermine + Anliegen.
+// Mandant sieht NUR seine eigenen Mandantentermine und Anfragen — keine Einsicht
+// in den Kanzleikalender (DSGVO-Vorgabe), keine internen oder privaten Termine zu
+// seinem Mandat und keine Notizen (APPT-CLIENT-VISIBILITY-001). Formular: 1–3 Wunschtermine + Anliegen.
 // =============================================================================
 
 import { redirect } from 'next/navigation';
 import { CalendarDays, Check, Clock } from 'lucide-react';
+import { loginPath } from '@/server/auth/login-path';
 import { portalAuth } from '@/server/auth/portal';
 import { requireModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
@@ -16,23 +18,26 @@ import { AppointmentRequestForm } from './request-form';
 import { CancelRequestButton } from './cancel-request-button';
 import { IcalSubscribe } from './ical-subscribe';
 import { signIcalToken } from '@/server/ical/feed';
+import { portalPage } from '@/components/portal-page';
 import { fmtAppointmentSlot, fmtDateMedium, fmtDateTimeMedium } from '@/lib/fmt';
 import { readAppointmentStaffOptionsTx } from './staff-options';
 import { portalRequestView, type PortalRequestBadge } from './request-view';
+import { CLIENT_VISIBLE_APPOINTMENT_KIND } from '@/lib/appointment-visibility';
 
 const STATUS_LABELS: Record<PortalRequestBadge, string> = {
   PENDING: 'Wird geprüft',
   ACCEPTED: 'Bestätigt',
   // C1: Die Kanzlei hat den bestätigten Termin abgesagt.
   APPOINTMENT_CANCELLED: 'Termin abgesagt',
+  APPOINTMENT_HIDDEN: 'Termin nicht mehr aktuell',
   REJECTED: 'Abgelehnt',
   CANCELLED: 'Abgesagt',
 };
 
-export default async function PortalAppointmentsPage() {
+async function PortalAppointmentsPage() {
   const now = new Date();
   const session = await portalAuth();
-  if (!session?.user) redirect('/portal/login');
+  if (!session?.user) redirect(await loginPath('portal'));
   await requireModulePage('portal', 'appointments');
 
   const { tenantId, contactId, clientId } = session.user;
@@ -49,11 +54,20 @@ export default async function PortalAppointmentsPage() {
         tx.appointment.findMany({
           where: {
             clientId,
+            kind: CLIENT_VISIBLE_APPOINTMENT_KIND,
             status: { not: 'CANCELLED' },
             endsAt: { gte: new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000) },
           },
           orderBy: { startsAt: 'asc' },
-          include: { owner: { select: { fullName: true } } },
+          // Nur Angezeigtes: Die Notizen sind kanzleiintern.
+          select: {
+            id: true,
+            title: true,
+            startsAt: true,
+            endsAt: true,
+            location: true,
+            owner: { select: { fullName: true } },
+          },
         }),
         tx.appointmentRequest.findMany({
           where: { clientId },
@@ -120,11 +134,6 @@ export default async function PortalAppointmentsPage() {
                     Bearbeiter: {a.owner.fullName}
                     {a.location && <span className="ml-2">· {a.location}</span>}
                   </p>
-                  {a.notes && (
-                    <p className="text-xs text-secondary dark:text-disabled mt-1 whitespace-pre-wrap">
-                      {a.notes}
-                    </p>
-                  )}
                 </li>
               );
             })}
@@ -164,7 +173,9 @@ export default async function PortalAppointmentsPage() {
                         {view.badge === 'REJECTED' && (
                           <span className="badge-red text-[10px]">{STATUS_LABELS[view.badge]}</span>
                         )}
-                        {(view.badge === 'CANCELLED' || view.badge === 'APPOINTMENT_CANCELLED') && (
+                        {(view.badge === 'CANCELLED' ||
+                          view.badge === 'APPOINTMENT_CANCELLED' ||
+                          view.badge === 'APPOINTMENT_HIDDEN') && (
                           <span className="badge-gray text-[10px]">
                             {STATUS_LABELS[view.badge]}
                           </span>
@@ -202,3 +213,5 @@ export default async function PortalAppointmentsPage() {
     </div>
   );
 }
+
+export default portalPage(PortalAppointmentsPage);

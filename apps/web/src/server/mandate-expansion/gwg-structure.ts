@@ -5,7 +5,7 @@ import { ActionError, assertClientAccessTx } from '@/server/auth/rbac';
 import { lockGwgCheckLifecycleTx } from '@/server/gwg/reverification';
 import { assertGwgEditable, claimCheckMutation } from '@/server/gwg/check-mutation';
 import { evidenceService } from '@/server/container';
-import { loadStructureTx } from './service';
+import { loadStructureTx, STRUKTUR_ANONYMISIERT } from './service';
 
 export const BindGwgStructureInput = z.object({
   clientId: z.uuid(),
@@ -32,6 +32,7 @@ export async function bindGwgStructureTx(tx: TxClient, session: StaffSession, ra
   assertGwgEditable(check.status);
   const structure = await loadStructureTx(tx, session, input.clientId, input.versionId);
   if (!structure) throw new ActionError('Strukturversion nicht verfügbar.');
+  if (structure.anonymisiert) throw new ActionError(STRUKTUR_ANONYMISIERT);
   const latest = await tx.gwgStructureBinding.findFirst({
     where: { gwgCheckId: input.checkId },
     orderBy: { revision: 'desc' },

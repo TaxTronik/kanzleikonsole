@@ -237,7 +237,7 @@ describe('verifyCheckAction', () => {
       form([
         ['checkId', CHECK_ID],
         ['clientId', CLIENT_ID],
-        ['reviewSnapshotVersion', '1'],
+        ['reviewSnapshotVersion', '2'],
       ]),
     );
 
@@ -255,7 +255,7 @@ describe('verifyCheckAction', () => {
       form([
         ['checkId', CHECK_ID],
         ['clientId', CLIENT_ID],
-        ['reviewSnapshotVersion', '2'],
+        ['reviewSnapshotVersion', '3'],
         ['reviewSnapshotHash', 'a'.repeat(64)],
       ]),
     );

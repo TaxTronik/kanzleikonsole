@@ -1,4 +1,5 @@
 import type { TxClient } from '@taxtronik/db';
+import { equalsIgnoringCase } from '@taxtronik/db/like-pattern';
 
 export const GWG_ROOT_FOLDER_NAME = 'GwG';
 
@@ -29,7 +30,7 @@ async function ensureFolderTx(
       tenantId: input.tenantId,
       clientId: input.clientId,
       parentId: input.parentId,
-      name: { equals: input.name, mode: 'insensitive' },
+      name: equalsIgnoringCase(input.name),
     },
     select: { id: true },
   });

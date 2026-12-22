@@ -43,6 +43,9 @@ import {
 } from './_ui';
 import type { ResolvedNorm, NormHit } from '@/server/risk';
 import { fmtIsoDate } from '@/lib/fmt';
+import { SUBSUMTION_TEXT_LIMITS } from '@/lib/text-limits';
+import { callAction } from '@/lib/call-action';
+import { useDraft } from './marking-drafts';
 
 // --- Rechtsnormen (Gesetzestext-Expandable) ---------------------------------
 
@@ -97,7 +100,7 @@ export function KatalogReviewControl({
     )
       return;
     start(async () => {
-      const r = await reviewKatalogBegriffAction({ clientId, katalogId, status });
+      const r = await callAction(() => reviewKatalogBegriffAction({ clientId, katalogId, status }));
       flash(
         r,
         status === 'freigegeben'
@@ -296,10 +299,11 @@ function NormRefRow({
     if (next && canResolve && !norm && !loading) {
       setLoading(true);
       setErr(null);
-      const req = refItem.id
-        ? resolveNormAction({ clientId, normId: refItem.id })
-        : resolveNormByZitatAction({ clientId, zitat: refItem.zitat });
-      req
+      const { id: normId, zitat } = refItem;
+      const req = normId
+        ? callAction(() => resolveNormAction({ clientId, normId }))
+        : callAction(() => resolveNormByZitatAction({ clientId, zitat }));
+      void req
         .then((r) => {
           if (!r.ok) {
             setErr(r.error);
@@ -313,19 +317,20 @@ function NormRefRow({
           if ('matchedZitat' in r && r.matchedZitat && r.matchedZitat !== refItem.zitat)
             setMatched(r.matchedZitat);
         })
-        .catch(() => setErr('Norm konnte nicht geladen werden.'))
         .finally(() => setLoading(false));
     }
   }
 
   function setVerworfen(v: boolean) {
     start(async () => {
-      const r = await setNormVerworfenAction({
-        markingId,
-        index,
-        zitat: refItem.zitat,
-        verworfen: v,
-      });
+      const r = await callAction(() =>
+        setNormVerworfenAction({
+          markingId,
+          index,
+          zitat: refItem.zitat,
+          verworfen: v,
+        }),
+      );
       flash(r, v ? 'Engine-Norm verworfen.' : 'Norm zurückgeholt.');
       if (r.ok) onChanged();
     });
@@ -333,7 +338,9 @@ function NormRefRow({
 
   function removeOwn() {
     start(async () => {
-      const r = await removeBeraterNormAction({ markingId, index, zitat: refItem.zitat });
+      const r = await callAction(() =>
+        removeBeraterNormAction({ markingId, index, zitat: refItem.zitat }),
+      );
       flash(r, 'Eigene Norm entfernt.');
       if (r.ok) onChanged();
     });
@@ -527,7 +534,9 @@ function KatalogPromote({
   const [scope, setScope] = useState<'geteilt' | 'personal'>('geteilt');
   function run(aktion: 'verwerfen' | 'ergaenzen' | 'zuruecksetzen') {
     start(async () => {
-      const r = await kuratiereKatalogNormAction({ markingId, norm, aktion, scope });
+      const r = await callAction(() =>
+        kuratiereKatalogNormAction({ markingId, norm, aktion, scope }),
+      );
       flash(
         r,
         aktion === 'verwerfen'
@@ -619,8 +628,10 @@ function AddNormForm({
   onCancel: () => void;
 }) {
   const field = 'w-full rounded border border-default bg-surface px-2 py-1 text-xs';
-  const [zitat, setZitat] = useState('');
-  const [picked, setPicked] = useState<NormHit | null>(null);
+  const [{ zitat, picked }, setDraft] = useDraft<{ zitat: string; picked: NormHit | null }>(
+    `${markingId}:norm`,
+    { zitat: '', picked: null },
+  );
   const [hits, setHits] = useState<NormHit[] | null>(null);
   const [searching, setSearching] = useState(false);
 
@@ -629,7 +640,7 @@ function AddNormForm({
     if (q.length < 2) return;
     setSearching(true);
     setHits(null);
-    setPicked(null);
+    setDraft({ zitat, picked: null });
     searchNormAction({ clientId, query: q })
       .then((r) => {
         if (r.ok) setHits(r.hits);
@@ -641,8 +652,7 @@ function AddNormForm({
 
   // Treffer übernehmen → stabile ID + Titel anhängen (Gesetzestext wird auflösbar).
   function pick(h: NormHit) {
-    setPicked(h);
-    setZitat(h.zitat);
+    setDraft({ zitat: h.zitat, picked: h });
     setHits(null);
   }
 
@@ -650,14 +660,19 @@ function AddNormForm({
     const z = zitat.trim();
     if (!z) return;
     start(async () => {
-      const r = await addBeraterNormAction({
-        markingId,
-        zitat: z,
-        normId: picked?.id ?? null,
-        titel: picked?.titel ?? null,
-      });
+      const r = await callAction(() =>
+        addBeraterNormAction({
+          markingId,
+          zitat: z,
+          normId: picked?.id ?? null,
+          titel: picked?.titel ?? null,
+        }),
+      );
       flash(r, 'Eigene Norm ergänzt.');
-      if (r.ok) onDone();
+      if (r.ok) {
+        setDraft(null);
+        onDone();
+      }
     });
   }
 
@@ -667,8 +682,7 @@ function AddNormForm({
         <input
           value={zitat}
           onChange={(e) => {
-            setZitat(e.target.value);
-            setPicked(null);
+            setDraft({ zitat: e.target.value, picked: null });
           }}
           onKeyDown={(e) => {
             if (e.key === 'Enter') {
@@ -676,6 +690,7 @@ function AddNormForm({
               submit();
             }
           }}
+          maxLength={SUBSUMTION_TEXT_LIMITS.norm}
           placeholder="Zitat, z. B. § 42 AO"
           className={'flex-1 ' + field}
           autoFocus
@@ -737,7 +752,10 @@ function AddNormForm({
         </button>
         <button
           type="button"
-          onClick={onCancel}
+          onClick={() => {
+            setDraft(null);
+            onCancel();
+          }}
           disabled={pending}
           className="text-xs text-muted hover:underline"
         >

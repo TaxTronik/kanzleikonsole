@@ -71,7 +71,7 @@ vi.mock('@taxtronik/db', async (importOriginal) => {
     ...actual,
     prismaOwner: guardOwnerClient(
       real,
-      ['rssFeed.findMany', 'taxNewsItem.findMany', 'taxNewsItem.createMany'],
+      ['rssFeed.findMany', 'taxNewsItem.findMany', 'taxNewsItem.createManyAndReturn'],
       {
         // Die Feed-Liste des Jobs, begrenzt auf die Tenants dieser Suite.
         'rssFeed.findMany': (async (args: { where: object }) =>
@@ -176,7 +176,7 @@ describeDb('S-01 tax-news-fetch via the app role', () => {
     expect(ownerAccess.denied).toEqual([]);
     expect([...new Set(ownerAccess.allowed)].sort()).toEqual([
       'rssFeed.findMany',
-      'taxNewsItem.createMany',
+      'taxNewsItem.createManyAndReturn',
       'taxNewsItem.findMany',
     ]);
   });

@@ -56,7 +56,7 @@ export async function createStaffPlanAction(
 export async function updateStaffPlanAction(
   clientId: string,
   input: UpdateBwaPlanInput,
-): Promise<ActionResult> {
+): Promise<ActionResult & { revision?: string }> {
   if (!validClientId(clientId)) return { ok: false, error: 'Mandant ungültig.' };
   const parsed = UpdateBwaPlanSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: 'Validierungsfehler.' };
@@ -64,12 +64,13 @@ export async function updateStaffPlanAction(
   return withBwaStaff(
     async (tx, { tenantId, staffId, session }) => {
       await assertClientAccessTx(tx, session, clientId);
-      await updateBwaPlanTx(tx, {
+      const revision = await updateBwaPlanTx(tx, {
         tenantId,
         clientId,
         actor: { id: staffId, type: 'STAFF' },
         data: parsed.data,
       });
+      return { revision };
     },
     {
       revalidate: [

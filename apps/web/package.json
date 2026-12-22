@@ -50,7 +50,6 @@
     "@tiptap/core": "3.35.1",
     "@tiptap/extension-image": "3.35.1",
     "@tiptap/extension-text-style": "3.35.1",
-    "@tiptap/markdown": "3.35.1",
     "@tiptap/pm": "3.35.1",
     "@tiptap/react": "3.35.1",
     "@tiptap/starter-kit": "3.35.1",
@@ -80,7 +79,6 @@
     "server-only": "0.0.1",
     "tesseract.js": "7.0.0",
     "unpdf": "^1.9.1",
-    "xmlbuilder2": "^4.0.3",
     "zod": "^4.6.7"
   },
   "devDependencies": {

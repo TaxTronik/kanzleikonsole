@@ -9,6 +9,7 @@
 // Personenschritt zeigt eine Übersicht; bearbeitet wird eine Person nach der anderen.
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ACTION_UNCONFIRMED } from '@/lib/call-action';
 import { fullIdentityViewport } from '@/lib/gwg/identity-viewport';
 import type { ResolvedConsentOption } from '@/server/privacy/consent';
 import type {
@@ -676,6 +677,38 @@ describe('GwG-Onboarding – Datenschutz-Auswahl', () => {
     expect(payload.consent.selections.optionSelections).toEqual([
       expect.objectContaining({ optionId: required.id }),
     ]);
+  });
+});
+
+describe('GwG-Onboarding – Übermittlung ohne Antwort des Servers', () => {
+  it('meldet den Verbindungsabbruch, behält die Angaben und lässt erneut senden', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    h.submit.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    renderWizard(
+      draft({
+        noRegisterEntry: false,
+        representatives: [representative({ id: 'rep-linked', linkedOwnerId: OWNER.id })],
+        extraDocuments: [
+          { documentId: uuid(5), fileName: 'hr.pdf', type: 'HANDELSREGISTERAUSZUG' },
+        ],
+      }),
+    );
+    next();
+    next();
+    next();
+    fireEvent.click(
+      screen.getByRole('checkbox', {
+        name: 'Ich habe die Datenschutzhinweise zur Kenntnis genommen.',
+      }),
+    );
+    next();
+    const send = async () =>
+      fireEvent.click(await screen.findByRole('button', { name: 'Jetzt übermitteln' }));
+    await send();
+    expect(await screen.findByText(ACTION_UNCONFIRMED)).toBeTruthy();
+    await send();
+    await waitFor(() => expect(h.submit).toHaveBeenCalledTimes(2));
+    expect(h.submit.mock.calls[1]).toEqual(h.submit.mock.calls[0]);
   });
 });
 

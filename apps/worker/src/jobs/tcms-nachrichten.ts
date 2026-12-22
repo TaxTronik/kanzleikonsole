@@ -451,7 +451,7 @@ async function planeMailEin(
   const kenntnisnahme = n.daten.art === 'KENNTNISNAHME';
   const freigabe: Record<string, string> = {
     titel: n.daten.titel,
-    art: TCMS_FREIGABE_ART_LABEL[n.daten.art] ?? n.daten.art,
+    art: TCMS_FREIGABE_ART_LABEL[n.daten.art],
     version: n.daten.version ?? '',
     hinweis: kenntnisnahme
       ? 'Für eine Kenntnisnahme brauchen Sie keinen Bestätigungscode.'

@@ -6,8 +6,10 @@ import Link from 'next/link';
 import { ArrowLeft } from 'lucide-react';
 import { createClientAction } from './actions';
 import { withTenantContext } from '@taxtronik/db';
+import { ConfirmDuplicateField } from '../confirm-duplicate-field';
 import { ResponsibilityFields } from '../responsibility-fields';
 import { ActionForm } from '@/components/action-form';
+import { CLIENT_TEXT_LIMITS as LIMITS } from '@/lib/text-limits';
 
 // Zod-Feldname → Element-ID für die verlinkte Fehlerzusammenfassung.
 const FIELD_IDS: Record<string, string> = Object.fromEntries(
@@ -54,6 +56,7 @@ export default async function NewClientPage() {
               type="text"
               className="input"
               required
+              maxLength={LIMITS.name}
               placeholder="Mustermann GmbH"
             />
           </div>
@@ -76,7 +79,14 @@ export default async function NewClientPage() {
             <label className="label" htmlFor="datevNo">
               DATEV-Nummer (optional)
             </label>
-            <input id="datevNo" name="datevNo" type="text" className="input" placeholder="12345" />
+            <input
+              id="datevNo"
+              name="datevNo"
+              type="text"
+              className="input"
+              maxLength={LIMITS.datevNo}
+              placeholder="12345"
+            />
           </div>
 
           <fieldset className="min-w-0 border border-default rounded-md p-4 space-y-3">
@@ -88,7 +98,13 @@ export default async function NewClientPage() {
                 <label className="label" htmlFor="street">
                   Straße + Hausnr.
                 </label>
-                <input id="street" name="street" type="text" className="input" maxLength={200} />
+                <input
+                  id="street"
+                  name="street"
+                  type="text"
+                  className="input"
+                  maxLength={LIMITS.street}
+                />
               </div>
               <div>
                 <label className="label" htmlFor="postalCode">
@@ -99,7 +115,7 @@ export default async function NewClientPage() {
                   name="postalCode"
                   type="text"
                   className="input"
-                  maxLength={20}
+                  maxLength={LIMITS.postalCode}
                 />
               </div>
             </div>
@@ -108,7 +124,13 @@ export default async function NewClientPage() {
                 <label className="label" htmlFor="city">
                   Ort
                 </label>
-                <input id="city" name="city" type="text" className="input" maxLength={100} />
+                <input
+                  id="city"
+                  name="city"
+                  type="text"
+                  className="input"
+                  maxLength={LIMITS.city}
+                />
               </div>
               <div>
                 <label className="label" htmlFor="countryIso">
@@ -120,7 +142,7 @@ export default async function NewClientPage() {
                   type="text"
                   className="input"
                   minLength={2}
-                  maxLength={2}
+                  maxLength={LIMITS.countryIso}
                   pattern="[A-Za-z]{2}"
                   defaultValue="DE"
                 />
@@ -136,7 +158,7 @@ export default async function NewClientPage() {
                   name="invoiceEmail"
                   type="email"
                   className="input"
-                  maxLength={255}
+                  maxLength={LIMITS.invoiceEmail}
                 />
               </div>
             </div>
@@ -150,10 +172,7 @@ export default async function NewClientPage() {
             abgeschlossen ist.
           </div>
 
-          <label className="flex items-center gap-2 text-sm text-muted">
-            <input type="checkbox" name="confirmDuplicate" value="1" className="checkbox" />
-            Mögliche Doppel-Mandant-Warnung ignorieren und trotzdem anlegen
-          </label>
+          <ConfirmDuplicateField />
 
           <div className="flex flex-wrap gap-3 pt-2">
             <button type="submit" className="btn-primary">

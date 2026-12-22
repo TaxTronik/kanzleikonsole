@@ -5,15 +5,19 @@
 // TCMS setzen (`PUT /v1/mandanten/:mandantId/kontakte`). Nur Kontakte DIESES
 // Mandanten (server/tcms/personen.ts); Rollen zuweisen nur aktiven Kontakten,
 // Rollen entfernen (leere Auswahl) auch bei inaktiven. Wer Rollen pflegen
-// darf, entscheidet der Dienst (kannBearbeiten).
+// darf, entscheidet der Dienst (kannBearbeiten). Der Aufruf ersetzt alle Rollen
+// samt Funktion und kennt keinen gesehenen Stand; den Vergleich mit dem Stand des
+// Formulars macht deshalb die Aktion.
 // =============================================================================
 
 import { ENDPUNKTE, KontaktRollenBodySchema } from '@taxtronik/tcms-contract';
 import { MANDANT_ROLLEN, type MandantRolle } from '@taxtronik/tcms-domain';
 import { z } from 'zod';
-import { parseFormData } from '@/server/actions/form-data';
-import type { ActionResult } from '@/server/actions/types';
+import type { TcmsAktionsErgebnis } from '@/components/tcms/ergebnis';
+import { formOptional, parseFormData } from '@/server/actions/form-data';
+import { assertFormRevision, formRevision } from '@/server/actions/form-revision';
 import { tcmsKanzleiAktion } from '@/server/tcms/aktion';
+import { kontaktRollenStand } from '@/server/tcms/kontakt-rollen';
 import { mandantKontakteTx } from '@/server/tcms/personen';
 
 /** Typwächter für Formularwerte (Fehler am Feld `rollen`, nicht an einem Index). */
@@ -37,13 +41,15 @@ const RollenFormular = z.object({
     (wert) => (typeof wert === 'string' && wert.trim() === '' ? null : wert),
     KontaktRollenBodySchema.shape.funktion,
   ),
+  /** Stand der Rollen, aus dem die Eingaben stammen; ohne Angabe kein Vergleich. */
+  expectedRevision: formOptional(z.string().optional()),
 });
 
 export async function kontaktRollenSetzenAction(
   mandantId: string,
-  _vorher: ActionResult | null,
+  _vorher: TcmsAktionsErgebnis | null,
   formData: FormData,
-): Promise<ActionResult> {
+): Promise<TcmsAktionsErgebnis> {
   return tcmsKanzleiAktion({
     mandantId,
     keinRecht: 'BEARBEITEN',
@@ -60,13 +66,22 @@ export async function kontaktRollenSetzenAction(
       return kontakt!.id;
     },
     aufruf: async (dienst, daten, kontaktId) => {
-      await dienst.rufe(ENDPUNKTE.kontaktRollenSetzen, {
+      if (daten.expectedRevision) {
+        const { daten: stand } = await dienst.rufe(ENDPUNKTE.kontakteLesen);
+        assertFormRevision(
+          daten.expectedRevision,
+          kontaktRollenStand(stand.kontakte, kontaktId),
+          'Die Tax-CMS-Rollen des Kontakts',
+        );
+      }
+      const { daten: neu } = await dienst.rufe(ENDPUNKTE.kontaktRollenSetzen, {
         body: {
           kontaktId,
           rollen: [...new Set(daten.rollen)],
           funktion: daten.rollen.length > 0 ? daten.funktion : null,
         },
       });
+      return { revision: formRevision(kontaktRollenStand([neu], kontaktId)) };
     },
   });
 }

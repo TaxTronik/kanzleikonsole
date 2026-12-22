@@ -34,6 +34,8 @@ code_refs:
   - apps/web/src/server/invoicing/archive.ts
   - apps/web/src/server/invoicing/archive-lock.ts
   - apps/web/src/server/invoicing/draft-archive.ts
+  - apps/web/src/server/invoicing/einvoice-gaps.ts
+  - apps/web/src/app/staff/(protected)/invoices/[id]/page.tsx
   - apps/web/src/server/invoicing/xrechnung.ts
   - apps/web/src/server/invoicing/zugferd.ts
   - apps/web/src/server/invoicing/sample-fixture.ts
@@ -49,7 +51,10 @@ test_refs:
   - apps/web/src/server/invoicing/__tests__/draft-archive.test.ts
   - apps/web/src/server/invoicing/__tests__/xrechnung.test.ts
   - apps/web/src/server/invoicing/__tests__/zugferd.test.ts
+  - apps/web/src/server/invoicing/__tests__/zugferd-beleginhalt.test.ts
   - packages/db/src/__tests__/invoice-xrechnung-document-link.test.ts
+  - apps/web/src/app/staff/(protected)/invoices/[id]/__tests__/page.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/edit/__tests__/laendercode-db.test.tsx
 feature_refs:
   - FEATURES.md
   - docs/anwenderdoku/rechnungen.md
@@ -84,7 +89,8 @@ Extern hochgeladene PDFs werden unverändert als fremdes Original behandelt.
 ## Benötigte Angaben
 
 - vollständiger fachlicher Rechnungs-Snapshot
-- vollständige Verkäufer- und Käuferdaten für die Erzeugung
+- vollständige Verkäufer- und Käuferdaten für die Erzeugung; Ländercodes gehen in
+  Großbuchstaben in die Rechnung, ein fehlendes Land des Käufers als „DE“
 - gewähltes E-Rechnungsformat
 - Brandingdaten für die erstmalige PDF-Erzeugung
 - unveränderliche Dokument- und Versionsverknüpfungen
@@ -145,6 +151,12 @@ bisher genau die archivierte XRechnung-XML als `factur-x.xml` ein; der
 Reparaturpfad für Altbestände liest sie unverändert mit `extractFacturXXml`.
 Bereits archivierte Fassungen werden nicht neu erzeugt.
 
+Stand Vollprüfung – 22.12.2026: PDF und XML tragen dieselben Angaben zu Beleg,
+Leistungszeit, Empfänger, Steuergruppen und Zahlung. Ohne erfassten
+Leistungszeitraum nennt die PDF das Leistungsdatum, das auch die XML trägt.
+Betreff, Empfänger und Hinweise werden an der Spaltenbreite umgebrochen; der
+Summenblock bleibt mit den Gründen steuerfreier Gruppen zusammen auf einer Seite.
+
 Die gespeicherte S3-Version-ID bleibt beim Wiederverwenden und konkurrierenden
 Verknüpfen einer Archivfassung bis zur PDF-/XML-Auslieferung erhalten. Auch
 die Altbestands-XML-Extraktion liest die konkret gebundene PDF-Version.
@@ -169,8 +181,14 @@ Factur-X-Stufe EN 16931, die eingebettete XML trägt die XRechnung-Kennung;
 ob ein ZUGFeRD-Prüfwerkzeug (Mustang) das annimmt, ist nicht geprüft.
 Nachweise und Abweichungen der Ausgabe: `docs/reviews/2026-12-16-konsole-erechnung-elster-namen.md`.
 
+Ohne Rechnungs-E-Mail des Mandanten fehlt in der XRechnung die elektronische
+Adresse des Empfängers (BT-49), ohne USt-IdNr. der Kanzlei die Kennung des
+Verkäufers nach BR-CO-26. Prüfprogramme weisen die Datei dann ab. Die Detailseite
+nennt beides am Entwurf; der Versand bleibt möglich.
+
 ## Fachliche Prüffragen
 
+- Soll der Versand einer XRechnung ohne diese Angaben gesperrt werden?
 - Welche externen Validatoren und Normstände müssen vor fachlicher Freigabe je
   Format verbindlich nachgewiesen werden?
 - Genügt die dokumentierte Altbestands-Materialisierung für die
@@ -190,6 +208,9 @@ Bytes für den aktuellen Key und die gebundene Version sowie das Ausbleiben
 eines Fallbacks bei fehlender Version.
 Der PDF-Test prüft auch lange, mehrseitige Positionsbeschreibungen durch
 Textextraktion und die Koordinaten der tatsächlich gezeichneten Zeilen.
+Der Test der Detailseite prüft den Hinweis auf fehlende Angaben je Format und
+Status. `zugferd-beleginhalt.test.ts` prüft Betreffumbruch und Summenblock mit 10 bis 45
+Positionen und vergleicht den ausgelesenen Text der PDF mit der XML.
 
 Stand E-Rechnung – 16.12.2026: `zugferd.test.ts` prüft PDF/A-3b-Kennung,
 Ausgabeprofil, gleichen Titel in Info-Wörterbuch und XMP und dass der Leser

@@ -257,7 +257,10 @@ function submissionTx(findDocument: DocumentLookup = imageSource) {
       createMany: vi.fn().mockResolvedValue({ count: 2 }),
     },
     gwgRepresentative: {
-      findMany: vi.fn().mockResolvedValue([{ id: REP_ONE }, { id: REP_TWO }]),
+      findMany: vi.fn().mockResolvedValue([
+        { id: REP_ONE, fullName: 'Erika Eins' },
+        { id: REP_TWO, fullName: 'Rita Vertretung' },
+      ]),
       deleteMany: vi.fn().mockResolvedValue({ count: 2 }),
       createMany: vi.fn().mockResolvedValue({ count: 2 }),
     },
@@ -275,6 +278,7 @@ function submissionTx(findDocument: DocumentLookup = imageSource) {
       findFirst: vi.fn().mockImplementation(findDocument),
     },
     clientResponsibility: { findMany: vi.fn().mockResolvedValue([]) },
+    staffUser: { findMany: vi.fn().mockResolvedValue([]) },
   };
   return tx;
 }
@@ -543,7 +547,10 @@ describe('gebundener GwG-DRAFT Submit', () => {
         consent,
       } as Parameters<typeof submitOnboardingAction>[0]);
 
-      expect(result).toEqual({ ok: false, error: expect.any(String) });
+      expect(result).toEqual({
+        ok: false,
+        error: 'Datenschutzhinweise: Bitte bestätigen.',
+      });
       expect(checkRateLimit).not.toHaveBeenCalled();
       expect(m.inviteFindFirst).not.toHaveBeenCalled();
       expect(m.withSystemContext).not.toHaveBeenCalled();
@@ -552,6 +559,30 @@ describe('gebundener GwG-DRAFT Submit', () => {
       expect(m.notifyMany).not.toHaveBeenCalled();
     },
   );
+
+  // Fachkatalog: GWG-SELF-ONBOARDING-001
+  it('nennt bei zu langen Angaben Person, Feld und Höchstlänge', async () => {
+    const submission = validSubmission();
+    submission.owners[1]!.sharePercent = 'x'.repeat(51);
+    submission.master.companyName = 'x'.repeat(256);
+    expect(await submitOnboardingAction(submission)).toEqual({
+      ok: false,
+      error: 'Firma / Name: Höchstens 255 Zeichen. Person 2, Anteil: Höchstens 50 Zeichen.',
+    });
+    expect(m.inviteFindFirst).not.toHaveBeenCalled();
+  });
+
+  // Vollprüfung 2026-12-21 (N19, N37): dieselben Stammdatenregeln wie in der Kanzlei.
+  it('nimmt weder einen leeren Namen noch eine deutsche PLZ mit falscher Stellenzahl an', async () => {
+    const submission = validSubmission();
+    submission.master = { ...submission.master, companyName: '  ', postalCode: '123' };
+    const result = await submitOnboardingAction(submission);
+    expect(result).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/^Firma \/ Name: .* PLZ: .*5 Ziffern\.$/),
+    });
+    expect(m.inviteFindFirst).not.toHaveBeenCalled();
+  });
 });
 
 describe('F-05 storage errors during the bound submit', () => {

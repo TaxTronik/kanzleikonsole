@@ -25,7 +25,10 @@ const m = vi.hoisted(() => {
 vi.mock('@/server/auth/rbac', () => ({
   ForbiddenError: m.ForbiddenError,
   requireStaffSession: m.requireStaffSession,
-  canAccessClientTx: m.canAccessClientTx,
+  assertClientAccessTx: async (...args: unknown[]) => {
+    if (!(await m.canAccessClientTx(...args)))
+      throw new m.ForbiddenError('Kein Zugriff auf diesen Mandanten.');
+  },
 }));
 vi.mock('@taxtronik/db', () => ({ withTenantContext: m.withTenantContext }));
 vi.mock('@taxtronik/db/risk-analysis', () => ({ lockRiskAnalysisTx: m.lockRiskAnalysisTx }));
@@ -43,9 +46,7 @@ vi.mock('@/server/risk/rights', async () => {
 
 import {
   guardWrite,
-  guardMarking,
   guardMarkingWrite,
-  guardResult,
   guardResultWrite,
   guardResultReview,
   guardResearch,
@@ -144,13 +145,12 @@ describe('Guards oeffnen genau EINE Tenant-Transaktion', () => {
 
 describe('Entscheidungen unveraendert', () => {
   it.each(['request', 'marking'] as const)(
-    'RISK-ARCHIVE-SNAPSHOT-001: Ergebnisse einer archivierten Analyse über %s bleiben lesbar',
+    'RISK-ARCHIVE-SNAPSHOT-001: Ergebnisse einer archivierten Analyse über %s bleiben unverändert',
     async (relation) => {
       tx.riskResearchResult.findUnique.mockResolvedValue({
         markingId: 'm1',
         [relation]: { analysisId: ANALYSIS.id, analysis: { ...ANALYSIS, archivedAt: new Date() } },
       });
-      await expect(guardResult('r1')).resolves.toMatchObject({ analysisId: 'an1' });
       await expect(guardResultWrite('r1')).rejects.toThrow(/archiviert/);
       await expect(guardResultReview('r1', 'm1', 'uebernehmen', applyReview)).rejects.toThrow(
         /archiviert/,
@@ -161,10 +161,9 @@ describe('Entscheidungen unveraendert', () => {
     },
   );
 
-  it('ohne Schreibrecht: guardMarkingWrite lehnt ab, guardMarking (lesen) nicht', async () => {
+  it('ohne Schreibrecht: guardMarkingWrite lehnt auch die zugewiesene Markierung ab', async () => {
     m.loadSubsumtionRights.mockResolvedValue({ canWrite: false, assignedMarkingIds: ['m1'] });
     await expect(guardMarkingWrite('m1')).rejects.toThrow(/Berufsträger/);
-    await expect(guardMarking('m1')).resolves.toMatchObject({ clientId: 'c1' });
   });
 
   it('guardResultReview bindet ans Ergebnis: fremdes Ergebnis wird abgelehnt', async () => {
@@ -200,7 +199,7 @@ describe('Entscheidungen unveraendert', () => {
 
   it('kein Mandantenzugriff → Ablehnung vor jeder Rechte-Query', async () => {
     m.canAccessClientTx.mockResolvedValue(false);
-    await expect(guardMarking('m1')).rejects.toThrow(/Kein Zugriff/);
+    await expect(guardMarkingWrite('m1')).rejects.toThrow(/Kein Zugriff/);
     expect(m.loadSubsumtionRights).not.toHaveBeenCalled();
   });
 });

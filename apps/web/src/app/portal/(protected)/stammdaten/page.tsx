@@ -1,5 +1,6 @@
 ﻿import { redirect } from 'next/navigation';
 import { CheckCircle2, Clock, XCircle } from 'lucide-react';
+import { loginPath } from '@/server/auth/login-path';
 import { portalAuth } from '@/server/auth/portal';
 import { readInstanzName } from '@/server/settings/instanz-name';
 import { withTenantContext } from '@taxtronik/db';
@@ -7,12 +8,13 @@ import { readPortalFeatures } from '@/server/settings/portal-features';
 import { StammdatenForm } from './form';
 import { TaxMasterDataForm } from '@/components/tax-master-data-form';
 import { loadTaxMasterDataTx } from '@/server/tax-master-data/service';
+import { portalPage } from '@/components/portal-page';
 import { submitTaxChangeAction } from './tax-actions';
 import { fmtDateNumeric, fmtDateTimeShort } from '@/lib/fmt';
 
-export default async function PortalStammdatenPage() {
+async function PortalStammdatenPage() {
   const session = await portalAuth();
-  if (!session?.user) redirect('/portal/login');
+  if (!session?.user) redirect(await loginPath('portal'));
   const { tenantId, contactId, clientId } = session.user;
   const ctx = { tenantId, actorId: contactId, actorType: 'CLIENT_CONTACT' as const };
   const [features, instanzName] = await Promise.all([
@@ -80,7 +82,7 @@ export default async function PortalStammdatenPage() {
           street: client.street ?? '',
           postalCode: client.postalCode ?? '',
           city: client.city ?? '',
-          countryIso: client.countryIso ?? 'DE',
+          countryIso: client.countryIso ?? '',
           invoiceEmail: client.invoiceEmail ?? '',
         }}
         disabled={Boolean(pending)}
@@ -164,3 +166,5 @@ function summarize(fields: unknown): string {
   if (keys.length === 0) return '';
   return keys.map((k) => FIELD_LABELS[k] ?? k).join(', ');
 }
+
+export default portalPage(PortalStammdatenPage);

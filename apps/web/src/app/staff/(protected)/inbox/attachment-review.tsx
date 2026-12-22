@@ -4,15 +4,75 @@ import { useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { FormErrorSummary } from '@/components/form-errors';
 import type { ActionResult } from '@/server/actions/types';
+import type { BegunInboxAcceptance } from '@/server/inbox/types';
 import { acceptInboxAttachmentAction, rejectInboxAttachmentAction } from './actions';
+import { callAction } from '@/lib/call-action';
+
+function NewAssignment({
+  defaultTitle,
+  documentTypes,
+}: {
+  defaultTitle: string;
+  documentTypes: Array<{ id: string; name: string }>;
+}) {
+  return (
+    <>
+      <label className="text-sm">
+        <span className="label">Dokumenttitel</span>
+        <input
+          className="input w-full"
+          name="title"
+          defaultValue={defaultTitle}
+          required
+          maxLength={160}
+        />
+      </label>
+      <label className="text-sm">
+        <span className="label">Aktiver Dokumenttyp</span>
+        <select className="input w-full" name="documentTypeId" required defaultValue="">
+          <option value="">Auswählen</option>
+          {documentTypes.map((type) => (
+            <option key={type.id} value={type.id}>
+              {type.name}
+            </option>
+          ))}
+        </select>
+      </label>
+    </>
+  );
+}
+
+/** Begonnene Übernahme: beide Angaben sichtbar, aber nicht änderbar. */
+function BegunAssignment({ begun }: { begun: BegunInboxAcceptance }) {
+  return (
+    <>
+      <p className="text-sm text-secondary sm:col-span-3">
+        Die Übernahme wurde begonnen und noch nicht abgeschlossen. Titel und Dokumenttyp stehen
+        fest.
+      </p>
+      <label className="text-sm">
+        <span className="label">Dokumenttitel</span>
+        <input className="input w-full" name="title" value={begun.title} readOnly />
+      </label>
+      <label className="text-sm">
+        <span className="label">Dokumenttyp</span>
+        <input className="input w-full" value={begun.documentTypeName} readOnly />
+      </label>
+      <input type="hidden" name="documentTypeId" value={begun.documentTypeId} />
+    </>
+  );
+}
 
 export function InboxAttachmentReview({
   attachmentId,
   defaultTitle,
+  begun,
   documentTypes,
 }: {
   attachmentId: string;
   defaultTitle: string;
+  /** Unterbrochene Übernahme: Titel und Typ stehen fest, nur Fortsetzen oder Ablehnen. */
+  begun: BegunInboxAcceptance | null;
   documentTypes: Array<{ id: string; name: string }>;
 }) {
   const router = useRouter();
@@ -23,9 +83,12 @@ export function InboxAttachmentReview({
     event.preventDefault();
     setBusy(true);
     try {
-      const result = await acceptInboxAttachmentAction(new FormData(event.currentTarget));
+      const result = await callAction(() =>
+        acceptInboxAttachmentAction(new FormData(event.currentTarget)),
+      );
       setState(result);
-      if (result.ok) router.refresh();
+      // Nach einem Abbruch liefert die Seite die nun festgelegte Zuordnung.
+      if (result.ok || result.pendingDocumentId) router.refresh();
     } finally {
       setBusy(false);
     }
@@ -35,7 +98,9 @@ export function InboxAttachmentReview({
     event.preventDefault();
     setBusy(true);
     try {
-      const result = await rejectInboxAttachmentAction(new FormData(event.currentTarget));
+      const result = await callAction(() =>
+        rejectInboxAttachmentAction(new FormData(event.currentTarget)),
+      );
       setState(result);
       if (result.ok) router.refresh();
     } finally {
@@ -54,29 +119,13 @@ export function InboxAttachmentReview({
         className="grid gap-2 sm:grid-cols-[minmax(12rem,1fr)_minmax(12rem,1fr)_auto] sm:items-end"
       >
         <input type="hidden" name="attachmentId" value={attachmentId} />
-        <label className="text-sm">
-          <span className="label">Dokumenttitel</span>
-          <input
-            className="input w-full"
-            name="title"
-            defaultValue={defaultTitle}
-            required
-            maxLength={160}
-          />
-        </label>
-        <label className="text-sm">
-          <span className="label">Aktiver Dokumenttyp</span>
-          <select className="input w-full" name="documentTypeId" required defaultValue="">
-            <option value="">Auswählen</option>
-            {documentTypes.map((type) => (
-              <option key={type.id} value={type.id}>
-                {type.name}
-              </option>
-            ))}
-          </select>
-        </label>
+        {begun ? (
+          <BegunAssignment begun={begun} />
+        ) : (
+          <NewAssignment defaultTitle={defaultTitle} documentTypes={documentTypes} />
+        )}
         <button className="btn-primary" disabled={busy}>
-          Übernehmen
+          {begun ? 'Übernahme fortsetzen' : 'Übernehmen'}
         </button>
       </form>
       <form onSubmit={reject} className="flex flex-wrap items-end gap-2">

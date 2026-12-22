@@ -1,9 +1,10 @@
 import PDFDocument from 'pdfkit';
 import { Document, Packer, Paragraph, HeadingLevel, TextRun } from 'docx';
-import { CASE_DEFINITIONS, type CaseKind } from './definitions';
+import { CASE_DEFINITIONS, caseAnswerText, caseStatusLabel, type CaseKind } from './definitions';
 import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
 import { ASSISTANCE_GENERATOR } from './snapshot';
 import { installUnicodePdfFonts } from '@/server/documents/pdf-fonts';
+import { fmtRecordStamp } from '@/lib/fmt';
 
 export interface AssistanceReport {
   title: string;
@@ -13,7 +14,7 @@ export interface AssistanceReport {
   createdAt: string;
   answers: Record<string, string>;
   sourceHash?: string | null;
-  fields?: Array<{ key: string; label: string }>;
+  fields?: Array<{ key: string; label: string; type?: string }>;
   snapshotHash?: string;
   externalHash?: string | null;
   reviewNote?: string | null;
@@ -23,7 +24,11 @@ function lines(report: AssistanceReport) {
   return [
     [
       'Bearbeitungsstand',
-      report.status + ' · Fassung ' + report.revision + ' · ' + report.createdAt,
+      caseStatusLabel(report.status) +
+        ' · Fassung ' +
+        report.revision +
+        ' · ' +
+        fmtRecordStamp(new Date(report.createdAt)),
     ],
     [
       'Hinweis',
@@ -44,7 +49,7 @@ function lines(report: AssistanceReport) {
         ]
       : fields.map((field) => [
           field.label,
-          report.answers[field.key]?.trim() || 'OFFEN / NICHT ANGEGEBEN',
+          caseAnswerText(field, report.answers) || 'OFFEN / NICHT ANGEGEBEN',
         ])),
     ...(report.reviewNote ? [['Prüfvermerk', report.reviewNote]] : []),
   ];

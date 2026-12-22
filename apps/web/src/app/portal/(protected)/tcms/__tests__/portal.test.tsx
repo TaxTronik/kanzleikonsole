@@ -3,6 +3,7 @@
 // Dienstes (Demo: Jana Beispiel, gesetzliche Vertretung der Talwind Outdoor GmbH).
 // Rechte und Aufgabenauswahl kommen aus der Antwort; Namen aus der kanzleikonsole.
 // Fachkatalog: TCMS-DIENST-001
+import type { ReactNode } from 'react';
 import { screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -10,7 +11,12 @@ const h = vi.hoisted(() => ({ seite: vi.fn(), lesen: vi.fn(), namen: vi.fn() }))
 
 vi.mock('server-only', () => ({}));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
-vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));
+vi.mock('@/server/auth/portal', () => ({
+  portalAuth: async () => ({ user: { clientId: DEMO.talwind } }),
+}));
+vi.mock('@/server/settings/portal-instanz-name', () => ({
+  readPortalInstanzName: async () => 'Muster Steuerberatung',
+}));
 vi.mock('@/server/logger', () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock('@/server/tcms/seite', () => ({
   tcmsPortalSeite: h.seite,
@@ -19,12 +25,15 @@ vi.mock('@/server/tcms/seite', () => ({
 }));
 
 import { DEMO, tcmsFixtures } from '@/__tests__/tcms-fixtures';
-import { renderServer } from '@/__tests__/render-helpers';
+import { underPortalLayout } from '@/__tests__/portal-layout';
+import { renderServer as renderTree } from '@/__tests__/render-helpers';
 import { ENDPUNKTE } from '@taxtronik/tcms-contract';
 import { erwarteIsoliert, markiert } from '@/__tests__/tcms-isolation';
 import { KEINE_PERSON, UNBEKANNTE_PERSON } from '@/server/tcms/namen';
 import { TCMS_KEIN_RECHT } from '@/server/tcms/zustand';
 import PortalTcmsPage from '../page';
+
+const renderServer = (seite: Promise<ReactNode>) => renderTree(underPortalLayout(seite));
 
 const SEITE = {
   ok: true,

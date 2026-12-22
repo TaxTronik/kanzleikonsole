@@ -63,10 +63,9 @@ den Einstieg, und mit dem nächsten Vendoring fällt er auch hier weg.
   Quelle führt ihre eigene Paketliste, ihr eigenes Sync-Skript und ihren
   eigenen Guard. So kann kein Sync die Kopie der anderen Quelle überschreiben,
   obwohl beide Verträge in ihrer Quelle `packages/contract/src` heißen.
-- **Zeilenenden.** Der Guard vergleicht Bytes. In einem Windows-Checkout mit
-  `core.autocrlf=true` stehen die Kopien mit CRLF im Arbeitsbaum, und der
-  Guard meldet jede Datei als geändert (wie beim Tax-CMS). Maßgeblich ist der
-  Lauf unter Linux (CI).
+- **Zeilenenden.** Der Guard vergleicht den Inhalt, den Git führt. CRLF eines
+  Windows-Checkouts mit `core.autocrlf=true` ist deshalb keine Abweichung (wie
+  beim Tax-CMS); jede andere Änderung meldet er weiter.
 
 ## 2. Client (`@taxtronik/fibu-client`)
 

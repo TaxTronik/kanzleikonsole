@@ -8,12 +8,17 @@ import { ArrowLeft } from 'lucide-react';
 import { requireStaffPage } from '@/server/auth/staff-page';
 import { requireModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
+import { optionsToText } from '@/lib/auswahl-optionen';
+import { notFoundUnlessUuid } from '@/lib/page-uuid';
+import { formRevision } from '@/server/actions/form-revision';
+import { formTemplateState } from '@/server/actions/record-states';
 import { FormEditor } from './editor';
 
 export default async function FormEditorPage({ params }: { params: Promise<{ id: string }> }) {
   const session = await requireStaffPage();
   await requireModulePage('staff', 'forms');
   const { id } = await params;
+  notFoundUnlessUuid(id);
   const { tenantId, staffId } = session.user;
 
   const tpl = await withTenantContext({ tenantId, actorId: staffId, actorType: 'STAFF' }, (tx) =>
@@ -37,6 +42,7 @@ export default async function FormEditorPage({ params }: { params: Promise<{ id:
 
       <FormEditor
         templateId={tpl.id}
+        revision={formRevision(formTemplateState(tpl))}
         initialDescription={tpl.description ?? ''}
         initialIntroMd={tpl.introMd ?? ''}
         initialFields={tpl.fields.map((f) => ({
@@ -53,18 +59,4 @@ export default async function FormEditorPage({ params }: { params: Promise<{ id:
       />
     </div>
   );
-}
-
-function optionsToText(opts: unknown): string {
-  if (!Array.isArray(opts)) return '';
-  return opts
-    .map((o) => {
-      if (typeof o !== 'object' || o === null) return '';
-      const r = o as { value?: unknown; label?: unknown };
-      const v = String(r.value ?? '');
-      const l = String(r.label ?? r.value ?? '');
-      return v === l ? v : `${v}=${l}`;
-    })
-    .filter(Boolean)
-    .join('\n');
 }

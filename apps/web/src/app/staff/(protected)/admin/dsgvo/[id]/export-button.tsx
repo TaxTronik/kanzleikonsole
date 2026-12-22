@@ -9,6 +9,8 @@ import { useEffect, useState, useTransition } from 'react';
 import { Download } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { requestContactExportAction } from '../actions';
+import { callAction } from '@/lib/call-action';
+import { fmtDateTimeShort } from '@/lib/fmt';
 
 export type ExportJobStatus = 'REQUESTED' | 'RUNNING' | 'DONE' | 'FAILED';
 
@@ -31,10 +33,6 @@ const STATUS_LABELS: Record<ExportJobStatus, string> = {
 };
 
 export const EXPORT_STATUS_REFRESH_MS = 5_000;
-
-function fmtDateTime(iso: string): string {
-  return new Date(iso).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' });
-}
 
 export function ExportContactButton({
   contactId,
@@ -59,7 +57,7 @@ export function ExportContactButton({
   function handleClick() {
     setError(null);
     startTransition(async () => {
-      const r = await requestContactExportAction(requestId, contactId);
+      const r = await callAction(() => requestContactExportAction(requestId, contactId));
       if (!r.ok) setError(r.error ?? 'Anforderung fehlgeschlagen.');
       router.refresh();
     });
@@ -87,9 +85,9 @@ export function ExportContactButton({
       {latest && (
         <p className="text-xs text-blue-900 mt-2" role="status">
           Letzter Auftrag: {STATUS_LABELS[latest.status]} · angefordert{' '}
-          {fmtDateTime(latest.requestedAt)}
+          {fmtDateTimeShort(new Date(latest.requestedAt))}
           {latest.stale && ' · reagiert nicht; eine neue Anforderung ersetzt ihn'}
-          {latest.finishedAt && ` · beendet ${fmtDateTime(latest.finishedAt)}`}
+          {latest.finishedAt && ` · beendet ${fmtDateTimeShort(new Date(latest.finishedAt))}`}
           {latest.error && ` · ${latest.error}`}
         </p>
       )}

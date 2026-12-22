@@ -28,6 +28,7 @@ import { prismaOwner } from '../prisma-owner';
 import { systemContextClient } from '../tenant-context';
 import { notify } from '../notify';
 import { isWorkerTenantModuleEnabled } from '../module-gate';
+import { TenantRun } from '../tenant-run';
 import { processTaxDeadlineNotifications } from './tax-deadline-notification';
 
 const HORIZON_DAYS = 90;
@@ -54,52 +55,65 @@ export const taxDeadlineMaterializeWorker = createWorker<ChecksJob>(
     let totalNotificationEscalated = 0;
     let totalNotificationRetries = 0;
 
-    for (const tenantId of tenantIds) {
+    // Ein Tenant oder Termin hält die übrigen nicht auf; der Lauf scheitert danach.
+    const run = new TenantRun('tax-deadline-materialize');
+    const reportDeadline = (input: { tenantId: string; deadlineId: string; error: unknown }) =>
+      run.record(
+        { tenantId: input.tenantId, deadlineId: input.deadlineId },
+        input.error,
+        'Termin fehlgeschlagen',
+      );
+
+    await run.forEachTenant(tenantIds, async (tenantId) => {
       if (!(await isWorkerTenantModuleEnabled(tenantId, 'taxNotices'))) {
         log.info({ tenantId }, 'tax-deadline: Modul deaktiviert, skip');
-        continue;
+        return;
       }
       // System-Staff fuer createdByStaff neuer Auto-Anforderungen. Bereits
       // persistierte Benachrichtigungen werden auch ohne diesen Account noch
       // abgearbeitet; sie gehoeren zu einem schon existierenden Request.
       const db = systemContextClient(tenantId);
       const runAtomic = <T>(fn: (tx: TxClient) => Promise<T>) => withSystemContext(tenantId, fn);
-      const systemStaff = await db.staffUser.findFirst({
-        where: {
-          tenantId,
-          active: true,
-          roles: { some: { role: { in: ['ADMIN', 'PARTNER'] } } },
-        },
-        select: { id: true },
-      });
-      if (systemStaff) {
-        const stats = await materializeTenantTaxDeadlines(
-          {
-            db,
-            runAtomic,
-            recordEvidence: (tx, event) => evidence.record(tx, event),
-            // Läuft in derselben runAtomic-Tx wie staffNotifiedAt.
-            upsertStaffNotification: async (tx, input) => {
-              await notify(tx, input);
-            },
-            resolveStaffNotifications: (tx, input) =>
-              resolveNotificationsTx(tx, {
-                tenantId: input.tenantId,
-                resources: [{ resourceType: input.resourceType, resourceId: input.resourceId }],
-              }),
+      const materialize = async (): Promise<void> => {
+        const systemStaff = await db.staffUser.findFirst({
+          where: {
+            tenantId,
+            active: true,
+            roles: { some: { role: { in: ['ADMIN', 'PARTNER'] } } },
           },
-          { tenantId, systemStaffId: systemStaff.id, horizonDays: HORIZON_DAYS },
-        );
-        totalCreated += stats.deadlinesCreated;
-        totalRequests += stats.requestsCreated;
-        totalOverdue += stats.markedOverdue;
-        totalWarned += stats.staffWarned;
-      } else {
-        log.info(
-          { tenantId },
-          'tax-deadline: kein ADMIN/PARTNER, nur bestehende Benachrichtigungen',
-        );
-      }
+          select: { id: true },
+        });
+        if (systemStaff) {
+          const stats = await materializeTenantTaxDeadlines(
+            {
+              db,
+              runAtomic,
+              recordEvidence: (tx, event) => evidence.record(tx, event),
+              // Läuft in derselben runAtomic-Tx wie staffNotifiedAt.
+              upsertStaffNotification: async (tx, input) => {
+                await notify(tx, input);
+              },
+              resolveStaffNotifications: (tx, input) =>
+                resolveNotificationsTx(tx, {
+                  tenantId: input.tenantId,
+                  resources: [{ resourceType: input.resourceType, resourceId: input.resourceId }],
+                }),
+              reportDeadlineFailure: reportDeadline,
+            },
+            { tenantId, systemStaffId: systemStaff.id, horizonDays: HORIZON_DAYS },
+          );
+          totalCreated += stats.deadlinesCreated;
+          totalRequests += stats.requestsCreated;
+          totalOverdue += stats.markedOverdue;
+          totalWarned += stats.staffWarned;
+        } else {
+          log.info(
+            { tenantId },
+            'tax-deadline: kein ADMIN/PARTNER, nur bestehende Benachrichtigungen',
+          );
+        }
+      };
+      await run.step({ tenantId }, materialize, 'Materialisierung fehlgeschlagen');
 
       // TAX-DEADLINE-AUTOREQUEST-001: Nicht nur die in DIESEM Lauf neu
       // erzeugten Requests bearbeiten, sondern auch persistierte QUEUED- und
@@ -119,10 +133,13 @@ export const taxDeadlineMaterializeWorker = createWorker<ChecksJob>(
               resources: [{ resourceType: 'tax_deadline', resourceId: input.deadlineId }],
               kinds: ['TAX_DEADLINE_NOTIFICATION_FAILED'],
             }),
-          logUncertainError: ({ deadlineId, requestId, error }) => {
+          reportFailure: reportDeadline,
+          logDispatchError: ({ deadlineId, requestId, beforeSmtp, error }) => {
             log.error(
               { tenantId, deadlineId, requestId, err: (error as Error).message },
-              'tax-deadline: Benachrichtigungsstatus unklar',
+              beforeSmtp
+                ? 'tax-deadline: Benachrichtigung vor dem SMTP-Kontakt abgebrochen'
+                : 'tax-deadline: Benachrichtigungsstatus unklar',
             );
           },
         },
@@ -133,7 +150,7 @@ export const taxDeadlineMaterializeWorker = createWorker<ChecksJob>(
       totalMailRecipients += notificationStats.recipientsAccepted;
       totalNotificationEscalated += notificationStats.escalated;
       totalNotificationRetries += notificationStats.retryPending;
-    }
+    });
 
     log.info(
       {
@@ -149,6 +166,7 @@ export const taxDeadlineMaterializeWorker = createWorker<ChecksJob>(
       },
       'tax-deadline-materialize: done',
     );
+    run.throwIfFailed();
     // Ein eindeutig fehlgeschlagener Versuch darf BullMQ erneut ausfuehren.
     // Der persistierte FAILED-Zustand + CAS verhindert Doppelversand; UNKNOWN,
     // Teilfehler und fehlende Empfaenger werden dagegen bewusst nicht retried.

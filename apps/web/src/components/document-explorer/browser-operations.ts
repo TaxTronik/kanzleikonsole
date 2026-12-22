@@ -13,6 +13,8 @@
 
 import { useState, type DragEvent } from 'react';
 import { bulkResultMessage, type FolderNode } from '@/components/document-browser-utils';
+import { titleFromFileName } from '@/lib/document-file-name';
+import { sendUpload } from '@/lib/upload-error';
 import type { DocumentBulkResult } from '@/server/documents/document-bulk';
 import type { DocumentOps } from './ops';
 import type { SelectionItem } from './browser-selection';
@@ -107,7 +109,7 @@ export function dropUploadFormData(
   const data = new FormData();
   data.set('file', file);
   data.set('documentTypeId', typeId);
-  data.set('title', file.name.replace(/\.[^.]+$/, ''));
+  data.set('title', titleFromFileName(file));
   data.set('mimeType', file.type || 'application/octet-stream');
   if (clientId) data.set('clientId', clientId);
   if (folderId) data.set('folderId', folderId);
@@ -249,10 +251,10 @@ export function useBrowserOperations({
           const errs: string[] = [];
           for (const f of files) {
             const fd = dropUploadFormData(f, typeId, scope.clientId, currentFolderId);
-            const res = await fetch('/api/staff/documents/commit', { method: 'POST', body: fd });
-            if (!res.ok) {
-              const b = await res.json().catch(() => ({}));
-              errs.push(`${f.name}: ${(b as { error?: string }).error ?? res.status}`);
+            try {
+              await sendUpload('/api/staff/documents/commit', fd);
+            } catch (error) {
+              errs.push(`${f.name}: ${(error as Error).message}`);
             }
           }
           if (errs.length) ops.setOpError(`Upload-Fehler:\n${errs.join('\n')}`);

@@ -61,6 +61,10 @@ infra/compose/.volumes/
 /.taxtronik.tcms-code-key-rotation
 /.taxtronik.tcms-backup-stamp
 /.taxtronik.tcms-backup-stamp.tmp.*
+# Merker und Sperrdatei der TCMS-Wiederherstellung (ohne Geheimnisse).
+/.taxtronik.tcms-restore
+/.taxtronik.tcms-restore.lock
+/.taxtronik.tcms-restore.tmp.*
 # Protokoll ungeprüft übernommener Source-Updates (Opt-out, siehe release.md 2.2).
 /.taxtronik.source-update-audit.log
 # Regenerierbare, sehr große lokale Signal-LLM-Artefakte (GGUF + llama.cpp).

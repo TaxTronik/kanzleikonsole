@@ -5,6 +5,8 @@
 import { describe, expect, it } from 'vitest';
 import { fullIdentityViewport } from '@/lib/gwg/identity-viewport';
 import {
+  onboardingInputProblems,
+  onboardingMasterStepError,
   onboardingPersonIssues,
   onboardingPersonIssueText,
   type WizardOwnerInput,
@@ -134,5 +136,68 @@ describe('GWG-SELF-ONBOARDING-001 offene Angaben im Personenschritt', () => {
     const issues = onboardingPersonIssues('NATPERS', [owner({ sharePercent: '' })], []);
     expect(onboardingPersonIssueText(issues)).toBe('Person 1: Bitte noch ergänzen – Anteil.');
     expect(onboardingPersonIssueText(onboardingPersonIssues('NATPERS', [owner()], []))).toBeNull();
+  });
+});
+
+describe('GWG-SELF-ONBOARDING-001 Höchstlängen', () => {
+  it('nennt beim zu langen Anteil die Grenze', () => {
+    const { persons } = onboardingPersonIssues(
+      'JURPERS',
+      [owner({ sharePercent: 'x'.repeat(51) })],
+      [representative()],
+    );
+    expect(persons[0]).toMatchObject({
+      title: 'Person 1',
+      section: 'share',
+      items: ['Anteil: höchstens 50 Zeichen'],
+    });
+    expect(
+      onboardingPersonIssues(
+        'JURPERS',
+        [owner({ sharePercent: 'x'.repeat(50) })],
+        [representative()],
+      ).persons,
+    ).toEqual([]);
+  });
+
+  it('prüft vorbelegte Stammdaten vor dem Weiter', () => {
+    const master = {
+      companyName: 'x'.repeat(255),
+      street: 'Testweg 1',
+      postalCode: '10115',
+      city: 'Berlin',
+      countryIso: 'DE',
+    };
+    expect(onboardingMasterStepError(master)).toBeNull();
+    expect(onboardingMasterStepError({ ...master, companyName: 'x'.repeat(256) })).toBe(
+      'Firma / Name: Höchstens 255 Zeichen.',
+    );
+    expect(onboardingMasterStepError({ ...master, postalCode: ' ' })).toBe('PLZ ist erforderlich.');
+    expect(onboardingMasterStepError({ ...master, postalCode: '1010' })).toMatch(/5 Ziffern/);
+    expect(
+      onboardingMasterStepError({ ...master, postalCode: '1010', countryIso: 'AT' }),
+    ).toBeNull();
+  });
+
+  it('ordnet abgelehnte Angaben Person und Feld zu', () => {
+    expect(
+      onboardingInputProblems({
+        'payload.owners.1.sharePercent': ['Höchstens 50 Zeichen.'],
+        'representatives.0.idNumber': ['Höchstens 100 Zeichen.'],
+        'master.postalCode': ['Höchstens 20 Zeichen.'],
+        'owners.0.idFront.fileName': ['Höchstens 255 Zeichen.'],
+        extraDocuments: ['Höchstens 20 Einträge.'],
+        'consent.noticeAcknowledged': ['Bitte bestätigen.'],
+        'consent.displayRevision': ['Bitte neu laden.'],
+      }),
+    ).toEqual([
+      'Person 2, Anteil: Höchstens 50 Zeichen.',
+      'Vertretung 1, Ausweisnummer: Höchstens 100 Zeichen.',
+      'PLZ: Höchstens 20 Zeichen.',
+      'Person 1: Höchstens 255 Zeichen.',
+      'Weitere Nachweise: Höchstens 20 Einträge.',
+      'Datenschutzhinweise: Bitte bestätigen.',
+      'Bitte neu laden.',
+    ]);
   });
 });

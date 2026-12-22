@@ -34,7 +34,7 @@ vi.mock('@taxtronik/db', () => ({
 }));
 vi.mock('@taxtronik/storage', () => ({
   fetchObjectBytes: vi.fn(),
-  commitBytesWithTier: vi.fn(),
+  commitPreparedBytes: vi.fn(),
   deleteObject: vi.fn(),
   deleteObjectVersion: vi.fn(),
   classificationToTier: vi.fn(),

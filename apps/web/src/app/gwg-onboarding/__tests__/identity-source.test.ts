@@ -18,6 +18,7 @@ vi.mock('@taxtronik/storage', () => ({
   prepareBytesCommitWithTier: vi.fn(),
   commitPreparedBytes: vi.fn(),
   deleteObjectVersion: vi.fn(),
+  recoverPreparedBytesCommit: vi.fn(),
   MAX_UPLOAD_BYTES: 25 * 1024 * 1024,
 }));
 vi.mock('@taxtronik/db', () => ({ withSystemContext: m.withSystemContext }));
@@ -223,14 +224,33 @@ describe('GWG-SELF-ONBOARDING-001 / GWG-IDENTIFICATION-EVIDENCE-001: token-bound
     expect(m.readBytes).not.toHaveBeenCalled();
     expect(m.audit).not.toHaveBeenCalled();
   });
+  // Der Abruf wird wie im Kanzleibereich mit der Freigabe der Quelle
+  // protokolliert; die Datei wird erst nach der Transaktion gelesen.
+  it('reads the file only after the transaction with permission, source and audit has ended', async () => {
+    const steps: string[] = [];
+    m.withSystemContext.mockImplementation(
+      async (_tenant: string, work: (value: typeof tx) => unknown) => {
+        const result = await work(tx);
+        steps.push('commit');
+        return result;
+      },
+    );
+    m.audit.mockImplementation(async () => void steps.push('audit'));
+    m.readBytes.mockImplementation(async () => {
+      steps.push('read');
+      return Buffer.from('original');
+    });
+    expect(await loadOnboardingIdentitySourceAction(input)).toMatchObject({ ok: true });
+    expect(steps).toEqual(['audit', 'commit', 'read']);
+  });
   it.each(['lookup', 'bytes'])(
-    'hides raw %s errors and never audits a failed source response',
+    'hides raw %s errors and audits only a source that was released',
     async (failure) => {
       if (failure === 'lookup')
         m.findInvite.mockRejectedValue(new Error('database password / internal hostname'));
       else m.readBytes.mockRejectedValue(new Error('object hash mismatch / secret storage key'));
       expect(await loadOnboardingIdentitySourceAction(input)).toEqual(unavailable);
-      expect(m.audit).not.toHaveBeenCalled();
+      expect(m.audit).toHaveBeenCalledTimes(failure === 'lookup' ? 0 : 1);
       // F-05: the raw cause stays in the server log only.
       expect(m.logError).toHaveBeenCalledWith(
         expect.objectContaining({ action: 'loadIdentitySource' }),
@@ -247,7 +267,7 @@ describe('GWG-SELF-ONBOARDING-001 / GWG-IDENTIFICATION-EVIDENCE-001: token-bound
       error:
         'Die Ausweisdatei kann gerade nicht geladen werden. Bitte versuchen Sie es in einigen Minuten erneut.',
     });
-    expect(m.audit).not.toHaveBeenCalled();
+    expect(m.audit).toHaveBeenCalledTimes(1);
     expect(m.logError).toHaveBeenCalledWith(
       expect.objectContaining({
         action: 'loadIdentitySource',

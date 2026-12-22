@@ -23,7 +23,7 @@ describe('buildTimeBillingPositions', () => {
     expect(position).toMatchObject({ quantity: 1, unitPrice: 20, netAmount: 20 });
     expect(position!.quantity * position!.unitPrice).toBe(position!.netAmount);
     expect(position!.description).toContain('10 Min.');
-    expect(position!.description).toContain('120.00 €/Std.');
+    expect(position!.description).toContain('120,00\u00a0€/Std.');
   });
 
   it('bildet auch die Sammelposition als rechenfeste Pauschale', () => {
@@ -38,6 +38,8 @@ describe('buildTimeBillingPositions', () => {
       unitPrice: 50,
       netAmount: 50,
       vatRate: 7,
+      // Von Hand: 10 + 15 Minuten = 25 / 60 = 0,42 Stunden.
+      description: 'Beratung (0,42 Std.)',
     });
   });
 });

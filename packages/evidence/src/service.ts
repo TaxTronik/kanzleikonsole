@@ -129,12 +129,35 @@ export interface VerificationResult {
   /** Policy-Verstöße (z. B. Self-Timestamp im Produktivmodus). */
   policyBreaks: string[];
   /**
+   * Gültige Token, die deutlich später ausgestellt wurden als der Eintrag, den
+   * sie bestätigen (LATE_TIMESTAMP_MS). Kein Bruch, weil auch ein Ausfall der
+   * Zeitstempelstelle dazu führt; eine umgeschriebene und neu gestempelte Kette
+   * sieht aber genauso aus. Nur gesetzt, wenn es solche Token gibt und die
+   * Prüfung ab Genesis lief (nicht im checkpointgestützten Tageslauf).
+   */
+  lateTimestamps?: LateTimestamps;
+  /**
    * P-04: nur bei der checkpointgestützten Prüfung (verifyChainWithCheckpoints)
    * gesetzt — weist aus, welcher Teil in diesem Lauf neu gehasht wurde und wann
    * die Kette zuletzt vollständig ab Genesis bestätigt wurde.
    */
   incremental?: IncrementalVerificationInfo;
 }
+
+/** Zusammenfassung der spät ausgestellten Token einer Prüfung ab Genesis. */
+export interface LateTimestamps {
+  /** Betroffene Tagessiegel und Rolling-Anker. */
+  count: number;
+  /** Token mit dem größten Abstand zwischen Eintrag und Ausstellung. */
+  largest: { occurredAt: Date; genTime: Date };
+}
+
+/**
+ * Ab diesem Abstand gilt ein Token als spät ausgestellt. Rolling-Anker folgen
+ * im Regelbetrieb nach Minuten, Tagessiegel in der folgenden Nacht (02:30 UTC);
+ * zwei Tage lassen Platz für einen ausgefallenen Nachtlauf.
+ */
+export const LATE_TIMESTAMP_MS = 48 * 60 * 60 * 1000;
 
 export interface IncrementalVerificationInfo {
   /**
@@ -225,6 +248,11 @@ export interface SegmentBounds {
 export interface SegmentLimits {
   maxRows: number;
   maxAnchors: number;
+  /**
+   * Höchstens etwa so viele Tagessiegel je Abschnitt (jedes trägt ein eigenes
+   * TSA-Token); ohne Angabe begrenzen nur Zeilen und Anker den Abschnitt.
+   */
+  maxSeals?: number;
 }
 
 /**
@@ -269,6 +297,8 @@ export interface SegmentOutcome {
    */
   danglingSeals: SegmentSealBreak[];
   anchorBreaks: VerificationResult['anchorBreaks'];
+  /** Spät ausgestellte Token dieses Abschnitts (siehe VerificationResult). */
+  lateTimestamps?: LateTimestamps;
 }
 
 /** Prüfstand am Kettenanfang (Genesis). `sealId` bindet eine feste Siegelgrenze. */
@@ -316,7 +346,7 @@ export function createVerificationResult(
     result.ok = false;
     result.policyBreaks.push(
       'Self-Timestamp (LocalTimestampAdapter) im Produktivmodus unzulässig — ' +
-        'externe RFC-3161-TSA erforderlich (TIMESTAMP_AUTHORITY_URL setzen).',
+        'externe RFC-3161-TSA erforderlich (Kanzlei-Einstellung oder TIMESTAMP_AUTHORITY_URL).',
     );
   }
   return result;
@@ -717,7 +747,7 @@ export class EvidenceService {
     `;
     const anchorTopIds = new Set<bigint>(anchors.map((a) => a.top_audit_id));
     const lastAnchoredAuditId = initializeAnchorSummary(result, anchors);
-    const recomputedTops = new Map<bigint, Buffer>();
+    const recomputedTops = new Map<bigint, ChainTip>();
 
     // 1. Audit-Chain durchgehen (gemeinsamer Walker, R-15). RF-5: cursor-basiert
     //    in 1000er-Chunks nach id; der Walk läuft strikt id-aufsteigend über ALLE
@@ -727,7 +757,7 @@ export class EvidenceService {
     const walk = await walkChain(
       tx,
       tenantId,
-      { afterAuditId: BigInt(-1), expectedPrev: genesisHash(tenantId) },
+      { afterAuditId: null, expectedPrev: genesisHash(tenantId) },
       (row, computed) =>
         trackAuditCheckpoint(
           result,
@@ -777,7 +807,7 @@ export class EvidenceService {
    */
   private async verifySeals(
     seals: SealRow[],
-    recomputedTops: Map<bigint, Buffer>,
+    recomputedTops: Map<bigint, ChainTip>,
     result: SealTally,
     reasons: SealBreakReasons,
   ): Promise<void> {
@@ -789,12 +819,12 @@ export class EvidenceService {
   /** Prüft EIN Siegel gegen den rekonstruierten Spitzen-Hash (undefined = fehlt). */
   private async verifySeal(
     s: SealRow,
-    recomputed: Buffer | undefined,
+    tip: ChainTip | undefined,
     result: SealTally,
     reasons: SealBreakReasons,
   ): Promise<void> {
     result.sealsChecked++;
-    if (!recomputed) {
+    if (!tip) {
       // Der versiegelte Spitzen-Eintrag existiert nicht mehr in der rekonstruierten
       // Kette (gelöscht/abgeschnitten) — der Stempel hängt in der Luft.
       result.ok = false;
@@ -803,8 +833,8 @@ export class EvidenceService {
     }
     // Spalten-Integrität: gespeicherter top_hash MUSS dem rekonstruierten Hash
     // entsprechen. Fängt DB-Manipulation auch dann, wenn ein lokaler Adapter
-    // keinen kryptografischen verify() leistet (verify() gibt dort immer true).
-    if (!recomputed.equals(Buffer.from(s.top_hash))) {
+    // keinen kryptografischen verify() leistet (Siegel ohne Token).
+    if (!tip.hash.equals(Buffer.from(s.top_hash))) {
       result.ok = false;
       result.sealBreaks.push({ sealDate: s.seal_date, reason: reasons.topHashMismatch });
       return;
@@ -813,7 +843,7 @@ export class EvidenceService {
     // binden. Schlägt fehl, sobald die History umgeschrieben wurde (Token trägt
     // den alten Imprint, die Kette rechnet jetzt einen anderen Spitzen-Hash).
     const sealRes = await this.verifySealBinding(
-      recomputed,
+      tip.hash,
       s.tsa_response_blob ? Buffer.from(s.tsa_response_blob) : null,
     );
     if (sealRes.trustAnchored !== null) {
@@ -823,7 +853,22 @@ export class EvidenceService {
     if (!sealRes.ok) {
       result.ok = false;
       result.sealBreaks.push({ sealDate: s.seal_date, reason: reasons.tsaFailed });
+      return;
     }
+    // Der versiegelte Tag steht weder im Ereignis-Hash noch im Token. sealDay
+    // versiegelt immer einen Eintrag desselben UTC-Tages; ein umdatiertes oder
+    // für einen anderen Tag wiederverwendetes Siegel weicht davon ab.
+    if (dateOnly(tip.occurredAt) !== dateOnly(s.seal_date)) {
+      result.ok = false;
+      result.sealBreaks.push({
+        sealDate: s.seal_date,
+        reason:
+          `versiegelter Eintrag (audit_id ${s.top_audit_id} vom ${dateOnly(tip.occurredAt)}) ` +
+          'gehört nicht zum versiegelten Tag',
+      });
+      return;
+    }
+    noteLateTimestamp(result, tip.occurredAt, sealRes.genTime);
   }
 
   /**
@@ -834,11 +879,11 @@ export class EvidenceService {
   private async verifySealBinding(
     recomputed: Buffer,
     blob: Buffer | null,
-  ): Promise<{ ok: boolean; trustAnchored: boolean | null }> {
+  ): Promise<{ ok: boolean; trustAnchored: boolean | null; genTime?: Date }> {
     const port = this.timestampPort;
     if (port.verifyDetailed) {
       const r = await port.verifyDetailed(recomputed, blob);
-      return { ok: r.ok, trustAnchored: r.trustAnchored };
+      return { ok: r.ok, trustAnchored: r.trustAnchored, genTime: r.genTime };
     }
     return { ok: await port.verify(recomputed, blob), trustAnchored: null };
   }
@@ -852,7 +897,7 @@ export class EvidenceService {
     tx: Tx,
     tenantId: string,
     anchors: RollingAnchorMeta[],
-    recomputedTops: Map<bigint, Buffer>,
+    recomputedTops: Map<bigint, ChainTip>,
     result: VerificationResult,
   ): Promise<void> {
     const state: AnchorChainState = {
@@ -883,7 +928,7 @@ export class EvidenceService {
   private async verifyRollingAnchor(
     tenantId: string,
     anchor: RollingAnchorRow,
-    recomputed: Buffer | undefined,
+    tip: ChainTip | undefined,
     state: AnchorChainState,
     result: AnchorTally,
   ): Promise<void> {
@@ -898,8 +943,8 @@ export class EvidenceService {
       return;
     }
 
-    const localTipError = anchorLocalTipError(anchor, recomputed);
-    if (localTipError || !recomputed) {
+    const localTipError = anchorLocalTipError(anchor, tip?.hash);
+    if (localTipError || !tip) {
       addAnchorBreak(result, anchor, localTipError ?? 'verankerter Spitzen-Eintrag fehlt');
       return;
     }
@@ -918,7 +963,7 @@ export class EvidenceService {
       tenantId,
       fromAuditId: anchor.from_audit_id,
       topAuditId: anchor.top_audit_id,
-      topHash: recomputed,
+      topHash: tip.hash,
       previousAnchorHash: state.expectedPreviousAnchorHash,
     });
     const verification = await this.verifySealBinding(payload, response);
@@ -927,6 +972,7 @@ export class EvidenceService {
       return;
     }
     if (verification.trustAnchored) result.anchorsTrustAnchored++;
+    noteLateTimestamp(result, tip.occurredAt, verification.genTime);
 
     state.expectedPreviousAnchorHash = computedAnchorHash;
     state.previousTopAuditId = anchor.top_audit_id;
@@ -975,7 +1021,7 @@ export class EvidenceService {
       ORDER BY seal_date ASC
     `;
     const sealTopIds = new Set<bigint>(seals.map((s) => s.top_audit_id));
-    const recomputedTops = new Map<bigint, Buffer>();
+    const recomputedTops = new Map<bigint, ChainTip>();
 
     // Gemeinsamer Walker (R-15) ab dem Checkpoint; der gespeicherte prev_hash
     // des Checkpoints ist der neue Vertrauensanker.
@@ -987,7 +1033,7 @@ export class EvidenceService {
         expectedPrev: Buffer.from(anchor[0]!.prev_hash),
       },
       (row, computed) => {
-        if (sealTopIds.has(row.id)) recomputedTops.set(row.id, computed);
+        if (sealTopIds.has(row.id)) recomputedTops.set(row.id, chainTip(row, computed));
       },
     );
     result.checked = walk.checked;
@@ -1029,7 +1075,7 @@ export class EvidenceService {
     bounds: SegmentBounds,
     limits: SegmentLimits = DEFAULT_SEGMENT_LIMITS,
   ): Promise<SegmentOutcome> {
-    if (limits.maxRows < 1 || limits.maxAnchors < 1) {
+    if (limits.maxRows < 1 || limits.maxAnchors < 1 || (limits.maxSeals ?? 1) < 1) {
       throw new RangeError('Prüfabschnitte brauchen mindestens eine Zeile und einen Anker.');
     }
     const cursor: ChainCursor = { ...start };
@@ -1043,24 +1089,32 @@ export class EvidenceService {
       anchorBreaks: [],
     };
 
+    // Am Kettenanfang gibt es keine untere Grenze: Eine eingeschobene Zeile oder
+    // ein Anker mit einer ID ≤ 0 gehört wie bei verifyChain zum Prüfumfang.
+    const afterAuditId = start.auditCount === 0 ? null : start.auditId;
+
     // 1. Nächster Ankerblock (nur Metadaten) und daraus die Walk-Grenze.
     const anchors = await fetchAnchorMetaAfter(
       tx,
       tenantId,
-      start.anchorId,
+      start.anchorsChecked === 0 ? null : start.anchorId,
       bounds.maxAnchorId,
       limits.maxAnchors,
     );
-    const limit = segmentWalkLimit(anchors, bounds, limits);
+    const sealUntil =
+      limits.maxSeals === undefined
+        ? null
+        : await fetchSealBatchTop(tx, tenantId, afterAuditId, bounds.maxSealId, limits.maxSeals);
+    const limit = segmentWalkLimit(anchors, bounds, limits, sealUntil);
 
     // 2. Walk ab dem Prüfstand; jeder rekonstruierte Hash des Abschnitts bleibt
     //    für Siegel/Anker verfügbar (höchstens limits.maxRows Einträge).
-    const recomputed = new Map<bigint, Buffer>();
+    const recomputed = new Map<bigint, ChainTip>();
     const walk = await walkChain(
       tx,
       tenantId,
-      { afterAuditId: start.auditId, expectedPrev: start.auditHash },
-      (row, computed) => recomputed.set(row.id, computed),
+      { afterAuditId, expectedPrev: start.auditHash },
+      (row, computed) => recomputed.set(row.id, chainTip(row, computed)),
       { maxRows: limits.maxRows, untilAuditId: limit.until },
     );
     outcome.rowsChecked = walk.checked;
@@ -1074,11 +1128,11 @@ export class EvidenceService {
     }
 
     const scope: SegmentScope = {
-      below: start.auditId,
+      below: afterAuditId,
       // Abschließend gelesen bis hier (null = Kettenende): Spitzen in diesem
       // Bereich ohne gelesene Zeile fehlen tatsächlich.
       coveredUpTo: walk.exhausted ? limit.until : cursor.auditId,
-      segmentEnd: walk.exhausted && !limit.anchorLimited,
+      segmentEnd: walk.exhausted && !limit.limited,
       recomputed,
     };
     // 3. Siegel, 4. Rolling-Anker; false = Bruch unterhalb des Prüfstands.
@@ -1114,11 +1168,12 @@ export class EvidenceService {
       sealsChecked: cursor.sealsChecked,
       sealsTrustAnchored: cursor.sealsTrustAnchored ?? undefined,
       sealBreaks: [],
+      lateTimestamps: outcome.lateTimestamps,
     };
     for (const seal of seals) {
-      const hash = await segmentHashAt(tx, tenantId, scope, seal.top_audit_id, outcome);
-      if (hash === 'broken') return false;
-      if (hash === undefined && seal.top_audit_id > cursor.auditId) {
+      const tip = await segmentTipAt(tx, tenantId, scope, seal.top_audit_id, outcome);
+      if (tip === 'broken') return false;
+      if (tip === undefined && seal.top_audit_id > cursor.auditId) {
         // Spitze jenseits des gelesenen Kettenendes: Befund wie verifyChain,
         // aber nicht gezählt; das Siegel bleibt offen (siehe danglingSeals).
         outcome.danglingSeals.push({
@@ -1130,7 +1185,7 @@ export class EvidenceService {
         continue;
       }
       const before = tally.sealBreaks.length;
-      await this.verifySeal(seal, hash, tally, FULL_CHAIN_SEAL_REASONS);
+      await this.verifySeal(seal, tip, tally, FULL_CHAIN_SEAL_REASONS);
       // Befund mit Siegel-ID und Spitze festhalten; er stoppt die Prüfung nicht.
       const found = tally.sealBreaks[before];
       if (found) {
@@ -1145,6 +1200,7 @@ export class EvidenceService {
     if (bounds.maxSealId > cursor.sealId) cursor.sealId = bounds.maxSealId;
     cursor.sealsChecked = tally.sealsChecked;
     cursor.sealsTrustAnchored = tally.sealsTrustAnchored ?? null;
+    outcome.lateTimestamps = tally.lateTimestamps;
     return true;
   }
 
@@ -1172,17 +1228,19 @@ export class EvidenceService {
       anchorsChecked: cursor.anchorsChecked,
       anchorsTrustAnchored: cursor.anchorsTrustAnchored,
       anchorBreaks: outcome.anchorBreaks,
+      lateTimestamps: outcome.lateTimestamps,
     };
     for (const anchor of due) {
-      const hash = await segmentHashAt(tx, tenantId, scope, anchor.top_audit_id, outcome);
-      if (hash === 'broken') return false;
-      await this.verifyRollingAnchor(tenantId, withBlob(anchor, blobs), hash, state, tally);
+      const tip = await segmentTipAt(tx, tenantId, scope, anchor.top_audit_id, outcome);
+      if (tip === 'broken') return false;
+      await this.verifyRollingAnchor(tenantId, withBlob(anchor, blobs), tip, state, tally);
       cursor.anchorId = anchor.id;
     }
     cursor.anchorHash = state.expectedPreviousAnchorHash;
     cursor.anchorTopAuditId = state.previousTopAuditId;
     cursor.anchorsChecked = tally.anchorsChecked;
     cursor.anchorsTrustAnchored = tally.anchorsTrustAnchored;
+    outcome.lateTimestamps = tally.lateTimestamps;
     return true;
   }
 }
@@ -1193,36 +1251,41 @@ export class EvidenceService {
 
 /** Bereich, den ein Prüfabschnitt abschließend gelesen hat (P-04). */
 interface SegmentScope {
-  /** Prüfstand vor dem Abschnitt; Spitzen ≤ below stammen aus früheren Walks. */
-  below: bigint;
+  /**
+   * Prüfstand vor dem Abschnitt; Spitzen ≤ below stammen aus früheren Walks.
+   * null = Kettenanfang, der Walk hat keine untere Grenze.
+   */
+  below: bigint | null;
   /** Abschließend gelesen bis hier; null = Kettenende. */
   coveredUpTo: bigint | null;
   /** Obergrenze bzw. Kettenende erreicht: Spitzen dahinter fehlen. */
   segmentEnd: boolean;
-  /** Im Abschnitt rekonstruierte Hashes je Audit-ID. */
-  recomputed: Map<bigint, Buffer>;
+  /** Im Abschnitt rekonstruierte Kettenpositionen je Audit-ID. */
+  recomputed: Map<bigint, ChainTip>;
 }
 
 /**
  * Walk-Grenze eines Abschnitts: Ist der Ankerblock voll, endet der Walk an
  * seinem höchsten Spitzen-Eintrag, damit jeder geladene Anker im selben
  * Abschnitt geprüft werden kann und keiner zur Einzel-Nachrechnung abrutscht.
+ * `sealUntil` (letzte Spitze eines vollen Siegelblocks) begrenzt ihn zusätzlich.
  */
 function segmentWalkLimit(
   anchors: RollingAnchorMeta[],
   bounds: SegmentBounds,
   limits: SegmentLimits,
-): { until: bigint | null; anchorLimited: boolean; anchorBatchFull: boolean } {
+  sealUntil: bigint | null,
+): { until: bigint | null; limited: boolean; anchorBatchFull: boolean } {
   const anchorBatchFull = anchors.length === limits.maxAnchors;
-  if (!anchorBatchFull) return { until: bounds.maxAuditId, anchorLimited: false, anchorBatchFull };
-  const highestTop = anchors.reduce(
-    (max, a) => (a.top_audit_id > max ? a.top_audit_id : max),
-    BigInt(0),
-  );
-  if (bounds.maxAuditId !== null && highestTop >= bounds.maxAuditId) {
-    return { until: bounds.maxAuditId, anchorLimited: false, anchorBatchFull };
+  const anchorUntil = anchorBatchFull
+    ? anchors.reduce((max, a) => (a.top_audit_id > max ? a.top_audit_id : max), BigInt(0))
+    : null;
+  let blockEnd = anchorUntil;
+  if (sealUntil !== null && (blockEnd === null || sealUntil < blockEnd)) blockEnd = sealUntil;
+  if (blockEnd === null || (bounds.maxAuditId !== null && blockEnd >= bounds.maxAuditId)) {
+    return { until: bounds.maxAuditId, limited: false, anchorBatchFull };
   }
-  return { until: highestTop, anchorLimited: true, anchorBatchFull };
+  return { until: blockEnd, limited: true, anchorBatchFull };
 }
 
 /** Anker in id-Reihenfolge, deren Spitze der Abschnitt abschließend gelesen hat. */
@@ -1237,25 +1300,64 @@ function dueAnchors(anchors: RollingAnchorMeta[], scope: SegmentScope): RollingA
 }
 
 /**
- * Rekonstruierter Hash einer Siegel-/Ankerspitze: aus dem Walk des Abschnitts
+ * Rekonstruierte Siegel-/Ankerspitze: aus dem Walk des Abschnitts
  * oder, unterhalb des Prüfstands, per Einzel-Nachrechnung. undefined = fehlt;
  * 'broken' = gespeicherte Zeile reproduziert ihren Hash nicht (Bruch gesetzt).
  */
-async function segmentHashAt(
+async function segmentTipAt(
   tx: Tx,
   tenantId: string,
   scope: SegmentScope,
   auditId: bigint,
   outcome: SegmentOutcome,
-): Promise<Buffer | undefined | 'broken'> {
-  if (auditId > scope.below) return scope.recomputed.get(auditId);
+): Promise<ChainTip | undefined | 'broken'> {
+  if (scope.below === null || auditId > scope.below) return scope.recomputed.get(auditId);
   const stored = await recomputeStoredRow(tx, tenantId, auditId);
   if (stored.kind === 'broken') {
     outcome.ok = false;
     outcome.firstBreak = stored.firstBreak;
     return 'broken';
   }
-  return stored.kind === 'ok' ? stored.hash : undefined;
+  return stored.kind === 'ok' ? stored : undefined;
+}
+
+/** Rekonstruierte Kettenposition, gegen die Siegel und Anker geprüft werden. */
+interface ChainTip {
+  /** Aus der Kette nachgerechneter Hash (nie die gespeicherte Spalte). */
+  hash: Buffer;
+  /** Zeitpunkt des Eintrags; Teil des Ereignis-Hashes. */
+  occurredAt: Date;
+}
+
+function chainTip(row: Pick<AuditChainRow, 'occurred_at'>, hash: Buffer): ChainTip {
+  return { hash, occurredAt: row.occurred_at };
+}
+
+/** Hält ein gültiges, aber erst spät ausgestelltes Token im Ergebnis fest. */
+function noteLateTimestamp(
+  tally: { lateTimestamps?: LateTimestamps },
+  occurredAt: Date,
+  genTime: Date | undefined,
+): void {
+  if (!genTime || genTime.getTime() - occurredAt.getTime() <= LATE_TIMESTAMP_MS) return;
+  tally.lateTimestamps = mergeLateTimestamps(tally.lateTimestamps, {
+    count: 1,
+    largest: { occurredAt, genTime },
+  });
+}
+
+/** Fasst spät ausgestellte Token zusammen; bei gleichem Abstand gilt der frühere Eintrag. */
+export function mergeLateTimestamps(
+  a: LateTimestamps | undefined,
+  b: LateTimestamps | undefined,
+): LateTimestamps | undefined {
+  if (!a || !b) return a ?? b;
+  const delay = ({ largest }: LateTimestamps) =>
+    largest.genTime.getTime() - largest.occurredAt.getTime();
+  const difference = delay(a) - delay(b);
+  const first = a.largest.occurredAt.getTime() <= b.largest.occurredAt.getTime();
+  const larger = difference > 0 || (difference === 0 && first) ? a : b;
+  return { count: a.count + b.count, largest: larger.largest };
 }
 
 interface AuditChainRow {
@@ -1273,6 +1375,10 @@ interface AuditChainRow {
 }
 
 const BATCH_SIZE = 1000;
+
+/** Wertebereich von audit_log.id (bigint). */
+const MIN_AUDIT_ID = -(BigInt(2) ** BigInt(63));
+const MAX_AUDIT_ID = BigInt(2) ** BigInt(63) - BigInt(1);
 
 interface SealRow {
   seal_date: Date;
@@ -1305,8 +1411,8 @@ const RECOVERY_SEAL_REASONS: SealBreakReasons = {
 
 /** Startpunkt eines Ketten-Walks (R-15). */
 interface ChainWalkStart {
-  /** Der Walk beginnt mit der ersten Zeile, deren ID größer ist. */
-  afterAuditId: bigint;
+  /** Der Walk beginnt mit der ersten Zeile, deren ID größer ist; null = Kettenanfang. */
+  afterAuditId: bigint | null;
   /** Erwarteter prev_hash dieser ersten Zeile (Genesis bzw. Vertrauensanker). */
   expectedPrev: Buffer;
 }
@@ -1362,15 +1468,18 @@ async function walkChain(
   for (;;) {
     const want = Math.min(BATCH_SIZE, maxRows - outcome.checked);
     if (want <= 0) return outcome;
+    if (cursor === MAX_AUDIT_ID) break;
+    const from = cursor === null ? MIN_AUDIT_ID : cursor + BigInt(1);
     const rows =
       until === null
-        ? await fetchAuditBatch(tx, tenantId, cursor, want)
-        : await fetchAuditBatchUntil(tx, tenantId, cursor, until, want);
+        ? await fetchAuditBatch(tx, tenantId, from, want)
+        : await fetchAuditBatchUntil(tx, tenantId, from, until, want);
     if (rows.length === 0) break;
 
     for (const r of rows) {
-      // prev_hash muss mit erwartetem Vorgänger übereinstimmen
-      if (!Buffer.from(r.prev_hash).equals(expectedPrev)) {
+      // prev_hash muss mit erwartetem Vorgänger übereinstimmen. IDs vergibt nur
+      // die Sequenz ab 1; eine Zeile mit kleinerer ID ist eingeschoben.
+      if (r.id < BigInt(1) || !Buffer.from(r.prev_hash).equals(expectedPrev)) {
         outcome.firstBreak = chainBreak(r, expectedPrev, r.prev_hash);
         return outcome;
       }
@@ -1426,13 +1535,13 @@ function chainBreak(
 /** Zähler und Brüche der Siegelprüfung (VerificationResult oder Abschnitt). */
 type SealTally = Pick<
   VerificationResult,
-  'ok' | 'sealsChecked' | 'sealsTrustAnchored' | 'sealBreaks'
+  'ok' | 'sealsChecked' | 'sealsTrustAnchored' | 'sealBreaks' | 'lateTimestamps'
 >;
 
 /** Zähler und Brüche der Ankerprüfung (VerificationResult oder Abschnitt). */
 type AnchorTally = Pick<
   VerificationResult,
-  'ok' | 'anchorsChecked' | 'anchorsTrustAnchored' | 'anchorBreaks'
+  'ok' | 'anchorsChecked' | 'anchorsTrustAnchored' | 'anchorBreaks' | 'lateTimestamps'
 >;
 
 /** Erwarteter Vorgänger des nächsten Rolling-Ankers. */
@@ -1464,11 +1573,11 @@ async function fetchAnchorBlobs(
   return blobs;
 }
 
-/** P-04: nächster Block Anker-Metadaten nach `afterId` bis einschließlich `maxId`. */
+/** P-04: nächster Block Anker-Metadaten nach `afterId` (null = ab dem ersten) bis `maxId`. */
 async function fetchAnchorMetaAfter(
   tx: Tx,
   tenantId: string,
-  afterId: bigint,
+  afterId: bigint | null,
   maxId: bigint,
   limit: number,
 ): Promise<RollingAnchorMeta[]> {
@@ -1477,7 +1586,7 @@ async function fetchAnchorMetaAfter(
            previous_anchor_hash, anchor_hash
     FROM audit_anchor
     WHERE tenant_id = ${tenantId}::uuid
-      AND id > ${afterId}
+      AND (${afterId}::bigint IS NULL OR id > ${afterId}::bigint)
       AND id <= ${maxId}
     ORDER BY id ASC
     LIMIT ${limit}
@@ -1485,15 +1594,41 @@ async function fetchAnchorMetaAfter(
 }
 
 /**
+ * Spitze des `limit`-ten Tagessiegels nach `afterAuditId`; null, wenn weniger
+ * folgen. Nur vorhandene Spitzen zählen: So liest jeder Abschnitt mindestens
+ * eine Zeile, und Siegel ohne Eintrag kosten keine Token-Prüfung.
+ */
+async function fetchSealBatchTop(
+  tx: Tx,
+  tenantId: string,
+  afterAuditId: bigint | null,
+  maxSealId: bigint,
+  limit: number,
+): Promise<bigint | null> {
+  const rows = await tx.$queryRaw<Array<{ top_audit_id: bigint }>>`
+    SELECT s.top_audit_id
+    FROM audit_seal s
+    JOIN audit_log a ON a.tenant_id = s.tenant_id AND a.id = s.top_audit_id
+    WHERE s.tenant_id = ${tenantId}::uuid
+      AND s.id <= ${maxSealId}
+      AND (${afterAuditId}::bigint IS NULL OR s.top_audit_id > ${afterAuditId}::bigint)
+    ORDER BY s.top_audit_id ASC
+    LIMIT ${limit}
+  `;
+  return rows.length === limit ? rows[limit - 1]!.top_audit_id : null;
+}
+
+/**
  * P-04: Siegel eines Prüfabschnitts. Spitze im gelesenen Bereich (below, upTo]
- * (upTo null = ohne Obergrenze; Spitzen jenseits des Kettenendes fehlen) oder
+ * (below null = Kettenanfang, ohne Untergrenze; upTo null = ohne Obergrenze,
+ * Spitzen jenseits des Kettenendes fehlen) oder
  * nachträglich angelegt (id > sealIdAfter) mit Spitze ≤ below — jeweils nur bis
  * zur vorab ermittelten Siegelgrenze maxSealId.
  */
 async function fetchSegmentSeals(
   tx: Tx,
   tenantId: string,
-  range: { below: bigint; upTo: bigint | null; sealIdAfter: bigint; maxSealId: bigint },
+  range: { below: bigint | null; upTo: bigint | null; sealIdAfter: bigint; maxSealId: bigint },
 ): Promise<Array<SealRow & { id: bigint }>> {
   return tx.$queryRaw<Array<SealRow & { id: bigint }>>`
     SELECT id, seal_date, top_audit_id, top_hash, tsa_response_blob
@@ -1501,9 +1636,9 @@ async function fetchSegmentSeals(
     WHERE tenant_id = ${tenantId}::uuid
       AND id <= ${range.maxSealId}
       AND (
-        (top_audit_id > ${range.below}
+        ((${range.below}::bigint IS NULL OR top_audit_id > ${range.below}::bigint)
           AND (${range.upTo}::bigint IS NULL OR top_audit_id <= ${range.upTo}::bigint))
-        OR (top_audit_id <= ${range.below} AND id > ${range.sealIdAfter})
+        OR (top_audit_id <= ${range.below}::bigint AND id > ${range.sealIdAfter})
       )
     ORDER BY seal_date ASC, id ASC
   `;
@@ -1529,7 +1664,7 @@ function initializeAnchorSummary(
 
 function trackAuditCheckpoint(
   result: VerificationResult,
-  recomputedTops: Map<bigint, Buffer>,
+  recomputedTops: Map<bigint, ChainTip>,
   sealTopIds: Set<bigint>,
   anchorTopIds: Set<bigint>,
   lastAnchoredAuditId: bigint | null,
@@ -1537,7 +1672,7 @@ function trackAuditCheckpoint(
   computed: Buffer,
 ): void {
   if (sealTopIds.has(row.id) || anchorTopIds.has(row.id)) {
-    recomputedTops.set(row.id, computed);
+    recomputedTops.set(row.id, chainTip(row, computed));
   }
   if (lastAnchoredAuditId === null || row.id > lastAnchoredAuditId) {
     result.unanchoredEntries++;
@@ -1592,11 +1727,11 @@ export function applyUnanchoredAgePolicy(
   );
 }
 
-/** RF-5: ein id-aufsteigender Chunk der Audit-Chain (Cursor = letzte id). */
+/** RF-5: ein id-aufsteigender Chunk der Audit-Chain ab einschließlich `from`. */
 async function fetchAuditBatch(
   tx: Tx,
   tenantId: string,
-  cursor: bigint,
+  from: bigint,
   limit: number,
 ): Promise<AuditChainRow[]> {
   return tx.$queryRaw<AuditChainRow[]>`
@@ -1605,7 +1740,7 @@ async function fetchAuditBatch(
            prev_hash, this_hash
     FROM audit_log
     WHERE tenant_id = ${tenantId}::uuid
-      AND id > ${cursor}
+      AND id >= ${from}
     ORDER BY id ASC
     LIMIT ${limit}
   `;
@@ -1615,7 +1750,7 @@ async function fetchAuditBatch(
 async function fetchAuditBatchUntil(
   tx: Tx,
   tenantId: string,
-  cursor: bigint,
+  from: bigint,
   until: bigint,
   limit: number,
 ): Promise<AuditChainRow[]> {
@@ -1625,7 +1760,7 @@ async function fetchAuditBatchUntil(
            prev_hash, this_hash
     FROM audit_log
     WHERE tenant_id = ${tenantId}::uuid
-      AND id > ${cursor}
+      AND id >= ${from}
       AND id <= ${until}
     ORDER BY id ASC
     LIMIT ${limit}
@@ -1634,7 +1769,7 @@ async function fetchAuditBatchUntil(
 
 /** Ergebnis der Einzel-Nachrechnung einer gespeicherten Zeile. */
 export type StoredRowCheck =
-  | { kind: 'ok'; hash: Buffer }
+  | { kind: 'ok'; hash: Buffer; occurredAt: Date }
   | { kind: 'missing' }
   | { kind: 'broken'; firstBreak: NonNullable<VerificationResult['firstBreak']> };
 
@@ -1664,7 +1799,7 @@ export async function recomputeStoredRow(
   if (!computed.equals(Buffer.from(row.this_hash))) {
     return { kind: 'broken', firstBreak: chainBreak(row, computed, row.this_hash) };
   }
-  return { kind: 'ok', hash: computed };
+  return { kind: 'ok', hash: computed, occurredAt: row.occurred_at };
 }
 
 export function genesisHash(tenantId: string): Buffer {

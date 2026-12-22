@@ -142,7 +142,7 @@ publish_tcms_dump() (
   trap cleanup_tcms_dump EXIT
   trap 'exit 1' HUP INT TERM
   if ! docker exec "$TCMS_DB_CONTAINER" pg_dump -U tcms -d tcms --format=custom --compress=6 >"$stage/$name"; then
-    warn "pg_dump der TCMS-Datenbank fehlgeschlagen."
+    warn "pg_dump der TCMS-Datenbank fehlgeschlagen (Meldung oben); Datenbank und Ablage $dest pruefen."
     return 1
   fi
   if [[ ! -s "$stage/$name" ]] || ! docker exec -i "$TCMS_DB_CONTAINER" pg_restore --list <"$stage/$name" >/dev/null; then
@@ -182,6 +182,30 @@ upload_tcms_backup() {
     --exclude '*' --include "$name" --include "$name.sha256" --only-show-errors
 }
 
+# Upload; scheitert er, den Object Store pruefen (laedt SeaweedFS neu, wenn er
+# die Zugangsdaten der .env ablehnt) und einmal wiederholen. Der Dump liegt da
+# schon lokal: Ein nicht erreichbarer Bucket verhindert keine Sicherung.
+tcms_backup_hochladen() {
+  upload_tcms_backup "$1" && return 0
+  warn "Upload des TCMS-Dumps fehlgeschlagen; Object Store pruefen und einmal wiederholen."
+  ( ensure_s3_ready_for_backup ) && upload_tcms_backup "$1"
+}
+
+# Dumps, die ein frueherer Lauf nur lokal ablegen konnte (<dump>.nur-lokal),
+# nachladen. Scheitert das, bleiben sie markiert; der neue Dump ist im Bucket.
+tcms_backup_nachladen() {
+  local merker dump
+  for merker in "$1"/tcms-db-*.dump.nur-lokal; do
+    [[ -e "$merker" ]] || continue
+    dump="${merker%.nur-lokal}"
+    if [[ -f "$dump" ]] && ! upload_tcms_backup "$dump"; then
+      warn "Aeltere TCMS-Dumps in $1 sind noch nicht im Bucket; der naechste Lauf versucht es erneut."
+      return 0
+    fi
+    rm -f -- "$merker"
+  done
+}
+
 # Gibt es noch keine TCMS-Daten (Volume fehlt), gibt es nichts zu sichern.
 tcms_database_volume_exists() {
   local volumes
@@ -191,33 +215,47 @@ tcms_database_volume_exists() {
 }
 
 # tcms-db fuer eine Sicherung bereitstellen; startet den Container bei Bedarf
-# (aendert keine Daten). rc 1: noch keine TCMS-Daten (Volume fehlt).
+# (aendert keine Daten). rc 1: noch keine TCMS-Daten (Volume fehlt oder
+# Datenbank vor dem ersten Start). Ein leerer oder unfertiger Stand ist nie
+# eine Sicherung. $1: Folge in der Abbruchmeldung.
 tcms_prepare_db_for_backup() {
-  tcms_database_volume_exists || return 1
+  local folge="${1:-Kein TCMS-Backup.}"
+  tcms_assert_kein_offener_restore "$folge"
+  if ! tcms_database_volume_exists; then
+    tcms_assert_erster_start "$folge"
+    return 1
+  fi
   if [[ "$(docker inspect --format '{{.State.Running}}' "$TCMS_DB_CONTAINER" 2>/dev/null || true)" != "true" ]]; then
     compose --profile tcms up -d --no-deps tcms-db || die "tcms-db konnte fuer das Backup nicht gestartet werden."
   fi
   tcms_wait_db_healthy
+  tcms_db_mit_schema "$folge"
 }
 
 # TCMS-Dump wie der Hauptdump: lokal unter backups/ und im Backup-Bucket.
 # Mit Ziel (kk-tcms-s11): taeglicher Lauf des Zeitplans in sein eigenes
 # Unterverzeichnis, danach Rotation nur dort. Nach dem Upload haelt
-# TCMS_BACKUP_STAMP Zeitpunkt und Datei fest (fuer doctor).
+# TCMS_BACKUP_STAMP Zeitpunkt und Datei fest (fuer doctor). Bis dahin
+# kennzeichnet <dump>.nur-lokal einen Dump, der noch nicht im Bucket ist.
+# _TCMS_BACKUP_FILE nennt den geprueften lokalen Dump auch nach
+# gescheitertem Upload.
 # shellcheck disable=SC2120 # Ziel optional: restore.sh uebergibt es, alle anderen Aufrufer nutzen das Standardverzeichnis
 backup_tcms_with_upload() {
   local dest="${1:-}"
   [[ "$(tcms_deployment_mode)" == "managed" ]] || return 0
   if ! tcms_prepare_db_for_backup; then
-    info "Noch keine TCMS-Datenbank vorhanden; TCMS-Backup entfaellt."
+    info "Noch keine TCMS-Daten vorhanden; TCMS-Backup entfaellt."
     return 0
   fi
   [[ -n "$dest" ]] || dest="$(resolve_backup_host_dir)" || return 1
   run_backup_tcms "$dest" || return 1
-  upload_tcms_backup "$_TCMS_BACKUP_FILE" || {
+  : >"$_TCMS_BACKUP_FILE.nur-lokal" || return 1
+  tcms_backup_hochladen "$_TCMS_BACKUP_FILE" || {
     warn "TCMS-Dump liegt lokal ($_TCMS_BACKUP_FILE), der Upload in den Backup-Bucket ist fehlgeschlagen."
     return 1
   }
+  rm -f -- "$_TCMS_BACKUP_FILE.nur-lokal"
+  tcms_backup_nachladen "$dest"
   tcms_backup_stamp_write "$_TCMS_BACKUP_FILE" || warn "Zeitpunkt der TCMS-Sicherung nicht festgehalten ($TCMS_BACKUP_STAMP)."
 }
 
@@ -236,9 +274,10 @@ backup_tcms_with_upload() {
 # Aufbewahrung wie beim Hauptdump: im Backup-Bucket 90 Tage (Lifecycle
 # expire-backups-90d, alle Praefixe); lokal haelt der Zeitplan in
 # backups/tcms-zeitplan/ die neuesten TCMS_BACKUP_KEEP Sicherungen (Standard
-# 14) und loescht aeltere Paare (Dump + .sha256) – erst nach einem
-# erfolgreichen Lauf samt Upload und nur in diesem Verzeichnis. Manuelle,
-# Update- und Vor-Migrations-Dumps unter backups/ bleiben unberuehrt.
+# 14) und loescht aeltere Paare (Dump + .sha256) – auch wenn Dump oder Upload
+# scheitern (sonst liefe oder bliebe die Platte voll), und nur in diesem
+# Verzeichnis. Manuelle, Update- und Vor-Migrations-Dumps unter backups/ bleiben
+# unberuehrt.
 # doctor warnt, wenn die letzte TCMS-Sicherung aelter als 26 h ist (wie der
 # Staleness-Alarm der Hauptdatenbank).
 # ---------------------------------------------------------------------------
@@ -403,25 +442,53 @@ tcms_backup_stamp_time() {
   printf '%s\n' "$zeit"
 }
 
+# rc 0: Der Sicherungsstempel nennt einen Dump ohne jede Tabelle, und die
+# TCMS-Datenbank ist leer. Auf diesem Host liegt der Dump daneben, im
+# Full-Backup nicht: Ein neuer Host verlangte sonst einen Restore, fuer den es
+# keinen Dump gibt. Im Zweifel rc 1, der Stempel bleibt im Archiv.
+full_backup_tcms_stempel_widerlegt() {
+  local rc=0
+  [[ "$(tcms_deployment_mode)" == "managed" ]] || return 1
+  [[ "$(tcms_db_bestand 2>/dev/null || true)" == "leer" ]] || return 1
+  tcms_sicherungsbeleg >/dev/null || rc=$?
+  (( rc == 1 ))
+}
+
+# Host ohne Stempel (Zeitplan aus, Bucket nie erreicht): Der TCMS-Dump in der
+# Nutzlast $1 belegt dasselbe. Der Stempel entsteht nur im Archiv; am Host
+# meldet doctor die fehlende Sicherung weiter.
+full_backup_tcms_stempel_aus_dump() {
+  local dump TCMS_BACKUP_STAMP="$1/.taxtronik.tcms-backup-stamp"
+  for dump in "$1"/database/tcms-db-*.dump; do
+    [[ -f "$dump" ]] || continue
+    tcms_backup_stamp_write "$dump" || die "Sicherungsstempel des Tax-CMS konnte nicht in das Full-Backup geschrieben werden."
+    return 0
+  done
+}
+
 # Lokale Rotation des Zeitplans: die neuesten <keep> Paare behalten. Nur
 # vollstaendige Dateinamen des Dumps (tcms-db-JJJJMMTT-HHMMSS-xxxxx.dump), die
-# Reihenfolge ergibt sich aus dem Zeitstempel im Namen.
+# Reihenfolge ergibt sich aus dem Zeitstempel im Namen. $3: Dump des laufenden
+# Laufs; er zaehlt mit und bleibt immer (auch nach einer Uhrumstellung).
 tcms_backup_rotate() {
-  local dir="$1" keep="$2" file name count=0
+  local dir="$1" keep="$2" aktuell="${3:-}" file name count=0 hinweis
   local -a namen=()
   [[ -d "$dir" ]] || return 0
   for file in "$dir"/tcms-db-*.dump; do
     [[ -f "$file" ]] || continue
     name="${file##*/}"
     [[ "$name" =~ ^tcms-db-[0-9]{8}-[0-9]{6}-[A-Za-z0-9]{1,5}\.dump$ ]] || continue
+    if [[ "$name" == "$aktuell" ]]; then count=1; continue; fi
     namen+=("$name")
   done
-  (( ${#namen[@]} > keep )) || return 0
+  (( ${#namen[@]} + count > keep )) || return 0
   while IFS= read -r name; do
     count=$((count + 1))
     (( count > keep )) || continue
-    rm -f -- "$dir/$name" "$dir/$name.sha256" || return 1
-    info "Alte TCMS-Sicherung entfernt: $name"
+    hinweis=""
+    [[ ! -e "$dir/$name.nur-lokal" ]] || hinweis=" (war nicht im Bucket)"
+    rm -f -- "$dir/$name" "$dir/$name.sha256" "$dir/$name.nur-lokal" || return 1
+    info "Alte TCMS-Sicherung entfernt: $name$hinweis"
   done < <(printf '%s\n' "${namen[@]}" | LC_ALL=C sort -r)
 }
 
@@ -571,16 +638,45 @@ restart_backup_infra() {
   compose --infra up -d --wait redis seaweedfs
 }
 
+# Ein Startversuch des Wiederanlaufs. $1: Name, $2: Befehl zum Nachholen,
+# danach der Aufruf. Subshell, weil Compose-Schutz und Writer-Sperre mit `die`
+# enden: Die uebrigen Dienste sollen trotzdem starten. `infra` und `offen`
+# gehoeren restart_after_full_backup (dynamisch sichtbar); ohne Redis und
+# SeaweedFS startet nichts.
+full_backup_dienst_starten() {
+  local name="$1" befehl="$2"
+  shift 2
+  if (( ! infra )); then
+    offen+=("$name (nicht versucht): danach $befehl")
+    return 1
+  fi
+  if ( "$@" ); then return 0; fi
+  offen+=("$name: Ursache beheben (Meldung oben), dann $befehl")
+  return 1
+}
+
+# Jeder Dienst wird fuer sich gestartet: Frueher blieb die Konsole aus, sobald
+# tcms-api oder fibu-api nicht gesund wurde. rc 1, wenn etwas offen bleibt.
 restart_after_full_backup() {
-  local rc=0
+  local infra=1 eintrag fibu_start="./taxtronik compose --profile fibu up -d --no-deps --force-recreate"
+  local -a offen=()
   info "Infra und Anwendungen nach Full-Backup wieder starten"
-  restart_backup_infra || rc=$?
-  if [[ $rc -eq 0 && "$(tcms_deployment_mode)" == "managed" ]]; then tcms_restart_api || rc=$?; fi
-  if [[ $rc -eq 0 ]] && fibu_managed; then fibu_restart_api || rc=$?; fi
-  if [[ $rc -eq 0 ]] && fibu_managed; then fibu_restart_worker || rc=$?; fi
-  if [[ $rc -eq 0 ]]; then start_apps || rc=$?; fi
-  if [[ $rc -eq 0 ]]; then smoke_health || rc=$?; fi
-  return "$rc"
+  full_backup_dienst_starten "Redis und SeaweedFS" \
+    "./taxtronik --infra up -d --wait redis seaweedfs" restart_backup_infra || infra=0
+  if [[ "$(tcms_deployment_mode)" == "managed" ]]; then
+    full_backup_dienst_starten "tcms-api" "$TCMS_API_START --force-recreate" tcms_restart_api || true
+  fi
+  if fibu_managed; then
+    full_backup_dienst_starten "fibu-api" "$fibu_start fibu-api" fibu_restart_api || true
+    full_backup_dienst_starten "fibu-worker" "$fibu_start fibu-worker" fibu_restart_worker || true
+  fi
+  if full_backup_dienst_starten "Konsole (app, worker, n8n)" "./taxtronik up -d" start_apps; then
+    full_backup_dienst_starten "Konsole gestartet, aber /api/health meldet nicht ok" "./taxtronik doctor" smoke_health || true
+  fi
+  (( ${#offen[@]} > 0 )) || return 0
+  warn "Nach dem Full-Backup laeuft nicht alles wieder:"
+  for eintrag in "${offen[@]}"; do warn "  $eintrag"; done
+  return 1
 }
 
 _FULL_BACKUP_STAGING=""
@@ -588,9 +684,9 @@ _FULL_BACKUP_SERVICES_QUIESCED=0
 
 full_backup_exit_cleanup() {
   local original_rc="${1:-1}"
-  trap - EXIT INT TERM
+  shield_exit_cleanup
   if [[ "$_FULL_BACKUP_SERVICES_QUIESCED" == "1" ]]; then
-    restart_after_full_backup || warn "Notfall-Wiederanlauf nach abgebrochenem Full-Backup fehlgeschlagen."
+    restart_after_full_backup || warn "Notfall-Wiederanlauf nach abgebrochenem Full-Backup unvollstaendig (naechste Schritte oben)."
   fi
   if [[ -n "$_FULL_BACKUP_STAGING" && -d "$_FULL_BACKUP_STAGING" ]]; then
     remove_full_backup_staging "$_FULL_BACKUP_STAGING" || warn "Plaintext-Staging konnte nicht entfernt werden: $_FULL_BACKUP_STAGING"
@@ -649,6 +745,13 @@ encrypt_full_backup_payload() {
   # Zeitpunkte): Mit der .env gehoert sie zum Recovery Point, sonst ist der
   # Startzeitpunkt nach einer Wiederherstellung unbekannt.
   [[ -f "$TCMS_CODE_KEY_ROTATION_STATE" ]] && root_files+=(.taxtronik.tcms-code-key-rotation)
+  # Unterbrochene Token- oder Schluesselrotation: Die .env nennt dann alt und
+  # neu, und nur mit diesem Zustand laesst sie sich fortsetzen.
+  [[ -f "$TCMS_ROTATION_STATE" ]] && root_files+=(.taxtronik.tcms-rotation)
+  # Beleg frueherer TCMS-Daten: Ohne ihn hielte deploy die leere Datenbank eines
+  # neuen Hosts fuer den ersten Start (tcms_assert_erster_start).
+  if [[ ! -f "$TCMS_BACKUP_STAMP" ]]; then full_backup_tcms_stempel_aus_dump "$payload"
+  elif ! full_backup_tcms_stempel_widerlegt; then root_files+=(.taxtronik.tcms-backup-stamp); fi
   # fibu (ADR 0016): Material mit Siegel-Schluesselring. Ohne ihn sind die
   # Tagessiegel einer wiederhergestellten fibu-Datenbank nicht pruefbar.
   [[ "$FIBU_SECRETS_DIR" == "$ROOT"/* && -d "$FIBU_SECRETS_DIR" && ! -L "$FIBU_SECRETS_DIR" ]] && \
@@ -765,9 +868,17 @@ wait_seaweedfs_healthy() {
   done
 }
 
+# Exitcode, bei dem ein Neuladen der SeaweedFS-Konfiguration helfen kann:
+# Zugangsdaten abgelehnt oder Backup-Bucket fehlt. Jeder andere Fehler (Object
+# Store nicht erreichbar, node oder Abhaengigkeiten fehlen) bleibt ungleich 0 und 3.
+S3_PREFLIGHT_RELOAD=3
+
 s3_preflight() {
   require_env S3_ENDPOINT S3_ACCESS_KEY S3_SECRET_KEY
-  node --input-type=module <<'NODE'
+  require_cmd node
+  # Node loest das AWS-SDK ab dem Arbeitsverzeichnis auf; der Aufruf kann aus
+  # jedem Verzeichnis kommen (cron, absoluter Pfad).
+  ( cd "$ROOT" && node --input-type=module ) <<'NODE'
 import { ListBucketsCommand, S3Client } from '@aws-sdk/client-s3';
 
 const client = new S3Client({
@@ -785,12 +896,13 @@ try {
   const backupBucket = process.env.S3_BUCKET_BACKUPS || 'backups';
   const buckets = result.Buckets?.map((bucket) => bucket.Name).filter(Boolean) ?? [];
   if (!buckets.includes(backupBucket)) {
-    throw new Error(`Backup-Bucket '${backupBucket}' fehlt`);
+    throw Object.assign(new Error(`Backup-Bucket '${backupBucket}' fehlt`), { name: 'NoSuchBucket' });
   }
 } catch (error) {
   const e = error instanceof Error ? error : new Error(String(error));
-  console.error(`[s3-preflight] ${e.name}: ${e.message}`);
-  process.exit(1);
+  console.error(`[s3-preflight] ${e.name}: ${e.message || (e.code ?? 'ohne Meldung')}`);
+  const reloadable = ['InvalidAccessKeyId', 'SignatureDoesNotMatch', 'AccessDenied', 'NoSuchBucket'];
+  process.exit(reloadable.includes(e.name) ? 3 : 1);
 }
 NODE
 }
@@ -811,11 +923,13 @@ reload_seaweedfs_credentials_from_env() {
 }
 
 ensure_s3_ready_for_backup() {
+  local rc=0
   info "S3-Preflight (SeaweedFS Credentials/Buckets)"
-  if s3_preflight; then
-    return 0
-  fi
-  warn "S3-Preflight fehlgeschlagen. Vermutlich laufen SeaweedFS-Credentials noch mit alter s3.json. Lade Object-Store aus .env neu."
+  s3_preflight || rc=$?
+  (( rc != 0 )) || return 0
+  (( rc == S3_PREFLIGHT_RELOAD )) || \
+    die "S3-Preflight fehlgeschlagen (Exit $rc, Meldung oben): Object Store nicht erreichbar oder Host-Werkzeuge unvollstaendig. SeaweedFS bleibt unveraendert."
+  warn "S3 lehnt die Zugangsdaten ab oder der Backup-Bucket fehlt. Vermutlich laeuft SeaweedFS noch mit alter s3.json. Lade Object-Store aus .env neu."
   reload_seaweedfs_credentials_from_env
   s3_preflight || die "S3-Preflight auch nach SeaweedFS-Neuladen fehlgeschlagen. S3_ENDPOINT/S3_ACCESS_KEY/S3_SECRET_KEY pruefen."
 }
@@ -847,25 +961,32 @@ cmd_backup_full() {
   load_env; preflight_common; assert_production_env
   require_cmd age
   require_cmd flock
+  # Ohne gueltigen TCMS-Stand gibt es keinen gemeinsamen Wiederanlaufpunkt:
+  # ablehnen, bevor Dienste stoppen.
+  if [[ "$(tcms_deployment_mode)" == "managed" ]]; then tcms_assert_kein_offener_restore "Kein Full-Backup."; fi
   start_infra
   wait_postgres_healthy
   wait_seaweedfs_healthy
   sync_postgres_roles_from_env
   compose up -d n8n
 
-  local host_dir dest staging
+  local host_dir dest staging wiederanlauf=0
   host_dir="$(resolve_backup_host_dir)"
   prepare_backup_host_dir
   exec 9>"$host_dir/.full-backup.lock"
   flock -n 9 || die "Ein anderes Full-Backup laeuft bereits."
   cleanup_abandoned_full_backup_staging
   full_backup_capacity_preflight "$host_dir"
+  # Eine verlorene, fremde oder unlesbare TCMS-Datenbank bricht hier ab, nicht
+  # erst nach dem Stoppen; rc 1 ist der erste Start ohne Daten.
+  if [[ "$(tcms_deployment_mode)" == "managed" ]]; then tcms_prepare_db_for_backup "Kein Full-Backup." || true; fi
   dest="$host_dir/full/$(date -u +'%Y%m%dT%H%M%SZ')"
   staging="$dest/.staging"
   _FULL_BACKUP_STAGING="$staging"
   mkdir -p "$staging/database" "$staging/object-store-byte-export" "$staging/volumes"
   chmod 0700 "$dest" 2>/dev/null || true
   trap 'full_backup_exit_cleanup $?' EXIT
+  trap 'exit 129' HUP
   trap 'exit 130' INT
   trap 'exit 143' TERM
 
@@ -905,9 +1026,12 @@ cmd_backup_full() {
   remove_full_backup_staging "$staging"
   _FULL_BACKUP_STAGING=""
   seal_full_backup "$dest"
-  restart_after_full_backup || die "Full-Backup ist versiegelt, aber der Wiederanlauf der Dienste ist fehlgeschlagen."
+  # Der Wiederanlauf ist versucht: Der Exit-Trap wiederholte ihn sonst und
+  # erzeugte die laufende Konsole neu. Die versiegelte Sicherung geht auch dann
+  # offsite, wenn ein Dienst fehlt; der Lauf endet am Schluss mit Fehler.
+  restart_after_full_backup || wiederanlauf=$?
   _FULL_BACKUP_SERVICES_QUIESCED=0
-  trap - EXIT INT TERM
+  trap - EXIT HUP INT TERM
   flock -u 9
   exec 9>&-
 
@@ -918,6 +1042,8 @@ cmd_backup_full() {
   else
     warn "Full-Backup ist lokal versiegelt, aber noch nicht offsite: $dest"
   fi
+  (( wiederanlauf == 0 )) || \
+    die "Full-Backup ist versiegelt ($dest), aber nicht alle Dienste laufen wieder. Naechste Schritte stehen oben unter \"Nach dem Full-Backup laeuft nicht alles wieder\"."
   info "Vollbackup fertig: DB + n8n-DB (+ TCMS-DB, fibu-DB und fibu-Material) + Byte-Export + Cold-Volumes + Recovery-Konfiguration gemeinsam age-verschluesselt; signiertes SHA-256-Manifest ($dest)."
 }
 

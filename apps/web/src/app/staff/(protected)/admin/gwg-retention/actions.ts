@@ -5,7 +5,8 @@ import { resolveNotificationsTx } from '@taxtronik/db/notification';
 import { Prisma } from '@taxtronik/db/prisma-client';
 import { revalidatePath } from 'next/cache';
 import { withTenantContext, type TenantContext } from '@taxtronik/db';
-import { deleteObjectVersion } from '@taxtronik/storage';
+import { deleteObjectVersion, NULL_VERSION_ID } from '@taxtronik/storage';
+import { storageObjectBound } from '@/server/documents/storage-binding';
 import { lockGwgCheckLifecycleTx } from '@/server/gwg/reverification';
 import { gwgDocumentEffectiveStart, isGwgDeletionDue } from '@/server/gwg/retention';
 import {
@@ -234,6 +235,7 @@ export async function confirmGwgDeletionAction(input: {
                 storageBucket: true,
                 storageKey: true,
                 storageVersionId: true,
+                immutable: true,
               },
             },
             // RT3D-K-01: (auch freigegebener) Verweis des Tax-CMS = steuerliche Unterlage.
@@ -263,7 +265,7 @@ export async function confirmGwgDeletionAction(input: {
           // unmittelbar vor JEDEM Object-Store-Löschen (Reihenfolge bleibt
           // Claim → Commit → Bytes).
           if (await gebundenVorLoeschen(ctx, documentId)) throw new TcmsBindungVorLoeschen();
-          if (!version.storageVersionId) {
+          if (!storageObjectBound(version)) {
             throw new Error(
               `STORAGE_VERSION_ID_MISSING: DocumentVersion ${version.id} kann nicht physisch verifiziert gelöscht werden.`,
             );
@@ -271,12 +273,14 @@ export async function confirmGwgDeletionAction(input: {
           await deleteObjectVersion(
             version.storageBucket,
             version.storageKey,
-            version.storageVersionId,
+            // Ältere Fassungen aus einer früheren Höherstufung liegen ungeschützt
+            // im nicht versionierten Bucket; S3 führt sie unter der Nullversion.
+            version.storageVersionId ?? NULL_VERSION_ID,
             // Ausschließlich dieser doppelt fristgeprüfte und atomar geclaimte
             // Fachpfad darf den GOVERNANCE-Lock am tatsächlichen gesetzlichen
             // Fristende übersteuern – nicht bei einer steuerlichen Unterlage
             // (RT3D-K-01, oben). Alle übrigen Löschpfade bleiben ohne Bypass.
-            { bypassGovernanceRetention: !steuerlicheUnterlage },
+            { bypassGovernanceRetention: version.immutable && !steuerlicheUnterlage },
           );
         }
       } catch (error) {

@@ -11,7 +11,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FristEintrag } from '../eintrag';
-import type { KontrollbuchQuelle, QuellFilter } from '../quellen/typen';
+import { type KontrollbuchQuelle, type QuellFilter, zaehlwerte } from '../quellen/typen';
 
 const HEUTE = new Date('2026-07-16T00:00:00.000Z');
 const TAG = 86_400_000;
@@ -109,12 +109,14 @@ function speicherQuelle(
         )
         .slice(0, seite.take);
     },
-    async count(_tx, where, faellig) {
-      return teil(where).filter((z) => {
-        if (!faellig) return true;
-        const t = z.faelligAm.getTime();
-        return 'lt' in faellig ? t < faellig.lt.getTime() : t <= faellig.lte.getTime();
-      }).length;
+    async count(_tx, where) {
+      return teil(where).length;
+    },
+    async zaehleOffene(_tx, where, heute) {
+      return zaehlwerte(
+        teil(where).map((z) => ({ faellig: z.faelligAm, anzahl: 1 })),
+        heute,
+      );
     },
     bezug: (z) => ({ clientId: z.clientId, staffIds: [] }),
     toEintrag(z, personen): FristEintrag {
@@ -140,10 +142,32 @@ function speicherQuelle(
   };
 }
 
+/** Quelle ohne Fristdatum (ungeklärte Fristlage): in jedem Fenster, nach ID geordnet. */
+function quelleOhneDatum(rang: number, anzahl: number): KontrollbuchQuelle<Zeile, Filter> {
+  const quelle = speicherQuelle(
+    rang,
+    Array.from({ length: anzahl }, (_, i) => ({
+      id: `unklar-${i}`,
+      clientId: `client-${i % 3}`,
+      faelligAm: HEUTE,
+      teil: 'offen' as const,
+      erledigt: false,
+    })),
+  );
+  return {
+    ...quelle,
+    ohneDatum: true,
+    toEintrag: (z, personen) => {
+      const eintrag = quelle.toEintrag(z, personen);
+      return eintrag && { ...eintrag, kontrollart: 'UNRESOLVED_DEADLINE', faelligAm: null };
+    },
+  };
+}
+
 function erzeuge(seed: number, mindestens = 1): Array<KontrollbuchQuelle<unknown, unknown>> {
   const rnd = mulberry32(seed);
   const anzahl = Math.max(mindestens, 1 + Math.floor(rnd() * 5));
-  return Array.from({ length: anzahl }, (_, q) => {
+  const mitDatum = Array.from({ length: anzahl }, (_, q) => {
     const zeilen: Zeile[] = Array.from({ length: Math.floor(rnd() * 40) }, (_, i) => {
       const r = rnd();
       const teil: Teil =
@@ -169,6 +193,8 @@ function erzeuge(seed: number, mindestens = 1): Array<KontrollbuchQuelle<unknown
     const gate = q === 1 ? (s: { reminders: boolean }) => s.reminders : () => true;
     return speicherQuelle(q * 2, zeilen, gate) as KontrollbuchQuelle<unknown, unknown>;
   });
+  const ohneDatum = quelleOhneDatum(3, seed % 4) as KontrollbuchQuelle<unknown, unknown>;
+  return [...mitDatum, ohneDatum];
 }
 
 function createTx() {
@@ -219,8 +245,9 @@ describe('loadKontrollbuchSeite', () => {
             expect(ergebnis.seite).toBe(seite);
             expect(ergebnis.offenGesamt).toBe(offen.length);
             expect(ergebnis.ueberfaellig).toBe(
-              offen.filter((e) => e.faelligAm.getTime() < HEUTE.getTime()).length,
+              offen.filter((e) => e.faelligAm && e.faelligAm.getTime() < HEUTE.getTime()).length,
             );
+            expect(ergebnis.ohneDatum).toBe(offen.filter((e) => !e.faelligAm).length);
             // Ohne erledigtSeite die erste Seite der erledigten Einträge.
             expect(ergebnis.erledigtGesamt).toBe(erledigt.length);
             expect(ergebnis.erledigtSeite).toBe(1);
@@ -228,6 +255,7 @@ describe('loadKontrollbuchSeite', () => {
             expect(ergebnis.tagesabschluss).toEqual({
               offen: abschluss.openCount,
               ueberfaellig: abschluss.overdueCount,
+              ohneDatum: seed % 4,
             });
             expect(ergebnis.offen.length).toBeLessThanOrEqual(seitenGroesse);
             seiten.push(...ergebnis.offen);
@@ -258,7 +286,8 @@ describe('loadKontrollbuchSeite', () => {
       }
     }
     expect(geprueft).toBe(150 * 2 * 4);
-  });
+    // Reine Rechenlast: lokal rund 3 s, auf dem ausgelasteten Runner schon 26 s.
+  }, 90_000);
 
   it('begrenzt die angefragte Seite und lädt mit Seitengröße 0 nur Zählwerte', async () => {
     bestand.quellen = erzeuge(7, 3);

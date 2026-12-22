@@ -1,11 +1,13 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { withTenantContext } from '@taxtronik/db';
-import { bytesResponseBody, sanitizeFilenameForHeader } from '@taxtronik/storage';
+import { documentVersionMime } from '@taxtronik/db/document-version-mime';
+import { bytesResponseBody } from '@taxtronik/storage';
 import { ActionError, toActionError } from '@/server/auth/rbac';
 import { evidenceService } from '@/server/container';
 import { checkStaffExportLimit, checkPortalReadLimit } from '@/server/rate-limit';
-import { filenameWithExtension } from '@/server/storage/preview-mime';
+import { attachmentDisposition } from '@/server/storage/preview-mime';
+import { StorageUnavailableError } from '@/server/storage/storage-failure';
 import { assistanceAccess, type Surface } from './service';
 import {
   assistanceRevisionTx,
@@ -133,19 +135,25 @@ export async function assistanceDownload(surface: Surface, request: Request, id:
         },
       });
     });
+    const mimeType = manifest
+      ? 'application/json'
+      : documentVersionMime(data.version.document, data.version);
     const file = manifest
       ? `vorgang-${id}-v${input.revision}-manifest.json`
-      : filenameWithExtension(data.version.document.title, data.version.document.mimeType);
+      : data.version.document.title;
     return new NextResponse(bytesResponseBody(bytes), {
       headers: {
-        'Content-Type': manifest ? 'application/json' : data.version.document.mimeType,
-        'Content-Disposition': `attachment; filename="${sanitizeFilenameForHeader(file)}"`,
+        'Content-Type': mimeType,
+        'Content-Disposition': attachmentDisposition(file, mimeType),
         'Cache-Control': 'private, no-store',
         'X-Content-Type-Options': 'nosniff',
         'Content-Security-Policy': 'sandbox',
       },
     });
   } catch (error) {
-    return NextResponse.json({ error: toActionError(error).error }, { status: 403 });
+    return NextResponse.json(
+      { error: toActionError(error).error },
+      { status: error instanceof StorageUnavailableError ? 503 : 403 },
+    );
   }
 }

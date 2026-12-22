@@ -28,38 +28,36 @@ const NAMED_ENTITIES: Readonly<Record<string, string>> = {
   apos: "'",
 };
 
-/** Dekodiert die in OOXML zulaessigen Entities inkl. numerischer Referenzen. */
+/**
+ * Dekodiert die in OOXML zulaessigen Entities inkl. numerischer Referenzen.
+ * Codepunkte, die kein Zeichen sind, werden zu U+FFFD: PostgreSQL nimmt weder
+ * U+0000 noch (in jsonb) einzelne Surrogate an. Als Paar kodierte Emoji
+ * (`&#xD83D;&#xDE00;`) sind danach ganz, das Flag `u` trifft sie nicht.
+ */
 export function decodeXmlEntities(value: string): string {
   if (!value.includes('&')) return value;
-  return value.replace(/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z]+);/g, (match, body: string) => {
-    if (body.startsWith('#x') || body.startsWith('#X')) {
-      const code = Number.parseInt(body.slice(2), 16);
-      return Number.isFinite(code) ? safeFromCodePoint(code, match) : match;
-    }
-    if (body.startsWith('#')) {
-      const code = Number.parseInt(body.slice(1), 10);
-      return Number.isFinite(code) ? safeFromCodePoint(code, match) : match;
-    }
-    return Object.hasOwn(NAMED_ENTITIES, body) ? NAMED_ENTITIES[body]! : match;
-  });
+  return value
+    .replace(/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z]+);/g, (match, body: string) => {
+      if (body.startsWith('#x')) return fromCodePointSafe(Number.parseInt(body.slice(2), 16));
+      if (body.startsWith('#')) return fromCodePointSafe(Number.parseInt(body.slice(1), 10));
+      return Object.hasOwn(NAMED_ENTITIES, body) ? NAMED_ENTITIES[body]! : match;
+    })
+    .replace(/\p{Surrogate}/gu, '�');
 }
 
-function safeFromCodePoint(code: number, fallback: string): string {
-  if (code < 0 || code > 0x10ffff) return fallback;
-  try {
-    return String.fromCodePoint(code);
-  } catch {
-    return fallback;
-  }
+function fromCodePointSafe(code: number): string {
+  return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '�';
 }
 
 /**
  * Laeuft einmal linear ueber das Dokument und meldet Tags und Text.
  * Wohlgeformtheit wird nicht erzwungen — unbekannte Konstrukte werden
  * uebersprungen, damit ein defektes Fremd-Export nicht zum Absturz fuehrt.
+ * Rohe NUL-Zeichen sind in XML unzulaessig und entfallen.
  */
-export function parseXml(xml: string, handlers: XmlHandlers): void {
+export function parseXml(source: string, handlers: XmlHandlers): void {
   const { onOpen, onClose, onText } = handlers;
+  const xml = source.replaceAll('\0', '');
   let pos = 0;
   const len = xml.length;
 

@@ -3,6 +3,7 @@
 import { useState, useTransition } from 'react';
 import { setFormActiveAction, deleteFormTemplateAction } from './actions';
 import { confirmDialog } from '@/components/ui/modal';
+import { callAction } from '@/lib/call-action';
 
 export function FormRowActions({
   id,
@@ -19,8 +20,10 @@ export function FormRowActions({
   const [error, setError] = useState<string | null>(null);
 
   function toggle() {
+    setError(null);
     start(async () => {
-      await setFormActiveAction({ id, active: !active });
+      const r = await callAction(() => setFormActiveAction({ id, active: !active }));
+      if (!r.ok) setError(r.error ?? 'Änderung fehlgeschlagen.');
     });
   }
   async function remove() {
@@ -43,7 +46,7 @@ export function FormRowActions({
     )
       return;
     start(async () => {
-      const r = await deleteFormTemplateAction({ id });
+      const r = await callAction(() => deleteFormTemplateAction({ id }));
       if (!r.ok) setError(r.error ?? 'Fehler beim Löschen.');
     });
   }
@@ -74,7 +77,11 @@ export function FormRowActions({
       >
         Löschen
       </button>
-      {error && <span className="text-[10px] text-red-700">{error}</span>}
+      {error && (
+        <span role="alert" className="text-[10px] text-red-700">
+          {error}
+        </span>
+      )}
     </div>
   );
 }

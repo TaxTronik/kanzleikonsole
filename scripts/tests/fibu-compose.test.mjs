@@ -304,6 +304,11 @@ function managedModel(values = { ...BASE_ENV, ...FIBU_ENV }, files = [BASE, APP,
 }
 
 const networksOf = (service) => Object.keys(service.networks ?? { default: null }).sort();
+// Netze von app und worker ohne angebundene Dienste (netztrennung-compose.test.mjs).
+const KONSOLE_NETZE = {
+  app: ['default', 'dienste', 'n8n', 'proxy'],
+  worker: ['default', 'dienste', 'n8n'],
+};
 const membersOf = (model, network) =>
   Object.entries(model.services)
     .filter(([, service]) => networksOf(service).includes(network))
@@ -316,7 +321,7 @@ test('ohne fibu-Dateien: keine fibu-Dienste, keine fibu-Werte, keine Pflichtwert
   const model = JSON.parse(result.stdout);
   for (const name of FIBU_SERVICES) assert.equal(model.services[name], undefined, name);
   for (const name of ['app', 'worker']) {
-    assert.deepEqual(networksOf(model.services[name]), ['default'], name);
+    assert.deepEqual(networksOf(model.services[name]), KONSOLE_NETZE[name], name);
     assert.ok(
       !Object.keys(model.services[name].environment ?? {}).some((key) => key.startsWith('FIBU_')),
       name,
@@ -339,7 +344,7 @@ test('extern: nur der Zugang der Konsole, keine fibu-Dienste und -Netze', dynami
   const model = JSON.parse(result.stdout);
   for (const name of FIBU_SERVICES) assert.equal(model.services[name], undefined, name);
   for (const name of ['app', 'worker']) {
-    assert.deepEqual(networksOf(model.services[name]), ['default'], name);
+    assert.deepEqual(networksOf(model.services[name]), KONSOLE_NETZE[name], name);
     assert.equal(model.services[name].environment.FIBU_URL, 'https://fibu.example.test');
   }
   for (const secret of ALLE_GEHEIMNISSE)
@@ -366,7 +371,11 @@ test(
       assert.equal(model.services[name].ports, undefined, `${name} ohne Host-Port`);
     }
     for (const name of ['app', 'worker']) {
-      assert.deepEqual(networksOf(model.services[name]), ['default', 'fibu-frontend'], name);
+      assert.deepEqual(
+        networksOf(model.services[name]),
+        [...KONSOLE_NETZE[name], 'fibu-frontend'].sort(),
+        name,
+      );
     }
     for (const name of KONSOLE_DIENSTE) {
       assert.ok(!networksOf(model.services[name]).some((n) => n.startsWith('fibu-')), name);
@@ -388,11 +397,10 @@ test('verwaltet zusammen mit dem Tax-CMS: Netze bleiben je Dienst getrennt', dyn
   assert.equal(result.status, 0, result.stderr);
   const model = JSON.parse(result.stdout);
   for (const name of ['app', 'worker']) {
-    assert.deepEqual(networksOf(model.services[name]), [
-      'default',
-      'fibu-frontend',
-      'tcms-frontend',
-    ]);
+    assert.deepEqual(
+      networksOf(model.services[name]),
+      [...KONSOLE_NETZE[name], 'fibu-frontend', 'tcms-frontend'].sort(),
+    );
   }
   assert.deepEqual(networksOf(model.services['tcms-api']), ['tcms-backend', 'tcms-frontend']);
   for (const name of FIBU_SERVICES) {

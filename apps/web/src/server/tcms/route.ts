@@ -55,6 +55,7 @@ import {
 import type { Endpunkt } from '@taxtronik/tcms-contract';
 import type { z } from 'zod';
 import { isModuleAreaEnabled } from '@/lib/module-registry';
+import { isUuid } from '@/lib/uuid';
 import { canAccessClientTx } from '@/server/auth/rbac';
 import { portalAuth, type PortalSession } from '@/server/auth/portal';
 import { staffAuth, type StaffSession } from '@/server/auth/staff';
@@ -64,7 +65,6 @@ import { kanzleiAkteurTx, portalAkteurTx, TcmsAkteurVerweigert } from './akteur'
 import { tcmsAktivTx, tcmsClient, tcmsKonfiguriert } from './dienst';
 import { tcmsLogFelder } from './zustand';
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** requestId nur im Format des Clients (wie server/tcms/zustand.ts). */
 const REQUEST_ID = /^[A-Za-z0-9._:-]{1,128}$/;
 
@@ -120,6 +120,12 @@ export const TCMS_ROUTE_ANTWORTEN = {
     status: 503,
     error: 'tcms_unavailable',
     message: 'Das Tax-CMS ist derzeit nicht erreichbar. Bitte versuchen Sie es später erneut.',
+  },
+  /** Objektspeicher der kanzleikonsole gestört (`tcmsVerweisAusliefern`, Ergebnis SPEICHER). */
+  SPEICHER: {
+    status: 503,
+    error: 'storage_unavailable',
+    message: 'Die Datei ist derzeit nicht abrufbar. Bitte versuchen Sie es später erneut.',
   },
 } as const;
 
@@ -178,7 +184,7 @@ export async function tcmsMandantRoute(
 ): Promise<TcmsRouteErgebnis<TcmsMandantRoute>> {
   const session = await staffAuth();
   if (!session?.user) return abbruch('NICHT_ANGEMELDET');
-  if (typeof clientId !== 'string' || !UUID.test(clientId)) return abbruch('NICHT_GEFUNDEN');
+  if (typeof clientId !== 'string' || !isUuid(clientId)) return abbruch('NICHT_GEFUNDEN');
   const mandantId = clientId.toLowerCase();
   const { tenantId, staffId } = session.user;
   const kontext = { tenantId, actorId: staffId, actorType: 'STAFF' as const };

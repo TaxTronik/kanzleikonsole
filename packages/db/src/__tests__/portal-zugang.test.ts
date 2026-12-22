@@ -8,7 +8,6 @@
 // =============================================================================
 import { describe, expect, it } from 'vitest';
 import {
-  aktiverPortalzugangWhere,
   MANDANT_PORTAL_OFFEN,
   PORTAL_EMAIL_FORM,
   portalZugangMangel,
@@ -57,14 +56,8 @@ describe('portalZugangMangel', () => {
     expect(portalZugangMangel(mit({ lastLoginAt: null }))).toBe('KONTAKT_UNBESTAETIGT');
   });
 
-  it('Filter und Form passen zur Funktion', () => {
-    expect(aktiverPortalzugangWhere('t', 'm')).toEqual({
-      tenantId: 't',
-      clientId: 'm',
-      active: true,
-      lastLoginAt: { not: null },
-      client: MANDANT_PORTAL_OFFEN,
-    });
+  it('Mandantenfilter und Form passen zur Funktion', () => {
+    expect(portalZugangMangel(mit({}, MANDANT_PORTAL_OFFEN))).toBeNull();
     expect(PORTAL_EMAIL_FORM.test('a@b.c')).toBe(true);
     expect(PORTAL_EMAIL_FORM.test('a@b')).toBe(false);
   });

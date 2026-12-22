@@ -1,8 +1,12 @@
+import { Fragment } from 'react';
 import { withTenantContext } from '@taxtronik/db';
-import { payrollGuard } from '@/server/payroll/service';
+import { payrollGuard, startedEmployeeParts } from '@/server/payroll/service';
 import { requireModulePage } from '@/server/settings/module-page';
 import { readInstanzName } from '@/server/settings/instanz-name';
-import { PAYROLL_SCHEMA, DATEV_GATE_MESSAGE } from '@/server/payroll/definition';
+import { PAYROLL_SCHEMA, DATEV_GATE_MESSAGE, payrollLabel } from '@/server/payroll/definition';
+import { portalPage } from '@/components/portal-page';
+import { clampListPage, parseListPage, type ListParam } from '@/lib/list-page';
+import { OffsetPagination } from '@/components/offset-pagination';
 import { PayrollFields } from '@/components/payroll-fields';
 import { PayrollUploadResume } from '@/components/payroll-upload-resume';
 import { PayrollActionForm } from '@/components/payroll-action-form';
@@ -11,17 +15,35 @@ import {
   issueEmployeeInviteAction,
   uploadEmployerPayrollAction,
 } from './actions';
-export default async function EmployerPayrollPage() {
+
+const PAGE_SIZE = 20;
+
+async function EmployerPayrollPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ page?: ListParam }>;
+}) {
   await requireModulePage('portal', 'payrollIntake');
   const g = await payrollGuard('portal');
   const instanzName = await readInstanzName(g.ctx);
+  const requestedPage = parseListPage((await searchParams).page);
   const data = await withTenantContext(g.ctx, async (tx) => {
-    const rows = await tx.payrollIntake.findMany({ orderBy: { createdAt: 'desc' }, take: 100 });
+    const total = await tx.payrollIntake.count();
+    const page = clampListPage(requestedPage, total, PAGE_SIZE);
+    const rows = await tx.payrollIntake.findMany({
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      skip: (page - 1) * PAGE_SIZE,
+      take: PAGE_SIZE,
+    });
     const attachments = await tx.payrollAttachment.findMany({
       where: { intakeId: { in: rows.map((r) => r.id) }, audience: 'EMPLOYER' },
       orderBy: { createdAt: 'asc' },
     });
-    return { rows, attachments };
+    const started = await startedEmployeeParts(
+      tx,
+      rows.map((r) => r.id),
+    );
+    return { rows, attachments, started, page, total };
   });
   return (
     <div className="p-6 max-w-5xl space-y-6">
@@ -40,31 +62,39 @@ export default async function EmployerPayrollPage() {
           <section className="card p-5 space-y-5" key={item.id}>
             <h2 className="text-xl font-semibold">{item.employeeLabel}</h2>
             <p>
-              Status {item.status} · Arbeitgeber {item.employerConfirmedAt ? 'bestätigt' : 'offen'}{' '}
-              · Arbeitnehmer {item.employeeSubmittedAt ? 'abgegeben' : 'offen'}
+              Status {payrollLabel('status', item.status)} · Arbeitgeber{' '}
+              {item.employerConfirmedAt ? 'bestätigt' : 'offen'} · Arbeitnehmer{' '}
+              {item.employeeSubmittedAt ? 'abgegeben' : 'offen'}
             </p>
             {item.reviewNote && <p>{item.reviewNote}</p>}
             {editable ? (
               <>
                 {!item.employerConfirmedAt ? (
-                  <PayrollActionForm action={saveEmployerAction} label="Auswahl speichern">
+                  <PayrollActionForm
+                    action={saveEmployerAction}
+                    label="Auswahl speichern"
+                    afterSuccess="keep"
+                  >
                     <input type="hidden" name="id" value={item.id} />
                     <input type="hidden" name="revision" value={item.revision} />
                     <PayrollFields
                       fields={fields}
                       answers={item.employerAnswers as Record<string, string>}
                     />
-                    <label className="block">
-                      Aktion
-                      <select className="input" name="submit">
-                        <option value="0">Zwischenstand speichern</option>
-                        <option value="1">Beschäftigung und Vergütung bestätigen</option>
-                      </select>
-                    </label>
-                    <label className="block">
-                      <input type="checkbox" name="confirmed" /> Ich bestätige die Beschäftigungs-
-                      und Vergütungsangaben als berechtigter Arbeitgeberkontakt.
-                    </label>
+                    {/* Je Stand neu: Die Bestätigung gilt nur für die damit gespeicherten Angaben. */}
+                    <Fragment key={item.revision}>
+                      <label className="block">
+                        Aktion
+                        <select className="input" name="submit">
+                          <option value="0">Zwischenstand speichern</option>
+                          <option value="1">Beschäftigung und Vergütung bestätigen</option>
+                        </select>
+                      </label>
+                      <label className="block">
+                        <input type="checkbox" name="confirmed" /> Ich bestätige die Beschäftigungs-
+                        und Vergütungsangaben als berechtigter Arbeitgeberkontakt.
+                      </label>
+                    </Fragment>
                   </PayrollActionForm>
                 ) : (
                   <>
@@ -79,7 +109,7 @@ export default async function EmployerPayrollPage() {
                     />
                   </>
                 )}
-                {!item.employeeSubmittedAt && (
+                {!item.employeeSubmittedAt && !data.started.has(item.id) && (
                   <PayrollActionForm
                     action={issueEmployeeInviteAction}
                     label="Persönlichen Arbeitnehmerlink erstellen"
@@ -87,9 +117,17 @@ export default async function EmployerPayrollPage() {
                     <input type="hidden" name="id" value={item.id} />
                     <p>
                       Nur an die betroffene Person sicher weitergeben. Neue Ausstellung widerruft
-                      frühere Links und ihre Sessions. Es erfolgt kein automatischer Versand.
+                      frühere Links und ihre Sessions. Es erfolgt kein automatischer Versand. Sobald
+                      die Person Angaben gespeichert hat, stellt nur noch die Lohnbearbeitung einen
+                      neuen Link aus.
                     </p>
                   </PayrollActionForm>
+                )}
+                {!item.employeeSubmittedAt && data.started.has(item.id) && (
+                  <p>
+                    Die arbeitnehmende Person hat bereits Angaben gespeichert. Einen neuen Link
+                    stellt die Lohnbearbeitung von {instanzName} aus.
+                  </p>
                 )}
                 {!item.employerConfirmedAt && (
                   <PayrollActionForm
@@ -97,7 +135,15 @@ export default async function EmployerPayrollPage() {
                     label="Arbeitgebernachweis hochladen"
                   >
                     <input type="hidden" name="id" value={item.id} />
-                    <input type="file" name="file" accept=".pdf,.png,.jpg,.jpeg" />
+                    <label className="block">
+                      Datei auswählen
+                      <input
+                        className="input block w-full min-w-0"
+                        type="file"
+                        name="file"
+                        accept=".pdf,.png,.jpg,.jpeg"
+                      />
+                    </label>
                     <p>
                       PDF/PNG/JPEG bis 25 MiB. Persönliche Arbeitnehmernachweise bitte über den
                       getrennten Link einreichen lassen.
@@ -140,6 +186,17 @@ export default async function EmployerPayrollPage() {
           </section>
         );
       })}
+      {data.total > PAGE_SIZE && (
+        <OffsetPagination
+          basePath="/portal/payroll"
+          baseQs={new URLSearchParams()}
+          page={data.page}
+          pageSize={PAGE_SIZE}
+          totalCount={data.total}
+        />
+      )}
     </div>
   );
 }
+
+export default portalPage(EmployerPayrollPage);

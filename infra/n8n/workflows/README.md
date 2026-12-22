@@ -142,6 +142,10 @@ fail-closed mit HTTP 503.
 | `POST /api/integrations/n8n/v1/research-result`                  | `research:write`     | Rechercheergebnis zuordnen                |
 | `POST /api/integrations/n8n/v1/request-inbound`                  | `inbound-mail:write` | Validierte E-Mail-Antwort übernehmen      |
 
+Überfällig ist eine Anforderung ab dem Berliner Kalendertag nach ihrer
+Fälligkeit. Anforderungen beendeter, gesperrter oder anonymisierter Mandanten
+liefert `overdue-requests` nicht; `request-detail` nennt für sie keine Kontakte.
+
 Mailziele werden nur für aktive Kontakte mit aktivierter
 Benachrichtigungsfreigabe und nicht leerer E-Mail-Adresse geliefert. Das
 Reminder-Ergebnis enthält dafür `signerEmail`/`contactName`; Request-Details
@@ -168,11 +172,14 @@ Die POST-Bodies sind absichtlich klein und strikt validiert:
 ```
 
 Zusätzliche Felder – insbesondere `tenantId` – führen bei diesen v1-Callbacks
-zu HTTP 400.
+zu HTTP 400. Steuerzeichen entfallen; ein danach leerer Pflichttext führt
+ebenfalls zu HTTP 400.
 
 Für eigene Workflows sollten nur die tatsächlich benötigten Scopes in TaxTronik
 aktiviert werden. Eine Token-Rotation macht das vorherige Token sofort
-unbrauchbar; danach muss das n8n Header-Auth-Credential aktualisiert werden.
+unbrauchbar. Das beim Import angelegte Credential `TaxTronik Rückkanal <Key-ID>`
+aktualisiert TaxTronik selbst, wenn der n8n-API-Key Credentials lesen und ändern
+darf; selbst angelegte Header-Auth-Credentials müssen von Hand nachgezogen werden.
 
 ## TaxTronik → n8n (signierte Events)
 

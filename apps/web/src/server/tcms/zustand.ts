@@ -320,10 +320,30 @@ function feldText(texte: readonly string[] | undefined): string {
 }
 
 /**
+ * true, wenn der Dienst einen Aufruf sicher NICHT ausgeführt hat (4xx, offener
+ * Breaker, lokal abgewiesen, kein Client). Zeitlimit, Transport, 5xx und
+ * Protokollfehler sind keine verlässliche Antwort (TCMS-DIENST-001): Auf einen
+ * Schreibzugriff bleibt der Ausgang offen. Eine Einstufung für die Meldung
+ * (unten) und für die Verknüpfungen (TCMS-NACHWEIS-001).
+ */
+export function eindeutigAbgelehnt(fehler: unknown): boolean {
+  return (
+    fehler instanceof TcmsUngueltig ||
+    fehler instanceof TcmsKonflikt ||
+    fehler instanceof TcmsNichtBerechtigt ||
+    fehler instanceof TcmsNichtGefunden ||
+    fehler instanceof TcmsNichtAuthentifiziert ||
+    fehler instanceof TcmsInaktivError ||
+    (fehler instanceof TcmsNichtVerfuegbar && fehler.grund === 'BREAKER')
+  );
+}
+
+/**
  * Ergebnis einer Server-Aktion zu einem Fehler oder `undefined` (kein
  * TCMS-Fehler: zentrales Fehler-Mapping von staffAction/portalAction).
- * `schreibend`: Bei Zeitlimit, Transportabbruch oder unlesbarer Antwort ist
- * der Ausgang offen (keine Wiederholung bei POST/PUT, siehe tcms-client).
+ * `schreibend`: Ohne eindeutige Ablehnung (Zeitlimit, Transportabbruch, 5xx,
+ * unlesbare Antwort) ist der Ausgang offen; die Meldung rät dann nie zum
+ * Wiederholen (keine Wiederholung bei POST/PUT, siehe tcms-client).
  */
 export function aktionsFehlerAus(
   fehler: unknown,
@@ -375,16 +395,34 @@ export function aktionsFehlerAus(
   if (fehler instanceof TcmsNichtGefunden) {
     return { ok: false, error: TCMS_AKTION_TEXTE.nichtGefunden, errorCode: 'NOT_FOUND' };
   }
-  const ausgangOffen =
-    abbildung.schreibend &&
-    (fehler instanceof TcmsProtokollFehler ||
-      (fehler instanceof TcmsNichtVerfuegbar &&
-        (fehler.grund === 'ZEITLIMIT' || fehler.grund === 'TRANSPORT')));
+  const ausgangOffen = abbildung.schreibend && !eindeutigAbgelehnt(fehler);
   return {
     ok: false,
     error: ausgangOffen ? TCMS_AKTION_TEXTE.unklar : TCMS_AKTION_TEXTE.nichtErreichbar,
     errorCode: 'INTERNAL_ERROR',
   };
+}
+
+/**
+ * Speichern angenommen, der folgende Schritt (Übermitteln, Einreichen) nicht:
+ * Die Meldung nennt den gespeicherten Entwurf und trennt Ablehnung und offenen
+ * Ausgang. Fehler außerhalb des TCMS wirft die Funktion weiter.
+ */
+export function entwurfOhneFolgeschritt(
+  fehler: unknown,
+  schritt: {
+    partizip: 'eingereicht' | 'übermittelt';
+    endpunkt: string;
+    keinRecht: TcmsKeinRechtGrund;
+  },
+): ActionFailure {
+  const ergebnis = aktionsFehlerAus(fehler, { keinRecht: schritt.keinRecht, schreibend: true });
+  if (!ergebnis) throw fehler;
+  protokolliereTcmsFehler({ komponente: 'tcms-aktion', endpunkt: schritt.endpunkt }, fehler);
+  const stand = eindeutigAbgelehnt(fehler)
+    ? `Entwurf gespeichert, aber noch nicht ${schritt.partizip}.`
+    : `Entwurf gespeichert. Ob er auch ${schritt.partizip} wurde, steht noch nicht fest.`;
+  return { ok: false, error: `${stand} ${ergebnis.error}`, errorCode: ergebnis.errorCode };
 }
 
 // ---------------------------------------------------------------------------

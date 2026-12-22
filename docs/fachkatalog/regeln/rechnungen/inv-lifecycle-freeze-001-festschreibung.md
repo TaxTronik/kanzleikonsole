@@ -34,6 +34,7 @@ code_refs:
   - apps/web/src/server/invoicing/number.ts
   - apps/web/src/server/invoicing/storno.ts
   - apps/web/src/server/invoicing/payment-claim.ts
+  - apps/web/src/app/staff/(protected)/admin/invoice-categories/actions.ts
 test_refs:
   - packages/db/src/__tests__/invoice-festschreibung.test.ts
   - apps/web/src/server/invoicing/__tests__/number.test.ts
@@ -41,6 +42,7 @@ test_refs:
   - apps/web/src/server/invoicing/__tests__/invoice-actions.test.ts
   - apps/web/src/server/invoicing/__tests__/invoice-concurrency-db.test.ts
   - apps/web/src/server/invoicing/__tests__/invoice-concurrency-ci.test.ts
+  - apps/web/src/server/invoicing/__tests__/rechnungsversand-db.test.tsx
 feature_refs:
   - FEATURES.md
   - docs/anwenderdoku/rechnungen.md
@@ -144,6 +146,11 @@ Eine zuvor beanspruchte Zahlung kann vollständig committen, bevor der Storno
 den dann aktuellen Status auswertet; gewinnt der Storno zuerst, verliert der
 spätere Zahlungsclaim ohne Zahlungsaudit. Die Sperre verhindert einen Zyklus
 zwischen Originalzeile und tenantweiter Audit-Sperre.
+
+Der Rechnungstyp gehört zu den festgeschriebenen Feldern. Ein Rechnungstyp, den
+eine versendete, bezahlte oder stornierte Rechnung trägt, lässt sich deshalb
+nicht löschen; die Verwaltung nennt die Zahl der Rechnungen und verweist auf das
+Deaktivieren. Entwürfe verlieren den Typ beim Löschen.
 
 ## Bekannte Abweichungen und Grenzen
 

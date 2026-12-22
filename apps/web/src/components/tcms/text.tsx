@@ -9,11 +9,10 @@
 // offen“). Jeder Text aus dem Dienst – Titel, Namen, Freitexte, Begründungen,
 // Dateinamen – erscheint deshalb nur über diese Bausteine:
 //   - `TcmsText` inline als `<bdi>` (eigene Richtung, keine Wirkung nach außen),
-//   - `TcmsTextBlock` für Absätze und Zellen mit `dir="auto"` (Richtung aus dem
-//     ersten starken Zeichen, ebenfalls isoliert).
-//   - `TCMS_TEXT_ISOLIERT` (`dir="auto"`) für ein vorhandenes Element, das nur
-//     den Text trägt (Badge, Zelle, Link, `<option>` – dort ist `<bdi>` nicht
-//     erlaubt).
+//   - `TCMS_TEXT_ISOLIERT` (`dir="auto"`, Richtung aus dem ersten starken
+//     Zeichen, ebenfalls isoliert) für ein vorhandenes Element, das nur den
+//     Text trägt (Absatz, Zelle, Badge, Link, `<option>` – dort ist `<bdi>`
+//     nicht erlaubt).
 // In Attributen (`title`, `aria-label`) bleibt der Text roh.
 // Die Seitentests prüfen die Renderer mit markierten Antworten des Dienstes
 // (`… – Richtungsisolation`, Prüfhilfe src/__tests__/tcms-isolation.ts); die
@@ -44,25 +43,6 @@ export function TcmsTextListe({
         </Fragment>
       ))}
     </>
-  );
-}
-
-type BlockElement = 'p' | 'div' | 'span' | 'dd' | 'dt' | 'td' | 'li' | 'blockquote' | 'h3' | 'h4';
-
-/** Absatz oder Zelle mit Text aus dem Tax-CMS (`dir="auto"`). */
-export function TcmsTextBlock({
-  als: Element = 'p',
-  className,
-  children,
-}: {
-  als?: BlockElement;
-  className?: string;
-  children: ReactNode;
-}) {
-  return (
-    <Element dir="auto" className={className}>
-      {children}
-    </Element>
   );
 }
 

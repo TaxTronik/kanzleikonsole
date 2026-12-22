@@ -40,15 +40,16 @@ export function isExplicitConnectionActive(
   return connection.enabled && connection.routingMode === 'EXPLICIT';
 }
 
-/** Eine gespeicherte Route kann die Integration serverseitig aktivieren. */
+/** Eine gespeicherte Route kann die Integration serverseitig aktivieren oder umstellen. */
 export function syncConnectionActivation(
   dispatch: Dispatch<N8nConnectionAction>,
   result: ActionResult,
 ): void {
-  if (!result.connectionActivated) return;
+  if (!result.connectionRevision) return;
   dispatch({
-    type: 'patch',
-    value: { enabled: true, routingMode: 'EXPLICIT' },
+    type: 'route-released',
+    activated: result.connectionActivated === true,
+    revision: result.connectionRevision,
   });
 }
 
@@ -221,7 +222,25 @@ export const EMPTY_ROUTE: RouteDraft = {
   enabled: false,
   testMode: false,
   events: [],
+  expectedRevision: '',
 };
+
+/**
+ * Lässt sich die Produktions-URL ohne fachliche Nebenwirkung prüfen? Nur
+ * taxtronik.ping darf dorthin; andere Routen haben nie einen Prüfstatus.
+ */
+export function routeHasProductionTest(endpoint: Pick<N8nEndpointView, 'events'>): boolean {
+  return endpoint.events.includes('taxtronik.ping');
+}
+
+/** Aktiv und, soweit prüfbar, an der Produktions-URL bestätigt. */
+export function routeReady(
+  endpoint: Pick<N8nEndpointView, 'enabled' | 'events' | 'verificationOk'>,
+): boolean {
+  return (
+    endpoint.enabled && (endpoint.verificationOk === true || !routeHasProductionTest(endpoint))
+  );
+}
 
 export const ROUTE_DELETE_CONFIRMATION = 'Diese Route und ihre Event-Abonnements entfernen?';
 const ROUTE_TEST_PENDING = 'Prüfung läuft…';
@@ -308,6 +327,7 @@ export function routeDraftFromEndpoint(endpoint: N8nEndpointView): RouteDraft {
     enabled: endpoint.enabled,
     testMode: endpoint.testMode,
     events: endpoint.events,
+    expectedRevision: endpoint.revision,
   };
 }
 
@@ -334,6 +354,7 @@ export function discoveredRouteDraft(
     enabled: item.workflowActive,
     testMode: false,
     events: inferredEvents,
+    expectedRevision: '',
   };
 }
 
@@ -358,26 +379,6 @@ export function routeDraftFormData(draft: RouteDraft, customEvent: string): Form
   if (draft.testMode) data.set('testMode', 'on');
   for (const eventName of draft.events) data.append('events', eventName);
   if (customEvent.trim()) data.append('events', customEvent.trim());
-  return data;
-}
-
-/** Ein-Klick-Schalter an der Routen-Karte: gespeicherte Route plus geänderte Flags. */
-export function routeToggleFormData(
-  endpoint: N8nEndpointView,
-  patch: { enabled?: boolean; testMode?: boolean },
-): FormData {
-  const data = new FormData();
-  data.set('id', endpoint.id);
-  data.set('name', endpoint.name);
-  data.set('productionUrl', endpoint.productionUrl);
-  data.set('testUrl', endpoint.testUrl);
-  data.set('workflowId', endpoint.workflowId);
-  data.set('workflowName', endpoint.workflowName);
-  data.set('workflowNodeId', endpoint.workflowNodeId);
-  data.set('source', routeSource(endpoint.source));
-  if (patch.enabled ?? endpoint.enabled) data.set('enabled', 'on');
-  if (patch.testMode ?? endpoint.testMode) data.set('testMode', 'on');
-  for (const eventName of endpoint.events) data.append('events', eventName);
   return data;
 }
 

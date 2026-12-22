@@ -42,6 +42,24 @@ describe.each([
   });
 });
 
+// Der Anteil ist eine Zusatzangabe (Spalte mit drei Vorkommastellen). Er darf den
+// Import der Beträge nicht verhindern.
+it.each([
+  ['99,70', 99.7],
+  ['999,99', 999.99],
+  ['999,995', null],
+  ['-1.250,00', null],
+  ['n. v.', null],
+])('Addison Langform: Anteil „%s“ → %s', (anteil, sharePct) => {
+  const { periods, warnings } = parseAddisonBwaCsv(
+    `Nummer;Bezeichnung;Zeitraum;Ant.\n;;01.25-12.25;in %\n1100;Personalkosten;1,00;${anteil}`,
+  );
+  expect(periods[0]!.positions).toEqual([
+    { number: 1100, label: 'Personalkosten', amount: 1, sharePct },
+  ]);
+  expect(warnings).toEqual([]);
+});
+
 describe('Addison compact CSV', () => {
   it('preserves German signed amounts, known column mapping and quarter boundaries', () => {
     const parsed = parseAddisonBwaCompactCsv(
@@ -70,6 +88,26 @@ describe('Addison compact CSV', () => {
       ],
     });
     expect(parsed.periods[1]!.positions.map((position) => position.amount)).toEqual([90000, 8000]);
+  });
+
+  // Vollprüfung 2026-12-21 (M18): Eine nicht erkannte Spalte fehlte ohne Hinweis.
+  it.each([
+    [
+      ';Summe Erlöse;Betriebseinnahmen;Summe Personalkosten;Summe der Kosten;Vorl\uFFFDufiges Ergebnis',
+      'Die Spalte „Vorläufiges Ergebnis“ wurde nicht erkannt; dieser Wert fehlt im Import.',
+    ],
+    [
+      ';Summe Erlöse;Summe der Kosten;Vorl. Ergebnis',
+      'Die Spalten „Betriebseinnahmen“ und „Personalkosten“ wurden nicht erkannt; diese Werte fehlen im Import.',
+    ],
+    [
+      ';Summe Erlöse',
+      'Die Spalten „Betriebseinnahmen“, „Personalkosten“, „Summe der Kosten“ und „Vorläufiges Ergebnis“ wurden nicht erkannt; diese Werte fehlen im Import.',
+    ],
+  ])('nennt fehlende Standardspalten: %s', (kopf, warnung) => {
+    const { periods, warnings } = parseAddisonBwaCompactCsv(`${kopf}\nJahr 01.25-12.25;1,00`);
+    expect(periods).toHaveLength(1);
+    expect(warnings).toEqual([warnung]);
   });
 
   it('warns when no known columns can be mapped', () => {

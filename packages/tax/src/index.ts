@@ -14,15 +14,20 @@ export * from './screening/core';
 
 export {
   generateDeadlines,
+  dueDateForPeriod,
   shiftToNextWorkday,
   germanHolidays,
   berlinCalendarDate,
   berlinTodayUtcMidnight,
   endOfDueDay,
+  formatBerlinDate,
   startOfUtcDay,
   BEKANNTGABE_FIKTION_TAGE,
   bekanntgabeFiktionTage,
   SCHEDULE_LABELS,
+  SCHEDULE_KINDS,
+  DAUERFRIST_KINDS,
+  ADVISED_KINDS,
   REGION_LABELS,
   type GermanRegion,
   type DeadlineCandidate,
@@ -41,6 +46,7 @@ export {
 
 export {
   materializeTenantTaxDeadlines,
+  autoRequestText,
   lockTaxScheduleTx,
   type MaterializeDb,
   type MaterializeDeps,

@@ -8,16 +8,11 @@
 
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { NextResponse, type NextRequest } from 'next/server';
+import { hashToken } from '@/server/auth/token-hash';
 import { prismaOwner } from '@/server/db/prisma-owner';
 import { log } from '@/server/logger';
 import { getRedis } from '@/server/redis';
-
-export const N8N_CALLBACK_SCOPES = [
-  'requests:read',
-  'gwg:read',
-  'research:write',
-  'inbound-mail:write',
-] as const;
+import type { N8N_CALLBACK_SCOPES } from '@/server/settings/n8n';
 
 export type N8nCallbackScope = (typeof N8N_CALLBACK_SCOPES)[number];
 
@@ -267,7 +262,7 @@ export async function authenticateN8nCallback(
     return reject(401, 'unauthorized', 'callback connection not found or disabled');
   }
 
-  const candidateHash = createHash('sha256').update(token, 'utf8').digest();
+  const candidateHash = Buffer.from(hashToken(token), 'hex');
   const storedHashIsValid = SHA256_HEX_RE.test(connection.callbackTokenHash ?? '');
   // timingSafeEqual verlangt gleich lange Buffer. Auch bei einem korrupten
   // gespeicherten Hash fuehren wir genau einen 32-Byte-Vergleich aus.

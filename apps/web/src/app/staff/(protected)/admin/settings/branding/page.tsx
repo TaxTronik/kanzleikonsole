@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { requireStaffPage } from '@/server/auth/staff-page';
-import { readBranding } from '@/server/settings/branding';
+import { formRevision } from '@/server/actions/form-revision';
+import { readStoredBranding } from '@/server/settings/branding';
 import { readLetterhead } from '@/server/settings/letterhead';
 import { readInstanzName } from '@/server/settings/instanz-name';
 import { BrandingForm } from '../branding-form';
@@ -12,7 +13,7 @@ export default async function BrandingSettingsPage() {
   const { tenantId, staffId } = session.user;
   const ctx = { tenantId, actorId: staffId, actorType: 'STAFF' as const };
   const [branding, letterhead, instanzName] = await Promise.all([
-    readBranding(ctx),
+    readStoredBranding(ctx),
     readLetterhead(ctx),
     readInstanzName(ctx),
   ]);
@@ -23,14 +24,14 @@ export default async function BrandingSettingsPage() {
         title="Erscheinungsbild"
         description={`Logo, Anzeigename und Akzentfarbe der Seitenleiste in Mitarbeiter- und Mandanten-Oberfläche. Texte und E-Mails an Mandantinnen nennen die Instanz mit dem Namen aus der Einrichtung: ${instanzName}.`}
       >
-        <BrandingForm initial={branding} />
+        <BrandingForm initial={branding} revision={formRevision(branding)} />
       </SectionCard>
 
       <SectionCard
         title="Briefkopf"
         description="Wird bei der erstmaligen Erzeugung von In-App-Rechnungs-PDFs verwendet; bestehende Archive und Uploads bleiben unverändert."
       >
-        <LetterheadForm initial={letterhead} />
+        <LetterheadForm initial={letterhead} revision={formRevision(letterhead)} />
       </SectionCard>
 
       <SectionCard

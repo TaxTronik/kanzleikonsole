@@ -1,4 +1,5 @@
 import PDFDocument from 'pdfkit';
+import { handoverNoticeText, type HandoverNotice } from './handover-scope';
 import type { StructureInput } from './model';
 import { installUnicodePdfFonts } from '@/server/documents/pdf-fonts';
 
@@ -98,6 +99,7 @@ export async function structurePdf(
   return result;
 }
 export async function handoverPdf(data: {
+  version: 1 | 2;
   clientName: string;
   endDate: string;
   handoverNote: string;
@@ -116,7 +118,7 @@ export async function handoverPdf(data: {
     sensitiveApproved: boolean;
   }>;
   deadlines: Array<{ kind: string; period: string; dueDate: string; status: string }>;
-  notices: Array<{ kind: string; period: string; appealDeadline: string | null; status: string }>;
+  notices: HandoverNotice[];
 }): Promise<Buffer> {
   const createdAt = data.createdAt ?? new Date('2000-01-01T00:00:00Z');
   const doc = new PDFDocument({
@@ -151,11 +153,16 @@ export async function handoverPdf(data: {
   doc.moveDown().fontSize(13).text('Offene Steuertermine').fontSize(10);
   for (const d of data.deadlines)
     doc.text(`${d.kind} ${d.period}: ${d.dueDate.slice(0, 10)} (${d.status})`);
-  doc.moveDown().fontSize(13).text('Bescheide / Einspruchskontrolle').fontSize(10);
-  for (const n of data.notices)
-    doc.text(
-      `${n.kind} ${n.period}: ${n.appealDeadline?.slice(0, 10) ?? 'Frist noch zu prüfen'} (${n.status})`,
-    );
+  doc
+    .moveDown()
+    .fontSize(13)
+    .text(
+      data.version === 1
+        ? 'Bescheide / Einspruchskontrolle'
+        : 'Bescheide: offene Fristen und laufende Verfahren',
+    )
+    .fontSize(10);
+  for (const n of data.notices) doc.text(handoverNoticeText(n));
   doc.end();
   return result;
 }

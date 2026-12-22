@@ -3,6 +3,7 @@ import { withTenantContext } from '@taxtronik/db';
 import { bytesResponseBody } from '@taxtronik/storage';
 import { staffAuth } from '@/server/auth/staff';
 import { checkStaffExportLimit, getClientIp } from '@/server/rate-limit';
+import { berlinYmd } from '@/lib/fmt';
 import { evidenceService } from '@/server/container';
 import { controlFilters } from '@/server/gwg/control-list-model';
 import { GwgControlListTooLargeError, loadGwgControlListTx } from '@/server/gwg/control-list';
@@ -46,7 +47,7 @@ export async function GET(request: NextRequest) {
     return new NextResponse(bytesResponseBody(bytes), {
       headers: {
         'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        'Content-Disposition': `attachment; filename="gwg-kontrollliste-${new Date().toISOString().slice(0, 10)}.xlsx"`,
+        'Content-Disposition': `attachment; filename="gwg-kontrollliste-${berlinYmd(new Date())}.xlsx"`,
         'Cache-Control': 'private, no-store',
       },
     });

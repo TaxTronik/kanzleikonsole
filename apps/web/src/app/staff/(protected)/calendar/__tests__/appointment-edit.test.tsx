@@ -1,6 +1,6 @@
 // Review-Befund C1: Kalender-UI für „Termin bearbeiten" und „Termin absagen".
 // Welle 15: Checkbox „Mandant per E-Mail informieren“ in beiden Dialogteilen
-// (Fachkatalog: MAIL-OUTBOX-001).
+// (Fachkatalog: MAIL-OUTBOX-001, APPT-CLIENT-VISIBILITY-001).
 //
 // Kein DOM in der Testumgebung: Die Tests rendern serverseitig, fangen die Props
 // der gerenderten <button> ab und rufen Handler direkt auf. useActionState und
@@ -107,6 +107,7 @@ function row(overrides: Partial<CalendarAppointment> = {}): CalendarAppointment 
     location: 'Büro',
     notes: null,
     fromRequestId: null,
+    updatedAt: new Date('2026-10-01T07:00:00.123Z'),
     clientMail: REACHABLE,
     ...overrides,
   };
@@ -187,6 +188,7 @@ describe('Terminpillen im Kanzleikalender', () => {
       editableAppointment(row({ fromRequestId: 'request-1', notes: 'Notiz' }), 'PLANNED'),
     ).toEqual({
       id: 'appointment-1',
+      updatedAt: '2026-10-01T07:00:00.123Z',
       title: 'Jahresgespräch',
       kind: 'CLIENT_MEETING',
       status: 'PLANNED',
@@ -232,26 +234,7 @@ describe('Dialog „Termin bearbeiten"', () => {
     ]);
   });
 
-  it('speichert über updateAppointmentAction und schließt erst nach Erfolg', async () => {
-    const { onClose } = modal();
-    expect(probe.reducers).toHaveLength(1);
-    const data = new FormData();
-    data.set('id', 'appointment-1');
-
-    probe.updateAppointmentAction.mockResolvedValueOnce({
-      ok: false,
-      error: 'Bitte prüfen Sie die markierten Angaben.',
-    });
-    await probe.reducers[0]!(null, data);
-    expect(probe.updateAppointmentAction).toHaveBeenLastCalledWith(null, data);
-    expect(onClose).not.toHaveBeenCalled();
-    expect(probe.refresh).not.toHaveBeenCalled();
-
-    probe.updateAppointmentAction.mockResolvedValueOnce({ ok: true });
-    await probe.reducers[0]!(null, data);
-    expect(onClose).toHaveBeenCalledTimes(1);
-    expect(probe.refresh).toHaveBeenCalledTimes(1);
-  });
+  // Das Speichern selbst prüft appointment-edit-save.test.tsx mit echtem DOM.
 
   it('sagt über cancelAppointmentAction ab und schließt erst nach Erfolg', async () => {
     const { onClose } = modal();
@@ -266,6 +249,7 @@ describe('Dialog „Termin bearbeiten"', () => {
     await Promise.all(probe.transitions);
     expect(probe.cancelAppointmentAction).toHaveBeenLastCalledWith({
       id: 'appointment-1',
+      expectedUpdatedAt: '2026-10-01T07:00:00.123Z',
       notifyClient: true,
     });
     expect(onClose).not.toHaveBeenCalled();
@@ -315,8 +299,38 @@ describe('Welle 15: „Mandant per E-Mail informieren“', () => {
     await Promise.all(probe.transitions);
     expect(probe.cancelAppointmentAction).toHaveBeenLastCalledWith({
       id: 'appointment-1',
+      expectedUpdatedAt: '2026-10-01T07:00:00.123Z',
       notifyClient: false,
     });
+  });
+
+  it.each(['INTERNAL', 'PRIVATE'] as const)(
+    'bietet für einen Termin der Art %s keine Mail an',
+    async (kind) => {
+      const { html } = modal({ kind });
+
+      for (const box of checkboxes(html)) {
+        expect(box).toContain('disabled=""');
+        expect(box).not.toContain('checked');
+      }
+      expect(html).toContain('Interne und private Termine sind für Mandanten nicht sichtbar');
+      expect(html).not.toContain('max@example.test');
+
+      const confirm = probe.buttons.find((props) => props['data-appointment-cancel']);
+      probe.cancelAppointmentAction.mockResolvedValueOnce({ ok: true });
+      (confirm!['onClick'] as () => void)();
+      await Promise.all(probe.transitions);
+      expect(probe.cancelAppointmentAction).toHaveBeenLastCalledWith({
+        id: 'appointment-1',
+        expectedUpdatedAt: '2026-10-01T07:00:00.123Z',
+        notifyClient: false,
+      });
+    },
+  );
+
+  it('sagt an der Art, was der Mandant sieht', () => {
+    const { html } = modal();
+    expect(html).toContain('Mandanten sehen nur Mandantentermine, nie die Notizen.');
   });
 
   it('zeigt die Feldmeldung der Absage, wenn kein Empfänger mehr erreichbar ist', async () => {

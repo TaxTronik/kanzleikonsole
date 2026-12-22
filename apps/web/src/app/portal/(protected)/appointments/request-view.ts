@@ -7,12 +7,21 @@
 // bestätigten Wunschtermins, und ein abgesagter Termin steht nicht länger als
 // „Bestätigt" da (die Liste „Bestätigte Termine" blendet ihn bereits aus). Eine
 // Benachrichtigung des Mandanten ist damit nicht verbunden.
+//
+// Fachkatalog APPT-CLIENT-VISIBILITY-001: Hat die Kanzlei den Termin inzwischen auf
+// „Intern“ oder „Privat“ gesetzt oder einem anderen Mandanten zugeordnet, liefert
+// ihn die Datenbank dem Kontakt nicht mehr; der alte Wunschtermin gilt dann nicht.
 // =============================================================================
 
 import { berlinWallClockToUtc } from '@/lib/fmt';
 
 export type PortalRequestBadge =
-  'PENDING' | 'ACCEPTED' | 'APPOINTMENT_CANCELLED' | 'REJECTED' | 'CANCELLED';
+  | 'PENDING'
+  | 'ACCEPTED'
+  | 'APPOINTMENT_CANCELLED'
+  | 'APPOINTMENT_HIDDEN'
+  | 'REJECTED'
+  | 'CANCELLED';
 
 export interface PortalRequestView {
   badge: PortalRequestBadge;
@@ -29,12 +38,16 @@ function slotStart(slot: unknown): Date | null {
 export function portalRequestView(request: {
   status: 'PENDING' | 'ACCEPTED' | 'REJECTED' | 'CANCELLED';
   acceptedSlot: unknown;
+  acceptedAppointmentId?: string | null;
   acceptedAppointment: { status: string; startsAt: Date } | null;
 }): PortalRequestView {
   if (request.status !== 'ACCEPTED') return { badge: request.status, confirmedFor: null };
   const appointment = request.acceptedAppointment;
   if (appointment?.status === 'CANCELLED') {
     return { badge: 'APPOINTMENT_CANCELLED', confirmedFor: null };
+  }
+  if (!appointment && request.acceptedAppointmentId) {
+    return { badge: 'APPOINTMENT_HIDDEN', confirmedFor: null };
   }
   return {
     badge: 'ACCEPTED',

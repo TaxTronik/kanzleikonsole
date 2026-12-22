@@ -44,6 +44,8 @@ out
 .taxtronik.tcms-rotation
 .taxtronik.tcms-code-key-rotation
 .taxtronik.tcms-backup-stamp
+.taxtronik.tcms-restore
+.taxtronik.tcms-restore.*
 .taxtronik.fibu-rotation
 .taxtronik.fibu-backup-stamp
 .taxtronik.fibu-laufzeit-stand

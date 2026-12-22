@@ -29,7 +29,13 @@ import {
   type MailN8nEmitOptions,
 } from './n8n-emitter';
 import { renderSafeMarkdown, escapeMarkdownVariable } from './markdown';
-import { mailFehlerFelder } from './mail-fehler';
+import {
+  keineSmtpVerbindung,
+  mailFehlerFelder,
+  versandausgangUnklar,
+  versandVorSmtpAbgebrochen,
+  vorSmtpKontakt,
+} from './mail-fehler';
 
 export interface TemplateFallback {
   subject: string;
@@ -42,6 +48,11 @@ export interface DispatchOptions {
   clientId?: string;
   /** System-Slug der EmailTemplate (z. B. 'magic-link', 'handover-ready') */
   slug: string;
+  /**
+   * Bevorzugte Vorlage der Kanzlei (z. B. die des Rechnungstyps). Fehlt sie oder
+   * ist sie deaktiviert, gilt `slug`.
+   */
+  templateId?: string;
   /** Variablen für die `{{path.to.var}}`-Substitution */
   vars: Record<string, unknown>;
   /** Empfänger-Adresse */
@@ -80,8 +91,8 @@ export interface ContactNotificationResult {
    */
   externalSideEffectOccurred: boolean;
   /**
-   * Mindestens ein SMTP-Versuch endete mit einer Exception ohne explizite
-   * Provider-Ablehnung. Nach moeglicher Annahme darf ein Aufrufer dann nicht
+   * Mindestens ein SMTP-Versuch brach nach dem Verbindungsaufbau ohne explizite
+   * Provider-Ablehnung ab. Nach moeglicher Annahme darf ein Aufrufer dann nicht
    * automatisch erneut senden.
    */
   uncertainFailure: boolean;
@@ -92,6 +103,12 @@ export interface ContactNotificationResult {
    * gab es keinen solchen Abbruch.
    */
   smtpConfigUnavailable?: true;
+  /**
+   * Für mindestens einen Einzelversuch kam keine gesicherte Verbindung zum
+   * Mailserver zustande (Namensauflösung, Verbindungsaufbau, Zertifikat). Auch
+   * das ist eindeutig nicht versendet (kein `uncertainFailure`).
+   */
+  smtpUnreachable?: true;
 }
 
 export interface TemplateMailResult {
@@ -101,6 +118,8 @@ export interface TemplateMailResult {
   uncertainFailure: boolean;
   /** Siehe `ContactNotificationResult.smtpConfigUnavailable`. */
   smtpConfigUnavailable?: true;
+  /** Siehe `ContactNotificationResult.smtpUnreachable`. */
+  smtpUnreachable?: true;
 }
 
 export type ContactDispatchOptions = Omit<DispatchOptions, 'to'> & {
@@ -236,21 +255,45 @@ async function resolveProfileSubjectSuffix(opts: DispatchOptions): Promise<strin
   return clientIds.size > 1 ? client.name : undefined;
 }
 
-export async function sendTemplateMail(opts: DispatchOptions): Promise<TemplateMailResult> {
+interface PreparedTemplateMail {
+  /** n8n-Ereignis des Aufrufers, wenn der Dispatch-Modus es vorsieht. */
+  n8nEvent: N8nEventName | undefined;
+  /** null: weder aktive Vorlage noch Ersatztext. */
+  mail: { subject: string; text: string; html: string; sentViaTemplate: boolean } | null;
+}
+
+/** Aktive Vorlage: die bevorzugte per ID, sonst die zum System-Slug. */
+async function findTemplateTx(
+  tx: Parameters<Parameters<typeof withSystemContext>[1]>[0],
+  { tenantId, slug, templateId }: Pick<DispatchOptions, 'tenantId' | 'slug' | 'templateId'>,
+) {
+  const select = { subject: true, bodyMd: true } as const;
+  const preferred = templateId
+    ? await tx.emailTemplate.findFirst({
+        where: { tenantId, id: templateId, active: true },
+        select,
+      })
+    : null;
+  return (
+    preferred ??
+    (await tx.emailTemplate.findFirst({ where: { tenantId, slug, active: true }, select }))
+  );
+}
+
+/** Einstellungen, Vorlage und Text der Mail; ohne jeden externen Kontakt. */
+async function prepareTemplateMail(opts: DispatchOptions): Promise<PreparedTemplateMail> {
   const dispatch = await readMailDispatch({
     tenantId: opts.tenantId,
     actorId: null,
     actorType: 'SYSTEM',
   });
+  const n8nEvent = dispatch.mode === 'BOTH' ? opts.n8nEvent : undefined;
   // K-10: ohne registrierten Emitter vor jedem externen Versand abbrechen,
   // statt das n8n-Ereignis nach dem SMTP-Versand still auszulassen.
-  if (dispatch.mode === 'BOTH' && opts.n8nEvent) assertN8nEmitterRegistered(opts.n8nEvent);
+  if (n8nEvent) assertN8nEmitterRegistered(n8nEvent);
 
   const { tpl, instanzName } = await withSystemContext(opts.tenantId, async (tx) => ({
-    tpl: await tx.emailTemplate.findFirst({
-      where: { tenantId: opts.tenantId, slug: opts.slug, active: true },
-      select: { subject: true, bodyMd: true },
-    }),
+    tpl: await findTemplateTx(tx, opts),
     instanzName: await leseInstanzNameTx(tx, opts.tenantId),
   }));
   // E21: {{tenant.name}} ist in jeder Vorlage der angezeigte Name der Instanz,
@@ -276,12 +319,7 @@ export async function sendTemplateMail(opts: DispatchOptions): Promise<TemplateM
     subject = renderTemplate(opts.fallback.subject, vars);
     bodyMd = renderTemplate(opts.fallback.bodyMd, vars, { forMarkdown: true });
   } else {
-    // Weder Template noch Fallback — Mail nicht versendet, n8n trotzdem
-    // ansprechen falls aktiv (nutzt bestehende Workflows).
-    if (dispatch.mode === 'BOTH' && opts.n8nEvent) {
-      await emitViaConfiguredN8n(opts.n8nEvent, opts.n8nPayload ?? opts.vars, n8nEmitOptions(opts));
-    }
-    return { ok: false, sentViaTemplate: false, uncertainFailure: false };
+    return { n8nEvent, mail: null };
   }
 
   const subjectSuffix = (
@@ -293,14 +331,37 @@ export async function sendTemplateMail(opts: DispatchOptions): Promise<TemplateM
   ) {
     subject = `${subject} (${subjectSuffix})`;
   }
+  return {
+    n8nEvent,
+    mail: { subject, text: plainTextBody(bodyMd), html: markdownToHtml(bodyMd), sentViaTemplate },
+  };
+}
+
+/**
+ * Wirft nur vor dem SMTP-Kontakt mit dem Merkmal `beforeSmtpContact`
+ * (versandVorSmtpAbgebrochen): dann ist die Mail nachweislich nicht versendet.
+ * Eine Ausnahme ohne Merkmal kommt vom n8n-Ereignis nach dem Versandversuch.
+ */
+export async function sendTemplateMail(opts: DispatchOptions): Promise<TemplateMailResult> {
+  const { n8nEvent, mail } = await vorSmtpKontakt(() => prepareTemplateMail(opts));
+  const emit = async () => {
+    if (!n8nEvent) return;
+    await emitViaConfiguredN8n(n8nEvent, opts.n8nPayload ?? opts.vars, n8nEmitOptions(opts));
+  };
+  if (!mail) {
+    // Weder Template noch Fallback — Mail nicht versendet, n8n trotzdem
+    // ansprechen falls aktiv (nutzt bestehende Workflows).
+    await emit();
+    return { ok: false, sentViaTemplate: false, uncertainFailure: false };
+  }
 
   try {
     await sendMail({
       tenantId: opts.tenantId,
       to: opts.to,
-      subject,
-      text: plainTextBody(bodyMd),
-      html: markdownToHtml(bodyMd),
+      subject: mail.subject,
+      text: mail.text,
+      html: mail.html,
       replyTo: opts.replyTo,
       attachments: opts.attachments,
     });
@@ -309,58 +370,28 @@ export async function sendTemplateMail(opts: DispatchOptions): Promise<TemplateM
     // Mail (Code, Link, Adresse) zurückgeben; nur Klasse, Code, responseCode.
     mailLog().error({ slug: opts.slug, ...mailFehlerFelder(err) }, 'mail: template send failed');
     // n8n trotzdem ansprechen — der könnte Slack-Ping o.ä. auslösen
-    if (dispatch.mode === 'BOTH' && opts.n8nEvent) {
-      await emitViaConfiguredN8n(opts.n8nEvent, opts.n8nPayload ?? opts.vars, n8nEmitOptions(opts));
-    }
-    return failedTemplateMailResult(err, sentViaTemplate);
+    await emit();
+    return failedTemplateMailResult(err, mail.sentViaTemplate);
   }
 
-  if (dispatch.mode === 'BOTH' && opts.n8nEvent) {
-    await emitViaConfiguredN8n(opts.n8nEvent, opts.n8nPayload ?? opts.vars, n8nEmitOptions(opts));
-  }
-  return { ok: true, sentViaTemplate, uncertainFailure: false };
-}
-
-/**
- * A7: SmtpConfigUnavailableError (send.ts) trägt `beforeSmtpContact: true` —
- * geworfen, bevor ein Transport erzeugt wurde. Als Merkmal statt instanceof,
- * damit die Einordnung nicht an einer bestimmten Modulinstanz hängt.
- */
-function failedBeforeSmtpContact(error: unknown): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    (error as { beforeSmtpContact?: unknown }).beforeSmtpContact === true
-  );
+  await emit();
+  return { ok: true, sentViaTemplate: mail.sentViaTemplate, uncertainFailure: false };
 }
 
 /** Ergebnis eines gescheiterten sendMail-Aufrufs. */
 function failedTemplateMailResult(error: unknown, sentViaTemplate: boolean): TemplateMailResult {
   // A7: Eine nicht lesbare oder ungültige SMTP-Konfiguration bricht vor jedem
-  // SMTP-Kontakt ab — die Mail ist nachweislich nicht übergeben.
-  const smtpConfigUnavailable = failedBeforeSmtpContact(error);
+  // SMTP-Kontakt ab (SmtpConfigUnavailableError) — die Mail ist nachweislich
+  // nicht übergeben. Dasselbe gilt, wenn keine Verbindung zustande kam.
+  const smtpConfigUnavailable = versandVorSmtpAbgebrochen(error);
+  const smtpUnreachable = !smtpConfigUnavailable && keineSmtpVerbindung(error);
   return {
     ok: false,
     sentViaTemplate,
-    // TAX-DEADLINE-AUTOREQUEST-001: Nur eine explizite negative SMTP-
-    // Antwort oder ein Abbruch vor jedem SMTP-Kontakt beweist hier
-    // hinreichend, dass der Provider die Nachricht nicht angenommen hat.
-    // Transport-/Socket-/Timeout-Exceptions bleiben wegen moeglicher Annahme
-    // vor dem Verbindungsabbruch fail-closed.
-    uncertainFailure: !smtpConfigUnavailable && !isExplicitSmtpRejection(error),
+    uncertainFailure: versandausgangUnklar(error),
     ...(smtpConfigUnavailable ? { smtpConfigUnavailable: true as const } : {}),
+    ...(smtpUnreachable ? { smtpUnreachable: true as const } : {}),
   };
-}
-
-function isExplicitSmtpRejection(error: unknown): boolean {
-  if (!error || typeof error !== 'object') return false;
-  const responseCode = (error as { responseCode?: unknown }).responseCode;
-  return (
-    typeof responseCode === 'number' &&
-    Number.isInteger(responseCode) &&
-    responseCode >= 400 &&
-    responseCode <= 599
-  );
 }
 
 function profileClientIdsByEmail(profiles: ContactProfile[]): Map<string, Set<string>> {
@@ -411,20 +442,47 @@ async function loadContactProfileContext(
   };
 }
 
+interface ContactSendTotals {
+  okCount: number;
+  uncertainFailure: boolean;
+  smtpConfigUnavailable: boolean;
+  smtpUnreachable: boolean;
+}
+
+/**
+ * Versand an einen Kontakt. Scheitert schon das Vorbereiten, zählt nur dieser
+ * Kontakt als nicht versendet; bereits angenommene Mails bleiben gezählt.
+ */
+async function sendContactMail(opts: DispatchOptions): Promise<TemplateMailResult> {
+  try {
+    return await sendTemplateMail(opts);
+  } catch (error) {
+    if (!versandVorSmtpAbgebrochen(error)) throw error;
+    mailLog().error(
+      { slug: opts.slug, ...mailFehlerFelder(error) },
+      'mail: template send aborted before SMTP',
+    );
+    return { ok: false, sentViaTemplate: false, uncertainFailure: false };
+  }
+}
+
 async function sendContactTemplateMails(
   opts: ContactDispatchOptions,
   contacts: ContactRecipient[],
   context: Awaited<ReturnType<typeof loadContactProfileContext>>,
-): Promise<{ okCount: number; uncertainFailure: boolean; smtpConfigUnavailable: boolean }> {
+): Promise<ContactSendTotals> {
   const clientVars = existingClientVars(opts);
-  let okCount = 0;
-  let uncertainFailure = false;
-  let smtpConfigUnavailable = false;
+  const totals: ContactSendTotals = {
+    okCount: 0,
+    uncertainFailure: false,
+    smtpConfigUnavailable: false,
+    smtpUnreachable: false,
+  };
 
   for (const contact of contacts) {
     const hasMultipleProfiles =
       (context.profileCountByEmail.get(contact.email.toLowerCase())?.size ?? 0) > 1;
-    const result = await sendTemplateMail({
+    const result = await sendContactMail({
       ...opts,
       // Der vorgangsbezogene Side-Effect wird nach der Schleife einmalig
       // ausgelöst; sendTemplateMail darf ihn nicht je Kontakt emittieren.
@@ -439,37 +497,17 @@ async function sendContactTemplateMails(
         contact: { fullName: contact.fullName, email: contact.email },
       },
     });
-    if (result.ok) okCount++;
-    if (result.uncertainFailure) uncertainFailure = true;
-    if (result.smtpConfigUnavailable) smtpConfigUnavailable = true;
+    if (result.ok) totals.okCount++;
+    if (result.uncertainFailure) totals.uncertainFailure = true;
+    if (result.smtpConfigUnavailable) totals.smtpConfigUnavailable = true;
+    if (result.smtpUnreachable) totals.smtpUnreachable = true;
   }
 
-  return { okCount, uncertainFailure, smtpConfigUnavailable };
+  return totals;
 }
 
-async function emitAggregateContactEvent(
-  opts: ContactDispatchOptions,
-  aggregateDispatch: Awaited<ReturnType<typeof readMailDispatch>> | null,
-): Promise<boolean> {
-  if (aggregateDispatch?.mode !== 'BOTH' || !opts.n8nEvent) return false;
-  await emitViaConfiguredN8n(opts.n8nEvent, opts.n8nPayload ?? opts.vars, n8nEmitOptions(opts));
-  return true;
-}
-
-/**
- * Versendet eine Template-Mail an alle aktiven Kontakte eines Mandanten mit
- * eingeschaltetem `notificationsEnabled`. Pro Kontakt werden die Vars
- * mit `contact.fullName` + `contact.email` ergänzt.
- *
- * Skippt den SMTP-Pfad, wenn der Mandant keinen aktiven, bereits per
- * erfolgreichem Portal-Login bestätigten Kontakt mit Mail-Opt-in hat. Ein
- * konfiguriertes vorgangsbezogenes n8n-Ereignis wird davon getrennt weiterhin
- * einmal ausgelöst. Der Einladungsversand bleibt ein eigener Pfad; fachliche
- * Mails gehen nicht an eine lediglich eingetragene, unbestätigte Adresse.
- */
-export async function notifyClientContacts(
-  opts: ContactDispatchOptions,
-): Promise<ContactNotificationResult> {
+/** Empfänger, Dispatch-Modus und Profilkontext; ohne jeden externen Kontakt. */
+async function prepareContactMails(opts: ContactDispatchOptions) {
   const contacts = await withSystemContext(opts.tenantId, (tx) =>
     tx.clientContact.findMany({
       where: {
@@ -495,11 +533,44 @@ export async function notifyClientContacts(
         actorType: 'SYSTEM',
       })
     : null;
-  // K-10: vor dem ersten Kontaktversand prüfen (siehe sendTemplateMail).
+  // K-10: vor dem ersten Kontaktversand prüfen (siehe prepareTemplateMail).
   if (aggregateDispatch?.mode === 'BOTH' && opts.n8nEvent) {
     assertN8nEmitterRegistered(opts.n8nEvent);
   }
-  if (contacts.length === 0) {
+  const context = contacts.length > 0 ? await loadContactProfileContext(opts, contacts) : null;
+  return { contacts, aggregateDispatch, context };
+}
+
+async function emitAggregateContactEvent(
+  opts: ContactDispatchOptions,
+  aggregateDispatch: Awaited<ReturnType<typeof readMailDispatch>> | null,
+): Promise<boolean> {
+  if (aggregateDispatch?.mode !== 'BOTH' || !opts.n8nEvent) return false;
+  await emitViaConfiguredN8n(opts.n8nEvent, opts.n8nPayload ?? opts.vars, n8nEmitOptions(opts));
+  return true;
+}
+
+/**
+ * Versendet eine Template-Mail an alle aktiven Kontakte eines Mandanten mit
+ * eingeschaltetem `notificationsEnabled`. Pro Kontakt werden die Vars
+ * mit `contact.fullName` + `contact.email` ergänzt.
+ *
+ * Skippt den SMTP-Pfad, wenn der Mandant keinen aktiven, bereits per
+ * erfolgreichem Portal-Login bestätigten Kontakt mit Mail-Opt-in hat. Ein
+ * konfiguriertes vorgangsbezogenes n8n-Ereignis wird davon getrennt weiterhin
+ * einmal ausgelöst. Der Einladungsversand bleibt ein eigener Pfad; fachliche
+ * Mails gehen nicht an eine lediglich eingetragene, unbestätigte Adresse.
+ *
+ * Ausnahmen wie bei sendTemplateMail: mit dem Merkmal `beforeSmtpContact` wurde
+ * an keinen Kontakt etwas versendet; ohne Merkmal ist der Ausgang unklar.
+ */
+export async function notifyClientContacts(
+  opts: ContactDispatchOptions,
+): Promise<ContactNotificationResult> {
+  const { contacts, aggregateDispatch, context } = await vorSmtpKontakt(() =>
+    prepareContactMails(opts),
+  );
+  if (!context) {
     const externalSideEffectOccurred = await emitAggregateContactEvent(opts, aggregateDispatch);
     return {
       ok: true,
@@ -510,12 +581,8 @@ export async function notifyClientContacts(
     };
   }
 
-  const context = await loadContactProfileContext(opts, contacts);
-  const { okCount, uncertainFailure, smtpConfigUnavailable } = await sendContactTemplateMails(
-    opts,
-    contacts,
-    context,
-  );
+  const { okCount, uncertainFailure, smtpConfigUnavailable, smtpUnreachable } =
+    await sendContactTemplateMails(opts, contacts, context);
   const externalSideEffectOccurred = await emitAggregateContactEvent(opts, aggregateDispatch);
 
   // `recipients` bleibt aus Kompatibilitaetsgruenden die Zahl der vom
@@ -529,5 +596,6 @@ export async function notifyClientContacts(
     externalSideEffectOccurred,
     uncertainFailure,
     ...(smtpConfigUnavailable ? { smtpConfigUnavailable: true as const } : {}),
+    ...(smtpUnreachable ? { smtpUnreachable: true as const } : {}),
   };
 }

@@ -168,6 +168,20 @@ describe('parseRestoreArgs', () => {
     ).toThrow('--release-version X.Y.Z');
   });
 
+  it('requires --confirm-overwrite for the production target', () => {
+    expect(() =>
+      parseRestoreArgs([
+        '--file',
+        '/tmp/stand.dump',
+        '--production-target',
+        '--confirm-production-restore',
+        PRODUCTION_RESTORE_CONFIRMATION,
+        '--release-version',
+        '1.2.3',
+      ]),
+    ).toThrow('erfordert --confirm-overwrite');
+  });
+
   it('rejects production confirmation for an isolated target', () => {
     expect(() =>
       parseRestoreArgs([

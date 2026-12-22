@@ -1,14 +1,14 @@
 'use client';
 
-import { useActionState, useState } from 'react';
+import { useState } from 'react';
 import { Link2, Plus, Save, Trash2 } from 'lucide-react';
-import type { ActionResult } from '@/server/actions/types';
 import type {
   ConsentOptionDefinition,
   ConsentOptionSection,
   ResolvedConsentOption,
 } from '@/server/privacy/consent';
 import { saveConsentOptionsAction } from './actions';
+import { useActionForm } from '@/components/action-form';
 
 const SECTION_LABELS: Record<ConsentOptionSection, string> = {
   COMMUNICATION: 'Kontaktwege',
@@ -49,10 +49,11 @@ export function ConsentOptionsEditor({
   const [options, setOptions] = useState<ConsentOptionDefinition[]>(
     initial.map(({ serviceProvider: _provider, providerMissing: _missing, ...option }) => option),
   );
-  const [state, formAction, isPending] = useActionState<ActionResult | null, FormData>(
-    saveConsentOptionsAction,
-    null,
-  );
+  const {
+    state,
+    pending: isPending,
+    formProps,
+  } = useActionForm(saveConsentOptionsAction, { afterSuccess: 'keep' });
   const missingProviderLinks = options.filter(
     (option) =>
       option.serviceProviderId !== null &&
@@ -92,7 +93,7 @@ export function ConsentOptionsEditor({
   }
 
   return (
-    <form action={formAction} className="card p-6 space-y-5 mt-8">
+    <form {...formProps} className="card p-6 space-y-5 mt-8">
       <input type="hidden" name="catalogJson" value={JSON.stringify({ version: 2, options })} />
       <input type="hidden" name="expectedRevision" value={revision} />
 

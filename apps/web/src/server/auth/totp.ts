@@ -44,9 +44,17 @@ export function buildTotpUri(email: string, secret: string, issuer = 'taxtronik'
   return generateURI({ issuer, label: email, secret });
 }
 
+/**
+ * Ein 30-Sekunden-Schritt Toleranz in beide Richtungen: für Codes, die kurz vor
+ * dem Wechsel abgelesen wurden, und leicht abweichende Telefonuhren. Ein Code
+ * gilt damit höchstens 90 Sekunden; so lange sperrt totp-replay.ts seine
+ * Wiederholung. Beide Werte nur gemeinsam ändern.
+ */
+const TOTP_TOLERANCE_SEC = 30;
+
 export function verifyTotpCode(code: string, secret: string): boolean {
   try {
-    return verifySync({ token: code, secret }).valid;
+    return verifySync({ token: code, secret, epochTolerance: TOTP_TOLERANCE_SEC }).valid;
   } catch {
     return false;
   }

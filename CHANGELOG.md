@@ -23,6 +23,32 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Hinzugefügt
 
+- Benutzerverwaltung: Beim Deaktivieren eines Kontos stehen offene Wiedervorlagen,
+  Workflow-Schritte, Telefonzettel, Termine, Markierungen und Mandatszuständigkeiten mit Link zum
+  Umverteilen.
+- Eine Ablehnung von Urlaub kann begründet werden; die Begründung steht in Benachrichtigung und
+  Antrag.
+- **[Scope]** Das DSGVO-Auskunftspaket eines Kontakts enthält Mandantenpost, Bekanntgaben,
+  Formularfassungen und Ausfüllhilfen, nennt bewusst ausgelassene Daten mit Grund und verlangt die
+  Prüfung der Audit-Einträge (DSGVO-CONTACT-EXPORT-001).
+- Fristenkontrollbuch: Bescheide ohne Einspruchsfrist und ohne internen Prüftermin stehen als
+  „Fristlage ungeklärt“ ohne Datum in Ansicht, CSV und Tagesabschluss und werden täglich gemeldet.
+  Das Formular nennt diese Folge vor dem Speichern (Regel `TAX-CONTROL-STATUS-001`, ungeprüfter
+  Entwurf).
+- Tageserinnerung: 14, 7 und 1 Tag vor einer offenen Klagefrist geht ein Hinweis an die zuständigen
+  Personen (Regel `TAX-NOTICE-APPEAL-001`, ungeprüfter Entwurf).
+- **[Scope]** Eigene E-Mail-Vorlagen der Kategorie „Rechnung“ lassen sich Rechnungstypen zuordnen;
+  die mitgelieferten Texte zu Rechnung, Korrekturbeleg und Vollmacht sind in der Vorlagenverwaltung
+  anpassbar, mit den dort gültigen Platzhaltern.
+- **[Scope]** Gebührenkalkulationen zeigen den Status der übernommenen Rechnung und lassen sich als
+  neue Kalkulation kopieren (Regel `STBVV-CALCULATION-001`).
+- Wissensdatenbank: Entwürfe stehen in einer eigenen Ansicht und erscheinen gekennzeichnet in beiden
+  Suchen (ACCESS-SEARCH-SCOPE-001).
+- Einstellungen → Integrationen und `/api/health/detail` zeigen den Zustand des Tax-CMS.
+- Ansprechpartner: Login-Link direkt aus der Zeile erneut senden.
+- **[Scope]** Rechnungsentwürfe weisen vor dem Versand darauf hin, wenn der E-Rechnung die
+  Rechnungs-E-Mail des Mandanten oder die USt-IdNr. der Kanzlei fehlt (Regel
+  `INV-ARCHIVE-EINVOICE-001`).
 - Prüferkonten-Verwaltung `/staff/prueferkonten` und Einzelrecht „Prüferkonten“
   (`FIBU_AUDITOR_MANAGE`; E18, K-R17; Regeln `FIBU-AKTEUR-001` und
   `ACCESS-STAFF-PERMISSION-001` als ungeprüfte Entwürfe;
@@ -576,6 +602,88 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Geändert
 
+- **[Scope]** Passwörter und Backup-Codes der Kanzleikonten werden nur noch im Hash-Pool berechnet.
+  Die TOTP-Einrichtung blockiert den Web-Prozess nicht mehr.
+- Die Formularliste im Portal lädt nur angezeigte Angaben und blättert erledigte Formulare.
+- Datenbank: `app.portal_inbox_guard` enthält nur noch die Regeln der drei Tabellen, an denen der
+  Trigger hängt; die seit Migration `20260901006000` toten Zweige für Verläufe und Anlagen
+  entfallen.
+- GwG-Prüfung: Vor der Freigabe erscheint ein Hinweis, wenn eine Vertretung als PEP angegeben ist,
+  der PEP-Faktor aber „Keine PEP“ lautet. Die Risikostufe ändert sich nicht (`GWG-RISK-REVIEW-001`).
+- GwG-Kontrollliste lädt nur noch die angezeigten Felder und öffnet bei großen Beständen schneller;
+  Ausweisdateien der Selbstauskunft werden außerhalb der Datenbanktransaktion gelesen
+  (`GWG-CONTROL-EXPORT-001`).
+- **[Scope]** Offene Lohnuploads der Kanzlei halten nur noch die Kanzleiprüfung auf, nicht die
+  Abgabe der Beteiligten. Die Kanzlei kann sie nach der Einreichung abschließen. Begonnene Uploads
+  ohne Originaldatei kann sie verwerfen, auch die der Beteiligten; diese sehen, was ihre Abgabe
+  aufhält (`PAYROLL-INTAKE-001`).
+- Nach dem Mandatsende entstehen keine neuen Steuertermine, automatischen Anforderungen und
+  Ablaufhinweise zu Vollmachten; n8n erhält für beendete und gesperrte Mandanten keine überfälligen
+  Anforderungen. Bestehende Einträge bleiben (Regel `CLIENT-MANDATE-LIFECYCLE-001`).
+- Das Fristenkontrollbuch lädt bei großem Bestand schneller: Es zählt je Quelle einmal und liest
+  dafür nur unerledigte Einträge.
+- Die Zeitleiste des Mandanten nennt Bescheid- und Terminarten mit denselben Bezeichnungen wie die
+  übrigen Seiten.
+- **[Scope]** Einstellungen → Module: Die wirkungslosen Begleittexte zu Vollmachten und Rechnungen
+  sind entfallen; Mailtexte stehen nur noch unter E-Mail-Vorlagen.
+- BWA-Planung: Als Basis stehen nur noch volle Jahre zur Auswahl, Teilperioden nennt der Assistent
+  mit Grund. Beim Vergleich ist die Planung für das Jahr der Hochrechnung vorausgewählt; bei
+  verschiedenen Jahren steht ein Hinweis (Regel `BWA-PROJECTION-001`).
+- **[Scope]** Stundenabrechnung: Der nie erfassbare Stundensatz je Zeiteintrag entfällt in Anzeige
+  und Berechnung; es gilt der Satz der Rechnung (Regel `INV-TIME-ENTRY-CLAIM-001`).
+- Personalfragebogen sowie Eigen- und Bewirtungsbelege nehmen Beträge mit Tausenderpunkt an (Regeln
+  `PAYROLL-INTAKE-001`, `CLIENT-ASSISTANCE-001`).
+- **[Scope]** Höherstufung eines Dokuments sichert alle Versionen mit Löschschutz, bei längerer
+  Frist auch die bestehenden geschützten. Früher höhergestufte Dokumente, auch zugeordnete
+  GwG-Nachweise, lassen sich über „Typ ändern“ nachsichern (Regeln `DOC-VERSION-IMMUTABILITY-001`,
+  `DOC-OBJECT-LOCK-001`, `DOC-RETENTION-CLASS-001`, `GWG-RETENTION-DESTRUCTION-001`).
+- Upload-Formulare sowie Rechnungs- und Subsumtionsdownloads melden Ablehnungen einheitlich auf
+  Deutsch statt mit technischen Codes.
+- **[Scope]** Workflow-Schritte mit Außenwirkung lassen sich erst nach ihrer Ausführung abhaken,
+  auch im Arbeitskorb und in „Mein Tag“. „Ohne Ausführung erledigen“ verlangt eine Begründung;
+  Abhaken, Zurücksetzen und Ausnahmen stehen im Audit-Log (Regel `WORKFLOW-LIFECYCLE-001`).
+- Dokumentation zu n8n-Routen: Der Aktivstatus wird beim Speichern gewählt, ein Test vorher
+  empfohlen (ADR 0013, Nachtrag vom 2. Dezember 2026).
+- Tax-CMS: Portal und Ereignis-Triage nennen dieselbe zuständige Berufsträgerin wie Einrichtung und
+  Beschreibung (Regel `TCMS-AKTEUR-001`).
+- Mandantenanlage: Onboarding und Schnellanlage prüfen Postleitzahl, Ländercode, Zuständige und
+  mögliche Doppel gleich. Eine bereits vergebene DATEV- oder Addison-Nummer wird am Feld gemeldet.
+- Mandanten-, Anforderungs-, Wiedervorlagen- und weitere Listen, die GwG-Kontrollliste und die
+  Dokument-Kachel laden bei großen Beständen deutlich schneller. Die Dokumentzahl im Dashboard kann
+  bis zu zehn Minuten alt sein.
+- Rückmeldungen: Kontakte erscheinen erst nach Wahl des Bescheids oder Workflows
+  (TAX-NOTICE-DECISION-001, CLIENT-FEEDBACK-001).
+- Formulare mit Server-Aktion nutzen eine gemeinsame Formularhülle. Ein Strukturtest meldet neue
+  Formulare ohne sie und nicht ausgewertete Aktionsergebnisse.
+- Benachrichtigungsglocke, Dashboard und Übersicht lesen nur noch die angezeigten Hinweise statt des
+  Jahresbestands und zählen bis „99+“ bzw. „999+“. „Alle als gelesen markieren“ bewältigt auch große
+  Rückstände. Die Übersicht zeigt nach den offenen die neuesten gelesenen Hinweise.
+- GwG-Ablauf: Beendete und anonymisierte Mandate erhalten keine Ablaufwarnungen und
+  Ausweisanforderungen mehr und fehlen in der Kachel „GwG läuft bald aus“ und der n8n-Abfrage; die
+  Prüfung läuft aus (`GWG-REVERIFICATION-VALIDITY-001`, `CLIENT-MANDATE-LIFECYCLE-001`).
+- **[Scope]** Bei ausgeschaltetem Rechnungs- oder Vollmachtsmodul entfallen die Hinweise auf
+  überfällige Rechnungen sowie ablaufende und unterschriebene Vollmachten; der Status läuft weiter
+  (Regeln `INV-DUE-OVERDUE-001`, `POA-LIFECYCLE-001`).
+- **[Scope]** Ohne gültigen Tax-CMS-Stand verweigern `deploy`, `update` und die TCMS-Sicherung und
+  nennen den Restore als nächsten Schritt. Eine leere Datenbank gilt nur ohne frühere Sicherungen
+  als erster Start; `doctor` und `tcms status` zeigen den Zustand.
+- **[Scope]** Disaster-Recovery-Runbook: vollständige Dateiliste des Full-Backups, feste
+  Volume-Namen für einen neuen Host, lauffähige Befehle in der Checkliste und der Weg des
+  Tax-CMS-Restores ohne vorheriges `deploy`.
+- PostgreSQL läuft ohne JIT, das kurze Abfragen in großen Beständen verlangsamte. Redis ist nur noch
+  im Dev-Stack am Host erreichbar, die Host-Ports 9333 und 8888 entfallen.
+- BWA-Steuerschätzung: Der Hebesatz ist nicht mehr mit 400 % vorbelegt; ohne Eingabe zeigt die Karte
+  keine Beträge (Regel `BWA-TAX-ESTIMATE-001`).
+- Benutzerverwaltung: Beim Deaktivieren und in der Übersicht offener Vorgänge steht, dass
+  Zuständigkeiten im Tax-CMS dort nicht enthalten sind.
+- **[Scope]** Hinweise und Anforderungen zum Ablauf von GwG-Nachweisen nennen die Nachweisart wie
+  die Oberfläche, etwa „Handelsregisterauszug“ statt „HR-Auszug“. Wiedervorlagen nennen die
+  Fälligkeit in deutscher Schreibweise.
+- **[Scope]** Nicht mehr aufgerufene Funktionen und mehrfach vorhandene Hilfsfunktionen sind
+  entfernt oder zusammengeführt, unter anderem für Token-Hash, Kennungen, Seitenzahlen,
+  Kalendertage, Uploads, Beschriftungen und GwG-Vergleichswerte.
+- **[Scope]** Dateigrößen erscheinen überall in deutscher Schreibweise, etwa „1,5 MB“, auch in der
+  Verfahrensdokumentation (GOBD-VERFAHRENSDOKU-001).
 - `./taxtronik fibu setup managed` richtet für fibu keinen Zeitstempeldienst mehr ein (E13):
   `--tsa-url`, `--tsa-ca` und `--tsa-kette` entfallen und werden mit Hinweis abgewiesen, die
   Materialien `tsa-ca` und `tsa-kette` sowie die doctor-Zeile `FIBU_TSA_URL` entfallen,
@@ -1642,6 +1750,532 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Behoben
 
+- **[Scope]** TOTP-Codes werden mit 30 Sekunden Toleranz angenommen. Ein bereits verwendeter Code
+  bleibt für seine gesamte Gültigkeit gesperrt.
+- **[Scope]** Nach einer widerrufenen Sitzung führt die Anmeldung zur aufgerufenen Seite zurück, in
+  der Kanzlei und im Portal.
+- **[Scope]** Zeiterfassung: Ein laufender eigener Timer lässt sich beenden, auch wenn der Mandant
+  inzwischen gesperrt ist. Der Mandantenname wird dabei nicht angezeigt.
+- Abwesenheiten: Werktage über die Zeitumstellung stimmen, das Beenden kurz nach Mitternacht
+  speichert den Berliner Tag, und deaktivierte Personen gelten nicht mehr als abwesend.
+- Telefonzettel: Ungelesene stehen vorn, auch in langen Listen. Eine daraus angelegte Wiedervorlage
+  nennt das Datum der Notiz.
+- Deaktivierte Zuständige bleiben an Telefonzetteln, Wiedervorlagen, Workflow-Schritten,
+  Terminanfragen, Markierungen und in den Stammdaten erkennbar, statt leer oder als andere Person zu
+  erscheinen.
+- Zuletzt erledigte Telefonzettel und Wiedervorlagen stehen vor älteren und fallen in langen Listen
+  nicht mehr heraus.
+- **[Scope]** Subsumtion: Die Bewertung einer Markierung lässt sich speichern, auch wenn die
+  verantwortliche Person inzwischen deaktiviert ist.
+- **[Scope]** Nach einem Profilwechsel oder der Anmeldung einer anderen Person in einem anderen Tab
+  zeigt das Portal keine Seite des neuen Profils mehr unter dem früheren Namen, sondern einen
+  Hinweis zum Neuladen, auch bei Vorgängen, die es dort nicht gibt. Formulare senden den Mandanten
+  ihrer Seite, Benachrichtigungen und Widerruf auch den Kontakt. Die Wahl des schon aktiven Profils
+  lädt Name und Seite neu (ACCESS-TENANT-RLS-001).
+- **[Scope]** Nach einem Profilwechsel in einem anderen Tab legt das Portal Terminanfragen,
+  Nachrichten, Uploads, Planungen und Ereignismeldungen nicht mehr beim falschen Mandanten an,
+  sondern bittet um Neuladen (ACCESS-TENANT-RLS-001).
+- **[Scope]** Ereignisse aus dem Portal und unterschriebene Vollmachten erreichen immer eine aktive,
+  berechtigte Person: ohne Zuständige die Kanzleileitung, zuletzt alle Berechtigten. Abgesendete
+  Formulare erzeugen einen Hinweis; das Schließen der Anforderung erledigt ihn
+  (ACCESS-NOTIFICATION-RECIPIENT-001, POA-LIFECYCLE-001).
+- Eine Rückfrage im Portal oder per E-Mail sperrt das zugehörige Formular nicht mehr: Die
+  Anforderung bleibt offen, bis das Formular abgesendet ist. Ist das Modul Formulare ausgeschaltet,
+  genügt die Nachricht (REQ-LIFECYCLE-001).
+- Terminanfrage im Portal: Der Papierkorb entfernt den gewählten Wunsch, und die Bestätigung bleibt
+  nach dem Senden sichtbar.
+- Scheitert das Speichern nach einem gelungenen Upload, lädt der nächste Versuch die Datei nicht
+  erneut hoch (Portalantwort und Upload-Dialog).
+- Stammdaten im Portal: Die Bestätigung verweist auf den Verlauf statt auf eine Nachricht, die nie
+  kam.
+- **[Scope]** Mandantenpostfach: Mandanten können Anlagen senden und in einem bestehenden Verlauf
+  antworten. Bisher scheiterten Entwurf und Antwort immer, saubere Anlagen zusätzlich am nicht
+  versionierten Bucket `general` (`PORTAL-INBOX-SUBMISSION-001`).
+- **[Scope]** Mandantenpostfach: Verlassene Uploads sperren den Versand von Anlagen nicht mehr. Nach
+  einem abgelaufenen oder ersetzten Upload überträgt erneutes Senden die Dateien neu; abgelehnte
+  Dateien nennen den Grund (`PORTAL-INBOX-SUBMISSION-001`).
+- **[Scope]** Mandantenpostfach: Antwort-Entwürfe zu inzwischen erledigten Verläufen lassen sich
+  verwerfen und laufen ab. Ein Fehler in einer Kanzlei hält das Aufräumen der übrigen nicht mehr
+  auf; der Lauf gilt danach als fehlgeschlagen (`DSGVO-OPERATIONAL-RETENTION-001`).
+- **[Scope]** Mandantenpostfach: Verläufe einer Person ohne Konto, Recht oder Mandantenzugriff
+  lassen sich weiter beantworten, erledigen und wieder öffnen. Offene gehen nach Deaktivieren,
+  Rollen- oder Rechteentzug in den Teamkorb, sonst binnen sechs Stunden, jeweils mit Audit-Eintrag;
+  bis dahin zeigt „Zuweisung“ die Person mit „ohne Zugriff“ (`PORTAL-INBOX-SUBMISSION-001`).
+- **[Scope]** Mandantenpostfach: Lehnt der Mailserver die Hinweismail ab, erhält die Kanzlei den
+  Hinweis und kann „Erneut senden“. Einen ohne Ergebnis abgebrochenen Versand meldet der Aufräumjob
+  als unklar. Der Link in der Mail führt wieder auf den Verlauf
+  (`ACCESS-NOTIFICATION-RECIPIENT-001`).
+- **[Scope]** Mandantenpostfach: Eine unterbrochene Übernahme einer Anlage zeigt Titel und Typ des
+  ersten Versuchs und wird damit fortgesetzt; abweichende oder nicht fortsetzbare Übernahmen nennen
+  den Grund (`DOC-UPLOAD-JOURNAL-001`).
+- **[Scope]** Dokumentenarchiv: Anlagen aus Mandantenpostfach und internem Posteingang lassen sich
+  mit dem Dokumenttyp „GwG Nachweis“ übernehmen; bisher endete das mit „Unerwarteter Fehler“
+  (`DOC-OBJECT-LOCK-001`).
+- **[Scope]** Dokumentenarchiv: Die Speicherbereinigung löscht auch Dateien im nicht versionierten
+  Bucket `general`, deren Journal keine Objektversion nennt; bisher blieben sie als Fehler offen
+  (`DOC-UPLOAD-JOURNAL-001`).
+- **[Scope]** GwG-Freigabe: Der EU-Quellenstand bleibt auch bei zugeordneten Berufsträgern ohne
+  Leitungsrolle bis zum Ende der Entscheidung festgehalten (`GWG-SCREENING-001`).
+- E-Mails: Automatisch verlinkte Adressen enthalten keine abschließenden Satz- und Anführungszeichen
+  und unpaarigen Klammern mehr; das gilt auch für selbst angelegte Vorlagen.
+- Benachrichtigungen: Der rote Zähler an der Glocke hat jetzt ausreichenden Kontrast.
+- GwG-Prüfung: Freigabe scheitert nicht mehr mit „Datenbankfehler.“, wenn eine Vertretung
+  nachträglich erfasst wurde oder ihr Ausweis am verknüpften wirtschaftlich Berechtigten hängt.
+  Anwendung und Datenbank beurteilen den Ausweis jetzt gleich (`GWG-ACTIVATION-GATE-001`,
+  `GWG-REPRESENTATIVE-AUTHORITY-001`).
+- GwG-Selbstauskunft: Ein Anteil wie „1/3“ oder ein Euro-Betrag wird nicht mehr als Prozentwert
+  gespeichert. Die Kanzlei sieht die Angabe im Wortlaut (`GWG-BENEFICIAL-OWNERS-001`). Bereits
+  falsch gespeicherte Anteile bitte prüfen, sie sind nicht automatisch erkennbar.
+- GwG-Prüfung: Geburtsdaten, Wohnsitz, Staatsangehörigkeit und PEP-Angabe einer Vertretung bleiben
+  bei Folgeprüfung und Einreichung des Mandanten erhalten, solange der Name gleich bleibt. Nennt der
+  Mandant eine andere Person, erfasst die Kanzlei sie neu (`GWG-REVERIFICATION-VALIDITY-001`,
+  `GWG-REPRESENTATIVE-AUTHORITY-001`).
+- GwG-Risikobewertung: Ein neuer Prüfzyklus beginnt leer, und Änderungen anderer werden übernommen
+  oder als Konflikt gemeldet statt überschrieben (`GWG-RISK-REVIEW-001`).
+- **[Scope]** GwG-Selbstauskunft: Nach einem gescheiterten Ausweis-Upload bleibt kein Dokument ohne
+  Datei zurück, sofern sicher nichts gespeichert wurde (`DOC-UPLOAD-JOURNAL-001`).
+- GwG-Selbstauskunft: Anschriften mit Komma in der Straße oder Leerzeichen in der Postleitzahl
+  werden richtig vorbelegt, die Übernahme ausgelesener Angaben stürzt nach einer Handeingabe nicht
+  mehr ab, und ein gescheiterter interner Hinweis verwirft die Einreichung nicht
+  (`GWG-SELF-ONBOARDING-001`, `GWG-OCR-ASSIST-001`).
+- Zu lange Eingaben werden schon im Formular begrenzt oder mit Feld und Höchstlänge gemeldet:
+  GwG-Selbstauskunft samt Zwischenstand, Subsumtion, Stammdaten im Portal, Rechnungsposition,
+  Bescheid und Mandantenanlage.
+- **[Scope]** Ein vor dem Widerruf geöffnetes Formular erteilt widerrufene Einwilligungen nicht mehr
+  neu, und leere Empfängerzeilen verhindern das Speichern nicht mehr (DSGVO-CONSENT-SNAPSHOT-001).
+- **[Scope]** Der Prüfvermerk einer DSGVO-Anfrage ändert sich nur bei ausdrücklicher neuer
+  Bestätigung und entfällt beim Austausch des Ergebnisses; das selbsttätige Neuladen übergeht keine
+  fremde Änderung mehr, und die Liste zeigt den Eingangstag statt des Erfassungstags
+  (DSGVO-REQUEST-EVIDENCE-001, DSGVO-REQUEST-DEADLINE-001).
+- **[Scope]** Personalfragebogen: Beim Wechsel der Person bleiben keine Eingaben, Bestätigungen oder
+  Links des vorigen Vorgangs stehen. Der Gastzugang nimmt nur Formulare des eigenen Vorgangs an
+  (`PAYROLL-INTAKE-001`).
+- **[Scope]** Lohnanlagen und Prüfexporte lassen sich auch ohne Objektversion des Speichers
+  abschließen, abrufen und exportieren; Größe und SHA-256 binden den Stand (`PAYROLL-INTAKE-001`).
+- Die Lohnübersicht bleibt nutzbar, wenn der neueste Vorgang zu einem beendeten oder gesperrten
+  Mandat gehört, und blättert durch alle Vorgänge. Speichern im Portal zählt nur noch einmal gegen
+  das Schreiblimit (`PAYROLL-INTAKE-001`).
+- Mandanten-Assistenten: Prüfvermerk, Entscheidung und Bestätigung gelten nur für die angezeigte
+  Fassung. Ältere Vorgänge und Fassungen sind über Seiten und Direktlinks erreichbar, ältere Belege
+  und Word-Dateien über eine Titelsuche (`CLIENT-ASSISTANCE-001`).
+- Personalfragebogen und Vorgangsnachweise nennen in PDF und Word Bezeichnungen statt interner Werte
+  und Zeitpunkte in Kanzleizeit (`PAYROLL-INTAKE-001`, `CLIENT-ASSISTANCE-001`).
+- **[Scope]** Eine versandte PDF-Vollmacht lässt sich nach einer Umklassierung ihres Dokuments
+  erneut versenden; der neue Link zeigt weiter die ursprünglich versandte Fassung
+  (`POA-SIGNING-SNAPSHOT-001`).
+- Fristengruppe: „Stoppen“ und „Stopp aufheben“ an einer einzelnen Frist übergeben wieder die
+  gewählte Frist.
+- Personalfragebogen: Die Dateiauswahl im Mandantenportal und im Gastzugang ist für Screenreader
+  beschriftet.
+- Terminplan: Beim Umschalten von Dauerfrist oder „Beraten“ verschwindet kein offener Steuertermin
+  mehr. Die Termine werden umdatiert; ist die neue Frist schon vorbei, stehen sie als überfällig im
+  Kalender und Kontrollbuch (Regel `TAX-DEADLINE-AUTOREQUEST-001`).
+- Terminplan: Eine abgeschaltete automatische Mandantenanforderung bleibt beim nächsten Speichern
+  abgeschaltet. Ohne Angabe gelten 10 Tage Versand und 3 Tage Vorwarnung statt 1 und 0.
+- Steuertermin-Gruppe: Jede Zeile nennt die eigene Fälligkeit, der Kopf bei abweichenden Terminen
+  den Zeitraum. Auf schmalen Bildschirmen lässt sich die Liste seitlich verschieben.
+- Anforderungen gelten für n8n und in den Auswertungen erst am Tag nach der Fälligkeit als
+  überfällig.
+- Nach der Anmeldung führt der Rücksprung wieder auf die aufgerufene Seite samt Filter und Suche,
+  auch wenn die Sitzung durch Abmelden an einem anderen Gerät beendet wurde.
+- Steuertermine: „Erledigt“ schließt einen Termin auch dann, wenn ihn der Tageslauf oder eine
+  geänderte Dauerfrist gerade bearbeitet. Bisher blieb er offen, obwohl Erfolg gemeldet wurde (Regel
+  `TAX-CONTROL-STATUS-001`).
+- Bescheide mit Bekanntgabe durch Datenabruf lassen sich wieder speichern. Unvollständige Angaben zu
+  Empfänger, Behörde, Belehrung, Bundesland und Zugang nennt die Maske jetzt vor dem Speichern
+  (Regeln `TAX-NOTICE-DATARETRIEVAL-001`, `TAX-NOTICE-APPEAL-001`).
+- Mandatsübergabe: Seite und Protokoll nennen alle offenen Bescheidfristen, auch Klagefristen, und
+  laufende Verfahren. Offene Vorbereitungen mit Bescheiden müssen einmal neu vorbereitet werden
+  (Regel `CLIENT-OFFBOARDING-001`).
+- **[Scope]** Mandatsübergabe: Ein Bestand über 200 Dokumente sperrt die Seite nicht mehr. Er wird
+  seitenweise angezeigt; die Grenze von 200 Fassungen gilt nur für die Auswahl (Regel
+  `CLIENT-OFFBOARDING-001`).
+- **[Scope]** Portal, Steuer: PDF-Links erscheinen nur für Dokumente, die im Portal abrufbar sind.
+  Beim Freigeben einer Erklärung nennt die Konsole, warum das PDF dort fehlt (Regel
+  `DOC-PORTAL-SHARING-001`).
+- Steuererklärungen und Anforderungsvorlagen: Beim Wechsel des Eintrags zeigt das Formular den
+  angeklickten Eintrag und überschreibt keinen anderen mehr.
+- Steuererklärungen: Der Saldo berücksichtigt eine erwartete Nachzahlung auch dann, wenn als
+  Erstattung 0 eingetragen ist.
+- **[Scope]** ZIP-Download: Lange Titel behalten ihre Dateiendung; bei gleichen Namen steht der
+  Zähler vor der Endung.
+- **[Scope]** Mandantenstruktur: Ein anonymisierter Mandant erscheint als „Anonymisierter Mandant“
+  statt die ganze Struktur zu sperren. Neue PDF- und GwG-Nachweise verlangen danach eine neue
+  Strukturversion (Regel `MANDATE-STRUCTURE-001`).
+- **[Scope]** Rechnungs-PDF: Reverse Charge und steuerfreie Umsätze sind mit Grund und USt-IdNr. des
+  Empfängers ausgewiesen, Leistungsdatum oder -zeitraum stehen wie in der XML; lange Betreffe werden
+  umgebrochen, der Summenblock bleibt zusammen (Regeln `INV-VAT-TOTALS-001`,
+  `INV-ARCHIVE-EINVOICE-001`).
+- **[Scope]** Korrekturbelege heißen in der PDF auch so, nennen die Originalrechnung und fordern
+  keine Zahlung mehr; in Portal, Auswertung, Rechnungsliste und Export stehen sie ohne Fälligkeit
+  und nicht als offene Rechnung. Nach abgebrochenem Entwurf ist ein erneuter Storno möglich (Regel
+  `INV-STORNO-REFERENCE-001`).
+- **[Scope]** StBVV-Übernahme: Prüfvermerk, interne Begründungen und technische Codes erscheinen
+  nicht mehr auf dem Beleg, Zahlen stehen mit Dezimalkomma, der Leistungszeitraum wird abgefragt.
+  Offene Entwürfe mit dem früher erzeugten Text stellt eine Migration um (Regel
+  `STBVV-CALCULATION-001`).
+- **[Scope]** Rechnungsmails erreichen auf jedem Weg die Rechnungsadresse und die Kontakte mit
+  Benachrichtigung, auch bei Storno und Fremdrechnung; fehlt jede Adresse, weist die Rechnung darauf
+  hin (Regel `MAIL-OUTBOX-001`).
+- **[Scope]** Die Rechnungsliste beginnt mit dem jüngsten Rechnungsdatum und blättert lückenlos.
+  CSV-Exporte geben Rechnungsdatum und Fälligkeit ohne Uhrzeit aus; „Erledigt am“ im
+  Fristenkontrollbuch und die Dateinamen folgen dem Berliner Kalendertag.
+- **[Scope]** Rechnungstypen mit festgeschriebenen Rechnungen werden beim Löschen mit Verweis auf
+  das Deaktivieren abgewiesen statt mit einem Datenbankfehler (Regel `INV-LIFECYCLE-FREEZE-001`).
+- BWA-Import: CSV-Dateien in Windows-1252 und Beträge mit nachgestelltem Minus werden richtig
+  gelesen. Fehlende Standardspalten, doppelte Positionen und UTF-16-Dateien nennt der Import
+  ausdrücklich (Regel `BWA-IMPORT-MAPPING-001`).
+- BWA-Übersicht: Als aktuell gilt der Zeitraum mit dem jüngsten Ende, verglichen wird mit demselben
+  Zeitraum des Vorjahres. Teiljahre verdrängen volle Jahre nicht mehr aus der Jahresübersicht (Regel
+  `BWA-PROJECTION-001`).
+- ELSTER-Kontoabfrage: Die Historie zeigt je Abfrage die gespeicherte Antwort, das Nutzdatenticket
+  oder den Fehlertext zum Aufklappen; mehr als 25 Abfragen verteilen sich auf Seiten.
+- Umlaute: Textdateien in Windows-1252 erscheinen in Subsumtion und Dokumentvorschau richtig,
+  RSS-Feeds im angegebenen Zeichensatz (Regel `RISK-AI-SUGGESTION-001`).
+- BWA und Stundenabrechnung: Prozentwerte, Stunden und Stundensätze stehen in deutscher
+  Schreibweise, auch im Rechnungstext (Regel `INV-TIME-ENTRY-CLAIM-001`).
+- **[Scope]** Beträge in deutscher Schreibweise: „1.500“ und „2.500,00“ kommen in Rechnungen,
+  Stundenabrechnung, Bescheiden, Steuererklärungen, Gebührenrechner, BWA-Planung, eigenen Feldern
+  und Portalformularen richtig an; Mehrdeutiges wird abgewiesen (Regeln `INV-VAT-TOTALS-001`,
+  `STBVV-CALCULATION-001`, `BWA-PROJECTION-001`).
+- Tax-CMS: „1,234.56“ und „12,345.00“ werden als Formatfehler gemeldet statt als 1,23 oder 12,35
+  gespeichert; Kanzlei, Portal und Ländererfassung lesen Beträge mit einem Parser (Regel
+  `TCMS-DIENST-001`).
+- Formularvorlagen prüfen Minimum und Maximum beim Speichern und vor jeder Zuweisung; Geldbeträge ab
+  etwa einer Million werden im Portalformular nicht mehr abgewiesen (Regeln
+  `FORM-SCHEMA-SNAPSHOT-001`, `YEAR-END-CAMPAIGN-001`).
+- Eigene Mandantenfelder: Optionen eines Auswahlfelds lassen sich zeilenweise eingeben. Eine
+  unlesbare Zahl wird gemeldet statt den gespeicherten Wert zu leeren, und unberührte Zahlen bleiben
+  beim Speichern unverändert.
+- **[Scope]** Stundenabrechnung: Ein leerer Stundensatz wird abgewiesen statt als 0 Euro zu gelten
+  (Regel `INV-VAT-TOTALS-001`).
+- BWA-Import: „1234.56“ wird als 1.234,56 gelesen statt als 123.456. Nicht sicher lesbare Beträge
+  wie „1,234.56“ fehlen und stehen in der Warnung (Regel `BWA-IMPORT-MAPPING-001`).
+- Formularantworten, Cockpit und Gebührenrechner zeigen Zahlen mit Dezimalkomma; das Cockpit rundet
+  eigene Zahlenfelder nicht mehr auf drei Nachkommastellen.
+- **[Scope]** Jede Dokumentversion trägt ihren eigenen Dateityp; Download, Vorschau und Export
+  liefern eine PDF nicht mehr als Word-Datei aus. Der Job `document-version-mime-backfill` trägt den
+  Bestand nach (Regel `DOC-VERSION-IMMUTABILITY-001`).
+- **[Scope]** Heruntergeladene Office-, CSV-, ZIP- und TIFF-Dateien behalten ihre Endung, auch bei
+  langen Titeln. Eine neue Fassung in einem anderen Format passt die Endung im Titel an (Regel
+  `DOC-VERSION-IMMUTABILITY-001`).
+- **[Scope]** DATEV-Belegexport ohne Belege aus dem Papierkorb; `manifest.txt` nennt ausgelassene
+  Belege. Zeitraum und Dateiname folgen dem deutschen Kalendertag, Beträge haben zwei
+  Nachkommastellen (Regel `DOC-VERSION-IMMUTABILITY-001`).
+- **[Scope]** Gleichzeitiges Verschieben oder Löschen von Ordnern erzeugt keine Schleifen und keine
+  verlorenen Ordner mehr.
+- Zwei gleichzeitige Timer-Starts derselben Person ergeben nur noch einen laufenden Zeiteintrag.
+- XLSX-Dateien mit Buchhaltungsformat oder dem Datumssystem 1904 (Excel für Mac) werden im
+  BWA-Import und in der Vorschau richtig gelesen, Uhrzeiten erscheinen als Uhrzeit (Regel
+  `BWA-IMPORT-MAPPING-001`).
+- Die Dokumentvorschau zeigt Textdateien, sehr lange gekürzt; das Vorschau-Auge erscheint nur bei
+  darstellbaren Formaten.
+- Wissensdatenbank: Der Editor behält Tabellen, Aufgabenlisten und Fußnoten. Tabellen und Aufgaben
+  lassen sich direkt bearbeiten; Texte, die die Inline-Ansicht nicht verlustfrei wiedergibt, bleiben
+  im Quelltext.
+- Wissensdatenbank: Im Quelltext eingefügte Anhänge landen auch bei bereits gespeicherten Artikeln
+  an der Schreibmarke.
+- Markdown-Anzeige: Sonderzeichen, harte Umbrüche, Unterlisten, kombinierte Auszeichnung und
+  mehrteilige Zitate erscheinen richtig, auch in Vollmachten, Rechercheergebnissen und der
+  Dokumentvorschau.
+- Ein gelöschter Leitfaden blockiert keine Workflows, Vorlagen und Anforderungen mehr. Der
+  Löschdialog nennt die Verwendungen und den Verbleib der Anhänge, das Löschen entfernt die
+  Verknüpfungen (KNOWLEDGE-CONTEXT-001).
+- Workflow-Vorlagen mit Leitfäden lassen sich auch speichern, wenn das Kontextwissen abgeschaltet
+  ist (KNOWLEDGE-CONTEXT-001).
+- Wissensartikel mit gleichem Titel lassen sich anlegen, und „Standard wiederherstellen“ ergänzt
+  fehlende RSS-Feeds auch neben vorhandenen.
+- Gleichzeitig bearbeitete Wissensartikel überschreiben sich nicht mehr unbemerkt, und das Lesen
+  ändert das Bearbeitungsdatum nicht.
+- Quantenlos: Ziehungen mit Mandantentreffer legen die Review-Aufgabe wieder an. Aufträge, die
+  deshalb offen geblieben sind, lassen sich fortsetzen (`TCMS-SAMPLE-PROOF-001`).
+- **[Scope]** Subsumtion: Bloßes Öffnen erzeugt keinen Eintrag „Formatierung geändert“ mehr im
+  Audit-Protokoll.
+- Subsumtion: Eine begonnene Bewertung oder neue Markierung bleibt erhalten, wenn im Text geklickt
+  oder etwas ausgewählt wird.
+- Subsumtion: Die gewählte Farbe eigener Markierungen erscheint in Text, Liste und Berichten; große
+  Teilauswahlen lassen sich exportieren. Vor dem Update geöffnete Seiten vor dem nächsten Export neu
+  laden.
+- Subsumtion: „Neu analysieren“ und KI-Vertiefung berücksichtigen die persönliche Kuratierung des
+  Katalogs wie die erste Analyse.
+- Word-Import der Subsumtion: Zeichenreferenzen bleiben wie geschrieben; ungültige Referenzen und
+  NUL-Zeichen verhindern die Übernahme nicht mehr.
+- Rechercheergebnisse nimmt die Konsole nur noch von Zuständigen oder Personen mit Schreibrecht an.
+  Erledigte Aufträge und archivierte Subsumtionen werden mit Hinweis abgelehnt
+  (`RISK-ARCHIVE-SNAPSHOT-001`).
+- Wiedervorlagen aus Subsumtion und Quantenlos sowie Exportdateinamen tragen kurz nach Mitternacht
+  den Berliner Kalendertag statt des Vortags.
+- Workflow-Schritte „Anforderung“ und „Formular“ benachrichtigen den Mandanten per E-Mail wie eine
+  manuell angelegte Anforderung. E-Mail-Schritte geben Fettdruck, Listen und Links der Vorlage
+  richtig aus (Regeln `MAIL-OUTBOX-001`, `WORKFLOW-LIFECYCLE-001`).
+- Gelöschte, deaktivierte oder leere Vorlagen führen nicht mehr zu leeren E-Mails, Anforderungen und
+  Formularen; der Vorgang bleibt offen und nennt den Grund. Verwendete Vorlagen lassen sich nur noch
+  deaktivieren (Regeln `WORKFLOW-LIFECYCLE-001`, `FORM-SCHEMA-SNAPSHOT-001`).
+- E-Mail-Schritte mit unklarem Versandausgang senden nicht mehr beim nächsten Klick doppelt. Der
+  Schritt nennt die betroffenen Adressen, ein erneuter Versand braucht eine Bestätigung (Regel
+  `MAIL-OUTBOX-001`).
+- Fälligkeiten von Workflow-Schritten: Eintippen speichert erst das fertige Datum, Fristen beginnen
+  am Berliner Kalendertag, und heute Fälliges gilt nicht mehr als überfällig, auch bei
+  DSGVO-Anfragen (Regeln `WORKFLOW-LIFECYCLE-001`, `DSGVO-REQUEST-DEADLINE-001`).
+- Workflow-Übersicht zählt alle laufenden Vorgänge und blättert, die Detailseite unterscheidet
+  pausiert, abgebrochen und abgeschlossen. Neue Schritte erhalten ohne Auswahl die anlegende Person,
+  Übergaben sind sofort sichtbar (Regel `WORKFLOW-LIFECYCLE-001`).
+- Tickets mit deaktivierter zuständiger Person lassen sich wieder umverteilen und klonen; das
+  Formular nennt nicht mehr wählbare Personen als Hinweis (Regel `REMINDER-TICKET-001`).
+- **[Scope]** Formulare lassen sich nur im eingereichten und angezeigten Stand als geprüft
+  markieren, jede Prüfung steht im Audit-Log. Vorlagen mit Jahresabschluss-Kampagne nennen beim
+  Löschen den tatsächlichen Grund (Regel `FORM-SCHEMA-SNAPSHOT-001`).
+- Ausweise gelten in der GwG-Ansicht und in der Selbstauskunft am Ablauftag nicht mehr als
+  abgelaufen (Regel `GWG-REVERIFICATION-VALIDITY-001`).
+- n8n-Vorlagen „Erinnerung an offene Anforderungen“ und „Ablaufende GwG-Prüfungen“: Betreff und Text
+  werden ausgewertet und als Textmail gesendet. Importierte Exemplare erscheinen als veraltet.
+- Workflow-Schritte mit n8n-Event: Ein ohne Route angestoßener Schritt lässt sich nach dem Anlegen
+  oder Aktivieren der Route erneut anstoßen. Events an Aufgaben und Dokument-Schritten gehen mit dem
+  Abhaken hinaus, je Schritt höchstens einmal. Abschluss und Protokoll nennen die Person, die erneut
+  anstößt (Regel `WORKFLOW-LIFECYCLE-001`).
+- n8n-Routen: Eine Änderung bricht nur die wartenden Zustellungen ab, die ihr Ziel verlieren, und
+  nennt deren Zahl. Ereignisse ohne Ziel lassen sich über „Jetzt zuordnen“ nachholen.
+- n8n-Test über die Test-URL: Das Ergebnis wird nur angezeigt; Prüfstatus und Betriebsalarm der
+  Produktionsroute bleiben unverändert.
+- n8n-Zustellungen: „Erneut versuchen“ und „Jetzt zuordnen“ antworten auch ohne Redis. Der Abgleich
+  plant Zustellungen neu ein, deren früherer Job bereits beendet ist.
+- **[Scope]** Einstellungen: n8n-Routen und -Verbindung, Kanzlei-Stammdaten, Erscheinungsbild,
+  Briefkopf, rechtliche Links, SMTP-Zugang und Datenschutzangaben überschreiben keine inzwischen
+  gespeicherte Änderung einer anderen Sitzung mehr (Regel `AUDIT-HASH-CHAIN-001`).
+- **[Scope]** n8n-Rückkanal: Eine Token-Rotation aktualisiert das angelegte Credential in n8n.
+  Gelingt das nicht, warnt der spätere Import vor dem veralteten Token.
+- n8n-Rückrufe: Steuerzeichen und beim Kürzen zerteilte Emojis in Mailantworten und
+  Rechercheergebnissen werden entfernt und lassen das Speichern nicht mehr scheitern. Eine Antwort
+  ohne Text beantwortet keine Anforderung.
+- Postfachabruf (Regel `MAIL-INBOX-001`): Eine unlesbare, beschädigte oder nicht ausgelieferte
+  Nachricht hält den Abruf nicht mehr an, eine abreißende Verbindung beendet nicht mehr den Worker.
+  Rückstände werden in einem Lauf abgebaut statt zehn Mails je fünf Minuten.
+- Eingangskorb zeigt reine HTML-Mails als Text und kennzeichnet gekürzte oder nicht darstellbare
+  Inhalte (Regel `MAIL-INBOX-001`; Migration `20261222108000_inbound_message_body_truncated`).
+- Eine abgelehnte Postfachanmeldung pausiert den Abruf nach einem Versuch, statt alle fünf Minuten
+  eine Kontosperre zu riskieren. Zugangsdaten lassen sich ersetzen, ohne das Postfach neu anzulegen
+  (Regel `MAIL-INBOX-001`).
+- Mandanten-E-Mails und automatische Steuertermin-Anforderungen werden wiederholt, wenn keine
+  Verbindung zum Mailserver zustande kam oder sein Zertifikat abgelehnt wurde. Ein Abbruch danach
+  bleibt „unklar“ (Regeln `MAIL-OUTBOX-001`, `TAX-DEADLINE-AUTOREQUEST-001`, ungeprüfte Entwürfe).
+- Nach einem Schlüsselwechsel nicht lesbare SMTP- und n8n-Geheimnisse werden als solche angezeigt
+  und beim Speichern anderer Felder nicht mehr gelöscht (Regel `AUDIT-HASH-CHAIN-001`).
+- **[Scope]** Tax-CMS: Dokumente werden wieder frei, wenn der Nachweis entfernt oder das Ereignis
+  verworfen ist und nur die Antwort des Dienstes verloren ging. Alle Datei-Abrufe melden einen
+  gestörten Objektspeicher als 503 mit festem Text (Regel `TCMS-NACHWEIS-001`).
+- Tax-CMS: Meldungen nennen Teilerfolge (gespeichert, aber nicht übermittelt; Ergebnis je Datei),
+  und die Seite zeigt den neuen Stand. Eine 5xx-Antwort auf einen Schreibzugriff gilt als offener
+  Ausgang und rät nicht mehr zum Wiederholen (Regel `TCMS-DIENST-001`).
+- Tax-CMS: Zuständigkeiten, § 153-Würdigung und Meldungen beziehen sich nach dem Wechsel des Objekts
+  oder nach dem Speichern auf den angezeigten Stand.
+- Mandantenportal: Eine bereits angenommene Ereignismeldung legt beim erneuten Absenden keine zweite
+  Anlage an, sondern nennt die vorhandene Vorgangsnummer (Regel `TCMS-NACHWEIS-001`).
+- **[Scope]** Tax-CMS-Audit: Eine nicht abgeschlossene Prüfung der Hashkette lässt sich an der
+  erreichten Stelle fortsetzen und erreicht so auch bei vielen Einträgen das Ende.
+- Formulare: Mehrzeilige Texte an der Höchstlänge werden nicht mehr abgewiesen, weil Zeilenumbrüche
+  doppelt zählten. Das Tax-CMS kürzt lange Kommentare nicht mehr ohne Hinweis (Regel
+  `TCMS-DIENST-001`).
+- Kalender: Ein veralteter Termindialog setzt eine zwischenzeitliche Verschiebung nicht mehr zurück
+  und versendet keine Mail mit der alten Zeit (MAIL-OUTBOX-001).
+- Ansprechpartner: Akte und Onboarding zeigen, ob der Login-Link versendet wurde. Eine erneute
+  Einladung löscht Telefon und Rolle nicht mehr und fragt vor Änderungen am vorhandenen Kontakt
+  nach.
+- Eigene Mandantenfelder: Unzulässige Eingaben werden mit Feldname abgelehnt statt geleert.
+  Bisherige Auswahlwerte bleiben erhalten, wenn die Option entfällt. Gleichzeitige Änderungen am
+  selben Feld werden gemeldet statt überschrieben; Auswahlfelder zeigen ihre Bezeichnung.
+- Mandanten-Cockpit: Entfernte Blöcke bleiben nach dem Speichern entfernt; das Layout fällt nicht
+  mehr auf den Standard zurück und ersetzt keine zwischenzeitliche Änderung einer anderen Person.
+- GwG-Stammdaten: Unverändertes Speichern ohne Land oder mit klein geschriebenem Ländercode löst
+  keine neue Prüfung mehr aus (GWG-REVERIFICATION-VALIDITY-001).
+- **[Scope]** Fakturierung: Ländercodes stehen in Stammdaten und E-Rechnung einheitlich in
+  Großbuchstaben (INV-ARCHIVE-EINVOICE-001).
+- Mandatsstruktur, Steuerdaten und Mandantenhilfe: „Gespeichert.“ bleibt nach dem Neuladen sichtbar.
+- **[Scope]** DSGVO-Kontaktexport: Telefonnotizen und Übergabehinweise werden zeichengenau
+  zugeordnet; „_“ und „%“ in Name oder E-Mail ziehen keine Einträge anderer Personen mehr heran
+  (DSGVO-CONTACT-EXPORT-001).
+- GwG-Selbstauskunft: Deutsche Postleitzahlen müssen fünf Ziffern haben. Personenordner werden auch
+  bei Sonderzeichen im Namen richtig zugeordnet (GWG-SELF-ONBOARDING-001).
+- **[Scope]** Fakturierung: Der Jahresumsatz der Auswertungen beginnt am 1. Januar Berliner Zeit und
+  zählt keine Entwürfe mehr (INV-STORNO-REFERENCE-001).
+- Auswertungen: Die Antwortrate bezieht sich auf die letzten 90 Tage und lässt abgebrochene
+  Anforderungen aus.
+- Listen: Nach „Zurücksetzen“ zeigen Auswahlfelder und Häkchen den tatsächlichen Filter. Beim
+  Wechsel von Seite oder Filter entfällt die Auswahl zum gesammelten Schließen von Anforderungen;
+  was sich nicht schließen ließ, bleibt mit Begründung sichtbar.
+- Suche: `%`, `_` und der umgekehrte Schrägstrich gelten in allen Suchfeldern wörtlich
+  (ACCESS-SEARCH-SCOPE-001).
+- Seiten mit einer ungültigen Kennung oder einem unbrauchbaren Suchbegriff in der Adresse zeigen
+  „nicht gefunden“ oder die Liste statt der Fehlerseite. Mandanten-Assistenten melden ein beendetes
+  Mandat.
+- GwG-Kontrollliste, Jahresendkampagne und Steuererklärung verwenden an Tagesgrenzen den Berliner
+  Kalendertag (GWG-CONTROL-EXPORT-001, YEAR-END-CAMPAIGN-001).
+- Formulare behalten nach einer Fehlermeldung alle Eingaben, auch Auswahlfelder und Kästchen. Ein
+  abgewählter Login-Link wird beim zweiten Versuch nicht mehr mitgesendet.
+- GwG-Angaben: PEP-Status, Ausweistyp, identifizierte Person und Einladung springen nach einer
+  abgelehnten Speicherung nicht mehr auf andere Werte (GWG-SCREENING-001,
+  GWG-IDENTIFICATION-EVIDENCE-001).
+- Rechtsform, Priorität und Status einer Datenschutzanfrage zeigen nach dem Speichern den
+  gespeicherten Wert; ein weiteres Speichern setzt sie nicht mehr zurück.
+- Bricht beim Speichern die Verbindung ab, bleibt die Seite mit allen Eingaben stehen und weist
+  darauf hin, dass die Bestätigung des Servers fehlt.
+- **[Scope]** Abgelehnte Änderungen an Rollen, Kontostatus und Tätigkeitsbereichen werden in der
+  Benutzerverwaltung angezeigt und sehen nicht mehr wie gespeichert aus. Gleiches gilt für weitere
+  Listen und Schaltflächen.
+- Ereignis-Triage: „Verwerfen“ einer Folge legt die übrigen angekreuzten Folgen nicht mehr mit an
+  (TCMS-DIENST-001).
+- Mandanten-Onboarding: Telefon und Rolle eines vorhandenen Ansprechpartners sind vorbelegt und
+  gehen beim erneuten Speichern nicht mehr verloren.
+- **[Scope]** Empfangsbestätigung eines Dokuments: Lehnt der Server sie ab oder bleibt seine Antwort
+  aus, steht der Grund an der Schaltfläche; bisher sprang sie ohne Meldung zurück oder die
+  Fehlerseite erschien.
+- Mandatsübergabe: Ändert sich der gespeicherte Prüfstand, muss die Bestätigung des Abschlusses
+  erneut gesetzt werden (CLIENT-OFFBOARDING-001).
+- **[Scope]** Hinweise an andere Personen der Kanzlei werden zugestellt. Bisher brach die auslösende
+  Aktion ab, etwa Zuweisung einer Wiedervorlage, Weiterleitung einer Telefonnotiz, Urlaubsantrag
+  oder GwG-Übergabe. Erledigte Vorgänge schließen jetzt die Hinweise aller Beteiligten
+  (`ACCESS-NOTIFICATION-RECIPIENT-001`).
+- **[Scope]** Vollmachten mit ausgewähltem Ansprechpartner lassen sich wieder unterschreiben; der
+  Hinweis an die Kanzlei wies zuvor die ganze Unterschrift ab (`POA-SIGNING-CONFIRMATION-001`,
+  `POA-LIFECYCLE-001`).
+- Die Unterschriftsseite meldet einen nicht versendeten Bestätigungscode, statt den Versand zu
+  behaupten. Ein sicher gescheiterter Versand verbraucht keine der zehn Codeausgaben je Link
+  (`POA-SIGNING-CONFIRMATION-001`).
+- Hintergrundläufe über alle Kanzleien: Ein Fehler bei einer Kanzlei oder einem Vorgang hält die
+  übrigen nicht mehr auf. Der Lauf endet danach als Fehler, wird wiederholt und nennt Anzahl und
+  Ursache unter „System → Jobs“; Hinweise und Mails entstehen dabei nicht doppelt.
+- **[Scope]** Audit-Archivierung: Eine gescheiterte Kanzlei hält weder die Archivierung der übrigen
+  noch den Rückstandsalarm auf (Regel `AUDIT-ARCHIVE-001`).
+- **[Scope]** Tagessiegel, Audit-Prüflauf und Restore-Drill enden bei einem Abbruch als Fehler und
+  werden wiederholt; der Hinweis an die Kanzlei folgt erst nach dem letzten Versuch. Ein echter
+  Befund wird sofort gemeldet und nicht durch einen späteren Abbruch ersetzt
+  (`AUDIT-RFC3161-ANCHOR-001`, `AUDIT-VERIFY-ALERT-001`, `BACKUP-DRILL-INTEGRITY-001`).
+- **[Scope]** Zeitanker: Lässt sich der Name der Zeitstempelstelle nicht auflösen, erscheint die
+  Verzögerung mit Ursache, und der nächste Versuch wartet, statt alle zwei Sekunden zu laufen (Regel
+  `AUDIT-RFC3161-ANCHOR-001`).
+- GwG-Ablauf: Der Hinweis auf eine abgelaufene Prüfung und den gesperrten Mandanten geht nach einem
+  Abbruch nicht mehr verloren (Regel `GWG-REVERIFICATION-VALIDITY-001`).
+- Mandanten-E-Mails: Hängengebliebene oder gescheiterte Aufträge halten den Versand der übrigen
+  nicht mehr an. Gibt es den Vorgang nicht mehr, steht der Hinweis am Mandanten (Regel
+  `MAIL-OUTBOX-001`).
+- DSGVO-Export: Ein fertig gespeichertes Paket bleibt erhalten, wenn nur die Bestätigung der
+  Datenbank verloren geht (Regel `DSGVO-CONTACT-EXPORT-001`).
+- Steuernachrichten: Ein Eintrag mit unzulässigen Zeichen verhindert das Speichern der übrigen nicht
+  mehr. „Aktualisiert“ zeigt den letzten Abruf mit mindestens einem erreichbaren Feed; der manuelle
+  Abruf speichert wie der tägliche gebündelt.
+- n8n-Verbindungstest: Ein NUL-Zeichen in der Fehlerantwort eines Ziels beendet die Prüfung der
+  folgenden Verbindungen nicht mehr.
+- BWA-Import: Unzulässige Zeichen in einer XLSX-Datei lassen den Import nicht mehr scheitern (Regel
+  `BWA-IMPORT-MAPPING-001`).
+- **[Scope]** Prüfseite für externe Prüfer und Restore-Drill rechnen die Audit-Kette in Abschnitten
+  ab Genesis nach und scheitern bei vielen Zeitankern nicht mehr am Zeitlimit einer Transaktion
+  (`AUDIT-VERIFY-ALERT-001`, `BACKUP-DRILL-INTEGRITY-001`). Die Prüfseite zeigt den Fortschritt.
+- **[Scope]** Zeitstempel mit Zertifikatsbindung über SHA-384 oder SHA-512 werden anerkannt; falsch
+  deklarierte oder unbekannte Hashverfahren werden abgelehnt (`AUDIT-RFC3161-ANCHOR-001`).
+- Verfahrensdokumentation nennt die genutzte Zeitstempelstelle ohne Zugangsdaten, alle
+  eingeschalteten Module samt Betriebsmodi und warnt nach einer fehlgeschlagenen, nicht
+  abgeschlossenen oder über 26 Stunden ausgebliebenen Sicherung; die letzte erfolgreiche steht
+  getrennt daneben (`GOBD-VERFAHRENSDOKU-001`).
+- **[Scope]** Audit-Archiv zeigt die Summen über alle Segmente statt nur der letzten 50 und zählt
+  offene Einträge, statt sie aus IDs zu errechnen (`AUDIT-ARCHIVE-001`).
+- **[Scope]** `GET /api/health/detail` meldet auch den Rückstand und Alarm der
+  Object-Lock-Verlängerung gebundener GwG-Belege (`GWG-RETENTION-DESTRUCTION-001`).
+- **[Scope]** Ein Siegel mit künftigem Datum hält die tägliche Versiegelung nicht mehr an
+  (`AUDIT-RFC3161-ANCHOR-001`).
+- **[Scope]** TSA-Einstellung nennt die genutzte Stelle und wählt keinen Anbieter vor, wenn die
+  Vorgabe der Betriebsumgebung gilt; Speichern ohne Änderung wechselt die Stelle nicht mehr. Die
+  Integrationsseite zeigt die Adresse ohne Zugangsdaten (`AUDIT-RFC3161-ANCHOR-001`).
+- **[Scope]** `./taxtronik restore` startet wieder: Der Aufruf übergab ein `--`, das der Parser
+  abwies. Ein Test fährt den echten Aufruf jetzt bis in die Restore-CLI.
+- **[Scope]** Restore: Ein Backup von vor einem Update lässt sich auf ein neueres Schema
+  zurückspielen. Eine gefüllte Zieldatenbank wird erst nach bestandener Abnahme ersetzt; der
+  bisherige Stand bleibt als gesperrte Datenbank erhalten, bis er gelöscht wird
+  (`ACCESS-TENANT-RLS-001`).
+- **[Scope]** Produktionsrestore: Fehlende Bestätigung, falscher Pfad, unbrauchbarer Dump und
+  fehlender Release-Vertrag fallen auf, bevor Dienste stoppen und die Startsperre gesetzt wird.
+  `--confirm-overwrite` ist immer Pflicht; relative Pfade gelten ab dem aktuellen Verzeichnis.
+- **[Scope]** Restore: Eine gefüllte Produktivdatenbank ersetzt nur noch `--production-target`,
+  nicht mehr `--target-url` bei laufenden Diensten. Scheitert der Restore, bleibt der Vermerk über
+  eine abgebrochene Migration erhalten.
+- **[Scope]** Sicherung: Der S3-Vorabtest läuft aus jedem Verzeichnis und mit dem kurzen PATH von
+  cron. SeaweedFS wird nur noch bei abgewiesenen Zugangsdaten oder fehlendem Bucket neu geladen.
+- `./taxtronik up`, `restart` und die übrigen Compose-Kurzbefehle übernehmen Werte aus der `.env`
+  wie `deploy`; Passwörter mit `$` oder ` #` werden nicht mehr gekürzt.
+- **[Scope]** `./taxtronik tcms restore` spielt den Dump in eine neue Datenbank ein, migriert und
+  prüft ihn dort und tauscht erst dann. Fehler und Abbrüche vorher lassen den bisherigen Stand
+  unverändert; eine fehlende oder beschädigte Datenbank verhindert die Wiederherstellung nicht mehr,
+  und eine volle Platte gilt nicht als Schaden.
+- **[Scope]** TCMS-Sicherung: Der lokale Dump entsteht auch ohne erreichbaren Bucket, und die
+  Rotation läuft nach gescheitertem Dump oder Upload weiter. Nicht hochgeladene Dumps sind
+  gekennzeichnet, erscheinen in `doctor` und werden nachgeladen.
+- **[Scope]** Externes Tax-CMS: `deploy` und `update` legen kein neues Schlüsselpaar mehr an,
+  sondern nennen den fehlenden Wert. Ein neues Paar entsteht nur beim Einrichten, mit Warnung, wenn
+  ein gültiger Schlüssel ersetzt wird.
+- **[Scope]** `./taxtronik backup-full`: Wird ein verwaltetes Tax-CMS oder fibu danach nicht gesund,
+  startet die Konsole trotzdem. Der Lauf endet mit Fehler, nennt jeden fehlenden Dienst mit dem
+  Befehl zum Nachholen und lädt die versiegelte Sicherung weiterhin offsite hoch. Eine getrennte
+  SSH-Verbindung oder wiederholtes Strg-C bricht den Wiederanlauf nicht mehr ab.
+- **[Scope]** `./taxtronik backup-full` verweigert bei offenem Tax-CMS-Restore oder unbrauchbarer
+  TCMS-Datenbank, bevor es Dienste stoppt. Das Archiv enthält den Sicherungsstempel des Tax-CMS und
+  den Stand einer laufenden Token- oder Schlüsselrotation; damit beginnt `deploy` auf einem neuen
+  Host nicht mit einer leeren Datenbank, und die Rotation lässt sich fortsetzen.
+- Verwaltetes Tax-CMS: Nach `./taxtronik compose --profile tcms restart` läuft der Migrationsschritt
+  erst, wenn die Datenbank bereit ist. `doctor` nennt zu einem gescheiterten Migrationsschritt den
+  nächsten Befehl.
+- Gescheiterter Rollback: Tax-CMS und fibu kehren unabhängig voneinander auf den letzten guten Stand
+  zurück, auch nach getrennter Verbindung oder wiederholtem Strg-C; der ursprüngliche Exit-Code
+  bleibt erhalten.
+- Verwaltetes Traefik: Uploads dürfen bis zu 300 Sekunden dauern (vorher 60). Sechs große Uploads
+  laufen gleichzeitig, weitere erhalten 429 statt eines Serverfehlers.
+- **[Scope]** `AUDIT_ARCHIVE_MIN_AGE_DAYS`, `AUDIT_ARCHIVE_BATCH` und `AUDIT_ARCHIVE_MODE` erreichen
+  den Worker im Compose-Betrieb und werden beim Start geprüft; die Archivseite nennt das
+  eingestellte Mindestalter (Regel `AUDIT-ARCHIVE-001`, ungeprüfter Entwurf).
+- **[Scope]** Die Bereitschaftsprüfung vor dem Deploy schlägt fehl, wenn der Object-Store das
+  Löschen ablehnt, und nennt das liegengebliebene Testobjekt.
+- `deploy`, `update` und `rollback` starten den n8n-Task-Runner mit. Bisher blieb er aus, und
+  Workflows mit Code-Knoten hingen.
+- Lehnt der Server einen Upload wegen zu vieler gleichzeitiger Uploads ab, bitten die
+  Dokumentformulare in Kanzlei und Portal um einen neuen Versuch.
+- Erinnerungen an Einspruchs- und Klagefristen: Fällt der Tageslauf an einem Vorlauftag aus, holt
+  der nächste Lauf die Stufe nach, je Stufe einmal und nicht mehr nach Fristablauf (Regel
+  `TAX-NOTICE-APPEAL-001`).
+- Rückfragen zu einem Bescheid benachrichtigen Mandanten jetzt per E-Mail wie jede andere
+  Anforderung (Regeln `TAX-NOTICE-DECISION-001`, `MAIL-OUTBOX-001`).
+- **[Scope]** Kanzleiweite Hinweise: „Gelesen“ gilt je Person. Eine Warnung zum gescheiterten
+  Mailversand bleibt für alle anderen offen, bis eine spätere Mail zum Vorgang angenommen oder
+  verworfen ist (Regel `ACCESS-NOTIFICATION-RECIPIENT-001`).
+- Pausierte Workflows laufen auch dann rechtzeitig weiter, wenn viele andere dauerhaft scheitern
+  (Regel `WORKFLOW-LIFECYCLE-001`).
+- Entwicklung unter Windows: `pnpm lint` meldet übernommene Pakete nicht mehr wegen ihrer
+  Zeilenenden, und DB-Testläufe warnen vor einer Node-Fassung, die beim Verbindungsaufbau abstürzt.
+- **[Scope]** Eingereichte Formulare mit Dateien der Schutzstufe Ohne lassen sich zurückgeben und
+  aus dem Verlauf laden. Dasselbe gilt für Dokumente zur Bescheid-Rückmeldung und die Vernichtung
+  älterer ungeschützter GwG-Fassungen (Regeln `YEAR-END-CAMPAIGN-001`, `TAX-NOTICE-DECISION-001`,
+  `GWG-RETENTION-DESTRUCTION-001`).
+- Vorlagen, Formulare, Steuertermine, BWA-Planungen, Benutzerrechte, Zuständige,
+  Tax-CMS-Beschreibungen und -Würdigungen sowie die Formatierung eines Sachverhalts überschreiben
+  keine zwischenzeitlichen Änderungen mehr. Die eigene Eingabe bleibt mit einem Hinweis stehen.
+- Portal: Haben zwei Kontakte eines Mandanten dasselbe Formular offen, überschreibt keiner die
+  Angaben des anderen. Der zweite erhält beim Speichern und Absenden einen Hinweis (Regel
+  `FORM-SCHEMA-SNAPSHOT-001`).
+- **[Scope]** Ist der Objektspeicher nicht erreichbar, melden Downloads, Vorschau, DSGVO-Auskunft,
+  Umklassifizierung und die Übernahme von Dateien das verständlich und bitten um einen neuen
+  Versuch, statt mit einem allgemeinen Fehler zu enden.
+- **[Scope]** Postfach: Scheitert die Übernahme eines Anhangs, nennt die Meldung den Grund. Eine
+  unterbrochene Übernahme lässt sich mit derselben Auswahl fortsetzen.
+- Tax-CMS: Unzulässige Eingaben einer Durchführung nennen das betroffene Feld, in der Kanzlei und im
+  Portal (Regel `TCMS-DIENST-001`).
+- Wissensartikel zeigen Symbol und Bild eines Anhangs nach der neuesten Fassung.
+- **[Scope]** Mandatsübergaben mit bis zu 200 Dokumentfassungen speichern und archivieren zügig,
+  auch direkt nach einem großen Import oder einer Wiederherstellung. Die Datenbank prüft die Auswahl
+  gebündelt (Regel `CLIENT-OFFBOARDING-001`).
+- **[Scope]** Ein abgewählter E-Mail-Text eines Rechnungstyps bleibt auch nach einem Rückfall auf
+  die vorige Version abgewählt.
+- **[Scope]** Sanktionsprüfung, StBVV-Berechnungen, Postfachabruf, DSGVO-Export und
+  VdB-Nachweisverlauf zeigen Zeitpunkte in Berliner Zeit. Bisher galt die Zone des Servers, am
+  späten Abend erschien der Vortag (VDB-PREPARATION-001).
+- **[Scope]** ZIP-Exporte (Sammel-Download, DATEV-Belegexport, Lohnexport, Übergabepakete) tragen in
+  den Einträgen die Berliner Zeit. Bisher galt die Zone des Servers, am späten Abend erschien der
+  Vortag. Die Dateiinhalte bleiben unverändert (DOC-VERSION-IMMUTABILITY-001).
 - CI: „Unit Tests (ohne DB)“ hat 25 statt 15 und „Upgrade-Pfad“ 35 statt 20 Minuten. Grün
   brauchten sie am 19. Dezember 2026 schon 13,2 bis 14,9 bzw. 18,9 bis 20,0 Minuten (Läufe 2336,
   2339, 2342); Lauf 2342 brach in den Unit-Tests am Limit ab.
@@ -2679,6 +3313,83 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Sicherheit
 
+- **[Scope]** Anmeldung bei erschöpftem Passwortkontingent: Bestehende und unbekannte Konten
+  durchlaufen denselben Hashvergleich und sind an der Antwortzeit nicht zu unterscheiden.
+- **[Scope]** Rücksprungziele nach der Anmeldung prüft eine gemeinsame Funktion für Kanzlei und
+  Portal. Der Entwicklungsserver schreibt keine Argumente von Server Actions mehr ins Protokoll.
+- **[Scope]** Beim Abmelden und bei der Anmeldung eines anderen Portalkontakts fallen angefangene
+  Belege und andere Eingaben aus dem Browser weg. Anzeigeeinstellungen, „Zuletzt“ und gespeicherte
+  Ansichten bleiben (ACCESS-TENANT-RLS-001, ACCESS-SEARCH-SCOPE-001).
+- **[Scope]** Mandantenportal und Kalenderabo zeigen nur noch Termine, die weder intern noch privat
+  sind, und nie die internen Notizen. Die Datenbank erzwingt die Auswahl für Portalkontakte; Mails
+  zu internen oder privaten Terminen gehen nicht mehr hinaus (APPT-CLIENT-VISIBILITY-001).
+- **[Scope]** BWA-Planungen im Portal beachten beim Öffnen, Ändern und Löschen die Portalfunktionen.
+  Planungen der Kanzlei sind für Mandanten schreibgeschützt (BWA-PROJECTION-001).
+- **[Scope]** Antworten per E-Mail (n8n) auf persönliche Bescheid-Rückfragen und
+  Feedback-Einladungen werden abgewiesen; sie sind nur im Portal möglich. Der Mailweg löst jetzt
+  `request.responded` aus (CLIENT-FEEDBACK-001, TAX-NOTICE-DECISION-001).
+- **[Scope]** GwG-Einladung: Das Mandatsende widerruft offene Einladungen, auch beim Abschluss der
+  Mandatsübergabe. Ausstellen, Öffnen, Hochladen und Einreichen setzen ein laufendes Mandat voraus
+  (`GWG-SELF-ONBOARDING-001`, `CLIENT-MANDATE-LIFECYCLE-001`, `CLIENT-OFFBOARDING-001`).
+- **[Scope]** Die Anonymisierung beendeter Mandate ersetzt jetzt auch Rechercheaufträge samt
+  Klartext-Zuordnung, Analysetitel, Diskussionsbeiträge, Formularnamen und -fassungen, Workflows und
+  offene Anforderungen. Bereits anonymisierte Mandate mit verbliebenen Angaben erscheinen zum
+  bestätigten Nachlauf (DSGVO-MANDATE-ANONYMIZATION-001).
+- **[Scope]** Personalfragebogen: Sobald die arbeitnehmende Person etwas gespeichert hat, stellt nur
+  noch die Kanzlei einen Ersatzlink aus; die Datenbank setzt das durch. Offene Links zu solchen
+  Vorgängen werden einmalig widerrufen, jede Ausstellung steht im Audit (`PAYROLL-INTAKE-001`).
+- **[Scope]** Vertrauliche Subsumtionen: Unbeteiligte öffnen die Detailseite nicht mehr, Zugewiesene
+  sehen nur ihre Textstelle unter neutralem Titel. Dokumente des Aktenregals erscheinen für beide
+  weder in der Dokumentenliste noch in der Suche; die Datenbank setzt das durch
+  (`RISK-CONFIDENTIAL-ANALYSIS-001`).
+- **[Scope]** Wiedervorlagen aus vertraulichen Subsumtionen nennen weder Begriff noch Fundstelle.
+  Bestehende Einträge werden mit dem Update und beim Kennzeichnen als vertraulich bereinigt.
+- **[Scope]** Rechercheversand: Bekannte Namen werden auch gebeugt, einzeln, getrennt und in anderer
+  Reihenfolge ersetzt, dazu Registernummern und gängige Schreibweisen von Steuernummern, IdNr, IBAN,
+  Telefon, Datum und Beträgen. Berücksichtigt sind auch frühere Kontakte und GwG-Personen. Die
+  Vorschau bitte weiterhin prüfen (`RISK-EXTERNAL-ANONYMIZATION-001`).
+- **[Scope]** Die E-Mail-Einstellungen geben das gespeicherte SMTP-Passwort nicht mehr an den
+  Browser, die Integrationsseite keine Teile von `AUTH_SECRET`. „Passwort beibehalten“ gilt nur noch
+  für denselben Server und Benutzernamen, beim Speichern wie beim Testversand.
+- **[Scope]** Zugriffsschutz: Ein länger offenes Stammdatenformular hebt die Vertraulichkeit eines
+  Mandanten nicht mehr auf. Hat eine andere Person den Stand geändert, wird nichts gespeichert
+  (ACCESS-CLIENT-MODE-001).
+- **[Scope]** Zugriffsschutz: Die Doppelwarnung bei der Mandantenanlage nennt den Namen eines
+  Treffers nur noch bei eigenem Zugriff. „%“ und „_“ gelten in der Suche nicht mehr als Platzhalter
+  (ACCESS-CLIENT-MODE-001).
+- **[Scope]** Zugriffsschutz: Portalkontakte erreichen Terminanfragen auch in der Datenbank nur für
+  den eigenen Mandanten (ACCESS-TENANT-RLS-001, APPT-CLIENT-VISIBILITY-001).
+- **[Scope]** Zugriffsschutz: Eine länger offene Bearbeitungszeile macht die ersetzte E-Mail eines
+  Ansprechpartners nicht wieder zur Anmeldeadresse (ACCESS-TENANT-RLS-001).
+- **[Scope]** Zugriffsschutz: „Letzte Aktivitäten“ im Dashboard zeigt Mitarbeitenden nur noch
+  Vorgänge und Namen zugänglicher Mandanten, der Leitung weiterhin alle (ACCESS-CLIENT-MODE-001).
+- **[Scope]** Zugriffsschutz: Dashboard-Kacheln zählen nur noch, was auch die verlinkte Liste zeigt
+  (ACCESS-CLIENT-MODE-001).
+- **[Scope]** Personen der Kanzlei legen Hinweise für andere nur noch über eine geprüfte
+  Datenbankfunktion an; Empfänger müssen zur Kanzlei gehören und aktuellen Mandantenzugriff haben
+  (`ACCESS-NOTIFICATION-RECIPIENT-001`).
+- **[Scope]** `pnpm verify:chain` prüft gespeicherte RFC-3161-Token auch ohne
+  `TIMESTAMP_AUTHORITY_URL` kryptografisch und je Kanzlei mit deren Zeitstempelstelle; bisher galten
+  sie dann ungeprüft als gültig (`AUDIT-RFC3161-ANCHOR-001`).
+- **[Scope]** Die Kettenprüfung meldet zusätzlich Einträge und Anker mit IDs unter 1, Siegel mit
+  falschem Tag, gelöschte Siegel und Archivdateien, die vom Audit-Log abweichen; über 48 Stunden
+  verspätete Zeitstempel stehen als Hinweis dabei (`AUDIT-HASH-CHAIN-001`,
+  `AUDIT-RFC3161-ANCHOR-001`, `AUDIT-ARCHIVE-001`).
+- **[Scope]** nginx-Vorlage: `location /api/` übergibt wieder `Host` und die echte Client-IP; vom
+  Client gefälschte `X-Forwarded-*`-Werte kommen nicht mehr durch. Wer die Vorlage kopiert hat,
+  entfernt dort die Zeilen `proxy_set_header Upgrade` und `Connection`.
+- **[Scope]** Master und Filer des Object-Stores sind nur noch im eigenen Container erreichbar.
+  Zuvor konnte ein n8n-Workflow Dokumente ohne Anmeldung lesen und trotz Object-Lock löschen. n8n,
+  ClamAV, Signal, eric-bridge und Reverse-Proxy stehen in eigenen Netzen; `deploy` und `update`
+  melden Container, die noch im alten Netz hängen.
+  [Hinweise zum Update](docs/operations/day-2-operations.md#update-auf-getrennte-container-netze).
+- HTTP- und Mail-Knoten in n8n erreichen private Adressen nur nach Freigabe. Frei sind die App, die
+  eigene Domain und `SMTP_HOST`; weitere Ziele über `N8N_SSRF_ALLOWED_HOSTNAMES` und
+  `N8N_SSRF_ALLOWED_IP_RANGES`.
+- Die CI-Prüfung auf gepinnte Actions und Images erkennt alle Schreibweisen und nennt die Anzahl.
+  Ein weiterer Guard meldet Testdateien und Shell-Skripte, die kein CI-Job aufruft.
+- CI: Die Prüfung der Paketquellen (`scripts/ci/apt.sh`) erkennt fremde Server in
+  `*.sources`-Dateien jetzt in jeder Schreibweise, die apt liest, auch auf Fortsetzungszeilen.
 - n8n und der Task-Runner laufen in Produktion, Entwicklung und im CI-Smoke mit 3.7.4 statt
   3.4.5. 3.7.4 bringt den MongoDB-Treiber 7.9.1 und behebt damit CVE-2026-126837 (zwei
   kritische Befunde), der den Image-Job von `security.yml` seit dem 16. Dezember sperrte; laut

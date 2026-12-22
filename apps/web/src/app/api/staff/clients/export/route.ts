@@ -3,7 +3,9 @@ import { getClientIp, checkStaffExportLimit } from '@/server/rate-limit';
 import { staffAuth } from '@/server/auth/staff';
 import { accessibleClientsWhereFor } from '@/server/auth/rbac';
 import { withTenantContext } from '@taxtronik/db';
+import { berlinYmd } from '@/lib/fmt';
 import { evidenceService } from '@/server/container';
+import { countsBy, idsOf } from '@/server/db/counts-by';
 import {
   clientListWhere,
   clientOrderBy,
@@ -39,7 +41,7 @@ export async function GET(req: NextRequest) {
     sort: sp.get('sort'),
     dir: sp.get('dir'),
   });
-  const { rows, truncated } = await withTenantContext(
+  const { rows, truncated, counts } = await withTenantContext(
     { tenantId, actorId: staffId, actorType: 'STAFF' },
     async (tx) => {
       // Zugriffsmodell (vertraulich-Flag / RESTRICTED): gesperrte Mandanten
@@ -49,6 +51,7 @@ export async function GET(req: NextRequest) {
         orderBy: clientOrderBy(filters.sort, filters.dir),
         take: MAX_EXPORT_ROWS + 1, // +1 zur Trunkierungs-Erkennung
         select: {
+          id: true,
           datevNo: true,
           addisonNo: true,
           name: true,
@@ -61,12 +64,16 @@ export async function GET(req: NextRequest) {
           vatId: true,
           invoiceEmail: true,
           createdAt: true,
-          _count: {
-            select: { documents: { where: { deletedAt: null } }, invoices: true, requests: true },
-          },
         },
       });
       const { rows: out, truncated } = applyRowCap(list);
+      const where = { clientId: { in: idsOf(out) } };
+      const _count = { _all: true } as const;
+      const [documents, invoices, requests] = await Promise.all([
+        tx.document.groupBy({ by: ['clientId'], where: { ...where, deletedAt: null }, _count }),
+        tx.invoice.groupBy({ by: ['clientId'], where, _count }),
+        tx.request.groupBy({ by: ['clientId'], where, _count }),
+      ]);
       await evidenceService.record(tx, {
         tenantId,
         actorType: 'STAFF',
@@ -85,7 +92,15 @@ export async function GET(req: NextRequest) {
         ip: getClientIp(req.headers),
         userAgent: req.headers.get('user-agent'),
       });
-      return { rows: out, truncated };
+      return {
+        rows: out,
+        truncated,
+        counts: {
+          documents: countsBy(documents, 'clientId'),
+          invoices: countsBy(invoices, 'clientId'),
+          requests: countsBy(requests, 'clientId'),
+        },
+      };
     },
   );
 
@@ -102,13 +117,13 @@ export async function GET(req: NextRequest) {
     { key: 'vatId', label: 'USt-ID', accessor: (r) => r.vatId ?? '' },
     { key: 'invoiceEmail', label: 'Rechnungs-E-Mail', accessor: (r) => r.invoiceEmail ?? '' },
     { key: 'createdAt', label: 'Angelegt', accessor: (r) => r.createdAt },
-    { key: 'documents', label: 'Dokumente', accessor: (r) => r._count.documents },
-    { key: 'invoices', label: 'Rechnungen', accessor: (r) => r._count.invoices },
-    { key: 'requests', label: 'Anforderungen', accessor: (r) => r._count.requests },
+    { key: 'documents', label: 'Dokumente', accessor: (r) => counts.documents(r.id) },
+    { key: 'invoices', label: 'Rechnungen', accessor: (r) => counts.invoices(r.id) },
+    { key: 'requests', label: 'Anforderungen', accessor: (r) => counts.requests(r.id) },
   ];
 
   return csvResponse(
-    `mandanten-${new Date().toISOString().slice(0, 10)}`,
+    `mandanten-${berlinYmd(new Date())}`,
     toCsv(rows, cols, truncated ? { truncatedNote: truncationNote(MAX_EXPORT_ROWS) } : undefined),
     { truncated },
   );

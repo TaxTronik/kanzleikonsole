@@ -244,7 +244,10 @@ export async function persistResumableDocumentUpload(
         tenantId,
         classification: options.storage.classification,
         skipScan: options.storage.skipScan,
-        retentionYears: options.storage.retentionYears,
+        // Nur GOBD kennt individuelle Jahre. Der GwG-Dokumenttyp nennt seine
+        // feste Frist ebenfalls; sie folgt dort allein aus der Schutzstufe.
+        retentionYears:
+          options.storage.tier === 'GOBD' ? options.storage.retentionYears : undefined,
         retentionAnchor: options.storage.retentionAnchor,
       });
       if (prepared.tenantId !== tenantId) {

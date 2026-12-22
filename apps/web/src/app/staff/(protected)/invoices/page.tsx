@@ -6,6 +6,11 @@ import { requireModulePage } from '@/server/settings/module-page';
 import { accessibleClientsWhereFor, hasStaffPermission } from '@/server/auth/rbac';
 import { clientAccessFilter } from '@/server/auth/client-access-filter';
 import { isSentInvoicePastDue } from '@/server/invoicing/due-status';
+import {
+  INVOICE_LIST_ORDER,
+  invoiceListCursor,
+  invoicesAfterCursor,
+} from '@/server/invoicing/list-cursor';
 import { withTenantContext } from '@taxtronik/db';
 import { Pagination } from '@/components/pagination';
 import type { Prisma, InvoiceStatus } from '@prisma/client';
@@ -32,7 +37,7 @@ export default async function InvoicesPage({
 
   const where: Prisma.InvoiceWhereInput = {};
   if (filterStatus) where.status = filterStatus as InvoiceStatus;
-  if (sp.cursor) where.id = { lt: sp.cursor };
+  const after = invoicesAfterCursor(sp.cursor);
 
   const [invoices, totalCount] = await withTenantContext(
     { tenantId, actorId: staffId, actorType: 'STAFF' },
@@ -42,19 +47,19 @@ export default async function InvoicesPage({
       Object.assign(where, clientAccessFilter(await accessibleClientsWhereFor(tx, session)));
       return Promise.all([
         tx.invoice.findMany({
-          where,
-          orderBy: { id: 'desc' },
+          where: after ? { AND: [where, after] } : where,
+          orderBy: INVOICE_LIST_ORDER,
           take: PAGE_SIZE + 1,
           include: { client: { select: { id: true, name: true } } },
         }),
-        tx.invoice.count({ where: sp.cursor ? { ...where, id: undefined } : where }),
+        tx.invoice.count({ where }),
       ]);
     },
   );
 
   const hasNext = invoices.length > PAGE_SIZE;
   const visible = invoices.slice(0, PAGE_SIZE);
-  const nextCursor = hasNext ? visible[visible.length - 1]!.id : null;
+  const nextCursor = hasNext ? invoiceListCursor(visible[visible.length - 1]!) : null;
   const baseQs = new URLSearchParams();
   if (filterStatus) baseQs.set('status', filterStatus);
 
@@ -156,7 +161,7 @@ export default async function InvoicesPage({
                             overdue ? 'px-6 py-4 text-red-700' : 'px-6 py-4 text-secondary'
                           }
                         >
-                          {fmtDateShort(i.dueDate)}
+                          {i.stornoOfId ? '—' : fmtDateShort(i.dueDate)}
                         </td>
                         <td className="px-6 py-4 text-right font-mono tabular-nums">
                           {fmtEUR(i.totalAmount)}
@@ -192,7 +197,7 @@ export default async function InvoicesPage({
             <Pagination
               basePath="/staff/invoices"
               baseQs={baseQs}
-              currentCursor={sp.cursor ?? null}
+              currentCursor={after && sp.cursor ? sp.cursor : null}
               nextCursor={nextCursor}
               totalCount={totalCount}
               shownCount={visible.length}

@@ -17,15 +17,16 @@ const QUELLE = [
 describe('MarkdownContent', () => {
   it('fügt nur die escapete Renderer-Ausgabe ein', () => {
     const html = renderToStaticMarkup(<MarkdownContent className="prose" source={QUELLE} />);
-    expect(html).toBe(`<div class="prose">${renderMarkdown(QUELLE)}</div>`);
+    expect(html).toMatch(/^<div class="[^"]* prose">/);
+    expect(html.slice(html.indexOf('>') + 1)).toBe(`${renderMarkdown(QUELLE)}</div>`);
     expect(html).not.toMatch(/<script|<img|javascript:/i);
     expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
     expect(html).toContain('<a href="#">Link</a>');
   });
 
   it('rendert als article, wenn verlangt', () => {
-    expect(renderToStaticMarkup(<MarkdownContent as="article" source="Text" />)).toBe(
-      '<article><p>Text</p></article>',
+    expect(renderToStaticMarkup(<MarkdownContent as="article" source="Text" />)).toMatch(
+      /^<article class="[^"]+"><p>Text<\/p><\/article>$/,
     );
   });
 });

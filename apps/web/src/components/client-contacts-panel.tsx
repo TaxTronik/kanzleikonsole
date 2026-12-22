@@ -1,15 +1,31 @@
 ﻿'use client';
 
-import { useActionState, useState, useRef, useTransition } from 'react';
-import { Mail, Phone, UserX, Pencil, Plus, X, CalendarOff } from 'lucide-react';
+import { useState, useTransition } from 'react';
+import { Mail, Phone, UserX, Pencil, Plus, X, CalendarOff, Send } from 'lucide-react';
 import { FieldError, FormErrorSummary, fieldErrorProps } from '@/components/form-errors';
-import { ActionForm, type FormAction } from '@/components/action-form';
+import { ActionForm, type FormAction, useActionForm } from '@/components/action-form';
+import { ExistingContactConfirmation, LoginLinkNotice } from '@/components/contact-invite-feedback';
 import { ConfirmModal } from '@/components/ui/modal';
 import type { ActionResult } from '@/server/actions/types';
+import type { ExistingContact } from '@/server/clients/contacts';
+import { callAction } from '@/lib/call-action';
+import type { LoginLinkDelivery } from '@/lib/login-link-delivery';
+
+interface InviteResult extends ActionResult {
+  loginLink?: LoginLinkDelivery;
+  existingContact?: ExistingContact;
+}
+
+interface ContactFields {
+  fullName: string;
+  email: string;
+  phone: string | null;
+  role: string | null;
+}
 
 /** Server-Actions der Mandantenroute (clients/[id]/contacts/actions.ts), als Prop übergeben. */
 export interface ContactActions {
-  invite: FormAction;
+  invite: FormAction<InviteResult>;
   deactivate: FormAction;
   update: (input: {
     contactId: string;
@@ -18,40 +34,30 @@ export interface ContactActions {
     email: string;
     phone: string | null;
     role: string | null;
+    /** Angaben, aus denen die Zeile vorbelegt wurde. */
+    loaded: ContactFields;
   }) => Promise<ActionResult>;
   rotateIcalToken: (input: { contactId: string; clientId: string }) => Promise<ActionResult>;
+  sendLoginLink: (input: { contactId: string; clientId: string }) => Promise<ActionResult>;
 }
 
-interface Contact {
+interface Contact extends ContactFields {
   id: string;
-  email: string;
-  fullName: string;
-  phone: string | null;
-  role: string | null;
   lastLoginAt: Date | null;
 }
 
 interface Props {
   clientId: string;
   contacts: Contact[];
+  /** Warum der Mandant derzeit keinen Login-Link erhält; `null`, wenn er einen erhält. */
+  loginLinkBlocked: string | null;
   actions: ContactActions;
 }
 
-export function ClientContactsPanel({ clientId, contacts, actions }: Props) {
-  const formRef = useRef<HTMLFormElement>(null);
+export function ClientContactsPanel({ clientId, contacts, loginLinkBlocked, actions }: Props) {
   const [showForm, setShowForm] = useState(false);
+  const [delivery, setDelivery] = useState<LoginLinkDelivery | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [state, formAction, isPending] = useActionState<ActionResult | null, FormData>(
-    async (previous, data) => {
-      const result = await actions.invite(previous, data);
-      if (result.ok) {
-        formRef.current?.reset();
-        setShowForm(false);
-      }
-      return result;
-    },
-    null,
-  );
 
   return (
     <div className="card overflow-hidden mb-6">
@@ -65,7 +71,10 @@ export function ClientContactsPanel({ clientId, contacts, actions }: Props) {
         </div>
         <button
           type="button"
-          onClick={() => setShowForm((v) => !v)}
+          onClick={() => {
+            setShowForm((v) => !v);
+            setDelivery(null);
+          }}
           className="btn-secondary text-xs py-1"
         >
           {showForm ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
@@ -73,90 +82,23 @@ export function ClientContactsPanel({ clientId, contacts, actions }: Props) {
         </button>
       </div>
 
+      {delivery && (
+        <div className="px-5 py-3 border-b border-default">
+          <LoginLinkNotice delivery={delivery} />
+        </div>
+      )}
+
       {showForm && (
         <div className="px-5 py-4 border-b border-default bg-gray-50/60">
-          <form ref={formRef} action={formAction} className="space-y-3" aria-busy={isPending}>
-            <input type="hidden" name="clientId" value={clientId} />
-            <FormErrorSummary
-              error={state?.error}
-              fieldErrors={state?.fieldErrors}
-              fieldIds={{
-                fullName: 'contact-fullName',
-                role: 'contact-role',
-                email: 'contact-email',
-                phone: 'contact-phone',
-              }}
-            />
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div>
-                <label className="label" htmlFor="contact-fullName">
-                  Name
-                </label>
-                <input
-                  id="contact-fullName"
-                  name="fullName"
-                  type="text"
-                  className="input"
-                  required
-                  minLength={2}
-                  maxLength={200}
-                  {...fieldErrorProps('fullName', state?.fieldErrors)}
-                />
-                <FieldError name="fullName" errors={state?.fieldErrors?.fullName} />
-              </div>
-              <div>
-                <label className="label" htmlFor="contact-role">
-                  Rolle (optional)
-                </label>
-                <input
-                  id="contact-role"
-                  name="role"
-                  type="text"
-                  className="input"
-                  maxLength={80}
-                  placeholder="z. B. Geschäftsführer"
-                  {...fieldErrorProps('role', state?.fieldErrors)}
-                />
-                <FieldError name="role" errors={state?.fieldErrors?.role} />
-              </div>
-              <div>
-                <label className="label" htmlFor="contact-email">
-                  E-Mail
-                </label>
-                <input
-                  id="contact-email"
-                  name="email"
-                  type="email"
-                  className="input"
-                  required
-                  maxLength={255}
-                  {...fieldErrorProps('email', state?.fieldErrors)}
-                />
-                <FieldError name="email" errors={state?.fieldErrors?.email} />
-              </div>
-              <div>
-                <label className="label" htmlFor="contact-phone">
-                  Telefon (optional)
-                </label>
-                <input
-                  id="contact-phone"
-                  name="phone"
-                  type="tel"
-                  className="input"
-                  maxLength={50}
-                  {...fieldErrorProps('phone', state?.fieldErrors)}
-                />
-                <FieldError name="phone" errors={state?.fieldErrors?.phone} />
-              </div>
-            </div>
-            <label className="flex items-center gap-2 text-sm text-secondary">
-              <input type="checkbox" name="sendInvite" value="1" defaultChecked />
-              Login-Link per E-Mail senden
-            </label>
-            <button type="submit" className="btn-primary text-sm" disabled={isPending}>
-              {isPending ? 'Speichert…' : 'Anlegen'}
-            </button>
-          </form>
+          <InviteForm
+            clientId={clientId}
+            loginLinkBlocked={loginLinkBlocked}
+            invite={actions.invite}
+            onDone={(loginLink) => {
+              setShowForm(false);
+              setDelivery(loginLink);
+            }}
+          />
         </div>
       )}
 
@@ -181,6 +123,7 @@ export function ClientContactsPanel({ clientId, contacts, actions }: Props) {
                 key={c.id}
                 contact={c}
                 clientId={clientId}
+                loginLinkBlocked={loginLinkBlocked}
                 actions={actions}
                 onEdit={() => setEditingId(c.id)}
               />
@@ -192,20 +135,145 @@ export function ClientContactsPanel({ clientId, contacts, actions }: Props) {
   );
 }
 
+function InviteForm({
+  clientId,
+  loginLinkBlocked,
+  invite,
+  onDone,
+}: {
+  clientId: string;
+  loginLinkBlocked: string | null;
+  invite: ContactActions['invite'];
+  /** Gespeichert; `null`, wenn kein Login-Link angefordert war. */
+  onDone: (loginLink: LoginLinkDelivery | null) => void;
+}) {
+  const { state, pending, formProps } = useActionForm<InviteResult>(async (previous, data) => {
+    const result = await invite(previous, data);
+    if (result.ok) onDone(result.loginLink ?? null);
+    return result;
+  });
+  const fieldErrors = state?.fieldErrors;
+
+  return (
+    <form {...formProps} className="space-y-3">
+      <input type="hidden" name="clientId" value={clientId} />
+      <FormErrorSummary
+        error={state?.error}
+        fieldErrors={fieldErrors}
+        fieldIds={{
+          fullName: 'contact-fullName',
+          role: 'contact-role',
+          email: 'contact-email',
+          phone: 'contact-phone',
+        }}
+      />
+      <ExistingContactConfirmation contact={state?.existingContact} />
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div>
+          <label className="label" htmlFor="contact-fullName">
+            Name
+          </label>
+          <input
+            id="contact-fullName"
+            name="fullName"
+            type="text"
+            className="input"
+            required
+            minLength={2}
+            maxLength={200}
+            {...fieldErrorProps('fullName', fieldErrors)}
+          />
+          <FieldError name="fullName" errors={fieldErrors?.fullName} />
+        </div>
+        <div>
+          <label className="label" htmlFor="contact-role">
+            Rolle (optional)
+          </label>
+          <input
+            id="contact-role"
+            name="role"
+            type="text"
+            className="input"
+            maxLength={80}
+            placeholder="z. B. Geschäftsführer"
+            {...fieldErrorProps('role', fieldErrors)}
+          />
+          <FieldError name="role" errors={fieldErrors?.role} />
+        </div>
+        <div>
+          <label className="label" htmlFor="contact-email">
+            E-Mail
+          </label>
+          <input
+            id="contact-email"
+            name="email"
+            type="email"
+            className="input"
+            required
+            maxLength={255}
+            {...fieldErrorProps('email', fieldErrors)}
+          />
+          <FieldError name="email" errors={fieldErrors?.email} />
+        </div>
+        <div>
+          <label className="label" htmlFor="contact-phone">
+            Telefon (optional)
+          </label>
+          <input
+            id="contact-phone"
+            name="phone"
+            type="tel"
+            className="input"
+            maxLength={50}
+            {...fieldErrorProps('phone', fieldErrors)}
+          />
+          <FieldError name="phone" errors={fieldErrors?.phone} />
+        </div>
+      </div>
+      <div>
+        <label className="flex items-center gap-2 text-sm text-secondary">
+          <input
+            type="checkbox"
+            name="sendInvite"
+            value="1"
+            defaultChecked={!loginLinkBlocked}
+            disabled={Boolean(loginLinkBlocked)}
+            aria-describedby={loginLinkBlocked ? 'contact-login-link-blocked' : undefined}
+            className="disabled:opacity-40"
+          />
+          Login-Link per E-Mail senden
+        </label>
+        {loginLinkBlocked && (
+          <p id="contact-login-link-blocked" className="text-xs text-muted mt-0.5">
+            {loginLinkBlocked}
+          </p>
+        )}
+      </div>
+      <button type="submit" className="btn-primary text-sm" disabled={pending}>
+        {pending ? 'Speichert…' : 'Anlegen'}
+      </button>
+    </form>
+  );
+}
+
 function ContactRow({
   contact,
   clientId,
+  loginLinkBlocked,
   actions,
   onEdit,
 }: {
   contact: Contact;
   clientId: string;
-  actions: Pick<ContactActions, 'deactivate' | 'rotateIcalToken'>;
+  loginLinkBlocked: string | null;
+  actions: Pick<ContactActions, 'deactivate' | 'rotateIcalToken' | 'sendLoginLink'>;
   onEdit: () => void;
 }) {
   const [confirmRotate, setConfirmRotate] = useState(false);
+  const [confirmLoginLink, setConfirmLoginLink] = useState(false);
+  const [loginLinkSent, setLoginLinkSent] = useState(false);
   return (
-    <li className="px-5 py-3 flex items-center justify-between gap-3">
+    <li className="px-5 py-3 flex flex-wrap items-center justify-between gap-3">
       <div className="min-w-0 flex-1 grid grid-cols-3 gap-4 items-center">
         <div className="min-w-0">
           <p className="item-title">{contact.fullName}</p>
@@ -241,6 +309,18 @@ function ContactRow({
         </button>
         <button
           type="button"
+          onClick={() => {
+            setLoginLinkSent(false);
+            setConfirmLoginLink(true);
+          }}
+          disabled={Boolean(loginLinkBlocked)}
+          className="text-disabled hover:text-primary p-1.5 disabled:opacity-40"
+          title={loginLinkBlocked ? `Login-Link senden: ${loginLinkBlocked}` : 'Login-Link senden'}
+        >
+          <Send className="h-4 w-4" />
+        </button>
+        <button
+          type="button"
           onClick={() => setConfirmRotate(true)}
           className="text-disabled hover:text-red-600 p-1.5"
           title="Kalender-Feed widerrufen"
@@ -259,6 +339,21 @@ function ContactRow({
           </button>
         </ActionForm>
       </div>
+      {loginLinkSent && <LoginLinkNotice delivery="sent" className="basis-full" />}
+      {confirmLoginLink && (
+        <ConfirmModal
+          title="Login-Link senden"
+          message={`${contact.fullName} erhält einen Login-Link für das Portal an ${contact.email}.`}
+          confirmLabel="Senden"
+          busyLabel="Sendet…"
+          onConfirm={async () => {
+            const result = await actions.sendLoginLink({ contactId: contact.id, clientId });
+            if (result.ok) setLoginLinkSent(true);
+            return result;
+          }}
+          onClose={() => setConfirmLoginLink(false)}
+        />
+      )}
       {confirmRotate && (
         <ConfirmModal
           title="Kalender-Feed widerrufen"
@@ -285,24 +380,34 @@ function EditRow({
   update: ContactActions['update'];
   onDone: () => void;
 }) {
-  const [fullName, setFullName] = useState(contact.fullName);
-  const [email, setEmail] = useState(contact.email);
-  const [role, setRole] = useState(contact.role ?? '');
-  const [phone, setPhone] = useState(contact.phone ?? '');
+  // Bleibt der Stand beim Öffnen, auch wenn die Seite die Liste neu lädt.
+  const [loaded] = useState<ContactFields>(() => ({
+    fullName: contact.fullName,
+    email: contact.email,
+    phone: contact.phone,
+    role: contact.role,
+  }));
+  const [fullName, setFullName] = useState(loaded.fullName);
+  const [email, setEmail] = useState(loaded.email);
+  const [role, setRole] = useState(loaded.role ?? '');
+  const [phone, setPhone] = useState(loaded.phone ?? '');
   const [result, setResult] = useState<ActionResult | null>(null);
   const [isPending, start] = useTransition();
 
   function save() {
     setResult(null);
     start(async () => {
-      const r = await update({
-        contactId: contact.id,
-        clientId,
-        fullName: fullName.trim(),
-        email: email.trim(),
-        phone: phone.trim() || null,
-        role: role.trim() || null,
-      });
+      const r = await callAction(() =>
+        update({
+          contactId: contact.id,
+          clientId,
+          fullName: fullName.trim(),
+          email: email.trim(),
+          phone: phone.trim() || null,
+          role: role.trim() || null,
+          loaded,
+        }),
+      );
       if (!r.ok) {
         setResult(r);
         return;
@@ -335,6 +440,7 @@ function EditRow({
             onChange={(e) => setFullName(e.target.value)}
             className="input text-sm"
             placeholder="Name"
+            maxLength={200}
             {...fieldErrorProps('fullName', result?.fieldErrors, { prefix: contact.id })}
           />
           <FieldError name="fullName" errors={result?.fieldErrors?.fullName} prefix={contact.id} />

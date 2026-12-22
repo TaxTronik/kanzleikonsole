@@ -17,6 +17,32 @@ export interface SyncGwgRepresentativesResult {
   invalidatedIdentityDocumentSetIds: string[];
 }
 
+/** Namensliste in der Reihenfolge der Vertretungen (`position`, dann `id`). */
+export function gwgRepresentativeNames(
+  representatives: ReadonlyArray<Pick<GwgRepresentativeState, 'id' | 'fullName' | 'position'>>,
+): string[] {
+  return [...representatives]
+    .sort((left, right) => left.position - right.position || left.id.localeCompare(right.id))
+    .map((representative) => representative.fullName);
+}
+
+/**
+ * GWG-REPRESENTATIVE-AUTHORITY-001: `gwg_check.representative_names` ist nur die
+ * Anzeigeliste, maßgeblich sind die Zeilen in `gwg_representative`. Jede
+ * Änderung an einer Vertretung bildet die Liste vollständig aus den
+ * gespeicherten Zeilen neu, nie durch Fortschreiben der alten Liste.
+ */
+export async function syncGwgRepresentativeNamesTx(tx: TxClient, checkId: string): Promise<void> {
+  const representatives = await tx.gwgRepresentative.findMany({
+    where: { gwgCheckId: checkId },
+    select: { id: true, fullName: true, position: true },
+  });
+  await tx.gwgCheck.update({
+    where: { id: checkId },
+    data: { representativeNames: gwgRepresentativeNames(representatives) },
+  });
+}
+
 /**
  * Synchronisiert den stabil identifizierten Vertreter-Snapshot innerhalb der
  * bereits vom Aufrufer geoeffneten GwG-Transaktion. Der Check-CAS muss vor

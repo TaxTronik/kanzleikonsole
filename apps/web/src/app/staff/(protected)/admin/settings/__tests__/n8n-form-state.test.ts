@@ -30,7 +30,6 @@ import {
   routeDraftFormData,
   routeDraftFromEndpoint,
   routeTestKey,
-  routeToggleFormData,
   routeToggleKey,
   selectedDiscoveredRouteKey,
   syncConnectionActivation,
@@ -57,6 +56,7 @@ function endpoint(overrides: Partial<N8nEndpointView> = {}): N8nEndpointView {
     verificationOk: true,
     verificationError: null,
     events: ['client.created', 'taxtronik.ping'],
+    revision: 'stand-1',
     ...overrides,
   };
 }
@@ -99,11 +99,13 @@ describe('Verbindung', () => {
     const dispatch = vi.fn();
     syncConnectionActivation(dispatch, { ok: true });
     expect(dispatch).not.toHaveBeenCalled();
-    syncConnectionActivation(dispatch, { ok: true, connectionActivated: true });
-    expect(dispatch).toHaveBeenCalledWith({
-      type: 'patch',
-      value: { enabled: true, routingMode: 'EXPLICIT' },
+    const revision = { from: 'stand-1', to: 'stand-2' };
+    syncConnectionActivation(dispatch, {
+      ok: true,
+      connectionActivated: true,
+      connectionRevision: revision,
     });
+    expect(dispatch).toHaveBeenCalledWith({ type: 'route-released', activated: true, revision });
   });
 });
 
@@ -289,6 +291,7 @@ describe('Routen-Reducer', () => {
     enabled: true,
     testMode: true,
     events: ['client.created', 'gwg.verified'],
+    expectedRevision: 'stand-1',
   };
 
   it('lädt Entwürfe vorbefüllt und verwirft dabei Zusatz-Event und Ergebnis', () => {
@@ -366,6 +369,7 @@ describe('Routen-Reducer', () => {
       enabled: true,
       testMode: true,
       events: ['client.created', 'taxtronik.ping'],
+      expectedRevision: 'stand-1',
     });
     expect(routeDraftFromEndpoint(endpoint()).source).toBe('MANAGED');
   });
@@ -405,6 +409,7 @@ describe('Routen-Reducer', () => {
       ['workflowName', ''],
       ['workflowNodeId', ''],
       ['source', 'CUSTOM'],
+      ['expectedRevision', 'stand-1'],
       ['enabled', 'on'],
       ['testMode', 'on'],
       ['events', 'client.created'],
@@ -415,27 +420,6 @@ describe('Routen-Reducer', () => {
     expect(plain.has('enabled')).toBe(false);
     expect(plain.has('testMode')).toBe(false);
     expect(plain.getAll('events')).toEqual(['client.created', 'gwg.verified']);
-  });
-
-  it('serialisiert Ein-Klick-Schalter mit gespeicherten Werten und geänderten Flags', () => {
-    expect([...routeToggleFormData(endpoint(), { enabled: false }).entries()]).toEqual([
-      ['id', 'endpoint-1'],
-      ['name', 'Mandant angelegt'],
-      ['productionUrl', 'https://n8n.kanzlei.example/webhook/client-created'],
-      ['testUrl', 'https://n8n.kanzlei.example/webhook-test/client-created'],
-      ['workflowId', 'wf-1'],
-      ['workflowName', 'TaxTronik Mandanten'],
-      ['workflowNodeId', 'node-1'],
-      ['source', 'MANAGED'],
-      ['events', 'client.created'],
-      ['events', 'taxtronik.ping'],
-    ]);
-    const legacy = routeToggleFormData(endpoint({ source: 'LEGACY', enabled: false }), {
-      testMode: true,
-    });
-    expect(legacy.get('source')).toBe('CUSTOM');
-    expect(legacy.has('enabled')).toBe(false);
-    expect(legacy.get('testMode')).toBe('on');
   });
 });
 

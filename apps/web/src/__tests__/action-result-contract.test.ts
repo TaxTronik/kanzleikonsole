@@ -36,7 +36,6 @@ const CENTRAL_ACTION_RESULT = 'server/actions/types.ts';
 const LEGACY_LOCAL_ACTION_RESULT: Readonly<Record<string, number>> = {
   'app/gwg-onboarding/actions.ts': 1,
   'app/staff/(protected)/admin/settings/n8n-actions.ts': 1,
-  'app/staff/(protected)/clients/[id]/edit/actions.ts': 1,
   'app/staff/(protected)/clients/[id]/tax-schedule/actions.ts': 1,
   'app/staff/(protected)/poa/actions.ts': 1,
 };
@@ -47,10 +46,9 @@ const LEGACY_LOCAL_ACTION_RESULT: Readonly<Record<string, number>> = {
  * Bereinigung abgesenkt.
  */
 const LEGACY_UNMAPPED_VALIDATION_ERRORS: Readonly<Record<string, number>> = {
-  'app/gwg-onboarding/actions.ts': 2,
+  'app/gwg-onboarding/actions.ts': 1,
   'app/portal/(protected)/bwa/plan/actions.ts': 3,
   'app/portal/(protected)/forms/[id]/actions.ts': 4,
-  'app/portal/(protected)/stammdaten/actions.ts': 1,
   'app/staff/(protected)/admin/custom-fields/actions.ts': 3,
   'app/staff/(protected)/admin/document-types/actions.ts': 3,
   'app/staff/(protected)/admin/dsgvo-retention/actions.ts': 2,
@@ -72,7 +70,7 @@ const LEGACY_UNMAPPED_VALIDATION_ERRORS: Readonly<Record<string, number>> = {
   'app/staff/(protected)/clients/[id]/notices/actions.ts': 1,
   'app/staff/(protected)/clients/[id]/notices/filings/actions.ts': 3,
   'app/staff/(protected)/clients/[id]/reminders/actions.ts': 8,
-  'app/staff/(protected)/clients/[id]/workflows/actions.ts': 14,
+  'app/staff/(protected)/clients/[id]/workflows/actions.ts': 12,
   'app/staff/(protected)/dashboard/actions.ts': 2,
   'app/staff/(protected)/dashboard/bookmark-actions.ts': 2,
   'app/staff/(protected)/dashboard/note-actions.ts': 1,
@@ -115,9 +113,7 @@ const RESULT_WRAPPERS = new Set([
   'staffAction',
   'portalAction',
   'staffActionGuard',
-  'staffModuleActionGuard',
   'portalActionGuard',
-  'portalModuleActionGuard',
 ]);
 /** Fabriken, deren Rückgabewert selbst ein solcher Wrapper ist. */
 const RESULT_WRAPPER_FACTORIES = new Set(['withStaffModule', 'withPortalModule']);

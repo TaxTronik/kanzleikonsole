@@ -11,10 +11,10 @@
 import { withTenantContext, type TenantContext } from '@taxtronik/db';
 import { requireWritableRiskAnalysisTx } from '@taxtronik/db/risk-analysis';
 import { RiskLayerClient } from '@taxtronik/risk-layer';
+import { markingCreateFields, markingKey } from '@taxtronik/risk-layer/marking-data';
 import { evidenceService } from '@/server/container';
 import { ActionError } from '@/server/actions/action-error';
 import { log } from '@/server/logger';
-import { markingKey, markingCreateFields } from './marking-data';
 
 /** Minimaler Client-Vertrag für DI/Tests. */
 export type ReanalyzeClient = Pick<RiskLayerClient, 'analyse'>;
@@ -37,7 +37,12 @@ export async function reanalyzeAnalysis(
   if (!analysis) throw new ActionError('Analyse nicht gefunden.');
 
   const c = client ?? new RiskLayerClient();
-  const result = await c.analyse({ text: analysis.sourceText, mitLLM: false });
+  // nutzer wie bei der Erstanalyse: persönliche Katalog-Kuratierung greift.
+  const result = await c.analyse({
+    text: analysis.sourceText,
+    mitLLM: false,
+    nutzer: ctx.actorId ?? undefined,
+  });
 
   return withTenantContext(ctx, async (tx) => {
     await requireWritableRiskAnalysisTx(tx, ctx.tenantId, analysisId, analysis.sourceText);

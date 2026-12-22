@@ -47,7 +47,7 @@ const ALLOWLIST_FNS = new Set([
 // zentralen Staff- UND Portal-Helfer (kapseln staffAuth/portalAuth + Kontext).
 // staffAction/portalAction (K-02) laufen immer zuerst durch dasselbe Gate.
 const PRIMITIVE =
-  /\b(staffAuth|portalAuth|requireStaffSession|requireStaffAdmin|requireClientAccess|requireSubsumtionAccess|canAccessClient|staffActionGuard|staffModuleActionGuard|withStaff|staffAction|portalActionGuard|portalModuleActionGuard|withPortalContext|portalAction)\b/;
+  /\b(staffAuth|portalAuth|requireStaffSession|requireClientAccess|requireSubsumtionAccess|canAccessClient|staffActionGuard|withStaff|staffAction|portalActionGuard|withPortalContext|portalAction)\b/;
 
 // Diese beiden Fabriken liefern gebundene Wrapper, die bei JEDEM Aufruf erst
 // Session, Tenant-Kontext und Modulstatus pruefen. Nur Importe aus den beiden
@@ -529,12 +529,12 @@ describe('Server-Actions sind autorisiert (Struktur-Guardrail)', () => {
     const rel = srcRelative(file);
     if (ALLOWLIST_FILES.some((a) => rel === a || rel.endsWith('/' + a))) continue;
 
-    // Auth-tragende Helfer derselben Datei (z. B. `guard`, `guardAnalysis`): ihr
+    // Auth-tragende Helfer derselben Datei (z. B. `guard`, `sessionCtx`): ihr
     // Body enthält selbst ein Primitiv → ein Aufruf gilt als Autorisierung.
     //
     // Transitiv aufgelöst: Ein Helfer, der einen auth-tragenden Helfer aufruft,
     // trägt die Autorisierung ebenfalls (z. B. `guardAnalysisWrite` → ruft
-    // `guardAnalysis` → enthält `requireSubsumtionAccess`). Ohne diese Auflösung
+    // `sessionCtx` → enthält `requireStaffSession`). Ohne diese Auflösung
     // erzwingt der Guard flache Helfer und bestraft genau die Schichtung, die
     // Schreib- von Leserechten trennt. Seit der Aufteilung der grossen
     // Action-Dateien loest `authCarryingFns` zusaetzlich ueber relative

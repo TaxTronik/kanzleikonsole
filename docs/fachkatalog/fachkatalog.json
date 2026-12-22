@@ -4,8 +4,8 @@
   "scope": {
     "manifest_version": 1,
     "definition_path": "docs/fachkatalog/SCOPE.md",
-    "definition_sha256": "sha256:8b7eff30540c31507574a2c569ed9f5d2087f9a58d3eeb9cddd825282f30e38f",
-    "expected_active_rule_count": 95,
+    "definition_sha256": "sha256:e5e7c4468ee75ff648052957c1c4109542799b45b165d838c95ecbe25a2b22bc",
+    "expected_active_rule_count": 97,
     "expected_reserved_rule_count": 8,
     "active_rule_ids": [
       "ABSENCE-CALENDAR-001",
@@ -15,6 +15,7 @@
       "ACCESS-STAFF-PERMISSION-001",
       "ACCESS-TENANT-RLS-001",
       "APPT-BERLIN-WALLCLOCK-001",
+      "APPT-CLIENT-VISIBILITY-001",
       "ASSURANCE-PROFESSIONAL-REVIEW-001",
       "ASSURANCE-RELEASE-EVIDENCE-001",
       "AUDIT-ARCHIVE-001",
@@ -84,6 +85,7 @@
       "RISK-AI-SUGGESTION-001",
       "RISK-ARCHIVE-SNAPSHOT-001",
       "RISK-CATALOG-FOUR-EYES-001",
+      "RISK-CONFIDENTIAL-ANALYSIS-001",
       "RISK-EXTERNAL-ANONYMIZATION-001",
       "STBVV-CALCULATION-001",
       "TAX-CONTROL-STATUS-001",
@@ -116,8 +118,8 @@
     ],
     "completeness": "Vollständig nur für die als aktiv bezeichnete Produktlogik; keine Vollständigkeit eines Rechtsgebiets und keine fachliche Freigabe."
   },
-  "rule_count": 95,
-  "active_rule_count": 95,
+  "rule_count": 97,
+  "active_rule_count": 97,
   "historical_rule_count": 0,
   "warning": "Fachliche Freigabe und technischer Umsetzungsstand sind getrennt. approved authentifiziert ohne Repository-Governance oder signierte Attestation keine Person; KI darf keine fachliche Freigabe erteilen.",
   "rules": [
@@ -137,7 +139,7 @@
       },
       "implementation": {
         "status": "implemented",
-        "summary": "Der Wandkalender beginnt mit dem Montag der laufenden Berliner Woche. Dasselbe Tagesdatum begrenzt die Markierung einer offenen Abwesenheit."
+        "summary": "Der Wandkalender beginnt mit dem Montag der laufenden Berliner Woche. Dasselbe Tagesdatum begrenzt die Markierung einer offenen Abwesenheit und ist das Enddatum beim Beenden. Urlaubsanträge zählen Montag bis Freitag je Kalendertag. Kalender und Vertretungssicht zeigen nur aktive Konten."
       },
       "sources": [
         {
@@ -151,9 +153,14 @@
       "code_refs": [
         "apps/web/src/app/staff/(protected)/absences/calendar/page.tsx",
         "apps/web/src/app/staff/(protected)/calendar/page.tsx",
-        "apps/web/src/server/absences/coverage.ts"
+        "apps/web/src/server/absences/coverage.ts",
+        "apps/web/src/app/staff/(protected)/absences/actions.ts",
+        "apps/web/src/app/staff/(protected)/absences/page.tsx"
       ],
-      "test_refs": ["apps/web/src/app/staff/(protected)/absences/calendar/__tests__/page.test.tsx"],
+      "test_refs": [
+        "apps/web/src/app/staff/(protected)/absences/calendar/__tests__/page.test.tsx",
+        "apps/web/src/app/staff/(protected)/absences/__tests__/abwesenheiten-db.test.tsx"
+      ],
       "feature_refs": ["FEATURES.md"],
       "related_rules": [],
       "tags": ["kalender", "abwesenheit", "wochenbeginn"],
@@ -247,13 +254,27 @@
         "apps/web/src/app/staff/(protected)/absences/calendar/page.tsx",
         "apps/web/src/app/staff/(protected)/phone-notes/actions.ts",
         "apps/web/src/app/staff/(protected)/phone-notes/page.tsx",
+        "apps/web/src/app/staff/(protected)/time/actions.ts",
+        "apps/web/src/app/staff/(protected)/time/page.tsx",
         "apps/web/src/app/portal/(protected)/appointments/staff-options.ts",
         "apps/web/src/server/workflows/queries.ts",
         "apps/web/src/server/tcms/personen.ts",
+        "apps/web/src/server/tcms/kanzlei-personen.ts",
         "apps/web/src/server/tcms/bereich-b/personen-auswahl.ts",
         "apps/web/src/server/tcms/ereignisse/personen.ts",
         "apps/web/src/server/tcms/feststellungen/personen.ts",
-        "apps/web/src/server/tcms/programm/zustaendigkeit.ts"
+        "apps/web/src/server/tcms/programm/zustaendigkeit.ts",
+        "apps/web/src/server/clients/create.ts",
+        "packages/db/src/like-pattern.ts",
+        "apps/web/src/app/staff/(protected)/clients/new/actions.ts",
+        "apps/web/src/app/staff/(protected)/clients/onboarding/new/actions.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/edit/actions.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/edit/stammdaten-stand.ts",
+        "apps/web/src/server/actions/form-revision.ts",
+        "apps/web/src/server/settings/form-lock.ts",
+        "apps/web/src/server/audit/client-scope.ts",
+        "apps/web/src/server/dashboard/document-count.ts",
+        "apps/web/src/app/staff/(protected)/dashboard/widgets/list-widgets.tsx"
       ],
       "test_refs": [
         "apps/web/src/server/settings/__tests__/settings-atomicity-db.test.ts",
@@ -279,7 +300,19 @@
         "apps/web/src/server/db/__tests__/nur-personal-db.test.ts",
         "apps/web/src/server/tcms/feststellungen/__tests__/personen.test.ts",
         "apps/web/src/server/tcms/__tests__/bereich-d-helfer.test.ts",
-        "apps/web/src/app/portal/(protected)/appointments/__tests__/staff-options.test.ts"
+        "apps/web/src/app/portal/(protected)/appointments/__tests__/staff-options.test.ts",
+        "apps/web/src/app/staff/(protected)/time/__tests__/actions-access.test.ts",
+        "apps/web/src/app/staff/(protected)/time/__tests__/laufender-timer-db.test.tsx",
+        "apps/web/src/app/staff/(protected)/clients/__tests__/mandantenanlage-db.test.ts",
+        "apps/web/src/app/staff/(protected)/clients/__tests__/create-client-actions.test.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/edit/__tests__/stammdaten-db.test.tsx",
+        "apps/web/src/app/staff/(protected)/clients/[id]/edit/__tests__/ausgeschiedene-zustaendige-db.test.tsx",
+        "apps/web/src/app/staff/(protected)/admin/settings/__tests__/schalter-veraltet-db.test.tsx",
+        "apps/web/src/app/staff/(protected)/dashboard/__tests__/recent-activity-db.test.ts",
+        "apps/web/src/app/staff/(protected)/dashboard/__tests__/kpi-widgets-db.test.ts",
+        "apps/web/src/__tests__/audit-client-scope-coverage.test.ts",
+        "apps/web/src/server/dashboard/__tests__/document-count.test.ts",
+        "apps/web/src/server/db/__tests__/listenzaehler-db.test.tsx"
       ],
       "feature_refs": ["FEATURES.md", "docs/development/module/zugriffsschutz.md"],
       "related_rules": [
@@ -308,7 +341,7 @@
       },
       "implementation": {
         "status": "partial",
-        "summary": "Die Notification-Scope-Migration bindet bekannte Fachressourcen fail-closed an einen Mandanten und erzwingt bei Staff-Lesen/-Mutieren den aktuellen Empfänger- und Clientzugriff. Portal-Kontakte erzeugen klassifizierte Staff-Ereignisse über enge write-only DB-Pfade, ohne SELECT-Freigabe auf interne Hinweise. Reminder revalidieren Empfänger vor dem Insert; ein vollständiges Inventar aller Producer sowie Mail- und n8n-Austritte bleibt als Härtungsnachweis offen. Prüferkonten der fibu-Anbindung (Kontoart FIBU_AUDITOR) sind seit F6 nie Empfänger: Der gemeinsame Clientfilter, die Empfänger interner Wiedervorlagen, der persönliche Benachrichtigungsmodus und die Hinweise zu gescheiterten Login-Links schließen sie aus (NUR_PERSONAL). Seit E3 geht zu einer neuen Rückfrage der Mandantin in taxone eine E-Mail an die Betreuung, mit denselben Filtern bei der Auswahl und vor jedem Versand."
+        "summary": "Die Notification-Scope-Migration bindet bekannte Fachressourcen fail-closed an einen Mandanten und erzwingt bei Staff-Lesen/-Mutieren den aktuellen Empfänger- und Clientzugriff. Portal-Kontakte erzeugen klassifizierte Staff-Ereignisse über enge write-only DB-Pfade, ohne SELECT-Freigabe auf interne Hinweise. Hinweise von Person zu Person und das Schließen fremder Hinweise laufen ebenfalls über enge DB-Funktionen, die Zugriff von auslösender und empfangender Person prüfen und nichts zurückgeben. Reminder revalidieren Empfänger vor dem Insert; ein vollständiges Inventar aller Producer sowie Mail- und n8n-Austritte bleibt als Härtungsnachweis offen. Prüferkonten der fibu-Anbindung (Kontoart FIBU_AUDITOR) sind seit F6 nie Empfänger: Der gemeinsame Clientfilter, die Empfänger interner Wiedervorlagen, der persönliche Benachrichtigungsmodus und die Hinweise zu gescheiterten Login-Links schließen sie aus (NUR_PERSONAL). Seit E3 geht zu einer neuen Rückfrage der Mandantin in taxone eine E-Mail an die Betreuung, mit denselben Filtern bei der Auswahl und vor jedem Versand."
       },
       "sources": [
         {
@@ -356,6 +389,10 @@
         "packages/db/src/staff-client-access.ts",
         "packages/db/src/notification.ts",
         "apps/web/src/server/notifications/service.ts",
+        "apps/web/src/server/notifications/latest.ts",
+        "apps/web/src/server/notifications/unread-summary.ts",
+        "apps/web/src/server/notifications/actions.ts",
+        "apps/web/src/server/notifications/mark-read.ts",
         "apps/web/src/app/staff/(protected)/notifications/page.tsx",
         "apps/worker/src/jobs/reminders-daily.ts",
         "packages/db/prisma/migrations/20260823202000_notification_client_scope/migration.sql",
@@ -365,15 +402,35 @@
         "packages/db/prisma/migrations/20260901002000_portal_inbox_notifications/migration.sql",
         "packages/db/prisma/migrations/20260901004000_portal_inbox_scope_forward/migration.sql",
         "packages/db/prisma/migrations/20260901007000_portal_inbox_assignee_refresh/migration.sql",
+        "packages/db/prisma/migrations/20261222102000_notification_trigger_uuid_lookup/migration.sql",
+        "packages/db/prisma/migrations/20261222102001_staff_notification_write_path/migration.sql",
+        "packages/db/prisma/migrations/20261222102002_poa_signed_portal_notification/migration.sql",
+        "packages/db/prisma/migrations/20261222102003_notification_read_path/migration.sql",
+        "packages/db/prisma/migrations/20261222114001_form_submission_portal_notification/migration.sql",
+        "packages/db/prisma/migrations/20261222114003_poa_signed_recipient_fallback/migration.sql",
+        "packages/db/prisma/migrations/20261222127000_notification_read_per_person/migration.sql",
         "apps/web/src/server/inbox/client-notification.ts",
         "packages/mail/src/dispatch.ts",
+        "packages/mail/src/markdown.ts",
         "apps/worker/src/notification-recipients.ts",
+        "packages/db/src/client-notification-recipients.ts",
+        "apps/web/src/server/notifications/client-recipients.ts",
+        "apps/web/src/server/requests/client-response.ts",
+        "apps/web/src/server/requests/response-hints.ts",
+        "apps/web/src/app/staff/(protected)/poa/sign-actions.ts",
+        "apps/web/src/app/portal/(protected)/appointments/actions.ts",
+        "apps/web/src/app/portal/(protected)/forms/[id]/actions.ts",
+        "apps/web/src/app/portal/(protected)/stammdaten/actions.ts",
+        "apps/web/src/app/portal/(protected)/stammdaten/tax-actions.ts",
+        "apps/web/src/server/gwg-onboarding/submission-transaction.ts",
+        "apps/worker/src/portal-inbox-mail-claims.ts",
         "apps/worker/src/notify.ts",
         "apps/worker/src/jobs/invoice-overdue-check.ts",
         "apps/web/src/server/auth/magic-link.ts",
         "apps/web/src/server/reminders/service.ts",
         "apps/web/src/server/fibu/taxone/benachrichtigung.ts",
-        "packages/mail/src/outbox-relevance.ts"
+        "packages/mail/src/outbox-relevance.ts",
+        "packages/mail/src/outbox-hint.ts"
       ],
       "test_refs": [
         "apps/web/src/server/n8n/__tests__/research-result-db.test.ts",
@@ -391,9 +448,22 @@
         "packages/db/src/__tests__/notification-client-scope-migration.test.ts",
         "packages/db/src/__tests__/notification-client-scope-rls.test.ts",
         "packages/db/src/__tests__/notification-write-only-forward.test.ts",
+        "packages/db/src/__tests__/notification-staff-write-path.test.ts",
+        "packages/db/src/__tests__/rls-resource-uuid-lookup.test.ts",
+        "apps/web/src/server/notifications/__tests__/staff-producers-db.test.ts",
+        "apps/web/src/server/notifications/__tests__/portal-producers-db.test.ts",
+        "apps/web/src/server/requests/__tests__/form-hint-db.test.ts",
+        "apps/web/src/server/n8n/__tests__/inbound-mail-db.test.ts",
+        "apps/web/src/server/notifications/__tests__/notification-read-cost-db.test.ts",
+        "apps/web/src/server/notifications/__tests__/broadcast-read-db.test.ts",
+        "apps/web/src/server/gwg/__tests__/services-db.test.ts",
+        "apps/web/src/app/staff/(protected)/poa/__tests__/sign-contact-db.test.ts",
         "packages/db/src/__tests__/workflow-dependencies.test.ts",
         "packages/db/src/__tests__/portal-inbox-rls.test.ts",
         "apps/web/src/server/inbox/__tests__/client-notification.test.ts",
+        "apps/web/src/server/inbox/__tests__/client-notification-db.test.ts",
+        "apps/worker/src/jobs/__tests__/portal-inbox-cleanup-db.test.ts",
+        "packages/mail/src/__tests__/markdown-autolink.test.ts",
         "apps/worker/src/jobs/__tests__/invoice-overdue-check.test.ts",
         "apps/web/src/__tests__/personenlisten-nur-personal.test.ts",
         "apps/web/src/server/db/__tests__/nur-personal-db.test.ts",
@@ -406,7 +476,8 @@
         "CLIENT-FEEDBACK-001",
         "ACCESS-CLIENT-MODE-001",
         "ACCESS-TENANT-RLS-001",
-        "PORTAL-INBOX-SUBMISSION-001"
+        "PORTAL-INBOX-SUBMISSION-001",
+        "POA-SIGNING-CONFIRMATION-001"
       ],
       "tags": ["notification", "empfänger", "vertraulichkeit"],
       "path": "docs/fachkatalog/regeln/mandat-und-zugriff/access-notification-recipient-001-benachrichtigungsscope.md",
@@ -450,6 +521,7 @@
         "apps/web/src/components/recent-clients.tsx",
         "apps/web/src/components/saved-views.tsx",
         "apps/web/src/components/use-browser-storage.ts",
+        "apps/web/src/lib/browser-data.ts",
         "apps/web/src/app/staff/(protected)/tax-deadlines/page.tsx",
         "apps/web/src/app/staff/(protected)/clients/page.tsx",
         "apps/web/src/app/staff/(protected)/clients/[id]/page.tsx",
@@ -467,13 +539,16 @@
         "packages/db/prisma/migrations/20261012120200_portal_inbox_contact_search_candidates/migration.sql",
         "packages/db/prisma/sql/functions/app.portal_inbox_contact_search_candidates(text,text,text,text,int4).sql",
         "apps/web/src/app/portal/(protected)/inbox/page.tsx",
-        "apps/web/src/app/staff/(protected)/inbox/page.tsx"
+        "apps/web/src/app/staff/(protected)/inbox/page.tsx",
+        "packages/db/src/like-pattern.ts",
+        "packages/db/prisma/migrations/20261222125000_search_terms_literal/migration.sql"
       ],
       "test_refs": [
         "apps/web/src/app/staff/(protected)/tax-deadlines/__tests__/page-render.test.tsx",
         "apps/e2e/tests/recent-clients-state.spec.ts",
         "apps/e2e/tests/saved-views-state.spec.ts",
         "apps/web/src/components/__tests__/browser-storage.test.tsx",
+        "apps/web/src/components/__tests__/browser-data.test.tsx",
         "apps/e2e/tests/12-accessibility.spec.ts",
         "packages/db/src/__tests__/portal-inbox-rls.test.ts",
         "packages/db/src/__tests__/portal-inbox-staff-search-candidates.test.ts",
@@ -483,9 +558,14 @@
         "apps/web/src/server/inbox/__tests__/portal-search-db.test.ts",
         "packages/db/src/__tests__/rls-cross-tenant.test.ts",
         "apps/web/src/app/api/staff/search/__tests__/route.test.ts",
+        "apps/web/src/app/staff/(protected)/knowledge/__tests__/articles-db.test.tsx",
         "apps/web/src/app/portal/(protected)/__tests__/list-ux.test.ts",
         "apps/web/src/server/inbox/__tests__/queries.test.ts",
-        "apps/web/src/server/portal/__tests__/list-query.test.ts"
+        "apps/web/src/server/portal/__tests__/list-query.test.ts",
+        "packages/db/src/__tests__/like-pattern.test.ts",
+        "packages/db/src/__tests__/document-title-search-candidates.test.ts",
+        "apps/web/src/server/db/__tests__/suchbegriffe-db.test.tsx",
+        "apps/web/src/__tests__/suchbegriffe-guard.test.ts"
       ],
       "feature_refs": [
         "docs/development/module/zugriffsschutz.md",
@@ -556,7 +636,8 @@
         "apps/web/src/server/gwg/professional-review.ts",
         "apps/web/src/server/actions/action-runner.ts",
         "packages/db/prisma/migrations/20261218150000_fibu_auditor_manage_permission/migration.sql",
-        "apps/web/src/app/staff/(protected)/prueferkonten/actions.ts"
+        "apps/web/src/app/staff/(protected)/prueferkonten/actions.ts",
+        "apps/web/src/server/clients/create.ts"
       ],
       "test_refs": [
         "apps/web/src/server/documents/__tests__/delivery.test.ts",
@@ -567,9 +648,11 @@
         "apps/e2e/tests/12-accessibility.spec.ts",
         "apps/web/src/server/gwg/__tests__/professional-review.test.ts",
         "packages/db/src/__tests__/portal-inbox-rls.test.ts",
+        "apps/web/src/server/inbox/__tests__/staff-assignment-db.test.ts",
         "apps/web/src/server/actions/__tests__/action-runner.test.ts",
         "apps/web/src/app/staff/(protected)/prueferkonten/__tests__/actions.test.ts",
-        "apps/web/src/lib/__tests__/staff-permissions.test.ts"
+        "apps/web/src/lib/__tests__/staff-permissions.test.ts",
+        "apps/web/src/app/staff/(protected)/clients/__tests__/mandantenanlage-db.test.ts"
       ],
       "feature_refs": ["FEATURES.md", "docs/development/module/zugriffsschutz.md"],
       "related_rules": [
@@ -632,9 +715,19 @@
       "code_refs": [
         "apps/web/src/server/backup/restore.ts",
         "packages/db/src/restore-security.ts",
+        "packages/db/src/restore-target.ts",
+        "scripts/ci/restore-altstand.sh",
         "apps/web/src/server/auth/portal-profiles.ts",
         "apps/web/src/app/portal/(protected)/profile-actions.ts",
         "apps/web/src/app/portal/(protected)/layout.tsx",
+        "apps/web/src/lib/shown-client.ts",
+        "apps/web/src/components/shown-client.tsx",
+        "apps/web/src/components/portal-page.tsx",
+        "apps/web/src/lib/browser-data.ts",
+        "apps/web/src/components/browser-data.tsx",
+        "apps/web/src/components/user-menu.tsx",
+        "apps/web/src/server/actions/portal-action.ts",
+        "apps/web/src/app/api/portal/documents/commit/route.ts",
         "apps/web/src/app/portal/(protected)/requests/[id]/page.tsx",
         "apps/web/src/app/api/portal/logout/route.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/contacts/actions.ts",
@@ -706,6 +799,10 @@
         "apps/web/src/server/auth/staff-login-ticket.ts",
         "apps/web/src/server/auth/staff-password.ts",
         "apps/web/src/server/auth/password-hash-pool.ts",
+        "apps/web/src/server/auth/totp.ts",
+        "apps/web/src/server/auth/totp-replay.ts",
+        "apps/web/src/server/auth/login-path.ts",
+        "apps/web/src/lib/return-to.ts",
         "apps/worker/src/jobs/fido-mds-refresh.ts",
         "packages/db/prisma/migrations/20261007100400_document_mandate_artifact_flag/migration.sql",
         "apps/web/src/server/auth/authjs-route.ts",
@@ -720,12 +817,17 @@
         "packages/db/prisma/sql/functions/app.portal_inbox_contact_search_candidates(text,text,text,text,int4).sql",
         "packages/db/prisma/migrations/20261012120200_portal_inbox_contact_search_candidates/migration.sql",
         "apps/web/src/server/rate-limit/ip-key.ts",
-        "apps/web/src/server/auth/lockout.ts"
+        "apps/web/src/server/auth/lockout.ts",
+        "packages/db/prisma/migrations/20261222123000_appointment_request_contact_visibility/migration.sql",
+        "apps/web/src/server/clients/contacts.ts",
+        "apps/web/src/lib/login-link-delivery.ts"
       ],
       "test_refs": [
         "apps/web/src/server/backup/__tests__/restore-security.test.ts",
         "apps/web/src/server/backup/__tests__/restore.test.ts",
         "packages/db/src/__tests__/restore-security.test.ts",
+        "packages/db/src/__tests__/restore-security-altstand.test.ts",
+        "packages/db/src/__tests__/restore-target.test.ts",
         "packages/db/src/__tests__/role-settings.test.ts",
         "apps/web/src/server/auth/__tests__/revocation.test.ts",
         "apps/web/src/server/auth/__tests__/revocation.redis.test.ts",
@@ -734,6 +836,14 @@
         "apps/web/src/server/auth/__tests__/portal-profile-session.test.ts",
         "apps/web/src/server/auth/__tests__/portal-profiles.test.ts",
         "apps/web/src/app/portal/(protected)/profile-actions.test.ts",
+        "apps/web/src/app/portal/(protected)/__tests__/profile-switch.test.ts",
+        "apps/web/src/app/portal/(protected)/__tests__/shown-client-forms.test.tsx",
+        "apps/web/src/app/portal/(protected)/__tests__/shown-client-page.test.tsx",
+        "apps/web/src/components/__tests__/browser-data.test.tsx",
+        "apps/e2e/tests/30-portal-profilwechsel.spec.ts",
+        "apps/web/src/components/__tests__/user-menu.test.tsx",
+        "apps/web/src/app/__tests__/protected-layouts.test.tsx",
+        "apps/web/src/app/api/portal/documents/__tests__/commit-journal.test.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/contacts/__tests__/ical-identity-revocation.test.ts",
         "apps/web/src/app/staff/(auth)/login/__tests__/code-input.test.tsx",
         "apps/web/src/app/staff/(auth)/login/__tests__/totp-enrollment.test.ts",
@@ -778,6 +888,12 @@
         "packages/db/src/__tests__/document-mandate-artifact-flag.test.ts",
         "apps/web/src/server/auth/__tests__/authjs-route.test.ts",
         "apps/web/src/server/auth/__tests__/password-hash-pool.test.ts",
+        "apps/web/src/server/auth/__tests__/staff-login-enumeration.test.ts",
+        "apps/web/src/server/auth/__tests__/totp.test.ts",
+        "apps/web/src/__tests__/bcrypt-main-thread.test.ts",
+        "apps/web/src/__tests__/anmeldeziel-guard.test.ts",
+        "apps/web/src/lib/__tests__/return-to.test.ts",
+        "apps/web/src/app/portal/(protected)/__tests__/login-return-to.test.ts",
         "packages/crypto/src/__tests__/crl-fetch.test.ts",
         "packages/crypto/src/__tests__/crl-fetch-pinning.test.ts",
         "apps/web/src/app/api/portal/ical/[token]/__tests__/route-db.test.ts",
@@ -814,7 +930,9 @@
         "apps/web/src/server/inbox/__tests__/portal-search-db.test.ts",
         "apps/web/src/server/auth/__tests__/logout-revoked-session.test.ts",
         "apps/web/src/server/auth/__tests__/magic-link.test.ts",
-        "apps/web/src/server/auth/__tests__/lockout.test.ts"
+        "apps/web/src/server/auth/__tests__/lockout.test.ts",
+        "packages/db/src/__tests__/appointment-request-contact-rls.test.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/contacts/__tests__/einladung-db.test.ts"
       ],
       "feature_refs": [
         "docs/compliance/cookie-config.md",
@@ -879,6 +997,64 @@
       "tags": ["kalender", "terminuebernahme", "ortszeit"],
       "path": "docs/fachkatalog/regeln/mandat-und-zugriff/appt-berlin-wallclock-001-berliner-terminzeiten.md",
       "summary": "Für Start, Ende und Terminwünsche gilt die Zeitzone Europe/Berlin. Das gilt auch für die bearbeitbaren Vorschläge beim Öffnen des Formulars."
+    },
+    {
+      "id": "APPT-CLIENT-VISIBILITY-001",
+      "title": "Mandanten nur Mandantentermine zeigen und mitteilen",
+      "domain": "mandat-und-zugriff",
+      "rule_type": "product_rule",
+      "jurisdiction": "DE",
+      "validity": { "valid_from": null, "valid_until": null },
+      "professional_owner_role": "Berufsträger Kanzleiorganisation",
+      "professional_review": {
+        "status": "unreviewed",
+        "reviewer": null,
+        "reviewed_at": null,
+        "reviewed_content_hash": null
+      },
+      "implementation": {
+        "status": "implemented",
+        "summary": "Portalseite, Kalender-Abonnement und Mandanten-Mails lassen nur Termine der Art „Mandantentermin“ zu und lesen das Notizfeld nicht. Eine RLS-Policy begrenzt den Kontakt unabhängig von der Abfrage auf Mandantentermine des eigenen Mandanten und gibt ihm keine Schreibrechte auf Termine."
+      },
+      "sources": [
+        {
+          "kind": "product_documentation",
+          "citation": "Anwenderdokumentation Kalender, Abschnitt 1 „Kanzleikalender und Terminanfragen“",
+          "path": "docs/anwenderdoku/kalender-fristen-bescheide.md",
+          "checked_at": "2026-12-22",
+          "primary": true
+        }
+      ],
+      "code_refs": [
+        "apps/web/src/lib/appointment-visibility.ts",
+        "apps/web/src/app/portal/(protected)/appointments/page.tsx",
+        "apps/web/src/app/portal/(protected)/appointments/request-view.ts",
+        "apps/web/src/app/api/portal/ical/[token]/route.ts",
+        "apps/web/src/app/staff/(protected)/calendar/actions.ts",
+        "apps/web/src/app/staff/(protected)/calendar/edit-appointment-dialog.tsx",
+        "packages/mail/src/outbox-relevance.ts",
+        "packages/db/prisma/migrations/20261222114000_appointment_contact_visibility/migration.sql",
+        "packages/db/prisma/migrations/20261222123000_appointment_request_contact_visibility/migration.sql"
+      ],
+      "test_refs": [
+        "packages/db/src/__tests__/appointment-contact-rls.test.ts",
+        "apps/web/src/app/portal/(protected)/appointments/__tests__/page.test.tsx",
+        "apps/web/src/app/portal/(protected)/appointments/__tests__/page-db.test.ts",
+        "apps/web/src/app/portal/(protected)/appointments/__tests__/request-view.test.ts",
+        "apps/web/src/app/api/portal/ical/[token]/__tests__/route.test.ts",
+        "apps/web/src/app/api/portal/ical/[token]/__tests__/route-db.test.ts",
+        "apps/web/src/app/staff/(protected)/calendar/__tests__/appointment-actions.test.tsx",
+        "apps/web/src/app/staff/(protected)/calendar/__tests__/appointment-edit.test.tsx",
+        "packages/mail/src/__tests__/outbox-relevance.test.ts",
+        "apps/worker/src/jobs/__tests__/mail-outbox-appointment-db.test.ts",
+        "packages/db/src/__tests__/appointment-request-contact-rls.test.ts",
+        "apps/web/src/app/staff/(protected)/calendar/__tests__/veralteter-dialog-db.test.tsx"
+      ],
+      "feature_refs": ["docs/anwenderdoku/kalender-fristen-bescheide.md"],
+      "related_rules": ["ACCESS-TENANT-RLS-001", "MAIL-OUTBOX-001"],
+      "tags": ["kalender", "mandantenportal", "verschwiegenheit", "ical"],
+      "path": "docs/fachkatalog/regeln/mandat-und-zugriff/appt-client-visibility-001-sichtbare-mandantentermine.md",
+      "summary": "Ein Mandantenbezug ordnet einen Kanzleitermin nur zu, er gibt ihn nicht frei. Mandanten sehen und erhalten ausschließlich Termine der Art „Mandantentermin“. Interne und private Termine sowie die Notizen eines Termins bleiben in der Kanzlei."
     },
     {
       "id": "ASSURANCE-PROFESSIONAL-REVIEW-001",
@@ -1057,12 +1233,15 @@
       ],
       "code_refs": [
         "packages/evidence/src/archive.ts",
+        "packages/evidence/src/cli/verify.ts",
         "packages/evidence/src/canonical-json.ts",
         "apps/worker/src/jobs/audit-rotate.ts",
         "apps/worker/src/tsa-port.ts",
         "apps/worker/src/run-budget.ts",
         "apps/worker/src/maintenance-backlog.ts",
+        "packages/config/src/env-schema.ts",
         "apps/web/src/server/jobs/maintenance-backlog.ts",
+        "apps/web/src/app/staff/(protected)/admin/archive/page.tsx",
         "packages/db/prisma/migrations/20261005110100_audit_archive_tsa_status/migration.sql",
         "packages/db/prisma/migrations/20261007141000_notification_kind_maintenance_backlog/migration.sql",
         "packages/db/prisma/migrations/20261007141100_notification_daily_dedupe_maintenance_backlog/migration.sql",
@@ -1071,15 +1250,20 @@
       "test_refs": [
         "packages/evidence/src/__tests__/archive.test.ts",
         "packages/evidence/src/__tests__/canonical-json-keys.test.ts",
+        "packages/evidence/src/__tests__/cli-verify-db.test.ts",
         "apps/worker/src/jobs/__tests__/audit-rotate.test.ts",
+        "apps/worker/src/jobs/__tests__/audit-rotate-isolation-db.test.ts",
         "apps/worker/src/__tests__/tsa-port.test.ts",
         "apps/worker/src/__tests__/run-budget.test.ts",
         "apps/worker/src/__tests__/maintenance-backlog.test.ts",
         "apps/worker/src/__tests__/maintenance-backlog-db.test.ts",
         "apps/web/src/server/jobs/__tests__/maintenance-backlog.test.ts",
         "apps/web/src/app/api/health/detail/__tests__/route.test.ts",
+        "apps/web/src/app/staff/(protected)/admin/archive/__tests__/page-db.test.tsx",
         "packages/db/src/__tests__/audit-archive-tsa-status.test.ts",
-        "packages/db/src/__tests__/notification-batch.test.ts"
+        "packages/db/src/__tests__/notification-batch.test.ts",
+        "packages/config/src/__tests__/env-audit-archive.test.ts",
+        "scripts/tests/worker-env-compose.test.mjs"
       ],
       "feature_refs": [
         "docs/development/module/audit-protokollierung.md",
@@ -1182,6 +1366,8 @@
       "test_refs": [
         "apps/web/src/server/settings/__tests__/settings-atomicity-db.test.ts",
         "apps/web/src/server/settings/__tests__/settings-atomicity-ci.test.ts",
+        "apps/web/src/app/staff/(protected)/admin/settings/__tests__/smtp-passwort-db.test.ts",
+        "apps/web/src/app/staff/(protected)/admin/settings/__tests__/n8n-unlesbar-db.test.ts",
         "apps/web/src/server/backup/__tests__/restore-security.test.ts",
         "apps/web/src/server/backup/__tests__/restore.test.ts",
         "packages/db/src/__tests__/restore-security.test.ts",
@@ -1195,6 +1381,8 @@
         "packages/evidence/src/__tests__/chain-walk.test.ts",
         "packages/evidence/src/__tests__/verify-checkpoint-db.test.ts",
         "packages/evidence/src/__tests__/record-isolation-db.test.ts",
+        "packages/evidence/src/__tests__/chain-tampering-db.test.ts",
+        "packages/evidence/src/__tests__/cli-verify-db.test.ts",
         "apps/web/src/server/audit/__tests__/query.test.ts",
         "apps/web/src/app/api/staff/admin/audit/export/__tests__/route.test.ts",
         "apps/worker/src/jobs/__tests__/portal-inbox-cleanup.test.ts",
@@ -1270,6 +1458,13 @@
         "packages/db/prisma/migrations/20261004140100_audit_anchor_lease/migration.sql",
         "packages/evidence/src/index.ts",
         "packages/evidence/src/ports/rfc3161-verify.ts",
+        "packages/evidence/src/ports/timestamp.ts",
+        "packages/evidence/src/providers/tsa-providers.ts",
+        "packages/evidence/src/tsa-policy.ts",
+        "packages/evidence/src/cli/verify.ts",
+        "apps/worker/src/tsa-port.ts",
+        "apps/web/src/server/settings/tsa.ts",
+        "apps/web/src/app/staff/(protected)/admin/settings/tsa-form.tsx",
         "apps/worker/src/jobs/audit-anchor.ts",
         "apps/worker/src/jobs/evidence-seal.ts",
         "apps/web/src/app/staff/(protected)/admin/audit/rolling-anchor-card.tsx",
@@ -1279,6 +1474,13 @@
         "packages/http-utils/src/__tests__/response-stream.test.ts",
         "packages/evidence/src/ports/__tests__/rfc3161-http-policy.test.ts",
         "packages/evidence/src/__tests__/rfc3161-verify.test.ts",
+        "packages/evidence/src/__tests__/tsa-policy.test.ts",
+        "packages/evidence/src/__tests__/mini-tsa.ts",
+        "packages/evidence/src/__tests__/rfc3161-synthetic.test.ts",
+        "packages/evidence/src/__tests__/rfc3161-differential.test.ts",
+        "packages/evidence/src/__tests__/cli-verify-db.test.ts",
+        "packages/evidence/src/__tests__/chain-tampering-db.test.ts",
+        "packages/evidence/src/__tests__/chain-walk.test.ts",
         "packages/evidence/src/__tests__/service-verifychain.test.ts",
         "packages/evidence/src/__tests__/service-seal-trust.test.ts",
         "packages/evidence/src/__tests__/service-anchor.test.ts",
@@ -1286,6 +1488,10 @@
         "packages/evidence/src/__tests__/evidence-db-ci.test.ts",
         "packages/evidence/src/__tests__/verify-checkpoint-db.test.ts",
         "apps/worker/src/jobs/__tests__/evidence-seal.test.ts",
+        "apps/worker/src/jobs/__tests__/evidence-seal-db.test.ts",
+        "apps/worker/src/jobs/__tests__/audit-anchor-host-check-db.test.ts",
+        "apps/worker/src/__tests__/tsa-port.test.ts",
+        "apps/web/src/app/staff/(protected)/admin/settings/__tests__/tsa-form.test.tsx",
         "apps/web/src/app/staff/(protected)/admin/audit/__tests__/rolling-anchor-card.test.tsx"
       ],
       "feature_refs": [
@@ -1339,27 +1545,34 @@
         "apps/web/src/app/staff/(protected)/admin/audit/audit-page-state.ts",
         "apps/web/src/server/audit/status.ts",
         "packages/evidence/src/verify-checkpoint.ts",
+        "packages/evidence/src/verify-segments.ts",
         "packages/evidence/src/service.ts",
         "packages/evidence/src/verify-status.ts",
         "packages/evidence/src/index.ts",
         "packages/db/prisma/migrations/20261004140000_audit_verify_checkpoint/migration.sql",
         ".forgejo/workflows/ci.yml",
         "apps/web/src/app/audit-verify/[token]/page.tsx",
-        "apps/web/src/app/audit-verify/[token]/observed-tips.ts"
+        "apps/web/src/app/audit-verify/[token]/observed-tips.ts",
+        "apps/web/src/server/audit-access/full-verify.ts"
       ],
       "test_refs": [
         "apps/worker/src/jobs/__tests__/audit-verify-check.test.ts",
+        "apps/worker/src/jobs/__tests__/audit-verify-check-failure-db.test.ts",
         "apps/web/src/app/staff/(protected)/admin/audit/__tests__/audit-verify-refresh-ui.test.ts",
         "apps/web/src/app/staff/(protected)/admin/audit/__tests__/page.test.tsx",
         "apps/web/src/server/audit/__tests__/status.test.ts",
         "packages/evidence/src/__tests__/verify-checkpoint.test.ts",
         "packages/evidence/src/__tests__/verify-checkpoint-db.test.ts",
         "packages/evidence/src/__tests__/evidence-db-ci.test.ts",
+        "packages/evidence/src/__tests__/chain-tampering-db.test.ts",
+        "packages/evidence/src/__tests__/cli-verify-db.test.ts",
         "packages/evidence/src/__tests__/chain-walk.test.ts",
         "packages/db/src/__tests__/audit-verify-checkpoint.test.ts",
         "packages/crypto/src/__tests__/audit-checkpoint-key.test.ts",
         "apps/web/src/app/staff/(protected)/admin/audit/__tests__/actions-result.test.ts",
-        "apps/web/src/app/audit-verify/[token]/__tests__/page.test.tsx"
+        "apps/web/src/app/audit-verify/[token]/__tests__/page.test.tsx",
+        "apps/web/src/app/audit-verify/[token]/__tests__/page-db.test.tsx",
+        "apps/web/src/server/audit-access/__tests__/full-verify.test.ts"
       ],
       "feature_refs": [
         "docs/development/module/audit-protokollierung.md",
@@ -1404,13 +1617,15 @@
         "apps/web/scripts/ci-restore-audit.ts",
         "apps/web/src/server/backup/restore.ts",
         "apps/worker/src/jobs/backup-drill.ts",
-        "apps/worker/src/jobs/backup-drill-file.ts"
+        "apps/worker/src/jobs/backup-drill-file.ts",
+        "packages/evidence/src/verify-segments.ts"
       ],
       "test_refs": [
         "apps/web/src/server/backup/__tests__/restore.test.ts",
         "apps/worker/src/jobs/__tests__/backup-drill.test.ts",
         "apps/worker/src/jobs/__tests__/backup-drill-file.test.ts",
-        "apps/worker/src/jobs/__tests__/backup-drill-integrity.test.ts"
+        "apps/worker/src/jobs/__tests__/backup-drill-integrity.test.ts",
+        "apps/worker/src/jobs/__tests__/backup-drill-verify-db.test.ts"
       ],
       "feature_refs": ["docs/development/module/backup-restore.md"],
       "related_rules": ["AUDIT-HASH-CHAIN-001", "ACCESS-TENANT-RLS-001"],
@@ -1461,10 +1676,16 @@
       ],
       "code_refs": [
         "apps/web/src/components/bwa/plan-wizard.tsx",
+        "apps/web/src/lib/csv-text.ts",
+        "apps/web/src/lib/text-dekodieren.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/bwa/actions.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/bwa/import-form.tsx",
+        "apps/web/src/server/bwa/import-perioden.ts",
         "apps/web/src/app/portal/(protected)/bwa/plan/new/page.tsx",
         "apps/web/src/app/staff/(protected)/clients/[id]/bwa/plans/new/page.tsx",
         "apps/web/src/server/bwa/datev-parser.ts",
         "apps/web/src/server/bwa/addison-parser.ts",
+        "apps/web/src/server/bwa/import-betrag.ts",
         "apps/web/src/server/bwa/plan-basis.ts",
         "apps/web/src/server/bwa/period.ts",
         "apps/web/src/server/bwa/liquidity.ts",
@@ -1476,6 +1697,9 @@
         "apps/e2e/tests/21-bwa-basis-state.spec.ts",
         "apps/web/src/server/bwa/__tests__/datev-parser.test.ts",
         "apps/web/src/server/bwa/__tests__/addison-parser.test.ts",
+        "apps/web/src/server/bwa/__tests__/import-betrag.test.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/bwa/__tests__/import-db.test.tsx",
+        "apps/web/src/app/staff/(protected)/clients/[id]/bwa/__tests__/import-form.test.tsx",
         "apps/web/src/server/bwa/__tests__/kpis.test.ts",
         "apps/web/src/server/bwa/__tests__/plan-basis.test.ts",
         "apps/web/src/server/bwa/__tests__/liquidity.test.ts",
@@ -1526,8 +1750,12 @@
         "apps/web/src/components/bwa/plan-comparison.tsx",
         "apps/web/src/components/bwa/plan-vs-projection.tsx",
         "apps/web/src/components/bwa/plan-editor.tsx",
+        "apps/web/src/components/bwa/plan-view.tsx",
         "apps/web/src/app/portal/(protected)/bwa/page.tsx",
         "apps/web/src/app/portal/(protected)/bwa/plan/new/page.tsx",
+        "apps/web/src/app/portal/(protected)/bwa/plan/[id]/page.tsx",
+        "apps/web/src/app/portal/(protected)/bwa/plan/actions.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/bwa/page.tsx",
         "apps/web/src/app/staff/(protected)/clients/[id]/bwa/plans/page.tsx",
         "apps/web/src/app/staff/(protected)/clients/[id]/bwa/plans/new/page.tsx",
         "apps/web/src/server/bwa/projection.ts",
@@ -1536,13 +1764,20 @@
       "test_refs": [
         "apps/web/src/components/bwa/__tests__/plan-totals.test.tsx",
         "apps/web/src/server/bwa/__tests__/plans.test.ts",
+        "apps/web/src/app/portal/(protected)/bwa/plan/__tests__/actions.test.ts",
+        "apps/web/src/app/portal/(protected)/bwa/plan/__tests__/page.test.tsx",
         "apps/web/src/components/bwa/__tests__/dashboard-projection.test.tsx",
         "apps/web/src/components/bwa/__tests__/plan-page-basis.test.tsx",
         "apps/web/src/components/bwa/__tests__/projection-snapshot.test.ts",
         "apps/e2e/tests/21-bwa-basis-state.spec.ts",
+        "apps/e2e/tests/ui/betragsfelder.spec.ts",
         "apps/web/src/server/bwa/__tests__/projection.test.ts",
+        "apps/web/src/server/bwa/__tests__/period.test.ts",
+        "apps/web/src/components/bwa/__tests__/plan-vs-projection.test.tsx",
+        "apps/web/src/app/staff/(protected)/clients/[id]/bwa/__tests__/import-db.test.tsx",
         "apps/web/src/server/bwa/__tests__/kpis.test.ts",
-        "apps/web/src/server/bwa/__tests__/plan-basis.test.ts"
+        "apps/web/src/server/bwa/__tests__/plan-basis.test.ts",
+        "apps/web/src/app/staff/(protected)/__tests__/veraltete-formulare-db.test.tsx"
       ],
       "feature_refs": ["docs/anwenderdoku/bwa-planung.md"],
       "related_rules": ["BWA-IMPORT-MAPPING-001", "BWA-TAX-ESTIMATE-001"],
@@ -1690,6 +1925,7 @@
       ],
       "test_refs": [
         "apps/web/src/components/bwa/__tests__/tax-basis.test.tsx",
+        "apps/web/src/components/bwa/__tests__/tax-hebesatz.test.tsx",
         "apps/e2e/tests/21-bwa-basis-state.spec.ts",
         "apps/web/src/server/bwa/__tests__/tax-estimator.test.ts",
         "apps/web/src/server/bwa/__tests__/kpis.test.ts"
@@ -1736,27 +1972,35 @@
       ],
       "code_refs": [
         "apps/web/src/server/client-assistance/service.ts",
+        "apps/web/src/server/client-assistance/definitions.ts",
         "apps/web/src/server/client-assistance/snapshot.ts",
         "apps/web/src/server/client-assistance/outputs.ts",
         "apps/web/src/server/client-assistance/download.ts",
         "apps/web/src/server/client-assistance/report.ts",
+        "apps/web/src/components/client-assistance/assistance-page.tsx",
         "apps/web/src/server/documents/pdf-fonts.ts",
         "packages/db/prisma/migrations/20260831140000_client_assistance/migration.sql",
-        "packages/db/prisma/migrations/20260831170000_assistance_outputs/migration.sql"
+        "packages/db/prisma/migrations/20260831170000_assistance_outputs/migration.sql",
+        "packages/db/prisma/migrations/20261222113001_dsgvo_contact_export_system_read/migration.sql"
       ],
       "test_refs": [
         "apps/web/src/server/client-assistance/__tests__/snapshot.test.ts",
         "apps/web/src/server/client-assistance/__tests__/service.test.ts",
         "apps/web/src/server/client-assistance/__tests__/outputs.test.ts",
         "apps/web/src/server/documents/__tests__/pdf-fonts.test.ts",
-        "packages/db/src/__tests__/mandate-assistance-expansion.test.ts"
+        "packages/db/src/__tests__/mandate-assistance-expansion.test.ts",
+        "packages/db/src/__tests__/dsgvo-contact-export.test.ts",
+        "apps/web/src/components/client-assistance/__tests__/assistance-page-switch.test.tsx",
+        "apps/web/src/components/client-assistance/__tests__/assistance-page-db.test.tsx",
+        "apps/e2e/tests/17-expansion.spec.ts"
       ],
       "feature_refs": ["docs/development/module/client-assistance.md"],
       "related_rules": [
         "DOC-UPLOAD-JOURNAL-001",
         "DOC-RETENTION-CLASS-001",
         "DOC-PORTAL-SHARING-001",
-        "GOBD-VERFAHRENSDOKU-001"
+        "GOBD-VERFAHRENSDOKU-001",
+        "DSGVO-CONTACT-EXPORT-001"
       ],
       "tags": ["eigenbeleg", "bewirtung", "verfahrensdokumentation", "menschliche-pruefung"],
       "path": "docs/fachkatalog/regeln/dokumente-und-aufbewahrung/client-assistance-001-versionierte-mandantenangaben.md",
@@ -1800,14 +2044,20 @@
         "apps/web/src/app/staff/(protected)/interactions/page.tsx",
         "apps/web/src/app/staff/(protected)/interactions/actions.ts",
         "apps/web/src/app/portal/(protected)/interactions/actions.ts",
-        "packages/db/prisma/migrations/20260831110000_workflow_expansion/migration.sql"
+        "packages/db/prisma/migrations/20260831110000_workflow_expansion/migration.sql",
+        "packages/db/prisma/migrations/20261222114002_inbound_mail_interaction_request/migration.sql",
+        "apps/web/src/server/n8n/operations.ts",
+        "apps/web/src/app/staff/(protected)/interactions/source-contact-fields.tsx"
       ],
       "test_refs": [
         "apps/web/src/app/staff/(protected)/interactions/__tests__/feedback-configure.test.ts",
         "packages/db/src/__tests__/workflow-lifecycle.test.ts",
         "apps/web/src/server/workflows/__tests__/interaction-policy.test.ts",
         "apps/web/src/server/workflows/__tests__/dashboard-policy.test.ts",
-        "packages/db/src/__tests__/workflow-expansion.test.ts"
+        "packages/db/src/__tests__/workflow-expansion.test.ts",
+        "apps/web/src/server/n8n/__tests__/inbound-mail-db.test.ts",
+        "apps/web/src/app/staff/(protected)/interactions/__tests__/kontaktauswahl-db.test.tsx",
+        "apps/web/src/app/staff/(protected)/interactions/__tests__/source-contact-fields.test.tsx"
       ],
       "feature_refs": ["docs/development/module/workflow-expansion.md"],
       "related_rules": [
@@ -1836,7 +2086,7 @@
       },
       "implementation": {
         "status": "partial",
-        "summary": "ADMIN/PARTNER können das aktuelle Mandatsende setzen oder zurücknehmen; beide Änderungen werden auditiert und steuern GwG-/DSGVO-Queues sowie einzelne Neuanlage-Gates. Portal-Sessions und Profilwechsel prüfen nun zusätzlich das wirksame Mandatsende. Ein einheitlicher Schreib- und Wiederaufnahme-Backstop für sämtliche Fachmodule bleibt außerhalb dieses Gates."
+        "summary": "ADMIN/PARTNER können das aktuelle Mandatsende setzen oder zurücknehmen; beide Änderungen werden auditiert und steuern GwG-/DSGVO-Queues sowie einzelne Neuanlage-Gates. Portal-Sessions und Profilwechsel prüfen nun zusätzlich das wirksame Mandatsende. Offene GwG-Einladungen werden mit dem Mandatsende widerrufen. Ein einheitlicher Schreib- und Wiederaufnahme-Backstop für sämtliche Fachmodule bleibt außerhalb dieses Gates."
       },
       "sources": [
         {
@@ -1873,7 +2123,19 @@
         "apps/web/src/server/inbox/access.ts",
         "packages/db/prisma/migrations/20260901001000_portal_inbox/migration.sql",
         "packages/db/prisma/migrations/20260723000000_iter73_client_mandate_ended_at/migration.sql",
-        "apps/web/src/server/poa/create-poa.ts"
+        "apps/web/src/server/poa/create-poa.ts",
+        "apps/web/src/server/mandate-expansion/offboarding.ts",
+        "apps/web/src/server/gwg-onboarding/invite-lifecycle.ts",
+        "apps/web/src/server/gwg-onboarding/invite-binding.ts",
+        "apps/web/src/server/gwg/check-decisions.ts",
+        "apps/worker/src/jobs/gwg-expiry-check.ts",
+        "apps/worker/src/jobs/poa-expiry-check.ts",
+        "apps/worker/src/jobs/tax-deadline-notification.ts",
+        "packages/tax/src/materialize.ts",
+        "apps/web/src/server/tax-deadlines/umplanung.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/tax-schedule/page.tsx",
+        "apps/web/src/server/n8n/operations.ts",
+        "apps/web/src/app/staff/(protected)/dashboard/widgets/list-widgets.tsx"
       ],
       "test_refs": [
         "apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/calendar-dates.test.tsx",
@@ -1883,7 +2145,18 @@
         "apps/web/src/server/auth/__tests__/portal-profiles.test.ts",
         "apps/web/src/server/dsgvo/__tests__/client-retention.test.ts",
         "apps/web/src/app/staff/(protected)/poa/__tests__/actions.test.ts",
-        "packages/db/src/__tests__/portal-inbox-rls.test.ts"
+        "packages/db/src/__tests__/portal-inbox-rls.test.ts",
+        "apps/worker/src/jobs/__tests__/gwg-expiry-mandate-end-db.test.ts",
+        "apps/worker/src/jobs/__tests__/poa-expiry-check-db.test.ts",
+        "apps/worker/src/jobs/__tests__/tax-deadline-materialize-db.test.ts",
+        "packages/tax/src/__tests__/materialize.test.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/tax-schedule/__tests__/page.test.tsx",
+        "apps/web/src/server/n8n/__tests__/operations-db.test.ts",
+        "apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts",
+        "apps/web/src/server/gwg-onboarding/__tests__/invite-lifecycle.test.ts",
+        "apps/web/src/server/gwg-onboarding/__tests__/invite-binding.test.ts",
+        "apps/web/src/server/mandate-expansion/__tests__/service.test.ts",
+        "apps/web/src/app/staff/(protected)/dashboard/__tests__/gwg-expiring-widget-db.test.ts"
       ],
       "feature_refs": ["FEATURES.md", "docs/compliance/dsgvo-konzept.md"],
       "related_rules": [
@@ -1891,11 +2164,13 @@
         "DSGVO-MANDATE-ANONYMIZATION-001",
         "GWG-RETENTION-DESTRUCTION-001",
         "POA-SIGNER-RETENTION-001",
+        "POA-LIFECYCLE-001",
+        "TAX-DEADLINE-AUTOREQUEST-001",
         "PORTAL-INBOX-SUBMISSION-001"
       ],
       "tags": ["mandatsende", "wiederaufnahme", "retention"],
       "path": "docs/fachkatalog/regeln/mandat-und-zugriff/client-mandate-lifecycle-001-mandatsende.md",
-      "summary": "TaxTronik speichert ein Mandatsende am Mandanten, protokolliert Setzen und Zurücknehmen und nutzt den Zeitpunkt als Anker für Aufbewahrungs- und Anonymisierungsvorschläge. Eine Wiederaufnahme setzt den Wert auf null. Das Feld ist derzeit kein einheitlicher terminaler Status für alle Fachmodule."
+      "summary": "TaxTronik speichert ein Mandatsende am Mandanten, protokolliert Setzen und Zurücknehmen und nutzt den Zeitpunkt als Anker für Aufbewahrungs- und Anonymisierungsvorschläge. Nach dem Mandatsende entstehen keine neuen Steuertermine, automatischen Anforderungen und Erinnerungen; bestehende Einträge werden nicht gelöscht. Eine Wiederaufnahme setzt den Wert auf null. Das Feld ist derzeit kein einheitlicher terminaler Status für alle Fachmodule."
     },
     {
       "id": "CLIENT-OFFBOARDING-001",
@@ -1926,34 +2201,43 @@
       ],
       "code_refs": [
         "apps/web/src/app/staff/(protected)/mandate-expansion/offboarding/page.tsx",
+        "apps/web/src/app/staff/(protected)/mandate-expansion/offboarding/document-selection.tsx",
         "apps/web/src/server/mandate-expansion/model.ts",
+        "apps/web/src/server/mandate-expansion/handover-scope.ts",
+        "apps/web/src/server/fristen/kontrollbuch.ts",
         "apps/web/src/server/mandate-expansion/offboarding.ts",
         "apps/web/src/server/mandate-expansion/artifacts.ts",
         "apps/web/src/server/mandate-expansion/pdf.ts",
         "apps/web/src/server/documents/pdf-fonts.ts",
         "packages/db/prisma/migrations/20260831120000_mandate_expansion/migration.sql",
         "packages/db/prisma/migrations/20260831180000_mandate_artifacts/migration.sql",
-        "packages/db/prisma/migrations/20260831200000_mandate_history_integrity/migration.sql"
+        "packages/db/prisma/migrations/20260831200000_mandate_history_integrity/migration.sql",
+        "packages/db/prisma/migrations/20261222129001_handover_check_per_statement/migration.sql"
       ],
       "test_refs": [
+        "apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts",
+        "apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/mandatsorganisation-db.test.tsx",
         "apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/calendar-dates.test.tsx",
         "apps/web/src/server/mandate-expansion/__tests__/model.test.ts",
         "apps/web/src/server/mandate-expansion/__tests__/service.test.ts",
         "apps/web/src/server/mandate-expansion/__tests__/pdf.test.ts",
         "apps/web/src/server/mandate-expansion/__tests__/artifacts.test.ts",
         "apps/web/src/server/documents/__tests__/pdf-fonts.test.ts",
-        "packages/db/src/__tests__/mandate-assistance-expansion.test.ts"
+        "packages/db/src/__tests__/mandate-assistance-expansion.test.ts",
+        "packages/db/src/__tests__/mandate-handover-checks.test.ts"
       ],
       "feature_refs": ["docs/development/module/mandate-expansion.md"],
       "related_rules": [
         "CLIENT-MANDATE-LIFECYCLE-001",
+        "TAX-CONTROL-STATUS-001",
         "DOC-RETENTION-CLASS-001",
         "GWG-RETENTION-DESTRUCTION-001",
+        "GWG-SELF-ONBOARDING-001",
         "DSGVO-MANDATE-ANONYMIZATION-001"
       ],
       "tags": ["mandatsorganisation", "arbeitsstand", "menschliche-pruefung"],
       "path": "docs/fachkatalog/regeln/mandat-und-zugriff/client-offboarding-001-gepruefte-uebergabe.md",
-      "summary": "ADMIN/PARTNER bereitet einen überprüfbaren Übergabeumfang vor und bestätigt das Mandatsende anschließend gesondert. Die Vorbereitung sammelt offene Steuertermine, Bescheid-/Einspruchskontrollen, Anforderungen, aktive Portal-Kontakte und nicht vernichtete GwG-Prüfungen. Der Abschluss setzt das tatsächliche Mandatsende und sperrt Portalzugänge über den aktuellen Mandatsstatus."
+      "summary": "ADMIN/PARTNER bereitet einen überprüfbaren Übergabeumfang vor und bestätigt das Mandatsende anschließend gesondert. Die Vorbereitung sammelt offene Steuertermine, offene Bescheidfristen und laufende Rechtsbehelfsverfahren, Anforderungen, aktive Portal-Kontakte und nicht vernichtete GwG-Prüfungen. Der Abschluss setzt das tatsächliche Mandatsende und sperrt Portalzugänge über den aktuellen Mandatsstatus."
     },
     {
       "id": "DOC-OBJECT-LOCK-001",
@@ -2003,7 +2287,9 @@
         "packages/storage/src/service.ts",
         "packages/storage/src/object-lock-policy.ts",
         "apps/web/src/server/documents/upload-helpers.ts",
-        "packages/db/src/journaled-upload.ts"
+        "packages/db/src/journaled-upload.ts",
+        "packages/storage/src/object-lock-extension.ts",
+        "apps/web/src/server/documents/retag.ts"
       ],
       "test_refs": [
         "scripts/release/tests/check-release-gates.test.mjs",
@@ -2013,7 +2299,8 @@
         "packages/storage/src/__tests__/object-version.test.ts",
         "packages/storage/src/__tests__/s3-xml-compat.test.ts",
         "apps/web/src/server/documents/__tests__/upload-helpers.test.ts",
-        "packages/db/src/__tests__/journaled-upload-core.test.ts"
+        "packages/db/src/__tests__/journaled-upload-core.test.ts",
+        "apps/web/src/server/documents/__tests__/retag-db.test.ts"
       ],
       "feature_refs": ["docs/development/module/dokumentenarchiv.md", "docs/compliance/gobd.md"],
       "related_rules": [
@@ -2062,11 +2349,17 @@
       "code_refs": [
         "apps/web/src/server/documents/delivery-readiness.ts",
         "apps/web/src/server/documents/delivery.ts",
+        "apps/web/src/app/portal/(protected)/steuer/page.tsx",
+        "apps/web/src/app/staff/(protected)/clients/[id]/notices/filings/actions.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/notices/filings/filings-section.tsx",
         "packages/db/prisma/migrations/20260831190000_document_payroll_access/migration.sql",
         "apps/web/src/app/api/portal/documents/[id]/download/route.ts",
         "apps/web/src/app/api/portal/documents/[id]/preview-url/route.ts",
         "apps/web/src/app/staff/(protected)/documents/actions.ts",
         "apps/web/src/server/storage/preview-mime.ts",
+        "apps/web/src/components/document-preview.tsx",
+        "apps/web/src/components/document-preview-kind.ts",
+        "apps/web/src/app/portal/(protected)/documents/page.tsx",
         "apps/web/src/server/inbox/accept-attachment.ts",
         "apps/web/src/server/inbox/attachment-delivery.ts",
         "packages/db/prisma/migrations/20260901001000_portal_inbox/migration.sql",
@@ -2076,9 +2369,14 @@
       ],
       "test_refs": [
         "apps/web/src/server/documents/__tests__/delivery.test.ts",
+        "apps/web/src/server/documents/__tests__/delivery-readiness.test.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/notices/filings/__tests__/freigabe-db.test.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/notices/filings/__tests__/filings-section.test.tsx",
         "apps/web/src/app/api/portal/documents/__tests__/read-rate-limit.test.ts",
         "apps/web/src/server/storage/__tests__/preview-mime.test.ts",
         "apps/web/src/components/__tests__/document-preview-security.test.ts",
+        "apps/web/src/components/__tests__/document-preview-text.test.tsx",
+        "apps/web/src/app/portal/(protected)/__tests__/list-ux.test.ts",
         "packages/db/src/__tests__/portal-inbox-rls.test.ts",
         "apps/web/src/server/inbox/__tests__/accept-attachment.test.ts",
         "apps/web/src/server/inbox/__tests__/attachment-delivery.test.ts",
@@ -2156,6 +2454,7 @@
         "apps/web/src/server/storage/document-type.ts",
         "apps/web/src/server/inbox/accept-attachment.ts",
         "apps/web/src/server/documents/retag.ts",
+        "apps/web/src/app/staff/(protected)/mailbox/actions.ts",
         "packages/db/prisma/migrations/20260801003520_document_type_retention_years/migration.sql"
       ],
       "test_refs": [
@@ -2163,7 +2462,8 @@
         "packages/storage/src/__tests__/retention.test.ts",
         "apps/web/src/app/api/staff/documents/commit/__tests__/route-toctou.test.ts",
         "apps/web/src/server/inbox/__tests__/accept-attachment.test.ts",
-        "apps/web/src/server/documents/__tests__/retag-db.test.ts"
+        "apps/web/src/server/documents/__tests__/retag-db.test.ts",
+        "apps/web/src/app/staff/(protected)/mailbox/__tests__/import-db.test.ts"
       ],
       "feature_refs": ["docs/anwenderdoku/dokumente.md", "docs/compliance/gobd.md"],
       "related_rules": [
@@ -2213,14 +2513,21 @@
         "apps/worker/src/run-budget.ts",
         "apps/web/src/server/documents/resumable-upload.ts",
         "apps/web/src/server/documents/upload-helpers.ts",
+        "packages/storage/src/service.ts",
         "apps/web/src/server/documents/storage-compensation.ts",
         "apps/web/src/server/documents/journaled-upload.ts",
         "apps/web/src/server/documents/storage-intent.ts",
         "packages/db/prisma/migrations/20261006130000_storage_orphan_absent_resolution/migration.sql",
         "packages/db/prisma/migrations/20261006130100_storage_upload_intent/migration.sql",
         "apps/web/src/app/gwg-onboarding/actions.ts",
+        "apps/web/src/server/gwg-onboarding/upload-compensation.ts",
+        "packages/db/prisma/migrations/20261222112001_gwg_failed_upload_discard/migration.sql",
+        "packages/db/prisma/sql/functions/app.discard_failed_gwg_onboarding_upload(uuid,uuid).sql",
+        "packages/db/prisma/sql/functions/app.protect_immutable_document_version().sql",
         "apps/web/src/server/inbox/staging-upload.ts",
         "apps/web/src/server/inbox/accept-attachment.ts",
+        "apps/web/src/app/staff/(protected)/inbox/actions.ts",
+        "apps/web/src/app/staff/(protected)/inbox/attachment-review.tsx",
         "apps/worker/src/jobs/portal-inbox-cleanup.ts",
         "packages/db/prisma/migrations/20260901001000_portal_inbox/migration.sql",
         "packages/db/prisma/migrations/20260901006000_portal_inbox_resume_and_routing/migration.sql",
@@ -2242,12 +2549,17 @@
         "apps/web/src/server/invoicing/__tests__/archive.test.ts",
         "apps/web/src/server/documents/__tests__/resumable-upload.test.ts",
         "apps/web/src/server/documents/__tests__/upload-helpers.test.ts",
+        "packages/storage/src/__tests__/object-version.test.ts",
         "apps/web/src/server/documents/__tests__/storage-compensation.test.ts",
         "packages/db/src/__tests__/portal-inbox-rls.test.ts",
         "apps/web/src/server/inbox/__tests__/staging-upload.test.ts",
         "apps/web/src/server/inbox/__tests__/accept-attachment.test.ts",
+        "apps/web/src/server/inbox/__tests__/accept-attachment-db.test.ts",
+        "apps/web/src/app/staff/(protected)/inbox/__tests__/actions.test.ts",
+        "apps/web/src/app/staff/(protected)/inbox/__tests__/attachment-review.test.tsx",
         "apps/web/src/server/inbox/__tests__/rejection.test.ts",
         "apps/worker/src/jobs/__tests__/portal-inbox-cleanup.test.ts",
+        "apps/worker/src/jobs/__tests__/portal-inbox-cleanup-db.test.ts",
         "apps/worker/src/jobs/__tests__/storage-orphan-cleanup.test.ts",
         "apps/worker/src/jobs/__tests__/storage-orphan-cleanup-db.test.ts",
         "apps/worker/src/__tests__/run-budget.test.ts",
@@ -2257,7 +2569,10 @@
         "apps/web/src/server/risk/__tests__/archive.test.ts",
         "apps/web/src/server/risk/__tests__/persistence.test.ts",
         "packages/db/src/__tests__/storage-intent-journal.test.ts",
-        "packages/db/src/__tests__/journaled-upload-core.test.ts"
+        "packages/db/src/__tests__/journaled-upload-core.test.ts",
+        "apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts",
+        "apps/web/src/app/gwg-onboarding/__tests__/actions-expiry.test.ts",
+        "packages/db/src/__tests__/gwg-onboarding-document-discard.test.ts"
       ],
       "feature_refs": ["docs/development/module/dokumentenarchiv.md"],
       "related_rules": [
@@ -2286,7 +2601,7 @@
       },
       "implementation": {
         "status": "implemented",
-        "summary": "Neue Inhalte werden als neue Version gespeichert; bei einer Höherstufung bleibt eine bereits geschützte Version bestehen und erhält eine neue geschützte Nachfolgeversion. Herabstufung, GwG-Tierwechsel und Verkürzung einer gesetzten GoBD-Frist werden blockiert."
+        "summary": "Neue Inhalte werden als neue Version mit eigenem Dateityp gespeichert. Eine Höherstufung sichert alle Versionen; eine bereits geschützte Version bleibt bestehen und erhält bei längerer Frist eine geschützte Nachfolgeversion. Herabstufung, GwG-Tierwechsel und Verkürzung einer gesetzten GoBD-Frist werden blockiert."
       },
       "sources": [
         {
@@ -2338,7 +2653,18 @@
         "apps/web/src/app/api/staff/knowledge/attachments/[id]/route.ts",
         "apps/web/src/app/poa/sign/document/route.ts",
         "apps/web/src/app/staff/(protected)/mailbox/actions.ts",
-        "apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/actions.ts"
+        "apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/actions.ts",
+        "apps/web/src/components/document-dialogs.tsx",
+        "apps/web/src/lib/document-file-name.ts",
+        "apps/web/src/server/documents/journaled-upload.ts",
+        "apps/worker/src/jobs/document-version-mime-backfill.ts",
+        "packages/db/src/document-version-mime.ts",
+        "packages/db/src/journaled-upload.ts",
+        "packages/db/prisma/migrations/20261222121000_document_version_mime_type/migration.sql",
+        "packages/db/prisma/migrations/20261222121002_form_source_protected_copy/migration.sql",
+        "packages/db/prisma/migrations/20261222121003_gwg_evidence_protected_copy/migration.sql",
+        "packages/db/prisma/migrations/20261222129000_form_revision_unversioned_source/migration.sql",
+        "apps/web/src/server/documents/storage-binding.ts"
       ],
       "test_refs": [
         "packages/storage/src/__tests__/object-version.test.ts",
@@ -2375,7 +2701,14 @@
         "apps/web/src/app/poa/sign/document/__tests__/route-snapshot.test.ts",
         "apps/web/src/server/mailbox/__tests__/import.test.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/import-client-doc.test.ts",
-        "apps/web/src/app/staff/(protected)/documents/__tests__/bulk-actions.test.ts"
+        "apps/web/src/app/staff/(protected)/documents/__tests__/bulk-actions.test.ts",
+        "apps/web/src/server/documents/__tests__/version-mime-db.test.ts",
+        "apps/web/src/app/api/staff/clients/[id]/datev-belege-export/__tests__/route-db.test.ts",
+        "apps/web/src/components/__tests__/retag-dialog.test.tsx",
+        "apps/worker/src/jobs/__tests__/document-version-mime-backfill-db.test.ts",
+        "apps/web/src/lib/__tests__/document-file-name.test.ts",
+        "packages/db/src/__tests__/journaled-upload-core.test.ts",
+        "apps/web/src/server/workflows/__tests__/year-end-db.test.ts"
       ],
       "feature_refs": [
         "docs/anwenderdoku/dokumente.md",
@@ -2388,7 +2721,7 @@
       ],
       "tags": ["versionierung", "unveraenderlichkeit", "retagging"],
       "path": "docs/fachkatalog/regeln/dokumente-und-aufbewahrung/doc-version-immutability-001-geschuetzte-versionen.md",
-      "summary": "TaxTronik überschreibt bei einem normalen Versionsupload keine bestehenden Bytes, sondern legt eine weitere nummerierte Dokumentversion an. Eine bereits geschützte Version wird auch beim Retagging nicht auf eine neue Speicheridentität umgebogen; die höher geschützte Kopie wird angefügt. Schutzstufen und gesetzte Retention dürfen nicht nachträglich abgesenkt werden."
+      "summary": "TaxTronik überschreibt bei einem normalen Versionsupload keine bestehenden Bytes, sondern legt eine weitere nummerierte Dokumentversion an. Eine bereits geschützte Version wird auch beim Retagging nicht auf eine neue Speicheridentität umgebogen; die höher geschützte Kopie wird angefügt. Eine Höherstufung sichert alle Versionen des Dokuments, nicht nur die neueste. Schutzstufen und gesetzte Retention dürfen nicht nachträglich abgesenkt werden."
     },
     {
       "id": "DSGVO-CONSENT-SNAPSHOT-001",
@@ -2427,6 +2760,7 @@
       "code_refs": [
         "apps/web/src/server/privacy/consent.ts",
         "apps/web/src/server/privacy/consent-catalog.ts",
+        "apps/web/src/server/privacy/consent-lock.ts",
         "apps/web/src/server/privacy/service.ts",
         "apps/web/src/server/privacy/notice.ts",
         "apps/web/src/components/consent-fields.tsx",
@@ -2434,6 +2768,7 @@
         "apps/web/src/app/staff/(protected)/admin/privacy/page.tsx",
         "apps/web/src/app/staff/(protected)/admin/privacy/consent-options-editor.tsx",
         "apps/web/src/app/staff/(protected)/clients/[id]/privacy/actions.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/privacy/consent-editor.tsx",
         "apps/web/src/app/staff/(protected)/clients/[id]/privacy/page.tsx",
         "apps/web/src/app/portal/(protected)/settings/actions.ts"
       ],
@@ -2446,6 +2781,8 @@
         "apps/web/src/app/staff/(protected)/admin/privacy/__tests__/actions.test.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/privacy/__tests__/actions.test.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/privacy/__tests__/page.test.tsx",
+        "apps/web/src/app/staff/(protected)/clients/[id]/privacy/__tests__/consent-db.test.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/privacy/__tests__/consent-editor.test.tsx",
         "apps/web/src/app/portal/(protected)/settings/__tests__/actions.test.ts"
       ],
       "feature_refs": ["docs/anwenderdoku/administration.md"],
@@ -2470,7 +2807,7 @@
       },
       "implementation": {
         "status": "partial",
-        "summary": "Das System bündelt direkt oder heuristisch kontaktbezogene Datenklassen in einem byte-stabil gehashten JSON-Paket. Dokumentinhalte, Freitexte, Altimporte und Drittbezüge erfordern weiterhin eine manuelle Suche und Prüfung."
+        "summary": "Das System bündelt direkt oder heuristisch kontaktbezogene Datenklassen in einem byte-stabil gehashten JSON-Paket und nennt bewusst ausgelassene Datenarten mit Grund. Dokumentinhalte, Freitexte, Altimporte und Drittbezüge erfordern weiterhin eine manuelle Suche und Prüfung."
       },
       "sources": [
         {
@@ -2492,9 +2829,11 @@
         "apps/web/src/server/dsgvo/export-package.ts",
         "apps/web/src/app/staff/(protected)/admin/dsgvo/actions.ts",
         "packages/db/src/dsgvo-contact-export.ts",
+        "packages/db/src/like-pattern.ts",
         "packages/db/src/privacy-notice.ts",
         "apps/web/src/server/privacy/notice.ts",
         "packages/db/prisma/migrations/20261012101000_dsgvo_export/migration.sql",
+        "packages/db/prisma/migrations/20261222113001_dsgvo_contact_export_system_read/migration.sql",
         "packages/db/prisma/schema.prisma",
         "apps/worker/src/jobs/dsgvo-export.ts",
         "apps/web/src/server/dsgvo/export-download.ts",
@@ -2509,6 +2848,7 @@
         "apps/web/src/server/dsgvo/__tests__/workflow.test.ts",
         "packages/db/src/__tests__/dsgvo-contact-export.test.ts",
         "apps/worker/src/jobs/__tests__/dsgvo-export.test.ts",
+        "apps/worker/src/jobs/__tests__/dsgvo-export-db.test.ts",
         "apps/web/src/server/dsgvo/__tests__/export-download.test.ts",
         "apps/web/src/server/dsgvo/__tests__/export-status.test.ts",
         "apps/web/src/app/staff/(protected)/admin/dsgvo/__tests__/actions.test.ts"
@@ -2535,7 +2875,7 @@
       },
       "implementation": {
         "status": "partial",
-        "summary": "Für natürliche Personen erzeugt TaxTronik nach Mandatsende plus pauschal zehn Jahren ab Jahresende eine manuelle Review-Queue; Gesellschafts-PoA- Personendaten besitzen einen getrennten Redaktionspfad. Fallbezogene Fristen, Legal Holds und die Berufsträgerqualifikation der ausführenden Rolle werden nicht vollständig geprüft."
+        "summary": "Für natürliche Personen erzeugt TaxTronik nach Mandatsende plus pauschal zehn Jahren ab Jahresende eine manuelle Review-Queue; Gesellschafts-PoA- Personendaten besitzen einen getrennten Redaktionspfad. Ein mit dem Schema abgeglichenes Register hält je Tabelle fest, was ersetzt, gelöscht oder mit Grund ausgenommen ist. Fallbezogene Fristen, Legal Holds und die Berufsträgerqualifikation der ausführenden Rolle werden nicht vollständig geprüft."
       },
       "sources": [
         {
@@ -2563,13 +2903,27 @@
       "code_refs": [
         "packages/config/src/retention-calendar.ts",
         "packages/db/prisma/migrations/20261120120100_berlin_mandate_redaction/migration.sql",
+        "packages/db/prisma/migrations/20261222113000_client_anonymization_free_text/migration.sql",
         "packages/db/prisma/sql/functions/app.risk_retention_redaction_allowed(uuid,uuid).sql",
+        "packages/db/prisma/sql/functions/app.anonymize_client_form_revisions(uuid).sql",
+        "packages/db/prisma/sql/functions/app.guard_form_submission_revision().sql",
+        "packages/db/prisma/sql/functions/app.guard_risk_analysis_archive().sql",
+        "packages/db/prisma/sql/functions/app.guard_risk_marking_archive().sql",
         "apps/web/src/server/dsgvo/client-retention.ts",
         "apps/web/src/server/dsgvo/anonymize-client-data.ts",
-        "apps/web/src/app/staff/(protected)/admin/dsgvo-retention/actions.ts"
+        "apps/web/src/server/dsgvo/anonymize-contact.ts",
+        "apps/web/src/server/dsgvo/client-data-register.ts",
+        "apps/web/src/app/staff/(protected)/admin/dsgvo-retention/actions.ts",
+        "apps/web/src/app/staff/(protected)/admin/dsgvo-retention/page.tsx",
+        "apps/web/src/app/staff/(protected)/admin/dsgvo-retention/anonymize-button.tsx",
+        "apps/web/src/app/staff/(protected)/admin/page.tsx"
       ],
       "test_refs": [
         "apps/web/src/server/dsgvo/__tests__/client-retention.test.ts",
+        "apps/web/src/server/dsgvo/__tests__/client-data-register-db.test.ts",
+        "apps/web/src/app/staff/(protected)/admin/dsgvo-retention/__tests__/anonymisierung-db.test.ts",
+        "apps/web/src/app/staff/(protected)/admin/dsgvo-retention/__tests__/nachlauf-button.test.tsx",
+        "apps/web/src/app/staff/(protected)/admin/__tests__/admin-status-cards.test.tsx",
         "apps/web/src/app/staff/(protected)/admin/dsgvo-retention/__tests__/poa-signer-actions.test.ts",
         "apps/web/src/app/staff/(protected)/admin/dsgvo-retention/__tests__/tax-data-actions.test.ts",
         "apps/web/src/server/tax-master-data/__tests__/service.test.ts",
@@ -2632,6 +2986,7 @@
         "apps/worker/src/jobs/n8n-retention.ts",
         "apps/worker/src/jobs/magic-link-cleanup.ts",
         "apps/worker/src/jobs/portal-inbox-cleanup.ts",
+        "packages/db/prisma/migrations/20261222103000_portal_inbox_guard_draft_lifecycle/migration.sql",
         "apps/web/src/server/inbox/retention-settings.ts",
         "apps/worker/src/jobs/mail-outbox-retention.ts",
         "packages/db/prisma/migrations/20261012110000_mail_outbox_retention/migration.sql"
@@ -2646,6 +3001,7 @@
         "apps/worker/src/jobs/__tests__/dsgvo-retention.test.ts",
         "apps/worker/src/jobs/__tests__/n8n-retention.test.ts",
         "apps/worker/src/jobs/__tests__/portal-inbox-cleanup.test.ts",
+        "apps/worker/src/jobs/__tests__/portal-inbox-cleanup-db.test.ts",
         "apps/worker/src/jobs/__tests__/mail-outbox-retention.test.ts",
         "apps/worker/src/jobs/__tests__/mail-outbox-retention-db.test.ts"
       ],
@@ -2696,9 +3052,14 @@
       ],
       "code_refs": [
         "apps/web/src/server/dsgvo/deadline.ts",
-        "apps/web/src/app/staff/(protected)/admin/dsgvo/actions.ts"
+        "apps/web/src/app/staff/(protected)/admin/dsgvo/actions.ts",
+        "apps/web/src/app/staff/(protected)/admin/dsgvo/page.tsx"
       ],
-      "test_refs": ["apps/web/src/server/dsgvo/__tests__/deadline.test.ts"],
+      "test_refs": [
+        "apps/web/src/server/dsgvo/__tests__/deadline.test.ts",
+        "apps/web/src/app/staff/(protected)/admin/dsgvo/__tests__/liste-frist.test.tsx",
+        "apps/web/src/app/staff/(protected)/admin/dsgvo/__tests__/liste-eingang.test.tsx"
+      ],
       "feature_refs": ["docs/compliance/dsgvo-konzept.md"],
       "related_rules": ["DSGVO-REQUEST-EVIDENCE-001"],
       "tags": ["betroffenenantrag", "frist", "kontrolltermin"],
@@ -2742,11 +3103,15 @@
       "code_refs": [
         "apps/web/src/server/dsgvo/workflow.ts",
         "apps/web/src/app/staff/(protected)/admin/dsgvo/actions.ts",
+        "apps/web/src/app/staff/(protected)/admin/dsgvo/[id]/page.tsx",
+        "apps/web/src/app/staff/(protected)/admin/dsgvo/[id]/form-version.tsx",
         "packages/db/prisma/migrations/20260801003510_dsgvo_request_evidence/migration.sql",
         "apps/worker/src/jobs/dsgvo-export.ts"
       ],
       "test_refs": [
         "apps/web/src/server/dsgvo/__tests__/workflow.test.ts",
+        "apps/web/src/app/staff/(protected)/admin/dsgvo/__tests__/status-speichern.test.tsx",
+        "apps/web/src/app/staff/(protected)/admin/dsgvo/__tests__/status-db.test.tsx",
         "packages/db/src/__tests__/dsgvo-evidence.test.ts",
         "apps/worker/src/jobs/__tests__/dsgvo-export.test.ts"
       ],
@@ -3347,7 +3712,16 @@
       "code_refs": [
         "apps/web/src/app/portal/(protected)/forms/[id]/filler.tsx",
         "apps/web/src/server/forms/validate-answers.ts",
+        "apps/web/src/server/forms/zahlen-und-grenzen.ts",
+        "apps/web/src/lib/betrag.ts",
+        "apps/web/src/components/ui/betragsfeld.tsx",
+        "apps/web/src/app/staff/(protected)/forms/actions.ts",
+        "apps/web/src/app/staff/(protected)/forms/submissions/[id]/review-form.tsx",
+        "apps/web/src/app/staff/(protected)/forms/[id]/editor.tsx",
+        "apps/web/src/app/staff/(protected)/clients/[id]/requests/actions.ts",
+        "apps/web/src/server/workflows/execute-step.ts",
         "apps/web/src/server/forms/schema-snapshot.ts",
+        "apps/web/src/server/forms/answers-revision.ts",
         "apps/web/src/app/portal/(protected)/forms/[id]/actions.ts",
         "apps/web/src/app/portal/(protected)/forms/[id]/page.tsx",
         "apps/web/src/server/forms/revision-download.ts",
@@ -3360,7 +3734,16 @@
       ],
       "test_refs": [
         "apps/web/src/app/portal/(protected)/forms/[id]/__tests__/filler.test.tsx",
+        "apps/web/src/app/portal/(protected)/forms/__tests__/entwurf-veraltet-db.test.tsx",
         "apps/web/src/server/forms/__tests__/schema-snapshot.test.ts",
+        "apps/web/src/server/forms/__tests__/validate-answers.test.ts",
+        "apps/web/src/server/forms/__tests__/zahlen-und-grenzen.test.ts",
+        "apps/web/src/server/forms/__tests__/formular-zuweisung-db.test.ts",
+        "apps/web/src/components/__tests__/form-revision-history.test.tsx",
+        "apps/web/src/app/staff/(protected)/forms/__tests__/save-template-action.test.ts",
+        "apps/web/src/app/staff/(protected)/forms/__tests__/vorlagen-und-pruefung-db.test.ts",
+        "apps/web/src/app/staff/(protected)/forms/[id]/__tests__/editor.test.tsx",
+        "apps/e2e/tests/ui/betragsfelder.spec.ts",
         "apps/web/src/server/forms/__tests__/revision-download.test.ts",
         "apps/web/src/server/workflows/__tests__/year-end-return.test.ts",
         "packages/db/src/__tests__/workflow-expansion.test.ts"
@@ -3414,9 +3797,14 @@
       ],
       "code_refs": [
         "apps/web/src/server/compliance/verfahrensdoku.ts",
+        "packages/evidence/src/providers/tsa-providers.ts",
+        "packages/db/src/backup-limits.ts",
         "apps/web/src/app/api/staff/admin/verfahrensdoku/route.ts"
       ],
-      "test_refs": ["apps/web/src/server/compliance/__tests__/verfahrensdoku.test.ts"],
+      "test_refs": [
+        "apps/web/src/server/compliance/__tests__/verfahrensdoku.test.ts",
+        "apps/web/src/server/compliance/__tests__/verfahrensdoku-db.test.ts"
+      ],
       "feature_refs": [
         "docs/compliance/gobd.md",
         "docs/compliance/gobd-template.md",
@@ -3485,12 +3873,16 @@
         "packages/db/prisma/migrations/20260801003400_gwg_fail_closed_and_destruction/migration.sql",
         "packages/db/prisma/migrations/20260801004300_gwg_identity_subjects_and_document_sets/migration.sql",
         "apps/web/src/app/staff/(protected)/clients/[id]/gwg/actions.ts",
-        "apps/web/src/server/gwg/check-decisions.ts"
+        "apps/web/src/server/gwg/check-decisions.ts",
+        "apps/web/src/server/gwg/verification.ts",
+        "packages/db/prisma/migrations/20261222112000_gwg_confirmed_identity_parity/migration.sql",
+        "packages/db/prisma/sql/functions/app.gwg_check_has_confirmed_identity(uuid).sql"
       ],
       "test_refs": [
         "packages/db/src/__tests__/gwg-allow-active.test.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/actions.test.ts",
-        "apps/web/src/server/gwg/__tests__/services-db.test.ts"
+        "apps/web/src/server/gwg/__tests__/services-db.test.ts",
+        "apps/web/src/server/gwg/__tests__/freigabe-gleichstand-db.test.ts"
       ],
       "feature_refs": [
         "FEATURES.md",
@@ -3573,6 +3965,8 @@
         "apps/web/src/server/gwg/identity-subject.ts",
         "apps/web/src/server/gwg/revisions.ts",
         "apps/web/src/server/gwg-onboarding/owner-submission.ts",
+        "apps/web/src/server/gwg-onboarding/ownership-share.ts",
+        "packages/db/prisma/migrations/20261222112000_gwg_confirmed_identity_parity/migration.sql",
         "apps/web/src/server/gwg-onboarding/submission-validation.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/gwg/owner-actions.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/gwg/beneficial-owner-form.tsx",
@@ -3595,7 +3989,10 @@
         "apps/web/src/server/gwg-onboarding/__tests__/owner-submission.test.ts",
         "apps/web/src/server/gwg-onboarding/__tests__/submission-validation.test.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/gwg-layout.test.ts",
-        "apps/web/src/server/gwg/__tests__/services-db.test.ts"
+        "apps/web/src/server/gwg/__tests__/services-db.test.ts",
+        "apps/web/src/server/gwg-onboarding/__tests__/ownership-share.test.ts",
+        "apps/web/src/server/gwg/__tests__/freigabe-gleichstand-db.test.ts",
+        "apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts"
       ],
       "feature_refs": ["FEATURES.md", "docs/compliance/gwg.md"],
       "related_rules": [
@@ -3646,7 +4043,8 @@
       "test_refs": [
         "apps/web/src/server/gwg/__tests__/control-list-model.test.ts",
         "apps/web/src/server/gwg/__tests__/control-list.test.ts",
-        "apps/web/src/server/gwg/__tests__/control-xlsx.test.ts"
+        "apps/web/src/server/gwg/__tests__/control-xlsx.test.ts",
+        "apps/web/src/server/gwg/__tests__/control-list-db.test.ts"
       ],
       "feature_refs": ["FEATURES.md"],
       "related_rules": [
@@ -3750,10 +4148,12 @@
         "apps/web/src/server/gwg/editable-check.ts",
         "packages/gwg/src/check-lifecycle.ts",
         "apps/web/src/server/gwg/identity-pdf-pages.ts",
-        "apps/worker/src/jobs/gwg-expiry-check.ts"
+        "apps/worker/src/jobs/gwg-expiry-check.ts",
+        "packages/gwg/src/id-document-labels.ts"
       ],
       "test_refs": [
         "apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/add-id-doc-form.test.tsx",
+        "apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/form-input-retention.test.tsx",
         "apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/page-render.test.tsx",
         "apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/identity-document-review-state.test.ts",
         "apps/web/src/server/gwg/__tests__/identity-source.test.ts",
@@ -3833,6 +4233,7 @@
         "apps/web/src/app/staff/(protected)/clients/[id]/gwg/gwg-page-persons.tsx"
       ],
       "test_refs": [
+        "apps/web/src/app/gwg-onboarding/__tests__/identity-manual-entry.test.tsx",
         "apps/e2e/tests/16-identity-local.spec.ts",
         "apps/web/src/server/gwg-onboarding/__tests__/owner-submission.test.ts",
         "apps/web/src/app/gwg-onboarding/__tests__/bound-draft-submit.test.ts",
@@ -3982,7 +4383,12 @@
         "apps/web/src/server/gwg/check-decisions.ts",
         "apps/web/src/server/gwg/legal-entity.ts",
         "apps/web/src/server/gwg/persons.ts",
-        "apps/web/src/server/gwg/beneficial-owners.ts"
+        "apps/web/src/server/gwg/beneficial-owners.ts",
+        "apps/web/src/server/gwg/reverification.ts",
+        "apps/web/src/server/gwg/pep-representatives.ts",
+        "apps/web/src/server/gwg-onboarding/submission-transaction.ts",
+        "packages/db/prisma/migrations/20261222112000_gwg_confirmed_identity_parity/migration.sql",
+        "packages/db/prisma/sql/functions/app.gwg_check_has_confirmed_identity(uuid).sql"
       ],
       "test_refs": [
         "apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/page-render.test.tsx",
@@ -3992,7 +4398,11 @@
         "apps/web/src/server/gwg-onboarding/__tests__/representative-submission.test.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/actions.test.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/gwg-layout.test.ts",
-        "apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/ui-state.test.ts"
+        "apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/ui-state.test.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/risk-assessment-form.test.tsx",
+        "apps/web/src/server/gwg/__tests__/freigabe-gleichstand-db.test.ts",
+        "apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts",
+        "apps/web/src/server/gwg/__tests__/snapshot-copy.test.ts"
       ],
       "feature_refs": ["FEATURES.md", "docs/compliance/gwg.md"],
       "related_rules": [
@@ -4065,7 +4475,8 @@
         "packages/storage/src/index.ts",
         "apps/worker/src/jobs/gwg-object-lock-extend.ts",
         "apps/worker/src/maintenance-backlog.ts",
-        "packages/config/src/job-queues.ts"
+        "packages/config/src/job-queues.ts",
+        "packages/db/prisma/migrations/20261222121003_gwg_evidence_protected_copy/migration.sql"
       ],
       "test_refs": [
         "packages/db/src/__tests__/gwg-open-first-check-retention.test.ts",
@@ -4087,7 +4498,8 @@
         "packages/db/src/__tests__/redteam-gwg-retention-rt3d-db.test.ts",
         "packages/storage/src/__tests__/object-lock-extension.test.ts",
         "apps/worker/src/jobs/__tests__/gwg-object-lock-extend.test.ts",
-        "apps/worker/src/jobs/__tests__/gwg-object-lock-extend-db.test.ts"
+        "apps/worker/src/jobs/__tests__/gwg-object-lock-extend-db.test.ts",
+        "apps/web/src/server/documents/__tests__/retag-db.test.ts"
       ],
       "feature_refs": ["FEATURES.md", "docs/compliance/gwg.md", "docs/anwenderdoku/dokumente.md"],
       "related_rules": [
@@ -4145,11 +4557,13 @@
       ],
       "code_refs": [
         "apps/web/src/app/staff/(protected)/clients/[id]/gwg/page.tsx",
+        "apps/web/src/components/gwg-submission-summary.tsx",
         "apps/web/src/app/staff/(protected)/clients/[id]/gwg/gwg-page-model.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/gwg/gwg-page-status.tsx",
         "apps/web/src/server/gwg/reverification.ts",
         "apps/web/src/server/gwg/risk-score.ts",
         "apps/web/src/server/gwg/review-snapshot.ts",
+        "apps/web/src/server/gwg/snapshot-normalize.ts",
         "apps/web/src/server/gwg-onboarding/invite-draft-revision.ts",
         "apps/web/src/server/tax-master-data/service.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/edit/actions.ts",
@@ -4160,19 +4574,37 @@
         "apps/web/src/server/gwg/check-decisions.ts",
         "packages/gwg/src/check-lifecycle.ts",
         "packages/gwg/src/expiry.ts",
+        "apps/web/src/app/staff/(protected)/dashboard/widgets/list-widgets.tsx",
+        "apps/web/src/server/n8n/operations.ts",
         "packages/db/src/portal-session-revocation.ts",
-        "packages/db/prisma/migrations/20261007100300_client_portal_session_revocation_pending/migration.sql"
+        "packages/db/prisma/migrations/20261007100300_client_portal_session_revocation_pending/migration.sql",
+        "apps/web/src/server/clients/master-data.ts",
+        "apps/web/src/server/actions/country-iso.ts",
+        "apps/web/src/lib/countries.ts",
+        "apps/web/src/app/portal/(protected)/stammdaten/actions.ts",
+        "apps/web/src/server/gwg-onboarding/submission-master-data.ts"
       ],
       "test_refs": [
         "apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/page-render.test.tsx",
+        "apps/web/src/components/__tests__/gwg-submission-summary.test.tsx",
         "apps/web/src/server/gwg/__tests__/reverification.test.ts",
         "apps/web/src/server/gwg/__tests__/review-snapshot.test.ts",
+        "apps/web/src/server/gwg/__tests__/snapshot-copy.test.ts",
+        "apps/web/src/server/gwg/__tests__/freigabe-gleichstand-db.test.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/risk-assessment-form.test.tsx",
         "apps/web/src/server/gwg-onboarding/__tests__/invite-draft-revision.test.ts",
         "apps/web/src/server/tax-master-data/__tests__/service.test.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/actions.test.ts",
         "apps/worker/src/jobs/__tests__/gwg-expiry-check.test.ts",
+        "apps/worker/src/jobs/__tests__/gwg-expiry-check-db.test.ts",
+        "apps/worker/src/jobs/__tests__/gwg-expiry-mandate-end-db.test.ts",
+        "apps/web/src/app/staff/(protected)/dashboard/__tests__/gwg-expiring-widget-db.test.ts",
+        "apps/web/src/server/n8n/__tests__/operations-db.test.ts",
         "packages/gwg/src/__tests__/expiry.test.ts",
-        "packages/db/src/__tests__/portal-session-revocation-pending.test.ts"
+        "packages/db/src/__tests__/portal-session-revocation-pending.test.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/edit/__tests__/laendercode-db.test.tsx",
+        "apps/web/src/app/staff/(protected)/clients/[id]/edit/__tests__/stammdaten-db.test.tsx",
+        "apps/web/src/server/gwg-onboarding/__tests__/submission-master-data.test.ts"
       ],
       "feature_refs": ["FEATURES.md", "docs/compliance/gwg.md"],
       "related_rules": [
@@ -4241,9 +4673,13 @@
         "apps/web/src/app/staff/(protected)/clients/[id]/gwg/decision-forms.tsx",
         "packages/db/prisma/migrations/20260831102000_staff_professional/migration.sql",
         "apps/web/src/server/gwg/risk-score.ts",
+        "apps/web/src/server/gwg/pep-representatives.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/gwg/risk-assessment-form.tsx",
+        "apps/web/src/app/staff/(protected)/clients/[id]/gwg/use-risk-answers.ts",
         "apps/web/src/server/gwg/verification.ts",
         "apps/web/src/server/gwg/professional-review.ts",
         "apps/web/src/server/gwg/review-snapshot.ts",
+        "apps/web/src/server/gwg/snapshot-normalize.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/gwg/actions.ts",
         "apps/web/src/server/gwg/check-cycle.ts",
         "apps/web/src/server/gwg/check-decisions.ts",
@@ -4252,9 +4688,15 @@
       ],
       "test_refs": [
         "apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/page-render.test.tsx",
+        "apps/web/src/__tests__/verbindungsabbruch.test.tsx",
+        "apps/web/src/app/staff/(protected)/__tests__/eingaben-nach-ablehnung.test.tsx",
         "apps/web/src/server/mandate-expansion/__tests__/service-db.test.ts",
         "apps/web/src/server/screening/__tests__/gwg-gate.test.ts",
         "apps/web/src/server/gwg/__tests__/risk-score.test.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/risk-assessment-form.test.tsx",
+        "apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/decision-forms.test.tsx",
+        "apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/form-parsing.test.ts",
+        "apps/web/src/server/gwg/__tests__/revisions.test.ts",
         "apps/web/src/server/gwg/__tests__/verification.test.ts",
         "apps/web/src/server/gwg/__tests__/professional-review.test.ts",
         "apps/web/src/server/gwg/__tests__/lifecycle-lock-call-sites.test.ts",
@@ -4320,6 +4762,7 @@
         "apps/web/src/app/staff/(protected)/clients/[id]/gwg/actions.ts",
         "apps/worker/src/jobs/sanctions-refresh.ts",
         "packages/db/prisma/migrations/20260831130000_screening_fees/migration.sql",
+        "packages/db/prisma/migrations/20261222103002_sanctions_source_state_share_lock/migration.sql",
         "apps/web/src/server/gwg/check-decisions.ts"
       ],
       "test_refs": [
@@ -4327,7 +4770,11 @@
         "packages/tax/src/screening/screening.test.ts",
         "packages/tax/src/screening/persistence.test.ts",
         "apps/web/src/server/screening/__tests__/gwg-gate.test.ts",
+        "apps/web/src/server/screening/__tests__/gwg-gate-db.test.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/actions.test.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/form-input-retention.test.tsx",
+        "apps/web/src/app/staff/(protected)/__tests__/eingaben-nach-ablehnung.test.tsx",
+        "apps/web/src/app/staff/(protected)/__tests__/formulare-zweiter-versuch.test.tsx",
         "apps/worker/src/jobs/__tests__/sanctions-refresh.test.ts"
       ],
       "feature_refs": ["docs/development/module/screening.md"],
@@ -4395,6 +4842,7 @@
         "apps/web/src/server/gwg-onboarding/service.ts",
         "apps/web/src/server/gwg-onboarding/submission-master-data.ts",
         "apps/web/src/server/gwg-onboarding/wizard-validation.ts",
+        "apps/web/src/server/clients/master-data.ts",
         "apps/web/src/server/gwg-onboarding/migrate-invite-v2-audit.ts",
         "apps/web/src/server/gwg-onboarding/manual-capture.ts",
         "apps/web/src/server/gwg-onboarding/identity-persistence.ts",
@@ -4402,6 +4850,14 @@
         "apps/web/src/app/gwg-onboarding/actions.ts",
         "apps/web/src/server/gwg-onboarding/invite-binding.ts",
         "apps/web/src/server/gwg-onboarding/submission-validation.ts",
+        "apps/web/src/server/gwg-onboarding/ownership-share.ts",
+        "apps/web/src/server/gwg-onboarding/residence.ts",
+        "apps/web/src/server/gwg-onboarding/invite-draft-revision.ts",
+        "apps/web/src/server/gwg/snapshot-normalize.ts",
+        "apps/web/src/server/auth/token-hash.ts",
+        "apps/web/src/server/gwg-onboarding/upload-compensation.ts",
+        "apps/web/src/server/gwg-onboarding/bound-review.ts",
+        "apps/web/src/lib/text-limits.ts",
         "apps/web/src/server/gwg-onboarding/submission-transaction.ts",
         "apps/web/src/server/gwg/reverification.ts",
         "packages/db/prisma/migrations/20260801004100_onboarding_gwg_review_workflow/migration.sql",
@@ -4409,6 +4865,8 @@
         "packages/db/prisma/migrations/20261022190000_gwg_identity_assisted_fields/migration.sql",
         "packages/db/prisma/migrations/20261022200000_gwg_onboarding_draft/migration.sql",
         "packages/db/prisma/migrations/20261022203601_gwg_onboarding_draft_drop_on_invite_closed/migration.sql",
+        "packages/db/prisma/migrations/20261222112001_gwg_failed_upload_discard/migration.sql",
+        "packages/db/prisma/sql/functions/app.discard_failed_gwg_onboarding_upload(uuid,uuid).sql",
         "packages/db/prisma/sql/functions/app.gwg_onboarding_draft_drop_on_invite_closed().sql",
         "packages/db/prisma/sql/policies/gwg_onboarding_draft.gwg_onboarding_draft_isolation.sql",
         "packages/db/prisma/sql/triggers/gwg_onboarding_invite.gwg_onboarding_draft_drop_on_invite_closed.sql",
@@ -4417,6 +4875,7 @@
       ],
       "test_refs": [
         "apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/page-render.test.tsx",
+        "apps/web/src/app/staff/(protected)/__tests__/abgelehnte-aktionen.test.tsx",
         "apps/web/src/server/gwg-onboarding/__tests__/owner-submission.test.ts",
         "apps/web/src/server/gwg-onboarding/__tests__/representative-submission.test.ts",
         "apps/web/src/server/gwg-onboarding/__tests__/service.test.ts",
@@ -4437,6 +4896,12 @@
         "apps/web/src/app/gwg-onboarding/__tests__/draft-sync.test.tsx",
         "apps/web/src/app/gwg-onboarding/__tests__/draft-action.test.ts",
         "apps/web/src/server/gwg-onboarding/__tests__/draft.test.ts",
+        "apps/web/src/server/gwg-onboarding/__tests__/ownership-share.test.ts",
+        "apps/web/src/server/gwg-onboarding/__tests__/residence.test.ts",
+        "apps/web/src/server/gwg-onboarding/__tests__/invite-draft-revision.test.ts",
+        "apps/web/src/server/gwg-onboarding/__tests__/bound-review.test.ts",
+        "apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts",
+        "packages/db/src/__tests__/gwg-onboarding-document-discard.test.ts",
         "apps/web/src/server/privacy/__tests__/consent-policy-ui.test.ts",
         "packages/db/src/__tests__/gwg-onboarding-draft.test.ts"
       ],
@@ -4498,6 +4963,8 @@
         "apps/web/src/server/invoicing/archive.ts",
         "apps/web/src/server/invoicing/archive-lock.ts",
         "apps/web/src/server/invoicing/draft-archive.ts",
+        "apps/web/src/server/invoicing/einvoice-gaps.ts",
+        "apps/web/src/app/staff/(protected)/invoices/[id]/page.tsx",
         "apps/web/src/server/invoicing/xrechnung.ts",
         "apps/web/src/server/invoicing/zugferd.ts",
         "apps/web/src/server/invoicing/sample-fixture.ts",
@@ -4514,7 +4981,10 @@
         "apps/web/src/server/invoicing/__tests__/draft-archive.test.ts",
         "apps/web/src/server/invoicing/__tests__/xrechnung.test.ts",
         "apps/web/src/server/invoicing/__tests__/zugferd.test.ts",
-        "packages/db/src/__tests__/invoice-xrechnung-document-link.test.ts"
+        "apps/web/src/server/invoicing/__tests__/zugferd-beleginhalt.test.ts",
+        "packages/db/src/__tests__/invoice-xrechnung-document-link.test.ts",
+        "apps/web/src/app/staff/(protected)/invoices/[id]/__tests__/page.test.tsx",
+        "apps/web/src/app/staff/(protected)/clients/[id]/edit/__tests__/laendercode-db.test.tsx"
       ],
       "feature_refs": [
         "FEATURES.md",
@@ -4571,14 +5041,18 @@
         "apps/worker/src/jobs/invoice-overdue-check.ts",
         "apps/web/src/app/staff/(protected)/invoices/page.tsx",
         "apps/web/src/app/portal/(protected)/invoices/page.tsx",
+        "apps/web/src/app/portal/(protected)/dashboard/page.tsx",
         "apps/web/src/server/invoicing/due-status.ts",
-        "apps/worker/src/notification-recipients.ts"
+        "apps/worker/src/notification-recipients.ts",
+        "packages/db/src/tenant-modules.ts"
       ],
       "test_refs": [
         "apps/worker/src/jobs/__tests__/invoice-overdue-check.test.ts",
+        "apps/worker/src/jobs/__tests__/invoice-overdue-check-db.test.ts",
         "apps/worker/src/__tests__/notification-recipients.test.ts",
         "apps/web/src/app/staff/(protected)/invoices/__tests__/page.test.tsx",
         "apps/web/src/app/portal/(protected)/__tests__/list-ux.test.ts",
+        "apps/web/src/app/portal/(protected)/__tests__/korrekturbeleg-db.test.tsx",
         "apps/e2e/tests/12-accessibility.spec.ts"
       ],
       "feature_refs": [
@@ -4634,7 +5108,8 @@
         "apps/web/src/app/staff/(protected)/invoices/actions.ts",
         "apps/web/src/server/invoicing/number.ts",
         "apps/web/src/server/invoicing/storno.ts",
-        "apps/web/src/server/invoicing/payment-claim.ts"
+        "apps/web/src/server/invoicing/payment-claim.ts",
+        "apps/web/src/app/staff/(protected)/admin/invoice-categories/actions.ts"
       ],
       "test_refs": [
         "packages/db/src/__tests__/invoice-festschreibung.test.ts",
@@ -4642,7 +5117,8 @@
         "apps/web/src/server/invoicing/__tests__/storno.test.ts",
         "apps/web/src/server/invoicing/__tests__/invoice-actions.test.ts",
         "apps/web/src/server/invoicing/__tests__/invoice-concurrency-db.test.ts",
-        "apps/web/src/server/invoicing/__tests__/invoice-concurrency-ci.test.ts"
+        "apps/web/src/server/invoicing/__tests__/invoice-concurrency-ci.test.ts",
+        "apps/web/src/server/invoicing/__tests__/rechnungsversand-db.test.tsx"
       ],
       "feature_refs": [
         "FEATURES.md",
@@ -4767,7 +5243,8 @@
       "test_refs": [
         "apps/web/src/server/invoicing/__tests__/portal-visibility.test.ts",
         "apps/web/src/server/invoicing/__tests__/archive.test.ts",
-        "apps/web/src/server/invoicing/__tests__/draft-archive.test.ts"
+        "apps/web/src/server/invoicing/__tests__/draft-archive.test.ts",
+        "apps/web/src/app/portal/(protected)/__tests__/korrekturbeleg-db.test.tsx"
       ],
       "feature_refs": [
         "FEATURES.md",
@@ -4830,17 +5307,35 @@
       "code_refs": [
         "apps/web/src/server/invoicing/storno.ts",
         "apps/web/src/server/invoicing/xrechnung.ts",
+        "apps/web/src/server/invoicing/zugferd.ts",
+        "apps/web/src/server/invoicing/sent-mail.ts",
+        "apps/web/src/server/invoicing/mail-recipients.ts",
+        "packages/mail/src/rechnung-vorlagen.ts",
         "packages/taxone-core/src/einvoice/cii.ts",
         "apps/web/src/server/invoicing/sample-fixture.ts",
         "apps/web/src/app/staff/(protected)/invoices/actions.ts",
-        "apps/web/src/app/staff/(protected)/invoices/[id]/page.tsx"
+        "apps/web/src/app/staff/(protected)/invoices/[id]/page.tsx",
+        "apps/web/src/app/staff/(protected)/invoices/page.tsx",
+        "apps/web/src/app/api/staff/invoices/export/route.ts",
+        "apps/web/src/app/staff/(protected)/reports/data.ts",
+        "apps/web/src/app/portal/(protected)/dashboard/page.tsx",
+        "apps/web/src/app/portal/(protected)/invoices/page.tsx",
+        "packages/db/prisma/migrations/20261222109000_invoice_storno_active_unique/migration.sql",
+        "packages/db/prisma/migrations/20261222109002_invoice_draft_printed_texts/migration.sql"
       ],
       "test_refs": [
         "apps/web/src/server/invoicing/__tests__/storno.test.ts",
         "apps/web/src/server/invoicing/__tests__/xrechnung.test.ts",
         "apps/web/src/server/invoicing/__tests__/archive.test.ts",
         "apps/web/src/server/invoicing/__tests__/invoice-actions.test.ts",
-        "apps/web/src/app/staff/(protected)/invoices/[id]/__tests__/page.test.tsx"
+        "apps/web/src/app/staff/(protected)/invoices/[id]/__tests__/page.test.tsx",
+        "apps/web/src/app/staff/(protected)/invoices/__tests__/liste-db.test.tsx",
+        "apps/web/src/app/api/staff/invoices/export/__tests__/datumsspalten.test.ts",
+        "apps/web/src/server/invoicing/__tests__/zugferd-beleginhalt.test.ts",
+        "apps/web/src/server/invoicing/__tests__/rechnungsversand-db.test.tsx",
+        "apps/web/src/server/stbvv/__tests__/entwurf-bestand-db.test.ts",
+        "apps/web/src/app/portal/(protected)/__tests__/korrekturbeleg-db.test.tsx",
+        "apps/web/src/app/staff/(protected)/reports/__tests__/umsatz-und-antwortrate-db.test.tsx"
       ],
       "feature_refs": [
         "docs/development/module/fakturierung.md",
@@ -4892,11 +5387,14 @@
       ],
       "code_refs": [
         "apps/web/src/server/invoicing/time-billing.ts",
-        "apps/web/src/app/staff/(protected)/clients/[id]/billing/actions.ts"
+        "apps/web/src/app/staff/(protected)/clients/[id]/billing/actions.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/billing/page.tsx"
       ],
       "test_refs": [
         "apps/web/src/server/invoicing/__tests__/time-billing.test.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/billing/__tests__/actions.test.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/billing/__tests__/page-db.test.tsx",
+        "apps/web/src/server/invoicing/__tests__/create-draft.test.ts",
         "packages/db/src/__tests__/invoice-festschreibung.test.ts"
       ],
       "feature_refs": [
@@ -4964,14 +5462,25 @@
         "apps/web/src/server/invoicing/vat.ts",
         "apps/web/src/server/invoicing/time-billing.ts",
         "apps/web/src/server/invoicing/xrechnung.ts",
+        "apps/web/src/server/invoicing/zugferd.ts",
         "apps/web/src/app/staff/(protected)/invoices/actions.ts",
+        "apps/web/src/app/staff/(protected)/invoices/new/form.tsx",
+        "apps/web/src/app/staff/(protected)/invoices/new/external-form.tsx",
+        "apps/web/src/app/staff/(protected)/clients/[id]/billing/actions.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/billing/billing-form.tsx",
+        "apps/web/src/server/actions/betrag-schema.ts",
+        "apps/web/src/lib/betrag.ts",
         "packages/taxone-core/src/einvoice/cii.ts"
       ],
       "test_refs": [
         "apps/web/src/server/invoicing/__tests__/vat.test.ts",
         "apps/web/src/server/invoicing/__tests__/time-billing.test.ts",
         "apps/web/src/server/invoicing/__tests__/xrechnung.test.ts",
-        "apps/web/src/server/invoicing/__tests__/invoice-actions.test.ts"
+        "apps/web/src/server/invoicing/__tests__/zugferd-beleginhalt.test.ts",
+        "apps/web/src/server/invoicing/__tests__/invoice-actions.test.ts",
+        "apps/web/src/app/staff/(protected)/invoices/new/__tests__/betraege.test.tsx",
+        "apps/web/src/app/staff/(protected)/clients/[id]/billing/__tests__/actions.test.ts",
+        "apps/e2e/tests/ui/betragsfelder.spec.ts"
       ],
       "feature_refs": [
         "docs/development/module/fakturierung.md",
@@ -5016,8 +5525,13 @@
       ],
       "code_refs": [
         "apps/web/src/lib/navigation-registry.ts",
+        "apps/web/src/server/knowledge/article-links.ts",
+        "apps/web/src/app/staff/(protected)/knowledge/actions.ts",
+        "apps/web/src/app/staff/(protected)/knowledge/[id]/delete-article-form.tsx",
         "apps/web/src/app/staff/(protected)/knowledge/context/actions.ts",
         "apps/web/src/app/staff/(protected)/knowledge/context/editor.tsx",
+        "apps/web/src/app/staff/(protected)/clients/[id]/requests/actions.ts",
+        "apps/web/src/app/staff/(protected)/workflows/actions.ts",
         "apps/web/src/components/knowledge-context.tsx",
         "apps/web/src/app/staff/(protected)/requests/[id]/page.tsx",
         "apps/web/src/server/workflows/execute-step.ts",
@@ -5026,7 +5540,10 @@
       "test_refs": [
         "apps/web/src/lib/__tests__/navigation-registry.test.ts",
         "apps/e2e/tests/knowledge-context-state.spec.ts",
-        "apps/web/src/server/workflows/__tests__/execute-step.test.ts"
+        "apps/web/src/app/staff/(protected)/knowledge/__tests__/article-links-db.test.ts",
+        "apps/web/src/app/staff/(protected)/knowledge/__tests__/article-links-ui.test.tsx",
+        "apps/web/src/server/workflows/__tests__/execute-step.test.ts",
+        "apps/web/src/app/staff/(protected)/__tests__/veraltete-formulare-db.test.tsx"
       ],
       "feature_refs": ["docs/development/module/workflow-expansion.md"],
       "related_rules": ["ACCESS-CLIENT-MODE-001", "REQ-INTERNAL-COMMENT-001"],
@@ -5070,7 +5587,9 @@
       ],
       "code_refs": [
         "packages/mail/src/imap.ts",
+        "packages/mail/src/inbound-text.ts",
         "packages/mail/src/attachments.ts",
+        "apps/worker/src/jobs/expansion.ts",
         "apps/web/next.config.mjs",
         "apps/web/scripts/verify-standalone-trace.mjs",
         "apps/web/src/app/staff/(protected)/mailbox/actions.ts",
@@ -5079,10 +5598,16 @@
         "apps/web/src/app/api/staff/mailbox/oauth/route.ts",
         "apps/web/src/server/mailbox/oauth-cache.ts",
         "packages/db/prisma/migrations/20260831150000_smart_mailbox/migration.sql",
-        "packages/db/prisma/migrations/20260831290000_mailbox_receipt_delete_guard/migration.sql"
+        "packages/db/prisma/migrations/20260831290000_mailbox_receipt_delete_guard/migration.sql",
+        "packages/db/prisma/migrations/20261222108000_inbound_message_body_truncated/migration.sql"
       ],
       "test_refs": [
         "packages/mail/src/__tests__/imap.test.ts",
+        "packages/mail/src/__tests__/imap-abruf-db.test.ts",
+        "apps/worker/src/jobs/__tests__/mailbox-poll.test.ts",
+        "apps/web/src/app/staff/(protected)/mailbox/__tests__/page.test.tsx",
+        "apps/web/src/app/staff/(protected)/mailbox/__tests__/zugangsdaten-db.test.ts",
+        "apps/web/src/app/staff/(protected)/mailbox/__tests__/import-db.test.ts",
         "packages/mail/src/__tests__/microsoft-cache.test.ts",
         "packages/mail/src/__tests__/msal-compat.test.ts",
         "packages/mail/src/__tests__/attachments.test.ts",
@@ -5145,6 +5670,7 @@
         "packages/mail/src/outbox.ts",
         "packages/mail/src/outbox-purposes.ts",
         "packages/mail/src/outbox-relevance.ts",
+        "packages/mail/src/outbox-hint.ts",
         "apps/worker/src/jobs/mail-outbox.ts",
         "apps/worker/src/jobs/mail-outbox-deliver.ts",
         "apps/web/src/server/mail/outbox.ts",
@@ -5164,6 +5690,11 @@
         "apps/web/src/app/staff/(protected)/calendar/appointment-mails.tsx",
         "packages/db/prisma/migrations/20261012110100_appointment_change_mail_templates/migration.sql",
         "packages/mail/src/tcms-vorlagen.ts",
+        "packages/mail/src/rechnung-vorlagen.ts",
+        "apps/web/src/server/invoicing/sent-mail.ts",
+        "apps/web/src/server/invoicing/mail-recipients.ts",
+        "apps/web/src/app/staff/(protected)/admin/email-templates/system-vorlagen.ts",
+        "packages/db/prisma/migrations/20261222109001_invoice_category_email_template/migration.sql",
         "apps/worker/src/jobs/tcms-nachrichten.ts",
         "apps/worker/src/jobs/tcms-nachrichten-zustellen.ts",
         "apps/worker/src/tcms/systemakteur.ts",
@@ -5175,6 +5706,8 @@
         "packages/mail/src/mail-fehler.ts",
         "packages/mail/src/index.ts",
         "apps/web/src/server/workflows/execute-step.ts",
+        "apps/web/src/server/requests/opened-mail.ts",
+        "apps/web/src/app/staff/(protected)/interactions/actions.ts",
         "apps/web/src/app/staff/(protected)/admin/email-templates/editor.tsx",
         "packages/db/prisma/schema.prisma",
         "packages/db/prisma/migrations/20261019150000_notification_kind_tcms/migration.sql",
@@ -5190,6 +5723,8 @@
       "test_refs": [
         "packages/mail/src/__tests__/outbox.test.ts",
         "packages/mail/src/__tests__/outbox-relevance.test.ts",
+        "packages/mail/src/__tests__/dispatch-db.test.ts",
+        "apps/web/src/server/invoicing/__tests__/rechnungsversand-db.test.tsx",
         "apps/worker/src/jobs/__tests__/mail-outbox.test.ts",
         "apps/worker/src/jobs/__tests__/mail-outbox-db.test.ts",
         "apps/web/src/server/mail/__tests__/outbox.test.ts",
@@ -5203,6 +5738,7 @@
         "apps/web/src/server/appointments/__tests__/client-mail.test.ts",
         "apps/web/src/app/staff/(protected)/calendar/__tests__/appointment-actions.test.tsx",
         "apps/web/src/app/staff/(protected)/calendar/__tests__/appointment-edit.test.tsx",
+        "apps/web/src/app/staff/(protected)/calendar/__tests__/veralteter-dialog-db.test.tsx",
         "apps/worker/src/jobs/__tests__/mail-outbox-appointment-db.test.ts",
         "apps/web/src/app/staff/(protected)/calendar/__tests__/appointment-mails.test.tsx",
         "apps/worker/src/jobs/__tests__/tcms-nachrichten-db.test.ts",
@@ -5216,8 +5752,16 @@
         "packages/db/src/__tests__/restore-security.test.ts",
         "apps/web/src/server/backup/__tests__/restore-security.test.ts",
         "packages/mail/src/__tests__/mail-fehler.test.ts",
+        "packages/mail/src/__tests__/smtp-verbindungsaufbau.test.ts",
+        "packages/mail/src/__tests__/smtp-abbruchstufen.test.ts",
+        "apps/worker/src/jobs/__tests__/mail-outbox-verbindungsaufbau-db.test.ts",
+        "apps/worker/src/jobs/__tests__/mail-outbox-isolation-db.test.ts",
+        "apps/worker/src/jobs/__tests__/mail-outbox-deliver.test.ts",
+        "apps/worker/src/jobs/__tests__/tcms-nachrichten-zustellen.test.ts",
         "apps/worker/src/jobs/__tests__/redteam-zustellung-db.test.ts",
         "apps/web/src/server/workflows/__tests__/execute-step.test.ts",
+        "apps/web/src/server/workflows/__tests__/schritt-ausfuehrung-db.test.ts",
+        "apps/web/src/app/staff/(protected)/interactions/__tests__/bescheid-rueckfrage-db.test.ts",
         "apps/web/src/server/fibu/taxone/__tests__/benachrichtigung.test.ts",
         "packages/mail/src/__tests__/dispatch-instanzname.test.ts"
       ],
@@ -5278,7 +5822,9 @@
         "packages/db/prisma/migrations/20260831180000_mandate_artifacts/migration.sql",
         "packages/db/prisma/migrations/20260831200000_mandate_history_integrity/migration.sql",
         "packages/db/prisma/migrations/20260831260000_gwg_structure_binding/migration.sql",
-        "packages/db/prisma/migrations/20260831260100_structure_version_seal/migration.sql"
+        "packages/db/prisma/migrations/20260831260100_structure_version_seal/migration.sql",
+        "packages/db/prisma/migrations/20261222111001_gwg_structure_binding_anonymized_link/migration.sql",
+        "apps/web/src/app/staff/(protected)/mandate-expansion/structure/page.tsx"
       ],
       "test_refs": [
         "apps/web/src/server/mandate-expansion/__tests__/service.test.ts",
@@ -5286,7 +5832,8 @@
         "apps/web/src/server/mandate-expansion/__tests__/pdf.test.ts",
         "apps/web/src/server/documents/__tests__/pdf-fonts.test.ts",
         "packages/db/src/__tests__/mandate-assistance-expansion.test.ts",
-        "apps/web/src/server/mandate-expansion/__tests__/service-db.test.ts"
+        "apps/web/src/server/mandate-expansion/__tests__/service-db.test.ts",
+        "apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/mandatsorganisation-db.test.tsx"
       ],
       "feature_refs": ["docs/development/module/mandate-expansion.md"],
       "related_rules": [
@@ -5334,6 +5881,7 @@
         "apps/web/src/server/payroll/service.ts",
         "apps/web/src/lib/fmt.ts",
         "apps/web/src/server/payroll/storage.ts",
+        "apps/web/src/server/payroll/upload-form.ts",
         "apps/web/src/server/payroll/export.ts",
         "apps/web/src/server/payroll/pdf.ts",
         "apps/web/src/server/documents/pdf-fonts.ts",
@@ -5343,11 +5891,16 @@
         "apps/web/src/components/payroll-fields.tsx",
         "apps/web/src/app/portal/(protected)/payroll/actions.ts",
         "apps/web/src/app/payroll/employee/actions.ts",
+        "apps/web/src/app/portal/(protected)/payroll/page.tsx",
+        "apps/web/src/components/payroll-upload-resume.tsx",
         "packages/db/prisma/migrations/20260831160000_payroll_intake/migration.sql",
         "packages/db/prisma/migrations/20260831210000_payroll_intake_guards/migration.sql",
         "packages/db/prisma/migrations/20260831220000_payroll_external_evidence/migration.sql",
         "packages/db/prisma/migrations/20260831230000_payroll_submission_guards/migration.sql",
-        "packages/db/prisma/migrations/20260831240000_payroll_pending_sources/migration.sql"
+        "packages/db/prisma/migrations/20260831240000_payroll_pending_sources/migration.sql",
+        "packages/db/prisma/migrations/20261222115000_payroll_employee_link_replacement/migration.sql",
+        "packages/db/prisma/migrations/20261222115001_payroll_staff_upload_review_gate/migration.sql",
+        "packages/db/prisma/migrations/20261222115002_payroll_unversioned_uploads/migration.sql"
       ],
       "test_refs": [
         "apps/e2e/tests/17-expansion.spec.ts",
@@ -5355,10 +5908,18 @@
         "apps/web/src/lib/__tests__/fmt.test.ts",
         "apps/web/src/server/payroll/__tests__/pdf.test.ts",
         "apps/web/src/server/payroll/__tests__/storage.test.ts",
+        "apps/web/src/server/payroll/__tests__/upload-form.test.ts",
+        "apps/web/src/components/__tests__/payroll-action-form.test.tsx",
         "apps/web/src/server/payroll/__tests__/export.test.ts",
         "apps/web/src/server/payroll/__tests__/capability.test.ts",
         "apps/web/src/server/documents/__tests__/pdf-fonts.test.ts",
-        "packages/db/src/__tests__/payroll-intake.test.ts"
+        "packages/db/src/__tests__/payroll-intake.test.ts",
+        "packages/db/src/__tests__/payroll-part-guards.test.ts",
+        "apps/web/src/server/payroll/__tests__/payroll-flow-db.test.tsx",
+        "apps/web/src/server/payroll/__tests__/action-surfaces.test.ts",
+        "apps/web/src/app/staff/(protected)/payroll/__tests__/page-switch.test.tsx",
+        "apps/web/src/app/portal/(protected)/payroll/__tests__/page-forms.test.tsx",
+        "apps/web/src/app/payroll/employee/__tests__/page-switch.test.tsx"
       ],
       "feature_refs": ["docs/development/module/payroll-intake.md"],
       "related_rules": [
@@ -5430,15 +5991,19 @@
         "packages/db/prisma/migrations/20260801003600_poa_signing_snapshot/migration.sql",
         "apps/web/src/server/poa/create-poa.ts",
         "apps/web/src/server/poa/send-for-signature.ts",
-        "apps/web/src/server/poa/revoke-poa.ts"
+        "apps/web/src/server/poa/revoke-poa.ts",
+        "packages/db/prisma/migrations/20261222102002_poa_signed_portal_notification/migration.sql",
+        "packages/db/prisma/migrations/20261222114003_poa_signed_recipient_fallback/migration.sql"
       ],
       "test_refs": [
         "apps/web/src/app/staff/(protected)/poa/__tests__/client-context.test.tsx",
         "apps/worker/src/jobs/__tests__/poa-expiry-atomicity.test.ts",
         "apps/web/src/app/staff/(protected)/poa/__tests__/actions.test.ts",
         "apps/worker/src/jobs/__tests__/poa-expiry-check.test.ts",
+        "apps/worker/src/jobs/__tests__/poa-expiry-check-db.test.ts",
         "packages/db/src/__tests__/poa-signing-integrity.test.ts",
-        "apps/web/src/server/poa/__tests__/poa-services-db.test.ts"
+        "apps/web/src/server/poa/__tests__/poa-services-db.test.ts",
+        "apps/web/src/app/staff/(protected)/poa/__tests__/sign-contact-db.test.ts"
       ],
       "feature_refs": [
         "docs/development/module/vollmachten-ablauf.md",
@@ -5448,7 +6013,9 @@
       "related_rules": [
         "POA-SIGNING-SNAPSHOT-001",
         "POA-SIGNING-CONFIRMATION-001",
-        "POA-SIGNER-RETENTION-001"
+        "POA-SIGNER-RETENTION-001",
+        "ACCESS-NOTIFICATION-RECIPIENT-001",
+        "CLIENT-MANDATE-LIFECYCLE-001"
       ],
       "tags": ["vollmacht", "statusmaschine", "widerruf", "ablauf"],
       "path": "docs/fachkatalog/regeln/vollmachten-und-signaturen/poa-lifecycle-001-statusmaschine.md",
@@ -5592,20 +6159,28 @@
         "packages/db/prisma/migrations/20260801002800_iter103_poa_signed_content_binding/migration.sql",
         "packages/db/prisma/migrations/20260801003600_poa_signing_snapshot/migration.sql",
         "apps/web/src/server/poa/send-for-signature.ts",
-        "apps/web/src/server/poa/signing-token.ts"
+        "apps/web/src/server/poa/signing-token.ts",
+        "apps/web/src/server/auth/token-hash.ts",
+        "apps/web/src/server/rate-limit/index.ts",
+        "packages/db/prisma/migrations/20261222102002_poa_signed_portal_notification/migration.sql",
+        "packages/db/prisma/migrations/20261222114003_poa_signed_recipient_fallback/migration.sql"
       ],
       "test_refs": [
         "apps/web/src/app/staff/(protected)/poa/__tests__/actions.test.ts",
         "apps/web/src/app/staff/(protected)/poa/__tests__/otp-concurrency.test.ts",
         "apps/web/src/server/poa/__tests__/signing-snapshot.test.ts",
         "packages/db/src/__tests__/poa-signing-integrity.test.ts",
-        "apps/web/src/server/poa/__tests__/poa-services-db.test.ts"
+        "apps/web/src/server/poa/__tests__/poa-services-db.test.ts",
+        "apps/web/src/app/staff/(protected)/poa/__tests__/sign-contact-db.test.ts",
+        "apps/web/src/app/poa/sign/__tests__/sign-flow.test.tsx",
+        "apps/web/src/server/rate-limit/__tests__/reset-rate-limit.test.ts"
       ],
       "feature_refs": ["FEATURES.md", "docs/adr/0009-eidas-aes-via-token-und-otp.md"],
       "related_rules": [
         "POA-SIGNING-SNAPSHOT-001",
         "POA-LIFECYCLE-001",
-        "POA-SIGNER-RETENTION-001"
+        "POA-SIGNER-RETENTION-001",
+        "ACCESS-NOTIFICATION-RECIPIENT-001"
       ],
       "tags": ["vollmacht", "magic-link", "email-code", "bestaetigung"],
       "path": "docs/fachkatalog/regeln/vollmachten-und-signaturen/poa-signing-confirmation-001-token-und-email-code.md",
@@ -5678,7 +6253,8 @@
         "apps/web/src/server/poa/__tests__/signing-snapshot.test.ts",
         "apps/web/src/app/poa/sign/document/__tests__/route-snapshot.test.ts",
         "packages/db/src/__tests__/poa-signing-integrity.test.ts",
-        "apps/web/src/server/poa/__tests__/poa-services-db.test.ts"
+        "apps/web/src/server/poa/__tests__/poa-services-db.test.ts",
+        "apps/web/src/server/poa/__tests__/poa-resend-db.test.ts"
       ],
       "feature_refs": [
         "FEATURES.md",
@@ -5736,6 +6312,9 @@
         "packages/db/prisma/migrations/20260901006000_portal_inbox_resume_and_routing/migration.sql",
         "packages/db/prisma/migrations/20260901007000_portal_inbox_assignee_refresh/migration.sql",
         "packages/db/prisma/migrations/20260901008000_portal_inbox_reject_pending_acceptance/migration.sql",
+        "packages/db/prisma/migrations/20261222103000_portal_inbox_guard_draft_lifecycle/migration.sql",
+        "packages/db/prisma/migrations/20261222103001_portal_inbox_reply_lock_and_assignment/migration.sql",
+        "packages/db/prisma/migrations/20261222103003_portal_inbox_unversioned_staging/migration.sql",
         "apps/web/src/server/settings/portal-features.ts",
         "apps/web/src/server/inbox/access.ts",
         "apps/web/src/server/inbox/portal-mutations.ts",
@@ -5744,15 +6323,23 @@
         "apps/web/src/server/inbox/search.ts",
         "apps/web/src/server/inbox/staging-upload.ts",
         "apps/web/src/server/inbox/accept-attachment.ts",
+        "apps/web/src/server/documents/resumable-upload.ts",
+        "packages/storage/src/service.ts",
         "apps/web/src/server/inbox/attachment-delivery.ts",
         "apps/web/src/server/inbox/client-notification.ts",
+        "apps/web/src/server/inbox/release-assignments.ts",
+        "apps/web/src/server/audit/labels.ts",
         "apps/web/src/app/portal/(protected)/inbox/actions.ts",
         "apps/web/src/app/portal/(protected)/inbox/mark-read.tsx",
         "apps/web/src/app/portal/(protected)/inbox/[id]/page.tsx",
         "apps/web/src/app/staff/(protected)/inbox/actions.ts",
         "apps/web/src/app/staff/(protected)/inbox/controls.tsx",
+        "apps/web/src/app/staff/(protected)/inbox/attachment-review.tsx",
+        "apps/web/src/app/staff/(protected)/inbox/[id]/page.tsx",
+        "apps/web/src/app/staff/(protected)/admin/users/actions.ts",
         "apps/web/src/app/portal/(protected)/inbox/composer.tsx",
         "apps/worker/src/jobs/portal-inbox-cleanup.ts",
+        "apps/worker/src/jobs/storage-orphan-cleanup.ts",
         "apps/web/src/server/inbox/staff-mutations.ts",
         "apps/web/src/server/fibu/taxone/rueckfragen.ts"
       ],
@@ -5775,9 +6362,22 @@
         "apps/web/src/server/inbox/__tests__/attachment-delivery.test.ts",
         "apps/web/src/server/inbox/__tests__/client-notification.test.ts",
         "apps/web/src/server/inbox/__tests__/queries.test.ts",
+        "apps/web/src/server/inbox/__tests__/portal-flow-db.test.ts",
+        "apps/web/src/server/inbox/__tests__/staff-assignment-db.test.ts",
+        "apps/web/src/server/inbox/__tests__/accept-attachment-db.test.ts",
+        "apps/web/src/server/inbox/__tests__/client-notification-db.test.ts",
+        "apps/web/src/app/staff/(protected)/inbox/__tests__/actions.test.ts",
+        "apps/web/src/app/staff/(protected)/inbox/__tests__/attachment-review.test.tsx",
+        "apps/web/src/app/staff/(protected)/inbox/__tests__/controls.test.tsx",
+        "apps/web/src/app/staff/(protected)/inbox/__tests__/thread-page.test.tsx",
+        "apps/web/src/app/portal/(protected)/inbox/__tests__/thread-page.test.tsx",
         "apps/web/src/app/portal/(protected)/inbox/__tests__/actions.test.ts",
         "apps/worker/src/jobs/__tests__/portal-inbox-cleanup.test.ts",
+        "apps/worker/src/jobs/__tests__/portal-inbox-cleanup-db.test.ts",
         "apps/worker/src/jobs/__tests__/storage-orphan-cleanup.test.ts",
+        "apps/worker/src/jobs/__tests__/storage-orphan-cleanup-db.test.ts",
+        "apps/web/src/server/documents/__tests__/resumable-upload.test.ts",
+        "packages/storage/src/__tests__/object-version.test.ts",
         "apps/e2e/tests/18-portal-inbox.spec.ts",
         "apps/e2e/tests/inbox-composer-state.spec.ts",
         "apps/e2e/tests/inbox-read-state.spec.ts",
@@ -5842,9 +6442,11 @@
         "apps/worker/src/jobs/reminder-done-notify.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/reminders/actions.ts",
         "apps/web/src/app/staff/(protected)/phone-notes/actions.ts",
+        "apps/web/src/app/staff/(protected)/phone-notes/page.tsx",
         "apps/web/src/app/staff/(protected)/clients/[id]/phone-notes-list.tsx",
         "apps/web/src/app/staff/(protected)/clients/[id]/_data.ts",
         "apps/web/src/server/risk/delegate.ts",
+        "apps/web/src/server/risk/markings.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/actions.ts",
         "apps/web/src/server/documents/reminder-upload-guard.ts",
         "apps/web/src/app/api/staff/documents/commit/route.ts",
@@ -5860,18 +6462,26 @@
         "apps/web/src/app/staff/(protected)/reminders/[id]/ticket-context.tsx",
         "apps/web/src/app/staff/(protected)/reminders/[id]/ticket-conversation.tsx",
         "apps/web/src/app/staff/(protected)/reminders/[id]/ticket-forms.tsx",
-        "apps/web/src/app/staff/(protected)/reminders/[id]/ticket-history-pagination.tsx"
+        "apps/web/src/app/staff/(protected)/reminders/[id]/ticket-history-pagination.tsx",
+        "apps/web/src/server/staff/open-work.ts",
+        "apps/web/src/server/util/former-staff.ts"
       ],
       "test_refs": [
+        "apps/web/src/app/staff/(protected)/admin/users/__tests__/offene-vorgaenge-db.test.tsx",
+        "apps/web/src/app/staff/(protected)/phone-notes/__tests__/telefonzettel-db.test.tsx",
+        "apps/web/src/app/staff/(protected)/clients/[id]/__tests__/phone-notes-list-zustaendige.test.tsx",
         "apps/web/src/server/actions/__tests__/calendar-date-input.test.ts",
         "apps/web/src/lib/__tests__/reminder-ticket-references.test.ts",
         "apps/web/src/server/documents/__tests__/reminder-upload-guard.test.ts",
         "apps/web/src/server/risk/__tests__/delegate.test.ts",
+        "apps/web/src/server/risk/__tests__/markierung-verantwortlich-db.test.ts",
         "packages/db/src/__tests__/reminder-tickets.test.ts",
         "apps/web/src/server/reminders/__tests__/tickets-db.test.ts",
         "apps/web/src/server/reminders/__tests__/access.test.ts",
         "apps/web/src/server/reminders/__tests__/service.test.ts",
         "apps/web/src/server/reminders/__tests__/history.test.ts",
+        "apps/web/src/app/staff/(protected)/reminders/[id]/__tests__/ticket-forms.test.tsx",
+        "apps/web/src/app/staff/(protected)/clients/[id]/reminders/__tests__/deaktivierte-zustaendige-db.test.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/reminders/__tests__/done-undo.test.ts",
         "apps/worker/src/jobs/__tests__/reminder-done-notify.test.ts",
         "apps/web/src/app/api/staff/documents/commit/__tests__/route-toctou.test.ts",
@@ -5968,7 +6578,7 @@
       },
       "implementation": {
         "status": "implemented",
-        "summary": "Portalantworten und Formularabgaben sind nur bei OPEN oder IN_PROGRESS möglich. Mitarbeiter können offene, laufende oder beantwortete Vorgänge schließen und RESPONDED oder CLOSED auditierbar wieder auf OPEN setzen; CANCELLED bleibt terminal."
+        "summary": "Portalantworten und Formularabgaben sind nur bei OPEN oder IN_PROGRESS möglich. Solange ein verknüpftes Formular nicht abgegeben ist, bleibt die Anforderung trotz Antwort offen. Mitarbeiter können offene, laufende oder beantwortete Vorgänge schließen und RESPONDED oder CLOSED auditierbar wieder auf OPEN setzen; CANCELLED bleibt terminal."
       },
       "sources": [
         {
@@ -5983,6 +6593,10 @@
         "apps/web/src/server/requests/list-filters.ts",
         "apps/web/src/app/staff/(protected)/dashboard/widgets.tsx",
         "apps/web/src/app/portal/(protected)/requests/page.tsx",
+        "apps/web/src/server/requests/client-response.ts",
+        "apps/web/src/server/requests/response-hints.ts",
+        "apps/web/src/server/n8n/operations.ts",
+        "apps/web/src/app/portal/(protected)/requests/[id]/page.tsx",
         "apps/web/src/app/portal/(protected)/requests/[id]/actions.ts",
         "apps/web/src/app/portal/(protected)/forms/[id]/actions.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/requests/actions.ts",
@@ -5995,7 +6609,11 @@
         "apps/web/src/app/staff/(protected)/requests/__tests__/list-pagination.test.tsx",
         "apps/web/src/app/staff/(protected)/dashboard/__tests__/my-work-basket.test.tsx",
         "apps/web/src/app/staff/(protected)/clients/[id]/requests/__tests__/actions.test.ts",
-        "apps/web/src/app/portal/(protected)/forms/[id]/__tests__/actions.test.ts"
+        "apps/web/src/app/portal/(protected)/forms/[id]/__tests__/actions.test.ts",
+        "apps/web/src/app/portal/(protected)/requests/[id]/__tests__/page.test.tsx",
+        "apps/web/src/server/notifications/__tests__/portal-producers-db.test.ts",
+        "apps/web/src/server/requests/__tests__/form-hint-db.test.ts",
+        "apps/web/src/server/n8n/__tests__/inbound-mail-db.test.ts"
       ],
       "feature_refs": ["FEATURES.md"],
       "related_rules": [
@@ -6007,7 +6625,7 @@
       ],
       "tags": ["anforderung", "lifecycle", "wiedereröffnung"],
       "path": "docs/fachkatalog/regeln/mandat-und-zugriff/req-lifecycle-001-anforderungsstatus.md",
-      "summary": "Eine mandantensichtbare Antwort oder Formularabgabe ist nur möglich, solange die Anforderung OPEN oder INPROGRESS ist. Eine erfolgreiche Mandantenantwort führt zu RESPONDED; Kanzleimitarbeiter können den Vorgang schließen oder aus RESPONDED/CLOSED wieder öffnen. Interne Kommentare folgen einer getrennten Regel."
+      "summary": "Eine mandantensichtbare Antwort oder Formularabgabe ist nur möglich, solange die Anforderung OPEN oder INPROGRESS ist. Eine erfolgreiche Mandantenantwort führt zu RESPONDED, sofern kein verknüpftes Formular mehr aussteht; Kanzleimitarbeiter können den Vorgang schließen oder aus RESPONDED/CLOSED wieder öffnen. Interne Kommentare folgen einer getrennten Regel."
     },
     {
       "id": "RISK-AI-SUGGESTION-001",
@@ -6046,11 +6664,20 @@
       "code_refs": [
         "apps/web/src/server/risk/run-analysis.ts",
         "apps/web/src/server/risk/persistence.ts",
+        "apps/web/src/server/risk/markings.ts",
         "apps/worker/src/jobs/risk-analyse-llm.ts",
         "apps/web/src/server/risk/reanalyze.ts",
+        "apps/web/src/server/risk/reformat.ts",
+        "apps/web/src/server/risk/extract-text.ts",
+        "packages/risk-layer/src/marking-data.ts",
         "packages/db/src/risk-analysis.ts",
         "apps/web/src/server/jobs/risk-analyse-queue.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/actions.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/marking-form.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/_ui.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/subsumtion-document.tsx",
+        "apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/use-format-autosave.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/use-subsumtion-llm.ts",
         "apps/web/src/server/documents/delivery-readiness.ts",
         "apps/web/src/server/audit/labels.ts"
       ],
@@ -6060,9 +6687,18 @@
         "apps/web/src/server/jobs/__tests__/risk-analyse-queue.test.ts",
         "apps/web/src/server/risk/__tests__/norms-core.test.ts",
         "apps/web/src/server/risk/__tests__/reanalyze.test.ts",
+        "apps/web/src/server/risk/__tests__/engine-nutzer.test.ts",
+        "apps/web/src/server/risk/__tests__/reformat-db.test.ts",
+        "apps/web/src/server/risk/__tests__/extract-text.test.ts",
+        "packages/risk-layer/src/__tests__/marking-data.test.ts",
         "packages/db/src/__tests__/risk-archive-consistency.test.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/import-client-doc.test.ts",
-        "apps/web/src/server/documents/__tests__/delivery-readiness.test.ts"
+        "apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/llm-status.test.tsx",
+        "apps/web/src/server/documents/__tests__/delivery-readiness.test.ts",
+        "apps/web/src/server/risk/__tests__/markierung-verantwortlich-db.test.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/bewertungsentwurf.test.tsx",
+        "apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/document-surface.test.tsx",
+        "apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/eingabegrenzen.test.tsx"
       ],
       "feature_refs": [
         "docs/anwenderdoku/subsumtion-tcms-quantenlos.md",
@@ -6115,6 +6751,7 @@
         "apps/web/src/server/risk/archive.ts",
         "packages/db/src/risk-analysis.ts",
         "packages/db/prisma/migrations/20261001000000_risk_archive_consistency/migration.sql",
+        "packages/db/prisma/migrations/20261222113000_client_anonymization_free_text/migration.sql",
         "apps/web/src/server/risk/reanalyze.ts",
         "apps/web/src/server/risk/catalog-feedback.ts",
         "apps/web/src/server/risk/delegate.ts",
@@ -6130,6 +6767,8 @@
         "apps/web/src/app/staff/(protected)/admin/dsgvo-retention/actions.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/_guards.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/research-actions.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/reminders/actions.ts",
+        "apps/web/src/server/reminders/research.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/research-view.tsx",
         "apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/research-results-block.tsx",
         "apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/research-review.tsx",
@@ -6141,6 +6780,8 @@
       "test_refs": [
         "apps/web/src/server/n8n/__tests__/research-result-db.test.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/guards-tx.test.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/reminders/__tests__/rechercheergebnis-db.test.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/reminders/__tests__/rechercheergebnis-angebot.test.tsx",
         "apps/web/src/server/risk/__tests__/archive.test.ts",
         "apps/web/src/server/risk/__tests__/reanalyze.test.ts",
         "apps/web/src/server/risk/__tests__/research-lifecycle.test.ts",
@@ -6150,6 +6791,7 @@
         "apps/web/src/app/staff/(protected)/__tests__/destructive-action-confirmations.test.tsx",
         "apps/web/src/server/risk/__tests__/delegate.test.ts",
         "apps/web/src/app/staff/(protected)/admin/dsgvo-retention/__tests__/tax-data-actions.test.ts",
+        "apps/web/src/app/staff/(protected)/admin/dsgvo-retention/__tests__/anonymisierung-db.test.ts",
         "apps/web/src/server/dsgvo/__tests__/client-retention.test.ts",
         "apps/worker/src/jobs/__tests__/risk-analyse-llm.test.ts",
         "packages/db/src/__tests__/risk-archive-consistency.test.ts"
@@ -6159,6 +6801,7 @@
         "docs/assurance/known-limits.md"
       ],
       "related_rules": [
+        "RISK-CONFIDENTIAL-ANALYSIS-001",
         "RISK-AI-SUGGESTION-001",
         "RISK-EXTERNAL-ANONYMIZATION-001",
         "TCMS-SAMPLE-PROOF-001",
@@ -6220,6 +6863,74 @@
       "summary": "Ein geteilter Beraterbegriff durchläuft den Engine-Status nur vorwärts. Ist sein Autor in der lokalen Audit-Chain bekannt, darf diese Person den eigenen Begriff nicht selbst weiterschalten. TaxTronik auditiert den Übergang erst nach bestätigtem Engine-Erfolg. Dieser Lebenszyklus ist vollständig vom Berufsträger-Review der Dateien unter docs/fachkatalog getrennt."
     },
     {
+      "id": "RISK-CONFIDENTIAL-ANALYSIS-001",
+      "title": "Vertrauliche Subsumtionen nur der vollen Stufe und Zugewiesenen auszugsweise zeigen",
+      "domain": "subsumtion-und-tcms",
+      "rule_type": "product_rule",
+      "jurisdiction": "DE",
+      "validity": { "valid_from": null, "valid_until": null },
+      "professional_owner_role": "Berufsträger Verschwiegenheit und Subsumtion",
+      "professional_review": {
+        "status": "unreviewed",
+        "reviewer": null,
+        "reviewed_at": null,
+        "reviewed_content_hash": null
+      },
+      "implementation": {
+        "status": "partial",
+        "summary": "Seite, Liste, Zeitleiste, Dokumente und automatisch erzeugte Wiedervorlagen einer vertraulichen Subsumtion geben Titel und Inhalt nur der vollen Stufe preis; Zugewiesene sehen ihre Textstelle unter neutralem Titel. Von Hand geschriebene Texte, Workflow-Bezeichnungen und das Ausgangsdokument in der Mandantenakte prüft die Software nicht."
+      },
+      "sources": [
+        {
+          "kind": "product_documentation",
+          "citation": "Anwenderdokumentation Subsumtion, TCMS und Quantenlos, Vertrauliche Subsumtionen",
+          "path": "docs/anwenderdoku/subsumtion-tcms-quantenlos.md",
+          "checked_at": "2026-12-22",
+          "primary": true
+        }
+      ],
+      "code_refs": [
+        "apps/web/src/lib/subsumtion-redaction.ts",
+        "apps/web/src/lib/subsumtion-rights.ts",
+        "apps/web/src/server/risk/rights.ts",
+        "apps/web/src/server/risk/delegate.ts",
+        "apps/web/src/server/risk/delegate-notes.ts",
+        "apps/web/src/server/risk/los.ts",
+        "apps/web/src/server/timeline/build.ts",
+        "apps/web/src/server/timeline/events.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/page.tsx",
+        "apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/[analysisId]/page.tsx",
+        "apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/actions.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/marking-panel.tsx",
+        "apps/web/src/app/api/staff/clients/[id]/subsumtion/[analysisId]/export/route.ts",
+        "packages/db/prisma/migrations/20261222119000_confidential_analysis_documents/migration.sql",
+        "packages/db/prisma/migrations/20261222119001_confidential_analysis_reminders/migration.sql"
+      ],
+      "test_refs": [
+        "apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/vertrauliche-analyse-db.test.tsx",
+        "apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/workspace-views.test.tsx",
+        "apps/web/src/server/risk/__tests__/delegate-notes.test.ts",
+        "apps/web/src/server/risk/__tests__/los-db.test.ts",
+        "apps/web/src/server/timeline/__tests__/timeline-vertraulich.test.ts",
+        "packages/db/src/__tests__/risk-confidential-documents.test.ts",
+        "packages/db/src/__tests__/document-title-search-candidates.test.ts"
+      ],
+      "feature_refs": [
+        "docs/anwenderdoku/subsumtion-tcms-quantenlos.md",
+        "docs/development/module/timeline.md"
+      ],
+      "related_rules": [
+        "ACCESS-CLIENT-MODE-001",
+        "ACCESS-TENANT-RLS-001",
+        "RISK-ARCHIVE-SNAPSHOT-001",
+        "RISK-EXTERNAL-ANONYMIZATION-001",
+        "TCMS-SAMPLE-PROOF-001"
+      ],
+      "tags": ["vertraulichkeit", "subsumtion", "zugriffsschutz", "aktenregal", "wiedervorlage"],
+      "path": "docs/fachkatalog/regeln/subsumtion-und-tcms/risk-confidential-analysis-001-vertrauliche-subsumtion.md",
+      "summary": "Eine Subsumtion lässt sich als vertraulich kennzeichnen. Ihren Inhalt sieht dann nur, wer volle Bearbeitungsrechte am Mandanten hat. Wer eine einzelne Markierung zur Recherche zugewiesen bekam, sieht nur diese Textstelle. Titel und Dokumenttitel zählen zum Inhalt, weil sie den Fall bereits benennen."
+    },
+    {
       "id": "RISK-EXTERNAL-ANONYMIZATION-001",
       "title": "Externe Recherche nur nach enger Datenminimierung und manueller Vorschau senden",
       "domain": "subsumtion-und-tcms",
@@ -6235,7 +6946,7 @@
       },
       "implementation": {
         "status": "partial",
-        "summary": "Bekannte Mandanten- und Kontaktdaten werden vor n8n-Aufträgen deterministisch ersetzt, weitere Muster nur heuristisch. Text, Auftrag, Rechtsfrage, Normanker und Governance-Typ teilen einen Platzhalternamensraum. Die Vorschau ist weiterhin serverseitig nicht gebunden. Vollständige Anonymität und zulässige Verarbeitung sind nicht gewährleistet."
+        "summary": "Zum Mandanten strukturiert erfasste Personen, Adressen und Kennnummern werden vor n8n-Aufträgen auch gebeugt und in üblichen Schreibweisen ersetzt, einzelne Namensteile und weitere Muster nur heuristisch. Text, Auftrag, Rechtsfrage, Normanker und Governance-Typ teilen einen Platzhalternamensraum. Die Vorschau ist weiterhin serverseitig nicht gebunden. Vollständige Anonymität und zulässige Verarbeitung sind nicht gewährleistet."
       },
       "sources": [
         {
@@ -6269,21 +6980,28 @@
       ],
       "code_refs": [
         "apps/web/src/server/risk/anonymize.ts",
+        "apps/web/src/server/risk/anonymize-patterns.ts",
+        "apps/web/src/server/risk/reflow.ts",
         "apps/web/src/server/risk/research.ts"
       ],
       "test_refs": [
         "apps/web/src/server/risk/__tests__/anonymize.test.ts",
         "apps/web/src/server/risk/__tests__/research-payload.test.ts",
+        "apps/web/src/server/risk/__tests__/research-stammdaten-db.test.ts",
         "apps/web/src/server/risk/__tests__/research-vertraulich.test.ts"
       ],
       "feature_refs": [
         "docs/anwenderdoku/subsumtion-tcms-quantenlos.md",
         "docs/assurance/known-limits.md"
       ],
-      "related_rules": ["RISK-AI-SUGGESTION-001", "RISK-ARCHIVE-SNAPSHOT-001"],
+      "related_rules": [
+        "RISK-CONFIDENTIAL-ANALYSIS-001",
+        "RISK-AI-SUGGESTION-001",
+        "RISK-ARCHIVE-SNAPSHOT-001"
+      ],
       "tags": ["anonymisierung", "n8n", "recherche", "verschwiegenheit", "datenschutz"],
       "path": "docs/fachkatalog/regeln/subsumtion-und-tcms/risk-external-anonymization-001-rechercheversand.md",
-      "summary": "TaxTronik ersetzt vor einem n8n-Rechercheauftrag bekannte Mandanten- und Kontaktdaten durch Platzhalter und markiert zusätzliche heuristische Treffer. Das Platzhalter-Mapping bleibt in der tenantgeschützten Anwendung und wird nicht in den Outbound-Payload aufgenommen. Auch frei befüllte Normanker und Governance-Typen durchlaufen dieselbe Ersetzung. Die Heuristik ist unvollständig; deshalb sind Vorschau, bewusste Auswahl des Ausschnitts und eine rechtliche beziehungsweise organisatorische Freigabe weiterhin erforderlich. Der Server erzwingt oder bindet diese Vorschauprüfung aktuell nicht."
+      "summary": "TaxTronik ersetzt vor einem n8n-Rechercheauftrag die zum Mandanten strukturiert erfassten Personen, Adressen und Kennnummern durch Platzhalter, auch gebeugt, umgestellt oder anders gruppiert, und markiert zusätzliche heuristische Treffer. Das Platzhalter-Mapping bleibt in der tenantgeschützten Anwendung und wird nicht in den Outbound-Payload aufgenommen. Auch frei befüllte Normanker und Governance-Typen durchlaufen dieselbe Ersetzung. Die Heuristik ist unvollständig; deshalb sind Vorschau, bewusste Auswahl des Ausschnitts und eine rechtliche beziehungsweise organisatorische Freigabe weiterhin erforderlich. Der Server erzwingt oder bindet diese Vorschauprüfung aktuell nicht."
     },
     {
       "id": "STBVV-CALCULATION-001",
@@ -6328,6 +7046,8 @@
       ],
       "code_refs": [
         "apps/web/src/app/staff/(protected)/stbvv/calculator-form.tsx",
+        "apps/web/src/components/ui/betragsfeld.tsx",
+        "apps/web/src/lib/betrag.ts",
         "packages/tax/src/stbvv/catalog.ts",
         "packages/tax/src/stbvv/calculator.ts",
         "packages/tax/src/stbvv/tables.json",
@@ -6337,11 +7057,19 @@
         "apps/web/src/server/invoicing/archive-lock.ts",
         "apps/web/src/server/invoicing/zugferd.ts",
         "apps/web/src/app/staff/(protected)/stbvv/actions.ts",
-        "packages/db/prisma/migrations/20260831130000_screening_fees/migration.sql"
+        "apps/web/src/app/staff/(protected)/clients/[id]/stbvv/page.tsx",
+        "packages/db/prisma/migrations/20260831130000_screening_fees/migration.sql",
+        "packages/db/prisma/migrations/20261222109002_invoice_draft_printed_texts/migration.sql"
       ],
       "test_refs": [
         "packages/tax/src/stbvv/calculator.test.ts",
+        "apps/web/src/app/staff/(protected)/stbvv/__tests__/calculator-form.test.tsx",
+        "apps/e2e/tests/ui/betragsfelder.spec.ts",
         "apps/web/src/server/stbvv/__tests__/service.test.ts",
+        "apps/web/src/server/stbvv/__tests__/entwurf-beleg.test.ts",
+        "apps/web/src/server/stbvv/__tests__/entwurf-bestand-db.test.ts",
+        "apps/web/src/app/staff/(protected)/stbvv/__tests__/actions.test.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/stbvv/__tests__/page.test.tsx",
         "apps/web/src/server/invoicing/__tests__/archive.test.ts",
         "apps/web/src/server/invoicing/__tests__/zugferd.test.ts",
         "packages/db/src/__tests__/screening-fees-rls.test.ts"
@@ -6475,7 +7203,16 @@
         "apps/web/src/server/fristen/quellen/typen.ts",
         "apps/web/src/server/fristen/quellen/wiedervorlagen.ts",
         "packages/db/prisma/migrations/20261007110000_tax_notice_berlin_filing_day/migration.sql",
-        "packages/db/prisma/sql/functions/app.tax_notice_require_progress_evidence().sql"
+        "packages/db/prisma/sql/functions/app.tax_notice_require_progress_evidence().sql",
+        "packages/db/prisma/migrations/20261222110000_fristen_unerledigt_indexes/migration.sql",
+        "apps/web/src/server/fristen/quellen/ungeklaerte-fristlage.ts",
+        "packages/db/prisma/migrations/20261222111000_daily_review_unresolved_deadline/migration.sql",
+        "apps/web/src/server/tax-deadlines/umplanung.ts",
+        "apps/web/src/app/staff/(protected)/tax-deadlines/group/page.tsx",
+        "apps/web/src/app/staff/(protected)/tax-deadlines/actions.ts",
+        "apps/web/src/server/requests/ueberfaellig.ts",
+        "apps/web/src/server/n8n/operations.ts",
+        "apps/web/src/app/staff/(protected)/reports/data.ts"
       ],
       "test_refs": [
         "apps/e2e/tests/client-operational-dates.spec.ts",
@@ -6495,7 +7232,16 @@
         "apps/web/src/app/staff/(protected)/clients/[id]/notices/__tests__/notice-row-vm.test.ts",
         "apps/web/src/server/fristen/__tests__/bescheid-vorab-db.test.ts",
         "apps/web/src/server/fristen/__tests__/anforderungen-berliner-tag.test.ts",
-        "apps/web/src/server/fristen/__tests__/anforderungen-berliner-tag-db.test.ts"
+        "apps/web/src/server/fristen/__tests__/anforderungen-berliner-tag-db.test.ts",
+        "apps/web/src/server/fristen/__tests__/kontrollbuch-zaehlung-db.test.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/tax-schedule/__tests__/actions-db.test.ts",
+        "apps/web/src/app/staff/(protected)/tax-deadlines/__tests__/group-page.test.tsx",
+        "apps/web/src/app/staff/(protected)/tax-deadlines/__tests__/erledigen-db.test.ts",
+        "apps/web/src/server/requests/__tests__/ueberfaellig.test.ts",
+        "apps/web/src/server/n8n/__tests__/operations-db.test.ts",
+        "apps/web/src/app/staff/(protected)/reports/__tests__/ueberfaellige-anforderungen-db.test.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/notices/__tests__/bekanntgabewege-db.test.tsx",
+        "apps/worker/src/jobs/__tests__/reminders-daily-app-role-db.test.ts"
       ],
       "feature_refs": ["FEATURES.md", "docs/anwenderdoku/kalender-fristen-bescheide.md"],
       "related_rules": [
@@ -6559,9 +7305,14 @@
         "packages/tax/src/engine.ts",
         "packages/tax/src/kalender.ts",
         "packages/tax/src/materialize.ts",
-        "apps/web/src/app/staff/(protected)/clients/[id]/tax-schedule/tax-schedule-form.tsx"
+        "apps/web/src/app/staff/(protected)/clients/[id]/tax-schedule/tax-schedule-form.tsx",
+        "apps/web/src/app/staff/(protected)/clients/[id]/tax-schedule/actions.ts",
+        "apps/web/src/server/tax-deadlines/umplanung.ts"
       ],
-      "test_refs": ["packages/tax/src/__tests__/engine.test.ts"],
+      "test_refs": [
+        "packages/tax/src/__tests__/engine.test.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/tax-schedule/__tests__/actions-db.test.ts"
+      ],
       "feature_refs": ["docs/anwenderdoku/kalender-fristen-bescheide.md"],
       "related_rules": [
         "TAX-DEADLINE-WORKDAY-001",
@@ -6588,7 +7339,7 @@
       },
       "implementation": {
         "status": "partial",
-        "summary": "Portal-Anforderung und Benachrichtigung sind getrennt persistiert; Request-Anlage, Vormerkung, begrenzter Retry eindeutiger Totalfehler (ausdrückliche Provider-Ablehnung oder Abbruch vor jedem SMTP-Kontakt wegen nicht lesbarer SMTP-Konfiguration), Fail-closed-Behandlung unklarer Ergebnisse und laufender Versandclaims sowie atomare interne Eskalation an aktive Zuständige sind umgesetzt. Externer Versand ist auf offene Requests begrenzt. Provider-Annahme beweist weder Zustellung noch Zugang."
+        "summary": "Portal-Anforderung und Benachrichtigung sind getrennt persistiert; Request-Anlage, Vormerkung, begrenzter Retry eindeutiger Totalfehler (ausdrückliche Provider-Ablehnung, Abbruch vor jedem SMTP-Kontakt oder keine Verbindung zum Mailserver), Fail-closed-Behandlung unklarer Ergebnisse und laufender Versandclaims sowie atomare interne Eskalation an aktive Zuständige sind umgesetzt. Externer Versand ist auf offene Requests begrenzt. Provider-Annahme beweist weder Zustellung noch Zugang."
       },
       "sources": [
         {
@@ -6633,6 +7384,8 @@
         "apps/web/src/server/settings/tax-region.ts",
         "apps/web/src/lib/tax-deadline-pipeline.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/tax-schedule/actions.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/tax-schedule/tax-schedule-form.tsx",
+        "apps/web/src/server/tax-deadlines/umplanung.ts",
         "apps/web/src/app/staff/(protected)/tax-deadlines/group/page.tsx",
         "apps/web/src/app/staff/(protected)/tax-deadlines/page.tsx",
         "apps/web/src/app/staff/(protected)/tax-deadlines/actions.ts",
@@ -6644,6 +7397,7 @@
         "packages/mail/src/request-opened.ts",
         "packages/mail/src/send.ts",
         "packages/mail/src/smtp-settings.ts",
+        "packages/mail/src/mail-fehler.ts",
         "packages/db/prisma/schema.prisma",
         "packages/db/prisma/migrations/20260823200100_tax_deadline_notification_kind/migration.sql",
         "packages/db/prisma/migrations/20260823201000_tax_professional_control_model/migration.sql"
@@ -6656,20 +7410,30 @@
         "packages/mail/src/__tests__/send-config-errors.test.ts",
         "packages/mail/src/__tests__/smtp-config-for-send.test.ts",
         "packages/mail/src/__tests__/smtp-config-classification.test.ts",
+        "packages/mail/src/__tests__/smtp-verbindungsaufbau.test.ts",
+        "packages/mail/src/__tests__/smtp-abbruchstufen.test.ts",
         "apps/web/src/lib/__tests__/tax-deadline-pipeline.test.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/tax-schedule/__tests__/actions.test.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/tax-schedule/__tests__/actions-db.test.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/tax-schedule/__tests__/tax-schedule-form.test.tsx",
         "apps/web/src/app/staff/(protected)/tax-deadlines/__tests__/actions.test.ts",
+        "apps/web/src/app/staff/(protected)/__tests__/veraltete-formulare-db.test.tsx",
         "apps/e2e/tests/12-accessibility.spec.ts",
         "apps/worker/src/jobs/__tests__/tax-deadline-materialize.test.ts",
+        "apps/worker/src/jobs/__tests__/tax-deadline-materialize-db.test.ts",
         "apps/worker/src/jobs/__tests__/tax-deadline-notification.test.ts",
         "apps/worker/src/jobs/__tests__/dsgvo-retention.test.ts",
         "packages/db/src/__tests__/tax-deadline-request-consistency.test.ts"
       ],
       "feature_refs": ["FEATURES.md", "docs/anwenderdoku/kalender-fristen-bescheide.md"],
-      "related_rules": ["TAX-DEADLINE-WORKDAY-001", "TAX-CONTROL-STATUS-001"],
+      "related_rules": [
+        "TAX-DEADLINE-WORKDAY-001",
+        "TAX-CONTROL-STATUS-001",
+        "CLIENT-MANDATE-LIFECYCLE-001"
+      ],
       "tags": ["anforderung", "automation", "steuertermin"],
       "path": "docs/fachkatalog/regeln/fristen-und-bescheide/tax-deadline-autorequest-001-automatische-anforderung.md",
-      "summary": "TaxTronik darf zu einem bevorstehenden Steuertermin genau eine Portal-Anforderung anlegen, wenn die Kanzlei die Automatik aktiviert, der Mandant freigeschaltet ist und keine dokumentierte Sperre besteht. Nach Ablauf des Fälligkeitstags wird keine neue automatische Anforderung mehr angelegt."
+      "summary": "TaxTronik darf zu einem bevorstehenden Steuertermin genau eine Portal-Anforderung anlegen, wenn die Kanzlei die Automatik aktiviert, der Mandant freigeschaltet ist, das Mandat läuft und keine dokumentierte Sperre besteht. Nach Ablauf des Fälligkeitstags wird keine neue automatische Anforderung mehr angelegt."
     },
     {
       "id": "TAX-DEADLINE-WORKDAY-001",
@@ -6854,11 +7618,14 @@
         "apps/web/src/server/tax-master-data/service.ts",
         "apps/web/src/app/portal/(protected)/stammdaten/tax-actions.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/elster/actions.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/elster/page.tsx",
+        "apps/web/src/app/staff/(protected)/clients/[id]/elster/abfrage-ergebnis.tsx",
         "packages/db/prisma/migrations/20260831100000_tax_registrations/migration.sql"
       ],
       "test_refs": [
         "apps/web/src/app/portal/(protected)/stammdaten/__tests__/tax-actions.test.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/elster/__tests__/actions.test.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/elster/__tests__/page-db.test.tsx",
         "apps/web/src/app/staff/(protected)/admin/dsgvo-retention/__tests__/tax-data-actions.test.ts",
         "apps/web/src/lib/__tests__/tax-registration.test.ts",
         "apps/web/src/server/tax-master-data/__tests__/schema.test.ts",
@@ -7010,7 +7777,8 @@
         "apps/web/src/app/staff/(protected)/clients/[id]/notices/notice-row-vm.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/notices/notice-row.tsx",
         "packages/db/prisma/migrations/20261007110000_tax_notice_berlin_filing_day/migration.sql",
-        "packages/db/prisma/sql/functions/app.tax_notice_require_progress_evidence().sql"
+        "packages/db/prisma/sql/functions/app.tax_notice_require_progress_evidence().sql",
+        "apps/web/src/server/fristen/quellen/ungeklaerte-fristlage.ts"
       ],
       "test_refs": [
         "packages/db/src/__tests__/tax-notice-evidence.test.ts",
@@ -7024,7 +7792,9 @@
         "apps/worker/src/jobs/__tests__/reminders-daily.test.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/notices/__tests__/notice-row-vm.test.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/notices/__tests__/notice-row.test.tsx",
-        "apps/web/src/server/fristen/__tests__/bescheid-vorab-db.test.ts"
+        "apps/web/src/server/fristen/__tests__/bescheid-vorab-db.test.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/notices/__tests__/bekanntgabewege-db.test.tsx",
+        "apps/worker/src/jobs/__tests__/reminders-daily-app-role-db.test.ts"
       ],
       "feature_refs": ["FEATURES.md", "docs/anwenderdoku/kalender-fristen-bescheide.md"],
       "related_rules": [
@@ -7133,7 +7903,8 @@
         "packages/tax/src/__tests__/plausibility-engine.test.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/notices/__tests__/data-retrieval.test.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/notices/__tests__/notice-assessment.test.ts",
-        "apps/web/src/app/staff/(protected)/clients/[id]/notices/__tests__/notice-row-vm.test.ts"
+        "apps/web/src/app/staff/(protected)/clients/[id]/notices/__tests__/notice-row-vm.test.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/notices/__tests__/bekanntgabewege-db.test.tsx"
       ],
       "feature_refs": ["FEATURES.md", "docs/anwenderdoku/kalender-fristen-bescheide.md"],
       "related_rules": [
@@ -7175,15 +7946,26 @@
       "code_refs": [
         "apps/web/src/app/portal/(protected)/requests/[id]/page.tsx",
         "apps/web/src/app/staff/(protected)/interactions/actions.ts",
+        "apps/web/src/app/staff/(protected)/interactions/page.tsx",
+        "apps/web/src/server/requests/opened-mail.ts",
         "apps/web/src/lib/fmt.ts",
         "apps/web/src/app/portal/(protected)/interactions/actions.ts",
         "apps/web/src/app/api/portal/interactions/[id]/document/route.ts",
-        "packages/db/prisma/migrations/20260831110000_workflow_expansion/migration.sql"
+        "apps/web/src/server/documents/storage-binding.ts",
+        "packages/db/prisma/migrations/20260831110000_workflow_expansion/migration.sql",
+        "packages/db/prisma/migrations/20261222114002_inbound_mail_interaction_request/migration.sql",
+        "apps/web/src/server/n8n/operations.ts",
+        "apps/web/src/app/staff/(protected)/interactions/source-contact-fields.tsx"
       ],
       "test_refs": [
         "apps/web/src/server/workflows/__tests__/interaction-policy.test.ts",
         "apps/web/src/lib/__tests__/fmt.test.ts",
-        "packages/db/src/__tests__/workflow-expansion.test.ts"
+        "packages/db/src/__tests__/workflow-expansion.test.ts",
+        "apps/web/src/server/n8n/__tests__/inbound-mail-db.test.ts",
+        "apps/web/src/app/staff/(protected)/interactions/__tests__/bescheid-rueckfrage-db.test.ts",
+        "apps/web/src/app/api/portal/interactions/[id]/document/__tests__/route.test.ts",
+        "apps/web/src/app/staff/(protected)/interactions/__tests__/kontaktauswahl-db.test.tsx",
+        "apps/web/src/app/staff/(protected)/interactions/__tests__/source-contact-fields.test.tsx"
       ],
       "feature_refs": ["docs/development/module/workflow-expansion.md"],
       "related_rules": [
@@ -7191,7 +7973,8 @@
         "TAX-CONTROL-STATUS-001",
         "DOC-PORTAL-SHARING-001",
         "ACCESS-NOTIFICATION-RECIPIENT-001",
-        "REQ-LIFECYCLE-001"
+        "REQ-LIFECYCLE-001",
+        "MAIL-OUTBOX-001"
       ],
       "tags": ["workflow", "mandantenportal", "ungeprueft"],
       "path": "docs/fachkatalog/regeln/fristen-und-bescheide/tax-notice-decision-001-persoenliche-rueckmeldung.md",
@@ -7243,6 +8026,7 @@
         "apps/web/src/server/tcms/seite.ts",
         "apps/web/src/server/tcms/aktion.ts",
         "apps/web/src/server/tcms/personen.ts",
+        "apps/web/src/server/tcms/kanzlei-personen.ts",
         "apps/web/src/server/tcms/namen.ts",
         "apps/web/src/server/tcms/mandant.ts",
         "apps/web/src/server/tcms/feststellungen/personen.ts",
@@ -7282,6 +8066,7 @@
         "apps/web/src/server/tcms/feststellungen/__tests__/personen.test.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/tcms/feststellungen/__tests__/actions.test.ts",
         "apps/web/src/server/tcms/programm/__tests__/zustaendigkeit-db.test.ts",
+        "apps/web/src/server/tcms/__tests__/bereich-d-db.test.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/tcms/einrichtung/__tests__/aktionen.test.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/tcms/profil/__tests__/aktionen.test.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/tcms/beschreibung/__tests__/aktionen.test.ts",
@@ -7361,6 +8146,9 @@
         "apps/web/src/app/staff/(protected)/clients/[id]/tcms/feststellungen/actions.ts",
         "apps/web/src/components/tcms/risiken/detail.tsx",
         "apps/web/src/server/tcms/zustand.ts",
+        "apps/web/src/server/actions/form-data.ts",
+        "apps/web/src/server/tcms/zeichen.ts",
+        "apps/web/src/server/tcms/audit.ts",
         "apps/web/src/server/tcms/seite.ts",
         "apps/web/src/server/tcms/aktion.ts",
         "apps/web/src/components/tcms/durchfuehrung/editor.tsx",
@@ -7413,6 +8201,9 @@
         "apps/web/src/server/tcms/programm/__tests__/programm-live.test.tsx",
         "apps/web/src/components/tcms/__tests__/formular.test.tsx",
         "apps/web/src/server/tcms/__tests__/zustand.test.ts",
+        "apps/web/src/server/actions/__tests__/form-data.test.ts",
+        "apps/web/src/server/tcms/durchfuehrung/__tests__/formular.test.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/tcms/__tests__/objektwechsel.test.tsx",
         "apps/web/src/server/tcms/__tests__/seite.test.ts",
         "apps/web/src/server/tcms/__tests__/aktion.test.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/tcms/__tests__/seiten.test.tsx",
@@ -7448,6 +8239,7 @@
         "apps/web/src/server/tcms/bereich-b/__tests__/laender-formular.test.ts",
         "apps/web/src/server/tcms/__tests__/abruf.test.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/tcms/__tests__/ereignisse-seite.test.tsx",
+        "apps/web/src/app/staff/(protected)/clients/[id]/tcms/ereignisse/__tests__/triage-verwerfen.test.tsx",
         "apps/web/src/server/tcms/__tests__/portal-anlagen.test.ts",
         "apps/web/src/server/tcms/__tests__/bereich-d-helfer.test.ts",
         "apps/web/src/server/tcms/__tests__/bereich-d-db.test.ts",
@@ -7476,7 +8268,7 @@
       },
       "implementation": {
         "status": "partial",
-        "summary": "Nachweise einer Kontrolldurchführung verweisen auf Dokumente der kanzleikonsole. Der Verweis an das Tax-CMS entsteht nur aus der gespeicherten, gescannten neuesten Version eines Dokuments genau dieses Mandanten; ausgeliefert wird nur über die Dokumentauslieferung der kanzleikonsole bei gleichem SHA-256 und gleicher Größe. Solange ein Nachweis verweist, sind Löschen und neue Versionen des Dokuments gesperrt; das gilt auch für Anlagen, die Kontakte im Mandantenportal zu einer Kontrollaufgabe hochladen, und für Anlagen einer Ereignismeldung im Portal (gebunden in der Transaktion der Ablage, frei erst nach eindeutiger Ablehnung der Meldung oder nach dem Verwerfen des Ereignisses). Ein gebundenes Dokument lässt sich nicht in eine GwG-, Personal- oder private Unterlage umklassifizieren und wird nicht von der GwG-Pflichtvernichtung erfasst (Ablage, Aktion und Datenbank für jede Rolle). Ein GwG-Beleg, der als Nachweis gebunden ist oder war (nur Altbestand), gilt nach einer Produktentscheidung zugleich als steuerliche Unterlage: Seine Aufbewahrung steigt auf die GoBD-Frist der Steuerunterlage, die GwG-Vernichtung ist erst nach Ablauf beider Fristen fällig, auch nach der Freigabe. Offen gebliebene Verknüpfungen nach unklarem Ausgang klärt die kanzleikonsole beim Öffnen der Durchführung über „Nachweise je Dokument“ des Tax-CMS: bestätigen, wenn der Dienst den Nachweis führt, freigeben, wenn nicht – nur nach eindeutiger Antwort. Eine Ereignismeldung mit offenem Ausgang wiederholt dieselbe Person mit demselben Idempotenzschlüssel und dem verschlüsselt gespeicherten Inhalt innerhalb von 23 Stunden (TCMS s10); danach bleiben die Anlagen gebunden und erscheinen der Kanzlei als ungeklärte Anlage – nie automatisch frei. Admins und Partner mit Zugriff auf den Mandanten ordnen sie einem Ereignis zu oder geben sie mit Pflichtbegründung frei, wenn das Tax-CMS bestätigt, dass kein Ereignis die Dokument-ID führt (TCMS s11)."
+        "summary": "Nachweise einer Kontrolldurchführung verweisen auf Dokumente der kanzleikonsole. Der Verweis an das Tax-CMS entsteht nur aus der gespeicherten, gescannten neuesten Version eines Dokuments genau dieses Mandanten; ausgeliefert wird nur über die Dokumentauslieferung der kanzleikonsole bei gleichem SHA-256 und gleicher Größe. Solange ein Nachweis verweist, sind Löschen und neue Versionen des Dokuments gesperrt; das gilt auch für Anlagen, die Kontakte im Mandantenportal zu einer Kontrollaufgabe hochladen, und für Anlagen einer Ereignismeldung im Portal (gebunden in der Transaktion der Ablage, frei erst nach eindeutiger Ablehnung der Meldung oder nach dem Verwerfen des Ereignisses). Ein gebundenes Dokument lässt sich nicht in eine GwG-, Personal- oder private Unterlage umklassifizieren und wird nicht von der GwG-Pflichtvernichtung erfasst (Ablage, Aktion und Datenbank für jede Rolle). Ein GwG-Beleg, der als Nachweis gebunden ist oder war (nur Altbestand), gilt nach einer Produktentscheidung zugleich als steuerliche Unterlage: Seine Aufbewahrung steigt auf die GoBD-Frist der Steuerunterlage, die GwG-Vernichtung ist erst nach Ablauf beider Fristen fällig, auch nach der Freigabe. Offen gebliebene Verknüpfungen nach unklarem Ausgang klärt die kanzleikonsole beim Öffnen der Durchführung über „Nachweise je Dokument“ des Tax-CMS: bestätigen, wenn der Dienst den Nachweis führt, freigeben, wenn nicht – nur nach eindeutiger Antwort. Ebenso wird ein Dokument frei, dessen Nachweis im Tax-CMS entfernt oder dessen Ereignis dort verworfen ist, wenn die Antwort darauf verloren ging. Eine Ereignismeldung mit offenem Ausgang wiederholt dieselbe Person mit demselben Idempotenzschlüssel und dem verschlüsselt gespeicherten Inhalt innerhalb von 23 Stunden (TCMS s10); danach bleiben die Anlagen gebunden und erscheinen der Kanzlei als ungeklärte Anlage – nie automatisch frei. Admins und Partner mit Zugriff auf den Mandanten ordnen sie einem Ereignis zu oder geben sie mit Pflichtbegründung frei, wenn das Tax-CMS bestätigt, dass kein Ereignis die Dokument-ID führt (TCMS s11)."
       },
       "sources": [
         {
@@ -7510,16 +8302,19 @@
         "apps/web/src/server/tcms/durchfuehrung/nachweis-aktion.ts",
         "apps/web/src/server/tcms/durchfuehrung/nachweis-download.ts",
         "apps/web/src/server/tcms/durchfuehrung/abgleich.ts",
+        "apps/web/src/server/tcms/abruf/auslieferung.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/tcms/durchfuehrungen/[did]/page.tsx",
         "apps/web/src/app/api/staff/clients/[id]/tcms/nachweise/[nachweisId]/route.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/tcms/durchfuehrungen/[did]/actions.ts",
         "apps/web/src/app/staff/(protected)/documents/actions.ts",
         "apps/web/src/app/api/staff/documents/[id]/new-version/commit/route.ts",
         "apps/web/src/server/tcms/portal/anlagen.ts",
+        "apps/web/src/server/tcms/portal/anlagen-anhaengen.ts",
         "apps/web/src/server/tcms/portal/meldung.ts",
         "apps/web/src/server/tcms/portal/meldevorgang.ts",
         "apps/web/src/components/tcms/portal/meldung-formular.tsx",
         "apps/web/src/components/tcms/portal/offene-meldungen.tsx",
+        "apps/web/src/components/tcms/portal/meldebereich.tsx",
         "apps/web/src/app/portal/(protected)/tcms/ereignis/page.tsx",
         "apps/web/src/components/tcms/ereignisse/ungeklaerte-anlagen.tsx",
         "apps/web/src/components/tcms/ereignisse/anlage-texte.ts",
@@ -7561,6 +8356,10 @@
       ],
       "test_refs": [
         "apps/web/src/server/tcms/__tests__/nachweis-verweis-db.test.ts",
+        "apps/web/src/server/tcms/__tests__/nachweis-freigabe-db.test.ts",
+        "apps/web/src/server/tcms/__tests__/abruf.test.ts",
+        "apps/web/src/server/tcms/__tests__/abruf-speicherfehler.test.ts",
+        "apps/web/src/components/tcms/portal/__tests__/anlagen-upload.test.tsx",
         "apps/web/src/server/tcms/__tests__/bereich-c-live.test.tsx",
         "apps/web/src/server/tcms/durchfuehrung/__tests__/nachweis-aktion.test.ts",
         "apps/web/src/server/tcms/durchfuehrung/__tests__/nachweis-download.test.ts",
@@ -7675,6 +8474,7 @@
       ],
       "test_refs": [
         "apps/web/src/server/risk/__tests__/los.test.ts",
+        "apps/web/src/server/risk/__tests__/los-db.test.ts",
         "packages/db/src/__tests__/los-state-consistency.test.ts",
         "packages/db/src/__tests__/risk-los-ziehung.test.ts",
         "apps/web/src/app/staff/(protected)/admin/quantenlos/__tests__/quantenlos-state.test.ts",
@@ -7685,7 +8485,7 @@
         "docs/assurance/known-limits.md",
         "docs/compliance/idw-ps980-tcms.md"
       ],
-      "related_rules": ["RISK-ARCHIVE-SNAPSHOT-001"],
+      "related_rules": ["RISK-CONFIDENTIAL-ANALYSIS-001", "RISK-ARCHIVE-SNAPSHOT-001"],
       "tags": ["tcms", "stichprobe", "quantenlos", "commitment", "audit"],
       "path": "docs/fachkatalog/regeln/subsumtion-und-tcms/tcms-sample-proof-001-rahmenbindung.md",
       "summary": "TaxTronik erstellt für einen gewählten Zeitraum einen sortierten Rahmen aus Subsumtions- oder Audit-IDs und übergibt nur diese opaken IDs an den Risk-Layer. Nachweis, Rahmen, Backend-Metadaten und Treffer werden gemeinsam im Audit gespeichert und können später gegen genau diesen gespeicherten Rahmen geprüft werden. Damit ist die Ziehung nachvollziehbar, nicht aber die Vollständigkeit oder fachliche Eignung der Grundgesamtheit und Nachschau."
@@ -7904,7 +8704,7 @@
       },
       "implementation": {
         "status": "partial",
-        "summary": "Technischer Abschluss und Wiederöffnung sind für manuelle, externe und datenbankseitige Schritterledigungen serialisiert. Fachliche Freigabe und produktionsnahe organisatorische Abnahme stehen aus."
+        "summary": "Technischer Abschluss und Wiederöffnung sind für manuelle, externe und datenbankseitige Schritterledigungen serialisiert. Schritte mit Außenwirkung lassen sich erst nach ihrer Ausführung oder ausdrücklich mit Begründung ohne Ausführung abschließen (ungeprüfter Entwurf vom 22. Dezember 2026). Fachliche Freigabe und produktionsnahe organisatorische Abnahme stehen aus."
       },
       "sources": [
         {
@@ -7920,7 +8720,21 @@
         "packages/db/src/workflow-feedback.ts",
         "packages/db/prisma/migrations/20260906170251_workflow_lifecycle/migration.sql",
         "apps/web/src/server/workflows/execute-step.ts",
+        "apps/web/src/server/workflows/n8n-dispatch.ts",
+        "packages/n8n-shared/src/outbox-enqueue.ts",
+        "packages/n8n-shared/src/deliveries.ts",
         "apps/web/src/server/workflows/auto-resume.ts",
+        "apps/web/src/server/workflows/template-usage.ts",
+        "apps/web/src/server/workflows/queries.ts",
+        "apps/web/src/lib/workflow-step-state.ts",
+        "apps/web/src/lib/workflow-dates.ts",
+        "apps/web/src/server/dashboard/my-day.ts",
+        "apps/web/src/components/work/my-day-toggle.tsx",
+        "apps/web/src/app/staff/(protected)/workflows/page.tsx",
+        "apps/web/src/app/staff/(protected)/clients/[id]/workflows/item-row.tsx",
+        "apps/web/src/app/staff/(protected)/clients/[id]/workflows/step-exceptions.tsx",
+        "apps/web/src/app/staff/(protected)/clients/[id]/workflows/add-step-form.tsx",
+        "apps/web/src/app/staff/(protected)/clients/[id]/workflows/[instanceId]/page.tsx",
         "apps/web/src/app/staff/(protected)/clients/[id]/workflows/actions.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/workflows/pause-restore-buttons.tsx",
         "apps/web/src/app/staff/(protected)/interactions/actions.ts",
@@ -7934,10 +8748,29 @@
         "packages/db/src/__tests__/workflow-lifecycle.test.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/workflows/__tests__/actions-lifecycle.test.ts",
         "apps/web/src/server/workflows/__tests__/execute-step.test.ts",
-        "apps/web/src/server/workflows/__tests__/auto-resume.test.ts"
+        "apps/web/src/server/workflows/__tests__/auto-resume.test.ts",
+        "apps/web/src/server/workflows/__tests__/schritt-ausfuehrung-db.test.ts",
+        "apps/web/src/server/workflows/__tests__/n8n-schritt-db.test.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/workflows/__tests__/schritt-abschluss-db.test.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/workflows/__tests__/item-row.test.tsx",
+        "apps/web/src/app/staff/(protected)/clients/[id]/workflows/__tests__/add-step-form.test.tsx",
+        "apps/web/src/app/staff/(protected)/clients/[id]/workflows/__tests__/instanz-status.test.tsx",
+        "apps/web/src/app/staff/(protected)/clients/[id]/__tests__/workflows-cockpit-block.test.tsx",
+        "apps/web/src/app/staff/(protected)/workflows/__tests__/page-db.test.tsx",
+        "apps/web/src/app/staff/(protected)/workflows/templates/[id]/__tests__/nicht-verfuegbare-vorlage.test.tsx",
+        "apps/web/src/app/staff/(protected)/forms/__tests__/vorlagen-und-pruefung-db.test.ts",
+        "apps/web/src/lib/__tests__/workflow-step-state.test.ts",
+        "apps/web/src/server/dashboard/__tests__/my-day.test.ts",
+        "apps/web/src/components/work/__tests__/my-day-toggle.test.tsx",
+        "apps/e2e/tests/ui/workflow-due-date.spec.ts"
       ],
       "feature_refs": ["FEATURES.md", "docs/development/module/workflow-expansion.md"],
-      "related_rules": ["CLIENT-FEEDBACK-001", "WORKFLOW-DEPENDENCY-001", "REQ-LIFECYCLE-001"],
+      "related_rules": [
+        "CLIENT-FEEDBACK-001",
+        "WORKFLOW-DEPENDENCY-001",
+        "REQ-LIFECYCLE-001",
+        "MAIL-OUTBOX-001"
+      ],
       "tags": ["workflow", "parallelitaet", "ungeprueft"],
       "path": "docs/fachkatalog/regeln/mandat-und-zugriff/workflow-lifecycle-001-konsistenter-abschluss.md",
       "summary": "Ein aktiver Workflow mit mindestens einem Schritt wird genau dann technisch abgeschlossen, wenn sämtliche vorhandenen Schritte erledigt sind. Der Abschluss betrifft den Arbeitsvorgang und trifft keine Aussage zur materiellen Vollständigkeit, Rechtsfrist oder fachlichen Freigabe."
@@ -7988,7 +8821,9 @@
         "packages/db/prisma/migrations/20260831110000_workflow_expansion/migration.sql",
         "packages/db/prisma/migrations/20260831280000_form_submission_revisions/migration.sql",
         "packages/db/prisma/migrations/20260831300000_form_revision_source_guard/migration.sql",
-        "packages/db/prisma/migrations/20261007160100_form_submission_answer_progress/migration.sql"
+        "packages/db/prisma/migrations/20261007160100_form_submission_answer_progress/migration.sql",
+        "packages/db/prisma/migrations/20261222129000_form_revision_unversioned_source/migration.sql",
+        "apps/web/src/server/documents/storage-binding.ts"
       ],
       "test_refs": [
         "apps/web/src/server/forms/__tests__/schema-snapshot.test.ts",
@@ -7997,10 +8832,13 @@
         "apps/web/src/server/forms/__tests__/revision-download.test.ts",
         "apps/web/src/app/portal/(protected)/forms/[id]/__tests__/actions.test.ts",
         "apps/web/src/server/forms/__tests__/answer-progress.test.ts",
+        "apps/web/src/lib/__tests__/fmt.test.ts",
         "apps/web/src/server/workflows/__tests__/year-end-overview.test.ts",
         "apps/web/src/server/workflows/__tests__/year-end-rollout.test.ts",
         "apps/web/src/server/workflows/__tests__/year-end-db.test.ts",
-        "packages/db/src/__tests__/workflow-expansion.test.ts"
+        "apps/web/src/server/forms/__tests__/formular-zuweisung-db.test.ts",
+        "packages/db/src/__tests__/workflow-expansion.test.ts",
+        "apps/web/src/app/staff/(protected)/year-end/__tests__/jahresvorgabe.test.tsx"
       ],
       "feature_refs": ["docs/development/module/workflow-expansion.md"],
       "related_rules": [

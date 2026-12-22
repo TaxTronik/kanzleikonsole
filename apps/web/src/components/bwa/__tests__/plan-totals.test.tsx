@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { savedPlanTotals } from '@/lib/bwa-plan';
 import { fmtEURRound } from '@/lib/fmt';
+import { tippe } from '@/components/ui/__tests__/tippen';
 import { PlanEditor } from '../plan-editor';
 import { PlanWizard } from '../plan-wizard';
 import { PlanListWithCompare, type PlanForCompare } from '../plan-comparison';
@@ -59,8 +60,6 @@ describe('BWA-PROJECTION-001 und BWA-IMPORT-MAPPING-001 – Planbeträge', () =>
           {
             id: 'basis',
             label: 'Basisjahr',
-            periodKey: '2025',
-            periodType: 'YEAR',
             canApply: true,
             unavailableReason: null,
             revenue: 100.1,
@@ -84,6 +83,7 @@ describe('BWA-PROJECTION-001 und BWA-IMPORT-MAPPING-001 – Planbeträge', () =>
     render(
       <PlanEditor
         planId={plan.id}
+        revision="stand"
         backHref="/"
         onUpdate={vi.fn()}
         onDelete={vi.fn()}
@@ -116,6 +116,7 @@ describe('BWA-PROJECTION-001 und BWA-IMPORT-MAPPING-001 – Planbeträge', () =>
       <PlanVsProjection
         plans={[plan]}
         projection={{
+          year: 2026,
           revenue: null,
           costs: null,
           resultBeforeTax: null,
@@ -191,5 +192,149 @@ describe('BWA-PROJECTION-001 und BWA-IMPORT-MAPPING-001 – Planbeträge', () =>
         }
       }
     }
+  });
+});
+
+// Vollprüfung 2026-12-21 (H10): `type="number"` las „1.500“ als 1,5 und machte
+// aus „2.500,00“ und „12,50“ stillschweigend 0.
+describe('BWA-PROJECTION-001 – Planbeträge in deutscher Schreibweise', () => {
+  const EINGABEN: Array<[string, number]> = [
+    ['1.500', 1500],
+    ['2.500,00', 2500],
+    ['2500,00', 2500],
+    ['12,50', 12.5],
+    ['-1.500', -1500],
+  ];
+  const umsatz = () => screen.getByLabelText<HTMLInputElement>('Erlöse');
+  const knopf = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+  const planung = (onCreate = vi.fn(async () => ({ ok: true }))) => {
+    render(<PlanWizard defaultYear={2027} bases={[]} onCreate={onCreate} />);
+    knopf('Weiter');
+    return onCreate;
+  };
+  const editor = (onUpdate = vi.fn(async () => ({ ok: true }))) => {
+    render(
+      <PlanEditor
+        planId="plan"
+        revision="stand"
+        backHref="/"
+        onUpdate={onUpdate}
+        onDelete={vi.fn()}
+        initial={{ name: 'Plan', notes: '', status: 'DRAFT', lines: [] }}
+      />,
+    );
+    return onUpdate;
+  };
+  const erloese = (aufruf: ReturnType<typeof vi.fn>) =>
+    (aufruf.mock.calls[0]![0] as { lines: Array<{ axis: string; amount: number }> }).lines.find(
+      (line) => line.axis === 'REVENUE',
+    )?.amount;
+
+  it.each(EINGABEN)('Anlage: „%s“ wird als %s gespeichert', async (text, wert) => {
+    const onCreate = planung();
+    tippe(umsatz(), text);
+    expect(umsatz().value).toBe(text);
+    knopf('Weiter');
+    knopf('Planung anlegen');
+    await waitFor(() => expect(onCreate).toHaveBeenCalledTimes(1));
+    expect(erloese(onCreate)).toBe(wert);
+  });
+
+  it.each(EINGABEN)('Bearbeitung: „%s“ wird als %s gespeichert', async (text, wert) => {
+    const onUpdate = editor();
+    tippe(umsatz(), text);
+    expect(umsatz().value).toBe(text);
+    knopf('Speichern');
+    await waitFor(() => expect(onUpdate).toHaveBeenCalledTimes(1));
+    expect(erloese(onUpdate)).toBe(wert);
+  });
+
+  it('speichert einen unlesbaren Betrag nicht als 0 und behält ihn beim Blättern', () => {
+    const onCreate = planung();
+    tippe(umsatz(), '1,234.56');
+    knopf('Weiter');
+    expect(screen.getByRole('alert').textContent).toMatch(/Erlöse/);
+    expect(screen.queryByRole('button', { name: 'Planung anlegen' })).toBeNull();
+    knopf('Zurück');
+    knopf('Weiter');
+    expect(umsatz().value).toBe('1,234.56');
+    expect(onCreate).not.toHaveBeenCalled();
+    cleanup();
+
+    const onUpdate = editor();
+    tippe(umsatz(), 'viel');
+    knopf('Speichern');
+    expect(screen.getByRole('alert').textContent).toMatch(/Erlöse/);
+    expect(onUpdate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['7,5', 1075],
+    ['1.000', 11000],
+    ['-10', 900],
+  ])('prozentuale Anpassung „%s“', async (prozent, erwartet) => {
+    render(
+      <PlanWizard
+        defaultYear={2027}
+        onCreate={vi.fn()}
+        bases={[
+          {
+            id: 'basis',
+            label: 'Basisjahr',
+            canApply: true,
+            unavailableReason: null,
+            revenue: 1000,
+            otherIncome: 0,
+            personnelCost: 0,
+            material: 0,
+            depreciation: 0,
+            costs: 0,
+            resultBeforeTax: 1000,
+            result: 1000,
+          },
+        ]}
+      />,
+    );
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'basis' } });
+    tippe(screen.getByLabelText('Prozentuale Anpassung'), prozent);
+    knopf('Anwenden');
+    knopf('Weiter');
+    expect(umsatz().value).toBe(String(erwartet));
+  });
+});
+
+// Vollprüfung 2026-12-21 (M25)
+describe('BWA-PROJECTION-001 – Hinweis auf nicht angebotene Teilperioden', () => {
+  const hinweis = () =>
+    document.getElementById('bwa-plan-wizard-teilperioden')?.textContent ?? null;
+  const zeige = (teilperioden: string[]) =>
+    render(
+      <PlanWizard defaultYear={2027} bases={[]} teilperioden={teilperioden} onCreate={vi.fn()} />,
+    );
+
+  it('nennt Zeiträume und Grund an der Auswahl', () => {
+    zeige(['2026-01-2026-09', '2026-Q3']);
+    expect(hinweis()).toBe(
+      'Als Basis dienen nur volle Jahre. Nicht angeboten: 2026-01-2026-09, 2026-Q3. ' +
+        'Ihre Beträge sind keine Jahreswerte und werden nicht hochgerechnet.',
+    );
+    expect(screen.getByRole('combobox').getAttribute('aria-describedby')).toBe(
+      'bwa-plan-wizard-base-hint bwa-plan-wizard-teilperioden',
+    );
+  });
+
+  it('kürzt eine lange Liste', () => {
+    zeige(['2026-Q3', '2026-Q2', '2026-Q1', '2026-09', '2026-08', '2026-07', '2026-06']);
+    expect(hinweis()).toContain(
+      'Nicht angeboten: 2026-Q3, 2026-Q2, 2026-Q1, 2026-09, 2026-08 und 2 weitere. ',
+    );
+  });
+
+  it('entfällt ohne Teilperioden', () => {
+    zeige([]);
+    expect(hinweis()).toBeNull();
+    expect(screen.getByRole('combobox').getAttribute('aria-describedby')).toBe(
+      'bwa-plan-wizard-base-hint',
+    );
   });
 });

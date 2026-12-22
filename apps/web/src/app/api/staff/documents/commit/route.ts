@@ -44,12 +44,14 @@ import {
   storageCommitErrorResponse,
   createDocumentWithVersion,
 } from '@/server/documents/upload-helpers';
+import { lockUploadFolderTx } from '@/server/documents/folder-lock';
 import { JournaledUploadError, runJournaledUpload } from '@/server/documents/journaled-upload';
 import { carrierClassification } from '@/server/storage/document-type';
 import { identityPdfPageCountForUpload } from '@/server/gwg/identity-pdf-pages';
 import { evidenceService } from '@/server/container';
 import { emitN8nEvent } from '@/server/n8n/emit';
 import { log } from '@/server/logger';
+import { DOCUMENT_TITLE_LIMIT } from '@/lib/document-file-name';
 
 // iter55: bevorzugt documentTypeId (trägt die Schutzstufe). classification
 // bleibt als Back-Compat erlaubt (Altpfade / Kern-Typ direkt). Mindestens
@@ -68,7 +70,7 @@ const FieldsSchema = z
       ])
       .optional(),
     documentTypeId: z.string().uuid().optional(),
-    title: z.string().min(1).max(500),
+    title: z.string().min(1).max(DOCUMENT_TITLE_LIMIT),
     mimeType: z.string().min(1).max(255).default('application/octet-stream'),
     clientId: z.string().uuid().optional(),
     folderId: z.string().uuid().optional(),
@@ -174,7 +176,7 @@ async function assertAnalysisUploadTx(
   clientId: string | null,
 ): Promise<void> {
   const notFound = () =>
-    new UploadValidationError('ANALYSIS_NOT_FOUND', 'analysisId nicht in diesem Tenant.');
+    new UploadValidationError('ANALYSIS_NOT_FOUND', 'Sachverhalt nicht gefunden.');
   const a = await tx.riskAnalysis.findFirst({
     where: { id: analysisId },
     select: { clientId: true },
@@ -240,7 +242,7 @@ async function checkStaffUploadTx(
   if (clientId) {
     const c = await tx.client.findFirst({ where: { id: clientId }, select: { id: true } });
     if (!c || !(await canAccessClientTx(tx, session, clientId))) {
-      throw new UploadValidationError('CLIENT_NOT_FOUND', 'clientId nicht in diesem Tenant.');
+      throw new UploadValidationError('CLIENT_NOT_FOUND', 'Mandant nicht gefunden.');
     }
   }
   // Tenant-, Zugriffs- und Mandanten-Sanity für analysisId sowie Archiv- und
@@ -262,7 +264,7 @@ async function checkStaffUploadTx(
     if (!wi) {
       throw new UploadValidationError(
         'WORKFLOW_ITEM_NOT_FOUND',
-        'workflowItemId nicht in diesem Tenant.',
+        'Workflow-Schritt nicht gefunden.',
       );
     }
     if ((wi.instance.clientId ?? null) !== (clientId ?? null)) {
@@ -284,14 +286,9 @@ async function checkStaffUploadTx(
   // Ordner muss zum Tenant gehören und im selben Bereich liegen wie das
   // Dokument (Mandant ↔ Mandant, bzw. beide kanzlei-intern). Sonst
   // ignorieren (Dokument landet ohne Ordner) statt hart abzubrechen.
-  let folder: string | null = null;
-  if (folderId) {
-    const f = await tx.documentFolder.findFirst({
-      where: { id: folderId, tenantId },
-      select: { clientId: true },
-    });
-    if (f && (f.clientId ?? null) === (clientId ?? null)) folder = folderId;
-  }
+  const folder = folderId
+    ? await lockUploadFolderTx(tx, { tenantId, folderId, clientId: clientId ?? null })
+    : null;
   return { ...resolved, folderId: folder };
 }
 
@@ -468,7 +465,7 @@ function uploadErrorResponse(error: unknown, tenantId: string): NextResponse {
         return NextResponse.json(
           {
             error: 'reference_changed',
-            message: 'Referenz hat sich waehrend des Uploads geaendert.',
+            message: 'Zuordnung hat sich während des Uploads geändert. Bitte die Seite neu laden.',
           },
           { status: 409 },
         );

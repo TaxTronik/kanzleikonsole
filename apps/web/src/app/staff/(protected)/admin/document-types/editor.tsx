@@ -8,6 +8,7 @@ import {
   deleteDocumentTypeAction,
 } from './actions';
 import { confirmDialog, noticeDialog } from '@/components/ui/modal';
+import { callAction } from '@/lib/call-action';
 
 type Tier = 'NONE' | 'GWG' | 'GOBD';
 
@@ -19,6 +20,8 @@ interface DocType {
   builtin: boolean;
   active: boolean;
   docCount: number;
+  /** Stand von Name und Status, wie sie geladen wurden. */
+  revision: string;
 }
 
 const TIER_LABEL: Record<Tier, string> = {
@@ -52,15 +55,18 @@ export function DocumentTypeEditor({ initial }: { initial: DocType[] }) {
   const [newRetentionYears, setNewRetentionYears] = useState<6 | 8 | 10>(10);
   const [editId, setEditId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
+  const [editRevision, setEditRevision] = useState('');
 
   function create() {
     setError(null);
     start(async () => {
-      const r = await createDocumentTypeAction({
-        name: newName.trim(),
-        tier: newTier,
-        ...(newTier === 'GOBD' ? { retentionYears: newRetentionYears } : {}),
-      });
+      const r = await callAction(() =>
+        createDocumentTypeAction({
+          name: newName.trim(),
+          tier: newTier,
+          ...(newTier === 'GOBD' ? { retentionYears: newRetentionYears } : {}),
+        }),
+      );
       if (!r.ok) {
         setError(r.error ?? 'Fehler.');
         return;
@@ -73,11 +79,14 @@ export function DocumentTypeEditor({ initial }: { initial: DocType[] }) {
   function saveEdit(t: DocType, active: boolean) {
     setError(null);
     start(async () => {
-      const r = await updateDocumentTypeAction({
-        id: t.id,
-        name: (editId === t.id ? editName : t.name).trim(),
-        active,
-      });
+      const r = await callAction(() =>
+        updateDocumentTypeAction({
+          id: t.id,
+          expectedRevision: editId === t.id ? editRevision : t.revision,
+          name: (editId === t.id ? editName : t.name).trim(),
+          active,
+        }),
+      );
       if (!r.ok) {
         setError(r.error ?? 'Fehler.');
         return;
@@ -103,7 +112,7 @@ export function DocumentTypeEditor({ initial }: { initial: DocType[] }) {
       return;
     setError(null);
     start(async () => {
-      const r = await deleteDocumentTypeAction({ id: t.id });
+      const r = await callAction(() => deleteDocumentTypeAction({ id: t.id }));
       if (!r.ok) setError(r.error ?? 'Fehler.');
     });
   }
@@ -227,6 +236,7 @@ export function DocumentTypeEditor({ initial }: { initial: DocType[] }) {
                         onClick={() => {
                           setEditId(t.id);
                           setEditName(t.name);
+                          setEditRevision(t.revision);
                         }}
                         className="icon-action"
                       >

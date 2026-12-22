@@ -1,9 +1,9 @@
 'use client';
 
 import { DateTimePicker } from '@/components/datetime-picker';
-import { berlinWallClock, berlinWallClockToUtc, berlinYmdAfterDays } from '@/lib/fmt';
+import { berlinWallClockAfterDays } from '@/lib/fmt';
 
-import { useActionState, useEffect, useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { FileText, Sparkles } from 'lucide-react';
 import {
   FieldError,
@@ -14,6 +14,7 @@ import {
 } from '@/components/form-errors';
 import { ClientCombobox, type ClientComboboxValue } from '@/components/ui/client-combobox';
 import type { ActionResult } from '@/server/actions/types';
+import { useActionForm } from '@/components/action-form';
 
 /** Ergebnis der Anlage-Actions (createRequestAction/createQuickRequestAction). */
 export type RequestCreationResult = ActionResult & {
@@ -75,15 +76,6 @@ interface Props {
   ) => void;
 }
 
-function templateDueAt(days: number): string {
-  const now = new Date();
-  const wall = berlinYmdAfterDays(now, days) + berlinWallClock(now).slice(10);
-  if (berlinWallClockToUtc(wall)) return wall;
-  // In der fehlenden Berliner Frühjahrsstunde wie bei der bisherigen Vorbelegung
-  // eines Berliner Browsers um die Länge des Zeitsprungs vorrücken.
-  return new Date(Date.parse(`${wall}Z`) + 3_600_000).toISOString().slice(0, 16);
-}
-
 function RequestFieldError({ name, fieldErrors }: { name: string; fieldErrors?: FieldErrors }) {
   return <FieldError name={name} errors={fieldErrors?.[name]} />;
 }
@@ -110,10 +102,14 @@ export function NewRequestForm({
   onPendingChange,
   onCreated,
 }: Props) {
-  const [state, formAction, isPending] = useActionState<RequestCreationResult | null, FormData>(
-    action,
-    null,
-  );
+  const {
+    state,
+    pending: isPending,
+    formProps,
+  } = useActionForm<RequestCreationResult>(action, {
+    // Schon vor dem ersten Rendern mit `pending` melden: Der Dialog sperrt sich sofort.
+    onSend: () => onPendingChange?.(true),
+  });
   const fieldErrors = state?.fieldErrors;
   const actionError = state?.error;
 
@@ -153,7 +149,7 @@ export function NewRequestForm({
     setTitle(t.title);
     setDescription(t.description);
     setPriority(t.priority);
-    setDueAt(t.dueAfterDays === null ? '' : templateDueAt(t.dueAfterDays));
+    setDueAt(t.dueAfterDays === null ? '' : berlinWallClockAfterDays(new Date(), t.dueAfterDays));
     setFormTemplateId(t.formTemplateId ?? '');
   }
 
@@ -167,12 +163,7 @@ export function NewRequestForm({
   }
 
   return (
-    <form
-      action={formAction}
-      className="space-y-4"
-      onSubmit={() => onPendingChange?.(true)}
-      aria-busy={isPending}
-    >
+    <form {...formProps} className="space-y-4">
       <input type="hidden" name="requestId" value={requestId} />
       <FormErrorSummary
         error={actionError}

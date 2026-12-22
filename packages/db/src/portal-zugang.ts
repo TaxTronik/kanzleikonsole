@@ -28,20 +28,6 @@ export const MANDANT_PORTAL_OFFEN = {
   mandateEndedAt: null,
 } as const;
 
-/**
- * Prisma-Filter für Kontakte mit aktivem Portalzugang (ohne die Form der
- * E-Mail-Adresse; die prüft `portalZugangMangel` nach dem Lesen).
- */
-export function aktiverPortalzugangWhere(tenantId: string, mandantId: string) {
-  return {
-    tenantId,
-    clientId: mandantId,
-    active: true,
-    lastLoginAt: { not: null },
-    client: { ...MANDANT_PORTAL_OFFEN },
-  };
-}
-
 /** Grund, warum ein Kontakt keinen aktiven Portalzugang hat (Reihenfolge wie der Worker). */
 export type PortalZugangMangel =
   'MANDANT_INAKTIV' | 'KONTAKT_INAKTIV' | 'KONTAKT_OHNE_EMAIL' | 'KONTAKT_UNBESTAETIGT';

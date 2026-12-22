@@ -1,7 +1,8 @@
 import type { TxClient } from '@taxtronik/db';
 import {
   gwgInviteClientBaselineHash,
-  gwgInviteDraftRevisionHash,
+  hasRunningMandateTx,
+  isBoundGwgInviteDraftRevision,
   loadGwgInviteClientBaselineTx,
   loadLatestGwgInviteDraftTx,
 } from './invite-draft-revision';
@@ -22,7 +23,7 @@ export async function resolveCurrentGwgInviteRevisionTx(
       boundClientRevision: true,
     },
   });
-  if (!currentInvite) return null;
+  if (!currentInvite || !(await hasRunningMandateTx(tx, input))) return null;
 
   const latestCheck = await loadLatestGwgInviteDraftTx(tx, input);
   if (currentInvite.gwgCheckId === null) {
@@ -47,7 +48,7 @@ export async function resolveCurrentGwgInviteRevisionTx(
     latestCheck.status !== 'DRAFT' ||
     latestCheck.verifiedAt !== null ||
     latestCheck.destroyedAt !== null ||
-    gwgInviteDraftRevisionHash(latestCheck) !== currentInvite.boundCheckRevision
+    !isBoundGwgInviteDraftRevision(latestCheck, currentInvite.boundCheckRevision)
   ) {
     return null;
   }

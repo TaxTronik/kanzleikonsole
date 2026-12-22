@@ -44,9 +44,11 @@ code_refs:
   - apps/worker/src/jobs/reminder-done-notify.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/reminders/actions.ts
   - apps/web/src/app/staff/(protected)/phone-notes/actions.ts
+  - apps/web/src/app/staff/(protected)/phone-notes/page.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/phone-notes-list.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/_data.ts
   - apps/web/src/server/risk/delegate.ts
+  - apps/web/src/server/risk/markings.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/actions.ts
   - apps/web/src/server/documents/reminder-upload-guard.ts
   - apps/web/src/app/api/staff/documents/commit/route.ts
@@ -63,16 +65,24 @@ code_refs:
   - apps/web/src/app/staff/(protected)/reminders/[id]/ticket-conversation.tsx
   - apps/web/src/app/staff/(protected)/reminders/[id]/ticket-forms.tsx
   - apps/web/src/app/staff/(protected)/reminders/[id]/ticket-history-pagination.tsx
+  - apps/web/src/server/staff/open-work.ts
+  - apps/web/src/server/util/former-staff.ts
 test_refs:
+  - apps/web/src/app/staff/(protected)/admin/users/__tests__/offene-vorgaenge-db.test.tsx
+  - apps/web/src/app/staff/(protected)/phone-notes/__tests__/telefonzettel-db.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/__tests__/phone-notes-list-zustaendige.test.tsx
   - apps/web/src/server/actions/__tests__/calendar-date-input.test.ts
   - apps/web/src/lib/__tests__/reminder-ticket-references.test.ts
   - apps/web/src/server/documents/__tests__/reminder-upload-guard.test.ts
   - apps/web/src/server/risk/__tests__/delegate.test.ts
+  - apps/web/src/server/risk/__tests__/markierung-verantwortlich-db.test.ts
   - packages/db/src/__tests__/reminder-tickets.test.ts
   - apps/web/src/server/reminders/__tests__/tickets-db.test.ts
   - apps/web/src/server/reminders/__tests__/access.test.ts
   - apps/web/src/server/reminders/__tests__/service.test.ts
   - apps/web/src/server/reminders/__tests__/history.test.ts
+  - apps/web/src/app/staff/(protected)/reminders/[id]/__tests__/ticket-forms.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/reminders/__tests__/deaktivierte-zustaendige-db.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/reminders/__tests__/done-undo.test.ts
   - apps/worker/src/jobs/__tests__/reminder-done-notify.test.ts
   - apps/web/src/app/api/staff/documents/commit/__tests__/route-toctou.test.ts
@@ -180,6 +190,28 @@ einem Fälligkeitstag vor dem heutigen Berliner Kalendertag als überfällig.
 Für Kopien und verknüpfte Tickets zählt die Vorbelegung ab dem
 Berliner Heute vierzehn Kalendertage weiter. Die Kanzlei kann die Fälligkeit im
 Anlageformular anpassen.
+
+Zuweisungen an eine später deaktivierte Person bleiben am Ticket lesbar. Die
+Formulare „Zuständige ändern“ und „Neues verknüpftes Ticket“ belegen nur
+wählbare Personen vor und nennen die übrigen als Hinweis. Eine Kopie ohne
+ausdrückliche Auswahl übernimmt nur Personen, die aktiv sind und den Mandanten
+öffnen dürfen; bleibt niemand übrig, ist die anlegende Person zuständig.
+Die Mandantenakte nennt deaktivierte Zuständige weiter beim Namen. Ist die
+zuständige Person eines Telefonzettels nicht mehr wählbar, verlangt die
+Übernahme als Wiedervorlage eine ausdrückliche Auswahl. Die Beschreibung nennt
+den Berliner Kalendertag, an dem die Notiz erfasst wurde.
+
+Vor dem Deaktivieren nennt die Benutzerverwaltung, was der Person noch zugewiesen
+ist: Wiedervorlagen, Workflow-Schritte, Telefonzettel, künftige Termine,
+Mandatszuständigkeiten und offene Markierungen in Subsumtionen. Danach verlinkt sie
+jeden Vorgang, bis er umverteilt ist. Zuständigkeiten im Tax-CMS führt der Dienst je
+Mandant; sie sind darin nicht enthalten. Eine Markierung bleibt bewertbar, wenn ihre
+verantwortliche Person deaktiviert ist. Neu zuweisen lässt sie sich nur aktiven
+Personen mit Zugriff auf den Mandanten.
+
+Mandantenakte und Telefonzettel-Seite zeigen Offenes zuerst, danach das zuletzt
+Erledigte; die Mengengrenze trifft so zuerst die ältesten erledigten Einträge. Seite
+und Dashboard stellen ungelesene Telefonzettel vor gelesene.
 
 Bei Anlage, Kopie und Übernahme einer Telefonnotiz prüft der Server die
 Fälligkeit als echten Kalendertag. Die frühere Musterprüfung ließ etwa

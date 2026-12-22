@@ -45,6 +45,8 @@ import type {
   OnboardingIdentityFile,
   Representative,
 } from './wizard-steps';
+import { callAction } from '@/lib/call-action';
+import { GWG_ONBOARDING_PERSON_LIMITS } from '@/lib/text-limits';
 
 /** Gerade bearbeitete Person; null zeigt die Übersicht. */
 export interface OpenPerson {
@@ -540,6 +542,7 @@ function PersonEditorFrame({
 interface FieldBinding {
   value: string;
   highlighted: boolean;
+  maxLength: number | undefined;
   onChange: (value: string) => void;
 }
 type IdentityDetailKey = 'idNumber' | 'idIssuedBy' | 'idIssueDate' | 'idExpiryDate';
@@ -672,6 +675,7 @@ function OwnerShare({
         label={'Anteil (z. B. 50% oder „Alleingesellschafter")'}
         value={owner.sharePercent}
         onChange={(value) => onPatch({ sharePercent: value })}
+        maxLength={GWG_ONBOARDING_PERSON_LIMITS.sharePercent}
         required
       />
       <div>
@@ -928,6 +932,7 @@ function useIdentityApplied<T extends { identityApplied?: IdentityField[] }>(
     return {
       value: person[key] as string,
       highlighted: applied.has(key),
+      maxLength: (GWG_ONBOARDING_PERSON_LIMITS as Readonly<Record<string, number>>)[key],
       onChange: (value: string) =>
         onPatch({
           [key]: value,
@@ -940,8 +945,13 @@ function useIdentityApplied<T extends { identityApplied?: IdentityField[] }>(
   function applyFromIdentity(fields: IdentitySuggestions) {
     // Markierungen früherer Übernahmen (andere Ausweisseite) bleiben bis zur
     // eigenen Bearbeitung bestehen.
-    const keys = (Object.keys(fields) as IdentityField[]).filter((key) => fields[key]);
-    onPatch({ ...fields, identityApplied: [...new Set([...applied, ...keys])] } as Partial<T>);
+    const values = (Object.entries(fields) as Array<[IdentityField, string | undefined]>).filter(
+      ([, value]) => value,
+    );
+    onPatch({
+      ...Object.fromEntries(values),
+      identityApplied: [...new Set([...applied, ...values.map(([key]) => key)])],
+    } as Partial<T>);
     setRevision((value) => value + 1);
   }
   return { bind, applyFromIdentity, container };
@@ -986,10 +996,12 @@ function OnboardingIdentityCapture({
           async load() {
             if (file.localFile && file.versionId)
               return { blob: file.localFile, versionId: file.versionId };
-            const result = await loadOnboardingIdentitySourceAction({
-              token,
-              documentId: file.documentId,
-            });
+            const result = await callAction(() =>
+              loadOnboardingIdentitySourceAction({
+                token,
+                documentId: file.documentId,
+              }),
+            );
             if (!result.ok) throw new Error(result.error);
             const binary = atob(result.base64);
             return {

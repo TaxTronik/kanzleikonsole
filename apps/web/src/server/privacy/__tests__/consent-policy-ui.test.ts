@@ -159,6 +159,7 @@ import { PrivacyStep } from '@/app/gwg-onboarding/wizard-steps';
 import { ConsentOptionsEditor } from '@/app/staff/(protected)/admin/privacy/consent-options-editor';
 import { ConsentFields } from '@/components/consent-fields';
 import GwgOnboardingPage from '@/app/gwg-onboarding/page';
+import { underPortalLayout } from '@/__tests__/portal-layout';
 import PortalSettingsPage from '@/app/portal/(protected)/settings/page';
 import ClientPrivacyPage from '@/app/staff/(protected)/clients/[id]/privacy/page';
 import AdminPrivacyPage from '@/app/staff/(protected)/admin/privacy/page';
@@ -408,7 +409,7 @@ describe('Einwilligungsrichtlinien in der UI', () => {
       isRevocation: false,
       signedByContact: 'contact-1',
     };
-    const own = await renderServer(PortalSettingsPage());
+    const own = await renderServer(underPortalLayout(PortalSettingsPage()));
     expect(
       screen.getByText(
         /Für 1 Datenschutz-Option\(en\) ist derzeit eine aktive Auswahl dokumentiert\./,
@@ -425,7 +426,7 @@ describe('Einwilligungsrichtlinien in der UI', () => {
 
     // Von einer anderen Person erklärt: kein Selbstwiderruf, Hinweis auf die Kanzlei.
     h.portalConsent = { ...(h.portalConsent as object), signedByContact: 'contact-2' };
-    const other = await renderServer(PortalSettingsPage());
+    const other = await renderServer(underPortalLayout(PortalSettingsPage()));
     expect(screen.queryByRole('button', { name: 'Widerrufbare Auswahl zurückziehen' })).toBeNull();
     expect(screen.getByText(/über Muster Steuerberatung zurückgezogen werden/)).toBeTruthy();
     other.unmount();
@@ -437,7 +438,7 @@ describe('Einwilligungsrichtlinien in der UI', () => {
       isRevocation: false,
       signedByContact: 'contact-1',
     };
-    await renderServer(PortalSettingsPage());
+    await renderServer(underPortalLayout(PortalSettingsPage()));
     expect(
       screen.getByText(
         /Für 1 Datenschutz-Option\(en\) ist derzeit eine aktive Auswahl dokumentiert\./,

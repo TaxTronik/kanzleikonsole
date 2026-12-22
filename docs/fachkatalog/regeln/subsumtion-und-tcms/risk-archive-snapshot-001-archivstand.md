@@ -38,6 +38,7 @@ code_refs:
   - apps/web/src/server/risk/archive.ts
   - packages/db/src/risk-analysis.ts
   - packages/db/prisma/migrations/20261001000000_risk_archive_consistency/migration.sql
+  - packages/db/prisma/migrations/20261222113000_client_anonymization_free_text/migration.sql
   - apps/web/src/server/risk/reanalyze.ts
   - apps/web/src/server/risk/catalog-feedback.ts
   - apps/web/src/server/risk/delegate.ts
@@ -53,6 +54,8 @@ code_refs:
   - apps/web/src/app/staff/(protected)/admin/dsgvo-retention/actions.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/_guards.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/research-actions.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/reminders/actions.ts
+  - apps/web/src/server/reminders/research.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/research-view.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/research-results-block.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/research-review.tsx
@@ -63,6 +66,8 @@ code_refs:
 test_refs:
   - apps/web/src/server/n8n/__tests__/research-result-db.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/guards-tx.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/reminders/__tests__/rechercheergebnis-db.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/reminders/__tests__/rechercheergebnis-angebot.test.tsx
   - apps/web/src/server/risk/__tests__/archive.test.ts
   - apps/web/src/server/risk/__tests__/reanalyze.test.ts
   - apps/web/src/server/risk/__tests__/research-lifecycle.test.ts
@@ -72,6 +77,7 @@ test_refs:
   - apps/web/src/app/staff/(protected)/__tests__/destructive-action-confirmations.test.tsx
   - apps/web/src/server/risk/__tests__/delegate.test.ts
   - apps/web/src/app/staff/(protected)/admin/dsgvo-retention/__tests__/tax-data-actions.test.ts
+  - apps/web/src/app/staff/(protected)/admin/dsgvo-retention/__tests__/anonymisierung-db.test.ts
   - apps/web/src/server/dsgvo/__tests__/client-retention.test.ts
   - apps/worker/src/jobs/__tests__/risk-analyse-llm.test.ts
   - packages/db/src/__tests__/risk-archive-consistency.test.ts
@@ -79,6 +85,7 @@ feature_refs:
   - docs/anwenderdoku/subsumtion-tcms-quantenlos.md
   - docs/assurance/known-limits.md
 related_rules:
+  - RISK-CONFIDENTIAL-ANALYSIS-001
   - RISK-AI-SUGGESTION-001
   - RISK-EXTERNAL-ANONYMIZATION-001
   - TCMS-SAMPLE-PROOF-001
@@ -154,10 +161,15 @@ Blobs bleiben unerfasst.
 
 Die zentralen Guards und die transaktionale DB-Grenze sperren den Kernstand.
 `guardAnalysisVertraulich` lässt eine spätere Vertraulichkeitsänderung bewusst
-zu, weil sie als Zugriffsentscheidung gilt. Die bestehende manuelle
+zu, weil sie als Zugriffsentscheidung gilt
+(`RISK-CONFIDENTIAL-ANALYSIS-001`). Die bestehende manuelle
 NATPERS-Anonymisierung darf nach ihrem Produktstichtag und gesetztem
-Anonymisierungsmarker ausschließlich `sourceText`/`sourceDoc` sowie
-`matchedText`/`notiz` leeren. Sie ändert weder Archivpointer noch Archivblob;
+Anonymisierungsmarker ausschließlich `sourceText`, `sourceDoc` und `title` sowie
+`matchedText`, `notiz`, `kontrolle` und `label` leeren und den frei vergebenen
+Begriff einer Markierung der Kanzlei durch „Anonymisiert“ ersetzen. Titel,
+Kontrollhinweis, Bezeichnung und freier Begriff kamen hinzu, weil sie den Namen
+sonst weiter tragen; Katalogbegriffe bleiben gesperrt. Die Anonymisierung ändert
+weder Archivpointer noch Archivblob;
 der DB-Backstop verlangt die bestehende aktive Admin-/Partner-Rolle. Eine
 neue Löschfreigabe oder abweichende Retentionregel wird dadurch nicht eingeführt.
 Weitere Recherche-/Folgeobjekte sind nicht Bestandteil des archivierten
@@ -185,7 +197,7 @@ Für eingehende Ergebnisse einer bereits beauftragten externen Recherche gilt
 die aktuelle Sichtbarkeit des Hinweises nach `ACCESS-NOTIFICATION-RECIPIENT-001`.
 Bei einer geänderten Zuständigkeit kann der Auftrag als beantwortet abgeschlossen
 werden, obwohl der frühere Bearbeiter keinen Hinweis mehr erhält. Die fachliche
-Behandlung eines nach Archivierung eintreffenden Folgeobjekts ist weiter offen.
+Behandlung einer nach Archivierung eintreffenden externen Antwort ist weiter offen.
 
 `archive.ts` lädt Analyse, Mandantenname und nach Start/Ende/ID sortierte
 Markierungen unter dem gemeinsamen Analyse-Row-Lock. Es baut den JSON-Payload,
@@ -227,6 +239,15 @@ die Analyse. Die Aktenablage prüft sie vor dem Upload und erneut vor dem Binden
 des Dokuments. Wird die Analyse während des Uploads archiviert, bleibt die
 Speicherabsicht zur Bereinigung offen.
 
+Auch das Ergebnis, das Mitarbeitende zu ihrem Rechercheauftrag an der
+Wiedervorlage einreichen, verlangt eine offene Analyse. Nach der Archivierung
+wird es mit dem Hinweis auf den Schreibschutz abgelehnt; die Wiedervorlage bleibt
+offen. Einreichen darf, wer an der Markierung oder an der Wiedervorlage zuständig
+ist oder Schreibrecht am Mandanten hat. Eine erledigte Wiedervorlage nimmt kein
+weiteres Ergebnis an. Die Aktion sperrt die Analyse vor der Wiedervorlage und
+entscheidet auf dem Stand danach; die Mandantenseite bietet das Einreichen nach
+derselben Regel an.
+
 Vor der Archivierung darf die zuständige Person auch eine mittels
 Korrelations-ID automatisch zugeordnete Antwort an ihrer Markierung verwerfen.
 Für die Übernahme oder Ablehnung prüft die Schreibtransaktion unter der
@@ -240,7 +261,7 @@ mit der Markierung. Eine automatische Zuordnung enthält keine manuelle Prüfung
 
 Die Umsetzung ist teilweise. Snapshot, Hash, Speicherschutz, Audit und
 wesentliche Schreibguards sind vorhanden. Es fehlen ein vollständig
-eingebettetes Rohresultat, Archivguards für sämtliche weiteren Folgeobjekte und
+eingebettetes Rohresultat, eine Archivgrenze für Antworten externer Recherchen und
 End-to-End-Abruf aus dem tatsächlichen Object Store; unverknüpfte Blobs werden
 erst nach dem Retention-Ende bereinigt. Die DB kann die Wahrheit eines vom berechtigten
 Anwendungspfad gelieferten S3-Pointers nicht unabhängig prüfen. Der Bucketname oder die Bezeichnung
@@ -259,8 +280,8 @@ Engine-Aufruf nicht nachträglich zurücknehmen.
 - Welche Ursprungsobjekte und formatierten Inhalte müssen zwingend im Snapshot
   selbst enthalten sein?
 - Welche Mutationen sind nach Archivierung als reine Zugriffspflege zulässig?
-- Wie soll ein bereits vor der Archivierung erteilter Rechercheauftrag behandelt
-  werden, dessen Antwort erst danach eingeht? Die Antwort wird derzeit als
+- Wie soll ein bereits vor der Archivierung erteilter externer Rechercheauftrag
+  behandelt werden, dessen Antwort erst danach eingeht? Die Antwort wird derzeit als
   separates Folgeobjekt zum Auftrag gespeichert.
 - Wie werden Store-Orphans und unklare Parallelarchivierungen abgeglichen?
 - Welche Aufbewahrungsdauer gilt für welche Subsumtion und wer gibt sie frei?
@@ -273,7 +294,9 @@ zeigt, dass die Vertraulichkeit archivierter Analysen bewusst änderbar bleibt.
 Er prüft den Lese- und Schreibzugang zu Ergebnissen über Auftrag und Markierung.
 Die Tests für manuelle Ergebnisaktionen und Aufträge prüfen, dass eine inzwischen
 archivierte Analyse die Schreibtransaktion vor dem Fach- und Audit-Eintrag
-abbricht. Der Aktenregal-Test simuliert eine Archivierung während des PUT und
+abbricht. `rechercheergebnis-db.test.ts` prüft gegen PostgreSQL, dass ein Ergebnis zu
+einer archivierten Analyse, zu einer erledigten Wiedervorlage oder von einer nicht
+zuständigen Person nichts speichert. Der Aktenregal-Test simuliert eine Archivierung während des PUT und
 prüft die offen gebliebene Speicherabsicht. Der Oberflächentest prüft die
 Leseansicht für aktive und bereits einzeln archivierte Ergebnisse.
 `archive.test.ts` prüft gzip-Inhalt einschließlich Rich-Doc, Hash, eindeutige
@@ -285,7 +308,9 @@ beobachten `pg_blocking_pids`: normale, rohe und verschachtelte Writer warten
 auf die Archivtransaktion und scheitern danach; umgekehrt erkennt die finale
 Inhaltsprüfung einen zuerst abgeschlossenen Writer. Zwei Archivversuche können
 nur einen Pointer binden. Weitere Fälle prüfen Auditrollback, Owner-Writer,
-Metadaten-/Formatänderungen und die eng begrenzte vorhandene DSGVO-Redaktion.
+Metadaten-/Formatänderungen und die eng begrenzte vorhandene DSGVO-Redaktion:
+Titel und Markierungsfreitext dürfen erst nach Fristablauf und nur auf das
+Zielbild geändert werden, Katalogbegriffe gar nicht.
 Worker-/Reanalyse-Tests prüfen die spätere Zurückweisung externer Ergebnisse.
 Weitere echte PostgreSQL-Proben verwenden die produktive `EvidenceService.record`-
 Implementierung und den Delegations-Client-Fremdschlüssel zusammen mit

@@ -70,6 +70,8 @@ export interface AnalysisDTO {
   textHash: string;
   /** Formatierter Sachverhalt (Tiptap-JSON) oder null (Alt-Analyse → Plaintext). */
   sourceDoc: unknown;
+  /** Stand von `sourceDoc` beim Laden (`sourceDocRevision`); null, wenn verdeckt. */
+  sourceDocRevision: string | null;
   /** Vom Berufsträger als vertraulich gekennzeichnet. */
   vertraulich: boolean;
   /** True, wenn `sourceText` für diese Person auf die freigegebenen Stellen
@@ -180,22 +182,6 @@ export const FILTER_LABEL: Record<FilterKey, string> = {
 export function isVisible(m: MarkingDTO, active: Set<FilterKey>): boolean {
   if (!active.has(m.herkunft)) return false;
   return !m.streitig || active.has('STREIT');
-}
-
-// Unterstreichungs-Farbe (Hex) je Herkunft — als Inline-Style angewandt, damit
-// wir nicht von der Verfügbarkeit dynamischer Tailwind-Color-Utilities abhängen.
-const HERKUNFT_COLOR: Record<Herkunft, string> = {
-  WOERTLICH: '#10b981', // emerald
-  MUSTER: '#3b82f6', // blue
-  TRIGGER: '#0ea5e9', // sky
-  EMBEDDING: '#f59e0b', // amber
-  LLM: '#f97316', // orange
-  BERATER: '#14b8a6', // teal
-};
-
-/** Punktfarbe (Hex) je Herkunft — für Legende/Chips. */
-export function herkunftColor(h: Herkunft): string {
-  return HERKUNFT_COLOR[h];
 }
 
 /** Badge-Klasse je Herkunft (für Panel-Badges; nur vorhandene Klassen). */

@@ -12,11 +12,13 @@
 // „Mandant per E-Mail informieren“ an — vorausgewählt, wenn der Termin einen
 // erreichbaren Mandantenkontakt hat (Regel der Entscheidungsmail, siehe
 // server/appointments/client-mail.ts), sonst deaktiviert mit Grund. Ohne
-// Häkchen geht keine Mail hinaus.
+// Häkchen geht keine Mail hinaus. Interne und private Termine bieten die Mail
+// nicht an (APPT-CLIENT-VISIBILITY-001): beim Bearbeiten zählt die gewählte Art,
+// bei der Absage die gespeicherte.
 // =============================================================================
 
 import Link from 'next/link';
-import { useActionState, useState, useTransition, type ReactNode } from 'react';
+import { useState, useTransition, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { X } from 'lucide-react';
 import { FieldError, FormErrorSummary } from '@/components/form-errors';
@@ -34,9 +36,17 @@ import {
   type AppointmentStaffOption,
 } from './appointment-form-fields';
 import type { AppointmentClientMailOption } from '@/server/appointments/client-mail';
+import { useActionForm } from '@/components/action-form';
+import { callAction } from '@/lib/call-action';
+import {
+  APPOINTMENT_NOT_CLIENT_VISIBLE,
+  isClientVisibleAppointment,
+} from '@/lib/appointment-visibility';
 
 export interface EditableAppointment {
   id: string;
+  /** Stand der gezeigten Angaben (ISO); die Actions lehnen einen überholten ab. */
+  updatedAt: string;
   title: string;
   kind: AppointmentFormKind;
   status: AppointmentFormStatus;
@@ -76,6 +86,16 @@ export function ownerOptionsFor(
         { id: appointment.ownerStaffId, fullName: `${appointment.ownerName} (nicht mehr aktiv)` },
         ...staffOptions,
       ];
+}
+
+/** Mail-Angebot je Terminart: nur Mandantentermine werden mitgeteilt. */
+function clientMailFor(
+  kind: AppointmentFormKind,
+  option: AppointmentClientMailOption,
+): AppointmentClientMailOption {
+  return isClientVisibleAppointment(kind)
+    ? option
+    : { recipients: [], unavailableReason: APPOINTMENT_NOT_CLIENT_VISIBLE };
 }
 
 function recipientList(option: AppointmentClientMailOption): string {
@@ -169,7 +189,7 @@ export function EditAppointmentDialog({
 }
 
 export function AppointmentEditModal({
-  appointment,
+  appointment: current,
   staffOptions,
   onClose,
 }: {
@@ -178,36 +198,52 @@ export function AppointmentEditModal({
   onClose: () => void;
 }) {
   const router = useRouter();
-  const [state, formAction, isSaving] = useActionState<AppointmentActionResult | null, FormData>(
-    async (previous, data) => {
-      const result = await updateAppointmentAction(previous, data);
-      if (result.ok) {
-        onClose();
-        router.refresh();
-      }
-      return result;
+  // Der Dialog bleibt bei dem Stand, den er beim Öffnen gezeigt hat, auch wenn der
+  // Kalender dahinter neu lädt.
+  const [appointment] = useState(current);
+  const {
+    state,
+    pending: isSaving,
+    formProps,
+  } = useActionForm<AppointmentActionResult>(updateAppointmentAction, {
+    afterSuccess: 'keep',
+    onSuccess: () => {
+      onClose();
+      router.refresh();
     },
-    null,
-  );
+  });
   const [cancelError, setCancelError] = useState<string | null>(null);
+  const [cancelOutdated, setCancelOutdated] = useState(false);
   const [isCancelling, startCancel] = useTransition();
-  const [notifyOnCancel, setNotifyOnCancel] = useState(
-    appointment.clientMail.recipients.length > 0,
-  );
+  const [kind, setKind] = useState(appointment.kind);
+  const cancelMail = clientMailFor(appointment.kind, appointment.clientMail);
+  const [notifyOnCancel, setNotifyOnCancel] = useState(cancelMail.recipients.length > 0);
   const busy = isSaving || isCancelling;
   const fieldErrors = state?.fieldErrors;
+  const outdated = cancelOutdated || state?.errorCode === 'CONFLICT';
+
+  // Erst beim Schließen neu laden: Liegt der Termin nun an einem anderen Tag,
+  // verschwände der Dialog sonst samt Meldung und Eingaben.
+  function close() {
+    onClose();
+    if (outdated) router.refresh();
+  }
 
   function cancelAppointment() {
     setCancelError(null);
     startCancel(async () => {
-      const result = await cancelAppointmentAction({
-        id: appointment.id,
-        notifyClient: notifyOnCancel && appointment.clientMail.recipients.length > 0,
-      });
+      const result = await callAction(() =>
+        cancelAppointmentAction({
+          id: appointment.id,
+          expectedUpdatedAt: appointment.updatedAt,
+          notifyClient: notifyOnCancel && cancelMail.recipients.length > 0,
+        }),
+      );
       if (result.ok) {
         onClose();
         router.refresh();
       } else {
+        setCancelOutdated(result.errorCode === 'CONFLICT');
         setCancelError(
           result.fieldErrors?.['notifyClient']?.[0] ??
             result.error ??
@@ -220,7 +256,7 @@ export function AppointmentEditModal({
   return (
     <Modal
       title="Termin bearbeiten"
-      onClose={onClose}
+      onClose={close}
       panelClassName="bg-surface rounded-lg shadow-xl w-full max-w-lg max-h-[90vh] overflow-y-auto"
       showCloseButton={false}
       closeDisabled={busy}
@@ -229,7 +265,7 @@ export function AppointmentEditModal({
         <h2 className="text-sm font-medium text-primary">Termin bearbeiten</h2>
         <button
           type="button"
-          onClick={onClose}
+          onClick={close}
           disabled={busy}
           className="text-disabled hover:text-primary"
           aria-label="Schließen"
@@ -237,13 +273,14 @@ export function AppointmentEditModal({
           <X className="h-4 w-4" />
         </button>
       </div>
-      <form action={formAction} className="p-5 space-y-3" aria-busy={busy}>
+      <form {...formProps} className="p-5 space-y-3" aria-busy={busy || undefined}>
         <FormErrorSummary
           error={state?.error}
           fieldErrors={fieldErrors}
           fieldIds={appointmentFieldIds(ID_PREFIX)}
         />
         <input type="hidden" name="id" value={appointment.id} />
+        <input type="hidden" name="expectedUpdatedAt" value={appointment.updatedAt} />
         <AppointmentFormFields
           idPrefix={ID_PREFIX}
           staffOptions={ownerOptionsFor(appointment, staffOptions)}
@@ -259,10 +296,11 @@ export function AppointmentEditModal({
             notes: appointment.notes,
           }}
           fieldErrors={fieldErrors}
+          onKindChange={setKind}
         />
         <AppointmentClientMailCheckbox
           id={`${ID_PREFIX}-notify`}
-          option={appointment.clientMail}
+          option={clientMailFor(kind, appointment.clientMail)}
           hint={APPOINTMENT_CHANGE_MAIL_HINT}
           errors={fieldErrors?.['notifyClient']}
         />
@@ -291,7 +329,7 @@ export function AppointmentEditModal({
             </p>
             <AppointmentClientMailCheckbox
               id={`${ID_PREFIX}-cancel-notify`}
-              option={appointment.clientMail}
+              option={cancelMail}
               hint={APPOINTMENT_CANCEL_MAIL_HINT}
               checked={notifyOnCancel}
               onChange={setNotifyOnCancel}
@@ -314,7 +352,7 @@ export function AppointmentEditModal({
           </div>
         </details>
         <div className="flex justify-end gap-2 pt-2">
-          <button type="button" onClick={onClose} disabled={busy} className="btn-secondary text-sm">
+          <button type="button" onClick={close} disabled={busy} className="btn-secondary text-sm">
             Abbrechen
           </button>
           <button type="submit" disabled={busy} className="btn-primary text-sm">

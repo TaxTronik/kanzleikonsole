@@ -9,7 +9,6 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import {
   ADVANCE_REVOCATION,
-  advanceGlobalSessionRevocation,
   advanceSessionRevocation,
   GLOBAL_SESSION_REVOCATION_KEY,
   isIssuedBeforeRevocation,
@@ -68,30 +67,7 @@ describe('advanceSessionRevocation', () => {
   });
 });
 
-describe('advanceGlobalSessionRevocation', () => {
-  it('setzt revoke:all mit demselben monotonen Skript und 30 Tagen TTL', async () => {
-    const client = redis();
-
-    await advanceGlobalSessionRevocation(client);
-
-    expect(GLOBAL_SESSION_REVOCATION_KEY).toBe('revoke:all');
-    expect(client.eval).toHaveBeenCalledWith(
-      ADVANCE_REVOCATION,
-      1,
-      'revoke:all',
-      SESSION_REVOCATION_TTL_SEC,
-    );
-  });
-
-  it('bestätigt ohne Redis oder bei unerwarteter Antwort keinen Widerruf', async () => {
-    await expect(advanceGlobalSessionRevocation(null)).rejects.toBeInstanceOf(
-      SessionRevocationUnavailableError,
-    );
-    await expect(
-      advanceGlobalSessionRevocation(redis({ eval: vi.fn(async () => 'QUEUED') })),
-    ).rejects.toBeInstanceOf(SessionRevocationUnavailableError);
-  });
-
+describe('globaler Widerruf', () => {
   it('das Betreiberkommando führt wörtlich dasselbe Skript für revoke:all aus', () => {
     // CVP-Nachprüfung 20.11.2026, Befund 2: ./taxtronik revoke-all-sessions
     // schreibt den Stichtag per redis-cli EVAL im Redis-Container.

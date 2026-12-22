@@ -9,11 +9,9 @@ AS $function$
       FROM public."gwg_check" gc
       JOIN public."client" c ON c."id" = gc."client_id"
       JOIN public."gwg_id_document" gid ON gid."gwg_check_id" = gc."id"
-      LEFT JOIN public."gwg_representative" rep
-        ON rep."id" = gid."representative_subject_id"
-       AND rep."gwg_check_id" = gid."gwg_check_id"
      WHERE gc."id" = p_check_id
        AND gc."destroyed_at" IS NULL
+       AND gid."superseded_at" IS NULL
        AND gid."type" IN ('PERSONALAUSWEIS', 'REISEPASS')
        AND gid."document_set_id" IS NOT NULL
        AND gid."identity_assignment_confirmed_at" IS NOT NULL
@@ -23,7 +21,7 @@ AS $function$
        AND NULLIF(BTRIM(gid."issued_by"), '') IS NOT NULL
        AND gid."issue_date" IS NOT NULL
        AND gid."expiry_date" IS NOT NULL
-       AND gid."expiry_date" >= CURRENT_DATE
+       AND gid."expiry_date" >= (now() AT TIME ZONE 'Europe/Berlin')::date
        AND (
          (
            c."kind" = 'NATPERS'
@@ -34,13 +32,15 @@ AS $function$
          OR (
            c."kind" IN ('JURPERS', 'PERSGES')
            AND gid."natural_client_subject_id" IS NULL
-           AND gid."beneficial_owner_subject_id" IS NULL
-           AND rep."id" IS NOT NULL
-           AND LOWER(regexp_replace(BTRIM(rep."full_name"), '\s+', ' ', 'g')) =
-               LOWER(regexp_replace(
-                 BTRIM(gc."representative_names"[rep."position" + 1]),
-                 '\s+', ' ', 'g'
-               ))
+           AND EXISTS (
+             SELECT 1
+               FROM public."gwg_representative" rep
+              WHERE rep."gwg_check_id" = gid."gwg_check_id"
+                AND (
+                  rep."id" = gid."representative_subject_id"
+                  OR rep."linked_beneficial_owner_id" = gid."beneficial_owner_subject_id"
+                )
+           )
          )
        )
        AND NOT EXISTS (
@@ -76,7 +76,7 @@ AS $function$
               OR NULLIF(BTRIM(member."issued_by"), '') IS NULL
               OR member."issue_date" IS NULL
               OR member."expiry_date" IS NULL
-              OR member."expiry_date" < CURRENT_DATE
+              OR member."expiry_date" < (now() AT TIME ZONE 'Europe/Berlin')::date
               OR evidence."id" IS NULL
               OR evidence."tenant_id" IS DISTINCT FROM gc."tenant_id"
               OR evidence."client_id" IS DISTINCT FROM gc."client_id"
@@ -98,6 +98,38 @@ AS $function$
               OR evidence."gwg_destruction_requested_at" IS NOT NULL
               OR evidence."gwg_destroyed_at" IS NOT NULL
             )
+       )
+       AND (
+         gc."status" = 'VERIFIED'
+         OR (
+           (
+             SELECT COUNT(*)
+               FROM public."gwg_id_document" member
+              WHERE member."document_set_id" = gid."document_set_id"
+           ) <= 2
+           AND NOT EXISTS (
+             SELECT 1
+               FROM public."gwg_id_document" active
+               LEFT JOIN public."gwg_representative" linked
+                 ON linked."gwg_check_id" = active."gwg_check_id"
+                AND linked."linked_beneficial_owner_id" = active."beneficial_owner_subject_id"
+              WHERE active."gwg_check_id" = gc."id"
+                AND active."superseded_at" IS NULL
+                AND active."type" IN ('PERSONALAUSWEIS', 'REISEPASS')
+                AND num_nonnulls(
+                      active."natural_client_subject_id",
+                      active."beneficial_owner_subject_id",
+                      active."representative_subject_id"
+                    ) = 1
+              GROUP BY COALESCE(
+                         active."natural_client_subject_id",
+                         active."representative_subject_id",
+                         linked."id",
+                         active."beneficial_owner_subject_id"
+                       )
+             HAVING COUNT(DISTINCT active."document_set_id") > 1
+           )
+         )
        )
   );
 $function$;

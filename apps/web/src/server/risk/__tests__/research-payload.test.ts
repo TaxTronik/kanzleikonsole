@@ -54,9 +54,12 @@ function makeTx() {
         street: null,
         postalCode: null,
         city: null,
+        contacts: [],
+        taxRegistrations: [],
+        gwgChecks: [],
+        poas: [],
       }),
     },
-    clientContact: { findMany: vi.fn().mockResolvedValue([]) },
     riskMarking: { findFirst: vi.fn() },
     riskResearchRequest: {
       create: vi.fn().mockResolvedValue({ id: 'req-1' }),

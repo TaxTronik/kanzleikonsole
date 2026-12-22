@@ -42,10 +42,16 @@ sources:
     primary: true
 code_refs:
   - apps/web/src/components/bwa/plan-wizard.tsx
+  - apps/web/src/lib/csv-text.ts
+  - apps/web/src/lib/text-dekodieren.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/bwa/actions.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/bwa/import-form.tsx
+  - apps/web/src/server/bwa/import-perioden.ts
   - apps/web/src/app/portal/(protected)/bwa/plan/new/page.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/bwa/plans/new/page.tsx
   - apps/web/src/server/bwa/datev-parser.ts
   - apps/web/src/server/bwa/addison-parser.ts
+  - apps/web/src/server/bwa/import-betrag.ts
   - apps/web/src/server/bwa/plan-basis.ts
   - apps/web/src/server/bwa/period.ts
   - apps/web/src/server/bwa/liquidity.ts
@@ -56,6 +62,9 @@ test_refs:
   - apps/e2e/tests/21-bwa-basis-state.spec.ts
   - apps/web/src/server/bwa/__tests__/datev-parser.test.ts
   - apps/web/src/server/bwa/__tests__/addison-parser.test.ts
+  - apps/web/src/server/bwa/__tests__/import-betrag.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/bwa/__tests__/import-db.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/bwa/__tests__/import-form.test.tsx
   - apps/web/src/server/bwa/__tests__/kpis.test.ts
   - apps/web/src/server/bwa/__tests__/plan-basis.test.ts
   - apps/web/src/server/bwa/__tests__/liquidity.test.ts
@@ -107,7 +116,7 @@ Auswertungsschemata müssen vor Übernahme geprüft werden.
 | Wenn                                                                                                     | Dann                                                                                         | Begründung                                                                             |
 | -------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
 | eine DATEV-XLSX enthält in den ersten zehn Zeilen eine Spalte `Zeile` und erkennbare Datumsüberschriften | numerisch nummerierte Hauptpositionen je erkannter Periode importieren                       | der Parser bindet an dieses strukturierte Layout                                       |
-| eine DATEV-Zelle keinen sicher lesbaren Betrag enthält                                                   | den einzelnen Wert auslassen und gegebenenfalls eine Warnung liefern                         | ein unlesbarer Wert darf nicht erfunden werden                                         |
+| eine DATEV- oder Addison-Zelle keinen sicher lesbaren Betrag enthält                                     | den einzelnen Wert auslassen; enthält er eine Ziffer, mit Warnung                            | ein unlesbarer Wert darf nicht erfunden werden                                         |
 | eine Addison-CSV enthält ein bekanntes Periodenformat und numerische Positionsnummern                    | Positionen in die erkannte Monats-, Quartals- oder Jahresperiode übernehmen                  | nur die bekannten Strukturmerkmale sind automatisiert                                  |
 | der kompakte Addison-Parser ausdrücklich verwendet wird                                                  | normalisierte Bezeichnungen auf die fest hinterlegte kleine Positionsliste abbilden          | die Zuordnung ist eine Produktkonvention, keine allgemeine Kontenrahmenlogik           |
 | Umsatz, Ergebnis oder Personalaufwand auf bekannte DATEV-/Addison-Positionen passen                      | daraus die unterstützten BWA-Kennzahlen ableiten                                             | die Kennzahlabbildung ist positionsbasiert                                             |
@@ -116,6 +125,10 @@ Auswertungsschemata müssen vor Übernahme geprüft werden.
 | direkte Kostenbasis fehlt, aber 1051, 1090 und 1300 vollständig vorliegen                                | Kosten als Gesamtleistung plus sonstige betriebliche Erlöse minus Betriebsergebnis ermitteln | diese Überleitung verwendet alle benannten Bestandteile                                |
 | vollständige und mit den Planachsen centgenau abstimmbare Basis vorliegt                                 | echte Einzelachsen zur manuellen Prüfung vorbelegen                                          | keine rechnerische Restgröße als angebliche Ertragsquelle etikettieren                 |
 | Header, Zeitraum oder Werte fehlen                                                                       | Import mit Warnung oder ohne Perioden beenden                                                | unvollständige Struktur wird nicht durch Schätzwerte ergänzt                           |
+| der kompakten Addison-CSV fehlt eine der fünf Standardspalten                                            | die übrigen Werte importieren und die fehlenden Spalten in einer Warnung nennen              | ein fehlender Wert darf nicht unbemerkt bleiben                                        |
+| eine CSV ohne NUL-Zeichen kein gültiges UTF-8 ist                                                        | als Windows-1252 lesen                                                                       | viele Windows-Programme exportieren in diesem Zeichensatz                              |
+| eine CSV enthält NUL-Zeichen (UTF-16)                                                                    | den Import mit einer Erklärung ablehnen                                                      | der Zeichensatz wird nicht geraten                                                     |
+| eine Position kommt in einer Periode mehrfach vor                                                        | die ganze Datei ablehnen und Position und Periode nennen                                     | welcher Betrag gilt, entscheidet nicht der Import                                      |
 | Quelllayout oder fachliche Bedeutung weicht ab                                                           | nicht ungeprüft weiterrechnen; manuell zuordnen oder Import verwerfen                        | Parsererfolg ersetzt keine Plausibilitätskontrolle                                     |
 
 ## Ausnahmen und Grenzfälle
@@ -181,6 +194,30 @@ Beim Erfassen der Planachsen im Assistenten stehen Beschriftung, Betrag und
 Notiz auf schmalen Bildschirmen untereinander. Die belegten Achsen und ihre
 Übernahme aus der gewählten BWA-Basis bleiben dabei erhalten.
 
+Beide Parser lesen Textbeträge über `import-betrag.ts` in deutscher
+Schreibweise; ein eindeutiger Dezimalpunkt („1234.56“) bleibt ein Dezimalpunkt.
+Früher wurden alle Punkte gestrichen: Aus „1234.56“ wurde 123.456, aus
+„1,234.56“ wurde 1,23. Nicht sicher lesbare Beträge fehlen im Import. Die
+Warnung nennt ihre Anzahl und den ersten Wert mit Position und Periode. Leere
+Zellen und Zellen ohne Ziffer gelten weiterhin als unbekannt, ohne Warnung.
+Zahlenzellen einer XLSX-Datei sind davon nicht betroffen. Ein nachgestelltes
+Minus („300,00-“, „300,00 €-“) gilt als negativer Betrag.
+
+`csv-text.ts` liest die CSV im Browser: zuerst streng als UTF-8, sonst als
+Windows-1252. Früher wurden Windows-1252-Dateien als UTF-8 gelesen; aus
+„Vorläufiges Ergebnis“ wurde eine unbekannte Spalte, und das Ergebnis fehlte
+ohne Hinweis. Dieselbe Regel (`text-dekodieren.ts`) gilt für Textdateien in der
+Subsumtion und für die Markdown-Vorschau. Leere oder zu große Dateien und Dateien
+mit NUL-Zeichen lehnen Formular und Action mit derselben Meldung ab; NUL-Zeichen
+endeten früher in einem allgemeinen Datenbankfehler.
+
+Beide Formate speichern über `import-perioden.ts`: vorhandene Perioden werden
+übersprungen, die übrigen in einer Transaktion samt Prüfpfad angelegt. Eine
+doppelte Positionsnummer beendet den Import mit Position und Periode; früher
+erschien nur ein Hinweis auf einen Eindeutigkeitskonflikt. Der Prozentanteil
+einer Position ist reine Information. Ab 1.000 % passt er nicht in die Spalte
+und entfällt, statt den Import aufzuhalten.
+
 `datev-parser.ts` sucht das strukturierte DATEV-Layout, liest Periodenspalten
 und importiert numerische Hauptpositionen. `addison-parser.ts` verarbeitet das
 ausführliche und ein kompaktes Addison-CSV-Format. `computeBwaKpis` bildet nur
@@ -218,6 +255,15 @@ erhalten. Der XML-Attributscanner konsumiert fehlerhafte Namen fortlaufend;
 unbekannte benannte Entities bleiben Quelltext. Perioden-, Positions- und
 Kennzahlabbildung ändern sich durch diese technische Lesekorrektur nicht.
 
+Zahlen- und Datumszellen unterscheidet der Leser am Zahlenformat. Text,
+Leerraum (`_X`) und Füllzeichen (`*X`) im Format zählen nicht als Datumsangabe;
+früher galt das deutsche Buchhaltungsformat mit `_D_M` als Datum, und die
+Beträge solcher Zellen fehlten im Import. Mappen mit dem Datumssystem 1904
+(Excel für Mac) liest er mit dessen Bezugstag; vorher lagen ihre Perioden rund
+vier Jahre zu früh. Erweiterungselemente wie `x15:workbookPr` ändern das
+Datumssystem nicht. Reine Uhrzeiten und Dauern gibt er als Text wie `08:00` aus,
+nicht als Datum; sie gelten damit nicht als Periode.
+
 Der Leser begrenzt die Summe der Zellraster auf vier Millionen Zellen pro
 Arbeitsmappe. Er zählt auch leere Positionen innerhalb eines belegten
 Rechtecks. Ein leeres Blatt verbraucht keine Rasterzellen. Überschreitet das
@@ -233,11 +279,15 @@ Vollständigkeit, richtige Auswertungsart, Kontenrahmen, Saldengleichheit,
 Vorzeichen, Periodenabgrenzung oder fachliche Plausibilität. Der referenzierte
 Unit-Test belegt den DATEV-Pfad; der direkte Addison-Kompakt-Test prüft
 bekannte Spalten, deutsche Beträge und Quartalsgrenzen anhand synthetischer
-Daten. Ein gleichwertiger direkter Nachweis für die Addison-Langform fehlt.
+Daten. Die Addison-Langform ist mit synthetischen Dateien vom Text bis zu den
+gespeicherten Positionen geprüft, nicht mit echten Exporten.
 Die zuvor dokumentierte Verwechslung von 1051 mit Umsatz und der Ersatz von
 1345 durch 1300 sind technisch korrigiert. Die Positionen sind weiterhin nur
 für die beschriebenen Schemata hinterlegt; andere Auswertungen und bereits
-übernommene Planwerte brauchen manuelle Prüfung. Die ergänzende offizielle
+übernommene Planwerte brauchen manuelle Prüfung. Zeiträume, die früher aus einer
+Windows-1252-Datei importiert wurden, bleiben unvollständig gespeichert, weil ein
+erneuter Import vorhandene Perioden überspringt. Sie müssen gelöscht und neu
+importiert werden; die Anwenderdoku beschreibt den Weg. Die ergänzende offizielle
 DATEV-Auswertung belegt die getrennten Positionsbedeutungen, keine allgemeine
 Freigabe beliebiger Kontenrahmen oder individueller BWA-Schemata.
 
@@ -280,13 +330,27 @@ Richtigkeit eines fremden Schemas.
 Der direkte Addison-Kompakt-Test hält die bekannte Spaltenzuordnung,
 Quartalsgrenzen, negative deutsche Beträge, fehlende Werte und die Warnung
 bei unbekannten Spalten fest. Die Aufteilung des Parsers in Hilfsfunktionen
-ändert weder Zuordnungen noch Periodenregeln.
+ändert weder Zuordnungen noch Periodenregeln. Weitere Fälle nennen einzelne und
+mehrere fehlende Standardspalten und lassen Anteile ab 1.000 % entfallen.
+
+`import-db.test.tsx` importiert Addison-Langform und DATEV-XLSX über die Actions
+in PostgreSQL. Geprüft sind nachgestelltes Minus, doppelte Positionsnummern,
+übersprungene Perioden und NUL-Zeichen; nach einer Ablehnung ist nichts
+gespeichert. Eine Kompakt-CSV in Windows-1252 läuft von den Bytes bis zu Ergebnis, Marge und
+Personalquote der Übersicht. `import-form.test.tsx` schickt dieselbe Datei
+in UTF-8, UTF-8 mit BOM und Windows-1252 durch das Formular und prüft die Meldung
+zu UTF-16.
 
 Die direkten XLSX-Regressionen verwenden kleine synthetische ZIP-Dateien mit
 vertauschten Relationship-Zielen, individuellen Blattpfaden und einer
 überhöhten deklarierten Entpackgröße. Der XML-Test begrenzt einen separaten
 Prozess für ein langes fehlerhaftes Attribut zeitlich und prüft unbekannte
-Entities einschließlich geerbter Objektnamen. Diese Nachweise betreffen die
+Entities einschließlich geerbter Objektnamen. Zeichen, die PostgreSQL nicht
+speichert (U+0000, einzelne Surrogate, ungültige Codepunkte), werden zum
+Ersatzzeichen, rohe NUL-Zeichen entfallen; früher scheiterte daran der ganze
+Import. Weitere Fälle prüfen das Datumssystem 1904 und Buchhaltungsformate; der
+DATEV-Test vergleicht dieselbe BWA mit und ohne Buchhaltungsformat. Diese
+Nachweise betreffen die
 technisch richtige Quellzuordnung, keine fachliche Freigabe des BWA-Mappings.
 Ein Mehrblatttest prüft mit kleinem Zellbudget die exakte Grenze, eine
 Überschreitung um eine Zelle und ein leeres Blatt.

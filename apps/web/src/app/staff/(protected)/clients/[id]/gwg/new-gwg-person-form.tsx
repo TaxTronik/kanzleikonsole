@@ -1,34 +1,30 @@
 'use client';
 
-import { useActionState, useRef, useState } from 'react';
+import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Plus, X } from 'lucide-react';
 import { addGwgPersonAction } from './owner-actions';
 import type { ActionResult } from './actions';
 import { useGwgEditState } from './edit-state-context';
+import { useActionForm } from '@/components/action-form';
 
 export function NewGwgPersonForm({ checkId, clientId }: { checkId: string; clientId: string }) {
   const router = useRouter();
-  const formRef = useRef<HTMLFormElement>(null);
   const { markDraft, markRiskInvalidated } = useGwgEditState();
   const [open, setOpen] = useState(false);
   const [isBeneficialOwner, setIsBeneficialOwner] = useState(false);
   const [isRepresentative, setIsRepresentative] = useState(true);
-  const [state, action, pending] = useActionState<ActionResult | null, FormData>(
-    async (previous, data) => {
-      const result = await addGwgPersonAction(previous, data);
-      if (!result?.ok) return result;
-      formRef.current?.reset();
-      setIsBeneficialOwner(false);
-      setIsRepresentative(true);
-      setOpen(false);
-      markDraft();
-      markRiskInvalidated();
-      router.refresh();
-      return result;
-    },
-    null,
-  );
+  const { state, pending, formProps } = useActionForm<ActionResult>(async (previous, data) => {
+    const result = await addGwgPersonAction(previous, data);
+    if (!result?.ok) return result;
+    setIsBeneficialOwner(false);
+    setIsRepresentative(true);
+    setOpen(false);
+    markDraft();
+    markRiskInvalidated();
+    router.refresh();
+    return result;
+  });
 
   if (!open) {
     return (
@@ -57,7 +53,7 @@ export function NewGwgPersonForm({ checkId, clientId }: { checkId: string; clien
         </button>
       </div>
 
-      <form ref={formRef} action={action} className="space-y-4">
+      <form {...formProps} className="space-y-4">
         <input type="hidden" name="checkId" value={checkId} />
         <input type="hidden" name="clientId" value={clientId} />
 

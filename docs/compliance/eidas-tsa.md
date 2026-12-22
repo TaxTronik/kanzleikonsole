@@ -85,7 +85,10 @@ Deshalb gilt für TaxTronik:
 ## TSA-Ausfall — tatsächliches Fallback-Verhalten
 
 `audit-anchor` und `evidence-seal` verwenden denselben Auswahlpfad
-(`apps/worker/src/tsa-port.ts`). In Produktion gilt:
+(`apps/worker/src/tsa-port.ts`). Die Reihenfolge legt `selectTsa` in
+`packages/evidence/src/providers/tsa-providers.ts` fest; sie gilt ebenso für
+`pnpm verify:chain`, die TSA-Einstellung und die Verfahrensdokumentation. In
+Produktion gilt:
 
 1. Tenant-Einstellung → `TIMESTAMP_AUTHORITY_URL` → GlobalSign-Default.
 2. Produktion fällt **nie** auf lokale Selbstzeit zurück. Ist keine externe
@@ -94,10 +97,14 @@ Deshalb gilt für TaxTronik:
 3. Rollende Anker und tägliche Versiegelungen werden erst nach vollständig
    erfolgreicher Trust-Anchor-Prüfung persistiert. Bei einem temporären Fehler
    bleibt ein sichtbarer Rückstand bestehen; ein Folgelauf versucht den noch
-   offenen Zeitraum erneut.
+   offenen Zeitraum erneut. Mehr als 48 Stunden nach dem Eintrag ausgestellte
+   Tokens weisen `pnpm verify:chain` und die Prüfseite für externe Prüfer als
+   Hinweis aus.
 4. `LocalTimestampAdapter` ist ausschließlich ein Development-/Legacy-Pfad.
    Er belegt keinen unabhängigen Existenzzeitpunkt und wird vom rollenden
-   Produktionsanker ausdrücklich abgelehnt.
+   Produktionsanker ausdrücklich abgelehnt. Vorhandene Tokens bestätigt er nie:
+   `pnpm verify:chain` prüft sie auch ohne `TIMESTAMP_AUTHORITY_URL`
+   kryptografisch.
 
 ## Monitoring
 
@@ -144,16 +151,17 @@ Deshalb gilt für TaxTronik:
   **nicht**, dass vorhandene elektronische Aufzeichnungen automatisch
   unzulässig oder wertlos wären.
   Der Operator sollte den TSA-Anschluss prüfen. Fehlgeschlagene neue
-  Versiegelungsversuche hinterlassen keine Seal-Zeile und werden im nächsten
-  `evidence-seal`-Lauf erneut versucht. Bereits vorhandene ältere Seal-Zeilen
+  Versiegelungsversuche hinterlassen keine Seal-Zeile; der Lauf endet als
+  Fehler, wird automatisch wiederholt und holt den Tag sonst im nächsten
+  `evidence-seal`-Lauf nach. Bereits vorhandene ältere Seal-Zeilen
   mit `tsa_response_blob IS NULL` gelten für den Backfill dagegen als belegt
   und werden derzeit **nicht automatisch nachgestempelt**; dafür fehlt noch ein
   kontrollierter, mit der Insert-only-Historie vereinbarer Reparaturpfad. Einen
   dedizierten manuellen Re-Seal-Trigger gibt es ebenfalls nicht. Manuell
-  anstoßbar sind: die Audit-Archiv-Rotation unter `/staff/admin/archive` und
-  die Chain-Verifikation über den „Jetzt prüfen"-Button unter
+  anstoßbar ist die Chain-Verifikation über den „Jetzt prüfen"-Button unter
   `/staff/admin/audit` (läuft als Hintergrund-Job, Ergebnis wird
-  persistiert angezeigt).
+  persistiert angezeigt). Die Audit-Archiv-Rotation läuft nur nach Zeitplan;
+  `/staff/admin/archive` zeigt ihren Stand.
 
 ## PoA-Bestätigungsprozess und eIDAS-Einordnung
 

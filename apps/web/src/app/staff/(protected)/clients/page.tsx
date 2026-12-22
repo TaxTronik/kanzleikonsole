@@ -12,6 +12,8 @@ import { computeOnboardingStatus, type OnboardingStatus } from '@/server/onboard
 import { RecentClients } from '@/components/recent-clients';
 import { SavedViews } from '@/components/saved-views';
 import { QuickRequestDialog } from '@/components/quick-request-dialog';
+import { FilterForm } from '@/components/filter-form';
+import { countsBy, idsOf } from '@/server/db/counts-by';
 import { createQuickRequestAction } from '@/app/staff/(protected)/clients/[id]/requests/actions';
 import { readRequestCreationOptionsTx } from '@/server/request-creation-options';
 import {
@@ -39,7 +41,7 @@ export default async function ClientsPage({
   const { sort, dir, kind, mine } = sp;
   const requestedPage = parseListPage(params.page);
 
-  const { clients, totalCount, page, requestCreationOptions } = await withTenantContext(
+  const { clients, counts, totalCount, page, requestCreationOptions } = await withTenantContext(
     { tenantId, actorId: staffId, actorType: 'STAFF' },
     async (tx) => {
       // Zugriffsmodell (vertraulich-Flag / RESTRICTED): gesperrte Mandanten
@@ -63,21 +65,30 @@ export default async function ClientsPage({
           onboardingCompletedAt: true,
           priority: true,
           createdAt: true,
-          _count: {
-            select: {
-              // Wie Cockpit und CSV-Export: Papierkorb (soft-gelöscht) zählt nicht mit.
-              documents: { where: { deletedAt: null } },
-              contacts: { where: { active: true } },
-              gwgChecks: true,
-              gwgInvites: true,
-              poas: true,
-              requests: true,
-            },
-          },
         },
       });
+      // Zähler nur für die Zeilen dieser Seite (countsBy).
+      const seite = { clientId: { in: idsOf(clients) } };
+      const _count = { _all: true } as const;
+      const [documents, contacts, gwgChecks, gwgInvites, poas, requests] = await Promise.all([
+        // Wie Cockpit und CSV-Export: Papierkorb (soft-gelöscht) zählt nicht mit.
+        tx.document.groupBy({ by: ['clientId'], where: { ...seite, deletedAt: null }, _count }),
+        tx.clientContact.groupBy({ by: ['clientId'], where: { ...seite, active: true }, _count }),
+        tx.gwgCheck.groupBy({ by: ['clientId'], where: seite, _count }),
+        tx.gwgOnboardingInvite.groupBy({ by: ['clientId'], where: seite, _count }),
+        tx.powerOfAttorney.groupBy({ by: ['clientId'], where: seite, _count }),
+        tx.request.groupBy({ by: ['clientId'], where: seite, _count }),
+      ]);
       return {
         clients,
+        counts: {
+          documents: countsBy(documents, 'clientId'),
+          contacts: countsBy(contacts, 'clientId'),
+          gwgChecks: countsBy(gwgChecks, 'clientId'),
+          gwgInvites: countsBy(gwgInvites, 'clientId'),
+          poas: countsBy(poas, 'clientId'),
+          requests: countsBy(requests, 'clientId'),
+        },
         page,
         totalCount,
         requestCreationOptions: await readRequestCreationOptionsTx(tx),
@@ -155,7 +166,11 @@ export default async function ClientsPage({
       </div>
 
       {/* Filter */}
-      <form action="/staff/clients" method="get" className="card p-4 mb-4 space-y-3">
+      <FilterForm
+        werte={{ q: sp.q, status: sp.status, kind, onboarding: sp.onboarding, sort, dir, mine }}
+        action="/staff/clients"
+        className="card p-4 mb-4 space-y-3"
+      >
         <div className="flex gap-3 items-end flex-wrap">
           <div className="flex-1 min-w-[240px] relative">
             <Search
@@ -244,7 +259,7 @@ export default async function ClientsPage({
             </button>
           </div>
         </div>
-      </form>
+      </FilterForm>
 
       {clients.length === 0 ? (
         <div className="card p-12 text-center">
@@ -323,11 +338,11 @@ export default async function ClientsPage({
                       const ob: OnboardingStatus = computeOnboardingStatus({
                         allowActive: client.allowActive,
                         onboardingCompletedAt: client.onboardingCompletedAt,
-                        contactsActive: client._count.contacts,
-                        gwgChecks: client._count.gwgChecks,
-                        gwgInvites: client._count.gwgInvites,
-                        poas: client._count.poas,
-                        requests: client._count.requests,
+                        contactsActive: counts.contacts(client.id),
+                        gwgChecks: counts.gwgChecks(client.id),
+                        gwgInvites: counts.gwgInvites(client.id),
+                        poas: counts.poas(client.id),
+                        requests: counts.requests(client.id),
                       });
                       if (ob === 'COMPLETE') {
                         return <span className="badge-green">Abgeschlossen</span>;
@@ -354,7 +369,7 @@ export default async function ClientsPage({
                       );
                     })()}
                   </td>
-                  <td className="px-6 py-3 text-secondary">{client._count.documents}</td>
+                  <td className="px-6 py-3 text-secondary">{counts.documents(client.id)}</td>
                 </tr>
               ))}
             </tbody>

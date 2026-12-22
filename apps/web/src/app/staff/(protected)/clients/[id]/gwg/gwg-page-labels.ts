@@ -1,13 +1,4 @@
 import { CLIENT_KIND_LABELS, GWG_CHECK_STATUS_LABELS } from '@/lib/domain-labels';
-export const idTypeLabels: Record<string, string> = {
-  PERSONALAUSWEIS: 'Personalausweis',
-  REISEPASS: 'Reisepass',
-  HANDELSREGISTERAUSZUG: 'Handelsregisterauszug',
-  GESELLSCHAFTSVERTRAG: 'Gesellschaftsvertrag',
-  VOLLMACHT: 'Vollmacht',
-  TRANSPARENZREGISTER_AUSZUG: 'Transparenzregister-Auszug',
-  SONSTIGES: 'Sonstiges',
-};
 
 export const changeScopeLabels: Record<string, string> = {
   LEGACY_UNKNOWN: 'Historische Prüfung (Anlass unbekannt)',

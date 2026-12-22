@@ -100,7 +100,7 @@ BEGIN
         RAISE EXCEPTION 'Portal-Kontakt trifft keine Kanzleientscheidung';
       END IF;
       IF NEW.message_id IS NOT NULL AND OLD.message_id IS NULL THEN
-        IF NEW.scan_status <> 'CLEAN' OR NEW.storage_version_id IS NULL THEN
+        IF NEW.scan_status <> 'CLEAN' THEN
           RAISE EXCEPTION 'Nur sauber abgeschlossene Anhänge dürfen abgesendet werden';
         END IF;
         SELECT * INTO message_row

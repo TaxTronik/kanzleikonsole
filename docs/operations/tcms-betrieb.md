@@ -41,7 +41,7 @@ anderen Modi kennt Compose die TCMS-Dienste gar nicht.
 | `tcms-db`       | `postgres:18-alpine` (Digest wie die Hauptdatenbank)      | `tcms-backend`                  | Datenbank `tcms`, Volume `tcms-db-data`, Superuser `tcms`                  |
 | `tcms-migrate`  | `${TAXTRONIK_IMAGE_PREFIX}/tcms-migrate:<TCMS-Version>@…` | `tcms-backend`                  | kurzlebig: Rollen-Bootstrap, Migrationen, Prüfung der Laufzeitrolle        |
 | `tcms-api`      | `${TAXTRONIK_IMAGE_PREFIX}/tcms-api:<TCMS-Version>@…`     | `tcms-backend`, `tcms-frontend` | Dienst auf Port 3200 (nur intern), Healthcheck `node /app/healthcheck.mjs` |
-| `app`, `worker` | unverändert                                               | `default`, `tcms-frontend`      | sprechen `http://tcms-api:3200` an                                         |
+| `app`, `worker` | unverändert                                               | wie bisher und `tcms-frontend`  | sprechen `http://tcms-api:3200` an                                         |
 
 Beide TCMS-Netze sind `internal: true` (`taxtronik-tcms-backend`,
 `taxtronik-tcms-frontend`): kein Weg ins Internet, keine veröffentlichten
@@ -204,6 +204,13 @@ Release-Stands.
 Dienst-Token (32–512 Zeichen, kein Platzhalter), erzeugt bei Bedarf das eigene
 Schlüsselpaar und gibt nur den öffentlichen Eintrag `kid=<SPKI>` aus, den die
 Betreiber des externen Tax-CMS an ihre `TCMS_ACTOR_PUBLIC_KEYS` anhängen.
+Ein neues Paar entsteht nur hier und im Initialsetup, nie bei `deploy` oder
+`update`: Fehlt der private Schlüssel oder seine Kennung (`kid`), brechen beide
+ab, bevor sie etwas ändern, und nennen den Wert. Dann die `.env` aus der
+Sicherung ergänzen; nur wenn der Schlüssel verloren ist, `setup external`
+ausführen und den neuen Eintrag beim externen Tax-CMS hinterlegen. Ersetzt
+`setup` dabei einen gültigen Schlüssel ohne Kennung, nennt es den öffentlichen
+Schlüssel, der nicht mehr gilt.
 TaxTronik startet und aktualisiert dort nichts. Der Wechsel von `managed` zu
 `external` geht nur über `disable`; beim Wechsel von `external` zu `managed`
 erzeugt `setup` ein neues Dienst-Token, statt das des externen Betreibers
@@ -231,6 +238,9 @@ werden bei `deploy`/`update` als `disabled` festgeschrieben und nie gefragt.
   `OK` mit dem frühesten Abschluss. Geprüft werden nur Vorhandensein, Format und
   Anzahl der Einträge, nie ein Wert. `tcms status` nennt zusätzlich die
   Kennungen (`csk:…`), welcher Eintrag signiert, und den Rotationsstand.
+- `managed`, Datenbank: fehlt, leer trotz früherer Sicherungen, ohne
+  Migrationsstand oder nicht lesbar → `FEHLT`; Reste einer Wiederherstellung →
+  `WARN` (Abschnitt 7),
 - `external`: HTTPS-URL, Token- und Schlüsselformat sowie `GET /v1/health` mit
   Token. Das Token geht nur über stdin an `curl --config -`, nie als Argument.
 
@@ -347,10 +357,19 @@ install|remove|status`. 01:30 Host-Zeit, also nach dem Hauptdump; das
 - **Aufbewahrung:** im Bucket wie der Hauptdump 90 Tage (Lifecycle
   `expire-backups-90d`, gilt für alle Präfixe); lokal hält der Zeitplan in
   `backups/tcms-zeitplan/` die neuesten `TCMS_BACKUP_KEEP` Sicherungen
-  (Standard 14, 1–365) und löscht ältere Paare aus Dump und `.sha256` – erst
-  nach einem erfolgreichen Lauf samt Upload und nur in diesem Verzeichnis.
-  Manuelle, Update- und Vor-Migrations-Dumps unter `backups/` rotiert
+  (Standard 14, 1–365) und löscht ältere Paare aus Dump und `.sha256` – nur in
+  diesem Verzeichnis, auch wenn Dump oder Upload scheitern: So schafft ein Lauf
+  auf voller Platte Platz für den nächsten. Der Dump des laufenden Laufs bleibt
+  immer. Manuelle, Update- und Vor-Migrations-Dumps unter `backups/` rotiert
   TaxTronik nicht.
+- **Upload scheitert:** Der Dump entsteht vor jedem Zugriff auf den Bucket und
+  bleibt lokal. Der Lauf prüft den Object Store, versucht den Upload einmal
+  erneut und endet sonst mit Fehler und ohne Stempel; rotiert wird trotzdem,
+  damit die Platte nicht vollläuft. Eine leere Datei
+  `<dump>.nur-lokal` kennzeichnet Dumps, die noch nicht im Bucket sind; `doctor`
+  zählt sie (`WARN TCMS_BACKUP_UPLOAD`). Der nächste erfolgreiche Lauf mit
+  demselben Zielverzeichnis lädt sie nach. Löscht die Rotation einen solchen
+  Dump, steht „war nicht im Bucket“ im Protokoll.
 - **Überwachung:** Nach jedem erfolgreichen TCMS-Dump samt Upload (jeder
   Anlass außer `backup-full`) hält `.taxtronik.tcms-backup-stamp` (Modus
   `0600`, nur Zeitpunkt und Dateiname) die Sicherung fest. `./taxtronik doctor`
@@ -360,20 +379,78 @@ install|remove|status`. 01:30 Host-Zeit, also nach dem Hauptdump; das
   `backup-full` stoppt `tcms-api` zusammen mit App, Worker und n8n und legt den
   Dump in das verschlüsselte Archiv. Ohne verwaltetes Tax-CMS ändert sich an den
   Backups nichts.
+- **Full-Backup:** Bei offenem Restore oder leerer, fehlender oder unlesbarer
+  TCMS-Datenbank verweigert `backup-full`, bevor es Dienste stoppt. Den Stempel
+  nimmt es in das Archiv auf, damit `deploy` auf einem neuen Host nicht leer
+  beginnt. Fehlt er am Host (Zeitplan aus, Bucket nie erreicht), entsteht er im
+  Archiv aus dem TCMS-Dump; weggelassen wird er nur, wenn die Datenbank leer ist
+  und die Sicherung, die er nennt, nachweislich keine Tabelle enthält. Wird
+  `tcms-api` danach nicht gesund, startet die Konsole trotzdem; der Lauf endet
+  mit Fehler und nennt den Befehl zum Nachholen.
 
-Wiederherstellung: `./taxtronik tcms restore --file <dump> --confirm-overwrite
-RESTORE_TCMS_DATABASE` mit festem Ablauf (Rollen und Passwörter aus `.env`,
-dann Daten, dann Migrationsschritt); Details im
+### Wiederherstellung
+
+```bash
+./taxtronik tcms restore --file <dump> --confirm-overwrite RESTORE_TCMS_DATABASE
+```
+
+Der Dump wird in eine **neue** Datenbank `tcms_restore_neu` eingespielt, dort
+migriert und geprüft. Erst dann benennt die CLI beide Datenbanken in einer
+Transaktion um und startet `tcms-api`. Die einzelnen Schritte stehen im
 [Disaster-Recovery-Runbook](disaster-recovery.md#schritt-37-tax-cms-datenbank-verwaltet).
+
+- **Abbruch vor dem Tausch** (Fehler, Strg-C, `kill`, Verbindungsabbruch): Die
+  bisherige Datenbank ist unverändert, `tcms-api` ist gestoppt. Die Meldung
+  nennt beide Wege: Restore wiederholen oder mit dem bisherigen Stand
+  weiterarbeiten
+  (`./taxtronik compose --profile tcms up -d --no-deps tcms-api`).
+- **Nach dem Tausch** gilt der neue Stand. Wird nur `tcms-api` nicht gesund,
+  bleibt die bisherige Datenbank als `tcms_vor_restore_<Zeit>` in `tcms-db` und
+  der Dump davon unter `backups/tcms-pre-restore/`; die Meldung nennt den
+  Befehl zurück. Sobald `tcms-api` gesund ist, löscht die CLI die bisherige
+  Datenbank.
+- **Kein gültiger Stand:** Fehlt die Datenbank `tcms`, ist sie leer, ohne
+  Migrationsstand oder beschädigt, legt der Restore vor dem Einspielen den
+  Merker `.taxtronik.tcms-restore` an und entfernt ihn nach dem Tausch.
+  Solange er steht, verweigern `deploy`, `update`, Rollback, Rotationen, jede
+  TCMS-Sicherung und jeder Start von `tcms-api` oder `tcms-migrate` und nennen
+  den Restore als nächsten Schritt. App und Worker laufen weiter;
+  `tcms status` und `doctor` zeigen den Zustand. Den Merker nicht löschen,
+  sondern den Restore wiederholen, auch mit einem anderen Dump.
+- **Beschädigte Datenbank:** Lässt sich der bisherige Stand nachweislich nicht
+  lesen, hindert das die Wiederherstellung nicht. Er bleibt als
+  `tcms_ungesichert_<Zeit>` in `tcms-db`, bis er von Hand gelöscht wird
+  (`doctor` nennt Namen und Befehl). Ist er lesbar und nur die
+  Sicherungsablage voll oder nicht beschreibbar, bricht der Restore ab, ebenso
+  wenn der Datenbankserver nicht antwortet oder nicht schreiben kann.
+- **Speicherplatz:** Bis zum Tausch liegen beide Datenbanken im Volume von
+  `tcms-db`, dazu ein Dump des bisherigen Stands in der Sicherungsablage.
+  Reicht der Platz nicht, bricht der Restore vor dem Tausch ab.
+- **Gleichzeitig:** Während ein Restore läuft, verweigern ein zweiter Restore,
+  `deploy`, `update` und jeder Start von `tcms-api`; die Sicherung des noch
+  aktiven Stands bleibt möglich.
+
+### Erster Start
+
+Eine leere TCMS-Datenbank gilt nur dann als erster Start, wenn es weder den
+Sicherungsstempel `.taxtronik.tcms-backup-stamp` noch einen Dump
+`tcms-db-*.dump` in `backups/`, `backups/tcms-zeitplan/` oder
+`backups/tcms-pre-restore/` gibt (nachweislich leere Dumps zählen nicht).
+Sonst fehlen Daten: `deploy`, `update` und die Sicherung brechen ab und
+verweisen auf den Restore.
+
+Für einen bewussten Neubeginn mit leerer Datenbank den Stempel, diese Dumps und
+gegebenenfalls den Merker `.taxtronik.tcms-restore` an einen anderen Ort
+verschieben (nicht löschen), dann `./taxtronik deploy`.
 
 **Geheimnisse und Code-Schlüssel.** Alle TCMS-Geheimnisse (Datenbankpasswörter,
 Tokens, privater Akteursschlüssel, `TCMS_CODE_SCHLUESSEL`) stehen nur in der
 `.env` (`0600`). Die TCMS-Dumps (`backup`, Update-Pflichtbackup,
 `tcms backup`, vor einer Migration) enthalten keines davon; vom Code-Schlüssel
 liegen in der Datenbank nur der HMAC der offenen Codes und die abgeleitete
-Kennung `codeSchluesselId`. `backup-full` legt die `.env` und, solange eine
-Code-Schlüssel-Rotation läuft, `.taxtronik.tcms-code-key-rotation` in das
-age-verschlüsselte Archiv. Darüber hinaus gehört die `.env` wie jede
+Kennung `codeSchluesselId`. `backup-full` legt die `.env` und den Zustand
+laufender Rotationen (`.taxtronik.tcms-code-key-rotation`,
+`.taxtronik.tcms-rotation`) in das age-verschlüsselte Archiv. Darüber hinaus gehört die `.env` wie jede
 Konfiguration in den Tresor außerhalb von TaxTronik
 ([Disaster-Recovery](disaster-recovery.md)).
 
@@ -408,34 +485,45 @@ gewollt.
 
 ## 9. Fehlerbilder
 
-| Meldung                                                                                                  | Ursache und Abhilfe                                                                                                                                                                                                                                                                                |
-| -------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `TCMS_… fehlt - ./taxtronik tcms setup` (bei jedem Compose-Aufruf)                                       | `managed` ohne vollständige Konfiguration: `./taxtronik tcms setup` ausführen oder `./taxtronik tcms disable`.                                                                                                                                                                                     |
-| `TCMS_DEPLOYMENT muss managed, external oder disabled sein`                                              | Tippfehler in `.env`; Wert korrigieren.                                                                                                                                                                                                                                                            |
-| `TCMS_CODE_SCHLUESSEL: … Der vorhandene Wert wird nicht ersetzt`                                         | Code-Schlüssel ungültig oder gleich einem Token/Passwort. Von Hand korrigieren oder bewusst leeren und `./taxtronik tcms setup managed` ausführen (neuer Schlüssel: offene Codes laufen ab, Abschnitt 4).                                                                                          |
-| `tcms-migrate fehlgeschlagen` beim ersten Rollout von TCMS s8                                            | Meist der CHECK der Migration `nachricht_abgerufen` bei Altbestand (Abschnitt 3, erster Rollout). `tcms-api` läuft auf dem bisherigen Stand weiter; Zeilen nur lesend zählen und an die TCMS-Betreuung geben.                                                                                      |
-| `Registry-Compose verweigert: … verankert kein TCMS-Release`                                             | Der installierte Release gibt keine TCMS-Images frei. Auf einen Release mit TCMS aktualisieren oder `tcms disable`.                                                                                                                                                                                |
-| `Registry-Compose verweigert: TCMS-Images … weichen … ab`                                                | `.env` oder Prozessumgebung nennt andere Digests als der signierte Stand. Nicht von Hand ändern; deploy/update/rollback nutzen.                                                                                                                                                                    |
-| `TCMS-Compose-Datei fehlt im Checkout`                                                                   | `managed` in einem Checkout ohne TCMS-Unterstützung (älterer Release): vorher `./taxtronik tcms disable`.                                                                                                                                                                                          |
-| `Eine Rotation (…) ist nicht abgeschlossen`                                                              | Denselben `rotate-…`-Befehl erneut ausführen; er setzt an der gespeicherten Phase fort.                                                                                                                                                                                                            |
-| `Code-Schluessel-Rotation: Abschluss fruehestens …`                                                      | Die 7 Tage seit dem Neustart mit `NEU,ALT` sind nicht um. Zum genannten Zeitpunkt `rotate-code-key --finish` wiederholen; nur bewusst vorzeitig mit `--force --confirm-expiry OFFENE_CODES_LAUFEN_AB` (offene Codes laufen ab).                                                                    |
-| `Code-Schluessel-Rotation laeuft seit …`                                                                 | Ein Start ist schon veröffentlicht; erst `--finish`, dann neu starten.                                                                                                                                                                                                                             |
-| `… muss vor einer Rotation genau das aktuelle … enthalten`                                               | Liste enthält Fremdeinträge; mit `tcms status` prüfen und die Liste auf den aktuellen Eintrag zurückführen.                                                                                                                                                                                        |
-| doctor: `haengt im TCMS-Backend-Netz`                                                                    | App/Worker wurden außerhalb der CLI mit falschem Netz gestartet; `./taxtronik tcms setup managed` erzeugt sie neu.                                                                                                                                                                                 |
-| doctor: `TCMS_HEALTH … nicht erreichbar` (external)                                                      | URL, TLS-Kette oder Token prüfen; das externe Tax-CMS muss das Token in seiner Liste führen.                                                                                                                                                                                                       |
-| `TCMS-Backup vor der Migration fehlgeschlagen; tcms-migrate laeuft nicht`                                | Backup-Verzeichnis/S3 prüfen (`./taxtronik tcms backup`); ohne Backup wird nicht migriert.                                                                                                                                                                                                         |
-| doctor: `WARN TCMS_BACKUP … aelter als 26 h` bzw. `keine erfolgreiche TCMS-Sicherung erfasst`            | Der tägliche Lauf fehlt oder scheitert: `backups/tcms-zeitplan/zeitplan.log` lesen, `./taxtronik tcms backup-schedule status` prüfen, einmal `./taxtronik tcms backup` von Hand ausführen.                                                                                                         |
-| doctor: `WARN TCMS_BACKUP_ZEITPLAN fehlt oder veraltet` bzw. `crontab fehlt`                             | `./taxtronik tcms backup-schedule install` (nach einem Umzug des Checkouts ebenso); ohne cron auf dem Host selbst planen und `TCMS_BACKUP_SCHEDULE=off` setzen.                                                                                                                                    |
-| `TCMS_BACKUP_KEEP muss eine Ganzzahl von 1 bis 365 sein`                                                 | Wert in `.env` korrigieren; der Zeitplan-Lauf sichert vorher nicht.                                                                                                                                                                                                                                |
-| `SHA-256 des Dumps stimmt nicht …` (restore)                                                             | Dump beschädigt oder falsche Prüfsummendatei; anderen Dump wählen.                                                                                                                                                                                                                                 |
-| `pg_restore fehlgeschlagen; tcms-api bleibt gestoppt`                                                    | Der bisherige Stand liegt unter `backups/tcms-pre-restore/`; mit diesem Dump erneut `tcms restore` ausführen.                                                                                                                                                                                      |
-| Worker-Log `tcms-nachrichten: Abruf gescheitert` (`fehler`, `status`, `grund`)                           | Dienst nicht erreichbar, Token/Schlüssel falsch (401) oder Antwort außerhalb des Vertrags. Der nächste Lauf (1 min) versucht es erneut; `tcmsRequestId` im Log des Dienstes nachsehen.                                                                                                             |
-| Worker-Log `Zustellung nicht gemeldet, nächster Lauf`                                                    | Die Mitteilung ist angenommen bzw. gescheitert, die Meldung kam nicht an. Kein Handlungsbedarf: Der nächste Lauf meldet, ohne erneut zuzustellen.                                                                                                                                                  |
-| Worker-Log `Versand nicht angenommen` (`grund`, `auftrag`)                                               | Der Versandauftrag einer Mitteilung endete ohne Annahme durch den Mailserver (z. B. `FAILED`, `UNKNOWN`, `SKIPPED`). Das Tax-CMS zeigt „unzustellbar“; die Kanzlei adressiert neu. Bei `FAILED`/`UNKNOWN` den Mailversand der Kanzlei prüfen (Hinweis „E-Mail nicht versendet“ am Vorgang).        |
-| Worker-Log `Mitteilung nicht zugestellt` (`grund`) und Hinweis „Mitteilung des Tax-CMS nicht zugestellt“ | Empfänger in TaxTronik nicht bestätigt (z. B. `KONTAKT_UNBESTAETIGT`: Kontakt hat sich nie im Portal angemeldet). Kontaktdaten korrigieren; nach 7 Tagen wird die Mitteilung als unzustellbar abgeschlossen und dem Tax-CMS so gemeldet (die Kanzlei sieht es an der Freigabe und adressiert neu). |
-| Worker-Log `Mitteilung im Tax-CMS bereits abgeschlossen` (`meldung`, `status` 409)                       | Das Tax-CMS kannte die Mitteilung schon als zugestellt bzw. unzustellbar (z. B. Meldung eines früheren Laufs). Gilt als erledigt; kein Handlungsbedarf. Häufen sich die Einträge, `tcmsRequestId` im Log des Dienstes prüfen.                                                                      |
-| Worker-Log `voller Abruf ohne Einplanung`                                                                | 50 zurückgestellte oder noch nicht versendete Mitteilungen belegen den Postausgang (älteste zuerst); neue kommen erst nach Korrektur, Versand oder nach 7 Tagen dran. Empfänger der Hinweise korrigieren bzw. den Mailversand prüfen.                                                              |
-| Worker-Log `Lease verloren, Lauf beendet`                                                                | Ein Lauf dauerte länger als der Lease (2 min, je Mitteilung verlängert) – meist ein sehr langsamer Dienst. Der nächste Lauf setzt fort; Doppelte schließt die Zustellzeile aus.                                                                                                                    |
+| Meldung                                                                                                             | Ursache und Abhilfe                                                                                                                                                                                                                                                                                |
+| ------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `TCMS_… fehlt - ./taxtronik tcms setup` (bei jedem Compose-Aufruf)                                                  | `managed` ohne vollständige Konfiguration: `./taxtronik tcms setup` ausführen oder `./taxtronik tcms disable`.                                                                                                                                                                                     |
+| `TCMS_DEPLOYMENT muss managed, external oder disabled sein`                                                         | Tippfehler in `.env`; Wert korrigieren.                                                                                                                                                                                                                                                            |
+| `TCMS_CODE_SCHLUESSEL: … Der vorhandene Wert wird nicht ersetzt`                                                    | Code-Schlüssel ungültig oder gleich einem Token/Passwort. Von Hand korrigieren oder bewusst leeren und `./taxtronik tcms setup managed` ausführen (neuer Schlüssel: offene Codes laufen ab, Abschnitt 4).                                                                                          |
+| `tcms-migrate fehlgeschlagen` beim ersten Rollout von TCMS s8                                                       | Meist der CHECK der Migration `nachricht_abgerufen` bei Altbestand (Abschnitt 3, erster Rollout). `tcms-api` läuft auf dem bisherigen Stand weiter; Zeilen nur lesend zählen und an die TCMS-Betreuung geben.                                                                                      |
+| `Registry-Compose verweigert: … verankert kein TCMS-Release`                                                        | Der installierte Release gibt keine TCMS-Images frei. Auf einen Release mit TCMS aktualisieren oder `tcms disable`.                                                                                                                                                                                |
+| `Registry-Compose verweigert: TCMS-Images … weichen … ab`                                                           | `.env` oder Prozessumgebung nennt andere Digests als der signierte Stand. Nicht von Hand ändern; deploy/update/rollback nutzen.                                                                                                                                                                    |
+| `TCMS-Compose-Datei fehlt im Checkout`                                                                              | `managed` in einem Checkout ohne TCMS-Unterstützung (älterer Release): vorher `./taxtronik tcms disable`.                                                                                                                                                                                          |
+| `Eine Rotation (…) ist nicht abgeschlossen`                                                                         | Denselben `rotate-…`-Befehl erneut ausführen; er setzt an der gespeicherten Phase fort.                                                                                                                                                                                                            |
+| `Code-Schluessel-Rotation: Abschluss fruehestens …`                                                                 | Die 7 Tage seit dem Neustart mit `NEU,ALT` sind nicht um. Zum genannten Zeitpunkt `rotate-code-key --finish` wiederholen; nur bewusst vorzeitig mit `--force --confirm-expiry OFFENE_CODES_LAUFEN_AB` (offene Codes laufen ab).                                                                    |
+| `Code-Schluessel-Rotation laeuft seit …`                                                                            | Ein Start ist schon veröffentlicht; erst `--finish`, dann neu starten.                                                                                                                                                                                                                             |
+| `… muss vor einer Rotation genau das aktuelle … enthalten`                                                          | Liste enthält Fremdeinträge; mit `tcms status` prüfen und die Liste auf den aktuellen Eintrag zurückführen.                                                                                                                                                                                        |
+| doctor: `haengt im TCMS-Backend-Netz`                                                                               | App/Worker wurden außerhalb der CLI mit falschem Netz gestartet; `./taxtronik tcms setup managed` erzeugt sie neu.                                                                                                                                                                                 |
+| doctor: `TCMS_HEALTH … nicht erreichbar` (external)                                                                 | URL, TLS-Kette oder Token prüfen; das externe Tax-CMS muss das Token in seiner Liste führen.                                                                                                                                                                                                       |
+| _Einstellungen → Integrationen_: „Tax-CMS“ nicht erreichbar                                                         | Dieselbe Prüfung wie `services.tcms` in `/api/health/detail` (Dienst-Token, `GET /v1/health`): Container bzw. URL und Token prüfen. App und Worker laufen weiter; `/api/health` meldet den Ausfall nicht.                                                                                          |
+| App-Log `tcms-abruf: Ablage nicht lesbar`; Anlagen antworten mit 503                                                | Der Objektspeicher der kanzleikonsole ist gestört, nicht das Tax-CMS: Object Store prüfen. An den Verweisen ändert sich nichts.                                                                                                                                                                    |
+| `TCMS-Backup vor der Migration fehlgeschlagen; tcms-migrate laeuft nicht`                                           | Backup-Verzeichnis/S3 prüfen (`./taxtronik tcms backup`); ohne Backup wird nicht migriert.                                                                                                                                                                                                         |
+| doctor: `WARN TCMS_BACKUP … aelter als 26 h` bzw. `keine erfolgreiche TCMS-Sicherung erfasst`                       | Der tägliche Lauf fehlt oder scheitert: `backups/tcms-zeitplan/zeitplan.log` lesen, `./taxtronik tcms backup-schedule status` prüfen, einmal `./taxtronik tcms backup` von Hand ausführen.                                                                                                         |
+| doctor: `WARN TCMS_BACKUP_ZEITPLAN fehlt oder veraltet` bzw. `crontab fehlt`                                        | `./taxtronik tcms backup-schedule install` (nach einem Umzug des Checkouts ebenso); ohne cron auf dem Host selbst planen und `TCMS_BACKUP_SCHEDULE=off` setzen.                                                                                                                                    |
+| `TCMS_BACKUP_KEEP muss eine Ganzzahl von 1 bis 365 sein`                                                            | Wert in `.env` korrigieren; der Zeitplan-Lauf sichert vorher nicht.                                                                                                                                                                                                                                |
+| `SHA-256 des Dumps stimmt nicht …` (restore)                                                                        | Dump beschädigt oder falsche Prüfsummendatei; anderen Dump wählen.                                                                                                                                                                                                                                 |
+| `Die bisherige TCMS-Datenbank ist unveraendert; tcms-api ist gestoppt` (restore)                                    | Der Restore brach vor dem Tausch ab; die Ursache steht davor. Beheben und wiederholen oder mit dem genannten Befehl auf dem bisherigen Stand weiterarbeiten.                                                                                                                                       |
+| `TCMS-Wiederherstellung nicht abgeschlossen (Merker …)`                                                             | Es gibt keinen gültigen TCMS-Stand. `./taxtronik tcms restore` wiederholen, gegebenenfalls mit einem anderen Dump (Abschnitt 7).                                                                                                                                                                   |
+| `Die TCMS-Datenbank ist leer oder fehlt, aber es gab schon Daten` bzw. `Datenbank tcms fehlt in tcms-db`            | Kein erster Start: Volume verloren oder Datenbank gelöscht. Letzten Dump mit `./taxtronik tcms restore` einspielen; bewusster Neubeginn: Abschnitt 7, Erster Start.                                                                                                                                |
+| `Datenbank tcms ist nicht lesbar`                                                                                   | Zuerst Speicherplatz im Volume von `tcms-db` und `docker logs taxtronik-tcms-db` prüfen: Auf voller Platte lehnt der Server auch eine gesunde Datenbank ab. Nur eine beschädigte Datenbank mit `./taxtronik tcms restore` ersetzen (Abschnitt 7).                                                  |
+| doctor: `FEHLT TCMS_MIGRATE nicht erfolgreich (exited 2)`                                                           | `tcms-api` läuft weiter, migriert wurde nichts. Meist war `tcms-db` nach einem Neustart noch nicht bereit: `./taxtronik compose --profile tcms restart tcms-migrate`. Hilft das nicht (und bei anderen Codes) die Ursache aus `… logs tcms-migrate` beheben, dann `./taxtronik deploy` (sichert).  |
+| `Nach dem Full-Backup laeuft nicht alles wieder`                                                                    | Die Sicherung ist versiegelt und gültig. Je fehlendem Dienst die Ursache beheben und den genannten Befehl ausführen.                                                                                                                                                                               |
+| `Ein TCMS-Restore laeuft bereits` bzw. `laeuft gerade`                                                              | Das Ende des laufenden Restores abwarten, dann erneut ausführen.                                                                                                                                                                                                                                   |
+| `TCMS_ACTOR_PRIVATE_KEY fehlt oder ist ungueltig` bzw. `TCMS_ACTOR_KEY_ID fehlt oder ist ungueltig` (deploy/update) | Das Schlüsselpaar wird nie still ersetzt. Wert aus der Sicherung der `.env` zurücklegen; ist er verloren, den in der Meldung genannten `tcms setup` ausführen (Abschnitt 4).                                                                                                                       |
+| doctor: `WARN TCMS_BACKUP_UPLOAD … nur lokal`                                                                       | Der Bucket war nicht erreichbar. Object Store prüfen, dann `./taxtronik tcms backup`; Dumps des Zeitplans lädt dessen nächster Lauf nach (Abschnitt 7).                                                                                                                                            |
+| doctor: `WARN TCMS_DATENBANK_REST`                                                                                  | Rest eines Restores (`tcms_vor_restore_…`, `tcms_ungesichert_…`, `tcms_restore_neu`). Nach Prüfung mit dem genannten Befehl löschen.                                                                                                                                                               |
+| Worker-Log `tcms-nachrichten: Abruf gescheitert` (`fehler`, `status`, `grund`)                                      | Dienst nicht erreichbar, Token/Schlüssel falsch (401) oder Antwort außerhalb des Vertrags. Der nächste Lauf (1 min) versucht es erneut; `tcmsRequestId` im Log des Dienstes nachsehen.                                                                                                             |
+| Worker-Log `Zustellung nicht gemeldet, nächster Lauf`                                                               | Die Mitteilung ist angenommen bzw. gescheitert, die Meldung kam nicht an. Kein Handlungsbedarf: Der nächste Lauf meldet, ohne erneut zuzustellen.                                                                                                                                                  |
+| Worker-Log `Versand nicht angenommen` (`grund`, `auftrag`)                                                          | Der Versandauftrag einer Mitteilung endete ohne Annahme durch den Mailserver (z. B. `FAILED`, `UNKNOWN`, `SKIPPED`). Das Tax-CMS zeigt „unzustellbar“; die Kanzlei adressiert neu. Bei `FAILED`/`UNKNOWN` den Mailversand der Kanzlei prüfen (Hinweis „E-Mail nicht versendet“ am Vorgang).        |
+| Worker-Log `Mitteilung nicht zugestellt` (`grund`) und Hinweis „Mitteilung des Tax-CMS nicht zugestellt“            | Empfänger in TaxTronik nicht bestätigt (z. B. `KONTAKT_UNBESTAETIGT`: Kontakt hat sich nie im Portal angemeldet). Kontaktdaten korrigieren; nach 7 Tagen wird die Mitteilung als unzustellbar abgeschlossen und dem Tax-CMS so gemeldet (die Kanzlei sieht es an der Freigabe und adressiert neu). |
+| Worker-Log `Mitteilung im Tax-CMS bereits abgeschlossen` (`meldung`, `status` 409)                                  | Das Tax-CMS kannte die Mitteilung schon als zugestellt bzw. unzustellbar (z. B. Meldung eines früheren Laufs). Gilt als erledigt; kein Handlungsbedarf. Häufen sich die Einträge, `tcmsRequestId` im Log des Dienstes prüfen.                                                                      |
+| Worker-Log `voller Abruf ohne Einplanung`                                                                           | 50 zurückgestellte oder noch nicht versendete Mitteilungen belegen den Postausgang (älteste zuerst); neue kommen erst nach Korrektur, Versand oder nach 7 Tagen dran. Empfänger der Hinweise korrigieren bzw. den Mailversand prüfen.                                                              |
+| Worker-Log `Lease verloren, Lauf beendet`                                                                           | Ein Lauf dauerte länger als der Lease (2 min, je Mitteilung verlängert) – meist ein sehr langsamer Dienst. Der nächste Lauf setzt fort; Doppelte schließt die Zustellzeile aus.                                                                                                                    |
 
 ## 10. Zustellung der Mitteilungen (Stufe 4)
 

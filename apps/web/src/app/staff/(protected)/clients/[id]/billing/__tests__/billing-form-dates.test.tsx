@@ -3,6 +3,8 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { renderToString } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
+import { tippe } from '@/components/ui/__tests__/tippen';
+import { betragPflicht } from '@/server/actions/betrag-schema';
 import ClientBillingPage from '../page';
 
 const { createInvoice, push } = vi.hoisted(() => ({ createInvoice: vi.fn(), push: vi.fn() }));
@@ -90,4 +92,32 @@ it('übergibt die vom Bearbeiter geänderten Kalendertage an die Rechnungsanlage
     }),
   );
   expect(push).toHaveBeenCalledWith('/staff/invoices/entwurf');
+});
+
+// Vollprüfung 2026-12-21 (H10): Stundensatz in deutscher Schreibweise.
+it.each<[string, number]>([
+  ['1.500', 1500],
+  ['2.500,00', 2500],
+  ['2500,00', 2500],
+  ['12,50', 12.5],
+])('Stundensatz „%s“ kommt als %s an', async (text, wert) => {
+  createInvoice.mockResolvedValue({ invoiceId: 'entwurf' });
+  render(await ClientBillingPage({ params: Promise.resolve({ id: 'mandant' }) }));
+  const satz = screen.getByLabelText<HTMLInputElement>('Stundensatz');
+  expect(satz.value).toBe('120');
+  tippe(satz, text);
+  expect(satz.value).toBe(text);
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: /Rechnung erstellen/ }));
+  });
+  expect(betragPflicht().parse(createInvoice.mock.calls[0]![0].hourlyRate)).toBe(wert);
+});
+
+it('sendet einen unlesbaren Stundensatz nicht ab', async () => {
+  render(await ClientBillingPage({ params: Promise.resolve({ id: 'mandant' }) }));
+  tippe(screen.getByLabelText('Stundensatz'), '1,234.56');
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: /Rechnung erstellen/ }));
+  });
+  expect(createInvoice).not.toHaveBeenCalled();
 });

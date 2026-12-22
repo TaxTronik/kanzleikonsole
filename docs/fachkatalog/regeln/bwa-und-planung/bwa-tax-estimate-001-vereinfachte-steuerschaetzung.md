@@ -112,6 +112,7 @@ code_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/bwa/[periodId]/tax-estimator-card.tsx
 test_refs:
   - apps/web/src/components/bwa/__tests__/tax-basis.test.tsx
+  - apps/web/src/components/bwa/__tests__/tax-hebesatz.test.tsx
   - apps/e2e/tests/21-bwa-basis-state.spec.ts
   - apps/web/src/server/bwa/__tests__/tax-estimator.test.ts
   - apps/web/src/server/bwa/__tests__/kpis.test.ts
@@ -317,6 +318,8 @@ steuerlichen Vereinfachungen.
 
 Die Regressionsfälle vergleichen beide Modelljahre mit vor- und nachgelagerten
 Jahren, Monats- und Rumpfperioden, einem abweichenden Wirtschaftsjahr und einem
-Mehrjahreszeitraum. Der Browserfall leert den Hebesatz und gibt anschließend
+Mehrjahreszeitraum. Die Karte belegt den Hebesatz nicht vor;
+`tax-hebesatz.test.tsx` prüft, dass sie ohne Eingabe keine Beträge nennt.
+Der Browserfall leert den Hebesatz und gibt anschließend
 411 Prozent ein. Der Rechner blendet die Beträge mit leerem Feld aus und nach
 der Korrektur wieder ein.

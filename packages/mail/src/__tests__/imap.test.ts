@@ -14,6 +14,7 @@ const m = vi.hoisted(() => ({
   parse: vi.fn(),
   connect: vi.fn(),
   uids: [1],
+  search: vi.fn(),
 }));
 vi.mock('@taxtronik/db', () => ({
   withSystemContext: async (_tenant: string, fn: (tx: ReturnType<typeof makeTx>) => unknown) =>
@@ -52,13 +53,15 @@ vi.mock('imapflow', () => ({
     constructor(options: unknown) {
       m.options = options;
     }
+    on = vi.fn();
     connect = m.connect;
     mailboxOpen = m.open;
     download = m.download;
     logout = m.logout;
     close = vi.fn();
-    async *fetch() {
-      for (const uid of m.uids)
+    search = m.search;
+    async *fetch(range: string) {
+      for (const uid of m.uids.filter((candidate) => range.split(',').includes(String(candidate))))
         yield { uid, size: 512, envelope: { subject: '<script>alert(1)</script>' } };
     }
   },
@@ -149,6 +152,7 @@ beforeEach(() => {
   }));
   m.logout.mockResolvedValue(undefined);
   m.connect.mockResolvedValue(undefined);
+  m.search.mockImplementation(async () => m.uids);
   m.scan.mockResolvedValue('CLEAN');
   m.put.mockResolvedValue(undefined);
   m.parse.mockResolvedValue({
@@ -322,13 +326,43 @@ describe('read-only receipt import', () => {
     expect(account.lastUid).toBe(0);
     expect(account.claimedUntil).toBeNull();
   });
-  it('holds corrupt MIME without advancing the cursor or releasing an attachment', async () => {
+  // Ein Parserfehler an der vollständig geladenen Nachricht tritt bei jedem Lauf
+  // gleich auf: Sie wird gesperrt, statt das ganze Postfach anzuhalten.
+  it('MAIL-INBOX-001 blocks corrupt MIME without releasing an attachment and imports the next UID', async () => {
+    m.uids = [1, 2];
     m.parse.mockRejectedValueOnce(new Error('broken MIME'));
     await pollMailbox('tenant', 'mailbox');
-    expect(account.lastUid).toBe(0);
-    expect(m.put).not.toHaveBeenCalled();
-    expect(account.lastError).toBeTruthy();
+    expect(messages.get(1)?.status).toBe('BLOCKED');
+    expect(messages.get(1)?.bodyText).toContain('nicht lesbar');
+    expect(messages.get(2)?.status).toBe('COMPLETE');
+    expect(m.put).toHaveBeenCalledOnce();
+    expect(account.lastUid).toBe(2);
+    expect(account.lastError).toBeNull();
   });
+  it('MAIL-INBOX-001 processes headers in UID order whatever order the server answers in', async () => {
+    m.uids = [3, 1, 2];
+    m.scan.mockResolvedValueOnce('CLEAN').mockResolvedValueOnce('ERROR');
+    m.parse.mockImplementation(async () => ({
+      attachments: [{ filename: 'receipt.pdf', content: Buffer.from('%PDF-1.7\nsynthetic') }],
+    }));
+    m.tx.inboundAttachment.upsert = async ({ create }: { create: FakeRow }) =>
+      (attachment = { id: 'attachment-' + create.messageId, status: 'PENDING', ...create });
+    await pollMailbox('tenant', 'mailbox');
+    // UID 2 scheitert am Scanner: UID 3 darf noch nicht verarbeitet sein.
+    expect([...messages.keys()]).toEqual([1, 2]);
+    expect(account.lastUid).toBe(1);
+  });
+  it('MAIL-INBOX-001 keeps the cursor when the server refuses the search', async () => {
+    m.search.mockResolvedValueOnce(false);
+    await pollMailbox('tenant', 'mailbox');
+    expect(messages.size).toBe(0);
+    expect(account.lastUid).toBe(0);
+    expect(account.lastError).toBeTruthy();
+    await pollMailbox('tenant', 'mailbox');
+    expect(account.lastUid).toBe(1);
+  });
+  // Die Bytes zu einer UID sind unveränderlich. Weichen sie ab, wird der Anhang nie
+  // freigegeben; auch das ist ein dauerhafter Zustand und hält das Postfach nicht an.
   it('rejects changed attachment bytes for an existing immutable receipt', async () => {
     m.scan.mockResolvedValueOnce('ERROR');
     await pollMailbox('tenant', 'mailbox');
@@ -337,7 +371,10 @@ describe('read-only receipt import', () => {
     });
     await pollMailbox('tenant', 'mailbox');
     expect(m.put).not.toHaveBeenCalled();
-    expect(account.lastUid).toBe(0);
+    expect(attachment!.status).toBe('BLOCKED');
+    expect(attachment!.error).toContain('geändert');
+    expect(message!.status).toBe('BLOCKED');
+    expect(account.lastUid).toBe(1);
   });
   it('keeps a download without content retryable and holds the cursor (MAIL-INBOX-001)', async () => {
     m.download.mockResolvedValueOnce({});

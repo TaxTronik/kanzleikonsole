@@ -1,0 +1,163 @@
+// Worker gegen PostgreSQL: Eine Route ändert sich zwischen Planung und Versand.
+// Die Zustellung geht nicht mehr hinaus, das Ereignis bleibt aber sichtbar und
+// lässt sich neu zuordnen; nur eine abgeschaltete Integration beendet es bewusst.
+// Läuft nur mit WORKER_DB_TEST=1 bzw. DB_TESTS=1.
+
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  assertLoopbackDatabases,
+  createTenantFixture,
+  deleteTenantFixtures,
+} from '../../__tests__/app-role-db';
+
+const enabled = process.env['WORKER_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
+if (!enabled && process.env['CI'] === 'true') {
+  throw new Error(
+    'WORKER_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
+  );
+}
+if (enabled) assertLoopbackDatabases('WORKER_DB_TEST');
+
+const h = vi.hoisted(() => {
+  // Außerhalb der Produktion erwartet der Worker die Test-URL als Ziel.
+  process.env['N8N_DELIVERY_MODE'] = 'production';
+  return { fetch: vi.fn() };
+});
+vi.mock('bullmq', () => import('./mocks/bullmq'));
+vi.mock('../../queues', () => ({ connection: {}, queues: {} }));
+vi.mock('../../logger', () => ({
+  log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+}));
+vi.mock('@taxtronik/http-utils', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@taxtronik/http-utils')>()),
+  safeFetch: h.fetch,
+}));
+
+import { prismaOwner } from '@taxtronik/db';
+import { encryptSecret, SECRET_SLOTS, secretSlotContext } from '@taxtronik/crypto';
+import { processors } from './mocks/bullmq';
+import '../n8n-deliver';
+
+const EVENT = 'client.created';
+const URL = 'https://n8n.example.com/webhook/ziel';
+
+(enabled ? describe : describe.skip)('n8n-deliver nach geänderter Route (PostgreSQL)', () => {
+  let tenantId: string;
+  let connectionId: string;
+
+  beforeAll(async () => {
+    tenantId = await createTenantFixture(prismaOwner, 'n8n-deliver');
+    ({ id: connectionId } = await prismaOwner.n8nConnection.create({
+      data: {
+        tenantId,
+        name: 'n8n',
+        routingMode: 'EXPLICIT',
+        signingSecretEncrypted: encryptSecret(
+          's'.repeat(40),
+          secretSlotContext(SECRET_SLOTS.n8nSigningSecret, { tenantId }),
+        ),
+      },
+    }));
+  });
+  beforeEach(async () => {
+    h.fetch.mockReset();
+    h.fetch.mockImplementation(async () => new Response('{}'));
+    await prismaOwner.n8nConnection.update({
+      where: { id: connectionId },
+      data: { enabled: true, routingMode: 'EXPLICIT' },
+    });
+  });
+  afterAll(async () => {
+    if (enabled) await deleteTenantFixtures(prismaOwner, [tenantId]);
+  });
+
+  const route = async (name: string) =>
+    (
+      await prismaOwner.n8nWebhookEndpoint.create({
+        data: {
+          tenantId,
+          connectionId,
+          name: `${name}-${Math.random()}`,
+          productionUrl: URL,
+          subscriptions: { create: { event: EVENT } },
+        },
+      })
+    ).id;
+  /** Ereignis mit einer geplanten Zustellung je Route. */
+  async function geplant(...endpointIds: string[]) {
+    const outbox = await prismaOwner.n8nOutbox.create({
+      data: { tenantId, event: EVENT, payload: {}, status: 'PENDING' },
+    });
+    const deliveryIds: string[] = [];
+    for (const endpointId of endpointIds) {
+      const { id } = await prismaOwner.n8nDelivery.create({
+        data: {
+          tenantId,
+          outboxId: outbox.id,
+          endpointId,
+          connectionIdSnapshot: connectionId,
+          endpointNameSnapshot: 'Route',
+          targetUrl: URL,
+        },
+      });
+      deliveryIds.push(id);
+    }
+    return { outboxId: outbox.id, deliveryIds };
+  }
+  const zustellen = (deliveryId: string) =>
+    processors.get('n8n-deliver')!({
+      data: { deliveryId },
+      attemptsMade: 0,
+      opts: { attempts: 6 },
+    });
+  const stand = async (outboxId: string) => {
+    const { status, deliveries } = await prismaOwner.n8nOutbox.findUniqueOrThrow({
+      where: { id: outboxId },
+      include: { deliveries: { orderBy: { createdAt: 'asc' } } },
+    });
+    return { status, deliveries: deliveries.map((delivery) => delivery.status) };
+  };
+
+  it.each([
+    ['deaktiviert', { enabled: false }],
+    ['mit neuem Ziel', { productionUrl: `${URL}-neu` }],
+  ])('Route %s: nicht gesendet, aber zuordenbar', async (_fall, data) => {
+    const id = await route('a');
+    const { outboxId, deliveryIds } = await geplant(id);
+    await prismaOwner.n8nWebhookEndpoint.update({ where: { id }, data });
+    await zustellen(deliveryIds[0]!);
+    expect(h.fetch).not.toHaveBeenCalled();
+    expect(await stand(outboxId)).toEqual({ status: 'UNROUTED', deliveries: ['SKIPPED'] });
+  });
+
+  it('gelöschte Route: nicht gesendet, aber zuordenbar', async () => {
+    const id = await route('a');
+    const { outboxId, deliveryIds } = await geplant(id);
+    await prismaOwner.n8nWebhookEndpoint.delete({ where: { id } });
+    await zustellen(deliveryIds[0]!);
+    expect(await stand(outboxId)).toEqual({ status: 'UNROUTED', deliveries: ['SKIPPED'] });
+  });
+
+  it('ein beliefertes zweites Ziel lässt das Ereignis teilweise zugestellt', async () => {
+    const [a, b] = [await route('a'), await route('b')];
+    const { outboxId, deliveryIds } = await geplant(a, b);
+    await prismaOwner.n8nWebhookEndpoint.update({ where: { id: a }, data: { enabled: false } });
+    await zustellen(deliveryIds[1]!);
+    await zustellen(deliveryIds[0]!);
+    expect(h.fetch).toHaveBeenCalledOnce();
+    expect(await stand(outboxId)).toEqual({
+      status: 'PARTIAL',
+      deliveries: ['SKIPPED', 'DELIVERED'],
+    });
+  });
+
+  it('abgeschaltete Integration: bewusst beendet', async () => {
+    const { outboxId, deliveryIds } = await geplant(await route('a'));
+    await prismaOwner.n8nConnection.update({
+      where: { id: connectionId },
+      data: { enabled: false, routingMode: 'DISABLED' },
+    });
+    await zustellen(deliveryIds[0]!);
+    expect(await stand(outboxId)).toEqual({ status: 'SKIPPED', deliveries: ['SKIPPED'] });
+  });
+});

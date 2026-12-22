@@ -96,23 +96,48 @@ function notificationCreateData(
   };
 }
 
-async function persistClientContactNotificationIfApplicable(
+type NotificationActorType = 'CLIENT_CONTACT' | 'STAFF' | 'SYSTEM';
+
+/** Akteur der laufenden Transaktion; ohne Kontext (Owner-Verbindung) `null`. */
+async function currentActorType(tx: TxClient): Promise<NotificationActorType | null> {
+  const [actorContext] = await tx.$queryRaw<Array<{ actorType: NotificationActorType | null }>>`
+    SELECT app.current_actor_type() AS "actorType"
+  `;
+  return actorContext?.actorType ?? null;
+}
+
+/**
+ * Upsert über eine write-only DB-Funktion. Fachkatalog:
+ * ACCESS-NOTIFICATION-RECIPIENT-001, ACCESS-TENANT-RLS-001. Portal-Kontakte
+ * dürfen interne Hinweise nicht lesen, Personen der Kanzlei nur ihre eigenen und
+ * die kanzleiweiten. Beide Funktionen prüfen Absender, Ressource und Empfänger
+ * selbst und geben weder Kennung noch Inhalt eines Hinweises zurück.
+ */
+async function persistWriteOnlyNotification(
   tx: TxClient,
+  actorType: 'CLIENT_CONTACT' | 'STAFF',
   input: NotificationUpsertInput,
   title: string,
   body: string | null,
-): Promise<boolean> {
-  const [actorContext] = await tx.$queryRaw<Array<{ actorType: string | null }>>`
-    SELECT app.current_actor_type() AS "actorType"
-  `;
-  if (actorContext?.actorType !== 'CLIENT_CONTACT') return false;
-
-  // Fachkatalog: ACCESS-NOTIFICATION-RECIPIENT-001,
-  // ACCESS-TENANT-RLS-001. Portal-Kontakte dürfen interne Staff-Hinweise
-  // nicht SELECTen. Die DB-Funktion hält den Upsert deshalb write-only und
-  // gibt weder Notification-ID noch Inhalt an den Portal-Kontext zurück.
+): Promise<void> {
+  if (actorType === 'CLIENT_CONTACT') {
+    await tx.$queryRaw`
+      SELECT app.upsert_client_contact_notification(
+        ${input.tenantId}::uuid,
+        ${input.clientId ?? null}::uuid,
+        ${input.staffId ?? null}::uuid,
+        ${input.kind}::public.notification_kind,
+        ${title}::text,
+        ${body}::text,
+        ${input.href ?? null}::text,
+        ${input.resourceType ?? null}::text,
+        ${input.resourceId ?? null}::text
+      )
+    `;
+    return;
+  }
   await tx.$queryRaw`
-    SELECT app.upsert_client_contact_notification(
+    SELECT app.upsert_staff_notification(
       ${input.tenantId}::uuid,
       ${input.clientId ?? null}::uuid,
       ${input.staffId ?? null}::uuid,
@@ -124,13 +149,13 @@ async function persistClientContactNotificationIfApplicable(
       ${input.resourceId ?? null}::text
     )
   `;
-  return true;
 }
 
 /**
  * Shared advisory-lock protected notification upsert. The lock closes the
  * find-first/create race without serializing unrelated notification keys.
- * Callers own the surrounding tenant transaction.
+ * Callers own the surrounding tenant transaction. Portal-Kontakte und Personen
+ * der Kanzlei schreiben über eine DB-Funktion, nur Systemkontexte direkt.
  */
 export async function upsertNotificationTx(
   tx: TxClient,
@@ -138,7 +163,11 @@ export async function upsertNotificationTx(
 ): Promise<void> {
   const title = sanitizeNotificationText(input.title);
   const body = input.body != null ? sanitizeNotificationText(input.body) : null;
-  if (await persistClientContactNotificationIfApplicable(tx, input, title, body)) return;
+  const actorType = await currentActorType(tx);
+  if (actorType === 'CLIENT_CONTACT' || actorType === 'STAFF') {
+    await persistWriteOnlyNotification(tx, actorType, input, title, body);
+    return;
+  }
 
   const where = { ...notificationKeyWhere(input), readAt: null };
 
@@ -202,16 +231,15 @@ function prepareNotifications(inputs: readonly NotificationUpsertInput[]): Prepa
 }
 
 /**
- * Die gebündelten Pfade schreiben direkt in `notification`. Portal-Kontakte
- * dürfen das nicht (write-only DB-Funktion, siehe upsertNotificationTx).
+ * Die gebündelten Pfade schreiben direkt in `notification` und gehören den
+ * Systemjobs. Portal-Kontakte und Personen der Kanzlei dürfen das nicht
+ * (write-only DB-Funktionen, siehe upsertNotificationTx).
  */
 async function assertBatchActor(tx: TxClient): Promise<void> {
-  const [actorContext] = await tx.$queryRaw<Array<{ actorType: string | null }>>`
-    SELECT app.current_actor_type() AS "actorType"
-  `;
-  if (actorContext?.actorType === 'CLIENT_CONTACT') {
+  const actorType = await currentActorType(tx);
+  if (actorType === 'CLIENT_CONTACT' || actorType === 'STAFF') {
     throw new Error(
-      'NOTIFICATION_BATCH_CLIENT_CONTACT: im Portal-Kontext upsertNotificationTx verwenden',
+      `NOTIFICATION_BATCH_ACTOR: im Kontext ${actorType} upsertNotificationTx verwenden`,
     );
   }
 }
@@ -357,7 +385,9 @@ export async function resolveClientContactNotificationsTx(
  * Schließt ungelesene Benachrichtigungen, sobald der zugrunde liegende
  * fachliche Vorgang erledigt wurde. Die Auflösung gehört in dieselbe
  * Transaktion wie der Statuswechsel, damit Aufgabe und Glocke nie auseinander
- * laufen.
+ * laufen. Personen der Kanzlei schließen damit auch die Hinweise der anderen
+ * Beteiligten, ohne sie lesen zu können; die DB-Funktion verlangt dafür den
+ * aktuellen Zugriff auf den Mandanten des Vorgangs.
  */
 export async function resolveNotificationsTx(
   tx: TxClient,
@@ -374,6 +404,26 @@ export async function resolveNotificationsTx(
   ];
   const tenantWide = input.tenantWide === true && Boolean(input.kinds?.length);
   if (matches.length === 0 && !tenantWide) return 0;
+
+  if ((await currentActorType(tx)) === 'STAFF') {
+    if (matches.length === 0) {
+      throw new Error(
+        'NOTIFICATION_TENANT_WIDE_ACTOR: kanzleiweit schließen nur Systemjobs Hinweise',
+      );
+    }
+    const [resolved] = await tx.$queryRaw<Array<{ resolvedCount: number }>>`
+      SELECT app.resolve_staff_notifications(
+        ${input.tenantId}::uuid,
+        ${resources.map((resource) => resource.resourceType)}::text[],
+        ${resources.map((resource) => resource.resourceId)}::text[],
+        ${hrefs}::text[],
+        ${[...(input.kinds ?? [])]}::public.notification_kind[],
+        ${[...(input.staffIds ?? [])]}::uuid[],
+        ${input.resolvedAt ?? new Date()}::timestamptz
+      )::integer AS "resolvedCount"
+    `;
+    return resolved?.resolvedCount ?? 0;
+  }
 
   const result = await tx.notification.updateMany({
     where: {

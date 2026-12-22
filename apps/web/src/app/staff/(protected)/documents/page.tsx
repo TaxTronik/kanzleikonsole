@@ -7,6 +7,7 @@ import { toManagedDoc } from '@/server/documents/managed-docs';
 import { loadScopeDocumentsTx } from '@/server/documents/title-search';
 import { DocumentExplorer, type Entry, type Crumb } from '@/components/document-explorer';
 import { DOCUMENT_SCOPE_LABELS } from '@/lib/domain-labels';
+import { searchTerm } from '@/lib/list-page';
 
 interface Search {
   type?: string;
@@ -30,7 +31,7 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
   const sp = await searchParams;
 
   const deleted = sp.deleted === '1';
-  const q = (sp.q ?? '').trim();
+  const q = searchTerm(sp.q);
   const typeParam = sp.type;
   const clientId = sp.client && /^[0-9a-f-]{36}$/i.test(sp.client) ? sp.client : undefined;
   const folderId = sp.folder && /^[0-9a-f-]{36}$/i.test(sp.folder) ? sp.folder : undefined;

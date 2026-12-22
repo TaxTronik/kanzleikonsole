@@ -17,6 +17,8 @@ import type { StaffCtx } from '@/server/actions/staff-action';
 import { ActionError } from '@/server/actions/action-error';
 import { assertClientAccessTx } from '@/server/auth/rbac';
 import { answerProgressColumns } from '@/server/forms/answer-progress';
+import { frozenFormFields } from '@/server/forms/schema-snapshot';
+import { zuweisungsfehler } from '@/server/forms/zahlen-und-grenzen';
 import { readInstanzNameTx } from '@/server/settings/instanz-name';
 
 /** YEAR-END-CAMPAIGN-001: ausdrückliche Auswahl von maximal 200 Mandaten je Lauf. */
@@ -46,6 +48,12 @@ export async function rolloutCampaignTx(
   campaign: RolloutCampaign,
   clientIds: readonly string[],
 ): Promise<number> {
+  // Der Stand der Kampagne ist eingefroren; eine korrigierte Vorlage erreicht ihn nicht.
+  const mangel = zuweisungsfehler(
+    frozenFormFields(campaign.schemaSnapshot),
+    'Bitte die Vorlage korrigieren und die Kampagne neu anlegen.',
+  );
+  if (mangel) throw new ActionError(mangel);
   const ids = [...new Set(clientIds)];
   const eligible = new Set(
     (

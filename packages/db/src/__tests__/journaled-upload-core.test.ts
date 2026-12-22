@@ -17,8 +17,10 @@ import {
   createDocumentVersion,
   createDocumentWithVersion,
   runJournaledUpload,
+  runJournaledUploads,
   uploadFailureCause,
   type JournaledUploadOptions,
+  type JournaledUploadsOptions,
 } from '../journaled-upload';
 import {
   createStorageIntentJournal,
@@ -325,6 +327,7 @@ describe('createDocumentWithVersion', () => {
         scanStatus: 'CLEAN',
         scanCompletedAt: expect.any(Date),
         pdfPageCount: null,
+        mimeType: 'application/pdf',
         createdById: '22222222-2222-4222-8222-222222222222',
       },
     });
@@ -367,7 +370,8 @@ describe('createDocumentWithVersion', () => {
       {
         documentId: 'document-1',
         versionNo: 2,
-        commit: COMMIT,
+        // DOC-VERSION-IMMUTABILITY-001: Der Typ gehört zu genau dieser Fassung.
+        commit: { ...COMMIT, detectedMime: 'image/png' },
         createdById: '22222222-2222-4222-8222-222222222222',
         versionId: '55555555-5555-4555-8555-555555555555',
       },
@@ -387,8 +391,140 @@ describe('createDocumentWithVersion', () => {
         scanStatus: 'CLEAN',
         scanCompletedAt: expect.any(Date),
         pdfPageCount: null,
+        mimeType: 'image/png',
         createdById: '22222222-2222-4222-8222-222222222222',
       },
     });
   });
+});
+
+describe('runJournaledUploads', () => {
+  type Mehrere = JournaledUploadsOptions<
+    Geprueft,
+    string,
+    string,
+    PreparedStorageWrite,
+    CommittedStorageWrite
+  >;
+
+  function mehrere(ueber: Partial<Mehrere> = {}): Mehrere {
+    return {
+      tenantId: 'tenant-1',
+      source: 'test.uploads',
+      journal: createStorageIntentJournal({
+        owner: speicher.owner,
+        log: speicher.log,
+        put: speicher.put,
+      }),
+      runTx: runTx as unknown as Mehrere['runTx'],
+      check: vi.fn(async (_tx: TxClient, phase: 'pre' | 'post') => {
+        speicher.schritte.push(`check:${phase}`);
+        return { stand: phase };
+      }),
+      items: () => ['v1', 'v2'],
+      readBytes: vi.fn(async (item: string) => {
+        speicher.schritte.push(`read:${item}`);
+        return Buffer.from(item);
+      }),
+      prepare: vi.fn(async ({ bytes, item }: { bytes: Buffer; item: string }) => {
+        speicher.schritte.push(`prepare:${item}`);
+        return speicher.vorbereitet(bytes);
+      }),
+      beforeCommit: vi.fn(async () => {
+        speicher.schritte.push('beforeCommit');
+      }),
+      commitTx: vi.fn(async () => {
+        speicher.schritte.push('commit');
+        return 'fertig';
+      }),
+      ...ueber,
+    };
+  }
+
+  it('prüft und journalisiert jede Datei vor dem ersten PUT und schließt alle gemeinsam ab', async () => {
+    const o = mehrere();
+    await expect(runJournaledUploads(o)).resolves.toBe('fertig');
+
+    expect(speicher.schritte).toEqual([
+      'check:pre',
+      'read:v1',
+      'prepare:v1',
+      'read:v2',
+      'prepare:v2',
+      'journal',
+      'journal',
+      // Nur die zuletzt gelesene Datei bleibt im Speicher.
+      'read:v1',
+      'put',
+      'put',
+      'beforeCommit',
+      'check:post',
+      'commit',
+      'settle',
+      'settle',
+    ]);
+    expect(speicher.put.mock.calls.map(([input]) => input.fileData.toString())).toEqual([
+      'v1',
+      'v2',
+    ]);
+    expect(speicher.zeilen.map((zeile) => zeile.resolution)).toEqual(['REFERENCED', 'REFERENCED']);
+    expect(runTx).toHaveBeenCalledTimes(2);
+  });
+
+  it('hinterlässt nichts, wenn sich eine spätere Datei nicht lesen lässt', async () => {
+    const fehler = await anwendungAbgewiesen(
+      runJournaledUploads(
+        mehrere({
+          readBytes: vi.fn(async (item: string) => {
+            if (item === 'v2') throw new Error('HASH_MISMATCH');
+            return Buffer.from(item);
+          }),
+        }),
+      ),
+      { klasse: JournaledUploadError, meldung: /^HASH_MISMATCH$/ },
+    );
+
+    expect((fehler as JournaledUploadError).phase).toBe('prepare');
+    expect(speicher.zeilen).toEqual([]);
+    expect(speicher.objekte).toEqual([]);
+  });
+
+  it('lässt nach gescheitertem zweitem PUT beide Absichten offen', async () => {
+    speicher.put.mockImplementationOnce(speicher.put.getMockImplementation()!);
+    speicher.put.mockImplementationOnce(async () => {
+      throw new Error('S3 timeout');
+    });
+    const fehler = await anwendungAbgewiesen(runJournaledUploads(mehrere()), {
+      klasse: JournaledUploadError,
+      meldung: /^S3 timeout$/,
+    });
+
+    expect((fehler as JournaledUploadError).phase).toBe('store');
+    expect(speicher.offeneAbsichten()).toEqual([
+      expect.objectContaining({
+        storageVersionId: speicher.objekte[0]!.versionId,
+        failure: 'S3 timeout',
+      }),
+      expect.objectContaining({ storageVersionId: '', failure: 'S3 timeout' }),
+    ]);
+    expect(speicher.schritte).not.toContain('commit');
+  });
+
+  it.each(['beforeCommit', 'commitTx'] as const)(
+    'bindet nach einem Fehler in %s jede Objektversion an ihre offene Absicht',
+    async (schritt) => {
+      const ursache = new Error('REFERENCE_CHANGED');
+      const fehler = await anwendungAbgewiesen(
+        runJournaledUploads(mehrere({ [schritt]: vi.fn().mockRejectedValue(ursache) })),
+        { klasse: JournaledUploadError, meldung: /^REFERENCE_CHANGED$/ },
+      );
+
+      expect(uploadFailureCause(fehler)).toBe(ursache);
+      expect(speicher.offeneAbsichten().map((zeile) => zeile.storageVersionId)).toEqual(
+        speicher.objekte.map((objekt) => objekt.versionId),
+      );
+      expect(speicher.offeneAbsichten()).toHaveLength(2);
+      expect(speicher.schritte).not.toContain('settle');
+    },
+  );
 });

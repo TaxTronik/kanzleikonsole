@@ -1,11 +1,12 @@
 ﻿'use client';
 
-import { useActionState, useState } from 'react';
+import { useState } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import { Plus, X, CalendarPlus, Trash2 } from 'lucide-react';
 import { berlinYmd, berlinYmdAfterDays } from '@/lib/fmt';
 import { useInstanzName } from '@/components/instanz-name';
+import { ShownClientField } from '@/components/shown-client';
 import {
   FieldError,
   FormErrorSummary,
@@ -13,6 +14,7 @@ import {
   fieldErrorProps,
 } from '@/components/form-errors';
 import { createAppointmentRequestAction, type AppointmentRequestActionResult } from './actions';
+import { useActionForm } from '@/components/action-form';
 
 // react-datepicker samt date-fns-Locale und CSS erst laden, wenn das
 // standardmäßig geschlossene Formular geöffnet wird (P-25); bis dahin ein
@@ -41,30 +43,53 @@ interface StaffOption {
   fullName: string;
 }
 
+/** Ein Wunschtermin mit eigener Identität; der Feldname folgt aus der Position. */
+interface WishSlot {
+  id: number;
+  /** Abstand des vorgeschlagenen Tages zu heute. */
+  day: number;
+}
+const FIRST_SLOTS: WishSlot[] = [{ id: 0, day: 1 }];
+const MAX_SLOTS = 3;
+
+const nextSlot = (slots: WishSlot[]): WishSlot => ({
+  id: Math.max(...slots.map((slot) => slot.id)) + 1,
+  day: Math.max(...slots.map((slot) => slot.day)) + 1,
+});
+
+function withoutSlotErrors(errors: AppointmentRequestActionResult['fieldErrors']) {
+  return (
+    errors && Object.fromEntries(Object.entries(errors).filter(([name]) => !/^slot\d_/.test(name)))
+  );
+}
+
 export function AppointmentRequestForm({ staffOptions }: { staffOptions: StaffOption[] }) {
   const instanzName = useInstanzName();
   const router = useRouter();
-  const [slotCount, setSlotCount] = useState(1);
+  const [slots, setSlots] = useState(FIRST_SLOTS);
   const [open, setOpen] = useState(false);
-  const [state, formAction, isPending] = useActionState<
-    AppointmentRequestActionResult | null,
-    FormData
-  >(async (previous, data) => {
-    const result = await createAppointmentRequestAction(previous, data);
-    if (result.ok) {
+  const [sent, setSent] = useState(false);
+  const {
+    state,
+    pending: isPending,
+    formProps,
+  } = useActionForm<AppointmentRequestActionResult>(createAppointmentRequestAction, {
+    onSuccess: () => {
       setOpen(false);
-      setSlotCount(1);
+      setSlots(FIRST_SLOTS);
+      setSent(true);
       router.refresh();
-    }
-    return result;
-  }, null);
+    },
+  });
+  // Meldungen zu Wunschterminen gelten für die Positionen beim Absenden. Nach dem
+  // Entfernen eines Wunschs stünden sie sonst am falschen Termin.
+  const [shiftedAfter, setShiftedAfter] = useState<AppointmentRequestActionResult | null>(null);
+  const fieldErrors =
+    state && state === shiftedAfter ? withoutSlotErrors(state.fieldErrors) : state?.fieldErrors;
 
   const now = new Date();
   // react-datepicker erwartet die Untergrenze als Kalendertag im lokalen Date-Objekt.
   const minDate = new Date(`${berlinYmd(now)}T00:00`);
-  const slotDays = Array.from({ length: slotCount }, (_, index) =>
-    berlinYmdAfterDays(now, index + 1),
-  );
 
   return (
     <div className="card overflow-hidden">
@@ -76,7 +101,10 @@ export function AppointmentRequestForm({ staffOptions }: { staffOptions: StaffOp
         {!open && (
           <button
             type="button"
-            onClick={() => setOpen(true)}
+            onClick={() => {
+              setSent(false);
+              setOpen(true);
+            }}
             onPointerEnter={preloadDateTimePicker}
             onFocus={preloadDateTimePicker}
             className="btn-primary text-xs inline-flex items-center gap-1"
@@ -87,17 +115,26 @@ export function AppointmentRequestForm({ staffOptions }: { staffOptions: StaffOp
         )}
       </div>
 
+      <div role="status">
+        {sent && (
+          <p className="px-6 py-4 text-sm text-emerald-700">
+            Anfrage verschickt — {instanzName} meldet sich.
+          </p>
+        )}
+      </div>
+
       {open && (
-        <form action={formAction} className="p-5 space-y-4" aria-busy={isPending}>
+        <form {...formProps} className="p-5 space-y-4">
+          <ShownClientField />
           <FormErrorSummary
             error={state?.error}
-            fieldErrors={state?.fieldErrors}
+            fieldErrors={fieldErrors}
             fieldIds={{
               subject: 'appointment-request-subject',
               preferredStaffId: 'appointment-request-preferred-staff',
               notes: 'appointment-request-notes',
               ...Object.fromEntries(
-                Array.from({ length: slotCount }).flatMap((_, index) => [
+                slots.flatMap((_, index) => [
                   [`slot${index}_starts`, `appointment-slot-${index}-starts`],
                   [`slot${index}_ends`, `appointment-slot-${index}-ends`],
                 ]),
@@ -116,9 +153,9 @@ export function AppointmentRequestForm({ staffOptions }: { staffOptions: StaffOp
               maxLength={200}
               className="input"
               placeholder='z. B. „Bilanzbesprechung", „Beratung Existenzgründung"'
-              {...fieldErrorProps('subject', state?.fieldErrors)}
+              {...fieldErrorProps('subject', fieldErrors)}
             />
-            <FieldError name="subject" errors={state?.fieldErrors?.subject} />
+            <FieldError name="subject" errors={fieldErrors?.subject} />
           </div>
 
           <div>
@@ -130,7 +167,7 @@ export function AppointmentRequestForm({ staffOptions }: { staffOptions: StaffOp
               name="preferredStaffId"
               defaultValue=""
               className="input"
-              {...fieldErrorProps('preferredStaffId', state?.fieldErrors, {
+              {...fieldErrorProps('preferredStaffId', fieldErrors, {
                 describedBy: 'appointment-request-preferred-staff-hint',
               })}
             >
@@ -147,24 +184,28 @@ export function AppointmentRequestForm({ staffOptions }: { staffOptions: StaffOp
             >
               Ohne Auswahl entscheidet {instanzName}, wer den Termin übernimmt.
             </p>
-            <FieldError name="preferredStaffId" errors={state?.fieldErrors?.preferredStaffId} />
+            <FieldError name="preferredStaffId" errors={fieldErrors?.preferredStaffId} />
           </div>
 
           <fieldset className="space-y-3">
             <legend className="label">Wunschtermine (bis zu 3)</legend>
-            {slotDays.map((day, i) => (
+            {slots.map((slot, i) => (
               <div
-                key={i}
+                key={slot.id}
                 className="rounded-md border border-default p-3 space-y-2 bg-gray-50/40 dark:bg-gray-900/30"
               >
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-medium text-secondary">Wunsch {i + 1}</span>
-                  {i > 0 && (
+                  {slots.length > 1 && (
                     <button
                       type="button"
-                      onClick={() => setSlotCount((c) => Math.max(1, c - 1))}
+                      onClick={() => {
+                        setSlots((all) => all.filter(({ id }) => id !== slot.id));
+                        setShiftedAfter(state);
+                      }}
                       className="text-disabled hover:text-red-700 p-1"
                       title="Diesen Wunsch entfernen"
+                      aria-label={`Wunsch ${i + 1} entfernen`}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -181,19 +222,19 @@ export function AppointmentRequestForm({ staffOptions }: { staffOptions: StaffOp
                     <DateTimePicker
                       id={`appointment-slot-${i}-starts`}
                       name={`slot${i}_starts`}
-                      defaultValue={`${day}T10:00`}
+                      defaultValue={`${berlinYmdAfterDays(now, slot.day)}T10:00`}
                       required
                       minDate={minDate}
-                      ariaInvalid={Boolean(state?.fieldErrors?.[`slot${i}_starts`]?.length)}
+                      ariaInvalid={Boolean(fieldErrors?.[`slot${i}_starts`]?.length)}
                       ariaDescribedBy={
-                        state?.fieldErrors?.[`slot${i}_starts`]?.length
+                        fieldErrors?.[`slot${i}_starts`]?.length
                           ? fieldErrorId(`slot${i}_starts`)
                           : undefined
                       }
                     />
                     <FieldError
                       name={`slot${i}_starts`}
-                      errors={state?.fieldErrors?.[`slot${i}_starts`]}
+                      errors={fieldErrors?.[`slot${i}_starts`]}
                     />
                   </div>
                   <div>
@@ -206,28 +247,25 @@ export function AppointmentRequestForm({ staffOptions }: { staffOptions: StaffOp
                     <DateTimePicker
                       id={`appointment-slot-${i}-ends`}
                       name={`slot${i}_ends`}
-                      defaultValue={`${day}T11:00`}
+                      defaultValue={`${berlinYmdAfterDays(now, slot.day)}T11:00`}
                       required
                       minDate={minDate}
-                      ariaInvalid={Boolean(state?.fieldErrors?.[`slot${i}_ends`]?.length)}
+                      ariaInvalid={Boolean(fieldErrors?.[`slot${i}_ends`]?.length)}
                       ariaDescribedBy={
-                        state?.fieldErrors?.[`slot${i}_ends`]?.length
+                        fieldErrors?.[`slot${i}_ends`]?.length
                           ? fieldErrorId(`slot${i}_ends`)
                           : undefined
                       }
                     />
-                    <FieldError
-                      name={`slot${i}_ends`}
-                      errors={state?.fieldErrors?.[`slot${i}_ends`]}
-                    />
+                    <FieldError name={`slot${i}_ends`} errors={fieldErrors?.[`slot${i}_ends`]} />
                   </div>
                 </div>
               </div>
             ))}
-            {slotCount < 3 && (
+            {slots.length < MAX_SLOTS && (
               <button
                 type="button"
-                onClick={() => setSlotCount((c) => c + 1)}
+                onClick={() => setSlots((all) => [...all, nextSlot(all)])}
                 className="text-xs text-brand-700 inline-flex items-center gap-1"
               >
                 <Plus className="h-3 w-3" />
@@ -247,22 +285,17 @@ export function AppointmentRequestForm({ staffOptions }: { staffOptions: StaffOp
               maxLength={2000}
               className="input"
               placeholder="Worum geht es? Wer ist dabei? Online oder vor Ort?"
-              {...fieldErrorProps('notes', state?.fieldErrors)}
+              {...fieldErrorProps('notes', fieldErrors)}
             />
-            <FieldError name="notes" errors={state?.fieldErrors?.notes} />
+            <FieldError name="notes" errors={fieldErrors?.notes} />
           </div>
-          {state && state.ok && (
-            <p className="text-xs text-emerald-700" role="status" aria-live="polite">
-              Anfrage verschickt — {instanzName} meldet sich.
-            </p>
-          )}
 
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
               onClick={() => {
                 setOpen(false);
-                setSlotCount(1);
+                setSlots(FIRST_SLOTS);
               }}
               className="btn-secondary text-sm inline-flex items-center gap-1"
             >

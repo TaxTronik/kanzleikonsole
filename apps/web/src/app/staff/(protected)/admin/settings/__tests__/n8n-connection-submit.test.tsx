@@ -62,6 +62,7 @@ function config(overrides: Partial<N8nBrowserConfig> = {}): N8nBrowserConfig {
     healthOk: null,
     healthError: null,
     source: 'CONNECTION',
+    revision: 'stand-1',
     ...overrides,
   };
 }
@@ -188,6 +189,7 @@ describe('n8n-Verbindung speichern (K-04)', () => {
       apiBaseUrl: 'https://n8n.kanzlei.example/api/v1',
       apiKey: 'neuer-key',
       hmacSecret: '',
+      expectedRevision: 'stand-1',
     });
   });
 

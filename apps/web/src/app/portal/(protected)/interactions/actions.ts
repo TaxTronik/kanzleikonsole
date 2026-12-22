@@ -10,6 +10,7 @@ import type { ClientInteraction } from '@prisma/client';
 import type { TxClient } from '@taxtronik/db';
 import type { PortalCtx } from '@/server/actions/portal-action';
 import { audit } from '@/server/actions/audit';
+import { formEntries } from '@/server/actions/form-data';
 import { readInstanzNameTx } from '@/server/settings/instanz-name';
 
 async function assertNoticeInteractionCurrentTx(
@@ -73,7 +74,7 @@ export async function respondInteractionAction(data: FormData) {
       response: z.string(),
       message: z.string().max(3000).default(''),
     })
-    .safeParse(Object.fromEntries(data));
+    .safeParse(formEntries(data));
   if (!parsed.success) return { ok: false, error: 'Antwort prüfen.' };
   return withPortalContext(
     async (tx, g) => {

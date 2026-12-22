@@ -2,13 +2,12 @@
 
 import { useState, useTransition } from 'react';
 import { Plus, Trash2, Save, X, Mail, Pencil, Lock } from 'lucide-react';
-import {
-  istTcmsMailAnlass,
-  TCMS_VORLAGEN_PLATZHALTER,
-  type VorlagenPlatzhalter,
-} from '@taxtronik/mail/tcms-vorlagen';
+import { RECHNUNG_VORLAGEN_KATEGORIE } from '@taxtronik/mail/rechnung-vorlagen';
+import type { VorlagenPlatzhalter } from '@taxtronik/mail/tcms-vorlagen';
 import { saveEmailTemplateAction, deleteEmailTemplateAction } from './actions';
+import { platzhalterFuer, type SystemStandard } from './system-vorlagen';
 import { confirmDialog, noticeDialog } from '@/components/ui/modal';
+import { callAction } from '@/lib/call-action';
 
 interface Template {
   id: string;
@@ -18,26 +17,24 @@ interface Template {
   subject: string;
   bodyMd: string;
   active: boolean;
+  /** Stand der geladenen Angaben; fehlt bei einer neuen Vorlage. */
+  revision?: string;
 }
 
-/** System-Vorlage, für die die Kanzlei keine eigene Fassung hat (es gilt der Standardtext). */
-export interface SystemStandard {
-  slug: string;
-  name: string;
-  subject: string;
-}
-
-/** Platzhalter einer System-Vorlage (TCMS Stufe 4: Mitteilungen des Tax-CMS). */
-function platzhalterFuer(slug: string | null): readonly VorlagenPlatzhalter[] | null {
-  return slug && istTcmsMailAnlass(slug) ? TCMS_VORLAGEN_PLATZHALTER[slug] : null;
-}
-
-function PlatzhalterListe({ slug, id }: { slug: string; id: string }) {
-  const liste = platzhalterFuer(slug);
-  if (!liste) return null;
+function PlatzhalterListe({
+  slug,
+  liste,
+  id,
+}: {
+  slug: string | null;
+  liste: readonly VorlagenPlatzhalter[];
+  id: string;
+}) {
   return (
     <div id={id} className="mt-2 text-xs text-muted">
-      <p className="font-medium text-secondary">Platzhalter dieser System-Vorlage</p>
+      <p className="font-medium text-secondary">
+        {slug ? 'Platzhalter dieser System-Vorlage' : 'Platzhalter für Rechnungen'}
+      </p>
       <ul className="mt-1 space-y-0.5">
         {liste.map((p) => (
           <li key={p.name} className="[overflow-wrap:anywhere]">
@@ -59,13 +56,19 @@ export function EmailTemplateEditor({
   instanzName,
 }: {
   initial: Template[];
-  systemStandard?: SystemStandard[];
+  systemStandard?: readonly SystemStandard[];
   /** Angezeigter Name der Instanz (E21, server/settings/instanz-name.ts). */
   instanzName: string;
 }) {
   const [editing, setEditing] = useState<Template | null>(null);
   const [isPending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
+
+  /** Formular öffnen oder schließen; eine frühere Meldung gilt dann nicht mehr. */
+  function openForm(template: Template | null) {
+    setError(null);
+    setEditing(template);
+  }
 
   async function remove(id: string, slug: string | null) {
     if (slug) {
@@ -85,8 +88,9 @@ export function EmailTemplateEditor({
       }))
     )
       return;
+    setError(null);
     start(async () => {
-      const r = await deleteEmailTemplateAction({ id });
+      const r = await callAction(() => deleteEmailTemplateAction({ id }));
       if (!r.ok) setError(r.error ?? 'Fehler.');
     });
   }
@@ -95,14 +99,18 @@ export function EmailTemplateEditor({
     if (!editing) return;
     setError(null);
     start(async () => {
-      const r = await saveEmailTemplateAction({
-        id: editing.id || null,
-        name: editing.name.trim(),
-        category: editing.category?.trim() || null,
-        subject: editing.subject.trim(),
-        bodyMd: editing.bodyMd.trim(),
-        active: editing.active,
-      });
+      const r = await callAction(() =>
+        saveEmailTemplateAction({
+          id: editing.id || null,
+          expectedRevision: editing.revision,
+          slug: editing.id ? undefined : editing.slug,
+          name: editing.name.trim(),
+          category: editing.category?.trim() || null,
+          subject: editing.subject.trim(),
+          bodyMd: editing.bodyMd.trim(),
+          active: editing.active,
+        }),
+      );
       if (!r.ok) {
         setError(r.error ?? 'Fehler.');
         return;
@@ -110,6 +118,8 @@ export function EmailTemplateEditor({
       setEditing(null);
     });
   }
+
+  const eigenePlatzhalter = editing && platzhalterFuer(editing.slug, editing.category);
 
   return (
     <div className="min-w-0 space-y-4">
@@ -153,7 +163,7 @@ export function EmailTemplateEditor({
                 <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
-                    onClick={() => setEditing(t)}
+                    onClick={() => openForm(t)}
                     className="icon-action"
                     title="Bearbeiten"
                     aria-label={`E-Mail-Vorlage „${t.name}“ bearbeiten`}
@@ -196,17 +206,36 @@ export function EmailTemplateEditor({
                 <p className="text-xs text-secondary dark:text-disabled mt-1">
                   <strong>Betreff:</strong> {t.subject}
                 </p>
-                <PlatzhalterListe slug={t.slug} id={`email-template-standard-${t.slug}`} />
+                <PlatzhalterListe
+                  slug={t.slug}
+                  liste={platzhalterFuer(t.slug, t.category) ?? []}
+                  id={`email-template-standard-${t.slug}`}
+                />
+                <button
+                  type="button"
+                  onClick={() => openForm({ ...t, id: '', active: true })}
+                  className="btn-secondary mt-2 text-xs py-1.5"
+                  aria-label={`Text von „${t.name}“ anpassen`}
+                >
+                  Text anpassen
+                </button>
               </li>
             ))}
           </ul>
         </section>
       )}
 
+      {/* Abgelehntes Löschen; beim Bearbeiten steht die Meldung im Formular. */}
+      {error && !editing && (
+        <div className="alert-error-sm" role="alert">
+          {error}
+        </div>
+      )}
+
       {!editing && (
         <button
           type="button"
-          onClick={() => setEditing(emptyDraft())}
+          onClick={() => openForm(emptyDraft())}
           className="btn-primary inline-flex items-center gap-1.5"
         >
           <Plus className="h-4 w-4" />
@@ -247,7 +276,12 @@ export function EmailTemplateEditor({
                 onChange={(e) => setEditing({ ...editing, category: e.target.value })}
                 maxLength={60}
                 placeholder="z. B. FiBu"
+                aria-describedby="email-template-category-hint"
               />
+              <p id="email-template-category-hint" className="text-xs text-muted mt-1">
+                Vorlagen der Kategorie „{RECHNUNG_VORLAGEN_KATEGORIE}“ sind bei den Rechnungstypen
+                wählbar.
+              </p>
             </div>
           </div>
 
@@ -280,15 +314,22 @@ export function EmailTemplateEditor({
               placeholder={
                 'Sehr geehrte Damen und Herren,\n\nbitte reichen Sie uns die Belege für …\n\nMit freundlichen Grüßen\n{{tenant.name}}'
               }
-              aria-describedby="email-template-body-hint"
+              aria-describedby={
+                eigenePlatzhalter ? 'email-template-placeholders' : 'email-template-body-hint'
+              }
             />
-            <p id="email-template-body-hint" className="text-xs text-muted mt-1">
-              Platzhalter: <code>{'{{client.name}}'}</code> wird zur Laufzeit durch den
-              Mandantennamen ersetzt, <code>{'{{tenant.name}}'}</code> durch den Namen dieser
-              Instanz.
-            </p>
-            {editing.slug && (
-              <PlatzhalterListe slug={editing.slug} id="email-template-placeholders" />
+            {eigenePlatzhalter ? (
+              <PlatzhalterListe
+                slug={editing.slug}
+                liste={eigenePlatzhalter}
+                id="email-template-placeholders"
+              />
+            ) : (
+              <p id="email-template-body-hint" className="text-xs text-muted mt-1">
+                Platzhalter: <code>{'{{client.name}}'}</code> wird zur Laufzeit durch den
+                Mandantennamen ersetzt, <code>{'{{tenant.name}}'}</code> durch den Namen dieser
+                Instanz.
+              </p>
             )}
           </div>
 
@@ -319,7 +360,7 @@ export function EmailTemplateEditor({
             </button>
             <button
               type="button"
-              onClick={() => setEditing(null)}
+              onClick={() => openForm(null)}
               className="btn-secondary inline-flex items-center gap-1.5"
             >
               <X className="h-4 w-4" />

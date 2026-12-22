@@ -1,5 +1,8 @@
+import { Fragment } from 'react';
 import type { Metadata } from 'next';
+import { fmtDateShort } from '@/lib/fmt';
 import { guestRead } from '@/server/payroll/capability';
+import { payrollLabel } from '@/server/payroll/definition';
 import { PayrollFields } from '@/components/payroll-fields';
 import { PayrollActionForm } from '@/components/payroll-action-form';
 import { PayrollUploadResume } from '@/components/payroll-upload-resume';
@@ -18,24 +21,30 @@ export default async function EmployeePayrollPage() {
       <EmployeeEntry />
       {!item ? (
         <p>
-          Für einen abgelaufenen oder bereits verwendeten Link bitte einen neuen Link anfordern.
+          Ist der Link abgelaufen oder bereits verwendet, stellt die Lohnbearbeitung der Kanzlei
+          einen neuen aus.
         </p>
       ) : (
-        <>
+        // Je Vorgang neue Formulare; die Sitzung im Browser kann den Vorgang wechseln.
+        <Fragment key={item.id}>
           <p>
             Ihre Angaben und Anlagen sind für die Lohnbearbeitung bestimmt. Andere Mandantenkontakte
             erhalten dadurch keinen Zugriff auf Ihre Angaben.
           </p>
           <p>
-            Abgabe bis{' '}
-            {new Date(item.expiresAt).toLocaleDateString('de-DE', { timeZone: 'Europe/Berlin' })}.
-            Status: {item.status}. Sitzung auf diesen Vorgang beschränkt.
+            Abgabe bis {fmtDateShort(new Date(item.expiresAt))}. Status:{' '}
+            {payrollLabel('status', item.status)}. Sitzung auf diesen Vorgang beschränkt.
           </p>
           {item.reviewNote && (
             <p className="card p-3">Rückfrage der Lohnbearbeitung: {item.reviewNote}</p>
           )}
           {!item.submitted && ['DRAFT', 'RETURNED'].includes(item.status) ? (
-            <PayrollActionForm action={saveEmployeeAction} label="Auswahl speichern">
+            <PayrollActionForm
+              action={saveEmployeeAction}
+              label="Auswahl speichern"
+              afterSuccess="keep"
+            >
+              <input type="hidden" name="id" value={item.id} />
               <input type="hidden" name="revision" value={item.revision} />
               <PayrollFields fields={item.schema} answers={item.answers} />
               <p>
@@ -43,17 +52,20 @@ export default async function EmployeePayrollPage() {
                 Prüfziffer. Das bestätigt keine Vergabe oder Kontoinhaberschaft. Noch nicht
                 vergebene Nummern bitte ausdrücklich kennzeichnen.
               </p>
-              <label className="block">
-                Aktion
-                <select className="input" name="submit">
-                  <option value="0">Zwischenstand speichern</option>
-                  <option value="1">Angaben an die Lohnbearbeitung abgeben</option>
-                </select>
-              </label>
-              <label className="block">
-                <input type="checkbox" name="confirmed" /> Ich habe meine Angaben geprüft. Nach der
-                Abgabe sind Änderungen nur nach Rückgabe durch die Lohnbearbeitung möglich.
-              </label>
+              {/* Je Stand neu: Die Bestätigung gilt nur für die damit gespeicherten Angaben. */}
+              <Fragment key={item.revision}>
+                <label className="block">
+                  Aktion
+                  <select className="input" name="submit">
+                    <option value="0">Zwischenstand speichern</option>
+                    <option value="1">Angaben an die Lohnbearbeitung abgeben</option>
+                  </select>
+                </label>
+                <label className="block">
+                  <input type="checkbox" name="confirmed" /> Ich habe meine Angaben geprüft. Nach
+                  der Abgabe sind Änderungen nur nach Rückgabe durch die Lohnbearbeitung möglich.
+                </label>
+              </Fragment>
             </PayrollActionForm>
           ) : (
             <div className="card p-5">
@@ -72,7 +84,16 @@ export default async function EmployeePayrollPage() {
             </p>
             {!item.submitted && ['DRAFT', 'RETURNED'].includes(item.status) && (
               <PayrollActionForm action={uploadEmployeeAction} label="Anlage sicher hochladen">
-                <input type="file" name="file" accept=".pdf,.png,.jpg,.jpeg" />
+                <input type="hidden" name="id" value={item.id} />
+                <label className="block">
+                  Datei auswählen
+                  <input
+                    className="input block w-full min-w-0"
+                    type="file"
+                    name="file"
+                    accept=".pdf,.png,.jpg,.jpeg"
+                  />
+                </label>
               </PayrollActionForm>
             )}
             <ul>
@@ -88,7 +109,11 @@ export default async function EmployeePayrollPage() {
                   {a.status === 'PENDING' &&
                     !item.submitted &&
                     ['DRAFT', 'RETURNED'].includes(item.status) && (
-                      <PayrollUploadResume action={uploadEmployeeAction} id={a.id} />
+                      <PayrollUploadResume
+                        action={uploadEmployeeAction}
+                        id={a.id}
+                        intakeId={item.id}
+                      />
                     )}
                 </li>
               ))}
@@ -97,7 +122,7 @@ export default async function EmployeePayrollPage() {
           <form action={leaveEmployeeAction}>
             <button className="btn">Sitzung beenden</button>
           </form>
-        </>
+        </Fragment>
       )}
     </main>
   );

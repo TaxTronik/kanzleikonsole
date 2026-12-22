@@ -36,8 +36,9 @@
 // Zeile authentisch, später geschrieben und zur Kette passend ist: Der Lauf
 // übernimmt sie und prüft weiter. Eine gelöschte, verfälschte oder durch einen
 // älteren Stand ersetzte Zeile ist ein Policy-Verstoß. Kein Lauf wird
-// übersprungen. verifyChain selbst (CLI, Prüfer-Link, Backup-Drill) bleibt die
-// checkpointfreie Vollprüfung.
+// übersprungen. Die CLI (verifyChain) sowie Prüfer-Link und Backup-Drill
+// (verifyChainInSegments, verify-segments.ts) prüfen weiter ohne Checkpoint ab
+// Genesis.
 //
 // B15: Zwischen zwei Läufen konnte ein Owner ohne Schlüssel frühere, weniger
 // als drei Tage alte authentische Stände zurückspielen und so eine laufende
@@ -188,7 +189,10 @@ interface CheckpointRow {
   mac: Buffer;
 }
 
-interface BoundsSnapshot {
+/** Grenzen des Prüfumfangs aus einer Abfrage, vor dem ersten Abschnitt. */
+export interface BoundsSnapshot {
+  /** Höchste Audit-ID (0n bei leerer Kette). */
+  maxAuditId: bigint;
   maxSealId: bigint;
   lastAnchorId: bigint | null;
   lastAnchorTopAuditId: bigint | null;
@@ -1067,25 +1071,26 @@ function reportStalledSweep(ctx: RunContext, startedAt: Date, progressAt: Date):
 }
 
 /** Übernimmt einen Hash-/Vorgängerbruch wie verifyChain (erster Bruch gewinnt). */
-function applyChainBreak(result: VerificationResult, failure: SegmentOutcome): void {
+export function applyChainBreak(result: VerificationResult, failure: SegmentOutcome): void {
   if (!failure.firstBreak) return;
   if (result.firstBreak && result.firstBreak.auditId <= failure.firstBreak.auditId) return;
   // Wie verifyChain: geprüft bis zur letzten intakten Zeile vor dem ersten
   // Kettenbruch; Siegel und Anker werden dann nicht mehr bewertet.
   result.firstBreak = failure.firstBreak;
   result.checked = failure.cursor.auditCount;
-  result.lastAuditId = failure.cursor.auditId > BigInt(0) ? failure.cursor.auditId : null;
+  result.lastAuditId = failure.cursor.auditCount > 0 ? failure.cursor.auditId : null;
   result.sealsChecked = 0;
   result.sealsTrustAnchored = undefined;
   result.sealBreaks = [];
   result.anchorsChecked = 0;
   result.anchorsTrustAnchored = 0;
   result.anchorBreaks = [];
+  delete result.lateTimestamps;
 }
 
-function copyCursorCounts(result: VerificationResult, cursor: ChainCursor): void {
+export function copyCursorCounts(result: VerificationResult, cursor: ChainCursor): void {
   result.checked = cursor.auditCount;
-  result.lastAuditId = cursor.auditId > BigInt(0) ? cursor.auditId : null;
+  result.lastAuditId = cursor.auditCount > 0 ? cursor.auditId : null;
   result.sealsChecked = cursor.sealsChecked;
   result.sealsTrustAnchored = cursor.sealsTrustAnchored ?? undefined;
   result.anchorsChecked = cursor.anchorsChecked;
@@ -1685,15 +1690,23 @@ async function hasVerifyCheckpoints(
   return rows[0]?.present === true;
 }
 
-async function loadBoundsSnapshot(tx: EvidenceTx, tenantId: string): Promise<BoundsSnapshot> {
+export async function loadBoundsSnapshot(
+  tx: EvidenceTx,
+  tenantId: string,
+): Promise<BoundsSnapshot> {
   const rows = await tx.$queryRaw<
     Array<{
+      max_audit_id: bigint;
       max_seal_id: bigint;
       last_anchor_id: bigint | null;
       last_anchor_top_audit_id: bigint | null;
     }>
   >`
     SELECT
+      COALESCE(
+        (SELECT max(id) FROM audit_log WHERE tenant_id = ${tenantId}::uuid),
+        0
+      )::bigint AS max_audit_id,
       COALESCE(
         (SELECT max(id) FROM audit_seal WHERE tenant_id = ${tenantId}::uuid),
         0
@@ -1711,6 +1724,7 @@ async function loadBoundsSnapshot(tx: EvidenceTx, tenantId: string): Promise<Bou
   `;
   const row = rows[0]!;
   return {
+    maxAuditId: row.max_audit_id,
     maxSealId: row.max_seal_id,
     lastAnchorId: row.last_anchor_id,
     lastAnchorTopAuditId: row.last_anchor_top_audit_id,
@@ -1721,7 +1735,7 @@ async function loadBoundsSnapshot(tx: EvidenceTx, tenantId: string): Promise<Bou
  * Wie verifyChain: Einträge oberhalb der letzten Ankerspitze bis zur geprüften
  * Kettenspitze gelten als lokal noch nicht extern verankert.
  */
-async function fillUnanchoredSummary(
+export async function fillUnanchoredSummary(
   tx: EvidenceTx,
   tenantId: string,
   result: VerificationResult,

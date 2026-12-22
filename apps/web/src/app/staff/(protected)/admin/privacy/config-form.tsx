@@ -1,18 +1,26 @@
 'use client';
 
-import { useActionState } from 'react';
-import type { ActionResult } from '@/server/actions/types';
 import type { PrivacyConfig } from '@/server/privacy/notice';
 import { savePrivacyConfigAction } from './actions';
+import { useActionForm } from '@/components/action-form';
+import { FormRevision } from '@/components/form-revision';
 
-export function PrivacyConfigForm({ initial }: { initial: PrivacyConfig }) {
-  const [state, formAction, isPending] = useActionState<ActionResult | null, FormData>(
-    savePrivacyConfigAction,
-    null,
-  );
+export function PrivacyConfigForm({
+  initial,
+  revision,
+}: {
+  initial: PrivacyConfig;
+  revision: string;
+}) {
+  const {
+    state,
+    pending: isPending,
+    formProps,
+  } = useActionForm(savePrivacyConfigAction, { afterSuccess: 'keep' });
 
   return (
-    <form action={formAction} className="card p-6 space-y-4">
+    <form {...formProps} className="card p-6 space-y-4" autoComplete="off">
+      <FormRevision revision={revision} result={state} />
       <div>
         <label className="label-sm" htmlFor="privacy-responsible-body">
           Verantwortliche Stelle *

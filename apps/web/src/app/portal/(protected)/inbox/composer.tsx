@@ -19,6 +19,10 @@ import {
   createInboxUploadBatchAction,
   discardInboxUploadBatchAction,
 } from './actions';
+import { callAction } from '@/lib/call-action';
+import { SHOWN_CLIENT_FIELD } from '@/lib/shown-client';
+import { uploadErrorText } from '@/lib/upload-error';
+import { ShownClientField, useShownClientId } from '@/components/shown-client';
 
 type ComposerMode = { kind: 'new' } | { kind: 'reply'; threadId: string };
 
@@ -26,6 +30,14 @@ interface UploadFailure {
   error?: string;
   attachmentId?: string;
   retryable?: boolean;
+}
+
+const UPLOAD_INTERRUPTED =
+  'Nicht vollständig übertragen. Sie können die Nachricht sicher erneut senden.';
+
+/** Die Zusammenfassung zeigt bei Feldfehlern nur diese; der Grund steht deshalb am Feld. */
+function filesFailure(error: string, errorCode: 'CONFLICT' | 'VALIDATION_ERROR'): ActionResult {
+  return { ok: false, error, errorCode, fieldErrors: { files: [error] } };
 }
 
 const ACCEPT = '.pdf,.jpg,.jpeg,.png,.webp,.tif,.tiff,.xml';
@@ -38,6 +50,7 @@ export function InboxComposer({
   allowAttachments?: boolean;
 }) {
   const router = useRouter();
+  const shownClientId = useShownClientId();
   const mutationId = useRef(crypto.randomUUID());
   const [result, setResult] = useState<ActionResult>({ ok: true });
   const [busy, setBusy] = useState(false);
@@ -47,18 +60,23 @@ export function InboxComposer({
   const uploadedIndexes = useRef(new Set<number>());
   const resumeIds = useRef(new Map<number, string>());
 
+  /** Danach überträgt das nächste Senden alle Dateien in einem neuen Entwurf. */
+  function forgetDraft(): void {
+    setBatchId(null);
+    uploadedIndexes.current.clear();
+    resumeIds.current.clear();
+  }
+
   async function discardDraft(): Promise<boolean> {
     if (!batchId) return true;
     const form = new FormData();
     form.set('id', batchId);
-    const discarded = await discardInboxUploadBatchAction(form);
+    const discarded = await callAction(() => discardInboxUploadBatchAction(form));
     if (!discarded.ok) {
       setResult(discarded);
       return false;
     }
-    setBatchId(null);
-    uploadedIndexes.current.clear();
-    resumeIds.current.clear();
+    forgetDraft();
     setProgress('Uploadentwurf verworfen.');
     return true;
   }
@@ -77,12 +95,12 @@ export function InboxComposer({
     ) {
       setFiles([]);
       event.target.value = '';
-      setResult({
-        ok: false,
-        error: 'Maximal 10 Dateien, 25 MiB je Datei und 100 MiB insgesamt.',
-        errorCode: 'VALIDATION_ERROR',
-        fieldErrors: { files: ['Die ausgewählten Dateien überschreiten die Uploadgrenzen.'] },
-      });
+      setResult(
+        filesFailure(
+          'Höchstens 10 Dateien, 25 MiB je Datei und 100 MiB insgesamt.',
+          'VALIDATION_ERROR',
+        ),
+      );
       return;
     }
     setFiles(selected);
@@ -93,9 +111,10 @@ export function InboxComposer({
     if (files.length === 0) return null;
     if (batchId) return batchId;
     const form = new FormData();
+    form.set(SHOWN_CLIENT_FIELD, shownClientId);
     form.set('purpose', mode.kind === 'new' ? 'NEW_THREAD' : 'REPLY');
     if (mode.kind === 'reply') form.set('targetThreadId', mode.threadId);
-    const created = await createInboxUploadBatchAction(form);
+    const created = await callAction(() => createInboxUploadBatchAction(form));
     if (!created.ok || !created.batchId) {
       setResult(created);
       return null;
@@ -117,22 +136,16 @@ export function InboxComposer({
         method: 'POST',
         body,
       });
-      const payload = (await response.json().catch(() => ({}))) as UploadFailure;
+      const payload = (await response.json().catch(() => null)) as UploadFailure | null;
       if (!response.ok) {
-        if (payload.retryable && payload.attachmentId) {
+        if (payload?.error === 'batch_unavailable') {
+          forgetDraft();
+        } else if (payload?.retryable && payload.attachmentId) {
           resumeIds.current.set(index, payload.attachmentId);
         }
-        setResult({
-          ok: false,
-          error:
-            payload.error === 'file_blocked'
-              ? 'Die Datei kann aus Sicherheitsgründen nicht angenommen werden.'
-              : payload.error === 'scan_unavailable'
-                ? 'Die Sicherheitsprüfung ist vorübergehend nicht verfügbar.'
-                : 'Die Anlage konnte nicht vollständig übertragen werden. Sie können sicher erneut versuchen.',
-          errorCode: 'CONFLICT',
-          fieldErrors: { files: ['Upload nicht abgeschlossen.'] },
-        });
+        const reason = uploadErrorText(response.status, payload, UPLOAD_INTERRUPTED);
+        setResult(filesFailure(`${file.name}: ${reason}`, 'CONFLICT'));
+        setProgress('');
         return false;
       }
       uploadedIndexes.current.add(index);
@@ -161,12 +174,16 @@ export function InboxComposer({
           ? await createInboxThreadAction(form)
           : await addInboxMessageAction(form);
       setResult(saved);
-      if (!saved.ok || !saved.threadId) return;
+      if (!saved.ok || !saved.threadId) {
+        if (activeBatchId && saved.errorCode === 'CONFLICT') {
+          forgetDraft();
+          setProgress('');
+        }
+        return;
+      }
 
-      setBatchId(null);
+      forgetDraft();
       setFiles([]);
-      uploadedIndexes.current.clear();
-      resumeIds.current.clear();
       formElement.reset();
       mutationId.current = crypto.randomUUID();
       setProgress('Nachricht technisch eingegangen.');
@@ -185,6 +202,7 @@ export function InboxComposer({
 
   return (
     <form onSubmit={submit} className="space-y-5" noValidate>
+      <ShownClientField />
       <FormErrorSummary
         error={result.ok ? undefined : result.error}
         fieldErrors={result.fieldErrors}

@@ -17,12 +17,12 @@ import {
   useRef,
   useState,
   useTransition,
-  type FormEvent,
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { X } from 'lucide-react';
+import { callAction } from '@/lib/call-action';
 
 /** Gemeinsamer, SSR-sicherer Portal-Ausgang für Overlays und Shell-Ebenen. */
 export function AppPortal({
@@ -209,6 +209,9 @@ export function Modal({
       onMouseDown={(event) => {
         if (event.target === event.currentTarget && !closeDisabled) onClose();
       }}
+      // React reicht Ereignisse durch Portale an den auslösenden Baum weiter: Ein
+      // Formular im Dialog darf das Formular dahinter nicht mit absenden.
+      onSubmit={(event) => event.stopPropagation()}
     >
       <div
         ref={ref}
@@ -288,7 +291,7 @@ export function ConfirmModal({
             // des Wartezustands erscheinen dann in einem Commit.
             setErr(null);
             start(async () => {
-              const r = await onConfirm();
+              const r = await callAction(onConfirm);
               start(() => {
                 if (r.ok) onClose();
                 else setErr(r.error ?? 'Fehler.');
@@ -345,7 +348,7 @@ export function InputModal({
     // Ende des Wartezustands.
     setErr(null);
     start(async () => {
-      const r = await onSubmit(v);
+      const r = await callAction(() => onSubmit(v));
       start(() => {
         if (r.ok) onClose();
         else setErr(r.error ?? 'Fehler.');
@@ -528,41 +531,4 @@ export function promptDialog(message: ReactNode, options: PromptDialogOptions = 
       }}
     />
   ));
-}
-
-const confirmedForms = new WeakSet<HTMLFormElement>();
-const awaitingConfirmation = new WeakSet<HTMLFormElement>();
-
-/**
- * Bestätigt ein React-Formular, ohne dessen Server-Action oder nativen
- * Submitter zu umgehen. Beim zweiten, programmatisch ausgelösten Submit wird
- * die zuvor bestätigte Form genau einmal durchgelassen.
- */
-export function confirmFormSubmission(
-  event: FormEvent<HTMLFormElement>,
-  message: ReactNode,
-  options?: ConfirmDialogOptions,
-) {
-  const form = event.currentTarget;
-  if (confirmedForms.delete(form)) return;
-
-  event.preventDefault();
-  if (awaitingConfirmation.has(form)) return;
-  awaitingConfirmation.add(form);
-  const nativeSubmitter = (event.nativeEvent as SubmitEvent).submitter;
-  const submitter =
-    nativeSubmitter instanceof HTMLButtonElement || nativeSubmitter instanceof HTMLInputElement
-      ? nativeSubmitter
-      : undefined;
-  void confirmDialog(message, options).then((confirmed) => {
-    awaitingConfirmation.delete(form);
-    if (!confirmed || !form.isConnected || (submitter && submitter.form !== form)) return;
-    confirmedForms.add(form);
-    try {
-      form.requestSubmit(submitter);
-    } finally {
-      // Native Validierung kann den synchronen Submit-Event verhindern.
-      confirmedForms.delete(form);
-    }
-  });
 }

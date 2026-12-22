@@ -1,24 +1,11 @@
 'use client';
 
-import { useActionState, useState } from 'react';
+import { useState } from 'react';
 import type { TaxScheduleKind } from '@prisma/client';
-import { SCHEDULE_LABELS } from '@taxtronik/tax';
+import { ADVISED_KINDS, DAUERFRIST_KINDS, SCHEDULE_KINDS, SCHEDULE_LABELS } from '@taxtronik/tax';
 import { saveScheduleConfigAction, type ActionResult } from './actions';
-
-const ALL_KINDS: TaxScheduleKind[] = [
-  'USTA_MONATLICH',
-  'USTA_QUARTAL',
-  'USTA_JAEHRLICH',
-  'LSTA_MONATLICH',
-  'LSTA_QUARTAL',
-  'LSTA_JAEHRLICH',
-  'EST_VZ',
-  'KST_VZ',
-  'GEWST_VZ',
-  'EST_ERKLAERUNG',
-  'KST_ERKLAERUNG',
-  'GEWST_ERKLAERUNG',
-];
+import { useActionForm } from '@/components/action-form';
+import { FormRevision } from '@/components/form-revision';
 
 export interface ScheduleConfigDto {
   kind: TaxScheduleKind;
@@ -30,31 +17,40 @@ export interface ScheduleConfigDto {
   staffLeadDays: number;
 }
 
-// Beratene Erklärungsfrist § 149 (3) AO (letzter Februartag des ZWEITEN
-// Folgejahres) gilt nur für ERKLÄRUNGEN — nicht für Anmeldungen (auch nicht
-// die LSt-Jahresanmeldung) und nicht für Vorauszahlungen.
-const ADVISED_KINDS = new Set<TaxScheduleKind>([
-  'USTA_JAEHRLICH',
-  'EST_ERKLAERUNG',
-  'KST_ERKLAERUNG',
-  'GEWST_ERKLAERUNG',
-]);
+/** Rückmeldung nach dem Speichern; eine vorgezogene Frist darf nicht unbemerkt bleiben. */
+function gespeichertText({ umplanung }: ActionResult): string {
+  if (!umplanung) return 'Konfiguration gespeichert. Termine sind aktualisiert.';
+  const { umdatiert, nachgetragen, ueberfaellig } = umplanung;
+  const anzahl = (n: number) => `${n} ${n === 1 ? 'Termin' : 'Termine'}`;
+  const teile = [
+    ...(umdatiert > 0 ? [`${anzahl(umdatiert)} umdatiert`] : []),
+    ...(nachgetragen > 0 ? [`${anzahl(nachgetragen)} nachgetragen`] : []),
+  ];
+  return `Konfiguration gespeichert. ${teile.join(', ')}${
+    ueberfaellig > 0 ? `, davon ${ueberfaellig} jetzt überfällig` : ''
+  }.`;
+}
 
 export function TaxScheduleForm({
   clientId,
   configs,
+  revision,
 }: {
   clientId: string;
   configs: ScheduleConfigDto[];
+  /** Stand der geladenen Angaben (server/actions/form-revision.ts). */
+  revision: string;
 }) {
-  const [state, formAction, isPending] = useActionState<ActionResult | null, FormData>(
-    saveScheduleConfigAction,
-    null,
-  );
+  const {
+    state,
+    pending: isPending,
+    formProps,
+  } = useActionForm(saveScheduleConfigAction, { afterSuccess: 'keep' });
   const byKind = new Map(configs.map((c) => [c.kind, c]));
 
   return (
-    <form action={formAction} className="space-y-3">
+    <form {...formProps} className="space-y-3" autoComplete="off">
+      <FormRevision revision={revision} result={state} ownState />
       <input type="hidden" name="clientId" value={clientId} />
       {/* overflow-x-auto statt -hidden: die 7 Spalten sollen auf schmalen
           Viewports scrollen, nicht abgeschnitten werden. */}
@@ -98,7 +94,7 @@ export function TaxScheduleForm({
             </tr>
           </thead>
           <tbody className="divide-y divide-border-subtle">
-            {ALL_KINDS.map((kind) => (
+            {SCHEDULE_KINDS.map((kind) => (
               <ScheduleRow key={kind} kind={kind} cfg={byKind.get(kind)} />
             ))}
           </tbody>
@@ -115,9 +111,13 @@ export function TaxScheduleForm({
         Ablauf der Auto-Anforderung: Die Zuständigen werden zuerst intern vorgewarnt
         (Benachrichtigung) und können den Versand stoppen — etwa wenn der Mandant schon in
         Papierform geliefert hat. Sonst geht die Anforderung automatisch per Portal + E-Mail an alle
-        aktiven Ansprechpartner raus. Deaktivieren einer Termin-Art oder eine
-        Dauerfrist-/Beraten-Änderung setzt laufende Vorwarnungen und Stopps der offenen Termine
-        zurück.
+        aktiven Ansprechpartner raus.
+      </p>
+
+      <p className="text-xs text-muted">
+        Eine Änderung von Dauerfrist oder Beraten datiert die offenen Termine um; ist die neue Frist
+        schon vorbei, werden sie überfällig. Laufende Vorwarnungen beginnen neu, Stopps bleiben.
+        Bereits versandte Anforderungen erhalten die neue Fälligkeit, aber keine neue E-Mail.
       </p>
 
       {state?.error && (
@@ -127,7 +127,7 @@ export function TaxScheduleForm({
       )}
       {state?.ok && (
         <div className="rounded-md bg-green-50 dark:bg-green-950/40 p-3 text-sm text-green-700 dark:text-green-300">
-          Konfiguration gespeichert. Termine wurden neu materialisiert.
+          {gespeichertText(state)}
         </div>
       )}
 
@@ -141,15 +141,9 @@ export function TaxScheduleForm({
 }
 
 function ScheduleRow({ kind, cfg }: { kind: TaxScheduleKind; cfg: ScheduleConfigDto | undefined }) {
-  // Dauerfristverlaengerung gibt es NUR fuer USt-VORANMELDUNGEN
-  // (§ 18 Abs. 6 UStG, §§ 46-48 UStDV) — nicht fuer die
-  // Lohnsteuer-Anmeldung (§ 41a EStG) und nicht fuer die
-  // USt-Jahreserklaerung (§ 149 AO).
-  const usesDauerfrist = kind === 'USTA_MONATLICH' || kind === 'USTA_QUARTAL';
-  // Zahlenfelder nur bedienbar, wenn die Auto-Anforderung an ist — der Server
-  // ignoriert sie sonst ohnehin (disabled-Inputs werden nicht submitted, die
-  // Action fällt auf die Defaults zurück; die gespeicherten Werte bleiben
-  // erhalten, weil autoRequest=false den Upsert der Tage nicht anfasst).
+  // Zahlenfelder nur bedienbar, wenn die Auto-Anforderung an ist. Gesperrte
+  // Felder werden nicht gesendet: Der Server behält dann die gespeicherten Tage,
+  // bei einer neuen Terminart gelten 10 und 3.
   const [autoRequest, setAutoRequest] = useState(cfg?.autoRequest ?? true);
 
   return (
@@ -166,7 +160,7 @@ function ScheduleRow({ kind, cfg }: { kind: TaxScheduleKind; cfg: ScheduleConfig
         {SCHEDULE_LABELS[kind]}
       </td>
       <td className="px-3 py-3">
-        {usesDauerfrist ? (
+        {DAUERFRIST_KINDS.has(kind) ? (
           <input
             type="checkbox"
             name={`dauerfrist.${kind}`}

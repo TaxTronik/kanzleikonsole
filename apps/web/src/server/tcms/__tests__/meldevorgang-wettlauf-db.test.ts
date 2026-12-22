@@ -401,7 +401,13 @@ class TaxCmsAttrappe {
     senden.freigeben();
     await senden.fertig;
 
-    expect(await klaerung).toEqual({ angenommen: [], aufgeloest: 0, offen: 0, ungeklaert: 0 });
+    expect(await klaerung).toEqual({
+      angenommen: [],
+      geklaert: [],
+      aufgeloest: 0,
+      offen: 0,
+      ungeklaert: 0,
+    });
     expect(tcms.dienst.rufe).not.toHaveBeenCalled();
     // Nicht beansprucht: Lease und Besitz unverändert, Anlage gebunden.
     const nachher = await vorgang(schluessel);
@@ -456,7 +462,13 @@ class TaxCmsAttrappe {
 
     anlageASperre.freigeben();
     await anlageASperre.fertig;
-    expect(await klaerung).toEqual({ angenommen: [], aufgeloest: 2, offen: 0, ungeklaert: 0 });
+    expect(await klaerung).toEqual({
+      angenommen: [],
+      geklaert: [],
+      aufgeloest: 2,
+      offen: 0,
+      ungeklaert: 0,
+    });
     expect(await zustand(schluesselA)).toEqual([[null, 'NOT_ATTACHED']]);
     expect(await zustand(schluesselB)).toEqual([[null, 'NOT_ATTACHED']]);
     expect([await vorgang(schluesselA), await vorgang(schluesselB)]).toEqual([null, null]);
@@ -487,7 +499,13 @@ class TaxCmsAttrappe {
     sperre.freigeben();
     await sperre.fertig;
 
-    expect(await klaerung).toEqual({ angenommen: [], aufgeloest: 0, offen: 0, ungeklaert: 0 });
+    expect(await klaerung).toEqual({
+      angenommen: [],
+      geklaert: [],
+      aufgeloest: 0,
+      offen: 0,
+      ungeklaert: 0,
+    });
     const ereignis = tcms.ereignisse.get(schluessel)!;
     expect(await absenden).toEqual({
       art: 'angenommen',
@@ -571,7 +589,7 @@ class TaxCmsAttrappe {
       bezug(),
       new Date(Date.now() + 3 * 60_000),
     );
-    expect(k).toEqual({ angenommen: [], aufgeloest: 0, offen: 1, ungeklaert: 0 });
+    expect(k).toEqual({ angenommen: [], geklaert: [], aufgeloest: 0, offen: 1, ungeklaert: 0 });
     expect(tcms.ereignisse.size).toBe(1);
 
     ersterAufruf.oeffnen();
@@ -642,14 +660,15 @@ class TaxCmsAttrappe {
     const tcms = new TaxCmsAttrappe();
     const schluessel = randomUUID();
     tcms.plan = ['transport-nach-anlage'];
-    await meldungErfassen(tcms.als, ablage(), eingabe(schluessel, 'a.csv'));
+    // Ohne Anlagen: Mit Anlagen bliebe die Ereignis-ID an der Verknüpfung stehen,
+    // und das Absenden endete bei der eingegangenen Meldung (N67).
+    await meldungErfassen(tcms.als, ablage(), { ...eingabe(schluessel, 'a.csv'), dateien: [] });
     const erster = await vorgang(schluessel);
-    // Die Klärung schließt den ersten Vorgang ab (Ereignis-ID an a.csv).
     const ereignis = tcms.ereignisse.get(schluessel)!;
     expect(await offeneMeldungenKlaeren(tcms.als, ctx(), bezug())).toMatchObject({
       angenommen: [ereignis.nummer],
     });
-    // Dasselbe Formular beginnt einen neuen Vorgang (keine offenen Anlagen mehr).
+    // Dasselbe Formular beginnt einen neuen Vorgang (nichts weist auf den ersten hin).
     await ungesendet(schluessel, 'b.csv');
 
     // Die Antwort des ersten Versuchs kommt spät.
@@ -661,10 +680,7 @@ class TaxCmsAttrappe {
         { art: 'angenommen', ereignisId: ereignis.id },
       ),
     ).toEqual({ wirksam: false, anlagen: 0 });
-    expect(await zustand(schluessel)).toEqual([
-      [ereignis.id, null],
-      [null, null],
-    ]);
+    expect(await zustand(schluessel)).toEqual([[null, null]]);
   });
 
   it('S8: ein Schlüssel mit offenen Anlagen eines gesendeten, gelöschten Vorgangs beginnt keinen neuen Vorgang', async () => {

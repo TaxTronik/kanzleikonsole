@@ -45,7 +45,6 @@ import { invalidateBrandingCache, BRANDING_CACHE_TTL_MS } from '../layout-settin
 import { readModules, DEFAULT_MODULES } from '../modules';
 import { readBranding } from '../branding';
 import { readPortalFeatures } from '../portal-features';
-import { readAccessibleDisplay, readAccessibleDisplayOptions } from '../accessible-display';
 
 const STAFF = { tenantId: 'tenant-a', actorId: 'staff-a', actorType: 'STAFF' } as const;
 const CONTACT = {
@@ -103,7 +102,10 @@ beforeEach(() => {
   m.contactFindFirst.mockResolvedValue({ email: 'mandant@example.test', accessibleDisplay: false });
   m.contactFindMany.mockResolvedValue([]);
   m.clientFindUnique.mockResolvedValue({ name: 'Mandant GmbH' });
-  m.aggregate.mockResolvedValue({ _count: { _all: 3 }, _max: { createdAt: null } });
+  m.aggregate.mockImplementation(async ({ where }: { where: { staffId: string | null } }) => ({
+    _count: { _all: where.staffId ? 2 : 1 },
+    _max: { createdAt: null },
+  }));
 });
 
 describe('Staff-Layout (P-06)', () => {
@@ -118,30 +120,26 @@ describe('Staff-Layout (P-06)', () => {
     expect(data.accessibleDisplay).toBe(true);
     expect(data.accessibleDisplayOptions.fontSize).toBe('standard');
     expect(data.notifications).toEqual({ unread: 3, latestUnreadAt: null });
-    expect(m.aggregate).toHaveBeenCalledWith({
-      where: { OR: [{ staffId: 'staff-a' }, { staffId: null }], readAt: null },
-      _count: { _all: true },
-      _max: { createdAt: true },
-    });
+    expect(m.aggregate.mock.calls.map(([query]) => query.where)).toEqual([
+      { staffId: 'staff-a', readAt: null },
+      { staffId: null, readAt: null, reads: { none: { staffId: 'staff-a' } } },
+    ]);
   });
 
   it('teilt die Transaktion mit Modul- und Settings-Reads der Seite derselben Anfrage', async () => {
     const page = { ...STAFF };
-    const [layout, modules, branding, features, display, options] = await Promise.all([
+    const [layout, modules, branding, features] = await Promise.all([
       readStaffLayoutData(STAFF),
       readModules(page),
       readBranding(page),
       readPortalFeatures(page),
-      readAccessibleDisplay(page),
-      readAccessibleDisplayOptions(page),
     ]);
 
     expect(m.withTenantContext).toHaveBeenCalledTimes(1);
     expect(modules).toEqual(layout.modules);
     expect(branding).toEqual(layout.branding);
     expect(features).toEqual(layout.portalFeatures);
-    expect(display).toBe(true);
-    expect(options).toEqual(layout.accessibleDisplayOptions);
+    expect(layout.accessibleDisplay).toBe(true);
   });
 
   it('liest Einstellungen nur einmal, wenn die Seite vor dem Layout lädt (Glocke separat)', async () => {
@@ -150,7 +148,7 @@ describe('Staff-Layout (P-06)', () => {
 
     expect(m.withTenantContext).toHaveBeenCalledTimes(2);
     expect(m.findMany).toHaveBeenCalledTimes(1);
-    expect(m.aggregate).toHaveBeenCalledTimes(1);
+    expect(m.aggregate).toHaveBeenCalledTimes(2);
   });
 
   it('liest Module und Portal-Features in jeder Anfrage frisch (kein Prozess-Cache)', async () => {

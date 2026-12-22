@@ -4,6 +4,21 @@ import { effectiveGwgInviteStatus } from '@/lib/domain-labels';
 import { InviteSection } from './invite-section';
 import type { GwgPageModel } from './gwg-page-model';
 import type { GwgPageData } from './gwg-page-data';
+
+/** Warum gerade keine Einladung möglich ist; der Server prüft dieselben Bedingungen. */
+function inviteDisabledReason(
+  client: GwgPageModel['client'],
+  check: GwgPageModel['check'],
+): string | undefined {
+  if (client.mandateEndedAt) {
+    return 'Das Mandat ist beendet. Einladungen setzen ein laufendes Mandat voraus.';
+  }
+  if (!check || check.status === 'DRAFT') return undefined;
+  return check.status === 'IN_REVIEW'
+    ? 'Die Prüfung ist bereits eingereicht. Änderungen müssen sie zuerst wieder in den Entwurf zurücksetzen.'
+    : 'Starten Sie zuerst unten einen neuen Änderungs- oder Wiederholungszyklus; die Einladung wird anschließend exakt an dessen Entwurf gebunden.';
+}
+
 export function GwgInvitation({ model, data }: { model: GwgPageModel; data: GwgPageData }) {
   const { client, check, gwgSteps, eingereicht, openInvites, latestInvite } = model;
   const { contacts, invites, inviteMail } = data;
@@ -59,13 +74,7 @@ export function GwgInvitation({ model, data }: { model: GwgPageModel; data: GwgP
           clientId={client.id}
           clientName={client.name}
           gwgCheckId={check?.status === 'DRAFT' ? check.id : undefined}
-          disabledReason={
-            check && check.status !== 'DRAFT'
-              ? check.status === 'IN_REVIEW'
-                ? 'Die Prüfung ist bereits eingereicht. Änderungen müssen sie zuerst wieder in den Entwurf zurücksetzen.'
-                : 'Starten Sie zuerst unten einen neuen Änderungs- oder Wiederholungszyklus; die Einladung wird anschließend exakt an dessen Entwurf gebunden.'
-              : undefined
-          }
+          disabledReason={inviteDisabledReason(client, check)}
           contacts={contacts}
           invites={invites.map((i) => ({
             id: i.id,

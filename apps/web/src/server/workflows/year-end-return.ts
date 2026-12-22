@@ -1,10 +1,13 @@
 import type { TxClient } from '@taxtronik/db';
+import { resolveNotificationsTx } from '@taxtronik/db/notification';
 import type { StaffCtx } from '@/server/actions/staff-action';
 import { ActionError } from '@/server/actions/action-error';
 import { assertClientAccessTx } from '@/server/auth/rbac';
 import { evidenceService } from '@/server/container';
+import { storageObjectBound } from '@/server/documents/storage-binding';
 import { readFormSchema } from '@/server/forms/schema-snapshot';
 import { validateFormAnswers } from '@/server/forms/validate-answers';
+import { clientResponseHints } from '@/server/requests/response-hints';
 import type { Prisma } from '@prisma/client';
 
 function isReturnableCampaignSubmission(
@@ -93,7 +96,7 @@ export async function returnCampaignSubmissionTx(
       },
     });
     const version = document?.versions[0];
-    if (!version || version.scanStatus !== 'CLEAN' || !version.storageVersionId)
+    if (!version || version.scanStatus !== 'CLEAN' || !storageObjectBound(version))
       throw new ActionError(
         'Ursprüngliche saubere Dateiversion ist nicht eindeutig verfügbar. Keine Rückgabe erfolgt.',
       );
@@ -137,6 +140,11 @@ export async function returnCampaignSubmissionTx(
       authorId: g.staffId,
       message: 'Jahreswechsel-Rückfrage:\n' + input.note,
     },
+  });
+  // Die Rückgabe erledigt den Hinweis auf die Abgabe; die nächste meldet sich neu.
+  await resolveNotificationsTx(tx, {
+    tenantId: g.tenantId,
+    resources: clientResponseHints({ id: request.id, formSubmissionId: sub.id }),
   });
   await evidenceService.record(tx, {
     tenantId: g.tenantId,

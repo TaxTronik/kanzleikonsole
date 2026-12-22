@@ -2,11 +2,13 @@
 // Welle 15 (Folgepunkt P-11): Download des im Worker erzeugten Pakets — nur das
 // am Antrag gebundene Ergebnis, aus der gespeicherten Objektversion, nach
 // Größen- und Hash-Prüfung, auditiert.
+import { StoredObjectError } from '@taxtronik/storage/errors';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@taxtronik/db', () => ({ withTenantContext: vi.fn() }));
 vi.mock('@taxtronik/storage', () => ({ fetchVerifiedObjectBytes: vi.fn() }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: vi.fn() } }));
+vi.mock('@/server/logger', () => ({ log: { error: vi.fn(), warn: vi.fn() } }));
 
 import {
   DsgvoExportUnavailableError,
@@ -94,16 +96,28 @@ describe('DSGVO-Paket herunterladen (Welle 15)', () => {
     expect(d.record).not.toHaveBeenCalled();
   });
 
-  it('auditiert nichts, wenn die Integritätsprüfung scheitert', async () => {
+  it.each([
+    [
+      'die Integritätsprüfung scheitert',
+      new StoredObjectError('HASH_MISMATCH', 'abweichend'),
+      'HASH_MISMATCH',
+    ],
+    [
+      'der Speicher gestört ist',
+      new Error('connect ECONNREFUSED'),
+      'Die Datei ist derzeit nicht abrufbar. Bitte versuchen Sie es später erneut.',
+    ],
+  ])('auditiert nichts, wenn %s', async (_fall, fehler, meldung) => {
     const { d } = deps();
-    vi.mocked(d.fetchVerified).mockRejectedValueOnce(new Error('HASH_MISMATCH'));
-    await expect(loadDsgvoExportDownload(CTX, 'req-1', d)).rejects.toThrow('HASH_MISMATCH');
+    vi.mocked(d.fetchVerified).mockRejectedValueOnce(fehler);
+    await expect(loadDsgvoExportDownload(CTX, 'req-1', d)).rejects.toThrow(meldung);
     expect(d.record).not.toHaveBeenCalled();
   });
 
   it('benennt die Datei wie der frühere Browser-Download', () => {
+    // In Berlin bereits der 3. Januar, 00:00 Uhr.
     expect(dsgvoExportFilename('Max  von Muster', new Date('2026-01-02T23:00:00Z'))).toBe(
-      'dsgvo-auskunft-Max-von-Muster-2026-01-02.json',
+      'dsgvo-auskunft-Max-von-Muster-2026-01-03.json',
     );
   });
 });

@@ -12,10 +12,12 @@ import { requireModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
 import type { FormFieldType } from '@prisma/client';
 import { readFormSchema } from '@/server/forms/schema-snapshot';
+import { antwortzahlAlsText } from '@/server/forms/zahlen-und-grenzen';
 import { FormRevisionHistory } from '@/components/form-revision-history';
 import { ReviewForm } from './review-form';
-import { fmtDateShort, fmtDateTimeMedium, fmtEUR } from '@/lib/fmt';
+import { fmtDateShort, fmtDateTimeMedium } from '@/lib/fmt';
 import { FORM_SUBMISSION_STATUS_LABELS } from '@/lib/domain-labels';
+import { notFoundUnlessUuid } from '@/lib/page-uuid';
 import { MailDeliveryStatusList } from '@/components/mail-delivery-status';
 import { loadMailDeliveryTx } from '@/server/mail/delivery-status';
 
@@ -26,9 +28,7 @@ function renderValue(type: FormFieldType, value: unknown, fieldOptions: unknown)
   if (type === 'CHECKBOX') {
     return value ? '✓ Ja' : 'Nein';
   }
-  if (type === 'MONEY' && typeof value === 'number') {
-    return fmtEUR(value);
-  }
+  if (typeof value === 'number') return antwortzahlAlsText(type, value);
   if (type === 'DATE' && typeof value === 'string') {
     const d = new Date(value);
     if (!Number.isNaN(d.getTime())) return fmtDateShort(d);
@@ -79,6 +79,7 @@ export default async function SubmissionDetailPage({
   const session = await requireStaffPage();
   await requireModulePage('staff', 'forms');
   const { id } = await params;
+  notFoundUnlessUuid(id);
   const { tenantId, staffId } = session.user;
 
   const data = await withTenantContext(
@@ -171,7 +172,7 @@ export default async function SubmissionDetailPage({
 
       {sub.status === 'SUBMITTED' && (
         <div className="mt-6">
-          <ReviewForm id={sub.id} />
+          <ReviewForm id={sub.id} updatedAt={sub.updatedAt.toISOString()} />
         </div>
       )}
 

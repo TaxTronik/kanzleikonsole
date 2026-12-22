@@ -4,6 +4,7 @@ import { getClientIp, checkStaffExportLimit } from '@/server/rate-limit';
 import { staffAuth } from '@/server/auth/staff';
 import { isStaffAdmin } from '@/server/auth/rbac';
 import { withTenantContext } from '@taxtronik/db';
+import { berlinYmd } from '@/lib/fmt';
 import { evidenceService } from '@/server/container';
 import {
   toCsv,
@@ -138,7 +139,7 @@ export async function GET(req: NextRequest) {
   ];
 
   return csvResponse(
-    `audit-${new Date().toISOString().slice(0, 10)}`,
+    `audit-${berlinYmd(new Date())}`,
     toCsv(rows, cols, truncated ? { truncatedNote: truncationNote(MAX_EXPORT_ROWS) } : undefined),
     { truncated },
   );

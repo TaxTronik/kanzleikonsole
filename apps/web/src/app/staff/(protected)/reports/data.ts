@@ -1,5 +1,7 @@
 import type { Prisma } from '@prisma/client';
+import { berlinYmd } from '@/lib/fmt';
 import type { ClientAccessWhere } from '@/server/auth/client-access-filter';
+import { ueberfaelligVor } from '@/server/requests/ueberfaellig';
 
 const TOP_CLIENTS = 5;
 const TOP_CLIENTS_BATCH = 50;
@@ -50,23 +52,41 @@ async function loadTopClientsByHours(
   return top.slice(0, TOP_CLIENTS);
 }
 
+/**
+ * Laufendes Kalenderjahr der Kanzlei als Grenzen für die reine Datumsspalte
+ * `issue_date` (UTC-Mitternacht). `new Date(jahr, 0, 1)` läge bei Berliner
+ * Prozesszeit noch auf dem 31. Dezember.
+ */
+function laufendesJahr(now: Date): { von: Date; vor: Date } {
+  const jahr = Number(berlinYmd(now).slice(0, 4));
+  return { von: new Date(Date.UTC(jahr, 0, 1)), vor: new Date(Date.UTC(jahr + 1, 0, 1)) };
+}
+
 async function loadBillingReports(
   tx: Prisma.TransactionClient,
-  startOfYear: Date,
+  jahr: { von: Date; vor: Date },
   ninetyDaysAgo: Date,
 ) {
   const [invoiceStatusSums, invoicesYTD, paidInvoicesAvgPaymentDays, topClientsByRevenue] =
     await Promise.all([
       tx.invoice.groupBy({
         by: ['status'],
+        // Korrekturbelege sind keine Forderung und minderten sonst die offenen
+        // Beträge (INV-STORNO-REFERENCE-001).
+        where: { stornoOfId: null },
         _sum: { totalAmount: true },
         _count: { _all: true },
       }),
       tx.invoice.aggregate({
+        // Nur ausgestellte Rechnungen: Entwürfe sind noch kein Umsatz.
         // Storno-Belege (negierte Beträge, stornoOfId gesetzt) NICHT mitzählen:
         // das stornierte Original ist über status=CANCELLED bereits ausgeschlossen;
         // der negative Storno würde den Umsatz sonst ein zweites Mal mindern.
-        where: { issueDate: { gte: startOfYear }, status: { not: 'CANCELLED' }, stornoOfId: null },
+        where: {
+          issueDate: { gte: jahr.von, lt: jahr.vor },
+          status: { notIn: ['DRAFT', 'CANCELLED'] },
+          stornoOfId: null,
+        },
         _sum: { totalAmount: true, netAmount: true },
         _count: { _all: true },
       }),
@@ -75,6 +95,7 @@ async function loadBillingReports(
         FROM invoice
         WHERE tenant_id = app.current_tenant_id()
           AND status = 'PAID'
+          AND storno_of_id IS NULL
           AND paid_at IS NOT NULL
           AND issue_date >= ${ninetyDaysAgo}
       `,
@@ -86,8 +107,9 @@ async function loadBillingReports(
         FROM client c
         JOIN invoice i ON i.client_id = c.id
         WHERE c.tenant_id = app.current_tenant_id()
-          AND i.issue_date >= ${startOfYear}
-          AND i.status <> 'CANCELLED'
+          AND i.issue_date >= ${jahr.von.toISOString().slice(0, 10)}::date
+          AND i.issue_date < ${jahr.vor.toISOString().slice(0, 10)}::date
+          AND i.status NOT IN ('DRAFT', 'CANCELLED')
           AND i.storno_of_id IS NULL
         GROUP BY c.id, c.name
         ORDER BY revenue DESC
@@ -109,30 +131,33 @@ export async function loadReports(
   clientAccess: ClientAccessWhere,
 ) {
   const now = new Date();
-  const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
   const ninetyDaysAgo = new Date(now.getTime() - 90 * 24 * 60 * 60 * 1000);
-  const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-  const startOfYear = new Date(now.getFullYear(), 0, 1);
 
   const [
     requestStatusCounts,
+    recentRequestStatusCounts,
     overdueRequests,
-    requestsLast30,
     avgResponseTime,
-    timeEntriesMonth,
     topClientsByHours,
   ] = await Promise.all([
     tx.request.groupBy({
       by: ['status'],
       _count: { _all: true },
     }),
+    // Antwortrate: derselbe Zeitraum wie die Antwortzeit; abgebrochene
+    // Anforderungen erwarten keine Antwort mehr und zählen nicht mit.
+    tx.request.groupBy({
+      by: ['status'],
+      where: { createdAt: { gte: ninetyDaysAgo }, status: { not: 'CANCELLED' } },
+      _count: { _all: true },
+    }),
     tx.request.count({
       where: {
         status: { in: ['OPEN', 'IN_PROGRESS'] },
-        dueAt: { not: null, lt: now },
+        // Berliner Kalendertag wie im Fristenkontrollbuch (TAX-CONTROL-STATUS-001).
+        dueAt: { not: null, lt: ueberfaelligVor(now) },
       },
     }),
-    tx.request.count({ where: { createdAt: { gte: thirtyDaysAgo } } }),
     tx.$queryRaw<Array<{ avg_seconds: number | null }>>`
       SELECT AVG(EXTRACT(EPOCH FROM (first_response.created_at - r.created_at)))::float AS avg_seconds
       FROM request r
@@ -144,23 +169,25 @@ export async function loadReports(
       WHERE r.tenant_id = app.current_tenant_id()
         AND r.created_at >= ${ninetyDaysAgo}
     `,
-    tx.timeEntry.aggregate({
-      where: { startedAt: { gte: startOfMonth } },
-      _count: { _all: true },
-    }),
     loadTopClientsByHours(tx, ninetyDaysAgo, clientAccess),
   ]);
 
   // Finanzdaten werden ausschließlich für ADMIN/PARTNER abgefragt. Dadurch
   // schützt die Server-Seite auch direkte Aufrufe, nicht nur die Darstellung.
-  const billing = includeBilling ? await loadBillingReports(tx, startOfYear, ninetyDaysAgo) : null;
+  const billing = includeBilling
+    ? await loadBillingReports(tx, laufendesJahr(now), ninetyDaysAgo)
+    : null;
 
   return {
     requestStatusCounts,
+    recentRequests: {
+      total: recentRequestStatusCounts.reduce((sum, row) => sum + row._count._all, 0),
+      answered: recentRequestStatusCounts
+        .filter((row) => row.status === 'RESPONDED' || row.status === 'CLOSED')
+        .reduce((sum, row) => sum + row._count._all, 0),
+    },
     overdueRequests,
-    requestsLast30,
     avgResponseTime: avgResponseTime[0]?.avg_seconds ?? null,
-    timeEntriesMonth: timeEntriesMonth._count._all,
     topClientsByHours,
     billing,
   };

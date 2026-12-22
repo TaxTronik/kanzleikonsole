@@ -12,8 +12,10 @@ import { withTenantContext } from '@taxtronik/db';
 import { Stepper } from '../stepper';
 import { stepsForTenant } from '../steps';
 import { createOnboardingClientAction } from './actions';
+import { ConfirmDuplicateField } from '../../confirm-duplicate-field';
 import { ResponsibilityFields } from '../../responsibility-fields';
 import { ActionForm } from '@/components/action-form';
+import { CLIENT_TEXT_LIMITS as LIMITS } from '@/lib/text-limits';
 
 // Zod-Feldname → Element-ID für die verlinkte Fehlerzusammenfassung.
 const FIELD_IDS: Record<string, string> = Object.fromEntries(
@@ -78,7 +80,14 @@ export default async function OnboardingStartPage() {
               <label className="label" htmlFor="name">
                 Name / Firma <span className="text-red-600">*</span>
               </label>
-              <input id="name" name="name" type="text" required maxLength={200} className="input" />
+              <input
+                id="name"
+                name="name"
+                type="text"
+                required
+                maxLength={LIMITS.name}
+                className="input"
+              />
             </div>
             <div>
               <label className="label" htmlFor="kind">
@@ -94,19 +103,37 @@ export default async function OnboardingStartPage() {
               <label className="label" htmlFor="datevNo">
                 DATEV-Nummer
               </label>
-              <input id="datevNo" name="datevNo" type="text" maxLength={40} className="input" />
+              <input
+                id="datevNo"
+                name="datevNo"
+                type="text"
+                maxLength={LIMITS.datevNo}
+                className="input"
+              />
             </div>
             <div>
               <label className="label" htmlFor="addisonNo">
                 Addison-Nummer
               </label>
-              <input id="addisonNo" name="addisonNo" type="text" maxLength={40} className="input" />
+              <input
+                id="addisonNo"
+                name="addisonNo"
+                type="text"
+                maxLength={LIMITS.addisonNo}
+                className="input"
+              />
             </div>
             <div className="col-span-2">
               <label className="label" htmlFor="street">
                 Straße
               </label>
-              <input id="street" name="street" type="text" maxLength={200} className="input" />
+              <input
+                id="street"
+                name="street"
+                type="text"
+                maxLength={LIMITS.street}
+                className="input"
+              />
             </div>
             <div>
               <label className="label" htmlFor="postalCode">
@@ -116,7 +143,7 @@ export default async function OnboardingStartPage() {
                 id="postalCode"
                 name="postalCode"
                 type="text"
-                maxLength={20}
+                maxLength={LIMITS.postalCode}
                 className="input"
               />
             </div>
@@ -124,7 +151,7 @@ export default async function OnboardingStartPage() {
               <label className="label" htmlFor="city">
                 Ort
               </label>
-              <input id="city" name="city" type="text" maxLength={100} className="input" />
+              <input id="city" name="city" type="text" maxLength={LIMITS.city} className="input" />
             </div>
             <div>
               <label className="label" htmlFor="countryIso">
@@ -134,7 +161,7 @@ export default async function OnboardingStartPage() {
                 id="countryIso"
                 name="countryIso"
                 type="text"
-                maxLength={2}
+                maxLength={LIMITS.countryIso}
                 defaultValue="DE"
                 className="input"
               />
@@ -147,13 +174,15 @@ export default async function OnboardingStartPage() {
                 id="invoiceEmail"
                 name="invoiceEmail"
                 type="email"
-                maxLength={255}
+                maxLength={LIMITS.invoiceEmail}
                 className="input"
               />
             </div>
           </div>
 
           <ResponsibilityFields staff={staff} />
+
+          <ConfirmDuplicateField />
 
           <div className="flex justify-end gap-2 pt-3 border-t border-subtle">
             <Link href="/staff/clients" className="btn-secondary text-sm">

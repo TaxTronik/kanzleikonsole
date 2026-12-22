@@ -13,6 +13,34 @@ describe('XML-Entities', () => {
   );
 });
 
+// PostgreSQL nimmt U+0000 in text und jsonb nicht an (22021, 22P05), einzelne
+// Surrogate in jsonb ebenso wenig.
+describe('nicht speicherbare Zeichen', () => {
+  it.each([
+    ['&#0;', 'Codepunkt 0 dezimal'],
+    ['&#x0;', 'Codepunkt 0 hexadezimal'],
+    ['&#x110000;', 'jenseits von Unicode'],
+    [`&#${'9'.repeat(400)};`, 'überlange Zahl'],
+    ['&#xD800;', 'einzelnes hohes Surrogat'],
+    ['&#56832;', 'einzelnes niedriges Surrogat'],
+  ])('ersetzt %s (%s)', (reference) => {
+    expect(decodeXmlEntities(`A${reference}B`)).toBe('A�B');
+  });
+
+  it('setzt ein als Paar kodiertes Emoji zusammen', () => {
+    expect(decodeXmlEntities('&#xD83D;&#xDE00; &#x1F600;')).toBe('😀 😀');
+  });
+
+  it('entfernt rohe NUL-Zeichen aus Text, CDATA und Attributen', () => {
+    const events: unknown[] = [];
+    parseXml('<a name="x\0y">U\0msatz<![CDATA[r\0oh]]></a>', {
+      onOpen: (name, attrs) => events.push({ name, attrs }),
+      onText: (text) => events.push(text),
+    });
+    expect(events).toEqual([{ name: 'a', attrs: { name: 'xy' } }, 'Umsatz', 'roh']);
+  });
+});
+
 describe('XML-Attributscanner', () => {
   it('verarbeitet lange fehlerhafte Attributnamen ohne quadratisches Backtracking', async () => {
     // A separate process makes the regression's timeout effective even if the

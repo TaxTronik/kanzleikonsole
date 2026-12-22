@@ -7,8 +7,9 @@
 // Ein MutationObserver hält jeden DOM-Stand fest; kein Stand darf Alert und
 // Wartezustand zugleich zeigen.
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ConfirmModal, InputModal } from '../modal';
+import type { FormEvent } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ConfirmModal, InputModal, Modal } from '../modal';
 
 type Ergebnis = { ok: boolean; error?: string };
 
@@ -188,4 +189,70 @@ describe('InputModal', () => {
     await act(async () => zweiter.erfuellen({ ok: false, error: 'Wieder vergeben.' }));
     expect(screen.getByRole('alert').textContent).toBe('Wieder vergeben.');
   });
+});
+
+describe('Verbindungsabbruch', () => {
+  beforeEach(() => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  });
+
+  it.each(['ConfirmModal', 'InputModal'])(
+    '%s meldet ihn im offenen Dialog und erlaubt einen neuen Versuch',
+    async (name) => {
+      const aktion = vi
+        .fn<() => Promise<Ergebnis>>()
+        .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+        .mockResolvedValueOnce({ ok: true });
+      const onClose = vi.fn();
+      render(
+        name === 'ConfirmModal' ? (
+          <ConfirmModal
+            title="Löschen"
+            message="Wirklich löschen?"
+            confirmLabel="Weiter"
+            onConfirm={aktion}
+            onClose={onClose}
+          />
+        ) : (
+          <InputModal
+            title="Umbenennen"
+            initialValue="Neuer Name"
+            confirmLabel="Weiter"
+            onSubmit={aktion}
+            onClose={onClose}
+          />
+        ),
+      );
+      const weiter = async () => {
+        await act(async () => {
+          fireEvent.click(screen.getByRole('button', { name: 'Weiter' }));
+        });
+      };
+      await weiter();
+      expect(screen.getByRole('alert').textContent).toContain('Keine Bestätigung vom Server.');
+      expect(onClose).not.toHaveBeenCalled();
+      if (name === 'InputModal') {
+        expect(screen.getByLabelText<HTMLInputElement>('Eingabe').value).toBe('Neuer Name');
+      }
+      await weiter();
+      expect(onClose).toHaveBeenCalledOnce();
+    },
+  );
+});
+
+it('ein Formular im Dialog sendet das Formular dahinter nicht mit ab', () => {
+  const aussen = vi.fn((event: FormEvent) => event.preventDefault());
+  const innen = vi.fn((event: FormEvent) => event.preventDefault());
+  render(
+    <form onSubmit={aussen}>
+      <Modal title="Folge verwerfen" onClose={vi.fn()}>
+        <form onSubmit={innen}>
+          <button type="submit">Verwerfen</button>
+        </form>
+      </Modal>
+    </form>,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Verwerfen' }));
+  expect(innen).toHaveBeenCalledOnce();
+  expect(aussen).not.toHaveBeenCalled();
 });

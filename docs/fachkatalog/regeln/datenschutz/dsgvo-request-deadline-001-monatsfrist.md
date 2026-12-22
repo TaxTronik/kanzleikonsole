@@ -33,8 +33,11 @@ sources:
 code_refs:
   - apps/web/src/server/dsgvo/deadline.ts
   - apps/web/src/app/staff/(protected)/admin/dsgvo/actions.ts
+  - apps/web/src/app/staff/(protected)/admin/dsgvo/page.tsx
 test_refs:
   - apps/web/src/server/dsgvo/__tests__/deadline.test.ts
+  - apps/web/src/app/staff/(protected)/admin/dsgvo/__tests__/liste-frist.test.tsx
+  - apps/web/src/app/staff/(protected)/admin/dsgvo/__tests__/liste-eingang.test.tsx
 feature_refs:
   - docs/compliance/dsgvo-konzept.md
 related_rules:
@@ -101,6 +104,11 @@ gesondert und darf nicht durch bloßes Ändern des Eingangstags simuliert werden
 
 ## Umsetzung in TaxTronik
 
+Die Liste der Anfragen kennzeichnet einen offenen Antrag erst am Berliner
+Kalendertag nach dem Kontrolltermin als überfällig. Am Tag selbst ist er fällig.
+Unter „Eingegangen“ steht der dokumentierte Eingangstag, von dem die Frist
+läuft, nicht der Tag der Erfassung im System.
+
 `dsgvoResponseDeadline` addiert in UTC genau einen Kalendermonat und begrenzt
 den Tag auf das Ende des Zielmonats. Die Admin-Action speichert den tatsächlichen
 Eingang und den daraus berechneten Termin. Wochenenden und Feiertage werden
@@ -126,5 +134,6 @@ rechtliche Fristberechnung bezeichnet werden.
 ## Technische Nachweise
 
 Der referenzierte Unit-Test belegt Monatswechsel, Monatsende, Schaltjahr und
-den unveränderten Wochenend-/Feiertagswert. Er belegt weder die rechtliche
+den unveränderten Wochenend-/Feiertagswert. `liste-eingang.test.tsx` belegt den
+angezeigten Eingangstag bei späterer Erfassung. Die Tests belegen weder die rechtliche
 Zulässigkeit einer Verlängerung noch eine vollständige Einzelfallprüfung.

@@ -39,10 +39,13 @@ code_refs:
   - apps/web/src/server/tax-master-data/service.ts
   - apps/web/src/app/portal/(protected)/stammdaten/tax-actions.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/elster/actions.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/elster/page.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/elster/abfrage-ergebnis.tsx
   - packages/db/prisma/migrations/20260831100000_tax_registrations/migration.sql
 test_refs:
   - apps/web/src/app/portal/(protected)/stammdaten/__tests__/tax-actions.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/elster/__tests__/actions.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/elster/__tests__/page-db.test.tsx
   - apps/web/src/app/staff/(protected)/admin/dsgvo-retention/__tests__/tax-data-actions.test.ts
   - apps/web/src/lib/__tests__/tax-registration.test.ts
   - apps/web/src/server/tax-master-data/__tests__/schema.test.ts
@@ -175,3 +178,8 @@ Tests prüfen alle 16 Länderformate, Normalisierung und führende Nullen,
 eindeutige Standardwahl, doppelte Nummern, veraltete Vorschläge, fremde
 Verbindungs-IDs und Archivierung ohne Umschreiben von Abrufhistorie. Diese
 Tests ersetzen keine fachliche Freigabe der Produktregel.
+
+`page-db.test.tsx` führt eine Kontoabfrage mit ersetzter Bridge aus und öffnet
+danach die Seite: Die Historie zeigt die gespeicherte Antwort, das
+Nutzdatenticket oder den Fehlertext, ab 26 Abfragen auf mehreren Seiten. Das
+Ergebnis wird angezeigt, nicht ausgewertet.

@@ -12,7 +12,10 @@ import { useEffect, useId, useRef } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { isoZeitText } from '../format';
 import { TcmsErgebnisMeldung } from '../ereignisse/aktionen';
-import { useTcmsFormular, type TcmsFormAktion } from '../formular';
+import { useTcmsFormular, type TcmsAktionsErgebnis, type TcmsFormAktion } from '../formular';
+
+/** Ergebnis der Klärung; `geklaert`: Idempotenzschlüssel der bestätigten Meldungen. */
+export type KlaerungErgebnis = TcmsAktionsErgebnis & { geklaert?: readonly string[] };
 
 export interface OffeneMeldungAnzeige {
   id: string;
@@ -34,9 +37,12 @@ function zeile(v: OffeneMeldungAnzeige): string {
 export function OffeneMeldungen({
   vorgaenge,
   aktion,
+  onGeklaert,
 }: {
   vorgaenge: readonly OffeneMeldungAnzeige[];
-  aktion: TcmsFormAktion;
+  aktion: TcmsFormAktion<KlaerungErgebnis>;
+  /** Schlüssel der eben bestätigten Meldungen (stabile Referenz). */
+  onGeklaert?: (schluessel: readonly string[]) => void;
 }) {
   const id = useId();
   const { ergebnis, laeuft, formular } = useTcmsFormular(aktion, { zuruecksetzen: false });
@@ -51,6 +57,11 @@ export function OffeneMeldungen({
     const form = document.getElementById(formularId);
     if (form instanceof HTMLFormElement) form.requestSubmit();
   }, [faellig, formularId]);
+
+  const geklaert = ergebnis?.ok ? ergebnis.geklaert : undefined;
+  useEffect(() => {
+    if (geklaert?.length) onGeklaert?.(geklaert);
+  }, [geklaert, onGeklaert]);
 
   if (vorgaenge.length === 0 && !ergebnis) return null;
   return (

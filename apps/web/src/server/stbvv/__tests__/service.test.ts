@@ -58,6 +58,7 @@ describe('StBVV draft export and idempotent claim', () => {
         'quote',
         '2026-08-31',
         '2026-09-14',
+        null,
       ),
     ).resolves.toEqual({ invoiceId: 'existing', existing: true });
     expect(events).toEqual(['lock', 'quote', 'lock']);
@@ -117,6 +118,7 @@ describe('StBVV draft export and idempotent claim', () => {
         'quote',
         '2026-08-31',
         '2026-09-14',
+        null,
       );
     expect(await run()).toEqual({ invoiceId: 'new-invoice', existing: false });
     expect(await run()).toEqual({ invoiceId: 'new-invoice', existing: true });
@@ -166,7 +168,8 @@ describe('StBVV draft export and idempotent claim', () => {
       stbvvQuote: {
         findFirst: vi.fn(async () => ({
           invoiceExport: { invoiceId: 'existing' },
-          result: { lines: [] },
+          inputs: { expenses: [] },
+          result: { lines: [], expenses: [] },
         })),
       },
       invoice: {
@@ -184,6 +187,7 @@ describe('StBVV draft export and idempotent claim', () => {
         'quote',
         '2026-09-06',
         '2026-09-20',
+        null,
       ),
     ).resolves.toEqual({ invoiceId: 'existing', existing: true });
     expect(tx.invoice.updateMany).toHaveBeenCalledWith({
@@ -203,7 +207,9 @@ describe('StBVV draft export and idempotent claim', () => {
     expect(allocateInvoiceNumber).not.toHaveBeenCalled();
   });
 
-  it.each([false, true])(
+  // Bestandsentwürfe tragen den Text der jeweiligen Fassung: zuerst mit Pfeil, danach
+  // mit „ergibt“, beide mit Dezimalpunkt.
+  it.each([null, '→', 'ergibt'])(
     'STBVV-CALCULATION-001: renders time-fee CII and complete readable PDF (legacy repair: %s)',
     async (legacy) => {
       const { input, result } = validateFeeCalculation({
@@ -271,12 +277,14 @@ describe('StBVV draft export and idempotent claim', () => {
         'quote',
         '2026-09-06',
         '2026-09-20',
+        null,
       );
       if (legacy) {
         const legacyDescription = saved!.positions[0]!.description.replace(
           '31 Minuten ergibt ',
-          '31 Minuten → ',
-        );
+          `31 Minuten ${legacy} `,
+        ).replace(/(\d),(\d)/g, '$1.$2');
+        expect(legacyDescription).toContain('Gebühr vor Anrechnung 60.00 EUR');
         saved!.positions[0]!.description = legacyDescription;
         const updatePosition = vi.fn(
           async ({
@@ -294,7 +302,11 @@ describe('StBVV draft export and idempotent claim', () => {
         const repairTx = {
           ...tx,
           stbvvQuote: {
-            findFirst: vi.fn(async () => ({ result, invoiceExport: { invoiceId: 'invoice' } })),
+            findFirst: vi.fn(async () => ({
+              inputs: input,
+              result,
+              invoiceExport: { invoiceId: 'invoice' },
+            })),
           },
           invoice: { updateMany: vi.fn(async () => ({ count: 1 })) },
           invoicePosition: { updateMany: updatePosition },
@@ -308,12 +320,14 @@ describe('StBVV draft export and idempotent claim', () => {
             'quote',
             '2026-09-06',
             '2026-09-20',
+            null,
           ),
         ).toEqual({ invoiceId: 'invoice', existing: true });
         expect(updatePosition).toHaveBeenCalledWith({
           where: { invoiceId: 'invoice', position: 1, description: legacyDescription },
           data: { description: expect.stringContaining('31 Minuten ergibt ') },
         });
+        expect(saved!.positions[0]!.description).toContain('Gebühr vor Anrechnung 60,00 EUR');
         expect(allocateInvoiceNumber).toHaveBeenCalledOnce();
       }
       const invoice = toXRechnungInvoice(saved!);

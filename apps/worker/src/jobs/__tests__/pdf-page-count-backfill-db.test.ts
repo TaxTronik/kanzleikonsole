@@ -100,6 +100,8 @@ describeDb('P-13 pdf-page-count-backfill against PostgreSQL', () => {
     name: string;
     tenant?: keyof typeof tenants;
     mimeType?: string;
+    /** Typ der neuesten Fassung; ohne Angabe wie im Bestand NULL. */
+    versionMime?: string;
     versions?: number;
     immutable?: boolean;
     scanStatus?: 'CLEAN' | 'PENDING';
@@ -140,6 +142,7 @@ describeDb('P-13 pdf-page-count-backfill against PostgreSQL', () => {
             scanStatus: spec.scanStatus ?? 'CLEAN',
             scanCompletedAt: clean ? new Date() : null,
             pdfPageCount: spec.pdfPageCount ?? null,
+            mimeType: versionNo === (spec.versions ?? 1) ? (spec.versionMime ?? null) : null,
             createdById: staffId,
           },
         });
@@ -200,6 +203,15 @@ describeDb('P-13 pdf-page-count-backfill against PostgreSQL', () => {
     await createDoc({ name: 'integrity', object: 'integrity' });
     await createDoc({ name: 'general' });
     await createDoc({ name: 'image', mimeType: 'image/jpeg' });
+    // DOC-VERSION-IMMUTABILITY-001: Es zählt der Typ der neuesten Fassung.
+    await createDoc({
+      name: 'pdf-successor',
+      mimeType: 'application/msword',
+      versions: 2,
+      versionMime: 'application/pdf',
+      object: 8,
+    });
+    await createDoc({ name: 'image-successor', versions: 2, versionMime: 'image/png' });
     await createDoc({ name: 'too-large', sizeBytes: BigInt(25 * 1024 * 1024 + 1) });
     await createDoc({ name: 'pending', scanStatus: 'PENDING' });
     await createDoc({ name: 'already-counted', pdfPageCount: 9 });
@@ -246,8 +258,8 @@ describeDb('P-13 pdf-page-count-backfill against PostgreSQL', () => {
     });
 
     expect(result).toEqual({
-      examined: 6,
-      counted: 4,
+      examined: 7,
+      counted: 5,
       unreadable: 1,
       integrity: 1,
       skipped: 0,
@@ -267,6 +279,7 @@ describeDb('P-13 pdf-page-count-backfill against PostgreSQL', () => {
       pdfPageCountCheckedAt: null,
     });
     expect(await versionState('other-tenant')).toMatchObject({ pdfPageCount: 6 });
+    expect(await versionState('pdf-successor')).toMatchObject({ pdfPageCount: 8 });
     // Nicht lesbar bzw. abweichendes Objekt: geprüft, ohne Seitenzahl.
     for (const name of ['unreadable', 'integrity']) {
       const state = await versionState(name);
@@ -277,6 +290,7 @@ describeDb('P-13 pdf-page-count-backfill against PostgreSQL', () => {
     for (const name of [
       'general',
       'image',
+      'image-successor',
       'too-large',
       'pending',
       'deleted',

@@ -20,6 +20,8 @@ import {
   usePhoneNoteReadStatus,
 } from '@/app/staff/(protected)/phone-notes/read-status';
 import { noticeDialog } from '@/components/ui/modal';
+import { callAction } from '@/lib/call-action';
+import type { ActionResult } from '@/server/actions/types';
 
 export interface PhoneNoteItem {
   id: string;
@@ -28,6 +30,8 @@ export interface PhoneNoteItem {
   callerPhone: string | null;
   body: string;
   forwardToStaff: string | null;
+  /** Name der zuständigen Person, auch wenn sie nicht mehr in der Auswahl steht. */
+  forwardToStaffName: string | null;
   doneAt: string | null;
   readAt: string | null;
   createdAt: string;
@@ -67,38 +71,45 @@ export function PhoneNotesList({
     id: string;
     kind: 'forward' | 'reminder';
   } | null>(null);
-  const staffName = new Map(staffOptions.map((s) => [s.id, s.fullName]));
   const readStatus = usePhoneNoteReadStatus(notes, { startTransition: startMut, router });
 
-  function markDone(id: string) {
+  function mutate(title: string, call: () => Promise<ActionResult>, onDone?: () => void) {
     startMut(async () => {
-      await markPhoneNoteDoneAction({ id });
+      const result = await callAction(call);
+      if (!result.ok) {
+        await noticeDialog(result.error ?? 'Der Telefonzettel wurde nicht geändert.', { title });
+        return;
+      }
+      onDone?.();
       router.refresh();
     });
+  }
+
+  function markDone(id: string) {
+    mutate('Telefonzettel erledigen', () => markPhoneNoteDoneAction({ id }));
   }
 
   function undoDone(id: string) {
-    startMut(async () => {
-      await undoPhoneNoteDoneAction({ id });
-      router.refresh();
-    });
+    mutate('Telefonzettel wieder öffnen', () => undoPhoneNoteDoneAction({ id }));
   }
 
   function forwardTo(id: string, toStaffId: string) {
-    startMut(async () => {
-      await forwardPhoneNoteAction({ id, toStaffId });
-      setActivePanel(null);
-      router.refresh();
-    });
+    mutate(
+      'Telefonzettel übertragen',
+      () => forwardPhoneNoteAction({ id, toStaffId }),
+      () => setActivePanel(null),
+    );
   }
 
   function toReminder(id: string, dueDate: string, assigneeStaffId: string) {
     startMut(async () => {
-      const res = await phoneNoteToReminderAction({
-        id,
-        dueDate,
-        assigneeStaffId: assigneeStaffId || null,
-      });
+      const res = await callAction(() =>
+        phoneNoteToReminderAction({
+          id,
+          dueDate,
+          assigneeStaffId: assigneeStaffId || null,
+        }),
+      );
       if (!res.ok) {
         await noticeDialog(res.error ?? 'Konnte Wiedervorlage nicht anlegen.', {
           title: 'Wiedervorlage anlegen',
@@ -131,7 +142,6 @@ export function PhoneNotesList({
             <PhoneNoteRow
               key={p.id}
               note={p}
-              staffName={staffName}
               currentStaffId={currentStaffId}
               todayYmd={todayYmd}
               isMutating={isMutating}
@@ -187,7 +197,6 @@ export function PhoneNotesList({
 
 function PhoneNoteRow({
   note,
-  staffName,
   currentStaffId,
   todayYmd,
   isMutating,
@@ -203,7 +212,6 @@ function PhoneNoteRow({
   staffOptions,
 }: {
   note: PhoneNoteItem;
-  staffName: Map<string, string>;
   currentStaffId: string;
   todayYmd: string;
   isMutating: boolean;
@@ -218,7 +226,7 @@ function PhoneNoteRow({
   onToReminder: (dueDate: string, assigneeStaffId: string) => void;
   staffOptions: StaffOption[];
 }) {
-  const forwarded_to = note.forwardToStaff ? staffName.get(note.forwardToStaff) : null;
+  const recipient = noteRecipient(note, staffOptions);
 
   return (
     <li className="px-6 py-3">
@@ -251,7 +259,11 @@ function PhoneNoteRow({
                 {note.client.name}
               </Link>
             )}
-            {forwarded_to && <span>· an {forwarded_to}</span>}
+            {recipient && (
+              <span>
+                {`· an ${recipient.name}${recipient.selectable ? '' : ' (nicht mehr wählbar)'}`}
+              </span>
+            )}
           </p>
           <p className="text-xs text-secondary mt-1 whitespace-pre-wrap line-clamp-3">
             {note.body}
@@ -307,7 +319,8 @@ function PhoneNoteRow({
             <div className="mt-2 p-2 rounded bg-surface-raised border border-default flex items-center gap-2">
               <select
                 className="input text-xs flex-1"
-                defaultValue=""
+                // Löst beim Wählen aus; nach einer Ablehnung ist dieselbe Person erneut wählbar.
+                value=""
                 onChange={(e) => {
                   if (e.target.value) onForward(e.target.value);
                 }}
@@ -343,17 +356,11 @@ function PhoneNoteRow({
               className="mt-2 p-2 rounded bg-surface-raised border border-default grid grid-cols-3 gap-2"
             >
               <ReminderDueDateInput />
-              <select
-                name="assignee"
-                defaultValue={note.forwardToStaff ?? currentStaffId}
-                className="input text-xs"
-              >
-                {staffOptions.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.fullName}
-                  </option>
-                ))}
-              </select>
+              <ReminderAssigneeSelect
+                recipient={recipient}
+                staffOptions={staffOptions}
+                currentStaffId={currentStaffId}
+              />
               <div className="flex items-center gap-1">
                 <button
                   type="submit"
@@ -371,11 +378,64 @@ function PhoneNoteRow({
                   <X className="h-3.5 w-3.5" />
                 </button>
               </div>
+              {recipient && !recipient.selectable && (
+                <p className="col-span-3 text-xs text-amber-700 dark:text-amber-400">
+                  {`Bisher zuständig, nicht mehr wählbar: ${recipient.name}`}
+                </p>
+              )}
             </form>
           )}
         </div>
       </div>
     </li>
+  );
+}
+
+interface NoteRecipient {
+  id: string;
+  name: string;
+  selectable: boolean;
+}
+
+function noteRecipient(note: PhoneNoteItem, staffOptions: StaffOption[]): NoteRecipient | null {
+  if (!note.forwardToStaff) return null;
+  return {
+    id: note.forwardToStaff,
+    name: note.forwardToStaffName ?? 'unbekannte Person',
+    selectable: staffOptions.some((staff) => staff.id === note.forwardToStaff),
+  };
+}
+
+/**
+ * Zuständige Person der neuen Wiedervorlage. Ist die bisherige nicht mehr
+ * wählbar, bleibt die Auswahl offen: Der Browser belegte sonst ungefragt die
+ * erste Person der Liste.
+ */
+function ReminderAssigneeSelect({
+  recipient,
+  staffOptions,
+  currentStaffId,
+}: {
+  recipient: NoteRecipient | null;
+  staffOptions: StaffOption[];
+  currentStaffId: string;
+}) {
+  const unavailable = recipient !== null && !recipient.selectable;
+  return (
+    <select
+      name="assignee"
+      aria-label="Zuständig"
+      required
+      defaultValue={unavailable ? '' : (recipient?.id ?? currentStaffId)}
+      className="input text-xs"
+    >
+      {unavailable && <option value="">— Person wählen —</option>}
+      {staffOptions.map((s) => (
+        <option key={s.id} value={s.id}>
+          {s.fullName}
+        </option>
+      ))}
+    </select>
   );
 }
 

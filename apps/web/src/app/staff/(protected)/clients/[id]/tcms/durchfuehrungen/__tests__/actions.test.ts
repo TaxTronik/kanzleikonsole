@@ -4,12 +4,11 @@
 // Body des Dienstaufrufs, Nachweise nur über die Bausteine der kanzleikonsole.
 // Fachkatalog: TCMS-NACHWEIS-001
 import { ENDPUNKTE } from '@taxtronik/tcms-contract';
-import { TcmsNichtVerfuegbar, TcmsUngueltig } from '@taxtronik/tcms-client';
+import { TcmsKonflikt, TcmsNichtVerfuegbar, TcmsUngueltig } from '@taxtronik/tcms-client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
   spec: null as null | Record<string, unknown>,
-  revalidiere: vi.fn(),
   redirect: vi.fn((ziel: string) => {
     throw new Error(`NEXT_REDIRECT:${ziel}`);
   }),
@@ -24,13 +23,15 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock('server-only', () => ({}));
+vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
+vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));
+vi.mock('@/server/logger', () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock('next/navigation', () => ({ redirect: h.redirect }));
 vi.mock('@/server/tcms/aktion', () => ({
   tcmsKanzleiAktion: vi.fn(async (spec: Record<string, unknown>) => {
     h.spec = spec;
     return h.ergebnis;
   }),
-  revalidiereTcmsMandant: h.revalidiere,
 }));
 vi.mock('@/server/tcms/durchfuehrung/verweis', () => ({ nachweisQuelleTx: h.quelle }));
 vi.mock('@/server/tcms/durchfuehrung/nachweis-aktion', async () => {
@@ -53,6 +54,7 @@ vi.mock('@/server/tcms/durchfuehrung/nachweis-aktion', async () => {
 });
 
 import { tcmsFixtures } from '@/__tests__/tcms-fixtures';
+import { TCMS_AKTION_TEXTE } from '@/server/tcms/zustand';
 import * as aktionen from '../[did]/actions';
 
 const MANDANT = 'a1000000-0000-4000-8000-000000004711';
@@ -368,13 +370,17 @@ describe('Speichern und Einreichen', () => {
     });
   });
 
-  it('unlesbarer Betrag: Feldfehler, nichts gespeichert', async () => {
-    await aktionen.durchfuehrungSpeichernAction(MANDANT, DID, null, eingabe('speichern', '12x'));
-    const d = dienst({ durchfuehrungLesen: lesen() });
-    const r = (await spec().aufruf(d, await geparst(), undefined)) as Record<string, unknown>;
-    expect(r).toMatchObject({ ok: false, fieldErrors: { wert_saldo: [expect.any(String)] } });
-    expect(d.rufe).toHaveBeenCalledTimes(1);
-  });
+  // Vollprüfung 2026-12-21 (M74): „1,234.56“ wurde als 1,23 gespeichert.
+  it.each(['12x', '1,234.56', '12,345.00', '1.23,4', '12,345'])(
+    'unlesbarer Betrag „%s“: Feldfehler, nichts gespeichert',
+    async (wert) => {
+      await aktionen.durchfuehrungSpeichernAction(MANDANT, DID, null, eingabe('speichern', wert));
+      const d = dienst({ durchfuehrungLesen: lesen() });
+      const r = (await spec().aufruf(d, await geparst(), undefined)) as Record<string, unknown>;
+      expect(r).toMatchObject({ ok: false, fieldErrors: { wert_saldo: [expect.any(String)] } });
+      expect(d.rufe).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it('einreichen nach dem Speichern; Ablehnung des Dienstes nennt die Mängel des gespeicherten Stands', async () => {
     await aktionen.durchfuehrungSpeichernAction(MANDANT, DID, null, eingabe('einreichen'));
@@ -406,16 +412,48 @@ describe('Speichern und Einreichen', () => {
       errorCode: 'VALIDATION_ERROR',
       error: 'Entwurf gespeichert, aber noch nicht eingereicht: 2 von 3 Schritten offen.',
     });
-    expect(h.revalidiere).toHaveBeenCalledWith(MANDANT);
+  });
 
-    // Andere Fehler beim Einreichen gehen an die Fehlerabbildung des Helfers.
-    const aus = new TcmsNichtVerfuegbar('ZEITLIMIT');
-    d = dienst({
+  // Vollprüfung 2026-12-21 (M75): Das Speichern ist angenommen, das Einreichen nicht.
+  it.each([
+    [
+      'Ausgang offen',
+      new TcmsNichtVerfuegbar('ZEITLIMIT'),
+      'INTERNAL_ERROR',
+      `Entwurf gespeichert. Ob er auch eingereicht wurde, steht noch nicht fest. ${TCMS_AKTION_TEXTE.unklar}`,
+    ],
+    [
+      'abgelehnt',
+      new TcmsKonflikt({ status: 409 }),
+      'CONFLICT',
+      `Entwurf gespeichert, aber noch nicht eingereicht. ${TCMS_AKTION_TEXTE.konflikt}`,
+    ],
+  ])(
+    'Einreichen scheitert nach dem Speichern (%s): Meldung nennt den gespeicherten Entwurf',
+    async (_fall, fehler, errorCode, error) => {
+      await aktionen.durchfuehrungSpeichernAction(MANDANT, DID, null, eingabe('einreichen'));
+      const d = dienst({
+        durchfuehrungLesen: lesen(),
+        durchfuehrungSpeichern: { inhalt: 'b'.repeat(64), pruefung: { maengel: [] } },
+        durchfuehrungEinreichen: fehler,
+      });
+      await expect(spec().aufruf(d, await geparst(), undefined)).resolves.toEqual({
+        ok: false,
+        errorCode,
+        error,
+      });
+    },
+  );
+
+  it('Fehler außerhalb des Tax-CMS beim Einreichen: zentrales Fehler-Mapping', async () => {
+    await aktionen.durchfuehrungSpeichernAction(MANDANT, DID, null, eingabe('einreichen'));
+    const fehler = new Error('kein Fehler des Tax-CMS');
+    const d = dienst({
       durchfuehrungLesen: lesen(),
       durchfuehrungSpeichern: { inhalt: 'b'.repeat(64), pruefung: { maengel: [] } },
-      durchfuehrungEinreichen: aus,
+      durchfuehrungEinreichen: fehler,
     });
-    await expect(spec().aufruf(d, await geparst(), undefined)).rejects.toBe(aus);
+    await expect(spec().aufruf(d, await geparst(), undefined)).rejects.toBe(fehler);
   });
 });
 

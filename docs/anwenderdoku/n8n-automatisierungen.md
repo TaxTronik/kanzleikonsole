@@ -186,7 +186,9 @@ Speichern selbst. Testen Sie eine Route vor dem Aktivieren. Ein neues
 Signatur-Secret deaktiviert alle Routen, bis sie erneut gespeichert werden.
 Production-Tests sind auf das nebenwirkungsfreie
 `taxtronik.ping` begrenzt; alle anderen Event-Beispiele gehen nur an
-die separat gespeicherte Test-URL. Siehe
+die separat gespeicherte Test-URL. Ein Test über die Test-URL zeigt nur sein
+Ergebnis an. Den Prüfstatus der Route setzt allein ein Test der Production-URL,
+von Hand oder über den automatischen Verbindungstest. Siehe
 [Webhook node](https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.webhook/)
 und [Save and publish](https://docs.n8n.io/workflows/publish/).
 
@@ -297,7 +299,10 @@ Workflow-Schritte können zusätzlich dynamische Events der Form
 `workflow.step.<suffix>` auslösen. Der Suffix beginnt mit einem Kleinbuchstaben,
 enthält nur Kleinbuchstaben, Ziffern, `_` oder `-` und ist höchstens 41 Zeichen
 lang. Auch dafür muss ein explizites Abonnement existieren; die fachliche
-Datenklasse bestimmt der selbst konfigurierte Schritt.
+Datenklasse bestimmt der selbst konfigurierte Schritt. Bei Aufgaben und
+Dokument-Schritten geht das Event mit dem Abhaken hinaus, bei allen anderen
+Schritten mit dem Anstoßen, je Schritt höchstens einmal. Fehlte dabei eine aktive
+Route, sendet erneutes Anstoßen oder Abhaken es nach.
 
 ## 6. Zustellung, Wiederholungen und Deduplizierung
 
@@ -362,7 +367,11 @@ kann eine fremde oder falsch geroutete `2xx`-Antwort keine Route verifizieren.
 - **Event `PENDING`, `DELIVERED`, `FAILED`, `PARTIAL`, `UNROUTED`, `SKIPPED`:**
   Aggregat über alle Ziele. `PARTIAL` bedeutet, dass nur ein Teil des Fan-outs
   erfolgreich war; `UNROUTED`, dass für ein ausdrücklich konfiguriertes Event
-  derzeit keine zugehörige Route aktiv ist. Nie abonnierte Katalogevents sind
+  derzeit keine zugehörige Route aktiv ist. Ändern, deaktivieren oder löschen
+  Sie eine Route oder hinterlegen ein neues Signatur-Secret, bricht TaxTronik nur
+  die wartenden Zustellungen ab, die dadurch ihr Ziel verlieren. Bleibt für ein
+  Event kein Ziel übrig, steht es ebenfalls unter `UNROUTED`; die Meldung beim
+  Speichern nennt die Anzahl. Nie abonnierte Katalogevents sind
   bewusst nicht Teil der n8n-Integration und werden ohne Betriebsalarm als
   `SKIPPED` abgeschlossen. Nach dem Aktivieren einer passenden Route können berechtigte
   Admins einzelne offene `UNROUTED`-Events über **Jetzt zuordnen** bewusst an
@@ -408,8 +417,12 @@ Key-ID-Header zusätzlich (wie die mitgelieferten Vorlagen), muss er zur
 eingebetteten Key-ID passen — eine abweichende Header-Key-ID gewinnt und
 führt zu `401`. **Die Key-ID allein ist weder ein Bearer-Token noch ein
 Header-Auth-Credential.** Ist der nur einmal angezeigte Callback-Token nicht
-mehr verfügbar, muss er im ACP rotiert und der vollständige Authorization-Wert
-anschließend in allen betroffenen n8n-Credentials aktualisiert werden.
+mehr verfügbar, rotieren Sie ihn im ACP. Das beim Import angelegte Credential
+`TaxTronik Rückkanal <Key-ID>` aktualisiert TaxTronik dabei selbst, sofern der
+n8n-API-Key Credentials lesen und ändern darf. Gelingt das nicht, meldet es die
+Seite; auch ein späterer Import warnt vor dem veralteten Credential. Selbst
+angelegte Credentials ändert TaxTronik nie: Tragen Sie dort den vollständigen
+Authorization-Wert ein.
 
 Die Basis-URL selbst dient als Verbindungstest: Ein `GET` darauf antwortet
 mit gültigem Credential (Ein-Header-Wert oder Bearer-Token + Key-ID, ohne
@@ -433,7 +446,11 @@ Duplikat mit `409` und `Retry-After` zurück. Nach einem erfolgreichen
 ID idempotent `200` und `duplicate: true`, ohne erneut zu schreiben; beim
 Rechercheergebnis bleibt auch die ursprüngliche `resultId` erhalten. Der
 Erfolgsbeleg wird in derselben Datenbanktransaktion wie die Fachänderung
-gespeichert. Wiederholte Read-Aufrufe bleiben bei `409`. Ist der
+gespeichert. Persönliche Rückfragen zu Bescheiden und Einladungen zum Feedback
+nimmt `request-inbound` nicht an (`422`, `personal_request_portal_only`); sie werden
+nur im Portal beantwortet. Steuerzeichen in den übergebenen Texten entfernt
+TaxTronik; bleibt vom Pflichttext nichts übrig, antwortet es mit `400`.
+Wiederholte Read-Aufrufe bleiben bei `409`. Ist der
 Replay-Speicher nicht verfügbar,
 schlägt die Prüfung geschlossen fehl. Ein vom Workflow übermitteltes
 `tenantId` bestimmt niemals den Tenant — die Bindung folgt ausschließlich aus
@@ -447,6 +464,10 @@ Vergeben Sie nur benötigte Scopes:
 | `gwg:read`           | ablaufende GwG-Prüfungen lesen                                       |
 | `research:write`     | Ergebnis einer freigegebenen Rechtsrecherche zurückschreiben         |
 | `inbound-mail:write` | eingehende Mail als Anforderungsantwort verarbeiten                  |
+
+Überfällig ist eine Anforderung ab dem Tag nach ihrer Fälligkeit (Berliner
+Kalendertag). Für beendete, gesperrte oder anonymisierte Mandanten liefert
+TaxTronik weder überfällige Anforderungen noch Kontakte.
 
 Für Mail-Automatisierungen liefert TaxTronik ausschließlich aktive Kontakte
 mit eingeschalteter Benachrichtigungsfreigabe und nicht leerer E-Mail-Adresse.
@@ -500,10 +521,12 @@ werden; siehe [n8n Credentials](https://docs.n8n.io/credentials/) und
 | Nur ein Ziel fehlerhaft               | Exakte URL, Veröffentlichung oder einzelner Workflow                      | Ziel in n8n öffnen und dessen letzte Execution prüfen                                 |
 | `200`, aber keine Wirkung             | Workflow-Zweig, Credential oder Callback nach Annahme fehlgeschlagen      | n8n-Execution und Callback-Antwort prüfen                                             |
 | Doppelte Mail/Aktion                  | Workflow ist nicht idempotent                                             | Seiteneffekt und dauerhaften Abschluss nach `deliveryId` koordinieren                 |
-| `UNROUTED`                            | Konfiguriertes Event, dessen Route derzeit nicht aktiv ist                | Bewusst **Jetzt zuordnen** oder auditiert **Nicht senden** wählen                     |
-| Route bleibt deaktiviert              | Neu/geändert, noch kein erfolgreicher Test oder beim Aktivieren verändert | Entwurf testen; danach unverändert mit **Aktiv** erneut speichern                     |
+| `UNROUTED`                            | Route nicht aktiv oder nach dem Event geändert, deaktiviert oder gelöscht | Bewusst **Jetzt zuordnen** oder auditiert **Nicht senden** wählen                     |
+| Route ist deaktiviert                 | Ohne **Route aktiv** gespeichert oder Signatur-Secret erneuert            | Route testen, danach **Aktivieren** wählen                                            |
+| „inzwischen geändert“ beim Speichern  | Route oder Verbindung wurde in einer anderen Sitzung geändert             | Route neu öffnen oder Seite neu laden, eigene Änderung erneut eintragen               |
 | Alter Fehler lässt sich nicht retryen | Route, Ziel oder Secret-Zuordnung wurde seitdem geändert                  | Nicht an alten Snapshot senden; fachlich prüfen und bewusst **Quittieren**            |
 | URL mit `localhost` nicht erreichbar  | Falscher Netzwerk-Namensraum im Container                                 | Compose-Service-DNS oder intern erreichbaren Host verwenden                           |
+| `SsrfBlockedIpError` in der Execution | Ziel hat eine private Adresse im eigenen Netz                             | Betreiber gibt das Ziel frei (Day-2 Operations, „Ziele im eigenen Netz“)              |
 
 Bei Betrieb hinter einem Reverse Proxy müssen n8n insbesondere die externe
 Webhook-Basis und die Anzahl vertrauenswürdiger Proxy-Hops bekannt sein; siehe

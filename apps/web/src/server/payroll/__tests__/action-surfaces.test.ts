@@ -37,8 +37,11 @@ vi.mock('@/server/payroll/service', () => ({
 vi.mock('@/server/payroll/storage', () => ({
   persistPayrollFile: h.persistPayrollFile,
   PayrollUploadError: class PayrollUploadError extends Error {
-    constructor(readonly pendingId: string) {
-      super('Upload gespeichert, aber noch nicht abgeschlossen: ' + pendingId);
+    constructor(
+      readonly pendingId: string,
+      cause: unknown,
+    ) {
+      super('Upload gespeichert, aber noch nicht abgeschlossen: ' + pendingId, { cause });
     }
   },
 }));
@@ -68,6 +71,7 @@ import { createPayrollAction, uploadPayrollAction } from '@/app/staff/(protected
 import {
   issueEmployeeInviteAction,
   saveEmployerAction,
+  uploadEmployerPayrollAction,
 } from '@/app/portal/(protected)/payroll/actions';
 
 const PAYROLL_PATHS = ['/staff/payroll', '/portal/payroll', '/payroll/employee'];
@@ -87,7 +91,7 @@ beforeEach(() => {
 
 describe('payrollActionError: Lohn-eigenes Fehler-Mapping', () => {
   it('ordnet Upload-, Fach-, Eingabe- und technische Fehler wie bisher ein', () => {
-    expect(payrollActionError(new PayrollUploadError('pending-1'))).toEqual({
+    expect(payrollActionError(new PayrollUploadError('pending-1', new Error('SlowDown')))).toEqual({
       ok: false,
       error: 'Upload gespeichert, aber noch nicht abgeschlossen: pending-1',
       pendingId: 'pending-1',
@@ -149,7 +153,9 @@ describe('Lohn-Actions der Kanzlei über staffAction', () => {
   });
 
   it('gibt bei einem unterbrochenen Upload die Upload-ID zur Fortsetzung zurück', async () => {
-    h.persistPayrollFile.mockRejectedValueOnce(new PayrollUploadError('pending-2'));
+    h.persistPayrollFile.mockRejectedValueOnce(
+      new PayrollUploadError('pending-2', new Error('SlowDown')),
+    );
     const data = new FormData();
     data.set('id', '6f1c2d3e-4b5a-4c6d-8e7f-9a0b1c2d3e4f');
     data.set('file', new File(['%PDF-'], 'lohn.pdf', { type: 'application/pdf' }));
@@ -174,6 +180,24 @@ describe('Lohn-Actions des Arbeitgebers über portalAction', () => {
     expect(h.writeLimit).toHaveBeenCalledWith('contact-1');
     expect(h.payrollGuard).not.toHaveBeenCalled();
     expect(h.revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it('zählt jede Aktion genau einmal gegen das Schreiblimit', async () => {
+    h.persistPayrollFile.mockResolvedValue({ filename: 'nachweis.pdf' });
+    const upload = new FormData();
+    upload.set('id', '6f1c2d3e-4b5a-4c6d-8e7f-9a0b1c2d3e4f');
+    for (const run of [
+      () => saveEmployerAction(new FormData()),
+      () => issueEmployeeInviteAction(new FormData()),
+      () => uploadEmployerPayrollAction(upload),
+    ]) {
+      h.portalGuard.mockClear();
+      h.writeLimit.mockClear();
+      await expect(run()).resolves.toMatchObject({ ok: true });
+      expect(h.portalGuard).toHaveBeenCalledOnce();
+      expect(h.writeLimit).toHaveBeenCalledExactlyOnceWith('contact-1');
+      expect(h.payrollGuard).not.toHaveBeenCalled();
+    }
   });
 
   it('liefert den Einmallink samt Hinweis und revalidiert alle drei Oberflächen', async () => {

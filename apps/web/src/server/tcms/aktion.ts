@@ -20,10 +20,15 @@ import 'server-only';
 //      Feldfehler mit deutschen Standardtexten, Konflikt → „Wurde
 //      zwischenzeitlich geändert – bitte neu laden“, 403 → fester Text je
 //      `keinRecht`, Ausfall → feste Meldung (bei Schreibzugriffen ohne
-//      verlässliche Antwort: Ausgang offen).
+//      verlässliche Antwort: Ausgang offen; ein gestörtes Lesen vor dem ersten
+//      Schreibzugriff: nur „nicht erreichbar“).
 //   5. Revalidierung nur des TCMS-Bereichs: `/staff/clients/<id>/tcms`
 //      (Layout) und `/staff/tcms` bzw. `/portal/tcms` (Layout) – nie das
 //      Layout aller Mandantenakten (Guard: client-revalidation-scope.test.ts).
+//      Nach Erfolg und ebenso, wenn eine mehrstufige Aktion scheitert, nachdem
+//      der Dienst schon einen Schreibzugriff angenommen hat: Der gespeicherte
+//      Teil ist sonst nicht zu sehen und das nächste Absenden trüge ein altes
+//      Merkmal.
 //
 // Was der Dienst entscheidet (Rechte, Vier-Augen, §-153, Vertraulichkeit,
 // Statusübergänge), prüft die kanzleikonsole nicht nach; sie bildet die
@@ -40,7 +45,7 @@ import {
   type TcmsErgebnis,
   type TcmsBody,
 } from '@taxtronik/tcms-client';
-import { MandantenListeSchema, type Endpunkt } from '@taxtronik/tcms-contract';
+import { ENDPUNKTE, MandantenListeSchema, type Endpunkt } from '@taxtronik/tcms-contract';
 import type { z } from 'zod';
 import type {
   ActionOutcome,
@@ -79,13 +84,32 @@ class TcmsAktionsFehler extends Error {
   }
 }
 
+/** Verlauf der Dienstaufrufe einer Aktion (Protokoll, Meldung, Revalidierung). */
+interface Verlauf {
+  /** Name des zuletzt gerufenen Endpunkts. */
+  name: string | null;
+  /** Der zuletzt gerufene Endpunkt ändert Daten. */
+  schreibend: boolean;
+  /** Der Dienst hat in dieser Aktion bereits einen Schreibzugriff angenommen. */
+  geschrieben: boolean;
+}
+
+const neuerVerlauf = (): Verlauf => ({ name: null, schreibend: false, geschrieben: false });
+
+/**
+ * Ändert der Endpunkt Daten? Jeder außer GET; die Kettenprüfung ist nur wegen
+ * ihres Umfangs ein POST und lässt nie einen Ausgang offen.
+ */
+function aendertDaten(endpunkt: Endpunkt): boolean {
+  return endpunkt.methode !== 'GET' && endpunkt.name !== ENDPUNKTE.auditPruefen.name;
+}
+
 interface Bindung {
   akteur: TcmsAkteurAngaben;
   /** Mandant der Aktion (geprüft durch den Akteur) oder null (kanzleiweit). */
   mandantId: string | null;
   portal: boolean;
-  /** Name des zuletzt gerufenen Endpunkts (Protokoll). */
-  zuletzt: { name: string | null };
+  verlauf: Verlauf;
 }
 
 function dienstFuer(bindung: Bindung): TcmsDienst {
@@ -110,29 +134,57 @@ function dienstFuer(bindung: Bindung): TcmsDienst {
       }
       const client = tcmsClient();
       if (!client) throw new TcmsInaktivError();
-      bindung.zuletzt.name = endpunkt.name;
+      bindung.verlauf.name = endpunkt.name;
+      bindung.verlauf.schreibend = aendertDaten(endpunkt);
       const params = {
         ...(eingabe?.params ?? {}),
         ...(bindung.mandantId === null ? {} : { mandantId: bindung.mandantId }),
       };
-      return rufeEndpunkt(client, endpunkt, {
+      const antwort = (await rufeEndpunkt(client, endpunkt, {
         params,
         ...(eingabe?.query === undefined ? {} : { query: eingabe.query }),
         ...(eingabe?.body === undefined ? {} : { body: eingabe.body }),
         akteur: bindung.akteur,
-      } as never) as Promise<TcmsErgebnis<z.output<(typeof endpunkt)['antwortSchema']>>>;
+      } as never)) as TcmsErgebnis<z.output<(typeof endpunkt)['antwortSchema']>>;
+      if (bindung.verlauf.schreibend) bindung.verlauf.geschrieben = true;
+      return antwort;
     },
   };
 }
 
-function abbilden(fehler: unknown, abbildung: TcmsAktionsAbbildung, zuletzt: string | null) {
-  const ergebnis = aktionsFehlerAus(fehler, { ...abbildung, schreibend: true });
-  if (ergebnis) protokolliereTcmsFehler({ komponente: 'tcms-aktion', endpunkt: zuletzt }, fehler);
+/** Fehler nach einem Schreibzugriff (auch beim Nachlesen) nie als „erneut versuchen“. */
+function abbilden(fehler: unknown, abbildung: TcmsAktionsAbbildung, verlauf: Verlauf) {
+  const ergebnis = aktionsFehlerAus(fehler, {
+    ...abbildung,
+    schreibend: verlauf.schreibend || verlauf.geschrieben,
+  });
+  if (ergebnis) {
+    protokolliereTcmsFehler({ komponente: 'tcms-aktion', endpunkt: verlauf.name }, fehler);
+  }
   return ergebnis;
 }
 
 function istFehlschlag(wert: unknown): boolean {
   return typeof wert === 'object' && wert !== null && (wert as { ok?: unknown }).ok === false;
+}
+
+/**
+ * Führt den Aufruf aus und lädt den Bereich neu: nach Erfolg, und bei einem
+ * Fehler, sobald der Dienst vorher schon etwas angenommen hat (Teilerfolg).
+ */
+async function mitRevalidierung<T>(
+  verlauf: Verlauf,
+  revalidieren: () => void,
+  aufruf: () => Promise<T>,
+): Promise<T> {
+  let erfolg = false;
+  try {
+    const ergebnis = await aufruf();
+    erfolg = !istFehlschlag(ergebnis);
+    return ergebnis;
+  } finally {
+    if (erfolg || verlauf.geschrieben) revalidieren();
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -176,7 +228,7 @@ export function tcmsKanzleiAktion<
   V = undefined,
   TRun extends ActionRunResult = void,
 >(spec: TcmsKanzleiAktionSpec<TData, V, TRun>): Promise<ActionOutcome<TRun>> {
-  const zuletzt = { name: null as string | null };
+  const verlauf = neuerVerlauf();
   return staffAction<TRun, TData>({
     guard: { module: 'tcms', ...(spec.nurAdmin ? { requireAdmin: true } : {}) },
     ...(spec.parse ? { parse: spec.parse } : {}),
@@ -194,18 +246,18 @@ export function tcmsKanzleiAktion<
           : (undefined as V);
         return { akteur, vorbereitet };
       });
-      const ergebnis = await spec.aufruf(
-        dienstFuer({ akteur, mandantId: spec.mandantId, portal: false, zuletzt }),
-        data,
-        vorbereitet,
+      const { mandantId } = spec;
+      return mitRevalidierung(
+        verlauf,
+        () =>
+          mandantId === null
+            ? revalidatePath('/staff/tcms', 'layout')
+            : revalidiereTcmsMandant(mandantId),
+        () =>
+          spec.aufruf(dienstFuer({ akteur, mandantId, portal: false, verlauf }), data, vorbereitet),
       );
-      if (!istFehlschlag(ergebnis)) {
-        if (spec.mandantId === null) revalidatePath('/staff/tcms', 'layout');
-        else revalidiereTcmsMandant(spec.mandantId);
-      }
-      return ergebnis;
     },
-    onError: (fehler) => abbilden(fehler, spec, zuletzt.name),
+    onError: (fehler) => abbilden(fehler, spec, verlauf),
   });
 }
 
@@ -221,6 +273,8 @@ export interface TcmsPortalKontext {
 }
 
 export interface TcmsPortalAktionSpec<TData, V, TRun> extends TcmsAktionsAbbildung {
+  /** Angezeigter Mandant bei Neuanlagen, nur zum Abgleich mit der Sitzung (portal-action.ts). */
+  shownClientId?: FormDataEntryValue | null;
   parse?: () => ActionParseResult<TData>;
   vorbereiten?: (tx: TxClient, k: TcmsPortalKontext, data: TData) => Promise<V>;
   aufruf: (dienst: TcmsDienst, data: TData, vorbereitet: V) => Promise<TRun>;
@@ -232,9 +286,12 @@ export function tcmsPortalAktion<
   V = undefined,
   TRun extends ActionRunResult = void,
 >(spec: TcmsPortalAktionSpec<TData, V, TRun>): Promise<ActionOutcome<TRun>> {
-  const zuletzt = { name: null as string | null };
+  const verlauf = neuerVerlauf();
   return portalAction<TRun, TData>({
-    guard: { module: 'tcms' },
+    guard: {
+      module: 'tcms',
+      ...(spec.shownClientId !== undefined ? { shownClientId: spec.shownClientId } : {}),
+    },
     ...(spec.parse ? { parse: spec.parse } : {}),
     run: async (g, data) => {
       const { akteur, vorbereitet } = await withTenantContext(g.ctx, async (tx) => {
@@ -246,14 +303,17 @@ export function tcmsPortalAktion<
           : (undefined as V);
         return { akteur, vorbereitet };
       });
-      const ergebnis = await spec.aufruf(
-        dienstFuer({ akteur, mandantId: g.clientId, portal: true, zuletzt }),
-        data,
-        vorbereitet,
+      return mitRevalidierung(
+        verlauf,
+        () => revalidatePath('/portal/tcms', 'layout'),
+        () =>
+          spec.aufruf(
+            dienstFuer({ akteur, mandantId: g.clientId, portal: true, verlauf }),
+            data,
+            vorbereitet,
+          ),
       );
-      if (!istFehlschlag(ergebnis)) revalidatePath('/portal/tcms', 'layout');
-      return ergebnis;
     },
-    onError: (fehler) => abbilden(fehler, spec, zuletzt.name),
+    onError: (fehler) => abbilden(fehler, spec, verlauf),
   });
 }

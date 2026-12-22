@@ -1,8 +1,8 @@
 ﻿'use client';
 
-import { useActionState, useRef, useEffect } from 'react';
-import { createServiceProviderAction, type ActionResult } from './actions';
+import { createServiceProviderAction } from './actions';
 import { FieldError, FormErrorSummary, fieldErrorProps } from '@/components/form-errors';
+import { useActionForm } from '@/components/action-form';
 
 const categories = [
   'IT / Cloud',
@@ -15,20 +15,12 @@ const categories = [
 ];
 
 export function NewProviderForm() {
-  const formRef = useRef<HTMLFormElement>(null);
-  const [state, formAction, isPending] = useActionState<ActionResult | null, FormData>(
-    createServiceProviderAction,
-    null,
-  );
-
-  useEffect(() => {
-    if (state?.ok) formRef.current?.reset();
-  }, [state]);
+  const { state, pending: isPending, formProps } = useActionForm(createServiceProviderAction);
 
   const fieldErrors = state?.fieldErrors;
 
   return (
-    <form ref={formRef} action={formAction} className="space-y-3">
+    <form {...formProps} className="space-y-3">
       <FormErrorSummary
         error={state?.error}
         fieldErrors={fieldErrors}

@@ -117,6 +117,12 @@ jobs:
       - name: Guard pinned CI actions
         run: sh scripts/check-ci-actions-pinned.sh
 
+      # Gegenproben der Pin-Guards und des Lieferketten-Guards; dazu die Regel,
+      # dass jede Testdatei unter scripts/ und jedes Shell-Skript einen Aufruf
+      # in der CI hat.
+      - name: Guards gegenprüfen
+        run: pnpm guard:selbsttest
+
       # B-02: Jede PostgreSQL-Suite (*-db.test.ts) läuft im db-Job: Glob je
       # Paket mit DB_TESTS=1, ohne Opt-in scheitert sie in CI. Der Test listet
       # die gefundenen Dateien und ihren db-Schritt (scripts/ci/db-suites.mjs).
@@ -282,6 +288,8 @@ jobs:
         env:
           DB_TESTS: '1'
           DATABASE_URL: postgresql://taxtronik_owner:taxtronik_owner@localhost:15433/taxtronik?schema=public
+          # Nur zum Entfernen committeter Audit-Fixtures (testing/audit-aufraeumen).
+          EVIDENCE_DB_ADMIN_URL: postgresql://taxtronik:taxtronik@localhost:15433/taxtronik?schema=public
         run: |
           set -o pipefail
           pnpm --filter @taxtronik/web run test:db 2>&1 | tee testbericht-web-db.log
@@ -305,6 +313,7 @@ jobs:
         env:
           DB_TESTS: '1'
           DATABASE_URL: postgresql://taxtronik_owner:taxtronik_owner@localhost:15433/taxtronik?schema=public
+          EVIDENCE_DB_ADMIN_URL: postgresql://taxtronik:taxtronik@localhost:15433/taxtronik?schema=public
         run: |
           set -o pipefail
           pnpm --filter @taxtronik/worker run test:db 2>&1 | tee testbericht-worker-db.log
@@ -434,7 +443,7 @@ jobs:
   restore:
     name: Backup→Restore Roundtrip
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:18@sha256:c27c01f74af25bde5f4f0f69d01944c4fc7f0376ea53c72aa1180dd593ce1d52
@@ -494,6 +503,22 @@ jobs:
           set -o pipefail
           bash scripts/ci/restore-roundtrip.sh 2>&1 | tee testbericht-restore.log
 
+      # Rueckweg nach einem Update mit Migrationen: Dump eines aelteren Stands auf
+      # eine Datenbank mit aktuellem Schema, Absturz mitten in pg_restore und
+      # Wiederanlauf, ueber run_restore der Operator-CLI.
+      - name: Dump eines älteren Migrationsstands auf aktuelles Schema
+        run: |
+          set -o pipefail
+          bash scripts/ci/restore-altstand.sh 2>&1 | tee testbericht-restore-altstand.log
+
+      # ./taxtronik tcms restore gegen den echten Server: Abbruch und Signale an
+      # jeder Stelle, beschädigte, leere und fehlende Datenbank, volle Ablage. Der
+      # Test legt nur Datenbanken und Rollen tcms* an und entfernt sie wieder.
+      - name: Tax-CMS-Restore auf PostgreSQL 18
+        run: |
+          set -o pipefail
+          bash scripts/tests/tcms-restore-postgres.test.sh 2>&1 | tee testbericht-restore-tcms.log
+
       # S-01: Worker-Backup und Restore-Drill ohne Superuser auf PostgreSQL 18:
       # pg_dump als taxtronik_owner (BYPASSRLS + SELECT), Wegwerf-DB und
       # pg_restore als taxtronik_drill (CREATEDB + BYPASSRLS) mit den Flags des
@@ -542,6 +567,8 @@ jobs:
           retention-days: 90
           path: |
             testbericht-restore.log
+            testbericht-restore-altstand.log
+            testbericht-restore-tcms.log
             testbericht-restore-drill.log
           if-no-files-found: ignore
 
@@ -1294,13 +1321,11 @@ jobs:
       POSTGRES_PASSWORD: ci-postgres-pw
       TAXTRONIK_APP_PASSWORD: ci-app-pw
       # Eigene Host-Ports: der Storage-Integrationsjob desselben Laufs bindet
-      # 8333/9333 (docker run) und 3310 (Service-Container) auf demselben
+      # 8333 (docker run) und 3310 (Service-Container) auf demselben
       # Runner-Host — mit den Default-Ports kollidierte das je nach Job-Timing
       # („bind: address already in use"). Die Compose-Interpolation verlegt nur
       # die HOST-Seite; im Container-Netz bleibt alles auf den Prod-Ports.
       SEAWEED_S3_PORT: '18333'
-      SEAWEED_MASTER_PORT: '19333'
-      SEAWEED_FILER_PORT: '18888'
       CLAMAV_HOST_PORT: '13310'
       # Der Readiness-Check läuft auf dem Host und muss dieselben Ports treffen
       # (Job-env überschreibt den globalen S3_ENDPOINT-Block).
@@ -1538,7 +1563,7 @@ jobs:
             bash scripts/ci/apt.sh install -y --no-install-recommends shellcheck
           fi
           shellcheck --version
-          shellcheck taxtronik scripts/*.sh scripts/ops/*.sh infra/scripts/*.sh scripts/fibu/*.sh
+          shellcheck taxtronik scripts/*.sh scripts/ops/*.sh scripts/ci/*.sh scripts/release/*.sh scripts/fibu/*.sh infra/scripts/*.sh packages/db/scripts/*.sh
 
       # S-04: Die Signaturtests des Source-Updates brauchen ssh-keygen
       # (openssh-client) und sind in CI Pflicht.
@@ -1549,6 +1574,26 @@ jobs:
             bash scripts/ci/apt.sh install -y --no-install-recommends openssh-client
           fi
           ssh-keygen -V 2>/dev/null || command -v ssh-keygen
+
+      # test:signal-llm (Laden des Signal-Sprachmodells) braucht nur python3 und
+      # dessen Standardbibliothek; das Runner-Image bringt es in der Regel mit.
+      - name: python3 installieren
+        run: |
+          if ! command -v python3 >/dev/null 2>&1; then
+            bash scripts/ci/apt.sh update
+            bash scripts/ci/apt.sh install -y --no-install-recommends python3
+          fi
+          python3 --version
+
+      # nginx-template.test.mjs prueft infra/nginx/taxtronik.conf.example mit
+      # echtem nginx und Echo-Backend; in CI Pflicht.
+      - name: nginx installieren
+        run: |
+          if ! command -v nginx >/dev/null 2>&1; then
+            bash scripts/ci/apt.sh update
+            bash scripts/ci/apt.sh install -y --no-install-recommends nginx-light openssl
+          fi
+          nginx -v
 
       - name: Operator CLI tests
         run: |

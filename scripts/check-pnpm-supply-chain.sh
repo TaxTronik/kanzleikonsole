@@ -159,7 +159,6 @@ awk '
 
 cat > "$TMP_DIR/trust-exclude-expected" <<'EOF'
 next-auth@5.0.0-beta.32
-semver@6.3.1
 tinyexec@1.2.2
 EOF
 sort -o "$TMP_DIR/trust-exclude-expected" "$TMP_DIR/trust-exclude-expected"
@@ -168,6 +167,32 @@ if ! diff -u "$TMP_DIR/trust-exclude-expected" "$TMP_DIR/trust-exclude-actual" >
   error "trustPolicyExclude wurde geaendert. Neue Trust-Ausnahmen brauchen expliziten Security-Review:"
   cat "$TMP_DIR/trust-exclude-diff" >&2
 fi
+
+# Eine Ausnahme gilt nur, solange genau ihre Version im Lockfile steht. Danach
+# ist sie ueberholt und liesse dieselbe Version spaeter ungeprueft wieder zu.
+# Unions ("name@1.0.0 || 2.0.0") werden je Version geprueft.
+sed -n '/^packages:/,/^snapshots:/s/^  '"'"'\{0,1\}\([^ '"'"':]*\)'"'"'\{0,1\}:.*$/\1/p' \
+  pnpm-lock.yaml > "$TMP_DIR/lockfile-packages"
+
+check_exclude_in_lockfile() {
+  key="$1"
+  while IFS= read -r entry; do
+    [ -n "$entry" ] || continue
+    name="${entry%@*}"
+    if [ -z "$name" ] || [ "$name" = "$entry" ]; then
+      error "$key: Ausnahme ohne Version: $entry"
+      continue
+    fi
+    printf '%s\n' "${entry##*@}" | tr -d ' ' | tr '|' '\n' | sed '/^$/d' \
+      > "$TMP_DIR/exclude-versions"
+    while IFS= read -r version; do
+      grep -Fxq "$name@$version" "$TMP_DIR/lockfile-packages" || \
+        error "$key: $name@$version steht nicht im Lockfile. Ausnahme in pnpm-workspace.yaml und Soll-Liste entfernen."
+    done < "$TMP_DIR/exclude-versions"
+  done < "$2"
+}
+check_exclude_in_lockfile minimumReleaseAgeExclude "$TMP_DIR/min-age-exclude-actual"
+check_exclude_in_lockfile trustPolicyExclude "$TMP_DIR/trust-exclude-actual"
 
 # Der Audit-Gate in .forgejo/workflows/security.yml sperrt prod ab moderate und
 # den gesamten Graphen ab high. pnpm blendet Befunde nur ueber auditConfig

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { fullIdentityViewport } from '@/lib/gwg/identity-viewport';
 import {
   onboardingLegalEntityStepError,
-  onboardingOwnersStepError,
+  onboardingPersonIssues,
   onboardingRepresentativesStepError,
   type WizardOwnerInput,
 } from '../wizard-validation';
@@ -37,18 +37,19 @@ function owner(overrides: Partial<WizardOwnerInput> = {}): WizardOwnerInput {
   };
 }
 
+/** Offene Angaben einer einzelnen Person, wie sie der Personenschritt anzeigt. */
+const ownerItems = (person: WizardOwnerInput) =>
+  onboardingPersonIssues('NATPERS', [person], []).persons.flatMap((issue) => issue.items);
+
 describe('wizard validation', () => {
   it('GWG-SELF-ONBOARDING-001 keeps manual full-original capture valid and explains a missing binding', () => {
-    expect(onboardingOwnersStepError([owner()])).toBeNull();
+    expect(ownerItems(owner())).toEqual([]);
     expect(
-      onboardingOwnersStepError([
-        owner({ idFront: { documentId: '00000000-0000-4000-8000-000000000001' } }),
-      ]),
-    ).toContain('Quellversion');
+      ownerItems(owner({ idFront: { documentId: '00000000-0000-4000-8000-000000000001' } })),
+    ).toEqual(['Foto der Vorderseite (bitte neu hochladen)']);
   });
   it('uses the submit owner schema for § 11 data', () => {
-    expect(onboardingOwnersStepError([owner({ birthPlace: '' })])).toContain('Geburtsort');
-    expect(onboardingOwnersStepError([owner()])).toBeNull();
+    expect(ownerItems(owner({ birthPlace: '' }))).toEqual(['Geburtsort']);
   });
 
   it('requires an explicit representative role decision', () => {

@@ -18,7 +18,6 @@ import {
   readPrivacyConfigTx,
   type PrivacyConfig,
 } from '@taxtronik/db/privacy-notice';
-import { lockConsentCatalogTx } from './catalog-lock';
 
 export {
   DEFAULT_PRIVACY_CONFIG,
@@ -32,13 +31,6 @@ export {
 
 export async function readPrivacyConfig(ctx: TenantContext): Promise<PrivacyConfig> {
   return withTenantContext(ctx, (tx) => readPrivacyConfigTx(tx, ctx.tenantId));
-}
-
-export async function writePrivacyConfig(ctx: TenantContext, cfg: PrivacyConfig): Promise<void> {
-  await withTenantContext(ctx, async (tx) => {
-    await lockConsentCatalogTx(tx, ctx.tenantId);
-    await writePrivacyConfigTx(tx, ctx.tenantId, ctx.actorId ?? null, cfg);
-  });
 }
 
 /** Schreibt die Kanzlei-Angaben innerhalb einer bereits laufenden Tenant-Tx. */

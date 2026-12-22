@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { requireStaffPage } from '@/server/auth/staff-page';
 import { withTenantContext } from '@taxtronik/db';
 import { requireModulePage } from '@/server/settings/module-page';
-import { ExpansionForm } from '@/components/expansion-form';
+import { ActionForm } from '@/components/action-form';
 import { ClientMultiPicker } from '@/components/ui/client-multi-picker';
 import { OffsetPagination } from '@/components/offset-pagination';
 import {
@@ -18,7 +18,8 @@ import {
   type CampaignPhase,
 } from '@/server/workflows/year-end-overview';
 import { YEAR_END_ROLLOUT_MAX_CLIENTS } from '@/server/workflows/year-end-rollout';
-import { fmtDateShort } from '@/lib/fmt';
+import { berlinYmd, fmtDateShort } from '@/lib/fmt';
+import { parseListPage } from '@/lib/list-page';
 
 const PHASE_LABELS: Record<CampaignPhase, string> = {
   PENDING: 'Noch nicht begonnen',
@@ -29,11 +30,6 @@ const PHASE_LABELS: Record<CampaignPhase, string> = {
   CLOSED: 'Anforderung geschlossen',
   CANCELLED: 'Anforderung abgebrochen',
 };
-
-function pageNumber(value: string | undefined): number {
-  const n = Number(value);
-  return Number.isInteger(n) && n > 0 ? n : 1;
-}
 
 interface SearchParams {
   page?: string;
@@ -54,9 +50,9 @@ export default async function YearEndPage({
   // P-19: Kampagnen und Einträge seitenweise, Status per groupBy (Server-Modul).
   const data = await withTenantContext(ctx, (tx) =>
     loadYearEndOverviewTx(tx, session, {
-      page: pageNumber(sp.page),
+      page: parseListPage(sp.page),
       campaignId: sp.campaign,
-      entryPage: pageNumber(sp.entries),
+      entryPage: parseListPage(sp.entries),
     }),
   );
   const now = new Date();
@@ -72,7 +68,13 @@ export default async function YearEndPage({
       </p>
       <section className="card p-5">
         <h2 className="text-lg font-semibold mb-3">Kampagne vorbereiten</h2>
-        <ExpansionForm action={createCampaignAction} label="Vorlagenstand einfrieren">
+        <ActionForm
+          dataAction={createCampaignAction}
+          submitLabel="Vorlagenstand einfrieren"
+          successMessage="Gespeichert."
+          refreshOnSuccess
+          className="space-y-3"
+        >
           <label className="block">
             Name
             <input className="input" name="name" required maxLength={150} />
@@ -83,7 +85,7 @@ export default async function YearEndPage({
               className="input"
               name="year"
               type="number"
-              defaultValue={new Date().getFullYear()}
+              defaultValue={berlinYmd(now).slice(0, 4)}
               required
             />
           </label>
@@ -102,7 +104,7 @@ export default async function YearEndPage({
             Interner Zieltermin
             <input className="input" name="due" type="date" required />
           </label>
-        </ExpansionForm>
+        </ActionForm>
       </section>
       {data.campaigns.map((c) => {
         const counts = data.phaseCounts.get(c.id)!;
@@ -124,9 +126,12 @@ export default async function YearEndPage({
             </p>
             <details className="my-3">
               <summary>Empfängerauswahl prüfen und ausrollen</summary>
-              <ExpansionForm
-                action={rolloutCampaignAction}
-                label="Ausgewählten Mandanten im Portal bereitstellen"
+              <ActionForm
+                dataAction={rolloutCampaignAction}
+                submitLabel="Ausgewählten Mandanten im Portal bereitstellen"
+                successMessage="Gespeichert."
+                refreshOnSuccess
+                className="space-y-3"
               >
                 <input type="hidden" name="campaignId" value={c.id} />
                 <p>
@@ -142,7 +147,7 @@ export default async function YearEndPage({
                   filters={['active', 'notEnded']}
                   max={YEAR_END_ROLLOUT_MAX_CLIENTS}
                 />
-              </ExpansionForm>
+              </ActionForm>
             </details>
             <ul className="divide-y">
               {(data.entriesByCampaign.get(c.id) ?? []).map((e) => {
@@ -208,9 +213,12 @@ export default async function YearEndPage({
                     {['SUBMITTED', 'REVIEWED'].includes(phase) && (
                       <details>
                         <summary>Mandant um Ergänzung bitten</summary>
-                        <ExpansionForm
-                          action={returnCampaignSubmissionAction}
-                          label="Rückfrage veröffentlichen und Formular erneut freigeben"
+                        <ActionForm
+                          dataAction={returnCampaignSubmissionAction}
+                          submitLabel="Rückfrage veröffentlichen und Formular erneut freigeben"
+                          successMessage="Gespeichert."
+                          refreshOnSuccess
+                          className="space-y-3"
                         >
                           <input type="hidden" name="entryId" value={e.id} />
                           <input
@@ -233,7 +241,7 @@ export default async function YearEndPage({
                             Fragenfassung bleibt unverändert; die Kanzleiprüfung wird zurückgesetzt.
                             Keine Änderung steuerlicher Fristen.
                           </p>
-                        </ExpansionForm>
+                        </ActionForm>
                       </details>
                     )}
                   </li>

@@ -6,6 +6,7 @@ import { Pause, Play, RotateCcw, X } from 'lucide-react';
 import { confirmDialog, Modal, noticeDialog } from '@/components/ui/modal';
 import { berlinYmd } from '@/lib/fmt';
 import { pauseInstanceAction, resumeInstanceAction, restoreInstanceAction } from './actions';
+import { callAction } from '@/lib/call-action';
 
 // ----------------------------------------------------------------------------
 // Pause-Button (für ACTIVE) — Modal mit Grund + optionalem Wiederaufnahme-Datum
@@ -29,11 +30,13 @@ export function PauseWorkflowButton({
     event.preventDefault();
     setError(null);
     start(async () => {
-      const r = await pauseInstanceAction({
-        instanceId,
-        reason: reason.trim(),
-        until: until || null,
-      });
+      const r = await callAction(() =>
+        pauseInstanceAction({
+          instanceId,
+          reason: reason.trim(),
+          until: until || null,
+        }),
+      );
       if (!r.ok) {
         setError(r.error ?? 'Fehler.');
         return;
@@ -151,7 +154,7 @@ export function ResumeWorkflowButton({ instanceId }: { instanceId: string }) {
   const [isPending, start] = useTransition();
   function go() {
     start(async () => {
-      const r = await resumeInstanceAction({ instanceId });
+      const r = await callAction(() => resumeInstanceAction({ instanceId }));
       if (r.ok) router.refresh();
       else await noticeDialog(r.error ?? 'Fehler.', { title: 'Workflow fortsetzen' });
     });
@@ -188,7 +191,7 @@ export function RestoreWorkflowButton({ instanceId }: { instanceId: string }) {
     )
       return;
     start(async () => {
-      const r = await restoreInstanceAction({ instanceId });
+      const r = await callAction(() => restoreInstanceAction({ instanceId }));
       if (r.ok) router.refresh();
       else await noticeDialog(r.error ?? 'Fehler.', { title: 'Workflow wiederherstellen' });
     });

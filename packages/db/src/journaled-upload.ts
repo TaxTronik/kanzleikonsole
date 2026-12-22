@@ -23,6 +23,12 @@
 // Objektversion an die offene Absicht; die Kompensation ist nur noch
 // Rückfallebene, wenn die Absicht nicht mehr offen ist.
 //
+// runJournaledUploads führt denselben Ablauf für mehrere Dateien mit einem
+// gemeinsamen Commit aus (Umklassifizierung mit allen Versionen). Der erste PUT
+// folgt erst, wenn jede Datei gelesen, geprüft und journalisiert ist: Eine
+// unlesbare Datei hinterlässt so keine gesperrten Kopien der übrigen. Entweder
+// übernimmt der Commit jede Datei, oder alle Absichten bleiben offen.
+//
 // Transaktion, Vorbereitung (prepareBytesCommitWithTier) und Journal werden
 // übergeben: Web nutzt withTenantContext, der Worker seine Owner-Transaktion
 // im SYSTEM-Kontext; @taxtronik/db hängt nicht von @taxtronik/storage ab.
@@ -182,11 +188,97 @@ export async function runJournaledUpload<
   return { result: outcome.result, commit, referenced: outcome.referenced };
 }
 
+export interface JournaledUploadsOptions<
+  TChecked,
+  TItem,
+  TResult,
+  P extends PreparedStorageWrite,
+  C extends CommittedStorageWrite,
+> extends Pick<
+  JournaledUploadOptions<TChecked, TResult, P, C>,
+  'tenantId' | 'source' | 'journal' | 'runTx'
+> {
+  /** Vor- und Nachprüfung wie bei runJournaledUpload. */
+  check: (tx: TxClient, phase: 'pre' | 'post', pre?: TChecked) => Promise<TChecked>;
+  /** Dateien in der Reihenfolge, in der sie geschrieben werden. */
+  items: (checked: TChecked) => readonly TItem[];
+  readBytes: (item: TItem) => Promise<Buffer>;
+  prepare: (input: { bytes: Buffer; item: TItem }) => Promise<P>;
+  /** Weitere Speicherzugriffe nach dem letzten PUT; ein Fehler verhindert den Commit. */
+  beforeCommit?: (files: ReadonlyArray<JournaledFile<TItem, C>>) => Promise<void>;
+  /** Übernimmt alle Dateien; Nachprüfung und Abschluss jeder Absicht in derselben Transaktion. */
+  commitTx: (
+    tx: TxClient,
+    input: { files: ReadonlyArray<JournaledFile<TItem, C>>; checked: TChecked },
+  ) => Promise<TResult>;
+}
+
+export interface JournaledFile<TItem, C extends CommittedStorageWrite> {
+  item: TItem;
+  commit: C;
+}
+
+/** Mehrere Dateien journal-first, ein gemeinsamer Commit (siehe Kopf). */
+export async function runJournaledUploads<
+  TChecked,
+  TItem,
+  TResult,
+  P extends PreparedStorageWrite,
+  C extends CommittedStorageWrite,
+>(options: JournaledUploadsOptions<TChecked, TItem, TResult, P, C>): Promise<TResult> {
+  const { journal, tenantId, source } = options;
+  const checked = await inPhase('check', () => options.runTx((tx) => options.check(tx, 'pre')));
+  const items = options.items(checked);
+
+  // Nur die zuletzt gelesene Datei bleibt im Speicher; die übrigen liest der PUT
+  // erneut (er prüft Länge und SHA-256 gegen die Absicht).
+  let held: { index: number; bytes: Buffer } | null = null;
+  const prepared: P[] = [];
+  for (const [index, item] of items.entries()) {
+    const bytes = await inPhase('prepare', () => options.readBytes(item));
+    prepared.push(await inPhase('prepare', () => options.prepare({ bytes, item })));
+    held = { index, bytes };
+  }
+  const intents = await inPhase('journal', () =>
+    journal.journal({ tenantId, intents: prepared.map((write) => ({ source, prepared: write })) }),
+  );
+
+  const files: Array<JournaledFile<TItem, C> & { intent: StorageIntent<P> }> = [];
+  try {
+    for (const [index, item] of items.entries()) {
+      const intent = intents[index]!;
+      const commit = await inPhase('store', async () =>
+        journal.store(intent, held?.index === index ? held.bytes : await options.readBytes(item)),
+      );
+      files.push({ item, intent, commit });
+    }
+    await inPhase('store', async () => options.beforeCommit?.(files));
+    return await inPhase('commit', () =>
+      options.runTx(async (tx) => {
+        const current = await options.check(tx, 'post', checked);
+        const result = await options.commitTx(tx, { files, checked: current });
+        for (const { intent, commit } of files) await journal.settleTx(tx, intent, commit);
+        return result;
+      }),
+    );
+  } catch (error) {
+    const cause = uploadFailureCause(error);
+    for (const { intent, commit } of files) await journal.release({ intent, commit, cause });
+    throw error;
+  }
+}
+
 /** Gemeinsame Angaben einer Version aus einem Storage-Commit. */
 interface VersionAusCommit {
   commit: CommittedStorageWrite;
   /** Staff-ID, Contact-ID bzw. Systemakteur, die die Version erfasst haben. */
   createdById: string;
+  /**
+   * Dateityp genau dieser Fassung. Ohne Angabe gilt der beim Vorbereiten erkannte
+   * Typ des Commits; ist auch er unbekannt, bleibt die Spalte leer (Rückfall auf
+   * den Typ des Dokuments, siehe document-version-mime.ts).
+   */
+  mimeType?: string | null;
   /** P-13: beim Upload ermittelte Seitenzahl einer PDF-Ausweisquelle. */
   pdfPageCount?: number | null;
   /** Vorgegebene ID der Version. Ohne Angabe vergibt die Datenbank sie. */
@@ -214,6 +306,7 @@ function versionsDaten(
     immutable: opts.commit.immutable,
     scanStatus: 'CLEAN',
     scanCompletedAt: new Date(),
+    mimeType: opts.mimeType ?? opts.commit.detectedMime ?? null,
     pdfPageCount: opts.pdfPageCount ?? null,
     createdById: opts.createdById,
   };
@@ -223,7 +316,8 @@ function versionsDaten(
  * Document + erste DocumentVersion (versionNo 1, CLEAN) aus einem
  * Storage-Commit anlegen. `documentData` trägt die aufruferspezifischen
  * Felder (clientId, classification, sharedWithClientAt, …), auf Wunsch auch
- * eine vorgegebene `id`; `versionId` gibt die ID der Version vor.
+ * eine vorgegebene `id`; `versionId` gibt die ID der Version vor. Der Typ des
+ * Dokuments ist der Typ seiner ersten Fassung.
  */
 export async function createDocumentWithVersion(
   tx: Pick<TxClient, 'document' | 'documentVersion'>,
@@ -239,7 +333,9 @@ export async function createDocumentWithVersion(
       retentionUntil: opts.commit.retentionUntil,
     },
   });
-  const version = await tx.documentVersion.create({ data: versionsDaten(document.id, 1, opts) });
+  const version = await tx.documentVersion.create({
+    data: versionsDaten(document.id, 1, { mimeType: opts.documentData.mimeType, ...opts }),
+  });
   return { document, version };
 }
 

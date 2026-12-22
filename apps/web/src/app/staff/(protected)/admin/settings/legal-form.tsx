@@ -2,18 +2,17 @@
 
 import { SettingsForm } from '@/components/settings-form-guard';
 
-import { useActionState } from 'react';
-import { saveLegalAction, type ActionResult } from './actions';
+import { saveLegalAction } from './actions';
 import type { LegalLinks } from '@/server/settings/legal';
+import { useServerActionState } from '@/components/action-form';
+import { FormRevision } from '@/components/form-revision';
 
-export function LegalForm({ initial }: { initial: LegalLinks }) {
-  const [state, formAction, isPending] = useActionState<ActionResult | null, FormData>(
-    saveLegalAction,
-    null,
-  );
+export function LegalForm({ initial, revision }: { initial: LegalLinks; revision: string }) {
+  const [state, formAction, isPending] = useServerActionState(saveLegalAction);
 
   return (
     <SettingsForm result={state} pending={isPending} action={formAction} className="space-y-4">
+      <FormRevision revision={revision} result={state} />
       <div>
         <label className="label" htmlFor="legal-impressum">
           Impressum-URL

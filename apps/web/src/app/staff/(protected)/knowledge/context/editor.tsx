@@ -1,22 +1,69 @@
 'use client';
 import { useState, useTransition } from 'react';
 import { saveKnowledgeContextAction } from './actions';
+
+interface Article {
+  id: string;
+  title: string;
+}
+
+/**
+ * KNOWLEDGE-CONTEXT-001: Zurückgezogene und gelöschte Artikel bleiben sichtbar,
+ * bis sie abgewählt und gespeichert sind.
+ */
+function unavailableArticles(ids: string[], articles: Article[], unpublished: Article[]) {
+  return [...new Set(ids)]
+    .filter((id) => !articles.some((article) => article.id === id))
+    .map((id): Article => {
+      const title = unpublished.find((article) => article.id === id)?.title;
+      return {
+        id,
+        title: title ? `${title} (nicht veröffentlicht)` : 'Nicht mehr vorhandener Artikel',
+      };
+    });
+}
+
 export function ContextEditor({
   targets,
   articles,
+  unpublished = [],
 }: {
   targets: Array<{ id: string; type: 'STEP' | 'TEMPLATE'; label: string; articleIds: string[] }>;
-  articles: Array<{ id: string; title: string }>;
+  /** Veröffentlichte Artikel: die Auswahl für neue Verknüpfungen. */
+  articles: Article[];
+  /** Noch verknüpfte Artikel, die nicht mehr veröffentlicht sind. */
+  unpublished?: Article[];
 }) {
   const [key, setKey] = useState('');
   const [drafts, setDrafts] = useState<Record<string, string[]>>({});
   const [savedSelections, setSavedSelections] = useState<Record<string, string[]>>({});
+  // Verknüpfungen, aus denen ein Entwurf stammt; danach geladene Fremdänderungen zählen nicht.
+  const [loadedIds, setLoadedIds] = useState<Record<string, string[]>>({});
   const [message, setMessage] = useState('');
   const [pending, start] = useTransition();
   const target = targets.find((entry) => `${entry.type}:${entry.id}` === key);
-  const ids = drafts[key] ?? savedSelections[key] ?? target?.articleIds ?? [];
   const savedIds = savedSelections[key] ?? target?.articleIds ?? [];
+  const ids = drafts[key] ?? savedIds;
   const dirty = ids.length !== savedIds.length || ids.some((id) => !savedIds.includes(id));
+  const unavailable = unavailableArticles([...savedIds, ...ids], articles, unpublished);
+  const choice = (article: Article) => (
+    <label key={article.id} className="flex gap-2 py-1">
+      <input
+        type="checkbox"
+        checked={ids.includes(article.id)}
+        disabled={!ids.includes(article.id) && ids.length >= 10}
+        onChange={(e) => {
+          const next = e.target.checked
+            ? [...ids, article.id]
+            : ids.filter((id) => id !== article.id);
+          setDrafts((current) => ({ ...current, [key]: next }));
+          setLoadedIds((current) => ({ ...current, [key]: current[key] ?? savedIds }));
+          setMessage('');
+        }}
+      />
+      {article.title}
+    </label>
+  );
   return (
     <form
       className="card p-5 space-y-4"
@@ -30,8 +77,15 @@ export function ContextEditor({
               type: target.type,
               id: target.id,
               articleIds: ids,
+              loadedArticleIds: loadedIds[key] ?? savedIds,
             });
-            if (r.ok) setSavedSelections((current) => ({ ...current, [key]: [...ids] }));
+            if (r.ok) {
+              // Der Server lässt inzwischen gelöschte Artikel aus.
+              const saved = r.articleIds ?? ids;
+              setSavedSelections((current) => ({ ...current, [key]: saved }));
+              setDrafts((current) => ({ ...current, [key]: saved }));
+              setLoadedIds((current) => ({ ...current, [key]: saved }));
+            }
             setMessage(
               r.ok
                 ? 'Verknüpfung gespeichert. Laufende Vorgänge bleiben unverändert.'
@@ -75,21 +129,15 @@ export function ContextEditor({
             Noch keine veröffentlichten Kanzleiartikel vorhanden.
           </p>
         )}
-        {articles.map((a) => (
-          <label key={a.id} className="flex gap-2 py-1">
-            <input
-              type="checkbox"
-              checked={ids.includes(a.id)}
-              disabled={!ids.includes(a.id) && ids.length >= 10}
-              onChange={(e) => {
-                const next = e.target.checked ? [...ids, a.id] : ids.filter((id) => id !== a.id);
-                setDrafts((current) => ({ ...current, [key]: next }));
-                setMessage('');
-              }}
-            />
-            {a.title}
-          </label>
-        ))}
+        {articles.map(choice)}
+        {unavailable.length > 0 && (
+          <div className="mt-3 border-t border-default pt-3">
+            <p className="text-sm text-muted">
+              Verknüpft, aber nicht mehr verfügbar. In Vorgängen erscheinen diese Artikel nicht.
+            </p>
+            {unavailable.map(choice)}
+          </div>
+        )}
       </fieldset>
       <div id="context-selection-limit" role="status" className="text-sm text-muted">
         <p>{ids.length} von höchstens 10 Artikeln ausgewählt.</p>

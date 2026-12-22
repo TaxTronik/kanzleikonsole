@@ -1,4 +1,5 @@
-import { z } from 'zod';
+import { pruefeZahl, type Zahlregel } from '@/lib/betrag';
+import { fmtIsoDate, isCalendarDay } from '@/lib/fmt';
 
 export const CASE_KINDS = ['BEWIRTUNG', 'EIGENBELEG', 'PROCEDURE'] as const;
 export type CaseKind = (typeof CASE_KINDS)[number];
@@ -99,11 +100,9 @@ export const CASE_DEFINITIONS: Record<
   },
 };
 
-export const caseInput = z.object({
-  kind: z.enum(CASE_KINDS),
-  answers: z.record(z.string(), z.string().max(12000)),
-  confirmed: z.boolean(),
-});
+/** Beträge in der Schreibweise des Eingabefelds; gespeichert bleibt der Text. */
+export const CASE_AMOUNT: Zahlregel = { min: 0, max: 9_999_999_999.99 };
+
 export function validateCaseAnswers(
   kind: CaseKind,
   answers: Record<string, string>,
@@ -117,21 +116,32 @@ export function validateCaseAnswers(
   for (const field of fields) {
     const value = answers[field.key]?.trim() ?? '';
     if (submit && field.required && !value) errors.push(field.label + ' fehlt.');
-    if (value && field.type === 'money' && !/^\d{1,10}([,.]\d{1,2})?$/.test(value))
-      errors.push(field.label + ': ungültiger Betrag.');
-    if (value && field.type === 'date') {
-      const date = new Date(value + 'T00:00:00Z');
-      if (
-        !/^\d{4}-\d{2}-\d{2}$/.test(value) ||
-        !Number.isFinite(date.valueOf()) ||
-        date.toISOString().slice(0, 10) !== value
-      )
-        errors.push(field.label + ': ungültiges Datum.');
-    }
+    const betrag = field.type === 'money' ? pruefeZahl(value, CASE_AMOUNT) : null;
+    if (betrag && !betrag.ok) errors.push(field.label + ': ' + betrag.fehler);
+    if (value && field.type === 'date' && !isCalendarDay(value))
+      errors.push(field.label + ': ungültiges Datum.');
   }
   if (submit && !confirmed)
     errors.push('Bitte die Richtigkeit der Angaben ausdrücklich bestätigen.');
   return errors;
+}
+const CASE_STATUS_LABELS: Readonly<Record<string, string>> = {
+  DRAFT: 'Entwurf',
+  SUBMITTED: 'Eingereicht',
+  RETURNED: 'Korrektur angefordert',
+  REVIEWED: 'Geprüft',
+};
+/** Bearbeitungsstand in Leseform, gemeinsam für Oberfläche und Ausgaben. */
+export function caseStatusLabel(status: string): string {
+  return CASE_STATUS_LABELS[status] ?? status;
+}
+/** Gespeicherte Antwort in Leseform; Tage in deutscher Schreibweise, ohne Angabe leer. */
+export function caseAnswerText(
+  field: { key: string; type?: string },
+  answers: Record<string, string>,
+): string {
+  const value = answers[field.key]?.trim() ?? '';
+  return field.type === 'date' ? fmtIsoDate(value) : value;
 }
 export function caseModule(kind: CaseKind) {
   return kind === 'PROCEDURE' ? 'clientProcedures' : 'expenseAssistance';

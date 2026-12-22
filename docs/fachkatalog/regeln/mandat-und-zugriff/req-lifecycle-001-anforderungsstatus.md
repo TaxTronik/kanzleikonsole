@@ -17,7 +17,8 @@ implementation:
   status: implemented
   summary: >-
     Portalantworten und Formularabgaben sind nur bei OPEN oder IN_PROGRESS
-    möglich. Mitarbeiter können offene, laufende oder beantwortete Vorgänge
+    möglich. Solange ein verknüpftes Formular nicht abgegeben ist, bleibt die
+    Anforderung trotz Antwort offen. Mitarbeiter können offene, laufende oder beantwortete Vorgänge
     schließen und RESPONDED oder CLOSED auditierbar wieder auf OPEN setzen;
     CANCELLED bleibt terminal.
 sources:
@@ -30,6 +31,10 @@ code_refs:
   - apps/web/src/server/requests/list-filters.ts
   - apps/web/src/app/staff/(protected)/dashboard/widgets.tsx
   - apps/web/src/app/portal/(protected)/requests/page.tsx
+  - apps/web/src/server/requests/client-response.ts
+  - apps/web/src/server/requests/response-hints.ts
+  - apps/web/src/server/n8n/operations.ts
+  - apps/web/src/app/portal/(protected)/requests/[id]/page.tsx
   - apps/web/src/app/portal/(protected)/requests/[id]/actions.ts
   - apps/web/src/app/portal/(protected)/forms/[id]/actions.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/requests/actions.ts
@@ -42,6 +47,10 @@ test_refs:
   - apps/web/src/app/staff/(protected)/dashboard/__tests__/my-work-basket.test.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/requests/__tests__/actions.test.ts
   - apps/web/src/app/portal/(protected)/forms/[id]/__tests__/actions.test.ts
+  - apps/web/src/app/portal/(protected)/requests/[id]/__tests__/page.test.tsx
+  - apps/web/src/server/notifications/__tests__/portal-producers-db.test.ts
+  - apps/web/src/server/requests/__tests__/form-hint-db.test.ts
+  - apps/web/src/server/n8n/__tests__/inbound-mail-db.test.ts
 feature_refs:
   - FEATURES.md
 related_rules:
@@ -62,7 +71,8 @@ tags:
 
 Eine mandantensichtbare Antwort oder Formularabgabe ist nur möglich, solange
 die Anforderung `OPEN` oder `IN_PROGRESS` ist. Eine erfolgreiche
-Mandantenantwort führt zu `RESPONDED`; Kanzleimitarbeiter können den Vorgang
+Mandantenantwort führt zu `RESPONDED`, sofern kein verknüpftes Formular mehr
+aussteht; Kanzleimitarbeiter können den Vorgang
 schließen oder aus `RESPONDED`/`CLOSED` wieder öffnen. Interne Kommentare
 folgen einer getrennten Regel.
 
@@ -85,6 +95,9 @@ und entscheidet nicht, ob die erhaltene Antwort inhaltlich vollständig ist.
 | Wenn                                                           | Dann                                                                       | Begründung                                    |
 | -------------------------------------------------------------- | -------------------------------------------------------------------------- | --------------------------------------------- |
 | Portalantwort bei OPEN/IN_PROGRESS                             | Antwort speichern und Status atomar auf RESPONDED setzen                   | Mandantenkanal ist offen                      |
+| Antwort bei OPEN/IN_PROGRESS, Formular noch nicht abgegeben    | Antwort speichern, Kanzlei benachrichtigen, Status beibehalten             | die verlangten Angaben fehlen noch            |
+| Formular ausstehend, Modul Formulare ausgeschaltet             | Antwort speichern und Status auf RESPONDED setzen                          | das Formular ist für Mandanten nicht nutzbar  |
+| Antwort per E-Mail (n8n)                                       | wie die Portalantwort behandeln, auch mit ausstehendem Formular            | ein Vorgang, eine Regel                       |
 | Formular wird bei OPEN/IN_PROGRESS abgegeben                   | Submission auf SUBMITTED und alle gebundenen Requests auf RESPONDED setzen | ein gemeinsamer Abschluss                     |
 | Portalaktion bei RESPONDED/CLOSED/CANCELLED                    | Schreiben verweigern                                                       | Mandantenkanal ist geschlossen                |
 | Mitarbeiter schließt OPEN/IN_PROGRESS/RESPONDED                | Status per exaktem CAS auf CLOSED setzen und auditieren                    | kontrollierter Abschluss                      |
@@ -102,7 +115,8 @@ gefundenen verknüpften Requests geprüft.
 
 Persönliche Bescheid- und Feedbackanfragen verwenden einen gesonderten,
 kontaktgebundenen Antwortkanal. Der generische Portalpfad leitet dorthin weiter
-und darf keine Antwortrechte anderer Kontakte eröffnen. Eine geschlossene
+und darf keine Antwortrechte anderer Kontakte eröffnen. Der Mailweg lehnt sie für
+jeden Absender ab. Eine geschlossene
 Anforderung sperrt auch diese persönliche Antwort; eine generische Wiederöffnung
 setzt eine bereits abgegebene oder widerrufene Interaktion nicht zurück.
 Sichtung beziehungsweise Widerruf schließen nur den Request, niemals eine
@@ -125,6 +139,20 @@ Formular ist wieder bearbeitbar. Ein bereits abgesendetes Formular bleibt
 unverändert.
 
 ## Umsetzung in TaxTronik
+
+Portal und Mailweg nehmen Antworten über `acceptClientResponseTx` entgegen
+(Nachtrag 22. Dezember 2026, ungeprüfter Entwurf). Die Funktion sperrt die
+Anforderung und prüft, ob über eine der beiden Verknüpfungen noch ein Formular
+`PENDING` oder `DRAFT` ist. Dann bleibt der Status, und das Portal erklärt, dass die
+Anforderung bis zum Absenden des Formulars offen bleibt. Zuvor schloss eine
+Rückfrage den Vorgang und sperrte das Formular. Das Ereignis `request.responded`
+entsteht auf beiden Wegen erst mit dem Wechsel auf `RESPONDED`.
+
+Ist das Modul Formulare ausgeschaltet, kann der Mandant das Formular nicht öffnen.
+Die Portalseite zeigt es dann nicht an, und die Nachricht beantwortet die
+Anforderung. Schließt die Kanzlei eine Anforderung, einzeln oder gesammelt, sind
+die Hinweise zur Antwort und zum abgegebenen Formular erledigt
+(`ACCESS-NOTIFICATION-RECIPIENT-001`).
 
 Die Kennzahl „Offene Anforderungen“ umfasst die sichtbaren Anforderungen in
 `OPEN` und `IN_PROGRESS`. Ihr Link öffnet die gemeinsame Statusauswahl „Offen
@@ -149,9 +177,7 @@ Zeitzone des Browsers diese Stunde überspringt.
 
 ## Bekannte Abweichungen und Grenzen
 
-Keine bekannte Abweichung im beschriebenen Statusworkflow. Die Portalantwort-
-Action besitzt jedoch keinen eigenen isolierten Unit-Test; ihre Kernbedingung
-ist im Code und in den Formular-/Staff-Racetests nachvollzogen. Der Workflow
+Keine bekannte Abweichung im beschriebenen Statusworkflow. Der Workflow
 bewertet weder fachliche Vollständigkeit noch Fristgerechtigkeit einer Antwort.
 
 ## Fachliche Prüffragen
@@ -160,6 +186,7 @@ bewertet weder fachliche Vollständigkeit noch Fristgerechtigkeit einer Antwort.
 - Soll eine Wiederöffnung eine erneute Mandantenbenachrichtigung auslösen?
 - Wann muss statt Reopen eine neue Anforderung angelegt werden?
 - Welche Nachweise sind für eine fachlich vollständige Antwort erforderlich?
+- Soll eine Nachricht die Anforderung auch dann beantworten, wenn das Modul Formulare erst nach dem Versand ausgeschaltet wurde?
 
 ## Technische Nachweise
 
@@ -169,6 +196,10 @@ Kennzahl, Zielliste und Exportlink.
 Die Staff-Tests belegen erlaubte Ausgangsstatus, exakte CAS-Übergänge, Audit,
 CANCELLED und den GwG-Konflikt. Formular-Tests belegen atomaren Submit,
 Request-Bindung und fail-closed Verhalten bei parallelem Abschluss.
+`portal-producers-db.test.ts` und `inbound-mail-db.test.ts` führen Portalantwort und
+Mailantwort gegen PostgreSQL aus, mit und ohne ausstehendes Formular sowie bei
+ausgeschaltetem Modul Formulare. `form-hint-db.test.ts` belegt die erledigten
+Hinweise beim Schließen.
 Der Anlagetest prüft, dass die fehlende Frühjahrsstunde als Feldfehler vor
 der Transaktion zurückkommt.
 Der Vorlagentest prüft den sichtbaren und den übertragenen Zieltermin an der

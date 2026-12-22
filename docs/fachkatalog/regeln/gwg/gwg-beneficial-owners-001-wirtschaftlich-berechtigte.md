@@ -57,6 +57,8 @@ code_refs:
   - apps/web/src/server/gwg/identity-subject.ts
   - apps/web/src/server/gwg/revisions.ts
   - apps/web/src/server/gwg-onboarding/owner-submission.ts
+  - apps/web/src/server/gwg-onboarding/ownership-share.ts
+  - packages/db/prisma/migrations/20261222112000_gwg_confirmed_identity_parity/migration.sql
   - apps/web/src/server/gwg-onboarding/submission-validation.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/owner-actions.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/beneficial-owner-form.tsx
@@ -79,6 +81,9 @@ test_refs:
   - apps/web/src/server/gwg-onboarding/__tests__/submission-validation.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/gwg-layout.test.ts
   - apps/web/src/server/gwg/__tests__/services-db.test.ts
+  - apps/web/src/server/gwg-onboarding/__tests__/ownership-share.test.ts
+  - apps/web/src/server/gwg/__tests__/freigabe-gleichstand-db.test.ts
+  - apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts
 feature_refs:
   - FEATURES.md
   - docs/compliance/gwg.md
@@ -141,6 +146,7 @@ allgemeine Personendatensätze abgebildet.
 | ----------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------- |
 | Rechtsträger ohne erfassten wirtschaftlich Berechtigten                                                     | Freigabe blockieren                                                        | Ermittlung ist im Snapshot nicht dokumentiert         |
 | Pflichtdaten einer erfassten Person fehlen                                                                  | Freigabe blockieren                                                        | Produkt verlangt einen vollständigen Personensnapshot |
+| Anteil ist nicht eindeutig als Prozentwert angegeben                                                        | Keinen Prozentwert speichern; Angabe im Wortlaut zeigen                    | Ermittlung durch die Kanzlei, keine Schätzung         |
 | Eigentums-/Kontrollstruktur ist nicht beschrieben                                                           | Freigabe blockieren                                                        | Ermittlungsschritt muss nachvollziehbar sein          |
 | Eingetragener Rechtsträger ohne Transparenzregister-Nachweis                                                | Freigabe blockieren                                                        | Produkt verlangt den unterstützten Registerabgleich   |
 | Angaben stimmen mit Transparenzregister überein und es bestehen keine weiteren Zweifel oder höheren Risiken | Berufsträger kann Angemessenheit der Prüfung beurteilen                    | § 12 Abs. 3 GwG bleibt eine fachliche Prüfung         |
@@ -189,6 +195,11 @@ Personenangaben und PEP-Status getrennt von der rollenspezifischen
 Beteiligungsangabe sowie den Nachweisen. Das zentrale Gate verlangt bei
 Rechtsträgern mindestens eine wirtschaftlich berechtigte Person, vollständige
 Kerndaten und eine Beschreibung der Eigentumsstruktur.
+
+Gibt der Mandant den Anteil als Bruch, Betrag oder Umschreibung an, bleibt der
+Prozentwert leer. Die Rollenansicht zeigt dann „nicht beziffert“ und den Wortlaut
+als „Anteil laut Selbstauskunft“; die Kanzlei trägt den ermittelten Wert selbst
+ein.
 
 Bei einem registrierten Rechtsträger muss vor der finalen Freigabe ein
 verfügbarer `TRANSPARENZREGISTER_AUSZUG` vorliegen. Der Mandant muss ihn im
@@ -257,7 +268,9 @@ bestätigter Owner-Ausweis bei ausdrücklich verknüpfter Doppelrolle zugleich d
 Vertreternachweis erfüllen kann und unter der gemeinsamen Person sichtbar
 bleibt, während Namensgleichheit allein nicht genügt.
 Weitere Tests prüfen fehlende Personendaten, ungültige Beteiligungsangaben,
-Zeitplausibilität, fehlende Struktur- und Registerbelege. Sie belegen nicht die
+Zeitplausibilität, fehlende Struktur- und Registerbelege.
+`ownership-share.test.ts` belegt, dass „1/3“, „2 von 3“ und Euro-Beträge keinen
+Prozentwert ergeben. Sie belegen nicht die
 rechtliche Ermittlung der wirtschaftlich Berechtigten.
 
 ### Ergänzung: gebundene Strukturversion als zusätzliche Arbeitsgrundlage

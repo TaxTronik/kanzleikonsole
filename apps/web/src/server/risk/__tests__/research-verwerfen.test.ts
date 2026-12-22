@@ -24,7 +24,9 @@ function mockTx(status: string) {
         .mockResolvedValue({ id: 'r1', title: 'Ergebnis', status, markingId: 'm1' }),
       update: vi.fn(),
     },
-    notification: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+    // ACCESS-NOTIFICATION-RECIPIENT-001: Akteur abfragen, dann die Hinweise aller
+    // Beteiligten über die DB-Funktion schließen.
+    $queryRaw: vi.fn().mockResolvedValue([{ actorType: 'STAFF', resolvedCount: 1 }]),
   };
   return tx;
 }
@@ -43,6 +45,16 @@ describe('setResearchResultVerworfenTx', () => {
     const [, eintrag] = mocks.evidenceRecord.mock.calls[0] as [unknown, Record<string, unknown>];
     expect(eintrag.action).toBe('risk.research.verworfen');
     expect(eintrag.resourceId).toBe('r1');
+    expect(tx.$queryRaw).toHaveBeenLastCalledWith(
+      expect.arrayContaining([expect.stringContaining('app.resolve_staff_notifications(')]),
+      ctx.tenantId,
+      ['risk_research_result'],
+      ['r1'],
+      [],
+      [],
+      [],
+      expect.any(Date),
+    );
   });
 
   it('ist idempotent — ein bereits verworfenes Ergebnis wird nicht erneut geschrieben', async () => {

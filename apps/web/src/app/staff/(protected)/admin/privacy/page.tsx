@@ -26,6 +26,7 @@ import {
   readResolvedConsentOptionsTx,
 } from '@/server/privacy/consent-catalog';
 import { defaultConsentOptionsCatalog, type ResolvedConsentOption } from '@/server/privacy/consent';
+import { formRevision } from '@/server/actions/form-revision';
 import { readLegal } from '@/server/settings/legal';
 import { LegalForm } from '../settings/legal-form';
 import { PrivacyConfigForm } from './config-form';
@@ -139,7 +140,7 @@ export default async function AdminPrivacyPage() {
             automatisch aus dem Dienstleisterverzeichnis.
           </p>
         </div>
-        <PrivacyConfigForm initial={config} />
+        <PrivacyConfigForm initial={config} revision={formRevision(config)} />
       </section>
 
       <section id="oeffentliche-datenschutzerklaerung" className="scroll-mt-20 mt-8">
@@ -152,7 +153,7 @@ export default async function AdminPrivacyPage() {
           </p>
         </div>
         <div className="card p-6">
-          <LegalForm initial={legal} />
+          <LegalForm initial={legal} revision={formRevision(legal)} />
         </div>
       </section>
 

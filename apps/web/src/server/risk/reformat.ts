@@ -13,15 +13,19 @@
 // =============================================================================
 
 import { createHash } from 'node:crypto';
+import { canonicalJson } from '@taxtronik/evidence';
 import { withTenantContext, type TenantContext } from '@taxtronik/db';
 import { requireWritableRiskAnalysisTx } from '@taxtronik/db/risk-analysis';
 import { evidenceService } from '@/server/container';
 import { ActionError } from '@/server/actions/action-error';
+import { assertFormRevision, formRevision } from '@/server/actions/form-revision';
 
 export interface ReformatInput {
   analysisId: string;
   /** Neuer formatierter Sachverhalt (Tiptap/ProseMirror-JSON). */
   doc: unknown;
+  /** Stand (`sourceDocRevision`), auf dem die Formatierung beruht. */
+  expectedRevision: string | undefined;
   /** Plaintext-Serialisierung von `doc` (vom Aufrufer via jsonDocToText). */
   newText: string;
   /** StaffUser, der die Formatierung ändert. */
@@ -29,12 +33,16 @@ export interface ReformatInput {
 }
 
 /** `format` = gespeichert (nur Formatierung); `text` = abgelehnt (Inhalt geändert). */
-export type ReformatResult = { changed: 'format' } | { changed: 'text' };
+export type ReformatResult = { changed: 'format'; revision: string } | { changed: 'text' };
 
+/** Vergleichswert des formatierten Sachverhalts: Das Speichern ersetzt ihn ganz. */
+export function sourceDocRevision(doc: unknown): string {
+  return formRevision({ doc });
+}
+
+/** Schlüsselsortiert: JSONB liefert die Schlüssel in anderer Reihenfolge als der Editor. */
 function docHash(doc: unknown): string {
-  return createHash('sha256')
-    .update(JSON.stringify(doc ?? null), 'utf8')
-    .digest('hex');
+  return createHash('sha256').update(canonicalJson(doc), 'utf8').digest('hex');
 }
 
 export async function reformatSourceDoc(
@@ -48,7 +56,7 @@ export async function reformatSourceDoc(
       select: { sourceText: true, sourceDoc: true, archivedAt: true },
     });
     if (!analysis) throw new ActionError('Analyse nicht gefunden.');
-    // Defense in depth — guardAnalysis wirft bereits bei archivierten Analysen.
+    // Defense in depth — guardAnalysisWrite wirft bereits bei archivierten Analysen.
     if (analysis.archivedAt)
       throw new ActionError('Diese Subsumtion ist archiviert (schreibgeschützt).');
 
@@ -61,7 +69,14 @@ export async function reformatSourceDoc(
     const afterHash = docHash(input.doc);
     // Identisches Doc (z. B. Format-Änderung + Rückgängig) → kein Write/Audit.
     // Hält die Hash-Chain frei von No-Op-„reformatted"-Einträgen aus dem Auto-Save.
-    if (beforeHash === afterHash) return { changed: 'format' };
+    const revision = sourceDocRevision(input.doc);
+    if (beforeHash === afterHash) return { changed: 'format', revision };
+
+    assertFormRevision(
+      input.expectedRevision,
+      { doc: analysis.sourceDoc },
+      'Die Formatierungen des Sachverhalts',
+    );
 
     await tx.riskAnalysis.update({
       where: { id: input.analysisId },
@@ -79,6 +94,6 @@ export async function reformatSourceDoc(
       after: { sourceDocHash: afterHash, formattingOnly: true },
     });
 
-    return { changed: 'format' };
+    return { changed: 'format', revision };
   });
 }

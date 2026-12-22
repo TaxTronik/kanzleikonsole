@@ -1,8 +1,9 @@
 // =============================================================================
-// Priorität einer Wiedervorlage — Labels, Badge-Klassen, Sortierung.
+// Priorität einer Wiedervorlage — Labels, Badge-Klassen, Rangfolge.
 //
 // Bewusst zod- und serverfrei (Client-Bundle): dieselbe Skala wie bei
-// Anforderungen, damit Übersicht und Mandantenseite gleich aussehen.
+// Anforderungen, damit Übersicht und Mandantenseite gleich aussehen. Sortiert
+// wird in der Datenbank nach der Reihenfolge des Enums (server/reminders/queries.ts).
 // =============================================================================
 
 import { PRIORITY_LABELS } from '@/lib/domain-labels';
@@ -21,19 +22,3 @@ export const PRIORITY_BADGE: Record<ReminderPriority, string | null> = {
   HIGH: 'badge-yellow',
   URGENT: 'badge-red',
 };
-
-const RANG: Record<ReminderPriority, number> = { URGENT: 0, HIGH: 1, NORMAL: 2, LOW: 3 };
-
-/**
- * Sortiert dringend nach oben, danach nach Fälligkeit.
- *
- * Wichtig für die Übersicht: eine hochgestufte Aufgabe soll sofort obenauf
- * liegen, auch wenn ihr Datum weiter weg ist als das einer normalen.
- */
-export function byPriorityThenDue<T extends { priority: ReminderPriority; dueDate: string }>(
-  a: T,
-  b: T,
-): number {
-  const p = RANG[a.priority] - RANG[b.priority];
-  return p !== 0 ? p : a.dueDate.localeCompare(b.dueDate);
-}

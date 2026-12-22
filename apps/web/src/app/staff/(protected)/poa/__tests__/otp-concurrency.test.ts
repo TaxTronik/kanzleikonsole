@@ -7,6 +7,7 @@ const m = vi.hoisted(() => ({
   owner: {
     powerOfAttorney: { findFirst: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
     documentVersion: { findFirst: vi.fn() },
+    tenantSetting: { findUnique: async () => null },
   },
   sendMail: vi.fn(),
   record: vi.fn(),
@@ -23,7 +24,11 @@ vi.mock('@taxtronik/db', () => ({
 vi.mock('@/server/db/prisma-owner', () => ({ prismaOwner: m.owner }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: m.record } }));
 vi.mock('@/server/mail/dispatch', () => ({ sendTemplateMail: m.sendMail }));
-vi.mock('@/server/notifications/service', () => ({ notify: m.notify }));
+vi.mock('@/server/notifications/service', () => ({ notifyMany: m.notify }));
+vi.mock('@/server/notifications/client-recipients', () => ({
+  BETREUENDE_ROLLEN: [],
+  resolveClientEventRecipientsTx: async () => ['staff-1'],
+}));
 vi.mock('@/server/rate-limit', () => ({
   checkRateLimit: async () => ({ ok: true }),
   checkIpOrGlobalLimit: async () => ({ ok: true }),

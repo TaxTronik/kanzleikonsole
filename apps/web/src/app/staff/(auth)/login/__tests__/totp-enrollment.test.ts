@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const m = vi.hoisted(() => ({
   compare: vi.fn(),
-  hash: vi.fn(),
+  hashPasswords: vi.fn(),
   verifyTotpCode: vi.fn(),
   decryptTotpSecret: vi.fn(),
   checkIpOrGlobalLimit: vi.fn(),
@@ -22,7 +22,7 @@ const m = vi.hoisted(() => ({
   tickets: new Map<string, string>(),
 }));
 
-vi.mock('bcryptjs', () => ({ default: { compare: m.compare, hash: m.hash } }));
+vi.mock('bcryptjs', () => ({ default: { compare: m.compare } }));
 // Der Passwortvergleich läuft im Worker-Thread-Pool; hier wie zuvor gegen die
 // bcryptjs-Attrappe dieses Tests (gezählt), die Fehlerklassen bleiben echt.
 vi.mock('@/server/auth/password-hash-pool', async (importOriginal) => {
@@ -30,6 +30,7 @@ vi.mock('@/server/auth/password-hash-pool', async (importOriginal) => {
   return {
     ...(await importOriginal<typeof import('@/server/auth/password-hash-pool')>()),
     comparePasswordHash: (password: string, hash: string) => bcrypt.compare(password, hash),
+    hashPasswords: m.hashPasswords,
   };
 });
 vi.mock('next/headers', () => ({
@@ -92,7 +93,11 @@ import {
   checkPasswordAction,
   confirmTotpEnrollmentAction,
 } from '../actions';
-import { DUMMY_PASSWORD_HASH } from '@/server/auth/staff-password';
+import {
+  PasswordHashPoolSaturatedError,
+  PasswordHashPoolUnavailableError,
+} from '@/server/auth/password-hash-pool';
+import { DUMMY_PASSWORD_HASH, STAFF_PASSWORD_HASH_COST } from '@/server/auth/staff-password';
 import {
   issueStaffLoginTicket,
   type StaffLoginTicketPurpose,
@@ -146,7 +151,7 @@ beforeEach(() => {
   m.compare.mockResolvedValue(true);
   m.decryptTotpSecret.mockReturnValue('raw-secret');
   m.verifyTotpCode.mockReturnValue(true);
-  m.hash.mockResolvedValue('backup-code-hash');
+  m.hashPasswords.mockImplementation(async (codes: string[]) => codes.map((c) => `hash:${c}`));
   m.resetFailedLogin.mockResolvedValue(undefined);
   m.staffUpdateMany.mockResolvedValue({ count: 1 });
   m.evidenceRecord.mockResolvedValue({});
@@ -230,10 +235,15 @@ describe('confirmTotpEnrollmentAction security gates', () => {
       data: {
         totpEnrolledAt: NOW,
         totpSetupStartedAt: null,
-        totpBackupCodes: Array(8).fill('backup-code-hash'),
+        totpBackupCodes: result.backupCodes!.map((code) => `hash:${code}`),
         authRevision: { increment: 1 },
       },
     });
+    // Alle acht Codes in einem Auftrag an den Pool, mit den Kosten der Passwörter.
+    expect(m.hashPasswords).toHaveBeenCalledExactlyOnceWith(
+      result.backupCodes,
+      STAFF_PASSWORD_HASH_COST,
+    );
     expect(m.evidenceRecord).toHaveBeenCalledTimes(1);
     // R-04: Das Enrollment prüft kein Passwort mehr; die Passwort-Buckets hat
     // bereits der Passwortschritt geleert.
@@ -247,6 +257,21 @@ describe('confirmTotpEnrollmentAction security gates', () => {
     expect(storedTickets()).toEqual([
       expect.objectContaining({ purpose: 'second-factor', staffId: STAFF_ID, authRevision: 1 }),
     ]);
+  });
+
+  it.each([
+    ['ausgelastet', () => new PasswordHashPoolSaturatedError()],
+    ['gestört', () => new PasswordHashPoolUnavailableError()],
+  ])('Pool %s: Einrichtung bleibt offen, keine Codes, kein Audit', async (_case, error) => {
+    m.hashPasswords.mockRejectedValueOnce(error());
+
+    await expect(confirmTotpEnrollmentAction(await ticket(), '123456')).resolves.toEqual({
+      ok: false,
+      error: 'Anmeldung derzeit nicht möglich. Bitte später erneut versuchen.',
+    });
+    expect(m.transaction).not.toHaveBeenCalled();
+    expect(m.evidenceRecord).not.toHaveBeenCalled();
+    expect(m.resetRateLimit).not.toHaveBeenCalled();
   });
 
   it('löst jedes Ticket nur einmal und nur für das Erst-Setup ein', async () => {

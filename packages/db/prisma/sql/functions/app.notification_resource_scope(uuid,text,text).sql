@@ -54,6 +54,11 @@ BEGIN
         FROM public.request source
        WHERE source.tenant_id = p_tenant_id
          AND source.id = v_resource_uuid;
+    WHEN 'form_submission' THEN
+      SELECT source.client_id INTO resolved_client_id
+        FROM public.form_submission source
+       WHERE source.tenant_id = p_tenant_id
+         AND source.id = v_resource_uuid;
     WHEN 'invoice' THEN
       SELECT source.client_id INTO resolved_client_id
         FROM public.invoice source

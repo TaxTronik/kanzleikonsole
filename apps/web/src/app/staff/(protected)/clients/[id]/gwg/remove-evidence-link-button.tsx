@@ -1,11 +1,11 @@
 'use client';
 
-import { useActionState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { Loader2, X } from 'lucide-react';
 import { removeGwgEvidenceLinkAction } from './id-document-actions';
 import type { ActionResult } from './actions';
-import { confirmFormSubmission } from '@/components/ui/modal';
+import { confirmDialog } from '@/components/ui/modal';
+import { useActionForm } from '@/components/action-form';
 
 export function RemoveEvidenceLinkButton({
   checkId,
@@ -17,31 +17,24 @@ export function RemoveEvidenceLinkButton({
   gwgIdDocumentId: string;
 }) {
   const router = useRouter();
-  const [state, action, pending] = useActionState<
-    (ActionResult & { reviewReset?: boolean }) | null,
-    FormData
-  >(removeGwgEvidenceLinkAction, null);
-
-  useEffect(() => {
-    if (state?.ok) router.refresh();
-  }, [router, state]);
-
-  return (
-    <form
-      action={action}
-      onSubmit={(event) =>
-        confirmFormSubmission(
-          event,
+  const { state, pending, formProps } = useActionForm<ActionResult & { reviewReset?: boolean }>(
+    removeGwgEvidenceLinkAction,
+    {
+      beforeSubmit: () =>
+        confirmDialog(
           'Nur die Zuordnung aus dieser GwG-Prüfung entfernen? Die Datei und ihre Versionen bleiben in der Mandantenakte erhalten.',
           {
             title: 'Nachweis-Zuordnung entfernen',
             confirmLabel: 'Zuordnung entfernen',
             danger: true,
           },
-        )
-      }
-      className="ml-auto"
-    >
+        ),
+      onSuccess: () => router.refresh(),
+    },
+  );
+
+  return (
+    <form {...formProps} className="ml-auto">
       <input type="hidden" name="checkId" value={checkId} />
       <input type="hidden" name="clientId" value={clientId} />
       <input type="hidden" name="gwgIdDocumentId" value={gwgIdDocumentId} />

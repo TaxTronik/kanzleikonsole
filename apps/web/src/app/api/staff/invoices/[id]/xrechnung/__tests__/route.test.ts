@@ -331,6 +331,18 @@ describe('GET /api/staff/invoices/[id]/xrechnung – ausgestellte Rechnung', () 
     });
   });
 
+  it('meldet einen gestörten Speicher mit 503 statt eines ungefangenen Fehlers', async () => {
+    tx.invoice.findFirst
+      .mockResolvedValueOnce(invoice(SENT))
+      .mockResolvedValueOnce({ ...SENT, xrechnungDocument: ARCHIVED_XML });
+    m.send.mockRejectedValueOnce(new Error('connect ECONNREFUSED'));
+
+    const response = await request();
+
+    expect(response.status).toBe(503);
+    await expect(response.json()).resolves.toMatchObject({ error: 'storage_unavailable' });
+  });
+
   it.each([
     ['not_found', 404],
     ['not_applicable', 404],

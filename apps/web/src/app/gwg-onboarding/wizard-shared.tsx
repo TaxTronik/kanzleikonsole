@@ -75,6 +75,7 @@ export function Field({
   type = 'text',
   required,
   placeholder,
+  maxLength,
   highlighted = false,
 }: {
   label: string;
@@ -83,6 +84,8 @@ export function Field({
   type?: string;
   required?: boolean;
   placeholder?: string;
+  /** Höchstlänge des Server-Schemas (lib/text-limits.ts). */
+  maxLength?: number;
   /** Aus der Ausweishilfe übernommen und noch nicht bearbeitet. */
   highlighted?: boolean;
 }) {
@@ -96,6 +99,7 @@ export function Field({
           onChange={(event) => onChange(event.target.value)}
           required={required}
           placeholder={placeholder}
+          maxLength={maxLength}
         />
       )}
     </Labeled>

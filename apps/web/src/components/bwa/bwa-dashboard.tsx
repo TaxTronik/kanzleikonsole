@@ -8,7 +8,7 @@
 //   2. Jahres-Hochrechnung — beide Strategien nebeneinander
 //   3. Plan ↔ Hochrechnung
 //   4. Planungen-Liste + Szenario-Vergleich
-//   5. Historische Tabellen (Jahre / Quartale)
+//   5. Historische Tabellen (Jahre / weitere Zeiträume / Quartale)
 // =============================================================================
 
 import Link from 'next/link';
@@ -20,12 +20,13 @@ import {
   type YearProjection,
 } from '@/server/bwa/projection';
 import { computeLiquidity } from '@/server/bwa/liquidity';
+import { istVollesJahr, juengsteZuerst, vorjahresPeriode } from '@/server/bwa/period';
 import { PlanListWithCompare, type PlanForCompare } from './plan-comparison';
 import { PlanVsProjection } from './plan-vs-projection';
 import { buildProjectionSnapshot } from './projection-snapshot';
 
-import { fmtEURRound } from '@/lib/fmt';
-const fmtPct = (n: number | null) => (n === null ? '—' : `${n.toFixed(1)} %`);
+import { fmtDecimal, fmtEURRound, fmtPercent } from '@/lib/fmt';
+const fmtPct = (n: number | null) => (n === null ? '—' : `${fmtDecimal(n, 1)} %`);
 const fmtRange = (r: ProjectionRange | null) => {
   if (!r) return '—';
   return `${fmtEURRound(r.low)} – ${fmtEURRound(r.high)}`;
@@ -83,19 +84,17 @@ export function BwaDashboard({
 
   const projection = projectCurrentYear(periodsForEngine);
 
-  const latest = periodsForEngine[0] ?? null;
-  const previous = latest
-    ? (periodsForEngine.find(
-        (p) => p.periodType === latest.periodType && p.periodKey !== latest.periodKey,
-      ) ?? null)
-    : null;
+  const latest = [...periodsForEngine].sort(juengsteZuerst)[0] ?? null;
+  const previous = latest ? vorjahresPeriode(periodsForEngine, latest) : null;
   const liquidity = latest ? computeLiquidity(latest, previous) : null;
 
   // Plan-Vergleichs-Snapshot bauen
   const projForCompare = projection.linear ?? projection.trend ?? null;
   const projectionSnapshot = buildProjectionSnapshot(projForCompare, periodsForEngine);
 
-  const yearPeriods = periods.filter((p) => p.periodType === 'YEAR');
+  // `YEAR` kennzeichnet auch Teiljahre; sie dürfen volle Jahre nicht verdrängen.
+  const yearPeriods = periods.filter((p) => p.periodType === 'YEAR' && istVollesJahr(p));
+  const rangePeriods = periods.filter((p) => p.periodType === 'YEAR' && !istVollesJahr(p));
   const quarterPeriods = periods.filter((p) => p.periodType === 'QUARTER');
 
   const plansForUI: PlanForCompare[] = plans.map((p) => ({
@@ -229,6 +228,9 @@ export function BwaDashboard({
 
           {yearPeriods.length > 0 && (
             <HistorySection title="Jahresübersicht (historisch)" periods={yearPeriods} />
+          )}
+          {rangePeriods.length > 0 && (
+            <HistorySection title="Weitere Zeiträume (historisch)" periods={rangePeriods} />
           )}
           {quarterPeriods.length > 0 && (
             <HistorySection title="Quartale (historisch)" periods={quarterPeriods} />
@@ -408,9 +410,7 @@ function HistorySection({
                   >
                     {fmtEURRound(k.result)}
                   </td>
-                  <td className="td-num">
-                    {k.resultMargin === null ? '—' : `${(k.resultMargin * 100).toFixed(1)} %`}
-                  </td>
+                  <td className="td-num">{fmtPercent(k.resultMargin)}</td>
                 </tr>
               );
             })}

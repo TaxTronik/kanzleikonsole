@@ -10,17 +10,31 @@
 import { randomUUID } from 'node:crypto';
 import { withTenantContext, type TxClient } from '@taxtronik/db';
 import { signOutboundN8n } from '@taxtronik/n8n-shared';
+import { n8nRouteStillTargets } from '@taxtronik/n8n-shared/outbox-enqueue';
 import { ActionError } from '@/server/actions/action-error';
 import { isUniqueViolation } from '@/server/actions/database-error';
+import { formRevision } from '@/server/actions/form-revision';
 import { evidenceService } from '@/server/container';
 import { safeFetchN8n } from '@/server/http/ssrf-guard';
 import { N8nApiClient, type N8nDiscoveredWebhook } from '@/server/n8n/client';
-import { cancelPendingN8nDeliveries } from '@/server/n8n/deliveries';
-import { connectionPatchForSavedRoute } from '@/server/n8n/route-activation';
-import { readN8nConfig } from '@/server/settings/n8n';
 import {
+  cancelPendingN8nDeliveries,
+  type CancelPendingN8nDeliveriesResult,
+} from '@/server/n8n/deliveries';
+import {
+  connectionPatchForSavedRoute,
+  type N8nConnectionRouteState,
+} from '@/server/n8n/route-activation';
+import { n8nRouteRevision } from '@/server/n8n/status';
+import { lockTenantSettingFormTx } from '@/server/settings/form-lock';
+import { readN8nConfig, resolveN8nConfigTx } from '@/server/settings/n8n';
+import {
+  connectionFormValues,
   endpointRouteChange,
   joinWebhookUrl,
+  missingApiAccess,
+  missingSigningSecret,
+  missingTestUrl,
   pingChallengeOk,
   syntheticN8nTestEvent,
   testWebhookPrefix,
@@ -29,6 +43,7 @@ import {
   type N8nEndpointInput,
 } from './validation';
 import {
+  cancelledDeliveriesNote,
   n8nAdminErrorMessage,
   revalidateN8nSettings,
   validateStoredUrl,
@@ -48,43 +63,84 @@ export interface N8nDiscoveredWebhookView {
   testUrl: string;
 }
 
+const NO_CANCELLATION: CancelPendingN8nDeliveriesResult = {
+  deliveryCount: 0,
+  outboxIds: [],
+  unroutedCount: 0,
+};
+
+/** Liest die Route unter Sperre; parallele Änderungen warten bis zum Commit. */
+async function lockN8nEndpointTx(tx: TxClient, ctx: N8nAdminContext, endpointId: string) {
+  await tx.$queryRaw`SELECT "id" FROM "n8n_webhook_endpoint" WHERE "id" = ${endpointId}::uuid FOR UPDATE`;
+  const endpoint = await tx.n8nWebhookEndpoint.findFirst({
+    where: { id: endpointId, tenantId: ctx.tenantId },
+    select: {
+      id: true,
+      connectionId: true,
+      name: true,
+      productionUrl: true,
+      testUrl: true,
+      workflowId: true,
+      workflowName: true,
+      workflowNodeId: true,
+      enabled: true,
+      testMode: true,
+      subscriptions: { where: { enabled: true }, select: { event: true } },
+    },
+  });
+  if (!endpoint) throw new ActionError('Webhook-Route nicht gefunden.');
+  return endpoint;
+}
+
 /**
- * Ändert eine bestehende Route optimistisch gesperrt (updatedAt). Ziel- oder
- * Event-Änderungen setzen die Verifikation zurück; zustellrelevante Änderungen
- * brechen wartende Zustellungen der Route ab. Liefert die Zahl der Abbrüche.
+ * Bricht die wartenden Zustellungen ab, die die geänderte Route nicht mehr
+ * beliefern darf. Alle übrigen bleiben geplant; Ereignisse ohne verbliebenes
+ * Ziel lassen sich neu zuordnen.
+ */
+async function cancelOutdatedDeliveriesTx(
+  tx: TxClient,
+  ctx: N8nAdminContext,
+  endpointId: string,
+  route: Pick<N8nEndpointInput, 'productionUrl' | 'testUrl' | 'enabled' | 'testMode' | 'events'>,
+  reason: string | null,
+): Promise<CancelPendingN8nDeliveriesResult> {
+  if (!reason) return NO_CANCELLATION;
+  const target = {
+    productionUrl: route.productionUrl,
+    testUrl: route.testUrl || null,
+    enabled: route.enabled,
+    testMode: route.testMode,
+    subscriptions: route.events.map((event) => ({ event })),
+  };
+  return cancelPendingN8nDeliveries(tx, {
+    tenantId: ctx.tenantId,
+    endpointId,
+    reason,
+    only: (delivery) => !n8nRouteStillTargets(target, delivery),
+    keepAssignable: true,
+  });
+}
+
+/**
+ * Ändert eine bestehende Route. Ein seit dem Laden geänderter Stand wird
+ * abgewiesen; Ziel- oder Event-Änderungen setzen die Verifikation zurück.
  */
 async function updateN8nEndpointTx(
   tx: TxClient,
   ctx: N8nAdminContext,
-  connectionId: string,
   endpointId: string,
   data: N8nEndpointInput,
-): Promise<number> {
-  const exists = await tx.n8nWebhookEndpoint.findFirst({
-    where: { id: endpointId, tenantId: ctx.tenantId, connectionId },
-    select: {
-      id: true,
-      productionUrl: true,
-      testUrl: true,
-      enabled: true,
-      testMode: true,
-      updatedAt: true,
-      subscriptions: { select: { event: true } },
-    },
-  });
-  if (!exists) throw new ActionError('Webhook-Route nicht gefunden.');
-  const { routeChanged, cancelReason } = endpointRouteChange(exists, data);
-  let cancelledPendingDeliveries = 0;
-  if (cancelReason) {
-    const cancelled = await cancelPendingN8nDeliveries(tx, {
-      tenantId: ctx.tenantId,
-      endpointId,
-      reason: cancelReason,
-    });
-    cancelledPendingDeliveries = cancelled.deliveryCount;
+): Promise<CancelPendingN8nDeliveriesResult> {
+  const stored = await lockN8nEndpointTx(tx, ctx, endpointId);
+  if (data.expectedRevision !== n8nRouteRevision(stored)) {
+    throw new ActionError(
+      'Die Route wurde inzwischen geändert. Bitte den Editor schließen, die Route neu öffnen und die eigene Änderung erneut eintragen.',
+      'CONFLICT',
+    );
   }
-  const updated = await tx.n8nWebhookEndpoint.updateMany({
-    where: { id: endpointId, tenantId: ctx.tenantId, updatedAt: exists.updatedAt },
+  const { routeChanged, cancelReason } = endpointRouteChange(stored, data);
+  await tx.n8nWebhookEndpoint.update({
+    where: { id: endpointId },
     data: {
       name: data.name,
       productionUrl: data.productionUrl,
@@ -94,21 +150,44 @@ async function updateN8nEndpointTx(
       workflowNodeId: data.workflowNodeId || null,
       enabled: data.enabled,
       testMode: data.testMode,
-      ...(routeChanged
-        ? {
-            verifiedAt: null,
-            verificationOk: null,
-            verificationError: null,
-          }
-        : {}),
+      ...(routeChanged ? { verifiedAt: null, verificationOk: null, verificationError: null } : {}),
     },
   });
-  if (!updated.count) {
-    throw new ActionError(
-      'Die Route wurde parallel geändert. Bitte aktuellen Stand laden und erneut speichern.',
-    );
+  return cancelOutdatedDeliveriesTx(tx, ctx, endpointId, data, cancelReason);
+}
+
+const connectionRevisionTx = async (tx: TxClient, tenantId: string) =>
+  formRevision(connectionFormValues(await resolveN8nConfigTx(tx, tenantId)));
+
+type ReleasedConnection = Pick<N8nSettingsResult, 'connectionActivated' | 'connectionRevision'>;
+
+/**
+ * Gibt die Verbindung bei Bedarf für explizite Routen frei. Damit ändert sich,
+ * was das Verbindungsformular zeigt; `connectionRevision` nennt beide Stände.
+ */
+async function releaseConnectionForRouteTx(
+  tx: TxClient,
+  tenantId: string,
+  connection: N8nConnectionRouteState & { id: string },
+  routeEnabledRequested: boolean,
+): Promise<ReleasedConnection> {
+  const patch = connectionPatchForSavedRoute({ connection, routeEnabledRequested });
+  const next = { ...connection, ...patch };
+  if (next.enabled === connection.enabled && next.routingMode === connection.routingMode) {
+    return { connectionActivated: false };
   }
-  return cancelledPendingDeliveries;
+  const from = await connectionRevisionTx(tx, tenantId);
+  await tx.n8nConnection.update({ where: { id: connection.id }, data: patch });
+  return {
+    connectionActivated: Boolean(patch.enabled),
+    connectionRevision: { from, to: await connectionRevisionTx(tx, tenantId) },
+  };
+}
+
+export interface SavedN8nEndpoint extends ReleasedConnection {
+  id: string;
+  connectionId: string;
+  cancelled: CancelPendingN8nDeliveriesResult;
 }
 
 /**
@@ -119,20 +198,15 @@ export async function saveN8nEndpointTx(
   tx: TxClient,
   ctx: N8nAdminContext,
   data: N8nEndpointInput,
-): Promise<{ id: string; connectionId: string; connectionActivated: boolean }> {
+): Promise<SavedN8nEndpoint> {
+  await lockTenantSettingFormTx(tx, ctx.tenantId, 'n8n');
   const connection = await tx.n8nConnection.findUnique({ where: { tenantId: ctx.tenantId } });
   if (!connection) throw new ActionError('Bitte zuerst die n8n-Verbindung speichern.');
 
   let endpointId = data.id;
-  let cancelledPendingDeliveries = 0;
+  let cancelled = NO_CANCELLATION;
   if (endpointId) {
-    cancelledPendingDeliveries = await updateN8nEndpointTx(
-      tx,
-      ctx,
-      connection.id,
-      endpointId,
-      data,
-    );
+    cancelled = await updateN8nEndpointTx(tx, ctx, endpointId, data);
   } else {
     const created = await tx.n8nWebhookEndpoint.create({
       data: {
@@ -164,18 +238,7 @@ export async function saveN8nEndpointTx(
       enabled: true,
     })),
   });
-  const connectionPatch = connectionPatchForSavedRoute({
-    connection,
-    routeEnabledRequested: data.enabled,
-  });
-  const connectionActivated = Boolean(
-    connectionPatch.enabled &&
-    (!connection.enabled || connection.routingMode !== connectionPatch.routingMode),
-  );
-  await tx.n8nConnection.update({
-    where: { id: connection.id },
-    data: connectionPatch,
-  });
+  const released = await releaseConnectionForRouteTx(tx, ctx.tenantId, connection, data.enabled);
   await evidenceService.record(tx, {
     tenantId: ctx.tenantId,
     actorType: 'STAFF',
@@ -191,14 +254,99 @@ export async function saveN8nEndpointTx(
       enabled: data.enabled,
       testMode: data.testMode,
       events: data.events,
-      connectionActivated,
-      cancelledPendingDeliveries,
+      connectionActivated: released.connectionActivated,
+      cancelledPendingDeliveries: cancelled.deliveryCount,
     },
   });
+  return { id: endpointId, connectionId: connection.id, ...released, cancelled };
+}
+
+/** Änderung über den Schalter an der Routenkarte: genau ein Feld. */
+export type N8nEndpointSwitch = { enabled: boolean } | { testMode: boolean };
+
+function switchesOn(change: N8nEndpointSwitch): boolean {
+  return 'enabled' in change ? change.enabled : change.testMode;
+}
+
+/**
+ * Schaltet eine Route ein oder aus bzw. in den Test-Modus. Alles andere bleibt,
+ * wie es gespeichert ist; eine länger offene Seite kann nichts zurücksetzen.
+ */
+export async function switchN8nEndpointTx(
+  tx: TxClient,
+  ctx: N8nAdminContext,
+  endpointId: string,
+  change: N8nEndpointSwitch,
+): Promise<SavedN8nEndpoint> {
+  await lockTenantSettingFormTx(tx, ctx.tenantId, 'n8n');
+  const stored = await lockN8nEndpointTx(tx, ctx, endpointId);
+  const next = {
+    productionUrl: stored.productionUrl,
+    testUrl: stored.testUrl ?? '',
+    enabled: stored.enabled,
+    testMode: stored.testMode,
+    events: stored.subscriptions.map((subscription) => subscription.event),
+    ...change,
+  };
+  const [incomplete] = switchesOn(change) ? missingTestUrl(next) : [];
+  if (incomplete) throw new ActionError(incomplete.message);
+  await tx.n8nWebhookEndpoint.update({ where: { id: endpointId }, data: change });
+  const cancelled = await cancelOutdatedDeliveriesTx(
+    tx,
+    ctx,
+    endpointId,
+    next,
+    endpointRouteChange(stored, next).cancelReason,
+  );
+  const connection = await tx.n8nConnection.findUniqueOrThrow({
+    where: { id: stored.connectionId },
+    select: { id: true, enabled: true, routingMode: true },
+  });
+  const released: ReleasedConnection =
+    'enabled' in change && change.enabled
+      ? await releaseConnectionForRouteTx(tx, ctx.tenantId, connection, true)
+      : { connectionActivated: false };
+  await evidenceService.record(tx, {
+    tenantId: ctx.tenantId,
+    actorType: 'STAFF',
+    actorId: ctx.actorId,
+    action: 'tenant.settings.n8n.endpoint.upsert',
+    resourceType: 'n8n_webhook_endpoint',
+    resourceId: endpointId,
+    before: { enabled: stored.enabled, testMode: stored.testMode },
+    after: {
+      name: stored.name,
+      enabled: next.enabled,
+      testMode: next.testMode,
+      connectionActivated: released.connectionActivated,
+      cancelledPendingDeliveries: cancelled.deliveryCount,
+    },
+  });
+  return { id: endpointId, connectionId: connection.id, ...released, cancelled };
+}
+
+/** SSRF-Prüfung beider Ziel-URLs einer Route. */
+async function validateRouteUrls(route: {
+  productionUrl: string;
+  testUrl: string | null;
+}): Promise<void> {
+  await Promise.all([
+    validateStoredUrl(route.productionUrl, 'webhook'),
+    validateStoredUrl(route.testUrl ?? '', 'webhook-test'),
+  ]);
+}
+
+function savedRouteResult(saved: SavedN8nEndpoint): N8nSettingsResult {
+  revalidateN8nSettings();
   return {
-    id: endpointId,
-    connectionId: connection.id,
-    connectionActivated,
+    ok: true,
+    connectionActivated: saved.connectionActivated,
+    ...(saved.connectionRevision ? { connectionRevision: saved.connectionRevision } : {}),
+    message: `${
+      saved.connectionActivated
+        ? 'Workflow-Route gespeichert; n8n ist jetzt für explizite Routen aktiviert.'
+        : 'Workflow-Route gespeichert.'
+    }${cancelledDeliveriesNote(saved.cancelled)}`,
   };
 }
 
@@ -208,24 +356,8 @@ export async function saveN8nEndpoint(
   data: N8nEndpointInput,
 ): Promise<N8nSettingsResult> {
   try {
-    await Promise.all([
-      validateStoredUrl(data.productionUrl, 'webhook'),
-      data.testUrl ? validateStoredUrl(data.testUrl, 'webhook-test') : Promise.resolve(),
-    ]);
-  } catch (error) {
-    return { ok: false, error: n8nAdminErrorMessage(error) };
-  }
-
-  try {
-    const endpoint = await withTenantContext(ctx, (tx) => saveN8nEndpointTx(tx, ctx, data));
-    revalidateN8nSettings();
-    return {
-      ok: true,
-      connectionActivated: endpoint.connectionActivated,
-      message: endpoint.connectionActivated
-        ? 'Workflow-Route gespeichert; n8n ist jetzt für explizite Routen aktiviert.'
-        : 'Workflow-Route gespeichert.',
-    };
+    await validateRouteUrls(data);
+    return savedRouteResult(await withTenantContext(ctx, (tx) => saveN8nEndpointTx(tx, ctx, data)));
   } catch (error) {
     return {
       ok: false,
@@ -233,6 +365,30 @@ export async function saveN8nEndpoint(
         ? 'Eine Route mit diesem Namen existiert bereits.'
         : n8nAdminErrorMessage(error),
     };
+  }
+}
+
+/** Schalter an der Routenkarte (siehe switchN8nEndpointTx). */
+export async function switchN8nEndpoint(
+  ctx: N8nAdminContext,
+  endpointId: string,
+  change: N8nEndpointSwitch,
+): Promise<N8nSettingsResult> {
+  try {
+    if (switchesOn(change)) {
+      const stored = await withTenantContext(ctx, (tx) =>
+        tx.n8nWebhookEndpoint.findFirst({
+          where: { id: endpointId, tenantId: ctx.tenantId },
+          select: { productionUrl: true, testUrl: true },
+        }),
+      );
+      if (stored) await validateRouteUrls(stored);
+    }
+    return savedRouteResult(
+      await withTenantContext(ctx, (tx) => switchN8nEndpointTx(tx, ctx, endpointId, change)),
+    );
+  } catch (error) {
+    return { ok: false, error: n8nAdminErrorMessage(error) };
   }
 }
 
@@ -246,6 +402,7 @@ export async function deleteN8nEndpoint(
       tenantId: ctx.tenantId,
       endpointId,
       reason: 'n8n-Route wurde entfernt',
+      keepAssignable: true,
     });
     const result = await tx.n8nWebhookEndpoint.deleteMany({
       where: { id: endpointId, tenantId: ctx.tenantId },
@@ -261,11 +418,11 @@ export async function deleteN8nEndpoint(
         after: { cancelledPendingDeliveries: cancelled.deliveryCount },
       });
     }
-    return result;
+    return { count: result.count, cancelled };
   });
   if (!deleted.count) return { ok: false, error: 'Route nicht gefunden.' };
   revalidateN8nSettings();
-  return { ok: true, message: 'Route entfernt.' };
+  return { ok: true, message: `Route entfernt.${cancelledDeliveriesNote(deleted.cancelled)}` };
 }
 
 /** POST-Webhook-Knoten als Routen-Vorschläge (URLs aus dem Produktions-Präfix). */
@@ -293,8 +450,7 @@ export async function discoverN8nWebhooks(
   ctx: N8nAdminContext,
 ): Promise<N8nSettingsResult & { webhooks?: N8nDiscoveredWebhookView[] }> {
   const cfg = await readN8nConfig(ctx);
-  if (!cfg?.apiBaseUrl || !cfg.apiKey)
-    return { ok: false, error: 'n8n-API ist nicht konfiguriert.' };
+  if (!cfg?.apiBaseUrl || !cfg.apiKey) return { ok: false, error: missingApiAccess(cfg) };
 
   try {
     const discovered = await new N8nApiClient(cfg.apiBaseUrl, cfg.apiKey).discoverWebhooks();
@@ -347,16 +503,62 @@ async function recordEndpointVerification(
   });
 }
 
+/** Sendet ein signiertes synthetisches Event; `error` ist null, wenn n8n es bestätigt. */
+async function sendTestEvent(
+  tenantId: string,
+  hmacSecret: string,
+  target: { url: string; isTestUrl: boolean; event: string },
+): Promise<{ error: string | null; confirmation: string }> {
+  const deliveryId = randomUUID();
+  const body = syntheticN8nTestEvent({
+    eventId: randomUUID(),
+    deliveryId,
+    event: target.event,
+    tenantId,
+    occurredAt: new Date(),
+  });
+  const signature = signOutboundN8n(target.event, body, hmacSecret);
+  const started = Date.now();
+  try {
+    const response = await safeFetchN8n(target.url, webhookTargetKind(target.isTestUrl), {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-taxtronik-signature': signature.signature,
+        'x-taxtronik-timestamp': signature.timestamp,
+        'x-taxtronik-event': signature.event,
+        'x-taxtronik-nonce': signature.nonce,
+        'x-taxtronik-delivery-id': deliveryId,
+      },
+      body,
+      signal: AbortSignal.timeout(10_000),
+      redirect: 'error',
+    });
+    const responseBody = (await response.text()).slice(0, 400);
+    return {
+      error: webhookVerificationError(
+        response,
+        responseBody,
+        pingChallengeOk(target.event, responseBody),
+      ),
+      confirmation: `bestätigt (${Date.now() - started} ms, HTTP ${response.status}).`,
+    };
+  } catch (error) {
+    return { error: n8nAdminErrorMessage(error), confirmation: '' };
+  }
+}
+
 /**
- * Sendet ein signiertes synthetisches Event an die Produktions- oder Test-URL
- * einer Route (das Event muss abonniert sein) und hält das Ergebnis fest.
+ * Testet die Produktions- oder Test-URL einer Route mit einem abonnierten
+ * Event. Festgehalten wird nur das Ergebnis der Produktions-URL: Prüfstatus und
+ * Betriebsalarm gelten ihr, eine Test-URL sagt darüber nichts.
  */
 export async function testN8nEndpoint(
   ctx: N8nAdminContext,
   { endpointId, useTestUrl, event }: { endpointId: string; useTestUrl: boolean; event: string },
 ): Promise<N8nSettingsResult> {
   const cfg = await readN8nConfig(ctx);
-  if (!cfg?.hmacSecret) return { ok: false, error: 'Signatur-Secret fehlt.' };
+  if (!cfg?.hmacSecret) return { ok: false, error: missingSigningSecret(cfg) };
 
   const endpoint = await withTenantContext(ctx, (tx) =>
     tx.n8nWebhookEndpoint.findFirst({
@@ -377,56 +579,24 @@ export async function testN8nEndpoint(
   if (!endpoint) {
     return { ok: false, error: 'Die Route hat dieses Event nicht abonniert.' };
   }
-  const targetUrl = useTestUrl ? endpoint.testUrl : endpoint.productionUrl;
-  if (!targetUrl) return { ok: false, error: 'Für diese Route ist keine Test-URL hinterlegt.' };
+  const url = useTestUrl ? endpoint.testUrl : endpoint.productionUrl;
+  if (!url) return { ok: false, error: 'Für diese Route ist keine Test-URL hinterlegt.' };
 
-  const eventId = randomUUID();
-  const deliveryId = randomUUID();
-  const body = syntheticN8nTestEvent({
-    eventId,
-    deliveryId,
+  const { error, confirmation } = await sendTestEvent(ctx.tenantId, cfg.hmacSecret, {
+    url,
+    isTestUrl: useTestUrl,
     event,
-    tenantId: ctx.tenantId,
-    occurredAt: new Date(),
   });
-  const signature = signOutboundN8n(event, body, cfg.hmacSecret);
-  const started = Date.now();
-  try {
-    const response = await safeFetchN8n(targetUrl, webhookTargetKind(useTestUrl), {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'x-taxtronik-signature': signature.signature,
-        'x-taxtronik-timestamp': signature.timestamp,
-        'x-taxtronik-event': signature.event,
-        'x-taxtronik-nonce': signature.nonce,
-        'x-taxtronik-delivery-id': deliveryId,
-      },
-      body,
-      signal: AbortSignal.timeout(10_000),
-      redirect: 'error',
-    });
-    const responseBody = (await response.text()).slice(0, 400);
-    const latency = Date.now() - started;
-    const challengeOk = pingChallengeOk(event, responseBody);
-    const ok = response.ok && challengeOk;
-    const verificationError = webhookVerificationError(response, responseBody, challengeOk);
-    const verificationRecorded = await recordEndpointVerification(
-      ctx,
-      endpoint,
-      ok,
-      verificationError,
-    );
-    revalidateN8nSettings();
-    if (!verificationRecorded) return routeChangedDuringTest();
-    return ok
-      ? { ok: true, message: `Webhook bestätigt (${latency} ms, HTTP ${response.status}).` }
-      : { ok: false, error: verificationError ?? 'Webhook-Prüfung fehlgeschlagen.' };
-  } catch (error) {
-    const message = n8nAdminErrorMessage(error);
-    const verificationRecorded = await recordEndpointVerification(ctx, endpoint, false, message);
-    revalidateN8nSettings();
-    if (!verificationRecorded) return routeChangedDuringTest();
-    return { ok: false, error: message };
+  if (useTestUrl) {
+    return error
+      ? { ok: false, error }
+      : {
+          ok: true,
+          message: `Test-URL ${confirmation} Der Prüfstatus der Produktions-URL bleibt unverändert.`,
+        };
   }
+  const recorded = await recordEndpointVerification(ctx, endpoint, error === null, error);
+  revalidateN8nSettings();
+  if (!recorded) return routeChangedDuringTest();
+  return error ? { ok: false, error } : { ok: true, message: `Webhook ${confirmation}` };
 }

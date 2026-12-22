@@ -73,7 +73,9 @@ die notwendige Risikoänderung erzeugt eine erneut zu prüfende Fassung.
 
 Die Sperre, gebundene Nachweise, Beurteilungen und Workerfolgeläufe verwenden
 denselben Mandats-Lifecycle-Lock. Quelle und Modulkonfiguration werden für die
-Entscheidung stabil gelesen. Diese Sperre liegt im Anwendungs-Freigabepfad;
+Entscheidung stabil gelesen. Den Quellenstand hält
+`app.lock_sanctions_source_state` bis zum Commit fest, auch wenn die freigebende
+Person keine Leitungsrolle hat. Diese Sperre liegt im Anwendungs-Freigabepfad;
 sie ersetzt keine organisatorische Kontrolle und keine explizite Entscheidung
 des zugeordneten Berufsträgers. Historische VERIFIED-Checks bleiben unverändert.
 

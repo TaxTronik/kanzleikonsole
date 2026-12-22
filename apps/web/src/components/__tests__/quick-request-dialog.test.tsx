@@ -15,7 +15,18 @@ const h = vi.hoisted(() => ({
   createQuick: vi.fn(),
   tx: {
     client: { findMany: vi.fn(), count: vi.fn() },
-    request: { findMany: vi.fn(), count: vi.fn() },
+    request: { findMany: vi.fn(), count: vi.fn(), groupBy: async () => [] },
+    // Zähler der Listen (server/db/counts-by.ts).
+    ...Object.fromEntries(
+      [
+        'document',
+        'clientContact',
+        'gwgCheck',
+        'gwgOnboardingInvite',
+        'powerOfAttorney',
+        'requestResponse',
+      ].map((modell) => [modell, { groupBy: async () => [] }]),
+    ),
   },
 }));
 

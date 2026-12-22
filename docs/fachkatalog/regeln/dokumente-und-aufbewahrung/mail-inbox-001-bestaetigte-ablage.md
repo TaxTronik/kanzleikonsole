@@ -33,7 +33,9 @@ sources:
     primary: false
 code_refs:
   - packages/mail/src/imap.ts
+  - packages/mail/src/inbound-text.ts
   - packages/mail/src/attachments.ts
+  - apps/worker/src/jobs/expansion.ts
   - apps/web/next.config.mjs
   - apps/web/scripts/verify-standalone-trace.mjs
   - apps/web/src/app/staff/(protected)/mailbox/actions.ts
@@ -43,8 +45,14 @@ code_refs:
   - apps/web/src/server/mailbox/oauth-cache.ts
   - packages/db/prisma/migrations/20260831150000_smart_mailbox/migration.sql
   - packages/db/prisma/migrations/20260831290000_mailbox_receipt_delete_guard/migration.sql
+  - packages/db/prisma/migrations/20261222108000_inbound_message_body_truncated/migration.sql
 test_refs:
   - packages/mail/src/__tests__/imap.test.ts
+  - packages/mail/src/__tests__/imap-abruf-db.test.ts
+  - apps/worker/src/jobs/__tests__/mailbox-poll.test.ts
+  - apps/web/src/app/staff/(protected)/mailbox/__tests__/page.test.tsx
+  - apps/web/src/app/staff/(protected)/mailbox/__tests__/zugangsdaten-db.test.ts
+  - apps/web/src/app/staff/(protected)/mailbox/__tests__/import-db.test.ts
   - packages/mail/src/__tests__/microsoft-cache.test.ts
   - packages/mail/src/__tests__/msal-compat.test.ts
   - packages/mail/src/__tests__/attachments.test.ts
@@ -83,9 +91,11 @@ Kanzlei, berechtigter Mitarbeiter, bestätigte Postfachkonfiguration, Ordnerkenn
 
 ## Entscheidungslogik
 
-Ohne Modulfreigabe oder bei pausiertem Postfach findet kein weiterer Abruf statt. TLS wird geprüft, Microsoft-Anmeldung verlangt die konfigurierte Kanzlei-App und PKCE. Die Transportidentität wird dauerhaft gespeichert. Wiederholungen verwenden vorhandene Empfangsnachweise; geänderte Ordnerkennungen halten den Abruf an.
+Ohne Modulfreigabe oder bei pausiertem Postfach findet kein weiterer Abruf statt. TLS wird geprüft, Microsoft-Anmeldung verlangt die konfigurierte Kanzlei-App und PKCE. Die Transportidentität wird dauerhaft gespeichert. Wiederholungen verwenden vorhandene Empfangsnachweise; geänderte Ordnerkennungen halten den Abruf an. Eine vom Server abgelehnte Anmeldung pausiert das Postfach nach dem ersten Versuch, damit wiederholte Fehlversuche das Konto nicht sperren; ein nur vorübergehend nicht erreichbarer Server pausiert es nicht. Administration und Partner können hinterlegte Zugangsdaten ersetzen; das Profil und seine Empfangsnachweise bleiben dabei bestehen.
 
 Verschlüsselte, infizierte oder nicht prüfbare Dateien bleiben gesperrt. Scannerfehler erlauben keine Freigabe. Größe und Typ werden anhand der Bytes geprüft; automatische Archiventpackung findet nicht statt. Vor Ablage bestätigt ein Mitarbeiter mit INBOUND_MAIL_MANAGE einen zugänglichen aktiven Mandanten und einen zulässigen Dokumenttyp. Die Ablage erhält die Originalbytes, deren Prüfsumme und eine wiederaufnehmbare Dokumentversion; Portalsichtbarkeit bleibt aus.
+
+Eine einzelne Nachricht hält den Abruf nicht auf. Ist ihr Inhalt dauerhaft nicht verarbeitbar oder liefert der Server sie einen Tag lang nicht aus, wird sie als gesperrter Eingang festgehalten, und der Abruf läuft mit der nächsten Nachricht weiter. Angezeigt wird nur Text: Liegt eine Nachricht nur als HTML vor, zeigt TaxTronik den daraus gewonnenen Klartext; ein gekürzter oder nicht darstellbarer Inhalt ist an der Nachricht gekennzeichnet. Maßgeblich bleibt die Nachricht im Postfach.
 
 ## Ausnahmen und Grenzfälle
 
@@ -150,6 +160,31 @@ verhindert Auslassungen in der Transpilierungsliste. Diese technische
 Build-Korrektur ändert weder Posteingangszuordnung noch Anhangsprüfung,
 Archivierung oder die externen PDF-Module und Standalone-Tracing-Grenzen.
 
+Ungeprüfter Entwurf (22. Dezember 2026) für diesen und die beiden folgenden Absätze:
+Ein Abruf sucht zuerst die UIDs oberhalb des Cursors und lädt Kopfzeilen und
+Inhalte nur für Pakete zu zehn Nachrichten. Er verarbeitet Pakete, bis der
+Rückstand abgebaut oder das Zeitbudget des Laufs verbraucht ist; das Budget von
+vier Minuten teilen sich alle fälligen Postfächer, damit ein großes Postfach
+die übrigen nicht verdrängt. Der Fehler eines Postfachs beendet den Lauf der
+übrigen nicht. Der Cursor folgt jeder abgeschlossenen Nachricht.
+
+Betreff, Absender, Dateinamen und Text werden vor dem Speichern von NUL- und
+übrigen Steuerzeichen bereinigt. Beschädigtes MIME, unzulässige Zeichen und
+nachträglich abweichende Anhangsbytes einer bereits erfassten Nachricht sperren
+nur diese Nachricht (`BLOCKED`); früher blieb der Cursor davor stehen und jeder
+Lauf wiederholte denselben Fehler. Scanner-, Speicher- und Datenbankausfälle
+bleiben wiederholbar und halten den Cursor an. Gespeichert werden höchstens
+20.000 Zeichen Text; `bodyTruncated` hält eine Kürzung fest. Die Migration
+`20261222108000_inbound_message_body_truncated` kennzeichnet Bestandszeilen mit
+genau erreichter alter Grenze.
+
+Liefert der Server den Inhalt einer einzelnen Nachricht nicht aus, obwohl die
+Verbindung besteht, wiederholt TaxTronik den Abruf 24 Stunden lang ab dem ersten
+Versuch. Danach sperrt der Abruf nur diese Nachricht und läuft weiter. Eine
+abreißende Verbindung bleibt unbegrenzt wiederholbar; sie beendet den Lauf mit
+einem Hinweis am Postfach. Eine abgelehnte Anmeldung pausiert das Postfach nur,
+wenn die dabei verwendeten Zugangsdaten noch hinterlegt sind.
+
 Ein zusätzlicher Entzug der aus Bootstrap-Standardrechten geerbten DELETE-Rechte
 schützt Postfachprofile und Empfangs-/Anhangsnachweise vor Entfernung durch die
 App-Rolle. Eine bekannte UID kann dadurch nicht nach Löschung ihres Nachweises
@@ -167,6 +202,19 @@ Wer erhält das zusätzliche Posteingangsrecht? Welche Aufbewahrung ist für nic
 ## Technische Nachweise
 
 Transporttests belegen Read-only-/TLS-Parameter, Deduplizierung und Cursor-Recovery, Wiederaufnahme nach Scannerfehlern, Malware-/Verschlüsselungssperren, Modul-Aus und UIDVALIDITY-Pause. Echte Datenbanktests prüfen zusätzliche Mitarbeiterrechte, fremde Tenants, Portalidentitäten und unveränderliche Anhanghashes. Diese Nachweise ersetzen weder eine Live-Exchange-Abnahme noch eine fachliche Freigabe.
+
+Gegen PostgreSQL und eine lokale IMAP-Attrappe mit TLS belegen Tests den Abbau
+eines Rückstands über mehrere Pakete, das Laden der Kopfzeilen nur je Paket,
+das Zeitbudget, den fortlaufenden Cursor bei beschädigten Nachrichten und
+Steuerzeichen, die Sperre einer dauerhaft nicht ausgelieferten Nachricht, die
+abreißende Verbindung, die Textfassung reiner HTML-Nachrichten, die Kennzeichnung
+gekürzter Texte sowie genau einen Anmeldeversuch bei abgelehnten Zugangsdaten.
+Der Worker-Test belegt die Aufteilung des Budgets und das Weiterlaufen nach dem
+Fehler eines Postfachs, der Test der Zugangsdaten Rollenprüfung, unverändertes
+Profil, verschlüsselte Ablage und Audit ohne Wert.
+
+Der Datenbanktest des Imports belegt Ablage, Dokumentbindung und Frist: Nur ein
+GoBD-Typ gibt seine Jahre weiter, ein GwG-Typ wird vor dem Schreiben abgewiesen.
 
 Konkurrierende Poll-Regressionen verzögern einen Scan über einen Claim-Wechsel,
 archivieren den Anhang im neueren Lauf und prüfen den unveränderten IMPORTED-

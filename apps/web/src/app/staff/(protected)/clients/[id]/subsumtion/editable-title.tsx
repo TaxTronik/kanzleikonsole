@@ -3,6 +3,8 @@
 import { useState, useTransition } from 'react';
 import { Pencil, Check, X, Loader2 } from 'lucide-react';
 import { updateAnalysisAction } from './actions';
+import { callAction } from '@/lib/call-action';
+import { SUBSUMTION_TEXT_LIMITS } from '@/lib/text-limits';
 
 /** Inline editierbarer Subsumtions-Titel (Review-Modus). Klick aufs Stift-Icon
  *  → Eingabefeld; Enter/Speichern persistiert, Esc/Abbrechen verwirft. */
@@ -30,7 +32,7 @@ export function EditableAnalysisTitle({
   function save() {
     const next = draft.trim() || null;
     start(async () => {
-      const r = await updateAnalysisAction({ clientId, analysisId, title: next });
+      const r = await callAction(() => updateAnalysisAction({ clientId, analysisId, title: next }));
       if (!r.ok) {
         setError(r.error);
         return;
@@ -53,7 +55,7 @@ export function EditableAnalysisTitle({
               if (e.key === 'Escape') setEditing(false);
             }}
             placeholder="Bezeichnung der Subsumtion …"
-            maxLength={200}
+            maxLength={SUBSUMTION_TEXT_LIMITS.title}
             className="flex-1 min-w-0 rounded-md border border-default bg-surface px-3 py-1.5 text-xl font-bold text-primary"
           />
           <button

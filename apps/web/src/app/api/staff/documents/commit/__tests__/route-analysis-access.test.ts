@@ -159,7 +159,7 @@ describe('POST /api/staff/documents/commit - analysisId', () => {
 
     expect(res.status).toBe(400);
     await expect(res.json()).resolves.toEqual({
-      error: 'ANALYSIS_NOT_FOUND: analysisId nicht in diesem Tenant.',
+      error: 'ANALYSIS_NOT_FOUND: Sachverhalt nicht gefunden.',
     });
     expect(m.canAccessClientTx).toHaveBeenCalledWith(expect.anything(), SESSION, LOCKED_CLIENT_ID);
     // Unbefugte nehmen keine Sperre auf der fremden Analyse.

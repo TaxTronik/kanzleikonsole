@@ -403,7 +403,9 @@ gesperrte zeigen den Grund. Ein früherer Stichtag zeigt nur an.
   geantwortet, bleibt das Dokument vorsorglich gesperrt. Öffnet eine
   Kanzleiperson die Durchführung später erneut (frühestens nach fünf
   Minuten), fragt TaxTronik das Tax-CMS: Führt es den Nachweis, bleibt die
-  Sperre bestehen; sonst wird das Dokument wieder frei.
+  Sperre bestehen; sonst wird das Dokument wieder frei. Ging die Antwort auf
+  **Entfernen** verloren, wird das Dokument beim nächsten Öffnen der
+  Durchführung sofort frei.
 
 ### Feststellungen und Maßnahmen
 
@@ -434,11 +436,14 @@ Mandanten.
 | Meldung                                                        | Bedeutung und was zu tun ist                                                                                                                           |
 | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Entwurf gespeichert, aber noch nicht eingereicht: …            | Die genannten Punkte fehlen noch. Ergänzen und erneut einreichen.                                                                                      |
+| Entwurf gespeichert. Ob er auch eingereicht wurde …            | Das Tax-CMS hat das Einreichen nicht bestätigt. Seite neu laden und den Status prüfen.                                                                 |
+| … gespeichert. Ob sie auch als Nachweis angehängt ist …        | Das Tax-CMS hat das Anhängen nicht bestätigt. Durchführung neu laden und die Nachweise prüfen, bevor Sie erneut anhängen.                              |
 | … in der Dokumentablage gespeichert, aber nicht als Nachweis … | Die Datei liegt in der Ablage; als Nachweis später über „Vorhandenes Dokument“ erneut anhängen.                                                        |
 | Dieses Dokument ist als Nachweis … verknüpft                   | Erst den Nachweis in der Durchführung entfernen, dann löschen bzw. eine neue Version hochladen.                                                        |
 | Dieses Dokument ist im Tax-CMS verknüpft … (Umklassifizierung) | Für GwG-, Personal- und private Unterlagen gesperrt. Erst den Nachweis entfernen bzw. die Meldung verwerfen; sonst eine andere Klasse wählen.          |
 | Noch nicht möglich: … (am Knopf „Weiter zu …“)                 | Der nächste Schritt der Feststellung ist gesperrt, z. B. weil die §-153-Würdigung oder eine Maßnahme fehlt. Erst die genannte Voraussetzung erledigen. |
 | Die Feststellung wurde zwischenzeitlich geändert.              | Jemand hat den Status gleichzeitig geändert. Seite neu laden.                                                                                          |
+| Die Würdigungsangaben wurden inzwischen geändert …             | Jemand hat Schwere, Auswirkung oder Ursache gleichzeitig geändert. Seite neu laden und die eigene Änderung erneut eintragen.                           |
 
 ## 9. Mandanten-Portal
 
@@ -531,7 +536,9 @@ zu tun ist, Schritte mit Kommentaren, Kennzahlen, Anlagen und Ergebnis
   Toleranz liegende Werte sind markiert. Nach Änderungen zuerst speichern.
 - **Anlagen** hochladen: höchstens 5 Dateien je Vorgang, je bis 10 MB,
   zusammen bis 25 MB (PDF, Bild, CSV, Text, Excel, Word, ZIP). Der Dateityp
-  wird am Inhalt erkannt, jede Datei auf Viren geprüft. Hochgeladene Dateien
+  wird am Inhalt erkannt, jede Datei auf Viren geprüft. Wird eine von mehreren
+  Dateien abgewiesen, bleiben die übrigen angehängt; die Meldung nennt je Datei
+  das Ergebnis. Ein erneuter Klick lädt nur die fehlenden hoch. Hochgeladene Dateien
   liegen auch unter _Dokumente_ des Unternehmens. Mit dem Übermitteln werden
   die Anlagen gesperrt. Hochladen setzt voraus, dass die Kanzlei
   Portal-Uploads freigeschaltet hat. Solange eine Anlage zur Aufgabe gehört,
@@ -572,7 +579,8 @@ doppelte Meldung. Sonst wiederholt TaxTronik die Übermittlung beim nächsten
 zeigt solche Meldungen (ohne Inhalt) mit „Jetzt erneut übermitteln“. Das
 geht nur durch dieselbe Person und nur innerhalb von 23 Stunden nach dem
 ersten Senden; die Angaben liegen bis dahin nur verschlüsselt bei TaxTronik
-und werden danach gelöscht. Ist die Meldung bis dahin nicht bestätigt,
+und werden danach gelöscht. Bestätigt „Jetzt erneut übermitteln“ die Meldung,
+beginnt ein noch offenes Formular neu. Ist die Meldung bis dahin nicht bestätigt,
 klärt die Kanzlei sie; fragen Sie dort nach.
 
 ### Freigaben und Kenntnisnahmen
@@ -610,7 +618,9 @@ TaxTronik die Art des Bruchs mit einem festen Text (z. B. „Der Inhalt des
 Eintrags wurde verändert.“), bei unbekannter Art „Prüfung fehlgeschlagen.“.
 Bei sehr vielen Einträgen prüft das Tax-CMS in Abschnitten; TaxTronik setzt
 die Prüfung höchstens rund 50 Sekunden fort und meldet sonst „Prüfung nach …
-Einträgen nicht abgeschlossen. Bitte erneut starten.“
+Einträgen nicht abgeschlossen.“ **Prüfung fortsetzen** macht an dieser Stelle
+weiter und zählt die Einträge zusammen; **Von vorn prüfen** beginnt wieder beim
+ersten Eintrag.
 Die Hashkette hat keinen qualifizierten Zeitstempel.
 
 Einträge zu **vertraulichen Feststellungen** und ihren Maßnahmen zeigt die
@@ -636,10 +646,12 @@ umfasst trotzdem alle Einträge.
 | Diese Fassung liegt Ihnen nicht mehr zur Freigabe vor …                      | Die Kanzlei hat die Fassung zurückgenommen oder geändert. Seite neu laden.                                                                                                                                   |
 | Die vorgelegte Fassung kann nicht mehr freigegeben werden …                  | Der festgehaltene Stand passt nicht mehr; die Kanzlei legt die Fassung erneut vor.                                                                                                                           |
 | Entwurf gespeichert, aber noch nicht übermittelt: …                          | Die genannten Punkte ergänzen und erneut übermitteln.                                                                                                                                                        |
+| Entwurf gespeichert. Ob er auch übermittelt wurde, steht noch nicht fest …   | Seite neu laden und den Stand der Aufgabe prüfen, bevor Sie erneut übermitteln.                                                                                                                              |
 | Die Anlage wurde nicht ausgeliefert …                                        | Die Datei in der Ablage weicht vom festgehaltenen Stand ab. Bitte an die Kanzlei bzw. Admins wenden.                                                                                                         |
 | Zusammen höchstens 25 MB auf einmal – bitte in mehreren Schritten hochladen. | Dateien auf mehrere Uploads verteilen.                                                                                                                                                                       |
 | Ihre Meldung konnte nicht sicher übermittelt werden …                        | Ausgang offen. Erneut auf „Ereignis melden“ klicken oder die Seite später öffnen; nicht neu melden.                                                                                                          |
 | Diese Meldung wird gerade übermittelt …                                      | Ein anderer Versuch läuft (dauerte das Hochladen länger als zehn Minuten, hat er übernommen und diese Meldung wurde nicht gesendet). Seite in einigen Minuten neu laden und die bisherigen Meldungen prüfen. |
+| Diese Meldung ist bereits eingegangen (Vorgangsnummer …) …                   | Die Meldung dieses Formulars liegt schon vor; es wurde nichts erneut gesendet. Für eine weitere Meldung die Seite neu laden.                                                                                 |
 | Diese Meldung kann nicht mehr wiederholt werden …                            | Das Formular ist älter als 23 Stunden, oder seine frühere Meldung ist unbestätigt und liegt bei der Kanzlei. Seite neu laden und unter den bisherigen Meldungen prüfen.                                      |
 | Diese Meldung wurde bereits mit anderem Inhalt übermittelt …                 | Unter diesem Formular ging schon eine andere Meldung ein. Seite neu laden, bisherige Meldungen prüfen.                                                                                                       |
 
@@ -700,6 +712,7 @@ senden“ wiederholt werden.
 | Tax-CMS derzeit nicht erreichbar                                      | Der Dienst antwortet nicht. Später erneut versuchen; bei Rückfragen die angezeigte Vorgangsnummer nennen.                                                                                                                                                                                                |
 | Wurde zwischenzeitlich geändert – bitte neu laden.                    | Jemand hat denselben Eintrag gleichzeitig geändert. Seite neu laden und die Änderung erneut vornehmen.                                                                                                                                                                                                   |
 | … hat nicht rechtzeitig oder nicht lesbar geantwortet                 | Ob die Änderung übernommen wurde, ist offen. Seite neu laden und prüfen, bevor Sie sie wiederholen.                                                                                                                                                                                                      |
+| Die Datei ist derzeit nicht abrufbar.                                 | Die Dokumentablage ist gestört; die Datei ist nicht verloren. Später erneut öffnen, sonst den Betrieb informieren.                                                                                                                                                                                       |
 | Bitte prüfen Sie diese Angabe.                                        | Ein Feld wurde vom Tax-CMS oder von TaxTronik abgelehnt (z. B. Person gehört nicht zu diesem Mandanten).                                                                                                                                                                                                 |
 | Unzulässige Zeichen                                                   | Ein Titel, Name, eine Funktion, Steuerart, Land, Zeitraum oder Quellangabe enthält Zeilenumbrüche, Tabulatoren oder unsichtbare Zeichen (z. B. aus kopierten Texten, Emojis mit Darstellungszusatz); ein Freitext enthält Zeichen, die die Leserichtung umkehren. Den Text neu eintippen statt einfügen. |
 | Unzulässige Zeichen (NUL oder einzelnes Surrogat)                     | Ein Freitext enthält Zeichen, die nicht gespeichert werden können. Den Text neu eintippen statt einfügen.                                                                                                                                                                                                |

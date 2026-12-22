@@ -50,9 +50,13 @@ code_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/decision-forms.tsx
   - packages/db/prisma/migrations/20260831102000_staff_professional/migration.sql
   - apps/web/src/server/gwg/risk-score.ts
+  - apps/web/src/server/gwg/pep-representatives.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/risk-assessment-form.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/use-risk-answers.ts
   - apps/web/src/server/gwg/verification.ts
   - apps/web/src/server/gwg/professional-review.ts
   - apps/web/src/server/gwg/review-snapshot.ts
+  - apps/web/src/server/gwg/snapshot-normalize.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/actions.ts
   - apps/web/src/server/gwg/check-cycle.ts
   - apps/web/src/server/gwg/check-decisions.ts
@@ -60,9 +64,15 @@ code_refs:
   - packages/gwg/src/check-lifecycle.ts
 test_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/page-render.test.tsx
+  - apps/web/src/__tests__/verbindungsabbruch.test.tsx
+  - apps/web/src/app/staff/(protected)/__tests__/eingaben-nach-ablehnung.test.tsx
   - apps/web/src/server/mandate-expansion/__tests__/service-db.test.ts
   - apps/web/src/server/screening/__tests__/gwg-gate.test.ts
   - apps/web/src/server/gwg/__tests__/risk-score.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/risk-assessment-form.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/decision-forms.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/form-parsing.test.ts
+  - apps/web/src/server/gwg/__tests__/revisions.test.ts
   - apps/web/src/server/gwg/__tests__/verification.test.ts
   - apps/web/src/server/gwg/__tests__/professional-review.test.ts
   - apps/web/src/server/gwg/__tests__/lifecycle-lock-call-sites.test.ts
@@ -126,18 +136,21 @@ dieser Score- und Freigaberegel.
 
 ## Entscheidungslogik
 
-| Wenn                                                                      | Dann                                                          | Begründung                                    |
-| ------------------------------------------------------------------------- | ------------------------------------------------------------- | --------------------------------------------- |
-| Ein Risikofaktor fehlt oder enthält keinen zulässigen Wert                | Speichern beziehungsweise Einreichen ablehnen                 | Unvollständiger Risikovorschlag               |
-| Alle Faktoren liegen vor                                                  | Score als Summe aus Antwortwert mal Gewicht berechnen         | Reproduzierbare Produktlogik                  |
-| Score ist kleiner als 10                                                  | Vorschlag `LOW`                                               | Produktschwelle                               |
-| Score ist mindestens 10 und kleiner als 25                                | Vorschlag `MEDIUM`                                            | Produktschwelle                               |
-| Score ist mindestens 25                                                   | Vorschlag `HIGH`                                              | Produktschwelle                               |
-| PEP-Faktor ist positiv                                                    | Unabhängig vom Score `HIGH` erzwingen                         | PEP darf nicht als LOW/MEDIUM durchlaufen     |
-| Berechtigten-Snapshot enthält PEP, Faktor oder Stufe passen aber nicht    | Einreichung und Freigabe blockieren                           | Widerspruch im Snapshot                       |
-| Vollständiger Entwurf wird eingereicht                                    | Status `IN_REVIEW`, Einreicher und Zeitpunkt speichern        | Nachvollziehbare Übergabe                     |
-| Nicht zugeordneter Mitarbeiter oder veralteter Snapshot versucht Freigabe | Freigabe blockieren                                           | Zuständigkeit und Anzeige-CAS                 |
-| Zugeordneter Berufsträger bestätigt den aktuellen vollständigen Snapshot  | `VERIFIED`, Prüfer, Zeitpunkt und Produktgültigkeit speichern | Ausdrückliche menschliche Produktentscheidung |
+| Wenn                                                                      | Dann                                                                        | Begründung                                    |
+| ------------------------------------------------------------------------- | --------------------------------------------------------------------------- | --------------------------------------------- |
+| Ein Risikofaktor fehlt oder enthält keinen zulässigen Wert                | Speichern beziehungsweise Einreichen ablehnen                               | Unvollständiger Risikovorschlag               |
+| Alle Faktoren liegen vor                                                  | Score als Summe aus Antwortwert mal Gewicht berechnen                       | Reproduzierbare Produktlogik                  |
+| Score ist kleiner als 10                                                  | Vorschlag `LOW`                                                             | Produktschwelle                               |
+| Score ist mindestens 10 und kleiner als 25                                | Vorschlag `MEDIUM`                                                          | Produktschwelle                               |
+| Score ist mindestens 25                                                   | Vorschlag `HIGH`                                                            | Produktschwelle                               |
+| PEP-Faktor ist positiv                                                    | Unabhängig vom Score `HIGH` erzwingen                                       | PEP darf nicht als LOW/MEDIUM durchlaufen     |
+| Berechtigten-Snapshot enthält PEP, Faktor oder Stufe passen aber nicht    | Einreichung und Freigabe blockieren                                         | Widerspruch im Snapshot                       |
+| Vertretung ist als PEP angegeben, der PEP-Faktor steht auf 0              | Vor der Freigabe deutlich hinweisen; nicht sperren, Stufe unverändert       | Ungeprüfter Entwurf, siehe Prüffragen         |
+| Neuer Prüfzyklus beginnt                                                  | Risikoformular leer anzeigen                                                | Eigenständige neue Bewertung                  |
+| Gespeicherte Antworten wurden inzwischen von anderen geändert             | Ohne eigene Eingabe übernehmen, sonst Speichern sperren und Konflikt zeigen | Fremden Stand nicht überschreiben             |
+| Vollständiger Entwurf wird eingereicht                                    | Status `IN_REVIEW`, Einreicher und Zeitpunkt speichern                      | Nachvollziehbare Übergabe                     |
+| Nicht zugeordneter Mitarbeiter oder veralteter Snapshot versucht Freigabe | Freigabe blockieren                                                         | Zuständigkeit und Anzeige-CAS                 |
+| Zugeordneter Berufsträger bestätigt den aktuellen vollständigen Snapshot  | `VERIFIED`, Prüfer, Zeitpunkt und Produktgültigkeit speichern               | Ausdrückliche menschliche Produktentscheidung |
 
 ## Ausnahmen und Grenzfälle
 
@@ -186,7 +199,21 @@ bleibt standardmäßig aus; sein Entwurf ist fachlich ungeprüft.
 `risk-score.ts` enthält Faktoren, Standardgewichte, Schwellen und PEP-Override.
 Die Staff-Action validiert jede Antwort und speichert Score, Stufe und
 Aufschlüsselung. Jede inhaltliche Änderung setzt eine laufende Einreichung auf
-`DRAFT` zurück.
+`DRAFT` zurück. Nach einer Ablehnung oder ohne Antwort des Servers bleiben
+gewählte Antworten, Ablehnungsgrund und die ausdrückliche Bestätigung stehen; die
+Bestätigung gilt nur für den angezeigten Prüfstand und entfällt mit einem neuen.
+
+Antworten und erwartete Revision des Risikoformulars gehören zusammen und gelten je
+Prüfung. Erreicht ein fremder Stand die offene Seite, übernimmt das Formular ihn
+nur, wenn noch nichts Eigenes gewählt ist. Andernfalls bleibt die eigene Auswahl
+stehen, Speichern ist gesperrt, und „Gespeicherten Stand übernehmen“ löst den
+Konflikt. Setzt eine Änderung an Personen oder Rechtsträger die Bewertung zurück,
+bleiben die gewählten Antworten wie bisher zur erneuten Prüfung stehen.
+
+Ist eine Vertretung als PEP angegeben und der PEP-Faktor verneint, nennt schon das
+Risikoformular die Person, und vor der Entscheidung steht ein Hinweis. Score, Stufe
+und Freigabegate ändern sich dadurch nicht. Bei wirtschaftlich Berechtigten
+blockiert derselbe Widerspruch weiterhin.
 
 Das einheitliche Entscheidungsgate prüft Risiko und Identifikation sowohl bei
 der Einreichung als auch bei der finalen Entscheidung. Verifizieren darf nur
@@ -217,6 +244,9 @@ Grenzen:
   hinterlegten Standardgewichte verwendet.
 - Faktoren und Schwellen sind nicht berufsträgerlich freigegeben und nicht aus
   einer amtlichen Bewertungsmatrix abgeleitet.
+- Die Kurzfassung sagt „Eine PEP-Angabe erzwingt … `HIGH`“. Technisch erzwingt das
+  nur der PEP-Faktor, und nur die Angabe bei wirtschaftlich Berechtigten wird damit
+  abgeglichen. Die PEP-Angabe einer Vertretung führt nur zu einem Hinweis.
 - Verstärkte Sorgfaltspflichten, Mittelherkunft, Transaktionsüberwachung,
   Führungsebenenentscheidung und FIU-Meldung werden nicht abgearbeitet.
 - Die allgemeine Risikoanalyse der Kanzlei und interne Sicherungsmaßnahmen sind
@@ -229,6 +259,9 @@ Grenzen:
 
 - Sind Faktoren, Antwortoptionen, Gewichte und Schwellen für die Kanzlei
   geeignet und dokumentiert genehmigt?
+- Muss die PEP-Angabe einer Vertretung wie bei wirtschaftlich Berechtigten einen
+  positiven PEP-Faktor und damit `HIGH` erzwingen, oder genügt der Hinweis vor der
+  Freigabe?
 - Wer erfüllt bei Hochrisikofällen die erforderliche Führungsebenenfunktion?
 - Welche zusätzlichen Maßnahmen müssen vor einer HIGH-Freigabe nachgewiesen
   werden?
@@ -242,6 +275,9 @@ Grenzen:
 Score- und Verifikationstests belegen Schwellen, PEP-Override, vollständige
 Antworten, Widerspruchskontrollen und das einheitliche Entscheidungsgate. Die
 Action-Tests prüfen Zuordnung, Übergabe, Snapshot-CAS, Statusrennen und Audit.
+`risk-assessment-form.test.tsx` rendert Formular und Entscheidungsbereich neu für
+einen neuen Prüfzyklus, eine fremde Änderung mit und ohne eigene Eingabe, den
+Reset und die PEP-Angabe einer Vertretung.
 PostgreSQL-Tests prüfen konkurrierenden Merkmalsentzug und Zuordnungs-/Rollenlöschung
 gegen die tatsächlich verwendeten Lesesperren, ohne fachliche Freigaben zu erzeugen.
 Kein Test belegt die fachliche Eignung der Risikomatrix oder die Erfüllung

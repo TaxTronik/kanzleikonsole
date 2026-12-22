@@ -1,5 +1,6 @@
 'use client';
-import { useActionState } from 'react';
+import { useState } from 'react';
+import { useActionForm } from '@/components/action-form';
 import { changePersonLinkAction } from './actions';
 import type { VisiblePersonLink } from '@/server/gwg/control-list-model';
 type Person = { id: string; name: string; clientName: string };
@@ -10,12 +11,19 @@ export function PersonLinkForm({
   people: Person[];
   links: VisiblePersonLink[];
 }) {
-  const [state, action, pending] = useActionState(changePersonLinkAction, null);
+  const { state, pending, formProps } = useActionForm(changePersonLinkAction);
+  // Bis zu 10.000 Personen in zwei Feldern: Die Optionen entstehen erst beim Aufklappen.
+  const [opened, setOpened] = useState(false);
   const names = new Map(
     people.map((person) => [person.id, `${person.name} — ${person.clientName}`]),
   );
   return (
-    <details className="card p-5">
+    <details
+      className="card p-5"
+      onToggle={(event) => {
+        if (event.currentTarget.open) setOpened(true);
+      }}
+    >
       <summary className="cursor-pointer font-medium text-primary">
         Personen ausdrücklich verknüpfen oder Verbindung lösen
       </summary>
@@ -23,7 +31,7 @@ export function PersonLinkForm({
         Bestätigen Sie nur bekannte Personenidentität. Angaben, Ausweise und GwG-Freigaben bleiben
         je Mandat getrennt. Gleiche Namen werden nicht automatisch verbunden.
       </p>
-      <form action={action} className="mt-4 space-y-4">
+      <form {...formProps} className="mt-4 space-y-4">
         <div className="grid gap-4 md:grid-cols-2">
           {(['left', 'right'] as const).map((key, index) => (
             <div className="min-w-0" key={key}>
@@ -40,11 +48,12 @@ export function PersonLinkForm({
                 <option value="" disabled>
                   Person und Mandant wählen
                 </option>
-                {people.map((person) => (
-                  <option key={person.id} value={person.id}>
-                    {person.name} — {person.clientName}
-                  </option>
-                ))}
+                {opened &&
+                  people.map((person) => (
+                    <option key={person.id} value={person.id}>
+                      {names.get(person.id)}
+                    </option>
+                  ))}
               </select>
             </div>
           ))}
@@ -88,9 +97,9 @@ export function PersonLinkForm({
   );
 }
 function RemoveLink({ link, label }: { link: VisiblePersonLink; label: string }) {
-  const [state, action, pending] = useActionState(changePersonLinkAction, null);
+  const { state, pending, formProps } = useActionForm(changePersonLinkAction);
   return (
-    <form action={action} className="flex flex-wrap items-center gap-3">
+    <form {...formProps} className="flex flex-wrap items-center gap-3">
       <input type="hidden" name="left" value={link.fromAnchorId} />
       <input type="hidden" name="right" value={link.toAnchorId} />
       <input type="hidden" name="remove" value="true" />

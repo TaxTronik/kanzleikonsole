@@ -1,12 +1,14 @@
 import { AlertTriangle, FileCheck, ChevronRight } from 'lucide-react';
 import { Stage } from '@/components/stage';
-import { fmtDateShort } from '@/lib/fmt';
+import { fmtDateShort, isOverdueDay } from '@/lib/fmt';
 import { DocumentPreviewButton } from '@/components/document-preview';
 import { AddIdDocumentForm } from './add-id-doc-form';
 import { RemoveEvidenceLinkButton } from './remove-evidence-link-button';
 import { EvidenceFormToggle } from './evidence-form-toggle';
 import type { IdentityReviewGroup } from './identity-document-review';
-import { idTypeLabels, isPersonalIdType, ENTITY_TYPE_BLOCKS } from './gwg-page-labels';
+import { GWG_ID_DOCUMENT_TYPE_LABELS } from '@taxtronik/gwg/id-document-labels';
+import { domainLabel } from '@/lib/domain-labels';
+import { isPersonalIdType, ENTITY_TYPE_BLOCKS } from './gwg-page-labels';
 import type { GwgPageModel } from './gwg-page-model';
 export function GwgEntityEvidence({ model }: { model: GwgPageModel }) {
   const {
@@ -115,7 +117,7 @@ export function HistoricalIdentityGroups({
             className="rounded-md border border-default bg-surface p-3"
           >
             <p className="text-xs font-semibold text-primary">
-              {idTypeLabels[first.type]} · {first.ownerName}
+              {GWG_ID_DOCUMENT_TYPE_LABELS[first.type]} · {first.ownerName}
             </p>
             <p className="mt-1 text-xs text-muted">
               {first.number ? `Nr. ${first.number} · ` : ''}
@@ -182,9 +184,9 @@ function GwgDocumentList({
               <AlertTriangle className="h-4 w-4 text-red-600" />
             )}
             <span className="font-medium text-primary">
-              {idTypeLabels[document.type] ?? document.type}
+              {domainLabel(GWG_ID_DOCUMENT_TYPE_LABELS, document.type)}
             </span>
-            {document.expiryDate && document.expiryDate < new Date() && (
+            {document.expiryDate && isOverdueDay(document.expiryDate) && (
               <span className="badge-red">abgelaufen</span>
             )}
             {!document.document && <span className="badge-red">Datei nicht verfügbar</span>}

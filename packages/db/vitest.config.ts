@@ -1,4 +1,7 @@
 import { defineConfig } from 'vitest/config';
+import { warnUnstableNode } from '../../scripts/ci/db-suites.mjs';
+
+warnUnstableNode();
 
 const requiredDatabaseVariables = ['DATABASE_URL', 'DATABASE_APP_URL'] as const;
 const missingDatabaseVariables = requiredDatabaseVariables.filter(

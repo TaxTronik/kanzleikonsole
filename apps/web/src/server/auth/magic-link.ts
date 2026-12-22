@@ -1,9 +1,11 @@
-import { createHash, randomBytes, randomInt } from 'node:crypto';
+import { randomBytes, randomInt } from 'node:crypto';
 import { sendTemplateMail } from '@/server/mail/dispatch';
 import { env, portalBaseUrl } from '@taxtronik/config';
 import { prismaOwner } from '@/server/db/prisma-owner';
 import { evidenceService } from '@/server/container';
 import { withTenantContext } from '@taxtronik/db';
+import type { LoginLinkDelivery } from '@/lib/login-link-delivery';
+import { safeReturnTo } from '@/lib/return-to';
 import { NUR_PERSONAL } from '@taxtronik/db/staff-client-access';
 import { notifyMany } from '@/server/notifications/service';
 import { resolveNotificationsTx } from '@taxtronik/db/notification';
@@ -12,12 +14,9 @@ import { fireAndForget } from '@/server/util/fire-and-forget';
 import { checkRateLimit, emailRateLimitKey, type RateLimitConfig } from '@/server/rate-limit';
 import { filterStaffAccessClientTx } from '@/server/auth/rbac';
 import { findEligiblePortalProfilesByEmail, type PortalProfileOption } from './portal-profiles';
+import { hashToken } from './token-hash';
 
 const MAGIC_LINK_TTL_MINUTES = 30;
-
-export function hashToken(rawToken: string): string {
-  return createHash('sha256').update(rawToken).digest('hex');
-}
 
 function generateRawToken(): string {
   return randomBytes(32).toString('base64url');
@@ -32,6 +31,11 @@ export function antiTimingDelay(): Promise<void> {
   return new Promise<void>((resolve) => setTimeout(resolve, 250 + randomInt(0, 250)));
 }
 
+/**
+ * Stellt einen Link aus und versendet ihn. SMTP-Fehler werden hier behandelt
+ * (Log, Token-Invalidierung, Notification an die Kanzlei) und als `false`
+ * gemeldet; geworfen wird nur, was vor dem Versand scheitert.
+ */
 async function sendMagicLink(input: {
   tenantId: string;
   tenantName: string;
@@ -39,7 +43,7 @@ async function sendMagicLink(input: {
   contactId: string | null;
   profileCount: number;
   returnTo?: string;
-}): Promise<void> {
+}): Promise<boolean> {
   const { tenantId, tenantName, recipient, contactId, profileCount, returnTo } = input;
   const rawToken = generateRawToken();
   const tokenHash = hashToken(rawToken);
@@ -57,9 +61,10 @@ async function sendMagicLink(input: {
 
   // returnTo (Deeplink vor dem Login, z. B. Anforderungs-Detail) wird an die
   // Verify-URL angehängt; die Verify-Seite und confirmMagicLinkAction erden
-  // den Wert erneut über safePortalReturnTo (nur /portal/…-Pfade).
-  const returnToSuffix =
-    returnTo && returnTo.startsWith('/portal/') ? `&returnTo=${encodeURIComponent(returnTo)}` : '';
+  // den Wert erneut über safeReturnTo (nur /portal/…-Pfade).
+  const returnToSuffix = returnTo
+    ? `&returnTo=${encodeURIComponent(safeReturnTo('portal', returnTo))}`
+    : '';
   const link = `${portalBaseUrl}/portal/login/verify?token=${encodeURIComponent(rawToken)}${returnToSuffix}`;
 
   if (env.NODE_ENV !== 'production') {
@@ -120,6 +125,7 @@ async function sendMagicLink(input: {
         'magic-link: alte Mailfehler-Notification konnte nicht geschlossen werden',
       );
     }
+    return true;
   } catch (e) {
     log[env.NODE_ENV === 'production' ? 'error' : 'warn'](
       {
@@ -185,19 +191,67 @@ async function sendMagicLink(input: {
         'magic-link: Notification ueber SMTP-Fehler konnte nicht angelegt werden',
       );
     }
+    return false;
+  }
+}
+
+/** Höchstens ein Link je Adresse und Minute, gemeinsam für Portal und Kanzlei. */
+function checkIssueLimit(tenantId: string, emailKey: string) {
+  // S-03: Redis-Schlüssel nur mit HMAC der Adresse, nie mit der Adresse selbst.
+  return checkRateLimit(`magic-link-issue:${tenantId}:${emailRateLimitKey(emailKey)}`, {
+    max: 1,
+    windowSec: 60,
+  });
+}
+
+/**
+ * Login-Link, den die Kanzlei für genau einen bekannten Ansprechpartner
+ * anfordert. Wartet den Versand ab und nennt den Ausgang. Der Aufrufer hat den
+ * Zugriff auf den Mandanten geprüft; für den öffentlichen Login gilt
+ * `requestMagicLink` mit seiner einheitlichen Antwort.
+ */
+export async function sendMagicLinkToContact(input: {
+  tenantId: string;
+  contactId: string;
+  email: string;
+}): Promise<LoginLinkDelivery> {
+  const emailKey = input.email.toLowerCase();
+  const [tenant, profiles] = await Promise.all([
+    prismaOwner.tenant.findUnique({ where: { id: input.tenantId } }),
+    findEligiblePortalProfilesByEmail({ tenantId: input.tenantId, email: emailKey }),
+  ]);
+  const recipient = profiles.find((profile) => profile.contactId === input.contactId);
+  if (!tenant || !recipient) return 'not_eligible';
+
+  if (!(await checkIssueLimit(input.tenantId, emailKey)).ok) return 'rate_limited';
+
+  try {
+    const sent = await sendMagicLink({
+      tenantId: input.tenantId,
+      tenantName: tenant.name,
+      recipient,
+      contactId: recipient.contactId,
+      profileCount: 1,
+    });
+    return sent ? 'sent' : 'failed';
+  } catch (err) {
+    log.error(
+      { err: (err as Error).message, tenantId: input.tenantId, contactId: recipient.contactId },
+      'magic-link: Link konnte nicht ausgestellt werden - keine Mail versendet',
+    );
+    return 'failed';
   }
 }
 
 /**
- * Erzeugt Magic-Links fuer eine E-Mail-Adresse. Bei Staff-Flows wird per
- * contactId exakt der gewuenschte Ansprechpartner adressiert. Beim Login im
- * Portal entsteht dagegen genau ein E-Mail-gebundener Link; nach dem Klick
- * waehlt der Nutzer explizit eines seiner aktiven Mandantenprofile aus.
+ * Oeffentlicher Portal-Login: erzeugt genau einen E-Mail-gebundenen Link; nach
+ * dem Klick waehlt der Nutzer explizit eines seiner aktiven Mandantenprofile
+ * aus. Die Antwort ist in jedem Zweig gleich (Anti-Enumeration). Die Kanzlei
+ * verwendet `sendMagicLinkToContact`.
  */
 export async function requestMagicLink(input: {
   tenantId: string;
   email: string;
-  contactId?: string;
   /** Optionaler /portal/…-Deeplink, auf dem der Nutzer nach dem Login landet. */
   returnTo?: string;
   /**
@@ -206,12 +260,6 @@ export async function requestMagicLink(input: {
    * Antwort samt Verzögerung wie für unbekannte Adressen.
    */
   mailCeiling?: RateLimitConfig;
-  /**
-   * Kanzlei-Aufrufer (Einladung eines bekannten Kontakts) warten den Versand
-   * ab und erhalten dessen Fehler. Der öffentliche Portal-Login lässt das weg:
-   * Dort darf die Antwortzeit nicht vom Versand abhängen.
-   */
-  awaitDelivery?: boolean;
 }): Promise<{ ok: boolean }> {
   const emailKey = input.email.toLowerCase();
   // Anti-Enumeration: Das Antwortfenster läuft für alle Zweige ab hier und
@@ -219,11 +267,7 @@ export async function requestMagicLink(input: {
   // den Lookups noch vom Versand ab.
   const responseDelay = antiTimingDelay();
 
-  // S-03: Redis-Schlüssel nur mit HMAC der Adresse, nie mit der Adresse selbst.
-  const rl = await checkRateLimit(
-    `magic-link-issue:${input.tenantId}:${emailRateLimitKey(emailKey)}`,
-    { max: 1, windowSec: 60 },
-  );
+  const rl = await checkIssueLimit(input.tenantId, emailKey);
   if (!rl.ok) {
     await responseDelay;
     return { ok: true };
@@ -239,10 +283,7 @@ export async function requestMagicLink(input: {
     tenantId: input.tenantId,
     email: emailKey,
   });
-  const eligibleProfiles = input.contactId
-    ? profiles.filter((profile) => profile.contactId === input.contactId)
-    : profiles;
-  if (eligibleProfiles.length === 0) {
+  if (profiles.length === 0) {
     await responseDelay;
     return { ok: true };
   }
@@ -267,15 +308,11 @@ export async function requestMagicLink(input: {
   const delivery = sendMagicLink({
     tenantId: input.tenantId,
     tenantName: tenant.name,
-    recipient: eligibleProfiles[0]!,
-    contactId: input.contactId ? eligibleProfiles[0]!.contactId : null,
-    profileCount: eligibleProfiles.length,
+    recipient: profiles[0]!,
+    contactId: null,
+    profileCount: profiles.length,
     returnTo: input.returnTo,
   });
-  if (input.awaitDelivery) {
-    await delivery;
-    return { ok: true };
-  }
   delivery.catch((err: unknown) => {
     log.error(
       { err: (err as Error).message, tenantId: input.tenantId },

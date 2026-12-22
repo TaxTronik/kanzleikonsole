@@ -13,7 +13,6 @@ import type { TxClient } from '@taxtronik/db';
 import {
   assertGwgEditable as assertGwgEditableRule,
   claimCheckMutation as claimCheckMutationRule,
-  confirmUnchangedCheck as confirmUnchangedCheckRule,
   GwgCheckRuleError,
   type EditableGwgStatus,
 } from '@taxtronik/gwg/check-lifecycle';
@@ -40,18 +39,6 @@ export async function claimCheckMutation(
 ): Promise<void> {
   try {
     await claimCheckMutationRule(tx, input);
-  } catch (error) {
-    throw gwgCheckActionError(error);
-  }
-}
-
-/** CAS-Prüfung für echte No-op-Saves, ohne eine laufende Freigabe zurückzusetzen. */
-export async function confirmUnchangedCheck(
-  tx: TxClient,
-  input: Parameters<typeof confirmUnchangedCheckRule>[1],
-): Promise<void> {
-  try {
-    await confirmUnchangedCheckRule(tx, input);
   } catch (error) {
     throw gwgCheckActionError(error);
   }

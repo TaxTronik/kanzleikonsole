@@ -4,8 +4,11 @@ import { useRef, useState, useTransition, type SubmitEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { Upload, FileText, Send } from 'lucide-react';
 import { uploadExternalInvoiceAction } from '../actions';
+import { Betragsfeld } from '@/components/ui/betragsfeld';
 import { ClientCombobox } from '@/components/ui/client-combobox';
+import { fmtBytes } from '@/lib/fmt';
 import { MAX_UPLOAD_BYTES_BY_KIND, formatUploadLimit } from '@/lib/upload-limits.mjs';
+import { callAction } from '@/lib/call-action';
 
 // F-09: dieselbe Grenze wie die serverseitige Prüfung (binärer FormData-Upload).
 const MAX_PDF_BYTES = MAX_UPLOAD_BYTES_BY_KIND.externalInvoicePdf;
@@ -47,19 +50,21 @@ export function ExternalInvoiceForm({
     const upload = new FormData();
     upload.set('pdf', file);
     start(async () => {
-      const res = await uploadExternalInvoiceAction(
-        {
-          clientId: String(fd.get('clientId') ?? ''),
-          categoryId: String(fd.get('categoryId') ?? '') || null,
-          number: String(fd.get('number') ?? ''),
-          issueDate: String(fd.get('issueDate') ?? ''),
-          dueDate: String(fd.get('dueDate') ?? ''),
-          totalAmount: Number(fd.get('totalAmount') ?? 0),
-          vatRatePct: Number(fd.get('vatRatePct') ?? 19),
-          subject: String(fd.get('subject') ?? ''),
-          notes: String(fd.get('notes') ?? '') || null,
-        },
-        upload,
+      const res = await callAction(() =>
+        uploadExternalInvoiceAction(
+          {
+            clientId: String(fd.get('clientId') ?? ''),
+            categoryId: String(fd.get('categoryId') ?? '') || null,
+            number: String(fd.get('number') ?? ''),
+            issueDate: String(fd.get('issueDate') ?? ''),
+            dueDate: String(fd.get('dueDate') ?? ''),
+            totalAmount: String(fd.get('totalAmount') ?? ''),
+            vatRatePct: Number(fd.get('vatRatePct') ?? 19),
+            subject: String(fd.get('subject') ?? ''),
+            notes: String(fd.get('notes') ?? '') || null,
+          },
+          upload,
+        ),
       );
       if (!res.ok) {
         setError(res.error ?? 'Upload fehlgeschlagen.');
@@ -143,12 +148,10 @@ export function ExternalInvoiceForm({
           <label className="label" htmlFor="totalAmount">
             Betrag (Brutto, €) <span className="text-red-600">*</span>
           </label>
-          <input
+          <Betragsfeld
             id="totalAmount"
             name="totalAmount"
-            type="number"
-            step="0.01"
-            min="0"
+            regel={{ min: 0, max: 100_000_000 }}
             required
             className="input font-mono"
             placeholder="0,00"
@@ -196,7 +199,7 @@ export function ExternalInvoiceForm({
         {file && (
           <p className="text-xs text-muted mt-1 inline-flex items-center gap-1">
             <FileText className="h-3.5 w-3.5" />
-            {file.name} · {(file.size / 1024).toFixed(0)} KB
+            {file.name} · {fmtBytes(file.size)}
           </p>
         )}
       </div>
@@ -210,9 +213,9 @@ export function ExternalInvoiceForm({
 
       <p className="text-xs text-muted">
         Die PDF wird mit Object-Lock COMPLIANCE (8 Jahre ab dem einschlägigen Jahresende, GoBD)
-        abgelegt und landet im Mandanten-Portal unter „Rechnungen". Zusätzlich erhält der Mandant
-        eine Mail mit der PDF als Anhang — der Begleittext kommt aus der dem Rechnungstyp
-        zugeordneten Mail-Vorlage (oder dem Standard).
+        abgelegt und landet im Mandanten-Portal unter „Rechnungen". Die Rechnungsadresse des
+        Mandanten und alle Kontakte mit aktiver Benachrichtigung erhalten eine Mail mit der PDF als
+        Anhang. Der Text kommt aus der Mail-Vorlage des Rechnungstyps oder der Standardvorlage.
       </p>
 
       {error && <div className="alert-error-sm">{error}</div>}

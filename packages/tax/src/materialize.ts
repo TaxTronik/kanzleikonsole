@@ -21,12 +21,7 @@
 // =============================================================================
 
 import type { Prisma, TaxScheduleKind } from '@prisma/client';
-import {
-  berlinCalendarDate,
-  generateDeadlines,
-  SCHEDULE_LABELS,
-  type GermanRegion,
-} from './engine';
+import { berlinCalendarDate, formatBerlinDate, generateDeadlines, SCHEDULE_LABELS } from './engine';
 import { leseKanzleiRegion } from './steuerregion';
 
 /**
@@ -98,6 +93,13 @@ export interface MaterializeDeps {
     tx: MaterializeDb,
     input: { tenantId: string; resourceType: 'tax_deadline'; resourceId: string },
   ) => Promise<unknown>;
+  /**
+   * Nur für Aufrufer, deren runAtomic je Block eine eigene Transaktion öffnet
+   * (Worker): Ein gescheiterter Termin wird hier gemeldet, die übrigen laufen
+   * weiter. Ohne diesen Meldeweg bricht der Lauf beim ersten Fehler ab; das
+   * Web arbeitet in einer gemeinsamen Transaktion, die danach verloren ist.
+   */
+  reportDeadlineFailure?: (input: { tenantId: string; deadlineId: string; error: unknown }) => void;
 }
 
 export interface MaterializeParams {
@@ -127,10 +129,22 @@ export interface MaterializeStats {
   staffWarned: number;
 }
 
-// Zeitzone fest auf Europe/Berlin — identisch zu fmtDateShort der Web-App.
-// dueDate ist `@db.Date` (UTC-Mitternacht); ohne feste Zone würde ein Host mit
-// negativem Offset in mandantengerichteten Anforderungstexten den Vortag zeigen.
-const dateFormatter = new Intl.DateTimeFormat('de-DE', { timeZone: 'Europe/Berlin' });
+/**
+ * Titel und Beschreibung der automatischen Mandantenanforderung. Eine Umplanung
+ * erkennt daran, ob der Text noch unverändert ist und der neuen Frist folgen darf.
+ */
+export function autoRequestText(
+  kind: TaxScheduleKind,
+  period: string,
+  dueDate: Date,
+): { title: string; description: string } {
+  const label = SCHEDULE_LABELS[kind];
+  const due = formatBerlinDate(dueDate);
+  return {
+    title: `${label} ${period} bis ${due}`,
+    description: `Bitte stellen Sie die Unterlagen für ${label} ${period} bereit. Fälligkeit: ${due}.`,
+  };
+}
 
 async function readDeadlineCalendar(db: MaterializeDb, tenantId: string) {
   // 0. Bundesland der Kanzlei (tenant_setting `tax_region`, eine Quelle mit
@@ -142,6 +156,21 @@ async function readDeadlineCalendar(db: MaterializeDb, tenantId: string) {
   // verschoben. Nur in DE-BY wirksam (DE-SL bleibt landesweit gesetzlich).
   const bavariaAssumption = assumptionHoliday;
   return { region, bavariaAssumption };
+}
+
+/**
+ * CLIENT-MANDATE-LIFECYCLE-001: Neue Termine, Vorwarnungen und Anforderungen gibt
+ * es nur für freigeschaltete Mandanten mit laufendem Mandat. Bestehende Termine
+ * bleiben nach dem Mandatsende stehen und werden regulär überfällig.
+ */
+const MANDAT_LAEUFT = { allowActive: true, mandateEndedAt: null, anonymizedAt: null } as const;
+
+function mandatLaeuft(client: {
+  allowActive: boolean;
+  mandateEndedAt: Date | null;
+  anonymizedAt: Date | null;
+}): boolean {
+  return client.allowActive && client.mandateEndedAt === null && client.anonymizedAt === null;
 }
 
 function warningLeadElapsed(staffLeadDays: number, staffNotifiedAt: Date | null, today: Date) {
@@ -240,11 +269,11 @@ async function runAutoRequestPipeline(
       autoRequestSuppressedAt: null,
       // Dieselben Tore wie bei der Materialisierung (Schritt 2): nur AKTIVE
       // Configs mit eingeschalteter Auto-Anforderung und GwG-freigeschaltete
-      // Mandanten. Ohne diese Filter würde ein Termin einer deaktivierten
-      // Config bzw. eines Mandanten mit entzogener GwG-Freigabe trotzdem eine
-      // mandantengerichtete Anforderung auslösen.
+      // Mandanten mit laufendem Mandat. Ohne diese Filter würde ein Termin einer
+      // deaktivierten Config, eines Mandanten mit entzogener GwG-Freigabe oder
+      // eines beendeten Mandats trotzdem eine Anforderung auslösen.
       config: { active: true, autoRequest: true },
-      client: { allowActive: true },
+      client: MANDAT_LAEUFT,
       // Untergrenze heute: nach Ende des Fälligkeitstags wird NICHT mehr
       // automatisch angefordert („nie retroaktiv" gilt auch für den Versand —
       // der Termin ist dann OVERDUE und Mitarbeiter fordern manuell an).
@@ -257,12 +286,12 @@ async function runAutoRequestPipeline(
   });
 
   const tomorrow = new Date(today.getTime() + DAY_MS);
-  for (const dl of upcoming) {
+  const processDeadline = async (dl: (typeof upcoming)[number]): Promise<void> => {
     const cfg = dl.config;
-    if (!cfg || cfg.reminderDaysBefore <= 0) continue;
+    if (!cfg || cfg.reminderDaysBefore <= 0) return;
     const sendFrom = new Date(dl.dueDate.getTime() - cfg.reminderDaysBefore * DAY_MS);
     const warnFrom = new Date(sendFrom.getTime() - cfg.staffLeadDays * DAY_MS);
-    const dueLabel = dateFormatter.format(dl.dueDate);
+    const dueLabel = formatBerlinDate(dl.dueDate);
     const kindLabel = SCHEDULE_LABELS[dl.kind];
 
     // (3a) Vorwarnung — genau einmal pro Termin (staffNotifiedAt-Guard).
@@ -307,12 +336,15 @@ async function runAutoRequestPipeline(
         // Zeitparameter werden im selben UPDATE erneut als Relations-Snapshot
         // geprüft. Wurde die Konfiguration parallel geändert, gewinnt kein
         // veralteter Zeitplan; der aktuelle Stand wird im nächsten Lauf neu
-        // bewertet. Zugleich verhindert der CAS doppelte Vorwarnungen.
+        // bewertet. Zugleich verhindert der CAS doppelte Vorwarnungen. Auch die
+        // Fälligkeit gehört dazu: Eine Umplanung kann sie inzwischen verschoben
+        // haben, die Texte unten nennen aber den gelesenen Stand.
         const warningClaim = await tx.taxDeadline.updateMany({
           where: {
             id: dl.id,
             tenantId,
             status: 'PLANNED',
+            dueDate: dl.dueDate,
             requestId: null,
             staffNotifiedAt: null,
             autoRequestSuppressedAt: null,
@@ -322,7 +354,7 @@ async function runAutoRequestPipeline(
               reminderDaysBefore: cfg.reminderDaysBefore,
               staffLeadDays: cfg.staffLeadDays,
             },
-            client: { allowActive: true },
+            client: MANDAT_LAEUFT,
           },
           data: { staffNotifiedAt: now },
         });
@@ -332,7 +364,7 @@ async function runAutoRequestPipeline(
             tenantId,
             staffId,
             kind: 'TAX_DEADLINE_REQUEST_PENDING',
-            title: `Auto-Anforderung an ${clientName} geht am ${dateFormatter.format(plannedSend)} raus`,
+            title: `Auto-Anforderung an ${clientName} geht am ${formatBerlinDate(plannedSend)} raus`,
             body: `${kindLabel} ${dl.period}, fällig ${dueLabel}. Stoppen, falls die Unterlagen bereits vorliegen.`,
             href: `/staff/tax-deadlines/group?kind=${dl.kind}&period=${encodeURIComponent(dl.period)}&q=${encodeURIComponent(clientName)}`,
             resourceType: 'tax_deadline',
@@ -342,13 +374,13 @@ async function runAutoRequestPipeline(
         stats.staffWarned += 1;
       });
       // Frisch vorgewarnt — der Versand kommt frühestens mit dem Folgelauf.
-      continue;
+      return;
     }
 
     // (3b) Versand — Stopp-Fenster von mindestens einem vollen Tageslauf.
-    if (sendFrom.getTime() > today.getTime()) continue;
+    if (sendFrom.getTime() > today.getTime()) return;
     const warnSatisfied = warningLeadElapsed(cfg.staffLeadDays, dl.staffNotifiedAt, today);
-    if (!warnSatisfied) continue;
+    if (!warnSatisfied) return;
 
     // Request + Deadline-Update + Audit-Eintrag atomar — ein Crash dazwischen
     // würde sonst beim nächsten Lauf doppelte Anforderungen erzeugen.
@@ -363,6 +395,7 @@ async function runAutoRequestPipeline(
           id: dl.id,
           tenantId,
           status: 'PLANNED',
+          dueDate: dl.dueDate,
           requestId: null,
           autoRequestSuppressedAt: null,
           autoRequestClaimedAt: null,
@@ -373,27 +406,25 @@ async function runAutoRequestPipeline(
           // Die Zeitparameter gehören ebenfalls zum CAS-Snapshot. Eine
           // parallele Verringerung von reminderDaysBefore darf keinen zu
           // frühen Versand auslösen; ein neu gesetzter staffLeadDays-Wert
-          // darf die interne Vorwarnung nicht umgehen.
+          // darf die interne Vorwarnung nicht umgehen. Ebenso die Fälligkeit:
+          // Eine Umplanung kann sie nach dem Read verschoben haben.
           config: {
             active: true,
             autoRequest: true,
             reminderDaysBefore: cfg.reminderDaysBefore,
             staffLeadDays: cfg.staffLeadDays,
           },
-          client: { allowActive: true },
+          client: MANDAT_LAEUFT,
         },
         data: { autoRequestClaimedAt: claimedAt },
       });
       if (claim.count === 0) return;
 
-      const title = `${kindLabel} ${dl.period} bis ${dueLabel}`;
-      const description = `Bitte stellen Sie die Unterlagen für ${kindLabel} ${dl.period} bereit. Fälligkeit: ${dueLabel}.`;
       const req = await tx.request.create({
         data: {
           tenantId,
           clientId: dl.clientId,
-          title,
-          description,
+          ...autoRequestText(dl.kind, dl.period, dl.dueDate),
           priority: 'NORMAL',
           createdByStaff: systemStaffId,
           dueAt: dl.dueDate,
@@ -434,6 +465,15 @@ async function runAutoRequestPipeline(
       });
       stats.requestsCreated += 1;
     });
+  };
+
+  for (const dl of upcoming) {
+    try {
+      await processDeadline(dl);
+    } catch (error) {
+      if (!deps.reportDeadlineFailure) throw error;
+      deps.reportDeadlineFailure({ tenantId, deadlineId: dl.id, error });
+    }
   }
 }
 
@@ -449,7 +489,9 @@ async function createDeadlineCandidates(
   // 1. Aktive Configs laden (P-14: beim Speichern nur die des Mandanten)
   const configs = await db.taxScheduleConfig.findMany({
     where: { tenantId, active: true, ...(clientId === undefined ? {} : { clientId }) },
-    include: { client: { select: { id: true, allowActive: true } } },
+    include: {
+      client: { select: { id: true, allowActive: true, mandateEndedAt: true, anonymizedAt: true } },
+    },
   });
 
   // 2. Pro Config alle Kandidaten generieren und idempotent einfügen.
@@ -460,8 +502,8 @@ async function createDeadlineCandidates(
   //    Web-Action riss (P2028). skipDuplicates = ON CONFLICT DO NOTHING.
   const candidateRows: Prisma.TaxDeadlineCreateManyInput[] = [];
   for (const cfg of configs) {
-    // Übersprungen wenn Mandant nicht freigeschaltet (GwG)
-    if (!cfg.client.allowActive) continue;
+    // Nicht freigeschaltet (GwG), Mandat beendet oder anonymisiert: kein neuer Termin.
+    if (!mandatLaeuft(cfg.client)) continue;
 
     const candidates = generateDeadlines(
       cfg.kind,

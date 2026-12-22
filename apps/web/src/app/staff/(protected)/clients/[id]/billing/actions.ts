@@ -10,6 +10,7 @@ import { createDraftInvoiceTx, dueDateError } from '@/server/invoicing/create-dr
 import { IN_APP_VAT_RATES } from '@/server/invoicing/vat';
 import { readModules } from '@/server/settings/modules';
 import { staffAction, ActionError } from '@/server/actions/staff-action';
+import { betragPflicht } from '@/server/actions/betrag-schema';
 import { buildTimeBillingPositions, validateTimeBillingTax } from '@/server/invoicing/time-billing';
 
 // iter85 (GoB): kein number-Feld — automatische lückenlose Vergabe aus dem
@@ -30,7 +31,7 @@ const CreateSchema = z.object({
   // Ein In-App-PDF ohne Generat/Dokument ist nicht versendbar. PDF-Belege
   // gehören ausschließlich in den EXTERNAL-Upload-Pfad.
   format: z.enum(['XRECHNUNG', 'ZUGFERD']).default('XRECHNUNG'),
-  hourlyRate: z.coerce.number().min(0).max(10000).default(120),
+  hourlyRate: betragPflicht({ min: 0, max: 10_000, bezeichnung: 'Stundensatz' }).default(120),
   // Welche Strategie:
   //   - 'one-line': eine Position „Beratungsstunden Q3 2025" mit Σ Minuten
   //   - 'per-entry': jeder Time-Entry wird zu einer Position
@@ -47,7 +48,7 @@ export interface CreateResult {
 }
 
 export async function createInvoiceFromTimeEntriesAction(
-  input: z.infer<typeof CreateSchema>,
+  input: z.input<typeof CreateSchema>,
 ): Promise<CreateResult> {
   // iter87: Stundenabrechnung legt Rechnungs-Entwürfe an → INVOICE_MANAGE.
   return staffAction({
@@ -118,8 +119,7 @@ export async function createInvoiceFromTimeEntriesAction(
           const end = e.endedAt!;
           const minutes = Math.max(0, Math.floor((end.getTime() - e.startedAt.getTime()) / 60_000));
           const hours = minutes / 60;
-          // Stundensatz: pro-entry-Override > Default-Rate
-          const rate = e.hourlyRate ? Number(e.hourlyRate.toString()) : data.hourlyRate;
+          const rate = data.hourlyRate;
           return { entry: e, minutes, hours, rate, net: round2(hours * rate) };
         });
 

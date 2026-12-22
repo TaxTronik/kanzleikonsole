@@ -12,7 +12,7 @@ const h = vi.hoisted(() => {
   return {
     lines: [] as Array<Record<string, unknown>>,
     staffActionGuard: vi.fn(),
-    readSmtpConfig: vi.fn(),
+    readKeptSmtpPasswordTx: vi.fn(),
     sendTestMail: vi.fn(),
   };
 });
@@ -31,11 +31,13 @@ vi.mock('@/server/logger', async (importOriginal) => {
   return { ...actual, log: actual.createLogger(stream) };
 });
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
-vi.mock('@taxtronik/db', () => ({ withTenantContext: vi.fn() }));
+vi.mock('@taxtronik/db', () => ({
+  withTenantContext: async (_ctx: unknown, fn: (tx: unknown) => unknown) => fn({}),
+}));
 vi.mock('@/server/actions/audit', () => ({ audit: vi.fn() }));
 vi.mock('@/server/settings/mail-dispatch', () => ({ writeMailDispatchTx: vi.fn() }));
 vi.mock('@/server/settings/smtp', () => ({
-  readSmtpConfig: h.readSmtpConfig,
+  readKeptSmtpPasswordTx: h.readKeptSmtpPasswordTx,
   writeSmtpConfigTx: vi.fn(),
   deleteSmtpConfigTx: vi.fn(),
 }));
@@ -96,9 +98,9 @@ beforeEach(() => {
       ctx: { tenantId: 'tenant-1', actorId: 'staff-1', actorType: 'STAFF' },
     };
   });
-  h.readSmtpConfig.mockImplementation(async () => {
+  h.readKeptSmtpPasswordTx.mockImplementation(async () => {
     await new Promise((resolve) => setTimeout(resolve, 1));
-    return { password: 'x'.repeat(12) };
+    return { state: 'STORED', password: 'x'.repeat(12), passwordEncrypted: 'geheimtext' };
   });
   h.sendTestMail.mockImplementation(async () => {
     await new Promise((resolve) => setTimeout(resolve, 1));
@@ -113,7 +115,7 @@ describe('F-06 Request-ID in einer Server Action', () => {
     );
 
     expect(result).toMatchObject({ ok: false });
-    expect(h.readSmtpConfig).toHaveBeenCalledOnce();
+    expect(h.readKeptSmtpPasswordTx).toHaveBeenCalledOnce();
     expect(h.lines).toHaveLength(1);
     expect(h.lines[0]).toMatchObject({
       requestId: REQUEST_ID,

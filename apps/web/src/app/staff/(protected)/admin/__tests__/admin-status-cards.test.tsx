@@ -24,6 +24,7 @@ const h = vi.hoisted(() => ({
   countDueGwgDeletionDocs: vi.fn(),
   findDueGwgDeletionDocs: vi.fn(),
   countDueClientAnonymizations: vi.fn(),
+  countAnonymizedClientsWithResidues: vi.fn(),
   tx: {
     backupRecord: { findFirst: vi.fn() },
     dsgvoRequest: { count: vi.fn() },
@@ -38,8 +39,8 @@ vi.mock('@taxtronik/db', () => ({ withTenantContext: h.withTenantContext }));
 vi.mock('@taxtronik/db/tenant-settings', () => ({
   readTenantSettingValue: h.readTenantSettingValue,
 }));
-vi.mock('@/server/update/manifest', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/server/update/manifest')>()),
+vi.mock('@taxtronik/config/update-manifest', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@taxtronik/config/update-manifest')>()),
   checkForUpdates: h.checkForUpdates,
 }));
 vi.mock('@/server/license/state', () => ({ getLicenseInfo: async () => ({ valid: true }) }));
@@ -59,6 +60,7 @@ vi.mock('@/server/gwg/retention', () => ({
 }));
 vi.mock('@/server/dsgvo/client-retention', () => ({
   countDueClientAnonymizations: h.countDueClientAnonymizations,
+  countAnonymizedClientsWithResidues: h.countAnonymizedClientsWithResidues,
 }));
 vi.mock('../license-card', () => ({ LicenseCard: () => null }));
 vi.mock('../backup-run-button', () => ({ BackupRunButton: () => null }));
@@ -93,6 +95,7 @@ beforeEach(() => {
   h.tx.documentVersion.count.mockResolvedValue(0);
   h.countDueGwgRetentionItems.mockResolvedValue({ documents: 2, checks: 1 });
   h.countDueClientAnonymizations.mockResolvedValue(1);
+  h.countAnonymizedClientsWithResidues.mockResolvedValue(0);
 });
 
 function card(heading: string): HTMLElement {
@@ -173,6 +176,14 @@ describe('Admin-Übersicht: Status-Karten nur aus bereits geladenen Daten', () =
     expect(screen.getByText('1 DSGVO-Anonymisierung fällig')).toBeTruthy();
     expect(screen.getByText('3 löschreif')).toBeTruthy();
     expect(screen.getByText('1 fällig')).toBeTruthy();
+  });
+
+  it('DSGVO-MANDATE-ANONYMIZATION-001: zählt anonymisierte Mandate mit Resten mit', async () => {
+    h.countAnonymizedClientsWithResidues.mockResolvedValue(2);
+    await renderServer(AdminPage());
+    expect(h.countAnonymizedClientsWithResidues).toHaveBeenCalledWith(h.tx);
+    expect(screen.getByText('3 DSGVO-Anonymisierung fällig')).toBeTruthy();
+    expect(screen.getByText('3 fällig')).toBeTruthy();
   });
 
   it('zeigt das geladene Backup und den Restore-Test in der Backup-Karte', async () => {

@@ -14,6 +14,7 @@ import { withTenantContext } from '@taxtronik/db';
 import { FilingsSection } from './filings/filings-section';
 import { NoticeRow } from './notice-row';
 import { toNoticeRowVm } from './notice-row-vm';
+import { PORTAL_ABRUF_SELECT, portalAbruf } from '@/server/documents/delivery-readiness';
 
 import { berlinTodayUtcMidnight } from '@/lib/fmt';
 
@@ -48,7 +49,7 @@ export default async function ClientNoticesPage({ params }: { params: Promise<{ 
           where: { clientId },
           orderBy: [{ filingDate: 'desc' }, { createdAt: 'desc' }],
           include: {
-            document: { select: { id: true, title: true } },
+            document: { select: PORTAL_ABRUF_SELECT },
             notices: { select: { id: true }, take: 1 },
           },
         }),
@@ -91,7 +92,11 @@ export default async function ClientNoticesPage({ params }: { params: Promise<{ 
           internalNote: f.internalNote,
           sharedWithClient: f.sharedWithClient,
           sharedAt: f.sharedAt,
-          document: f.document,
+          document: f.document && {
+            id: f.document.id,
+            title: f.document.title,
+            portalAbruf: portalAbruf(f.document, clientId),
+          },
           matchedNoticeId: f.notices[0]?.id ?? null,
         }))}
       />

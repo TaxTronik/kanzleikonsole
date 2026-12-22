@@ -10,7 +10,11 @@ Mandanten (Portal). Stand: siehe Versionsangabe der Installation
 **Dokument und Versionen.** Jede Datei wird als Dokument mit mindestens
 einer Version geführt. Wird eine neue Fassung hochgeladen („Neue Version"),
 bleibt jede frühere Version unverändert erhalten — bei GoBD-geschützten
-Dokumenten technisch unveränderbar (Schreibschutz auf Speicherebene).
+Dokumenten technisch unveränderbar (Schreibschutz auf Speicherebene). Eine
+neue Fassung darf ein anderes Dateiformat haben, etwa eine PDF zu einem
+Word-Entwurf; Vorschau und Download richten sich nach der aktuellen Fassung.
+Damit sich die Datei nach dem Download öffnen lässt, passt TaxTronik bei Bedarf
+die Dateiendung im Titel an, zum Beispiel auf `.msg` oder `.odt`.
 
 **Datei-Typ und Schutzstufe.** Beim Hochladen wird ein Datei-Typ gewählt
 (z. B. „GoBD Rechnung"). Der Typ bestimmt die Schutzstufe:
@@ -26,6 +30,14 @@ Eine **Herabstufung** der Schutzstufe ist nicht möglich; eine Höherstufung aus
 GoBD umklassifiziert werden, weil ihre eigenständige gesetzliche
 Vernichtungsfrist und Review-Queue erhalten bleiben müssen. Falls dieselben
 Bytes zusätzlich GoBD-relevant sind, legen Sie dafür ein separates Dokument an.
+
+Bei einer Höherstufung werden **alle Versionen** gesichert: Jede wird erneut
+virengeprüft und mit Löschschutz abgelegt. Das kann bei vielen Fassungen einen
+Moment dauern. Lässt sich eine Fassung nicht sichern, bleibt das Dokument
+unverändert. Frühere Programmfassungen haben nur die neueste Version gesichert.
+Bei solchen Dokumenten holen Sie das nach, indem Sie unter **Typ ändern**
+denselben Datei-Typ erneut wählen („Versionen sichern“); mehrere Dokumente
+lassen sich dafür gemeinsam auswählen.
 
 Bei den mitgelieferten GoBD-Typen gelten aktuell: **Vertrag 6 Jahre**,
 **Rechnung/Buchungsbeleg 8 Jahre** und **Steuerunterlage 10 Jahre**. Ob eine
@@ -79,12 +91,20 @@ große Auswahlen werden mit Hinweis abgelehnt — in Teilen herunterladen).
 Ein ZIP-Download steht als **ein** Eintrag mit allen enthaltenen Dokumenten im
 Prüfprotokoll; dasselbe gilt für den DATEV-Belegexport eines Mandanten.
 
+Der **DATEV-Belegexport** enthält die aktuelle Fassung jedes GoBD-Belegs, dessen
+Virenprüfung bestanden ist. Belege im Papierkorb fehlen darin. Ausgelassene
+Belege stehen mit Anzahl und Titel in `manifest.txt`. Der gewählte Zeitraum
+richtet sich nach dem Tag der Ablage (deutsche Zeit).
+
 ### Dokument-Detailseite
 
 Zeigt die vollständige **Versionshistorie** (Nummer, Datum, Größe,
 Prüfsumme, Scan-Status), erlaubt **Neue Version hochladen** und bei
 Eingängen die **Empfangsbestätigung**. Bei GoBD-Dokumenten weist die Seite
-darauf hin, dass bestehende Versionen unveränderlich sind.
+darauf hin, dass bestehende Versionen unveränderlich sind. Eine Vorschau (Auge)
+gibt es für PDF, PNG, JPEG, GIF, WebP, Excel-Tabellen (`.xlsx`), Text und
+Markdown; andere Formate laden Sie herunter. Von sehr langen Texten und Tabellen
+zeigt die Vorschau nur den Anfang.
 
 ### Freigeben an Mandanten
 
@@ -92,6 +112,12 @@ Pro Dokument (Schalter in der Zeile) oder als Mehrfach-Aktion. Nur
 Dokumente, die einem Mandanten zugeordnet sind, lassen sich freigeben —
 kanzlei-interne Dateien nicht. Jede Freigabe und jeder Entzug wird im
 Prüfprotokoll festgehalten.
+
+Das PDF zu einer Steuererklärung oder einem Bescheid braucht eine eigene
+Freigabe. Unter **Steuer** im Mandantenportal erscheint der PDF-Link erst, wenn
+das Dokument freigegeben und seine Virenprüfung abgeschlossen ist. Geben Sie
+eine Erklärung frei, deren PDF im Portal nicht abrufbar ist, nennt die Konsole
+den Grund.
 
 ### Löschen und Papierkorb
 
@@ -131,14 +157,16 @@ Fristen in der Prüfliste (Tax-CMS-Handbuch, „Nachweise“).
 
 ## 5. Häufige Meldungen
 
-| Meldung/Situation                            | Bedeutung                                                        | Was tun                                             |
-| -------------------------------------------- | ---------------------------------------------------------------- | --------------------------------------------------- |
-| Datei abgewiesen, Hinweis auf Schadsoftware  | Virenscan-Treffer; Datei wurde nicht gespeichert                 | Quelle prüfen; Datei nicht erneut hochladen         |
-| Upload schlägt mit Scan-/Serverfehler fehl   | Virenscanner nicht erreichbar (Annahme im Zweifel verweigert)    | später erneut versuchen; Administration informieren |
-| „Datei zu groß"                              | Größenlimit überschritten (25 MiB bzw. 10 MiB)                   | Datei verkleinern/aufteilen                         |
-| „Gleichzeitiger Upload … erneut versuchen"   | zwei neue Versionen gleichzeitig hochgeladen                     | erneut hochladen                                    |
-| „Herabstufung nicht möglich"                 | Schutzstufe kann nur erhöht werden                               | ggf. neuen Typ mit höherer Stufe wählen             |
-| ZIP-Download abgelehnt (zu groß/ausgelastet) | Auswahl überschreitet das Limit oder es laufen bereits Downloads | Auswahl verkleinern bzw. kurz warten                |
+| Meldung/Situation                                    | Bedeutung                                                        | Was tun                                             |
+| ---------------------------------------------------- | ---------------------------------------------------------------- | --------------------------------------------------- |
+| „Die Datei wurde vom Virenscanner abgewiesen."       | Virenscan-Treffer; Datei wurde nicht gespeichert                 | Quelle prüfen; Datei nicht erneut hochladen         |
+| „Der Virenscan ist derzeit nicht verfügbar."         | Virenscanner nicht erreichbar (Annahme im Zweifel verweigert)    | später erneut versuchen; Administration informieren |
+| „Die Datei ist zu groß."                             | Größenlimit überschritten (25 MiB bzw. 10 MiB)                   | Datei verkleinern/aufteilen                         |
+| „Der Server nimmt gerade keine weiteren Uploads an." | zu viele Uploads gleichzeitig; Datei wurde nicht gespeichert     | kurz warten und erneut hochladen                    |
+| „Keine Bestätigung vom Server."                      | Verbindung während des Uploads abgebrochen; Ausgang offen        | zuerst nachsehen, ob die Datei bereits abgelegt ist |
+| „Gleichzeitiger Upload … erneut versuchen"           | zwei neue Versionen gleichzeitig hochgeladen                     | erneut hochladen                                    |
+| „Herabstufung nicht möglich"                         | Schutzstufe kann nur erhöht werden                               | ggf. neuen Typ mit höherer Stufe wählen             |
+| ZIP-Download abgelehnt (zu groß/ausgelastet)         | Auswahl überschreitet das Limit oder es laufen bereits Downloads | Auswahl verkleinern bzw. kurz warten                |
 
 ## 6. Dokumente im Mandanten-Portal
 

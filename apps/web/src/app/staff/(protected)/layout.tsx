@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { notFound, redirect } from 'next/navigation';
 import { cookies, headers } from 'next/headers';
+import { loginPath, loginReturnQuery } from '@/server/auth/login-path';
 import { fibuAuditorAuth, staffAuth } from '@/server/auth/staff';
 import { staffSessionFactory } from '@/server/auth/staff-session';
 import { isStaffAdmin } from '@/server/auth/rbac';
@@ -19,6 +20,7 @@ import { isModuleRouteEnabled } from '@/server/settings/module-route-gate';
 import { brandPaletteStyle } from '@/lib/brand-palette';
 import { TenantLogo } from '@/components/tenant-logo';
 import { AutoRefresh } from '@/components/auto-refresh';
+import { LogoutForm } from '@/components/browser-data';
 import { resolveStaffNavigation } from '@/lib/navigation-registry';
 import { fibuKonfiguriert } from '@/server/fibu/dienst';
 import { tcmsKonfiguriert } from '@/server/tcms/dienst';
@@ -40,7 +42,11 @@ export default async function StaffLayout({ children }: { children: ReactNode })
     // Request erneut abzuweisen — sonst kann sich ein Browser darauf verklemmen.
     // Kein Cookie → direkt zum Login (kein unnötiger Umweg).
     const hasSessionCookie = staffSessionFactory.hasCookie(await cookies());
-    redirect(hasSessionCookie ? '/api/staff/force-logout' : '/staff/login');
+    redirect(
+      hasSessionCookie
+        ? `/api/staff/force-logout${await loginReturnQuery('staff')}`
+        : await loginPath('staff'),
+    );
   }
 
   const isAdmin = isStaffAdmin(session);
@@ -128,12 +134,12 @@ export default async function StaffLayout({ children }: { children: ReactNode })
           {/* Sidebar-Footer: nur Abmelden — Konto/Profil lebt im User-Menü
             oben rechts in der Topbar. */}
           <div className="p-3 border-t border-default">
-            <form action="/api/staff/force-logout" method="post">
+            <LogoutForm action="/api/staff/force-logout">
               <button type="submit" className="side-action side-action-danger">
                 <LogOut className="h-4 w-4" />
                 Abmelden
               </button>
-            </form>
+            </LogoutForm>
           </div>
         </aside>
 

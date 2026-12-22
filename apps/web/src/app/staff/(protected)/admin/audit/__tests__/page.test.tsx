@@ -19,6 +19,8 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/server/auth/staff', () => ({ staffAuth: mocks.staffAuth }));
+// Das Anmeldeziel der Umleitung liest den aufgerufenen Pfad aus den Headern.
+vi.mock('next/headers', () => ({ headers: async () => new Headers() }));
 vi.mock('next/navigation', () => ({
   redirect: (href: string) => {
     throw new Error(`redirect:${href}`);

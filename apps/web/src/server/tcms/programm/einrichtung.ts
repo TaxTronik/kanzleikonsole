@@ -22,6 +22,7 @@
 import type { TenantContext, TxClient } from '@taxtronik/db';
 import { withTenantContext } from '@taxtronik/db/tenant-context';
 import type { EinrichtungPersonen, EntwurfKontrolle } from '@taxtronik/tcms-contract';
+import { isUuid } from '@/lib/uuid';
 import {
   freigabeEmpfaengerTx,
   kanzleiPersonenFuerMandantTx,
@@ -57,8 +58,6 @@ export const FELD_KONTROLLEN = 'kontrollen';
 /** Feld der Formularfehler für den Empfänger der Zielfreigabe. */
 export const FELD_FREIGABE = 'freigabe';
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 /**
  * Personen der Kontrollzuständigkeiten (Schritt 5) gegen die kanzleikonsole
  * prüfen. Unzulässige IDs werfen `TcmsPersonUnzulaessig` (Feld `kontrollen`);
@@ -79,7 +78,7 @@ export async function pruefeKontrollPersonenTx(
   }
   // Gegenzeichnung: Kontakt dieses Mandanten oder (sonst) Kanzleiperson mit Zugriff.
   if (gegen.size > 0) {
-    const gueltig = [...gegen].filter((id) => UUID.test(id));
+    const gueltig = [...gegen].filter((id) => isUuid(id));
     const alsKontakt = gueltig.length
       ? await tx.clientContact.findMany({
           where: { tenantId: bezug.tenantId, clientId: bezug.mandantId, id: { in: gueltig } },

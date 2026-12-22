@@ -3,11 +3,23 @@
 import { z } from 'zod';
 import { withStaff, ActionError, type ActionResult } from '@/server/actions/staff-action';
 import { audit } from '@/server/actions/audit';
+import { assertFormRevision } from '@/server/actions/form-revision';
+import { emailTemplateState } from '@/server/actions/record-states';
+import { assertTemplateUnusedTx } from '@/server/workflows/template-usage';
+import { SYSTEM_STANDARD } from './system-vorlagen';
 
 const REVALIDATE = '/staff/admin/email-templates';
+const VORLAGE = 'Die Angaben der Vorlage';
 
 const SaveSchema = z.object({
   id: z.string().uuid().nullable(),
+  /** Stand, aus dem die Eingaben stammen (`formRevision`); nur beim Bearbeiten. */
+  expectedRevision: z.string().optional(),
+  /** Nur beim Anlegen: eigene Fassung einer System-Vorlage mit Standardtext. */
+  slug: z
+    .string()
+    .refine((slug) => SYSTEM_STANDARD.some((v) => v.slug === slug), 'Unbekannte System-Vorlage.')
+    .nullish(),
   name: z.string().min(2).max(120),
   category: z.string().max(60).nullable(),
   subject: z.string().min(2).max(200),
@@ -26,8 +38,10 @@ export async function saveEmailTemplateAction(
   return withStaff(
     async (tx, { tenantId, staffId, ctx }) => {
       if (data.id) {
+        await tx.$queryRaw`SELECT id FROM email_template WHERE id = ${data.id}::uuid FOR NO KEY UPDATE`;
         const before = await tx.emailTemplate.findUnique({ where: { id: data.id } });
         if (!before) throw new ActionError('Vorlage nicht gefunden.');
+        assertFormRevision(data.expectedRevision, emailTemplateState(before), VORLAGE);
         await tx.emailTemplate.update({
           where: { id: data.id },
           data: {
@@ -49,6 +63,9 @@ export async function saveEmailTemplateAction(
         // S7: expliziter tenantId-Filter (Defense in Depth + lesbarere Intent).
         const dup = await tx.emailTemplate.findFirst({ where: { tenantId, name: data.name } });
         if (dup) throw new ActionError('Name bereits vergeben.');
+        const slug = data.slug ?? null;
+        if (slug && (await tx.emailTemplate.findFirst({ where: { tenantId, slug } })))
+          throw new ActionError('Für diesen Anlass gibt es bereits eine eigene Vorlage.');
         const last = await tx.emailTemplate.findFirst({
           orderBy: { sortOrder: 'desc' },
           select: { sortOrder: true },
@@ -56,6 +73,7 @@ export async function saveEmailTemplateAction(
         const created = await tx.emailTemplate.create({
           data: {
             tenantId,
+            slug,
             name: data.name,
             category: data.category,
             subject: data.subject,
@@ -69,7 +87,7 @@ export async function saveEmailTemplateAction(
           action: 'email_template.create',
           resourceType: 'email_template',
           resourceId: created.id,
-          after: { name: data.name, subject: data.subject },
+          after: { name: data.name, subject: data.subject, ...(slug ? { slug } : {}) },
         });
       }
     },
@@ -82,10 +100,11 @@ export async function deleteEmailTemplateAction(input: { id: string }): Promise<
   if (!parsed.success) return { ok: false, error: 'Validierungsfehler.' };
 
   return withStaff(
-    async (tx, { ctx }) => {
+    async (tx, { tenantId, ctx }) => {
       const t = await tx.emailTemplate.findUnique({ where: { id: parsed.data.id } });
       if (!t) throw new ActionError('Vorlage nicht gefunden.');
       if (t.slug) throw new ActionError('System-Vorlagen können nicht gelöscht werden.');
+      await assertTemplateUnusedTx(tx, tenantId, 'emailTemplateId', t.id);
       await tx.emailTemplate.delete({ where: { id: parsed.data.id } });
       await audit(tx, ctx, {
         action: 'email_template.delete',

@@ -82,7 +82,8 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
           );
           builder.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => {
             const modules: Record<string, string> = {
-              'next/navigation': 'export const useRouter=()=>globalThis.__router;',
+              'next/navigation':
+                'export const useRouter=()=>globalThis.__router;export const unstable_rethrow=()=>{};export const unstable_isUnrecognizedActionError=()=>false;',
               'next/link': `import React from 'react';
 export default function Link({href,children,scroll,prefetch,...props}){
  return <a {...props} href={href} onClick={event=>event.preventDefault()}>{children}</a>;

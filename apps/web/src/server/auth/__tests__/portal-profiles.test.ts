@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { TxClient } from '@taxtronik/db';
 // Fachkatalog: ACCESS-TENANT-RLS-001, CLIENT-MANDATE-LIFECYCLE-001
 
 const m = vi.hoisted(() => ({
@@ -21,15 +22,15 @@ const tx = {
 import {
   findEligiblePortalProfilesByEmail,
   findPortalProfilesForContact,
-  resolvePortalProfileSwitch,
+  resolvePortalProfileSwitchTx,
 } from '../portal-profiles';
 
 const CONTACT = {
   id: '11111111-1111-4111-8111-111111111111',
   clientId: '22222222-2222-4222-8222-222222222222',
-  fullName: 'Rey Koxha',
-  email: 'rey@example.test',
-  client: { name: 'Rey Koxha' },
+  fullName: 'Anna Muster',
+  email: 'anna@example.test',
+  client: { name: 'Muster GmbH' },
 };
 
 beforeEach(() => {
@@ -45,14 +46,14 @@ describe('Portal-Mehrfachprofile', () => {
   it('sucht ausschließlich im Tenant und nur freigegebene aktive Mandanten', async () => {
     const profiles = await findEligiblePortalProfilesByEmail({
       tenantId: 'tenant-1',
-      email: 'REY@EXAMPLE.TEST',
+      email: 'ANNA@EXAMPLE.TEST',
     });
 
     expect(m.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
           tenantId: 'tenant-1',
-          email: 'rey@example.test',
+          email: 'anna@example.test',
           active: true,
           client: { allowActive: true, anonymizedAt: null, mandateEndedAt: null },
         },
@@ -113,7 +114,7 @@ describe('Portal-Mehrfachprofile', () => {
 
   it('lehnt ein Ziel außerhalb der Profile derselben E-Mail fail-closed ab', async () => {
     await expect(
-      resolvePortalProfileSwitch({
+      resolvePortalProfileSwitchTx(tx as unknown as TxClient, {
         tenantId: 'tenant-1',
         currentContactId: CONTACT.id,
         email: CONTACT.email,

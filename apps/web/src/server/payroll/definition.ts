@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { berlinYmd } from '@/lib/fmt';
-import { validWorkflowCalendarDate } from '@/server/workflows/interaction-policy';
+import { pruefeZahl, type Zahlregel } from '@/lib/betrag';
+import { berlinYmd, fmtIsoDate, isCalendarDay } from '@/lib/fmt';
 export type PayrollField = {
   key: string;
   label: string;
@@ -68,8 +68,65 @@ export const PAYROLL_SCHEMA = {
     ),
   ],
 };
+/**
+ * Deutsche Bezeichnungen der gespeicherten Codes, gemeinsam für Formular,
+ * Oberflächen und Prüf-PDF. Unbekannte Codes älterer Vorlagen bleiben sichtbar.
+ */
+const PAYROLL_LABELS = {
+  option: {
+    ASSIGNED: 'Bereits vergeben',
+    NOT_ASSIGNED: 'Noch nicht vergeben',
+    STATUTORY: 'Gesetzlich',
+    PRIVATE: 'Privat',
+    UNCLEAR: 'Noch zu klären',
+    YES: 'Ja',
+    NO: 'Nein',
+    MONTHLY: 'Monatlich',
+    HOURLY: 'Je Stunde',
+    REGULAR: 'Regulär',
+    MINIJOB: 'Minijob',
+    TRAINING: 'Ausbildung',
+    OTHER: 'Sonstige',
+    UNKNOWN: 'Noch zu prüfen',
+    POSSIBLY_REQUIRED: 'Voraussichtlich erforderlich',
+    NOT_EXPECTED: 'Voraussichtlich nicht erforderlich',
+  },
+  status: {
+    DRAFT: 'In Bearbeitung',
+    SUBMITTED: 'Eingereicht',
+    RETURNED: 'Zur Korrektur zurückgegeben',
+    REVIEWED: 'Geprüft',
+  },
+  task: { SOFORTMELDUNG: 'Sofortmeldung' },
+  taskStatus: {
+    OPEN: 'Offen',
+    NOT_REQUIRED: 'Nicht erforderlich',
+    EVIDENCE_RECORDED: 'Nachweis dokumentiert',
+  },
+  party: {
+    STAFF: 'Kanzlei',
+    EMPLOYER: 'Arbeitgeber',
+    CLIENT_CONTACT: 'Arbeitgeber',
+    EMPLOYEE: 'Arbeitnehmer',
+  },
+  exportKind: { PDF: 'PDF', ZIP: 'ZIP', DATEV_LUG: 'DATEV Lohn und Gehalt' },
+  exportStatus: { PENDING: 'Nicht abgeschlossen', COMPLETE: 'Abgelegt', BLOCKED: 'Gesperrt' },
+} satisfies Record<string, Record<string, string>>;
+export function payrollLabel(group: keyof typeof PAYROLL_LABELS, code: string): string {
+  const labels: Readonly<Record<string, string>> = PAYROLL_LABELS[group];
+  return labels[code] ?? code;
+}
+/** Gespeicherte Antwort in Leseform: Auswahl als Bezeichnung, Datum in deutscher Schreibweise. */
+export function payrollAnswerText(field: PayrollField, answers: Record<string, string>): string {
+  const value = answers[field.key] ?? '';
+  if (field.type === 'select') return payrollLabel('option', value);
+  return field.type === 'date' ? fmtIsoDate(value) : value;
+}
 export const DATEV_GATE_MESSAGE =
   'DATEV Lohn und Gehalt: Mitarbeiterneuanlage gesperrt. Die Feldspezifikation der installierten Version und ein dokumentierter Probeimport fehlen. Es wird keine vermeintlich importfähige ASCII-/CSV-Datei erzeugt.';
+/** Ein eigener offener Upload hält die Abgabe des Beteiligten auf. */
+export const OPEN_UPLOAD_MESSAGE =
+  'Offenen Upload zuerst abschließen. Fehlt die Originaldatei, verwirft ihn die Lohnbearbeitung.';
 export const answerRecord = z.record(z.string(), z.string().max(4000));
 export function validIban(raw: string): boolean {
   const value = raw.replace(/\s/g, '').toUpperCase();
@@ -99,19 +156,18 @@ export function validSvNumber(raw: string): boolean {
   return sum % 10 === Number(value[11]);
 }
 
+/** Zahlenfelder in der Schreibweise des Eingabefelds; gespeichert bleibt der Text. */
+export const PAYROLL_NUMBER: Zahlregel = { art: 'zahl', min: 0.01, max: 99_999_999.99 };
+
 function validatePayrollField(field: PayrollField, value: string, submit: boolean): string[] {
   const errors: string[] = [];
   if (submit && field.required && !value) errors.push(field.label + ': erforderlich.');
-  if (value && field.type === 'date' && !validWorkflowCalendarDate(value))
+  if (value && field.type === 'date' && !isCalendarDay(value))
     errors.push(field.label + ': ungültiger Kalendertag.');
   if (value && field.options && !field.options.includes(value))
     errors.push(field.label + ': ungültige Auswahl.');
-  if (
-    value &&
-    field.type === 'number' &&
-    (!/^\d{1,8}([.,]\d{1,2})?$/.test(value) || Number(value.replace(',', '.')) <= 0)
-  )
-    errors.push(field.label + ': positive Zahl erforderlich.');
+  const zahl = field.type === 'number' ? pruefeZahl(value, PAYROLL_NUMBER) : null;
+  if (zahl && !zahl.ok) errors.push(field.label + ': ' + zahl.fehler);
   return errors;
 }
 
@@ -149,7 +205,7 @@ function validateEmployeeGeneralAnswers(answers: Record<string, string>): string
     errors.push('IBAN: Format oder Prüfziffer stimmen nicht.');
   if (
     answers.birthDate &&
-    validWorkflowCalendarDate(answers.birthDate) &&
+    isCalendarDay(answers.birthDate) &&
     answers.birthDate > berlinYmd(new Date())
   )
     errors.push('Geburtsdatum liegt in der Zukunft.');

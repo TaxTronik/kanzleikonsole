@@ -2,24 +2,61 @@ import { requireStaffPage } from '@/server/auth/staff-page';
 import { withTenantContext } from '@taxtronik/db';
 import { isUuid } from '@/lib/uuid';
 import { berlinYmd } from '@/lib/fmt';
+import { clampListPage, listPageCount, parseListPage } from '@/lib/list-page';
 import { visibleMandateTx } from '@/server/mandate-expansion/service';
 import {
   offboardingSourceTx,
   sensitiveHandoverDocument,
 } from '@/server/mandate-expansion/offboarding';
 import { handoverPreparationHash } from '@/server/mandate-expansion/artifacts';
+import {
+  HANDOVER_MAX_DOCUMENTS,
+  HANDOVER_MAX_TOTAL_MIB,
+  handoverNoticeText,
+} from '@/server/mandate-expansion/handover-scope';
 import { expansionPage, ExpansionNavigation, ClientSelect } from '../common';
-import { ActionForm } from '@/components/mandate-expansion/action-form';
+import { ActionForm } from '@/components/action-form';
 import {
   prepareOffboardingAction,
   finishOffboardingAction,
   archiveOffboardingAction,
 } from '../actions';
+import { DocumentSelection } from './document-selection';
+
+/** Dokumentfassungen je Seite. */
+const SEITE = 50;
+
+/** Angefragte Seite des Bestands und die gespeicherte Auswahl aus dem ganzen Bestand. */
+function dokumentseite(
+  bestand: Awaited<ReturnType<typeof offboardingSourceTx>>['snapshot']['documents'],
+  gespeichert: ReadonlyArray<{ documentVersionId: string | null; sensitiveApproved: boolean }>,
+  angefragt: string | undefined,
+) {
+  const seiten = listPageCount(bestand.length, SEITE);
+  const seite = clampListPage(parseListPage(angefragt), bestand.length, SEITE);
+  const freigabe = new Map(gespeichert.map((d) => [d.documentVersionId, d.sensitiveApproved]));
+  return {
+    seite,
+    seiten,
+    dokumente: bestand
+      .slice((seite - 1) * SEITE, seite * SEITE)
+      .map(({ id: _id, sha256: _sha256, ...d }) => ({
+        ...d,
+        sensibel: sensitiveHandoverDocument(d),
+      })),
+    freigegeben: bestand.flatMap(({ versionId, title, sizeBytes }) => {
+      const sensibelFreigegeben = freigabe.get(versionId);
+      return sensibelFreigegeben === undefined
+        ? []
+        : [{ versionId, title, sizeBytes, sensibelFreigegeben }];
+    }),
+  };
+}
 
 export default async function OffboardingPage({
   searchParams,
 }: {
-  searchParams: Promise<{ clientId?: string }>;
+  searchParams: Promise<{ clientId?: string; seite?: string }>;
 }) {
   await requireStaffPage({ admin: true });
   const { session, ctx } = await expansionPage('mandateOffboarding', true);
@@ -33,6 +70,8 @@ export default async function OffboardingPage({
         source: await offboardingSourceTx(tx, session, clientId),
         runs: await tx.mandateOffboarding.findMany({
           where: { tenantId: session.user.tenantId, clientId },
+          // Enthält den ganzen Bestand und wird hier nicht gebraucht.
+          omit: { sourceSnapshot: true },
           include: { documents: true, artifacts: { orderBy: { createdAt: 'desc' } } },
           orderBy: { createdAt: 'desc' },
           take: 20,
@@ -55,17 +94,14 @@ export default async function OffboardingPage({
         <>
           <section className="card p-5 space-y-3">
             <h2 className="font-semibold">Offene Vorgänge</h2>
-            <ul className="list-disc pl-5">
+            <ul className="list-disc pl-5 max-h-96 overflow-y-auto">
               {data.source.snapshot.deadlines.map((d) => (
                 <li key={d.id}>
                   Steuertermin {d.kind} {d.period}: {d.dueDate.slice(0, 10)} ({d.status})
                 </li>
               ))}
               {data.source.snapshot.notices.map((n) => (
-                <li key={n.id}>
-                  Bescheid {n.kind} {n.period}: Einspruchskontrolle{' '}
-                  {n.appealDeadline?.slice(0, 10) ?? 'Datum noch zu prüfen'} ({n.status})
-                </li>
+                <li key={n.id}>Bescheid {handoverNoticeText(n)}</li>
               ))}
               {data.source.snapshot.requests.map((r) => (
                 <li key={r.id}>
@@ -85,12 +121,14 @@ export default async function OffboardingPage({
           </section>
           {!data.source.client.mandateEndedAt ? (
             <ActionForm
-              key={draft?.sourceHash ?? data.source.hash}
+              // Bleibt beim Blättern gleich: Angaben und Auswahl stehen im Browser.
+              key={draft?.sourceHash ?? clientId}
               action={prepareOffboardingAction}
+              successMessage="Gespeichert."
+              refreshOnSuccess
               className="card p-5 space-y-4"
             >
               <input type="hidden" name="clientId" value={clientId} />
-              <input type="hidden" name="expectedHash" value={data.source.hash} />
               <h2 className="font-semibold">
                 1. Empfänger und einzelne Dokumentfassungen freigeben
               </h2>
@@ -120,58 +158,16 @@ export default async function OffboardingPage({
                 Die Auswahl ist eine eigene Herausgabefreigabe für den benannten Empfänger. Eine
                 Portalfreigabe ersetzt diese Entscheidung nicht. Interne und geschützte Unterlagen
                 erfordern je Fassung eine zusätzliche Bestätigung; Personalunterlagen außerdem
-                PAYROLL_MANAGE. Nur saubere, verfügbare Fassungen sind auswählbar. Höchstens 200
-                Dokumente, zusammen 100 MiB und je Fassung 24 MiB.
+                PAYROLL_MANAGE. Nur saubere, verfügbare Fassungen sind auswählbar. Je Paket
+                höchstens {HANDOVER_MAX_DOCUMENTS} Dokumente, zusammen {HANDOVER_MAX_TOTAL_MIB} MiB
+                und je Fassung 24 MiB. Die Auswahl bleibt beim Blättern erhalten und wird erst mit
+                dem Speichern übernommen.
               </p>
-              <div className="max-h-96 overflow-y-auto space-y-3">
-                {data.source.snapshot.documents.length === 0 ? (
-                  <p>Keine sauberen Dokumentfassungen mit den aktuellen Rechten verfügbar.</p>
-                ) : (
-                  data.source.snapshot.documents.map((d) => {
-                    const approval = draft?.documents.find(
-                      (v) => v.documentVersionId === d.versionId,
-                    );
-                    return (
-                      <fieldset
-                        className="border border-default bg-surface-raised rounded-lg p-3 space-y-2"
-                        key={d.versionId}
-                      >
-                        <legend className="px-1 text-sm font-medium">{d.title}</legend>
-                        <p className="text-xs">
-                          {d.classification}
-                          {d.requiresPayrollAccess ? ' · Personalzugriff erforderlich' : ''} ·{' '}
-                          {Math.ceil(Number(d.sizeBytes) / 1024)} KiB · bestehende Retention{' '}
-                          {d.retentionUntil?.slice(0, 10) ?? 'keine Produktfrist'} · Fassung{' '}
-                          {d.versionId}
-                        </p>
-                        <label className="flex gap-2">
-                          <input
-                            type="checkbox"
-                            name="versionIds"
-                            value={d.versionId}
-                            defaultChecked={Boolean(approval)}
-                          />
-                          <span>Diese Fassung für den oben bestätigten Empfänger freigeben.</span>
-                        </label>
-                        {sensitiveHandoverDocument(d) && (
-                          <label className="flex gap-2 text-sm">
-                            <input
-                              type="checkbox"
-                              name="sensitiveVersionIds"
-                              value={d.versionId}
-                              defaultChecked={approval?.sensitiveApproved ?? false}
-                            />
-                            <span>
-                              Zusätzliche Freigabe: Schutzbedarf und Herausgabe dieser
-                              internen/sensiblen Fassung an diesen Empfänger ausdrücklich geprüft.
-                            </span>
-                          </label>
-                        )}
-                      </fieldset>
-                    );
-                  })
-                )}
-              </div>
+              <DocumentSelection
+                clientId={clientId}
+                quellstand={data.source.hash}
+                {...dokumentseite(data.source.snapshot.documents, draft?.documents ?? [], sp.seite)}
+              />
               <label className="label">
                 Übergabe offener Fristen / Nachfolgeberater / Verantwortlichkeit
                 <textarea
@@ -230,7 +226,13 @@ export default async function OffboardingPage({
                     {run.recipient || 'Noch keine eigene Empfängerfreigabe – erneut vorbereiten.'}
                   </p>
                   <p className="text-xs break-all">Vorbereitungshash: {hash}</p>
-                  <ActionForm action={archiveOffboardingAction}>
+                  <ActionForm
+                    action={archiveOffboardingAction}
+                    errorDisplay="inline"
+                    successMessage="Gespeichert."
+                    refreshOnSuccess
+                    className="space-y-4"
+                  >
                     <input type="hidden" name="id" value={run.id} />
                     <input type="hidden" name="expectedHash" value={hash} />
                     <button className="btn-secondary">
@@ -270,7 +272,14 @@ export default async function OffboardingPage({
           {draft && !data.source.client.mandateEndedAt && (
             <section className="card p-5 space-y-4">
               <h2 className="font-semibold">3. Gesondert abschließen</h2>
-              <ActionForm action={finishOffboardingAction}>
+              {/* key: Die Bestätigung gilt nur für den gespeicherten Prüfstand. */}
+              <ActionForm
+                key={handoverPreparationHash(draft)}
+                action={finishOffboardingAction}
+                successMessage="Gespeichert."
+                refreshOnSuccess
+                className="space-y-4"
+              >
                 <input type="hidden" name="id" value={draft.id} />
                 <input type="hidden" name="expectedHash" value={handoverPreparationHash(draft)} />
                 <label className="flex gap-2">

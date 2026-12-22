@@ -35,11 +35,20 @@ sources:
 code_refs:
   - apps/web/src/server/risk/run-analysis.ts
   - apps/web/src/server/risk/persistence.ts
+  - apps/web/src/server/risk/markings.ts
   - apps/worker/src/jobs/risk-analyse-llm.ts
   - apps/web/src/server/risk/reanalyze.ts
+  - apps/web/src/server/risk/reformat.ts
+  - apps/web/src/server/risk/extract-text.ts
+  - packages/risk-layer/src/marking-data.ts
   - packages/db/src/risk-analysis.ts
   - apps/web/src/server/jobs/risk-analyse-queue.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/actions.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/marking-form.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/_ui.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/subsumtion-document.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/use-format-autosave.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/use-subsumtion-llm.ts
   - apps/web/src/server/documents/delivery-readiness.ts
   - apps/web/src/server/audit/labels.ts
 test_refs:
@@ -48,9 +57,18 @@ test_refs:
   - apps/web/src/server/jobs/__tests__/risk-analyse-queue.test.ts
   - apps/web/src/server/risk/__tests__/norms-core.test.ts
   - apps/web/src/server/risk/__tests__/reanalyze.test.ts
+  - apps/web/src/server/risk/__tests__/engine-nutzer.test.ts
+  - apps/web/src/server/risk/__tests__/reformat-db.test.ts
+  - apps/web/src/server/risk/__tests__/extract-text.test.ts
+  - packages/risk-layer/src/__tests__/marking-data.test.ts
   - packages/db/src/__tests__/risk-archive-consistency.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/import-client-doc.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/llm-status.test.tsx
   - apps/web/src/server/documents/__tests__/delivery-readiness.test.ts
+  - apps/web/src/server/risk/__tests__/markierung-verantwortlich-db.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/bewertungsentwurf.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/document-surface.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/eingabegrenzen.test.tsx
 feature_refs:
   - docs/anwenderdoku/subsumtion-tcms-quantenlos.md
   - docs/assurance/known-limits.md
@@ -147,8 +165,18 @@ Worker `risk-analyse-llm.ts` ergänzt nach Modul- und Verfügbarkeitsprüfung ne
 LLM-/Embedding-Markierungen und protokolliert nur einen erfolgreichen
 Enrichment-Lauf, ohne dessen vollständigen Rohoutput zu speichern.
 
-Der Warteschlangenauftrag der LLM-Anreicherung enthält nur Tenant, Analyse-ID
-und den SHA-256-Hash des Sachverhalts, keinen Sachverhaltstext. Der Worker lädt
+Die Oberfläche fragt den Stand der Anreicherung regelmäßig ab
+(`use-subsumtion-llm.ts`). Bricht eine Abfrage ab, gilt der Lauf weder als
+beendet noch als gescheitert.
+
+Erstanalyse, erneute Analyse und LLM-Anreicherung nennen der Engine die
+auslösende Person, damit deren persönliche Kuratierung des Katalogs in allen
+Läufen gleich wirkt. Alle drei Wege speichern Markierungen über dieselbe
+Feldabbildung (`marking-data.ts`).
+
+Der Warteschlangenauftrag der LLM-Anreicherung enthält nur Tenant, Analyse-ID,
+den SHA-256-Hash des Sachverhalts und die ID der auslösenden Person, keinen
+Sachverhaltstext. Der Worker lädt
 den Text unter dem Analyse-Lock aus der Datenbank und verwendet ihn nur, solange
 der Stand nicht archiviert ist und sein Hash dem Auftrag entspricht. Diese
 Prüfung erfolgt vor dem Modellwarmlauf und erneut unmittelbar danach vor dem
@@ -163,6 +191,17 @@ archivierter oder zwischenzeitlich redigierter Sachverhalt nimmt keine
 verspäteten Markierungen auf; der Worker verwirft solche Ergebnisse ohne
 Erfolgs-Audit. Langes Engine-I/O findet außerhalb der Datenbanktransaktion
 statt.
+
+Bewerten zwei Personen dieselbe Markierung, bleiben Eingaben in verschiedenen
+Feldern beide erhalten: Geschrieben werden nur die Felder, die sich gegenüber dem
+geladenen Stand geändert haben. Haben beide dasselbe Feld geändert, wird das zweite
+Speichern mit dem Feldnamen abgewiesen.
+
+Reine Formatänderungen am Sachverhalt werden gespeichert und auditiert, wenn sich
+das formatierte Dokument inhaltlich vom gespeicherten unterscheidet. Das bloße
+Öffnen einer Subsumtion ändert nichts. Hat inzwischen eine andere Person die
+Formatierung geändert, bleibt deren Stand; das eigene Speichern wird mit dem
+Hinweis abgewiesen, die Seite neu zu laden.
 
 Die Übernahme eines Sachverhalts aus einem vorhandenen Mandanten-Dokument
 liest nur die neueste, nicht gelöschte Fassung, deren Virenscan sauber
@@ -203,7 +242,12 @@ archivierter, redigierter oder nicht mehr zum Auftragshash passender
 Sachverhalte vor dem Engine-Lauf und nach dem Modellwarmlauf, das Verwerfen
 später veralteter Ergebnisse sowie reine Operationen zur Normkuratierung. Die
 Tests der Textübernahme belegen Lesen nur der freigegebenen Fassung, die
-Meldung bei laufendem Scan und die auditierte Abweisung ohne Lesen und Parsen. Die
+Meldung bei laufendem Scan und die auditierte Abweisung ohne Lesen und Parsen.
+`engine-nutzer.test.ts` und die Worker-Tests belegen die übermittelte Person,
+`reformat-db.test.ts` die gespeicherte Formatänderung und die Abweisung auf
+veraltetem Stand, `extract-text.test.ts` die
+unveränderte Übernahme maskierter und ungültiger Zeichenreferenzen sowie die
+Umlaute einer Textdatei in Windows-1252. Die
 PostgreSQL-Nachweise der Archivregel prüfen die zugrunde liegenden Locks.
 Sie belegen ausdrücklich
 weder die fachliche Qualität der Engine noch die Vollständigkeit der Treffer,

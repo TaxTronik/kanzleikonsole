@@ -1,6 +1,6 @@
 // Fachkatalog: BWA-IMPORT-MAPPING-001, BWA-PROJECTION-001.
 import { describe, expect, it } from 'vitest';
-import { computeBwaPlanBasis } from '../plan-basis';
+import { bwaPlanBases, computeBwaPlanBasis } from '../plan-basis';
 
 const datev = [
   { number: 1020, amount: 1000 },
@@ -117,5 +117,37 @@ describe('BWA-Planbasis: vorhandene Achsen statt erfundener Restgrößen', () =>
     );
     expect(incomplete.canApply).toBe(false);
     expect(incomplete.otherIncome).toBeNull();
+  });
+});
+
+// Vollprüfung 2026-12-21 (M25): 250.000 € aus einem Quartal wurden zum Jahresplan
+// mit 250.000 €. Nur volle Jahre sind Planbasis, eine Hochrechnung findet nicht statt.
+describe('Auswahl der Planbasis', () => {
+  const periode = (periodKey: string, from: string, to: string) => ({
+    id: `id-${periodKey}`,
+    periodKey,
+    source: 'DATEV' as const,
+    fromDate: new Date(from),
+    toDate: new Date(to),
+    positions: datev,
+  });
+
+  it('bietet volle Jahre an und nennt die übrigen Zeiträume', () => {
+    const { bases, teilperioden } = bwaPlanBases([
+      periode('2026-01-2026-09', '2026-01-01', '2026-09-30'),
+      periode('2025', '2025-01-01', '2025-12-31'),
+      periode('2024-07-2025-06', '2024-07-01', '2025-06-30'),
+      periode('2026-Q3', '2026-07-01', '2026-09-30'),
+      periode('2026-09', '2026-09-01', '2026-09-30'),
+    ]);
+    expect(bases).toEqual([
+      { id: 'id-2025', label: '2025', ...computeBwaPlanBasis(datev, 'DATEV') },
+      {
+        id: 'id-2024-07-2025-06',
+        label: '2024-07-2025-06',
+        ...computeBwaPlanBasis(datev, 'DATEV'),
+      },
+    ]);
+    expect(teilperioden).toEqual(['2026-01-2026-09', '2026-Q3', '2026-09']);
   });
 });

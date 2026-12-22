@@ -18,7 +18,7 @@ export {
 } from './config';
 export type { RiskLayerConfig } from './config';
 
-export { mapAnalyse, RiskMappingError } from './mapping';
+export { mapAnalyse } from './mapping';
 export type {
   RiskAnalysisResult,
   RiskMarkingInput,

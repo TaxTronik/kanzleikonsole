@@ -36,15 +36,17 @@ vi.mock('@/server/client-assistance/service', () => ({
   assistanceDocumentWhere: vi.fn(),
 }));
 vi.mock('@/components/client-assistance-form', () => ({ ClientAssistanceForm: () => null }));
-vi.mock('@/components/expansion-form', () => ({ ExpansionForm: () => null }));
+vi.mock('@/components/action-form', () => ({ ActionForm: () => null }));
+import { withAssistance } from '@/server/client-assistance/service';
+import { ActionError, ForbiddenError } from '@/server/auth/rbac';
 import { AssistancePage } from '../assistance-page';
 
-async function renderPage() {
+async function renderPage(search: Record<string, string> = {}) {
   const action = async () => ({ ok: true });
   return renderToStaticMarkup(
     await AssistancePage({
       surface: 'staff',
-      search: {},
+      search,
       saveAction: action,
       archiveAction: action,
       reimportAction: action,
@@ -68,6 +70,26 @@ beforeEach(() => {
     },
   };
   fixture.findFirst.mockResolvedValue(null);
+});
+
+describe('Assistenten mit ungültiger Mandantenkennung', () => {
+  it('zeigt wie ohne Kennung die Mandantenauswahl', async () => {
+    fixture.findFirst.mockResolvedValue({ id: 'visible' });
+    const auswahl = await renderPage();
+    expect(auswahl).toContain('name="clientId"');
+    expect(await renderPage({ clientId: 'keine-kennung' })).toBe(auswahl);
+    expect(vi.mocked(withAssistance)).not.toHaveBeenCalled();
+  });
+
+  it('erklärt gesperrte und beendete Mandate statt mit der Fehlerseite abzubrechen', async () => {
+    const clientId = '00000000-0000-4000-8000-000000000001';
+    vi.mocked(withAssistance).mockRejectedValueOnce(new ForbiddenError());
+    await expect(renderPage({ clientId })).rejects.toThrow('NEXT_HTTP_ERROR_FALLBACK;404');
+    vi.mocked(withAssistance).mockRejectedValueOnce(new ActionError('Mandat nicht aktiv.'));
+    expect(await renderPage({ clientId })).toContain('role="alert"');
+    vi.mocked(withAssistance).mockRejectedValueOnce(new Error('Datenbank nicht erreichbar'));
+    await expect(renderPage({ clientId })).rejects.toThrow('Datenbank nicht erreichbar');
+  });
 });
 
 describe('Assistenten ohne zugänglichen Mandanten', () => {

@@ -1,7 +1,8 @@
 import { AssistancePage } from '@/components/client-assistance/assistance-page';
 import { requireModulePage } from '@/server/settings/module-page';
+import { portalPage } from '@/components/portal-page';
 import { saveAction, archiveAction, reimportAction } from './actions';
-export default async function Page({
+async function Page({
   searchParams,
 }: {
   searchParams: Promise<Record<string, string | undefined>>;
@@ -17,3 +18,5 @@ export default async function Page({
     />
   );
 }
+
+export default portalPage(Page);

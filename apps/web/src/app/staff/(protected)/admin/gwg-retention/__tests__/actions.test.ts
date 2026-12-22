@@ -14,7 +14,10 @@ const m = vi.hoisted(() => ({
 
 vi.mock('next/cache', () => ({ revalidatePath: m.revalidatePath }));
 vi.mock('@taxtronik/db', () => ({ withTenantContext: m.withTenantContext }));
-vi.mock('@taxtronik/storage', () => ({ deleteObjectVersion: m.deleteObjectVersion }));
+vi.mock('@taxtronik/storage', () => ({
+  deleteObjectVersion: m.deleteObjectVersion,
+  NULL_VERSION_ID: 'null',
+}));
 vi.mock('@/server/container', () => ({ evidenceService: { record: m.evidenceRecord } }));
 vi.mock('@/server/tcms/durchfuehrung/sperre', async (original) => ({
   ...(await original<Record<string, unknown>>()),
@@ -77,6 +80,7 @@ function makeTx(
               storageBucket: 'gwg',
               storageKey: claimedStorageKey,
               storageVersionId: claimedStorageVersionId,
+              immutable: true,
             },
           ],
           tcmsReferences,
@@ -322,8 +326,20 @@ describe('confirmGwgDeletionAction', () => {
       })
       .mockResolvedValueOnce({
         versions: [
-          { id: 'v1', storageBucket: 'gwg', storageKey: 'tenant/doc/v1', storageVersionId: 's1' },
-          { id: 'v2', storageBucket: 'gwg', storageKey: 'tenant/doc/v2', storageVersionId: 's2' },
+          {
+            id: 'v1',
+            storageBucket: 'gwg',
+            storageKey: 'tenant/doc/v1',
+            storageVersionId: 's1',
+            immutable: true,
+          },
+          {
+            id: 'v2',
+            storageBucket: 'gwg',
+            storageKey: 'tenant/doc/v2',
+            storageVersionId: 's2',
+            immutable: true,
+          },
         ],
         tcmsReferences: [],
       });
@@ -475,18 +491,23 @@ describe('confirmGwgCheckDeletionAction', () => {
       gwgCheck: {
         findFirst: vi.fn().mockResolvedValue({ clientId: 'client-1' }),
       },
-      notification: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
       $executeRaw: vi.fn().mockResolvedValue(0),
-      $queryRaw: vi.fn().mockResolvedValue([
-        {
-          clientId: 'client-1',
-          status: 'REJECTED',
-          retentionStartedAt: '2020-01-01T00:00:00Z',
-          destroyedAt: '2026-01-02T00:00:00Z',
-          beneficialOwners: 1,
-          idDocuments: 2,
-        },
-      ]),
+      $queryRaw: vi
+        .fn()
+        .mockResolvedValueOnce([
+          {
+            clientId: 'client-1',
+            status: 'REJECTED',
+            retentionStartedAt: '2020-01-01T00:00:00Z',
+            destroyedAt: '2026-01-02T00:00:00Z',
+            beneficialOwners: 1,
+            idDocuments: 2,
+          },
+        ])
+        // ACCESS-NOTIFICATION-RECIPIENT-001: Hinweise schließt die DB-Funktion,
+        // weil die auslösende Person fremde Hinweise nicht lesen darf.
+        .mockResolvedValueOnce([{ actorType: 'STAFF' }])
+        .mockResolvedValueOnce([{ resolvedCount: 1 }]),
     };
     m.withTenantContext.mockImplementation(async (_ctx: unknown, fn: (db: unknown) => unknown) =>
       fn(tx),
@@ -500,7 +521,10 @@ describe('confirmGwgCheckDeletionAction', () => {
     });
     expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
     expect(tx.$executeRaw.mock.calls[0]?.[1]).toBe('gwg-check-lifecycle:tenant-1:client-1');
-    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(3);
+    expect((tx.$queryRaw.mock.calls[2]![0] as TemplateStringsArray).join('')).toContain(
+      'app.resolve_staff_notifications(',
+    );
     expect(tx.gwgCheck.findFirst.mock.invocationCallOrder[0]).toBeLessThan(
       tx.$executeRaw.mock.invocationCallOrder[0]!,
     );

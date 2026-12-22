@@ -5,14 +5,14 @@ import { createWorkflowFeedbackTx } from '@taxtronik/db/workflow-feedback';
 import { connection } from '../queues';
 import { prismaOwner } from '../prisma-owner';
 import { withWorkerTenantContext } from '../tenant-context';
-import { log } from '../logger';
+import { TenantRun } from '../tenant-run';
 
 const evidence = new EvidenceService(new LocalTimestampAdapter());
 
 // Fachkatalog: WORKFLOW-LIFECYCLE-001, CLIENT-FEEDBACK-001.
 // The workflow row is the durable completion dispatch; no external delivery occurs.
-// S-01: stays on the owner client: the client_interaction policies admit only
-// STAFF and CLIENT_CONTACT actors, not the SYSTEM context (open decision).
+// S-01: stays on the owner client: the client_interaction write policies admit
+// only STAFF and CLIENT_CONTACT actors; SYSTEM may only read (open decision).
 export async function runWorkflowFeedback(now = new Date()) {
   const candidates = await prismaOwner.workflowInstance.findMany({
     where: {
@@ -26,11 +26,12 @@ export async function runWorkflowFeedback(now = new Date()) {
     take: 100,
   });
   let invited = 0,
-    processed = 0,
-    failed = 0;
+    processed = 0;
+  const run = new TenantRun('workflow-feedback');
   for (const candidate of candidates) {
-    try {
-      const outcome = await withWorkerTenantContext(candidate.tenantId, async (tx) => {
+    const scope = { tenantId: candidate.tenantId, workflowId: candidate.id };
+    const step = await run.step(scope, () =>
+      withWorkerTenantContext(candidate.tenantId, async (tx) => {
         await tx.$queryRaw`SELECT id FROM workflow_instance WHERE id=${candidate.id}::uuid FOR UPDATE`;
         const workflow = await tx.workflowInstance.findFirst({
           where: {
@@ -64,34 +65,33 @@ export async function runWorkflowFeedback(now = new Date()) {
             });
           },
         );
-      });
-      if (outcome) processed += 1;
-      if (outcome === 'INVITED') invited += 1;
-    } catch (error) {
-      failed += 1;
-      // A failed candidate moves behind the rest of the queue, preventing a
-      // persistent poison record from starving all subsequent completions.
-      await prismaOwner.workflowInstance.updateMany({
-        where: {
-          id: candidate.id,
-          tenantId: candidate.tenantId,
-          status: 'COMPLETED',
-          feedbackPendingAt: candidate.feedbackPendingAt,
-          feedbackProcessedAt: null,
-        },
-        data: { feedbackPendingAt: new Date(now.getTime() + 5 * 60_000) },
-      });
-      log.warn(
-        {
-          component: 'workflow-feedback',
-          workflowId: candidate.id,
-          error: error instanceof Error ? error.message : String(error),
-        },
-        'feedback dispatch deferred',
-      );
+      }),
+    );
+    if (step.ok) {
+      if (step.value) processed += 1;
+      if (step.value === 'INVITED') invited += 1;
+      continue;
     }
+    // A failed candidate moves behind the rest of the queue, preventing a
+    // persistent poison record from starving all subsequent completions.
+    await run.step(
+      scope,
+      () =>
+        prismaOwner.workflowInstance.updateMany({
+          where: {
+            id: candidate.id,
+            tenantId: candidate.tenantId,
+            status: 'COMPLETED',
+            feedbackPendingAt: candidate.feedbackPendingAt,
+            feedbackProcessedAt: null,
+          },
+          data: { feedbackPendingAt: new Date(now.getTime() + 5 * 60_000) },
+        }),
+      'Aufschub nicht gespeichert',
+    );
   }
-  return { processed, invited, failed };
+  run.throwIfFailed();
+  return { processed, invited };
 }
 
 export const workflowFeedbackWorker = createWorker<Record<string, never>>(

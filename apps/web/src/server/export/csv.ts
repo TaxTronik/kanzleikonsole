@@ -9,6 +9,7 @@ import { fmtDateTimeSeconds } from '@/lib/fmt';
 export interface CsvColumn<T> {
   key: string;
   label: string;
+  /** Ein Date erscheint mit Uhrzeit; Kalendertage (@db.Date) vorher formatieren. */
   accessor: (row: T) => string | number | null | undefined | Date | bigint;
 }
 

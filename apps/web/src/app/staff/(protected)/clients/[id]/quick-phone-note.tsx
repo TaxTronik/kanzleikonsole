@@ -1,6 +1,6 @@
 ﻿'use client';
 
-import { useActionState, useRef, useState, useId } from 'react';
+import { useState, useId } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Plus, X, Phone } from 'lucide-react';
@@ -9,6 +9,7 @@ import {
   createPhoneNoteAction,
   type ActionResult,
 } from '@/app/staff/(protected)/phone-notes/actions';
+import { useActionForm } from '@/components/action-form';
 
 interface Contact {
   fullName: string;
@@ -39,24 +40,23 @@ export function QuickPhoneNote({
 }) {
   const [open, setOpen] = useState(false);
   const router = useRouter();
-  const formRef = useRef<HTMLFormElement>(null);
   const datalistId = useId();
   const [callerName, setCallerName] = useState('');
   const [callerPhone, setCallerPhone] = useState('');
-  const [state, formAction, isPending] = useActionState<ActionResult | null, FormData>(
-    async (previous, data) => {
-      const result = await createPhoneNoteAction(previous, data);
-      if (result.ok) {
-        formRef.current?.reset();
-        setCallerName('');
-        setCallerPhone('');
-        setOpen(false);
-        router.refresh();
-      }
-      return result;
-    },
-    null,
-  );
+  const {
+    state,
+    pending: isPending,
+    formProps,
+  } = useActionForm<ActionResult>(async (previous, data) => {
+    const result = await createPhoneNoteAction(previous, data);
+    if (result.ok) {
+      setCallerName('');
+      setCallerPhone('');
+      setOpen(false);
+      router.refresh();
+    }
+    return result;
+  });
 
   const fieldErrors = state?.fieldErrors;
   // Eigenes Präfix: Die Cockpit-Seite trägt weitere Formulare mit Betreff/Notiz.
@@ -96,11 +96,7 @@ export function QuickPhoneNote({
       </div>
 
       {open && (
-        <form
-          ref={formRef}
-          action={formAction}
-          className="border-b border-default bg-gray-50/60 px-6 py-4 space-y-3"
-        >
+        <form {...formProps} className="border-b border-default bg-gray-50/60 px-6 py-4 space-y-3">
           <input type="hidden" name="clientId" value={clientId} />
           <FormErrorSummary
             error={state?.error}

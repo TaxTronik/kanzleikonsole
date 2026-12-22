@@ -31,7 +31,8 @@ export function TaxEstimatorCard({
   taxYear,
 }: Props) {
   const [legalForm, setLegalForm] = useState<LegalForm>(defaultLegalForm);
-  const [hebesatz, setHebesatz] = useState('400');
+  // BWA-TAX-ESTIMATE-001: Der Hebesatz ist eine Eingabe; ohne ihn keine Beträge.
+  const [hebesatz, setHebesatz] = useState('');
   const [isFreiberufler, setIsFreiberufler] = useState(false);
   const [show, setShow] = useState(false);
 
@@ -121,9 +122,7 @@ export function TaxEstimatorCard({
                 onChange={(e) => setHebesatz(e.target.value)}
                 disabled={freiberuflich}
               />
-              <p className="text-xs text-muted mt-1">
-                Mit 400 % vorbelegt — den aktuell geltenden Hebesatz der Gemeinde prüfen.
-              </p>
+              <p className="text-xs text-muted mt-1">Aktuell geltender Hebesatz der Gemeinde.</p>
             </div>
           </div>
 

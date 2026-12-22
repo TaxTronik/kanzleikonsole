@@ -86,11 +86,14 @@ describe('shared notification persistence', () => {
     });
   });
 
-  it('delegiert CLIENT_CONTACT-Upserts an den write-only DB-Pfad', async () => {
+  // Fachkatalog: ACCESS-NOTIFICATION-RECIPIENT-001 (DB-Nachweis:
+  // notification-client-scope-rls.test.ts, notification-staff-write-path.test.ts)
+  it.each([
+    ['CLIENT_CONTACT', 'app.upsert_client_contact_notification('],
+    ['STAFF', 'app.upsert_staff_notification('],
+  ])('delegiert %s-Upserts an den write-only DB-Pfad', async (actorType, dbFunction) => {
     const tx = notificationTx();
-    tx.$queryRaw
-      .mockResolvedValueOnce([{ actorType: 'CLIENT_CONTACT' }])
-      .mockResolvedValueOnce([{ upsertClientContactNotification: true }]);
+    tx.$queryRaw.mockResolvedValueOnce([{ actorType }]).mockResolvedValueOnce([{ accepted: true }]);
 
     await upsertNotificationTx(tx, {
       tenantId: 'tenant-id',
@@ -104,6 +107,9 @@ describe('shared notification persistence', () => {
     });
 
     expect(tx.$queryRaw).toHaveBeenCalledTimes(2);
+    const [statement, ...values] = tx.$queryRaw.mock.calls[1]!;
+    expect((statement as TemplateStringsArray).join('?')).toContain(dbFunction);
+    expect(values).toContain('‹Terminanfrage>');
     expect(tx.$executeRaw).not.toHaveBeenCalled();
     expect(tx.notification.findFirst).not.toHaveBeenCalled();
     expect(tx.notification.update).not.toHaveBeenCalled();
@@ -124,6 +130,50 @@ describe('shared notification persistence', () => {
     ).resolves.toBe(2);
 
     expect(tx.$queryRaw).toHaveBeenCalledOnce();
+  });
+
+  it('schließt im Kontext STAFF über die DB-Funktion, nie kanzleiweit', async () => {
+    const tx = notificationTx();
+    tx.$queryRaw
+      .mockResolvedValueOnce([{ actorType: 'STAFF' }])
+      .mockResolvedValueOnce([{ resolvedCount: 3 }]);
+    const resolvedAt = new Date('2026-12-22T09:00:00.000Z');
+
+    await expect(
+      resolveNotificationsTx(tx, {
+        tenantId: 'tenant-id',
+        resources: [{ resourceType: 'request', resourceId: 'request-id' }],
+        hrefs: ['/staff/requests', '/staff/requests'],
+        kinds: ['REQUEST_RESPONDED'],
+        staffIds: ['staff-id'],
+        resolvedAt,
+      }),
+    ).resolves.toBe(3);
+
+    const [statement, ...values] = tx.$queryRaw.mock.calls[1]!;
+    expect((statement as TemplateStringsArray).join('?')).toContain(
+      'app.resolve_staff_notifications(',
+    );
+    expect(values).toEqual([
+      'tenant-id',
+      ['request'],
+      ['request-id'],
+      ['/staff/requests'],
+      ['REQUEST_RESPONDED'],
+      ['staff-id'],
+      resolvedAt,
+    ]);
+    expect(tx.notification.updateMany).not.toHaveBeenCalled();
+
+    tx.$queryRaw.mockResolvedValueOnce([{ actorType: 'STAFF' }]);
+    await anwendungAbgewiesen(
+      resolveNotificationsTx(tx, {
+        tenantId: 'tenant-id',
+        kinds: ['SYSTEM_BACKUP_FAILED'],
+        tenantWide: true,
+      }),
+      'NOTIFICATION_TENANT_WIDE_ACTOR',
+    );
   });
 
   it('resolves all unread notifications for completed resources and legacy hrefs', async () => {
@@ -294,20 +344,23 @@ describe('upsertNotificationsTx / insertNotificationsTx', () => {
     expect(tx.$queryRaw).not.toHaveBeenCalled();
   });
 
-  it('verweigert die gebündelten Pfade im Portal-Kontext', async () => {
-    const tx = notificationTx();
-    tx.$queryRaw.mockResolvedValue([{ actorType: 'CLIENT_CONTACT' }]);
+  it.each(['CLIENT_CONTACT', 'STAFF'])(
+    'verweigert die gebündelten Pfade im Kontext %s',
+    async (actorType) => {
+      const tx = notificationTx();
+      tx.$queryRaw.mockResolvedValue([{ actorType }]);
 
-    await anwendungAbgewiesen(
-      upsertNotificationsTx(tx, [input('staff-a')]),
-      'NOTIFICATION_BATCH_CLIENT_CONTACT',
-    );
-    await anwendungAbgewiesen(
-      insertNotificationsTx(tx, [input('staff-a')]),
-      'NOTIFICATION_BATCH_CLIENT_CONTACT',
-    );
-    expect(tx.notification.createMany).not.toHaveBeenCalled();
-  });
+      await anwendungAbgewiesen(
+        upsertNotificationsTx(tx, [input('staff-a')]),
+        `NOTIFICATION_BATCH_ACTOR: im Kontext ${actorType}`,
+      );
+      await anwendungAbgewiesen(
+        insertNotificationsTx(tx, [input('staff-a')]),
+        `NOTIFICATION_BATCH_ACTOR: im Kontext ${actorType}`,
+      );
+      expect(tx.notification.createMany).not.toHaveBeenCalled();
+    },
+  );
 
   it('insertNotificationsTx legt jede Eingabe sanitisiert an und überspringt Index-Konflikte', async () => {
     const tx = notificationTx();

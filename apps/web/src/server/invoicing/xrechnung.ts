@@ -34,7 +34,7 @@ import {
   type VatGroup,
 } from '@taxone/core';
 import type { SellerInfo } from '@/server/settings/tenant-settings';
-import { computeVatTotals, vatCategory } from '@/server/invoicing/vat';
+import { computeVatTotals, vatCategory, vatGroupReason } from '@/server/invoicing/vat';
 import { fmtDateShort } from '@/lib/fmt';
 
 export interface XRechnungInvoice {
@@ -199,16 +199,15 @@ function positionVat(rate: number, invoice: XRechnungInvoice): EInvoiceVat {
 function vatGroups(invoice: XRechnungInvoice): VatGroup[] {
   return computeVatTotals(invoice.positions).groups.map((group) => {
     const category = vatCategory(group.rate, !!invoice.vatExemptionReason, !!invoice.reverseCharge);
+    const exemptionReason = vatGroupReason(group.rate, invoice);
     return {
       category,
       ratePercent: group.rate,
       netCents: cents(group.net),
       vatCents: cents(group.vat),
       grossCents: cents(group.net) + cents(group.vat),
-      // BT-120 bei Kategorie E; bei AE setzt der Generator den Grund selbst.
-      ...(category === 'E' && invoice.vatExemptionReason
-        ? { exemptionReason: invoice.vatExemptionReason }
-        : {}),
+      // BT-120 bei Kategorie E und AE; die PDF druckt denselben Grund.
+      ...(exemptionReason ? { exemptionReason } : {}),
     };
   });
 }
@@ -270,6 +269,13 @@ function linesData(invoice: XRechnungInvoice): InvoiceData['lines'] {
   });
 }
 
+/** BT-72 ohne Leistungszeitraum: das Rechnungsdatum. Die PDF druckt denselben Tag. */
+export function serviceDate(
+  invoice: Pick<XRechnungInvoice, 'issueDate' | 'servicePeriodEnd'>,
+): Date {
+  return invoice.servicePeriodEnd ?? invoice.issueDate;
+}
+
 /** BT-72: Ende des Leistungszeitraums (mit BG-14), sonst das Rechnungsdatum. */
 function serviceData(
   invoice: XRechnungInvoice,
@@ -277,7 +283,7 @@ function serviceData(
   const { servicePeriodStart: start, servicePeriodEnd: end } = invoice;
   if (start && end)
     return { serviceDate: null, servicePeriod: { start: isoDay(start), end: isoDay(end) } };
-  return { serviceDate: end ? isoDay(end) : null, servicePeriod: null };
+  return { serviceDate: isoDay(serviceDate(invoice)), servicePeriod: null };
 }
 
 /**

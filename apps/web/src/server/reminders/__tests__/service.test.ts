@@ -147,8 +147,9 @@ describe('Benachrichtigung bei Zuweisung', () => {
 
     const empfaenger = notifyMock.mock.calls.map((c) => (c[1] as { staffId: string }).staffId);
     expect(empfaenger.sort()).toEqual([A, B].sort());
-    const erste = notifyMock.mock.calls[0]![1] as { kind: string; href: string };
+    const erste = notifyMock.mock.calls[0]![1] as { kind: string; body: string; href: string };
     expect(erste.kind).toBe('CLIENT_REMINDER_ASSIGNED');
+    expect(erste.body).toMatch(/ · fällig 1\.9\.2026$/);
     expect(erste.href).toBe('/staff/reminders/neu-1');
   });
 
@@ -597,9 +598,10 @@ describe('Rückkanal: Wortmeldung und Nachfassen', () => {
     );
 
     const followups = notifyMock.mock.calls
-      .map((c) => c[1] as { staffId: string; kind: string })
+      .map((c) => c[1] as { staffId: string; kind: string; body: string })
       .filter((m) => m.kind === 'CLIENT_REMINDER_FOLLOWUP');
     expect(followups.map((m) => m.staffId).sort()).toEqual([B, ICH].sort());
+    expect(followups[0]!.body).toMatch(/ · fällig 1\.10\.2026$/);
   });
 
   it('OPEN→RESTRICTED: alte Beteiligte ohne aktuellen Zugriff erhalten keine neue Wortmeldung', async () => {

@@ -17,6 +17,7 @@ import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Prisma } from '@prisma/client';
 
+import { containsIgnoringCase } from '../like-pattern';
 import { PrismaClient } from '../prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '../prisma-adapter';
 import type { TxClient } from '../tenant-context';
@@ -125,8 +126,8 @@ async function bisherigePortalliste(
     ...(filter.status ? { status: filter.status } : {}),
     ...(filter.attention ? { attention: filter.attention } : {}),
     OR: [
-      { subject: { contains: query, mode: 'insensitive' } },
-      { client: { name: { contains: query, mode: 'insensitive' } } },
+      { subject: containsIgnoringCase(query) },
+      { client: { name: containsIgnoringCase(query) } },
     ],
   };
   const rows = await tx.portalInboxThread.findMany({
@@ -453,7 +454,7 @@ describeWithDatabase('Portal-Kandidatensuche: Datenbank', () => {
       '4711',
       'ad-0815',
       'beta muster',
-      // LIKE-Metazeichen wirken wie im Prisma-`contains` (unverändertes Muster).
+      // LIKE-Metazeichen gelten wörtlich (containsIgnoringCase).
       '50%',
       'kunde_1',
       '%',
@@ -485,10 +486,9 @@ describeWithDatabase('Portal-Kandidatensuche: Datenbank', () => {
     }
     await asActor(tenantId, kontakt(contacts.alpha), async (tx) => {
       expect((await candidates(tx, '4711')).ids).toEqual([]);
-      expect((await candidates(tx, 'kunde_1')).ids).toEqual([
-        threads['alphaBindestrich']!,
-        threads['alphaUnterstrich']!,
-      ]);
+      // „_“ gilt wörtlich: „kunde-1“ ist kein Treffer.
+      expect((await candidates(tx, 'kunde_1')).ids).toEqual([threads['alphaUnterstrich']!]);
+      expect((await candidates(tx, 'lohn%abrechnung')).ids).toEqual([]);
     });
   });
 

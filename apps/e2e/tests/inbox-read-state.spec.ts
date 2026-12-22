@@ -36,6 +36,15 @@ globalThis.__renderRead=(lastMessageAt,revision)=>root.render(<Fixture lastMessa
             path: 'action',
             namespace: 'fixture',
           }));
+          // lib/call-action.ts reicht Weiterleitungen über next/navigation weiter.
+          builder.onResolve({ filter: /^next\/navigation$/ }, ({ path }) => ({
+            path,
+            namespace: 'navigation',
+          }));
+          builder.onLoad({ filter: /.*/, namespace: 'navigation' }, () => ({
+            contents:
+              'export const unstable_rethrow=()=>{};export const unstable_isUnrecognizedActionError=()=>false;',
+          }));
           builder.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({
             contents: 'export const markInboxThreadReadAction=form=>globalThis.__read(form);',
             loader: 'ts',

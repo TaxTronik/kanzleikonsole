@@ -4,12 +4,11 @@ import { TcmsUngueltig } from '@taxtronik/tcms-client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
-const modules = vi.hoisted(() => ({ readModules: vi.fn(), readModulesTx: vi.fn() }));
+const modules = vi.hoisted(() => ({ readModulesTx: vi.fn() }));
 vi.mock('@/server/settings/modules', () => modules);
 
 import {
   TcmsInaktivError,
-  assertTcmsAktiv,
   assertTcmsAktivTx,
   tcmsAktivTx,
   tcmsClient,
@@ -18,7 +17,6 @@ import {
 
 const ORIGINAL = process.env;
 const tx = {} as never;
-const ctx = { tenantId: 't', actorId: 's', actorType: 'STAFF' } as const;
 
 function konfiguriert() {
   process.env = {
@@ -91,16 +89,13 @@ describe('Gate: Modul tcms an UND TCMS_DEPLOYMENT aktiv', () => {
       if (konfig) konfiguriert();
       else process.env = { ...ORIGINAL, TCMS_DEPLOYMENT: 'disabled' };
       modules.readModulesTx.mockResolvedValue({ tcms: modulAn });
-      modules.readModules.mockResolvedValue({ tcms: modulAn });
       expect(await tcmsAktivTx(tx, 't'), `${modulAn}/${konfig}`).toBe(erwartet);
       const tx1 = assertTcmsAktivTx(tx, 't');
-      const ctx1 = assertTcmsAktiv(ctx);
       if (erwartet) {
         await expect(tx1).resolves.toBeUndefined();
-        await expect(ctx1).resolves.toBeUndefined();
       } else {
         await expect(tx1).rejects.toBeInstanceOf(TcmsInaktivError);
-        await expect(ctx1).rejects.toThrow('Das Tax-CMS ist nicht aktiv.');
+        await expect(tx1).rejects.toThrow('Das Tax-CMS ist nicht aktiv.');
       }
     }
   });

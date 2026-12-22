@@ -126,6 +126,31 @@ export function compactGridItems<T extends GridGeometry & { id: string }>(
   });
 }
 
+/** Höchste geprüfte Startzeile; darüber wird unten angehängt. */
+const FREE_SLOT_SEARCH_ROWS = 500;
+
+function overlaps(a: GridGeometry, b: GridGeometry): boolean {
+  return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+}
+
+/**
+ * Erste passende freie Position (First-Fit, zeilenweise von oben links) für
+ * ein neues Element. Nutzt Lücken neben vorhandenen Elementen, statt neue
+ * Elemente immer unten links anzuhängen.
+ */
+export function findFreeSlot(
+  existing: readonly GridGeometry[],
+  w: number,
+  h: number,
+): { x: number; y: number } {
+  for (let y = 0; y < FREE_SLOT_SEARCH_ROWS; y++) {
+    for (let x = 0; x <= GRID_COLUMNS - w; x++) {
+      if (!existing.some((item) => overlaps(item, { x, y, w, h }))) return { x, y };
+    }
+  }
+  return { x: 0, y: Math.max(0, ...existing.map((item) => item.y + item.h)) };
+}
+
 export function gridGeometryDescription(widget: GridGeometry): string {
   return `Spalte ${widget.x + 1}, Zeile ${widget.y + 1}, Breite ${widget.w}, Höhe ${widget.h}`;
 }

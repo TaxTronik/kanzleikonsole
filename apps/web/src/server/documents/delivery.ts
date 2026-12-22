@@ -2,16 +2,23 @@ import type { Prisma } from '@prisma/client';
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { withTenantContext, type ActorType, type TxClient } from '@taxtronik/db';
-import { sanitizeFilenameForHeader, streamVerifiedObject } from '@taxtronik/storage';
+import { documentVersionMime } from '@taxtronik/db/document-version-mime';
+import { streamVerifiedObject } from '@taxtronik/storage';
 import { evidenceService } from '@/server/container';
 import { log } from '@/server/logger';
 import { getClientIp } from '@/server/rate-limit';
 import { documentPreviewMetadata, loadDocumentPreview } from '@/server/storage/document-preview';
-import { effectiveDocumentMime, filenameWithExtension } from '@/server/storage/preview-mime';
+import {
+  attachmentDisposition,
+  downloadNameMime,
+  effectiveDocumentMime,
+} from '@/server/storage/preview-mime';
+import { storageFailureResponse } from '@/server/storage/storage-failure';
 import { isDocumentVersionReady } from './delivery-readiness';
 
 export interface DocumentDeliverySource {
   title: string;
+  /** Gespeicherter Typ genau der ausgelieferten Fassung (documentVersionMime). */
   mimeType: string;
   classification: string;
   clientId: string | null;
@@ -106,6 +113,7 @@ export async function loadDocumentDelivery(
             storageBucket: true,
             storageKey: true,
             storageVersionId: true,
+            mimeType: true,
             sha256: true,
             sizeBytes: true,
             scanStatus: true,
@@ -134,7 +142,7 @@ export async function loadDocumentDelivery(
 
     return {
       title: candidate.title,
-      mimeType: candidate.mimeType,
+      mimeType: documentVersionMime(candidate, version),
       classification: candidate.classification,
       clientId: candidate.clientId,
       bucket: version.storageBucket,
@@ -169,24 +177,42 @@ export async function loadDocumentDelivery(
   return document;
 }
 
+/**
+ * Antwort mit den Bytes der gebundenen Fassung. Ist der Speicher gestört, ist das
+ * eine feste 503 (storageFailureResponse); `onStorageFailure: 'throw'` reicht den
+ * Fehler an Aufrufer weiter, die ihn selbst einordnen.
+ */
 export async function documentDownloadResponse(
   document: DocumentDeliverySource,
-  options: { mimeSource: 'validated-document' | 'storage-when-present' },
+  options: {
+    mimeSource: 'validated-document' | 'storage-when-present';
+    onStorageFailure?: 'respond' | 'throw';
+  },
 ): Promise<NextResponse> {
-  // R-05: Größe und SHA-256 der gebundenen Fassung werden beim Streamen geprüft;
-  // eine Abweichung bricht die Antwort ab, statt sie vollständig auszuliefern.
-  const object = await streamVerifiedObject(
-    { bucket: document.bucket, key: document.key, versionId: document.storageVersionId },
-    { sizeBytes: document.sizeBytes, sha256: document.sha256 },
-  );
+  let object: Awaited<ReturnType<typeof streamVerifiedObject>>;
+  try {
+    // R-05: Größe und SHA-256 der gebundenen Fassung werden beim Streamen geprüft;
+    // eine Abweichung bricht die Antwort ab, statt sie vollständig auszuliefern.
+    object = await streamVerifiedObject(
+      { bucket: document.bucket, key: document.key, versionId: document.storageVersionId },
+      { sizeBytes: document.sizeBytes, sha256: document.sha256 },
+    );
+  } catch (error) {
+    if (options.onStorageFailure === 'throw') throw error;
+    return storageFailureResponse(error, {
+      component: 'document-delivery',
+      storageKey: document.key,
+    });
+  }
   const mimeInput =
     options.mimeSource === 'storage-when-present'
       ? { ...document, mimeType: object.contentType ?? document.mimeType }
       : document;
-  const contentType = effectiveDocumentMime(mimeInput);
   const headers: Record<string, string> = {
-    'content-type': contentType,
-    'content-disposition': `attachment; filename="${sanitizeFilenameForHeader(filenameWithExtension(document.title, contentType))}"`,
+    'content-type': effectiveDocumentMime(mimeInput),
+    // Endung aus dem gespeicherten Typ der Fassung, nicht aus dem entschärften
+    // Transporttyp: Der Speicher kennt nur application/octet-stream.
+    'content-disposition': attachmentDisposition(document.title, downloadNameMime(document)),
     'cache-control': 'private, no-store',
   };
   if (object.contentLength !== null) headers['content-length'] = String(object.contentLength);
@@ -202,15 +228,10 @@ export async function documentPreviewResponse(
       const preview = await loadDocumentPreview(document);
       return new NextResponse(preview.body, { status: 200, headers: preview.headers });
     } catch (error) {
-      log.warn(
-        {
-          component: 'document-delivery',
-          errName: error instanceof Error ? error.name : typeof error,
-          err: error instanceof Error ? error.message : String(error),
-        },
-        'document-delivery: Vorschau nicht lesbar',
-      );
-      return NextResponse.json({ error: 'storage_unavailable' }, { status: 502 });
+      return storageFailureResponse(error, {
+        component: 'document-delivery',
+        storageKey: document.key,
+      });
     }
   }
 

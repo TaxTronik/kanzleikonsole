@@ -55,9 +55,9 @@ test('Runner-Image passt in Produktion, Entwicklung und CI exakt zur n8n-Version
   assert.equal(dev['n8n-runner'].image, app['n8n-runner'].image, 'Runner-Digest Entwicklung');
 });
 
-for (const [label, file] of [
-  ['Produktion', APP],
-  ['Entwicklung', DEV],
+for (const [label, file, n8nNetze] of [
+  ['Produktion', APP, ['n8n', 'n8n-runner', 'proxy']],
+  ['Entwicklung', DEV, ['n8n', 'n8n-runner']],
 ]) {
   test(`${label}: Runner gehärtet, nur im internen Netz mit n8n`, () => {
     const doc = load(file);
@@ -71,7 +71,8 @@ for (const [label, file] of [
       .sort();
     assert.deepEqual(members, ['n8n', 'n8n-runner']);
     assert.deepEqual(networkNames(runner), ['n8n-runner']);
-    assert.deepEqual(networkNames(n8n), ['default', 'n8n-runner'], 'n8n behält default');
+    // Bewusst ohne `default`: dort stehen SeaweedFS und Redis (netztrennung-compose.test.mjs).
+    assert.deepEqual(networkNames(n8n), n8nNetze);
 
     assert.equal(runner.read_only, true);
     assert.ok(

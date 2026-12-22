@@ -161,8 +161,12 @@ Das Tax-CMS speichert nur Personen-IDs der kanzleikonsole. Namen kommen
   `portal` je Kontakt); Empfängerlisten markieren Kontakte ohne Portalzugang
   über `components/tcms/empfaenger.ts` (`mitPortalzugang`,
   `empfaengerLabel`, Menge aus `kontakteMitPortalzugangTx`) als gesperrt mit
-  „ohne Portalzugang – kann nicht freigeben“. Mitarbeiterlisten nur mit
-  derselben Zugriffsregel wie `kanzleiPersonenFuerMandantTx`.
+  „ohne Portalzugang – kann nicht freigeben“. Mitarbeiterlisten kommen aus
+  `kanzleiPersonenMitZugriffTx` (`server/tcms/kanzlei-personen.ts`, dieselbe
+  Zugriffsregel wie `kanzleiPersonenFuerMandantTx`), die zuständige
+  Berufsträgerin und die Hauptbearbeitung aus `zustaendigePersonenTx`
+  (ebenda). Bereiche bilden daraus nur ihr Wertformat (`K:`, `KANZLEI:`),
+  keine eigene Abfrage.
 
 ## 5. Eine Aktion schreiben
 
@@ -212,8 +216,10 @@ Ablauf (erzwungen durch `tcmsKanzleiAktion` bzw. `tcmsPortalAktion` in
    Portal-Endpunkte, Lesepfade mit Mandantenliste sind gesperrt.
 4. Fehler → `ActionResult` über `aktionsFehlerAus` (Abschnitt 6) mit
    Protokoll ohne Rohtexte.
-5. Bei Erfolg Revalidierung nur des TCMS-Bereichs
-   (`/staff/clients/<id>/tcms` und `/staff/tcms` bzw. `/portal/tcms`).
+5. Revalidierung nur des TCMS-Bereichs
+   (`/staff/clients/<id>/tcms` und `/staff/tcms` bzw. `/portal/tcms`): nach
+   Erfolg und ebenso, wenn eine mehrstufige Aktion scheitert, nachdem der
+   Dienst schon einen Schreibzugriff angenommen hat (Teilerfolg).
 
 Regeln:
 
@@ -245,11 +251,23 @@ Regeln:
   Formularfeldern zu; nicht zugeordnete Felder ergeben die allgemeine
   Meldung.
 - **Formulare** der Seiten senden über `useTcmsFormular`
-  (`components/tcms/formular.ts`), nie über ein nacktes
+  (`components/tcms/formular.ts`, auf der gemeinsamen Hülle
+  `components/action-form.tsx`), nie über ein nacktes
   `useActionState` mit `<form action>`: React 19 setzt sonst unkontrollierte
-  Felder auch nach einer Ablehnung zurück.
+  Felder auch nach einer Ablehnung zurück. Ein Formular mit vorbelegten
+  Werten trägt einen `key` aus Objekt und Stand, sonst behält es nach dem
+  Wechsel die Eingaben des vorigen Objekts; wo das Speichern denselben Stand
+  neu lädt, zusätzlich `zuruecksetzen: false`.
+- **Texte** liest `parseFormData` bzw. `formText` aus
+  `server/actions/form-data.ts`, nie `formData.get` direkt: Die Übertragung
+  macht aus jedem Zeilenumbruch zwei Zeichen, `maxLength` zählt eines; beide
+  liefern LF. Zu lange Texte sind ein Feldfehler (`freitextFehler`), nie
+  gekürzt.
+- **Teilerfolg.** Eine Aktion mit mehreren schreibenden Aufrufen nennt, was
+  gespeichert ist: `entwurfOhneFolgeschritt` nach dem Speichern, je Datei in
+  `server/tcms/portal/anlagen-anhaengen.ts`.
 - **Keine Wiederholung.** Ein Schreibzugriff ohne verlässliche Antwort
-  (Zeitlimit, Transport, Protokollfehler) meldet „Ausgang offen – bitte neu
+  (Zeitlimit, Transport, 5xx, Protokollfehler) meldet „Ausgang offen – bitte neu
   laden“; der Helfer wiederholt nicht und nimmt keinen Erfolg an. Einzige
   Ausnahme ist die Portal-Meldung mit Idempotenzschlüssel (TCMS s10,
   kk-tcms-s10nach, `server/tcms/portal/meldevorgang.ts`): Sie wiederholt
@@ -259,7 +277,8 @@ Regeln:
   ein offener Ausgang ist dort ein Hinweis (`warnung`), kein Fehler. Den
   Schlüssel erzeugt das Formular je Einhängen im Browser
   (`MeldungFormular`, `useSyncExternalStore` bis zur Hydrierung), nie aus
-  alten Props. Ein neuer Endpunkt mit Idempotenzschlüssel folgt diesem
+  alten Props; bestätigt die Klärung die Meldung dieses Formulars, beginnt es
+  neu (`Meldebereich`). Ein neuer Endpunkt mit Idempotenzschlüssel folgt diesem
   Muster: Schlüssel je Formular, Inhalt nur verschlüsselt und nur bis zur
   Klärung, nur die Annahme klärt eine Wiederholung, nach Ablauf des Fensters
   nie automatisch freigeben; jeder Übergang entscheidet in der Bedingung
@@ -282,8 +301,8 @@ zeigen nie den Text des Dienstes.
 | 409                                          | „Anfrage nicht möglich“ mit Vorgangsnummer            | fester Text nach `konflikt` (TCMS s10), ohne Grund „Wurde zwischenzeitlich geändert – bitte neu laden.“                                            |
 | 400 (mit `felder`)                           | „Anfrage nicht möglich“ mit Vorgangsnummer            | Sammelmeldung, Feldfehler „Bitte prüfen Sie diese Angabe.“ bzw. Zeichenmeldung des Vertrags (Abschnitt 12); ohne zuordenbares Feld eigener Hinweis |
 | unzulässige Person (`TcmsPersonUnzulaessig`) | –                                                     | Feldfehler am Formularfeld, kein Dienstaufruf                                                                                                      |
-| 401, 5xx, offener Breaker                    | „derzeit nicht erreichbar“ mit Vorgangsnummer         | „derzeit nicht erreichbar“                                                                                                                         |
-| Zeitlimit, Transport, Protokollfehler        | „derzeit nicht erreichbar“ mit Vorgangsnummer         | Schreiben: „Ausgang offen – neu laden und prüfen“                                                                                                  |
+| 401, offener Breaker                         | „derzeit nicht erreichbar“ mit Vorgangsnummer         | „derzeit nicht erreichbar“                                                                                                                         |
+| 5xx, Zeitlimit, Transport, Protokollfehler   | „derzeit nicht erreichbar“ mit Vorgangsnummer         | Schreiben: „Ausgang offen – neu laden und prüfen“; vor dem ersten Schreibzugriff „derzeit nicht erreichbar“                                        |
 
 Ein 401 bedeutet einen Fehler zwischen den Diensten (Token, Schlüssel), nicht
 fehlende Rechte der Person; deshalb „nicht erreichbar“ statt „Kein Zugriff“.
@@ -314,7 +333,7 @@ und `konflikt` als Werte der festen Listen, nie `meldung`, `felder` oder der
 | `ergebnis.ts`      | `TcmsAktionsErgebnis` (ActionResult mit `meldung`/`warnung`), `TcmsFormAktion` – ein Typ für alle Bereiche                                                                                                    |
 | `formular.ts`      | `useTcmsFormular`: Absenden in einer Transition, Eingaben bleiben bei Ablehnung stehen, Reset nur nach Erfolg (abschaltbar), keine Doppelübermittlung, optional Gefahrendialog und `nachLesen`                |
 | `zustellung.tsx`   | `ZustellungAnzeige`, `zustellungGescheitert`, `zustellungText`: Zustellstatus der jüngsten Nachricht zu einer Freigabe (Kommunikation, Beschreibung, Risikoakzeptanz), feste Texte je Status, Grund und Zweck |
-| `text.tsx`         | `TcmsText` (`<bdi>`), `TcmsTextListe`, `TcmsTextBlock` (`dir="auto"`), `TCMS_TEXT_ISOLIERT`: richtungsisolierte Anzeige jedes Textes aus dem Dienst (Abschnitt 12)                                            |
+| `text.tsx`         | `TcmsText` (`<bdi>`), `TcmsTextListe`, `TCMS_TEXT_ISOLIERT` (`dir="auto"`): richtungsisolierte Anzeige jedes Textes aus dem Dienst (Abschnitt 12)                                                             |
 
 Bereichsübergreifend genutzte Bausteine in Unterordnern (eine Darstellung je
 Sache für Kanzlei und Portal, Integration Stufe 3):
@@ -322,7 +341,7 @@ Sache für Kanzlei und Portal, Integration Stufe 3):
 | Datei                              | Inhalt                                                                                                                                                                                                                                                                                                                                |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `durchfuehrung/nachweis-liste.tsx` | `NachweisListe`: Nachweise der Durchführung (Kanzlei, mit Abgleich zur Ablage) und Anlagen der Kontrollaufgabe (Portal)                                                                                                                                                                                                               |
-| `durchfuehrung/werte.ts`           | `parseDezimal`, `alsEingabe`, `fmtGroesse`: eine Umwandlung von Beträgen und Größen für beide Flächen                                                                                                                                                                                                                                 |
+| `durchfuehrung/werte.ts`           | `werteZeilen`: die Zeilen der Werte-Tabelle für beide Flächen; Dateigrößen zeigt `fmtBytes` aus `lib/fmt.ts`, Beträge liest und schreibt `lib/betrag.ts` (Eingabefeld `components/ui/betragsfeld.tsx`)                                                                                                                                |
 | `programm/beschreibung.tsx`        | `BeschreibungFassung`, `AbschnittAnsicht`, `BausteinBlock`: Beschreibung lebend (strenges Schema, Namen über `tcmsNamen`) oder eingefroren (tolerantes Schema, eingefrorene Namen), auch die vorgelegte Fassung im Portal; „(Mandant)“ an der Gegenzeichnung nach `gegenzeichnungMandant`, ältere Snapshots ohne das Feld unverändert |
 
 Darstellung: nur Tokens der kanzleikonsole (`text-foreground`,
@@ -372,6 +391,7 @@ mindestens zwei Bereiche sie brauchen.
   | `server/tcms/programm/__tests__/zustaendigkeit-db.test.ts`    | Zuständigkeiten und Freigabe-Empfänger (Bereich A)                                            | `TCMS_SEITE_DB_TEST`     |
   | `server/tcms/bereich-b/__tests__/personen-auswahl-db.test.ts` | Auswahllisten der Zuständigkeiten (Bereich B)                                                 | `TCMS_SEITE_DB_TEST`     |
   | `server/tcms/__tests__/nachweis-verweis-db.test.ts`           | Verknüpfung, Lösch- und Versionssperre der Nachweise und Meldungsanlagen (Bereich C, TCMS s7) | `TCMS_SEITE_DB_TEST`     |
+  | `server/tcms/__tests__/nachweis-freigabe-db.test.ts`          | Freigabe nach verlorener Antwort auf Entfernen bzw. Verwerfen (Bereich C und D)               | `TCMS_SEITE_DB_TEST`     |
   | `server/tcms/__tests__/bereich-d-db.test.ts`                  | Auslieferung, Portal-Anlagen (Nachweis, Meldung), Ansprechpersonen (Bereich D)                | `TCMS_BEREICH_D_DB_TEST` |
   | `server/tcms/__tests__/meldevorgang-db.test.ts`               | Idempotente Portal-Meldung: Wiederholung, Fenster, ungeklärte Anlagen (TCMS s10)              | `TCMS_BEREICH_D_DB_TEST` |
   | `server/tcms/__tests__/meldevorgang-wettlauf-db.test.ts`      | Meldevorgang: Wettläufe und Lease-Besitz, getaktet über Zeilensperren (RT3C-K-01)             | `TCMS_BEREICH_D_DB_TEST` |
@@ -495,10 +515,12 @@ export async function GET(
   veraltete Sitzung 401 `session_stale`; ungültige ID, fremder oder nicht
   zugänglicher Mandant, Modul aus, Dienst nicht konfiguriert oder inaktiv,
   404 des Dienstes: 404 ohne Hinweis auf die Existenz; 403 des Dienstes 403;
-  400/409 des Dienstes 400; Ausfall 503 mit `requestId`.
+  400/409 des Dienstes 400; Ausfall 503 mit `requestId`; Objektspeicher
+  gestört 503 `storage_unavailable`.
   `tcmsRouteAntwort(art)` liefert dieselben Antworten für Bereichs-Helfer.
 - **Bytes nur aus der kanzleikonsole:** Der Verweis des Tax-CMS nennt
-  Dokument-ID und SHA-256; ausgeliefert wird ausschließlich über
+  Dokument-ID und SHA-256; alle Abrufe liefern über `tcmsVerweisAusliefern`
+  (`server/tcms/abruf/auslieferung.ts`) aus, ausschließlich mit
   `loadDocumentDelivery`/`documentDownloadResponse`
   (`server/documents/delivery.ts`) mit den Rechten der kanzleikonsole
   (Mandant, `canAccessClientTx`, gelöscht, Scanstatus, Lohnrechte). Weicht der
@@ -511,7 +533,9 @@ export async function GET(
   (`'EVENT'`, seit TCMS s7, `server/tcms/portal/meldung.ts`). Gebunden wird in
   der Commit-Transaktion der Ablage, also vor dem Dienstaufruf; freigegeben
   nur nach eindeutiger Antwort (Ablehnung, Entfernen bzw. bestätigtes
-  Verwerfen), bei offenem Ausgang bleibt die Sperre. Anlagen einer
+  Verwerfen), bei offenem Ausgang bleibt die Sperre; geht die Antwort auf das
+  Entfernen oder Verwerfen verloren, gibt das nächste Öffnen der Durchführung
+  bzw. der Ereignisse frei (`durchfuehrung/abgleich.ts`). Anlagen einer
   Portal-Meldung tragen seit TCMS s10 den Idempotenzschlüssel
   (`tcms_report_key`); was das Wiederholungsfenster nicht klärt, bleibt
   gebunden und erscheint als ungeklärte Anlage (Arbeitskorb,
@@ -606,9 +630,8 @@ Altbestand tolerant gelesen wird, erscheint jeder Text aus dem Dienst – Titel,
 Namen, Freitexte, Begründungen, Dateinamen, Listen wie Kanäle – nur
 richtungsisoliert über `components/tcms/text.tsx`: inline als `TcmsText`
 (`<bdi>`), Listen als `TcmsTextListe` (jeder Eintrag isoliert, Trenner
-außerhalb), Absätze und Zellen mit `dir="auto"` (`TcmsTextBlock` oder
-`TCMS_TEXT_ISOLIERT` an einem Element, das nur den Text trägt, auch `<option>`
-und `<textarea>`). Zusammengesetzte Zeilen isolieren nur den Teil aus dem
+außerhalb), Absätze und Zellen mit `dir="auto"` (`TCMS_TEXT_ISOLIERT` an einem
+Element, das nur den Text trägt, auch `<option>` und `<textarea>`). Zusammengesetzte Zeilen isolieren nur den Teil aus dem
 Dienst (`F-2026-001 · <bdi>Titel</bdi>`), damit Nummern, Labels und
 Satzzeichen ihre Reihenfolge behalten. Attribute (`title`, `aria-label`)
 bleiben roh. Dateinamen sind doppelt geschützt: Sie kommen aus der eigenen

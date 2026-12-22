@@ -5,7 +5,9 @@ import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { portalBaseUrl } from '@taxtronik/config';
 import { withTenantContext } from '@taxtronik/db';
-import { requestMagicLink } from '@/server/auth/magic-link';
+import type { LoginLinkDelivery } from '@/lib/login-link-delivery';
+import { sendMagicLinkToContact } from '@/server/auth/magic-link';
+import { saveContactTx, type ExistingContact } from '@/server/clients/contacts';
 import { enqueueDirectMailTx, kickMailOutboxDelivery } from '@/server/mail/outbox';
 import { emitN8nEvent } from '@/server/n8n/emit';
 import { generateInviteToken, INVITE_TTL_DAYS } from '@/server/gwg-onboarding/service';
@@ -18,11 +20,10 @@ import { formDefault, parseFormData } from '@/server/actions/form-data';
 import { isGwgProfessionallyReviewed } from '@/server/gwg/professional-review';
 import { startManualGwgCaptureTx } from '@/server/gwg-onboarding/manual-capture';
 import { audit } from '@/server/actions/audit';
-import { log } from '@/server/logger';
 
-export interface WizardResult {
-  ok: boolean;
-  error?: string;
+export interface OnboardingContactResult extends ActionResult {
+  /** Rückfrage: Die E-Mail gehört schon zu diesem Ansprechpartner. */
+  existingContact?: ExistingContact;
 }
 
 /** Wie bisher: Gesamtmeldung aus allen Feldmeldungen, fehlende Felder als null. */
@@ -44,111 +45,51 @@ const WIZARD_CLIENT_ID = z.string().regex(/^[a-f0-9-]{36}$/);
 
 const ContactSchema = z.object({
   clientId: z.string().uuid(),
+  /** Kontakt, dessen Angaben das Formular vorbelegt hat. */
+  prefilledContactId: formDefault('', z.string().uuid().or(z.literal(''))),
+  prefilledRevision: formDefault('', z.string()),
+  /** Bestätigte Rückfrage: dieser vorhandene Ansprechpartner darf geändert werden. */
+  confirmedContactId: formDefault('', z.string().uuid().or(z.literal(''))),
   email: z.string().email().max(255),
-  fullName: z.string().min(2).max(200),
+  fullName: z.string().trim().min(2).max(200),
   phone: formDefault('', z.string().max(50).optional().or(z.literal(''))),
   role: formDefault('', z.string().max(80).optional().or(z.literal(''))),
   sendPortalInvite: formDefault('', z.string().optional()),
 });
 
 export async function onboardingAddContactAction(
-  _previous: ActionResult | null,
+  _previous: OnboardingContactResult | null,
   formData: FormData,
-): Promise<ActionResult> {
+): Promise<OnboardingContactResult> {
   const outcome = await staffAction({
     run: async (g) => {
-      const { tenantId, ctx } = g;
-
       const parsed = parseFormData(ContactSchema, formData, ONBOARDING_FORM);
       if (!parsed.ok) return parsed;
+      const { sendPortalInvite, ...input } = parsed.data;
 
-      const sendInvite =
-        parsed.data.sendPortalInvite === 'on' || parsed.data.sendPortalInvite === '1';
-
-      const result = await withTenantContext(ctx, async (tx) => {
-        const client = await tx.client.findUnique({
-          where: { id: parsed.data.clientId },
-          select: { allowActive: true },
-        });
-        if (!client) throw new ActionError('Mandant nicht gefunden.');
-        await assertClientAccessTx(tx, g.session, parsed.data.clientId);
-
-        const existing = await tx.clientContact.findFirst({
-          where: {
-            tenantId,
-            clientId: parsed.data.clientId,
-            email: parsed.data.email.toLowerCase(),
-          },
-        });
-        if (existing) {
-          await tx.clientContact.update({
-            where: { id: existing.id },
-            data: {
-              fullName: parsed.data.fullName,
-              phone: parsed.data.phone?.trim() || null,
-              role: parsed.data.role?.trim() || null,
-              active: true,
-              // ACCESS-TENANT-RLS-001: A restored account needs a new calendar URL.
-              ...(!existing.active ? { icalTokenVersion: { increment: 1 } } : {}),
-            },
-          });
-          await audit(tx, g, {
-            action: 'client_contact.update',
-            resourceType: 'client_contact',
-            resourceId: existing.id,
-            after: { onboarding: true },
-          });
-          return { id: existing.id, email: existing.email, allowActive: client.allowActive };
-        }
-
-        const c = await tx.clientContact.create({
-          data: {
-            tenantId,
-            clientId: parsed.data.clientId,
-            email: parsed.data.email.toLowerCase(),
-            fullName: parsed.data.fullName,
-            phone: parsed.data.phone?.trim() || null,
-            role: parsed.data.role?.trim() || null,
-          },
-        });
-        await audit(tx, g, {
-          action: 'client_contact.create',
-          resourceType: 'client_contact',
-          resourceId: c.id,
-          after: { email: parsed.data.email, onboarding: true },
-        });
-        return { id: c.id, email: c.email, allowActive: client.allowActive };
+      const result = await withTenantContext(g.ctx, async (tx) => {
+        await assertClientAccessTx(tx, g.session, input.clientId);
+        return saveContactTx(tx, g, input, { onboarding: true });
       });
-      const contactId = result.id;
-      const contactEmail = result.email;
-      const clientAllowsPortal = result.allowActive;
+      if (!result.ok) return result;
 
-      if (sendInvite && clientAllowsPortal) {
-        try {
-          await requestMagicLink({
-            tenantId,
-            email: contactEmail,
-            contactId,
-            awaitDelivery: true,
-          });
-        } catch (error) {
-          // Mailversand-Fehler nicht blockierend — Wizard läuft weiter, Berater kann später nachversenden.
-          // F-05: ins Log mit Kontakt-ID, ohne E-Mail-Adresse.
-          log.warn(
-            {
-              component: 'client-onboarding',
-              contactId,
-              err: error instanceof Error ? error.message : String(error),
-            },
-            'client-onboarding: Portal-Einladung nicht versendet',
-          );
-        }
-      }
-      return { clientId: parsed.data.clientId };
+      // Der Kontakt ist gespeichert: Ein nicht versendeter Link hält den
+      // Assistenten nicht auf, der nächste Schritt nennt aber den Ausgang.
+      const sendInvite = sendPortalInvite === 'on' || sendPortalInvite === '1';
+      const loginLink: LoginLinkDelivery | null = sendInvite
+        ? await sendMagicLinkToContact({
+            tenantId: g.tenantId,
+            contactId: result.id,
+            email: result.email,
+          })
+        : null;
+      return { clientId: input.clientId, loginLink };
     },
   });
   if (!outcome.ok) return outcome;
-  redirect(`/staff/clients/onboarding/${outcome.clientId}?step=gwg`);
+  redirect(
+    `/staff/clients/onboarding/${outcome.clientId}?step=gwg${outcome.loginLink ? `&loginLink=${outcome.loginLink}` : ''}`,
+  );
 }
 
 // ---------------------------------------------------------------------------

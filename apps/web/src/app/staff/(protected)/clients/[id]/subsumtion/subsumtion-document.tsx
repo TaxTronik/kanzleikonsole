@@ -42,7 +42,7 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { docToText, plainRangeToPm, pmPosToPlain, type TextRange } from './doc-text';
 import { baseEditorExtensions } from './editor-extensions';
 import { FormatToolbar } from './editor-toolbar';
-import { useFormatAutosave } from './use-format-autosave';
+import { useFormatAutosave, type SaveFormat, type SaveState } from './use-format-autosave';
 import { buildSegments, segmentStyle } from './marking-style';
 import { type MarkingDTO, FILTER_KEYS, FILTER_LABEL, type FilterKey } from './_ui';
 
@@ -144,7 +144,7 @@ interface Props {
   onTextChange?: (plainText: string) => void;
   // Formatierung automatisch speichern (Review, on-the-fly, debounced). Liefert
   // das Ergebnis für die Speicher-Status-Anzeige zurück.
-  onSaveFormat?: (doc: unknown) => Promise<{ ok: boolean; error?: string }>;
+  onSaveFormat?: SaveFormat;
   /** Kanzleiweiter Startwert für die zusätzliche Leiste direkt an der Auswahl. */
   floatingToolbarDefault?: boolean;
   // Vollbild: Status + Umschalter. Das Layout-Overlay liegt im Workspace (er
@@ -167,6 +167,30 @@ export function smallestCoveringMarking<T extends { start: number; end: number }
     }
   }
   return best;
+}
+
+function FormatSaveHint({ state }: { state: SaveState }) {
+  return (
+    <span className="ml-auto text-xs text-muted inline-flex items-center gap-1">
+      {state === 'saving' ? (
+        <>
+          <Loader2 className="h-3.5 w-3.5 animate-spin" /> Speichert …
+        </>
+      ) : state === 'saved' ? (
+        <>
+          <Check className="h-3.5 w-3.5 text-emerald-600" /> Formatierung gespeichert
+        </>
+      ) : state === 'error' ? (
+        <span className="text-red-600">Speichern fehlgeschlagen — wird erneut versucht</span>
+      ) : state === 'conflict' ? (
+        <span className="text-red-600">
+          Formatierung nicht gespeichert — bitte die Seite neu laden
+        </span>
+      ) : (
+        'Formatierung wird automatisch gespeichert.'
+      )}
+    </span>
+  );
 }
 
 function DocumentEditorSurface({
@@ -396,7 +420,8 @@ export const SubsumtionDocument = forwardRef<SubsumtionDocumentHandle, Props>(
     );
 
     useEffect(() => {
-      editor?.setEditable(canEdit);
+      // Ohne update-Ereignis: Es löste sonst schon beim Öffnen das automatische Speichern aus.
+      editor?.setEditable(canEdit, false);
     }, [editor, canEdit]);
 
     // Zoom auf das Editor-DOM legen: Schriftgröße + CSS-Var --tt-zoom (treibt die
@@ -673,23 +698,7 @@ export const SubsumtionDocument = forwardRef<SubsumtionDocumentHandle, Props>(
                 anlegen; reine Formatierung wird automatisch gespeichert.
               </p>
             ) : (
-              <span className="ml-auto text-xs text-muted inline-flex items-center gap-1">
-                {saveState === 'saving' ? (
-                  <>
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" /> Speichert …
-                  </>
-                ) : saveState === 'saved' ? (
-                  <>
-                    <Check className="h-3.5 w-3.5 text-emerald-600" /> Formatierung gespeichert
-                  </>
-                ) : saveState === 'error' ? (
-                  <span className="text-red-600">
-                    Speichern fehlgeschlagen — wird erneut versucht
-                  </span>
-                ) : (
-                  'Formatierung wird automatisch gespeichert.'
-                )}
-              </span>
+              <FormatSaveHint state={saveState} />
             )}
           </div>
         )}

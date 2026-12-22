@@ -1,3 +1,11 @@
+/** Bis hierhin zählt der Server ungelesene Hinweise für die Glocke. */
+export const UNREAD_COUNT_LIMIT = 100;
+
+/** Anzahl zur Anzeige. Die Zählgrenze bedeutet „mindestens so viele“ und erscheint als „99+“. */
+export function unreadLabel(unread: number, limit: number = UNREAD_COUNT_LIMIT): string {
+  return unread < limit ? String(unread) : `${limit - 1}+`;
+}
+
 export function notificationTimestamp(value: string | null | undefined): number {
   if (!value) return 0;
   const parsed = Date.parse(value);
@@ -6,7 +14,8 @@ export function notificationTimestamp(value: string | null | undefined): number 
 
 const CURRENT_PAGE_COMPLETION_KINDS = new Set(['SYSTEM_AUDIT_OK']);
 
-function normalizedInternalPath(value: string | null | undefined): string | null {
+/** Pfad ohne Query und Schrägstrich am Ende; null bei fremden oder fehlenden Zielen. */
+export function normalizedInternalPath(value: string | null | undefined): string | null {
   if (!value?.startsWith('/') || value.startsWith('//')) return null;
   const path = value.split(/[?#]/, 1)[0]!.replace(/\/+$/, '');
   return path || '/';

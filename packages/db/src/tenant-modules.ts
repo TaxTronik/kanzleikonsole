@@ -95,6 +95,26 @@ export interface TenantModuleSettingReader {
   };
 }
 
+/**
+ * Module, die kein Schalter, sondern ein Betriebsmodus steuert. Abgeschaltet
+ * sind sie nur mit dem Modus `OFF`; ohne Eintrag gilt die Vorgabe der Web-App
+ * (apps/web/src/server/settings/modules.ts), die beide einschaltet.
+ */
+const MODE_MODULE_SETTING = { poa: 'poaMode', invoices: 'invoiceMode' } as const;
+
+export type ModeTenantModuleKey = keyof typeof MODE_MODULE_SETTING;
+
+/** Ist ein über seinen Modus geschaltetes Modul der Kanzlei eingeschaltet? */
+export async function isModeTenantModuleEnabled(
+  db: TenantModuleSettingReader,
+  tenantId: string,
+  module: ModeTenantModuleKey,
+): Promise<boolean> {
+  const value = await readTenantSettingValue(db, tenantId, 'modules');
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return true;
+  return (value as Record<string, unknown>)[MODE_MODULE_SETTING[module]] !== 'OFF';
+}
+
 /** Gemeinsamer Read-Pfad für Web und Worker (tenant_setting.modules). */
 export async function readBooleanTenantModules(
   db: TenantModuleSettingReader,

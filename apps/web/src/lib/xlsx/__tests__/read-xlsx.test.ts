@@ -17,13 +17,15 @@ const WORKBOOK_RELS = `<?xml version="1.0" encoding="UTF-8"?>
   <Relationship Id="rId2" Target="worksheets/sheet2.xml"/>
 </Relationships>`;
 
-function workbookXml(...names: string[]): string {
+function workbookXml(names: string[], workbookPr = '', workbookExt = ''): string {
   const sheets = names
     .map((name, i) => `<sheet name="${name}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`)
     .join('');
   return `<?xml version="1.0" encoding="UTF-8"?>
 <workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  ${workbookPr}
   <sheets>${sheets}</sheets>
+  ${workbookExt}
 </workbook>`;
 }
 
@@ -36,13 +38,15 @@ interface BuildOptions {
   sheets: string[];
   sharedStrings?: string;
   styles?: string;
+  workbookPr?: string;
+  workbookExt?: string;
   omitRels?: boolean;
 }
 
 function buildXlsx(options: BuildOptions): Uint8Array {
   const names = options.sheets.map((_, i) => `Tabelle${i + 1}`);
   const files: Record<string, Uint8Array> = {
-    'xl/workbook.xml': strToU8(workbookXml(...names)),
+    'xl/workbook.xml': strToU8(workbookXml(names, options.workbookPr, options.workbookExt)),
   };
   if (!options.omitRels) files['xl/_rels/workbook.xml.rels'] = strToU8(WORKBOOK_RELS);
   options.sheets.forEach((xml, i) => {
@@ -227,6 +231,115 @@ describe('readXlsx', () => {
     expect(d).toBe(45658);
   });
 
+  it.each([
+    ['date1904="1"', '2026-01-01T00:00:00.000Z'],
+    ['date1904="true"', '2026-01-01T00:00:00.000Z'],
+    ['date1904="0"', '2021-12-31T00:00:00.000Z'],
+    ['date1904="false"', '2021-12-31T00:00:00.000Z'],
+    ['', '2021-12-31T00:00:00.000Z'],
+  ])('BWA-IMPORT-MAPPING-001: liest das Datumssystem der Mappe (%s)', (attribute, expected) => {
+    const data = buildXlsx({
+      workbookPr: `<workbookPr ${attribute} defaultThemeVersion="124226"/>`,
+      styles: `<styleSheet><cellXfs><xf numFmtId="0"/><xf numFmtId="14"/></cellXfs></styleSheet>`,
+      sheets: [
+        sheetXml(
+          `<row r="1"><c r="A1" s="1"><v>44561</v></c><c r="B1" s="0"><v>44561</v></c></row>`,
+        ),
+      ],
+    });
+
+    const [date, number] = readXlsx(data)[0]!.rows[0]!;
+    expect(date).toEqual(new Date(expected));
+    // Nur Datumszellen haengen am Datumssystem.
+    expect(number).toBe(44561);
+  });
+
+  // Excel ab 2013 schreibt ans Ende der Mappe ein zweites, gleichnamiges Element.
+  it('BWA-IMPORT-MAPPING-001: behält das Datumssystem trotz x15:workbookPr', () => {
+    const data = buildXlsx({
+      workbookPr: '<workbookPr date1904="1" defaultThemeVersion="166925"/>',
+      workbookExt:
+        '<extLst><ext uri="{140A7094-0E35-4892-8432-C4D2E57EDEB5}"><x15:workbookPr chartTrackingRefBase="1"/></ext></extLst>',
+      styles: `<styleSheet><cellXfs><xf numFmtId="14"/></cellXfs></styleSheet>`,
+      sheets: [sheetXml(`<row r="1"><c r="A1" s="0"><v>44561</v></c></row>`)],
+    });
+
+    expect(readXlsx(data)[0]!.rows[0]).toEqual([new Date('2026-01-01T00:00:00.000Z')]);
+  });
+
+  it('beginnt im Datumssystem 1904 mit dem 1. Januar 1904 als Tag null', () => {
+    const data = buildXlsx({
+      workbookPr: '<workbookPr date1904="1"/>',
+      styles: `<styleSheet><cellXfs><xf numFmtId="14"/></cellXfs></styleSheet>`,
+      sheets: [
+        sheetXml(
+          `<row r="1"><c r="A1" s="0"><v>0</v></c><c r="B1" s="0"><v>59</v></c><c r="C1" s="0"><v>60.5</v></c></row>`,
+        ),
+      ],
+    });
+
+    expect(readXlsx(data)[0]!.rows[0]).toEqual([
+      new Date('1904-01-01T00:00:00.000Z'),
+      new Date('1904-02-29T00:00:00.000Z'),
+      new Date('1904-03-01T12:00:00.000Z'),
+    ]);
+  });
+
+  it.each([
+    // Buchhaltungsformate: `_X` laesst die Breite von X frei, `*X` fuellt mit X auf.
+    ['_-* #,##0.00\\ _D_M_-;\\-* #,##0.00\\ _D_M_-;_-* &quot;-&quot;??\\ _D_M_-;_-@_-', 1500.5],
+    ['#,##0.00_h', 1500.5],
+    ['*y#,##0.00', 1500.5],
+    ['_-* #,##0.00\\ [$€-407]_-', 1500.5],
+    ['_d dd/mm/yyyy', new Date('1904-02-08T12:00:00.000Z')],
+    ['* yyyy', new Date('1904-02-08T12:00:00.000Z')],
+  ])('BWA-IMPORT-MAPPING-001: unterscheidet Betrag und Datum im Format %s', (code, expected) => {
+    const data = buildXlsx({
+      styles: `<styleSheet>
+        <numFmts><numFmt numFmtId="164" formatCode="${code}"/></numFmts>
+        <cellXfs><xf numFmtId="164"/></cellXfs>
+      </styleSheet>`,
+      sheets: [sheetXml(`<row r="1"><c r="A1" s="0"><v>1500.5</v></c></row>`)],
+    });
+
+    expect(readXlsx(data)[0]!.rows).toEqual([[expected]]);
+  });
+
+  // Reine Uhrzeiten und Dauern (Stundenzettel) tragen kein Datum; als Datum gelesen
+  // erschien 08:00 als „31.12.99, 08:00“ und 40:30 Stunden als „31.12.99, 16:30“.
+  it.each(['', '<workbookPr date1904="1"/>'])(
+    'liest Uhrzeiten und Dauern ohne Datum (%s)',
+    (workbookPr) => {
+      const codes = ['[h]:mm', '[hh]:mm:ss;@', '[h]', 'h:mm;@', '[$-407]h:mm:ss', 'dd.mm.yy h:mm'];
+      const data = buildXlsx({
+        workbookPr,
+        styles: `<styleSheet>
+          <numFmts>${codes.map((code, index) => `<numFmt numFmtId="${164 + index}" formatCode="${code}"/>`).join('')}</numFmts>
+          <cellXfs>${[164, 165, 166, 167, 168, 169, 20, 46].map((id) => `<xf numFmtId="${id}"/>`).join('')}</cellXfs>
+        </styleSheet>`,
+        sheets: [
+          sheetXml(
+            `<row r="1"><c r="A1" s="0"><v>1.6875</v></c><c r="B1" s="1"><v>1.6875</v></c><c r="C1" s="2"><v>1.6875</v></c><c r="D1" s="3"><v>0.33333333333333331</v></c><c r="E1" s="4"><v>45000.750011574077</v></c><c r="F1" s="0"><v>-6.25E-2</v></c><c r="G1" s="6"><v>0</v></c><c r="H1" s="7"><v>1.6875</v></c></row>
+             <row r="2"><c r="A2" s="5"><v>45000.75</v></c></row>`,
+          ),
+        ],
+      });
+
+      const [first, second] = readXlsx(data)[0]!.rows;
+      expect(first).toEqual([
+        '40:30',
+        '40:30:00',
+        '40:30',
+        '08:00',
+        '18:00:01',
+        '-01:30',
+        '00:00',
+        '40:30:00',
+      ]);
+      expect(second![0]).toBeInstanceOf(Date);
+    },
+  );
+
   it('ignoriert numFmt ausserhalb von numFmts (bedingte Formatierung)', () => {
     // `dxfs` traegt die Formate der bedingten Formatierung. Deren numFmtId
     // adressiert NICHT die globale Formattabelle. Ohne Scope-Pruefung wuerde
@@ -274,7 +387,7 @@ describe('readXlsx', () => {
 
   it('BWA-IMPORT-MAPPING-001: ordnet Blattnamen den Relationship-Zielen statt Dateinummern zu', () => {
     const data = zipSync({
-      'xl/workbook.xml': strToU8(workbookXml('Umsatz', 'Vorjahr')),
+      'xl/workbook.xml': strToU8(workbookXml(['Umsatz', 'Vorjahr'])),
       'xl/_rels/workbook.xml.rels': strToU8(`<Relationships>
         <Relationship Id="rId1" Target="worksheets/sheet2.xml"/>
         <Relationship Id="rId2" Target="worksheets/sheet1.xml"/>
@@ -292,7 +405,7 @@ describe('readXlsx', () => {
     'liest das tatsächlich verknüpfte Blatt unter %s',
     (target) => {
       const data = zipSync({
-        'xl/workbook.xml': strToU8(workbookXml('Export')),
+        'xl/workbook.xml': strToU8(workbookXml(['Export'])),
         'xl/_rels/workbook.xml.rels': strToU8(
           `<Relationships><Relationship Id="rId1" Target="${target}"/></Relationships>`,
         ),
@@ -330,7 +443,7 @@ describe('readXlsx', () => {
     // Eingebettete Medien und OLE-Objekte machen in echten Mappen den Loewen-
     // anteil aus und werden von diesem Reader nie gelesen.
     const files: Record<string, Uint8Array> = {
-      'xl/workbook.xml': strToU8(workbookXml('Tabelle1')),
+      'xl/workbook.xml': strToU8(workbookXml(['Tabelle1'])),
       'xl/_rels/workbook.xml.rels': strToU8(WORKBOOK_RELS),
       'xl/worksheets/sheet1.xml': strToU8(sheetXml(`<row r="1"><c r="A1"><v>7</v></c></row>`)),
       'xl/media/image1.bin': new Uint8Array(2 * 1024 * 1024),
@@ -344,7 +457,7 @@ describe('readXlsx', () => {
     // greifen, BEVOR fflate den Zielpuffer in deklarierter Groesse allokiert.
     const huge = new Uint8Array(65 * 1024 * 1024); // Nullen, komprimiert winzig
     const data = zipSync({
-      'xl/workbook.xml': strToU8(workbookXml('Tabelle1')),
+      'xl/workbook.xml': strToU8(workbookXml(['Tabelle1'])),
       'xl/_rels/workbook.xml.rels': strToU8(WORKBOOK_RELS),
       'xl/worksheets/sheet1.xml': huge,
     });

@@ -39,12 +39,7 @@ export async function startTimerAction(
         await assertClientInTenant(tx, parsed.data.clientId);
         await assertClientAccessTx(tx, session, parsed.data.clientId);
       }
-      // Wenn ein Timer läuft → erst stoppen
-      const running = await tx.timeEntry.findFirst({
-        where: { staffId, endedAt: null },
-        select: { clientId: true },
-      });
-      if (running?.clientId) await assertClientAccessTx(tx, session, running.clientId);
+      // Wenn ein Timer läuft → erst stoppen (ohne Mandantenprüfung, siehe stopTimerAction).
       await tx.timeEntry.updateMany({
         where: { staffId, endedAt: null },
         data: { endedAt: new Date() },
@@ -67,22 +62,32 @@ export async function startTimerAction(
         after: { description: parsed.data.description, clientId: parsed.data.clientId || null },
       });
     },
-    { revalidate: '/staff/time' },
+    {
+      revalidate: '/staff/time',
+      // time_entry_one_running_per_staff: ein gleichzeitiger Start (Doppelklick,
+      // zweiter Tab) war schneller.
+      uniqueError: 'Es läuft bereits ein Timer. Bitte die Seite neu laden.',
+    },
   );
 }
 
+/**
+ * Beendet den eigenen laufenden Eintrag und schreibt nur dessen Endzeit. Das
+ * verlangt bewusst keinen Mandantenzugriff (ACCESS-CLIENT-MODE-001): Entfällt er
+ * während des Laufs, liefe der Eintrag sonst unbegrenzt weiter und verhinderte
+ * jeden neuen Timer.
+ */
 export async function stopTimerAction(
   _prev: ActionResult | null,
   _formData: FormData,
 ): Promise<ActionResult> {
   return withTimeTrackingStaff(
-    async (tx, { staffId, session, ctx }) => {
+    async (tx, { staffId, ctx }) => {
       const running = await tx.timeEntry.findFirst({
         where: { staffId, endedAt: null },
       });
       // Bereits gestoppt (z. B. in einem anderen Tab): Zielzustand erreicht.
       if (!running) return;
-      if (running.clientId) await assertClientAccessTx(tx, session, running.clientId);
       const updated = await tx.timeEntry.update({
         where: { id: running.id },
         data: { endedAt: new Date() },

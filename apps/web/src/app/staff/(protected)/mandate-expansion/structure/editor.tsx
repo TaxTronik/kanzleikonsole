@@ -2,10 +2,12 @@
 import { useState, useRef } from 'react';
 import type { StructureInput } from '@/server/mandate-expansion/model';
 import { ClientCombobox, type ClientComboboxValue } from '@/components/ui/client-combobox';
-import { ActionForm } from '@/components/mandate-expansion/action-form';
+import { ActionForm } from '@/components/action-form';
+import { useSavedMessage, withSavedMessage } from '@/components/saved-message';
 import { saveStructureAction } from '../actions';
 export default function StructureEditor({ initial }: { initial: StructureInput }) {
   const [data, setData] = useState(initial);
+  const [savedMessage, setSavedMessage] = useSavedMessage();
   // Serversuche (sichtbar, nicht anonymisiert) statt der ersten 1.000 Mandanten.
   const [linked, setLinked] = useState<ClientComboboxValue | null>(null);
   const dragging = useRef<string | null>(null);
@@ -37,7 +39,14 @@ export default function StructureEditor({ initial }: { initial: StructureInput }
     }));
   };
   return (
-    <ActionForm action={saveStructureAction} className="card p-5 space-y-6">
+    <ActionForm
+      action={withSavedMessage(saveStructureAction, setSavedMessage, () => 'Gespeichert.')}
+      afterSuccess="keep"
+      onSend={() => setSavedMessage(null)}
+      refreshOnSuccess
+      submitLabel="Neue Version speichern"
+      className="card p-5 space-y-6"
+    >
       <input type="hidden" name="structure" value={JSON.stringify(data)} />
       <p className="text-sm text-muted">
         Manuell dokumentierte direkte Beziehungen. Keine automatische Personenidentität, indirekte
@@ -364,9 +373,9 @@ export default function StructureEditor({ initial }: { initial: StructureInput }
           onChange={(e) => setData((d) => ({ ...d, note: e.target.value }))}
         />
       </label>
-      <button className="btn-primary" type="submit">
-        Neue Version speichern
-      </button>
+      <p role="status" className="text-sm text-green-700 dark:text-green-400">
+        {savedMessage}
+      </p>
     </ActionForm>
   );
 }

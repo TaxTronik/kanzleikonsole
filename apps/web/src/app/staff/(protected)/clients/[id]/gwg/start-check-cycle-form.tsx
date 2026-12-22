@@ -1,11 +1,13 @@
 'use client';
 
-import { useActionState, useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { RefreshCw, ShieldCheck } from 'lucide-react';
 import { startNewCheckCycleAction, type ActionResult } from './actions';
 import { sendInviteAction } from './invite-actions';
-import { confirmFormSubmission } from '@/components/ui/modal';
+import { callAction } from '@/lib/call-action';
+import { confirmDialog } from '@/components/ui/modal';
+import { useActionForm } from '@/components/action-form';
 
 type TerminalStatus = 'VERIFIED' | 'REJECTED' | 'EXPIRED';
 
@@ -20,47 +22,46 @@ export function StartCheckCycleForm({
   status: TerminalStatus | null;
   contacts?: Array<{ fullName: string; email: string }>;
 }) {
+  const router = useRouter();
   const [sendInvite, setSendInvite] = useState(false);
   const [contactIndex, setContactIndex] = useState(0);
   const action = useCallback(async (_previous: CycleResult | null, formData: FormData) => {
     const cycle = await startNewCheckCycleAction(null, formData);
     if (!cycle.ok || formData.get('sendInvite') !== 'on') return cycle;
 
-    const invite = await sendInviteAction({
-      clientId: String(formData.get('clientId') ?? ''),
-      inviteName: String(formData.get('inviteName') ?? ''),
-      inviteEmail: String(formData.get('inviteEmail') ?? ''),
-      gwgCheckId: cycle.checkId,
-    });
+    // Der Zyklus besteht ab hier: Auch ein Abbruch beim Versand ist nur ein Hinweis.
+    const invite = await callAction(() =>
+      sendInviteAction({
+        clientId: String(formData.get('clientId') ?? ''),
+        inviteName: String(formData.get('inviteName') ?? ''),
+        inviteEmail: String(formData.get('inviteEmail') ?? ''),
+        gwgCheckId: cycle.checkId,
+      }),
+    );
     return invite.ok
       ? { ...cycle, inviteLink: invite.link }
       : {
           ...cycle,
-          warning:
-            invite.error ??
-            'Der Prüfzyklus wurde gestartet, die Einladung konnte jedoch nicht versendet werden.',
+          warning: `Der Prüfzyklus wurde gestartet. Zur Einladung: ${invite.error ?? 'Der Versand ist fehlgeschlagen.'}`,
         };
   }, []);
-  const [state, formAction, isPending] = useActionState<CycleResult | null, FormData>(action, null);
-  const router = useRouter();
-
-  // Refresh außerhalb der Form-Transition: die Action revalidiert die aktuelle
-  // GwG-Route bewusst nicht mehr (In-POST-Re-Render ließ die Transition bis
-  // zum nächsten Klick hängen) — der neue Prüfzyklus kommt über diesen
-  // Refresh in die Seite.
-  useEffect(() => {
-    if (state?.ok) router.refresh();
-  }, [router, state]);
-
-  function confirmReverification(event: FormEvent<HTMLFormElement>) {
-    if (status === 'VERIFIED') {
-      confirmFormSubmission(
-        event,
+  const {
+    state,
+    pending: isPending,
+    formProps,
+  } = useActionForm<CycleResult>(action, {
+    beforeSubmit: () =>
+      status !== 'VERIFIED' ||
+      confirmDialog(
         'Änderungsprüfung wirklich starten? Der bisher verifizierte Snapshot bleibt als Pflichtaufzeichnung erhalten. Der Mandant wird bis zur erneuten Berufsträger-Freigabe deaktiviert.',
         { title: 'Änderungsprüfung starten', confirmLabel: 'Prüfung starten' },
-      );
-    }
-  }
+      ),
+    // Refresh außerhalb der Form-Transition: die Action revalidiert die aktuelle
+    // GwG-Route bewusst nicht mehr (In-POST-Re-Render ließ die Transition bis
+    // zum nächsten Klick hängen) — der neue Prüfzyklus kommt über diesen
+    // Refresh in die Seite.
+    onSuccess: () => router.refresh(),
+  });
 
   const label =
     status === null
@@ -74,7 +75,7 @@ export function StartCheckCycleForm({
 
   return (
     <div>
-      <form action={formAction} onSubmit={confirmReverification} className="space-y-4">
+      <form {...formProps} className="space-y-4">
         <input type="hidden" name="clientId" value={clientId} />
         {checkId && <input type="hidden" name="expectedLatestCheckId" value={checkId} />}
         {status === 'VERIFIED' && (

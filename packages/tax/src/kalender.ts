@@ -117,6 +117,17 @@ export function berlinTodayUtcMidnight(now: Date = new Date()): Date {
   return berlinCalendarDate(now);
 }
 
+const berlinDisplayFormatter = new Intl.DateTimeFormat('de-DE', { timeZone: 'Europe/Berlin' });
+
+/**
+ * Berliner Kalendertag in deutscher Schreibweise (`20.6.2026`), gleich wie
+ * `fmtDateShort` der Web-App. Gilt auch für `@db.Date`-Werte (UTC-Mitternacht):
+ * Ohne feste Zone zeigte ein Host mit negativem Offset den Vortag.
+ */
+export function formatBerlinDate(date: Date): string {
+  return berlinDisplayFormatter.format(date);
+}
+
 function berlinUtcOffsetMs(instant: Date): number {
   const parts = Object.fromEntries(
     berlinWallClockFormatter.formatToParts(instant).map((part) => [part.type, part.value]),

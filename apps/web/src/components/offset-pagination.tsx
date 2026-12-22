@@ -5,6 +5,7 @@
 
 import Link from 'next/link';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { clampListPage, listPageCount } from '@/lib/list-page';
 
 interface Props {
   basePath: string;
@@ -24,8 +25,8 @@ export function OffsetPagination({
   totalCount,
   pageParam = 'page',
 }: Props) {
-  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
-  const safe = Math.min(Math.max(1, page), totalPages);
+  const totalPages = listPageCount(totalCount, pageSize);
+  const safe = clampListPage(page, totalCount, pageSize);
   const hasPrev = safe > 1;
   const hasNext = safe < totalPages;
 

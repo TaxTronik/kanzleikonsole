@@ -17,6 +17,13 @@
 /** Trennzeichen zwischen zwei freigegebenen Stellen. */
 export const AUSLASSUNG = '\n[…]\n';
 
+/**
+ * Ersatztitel einer vertraulichen Analyse. Der echte Titel ist selbst Inhalt
+ * und bleibt der vollen Stufe vorbehalten; alles, was andere mit
+ * Mandantenzugriff lesen können (Liste, Zeitleiste, Wiedervorlagen), nennt ihn.
+ */
+export const VERTRAULICHER_TITEL = 'Vertrauliche Subsumtion';
+
 export interface RedactableMarking {
   id: string;
   start: number;

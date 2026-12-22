@@ -27,7 +27,16 @@ sources:
 code_refs:
   - apps/web/src/app/portal/(protected)/forms/[id]/filler.tsx
   - apps/web/src/server/forms/validate-answers.ts
+  - apps/web/src/server/forms/zahlen-und-grenzen.ts
+  - apps/web/src/lib/betrag.ts
+  - apps/web/src/components/ui/betragsfeld.tsx
+  - apps/web/src/app/staff/(protected)/forms/actions.ts
+  - apps/web/src/app/staff/(protected)/forms/submissions/[id]/review-form.tsx
+  - apps/web/src/app/staff/(protected)/forms/[id]/editor.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/requests/actions.ts
+  - apps/web/src/server/workflows/execute-step.ts
   - apps/web/src/server/forms/schema-snapshot.ts
+  - apps/web/src/server/forms/answers-revision.ts
   - apps/web/src/app/portal/(protected)/forms/[id]/actions.ts
   - apps/web/src/app/portal/(protected)/forms/[id]/page.tsx
   - apps/web/src/server/forms/revision-download.ts
@@ -39,7 +48,16 @@ code_refs:
   - packages/db/prisma/migrations/20260831300000_form_revision_source_guard/migration.sql
 test_refs:
   - apps/web/src/app/portal/(protected)/forms/[id]/__tests__/filler.test.tsx
+  - apps/web/src/app/portal/(protected)/forms/__tests__/entwurf-veraltet-db.test.tsx
   - apps/web/src/server/forms/__tests__/schema-snapshot.test.ts
+  - apps/web/src/server/forms/__tests__/validate-answers.test.ts
+  - apps/web/src/server/forms/__tests__/zahlen-und-grenzen.test.ts
+  - apps/web/src/server/forms/__tests__/formular-zuweisung-db.test.ts
+  - apps/web/src/components/__tests__/form-revision-history.test.tsx
+  - apps/web/src/app/staff/(protected)/forms/__tests__/save-template-action.test.ts
+  - apps/web/src/app/staff/(protected)/forms/__tests__/vorlagen-und-pruefung-db.test.ts
+  - apps/web/src/app/staff/(protected)/forms/[id]/__tests__/editor.test.tsx
+  - apps/e2e/tests/ui/betragsfelder.spec.ts
   - apps/web/src/server/forms/__tests__/revision-download.test.ts
   - apps/web/src/server/workflows/__tests__/year-end-return.test.ts
   - packages/db/src/__tests__/workflow-expansion.test.ts
@@ -74,7 +92,44 @@ Bestehende Vorgänge mit NULL-Snapshot bleiben ausdrücklich Legacy: Die Oberfl�
 
 Kampagnen dürfen einen bei Kampagnenanlage eingefrorenen Stand an neue Einzelvorgänge binden. Änderungen an einer Vorlage wirken deshalb nur auf neu eingefrorene Stände. Neue Feldänderungen ersetzen keine bereits eingereichten Antworten. Ein Snapshot ist kein Nachweis einer fachlich richtigen Vorlage.
 
-Vor einer Kampagnenrückfrage erhält der abgegebene Stand eine zusätzliche unveränderliche FormSubmissionRevision mit ursprünglichem Schema, Antworten und Abgabezeit. Dateien binden die aufgezeichnete Version zum Abgabezeitpunkt, nicht eine später hochgeladene Fassung. Fehlende historische Schemata oder nicht eindeutig vorhandene Quellen sperren diesen Rückgabepfad. Es erfolgt keine nachträgliche Behauptung unbekannter historischer Stände. Die Historie wird erst bei dieser kontrollierten Rückgabe gesichert; sie ist kein nachträglich erfundener lückenloser Verlauf sämtlicher früherer Änderungen.
+Vor einer Kampagnenrückfrage erhält der abgegebene Stand eine zusätzliche unveränderliche FormSubmissionRevision mit ursprünglichem Schema, Antworten und Abgabezeit. Dateien binden die aufgezeichnete Version zum Abgabezeitpunkt, nicht eine später hochgeladene Fassung. Fehlende historische Schemata oder nicht eindeutig vorhandene Quellen sperren diesen Rückgabepfad. Es erfolgt keine nachträgliche Behauptung unbekannter historischer Stände. Die Historie wird erst bei dieser kontrollierten Rückgabe gesichert; sie ist kein nachträglich erfundener lückenloser Verlauf sämtlicher früherer Änderungen. Einzige Ausnahme von der Unveränderlichkeit ist die bestätigte Mandatsanonymisierung nach Fristablauf (DSGVO-MANDATE-ANONYMIZATION-001): Sie ersetzt die Antworten der Fassung; Schema, Abgabezeit und Dateibezüge bleiben.
+
+Mindest- und Höchstwerte einer Vorlage werden beim Speichern je Feldtyp geprüft
+und einheitlich abgelegt: bei `NUMBER` und `MONEY` als Zahl, bei `DATE` als
+Kalendertag. Eine unlesbare Grenze oder ein Minimum über dem Maximum wird mit
+dem Namen des Feldes abgewiesen und erreicht keinen neuen Snapshot. Bereits
+eingefrorene Stände bleiben unverändert; ihre Grenzen werden bei Anzeige und
+Prüfung in deutscher Schreibweise gelesen, ältere Werte mit Dezimalpunkt
+weiterhin als solche.
+
+Vorlagen, die vor dieser Prüfung gespeichert wurden, können noch unlesbare oder
+vertauschte Grenzen tragen. Ein solches Formular ließe sich nicht ausfüllen und
+wäre nach der Zuweisung nicht mehr korrigierbar. Jeder Einstieg, der einen
+Formularvorgang anlegt, lehnt es deshalb vorher ab und nennt Feld und Mangel:
+die direkte Zuweisung, die Anforderung mit Formular, beide Workflow-Schritte
+sowie Anlage und Verteilung einer Jahreswechsel-Kampagne. Ein abgelehnter
+Workflow-Schritt bleibt offen. Eine Vorlage ohne Felder lässt sich auf keinem
+dieser Wege zuweisen und keiner Kampagne zugrunde legen.
+
+Zahlen und Geldbeträge gibt der Mandant in deutscher Schreibweise ein. Entwurf
+und Abgabe übermitteln daraus dieselbe Zahl; „1.500“ ist eintausendfünfhundert.
+Mehrdeutige Eingaben wie „1,234.56“ werden am Feld abgewiesen, nicht umgedeutet.
+Geldbeträge haben höchstens zwei Nachkommastellen; die Prüfung vergleicht den
+Wert mit seiner Darstellung auf Cent und gilt deshalb auch für große Beträge.
+
+Entwurf und Abgabe ersetzen alle Antworten. Haben mehrere Kontakte des Mandanten
+das Formular offen, gelten sie nur auf dem Stand, den die Seite geladen hat. Hat
+ein anderer Kontakt inzwischen Angaben gespeichert, bleiben diese, und die Meldung
+verlangt ein erneutes Laden. Dateien prüft TaxTronik gesondert je Feld.
+
+Als geprüft lässt sich nur ein eingereichtes Formular markieren. Ein Entwurf,
+ein zurückgegebenes oder ein bereits geprüftes Formular bleibt unverändert,
+auch wenn eine veraltete Seite die Prüfung noch anbietet. Geprüft ist nur der
+angezeigte Stand: Hat der Mandant inzwischen neue Antworten eingereicht, lehnt
+TaxTronik die Prüfung ab und verlangt ein erneutes Laden. Jede Prüfung wird
+auditiert. Eine Vorlage mit versendeten Formularen, Kampagnen, verknüpften
+Anforderungsvorlagen oder offenen Workflow-Schritten lässt sich nicht löschen,
+nur deaktivieren; die Meldung nennt die Verwendung.
 
 ## Ausnahmen und Grenzfälle
 
@@ -87,7 +142,11 @@ Ein berechtigter Mitarbeiter bereitet den beschriebenen Vorgang vor und prüft s
 ## Umsetzung in TaxTronik
 
 Die Portalansicht ordnet die Beschriftungen und Hilfetexte des Feldstands den
-Eingaben zu. Vor dem Bestätigungsdialog prüft sie die Antworten mit derselben
+Eingaben zu. Zahlen- und Betragsfelder sind Textfelder mit dem gemeinsamen
+Parser aus `lib/betrag.ts`; `zahlen-und-grenzen.ts` liest Vorgaben und Grenzen
+für Editor, Portal und Server gleich, prüft sie vor der Zuweisung und schreibt
+Zahlen in Einreichung und Historie mit Dezimalkomma.
+Vor dem Bestätigungsdialog prüft die Portalansicht die Antworten mit derselben
 Validierung wie die Abgabe auf dem Server. Der Komponententest prüft unter
 anderem, dass der Dialog erst nach dem Setzen einer Pflichtbestätigung öffnet.
 

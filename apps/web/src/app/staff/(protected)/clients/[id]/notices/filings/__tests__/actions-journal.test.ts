@@ -227,3 +227,39 @@ describe('saveTaxFilingAction — Erklaerungs-PDF journal-first', () => {
     });
   });
 });
+
+// Vollprüfung 2026-12-21 (H10): Beträge kommen als Text in deutscher
+// Schreibweise; Unlesbares ist ein Fehler und kein leeres Feld.
+describe('saveTaxFilingAction — Beträge', () => {
+  it('liest alle vier Beträge wie das Eingabefeld', async () => {
+    const commitTx = tx();
+    m.withTenantContext.mockImplementation(async (_ctx: unknown, fn: (value: unknown) => unknown) =>
+      fn(commitTx),
+    );
+    await expect(
+      saveTaxFilingAction({
+        ...input(),
+        expectedAssessed: '1.500',
+        expectedPrepaid: '2.500,00',
+        expectedRefund: '12,50',
+        expectedPay: '',
+      }),
+    ).resolves.toEqual({ ok: true, id: 'filing-1' });
+    expect(commitTx.taxFiling.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        expectedAssessed: 1500,
+        expectedPrepaid: 2500,
+        expectedRefund: 12.5,
+        expectedPay: null,
+      }),
+    });
+  });
+
+  it.each(['1,234.56', 'viel', '12,345'])('weist „%s“ mit Feldnamen ab', async (text) => {
+    await expect(
+      saveTaxFilingAction({ ...input(), expectedPrepaid: text }, pdfUpload()),
+    ).resolves.toEqual({ ok: false, error: expect.stringMatching(/^Bisherige VZ/) });
+    expect(m.withTenantContext).not.toHaveBeenCalled();
+    expect(storageJournal.events).toEqual([]);
+  });
+});

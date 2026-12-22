@@ -5,7 +5,6 @@ import { STBVV_CATALOG, STBVV_VERSION } from './catalog';
 import {
   calculateStbvv,
   fullFeeCents,
-  closingValue,
   documentExpenseCents,
   type FeeLineInput,
   type FeeCalculationInput,
@@ -170,12 +169,6 @@ describe('STBVV-CALCULATION-001: source tables and full fee inventory', () => {
     expect(result.lines[0]!.value).toBe(150000);
     expect(result.netCents).toBe((369 + 1146) * 100);
     expect(calc([line('39-4-1', { weightedHectares: 40, rate: 6 })]).netCents).toBe(22140);
-  });
-  it('handles §35 cap, absolute balance and explicit overlap refusal', () => {
-    expect(closingValue(-100000, 1000000, 0)).toBe(300000);
-    expect(closingValue(100000, 1000, 120000)).toBe(100000);
-    expect(closingValue(1000, 10000, 20000)).toBe(10000);
-    expect(() => closingValue(1000, 1000, 1000)).toThrow('beide');
   });
   it('VV7000 pages and expense boundaries; INV-VAT-TOTALS-001 group rounding', () => {
     expect(documentExpenseCents(51, 51)).toBe(7545);

@@ -438,7 +438,8 @@ ausschließlich der explizite, exakt passende Befehl
 nach erfolgreichem Health-/Readiness-Gate entfernt. Der dadurch entstehende
 Rückweg zum zuvor neueren Code wird im Release-State bewusst als `unknown`
 gespeichert und bleibt gesperrt, bis dessen Migrationen regulär ausgeführt
-wurden. Ein fehlgeschlagener oder teilweiser Restore lässt die Writer gesperrt.
+wurden. Ein fehlgeschlagener Restore lässt die Writer gesperrt; die Datenbank
+bleibt dann auf dem bisherigen Stand und `.taxtronik.migration-pending` erhalten.
 Im Lokalbuild-Modus müssen die früheren Images bereits vorhanden sein oder aus
 dem exakten früheren Checkout gebaut werden. Achtung: Daten, die
 nach dem Backup entstanden sind, gehen dabei verloren — Rollback über

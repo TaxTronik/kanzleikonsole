@@ -66,14 +66,6 @@ export interface RiskAnalysisResult {
   rawResult: unknown;
 }
 
-/** Reserviert für strikte Pfade; das Standard-Mapping fällt sicher zurück. */
-export class RiskMappingError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'RiskMappingError';
-  }
-}
-
 const GOVERNANCE: Record<string, GovernanceTyp> = { fp: 'FP', ff: 'FF', in: 'IN' };
 const STUFE: Record<string, RiskStufe> = { niedrig: 'NIEDRIG', mittel: 'MITTEL', hoch: 'HOCH' };
 const WK: Record<string, RiskWk> = {

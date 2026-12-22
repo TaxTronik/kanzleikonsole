@@ -44,14 +44,24 @@ export interface WidgetDef {
 }
 
 export const WIDGETS: WidgetDef[] = [
-  { type: 'kpi_clients', label: 'Mandanten', description: 'Anzahl aller Mandanten', size: 'kpi' },
+  {
+    type: 'kpi_clients',
+    label: 'Mandanten',
+    description: 'Mandanten, die Sie sehen dürfen',
+    size: 'kpi',
+  },
   {
     type: 'kpi_open_requests',
     label: 'Offene Anforderungen',
     description: 'Anforderungen mit Status OPEN/IN_PROGRESS',
     size: 'kpi',
   },
-  { type: 'kpi_documents', label: 'Dokumente', description: 'Gesamtzahl Dokumente', size: 'kpi' },
+  {
+    type: 'kpi_documents',
+    label: 'Dokumente',
+    description: 'Dokumente, die Sie sehen dürfen (alle 10 Minuten neu gezählt)',
+    size: 'kpi',
+  },
   {
     type: 'kpi_unread_notes',
     label: 'Offene Telefonzettel',
@@ -73,7 +83,7 @@ export const WIDGETS: WidgetDef[] = [
   {
     type: 'recent_activity',
     label: 'Letzte Aktivitäten',
-    description: 'Audit-Strom (Top 10)',
+    description: 'Jüngste protokollierte Vorgänge, deren Mandant Sie sehen dürfen',
     size: 'wide',
   },
   {

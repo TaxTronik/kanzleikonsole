@@ -3,8 +3,28 @@
 import { useState } from 'react';
 import { Plus, Check } from 'lucide-react';
 import { addManualMarkingAction } from './actions';
+import { MarkingTextField } from './marking-text-field';
+import { useDraft } from './marking-drafts';
+import type { FieldErrors } from '@/components/form-errors';
+import { callAction } from '@/lib/call-action';
+import { SUBSUMTION_TEXT_LIMITS, clipText } from '@/lib/text-limits';
 
 const SWATCHES = ['#f59e0b', '#ef4444', '#10b981', '#3b82f6', '#a855f7', '#ec4899', '#14b8a6'];
+
+interface NewMarkingDraft {
+  begriff: { selection: string; text: string } | null;
+  farbe: string;
+  label: string;
+  notiz: string;
+  norm: string;
+}
+const EMPTY_DRAFT: NewMarkingDraft = {
+  begriff: null,
+  farbe: SWATCHES[0]!,
+  label: '',
+  notiz: '',
+  norm: '',
+};
 
 export function NewMarkingPanel(props: {
   clientId: string;
@@ -14,21 +34,28 @@ export function NewMarkingPanel(props: {
   start: (cb: () => void) => void;
   onDone: (r: { ok: boolean; error?: string }) => void;
 }) {
-  const [begriff, setBegriff] = useState('');
-  const [farbe, setFarbe] = useState<string>(SWATCHES[0]!);
-  const [label, setLabel] = useState('');
-  const [notiz, setNotiz] = useState('');
-  const [norm, setNorm] = useState('');
+  // Übersteht Klicks in den Text (marking-drafts.tsx); der Begriff gehört zur Textstelle.
+  const [draft, setDraft] = useDraft<NewMarkingDraft>('neu', EMPTY_DRAFT);
+  const { farbe, label, notiz, norm } = draft;
+  const edit = (change: Partial<NewMarkingDraft>) =>
+    setDraft((current) => ({ ...current, ...change }));
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>();
 
   // Begriff automatisch mit dem markierten Text vorbefüllen — kein Pflicht-Tippen.
+  // Eine lange Textstelle wird auf die Höchstlänge des Begriffs gekürzt; markiert
+  // bleibt sie vollständig.
   const selStart = props.selection?.start;
   const selEnd = props.selection?.end;
   const selectedText = props.selection?.text ?? null;
   const selectionKey = JSON.stringify([selStart, selEnd, selectedText]);
-  const [previousSelection, setPreviousSelection] = useState<string | null>(null);
+  const begriff =
+    draft.begriff?.selection === selectionKey
+      ? draft.begriff.text
+      : clipText((selectedText ?? '').trim().replace(/\s+/g, ' '), SUBSUMTION_TEXT_LIMITS.begriff);
+  const [previousSelection, setPreviousSelection] = useState(selectionKey);
   if (previousSelection !== selectionKey) {
     setPreviousSelection(selectionKey);
-    if (selectedText) setBegriff(selectedText.trim().replace(/\s+/g, ' '));
+    setFieldErrors(undefined);
   }
 
   function submit() {
@@ -46,24 +73,22 @@ export function NewMarkingPanel(props: {
       .map((s) => s.trim())
       .filter(Boolean);
     props.start(async () => {
-      const r = await addManualMarkingAction({
-        clientId: props.clientId,
-        analysisId: props.analysisId,
-        start: sel.start,
-        end: sel.end,
-        begriff: begriff.trim(),
-        farbe,
-        label: label.trim() || null,
-        notiz: notiz.trim() || null,
-        normAnker,
-      });
+      const r = await callAction(() =>
+        addManualMarkingAction({
+          clientId: props.clientId,
+          analysisId: props.analysisId,
+          start: sel.start,
+          end: sel.end,
+          begriff: begriff.trim(),
+          farbe,
+          label: label.trim() || null,
+          notiz: notiz.trim() || null,
+          normAnker,
+        }),
+      );
+      setFieldErrors(r.ok ? undefined : r.fieldErrors);
       props.onDone(r);
-      if (r.ok) {
-        setBegriff('');
-        setLabel('');
-        setNotiz('');
-        setNorm('');
-      }
+      if (r.ok) setDraft(null);
     });
   }
 
@@ -85,18 +110,20 @@ export function NewMarkingPanel(props: {
         )}
       </div>
 
-      <label className="block text-xs">
-        <span className="text-muted">
-          Begriff{' '}
-          <span className="text-disabled">(vorbefüllt mit dem markierten Text — anpassbar)</span>
-        </span>
-        <input
-          value={begriff}
-          onChange={(e) => setBegriff(e.target.value)}
-          placeholder="Begriff der markierten Stelle"
-          className="mt-0.5 w-full rounded border border-default bg-surface px-2 py-1"
-        />
-      </label>
+      <MarkingTextField
+        name="begriff"
+        label={
+          <>
+            Begriff{' '}
+            <span className="text-disabled">(vorbefüllt mit dem markierten Text — anpassbar)</span>
+          </>
+        }
+        value={begriff}
+        onChange={(text) => edit({ begriff: { selection: selectionKey, text } })}
+        limit="begriff"
+        fieldErrors={fieldErrors}
+        placeholder="Begriff der markierten Stelle"
+      />
 
       <div>
         <p className="text-[10px] uppercase tracking-wide text-muted mb-1">Farbe</p>
@@ -105,7 +132,7 @@ export function NewMarkingPanel(props: {
             <button
               key={c}
               type="button"
-              onClick={() => setFarbe(c)}
+              onClick={() => edit({ farbe: c })}
               className={
                 'h-6 w-6 rounded-full border-2 text-primary ' +
                 (farbe === c ? 'border-current' : 'border-transparent')
@@ -119,36 +146,36 @@ export function NewMarkingPanel(props: {
         </div>
       </div>
 
-      <label className="block text-xs">
-        <span className="text-muted">Label / Kategorie</span>
-        <input
-          value={label}
-          onChange={(e) => setLabel(e.target.value)}
-          placeholder="z. B. kritisch, offen, Mandantenfrage"
-          className="mt-0.5 w-full rounded border border-default bg-surface px-2 py-1"
-        />
-      </label>
+      <MarkingTextField
+        name="label"
+        label="Label / Kategorie"
+        value={label}
+        onChange={(value) => edit({ label: value })}
+        limit="label"
+        fieldErrors={fieldErrors}
+        placeholder="z. B. kritisch, offen, Mandantenfrage"
+      />
 
-      <label className="block text-xs">
-        <span className="text-muted">Notiz</span>
-        <textarea
-          value={notiz}
-          onChange={(e) => setNotiz(e.target.value)}
-          rows={2}
-          placeholder="optional"
-          className="mt-0.5 w-full rounded border border-default bg-surface px-2 py-1"
-        />
-      </label>
+      <MarkingTextField
+        name="notiz"
+        label="Notiz"
+        value={notiz}
+        onChange={(value) => edit({ notiz: value })}
+        limit="notiz"
+        fieldErrors={fieldErrors}
+        rows={2}
+        placeholder="optional"
+      />
 
-      <label className="block text-xs">
-        <span className="text-muted">Norm (optional — Komma-getrennt)</span>
-        <input
-          value={norm}
-          onChange={(e) => setNorm(e.target.value)}
-          placeholder="z. B. § 162 AO, § 158 AO"
-          className="mt-0.5 w-full rounded border border-default bg-surface px-2 py-1"
-        />
-      </label>
+      {/* Die Höchstlänge gilt je Norm, nicht für die ganze Liste. */}
+      <MarkingTextField
+        name="normAnker"
+        label="Norm (optional — Komma-getrennt)"
+        value={norm}
+        onChange={(value) => edit({ norm: value })}
+        fieldErrors={fieldErrors}
+        placeholder="z. B. § 162 AO, § 158 AO"
+      />
 
       <button
         type="button"

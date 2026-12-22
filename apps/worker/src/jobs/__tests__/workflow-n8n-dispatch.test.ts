@@ -365,4 +365,24 @@ describe('workflow n8n dispatch reconciliation', () => {
     });
     expect(h.emit).not.toHaveBeenCalled();
   });
+
+  it('übergibt nach einem gescheiterten Handoff die übrigen und scheitert danach', async () => {
+    schedule([CANDIDATE, { ...CANDIDATE, id: 'dispatch-2', tenantId: 'tenant-2' }]);
+    h.findUnique.mockRejectedValueOnce(new Error('connection terminated'));
+
+    await expect(runWorkflowN8nDispatch(NOW)).rejects.toThrow(
+      'workflow-n8n-dispatch: 1 Eintrag fehlgeschlagen (tenant-1: connection terminated)',
+    );
+
+    expect(h.emit).toHaveBeenCalledTimes(1);
+    expect(h.emit).toHaveBeenCalledWith(
+      CANDIDATE.event,
+      CANDIDATE.payload,
+      expect.objectContaining({ tenantId: 'tenant-2' }),
+    );
+    expect(h.log.info).toHaveBeenCalledWith(
+      expect.objectContaining({ claimed: 1, enqueued: 1, errors: 1 }),
+      'workflow n8n dispatch reconciliation finished',
+    );
+  });
 });

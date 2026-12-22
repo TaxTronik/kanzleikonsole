@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // Fachkatalog: ACCESS-STAFF-PERMISSION-001
 import { NextRequest } from 'next/server';
 import { fetchObjectHead, streamVerifiedObject } from '@taxtronik/storage';
+import { StoredObjectError } from '@taxtronik/storage/errors';
 
 const mocks = vi.hoisted(() => ({
   withTenantContext: vi.fn(),
@@ -130,22 +131,34 @@ describe('document delivery pipeline', () => {
     expect(preview.headers.get('cache-control')).toBe('private, no-store');
     expect(preview.headers.get('content-length')).toBe('9');
 
-    // Eine vor dem ersten Byte erkannte Abweichung bleibt die bisherige 502.
-    vi.mocked(streamVerifiedObject).mockRejectedValue(new Error('LENGTH_MISMATCH: abweichend'));
-    const failed = await documentPreviewResponse(
-      new NextRequest('http://localhost/doc?stream=1'),
-      document,
-    );
-    expect(failed.status).toBe(502);
-    await expect(failed.json()).resolves.toEqual({ error: 'storage_unavailable' });
-    // F-05: die 502 bleibt nicht ohne Ursache im Log.
-    expect(mocks.log.warn).toHaveBeenCalledWith(
-      expect.objectContaining({
-        component: 'document-delivery',
-        err: 'LENGTH_MISMATCH: abweichend',
-      }),
-      'document-delivery: Vorschau nicht lesbar',
-    );
+    // Störung und vor dem ersten Byte erkannte Abweichung wie beim Download, auch
+    // wenn schon die Kopfbytes für die Typerkennung nicht lesbar sind.
+    for (const [lesen, fehler, status, code] of [
+      [streamVerifiedObject, new Error('ECONNREFUSED'), 503, 'storage_unavailable'],
+      [fetchObjectHead, new Error('ECONNREFUSED'), 503, 'storage_unavailable'],
+      [
+        streamVerifiedObject,
+        new StoredObjectError('LENGTH_MISMATCH', 'abweichend'),
+        502,
+        'storage_integrity',
+      ],
+    ] as const) {
+      vi.mocked(lesen).mockRejectedValueOnce(fehler);
+      const failed = await documentPreviewResponse(
+        new NextRequest('http://localhost/doc?stream=1'),
+        document,
+      );
+      expect(failed.status).toBe(status);
+      await expect(failed.json()).resolves.toEqual({
+        error: code,
+        message: expect.stringMatching(/später erneut|nicht ausgeliefert/),
+      });
+      // F-05: Die Ursache steht im Log.
+      expect(mocks.log.error).toHaveBeenLastCalledWith(
+        expect.objectContaining({ component: 'document-delivery', err: fehler.message }),
+        'Objektspeicher: Datei nicht lesbar',
+      );
+    }
   });
   it('requires fresh payroll rights even when a generic document lookup returned the artifact', async () => {
     const tx = transaction();

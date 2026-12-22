@@ -29,12 +29,15 @@ sources:
     primary: false
 code_refs:
   - packages/evidence/src/archive.ts
+  - packages/evidence/src/cli/verify.ts
   - packages/evidence/src/canonical-json.ts
   - apps/worker/src/jobs/audit-rotate.ts
   - apps/worker/src/tsa-port.ts
   - apps/worker/src/run-budget.ts
   - apps/worker/src/maintenance-backlog.ts
+  - packages/config/src/env-schema.ts
   - apps/web/src/server/jobs/maintenance-backlog.ts
+  - apps/web/src/app/staff/(protected)/admin/archive/page.tsx
   - packages/db/prisma/migrations/20261005110100_audit_archive_tsa_status/migration.sql
   - packages/db/prisma/migrations/20261007141000_notification_kind_maintenance_backlog/migration.sql
   - packages/db/prisma/migrations/20261007141100_notification_daily_dedupe_maintenance_backlog/migration.sql
@@ -42,15 +45,20 @@ code_refs:
 test_refs:
   - packages/evidence/src/__tests__/archive.test.ts
   - packages/evidence/src/__tests__/canonical-json-keys.test.ts
+  - packages/evidence/src/__tests__/cli-verify-db.test.ts
   - apps/worker/src/jobs/__tests__/audit-rotate.test.ts
+  - apps/worker/src/jobs/__tests__/audit-rotate-isolation-db.test.ts
   - apps/worker/src/__tests__/tsa-port.test.ts
   - apps/worker/src/__tests__/run-budget.test.ts
   - apps/worker/src/__tests__/maintenance-backlog.test.ts
   - apps/worker/src/__tests__/maintenance-backlog-db.test.ts
   - apps/web/src/server/jobs/__tests__/maintenance-backlog.test.ts
   - apps/web/src/app/api/health/detail/__tests__/route.test.ts
+  - apps/web/src/app/staff/(protected)/admin/archive/__tests__/page-db.test.tsx
   - packages/db/src/__tests__/audit-archive-tsa-status.test.ts
   - packages/db/src/__tests__/notification-batch.test.ts
+  - packages/config/src/__tests__/env-audit-archive.test.ts
+  - scripts/tests/worker-env-compose.test.mjs
 feature_refs:
   - docs/development/module/audit-protokollierung.md
   - docs/adr/0004-evidence-chain-mit-rfc3161.md
@@ -103,6 +111,8 @@ eine zulässige Löschung der Quelldatenbank.
 | Upload gelingt, DB-Registrierung scheitert | Objekt erhalten; späteren Lauf vorwärts recovern lassen                              |
 | externe TSA fehlt oder schlägt fehl        | Segment ohne behaupteten externen Zeitnachweis archivieren                           |
 | HARD-Modus ist angefordert                 | als SOFT behandeln; keine Audit-Quelldaten löschen                                   |
+| Prüfung: Datei weicht vom Dateihash ab     | Segment als fehlerhaft melden                                                        |
+| Prüfung: Inhalt passt nicht zur Umgebung   | melden, auch wenn Dateihash, Kette und Token der Datei stimmen                       |
 
 ## Ausnahmen und Grenzfälle
 
@@ -158,16 +168,27 @@ Stempelzeitpunkt setzt. ID-Bereich, Kettenanker, Datei-Hash, Speicherort,
 Modus und Archivierungszeitpunkt bleiben unveränderlich; DELETE und TRUNCATE
 bleiben gesperrt.
 
+Mindestalter (Vorgabe 90 Tage), Segmentgröße (Vorgabe 5000 Einträge) und Modus
+stehen in `AUDIT_ARCHIVE_MIN_AGE_DAYS`, `AUDIT_ARCHIVE_BATCH` und
+`AUDIT_ARCHIVE_MODE` in der Betriebskonfiguration. Der Worker prüft sie beim
+Start; leere Werte gelten als Vorgabe, ein Mindestalter unter einem Tag wird
+abgewiesen. Das Mindestalter ist eine Betriebsvorgabe für die Auslagerung, keine
+Aufbewahrungsfrist; die Archivseite der Administration nennt den eingestellten Wert.
+
 Ein Lauf archiviert je Tenant Segment um Segment, bis nichts mehr fällig ist
 oder das Zeitbudget von zehn Minuten verbraucht ist; fährt der Worker herunter,
 endet der Lauf vor dem nächsten Schritt. Nach dem ersten gescheiterten Stempel
 entstehen die weiteren Segmente dieses Tenants im selben Lauf ohne neuen
-TSA-Versuch als PENDING. Das Job-Ergebnis meldet den Rückstand fälliger, noch
+TSA-Versuch als PENDING. Scheitert die Archivierung eines Tenants, archiviert
+der Lauf die übrigen trotzdem und endet danach als Fehler; die automatische
+Wiederholung setzt am noch nicht archivierten Bereich an. Das Job-Ergebnis meldet den Rückstand fälliger, noch
 nicht archivierter Einträge und die Zahl noch ungestempelter Segmente; die
 Jobübersicht der Administration zeigt den Rückstand an.
 
-Ein vollständiger Lauf meldet den Rückstand zusätzlich als Health-Kennzahl:
-Anzahl, Fälligkeit des ältesten offenen Eintrags (Ereigniszeitpunkt plus
+Ein vollständiger Lauf meldet den Rückstand zusätzlich als Health-Kennzahl. Ein
+Lauf mit gescheiterten Tenants gilt dafür nach dem letzten Versuch ebenfalls als
+Lauf; Wiederholungen desselben Laufs zählen nicht mehrfach. Gemeldet werden die
+Anzahl, die Fälligkeit des ältesten offenen Eintrags (Ereigniszeitpunkt plus
 Mindestalter) und die Zahl der Läufe in Folge mit Rückstand, sichtbar in der
 Jobübersicht und für ADMIN/PARTNER in `/api/health/detail`, ohne
 Kanzleibezug. Besteht der Rückstand nach drei Läufen in Folge noch oder ist
@@ -177,6 +198,19 @@ eigenen Zahlen (höchstens eine Neuanlage je Empfänger und Tag) und die
 Betriebsadresse `OPS_ALERT_EMAIL` höchstens eine Mail je Tag. Die Schwelle ist
 eine Betriebsvorgabe, keine fachliche Frist; der Alarm ändert weder Auswahl
 noch Inhalt oder Ablage der Segmente.
+
+Die Archivübersicht der Administration zeigt Segmentzahl, archivierte Einträge
+und Gesamtgröße über alle Segmente der Kanzlei, auch wenn die Tabelle nur die
+letzten 50 aufführt. Als offen zählt sie die vorhandenen Einträge oberhalb der
+letzten archivierten Audit-ID; eine Differenz von IDs ist keine Anzahl, weil
+alle Kanzleien dieselbe Sequenz verwenden.
+
+`verify:chain` prüft jedes Segment gegen vier Bezugspunkte: Dateihash und Token,
+die Kette in der Datei, den Verzeichniseintrag (Kanzlei, ID-Bereich, Anzahl) und
+die Zeilen in `audit_log` mit denselben IDs und Hashes. Außerdem muss jedes
+Segment an das vorige anschließen, das erste an den Genesis-Wert. Eine
+nachgemachte Datei mit angepasstem Verzeichniseintrag und eigenem Token besteht
+nur die ersten drei Prüfungen.
 
 Eigene JSON-Schlüssel einschließlich `__proto__` werden beim NDJSON-Export
 vollständig erhalten. Die gemeinsame Kanonisierung verwendet dafür ein
@@ -201,6 +235,11 @@ fehlt für dieses Segment der externe Zeitnachweis; der nachträgliche Token
 belegt nur den späteren Stempelzeitpunkt. Die konfigurierte
 zehnjährige Storage-Retention ist eine Produkteinstellung, keine fachliche
 Feststellung der im Einzelfall richtigen Frist.
+
+Fehlt das letzte Segment samt Verzeichniseintrag, meldet `verify:chain` nichts:
+Der Bereich gilt wieder als noch nicht archiviert, und der nächste Lauf
+archiviert ihn erneut. Tagesprüflauf, Prüfseite und Restore-Drill prüfen keine
+Archivdateien.
 
 Die frühere Kanonisierung konnte `__proto__` bereits beim Archivexport
 auslassen. Ein späterer Prüfer kann einen in der Archivdatei gar nicht mehr
@@ -232,8 +271,11 @@ abweichende Objekte, den Abbruch beim ersten TSA-Fehler sowie den Nachlauf bis
 zum Zeitbudget mit gemeldetem Rückstand. Die Tests zum Rückstandsalarm belegen
 die Messung je Tenant samt Fälligkeit des ältesten Eintrags, die Schwelle
 (Läufe in Folge oder Alter seit Fälligkeit), Empfänger und Tagesdedupe von
-Hinweis und Mail sowie die Health-Ausgabe ohne Kanzleibezug, der
-Notification-Datenbanktest die Tagesgrenze der Hinweise. Der Datenbanktest
+Hinweis und Mail sowie die Health-Ausgabe ohne Kanzleibezug. Weitere Fälle
+belegen, dass ein gescheiterter Tenant die übrigen nicht aufhält, der Lauf
+danach scheitert und der Rückstand auch dann nur einmal je Lauf zählt; mit echter
+Kette gegen PostgreSQL belegt das `audit-rotate-isolation-db.test.ts`. Der
+Notification-Datenbanktest belegt die Tagesgrenze der Hinweise. Der Datenbanktest
 belegt, dass der
 Update-Trigger nur den einmaligen Nachstempel eines PENDING-Segments zulässt,
 und die Einordnung von Bestandssegmenten nach vorhandenem Token. Der
@@ -247,6 +289,16 @@ dem ersten Storage-Zugriff und der Registrierung ab.
 Die Tests verweigern Recovery bei verändertem Inhalt,
 abweichender Header-Größe oder einem überlangen Stream, ohne einen
 Archivdatensatz oder ein Ersatzobjekt zu erzeugen.
+Der Seitentest der Archivübersicht belegt gegen PostgreSQL als Rolle
+`taxtronik_app` die Summen bei mehr als 50 Segmenten und die Zahl offener
+Einträge bei Lücken in den IDs.
+Schema-, Worker- und Compose-Test belegen, dass Mindestalter, Segmentgröße und
+Modus aus der Betriebskonfiguration im Worker-Container ankommen, Stichtag und
+Segmentgröße bestimmen und bei ungültigen Werten den Start verhindern.
 Die Schlüsselregressionen prüfen zusätzlich den verlustfreien Export, die
 Nachrechnung, eine ausschließlich im Sonderfeld veränderte Archivzeile und
 die Ablehnung eines historischen Hashes mit ausgelassenem Feld.
+Der CLI-Test startet `verify:chain` gegen PostgreSQL und einen lokalen
+Objektspeicher. Er belegt Meldung und Exit-Code für eine veränderte und eine
+fehlende Datei, eine nachgemachte Datei mit gültigem Token, fehlende Zeilen, ein
+fehlendes Zwischensegment und das Segment einer fremden Kanzlei.

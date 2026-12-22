@@ -5,7 +5,7 @@
 // Layout-Transaktion (P-06) sowie Profil- und Abmeldewege. Mobile Navigation,
 // Suche und Konto-Menü prüfen ihre eigenen Verhaltenstests; hier sind sie
 // Doubles, die nur ihre Props festhalten.
-import { screen, within } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderServer } from '@/__tests__/render-helpers';
@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   userMenu: vi.fn(),
   tcmsKonfiguriert: vi.fn(() => false),
   pathname: '/staff/dashboard',
+  returnTo: null as string | null,
 }));
 
 // E21: Name der Instanz (server/settings/instanz-name.ts) ohne Datenbank.
@@ -39,7 +40,9 @@ vi.mock('@/server/auth/staff-session', () => ({
 vi.mock('@/server/auth/portal', () => ({ portalAuth: mocks.portalAuth }));
 vi.mock('next/headers', () => ({
   cookies: async () => ({ get: () => undefined }),
-  headers: async () => ({ get: () => mocks.pathname }),
+  headers: async () => ({
+    get: (name: string) => (name === 'x-taxtronik-return-to' ? mocks.returnTo : mocks.pathname),
+  }),
 }));
 vi.mock('next/navigation', () => ({
   redirect: (href: string) => {
@@ -110,7 +113,9 @@ function layoutData(accessibleDisplay: boolean) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  localStorage.clear();
   mocks.pathname = '/staff/dashboard';
+  mocks.returnTo = null;
   mocks.fibuAuditorAuth.mockResolvedValue(null);
   mocks.hasCookie.mockReturnValue(false);
   mocks.staffAuth.mockResolvedValue({
@@ -237,6 +242,22 @@ describe('geschütztes Staff-Layout', () => {
     mocks.staffAuth.mockResolvedValue(null);
     await expect(StaffLayout({ children: page })).rejects.toThrow('redirect:/staff/login');
   });
+
+  // Nach dem Widerruf der Sitzung (Abmelden an einem anderen Gerät) liegt das Cookie noch vor;
+  // der Proxy lässt den Aufruf durch, und erst das Layout schickt zur Anmeldung.
+  it.each([
+    [true, '/api/staff/force-logout'],
+    [false, '/staff/login'],
+  ])('behält das aufgerufene Ziel samt Query (Cookie vorhanden: %s)', async (cookie, ziel) => {
+    mocks.staffAuth.mockResolvedValue(null);
+    mocks.hasCookie.mockReturnValue(cookie);
+    mocks.returnTo = '/staff/tax-deadlines/group?kind=EST_VZ&period=2026-Q4';
+    await expect(StaffLayout({ children: page })).rejects.toThrow(
+      new Error(
+        `redirect:${ziel}?returnTo=%2Fstaff%2Ftax-deadlines%2Fgroup%3Fkind%3DEST_VZ%26period%3D2026-Q4`,
+      ),
+    );
+  });
 });
 
 describe('geschütztes Portal-Layout', () => {
@@ -261,6 +282,36 @@ describe('geschütztes Portal-Layout', () => {
     const sidebar = screen.getByRole('complementary', { name: 'Hauptmenü' });
     const form = within(sidebar).getByRole('button', { name: 'Abmelden' }).closest('form')!;
     expect(form.getAttribute('action')).toBe('/api/portal/logout');
+    expect(form.getAttribute('method')).toBe('post');
+  });
+
+  // Vollprüfung 2026-12-21 (P2), Fachkatalog: ACCESS-TENANT-RLS-001
+  it('entfernt beim Abmelden über die Sidebar angefangene Eingaben aus dem Browser', async () => {
+    await renderServer(PortalLayout({ children: page }));
+    localStorage.setItem('tx1-editor:/portal/taxone|offer|neu', '{"notes":"Beispiel"}');
+    const sidebar = screen.getByRole('complementary', { name: 'Hauptmenü' });
+    const form = within(sidebar).getByRole('button', { name: 'Abmelden' }).closest('form')!;
+    form.addEventListener('submit', (event) => event.preventDefault());
+    fireEvent.submit(form);
+    expect(Object.keys(localStorage)).toEqual([]);
+  });
+
+  it('entfernt Eingaben der vorherigen Person und behält die eigenen', async () => {
+    const stash = 'tx1-editor:/portal/taxone|invoice|neu';
+    localStorage.setItem(stash, '{"notes":"vorherige Person"}');
+    const first = await renderServer(PortalLayout({ children: page }));
+    expect(localStorage.getItem(stash)).toBeNull();
+    localStorage.setItem(stash, '{"notes":"eigene Eingabe"}');
+    first.unmount();
+    // Sitzung abgelaufen, dieselbe Person meldet sich wieder an.
+    const second = await renderServer(PortalLayout({ children: page }));
+    expect(localStorage.getItem(stash)).toContain('eigene Eingabe');
+    second.unmount();
+    // Ohne Abmelden kommt ein anderer Kontakt an denselben Browser.
+    const { user } = (await mocks.portalAuth()) as { user: Record<string, unknown> };
+    mocks.portalAuth.mockResolvedValue({ user: { ...user, contactId: STAFF } });
+    await renderServer(PortalLayout({ children: page }));
+    expect(localStorage.getItem(stash)).toBeNull();
   });
 
   it.each([true, false])(
@@ -280,6 +331,14 @@ describe('geschütztes Portal-Layout', () => {
       expect(displayMarker()).toBe(String(enabled));
     },
   );
+
+  it('behält bei widerrufener Sitzung das aufgerufene Ziel samt Query', async () => {
+    mocks.portalAuth.mockResolvedValue(null);
+    mocks.returnTo = '/portal/requests/1?tab=dateien';
+    await expect(PortalLayout({ children: page })).rejects.toThrow(
+      new Error('redirect:/portal/login?returnTo=%2Fportal%2Frequests%2F1%3Ftab%3Ddateien'),
+    );
+  });
 
   it('bindet den Anzeigemodus an das Portalprofil', async () => {
     const element = (await PortalLayout({ children: page })) as ReactElement;

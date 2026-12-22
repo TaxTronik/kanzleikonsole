@@ -19,33 +19,69 @@ import { setStaffSkillsAction } from '../skills/actions';
 import { STAFF_PERMISSIONS, type StaffPermissionName } from '@/lib/staff-permissions';
 import { STAFF_PASSWORD_MAX_LENGTH, STAFF_PASSWORD_MIN_LENGTH } from '@/lib/staff-password-policy';
 import { confirmDialog, Modal } from '@/components/ui/modal';
+import { callAction } from '@/lib/call-action';
 
-export function ToggleActiveForm({ userId, active }: { userId: string; active: boolean }) {
+export function ToggleActiveForm({
+  userId,
+  active,
+  openWork,
+  taxCms,
+}: {
+  userId: string;
+  active: boolean;
+  /** Noch zugewiesene Vorgänge als Aufzählung; leer, wenn nichts offen ist. */
+  openWork: string;
+  /** Tax-CMS in Betrieb: Dessen Zuständigkeiten fehlen in `openWork`. */
+  taxCms: boolean;
+}) {
   const [isPending, start] = useTransition();
+  const [error, setError] = useState<string | null>(null);
   return (
-    <button
-      type="button"
-      disabled={isPending}
-      onClick={async () => {
-        if (
-          active &&
-          !(await confirmDialog('Benutzer wirklich deaktivieren?', {
-            title: 'Benutzer deaktivieren',
-            confirmLabel: 'Deaktivieren',
-            danger: true,
-          }))
-        )
-          return;
-        start(async () => {
-          await setActiveAction({ userId, active: !active });
-        });
-      }}
-      className={
-        active ? 'text-xs text-red-700 hover:underline' : 'text-xs text-emerald-700 hover:underline'
-      }
-    >
-      {active ? 'Deaktivieren' : 'Aktivieren'}
-    </button>
+    <span className="inline-flex flex-col items-start gap-1">
+      <button
+        type="button"
+        disabled={isPending}
+        onClick={async () => {
+          setError(null);
+          if (
+            active &&
+            !(await confirmDialog(
+              [
+                'Benutzer wirklich deaktivieren?',
+                openWork &&
+                  `Noch zugewiesen: ${openWork}. Das bleibt bei der Person, bis Sie es umverteilen. Die Links dazu stehen danach über der Liste.`,
+                taxCms &&
+                  'Zuständigkeiten im Tax-CMS sind hier nicht enthalten; bitte dort je Mandant prüfen.',
+              ]
+                .filter(Boolean)
+                .join(' '),
+              {
+                title: 'Benutzer deaktivieren',
+                confirmLabel: 'Deaktivieren',
+                danger: true,
+              },
+            ))
+          )
+            return;
+          start(async () => {
+            const result = await callAction(() => setActiveAction({ userId, active: !active }));
+            if (!result.ok) setError(result.error ?? 'Änderung fehlgeschlagen.');
+          });
+        }}
+        className={
+          active
+            ? 'text-xs text-red-700 hover:underline'
+            : 'text-xs text-emerald-700 hover:underline'
+        }
+      >
+        {active ? 'Deaktivieren' : 'Aktivieren'}
+      </button>
+      {error && (
+        <span role="alert" className="text-xs text-red-700 dark:text-red-400">
+          {error}
+        </span>
+      )}
+    </span>
   );
 }
 
@@ -56,17 +92,21 @@ export function ProfessionalProfileForm({
   isProfessional,
   advisorNumber,
   source,
+  revision,
   disabled,
 }: {
   userId: string;
   isProfessional: boolean;
   advisorNumber: string | null;
   source: string | null;
+  /** Stand der geladenen Angaben (server/actions/form-revision.ts). */
+  revision: string;
   disabled?: boolean;
 }) {
   const [editing, setEditing] = useState(false);
   const [qualified, setQualified] = useState(isProfessional);
   const [number, setNumber] = useState(advisorNumber ?? '');
+  const [loaded, setLoaded] = useState(revision);
   const [pending, start] = useTransition();
   const [message, setMessage] = useState<string | null>(null);
   const [gaps, setGaps] = useState<Array<{ id: string; name: string }>>([]);
@@ -81,6 +121,7 @@ export function ProfessionalProfileForm({
             onClick={() => {
               setQualified(isProfessional);
               setNumber(advisorNumber ?? '');
+              setLoaded(revision);
               setMessage(null);
               setGaps([]);
               setEditing(true);
@@ -123,6 +164,7 @@ export function ProfessionalProfileForm({
                   userId,
                   isProfessional: qualified,
                   datevAdvisorNumber: number,
+                  expectedRevision: loaded,
                 });
                 setMessage(
                   result.ok ? 'Gespeichert.' : (result.error ?? 'Speichern fehlgeschlagen.'),
@@ -222,37 +264,78 @@ export function ProfessionalProfileForm({
 }
 type Role = (typeof ROLE_OPTIONS)[number];
 
+/**
+ * Auswahl mit dem Serverstand, aus dem sie stammt. Ein neuer Serverstand gilt nur
+ * ohne offene Änderungen; sonst weist die Action das Speichern ab, statt entzogene
+ * Rollen oder Rechte wiederherzustellen.
+ */
+function useLoadedSelection(current: string[], revision: string) {
+  const adopt = () => ({
+    values: new Set(current),
+    loaded: revision,
+    seen: revision,
+    dirty: false,
+  });
+  const [state, setState] = useState(adopt);
+  if (state.seen !== revision) {
+    setState(state.dirty ? { ...state, seen: revision } : adopt());
+  }
+  return {
+    ...state,
+    toggle: (value: string) =>
+      setState((s) => {
+        const values = new Set(s.values);
+        if (!values.delete(value)) values.add(value);
+        return { ...s, values, dirty: true };
+      }),
+    saved: (next: string | undefined) =>
+      setState((s) => ({ ...s, loaded: next ?? s.loaded, dirty: false })),
+  };
+}
+
 export function SetRolesForm({
   userId,
   currentRoles,
+  revision,
   disabled,
   canAssignAdmin,
   disabledReason,
 }: {
   userId: string;
   currentRoles: string[];
+  /** Stand der geladenen Rollen (server/actions/form-revision.ts). */
+  revision: string;
   disabled?: boolean;
   canAssignAdmin: boolean;
   disabledReason?: string;
 }) {
-  const [roles, setRoles] = useState<Set<string>>(new Set(currentRoles));
+  const selection = useLoadedSelection(currentRoles, revision);
+  const { values: roles, dirty } = selection;
   const [isPending, start] = useTransition();
-  const [dirty, setDirty] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   function toggle(role: Role) {
-    setRoles((s) => {
-      const next = new Set(s);
-      if (next.has(role)) next.delete(role);
-      else next.add(role);
-      return next;
-    });
-    setDirty(true);
+    selection.toggle(role);
+    setError(null);
   }
 
   function save() {
     start(async () => {
-      await setRolesAction({ userId, roles: Array.from(roles) as Role[] });
-      setDirty(false);
+      const result = await callAction(() =>
+        setRolesAction({
+          userId,
+          roles: Array.from(roles) as Role[],
+          expectedRevision: selection.loaded,
+        }),
+      );
+      // Nur bei Erfolg als gespeichert zeigen: Eine abgelehnte Entziehung darf
+      // nicht wie erledigt aussehen, Rolle und Sitzung bestehen dann weiter.
+      if (result.ok) {
+        selection.saved(result.revision);
+        setError(null);
+      } else {
+        setError(result.error ?? 'Speichern fehlgeschlagen.');
+      }
     });
   }
 
@@ -295,6 +378,11 @@ export function SetRolesForm({
           {isPending ? '…' : 'Speichern'}
         </button>
       )}
+      {error && (
+        <span role="alert" className="text-xs text-red-700 dark:text-red-400">
+          {error}
+        </span>
+      )}
     </div>
   );
 }
@@ -307,36 +395,36 @@ type Permission = StaffPermissionName;
 export function SetPermissionsForm({
   userId,
   currentPermissions,
+  revision,
 }: {
   userId: string;
   currentPermissions: string[];
+  /** Stand der geladenen Einzelrechte (server/actions/form-revision.ts). */
+  revision: string;
 }) {
-  const [perms, setPerms] = useState<Set<string>>(new Set(currentPermissions));
+  const selection = useLoadedSelection(currentPermissions, revision);
+  const { values: perms, dirty } = selection;
   const [isPending, start] = useTransition();
-  const [dirty, setDirty] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   function toggle(p: Permission) {
-    setPerms((s) => {
-      const next = new Set(s);
-      if (next.has(p)) next.delete(p);
-      else next.add(p);
-      return next;
-    });
-    setDirty(true);
+    selection.toggle(p);
     setError(null);
   }
 
   function save() {
     start(async () => {
-      const res = await setPermissionsAction({
-        userId,
-        permissions: Array.from(perms) as Permission[],
-      });
+      const res = await callAction(() =>
+        setPermissionsAction({
+          userId,
+          permissions: Array.from(perms) as Permission[],
+          expectedRevision: selection.loaded,
+        }),
+      );
       // Nur bei Erfolg als gespeichert markieren — sonst bleibt „Speichern"
       // sichtbar und der Fehler wird angezeigt (vorher: stiller Falsch-Erfolg).
       if (res.ok) {
-        setDirty(false);
+        selection.saved(res.revision);
         setError(null);
       } else {
         setError(res.error ?? 'Speichern fehlgeschlagen.');
@@ -376,7 +464,11 @@ export function SetPermissionsForm({
           {isPending ? '…' : 'Speichern'}
         </button>
       )}
-      {error && <span className="text-xs text-red-700">{error}</span>}
+      {error && (
+        <span role="alert" className="text-xs text-red-700 dark:text-red-400">
+          {error}
+        </span>
+      )}
     </div>
   );
 }
@@ -618,11 +710,13 @@ export function AccountSecurityForm({
     event.preventDefault();
     setMessage(null);
     startPassword(async () => {
-      const result = await resetPasswordAction({
-        userId,
-        password,
-        confirmPassword: confirmation,
-      });
+      const result = await callAction(() =>
+        resetPasswordAction({
+          userId,
+          password,
+          confirmPassword: confirmation,
+        }),
+      );
       if (result.ok) {
         setPassword('');
         setConfirmation('');
@@ -645,7 +739,7 @@ export function AccountSecurityForm({
       return;
     setMessage(null);
     startTotp(async () => {
-      const result = await resetTotpAction({ userId });
+      const result = await callAction(() => resetTotpAction({ userId }));
       setMessage(
         result.ok
           ? { ok: true, text: '2FA zurückgesetzt; alle Sitzungen wurden abgemeldet.' }
@@ -792,15 +886,20 @@ interface SkillOption {
 export function SetSkillsForm({
   userId,
   currentSkillIds,
+  revision,
   allSkills,
 }: {
   userId: string;
   currentSkillIds: string[];
+  /** Stand der geladenen Zuordnung (server/actions/form-revision.ts). */
+  revision: string;
   allSkills: SkillOption[];
 }) {
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set(currentSkillIds));
+  const [loaded, setLoaded] = useState(revision);
   const [isPending, startTransition] = useTransition();
+  const [error, setError] = useState<string | null>(null);
 
   function toggle(id: string) {
     setSelected((s) => {
@@ -813,8 +912,15 @@ export function SetSkillsForm({
 
   function save() {
     startTransition(async () => {
-      await setStaffSkillsAction({ staffId: userId, skillIds: Array.from(selected) });
-      setOpen(false);
+      const result = await callAction(() =>
+        setStaffSkillsAction({
+          staffId: userId,
+          skillIds: Array.from(selected),
+          expectedRevision: loaded,
+        }),
+      );
+      if (result.ok) setOpen(false);
+      else setError(result.error ?? 'Speichern fehlgeschlagen.');
     });
   }
 
@@ -824,6 +930,8 @@ export function SetSkillsForm({
         type="button"
         onClick={() => {
           setSelected(new Set(currentSkillIds));
+          setLoaded(revision);
+          setError(null);
           setOpen(true);
         }}
         className="text-xs text-muted hover:text-primary p-1"
@@ -863,6 +971,11 @@ export function SetSkillsForm({
               ))
             )}
           </div>
+          {error && (
+            <p role="alert" className="alert-error-sm mt-3">
+              {error}
+            </p>
+          )}
           <div className="mt-5 flex justify-end gap-2 border-t border-default pt-4">
             <button
               type="button"

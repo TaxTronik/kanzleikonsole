@@ -1,43 +1,11 @@
-function normalized(value: unknown): unknown {
-  if (value instanceof Date) return value.toISOString();
-  if (Array.isArray(value)) return value.map(normalized);
-  if (value && typeof value === 'object') {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .sort(([left], [right]) => left.localeCompare(right))
-        .map(([key, entry]) => [key, normalized(entry)]),
-    );
-  }
-  return value ?? null;
-}
-
-function revision(value: unknown): string {
-  return JSON.stringify(normalized(value));
-}
-
-function dateOnly(value: Date | string | null | undefined): string | null {
-  if (!value) return null;
-  return (value instanceof Date ? value.toISOString() : value).slice(0, 10);
-}
-
-function instant(value: Date | string | null | undefined): string | null {
-  if (!value) return null;
-  return value instanceof Date ? value.toISOString() : value;
-}
-
-function decimal(value: unknown): string | null {
-  if (value === null || value === undefined || value === '') return null;
-  return typeof value === 'object' && value && 'toString' in value
-    ? String((value as { toString(): string }).toString())
-    : String(value);
-}
+import { snapshotDate, snapshotDecimal, snapshotInstant, snapshotJson } from './snapshot-normalize';
 
 export function gwgRiskRevision(source: {
   riskAnswers: unknown;
   riskScore: number | null;
   riskLevel: string | null;
 }): string {
-  return revision({
+  return snapshotJson({
     riskAnswers: source.riskAnswers ?? {},
     riskScore: source.riskScore,
     riskLevel: source.riskLevel,
@@ -58,7 +26,7 @@ export function gwgLegalEntityRevision(source: {
   }>;
   ownershipStructureNotes: string | null;
 }): string {
-  return revision({
+  return snapshotJson({
     legalForm: source.legalForm,
     registerNumber: source.registerNumber,
     registerAuthority: source.registerAuthority,
@@ -88,14 +56,14 @@ export function gwgBeneficialOwnerRevision(source: {
   ownershipPct: unknown;
   isPep: boolean;
 }): string {
-  return revision({
+  return snapshotJson({
     id: source.id,
     fullName: source.fullName,
-    birthDate: dateOnly(source.birthDate),
+    birthDate: snapshotDate(source.birthDate),
     birthPlace: source.birthPlace,
     residence: source.residence,
     nationality: source.nationality,
-    ownershipPct: decimal(source.ownershipPct),
+    ownershipPct: snapshotDecimal(source.ownershipPct),
     isPep: source.isPep,
   });
 }
@@ -108,9 +76,9 @@ export function gwgPersonGeneralRevision(source: {
   nationality: string | null;
   isPep: boolean | null;
 }): string {
-  return revision({
+  return snapshotJson({
     fullName: source.fullName,
-    birthDate: dateOnly(source.birthDate),
+    birthDate: snapshotDate(source.birthDate),
     birthPlace: source.birthPlace,
     residence: source.residence,
     nationality: source.nationality,
@@ -141,7 +109,7 @@ export interface IdentityDocumentRevisionSource {
 export function gwgIdentityDocumentSetRevision(
   documents: IdentityDocumentRevisionSource[],
 ): string {
-  return revision(
+  return snapshotJson(
     [...documents]
       .sort((left, right) => left.id.localeCompare(right.id))
       .map((document) => ({
@@ -154,13 +122,13 @@ export function gwgIdentityDocumentSetRevision(
         ownerName: document.ownerName,
         number: document.number,
         issuedBy: document.issuedBy,
-        issueDate: dateOnly(document.issueDate),
-        expiryDate: dateOnly(document.expiryDate),
-        verifiedAt: instant(document.verifiedAt),
+        issueDate: snapshotDate(document.issueDate),
+        expiryDate: snapshotDate(document.expiryDate),
+        verifiedAt: snapshotInstant(document.verifiedAt),
         naturalClientSubjectId: document.naturalClientSubjectId,
         beneficialOwnerSubjectId: document.beneficialOwnerSubjectId,
         representativeSubjectId: document.representativeSubjectId,
-        identityAssignmentConfirmedAt: instant(document.identityAssignmentConfirmedAt),
+        identityAssignmentConfirmedAt: snapshotInstant(document.identityAssignmentConfirmedAt),
         identityAssignmentConfirmedBy: document.identityAssignmentConfirmedBy,
       })),
   );

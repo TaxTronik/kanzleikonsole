@@ -46,7 +46,6 @@ import {
   withDbName,
   missingTenantResult,
   restoreEvidenceServiceFor,
-  restoreRequiresExternalTsa,
   drillDatabaseUrl,
   drillRestoreList,
 } from '../backup-drill';
@@ -144,11 +143,5 @@ describe('Restore-TSA-Policy', () => {
     await expect(restoreEvidenceServiceFor('tenant-1')).resolves.toBeDefined();
     // F-12: reine Prüfung — in Produktion ohne Netz- oder DNS-Zugriff.
     expect(mocks.timestampPortFor).toHaveBeenCalledWith('tenant-1', 'verify');
-  });
-
-  it('erzwingt im Produktivmodus oder bei expliziter Vorgabe eine externe TSA', () => {
-    expect(restoreRequiresExternalTsa('production')).toBe(true);
-    expect(restoreRequiresExternalTsa('development', 'true')).toBe(true);
-    expect(restoreRequiresExternalTsa('development')).toBe(false);
   });
 });

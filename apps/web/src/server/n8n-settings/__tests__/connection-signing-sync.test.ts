@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => {
-  const tx = { n8nWebhookEndpoint: { updateMany: vi.fn() } };
+  const tx = { $executeRaw: vi.fn(), n8nWebhookEndpoint: { updateMany: vi.fn() } };
   return {
     tx,
     resolveConfig: vi.fn(),
@@ -37,12 +37,14 @@ vi.mock('@/server/n8n/signing-credential', () => ({ syncN8nSigningCredential: h.
 vi.mock('@/server/settings/n8n', () => ({
   defaultN8nCallbackBase: () => 'http://app:3000',
   resolveN8nConfig: h.resolveConfig,
+  resolveN8nConfigTx: h.resolveConfig,
   writeN8nConfigTx: h.writeConfigTx,
 }));
 
 import type { N8nConfig } from '@/server/settings/n8n';
+import { formRevision } from '@/server/actions/form-revision';
 import { saveN8nConnection } from '../connection';
-import type { N8nConnectionInput } from '../validation';
+import { connectionFormValues, type N8nConnectionInput } from '../validation';
 
 const CTX = {
   tenantId: '00000000-0000-4000-8000-000000000001',
@@ -90,6 +92,7 @@ function input(patch: Partial<N8nConnectionInput> = {}): N8nConnectionInput {
     apiKey: '',
     keepHmac: false,
     keepApiKey: true,
+    expectedRevision: formRevision(connectionFormValues(stored())),
     ...patch,
   };
 }
@@ -136,8 +139,16 @@ describe('saveN8nConnection — Signatur-Credential nach Secret-Wechsel', () => 
   });
 
   it('versucht bei einer Erstanlage keinen Abgleich', async () => {
-    h.resolveConfig.mockResolvedValue(stored({ connectionId: null, hmacSecret: '', apiKey: '' }));
-    const result = await saveN8nConnection(CTX, input({ apiKey: 'neuer-key', keepApiKey: false }));
+    const leer = stored({ connectionId: null, hmacSecret: '', apiKey: '' });
+    h.resolveConfig.mockResolvedValue(leer);
+    const result = await saveN8nConnection(
+      CTX,
+      input({
+        apiKey: 'neuer-key',
+        keepApiKey: false,
+        expectedRevision: formRevision(connectionFormValues(leer)),
+      }),
+    );
     expect(result.ok).toBe(true);
     expect(h.sync).not.toHaveBeenCalled();
   });

@@ -1,19 +1,15 @@
 'use client';
 
-import { useActionState } from 'react';
 import { Trash2 } from 'lucide-react';
-import type { ActionResult } from '@/server/actions/types';
 import { deleteServiceProviderAction } from './actions';
+import { useActionForm } from '@/components/action-form';
 
 export function DeleteProviderForm({ id, name }: { id: string; name: string }) {
-  const [state, formAction, isPending] = useActionState<ActionResult | null, FormData>(
-    deleteServiceProviderAction,
-    null,
-  );
+  const { state, pending: isPending, formProps } = useActionForm(deleteServiceProviderAction);
 
   return (
     <div className="flex max-w-xs flex-col items-end gap-1">
-      <form action={formAction}>
+      <form {...formProps}>
         <input type="hidden" name="id" value={id} />
         <button
           type="submit"

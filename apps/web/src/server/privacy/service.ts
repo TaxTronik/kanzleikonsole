@@ -9,7 +9,6 @@ import {
   renderPrivacyNotice,
   PRIVACY_NOTICE_VERSION,
 } from './notice';
-import { parseConsent, type ConsentSelections } from './consent';
 
 /** Ergebnis eines Renderings: Volltext + zugehörige Standardtext-Version. */
 export interface RenderedNotice {
@@ -43,35 +42,4 @@ export async function renderNoticeForTenantTx(
     providers,
   });
   return { version: PRIVACY_NOTICE_VERSION, body, complete: isPrivacyConfigComplete(config) };
-}
-
-/** Aktueller (neuester) Einwilligungsstand eines Mandanten oder null. */
-export interface ConsentState {
-  id: string;
-  consents: ConsentSelections;
-  noticeVersion: number;
-  signedByName: string;
-  source: string;
-  isRevocation: boolean;
-  createdAt: Date;
-}
-
-export async function latestConsentTx(
-  tx: TxClient,
-  clientId: string,
-): Promise<ConsentState | null> {
-  const row = await tx.clientConsent.findFirst({
-    where: { clientId },
-    orderBy: { createdAt: 'desc' },
-  });
-  if (!row) return null;
-  return {
-    id: row.id,
-    consents: parseConsent(row.consents),
-    noticeVersion: row.noticeVersion,
-    signedByName: row.signedByName,
-    source: row.source,
-    isRevocation: row.isRevocation,
-    createdAt: row.createdAt,
-  };
 }

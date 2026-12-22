@@ -71,29 +71,11 @@ export function sessionRevocationKey(surface: SessionSurface, userId: string): s
   return `revoke:${surface}:${userId}`;
 }
 
-/** Globaler Stichtag für alle Personen beider Oberflächen (Betreiber, nach Redis-Verlust). */
-export const GLOBAL_SESSION_REVOCATION_KEY = 'revoke:all';
-
 /**
- * Widerruft alle bis zur Redis-Serverzeit ausgestellten Sitzungen beider
- * Oberflächen. Monoton und fail-closed wie `advanceSessionRevocation`.
+ * Globaler Stichtag für alle Personen beider Oberflächen. Setzt ihn das
+ * Betreiberkommando `revoke-all-sessions` (scripts/ops/sessions.sh).
  */
-export async function advanceGlobalSessionRevocation(
-  redis: SessionRevocationRedis | null | undefined,
-): Promise<void> {
-  if (!redis) throw new SessionRevocationUnavailableError();
-  try {
-    const result = await redis.eval(
-      ADVANCE_REVOCATION,
-      1,
-      GLOBAL_SESSION_REVOCATION_KEY,
-      SESSION_REVOCATION_TTL_SEC,
-    );
-    if (result !== 'OK') throw new Error(`unexpected Redis revocation result: ${String(result)}`);
-  } catch (e) {
-    throw new SessionRevocationUnavailableError(undefined, { cause: e });
-  }
-}
+export const GLOBAL_SESSION_REVOCATION_KEY = 'revoke:all';
 
 /**
  * Markiert alle bis zur Redis-Serverzeit ausgestellten Sessions von (surface, userId) als

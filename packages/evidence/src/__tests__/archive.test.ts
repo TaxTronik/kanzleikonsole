@@ -8,7 +8,9 @@ import { createHash } from 'node:crypto';
 import {
   serializeArchive,
   parseArchive,
+  verifyArchiveAgainstLog,
   verifyArchiveChain,
+  verifyArchiveRecord,
   verifyArchiveTimestamp,
   archiveTimestampMeetsPolicy,
   type ArchiveAuditRow,
@@ -156,6 +158,50 @@ describe('parseArchive + verifyArchiveChain', () => {
       lastThisHash: Buffer.alloc(32, 0xcd),
     });
     expect(check.ok).toBe(false);
+  });
+});
+
+describe('Archivsegment gegen Verzeichniseintrag und Audit-Kette', () => {
+  const rows = parseArchive(serializeArchive(makeChain('tenant-6', 4)).ndjson);
+  const record = {
+    tenantId: 'tenant-6',
+    fromAuditId: rows[0]!.id,
+    toAuditId: rows[3]!.id,
+    entryCount: 4,
+  };
+
+  it('bestätigt nur dieselben Einträge in derselben Reihenfolge', () => {
+    expect(verifyArchiveRecord(rows, record)).toEqual({ ok: true });
+    expect(verifyArchiveAgainstLog(rows, rows)).toEqual({ ok: true });
+    expect(verifyArchiveRecord([], record)).toMatchObject({ ok: false });
+
+    const swapped = [rows[0]!, rows[2]!, rows[1]!, rows[3]!];
+    expect(verifyArchiveRecord(swapped, record)).toMatchObject({
+      ok: false,
+      brokenAtId: rows[1]!.id,
+      reason: 'Audit-IDs steigen nicht auf',
+    });
+    for (const changed of [
+      { fromAuditId: record.fromAuditId + 1n },
+      { toAuditId: record.toAuditId + 1n },
+      { entryCount: 5 },
+    ]) {
+      expect(verifyArchiveRecord(rows, { ...record, ...changed })).toMatchObject({
+        ok: false,
+        reason: expect.stringContaining('passt nicht zum Verzeichniseintrag'),
+      });
+    }
+  });
+
+  it('meldet Zeilen, die nur im Archiv oder nur in der Audit-Kette stehen', () => {
+    expect(verifyArchiveAgainstLog(rows, rows.slice(0, 3))).toMatchObject({
+      ok: false,
+      brokenAtId: rows[3]!.id,
+    });
+    expect(verifyArchiveAgainstLog(rows.slice(0, 3), rows)).toMatchObject({
+      ok: false,
+      reason: 'enthält 3 von 4 Einträgen der Audit-Kette in diesem Bereich',
+    });
   });
 });
 

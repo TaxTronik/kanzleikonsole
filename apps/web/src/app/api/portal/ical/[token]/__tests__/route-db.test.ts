@@ -1,10 +1,11 @@
-// Fachkatalog: ACCESS-TENANT-RLS-001, CLIENT-MANDATE-LIFECYCLE-001
+// Fachkatalog: ACCESS-TENANT-RLS-001, CLIENT-MANDATE-LIFECYCLE-001,
+// APPT-CLIENT-VISIBILITY-001
 // =============================================================================
 // S-01 (Folgearbeit): iCal-Feed über die App-Rolle.
 //
 // Die Route löst über den Owner-Client nur den Tenant des Token-Kontakts auf;
-// Kontakt, Mandant, Modulschalter, Fristen und Termine liest sie im
-// SYSTEM-Kontext dieses Tenants über taxtronik_app (RLS). Belegt gegen
+// Kontakt, Mandant, Modulschalter und Fristen liest sie im SYSTEM-Kontext dieses
+// Tenants über taxtronik_app (RLS), die Termine im Kontext des Kontakts. Belegt gegen
 // PostgreSQL: derselbe Feed wie bisher (Frist und Termin des Mandanten), kein
 // weiterer Owner-Zugriff, und Fristen und Termine eines fremden Tenants bleiben
 // im Kontext von Tenant A unsichtbar.
@@ -93,6 +94,7 @@ describeDb('S-01 portal iCal feed via the app role', () => {
     contact: string;
     deadline: string;
     appt: string;
+    hidden: string[];
   };
   const a = {} as Fixture;
   const b = {} as Fixture;
@@ -162,6 +164,24 @@ describeDb('S-01 portal iCal feed via the app role', () => {
         },
       })
     ).id;
+    fixture.hidden = [];
+    for (const kind of ['INTERNAL', 'PRIVATE'] as const) {
+      const { id } = await fixtures.appointment.create({
+        data: {
+          tenantId: fixture.tenant,
+          clientId: fixture.client,
+          ownerStaffId: staff,
+          createdByStaff: staff,
+          kind,
+          title: `Honorarstreit ${label}`,
+          location: 'Raum 3',
+          notes: 'Interne Notiz',
+          startsAt: soon,
+          endsAt: new Date(soon.getTime() + 60 * 60 * 1000),
+        },
+      });
+      fixture.hidden.push(id);
+    }
   }
 
   beforeAll(async () => {
@@ -187,6 +207,8 @@ describeDb('S-01 portal iCal feed via the app role', () => {
     const ics = await response.text();
     expect(ics).toContain(`UID:dl-${a.deadline}`);
     expect(ics).toContain(`UID:appt-${a.appt}`);
+    for (const id of a.hidden) expect(ics).not.toContain(id);
+    expect(ics).not.toMatch(/Honorarstreit|Raum 3|Interne Notiz/);
     expect(ics).not.toContain(b.deadline);
     expect(ics).not.toContain(b.appt);
     expect(owner.calls).toEqual([

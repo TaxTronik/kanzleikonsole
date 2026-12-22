@@ -10,7 +10,7 @@
 // wie der Worker-Scheduler. Rein lesend (getJobCounts/getCompleted/getFailed)
 // — es werden KEINE Jobs eingereiht.
 //
-// P-17: Wartungsjobs mit Zeitbudget (audit-rotate, storage-orphan-cleanup)
+// P-17: Wartungsjobs mit Zeitbudget (MAINTENANCE_BACKLOG_JOBS)
 // melden im Job-Ergebnis `backlog`: was nach dem Lauf weiterhin fällig ist.
 // Der Wert des letzten erfolgreichen Laufs erscheint als Kennzahl „Rückstand".
 // B14: dazu `backlogStatus` (ältester offener Eintrag, Läufe in Folge, Alarm),

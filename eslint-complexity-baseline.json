@@ -165,12 +165,6 @@
       "NewRequestForm": 31
     }
   },
-  "apps/web/src/server/backup/restore.ts": {
-    "complexity": {
-      "main": 22,
-      "parseRestoreArgs": 23
-    }
-  },
   "apps/web/src/server/documents/resumable-upload.ts": {
     "complexity": {
       "loadResumableUpload > withTenantContext(…)": 21
@@ -189,11 +183,6 @@
   "packages/config/src/update-manifest.ts": {
     "complexity": {
       "checkForUpdates": 23
-    }
-  },
-  "packages/evidence/src/cli/verify.ts": {
-    "complexity": {
-      "main": 28
     }
   },
   "packages/evidence/src/ports/rfc3161-verify.ts": {

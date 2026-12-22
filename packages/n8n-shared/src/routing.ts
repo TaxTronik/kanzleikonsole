@@ -303,6 +303,23 @@ export const N8N_ROUTE_CHANGE_REASONS = {
 export type N8nRouteCheck =
   { ok: true; targetUrl: string; useTestUrl: boolean } | { ok: false; reason: string };
 
+/**
+ * Beliefert die Route das Event heute noch an demselben Ziel? Beim Ändern einer
+ * Route bleiben nur solche wartenden Zustellungen geplant; der Worker prüft vor
+ * dem Versand dasselbe.
+ */
+export function n8nRouteStillTargets(
+  endpoint: Omit<N8nRouteEndpointState, 'connectionId'>,
+  delivery: Pick<N8nPlannedDeliverySnapshot, 'targetUrl' | 'event'>,
+  mode: N8nDeliveryMode = n8nDeliveryMode,
+): boolean {
+  return (
+    endpoint.enabled &&
+    plannedN8nTarget(endpoint, mode).targetUrl === delivery.targetUrl &&
+    endpoint.subscriptions.some((subscription) => subscription.event === delivery.event)
+  );
+}
+
 function explicitRouteChanged(
   delivery: N8nPlannedDeliverySnapshot,
   endpoint: N8nRouteEndpointState,
@@ -311,10 +328,8 @@ function explicitRouteChanged(
 ): boolean {
   return (
     state.routingMode !== 'EXPLICIT' ||
-    !endpoint.enabled ||
     endpoint.connectionId !== state.connectionId ||
-    plannedN8nTarget(endpoint, mode).targetUrl !== delivery.targetUrl ||
-    !endpoint.subscriptions.some((subscription) => subscription.event === delivery.event)
+    !n8nRouteStillTargets(endpoint, delivery, mode)
   );
 }
 
@@ -381,10 +396,11 @@ export const DELIVERY_JOB_OPTIONS = {
 };
 
 /**
- * Reconcile läuft alle fünf Minuten. Nur eine Delivery mit abgelaufenem
- * PROCESSING-Lease erhält einen zeitgebundenen Job-Key: Er umgeht den
- * completed-Tombstone des ursprünglichen Jobs, dedupliziert aber parallele
- * Reconcile-Läufe desselben Fensters. PENDING-Jobs behalten ihren Backoff.
+ * Reconcile läuft alle fünf Minuten. Liegt unter der ursprünglichen Kennung
+ * schon ein beendeter Job (abgelaufener PROCESSING-Lease oder PENDING ohne
+ * lebenden Job), gilt ein zeitgebundener Job-Key: Neben dem beendeten Job nähme
+ * BullMQ sonst nichts an. Er dedupliziert parallele Reconcile-Läufe desselben
+ * Fensters. Wartende PENDING-Jobs behalten ihren Backoff.
  */
 export const N8N_RECONCILE_JOB_BUCKET_MS = 5 * 60_000;
 
@@ -393,7 +409,7 @@ export type N8nDeliveryJobVariant =
   | { kind: 'initial' }
   /** Admin-Retry: eigener Key je Klick, damit der alte failed-Tombstone nicht blockiert. */
   | { kind: 'manual-retry'; nonce: string }
-  /** Reconcile eines abgelaufenen PROCESSING-Lease: Key je Fünf-Minuten-Fenster. */
+  /** Reconcile neben einem beendeten Job: Key je Fünf-Minuten-Fenster. */
   | { kind: 'recovery'; now: Date };
 
 export interface N8nDeliverQueueJob {
@@ -412,10 +428,12 @@ export function n8nDeliveryJobId(
     case 'manual-retry':
       return `manual-retry-${deliveryId}-${variant.nonce}`;
     case 'recovery':
-      return `recovery-delivery-${deliveryId}-${Math.floor(
-        variant.now.getTime() / N8N_RECONCILE_JOB_BUCKET_MS,
-      )}`;
+      return recoveryJobId(n8nDeliveryJobId(deliveryId), variant.now);
   }
+}
+
+function recoveryJobId(jobId: string, now: Date): string {
+  return `recovery-${jobId}-${Math.floor(now.getTime() / N8N_RECONCILE_JOB_BUCKET_MS)}`;
 }
 
 /** Job einer Delivery — Name, Daten und Optionen für `queue.add(name, data, opts)`. */
@@ -431,10 +449,17 @@ export function n8nDeliveryJob(
 }
 
 /** Rolling-Deploy-Altjob `{ outboxId }`; der Worker materialisiert daraus eine Legacy-Delivery. */
-export function n8nLegacyOutboxJob(outboxId: string): N8nDeliverQueueJob {
+export function n8nLegacyOutboxJob(
+  outboxId: string,
+  variant: Extract<N8nDeliveryJobVariant, { kind: 'initial' | 'recovery' }> = { kind: 'initial' },
+): N8nDeliverQueueJob {
+  const jobId = `outbox-${outboxId}`;
   return {
     name: N8N_DELIVER_JOB_NAME,
     data: { outboxId },
-    opts: { ...DELIVERY_JOB_OPTIONS, jobId: `outbox-${outboxId}` },
+    opts: {
+      ...DELIVERY_JOB_OPTIONS,
+      jobId: variant.kind === 'recovery' ? recoveryJobId(jobId, variant.now) : jobId,
+    },
   };
 }

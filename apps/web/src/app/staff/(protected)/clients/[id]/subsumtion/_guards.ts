@@ -5,14 +5,14 @@
 // auth-tragende Helfer ueber relative Importe auf.
 //
 // EINE Tenant-Transaktion pro Guard: Ressource laden, Zugriff pruefen
-// (canAccessClientTx), Rechtestufe laden und entscheiden — alles im selben
+// (assertClientAccessTx), Rechtestufe laden und entscheiden — alles im selben
 // withTenantContext. Vorher oeffnete jeder Schritt seine eigene Transaktion
 // (Ressource / requireSubsumtionAccess / rightsFor), eine Write-Action kam so
 // auf drei bis vier Transaktionen, die Ergebnis-Pruef-Actions auf fuenf.
 // Jede Transaktion kostet BEGIN + set_config + COMMIT — reine Verwaltung.
 // =============================================================================
 
-import { ForbiddenError, requireStaffSession, canAccessClientTx } from '@/server/auth/rbac';
+import { ForbiddenError, assertClientAccessTx, requireStaffSession } from '@/server/auth/rbac';
 import type { ActionErrorResult } from '@/server/auth/rbac';
 import type { StaffSession } from '@/server/auth/staff';
 import { withTenantContext, type TenantContext, type TxClient } from '@taxtronik/db';
@@ -56,13 +56,6 @@ export async function sessionCtx(): Promise<{
   return { session, ctx, staffId };
 }
 
-/** Zugriff auf den Mandanten (OPEN-Default + Vertraulich-/RESTRICTED-Ventil). */
-async function checkAccessTx(tx: TxClient, session: StaffSession, clientId: string): Promise<void> {
-  if (!(await canAccessClientTx(tx, session, clientId))) {
-    throw new ForbiddenError('Kein Zugriff auf diesen Mandanten.');
-  }
-}
-
 /** Rechtestufe laden und `kind` durchsetzen — Fehlermeldungen wie gehabt. */
 async function requireRightsTx(
   tx: TxClient,
@@ -88,7 +81,7 @@ async function requireRightsTx(
 // „neue Analyse anlegen") — die clientId IST hier das autorisierte Ziel.
 export async function guard(clientId: string): Promise<{ ctx: TenantContext; staffId: string }> {
   const { session, ctx, staffId } = await sessionCtx();
-  await withTenantContext(ctx, (tx) => checkAccessTx(tx, session, clientId));
+  await withTenantContext(ctx, (tx) => assertClientAccessTx(tx, session, clientId));
   return { ctx, staffId };
 }
 
@@ -98,7 +91,7 @@ export async function guardWrite(
 ): Promise<{ ctx: TenantContext; staffId: string }> {
   const { session, ctx, staffId } = await sessionCtx();
   await withTenantContext(ctx, async (tx) => {
-    await checkAccessTx(tx, session, clientId);
+    await assertClientAccessTx(tx, session, clientId);
     await requireRightsTx(tx, session, clientId, null, 'schreiben');
   });
   return { ctx, staffId };
@@ -107,10 +100,8 @@ export async function guardWrite(
 // Autorisiert über die ECHTE clientId der Analyse — nicht über einen vom Client
 // gelieferten clientId. Verhindert IDOR (Zugriff auf fremde Mandanten desselben
 // Tenants durch Spoofing der Payload-clientId).
-async function analysisGuard(
-  analysisId: string,
-  kind: SubsumtionActionKind | null,
-): Promise<GuardResult> {
+// Verlangt Schreibrecht und lehnt archivierte Analysen ab.
+export async function guardAnalysisWrite(analysisId: string): Promise<GuardResult> {
   const { session, ctx, staffId } = await sessionCtx();
   const clientId = await withTenantContext(ctx, async (tx) => {
     const analysis = await tx.riskAnalysis.findUnique({
@@ -121,27 +112,17 @@ async function analysisGuard(
       throw new ForbiddenError('Analyse nicht gefunden oder ohne Mandantenbezug.');
     if (analysis.archivedAt)
       throw new ForbiddenError('Diese Subsumtion ist archiviert (schreibgeschützt).');
-    await checkAccessTx(tx, session, analysis.clientId);
-    if (kind) await requireRightsTx(tx, session, analysis.clientId, analysisId, kind);
+    await assertClientAccessTx(tx, session, analysis.clientId);
+    await requireRightsTx(tx, session, analysis.clientId, analysisId, 'schreiben');
     return analysis.clientId;
   });
   return { ctx, staffId, clientId };
 }
 
-export async function guardAnalysis(analysisId: string): Promise<GuardResult> {
-  return analysisGuard(analysisId, null);
-}
-
-/** Wie `guardAnalysis`, aber verlangt Schreibrecht. */
-export async function guardAnalysisWrite(analysisId: string): Promise<GuardResult> {
-  return analysisGuard(analysisId, 'schreiben');
-}
-
-// Wie guardAnalysis, aber ausgehend von einer Markierung (leitet Analyse +
+// Wie guardAnalysisWrite, aber ausgehend von einer Markierung (leitet Analyse +
 // Mandant ab). Liefert auch die analysisId für revalidatePath.
-async function markingGuard(
+export async function guardMarkingWrite(
   markingId: string,
-  kind: SubsumtionActionKind | null,
 ): Promise<GuardResult & { analysisId: string }> {
   const { session, ctx, staffId } = await sessionCtx();
   const res = await withTenantContext(ctx, async (tx) => {
@@ -153,24 +134,11 @@ async function markingGuard(
     if (!clientId) throw new ForbiddenError('Markierung nicht gefunden oder ohne Mandantenbezug.');
     if (marking!.analysis.archivedAt)
       throw new ForbiddenError('Diese Subsumtion ist archiviert (schreibgeschützt).');
-    await checkAccessTx(tx, session, clientId);
-    if (kind) await requireRightsTx(tx, session, clientId, marking!.analysis.id, kind);
+    await assertClientAccessTx(tx, session, clientId);
+    await requireRightsTx(tx, session, clientId, marking!.analysis.id, 'schreiben');
     return { clientId, analysisId: marking!.analysis.id };
   });
   return { ctx, staffId, ...res };
-}
-
-export async function guardMarking(
-  markingId: string,
-): Promise<GuardResult & { analysisId: string }> {
-  return markingGuard(markingId, null);
-}
-
-/** Wie `guardMarking`, aber verlangt Schreibrecht. */
-export async function guardMarkingWrite(
-  markingId: string,
-): Promise<GuardResult & { analysisId: string }> {
-  return markingGuard(markingId, 'schreiben');
 }
 
 // Ausgehend von einem Rechercheergebnis (über Request bzw. Markierung → Analyse).
@@ -182,12 +150,7 @@ interface ResultGuardResult extends GuardResult {
   resultMarkingId: string | null;
 }
 
-async function loadResultScopeTx(
-  tx: TxClient,
-  session: StaffSession,
-  resultId: string,
-  writing: boolean,
-) {
+async function loadResultScopeTx(tx: TxClient, session: StaffSession, resultId: string) {
   const analysisFields = { id: true, clientId: true, archivedAt: true } as const;
   const result = await tx.riskResearchResult.findUnique({
     where: { id: resultId },
@@ -200,8 +163,8 @@ async function loadResultScopeTx(
   const analysis = result?.request?.analysis ?? result?.marking?.analysis;
   if (!analysis?.clientId)
     throw new ForbiddenError('Ergebnis nicht gefunden oder ohne Mandantenbezug.');
-  await checkAccessTx(tx, session, analysis.clientId);
-  if (writing && analysis.archivedAt)
+  await assertClientAccessTx(tx, session, analysis.clientId);
+  if (analysis.archivedAt)
     throw new ForbiddenError('Diese Subsumtion ist archiviert (schreibgeschützt).');
   return {
     resultId,
@@ -211,26 +174,15 @@ async function loadResultScopeTx(
   };
 }
 
-async function resultGuard(
-  resultId: string,
-  kind: SubsumtionActionKind | null,
-): Promise<ResultGuardResult> {
+/** Wie `guardMarkingWrite`, aber ausgehend von einem Rechercheergebnis. */
+export async function guardResultWrite(resultId: string): Promise<ResultGuardResult> {
   const { session, ctx, staffId } = await sessionCtx();
   const res = await withTenantContext(ctx, async (tx) => {
-    const scope = await loadResultScopeTx(tx, session, resultId, kind !== null);
-    if (kind) await requireRightsTx(tx, session, scope.clientId, scope.analysisId, kind);
+    const scope = await loadResultScopeTx(tx, session, resultId);
+    await requireRightsTx(tx, session, scope.clientId, scope.analysisId, 'schreiben');
     return scope;
   });
   return { ctx, staffId, ...res };
-}
-
-export async function guardResult(resultId: string): Promise<ResultGuardResult> {
-  return resultGuard(resultId, null);
-}
-
-/** Wie `guardResult`, aber verlangt Schreibrecht. */
-export async function guardResultWrite(resultId: string): Promise<ResultGuardResult> {
-  return resultGuard(resultId, 'schreiben');
 }
 
 /**
@@ -267,7 +219,7 @@ export async function guardResultReview(
     if (!analysisId || !(await lockRiskAnalysisTx(tx, ctx.tenantId, analysisId))) {
       throw new ForbiddenError('Ergebnis nicht gefunden oder ohne Mandantenbezug.');
     }
-    const scope = await loadResultScopeTx(tx, session, resultId, true);
+    const scope = await loadResultScopeTx(tx, session, resultId);
     if (scope.analysisId !== analysisId) {
       throw new ForbiddenError('Ergebnis wurde inzwischen einer anderen Analyse zugeordnet.');
     }
@@ -316,7 +268,7 @@ export async function guardAnalysisVertraulich(
     });
     if (!analysis?.clientId)
       throw new ForbiddenError('Analyse nicht gefunden oder ohne Mandantenbezug.');
-    await checkAccessTx(tx, session, analysis.clientId);
+    await assertClientAccessTx(tx, session, analysis.clientId);
     await requireRightsTx(tx, session, analysis.clientId, analysisId, 'schreiben');
     return { clientId: analysis.clientId, vertraulich: analysis.vertraulich };
   });
@@ -347,7 +299,7 @@ export async function guardResearch(input: {
       throw new ForbiddenError('Analyse nicht gefunden oder ohne Mandantenbezug.');
     if (analysis.archivedAt)
       throw new ForbiddenError('Diese Subsumtion ist archiviert (schreibgeschützt).');
-    await checkAccessTx(tx, session, analysis.clientId);
+    await assertClientAccessTx(tx, session, analysis.clientId);
 
     const rights = await loadSubsumtionRights(tx, session, {
       clientId: analysis.clientId,

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { UPLOAD_BUSY } from '@/lib/upload-error';
 import { commitDocumentUpload } from '../use-document-commit';
 
 describe('commitDocumentUpload', () => {
@@ -19,6 +20,13 @@ describe('commitDocumentUpload', () => {
       method: 'POST',
       body: formData,
     });
+  });
+
+  it('bittet nach 429 vom Proxy um einen neuen Versuch', async () => {
+    const busy = vi
+      .fn()
+      .mockResolvedValue(new Response('max connections reached: 6', { status: 429 }));
+    await expect(commitDocumentUpload(new FormData(), busy)).rejects.toThrow(UPLOAD_BUSY);
   });
 
   it('uses the API error and rejects malformed success responses', async () => {

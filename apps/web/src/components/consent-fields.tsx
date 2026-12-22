@@ -236,8 +236,8 @@ export function ConsentFields({
 
   return (
     <div className="space-y-6">
-      {/* Nur die zeilenkomplett ausgefüllten Array-Einträge zählen; leere werden
-          serverseitig ohnehin von der Validierung verworfen. */}
+      {/* Leer gelassene Zeilen verwirft die Prüfung auf dem Server; eine sonst
+          ausgefüllte Zeile verlangt Empfänger bzw. Person/Stelle (required). */}
       <input type="hidden" name="consentsJson" value={JSON.stringify(c)} />
 
       {commOptions.length > 0 && (
@@ -336,7 +336,8 @@ export function ConsentFields({
             {otherOptions.length > 0 ? '4.' : '3.'} Übermittlung an konkret benannte Dritte
           </legend>
           <p className="text-xs text-muted mb-2">
-            Ohne Eintrag erfolgt keine Einwilligung. Nur Zeilen mit Empfänger zählen.
+            Ohne Eintrag erfolgt keine Einwilligung. Leere Zeilen zählen nicht; jede andere braucht
+            einen Empfänger.
           </p>
           {c.thirdParties.map((t, i) => (
             <div key={i} className="grid grid-cols-1 sm:grid-cols-4 gap-2 mb-2">
@@ -344,18 +345,22 @@ export function ConsentFields({
                 value={t.recipient}
                 onChange={(e) => patchThird(i, { recipient: e.target.value })}
                 placeholder="Empfänger *"
+                maxLength={300}
+                required={Boolean(t.purpose || t.data || t.channel)}
                 className="input text-sm"
               />
               <input
                 value={t.purpose}
                 onChange={(e) => patchThird(i, { purpose: e.target.value })}
                 placeholder="Zweck"
+                maxLength={500}
                 className="input text-sm"
               />
               <input
                 value={t.data}
                 onChange={(e) => patchThird(i, { data: e.target.value })}
                 placeholder="Daten/Unterlagen"
+                maxLength={500}
                 className="input text-sm"
               />
               <div className="flex gap-2">
@@ -363,6 +368,7 @@ export function ConsentFields({
                   value={t.channel}
                   onChange={(e) => patchThird(i, { channel: e.target.value })}
                   placeholder="Weg"
+                  maxLength={200}
                   className="input text-sm flex-1"
                 />
                 <button
@@ -389,7 +395,8 @@ export function ConsentFields({
           </legend>
           <p className="text-xs text-muted mb-2">
             Externe Spezialisten mit Zugang zu Berufsgeheimnissen — nur mit Einwilligung. Ohne
-            Eintrag erfolgt keine Einwilligung.
+            Eintrag erfolgt keine Einwilligung. Leere Zeilen zählen nicht; jede andere braucht eine
+            Person oder Stelle.
           </p>
           {c.specialists.map((t, i) => (
             <div key={i} className="grid grid-cols-1 sm:grid-cols-4 gap-2 mb-2">
@@ -397,18 +404,22 @@ export function ConsentFields({
                 value={t.entity}
                 onChange={(e) => patchSpec(i, { entity: e.target.value })}
                 placeholder="Person/Stelle *"
+                maxLength={300}
+                required={Boolean(t.service || t.accessType || t.requirements)}
                 className="input text-sm"
               />
               <input
                 value={t.service}
                 onChange={(e) => patchSpec(i, { service: e.target.value })}
                 placeholder="Leistung"
+                maxLength={500}
                 className="input text-sm"
               />
               <input
                 value={t.accessType}
                 onChange={(e) => patchSpec(i, { accessType: e.target.value })}
                 placeholder="Art des Zugangs"
+                maxLength={500}
                 className="input text-sm"
               />
               <div className="flex gap-2">
@@ -416,6 +427,7 @@ export function ConsentFields({
                   value={t.requirements}
                   onChange={(e) => patchSpec(i, { requirements: e.target.value })}
                   placeholder="Besondere Vorgaben"
+                  maxLength={500}
                   className="input text-sm flex-1"
                 />
                 <button

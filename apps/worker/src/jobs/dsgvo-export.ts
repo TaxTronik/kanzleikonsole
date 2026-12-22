@@ -159,6 +159,29 @@ export async function processDsgvoExport(
         'dsgvo-export: Paket nicht erzeugt',
       );
     }
+    // Erst den Stand klären, dann löschen: Geht nur die Bestätigung des
+    // Abschlusses verloren, ist der Auftrag fertig und sein Paket gebunden.
+    // Scheitert schon diese Transaktion, bleibt das Objekt liegen.
+    const finished = await deps.inSystemContext(tenantId, async (tx) => {
+      const failed = await tx.dsgvoExport.updateMany({
+        where: { id: exportId, status: { in: ['REQUESTED', 'RUNNING'] } },
+        data: { status: 'FAILED', finishedAt: deps.now(), error: failureMessage(error) },
+      });
+      if (failed.count > 0 || !stored) return null;
+      const done = await tx.dsgvoExport.findFirst({
+        where: { id: exportId, status: 'DONE', storageKey: stored.targetKey },
+        select: { id: true },
+      });
+      return done ? { superseded: await loadSuperseded(tx, claimed.requestId, exportId) } : null;
+    });
+    if (finished) {
+      log.warn(
+        { component: 'dsgvo-export', exportId },
+        'dsgvo-export: Abschluss gespeichert, nur die Bestätigung ging verloren',
+      );
+      await deleteSuperseded(deps, tenantId, finished.superseded);
+      return 'DONE';
+    }
     if (stored) {
       await deleteQuietly(
         deps,
@@ -166,12 +189,6 @@ export async function processDsgvoExport(
         exportId,
       );
     }
-    await deps.inSystemContext(tenantId, (tx) =>
-      tx.dsgvoExport.updateMany({
-        where: { id: exportId, status: { in: ['REQUESTED', 'RUNNING'] } },
-        data: { status: 'FAILED', finishedAt: deps.now(), error: failureMessage(error) },
-      }),
-    );
     return 'FAILED';
   };
 
@@ -261,15 +278,7 @@ export async function processDsgvoExport(
           exportId,
         },
       });
-      return tx.dsgvoExport.findMany({
-        where: {
-          requestId: claimed.requestId,
-          status: 'DONE',
-          id: { not: exportId },
-          objectDeletedAt: null,
-        },
-        select: { id: true, storageBucket: true, storageKey: true, storageVersionId: true },
-      });
+      return loadSuperseded(tx, claimed.requestId, exportId);
     });
     stored = null;
     await deleteSuperseded(deps, tenantId, superseded);
@@ -279,16 +288,19 @@ export async function processDsgvoExport(
   }
 }
 
+/** Fertige Pakete desselben Antrags, die dieser Auftrag ablöst. */
+function loadSuperseded(tx: TxClient, requestId: string, exportId: string) {
+  return tx.dsgvoExport.findMany({
+    where: { requestId, status: 'DONE', id: { not: exportId }, objectDeletedAt: null },
+    select: { id: true, storageBucket: true, storageKey: true, storageVersionId: true },
+  });
+}
+
 /** 5. Überholte Pakete löschen; sie sind nicht mehr das Ergebnis des Antrags. */
 async function deleteSuperseded(
   deps: DsgvoExportDeps,
   tenantId: string,
-  superseded: ReadonlyArray<{
-    id: string;
-    storageBucket: string | null;
-    storageKey: string | null;
-    storageVersionId: string | null;
-  }>,
+  superseded: Awaited<ReturnType<typeof loadSuperseded>>,
 ): Promise<void> {
   for (const old of superseded) {
     if (!old.storageBucket || !old.storageKey) continue;

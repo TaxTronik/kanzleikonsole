@@ -6,6 +6,7 @@ import { Play, X } from 'lucide-react';
 import { Modal } from '@/components/ui/modal';
 import { ClientCombobox, type ClientComboboxValue } from '@/components/ui/client-combobox';
 import { quickStartWorkflowAction } from './actions';
+import { callAction } from '@/lib/call-action';
 
 export function QuickStartButton({
   templateId,
@@ -25,7 +26,7 @@ export function QuickStartButton({
     if (!clientId) return;
     setError(null);
     start(async () => {
-      const r = await quickStartWorkflowAction({ templateId, clientId });
+      const r = await callAction(() => quickStartWorkflowAction({ templateId, clientId }));
       if (!r.ok) {
         setError(r.error ?? 'Fehler beim Starten.');
         return;

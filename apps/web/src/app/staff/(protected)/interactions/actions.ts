@@ -8,11 +8,12 @@ import {
   createFeedbackInvitationTx,
   noticeDecisionSnapshot,
 } from '@/server/workflows/interactions';
-import { berlinWallClockToUtc } from '@/lib/fmt';
-import { validWorkflowCalendarDate } from '@/server/workflows/interaction-policy';
+import { berlinWallClockToUtc, isCalendarDay } from '@/lib/fmt';
 import { audit } from '@/server/actions/audit';
+import { kickMailOutboxDelivery } from '@/server/mail/outbox';
+import { enqueueRequestOpenedMailTx } from '@/server/requests/opened-mail';
 import { readInstanzNameTx } from '@/server/settings/instanz-name';
-import { formFlag, parseFormData } from '@/server/actions/form-data';
+import { formEntries, formFlag, parseFormData } from '@/server/actions/form-data';
 
 type NoticeDeadlineState = {
   status: string;
@@ -71,12 +72,12 @@ export async function inviteNoticeDecisionAction(data: FormData) {
       due: z
         .string()
         .regex(/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d$/)
-        .refine((value) => validWorkflowCalendarDate(value.slice(0, 10))),
+        .refine((value) => isCalendarDay(value.slice(0, 10))),
     })
-    .safeParse(Object.fromEntries(data));
+    .safeParse(formEntries(data));
   if (!parsed.success)
     return { ok: false, error: 'Bescheid, Kontakt, Erläuterung und Antworttermin prüfen.' };
-  return withStaff(
+  const result = await withStaff(
     async (tx, g) => {
       await assertModuleEnabledTx(tx, g.tenantId, 'taxNotices');
       await tx.$queryRaw`SELECT id FROM tax_notice WHERE id=${parsed.data.noticeId}::uuid FOR UPDATE`;
@@ -153,15 +154,46 @@ export async function inviteNoticeDecisionAction(data: FormData) {
           revision: invitation.revision,
         },
       });
+      // MAIL-OUTBOX-001 / TAX-NOTICE-DECISION-001: dieselbe Mail wie jede Anforderung.
+      await enqueueRequestOpenedMailTx(tx, request);
     },
     { module: 'noticeDecisions', revalidate: '/staff/interactions' },
+  );
+  if (result.ok) kickMailOutboxDelivery();
+  return result;
+}
+
+/** Aktive Kontakte des Mandanten, zu dem der gewählte Bescheid oder Workflow gehört. */
+export async function loadInteractionContactsAction(source: 'notice' | 'workflow', id: string) {
+  const parsed = z
+    .object({ source: z.enum(['notice', 'workflow']), id: z.string().uuid() })
+    .safeParse({ source, id });
+  if (!parsed.success) return { ok: false, error: 'Auswahl prüfen.', contacts: undefined };
+  const isNotice = parsed.data.source === 'notice';
+  return withStaff(
+    async (tx, g) => {
+      const query = { where: { id: parsed.data.id }, select: { clientId: true } } as const;
+      const record = isNotice
+        ? await tx.taxNotice.findUnique(query)
+        : await tx.workflowInstance.findUnique(query);
+      if (!record)
+        throw new ActionError(isNotice ? 'Bescheid nicht gefunden.' : 'Workflow nicht gefunden.');
+      await assertClientAccessTx(tx, g.session, record.clientId);
+      const contacts = await tx.clientContact.findMany({
+        where: { clientId: record.clientId, active: true },
+        select: { id: true, fullName: true },
+        orderBy: [{ fullName: 'asc' }, { id: 'asc' }],
+      });
+      return { contacts };
+    },
+    { module: isNotice ? 'noticeDecisions' : 'feedbackSurveys' },
   );
 }
 
 export async function configureFeedbackAction(data: FormData) {
   const parsed = z
     .object({ instanceId: z.string().uuid(), contactId: z.string().uuid() })
-    .safeParse(Object.fromEntries(data));
+    .safeParse(formEntries(data));
   if (!parsed.success) return { ok: false, error: 'Workflow und Kontakt auswählen.' };
   return withStaff(
     async (tx, g) => {

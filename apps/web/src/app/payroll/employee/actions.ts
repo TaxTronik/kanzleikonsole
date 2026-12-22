@@ -8,8 +8,9 @@ import {
 } from '@/server/payroll/capability';
 import { payrollAction } from '@/server/payroll/action-result';
 import { payrollAnswers } from '@/server/payroll/service';
-import { validatePayrollAnswers } from '@/server/payroll/definition';
+import { OPEN_UPLOAD_MESSAGE, validatePayrollAnswers } from '@/server/payroll/definition';
 import { persistPayrollFile } from '@/server/payroll/storage';
+import { payrollUploadFromForm } from '@/server/payroll/upload-form';
 import { ActionError } from '@/server/actions/action-error';
 import { revalidatePath } from 'next/cache';
 export async function enterEmployeeAction(data: FormData) {
@@ -23,13 +24,15 @@ export async function enterEmployeeAction(data: FormData) {
 }
 export async function saveEmployeeAction(data: FormData) {
   return payrollAction(async () => {
-    const { hash, item } = await guardPayrollEmployee();
+    const { hash, item } = await guardPayrollEmployee(data);
     const revision = z.coerce.number().int().nonnegative().parse(data.get('revision'));
     const submit = data.get('submit') === '1';
     const answers = payrollAnswers(data, item.schema);
     const errors = validatePayrollAnswers('employee', answers, submit, item.schema);
     if (submit && data.get('confirmed') !== 'on')
       errors.push('Eigene Angaben vor Abgabe bestätigen.');
+    if (submit && item.attachments.some((attachment) => attachment.status === 'PENDING'))
+      errors.push(OPEN_UPLOAD_MESSAGE);
     if (errors.length) throw new ActionError(errors.join(' '));
     const saved = await withPayrollCapability(
       async (tx) =>
@@ -45,18 +48,11 @@ export async function saveEmployeeAction(data: FormData) {
 }
 export async function uploadEmployeeAction(data: FormData) {
   return payrollAction(async () => {
-    const { item } = await guardPayrollEmployee();
-    const resume = z.union([z.uuid(), z.literal('')]).parse(data.get('resumeId') ?? '');
-    const file = data.get('file');
+    const { item } = await guardPayrollEmployee(data);
     const result = await persistPayrollFile({
       surface: 'employee',
       intakeId: item.id,
-      filename: file instanceof File ? file.name : 'Anlage',
-      bytes: async () => {
-        if (!(file instanceof File)) throw new ActionError('Datei auswählen.');
-        return Buffer.from(await file.arrayBuffer());
-      },
-      ...(resume ? { resumeId: resume } : {}),
+      ...payrollUploadFromForm(data),
     });
     return { message: 'Anlage gespeichert: ' + result.filename };
   });

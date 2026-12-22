@@ -24,6 +24,7 @@ import {
   type AssertClientAccess,
   type DocumentBulkResult,
 } from '@/server/documents/document-bulk';
+import { lockFolderTreeTx } from '@/server/documents/folder-lock';
 import { audit } from '@/server/actions/audit';
 
 export interface FolderActionResult {
@@ -67,6 +68,7 @@ export async function createFolderAction(
       const name = parsed.data.name.trim();
 
       const id = await withTenantContext(ctx, async (tx) => {
+        await lockFolderTreeTx(tx, tenantId);
         // clientId aus dem Parent ableiten (ein Unterordner liegt zwingend
         // im selben Bereich wie sein Parent) — sonst der übergebene Wert.
         let clientId = parsed.data.clientId;
@@ -116,6 +118,7 @@ export async function renameFolderAction(
       const name = parsed.data.name.trim();
 
       const clientId = await withTenantContext(ctx, async (tx) => {
+        await lockFolderTreeTx(tx, tenantId);
         const f = await tx.documentFolder.findFirst({
           where: { id: folderId, tenantId },
           select: { name: true, clientId: true },
@@ -155,12 +158,16 @@ export async function deleteFolderAction(
       const { folderId } = parsed.data;
 
       const clientId = await withTenantContext(ctx, async (tx) => {
+        await lockFolderTreeTx(tx, tenantId);
         const f = await tx.documentFolder.findFirst({
           where: { id: folderId, tenantId },
           select: { name: true, parentId: true, clientId: true },
         });
         if (!f) throw new ActionError('Ordner nicht gefunden.');
         if (f.clientId) await assertClientAccessTx(tx, g.session, f.clientId);
+        // Wartet auf offene Uploads und GwG-Ablagen in diesen Ordner; ihre
+        // Einträge wandern danach mit (siehe folder-lock.ts).
+        await lockFolderRows(tx, tenantId, [{ id: folderId }]);
         // Inhalte in den Parent reparentieren — Dokumente bleiben erhalten.
         await tx.document.updateMany({
           where: { folderId, tenantId },
@@ -201,6 +208,7 @@ async function moveFolderTx(
   newParentId: string | null,
 ): Promise<{ clientId: string | null }> {
   if (folderId === newParentId) throw new ActionError('Ordner kann nicht in sich selbst.');
+  await lockFolderTreeTx(tx, tenantId);
   const f = await tx.documentFolder.findFirst({
     where: { id: folderId, tenantId },
     select: { clientId: true, parentId: true },
@@ -263,6 +271,7 @@ async function setDocumentFolderTx(
   documentId: string,
   folderId: string | null,
 ): Promise<{ clientId: string | null }> {
+  await lockFolderTreeTx(tx, tenantId);
   const doc = await tx.document.findFirst({
     where: { id: documentId, tenantId, deletedAt: null },
     select: { clientId: true, folderId: true },
@@ -354,10 +363,11 @@ export async function moveDocumentItemsAction(
     {
       component: 'document-bulk-move',
       errorMessage: (error) => mapFolderError(error).error ?? 'Fehler.',
-      // Dokumente vor Ordnern — dieselbe Reihenfolge wie deleteFolderAction.
-      // Den Zielordner hält der Fremdschlüssel ohnehin per KEY SHARE; die
-      // Sperre wird hier vor dem Audit-Lock genommen statt erst beim Update.
+      // Erst die Baumsperre, dann die Zeilen. Den Zielordner hält der
+      // Fremdschlüssel ohnehin per KEY SHARE; die Sperre wird hier vor dem
+      // Audit-Lock genommen statt erst beim Update.
       lockBlock: async (tx, block) => {
+        await lockFolderTreeTx(tx, g.tenantId);
         await lockDocumentRows(
           tx,
           g.tenantId,

@@ -37,6 +37,13 @@ describe('extractText', () => {
     expect(out).toBe('x');
   });
 
+  // Gleiche Ursache wie beim BWA-Import (Vollprüfung 2026-12-21, M18): Jeder Text
+  // galt als UTF-8, aus Umlauten in Windows-1252 wurden Ersatzzeichen.
+  it('liest Textdateien in Windows-1252 mit Umlauten', async () => {
+    const ansi = Buffer.from('Vergütung für Geschäftsführer, § 8 KStG', 'latin1');
+    expect(await extractText(ansi, 'text/plain')).toBe('Vergütung für Geschäftsführer, § 8 KStG');
+  });
+
   it('liest Text aus einem PDF', async () => {
     const pdf = await makePdf(['Mandat Beispiel GmbH', 'Betreff: Jahresabschluss 2025']);
     const out = await extractText(pdf, 'application/pdf');
@@ -58,6 +65,23 @@ describe('extractText', () => {
     );
     expect(out).toContain('Sachverhalt Beispiel');
     expect(out).toContain('Zweite Zeile');
+  });
+
+  it('übernimmt Zeichenreferenzen, die im Word-Dokument als Text stehen, unverändert', async () => {
+    const docx = await Packer.toBuffer(
+      new Document({
+        sections: [{ children: [new Paragraph('Platzhalter &lt;Betrag&gt; und &#9999999999;')] }],
+      }),
+    );
+    const out = await extractText(
+      docx,
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    );
+    expect(out).toBe('Platzhalter &lt;Betrag&gt; und &#9999999999;');
+  });
+
+  it('entfernt NUL-Zeichen, die PostgreSQL nicht speichern kann', async () => {
+    expect(await extractText(Buffer.from('Sach\0verhalt'), 'text/plain')).toBe('Sachverhalt');
   });
 
   it('meldet beschädigte PDFs als nicht lesbar statt mit Parser-Details', async () => {
@@ -129,4 +153,17 @@ describe('htmlToText', () => {
   it('dekodiert HTML-Entities', () => {
     expect(htmlToText('<p>A &amp; B &#167; 8 &quot;X&quot;</p>')).toContain('A & B § 8 "X"');
   });
+
+  it('löst Zeichenreferenzen genau einmal auf', () => {
+    expect(htmlToText('&amp;lt;Betrag&amp;gt; &amp;amp; Co &amp;#60; &amp;nbsp;')).toBe(
+      '&lt;Betrag&gt; &amp; Co &#60; &nbsp;',
+    );
+  });
+
+  it.each(['&#9999999999;', '&#x110000;', '&#0;', '&#xD83D;'])(
+    'ersetzt die ungültige Zeichenreferenz %s statt abzubrechen',
+    (referenz) => {
+      expect(htmlToText(`Sach${referenz}verhalt`)).toBe('Sach\ufffdverhalt');
+    },
+  );
 });

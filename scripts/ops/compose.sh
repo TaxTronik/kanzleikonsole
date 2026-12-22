@@ -84,13 +84,10 @@ compose_subcommand() {
 # weil `--profile` vorn stand.
 COMPOSE_NON_WRITER_SERVICES=" tcms-db tcms-migrate tcms-api fibu-db fibu-migrate fibu-api fibu-worker risk-layer "
 
-# rc 0, wenn der Aufruf Writer starten kann: up/start/restart ohne Dienstliste
-# (alle Dienste) oder mit mindestens einem Dienst ausserhalb der Liste oben.
-# Unbekannte Optionen mit Wert koennen ihren Wert wie einen Dienst aussehen
-# lassen; das fuehrt nur zu mehr Pruefung, nie zu weniger.
-compose_starts_writers() {
-  local seen_subcommand=0 operands=0 arg
-  case "$(compose_subcommand "$@")" in up|start|restart) ;; *) return 1 ;; esac
+# Dienstliste eines Aufrufs, je Zeile einer. Unbekannte Optionen mit Wert
+# koennen ihren Wert wie einen Dienst aussehen lassen.
+compose_operands() {
+  local seen_subcommand=0 arg
   while (( $# > 0 )); do
     arg="$1"; shift
     if (( seen_subcommand == 0 )); then
@@ -105,13 +102,43 @@ compose_starts_writers() {
     case "$arg" in
       --wait-timeout|--timeout|-t|--scale|--pull|--exit-code-from|--attach|--no-attach) shift || true ;;
       -*) ;;
-      *)
-        operands=$((operands + 1))
-        [[ "$COMPOSE_NON_WRITER_SERVICES" == *" $arg "* ]] || return 0
-        ;;
+      *) printf '%s\n' "$arg" ;;
     esac
   done
-  (( operands == 0 ))
+}
+
+# rc 0, wenn der Aufruf Writer starten kann: up/start/restart ohne Dienstliste
+# (alle Dienste) oder mit mindestens einem Dienst ausserhalb der Liste oben.
+# Ein Optionswert, der wie ein Dienst aussieht, fuehrt nur zu mehr Pruefung,
+# nie zu weniger.
+compose_starts_writers() {
+  local operands arg
+  case "$(compose_subcommand "$@")" in up|start|restart) ;; *) return 1 ;; esac
+  operands="$(compose_operands "$@")"
+  [[ -n "$operands" ]] || return 0
+  while IFS= read -r arg; do
+    [[ "$COMPOSE_NON_WRITER_SERVICES" == *" $arg "* ]] || return 0
+  done <<<"$operands"
+  return 1
+}
+
+# rc 0, wenn der Aufruf tcms-api oder tcms-migrate starten kann: beim Namen
+# genannt (`scale` mit =<Anzahl>), als Folge von `restart tcms-db`
+# (`restart: true` in docker-compose.tcms.yml) oder ohne Dienstliste (bei `up`
+# nur mit dem Profil tcms).
+compose_starts_tcms() {
+  local operands args=" $* " subcommand
+  subcommand="$(compose_subcommand "$@")"
+  case "$subcommand" in up|start|restart|run|scale) ;; *) return 1 ;; esac
+  operands="$(compose_operands "$@")"
+  if [[ -n "$operands" ]]; then
+    if [[ "$subcommand" == "restart" && "$args" != *" --no-deps "* ]]; then operands="${operands//tcms-db/tcms-migrate}"; fi
+    grep -qxE 'tcms-(api|migrate)(=[0-9]+)?' <<<"$operands"
+    return
+  fi
+  [[ "$subcommand" != "up" || "$args" == *" --profile tcms "* || "$args" == *" --profile=tcms "* || \
+     "$args" == *" --profile * "* || "$args" == *" --profile=* "* || \
+     ",${COMPOSE_PROFILES:-}," == *",tcms,"* || ",${COMPOSE_PROFILES:-}," == *",*,"* ]]
 }
 
 compose() {
@@ -131,6 +158,7 @@ compose() {
     tcms_mode="$(tcms_deployment_mode)" || \
       die "TCMS_DEPLOYMENT muss managed, external oder disabled sein (./taxtronik doctor)."
     if [[ "$tcms_mode" == "managed" ]]; then
+      if compose_starts_tcms "$@"; then tcms_assert_start_erlaubt "tcms-api und tcms-migrate starten nicht."; fi
       [[ -f "$TCMS_COMPOSE" ]] || die "TCMS-Compose-Datei fehlt im Checkout: $TCMS_COMPOSE"
       compose_files+=(-f "$TCMS_COMPOSE")
     fi

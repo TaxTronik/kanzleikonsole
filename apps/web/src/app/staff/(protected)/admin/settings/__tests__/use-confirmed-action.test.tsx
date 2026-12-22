@@ -32,7 +32,7 @@ function confirmedAction(confirmation: Confirmation) {
       confirmation,
       action,
       onPending: (id) => calls.push(`pending:${id}`),
-      onResult: (result, id) => calls.push(`result:${result.id}:${id}`),
+      onResult: (result, id) => calls.push(`result:${'id' in result ? result.id : ''}:${id}`),
     });
     return null;
   }

@@ -4,6 +4,7 @@ import { useState, useTransition } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import { useInstanzName } from '@/components/instanz-name';
 import { requestSigningOtpAction, signPoaAction } from '@/app/staff/(protected)/poa/sign-actions';
+import { callAction } from '@/lib/call-action';
 
 type Stage = 'consent' | 'otp-sent' | 'signed' | 'error';
 
@@ -19,18 +20,22 @@ export function SignFlow({ token, signerEmail }: Props) {
   const [otp, setOtp] = useState('');
   const [stage, setStage] = useState<Stage>('consent');
   const [error, setError] = useState<string | null>(null);
+  // Der Versand ließ sich nicht bestätigen: Code-Eingabe anbieten, ohne ihn zu behaupten.
+  const [versandUngewiss, setVersandUngewiss] = useState(false);
   const [isPending, startTransition] = useTransition();
 
   function requestOtp() {
     setError(null);
     startTransition(async () => {
-      const r = await requestSigningOtpAction({
-        rawToken: token,
-        consentAccepted: agreed,
-      });
-      if (r.error) {
-        setError(r.error);
-      } else {
+      const r = await callAction(() =>
+        requestSigningOtpAction({
+          rawToken: token,
+          consentAccepted: agreed,
+        }),
+      );
+      if (r.error) setError(r.error);
+      if (!r.error || r.versandUngewiss) {
+        setVersandUngewiss(r.versandUngewiss === true);
         setStage('otp-sent');
       }
     });
@@ -42,11 +47,13 @@ export function SignFlow({ token, signerEmail }: Props) {
       // N1: IP + User-Agent werden serverseitig aus headers() gelesen — der
       // Client darf technische Audit-Felder nicht selbst liefern. Action-Input
       // trägt nur Token + OTP.
-      const r = await signPoaAction({
-        rawToken: token,
-        otp,
-        consentAccepted: agreed,
-      });
+      const r = await callAction(() =>
+        signPoaAction({
+          rawToken: token,
+          otp,
+          consentAccepted: agreed,
+        }),
+      );
       if (r.error) {
         setError(r.error);
       } else {
@@ -109,8 +116,17 @@ export function SignFlow({ token, signerEmail }: Props) {
     <div className="card p-6">
       <h2 className="text-sm font-medium text-primary mb-3">Bestätigungscode eingeben</h2>
       <p className="text-sm text-secondary mb-4">
-        Wir haben einen 6-stelligen Code an <strong>{signerEmail}</strong> gesendet. Geben Sie den
-        Code unten ein, um die Vollmacht zu unterzeichnen.
+        {versandUngewiss ? (
+          <>
+            Der 6-stellige Code geht an <strong>{signerEmail}</strong>. Sobald er vorliegt, geben
+            Sie ihn unten ein, um die Vollmacht zu unterzeichnen.
+          </>
+        ) : (
+          <>
+            Wir haben einen 6-stelligen Code an <strong>{signerEmail}</strong> gesendet. Geben Sie
+            den Code unten ein, um die Vollmacht zu unterzeichnen.
+          </>
+        )}
       </p>
       <input
         type="text"
@@ -137,6 +153,7 @@ export function SignFlow({ token, signerEmail }: Props) {
         onClick={() => {
           setStage('consent');
           setOtp('');
+          setError(null);
         }}
         className="btn-secondary w-full mt-2"
       >

@@ -51,7 +51,8 @@ vi.mock('@taxtronik/storage', () => ({
 vi.mock('@/server/storage/preview-mime', () => ({
   effectiveDocumentMime: (doc: { mimeType: string | null }) =>
     doc.mimeType ?? 'application/octet-stream',
-  filenameWithExtension: (title: string) => title,
+  attachmentDisposition: (title: string) => `attachment; filename="${title}"`,
+  downloadNameMime: (doc: { mimeType: string | null }) => doc.mimeType,
   previewContentType: (mime: string | null) => mime ?? 'application/octet-stream',
   previewDisposition: () => 'inline',
   previewSecurityHeaders: () => ({}),

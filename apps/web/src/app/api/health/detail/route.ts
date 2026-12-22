@@ -8,7 +8,8 @@
 // Auth: ADMIN/PARTNER. Reverse-Proxy/K8s nutzt weiter /api/health (Public).
 //
 // B14 (P-17): `maintenance` meldet je Wartungsjob (audit-rotate,
-// storage-orphan-cleanup) den Rückstand des letzten erfolgreichen Laufs —
+// storage-orphan-cleanup, gwg-object-lock-extend; MAINTENANCE_BACKLOG_JOBS)
+// den Rückstand des letzten erfolgreichen Laufs —
 // Anzahl, Fälligkeit und Alter des ältesten offenen Eintrags, Läufe in Folge,
 // Alarm und Schwelle — ohne Tenant-Bezug. Ein Rückstand ist kein Dienstausfall:
 // `status`/HTTP-Code bleiben bei den Diensten, `maintenance.status` meldet
@@ -17,6 +18,9 @@
 // fibu (F6): Mit konfiguriertem Dienst steht `services.fibu` hier mit festen
 // Texten (checkFibu, ohne URL, Version oder Antwortinhalt) und zählt wie in
 // /api/health zum Status; ohne fibu (disabled) fehlt der Eintrag.
+//
+// Tax-CMS: `services.tcms` ebenso (checkTcms). Anders als fibu zählt es nur
+// hier zum Status, nicht zur Bereitschaft in /api/health.
 // =============================================================================
 
 import { NextResponse } from 'next/server';
@@ -29,6 +33,7 @@ import {
   checkClamAV,
   checkSignalEngine,
   checkFibu,
+  checkTcms,
   type ServiceStatus,
 } from '@/server/health/checks';
 import { readModules } from '@/server/settings/modules';
@@ -44,7 +49,7 @@ export async function GET() {
   }
   const { tenantId, staffId } = session.user;
 
-  const [postgres, redis, objectStore, clamav, modules, signalRaw, maintenance, fibu] =
+  const [postgres, redis, objectStore, clamav, modules, signalRaw, maintenance, fibu, tcms] =
     await Promise.all([
       checkPostgres(),
       checkRedis(),
@@ -54,6 +59,7 @@ export async function GET() {
       checkSignalEngine(),
       getMaintenanceBacklogHealth(),
       checkFibu(),
+      checkTcms(),
     ]);
 
   const services: Record<string, ServiceStatus> = { postgres, redis, objectStore, clamav };
@@ -62,6 +68,8 @@ export async function GET() {
   if (modules.signalEngine && signalRaw) services.signalEngine = signalRaw;
   // fibu nur bei konfiguriertem Dienst (checkFibu → null bei disabled).
   if (fibu) services.fibu = fibu;
+  // Ebenso das Tax-CMS (checkTcms → null bei disabled).
+  if (tcms) services.tcms = tcms;
 
   const allOk = Object.values(services).every((s) => s.ok);
   return NextResponse.json(

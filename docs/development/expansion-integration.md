@@ -58,8 +58,12 @@ DOC-PORTAL-SHARING-001 und DSGVO-OPERATIONAL-RETENTION-001.
    Aufbewahrung organisatorisch festlegen. Sie werden nicht still der
    vorhandenen Löschung allgemeiner Anforderungsdaten unterstellt. Auch die
    bestehende allgemeine Mandanten-Anonymisierung deckt die neuen privaten
-   Datenklassen nicht vollständig ab. Kein Modul darf daraus eine vollständige
-   Löschung oder rechtliche Aufbewahrungsfreigabe ableiten.
+   Datenklassen nicht vollständig ab. Welche Tabellen sie ersetzt, löscht oder
+   mit Grund ausnimmt, führt `apps/web/src/server/dsgvo/client-data-register.ts`;
+   ein DB-Test verlangt für jede neue Tabelle und für neue Textspalten in
+   ersetzten oder wegen ihres Inhalts ausgenommenen Tabellen eine Entscheidung.
+   Kein Modul darf daraus eine vollständige Löschung oder rechtliche
+   Aufbewahrungsfreigabe ableiten.
 
 Mandatsende schließt keine Fristen und löscht keine Dokumente. Herausgabe
 erfordert eigene Empfänger- und Versionsauswahl; allgemeine Portalfreigabe

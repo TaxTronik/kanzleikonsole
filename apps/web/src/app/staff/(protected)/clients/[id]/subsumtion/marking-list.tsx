@@ -4,12 +4,13 @@
 // Markierungsliste — Navigation für den Review. Statt Markierungen nur im Text
 // zu suchen, kann der Berater sie hier durchklicken/durchsteppen: Klick wählt
 // + scrollt im Dokument hin (revealMarking), Pfeile/Alt+↑/↓ steppen durch.
-// Zeigt Begriff + Fundstelle + Status, farbcodiert nach Herkunft.
+// Zeigt Begriff + Fundstelle + Status, farbcodiert wie im Dokument.
 // =============================================================================
 
 import { useState } from 'react';
 import { ChevronDown, ChevronRight, ArrowUp, ArrowDown } from 'lucide-react';
-import { type MarkingDTO, STATUS_LABEL, herkunftColor } from './_ui';
+import { type MarkingDTO, STATUS_LABEL } from './_ui';
+import { markColor } from '@/lib/risk-marking-color';
 
 export function MarkingList({
   markings,
@@ -85,7 +86,7 @@ export function MarkingList({
                 >
                   <span
                     className="mt-1 h-2 w-2 rounded-full shrink-0"
-                    style={{ backgroundColor: m.streitig ? '#ef4444' : herkunftColor(m.herkunft) }}
+                    style={{ backgroundColor: markColor(m) }}
                     aria-hidden
                   />
                   <span className="min-w-0 flex-1">

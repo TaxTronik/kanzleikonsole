@@ -291,6 +291,68 @@ describe('tcmsKanzleiAktion', () => {
     expect(m.revalidate).not.toHaveBeenCalled();
   });
 
+  /** Liest, schreibt und ruft danach `zweiter`; `antworten` in der Reihenfolge der Aufrufe. */
+  function mehrstufig(zweiter: (dienst: TcmsDienst) => Promise<unknown>) {
+    return tcmsKanzleiAktion({
+      mandantId: MANDANT,
+      aufruf: async (dienst) => {
+        await dienst.rufe(ENDPUNKTE.risikoLesen, { params: { risikoId: 'r1' } });
+        await dienst.rufe(ENDPUNKTE.mandantAnkerSetzen, { body: ANKER });
+        await zweiter(dienst);
+      },
+    });
+  }
+
+  it('M75: Fehler nach einem angenommenen Schreibzugriff → Fehlertext, aber Bereich neu laden', async () => {
+    const einreichen = (dienst: TcmsDienst) =>
+      dienst.rufe(ENDPUNKTE.durchfuehrungBeginnen, { params: { durchfuehrungId: 'd1' } });
+    m.rufe
+      .mockResolvedValueOnce({ daten: {}, requestId: 'r', status: 200 })
+      .mockResolvedValueOnce({ daten: {}, requestId: 'r', status: 200 })
+      .mockRejectedValueOnce(new TcmsKonflikt({ status: 409 }));
+    expect((await mehrstufig(einreichen)).error).toBe(TCMS_AKTION_TEXTE.konflikt);
+    expect(m.revalidate).toHaveBeenCalledWith(`/staff/clients/${MANDANT}/tcms`, 'layout');
+
+    // Ebenso bei einem zurückgegebenen Fehlerergebnis nach dem Schreiben.
+    m.revalidate.mockClear();
+    const ergebnis = await tcmsKanzleiAktion({
+      mandantId: MANDANT,
+      aufruf: async (dienst) => {
+        await dienst.rufe(ENDPUNKTE.mandantAnkerSetzen, { body: ANKER });
+        return { ok: false as const, error: 'Teilweise' };
+      },
+    });
+    expect(ergebnis).toEqual({ ok: false, error: 'Teilweise' });
+    expect(m.revalidate).toHaveBeenCalledWith(`/staff/clients/${MANDANT}/tcms`, 'layout');
+
+    // Nur gelesen bzw. Schreibzugriff ohne Annahme: nichts zu aktualisieren.
+    m.revalidate.mockClear();
+    m.rufe
+      .mockResolvedValueOnce({ daten: {}, requestId: 'r', status: 200 })
+      .mockRejectedValueOnce(new TcmsKonflikt({ status: 409 }));
+    expect((await mehrstufig(einreichen)).ok).toBe(false);
+    expect(m.revalidate).not.toHaveBeenCalled();
+  });
+
+  it('N65: gestörtes Lesen vor dem Schreiben ist „nicht erreichbar“, danach und beim Schreiben offen', async () => {
+    const lesen = (dienst: TcmsDienst) =>
+      dienst.rufe(ENDPUNKTE.risikoLesen, { params: { risikoId: 'r1' } });
+    // 1. Aufruf (GET) gestört: Es wurde nichts geschrieben.
+    m.rufe.mockRejectedValueOnce(new TcmsNichtVerfuegbar('ZEITLIMIT'));
+    expect((await mehrstufig(lesen)).error).toBe(TCMS_AKTION_TEXTE.nichtErreichbar);
+    // 2. Aufruf (PUT) mit 503: Ausgang offen.
+    m.rufe
+      .mockResolvedValueOnce({ daten: {}, requestId: 'r', status: 200 })
+      .mockRejectedValueOnce(new TcmsNichtVerfuegbar('STATUS', { status: 503 }));
+    expect((await mehrstufig(lesen)).error).toBe(TCMS_AKTION_TEXTE.unklar);
+    // 3. Aufruf (GET) nach dem Schreiben gestört: nicht zum Wiederholen raten.
+    m.rufe
+      .mockResolvedValueOnce({ daten: {}, requestId: 'r', status: 200 })
+      .mockResolvedValueOnce({ daten: {}, requestId: 'r', status: 200 })
+      .mockRejectedValueOnce(new TcmsNichtVerfuegbar('STATUS', { status: 503 }));
+    expect((await mehrstufig(lesen)).error).toBe(TCMS_AKTION_TEXTE.unklar);
+  });
+
   it('Feldfehler aus parse gehen vor jedem Akteur zurück', async () => {
     const ergebnis = await tcmsKanzleiAktion({
       mandantId: MANDANT,
@@ -333,6 +395,25 @@ describe('tcmsPortalAktion', () => {
       body: { bisher: 'a'.repeat(64) },
       akteur: PORTAL_AKTEUR,
     });
+  });
+
+  it('M75: Fehler nach einem angenommenen Schreibzugriff → Portal neu laden', async () => {
+    m.rufe
+      .mockResolvedValueOnce({ daten: {}, requestId: 'r', status: 200 })
+      .mockRejectedValueOnce(new TcmsNichtVerfuegbar('STATUS', { status: 503 }));
+    const einreichen = (dienst: TcmsDienst) =>
+      dienst.rufe(ENDPUNKTE.portalAufgabeEinreichen, {
+        params: { durchfuehrungId: 'd1' },
+        body: { bisher: 'a'.repeat(64) },
+      });
+    const ergebnis = await tcmsPortalAktion({
+      aufruf: async (dienst) => {
+        await einreichen(dienst);
+        await einreichen(dienst);
+      },
+    });
+    expect(ergebnis.error).toBe(TCMS_AKTION_TEXTE.unklar);
+    expect(m.revalidate).toHaveBeenCalledWith('/portal/tcms', 'layout');
   });
 
   it('weist Kanzlei-Endpunkte ab, bevor gesendet wird', async () => {

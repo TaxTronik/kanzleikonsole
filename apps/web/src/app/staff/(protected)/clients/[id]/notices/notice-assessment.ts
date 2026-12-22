@@ -235,6 +235,12 @@ function toNoticeAssessmentResult(
 ): NoticeAssessmentResult {
   const reasons = [...new Set([...result.manualReviewReasons, ...extraReasons])];
   const blocked = result.status !== 'CALCULATED' || extraReasons.length > 0;
+  const internalRiskDeadline =
+    input.dateBasis === 'DOCUMENT_DATE_RISK_ONLY'
+      ? result.riskDeadline
+      : blocked
+        ? result.controlDeadline
+        : null;
 
   return {
     calculationStatus:
@@ -245,13 +251,12 @@ function toNoticeAssessmentResult(
           : 'CALCULATED',
     notificationDate: blocked ? null : result.notificationDate,
     appealDeadline: blocked ? null : result.deadline,
-    internalRiskDeadline:
-      input.dateBasis === 'DOCUMENT_DATE_RISK_ONLY'
-        ? result.riskDeadline
-        : blocked
-          ? result.controlDeadline
-          : null,
-    alternativeClaimedAccessDeadline: result.claimedAccessControlDeadline,
+    internalRiskDeadline,
+    // Der behauptete spätere Zugang ist nur ein Vergleich zum regulären
+    // Kontrollwert. Ohne ihn stünde allein der spätere Termin im Vorgang.
+    alternativeClaimedAccessDeadline: internalRiskDeadline
+      ? result.claimedAccessControlDeadline
+      : null,
     manualReviewRequired: blocked,
     manualReviewReasons: reasons,
     reinstatementReviewRequired: false,

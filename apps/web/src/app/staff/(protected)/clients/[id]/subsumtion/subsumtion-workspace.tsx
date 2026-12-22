@@ -35,9 +35,11 @@ import {
 } from './subsumtion-document';
 import { ResearchComposer } from './research-composer';
 import { MarkingList } from './marking-list';
+import { MarkingDraftProvider } from './marking-drafts';
 import { ResearchView } from './research-view';
 import { canStartLlm, llmCapabilityError } from '@/lib/risk-llm';
 import { type AnalysisDTO, type MarkingDTO, FILTER_KEYS, type FilterKey, isVisible } from './_ui';
+import { callAction } from '@/lib/call-action';
 
 function workspaceViewClass(active: boolean, withIcon = false): string {
   const colors = active
@@ -71,7 +73,8 @@ function serverWorkspaceSearch() {
   return '';
 }
 
-function useWorkspaceView() {
+/** Ohne Aktenregal führt ein alter Link darauf zur Subsumtion. */
+function useWorkspaceView(withShelf: boolean) {
   const workspaceSearch = useSyncExternalStore(
     subscribeWorkspaceUrl,
     readWorkspaceSearch,
@@ -80,7 +83,7 @@ function useWorkspaceView() {
   const params = new URLSearchParams(workspaceSearch);
   const fromUrl = params.get('view');
   const view: WorkspaceView =
-    fromUrl === 'recherche' || fromUrl === 'aufgaben' || fromUrl === 'aktenregal'
+    fromUrl === 'recherche' || fromUrl === 'aufgaben' || (fromUrl === 'aktenregal' && withShelf)
       ? fromUrl
       : 'subsumtion';
   const setView = useCallback((next: WorkspaceView) => {
@@ -161,6 +164,55 @@ export function SubsumtionWorkspace(props: SubsumtionWorkspaceProps) {
   );
 }
 
+/** View-Umschalter: Subsumtion, Recherche-Hub, Aufgaben und Aktenregal. */
+function WorkspaceViewSwitch({
+  view,
+  setView,
+  newResultCount,
+  withShelf,
+}: {
+  view: WorkspaceView;
+  setView: (view: WorkspaceView) => void;
+  newResultCount: number;
+  withShelf: boolean;
+}) {
+  return (
+    <div className="inline-flex max-w-full flex-wrap rounded-md border border-default overflow-hidden text-xs">
+      <button
+        type="button"
+        onClick={() => setView('subsumtion')}
+        className={workspaceViewClass(view === 'subsumtion')}
+      >
+        Subsumtion
+      </button>
+      <button
+        type="button"
+        onClick={() => setView('recherche')}
+        className={workspaceViewClass(view === 'recherche', true)}
+      >
+        <Webhook className="h-3.5 w-3.5" /> Recherche
+        {newResultCount > 0 && <span className="badge-yellow text-[10px]">{newResultCount}</span>}
+      </button>
+      <button
+        type="button"
+        onClick={() => setView('aufgaben')}
+        className={workspaceViewClass(view === 'aufgaben', true)}
+      >
+        <ClipboardList className="h-3.5 w-3.5" /> Aufgaben
+      </button>
+      {withShelf && (
+        <button
+          type="button"
+          onClick={() => setView('aktenregal')}
+          className={workspaceViewClass(view === 'aktenregal', true)}
+        >
+          <FolderOpen className="h-3.5 w-3.5" /> Aktenregal
+        </button>
+      )}
+    </div>
+  );
+}
+
 function SubsumtionReviewWorkspace({
   clientId,
   canWrite = true,
@@ -185,6 +237,9 @@ function SubsumtionReviewWorkspace({
   const [info, setInfo] = useState<string | null>(null);
 
   const editorRef = useRef<SubsumtionDocumentHandle>(null);
+  // Der Editor zeigt das Dokument vom Öffnen; ein Refresh ändert ihn nicht, also
+  // gilt auch der neue Stand nicht. Nur das eigene Speichern führt ihn weiter.
+  const docRevision = useRef(initial.sourceDocRevision);
 
   // Review: das Panel folgt der Auswahl im Dokument (keine Modi).
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -195,7 +250,7 @@ function SubsumtionReviewWorkspace({
   // Remount (AutoRefresh/RSC-Refresh konnte den Nutzer sonst „von alleine"
   // zurück auf Subsumtion werfen) und ist gleichzeitig deeplinkfähig.
   // history.replaceState statt router.replace: kein Server-Roundtrip pro Klick.
-  const { view, setView, wantedMarking } = useWorkspaceView();
+  const { view, setView, wantedMarking } = useWorkspaceView(Boolean(aktenregal));
   // Vollbild der Subsumtions-Fläche (Dokument + Panel als Overlay). Esc verlässt es.
   const [expanded, setExpanded] = useState(false);
   useEffect(() => {
@@ -349,7 +404,7 @@ function SubsumtionReviewWorkspace({
     }
     setError(null);
     start(async () => {
-      const r = await requestLlmAction({ clientId, analysisId: initial.id });
+      const r = await callAction(() => requestLlmAction({ clientId, analysisId: initial.id }));
       if (!r.ok) {
         flash(r);
         return;
@@ -369,8 +424,16 @@ function SubsumtionReviewWorkspace({
   // Auto-Save der Formatierung (on-the-fly, vom Editor debounced aufgerufen).
   // Still: kein Toast/Refresh — der Editor hält den Stand schon; Status zeigt die
   // Fläche selbst. Nur bei Fehler wird der Fehlerbanner gesetzt.
-  async function saveFormat(doc: unknown): Promise<{ ok: boolean; error?: string }> {
-    const r = await reformatAnalysisAction({ clientId, analysisId: initial.id, doc });
+  async function saveFormat(doc: unknown) {
+    const r = await callAction(() =>
+      reformatAnalysisAction({
+        clientId,
+        analysisId: initial.id,
+        doc,
+        ...(docRevision.current ? { expectedRevision: docRevision.current } : {}),
+      }),
+    );
+    if (r.ok) docRevision.current = r.revision;
     setFormatError(r.ok ? null : (r.error ?? 'Formatierung konnte nicht gespeichert werden.'));
     return r;
   }
@@ -378,7 +441,7 @@ function SubsumtionReviewWorkspace({
     setError(null);
     setInfo(null);
     start(async () => {
-      const r = await reanalyzeAction({ clientId, analysisId: initial.id });
+      const r = await callAction(() => reanalyzeAction({ clientId, analysisId: initial.id }));
       if (!r.ok) {
         setError(r.error);
         stopLlmRun();
@@ -405,7 +468,7 @@ function SubsumtionReviewWorkspace({
       return;
     setError(null);
     start(async () => {
-      const r = await archiveAnalysisAction({ clientId, analysisId: initial.id });
+      const r = await callAction(() => archiveAnalysisAction({ clientId, analysisId: initial.id }));
       flash(r, 'Subsumtion revisionssicher archiviert (schreibgeschützt).');
       if (r.ok) refresh();
     });
@@ -415,7 +478,9 @@ function SubsumtionReviewWorkspace({
     const an = !initial.vertraulich;
     setError(null);
     start(async () => {
-      const r = await setAnalysisVertraulichAction({ analysisId: initial.id, vertraulich: an });
+      const r = await callAction(() =>
+        setAnalysisVertraulichAction({ analysisId: initial.id, vertraulich: an }),
+      );
       flash(
         r,
         an
@@ -445,38 +510,12 @@ function SubsumtionReviewWorkspace({
         llmWorkerAvailable={llmWorkerAvailable}
       />
 
-      {/* View-Umschalter: Subsumtion ⇆ Recherche-Hub */}
-      <div className="inline-flex max-w-full flex-wrap rounded-md border border-default overflow-hidden text-xs">
-        <button
-          type="button"
-          onClick={() => setView('subsumtion')}
-          className={workspaceViewClass(view === 'subsumtion')}
-        >
-          Subsumtion
-        </button>
-        <button
-          type="button"
-          onClick={() => setView('recherche')}
-          className={workspaceViewClass(view === 'recherche', true)}
-        >
-          <Webhook className="h-3.5 w-3.5" /> Recherche
-          {newResultCount > 0 && <span className="badge-yellow text-[10px]">{newResultCount}</span>}
-        </button>
-        <button
-          type="button"
-          onClick={() => setView('aufgaben')}
-          className={workspaceViewClass(view === 'aufgaben', true)}
-        >
-          <ClipboardList className="h-3.5 w-3.5" /> Aufgaben
-        </button>
-        <button
-          type="button"
-          onClick={() => setView('aktenregal')}
-          className={workspaceViewClass(view === 'aktenregal', true)}
-        >
-          <FolderOpen className="h-3.5 w-3.5" /> Aktenregal
-        </button>
-      </div>
+      <WorkspaceViewSwitch
+        view={view}
+        setView={setView}
+        newResultCount={newResultCount}
+        withShelf={Boolean(aktenregal)}
+      />
 
       {displayError && <div className="alert-error-sm">{displayError}</div>}
       {info && <div className="text-sm text-emerald-700 dark:text-emerald-300">{info}</div>}
@@ -599,29 +638,32 @@ function SubsumtionReviewWorkspace({
               onPrev={() => stepMarking(-1)}
               onNext={() => stepMarking(1)}
             />
-            <SubsumtionSelectionPanel
-              key={String(archived)}
-              clientId={clientId}
-              analysisId={initial.id}
-              manualSel={manualSel}
-              archived={archived}
-              canWrite={canWrite}
-              currentStaffId={currentStaffId}
-              selected={selected}
-              researchResults={researchResults}
-              staffOptions={staffOptions}
-              engineConfigured={engineConfigured}
-              pending={pending}
-              start={start}
-              flash={flash}
-              refresh={refresh}
-              setManualSel={setManualSel}
-              setSelectedId={setSelectedId}
-              pollLlm={pollLlm}
-              llm={llm}
-              llmJobState={llmJobState}
-              llmWorkerAvailable={llmWorkerAvailable}
-            />
+            <MarkingDraftProvider>
+              <SubsumtionSelectionPanel
+                key={String(archived)}
+                clientId={clientId}
+                analysisId={initial.id}
+                manualSel={manualSel}
+                archived={archived}
+                vertraulich={initial.vertraulich}
+                canWrite={canWrite}
+                currentStaffId={currentStaffId}
+                selected={selected}
+                researchResults={researchResults}
+                staffOptions={staffOptions}
+                engineConfigured={engineConfigured}
+                pending={pending}
+                start={start}
+                flash={flash}
+                refresh={refresh}
+                setManualSel={setManualSel}
+                setSelectedId={setSelectedId}
+                pollLlm={pollLlm}
+                llm={llm}
+                llmJobState={llmJobState}
+                llmWorkerAvailable={llmWorkerAvailable}
+              />
+            </MarkingDraftProvider>
           </div>
         </div>
       </div>

@@ -4,6 +4,9 @@ import { requireStaffPage } from '@/server/auth/staff-page';
 import { requireModulePage } from '@/server/settings/module-page';
 
 import { withTenantContext } from '@taxtronik/db';
+import { istRechnungsvorlage } from '@taxtronik/mail/rechnung-vorlagen';
+import { formRevision } from '@/server/actions/form-revision';
+import { invoiceCategoryState } from '@/server/actions/record-states';
 import { InvoiceCategoryEditor } from './editor';
 
 export default async function InvoiceCategoriesPage() {
@@ -21,9 +24,15 @@ export default async function InvoiceCategoriesPage() {
         tx.emailTemplate.findMany({
           where: { active: true },
           orderBy: { name: 'asc' },
-          select: { slug: true, name: true },
+          select: { id: true, slug: true, name: true, category: true },
         }),
       ]),
+  );
+  // Eigene Vorlagen der Kategorie „Rechnung“; eine frühere andere Zuordnung bleibt
+  // sichtbar. Die System-Vorlage „invoice-sent“ ist die Standardauswahl.
+  const zugeordnet = new Set(categories.map((c) => c.emailTemplateId));
+  const rechnungsvorlagen = templates.filter(
+    (t) => (!t.slug && istRechnungsvorlage(t.category)) || zugeordnet.has(t.id),
   );
 
   return (
@@ -34,21 +43,19 @@ export default async function InvoiceCategoriesPage() {
       </Link>
       <h1 className="page-title [overflow-wrap:anywhere]">Rechnungstypen</h1>
       <p className="text-muted text-sm mb-6">
-        Im EXTERNAL-Rechnungsmodus wählst du beim Hochladen einer Rechnung einen Typ aus. Jeder Typ
-        kann eine eigene E-Mail-Vorlage referenzieren — so wird der Mandant je nach Anlass (Honorar
-        / Mahnung / Beratung …) passend angeschrieben.
+        Im Modus „Externe Rechnungen“ wählen Sie beim Hochladen einer Rechnung einen Typ aus. Jeder
+        Typ kann eine eigene E-Mail-Vorlage der Kategorie „Rechnung“ verwenden.
       </p>
       <InvoiceCategoryEditor
         initial={categories.map((c) => ({
           id: c.id,
           name: c.name,
           slug: c.slug,
-          emailTemplateSlug: c.emailTemplateSlug,
+          emailTemplateId: c.emailTemplateId,
           active: c.active,
+          revision: formRevision(invoiceCategoryState(c)),
         }))}
-        emailTemplates={templates
-          .filter((t): t is { slug: string; name: string } => !!t.slug)
-          .map((t) => ({ slug: t.slug, name: t.name }))}
+        emailTemplates={rechnungsvorlagen.map((t) => ({ id: t.id, name: t.name }))}
       />
     </div>
   );

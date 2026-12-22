@@ -1,12 +1,15 @@
 // Fachkatalog: ASSURANCE-RELEASE-EVIDENCE-001
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { URL } from 'node:url';
+import { promisify } from 'node:util';
 import { applyAdvisories, nvdUrl } from '../ci/clamav-advisories.mjs';
 import {
   assessLibraries,
@@ -509,4 +512,27 @@ test('ein fehlender Docker-Zugang liefert einen technischen Fehler und einen Nac
   const report = JSON.parse(readFileSync(join(dir, 'scan-error.json'), 'utf8'));
   assert.equal(report.status, 'error');
   assert.match(report.error, /docker/i);
+});
+
+test('eine abgelehnte Herstellerabfrage nennt den Stand des Anfragelimits, eine gelungene liefert nur den Inhalt', async (t) => {
+  const server = createServer((request, response) => {
+    if (request.url === '/ok') return response.end('{"stand":1}');
+    response.writeHead(403, { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1796000000' });
+    response.end('rate limit exceeded');
+  });
+  t.after(() => server.close());
+  await once(server.listen(0, '127.0.0.1'), 'listening');
+  // Eigener Prozess: readSource wartet synchron auf curl, der Server läuft hier.
+  const read = async (path) => {
+    const url = `http://127.0.0.1:${server.address().port}${path}`;
+    const script = `import { readSource } from './scripts/ci/scan-service-images.mjs';
+      try { console.log(readSource(${JSON.stringify(url)})); } catch (error) { console.log(error.message); }`;
+    const args = ['--input-type=module', '--eval', script];
+    return promisify(execFile)(process.execPath, args, { encoding: 'utf8' });
+  };
+
+  assert.deepEqual(await read('/ok'), { stdout: '{"stand":1}\n', stderr: '' });
+  const { stdout } = await read('/limit');
+  assert.match(stdout, /403/);
+  assert.match(stdout, /x-ratelimit-remaining=0 x-ratelimit-reset=1796000000 retry-after=/);
 });

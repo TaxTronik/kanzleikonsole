@@ -8,12 +8,12 @@
 //     (kanzleiPersonenFuerMandantTx, ACCESS-CLIENT-MODE-001),
 //   - MANDANT: aktive Kontakte genau dieses Mandanten (mandantKontakteTx).
 // Ob ein Kontakt eine aktive Rolle im Tax-CMS hat, prüft der Dienst.
-// Auswahllisten nur mit derselben Zugriffsregel (Leitfaden Abschnitt 4).
+// Auswahllisten nur mit derselben Zugriffsregel (Leitfaden Abschnitt 4);
+// Personen und Zuständigkeit liefert server/tcms/kanzlei-personen.ts.
 // =============================================================================
 
 import type { TxClient } from '@taxtronik/db';
-import { NUR_PERSONAL } from '@taxtronik/db/staff-client-access';
-import { filterStaffAccessClientTx } from '@/server/auth/rbac';
+import { kanzleiPersonenMitZugriffTx, zustaendigePersonenTx } from '@/server/tcms/kanzlei-personen';
 import {
   kanzleiPersonenFuerMandantTx,
   mandantKontakteTx,
@@ -22,9 +22,6 @@ import {
 } from '@/server/tcms/personen';
 
 const ZUWEISUNG = /^([KM]):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
-
-/** Höchstzahl Mitarbeiter in einer Auswahlliste (eine Kanzlei hat weniger). */
-const MAX_AUSWAHL = 500;
 
 export interface TcmsZuweisung {
   id: string;
@@ -69,27 +66,13 @@ export async function pruefeZuweisungenTx(
   }
 }
 
-/** Aktive Mitarbeiter des Tenants mit Zugriff auf den Mandanten (Auswahlliste). */
-export async function kanzleiPersonenAuswahlTx(
+/** Auswahl der Zuständigkeit: Kanzleipersonen mit Zugriff auf den Mandanten. */
+export async function triageKanzleiAuswahlTx(
   tx: TxClient,
   bezug: TcmsMandantBezug,
 ): Promise<TcmsPersonOption[]> {
-  // Nie Prüferkonten (NUR_PERSONAL, F6).
-  const staff = await tx.staffUser.findMany({
-    where: { tenantId: bezug.tenantId, active: true, ...NUR_PERSONAL },
-    select: { id: true, fullName: true },
-    orderBy: { fullName: 'asc' },
-    take: MAX_AUSWAHL,
-  });
-  const erlaubt = await filterStaffAccessClientTx(
-    tx,
-    bezug.tenantId,
-    staff.map((s) => s.id.toLowerCase()),
-    bezug.mandantId,
-  );
-  return staff
-    .filter((s) => erlaubt.has(s.id.toLowerCase()) && s.fullName.trim() !== '')
-    .map((s) => ({ wert: `K:${s.id.toLowerCase()}`, label: `${s.fullName.trim()} (Kanzlei)` }));
+  const personen = await kanzleiPersonenMitZugriffTx(tx, bezug);
+  return personen.map((p) => ({ wert: `K:${p.id}`, label: `${p.name} (Kanzlei)` }));
 }
 
 /** Standard-Zuständigkeiten aus der kanzleikonsole (nur Vorbelegung der Auswahl). */
@@ -97,21 +80,9 @@ export async function zustaendigkeitTx(
   tx: TxClient,
   bezug: TcmsMandantBezug,
 ): Promise<{ berufstraeger: string | null; hauptbearbeitung: string | null }> {
-  const zuordnungen = await tx.clientResponsibility.findMany({
-    where: {
-      tenantId: bezug.tenantId,
-      clientId: bezug.mandantId,
-      role: { in: ['BERUFSTRAEGER', 'HAUPTBEARBEITER'] },
-      staff: { active: true },
-    },
-    orderBy: [{ createdAt: 'asc' }, { staffId: 'asc' }],
-    select: { role: true, staffId: true },
-  });
-  const erste = (rolle: string) => zuordnungen.find((z) => z.role === rolle)?.staffId ?? null;
-  const bt = erste('BERUFSTRAEGER');
-  const hb = erste('HAUPTBEARBEITER');
+  const { berufstraeger, hauptbearbeitung } = await zustaendigePersonenTx(tx, bezug);
   return {
-    berufstraeger: bt ? `K:${bt.toLowerCase()}` : null,
-    hauptbearbeitung: hb ? `K:${hb.toLowerCase()}` : null,
+    berufstraeger: berufstraeger && `K:${berufstraeger.id}`,
+    hauptbearbeitung: hauptbearbeitung && `K:${hauptbearbeitung.id}`,
   };
 }

@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { llmStatusAction } from './actions';
 import type { LlmStatusDTO } from '@/server/risk/llm';
+import { callAction } from '@/lib/call-action';
 
 export function useSubsumtionLlm({
   clientId,
@@ -60,7 +61,7 @@ export function useSubsumtionLlm({
           );
           return;
         }
-        const r = await llmStatusAction({ clientId, analysisId: analysisId });
+        const r = await callAction(() => llmStatusAction({ clientId, analysisId: analysisId }));
         if (!active || !r.ok) return;
         setLlm(r.status);
         setLlmJobState(r.jobState);

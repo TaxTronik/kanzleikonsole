@@ -28,8 +28,12 @@
 // B14: Ein vollständiger Lauf (ohne tenantId) übergibt den Rückstand je Tenant
 // samt Fälligkeit des ältesten offenen Eintrags an maintenance-backlog.ts —
 // Health-Kennzahl `backlogStatus` und Alarm ab der dort definierten Schwelle.
+// Scheitert ein Tenant, laufen die übrigen weiter; sein Rückstand geht in die
+// Kennzahl ein, und der Lauf endet danach als Fehler (TenantRun). BullMQ
+// wiederholt ihn; gezählt wird der Rückstand je Lauf, nicht je Versuch.
 //
-// Konfiguration:
+// Konfiguration (geprüft in packages/config/src/env-schema.ts, für den Container
+// durchgereicht in infra/compose/docker-compose.app.yml):
 //   - AUDIT_ARCHIVE_BATCH (Default 5000): max. Einträge pro Segment
 //   - AUDIT_ARCHIVE_MIN_AGE_DAYS (Default 90): nur Einträge älter als X Tage
 //   - AUDIT_ARCHIVE_MODE (SOFT|HARD, Default SOFT): bei HARD wird DB
@@ -70,11 +74,12 @@ import {
   type MaintenanceBacklogStatus,
   type TenantBacklog,
 } from '../maintenance-backlog';
+import { isFinalAttempt, TenantRun } from '../tenant-run';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const BATCH = Number(process.env['AUDIT_ARCHIVE_BATCH'] ?? '5000');
-const MIN_AGE_DAYS = Number(process.env['AUDIT_ARCHIVE_MIN_AGE_DAYS'] ?? '90');
-const MODE_RAW = (process.env['AUDIT_ARCHIVE_MODE'] ?? 'SOFT') as 'SOFT' | 'HARD';
+const BATCH = env.AUDIT_ARCHIVE_BATCH;
+const MIN_AGE_DAYS = env.AUDIT_ARCHIVE_MIN_AGE_DAYS;
+const MODE_RAW = env.AUDIT_ARCHIVE_MODE;
 // RF-13: HARD (DB-Cleanup nach Archivierung) ist im MVP nicht implementiert —
 // der Insert-Only-Trigger auf audit_log blockiert DELETEs (bräuchte eine
 // SECURITY-DEFINER-Funktion, siehe IDEAS.md). Vorher wurde bei
@@ -502,18 +507,36 @@ async function archiveDueSegments(
   tenantId: string,
   cutoff: Date,
   budget: RunBudget,
-): Promise<{ entries: number; segments: number; complete: boolean }> {
-  const result = { entries: 0, segments: 0, complete: false };
+  totals: { entries: number; segments: number },
+): Promise<{ complete: boolean }> {
   let tryStamp = true;
   while (!budget.exhausted()) {
     const segment = await archiveNextSegment(tenantId, cutoff, tryStamp);
-    if (segment.entries === 0) return { ...result, complete: true };
-    result.entries += segment.entries;
-    result.segments += 1;
-    if (segment.entries < BATCH) return { ...result, complete: true };
+    if (segment.entries === 0) return { complete: true };
+    totals.entries += segment.entries;
+    totals.segments += 1;
+    if (segment.entries < BATCH) return { complete: true };
     tryStamp = segment.stamped;
   }
-  return result;
+  return { complete: false };
+}
+
+/** Rückstand der nicht abgeschlossenen Tenants; `complete` = alle ließen sich messen. */
+async function measureBacklogs(
+  run: TenantRun,
+  tenantIds: readonly string[],
+  cutoff: Date,
+): Promise<{ tenants: TenantBacklog[]; complete: boolean }> {
+  const tenants: TenantBacklog[] = [];
+  for (const tenantId of tenantIds) {
+    const measured = await run.step(
+      { tenantId },
+      () => measureDueEntries(tenantId, cutoff),
+      'Rückstand nicht ermittelt',
+    );
+    if (measured.ok) tenants.push(measured.value);
+  }
+  return { tenants, complete: tenants.length === tenantIds.length };
 }
 
 export interface AuditRotateResult {
@@ -538,16 +561,22 @@ export interface AuditRotateResult {
   backlogStatus: MaintenanceBacklogStatus | null;
 }
 
+/**
+ * `finalAttempt: false`: Nach einem Fehler folgt eine Wiederholung; der
+ * Rückstand geht dann erst mit ihr in Kennzahl und Alarm ein.
+ */
 export async function runAuditRotate(
   data: ChecksJob,
   budget: RunBudget = startRunBudget(),
+  { finalAttempt = true }: { finalAttempt?: boolean } = {},
 ): Promise<AuditRotateResult> {
   const tenantIds = data.tenantId
     ? [data.tenantId]
     : (await prismaOwner.tenant.findMany({ select: { id: true } })).map((t) => t.id);
 
-  let totalArchived = 0;
-  let segments = 0;
+  const run = new TenantRun('audit-rotate');
+  const archivedTotals = { entries: 0, segments: 0 };
+  let budgetExhausted = false;
   let restamped = 0;
   let restampRejected = 0;
   // Bleibt 0, solange HARD nicht implementiert ist (RF-13) — Feld im
@@ -562,49 +591,71 @@ export async function runAuditRotate(
     );
   }
 
-  for (const tenantId of tenantIds) {
+  await run.forEachTenant(tenantIds, async (tenantId) => {
     if (budget.exhausted()) {
+      budgetExhausted = true;
       unfinished.push(tenantId);
-      continue;
+      return;
     }
-    // Fehlende RFC-3161-Stempel früherer Segmente nachholen (F-12).
-    const restamp = await restampPendingArchives(tenantId, budget);
-    restamped += restamp.restamped;
-    restampRejected += restamp.rejected;
-    const archived = await archiveDueSegments(tenantId, cutoff, budget);
-    totalArchived += archived.entries;
-    segments += archived.segments;
-    if (!archived.complete) unfinished.push(tenantId);
-  }
+    // Fehlende RFC-3161-Stempel früherer Segmente nachholen (F-12). Eigener
+    // Schritt: Scheitert er, wird trotzdem archiviert.
+    const restamp = await run.step(
+      { tenantId },
+      () => restampPendingArchives(tenantId, budget),
+      'Nachstempel fehlgeschlagen',
+    );
+    if (restamp.ok) {
+      restamped += restamp.value.restamped;
+      restampRejected += restamp.value.rejected;
+    }
+    const archived = await run.step(
+      { tenantId },
+      () => archiveDueSegments(tenantId, cutoff, budget, archivedTotals),
+      'Archivierung fehlgeschlagen',
+    );
+    if (archived.ok && archived.value.complete) return;
+    if (archived.ok) budgetExhausted = true;
+    unfinished.push(tenantId);
+  });
 
-  // P-17: Rückstand nur für Tenants messen, die der Lauf nicht abschließen konnte;
-  // die übrigen haben mit diesem Stichtag nichts Fälliges mehr.
-  const tenantBacklogs: TenantBacklog[] = [];
-  for (const tenantId of unfinished) tenantBacklogs.push(await measureDueEntries(tenantId, cutoff));
+  // P-17: Rückstand nur für Tenants messen, die der Lauf nicht abschließen konnte
+  // (Zeitbudget oder Fehler); die übrigen haben mit diesem Stichtag nichts
+  // Fälliges mehr.
+  const { tenants: tenantBacklogs, complete: backlogKnown } = await measureBacklogs(
+    run,
+    unfinished,
+    cutoff,
+  );
   const backlog = tenantBacklogs.reduce((sum, tenant) => sum + tenant.count, 0);
   const pendingStamps = await prismaOwner.auditArchive.count({
     where: { tsaStatus: 'PENDING', ...(data.tenantId ? { tenantId: data.tenantId } : {}) },
   });
+  // Ein nicht messbarer Rückstand ist nicht „kein Rückstand“: Dann bleiben
+  // Zählung und offene Hinweise, wie sie sind.
+  const recordBacklog = !data.tenantId && backlogKnown && (finalAttempt || run.failed === 0);
   const result: AuditRotateResult = {
-    totalArchived,
+    totalArchived: archivedTotals.entries,
     totalDeleted,
     restamped,
     restampRejected,
-    segments,
+    segments: archivedTotals.segments,
     backlog,
     pendingStamps,
-    budgetExhausted: unfinished.length > 0,
-    backlogStatus: data.tenantId
-      ? null
-      : await recordMaintenanceBacklog('auditRotate', tenantBacklogs),
+    budgetExhausted,
+    backlogStatus: recordBacklog
+      ? await recordMaintenanceBacklog('auditRotate', tenantBacklogs)
+      : null,
   };
   if (backlog > 0) {
     log.warn(
       { backlog, unfinishedTenants: unfinished.length },
-      'audit-rotate: Zeitbudget erreicht — Rückstand bleibt für den nächsten Lauf',
+      budgetExhausted
+        ? 'audit-rotate: Zeitbudget erreicht — Rückstand bleibt für den nächsten Lauf'
+        : 'audit-rotate: Rückstand bleibt nach Fehlern für den nächsten Lauf',
     );
   }
-  log.info(result, 'audit-rotate: done');
+  log.info({ ...result, failed: run.failed }, 'audit-rotate: done');
+  run.throwIfFailed();
   return result;
 }
 
@@ -612,6 +663,8 @@ export async function runAuditRotate(
 export const auditRotateWorker: Worker<ChecksJob> = createWorker<ChecksJob>(
   JOB_QUEUES.auditRotate.name,
   async (job) =>
-    runAuditRotate(job.data, startRunBudget({ stop: () => isWorkerClosing(auditRotateWorker) })),
+    runAuditRotate(job.data, startRunBudget({ stop: () => isWorkerClosing(auditRotateWorker) }), {
+      finalAttempt: isFinalAttempt(job),
+    }),
   { connection, concurrency: 1 },
 );

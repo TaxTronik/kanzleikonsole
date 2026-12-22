@@ -8,7 +8,12 @@
 //   - manifest.txt                       (Lesbare Zusammenfassung)
 //
 // Optional Datumsbereich via Query: ?from=YYYY-MM-DD&to=YYYY-MM-DD
-// (filtert nach Document.createdAt)
+// (filtert nach Document.createdAt; die Tage sind Kalendertage der Kanzlei
+// (Europe/Berlin), wie die Datumsspalte in index.csv)
+//
+// Nicht exportiert werden Belege im Papierkorb (z. B. beim falschen Mandanten
+// abgelegt) und Belege, deren neueste Fassung die Virenprüfung nicht bestanden
+// hat. manifest.txt nennt Anzahl und Titel beider Gruppen.
 //
 // Ein Audit-Eintrag pro Export-Vorgang (Compliance: wer hat wann was
 // exportiert): `client.belege.export` mit Anzahl und allen Dokument-IDs in
@@ -20,6 +25,7 @@ import { z } from 'zod';
 import { staffAuth } from '@/server/auth/staff';
 import { canAccessClientTx } from '@/server/auth/rbac';
 import { withTenantContext } from '@taxtronik/db';
+import { documentVersionMime } from '@taxtronik/db/document-version-mime';
 import {
   MAX_UPLOAD_BYTES,
   streamVerifiedObject,
@@ -38,7 +44,14 @@ import {
   type ZipStreamEntry,
 } from '@/server/export/zip';
 import { escapeCsvCell } from '@/server/export/csv';
-import { fmtDateShort, fmtDateTimeLong } from '@/lib/fmt';
+import {
+  berlinDayEndUtc,
+  berlinDayStartUtc,
+  berlinYmd,
+  fmtDateShort,
+  fmtDateTimeLong,
+} from '@/lib/fmt';
+import { filenameWithExtension } from '@/lib/document-file-name';
 import { DOCUMENT_CLASSIFICATION_LABELS } from '@/lib/domain-labels';
 import { isUuid } from '@/lib/uuid';
 import { isDocumentVersionReady } from '@/server/documents/delivery-readiness';
@@ -59,28 +72,28 @@ const exportClassificationLabels: Readonly<Record<string, string>> = {
   GOBD_TAX: 'Steuer',
 };
 
-function mimeToExtension(mime: string): string {
-  const m = mime.toLowerCase();
-  if (m.includes('pdf')) return 'pdf';
-  if (m.includes('png')) return 'png';
-  if (m.includes('jpeg') || m.includes('jpg')) return 'jpg';
-  if (m.includes('tiff')) return 'tif';
-  // OOXML ist ein Office-ZIP; die spezifischen MIME-Typen müssen vor dem
-  // generischen XML-Fallback geprüft werden.
-  if (m.includes('vnd.openxmlformats-officedocument.spreadsheetml')) return 'xlsx';
-  if (m.includes('vnd.openxmlformats-officedocument.wordprocessingml')) return 'docx';
-  if (m.includes('xml')) return 'xml';
-  if (m.includes('xrechnung')) return 'xml';
-  if (m.includes('csv')) return 'csv';
-  if (m.includes('msword')) return 'doc';
-  if (m.includes('excel')) return 'xls';
-  return 'bin';
-}
-
 // H1: lokale csvEscape entfernt — zentraler escapeCsvCell aus
 // @/server/export/csv hat die Formula-Injection-Mitigation (^[=+\-@\t\r] →
 // Apostroph-Prefix), die hier sonst fehlen würde. Mandantenname wie
 // `=cmd|'/c calc'!A0` hätte in Excel Code-Ausführung beim Öffnen.
+
+interface ExportRange {
+  from: string | undefined;
+  to: string | undefined;
+  /** Grenzen als Zeitpunkte: Beginn von `from` bis Ende von `to` in Kanzleizeit. */
+  createdAt: { gte?: Date; lte?: Date };
+}
+
+/** Zeitraum aus der Query; null, wenn er kein gültiger Datumsbereich ist. */
+function exportRange(searchParams: URLSearchParams): ExportRange | null {
+  const parsed = QuerySchema.safeParse(Object.fromEntries(searchParams));
+  if (!parsed.success) return null;
+  const { from, to } = parsed.data;
+  const gte = from ? berlinDayStartUtc(from) : undefined;
+  const lte = to ? berlinDayEndUtc(to) : undefined;
+  if (gte === null || lte === null) return null;
+  return { from, to, createdAt: { ...(gte && { gte }), ...(lte && { lte }) } };
+}
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await staffAuth();
@@ -103,15 +116,10 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!isUuid(clientId)) {
     return NextResponse.json({ error: 'not_found' }, { status: 404 });
   }
-  const sp = Object.fromEntries(new URL(req.url).searchParams);
-  const parsedQs = QuerySchema.safeParse(sp);
-  if (!parsedQs.success) {
-    return NextResponse.json({ error: 'invalid_query' }, { status: 400 });
-  }
+  const range = exportRange(new URL(req.url).searchParams);
+  if (!range) return NextResponse.json({ error: 'invalid_query' }, { status: 400 });
+  const { from, to, createdAt } = range;
   const { tenantId, staffId } = session.user;
-
-  const fromDate = parsedQs.data.from ? new Date(parsedQs.data.from + 'T00:00:00.000Z') : null;
-  const toDate = parsedQs.data.to ? new Date(parsedQs.data.to + 'T23:59:59.999Z') : null;
 
   const data = await withTenantContext(
     { tenantId, actorId: staffId, actorType: 'STAFF' },
@@ -135,14 +143,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
           tenantId,
           clientId,
           classification: { in: [...GOBD_CLASSIFICATIONS] },
-          ...(fromDate || toDate
-            ? {
-                createdAt: {
-                  ...(fromDate ? { gte: fromDate } : {}),
-                  ...(toDate ? { lte: toDate } : {}),
-                },
-              }
-            : {}),
+          createdAt,
         },
         orderBy: { createdAt: 'asc' },
         include: {
@@ -154,14 +155,17 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
         },
       });
 
-      const docs = candidates.filter((doc) => isDocumentVersionReady(doc.versions[0]));
+      const inTrash = candidates.filter((doc) => doc.deletedAt);
+      const active = candidates.filter((doc) => !doc.deletedAt);
+      const docs = active.filter((doc) => isDocumentVersionReady(doc.versions[0]));
+      const notReady = active.filter((doc) => !isDocumentVersionReady(doc.versions[0]));
 
-      return { client, docs };
+      return { client, docs, inTrash, notReady };
     },
   );
 
   if (!data) return NextResponse.json({ error: 'not_found' }, { status: 404 });
-  const { client, docs } = data;
+  const { client, docs, inTrash, notReady } = data;
 
   // P-2: Gesamt-Größe AUS DER DB summieren und cappen, BEVOR auch nur ein
   // Objekt geladen wird. Vorher zog die Schleife bis zu 1 GB in den RAM und
@@ -227,8 +231,10 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
         after: {
           documents: docs.length,
           documentIds: docs.map((doc) => doc.id),
-          from: parsedQs.data.from ?? null,
-          to: parsedQs.data.to ?? null,
+          omittedInTrash: inTrash.length,
+          omittedNotReady: notReady.length,
+          from: from ?? null,
+          to: to ?? null,
         },
         ip: getClientIp(req.headers),
         userAgent: req.headers.get('user-agent'),
@@ -246,11 +252,18 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     const body = createZipStream(
       datevBelegeEntries({
         docs,
+        omitted: [
+          { label: 'Belege im Papierkorb', titles: inTrash.map((doc) => doc.title) },
+          {
+            label: 'Belege ohne bestandene Virenprüfung',
+            titles: notReady.map((doc) => doc.title),
+          },
+        ],
         client,
         exportedAt,
         exportedBy: session.user.fullName ?? session.user.email,
-        from: parsedQs.data.from,
-        to: parsedQs.data.to,
+        from,
+        to,
       }),
       {
         signal: req.signal,
@@ -260,7 +273,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       },
     );
 
-    const zipName = `datev-belege_${(client.datevNo ?? 'mandant').replace(/[^A-Za-z0-9_-]/g, '_')}_${exportedAt.toISOString().slice(0, 10)}.zip`;
+    const zipName = `datev-belege_${(client.datevNo ?? 'mandant').replace(/[^A-Za-z0-9_-]/g, '_')}_${berlinYmd(exportedAt)}.zip`;
 
     // Ohne Content-Length: die Archivgröße steht erst nach dem Streamen fest.
     return new Response(body, {
@@ -282,11 +295,15 @@ interface DatevBelegDocument {
   mimeType: string;
   classification: string;
   createdAt: Date;
-  invoiceAttachments: { number: string | null; totalAmount: { toString(): string } | null }[];
+  invoiceAttachments: {
+    number: string | null;
+    totalAmount: { toFixed(digits: number): string } | null;
+  }[];
   versions: {
     storageBucket: string;
     storageKey: string;
     storageVersionId: string | null;
+    mimeType: string | null;
     sha256: Uint8Array;
     sizeBytes: bigint;
   }[];
@@ -305,19 +322,42 @@ const INDEX_HEADER = [
   .map(escapeCsvCell)
   .join(';');
 
+/** Nicht exportierte Belege, deren Anzahl und Titel manifest.txt nennt. */
+interface OmittedGroup {
+  label: string;
+  titles: string[];
+}
+
+/**
+ * Betrag als deutsche Dezimalzahl mit zwei Nachkommastellen. Die Zelle ist eine
+ * Zahl und geht deshalb nicht durch den Formelschutz von escapeCsvCell: Der
+ * Apostroph vor dem Minus machte Stornobeträge zu Text.
+ */
+function amountCell(doc: DatevBelegDocument): string {
+  return doc.invoiceAttachments[0]?.totalAmount?.toFixed(2).replace('.', ',') ?? '';
+}
+
 function indexRow(doc: DatevBelegDocument, seq: string, fileName: string, sha256: string): string {
   return [
-    seq,
-    fmtDateShort(doc.createdAt),
-    exportClassificationLabels[doc.classification] ?? doc.classification,
-    doc.title,
-    doc.invoiceAttachments[0]?.number ?? '',
-    doc.invoiceAttachments[0]?.totalAmount?.toString().replace('.', ',') ?? '',
-    fileName,
-    sha256,
-  ]
-    .map((v) => escapeCsvCell(String(v)))
-    .join(';');
+    escapeCsvCell(seq),
+    escapeCsvCell(fmtDateShort(doc.createdAt)),
+    escapeCsvCell(exportClassificationLabels[doc.classification] ?? doc.classification),
+    escapeCsvCell(doc.title),
+    escapeCsvCell(doc.invoiceAttachments[0]?.number),
+    amountCell(doc),
+    escapeCsvCell(fileName),
+    escapeCsvCell(sha256),
+  ].join(';');
+}
+
+/** Ausgelassene Belege als Textblock; Zeilenumbrüche im Titel bleiben einzeilig. */
+function omittedLines({ label, titles }: OmittedGroup): string[] {
+  if (titles.length === 0) return [];
+  return [
+    '',
+    `Nicht exportiert: ${label} (${titles.length})`,
+    ...titles.map((title) => `- ${title.replace(/\s+/g, ' ').trim()}`),
+  ];
 }
 
 /**
@@ -331,6 +371,7 @@ function indexRow(doc: DatevBelegDocument, seq: string, fileName: string, sha256
  */
 async function* datevBelegeEntries(input: {
   docs: DatevBelegDocument[];
+  omitted: OmittedGroup[];
   client: { name: string; datevNo: string | null };
   exportedAt: Date;
   exportedBy: string;
@@ -344,10 +385,9 @@ async function* datevBelegeEntries(input: {
     lfd += 1;
     const v = doc.versions[0];
     if (!v) continue;
-    const ext = mimeToExtension(doc.mimeType);
     const seq = String(lfd).padStart(4, '0');
-    const safeTitle = sanitizeZipFileName(doc.title, 80);
-    const fileName = `belege/${seq}_${safeTitle}.${ext}`;
+    const originalName = filenameWithExtension(doc.title, documentVersionMime(doc, v));
+    const fileName = `belege/${seq}_${sanitizeZipFileName(originalName, 80)}`;
 
     let object: VerifiedObjectStream;
     try {
@@ -387,9 +427,11 @@ async function* datevBelegeEntries(input: {
     `Erstellt von: ${input.exportedBy}`,
     `Zeitraum: ${input.from ?? '*'} bis ${input.to ?? '*'}`,
     `Anzahl Belege: ${delivered} (von ${input.docs.length} insgesamt)`,
+    ...input.omitted.flatMap(omittedLines),
     '',
-    'Hinweis: Die SHA-256-Hashes in index.csv können gegen den taxtronik-Audit-Log',
-    'verifiziert werden (audit_log.action = document.commit).',
+    'Hinweis: Die SHA-256-Hashes hochgeladener Belege in index.csv können gegen den',
+    'taxtronik-Audit-Log verifiziert werden (audit_log.action = document.upload,',
+    'bei neuen Versionen document.version.add).',
     '',
   ].join('\r\n');
   yield { name: 'manifest.txt', data: Buffer.from(manifest, 'utf8') };

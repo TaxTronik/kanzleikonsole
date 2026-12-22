@@ -376,6 +376,7 @@ continue_update_after_checkout() {
   smoke_client_ip || die "Update fehlgeschlagen: Client-IP hinter dem Reverse-Proxy nicht verlaesslich ermittelt (siehe oben); letzter erfolgreicher Stand bleibt in $STATE vermerkt."
   deploy_readiness || die "Update fehlgeschlagen: Produktivkonfiguration ist nicht bereit; letzter erfolgreicher Stand bleibt in $STATE vermerkt."
   finalize_release_contract
+  report_foreign_data_network_containers
   info "Update fertig. Version: $(image_tag)"
 }
 

@@ -1,11 +1,16 @@
 ﻿'use client';
 
+import type { ReactNode } from 'react';
+import Link from 'next/link';
+import { RECHNUNG_MAIL_VORLAGEN } from '@taxtronik/mail/rechnung-vorlagen';
+import { POA_SIGN_VORLAGE } from '@/server/poa/signatur-vorlage';
 import { SettingsForm } from '@/components/settings-form-guard';
 
-import { useActionState } from 'react';
-import { saveModulesAction, type ActionResult } from './actions';
+import { saveModulesAction } from './actions';
 import type { ModuleConfig } from '@/server/settings/modules';
 import { EXPANSION_MODULES } from '@/lib/expansion-modules';
+import { useServerActionState } from '@/components/action-form';
+import { FormRevision } from '@/components/form-revision';
 
 const MODULES: Array<{ key: keyof ModuleConfig; label: string; description: string }> = [
   ...EXPANSION_MODULES,
@@ -97,6 +102,17 @@ const MODULES: Array<{ key: keyof ModuleConfig; label: string; description: stri
   },
 ];
 
+function MailTextHint({ children }: { children: ReactNode }) {
+  return (
+    <p className="mt-3 text-xs text-muted">
+      {children}{' '}
+      <Link href="/staff/admin/email-templates" className="text-brand-700 hover:underline">
+        E-Mail-Vorlagen öffnen
+      </Link>
+    </p>
+  );
+}
+
 const POA_MODES: Array<{
   value: 'OFF' | 'MARKDOWN_OTP' | 'PDF_TEMPLATE';
   label: string;
@@ -138,14 +154,12 @@ const INVOICE_MODES: Array<{
   },
 ];
 
-export function ModulesForm({ initial }: { initial: ModuleConfig }) {
-  const [state, formAction, isPending] = useActionState<ActionResult | null, FormData>(
-    saveModulesAction,
-    null,
-  );
+export function ModulesForm({ initial, revision }: { initial: ModuleConfig; revision: string }) {
+  const [state, formAction, isPending] = useServerActionState(saveModulesAction);
 
   return (
     <SettingsForm result={state} pending={isPending} action={formAction} className="space-y-5">
+      <FormRevision revision={revision} result={state} />
       <div className="space-y-3">
         {MODULES.map((m) => (
           <label
@@ -223,41 +237,10 @@ export function ModulesForm({ initial }: { initial: ModuleConfig }) {
             </label>
           ))}
         </div>
+        <MailTextHint>
+          Text der Einladung zur Unterzeichnung: Vorlage „{POA_SIGN_VORLAGE.name}“.
+        </MailTextHint>
       </fieldset>
-
-      <div className="border-t border-default pt-5">
-        <p className="block text-sm font-medium text-primary mb-1">
-          Vollmachten-PDF-Begleittext{' '}
-          <span className="text-xs font-normal text-muted">(nur bei „PDF-Template")</span>
-        </p>
-        <label className="sr-only" htmlFor="poa-pdf-subject">
-          Betreff des Vollmachten-PDF-Begleittexts
-        </label>
-        <input
-          id="poa-pdf-subject"
-          name="poaPdfSubject"
-          type="text"
-          maxLength={200}
-          placeholder="Vollmacht zur Unterzeichnung"
-          defaultValue={initial.poaPdfTemplate?.subject ?? 'Vollmacht zur Unterzeichnung'}
-          className="input mb-2"
-        />
-        <label className="sr-only" htmlFor="poa-pdf-body">
-          Nachricht des Vollmachten-PDF-Begleittexts
-        </label>
-        <textarea
-          id="poa-pdf-body"
-          name="poaPdfBodyMd"
-          rows={5}
-          maxLength={5000}
-          placeholder="Sehr geehrte/r {name}, …"
-          defaultValue={initial.poaPdfTemplate?.bodyMd ?? ''}
-          className="input"
-        />
-        <p className="text-xs text-muted mt-1">
-          Markdown. Platzhalter: <code>{'{name}'}</code>, <code>{'{client}'}</code>.
-        </p>
-      </div>
 
       <fieldset className="border-t border-default pt-5">
         <legend className="block text-sm font-medium text-primary mb-1">Rechnungs-Modus</legend>
@@ -288,42 +271,12 @@ export function ModulesForm({ initial }: { initial: ModuleConfig }) {
             </label>
           ))}
         </div>
+        <MailTextHint>
+          Texte an den Mandanten: Vorlagen „{RECHNUNG_MAIL_VORLAGEN['invoice-sent'].name}“ und „
+          {RECHNUNG_MAIL_VORLAGEN['invoice-storno'].name}“. Je Rechnungstyp ist eine eigene Vorlage
+          möglich.
+        </MailTextHint>
       </fieldset>
-
-      <div>
-        <p className="block text-sm font-medium text-primary mb-1">
-          Rechnungs-PDF-Begleittext{' '}
-          <span className="text-xs font-normal text-muted">(nur bei „PDF-Template")</span>
-        </p>
-        <label className="sr-only" htmlFor="invoice-pdf-subject">
-          Betreff des Rechnungs-PDF-Begleittexts
-        </label>
-        <input
-          id="invoice-pdf-subject"
-          name="invoicePdfSubject"
-          type="text"
-          maxLength={200}
-          placeholder="Ihre Rechnung Nr. {number}"
-          defaultValue={initial.invoicePdfTemplate?.subject ?? 'Ihre Rechnung'}
-          className="input mb-2"
-        />
-        <label className="sr-only" htmlFor="invoice-pdf-body">
-          Nachricht des Rechnungs-PDF-Begleittexts
-        </label>
-        <textarea
-          id="invoice-pdf-body"
-          name="invoicePdfBodyMd"
-          rows={5}
-          maxLength={5000}
-          placeholder="Sehr geehrte/r {name}, anbei Ihre Rechnung Nr. {number}. …"
-          defaultValue={initial.invoicePdfTemplate?.bodyMd ?? ''}
-          className="input"
-        />
-        <p className="text-xs text-muted mt-1">
-          Markdown. Platzhalter: <code>{'{name}'}</code>, <code>{'{client}'}</code>,{' '}
-          <code>{'{number}'}</code>, <code>{'{amount}'}</code>.
-        </p>
-      </div>
 
       {state?.error && (
         <div className="alert-error-sm" role="alert">

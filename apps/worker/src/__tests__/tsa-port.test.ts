@@ -15,6 +15,8 @@ const h = vi.hoisted(() => ({
   warn: vi.fn(),
   systemTx: { systemTx: true },
   contexts: [] as string[],
+  verifyToken: null as
+    null | ((payload: Uint8Array, response: Uint8Array | null) => Promise<boolean>),
 }));
 
 vi.mock('@taxtronik/config', () => ({ env: h.env }));
@@ -36,8 +38,14 @@ vi.mock('@taxtronik/evidence', async () => {
   }
   return {
     LocalTimestampAdapter,
-    resolveTsaUrl: providers.resolveTsaUrl,
-    createRfc3161Adapter: (url: string) => ({ mode: 'rfc3161', url }),
+    LocalVerificationAdapter: providers.LocalVerificationAdapter,
+    TSA_SETTING_KEY: providers.TSA_SETTING_KEY,
+    selectTsa: providers.selectTsa,
+    createRfc3161Adapter: (url: string) => ({
+      mode: 'rfc3161',
+      url,
+      ...(h.verifyToken ? { verify: h.verifyToken } : {}),
+    }),
   };
 });
 
@@ -49,6 +57,7 @@ const TENANT = 'tenant-1';
 beforeEach(() => {
   vi.resetAllMocks();
   h.contexts.length = 0;
+  h.verifyToken = null;
   for (const key of Object.keys(h.env)) delete h.env[key];
   h.readSetting.mockResolvedValue(undefined);
   h.assertPublicHost.mockResolvedValue([]);
@@ -151,5 +160,17 @@ describe("resolveTsa(…, 'verify')", () => {
     h.assertPublicHost.mockRejectedValue(new Error('resolves to private IP'));
 
     expect((await resolveTsa(TENANT, 'verify')).port.mode).toBe('local');
+  });
+
+  it('prüft vorhandene Token auch ohne auflösbare TSA; nur Siegel ohne Token gelten lokal', async () => {
+    h.assertPublicHost.mockRejectedValue(new Error('getaddrinfo EAI_AGAIN'));
+    h.verifyToken = async (_payload, response) => Buffer.from(response!).equals(Buffer.from('gut'));
+
+    const { port } = await resolveTsa(TENANT, 'verify');
+
+    const payload = Buffer.from('Spitze');
+    expect(await port.verify(payload, Buffer.from('gut'))).toBe(true);
+    expect(await port.verify(payload, Buffer.from('fremd'))).toBe(false);
+    expect(await port.verify(payload, null)).toBe(true);
   });
 });

@@ -36,8 +36,9 @@ vi.mock('@/components/gwg/saved-identity-views', () => ({ SavedIdentityViews: ()
 vi.mock('@/components/ui/modal', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/components/ui/modal')>()),
   // Bestätigung angenommen: Formular wird normal abgeschickt.
-  confirmFormSubmission: (_event: unknown, message: string) => {
+  confirmDialog: async (message: string) => {
     h.confirmMessages.push(message);
+    return true;
   },
 }));
 

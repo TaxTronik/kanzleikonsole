@@ -51,6 +51,7 @@ export function SubsumtionSelectionPanel({
   analysisId,
   manualSel,
   archived,
+  vertraulich,
   canWrite: hasWriteAccess,
   currentStaffId,
   selected,
@@ -72,6 +73,7 @@ export function SubsumtionSelectionPanel({
   analysisId: string;
   manualSel: ManualSelection | null;
   archived: boolean;
+  vertraulich: boolean;
   canWrite: boolean;
   currentStaffId?: string;
   selected: MarkingDTO | null;
@@ -109,12 +111,8 @@ export function SubsumtionSelectionPanel({
         />
       ) : selected ? (
         <MarkingPanel
-          // Das Panel leitet sein Formular einmalig aus `marking` ab. „Zuweisen"
-          // (Delegation) ändert status/verantwortlichId aber serverseitig hinter
-          // dem offenen Panel — diese Felder in den Key aufnehmen, damit das Panel
-          // nach dem Refresh neu mountet und den Server-Stand übernimmt (sonst
-          // würde ein späteres „Speichern" die Zuweisung überschreiben).
-          key={`${selected.id}:${selected.status}:${selected.verantwortlichId ?? ''}`}
+          key={selected.id}
+          vertraulich={vertraulich}
           canWrite={canWrite}
           isAssignee={!archived && !!currentStaffId && selected.verantwortlichId === currentStaffId}
           // Ergebnisse dieser Markierung — die Prüfung findet dort statt,

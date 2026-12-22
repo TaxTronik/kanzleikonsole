@@ -1,8 +1,40 @@
 'use client';
-import { useActionState, useEffect } from 'react';
+import { useEffect, useId } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
-import { CASE_DEFINITIONS, type CaseKind } from '@/server/client-assistance/definitions';
+import {
+  CASE_AMOUNT,
+  CASE_DEFINITIONS,
+  type CaseKind,
+} from '@/server/client-assistance/definitions';
+import { useActionForm } from '@/components/action-form';
+import { useSavedMessage, withSavedMessage } from '@/components/saved-message';
+import { Betragsfeld } from '@/components/ui/betragsfeld';
 type Result = { ok: boolean; error?: string; id?: string };
+function AssistanceSubmit({ pending }: { pending: boolean }) {
+  return (
+    <>
+      <label className="flex gap-2">
+        <input type="checkbox" name="confirmed" />
+        Ich bestätige die Richtigkeit meiner Angaben.
+      </label>
+      <div className="flex flex-wrap gap-3">
+        <button name="intent" value="save" disabled={pending} className="btn-secondary">
+          Entwurf speichern
+        </button>
+        <button name="intent" value="submit" disabled={pending} className="btn-primary">
+          Einreichen
+        </button>
+      </div>
+    </>
+  );
+}
+function AssistanceResult({ error, saved }: { error?: string | false; saved: string | null }) {
+  return error || saved ? (
+    <p role="status" className={error ? 'alert-error-sm' : 'alert-success-sm'}>
+      {error || saved}
+    </p>
+  ) : null;
+}
 export function ClientAssistanceForm({
   action,
   clientId,
@@ -25,7 +57,17 @@ export function ClientAssistanceForm({
     };
   };
 }) {
-  const [state, formAction, pending] = useActionState(action, null);
+  const [savedMessage, setSavedMessage] = useSavedMessage();
+  const { state, pending, formProps } = useActionForm(
+    withSavedMessage(
+      action,
+      setSavedMessage,
+      () => 'Gespeichert. Die Übersicht wurde aktualisiert.',
+      (result) => result.id,
+    ),
+    { afterSuccess: 'keep', onSend: () => setSavedMessage(null) },
+  );
+  const formId = useId();
   const router = useRouter();
   const pathname = usePathname();
   useEffect(() => {
@@ -36,7 +78,7 @@ export function ClientAssistanceForm({
   const fields = item?.schemaSnapshot?.fields ?? definition.fields;
   const locked = item && !['DRAFT', 'RETURNED'].includes(item.status);
   return (
-    <form action={formAction} className="card p-5 space-y-4">
+    <form {...formProps} className="card p-5 space-y-4">
       <input type="hidden" name="clientId" value={clientId} />
       <input type="hidden" name="kind" value={kind} />
       <input type="hidden" name="id" value={item?.id ?? ''} />
@@ -47,13 +89,23 @@ export function ClientAssistanceForm({
         offen benennen.
       </p>
       {fields.map((field) => (
-        <label key={field.key} className="block">
-          <span className="label">
+        <div key={field.key}>
+          <label className="label" htmlFor={`${formId}-${field.key}`}>
             {field.label}
             {field.required ? ' *' : ''}
-          </span>
-          {field.type === 'textarea' ? (
+          </label>
+          {field.type === 'money' ? (
+            <Betragsfeld
+              id={`${formId}-${field.key}`}
+              name={'answer.' + field.key}
+              regel={CASE_AMOUNT}
+              defaultValue={item?.answers[field.key] ?? ''}
+              disabled={!!locked}
+              className="input w-full"
+            />
+          ) : field.type === 'textarea' ? (
             <textarea
+              id={`${formId}-${field.key}`}
               name={'answer.' + field.key}
               defaultValue={item?.answers[field.key] ?? ''}
               rows={4}
@@ -63,16 +115,16 @@ export function ClientAssistanceForm({
             />
           ) : (
             <input
+              id={`${formId}-${field.key}`}
               name={'answer.' + field.key}
               type={field.type === 'date' ? 'date' : 'text'}
-              inputMode={field.type === 'money' ? 'decimal' : undefined}
               defaultValue={item?.answers[field.key] ?? ''}
               maxLength={12000}
               disabled={!!locked}
               className="input w-full"
             />
           )}
-        </label>
+        </div>
       ))}
       {kind === 'BEWIRTUNG' && !item?.sourceDocumentVersionId && !locked && (
         <label className="block">
@@ -93,27 +145,9 @@ export function ClientAssistanceForm({
           Der ursprüngliche Belegstand ist fest mit diesem Vorgang verbunden.
         </p>
       )}
-      {!locked && (
-        <>
-          <label className="flex gap-2">
-            <input type="checkbox" name="confirmed" />
-            Ich bestätige die Richtigkeit meiner Angaben.
-          </label>
-          <div className="flex flex-wrap gap-3">
-            <button name="intent" value="save" disabled={pending} className="btn-secondary">
-              Entwurf speichern
-            </button>
-            <button name="intent" value="submit" disabled={pending} className="btn-primary">
-              Einreichen
-            </button>
-          </div>
-        </>
-      )}
-      {state && (
-        <p role="status" className={state.ok ? 'alert-success-sm' : 'alert-error-sm'}>
-          {state.ok ? 'Gespeichert. Die Übersicht wurde aktualisiert.' : state.error}
-        </p>
-      )}
+      {/* Je Stand neu: Die Bestätigung gilt nur für die damit gespeicherten Angaben. */}
+      {!locked && <AssistanceSubmit key={item?.revision} pending={pending} />}
+      <AssistanceResult error={state?.ok === false && state.error} saved={savedMessage} />
     </form>
   );
 }

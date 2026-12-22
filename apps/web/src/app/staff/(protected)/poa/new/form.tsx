@@ -1,11 +1,13 @@
 ﻿'use client';
 
-import { useActionState, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import Link from 'next/link';
 import { createPoaAction, loadPoaSignerContactsAction, type ActionResult } from '../actions';
 import { FileButton } from '@/components/file-button';
 import { ClientCombobox, type ClientComboboxValue } from '@/components/ui/client-combobox';
 import { poaCreateResumeHref, type PoaCreateReturnContext } from './return-context';
+import { useActionForm } from '@/components/action-form';
+import { ACTION_UNCONFIRMED, callAction } from '@/lib/call-action';
 
 interface Contact {
   id: string;
@@ -105,10 +107,17 @@ export function NewPoaForm({
   uploadIntentId?: string;
   returnContext?: PoaCreateReturnContext;
 }) {
-  const [state, formAction, isPending] = useActionState<ActionResult | null, FormData>(
-    createPoaAction,
-    null,
-  );
+  const {
+    state,
+    pending: isPending,
+    formProps,
+  } = useActionForm<ActionResult>(async (previous, data) => {
+    const result = await callAction(() => createPoaAction(previous, data));
+    // Ohne Antwort bleibt der angefangene Vorgang der zuletzt gemeldete.
+    return result.error === ACTION_UNCONFIRMED
+      ? { ...result, pendingDocumentId: previous?.pendingDocumentId }
+      : result;
+  });
   const [client, setClient] = useState<ClientComboboxValue | null>(
     initialClient ? { id: initialClient.id, name: initialClient.name } : null,
   );
@@ -160,7 +169,7 @@ export function NewPoaForm({
   }
 
   return (
-    <form action={formAction} className="card p-6 space-y-4">
+    <form {...formProps} className="card p-6 space-y-4">
       {uploadIntentId ? <input type="hidden" name="uploadIntentId" value={uploadIntentId} /> : null}
       {returnContext ? <input type="hidden" name="returnContext" value={returnContext} /> : null}
       {returnContext && !pendingDocumentId ? (

@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import Link from 'next/link';
 import {
   STBVV_CATALOG,
@@ -12,10 +12,15 @@ import {
   type FeeCalculationInput,
 } from '@taxtronik/tax';
 import { saveStbvvQuoteAction, createStbvvDraftAction } from './actions';
+import { BetragsfeldZahl } from '@/components/ui/betragsfeld';
 import { ClientCombobox, type ClientComboboxValue } from '@/components/ui/client-combobox';
+import type { Zahlregel } from '@/lib/betrag';
+import { fmtDecimal, fmtEUR } from '@/lib/fmt';
+import type { ActionResult } from '@/server/actions/types';
+import { ActionFormError, useActionForm } from '@/components/action-form';
+import { callAction } from '@/lib/call-action';
 const field = 'input mt-1 block';
-const euro = (c: number) =>
-  (c / 100).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
+const euro = (c: number) => fmtEUR(c / 100);
 const id = () => crypto.randomUUID();
 const newLine = (): FeeLineInput => ({
   id: id(),
@@ -26,6 +31,37 @@ const newLine = (): FeeLineInput => ({
   quantity: 1,
   justification: '',
 });
+// Fachkatalog: STBVV-CALCULATION-001. Beträge und Zahlen in deutscher Schreibweise.
+// Leer oder unlesbar ist `NaN`; der Rechner weist das mit einer Meldung ab.
+const BETRAG: Zahlregel = { min: 0 };
+const BETRAG_MIT_VORZEICHEN: Zahlregel = {};
+const ZAHL: Zahlregel = { min: 0, nachkommastellen: 6, art: 'zahl' };
+function Zahlfeld({
+  label,
+  value,
+  onChange,
+  regel = ZAHL,
+}: {
+  label: string;
+  value: number | undefined;
+  onChange: (v: number) => void;
+  regel?: Zahlregel;
+}) {
+  const feldId = useId();
+  return (
+    <div className="block text-sm font-medium text-secondary">
+      <label htmlFor={feldId}>{label}</label>
+      <BetragsfeldZahl
+        id={feldId}
+        className={field}
+        regel={regel}
+        wert={value ?? Number.NaN}
+        leerAls={Number.NaN}
+        onWert={(v) => onChange(v ?? Number.NaN)}
+      />
+    </div>
+  );
+}
 function StbvvClientField({
   fixedClient,
   client,
@@ -48,26 +84,60 @@ function StbvvClientField({
     />
   );
 }
+/** Gespeicherte Kalkulation als Vorlage einer neuen. */
+export interface FeeCalculatorTemplate {
+  title: string;
+  input: FeeCalculationInput;
+}
+/**
+ * Startwerte des Formulars. Rechtsstand und fachliche Prüfung sind auch bei einer
+ * Kopie neu zu bestätigen. Tatbestände, die der aktuelle Katalog nicht mehr kennt,
+ * entfallen mit Hinweis.
+ */
+function initialValues(template: FeeCalculatorTemplate | undefined) {
+  const input = template?.input;
+  const source = input?.lines ?? [];
+  const known = source.filter((l) => STBVV_CATALOG.some((d) => d.id === l.feeId));
+  const ids = new Set(known.map((l) => l.id));
+  const dropped = source.length - known.length;
+  return {
+    title: template?.title ?? 'Gebührenkalkulation',
+    lines: known.map((l) =>
+      l.creditFromLineId && !ids.has(l.creditFromLineId)
+        ? { ...l, creditFromLineId: undefined }
+        : l,
+    ),
+    expenses: input?.expenses ?? [],
+    vatRate: input?.vatRate ?? 19,
+    vatExemptionReason: input?.vatExemptionReason ?? '',
+    message: dropped
+      ? `${dropped === 1 ? '1 Position' : `${dropped} Positionen`} mit entfallenem Gebührentatbestand nicht übernommen.`
+      : '',
+  };
+}
 export function FeeCalculatorForm({
   canSave,
   fixedClient,
+  template,
 }: {
   canSave: boolean;
   /** Mandantenakte: fester Mandant statt Auswahl. */
   fixedClient?: { id: string; name: string };
+  template?: FeeCalculatorTemplate;
 }) {
-  const [lines, setLines] = useState<FeeLineInput[]>([]);
-  const [expenses, setExpenses] = useState<FeeExpenseInput[]>([]);
+  const [initial] = useState(() => initialValues(template));
+  const [lines, setLines] = useState<FeeLineInput[]>(initial.lines);
+  const [expenses, setExpenses] = useState<FeeExpenseInput[]>(initial.expenses);
   // Serversuche statt vorgeladenem Bestand; keine stille Vorauswahl.
   const [client, setClient] = useState<ClientComboboxValue | null>(fixedClient ?? null);
   const clientId = client?.id ?? '';
-  const [title, setTitle] = useState('Gebührenkalkulation');
+  const [title, setTitle] = useState(initial.title);
   const [currentLawConfirmed, setLaw] = useState(false),
     [matterReviewConfirmed, setReview] = useState(false);
-  const [vatRate, setVat] = useState<0 | 19>(19),
-    [vatExemptionReason, setReason] = useState('');
+  const [vatRate, setVat] = useState<0 | 19>(initial.vatRate),
+    [vatExemptionReason, setReason] = useState(initial.vatExemptionReason);
   const [result, setResult] = useState<FeeCalculation | null>(null),
-    [message, setMessage] = useState(''),
+    [message, setMessage] = useState(initial.message),
     [pending, setPending] = useState(false);
   const update = (i: number, patch: Partial<FeeLineInput>) => {
     setLines((old) => old.map((l, j) => (i === j ? { ...l, ...patch } : l)));
@@ -86,24 +156,6 @@ export function FeeCalculatorForm({
     vatRate,
     vatExemptionReason,
   });
-  const numeric = (
-    label: string,
-    value: number | undefined,
-    onChange: (v: number) => void,
-    allowSigned = false,
-  ) => (
-    <label className="block text-sm font-medium text-secondary">
-      {label}
-      <input
-        type="number"
-        min={allowSigned ? undefined : '0'}
-        step="any"
-        value={value ?? ''}
-        className={field}
-        onChange={(e) => onChange(e.target.value === '' ? NaN : Number(e.target.value))}
-      />
-    </label>
-  );
   function preview() {
     try {
       const next = calculateStbvv(input());
@@ -179,32 +231,55 @@ export function FeeCalculatorForm({
                   placeholder="z. B. Buchführung 2026"
                 />
               </label>
-              {d.kind === 'VALUE' &&
-                numeric(
-                  'Ausgangswert in Euro (vor Mindestwert / Prozentsatz)',
-                  l.rawValue,
-                  (v) => update(i, { rawValue: v }),
-                  d.valueSign !== 'NONNEGATIVE',
-                )}
-              {(d.table === 'D' || d.table === 'Da') &&
-                numeric('Gewichtete Betriebsfläche (ha)', l.weightedHectares, (v) =>
-                  update(i, { weightedHectares: v }),
-                )}
-              {d.kind !== 'EXTERNAL' &&
-                numeric(
-                  d.kind === 'VALUE'
-                    ? `Gewählter Zähler (${d.min}–${d.max}) / ${d.denominator}`
-                    : `Gewählter Betrag (${d.min}–${d.max} €)`,
-                  l.rate,
-                  (v) => update(i, { rate: v }),
-                )}
-              {d.kind === 'TIME'
-                ? numeric('Zusammengefasste Minuten', l.minutes, (v) => update(i, { minutes: v }))
-                : d.kind === 'EXTERNAL'
-                  ? numeric('Manuell ermittelter Nettobetrag (€)', l.manualAmount, (v) =>
-                      update(i, { manualAmount: v }),
-                    )
-                  : numeric(`Anzahl (${d.unit})`, l.quantity, (v) => update(i, { quantity: v }))}
+              {d.kind === 'VALUE' && (
+                <Zahlfeld
+                  label="Ausgangswert in Euro (vor Mindestwert / Prozentsatz)"
+                  value={l.rawValue}
+                  onChange={(v) => update(i, { rawValue: v })}
+                  regel={d.valueSign === 'NONNEGATIVE' ? BETRAG : BETRAG_MIT_VORZEICHEN}
+                />
+              )}
+              {(d.table === 'D' || d.table === 'Da') && (
+                <Zahlfeld
+                  label="Gewichtete Betriebsfläche (ha)"
+                  value={l.weightedHectares}
+                  onChange={(v) => update(i, { weightedHectares: v })}
+                />
+              )}
+              {d.kind !== 'EXTERNAL' && (
+                <Zahlfeld
+                  label={
+                    d.kind === 'VALUE'
+                      ? `Gewählter Zähler (${fmtDecimal(d.min)}–${fmtDecimal(d.max)}) / ${d.denominator}`
+                      : `Gewählter Betrag (${fmtDecimal(d.min)}–${fmtDecimal(d.max)} €)`
+                  }
+                  value={l.rate}
+                  onChange={(v) => update(i, { rate: v })}
+                  regel={d.kind === 'VALUE' ? ZAHL : BETRAG}
+                />
+              )}
+              {d.kind === 'TIME' && (
+                <Zahlfeld
+                  label="Zusammengefasste Minuten"
+                  value={l.minutes}
+                  onChange={(v) => update(i, { minutes: v })}
+                />
+              )}
+              {d.kind === 'EXTERNAL' && (
+                <Zahlfeld
+                  label="Manuell ermittelter Nettobetrag (€)"
+                  value={l.manualAmount}
+                  onChange={(v) => update(i, { manualAmount: v })}
+                  regel={BETRAG}
+                />
+              )}
+              {d.kind !== 'TIME' && d.kind !== 'EXTERNAL' && (
+                <Zahlfeld
+                  label={`Anzahl (${d.unit})`}
+                  value={l.quantity}
+                  onChange={(v) => update(i, { quantity: v })}
+                />
+              )}
             </div>
             {d.id === '21-1' && (
               <label className="block">
@@ -313,37 +388,56 @@ export function FeeCalculatorForm({
                 ))}
               </select>
             </label>
-            {['ACTUAL', 'POST_ACTUAL'].includes(e.kind) &&
-              numeric('Tatsächlicher Betrag (€)', e.amount, (v) => updateExpense(i, { amount: v }))}
+            {['ACTUAL', 'POST_ACTUAL'].includes(e.kind) && (
+              <Zahlfeld
+                label="Tatsächlicher Betrag (€)"
+                value={e.amount}
+                onChange={(v) => updateExpense(i, { amount: v })}
+                regel={BETRAG}
+              />
+            )}
             {e.kind === 'DOCUMENTS' && (
               <>
-                {numeric('Erstattungsfähige Schwarzweißseiten', e.pagesBw, (v) =>
-                  updateExpense(i, { pagesBw: v }),
-                )}
-                {numeric('Erstattungsfähige Farbseiten', e.pagesColor, (v) =>
-                  updateExpense(i, { pagesColor: v }),
-                )}
+                <Zahlfeld
+                  label="Erstattungsfähige Schwarzweißseiten"
+                  value={e.pagesBw}
+                  onChange={(v) => updateExpense(i, { pagesBw: v })}
+                />
+                <Zahlfeld
+                  label="Erstattungsfähige Farbseiten"
+                  value={e.pagesColor}
+                  onChange={(v) => updateExpense(i, { pagesColor: v })}
+                />
               </>
             )}
             {e.kind === 'ELECTRONIC_DOCUMENTS' && (
               <>
-                {numeric('Anzahl der Dateien in diesem Arbeitsgang', e.files, (v) =>
-                  updateExpense(i, { files: v }),
-                )}
-                {numeric(
-                  'Ggf. Scan-Mindestbetrag nach Papieräquivalent (Cent)',
-                  e.scanEquivalentCents,
-                  (v) => updateExpense(i, { scanEquivalentCents: v }),
-                )}
+                <Zahlfeld
+                  label="Anzahl der Dateien in diesem Arbeitsgang"
+                  value={e.files}
+                  onChange={(v) => updateExpense(i, { files: v })}
+                />
+                <Zahlfeld
+                  label="Ggf. Scan-Mindestbetrag nach Papieräquivalent (Cent)"
+                  value={e.scanEquivalentCents}
+                  onChange={(v) => updateExpense(i, { scanEquivalentCents: v })}
+                />
               </>
             )}
-            {e.kind === 'TRAVEL_KM' &&
-              numeric('Gefahrene Kilometer', e.km, (v) => updateExpense(i, { km: v }))}
+            {e.kind === 'TRAVEL_KM' && (
+              <Zahlfeld
+                label="Gefahrene Kilometer"
+                value={e.km}
+                onChange={(v) => updateExpense(i, { km: v })}
+              />
+            )}
             {e.kind === 'ABSENCE' && (
               <>
-                {numeric('Abwesenheit (Stunden, je Kalendertag)', e.hours, (v) =>
-                  updateExpense(i, { hours: v }),
-                )}
+                <Zahlfeld
+                  label="Abwesenheit (Stunden, je Kalendertag)"
+                  value={e.hours}
+                  onChange={(v) => updateExpense(i, { hours: v })}
+                />
                 <label className="block text-sm font-medium text-secondary">
                   <input
                     type="checkbox"
@@ -469,7 +563,7 @@ export function FeeCalculatorForm({
             if (!preview()) return;
             setPending(true);
             try {
-              const r = await saveStbvvQuoteAction(clientId, title, input());
+              const r = await callAction(() => saveStbvvQuoteAction(clientId, title, input()));
               setMessage(
                 r.ok
                   ? 'Kalkulation unveränderlich gespeichert. Im Mandat kann daraus ein Rechnungsentwurf erstellt werden.'
@@ -549,30 +643,19 @@ export function FeeCalculatorForm({
   );
 }
 export function FeeDraftForm({ clientId, quoteId }: { clientId: string; quoteId: string }) {
-  const [message, setMessage] = useState(''),
-    [pending, setPending] = useState(false),
-    [invoiceId, setInvoiceId] = useState('');
+  const { state, pending, formProps } = useActionForm<ActionResult & { invoiceId?: string }>(
+    (_previous, fd) =>
+      createStbvvDraftAction(
+        clientId,
+        quoteId,
+        String(fd.get('issueDate')),
+        String(fd.get('dueDate')),
+        String(fd.get('servicePeriodStart')),
+        String(fd.get('servicePeriodEnd')),
+      ),
+  );
   return (
-    <form
-      className="mt-3 space-y-2"
-      action={async (fd) => {
-        setPending(true);
-        try {
-          const r = await createStbvvDraftAction(
-            clientId,
-            quoteId,
-            String(fd.get('issueDate')),
-            String(fd.get('dueDate')),
-          );
-          if (r.ok) {
-            setInvoiceId(r.invoiceId ?? '');
-            setMessage('Rechnungsentwurf bereit. Es wurde nichts versandt.');
-          } else setMessage(r.error ?? 'Speichern fehlgeschlagen.');
-        } finally {
-          setPending(false);
-        }
-      }}
-    >
+    <form {...formProps} className="mt-3 space-y-2">
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="block text-sm font-medium text-secondary">
           Rechnungsdatum
@@ -582,13 +665,27 @@ export function FeeDraftForm({ clientId, quoteId }: { clientId: string; quoteId:
           Fälligkeit
           <input type="date" name="dueDate" required className={field} />
         </label>
+        <label className="block text-sm font-medium text-secondary">
+          Leistung von
+          <input type="date" name="servicePeriodStart" className={field} />
+        </label>
+        <label className="block text-sm font-medium text-secondary">
+          Leistung bis
+          <input type="date" name="servicePeriodEnd" className={field} />
+        </label>
       </div>
+      <p className="text-xs text-muted">
+        Leistungszeitraum leer lassen, wenn das Rechnungsdatum gilt. Der Entwurf lässt sich nach der
+        Übernahme nicht mehr bearbeiten. Vor dem Versand Leistungszeitraum, Voraussetzungen,
+        Vorschüsse und Angemessenheit prüfen.
+      </p>
       <button disabled={pending} className="btn-primary">
         Als neuen Rechnungsentwurf übernehmen
       </button>
-      <p role="status">{message}</p>
-      {invoiceId && (
-        <Link className="underline" href={`/staff/invoices/${invoiceId}`}>
+      <ActionFormError state={state} errorDisplay="inline" />
+      <p role="status">{state?.ok ? 'Rechnungsentwurf bereit. Es wurde nichts versandt.' : ''}</p>
+      {state?.ok && state.invoiceId && (
+        <Link className="underline" href={`/staff/invoices/${state.invoiceId}`}>
           Rechnungsentwurf öffnen
         </Link>
       )}

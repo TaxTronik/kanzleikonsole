@@ -10,6 +10,7 @@ import { isClientAnonymizationDue } from '@/server/dsgvo/client-retention';
 import { anonymizeContactInTx, isAnonymizedContactEmail } from '@/server/dsgvo/anonymize-contact';
 import {
   anonymizeClientSideTablesInTx,
+  CLIENT_RESIDUE_WHERE,
   POA_PERSONAL_DATA_PRESENT_WHERE,
   redactClientPoaPersonalDataInTx,
 } from '@/server/dsgvo/anonymize-client-data';
@@ -29,10 +30,9 @@ export type ActionResult = BaseActionResult;
  * Stammdaten (Name, Adresse, USt-ID, Notizen, externe Nummern) werden genullt,
  * Custom-Feld-Werte gelöscht, verknüpfte Kontakte mit-anonymisiert. Ein
  * Skelett-Datensatz (id, kind, Mandatsende, anonymizedAt als Vernichtungs-
- * vermerk) bleibt erhalten. Personentragende Nebentabellen (Vollmacht-Signer,
- * GwG-Invites, Formular-Antworten, Termine, Wiedervorlagen, Pendelordner,
- * Übergaben, Risiko-Sachverhalte) werden in derselben Tx mitbehandelt
- * (anonymizeClientSideTablesInTx). Defense in Depth: prüft Mandantentyp +
+ * vermerk) bleibt erhalten. Personentragende Nebentabellen werden in derselben
+ * Tx mitbehandelt (anonymizeClientSideTablesInTx; vollständige Feldliste in
+ * client-data-register.ts). Defense in Depth: prüft Mandantentyp +
  * gesetzliche Frist + GwG-Vorbedingung erneut server-seitig.
  */
 export async function confirmClientAnonymizationAction(input: {
@@ -163,22 +163,14 @@ export async function confirmClientAnonymizationAction(input: {
 
         // 5. Verknüpfte Kontakte mit-anonymisieren (geteilte Logik mit admin/dsgvo).
         //    Bereits anonymisierte Kontakte überspringen (idempotent, kein
-        //    Doppel-Audit). personalDataInAudit: false — nach Fristablauf keine
-        //    Personendaten erneut in die insert-only Hash-Chain schreiben.
+        //    Doppel-Audit).
         for (const contact of client.contacts) {
           if (isAnonymizedContactEmail(contact.email)) continue;
-          const r = await anonymizeContactInTx(tx, {
-            tenantId,
-            staffId,
-            contactId: contact.id,
-            personalDataInAudit: false,
-          });
+          const r = await anonymizeContactInTx(tx, { tenantId, staffId, contactId: contact.id });
           if (r) anonymizedContactIds.push(r.contactId);
         }
 
-        // 6. Personentragende Nebentabellen in derselben Tx mitbehandeln
-        //    (Vollmacht-Signer, GwG-Invites, Formular-Antworten, Termine/-Anfragen,
-        //    Wiedervorlagen, Pendelordner, Übergaben, Risiko-Sachverhalte) —
+        // 6. Personentragende Nebentabellen in derselben Tx mitbehandeln —
         //    Zähler je Klasse landen im Audit-Event.
         const sideTables = await anonymizeClientSideTablesInTx(tx, {
           clientId,
@@ -204,6 +196,87 @@ export async function confirmClientAnonymizationAction(input: {
             taxRegistrationsRedacted: taxRegistrationsRedacted.count,
             ...sideTables,
           },
+        });
+        return { ok: true };
+      });
+
+      if (result.ok) {
+        revalidatePath('/staff/admin/dsgvo-retention');
+        revalidatePath(`/staff/clients/${clientId}`);
+      }
+      return result;
+    },
+  });
+}
+
+/**
+ * Nachlauf für Mandate, die vor einer Erweiterung der Feldliste anonymisiert
+ * wurden oder danach noch Angaben erhielten: behandelt dieselben Nebentabellen
+ * noch einmal. Der ursprüngliche
+ * Vernichtungsvermerk (anonymizedAt) bleibt; der Nachlauf hat ein eigenes
+ * Audit-Ereignis. Bestätigt wird er einzeln, kein stilles Nachziehen.
+ */
+export async function completeClientAnonymizationAction(input: {
+  clientId: string;
+}): Promise<ActionResult> {
+  return staffAction({
+    guard: { requireAdmin: true },
+    run: async ({ tenantId, ctx }) => {
+      const parsed = z.object({ clientId: z.string().uuid() }).safeParse(input);
+      if (!parsed.success) {
+        return {
+          ok: false,
+          error: 'Mandant nicht gefunden.',
+          fieldErrors: z.flattenError(parsed.error).fieldErrors,
+        };
+      }
+      const { clientId } = parsed.data;
+
+      const result = await withTenantContext(ctx, async (tx): Promise<ActionResult> => {
+        await tx.$queryRaw(
+          Prisma.sql`SELECT "id" FROM "client"
+                 WHERE "id" = ${clientId}::uuid AND "tenant_id" = ${tenantId}::uuid
+                 FOR UPDATE`,
+        );
+        const client = await tx.client.findFirst({
+          where: { id: clientId, tenantId },
+          select: {
+            kind: true,
+            mandateEndedAt: true,
+            anonymizedAt: true,
+            contacts: { select: { id: true } },
+          },
+        });
+        if (!client) return { ok: false, error: 'Mandant nicht gefunden.' };
+        if (!client.anonymizedAt) {
+          return { ok: false, error: 'Der Mandant ist noch nicht anonymisiert.' };
+        }
+        if (client.kind !== 'NATPERS' || !isClientAnonymizationDue(client.mandateEndedAt)) {
+          return {
+            ok: false,
+            error: 'Aufbewahrungsfristen noch nicht abgelaufen — Anonymisierung nicht zulässig.',
+          };
+        }
+        const open = await tx.client.count({
+          where: { id: clientId, AND: [CLIENT_RESIDUE_WHERE] },
+        });
+        if (open === 0) {
+          return {
+            ok: false,
+            error: 'Es sind keine weiteren personenbezogenen Angaben zu anonymisieren.',
+          };
+        }
+
+        const sideTables = await anonymizeClientSideTablesInTx(tx, {
+          clientId,
+          contactIds: client.contacts.map((c) => c.id),
+        });
+        await audit(tx, ctx, {
+          action: 'client.anonymize.followup',
+          resourceType: 'client',
+          resourceId: clientId,
+          before: { anonymizedAt: client.anonymizedAt.toISOString() },
+          after: { ...sideTables },
         });
         return { ok: true };
       });

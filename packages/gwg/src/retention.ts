@@ -186,7 +186,22 @@ export function dueGwgDeletionDocsWhere(now: Date = new Date()): Prisma.Document
     deletedAt: null,
     // kk-tcms-s11: fällig erst nach Ablauf des Aufbewahrungsendes
     // (gwgAufbewahrungAbgelaufen).
-    AND: [{ OR: [{ retentionUntil: null }, { retentionUntil: { lte: now } }] }],
+    AND: [
+      { OR: [{ retentionUntil: null }, { retentionUntil: { lte: now } }] },
+      // Beide Zweige unten hängen am Mandanten. Als eigene Bedingung lässt das
+      // PostgreSQL bei den wenigen infrage kommenden Mandanten beginnen; sonst
+      // liest die Zählung unter RLS jede Dokumentzeile der Kanzlei.
+      {
+        client: {
+          is: {
+            OR: [
+              { mandateEndedAt: { lt: cutoff } },
+              { mandateEndedAt: null, allowActive: false, onboardingCompletedAt: null },
+            ],
+          },
+        },
+      },
+    ],
     OR: [
       { client: { is: { mandateEndedAt: { lt: cutoff } } } },
       {

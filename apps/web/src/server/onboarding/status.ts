@@ -41,12 +41,6 @@ export function computeOnboardingStatus(input: OnboardingCountsInput): Onboardin
   return 'OPEN';
 }
 
-export const ONBOARDING_STATUS_LABEL: Record<OnboardingStatus, string> = {
-  COMPLETE: 'Abgeschlossen',
-  IN_PROGRESS: 'Läuft',
-  OPEN: 'Offen',
-};
-
 /**
  * Nächster sinnvoller Step im Wizard, wenn ein Berater "Weiter" klickt.
  * Greift dieselbe Logik wie das Wizard-UI auf.

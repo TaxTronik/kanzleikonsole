@@ -138,6 +138,51 @@ if lauf; then fail "no command accepted"; fi
 [[ ! -e $TMP_DIR/aufrufe ]] || fail "apt-get called without a command"
 pass "no allowed source or no command: abort before apt-get"
 
+# Regel (FP-G1-N07): *.sources gelten so, wie apt sie liest. Ein fremder Server auf
+# einer Fortsetzungszeile, hinter anders geschriebenem Feldnamen oder hinter einem
+# anderen Leerraumzeichen verwirft die Datei; ebenso eine Zeile in unbekannter Form.
+ARCHIV='http://archive.ubuntu.com/ubuntu/'
+FREMD='https://fremd.example/ubuntu/'
+REST='Types: deb\nSuites: noble\nComponents: main\n'
+deb822_lauf() {
+  local etc="$TMP_DIR/deb822-$1"
+  mkdir -p "$etc/sources.list.d"
+  printf '%b' "$2" >"$etc/sources.list.d/eine.sources"
+  rm -f "$TMP_DIR/protokoll" "$TMP_DIR/aufrufe"
+  CI_APT_ETC="$etc" CI_APT_GET="$TMP_DIR/apt-get" CI_APT_PAUSE=0 bash "$SKRIPT" update >"$TMP_DIR/out" 2>&1
+}
+deb822_verworfen() {
+  local name="$1" meldung="$2" inhalt="$3"
+  if deb822_lauf "$name" "$inhalt"; then fail "deb822 $name: update ran with the file"; fi
+  grep -qF "Quelle uebergangen: $meldung (eine.sources)" "$TMP_DIR/out" ||
+    fail "deb822 $name: not reported as '$meldung': $(cat "$TMP_DIR/out")"
+  grep -q 'keine erlaubte Paketquelle' "$TMP_DIR/out" || fail "deb822 $name: file still counted as allowed"
+  [[ ! -e $TMP_DIR/aufrufe ]] || fail "deb822 $name: apt-get called"
+}
+deb822_verworfen fortsetzung fremd.example "${REST}URIs: $ARCHIV\n $FREMD\n"
+deb822_verworfen fortsetzung-tab fremd.example "${REST}URIs: $ARCHIV\n\t$FREMD\n"
+deb822_verworfen fortsetzung-ohne-zeilenende fremd.example "${REST}URIs: $ARCHIV\n $FREMD"
+deb822_verworfen fortsetzung-nach-kommentar fremd.example "${REST}URIs: $ARCHIV\n# Kommentar\n $FREMD\n"
+deb822_verworfen fortsetzung-nach-leerraumzeile fremd.example "${REST}URIs: $ARCHIV\n \n $FREMD\n"
+deb822_verworfen fortsetzung-cr fremd.example "${REST}URIs: $ARCHIV\r\n $FREMD\r\n"
+deb822_verworfen fortsetzung-vt fremd.example "${REST}URIs: $ARCHIV\n\v$FREMD\n"
+deb822_verworfen trenner-vt fremd.example "${REST}URIs: $ARCHIV\v$FREMD\n"
+deb822_verworfen trenner-cr fremd.example "${REST}URIs: $ARCHIV\r$FREMD\n"
+deb822_verworfen klein fremd.example "${REST}URIs: $ARCHIV\n\n${REST}uris: $FREMD\n"
+deb822_verworfen gross fremd.example "${REST}URIs: $ARCHIV\n\n${REST}URIS: $FREMD\n"
+deb822_verworfen leerraum-vor-doppelpunkt fremd.example "${REST}URIs: $ARCHIV\n\n${REST}URIs : $FREMD\n"
+deb822_verworfen doppeltes-feld fremd.example "${REST}URIs: $ARCHIV\nURIs: $FREMD\n"
+deb822_verworfen kein-feld 'unbekannte Form' "${REST}URIs: $ARCHIV\nirgendetwas\n"
+deb822_verworfen fortsetzung-ohne-feld 'unbekannte Form' "${REST}URIs: $ARCHIV\n\n $ARCHIV\n"
+pass "a foreign server in any spelling apt reads discards the deb822 file"
+
+erlaubte_datei="# $FREMD nur im Kommentar\n${REST}uris:\n $ARCHIV\n# Kommentar\n http://security.ubuntu.com/ubuntu/\nSigned-By:\n -----BEGIN PGP PUBLIC KEY BLOCK-----\n .\n $FREMD im Schluessel\n -----END PGP PUBLIC KEY BLOCK-----\n"
+deb822_lauf erlaubt "$erlaubte_datei" || fail "deb822 with allowed servers rejected: $(cat "$TMP_DIR/out")"
+[[ $(cat "$TMP_DIR/protokoll") == *"TEIL eine.sources"$'\n'"$(printf '%b' "$erlaubte_datei")"* ]] ||
+  fail "allowed deb822 file not passed unchanged"
+if grep -q uebergangen "$TMP_DIR/out"; then fail "allowed deb822 file reported as skipped"; fi
+pass "continuation lines and lower-case field names with allowed servers stay valid"
+
 # Regel: die gefilterte Kopie verschwindet nach dem Lauf.
 mkdir "$TMP_DIR/tmp"
 TMPDIR="$TMP_DIR/tmp" lauf update || fail "update with own TMPDIR failed"

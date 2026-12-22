@@ -1,6 +1,6 @@
 ﻿'use client';
 
-import { useActionState, useCallback, useEffect, useState, useTransition } from 'react';
+import { useCallback, useEffect, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
@@ -33,6 +33,8 @@ import {
   submitResearchResultAction,
 } from './actions';
 import type { ActionResult } from '@/server/actions/staff-action';
+import { useActionForm } from '@/components/action-form';
+import { callAction } from '@/lib/call-action';
 
 interface Reminder {
   id: string;
@@ -45,8 +47,10 @@ interface Reminder {
   doneAt: string | null;
   assigneeNames: string[];
   /** Markierungs-ID, falls diese Wiedervorlage eine Risiko-Recherche-Delegation
-   *  ist (→ „Ergebnis einreichen"-Affordance). Sonst null. */
+   *  ist. Sonst null. */
   researchMarkingId: string | null;
+  /** Die Person darf ein Ergebnis einreichen (zuständig, Auftrag und Subsumtion offen). */
+  canSubmitResearch: boolean;
   /** Analyse der Markierung — für den Sprung in den Subsumtions-Space. */
   researchAnalysisId: string | null;
   createdByStaff: string;
@@ -78,13 +82,21 @@ export function RemindersBlock({
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
-  const [state, formAction, isPending] = useActionState<ActionResult | null, FormData>(
+  const {
+    state,
+    pending: isPending,
+    formProps,
+  } = useActionForm<ActionResult>(
     async (previous, data) => {
       const result = await createReminderAction(previous, data);
       if (result.ok) setOpen(false);
       return result;
     },
-    null,
+    {
+      // Nach dem Anlegen schliessen + neu laden. `revalidatePath` allein liess die
+      // Liste stehen; der explizite Refresh macht das Ergebnis sofort sichtbar.
+      onSuccess: () => router.refresh(),
+    },
   );
   const fieldErrors = state?.fieldErrors;
   // Eigenes Präfix: Die Cockpit-Seite trägt weitere Formulare mit Betreff/Notiz.
@@ -94,13 +106,6 @@ export function RemindersBlock({
     <FieldError name={name} errors={fieldErrors?.[name]} prefix={REMINDER_ERROR_PREFIX} />
   );
   const [isMutating, startMut] = useTransition();
-  // Nach dem Anlegen schliessen + neu laden. `revalidatePath` allein liess die
-  // Liste stehen; der explizite Refresh macht das Ergebnis sofort sichtbar.
-  useEffect(() => {
-    if (state?.ok) {
-      router.refresh();
-    }
-  }, [state, router]);
   const [submitFor, setSubmitFor] = useState<string | null>(null);
   const [resultBody, setResultBody] = useState('');
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -140,30 +145,43 @@ export function RemindersBlock({
   }
 
   function markDone(id: string, subject: string) {
+    setMutationError(null);
     startMut(async () => {
-      const res = await markReminderDoneAction({ id });
-      if (!res.ok) return;
+      const res = await callAction(() => markReminderDoneAction({ id }));
+      if (!res.ok) {
+        setMutationError(res.error ?? 'Wiedervorlage konnte nicht erledigt werden.');
+        return;
+      }
       setUndoBar({ id, subject });
       window.setTimeout(() => setUndoBar((c) => (c?.id === id ? null : c)), UNDO_WINDOW_MS);
       router.refresh();
     });
   }
   function reopen(id: string) {
+    setMutationError(null);
     startMut(async () => {
-      await reopenReminderAction({ id });
+      const res = await callAction(() => reopenReminderAction({ id }));
+      if (!res.ok) {
+        setMutationError(res.error ?? 'Wiedervorlage konnte nicht wieder geöffnet werden.');
+        return;
+      }
       setUndoBar((c) => (c?.id === id ? null : c));
       router.refresh();
     });
   }
   function bump(id: string, priority: ReminderPriority) {
+    setMutationError(null);
     startMut(async () => {
-      await setReminderPriorityAction({ id, priority });
-      router.refresh();
+      const res = await callAction(() => setReminderPriorityAction({ id, priority }));
+      if (res.ok) router.refresh();
+      else setMutationError(res.error ?? 'Priorität konnte nicht geändert werden.');
     });
   }
   function submitResult(reminderId: string) {
     startMut(async () => {
-      const res = await submitResearchResultAction({ reminderId, clientId, body: resultBody });
+      const res = await callAction(() =>
+        submitResearchResultAction({ reminderId, clientId, body: resultBody }),
+      );
       if (res.ok) {
         setSubmitFor(null);
         setResultBody('');
@@ -175,13 +193,9 @@ export function RemindersBlock({
   function archive(id: string) {
     setMutationError(null);
     startMut(async () => {
-      try {
-        const result = await archiveReminderAction({ id });
-        if (result.ok) router.refresh();
-        else setMutationError(result.error ?? 'Ticket konnte nicht archiviert werden.');
-      } catch {
-        setMutationError('Ticket konnte nicht archiviert werden. Bitte erneut versuchen.');
-      }
+      const result = await callAction(() => archiveReminderAction({ id }));
+      if (result.ok) router.refresh();
+      else setMutationError(result.error ?? 'Ticket konnte nicht archiviert werden.');
     });
   }
 
@@ -219,7 +233,7 @@ export function RemindersBlock({
 
       {open && (
         <form
-          action={formAction}
+          {...formProps}
           className="p-4 border-b border-default bg-gray-50/50 dark:bg-gray-900/30 space-y-2"
         >
           <input type="hidden" name="clientId" value={clientId} />
@@ -395,7 +409,7 @@ export function RemindersBlock({
                   </p>
 
                   <ReminderContext reminder={r} clientId={clientId} />
-                  {r.researchMarkingId &&
+                  {r.canSubmitResearch &&
                     (submitFor === r.id ? (
                       <div className="mt-2 space-y-1.5">
                         <textarea

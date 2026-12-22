@@ -88,23 +88,11 @@ const PARSE_ALLOWLIST: Readonly<Record<string, Allowance>> = {
     n: 1,
     why: 'payrollAction ordnet ZodError fachlich ein („Eingaben und Pflichtfelder prüfen.“).',
   },
-  "app/payroll/employee/actions.ts::z.union([z.uuid(), z.literal('')])": {
-    n: 1,
-    why: 'payrollAction ordnet ZodError fachlich ein („Eingaben und Pflichtfelder prüfen.“).',
-  },
   'app/portal/(protected)/payroll/actions.ts::z.uuid()': {
     n: 1,
     why: 'payrollEmployerAction → portalAction mit payrollActionError ordnet ZodError fachlich ein.',
   },
-  "app/portal/(protected)/payroll/actions.ts::z.union([z.uuid(), z.literal('')])": {
-    n: 1,
-    why: 'payrollEmployerAction → portalAction mit payrollActionError ordnet ZodError fachlich ein.',
-  },
   'app/staff/(protected)/payroll/actions.ts::z.uuid()': {
-    n: 1,
-    why: 'payrollStaffAction → staffAction mit payrollActionError ordnet ZodError fachlich ein.',
-  },
-  "app/staff/(protected)/payroll/actions.ts::z.union([z.uuid(), z.literal('')])": {
     n: 1,
     why: 'payrollStaffAction → staffAction mit payrollActionError ordnet ZodError fachlich ein.',
   },

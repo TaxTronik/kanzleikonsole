@@ -6,6 +6,7 @@
 // =============================================================================
 
 import { withTenantContext, type TenantContext } from '@taxtronik/db';
+import { documentVersionMime } from '@taxtronik/db/document-version-mime';
 import { documentTier, type ProtectionTier } from '@taxtronik/storage/tiers';
 
 export type DocumentTier = ProtectionTier;
@@ -40,7 +41,11 @@ export const MANAGED_DOC_SELECT = {
   folderId: true,
   deletedAt: true,
   sharedWithClientAt: true,
-  versions: { orderBy: { versionNo: 'desc' as const }, take: 1, select: { sizeBytes: true } },
+  versions: {
+    orderBy: { versionNo: 'desc' as const },
+    take: 1,
+    select: { sizeBytes: true, mimeType: true },
+  },
 } as const;
 
 export interface ManagedDocRow {
@@ -54,14 +59,14 @@ export interface ManagedDocRow {
   folderId: string | null;
   deletedAt: Date | null;
   sharedWithClientAt: Date | null;
-  versions: { sizeBytes: bigint }[];
+  versions: { sizeBytes: bigint; mimeType: string | null }[];
 }
 
 export function toManagedDoc(d: ManagedDocRow): ManagedDoc {
   return {
     id: d.id,
     title: d.title,
-    mimeType: d.mimeType,
+    mimeType: documentVersionMime(d, d.versions[0]),
     classification: d.classification,
     typeName: d.documentType?.name ?? '',
     typeId: d.documentTypeId,

@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { ArrowRightLeft, X } from 'lucide-react';
 import { Modal } from '@/components/ui/modal';
 import { handoverItemAction } from './actions';
+import { callAction } from '@/lib/call-action';
 
 interface StaffOption {
   id: string;
@@ -44,7 +45,9 @@ export function HandoverButton({
       return;
     }
     start(async () => {
-      const r = await handoverItemAction({ itemId, toStaffId, note: note.trim() });
+      const r = await callAction(() =>
+        handoverItemAction({ itemId, toStaffId, note: note.trim() }),
+      );
       if (!r.ok) {
         setError(r.error ?? 'Fehler.');
         return;
