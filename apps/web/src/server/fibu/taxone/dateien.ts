@@ -32,6 +32,7 @@ import {
   type DocumentDeliverySource,
 } from '@/server/documents/delivery';
 import { loadDocumentPreview } from '@/server/storage/document-preview';
+import { storageFailureResponse } from '@/server/storage/storage-failure';
 import { prismaBytes } from '@/server/db/prisma-bytes';
 import { checkPortalReadLimit } from '@/server/rate-limit';
 import { FIBU_ROUTE_KOPF, type FibuPortalRoute } from '../route';
@@ -193,7 +194,10 @@ export async function konsoleDokument(
   return dokument;
 }
 
-/** Antwort für ein Dokument der Konsole: Ansicht (inline, Vorschau-Regeln) oder Download. */
+/**
+ * Antwort für ein Dokument der Konsole: Ansicht (inline, Vorschau-Regeln) oder
+ * Download. Ist der Objektspeicher gestört, ist beides eine feste 503.
+ */
 export async function konsoleDokumentAntwort(
   dokument: DocumentDeliverySource,
   art: 'inline' | 'attachment',
@@ -201,9 +205,16 @@ export async function konsoleDokumentAntwort(
   if (art === 'attachment') {
     return documentDownloadResponse(dokument, { mimeSource: 'storage-when-present' });
   }
-  const vorschau = await loadDocumentPreview(dokument);
-  return new Response(vorschau.body, {
-    status: 200,
-    headers: { ...vorschau.headers, 'x-content-type-options': 'nosniff' },
-  });
+  try {
+    const vorschau = await loadDocumentPreview(dokument);
+    return new Response(vorschau.body, {
+      status: 200,
+      headers: { ...vorschau.headers, 'x-content-type-options': 'nosniff' },
+    });
+  } catch (fehler) {
+    return storageFailureResponse(fehler, {
+      component: 'taxone-datei',
+      storageKey: dokument.key,
+    });
+  }
 }

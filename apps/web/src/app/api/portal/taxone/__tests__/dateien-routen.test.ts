@@ -193,6 +193,22 @@ describe('Belegdateien', () => {
     expect(antwort.headers.get('x-content-type-options')).toBe('nosniff');
   });
 
+  it('P17: Objektspeicher gestört – feste 503 statt Absturz, Ursache nur im Protokoll', async () => {
+    m.holeDatei.mockRejectedValue(new FibuNichtGefunden({ status: 404 }));
+    m.referenz.mockResolvedValue({ documentId: DOK });
+    m.laden.mockResolvedValue({ sha256: Buffer.from(SHA, 'hex'), key: 'tenant/dok' });
+    m.vorschau.mockRejectedValue(new Error('connect ECONNREFUSED 127.0.0.1:9000'));
+    const antwort = await belegdatei(anfrage('/x'), {
+      params: Promise.resolve({ mandantId: MANDANT, id: BELEG, kind: 'pdf' }),
+    });
+    expect(antwort.status).toBe(503);
+    expect(antwort.headers.get('cache-control')).toBe('private, no-store');
+    const text = await antwort.text();
+    expect(text).toContain('derzeit nicht abrufbar');
+    expect(text).not.toContain('ECONNREFUSED');
+    expect(m.log.error).toHaveBeenCalledTimes(1);
+  });
+
   it('Gegenprobe: 403 von fibu (nicht freigeschaltet) liefert nichts aus der Konsole', async () => {
     m.holeDatei.mockRejectedValue(
       new FibuNichtBerechtigt({ status: 403, grund: 'PORTAL_GESPERRT', meldung: 'Dienst' }),
