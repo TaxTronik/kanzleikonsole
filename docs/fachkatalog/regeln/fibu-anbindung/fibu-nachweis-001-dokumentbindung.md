@@ -48,6 +48,9 @@ implementation:
     (Upload der Kanzlei, Upload im Portal, Abholung aus fibu, sonst Sonstiges),
     beim Anlegen gesetzt und danach für jede Rolle unveränderlich. Die ID
     vergibt immer die Konsole; eine Übernahme fremder Bestände gibt es nicht.
+    Stand 22. Dezember 2026 (ungeprüfter Entwurf) – Antwortet der Objektspeicher
+    nicht, meldet die Ansicht einer Beleg- oder Eingangsdatei im Portal das wie
+    der Download mit festem Text, statt mit einem Fehler abzubrechen.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidung 4 (Dateien)
@@ -267,6 +270,8 @@ des fibu-Vertrags außerhalb der bekannten Stellen des Workers, auch den Einstie
 - **Downloads.** Belegdateien im Portal kommen zuerst aus fibu; nach bestätigter Abholung liefert
   die Dokumentauslieferung der Konsole das gebundene Dokument (`server/fibu/taxone/dateien.ts`).
   Eingangsdateien liefert die Konsole nur, wenn ihr Dokument genau den SHA-256 hat, den fibu nennt.
+  Ist der Objektspeicher gestört, antworten Ansicht und Download mit 503 und festem Text, bei einer
+  Abweichung von der gebundenen Fassung mit 502; die Ursache steht nur im Protokoll.
   Die Prüferansicht und die Seiten der Kanzlei (Belegtitel, Belege, Exporte) zeigen und liefern
   Dokumente nur zu Referenzen, die die Konsole selbst gebunden hat (gleicher Tenant, Mandant,
   Dokument und Version, nicht gelöscht).
