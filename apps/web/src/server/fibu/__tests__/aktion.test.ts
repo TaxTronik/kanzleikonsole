@@ -476,6 +476,47 @@ describe('fibuPortalAktion', () => {
     expect(wartezeit(0)).toBeGreaterThan(AKTION_WARTEZEIT_MS - 5_000);
   });
 
+  // f8-2: Suchen und Blättern läuft über Aktionen, ändert aber nichts.
+  describe('nurLesen', () => {
+    const suche = (name: 'portalKundenLesen' | 'portalKundeSpeichern') =>
+      fibuPortalAktion({
+        shownClientId: MANDANT,
+        nurLesen: true,
+        aufruf: async (dienst) => {
+          await dienst.rufe(ENDPUNKTE[name] as never);
+        },
+      });
+
+    it('liest für die Sitzung und lädt die Seite nicht neu', async () => {
+      expect(await suche('portalKundenLesen')).toEqual({ ok: true });
+      expect(m.rufe.mock.calls[0]![1]).toMatchObject({
+        params: { mandantId: MANDANT },
+        akteur: PORTAL_AKTEUR,
+      });
+      expect(m.reihenfolge.filter((schritt) => schritt.startsWith('revalidate:'))).toEqual([]);
+    });
+
+    it('erreicht keinen schreibenden Endpunkt', async () => {
+      expect(await suche('portalKundeSpeichern')).toEqual(UNERWARTET);
+      expect(m.rufe).not.toHaveBeenCalled();
+    });
+
+    it('ein Ausfall ist „nicht erreichbar“, kein offener Ausgang', async () => {
+      const ausfall = () => m.rufe.mockRejectedValueOnce(new FibuNichtVerfuegbar('ZEITLIMIT'));
+      ausfall();
+      const gelesen = await suche('portalKundenLesen');
+      ausfall();
+      const geschrieben = await fibuPortalAktion({
+        shownClientId: MANDANT,
+        aufruf: async (dienst) => {
+          await dienst.rufe(ENDPUNKTE.portalKundenLesen);
+        },
+      });
+      expect(gelesen).toMatchObject({ ok: false, error: FIBU_AKTION_TEXTE.nichtErreichbar });
+      expect(geschrieben).toMatchObject({ ok: false, error: FIBU_AKTION_TEXTE.unklar });
+    });
+  });
+
   it('erreicht keine Kanzlei-Endpunkte', async () => {
     const ergebnis = await fibuPortalAktion({
       shownClientId: MANDANT,
