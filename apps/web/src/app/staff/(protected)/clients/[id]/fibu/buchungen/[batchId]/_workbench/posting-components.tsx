@@ -13,6 +13,11 @@
 // Komponente). Welche Regel gilt, sagt `regelDerKomponente` aus
 // `@taxtronik/fibu-contract/anzeige`. Die Kontoauswahl nutzt eine gemeinsame
 // Datenliste aller Konten des Katalogjahres.
+//
+// Satz des Bestimmungslands, Gesellschafter und Anlagegut einer gespeicherten
+// Buchung haben hier noch kein Feld. Sie gelten nur für deren Steuer bzw. Konto
+// und fallen weg, sobald die Person etwas anderes wählt (wie `zweckAnwenden`);
+// sonst gingen sie unsichtbar mit (FP-A4-03, FP-A9-03).
 // =============================================================================
 
 import {
@@ -56,6 +61,17 @@ interface RowProps {
   readonly onRemove: () => void;
 }
 
+/** Anderes Gegenkonto: Die Zuordnung galt nur für das bisherige. */
+function mitGegenkonto(component: Komponentenentwurf, accountCode: string): Komponentenentwurf {
+  const next: { -readonly [K in keyof Komponentenentwurf]: Komponentenentwurf[K] } = {
+    ...component,
+    accountCode,
+  };
+  delete next.shareholderId;
+  delete next.assetId;
+  return next;
+}
+
 function TaxSelectors({ index, component, catalog, disabled, onChange }: RowProps) {
   return (
     <>
@@ -66,7 +82,9 @@ function TaxSelectors({ index, component, catalog, disabled, onChange }: RowProp
           className="input mt-1"
           value={component.taxKeyCode}
           disabled={disabled}
-          onChange={(event) => onChange({ ...component, taxKeyCode: event.target.value })}
+          onChange={(event) =>
+            onChange({ ...component, taxKeyCode: event.target.value, taxRate: '' })
+          }
         >
           <option value="">ohne</option>
           {catalog.taxKeys.map((taxKey) => (
@@ -83,7 +101,9 @@ function TaxSelectors({ index, component, catalog, disabled, onChange }: RowProp
           className="input mt-1"
           value={component.taxKeyCode ? '' : component.taxRuleCode}
           disabled={disabled || component.taxKeyCode !== ''}
-          onChange={(event) => onChange({ ...component, taxRuleCode: event.target.value })}
+          onChange={(event) =>
+            onChange({ ...component, taxRuleCode: event.target.value, taxRate: '' })
+          }
         >
           <option value="">{component.taxKeyCode ? 'aus Steuerschlüssel' : 'keine Steuer'}</option>
           {catalog.taxRules.map((rule) => (
@@ -142,7 +162,7 @@ function ComponentRow(props: RowProps) {
           value={component.accountCode}
           disabled={disabled}
           required
-          onChange={(event) => onChange({ ...component, accountCode: event.target.value })}
+          onChange={(event) => onChange(mitGegenkonto(component, event.target.value))}
         />
         <span className="mt-1 block text-xs text-muted">{name ?? 'Konto unbekannt'}</span>
       </label>
