@@ -8,9 +8,11 @@
 // des Stempelwerts gestempelt, die Antwort gegen die Vertrauensanker geprüft
 // und als Base64 mit der Adresse der TSA ohne Zugangsdaten und Query
 // abgeliefert; Wiederholung idempotent; lokaler Entwicklungsstempel liefert
-// nichts ab; TSA-Fehler, nicht verankerte Antwort und Ablehnung durch fibu
-// (400) beenden den Lauf des Tenants, 409 und 404 nur das Siegel; Lease eines
-// anderen Laufs, Modul aus und fibu nicht konfiguriert rufen nichts; nie
+// nichts ab; TSA-Fehler, nicht verankerte Antwort und Ausfall von fibu beenden
+// den Lauf des Tenants, 400 (Ablehnung), 409 und 404 betreffen nur das Siegel;
+// erst mehrere Ablehnungen in Folge beenden ihn (FP-A9-12); belegter Lease:
+// warten, sonst steht der übersprungene Lauf im Log, ebenso eine gescheiterte
+// Freigabe (FP-G2-N01); Lease eines anderen Laufs, Modul aus und fibu nicht konfiguriert rufen nichts; nie
 // Mandanten-ID, Siegel-Hash oder Adresse der TSA im Log.
 //
 // Fachkatalog: FIBU-DIENST-001, AUDIT-RFC3161-ANCHOR-001
@@ -37,6 +39,7 @@ import type { TimestampPort } from '@taxtronik/evidence';
 import { zeitstempeldienstUeber } from '../../fibu/dienst';
 import type { ResolvedTsa } from '../../tsa-port';
 import {
+  FIBU_ABLEHNUNGEN_IN_FOLGE,
   anbieterVon,
   rueckstandVon,
   stempleFibuSiegel,
@@ -56,6 +59,8 @@ interface FakeSiegel {
   antwort?: string;
   /** Nächste Ablieferung mit 400 ablehnen (Prüfcode). */
   ablehnen?: string;
+  /** Jede Ablieferung ablehnen, solange gesetzt. */
+  immerAblehnen?: boolean;
 }
 
 /** Lokaler fibu-Dienst mit den beiden Endpunkten der Zeitstempel (Vertrag E13). */
@@ -155,8 +160,8 @@ class FakeFibu {
         this.json(res, 404, { ok: false, fehler: { code: 'NICHT_GEFUNDEN' } });
         return;
       }
-      if (s.ablehnen) {
-        const code = s.ablehnen;
+      if (s.ablehnen ?? s.immerAblehnen) {
+        const code = s.ablehnen ?? 'ZEITSTEMPEL_ZEIT_UNPLAUSIBEL';
         delete s.ablehnen;
         this.json(res, 400, {
           ok: false,
@@ -225,7 +230,11 @@ class FakeTsa implements TimestampPort {
 }
 
 /** Attrappe des Leases (beanspruche/bestaetigen/freigeben über $queryRaw/$executeRaw). */
-function leaseDb(zustand: { frei: boolean; freigaben: number }): FibuZeitstempelDeps['db'] {
+function leaseDb(zustand: {
+  frei: boolean;
+  freigaben: number;
+  freigabeFehler?: Error;
+}): FibuZeitstempelDeps['db'] {
   const akteurId = randomUUID();
   return {
     tenant: { findMany: async () => [{ id: TENANT }] },
@@ -233,7 +242,10 @@ function leaseDb(zustand: { frei: boolean; freigaben: number }): FibuZeitstempel
     $queryRaw: async (_s: TemplateStringsArray, ...werte: unknown[]) =>
       zustand.frei ? [{ akteurId, halter: werte[1] }] : [{ akteurId, halter: randomUUID() }],
     $executeRaw: async (s: TemplateStringsArray) => {
-      if (s.join('?').includes('lauf_halter = NULL')) zustand.freigaben += 1;
+      if (s.join('?').includes('lauf_halter = NULL')) {
+        if (zustand.freigabeFehler) throw zustand.freigabeFehler;
+        zustand.freigaben += 1;
+      }
       return 1;
     },
   } as unknown as FibuZeitstempelDeps['db'];
@@ -244,10 +256,11 @@ describe('fibu-zeitstempel (E13)', () => {
   type LogFn = (obj: Record<string, unknown>, msg: string) => void;
   let log: { info: Mock<LogFn>; warn: Mock<LogFn>; error: Mock<LogFn> };
   let tsa: FakeTsa;
-  let lease: { frei: boolean; freigaben: number };
+  let lease: Parameters<typeof leaseDb>[0];
   let istAktiv: boolean;
   let tsaUrl: string | null;
   let tsaAufrufe: number;
+  let abgelehnt: FibuZeitstempelDeps['abgelehnt'];
 
   beforeAll(() => fibu.starten());
   afterAll(() => fibu.stoppen());
@@ -258,6 +271,7 @@ describe('fibu-zeitstempel (E13)', () => {
     istAktiv = true;
     tsaUrl = 'https://nutzer:geheim@tsa.example.test/rfc3161?token=abc#x';
     tsaAufrufe = 0;
+    abgelehnt = new Map();
     fibu.anfragen = [];
     fibu.siegel = [
       { mandantId: MANDANT_A, siegelNummer: 1, siegelHash: hex('a1') },
@@ -275,6 +289,7 @@ describe('fibu-zeitstempel (E13)', () => {
         tsaAufrufe += 1;
         return { port: tsa, url: tsaUrl, source: 'tenant' };
       },
+      abgelehnt,
       log,
       ...o,
     };
@@ -383,9 +398,18 @@ describe('fibu-zeitstempel (E13)', () => {
     );
   });
 
-  it('Ablehnung durch fibu (400) beendet den Lauf und nennt den Prüfcode; 404 nur das Siegel', async () => {
-    fibu.siegel[0]!.ablehnen = 'ZEITSTEMPEL_ZEIT_UNPLAUSIBEL';
-    expect(await stempleFibuSiegel(deps())).toMatchObject({ fehler: 1, gestempelt: 0 });
+  // FP-A9-12: Bis zum 22.12.2026 beendete eine Ablehnung den Lauf; jeder
+  // folgende begann wieder mit demselben Siegel, die späteren blieben offen.
+  it('FP-A9-12: Ablehnung durch fibu (400) nennt den Prüfcode und betrifft wie 404 nur das Siegel', async () => {
+    fibu.siegel[0]!.immerAblehnen = true;
+    const abgelehnte = await stempleFibuSiegel(deps());
+    expect(fibu.siegel.map((s) => s.antwort !== undefined)).toEqual([false, true, true]);
+    expect(abgelehnte).toMatchObject({ offen: 3, fehler: 1, abgelehnt: 1, gestempelt: 2 });
+    expect(rueckstandVon(abgelehnte)).toBe(1);
+    // Das abgelehnte Siegel bleibt offen und wird im nächsten Lauf erneut versucht.
+    delete fibu.siegel[0]!.immerAblehnen;
+    expect(await stempleFibuSiegel(deps())).toMatchObject({ offen: 1, gestempelt: 1, fehler: 0 });
+    fibu.siegel.forEach((s) => delete s.antwort);
     expect(log.warn).toHaveBeenCalledWith(
       expect.objectContaining({ pruefcodes: 'ZEITSTEMPEL_ZEIT_UNPLAUSIBEL', siegelNummer: 1 }),
       expect.stringContaining('Ablieferung gescheitert'),
@@ -408,9 +432,51 @@ describe('fibu-zeitstempel (E13)', () => {
     expect(ergebnis).toMatchObject({ offen: 3, gestempelt: 2, fehler: 1 });
   });
 
+  it('FP-A9-12: mehrere Ablehnungen in Folge beenden den Lauf; der nächste beginnt mit den übrigen', async () => {
+    const abgewiesen = Array.from({ length: FIBU_ABLEHNUNGEN_IN_FOLGE + 1 }, (_, i) => ({
+      mandantId: MANDANT_B,
+      siegelNummer: 10 + i,
+      siegelHash: hex(`b${10 + i}`),
+      immerAblehnen: true,
+    }));
+    fibu.siegel = [...abgewiesen, ...fibu.siegel];
+    expect(await stempleFibuSiegel(deps())).toMatchObject({
+      abgelehnt: FIBU_ABLEHNUNGEN_IN_FOLGE,
+      gestempelt: 0,
+    });
+    expect(ablieferungen()).toHaveLength(FIBU_ABLEHNUNGEN_IN_FOLGE);
+    expect(log.error).toHaveBeenCalledWith(
+      { tenantId: TENANT, inFolge: FIBU_ABLEHNUNGEN_IN_FOLGE },
+      expect.stringContaining('mehrere Siegel in Folge'),
+    );
+    // Die abgelehnten Siegel stehen weiter vorn in der Liste, kommen aber zuletzt dran.
+    expect(await stempleFibuSiegel(deps())).toMatchObject({ gestempelt: 3 });
+  });
+
+  it('fibu gestört: Lauf endet beim ersten Siegel, keine weitere TSA-Anfrage', async () => {
+    const dienst = zeitstempeldienstUeber(fibu.client());
+    const ergebnis = await stempleFibuSiegel(
+      deps({
+        zeitstempeldienst: () => ({
+          offen: dienst.offen,
+          abliefern: async (akteur, ablieferung) => {
+            await fibu.stoppen();
+            return dienst.abliefern(akteur, ablieferung);
+          },
+        }),
+      }),
+    );
+    await fibu.starten();
+    expect(ergebnis).toMatchObject({ fehler: 1, abgelehnt: 0, gestempelt: 0 });
+    expect(tsa.gestempelt).toHaveLength(1);
+  });
+
   it('Lease eines anderen Laufs, Modul aus oder fibu nicht konfiguriert: keine Anfrage', async () => {
     lease.frei = false;
-    expect(await stempleFibuSiegel(deps())).toMatchObject({ tenants: 1, gesperrt: 1 });
+    expect(await stempleFibuSiegel(deps({ leaseWartenMs: 20 }))).toMatchObject({
+      tenants: 1,
+      gesperrt: 1,
+    });
     lease.frei = true;
     istAktiv = false;
     expect(await stempleFibuSiegel(deps())).toMatchObject({ tenants: 0 });
@@ -420,6 +486,27 @@ describe('fibu-zeitstempel (E13)', () => {
     });
     expect(fibu.anfragen).toEqual([]);
     expect(tsaAufrufe).toBe(0);
+  });
+
+  it('FP-G2-N01: wartet auf den Lease; übersprungener Lauf und gescheiterte Freigabe stehen im Log', async () => {
+    lease.frei = false;
+    setTimeout(() => (lease.frei = true), 200);
+    expect(await stempleFibuSiegel(deps())).toMatchObject({ gesperrt: 0, gestempelt: 3 });
+    expect(log.warn).not.toHaveBeenCalled();
+
+    lease.frei = false;
+    await stempleFibuSiegel(deps({ leaseWartenMs: 20 }));
+    expect(log.warn).toHaveBeenCalledWith(
+      { tenantId: TENANT, wartenMs: 20 },
+      'fibu-zeitstempel: Lauf übersprungen, ein anderer fibu-Job arbeitet noch',
+    );
+
+    lease = { frei: true, freigaben: 0, freigabeFehler: new TypeError('Verbindung getrennt') };
+    expect(await stempleFibuSiegel(deps())).toMatchObject({ fehler: 0, offen: 0 });
+    expect(log.warn).toHaveBeenCalledWith(
+      { tenantId: TENANT, fehler: 'TypeError' },
+      'fibu-zeitstempel: Lease nicht freigegeben, er läuft in höchstens zwei Minuten ab',
+    );
   });
 
   it('Adresse der TSA ohne http(s): Fehler, nichts abgeliefert', async () => {

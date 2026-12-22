@@ -2,16 +2,22 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   upserts: new Map<string, ReturnType<typeof vi.fn>>(),
+  removals: new Map<string, ReturnType<typeof vi.fn>>(),
+  /** Schedulers already registered in Redis (previous version), by scheduler ID. */
+  stored: new Map<string, { every?: number; offset?: number }>(),
   logInfo: vi.fn(),
 }));
 
 vi.mock('../queues', async () => {
   const { JOB_QUEUE_KEYS } = await import('@taxtronik/config/job-queues');
-  const queues: Record<string, { upsertJobScheduler: ReturnType<typeof vi.fn> }> = {};
+  const queues: Record<string, Record<string, ReturnType<typeof vi.fn>>> = {};
   for (const key of JOB_QUEUE_KEYS) {
     const upsertJobScheduler = vi.fn().mockResolvedValue(undefined);
+    const removeJobScheduler = vi.fn().mockResolvedValue(true);
+    const getJobScheduler = vi.fn(async (id: string) => mocks.stored.get(id));
     mocks.upserts.set(key, upsertJobScheduler);
-    queues[key] = { upsertJobScheduler };
+    mocks.removals.set(key, removeJobScheduler);
+    queues[key] = { upsertJobScheduler, getJobScheduler, removeJobScheduler };
   }
   return { queues };
 });
@@ -97,15 +103,23 @@ const LEGACY_SCHEDULES: Record<string, [string, object, object | undefined]> = {
   // TCMS Stufe 4: new scheduler, no retry (state in tcms_nachricht_zustellung; every minute).
   tcmsNachrichtenZustellen: ['tcms-nachrichten-zustellen', { every: MINUTE }, undefined],
   // fibu-Anbindung F5: new scheduler, no retry (state in fibu_abholung; every minute).
-  fibuAbholung: ['fibu-abholung', { every: MINUTE }, undefined],
+  // FP-G2-N01: the three jobs share one lease per tenant and start at fixed, different moments.
+  fibuAbholung: ['fibu-abholung', { every: MINUTE, offset: 5_000 }, undefined],
   // fibu-Anbindung F5, F3b-Nachzug: new scheduler, no retry (fibu idempotent; every 15 minutes).
-  fibuStammdaten: ['fibu-stammdaten', { every: 15 * MINUTE }, undefined],
-  fibuZeitstempel: ['fibu-zeitstempel', { every: 15 * MINUTE }, undefined],
+  fibuStammdaten: ['fibu-stammdaten', { every: 15 * MINUTE, offset: 25_000 }, undefined],
+  fibuZeitstempel: ['fibu-zeitstempel', { every: 15 * MINUTE, offset: 460_000 }, undefined],
+  // FP-A9-10: new scheduler, no retry (state in fibu_document_reference; every 15 minutes).
+  fibuBelegeNachreichen: [
+    'fibu-belege-nachreichen',
+    { every: 15 * MINUTE, offset: 710_000 },
+    undefined,
+  ],
 };
 
 describe('R-13 generated repeat schedulers', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
+    mocks.stored.clear();
     await setupSchedules();
   });
 
@@ -125,6 +139,21 @@ describe('R-13 generated repeat schedulers', () => {
       expect(actualRepeat).toStrictEqual(repeat);
       expect(template).toStrictEqual(opts ? { name, data: {}, opts } : { name, data: {} });
     }
+  });
+
+  // BullMQ keeps the phase of the first registration on upsert and only stores the new offset.
+  it('FP-G2-N01 re-registers a scheduler whose stored offset differs, and only that one', async () => {
+    for (const removal of mocks.removals.values()) expect(removal).not.toHaveBeenCalled();
+    mocks.stored.set('fibu-abholung', { every: MINUTE, offset: 31_417 });
+    mocks.stored.set('fibu-stammdaten', { every: 15 * MINUTE, offset: 25_000 });
+    mocks.stored.set('mail-outbox-deliver', { every: MINUTE, offset: 31_420 });
+    await setupSchedules();
+    const removed = [...mocks.removals].filter(([, removal]) => removal.mock.calls.length > 0);
+    expect(removed.map(([key, removal]) => [key, removal.mock.calls])).toEqual([
+      ['fibuAbholung', [['fibu-abholung']]],
+    ]);
+    const removal = mocks.removals.get('fibuAbholung')!.mock.invocationCallOrder[0]!;
+    expect(mocks.upserts.get('fibuAbholung')!.mock.invocationCallOrder[1]).toBeGreaterThan(removal);
   });
 
   it('logs the shared schedule labels once all schedulers are registered', () => {

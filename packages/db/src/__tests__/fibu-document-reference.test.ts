@@ -13,16 +13,22 @@
 //     nicht mehr.
 //   - Bezug und Inhalt unveränderlich, Annahme durch fibu höchstens einmal und
 //     nur offen, Freigabe nur mit Person und Grund und endgültig, nie gelöscht.
+//   - FP-A9-10: Der Urheber eines Belegs ist unveränderlich; der Stand der
+//     Übergabe (uebergabe_*, fibu_geprueft_am) ist frei änderbar, aber nur für
+//     Belege und nur stimmig (Migration 20261222200000).
 //   - Idempotenz: eine Bindung je Abholung und Tenant (auch nach Freigabe),
 //     eine offene je Version und Zweck eines Belegs.
+//   - FP-A9-15: Die gemeinsame Liste der ausgeschlossenen Klassifikationen
+//     (../fibu-bindung.ts) entspricht beiden Triggern für jede Klassifikation.
 //   - RLS je Tenant; die App-Rolle löscht nichts; Systemakteur und Abholstand
 //     sind für sie unsichtbar; der Systemakteur ist unveränderlich; der
 //     Abholstand hat feste Übergänge.
 // Datenbankfehler prüft die gemeinsame Prüfhilfe (testing/db-fehler.ts).
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { Prisma as PrismaTypen } from '@prisma/client';
+import { DocumentClassification, type Prisma as PrismaTypen } from '@prisma/client';
 import { databaseErrorInfo } from '../database-error';
+import { FIBU_BINDUNG_AUSGESCHLOSSEN } from '../fibu-bindung';
 import { dbAbgewiesen, erwarteDbFehler } from '../testing/db-fehler';
 import { PrismaClient } from '../prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '../prisma-adapter';
@@ -78,7 +84,7 @@ interface Dok {
 /** Dokument mit einer Version; Klassifikation, Mandant und Scan frei wählbar. */
 async function dokument(
   daten: {
-    classification?: 'GENERAL' | 'GOBD_INVOICE' | 'GWG_EVIDENCE' | 'PERSONNEL';
+    classification?: DocumentClassification;
     clientId?: string;
     requiresPayrollAccess?: boolean;
     scanStatus?: 'CLEAN' | 'PENDING';
@@ -296,6 +302,37 @@ describeWithDatabase('fibu_document_reference: Anlegen (FIBU-NACHWEIS-001)', () 
     );
   });
 
+  it('FP-A9-15: die gemeinsame Liste der ausgeschlossenen Klassifikationen entspricht beiden Triggern', async () => {
+    const klassen = Object.values(DocumentClassification);
+    const nichtBindbar: string[] = [];
+    const gesperrt: string[] = [];
+    const abgewiesen = (aufruf: PromiseLike<unknown>, sqlState: string, meldung: string) =>
+      aufruf.then(
+        () => false,
+        (fehler: unknown) => {
+          erwarteDbFehler(fehler, { sqlState, meldung });
+          return true;
+        },
+      );
+    for (const classification of klassen) {
+      const d = await dokument({ classification });
+      if (await abgewiesen(binden(d), '23514', 'Dokument dieses Mandanten nicht verfügbar')) {
+        nichtBindbar.push(classification);
+      }
+      // Wechsel aus einer zulässigen Klassifikation in diese.
+      const g = await dokument({ classification: 'GENERAL' });
+      await binden(g);
+      const wechsel = alsOwner((tx) =>
+        tx.document.update({ where: { id: g.id }, data: { classification } }),
+      );
+      if (await abgewiesen(wechsel, '23001', 'in fibu verknüpft, Umklassifizieren gesperrt')) {
+        gesperrt.push(classification);
+      }
+    }
+    expect(nichtBindbar.sort()).toEqual([...FIBU_BINDUNG_AUSGESCHLOSSEN].sort());
+    expect(gesperrt.sort()).toEqual([...FIBU_BINDUNG_AUSGESCHLOSSEN].sort());
+  });
+
   it('weist ein Paar aus Tenant und fremdem Mandanten ab', async () => {
     const d = await dokument();
     await dbAbgewiesen(
@@ -435,6 +472,55 @@ describeWithDatabase('fibu_document_reference: Unveränderlichkeit, Freigabe, L�
           'fibu_document_reference: die Annahme durch fibu wird nur einmal und nur offen gesetzt',
       },
       'Annahme nach Freigabe',
+    );
+  });
+
+  it('FP-A9-10: Urheber unveränderlich; Stand der Übergabe nur für Belege und nur stimmig', async () => {
+    const d = await dokument();
+    const id = await binden(d, { ...beleg(d), vonArt: 'MANDANT', vonId: randomUUID() });
+    const aendern = (data: PrismaTypen.FibuDocumentReferenceUncheckedUpdateInput, ziel = id) =>
+      imTenant((tx) => tx.fibuDocumentReference.update({ where: { id: ziel }, data }));
+    for (const data of [{ vonArt: 'KANZLEI' }, { vonId: randomUUID() }]) {
+      await dbAbgewiesen(aendern(data), {
+        sqlState: '23514',
+        meldung: 'fibu_document_reference: Bezug und Inhalt sind unveränderlich',
+      });
+    }
+    const stand = {
+      uebergabeGrund: 'DIENST',
+      uebergabeVersuche: 2,
+      uebergabeVersuchtAm: new Date(),
+    };
+    const uebergabe = {
+      sqlState: '23514',
+      meldung: /violates check constraint "fibu_document_reference_uebergabe_check"/,
+    };
+    const geprueft = {
+      sqlState: '23514',
+      meldung: /violates check constraint "fibu_document_reference_geprueft_check"/,
+    };
+    await dbAbgewiesen(aendern({ ...stand, uebergabeVersuche: 0 }), uebergabe);
+    await dbAbgewiesen(aendern({ ...stand, uebergabeVersuchtAm: null }), uebergabe);
+    await dbAbgewiesen(aendern({ uebergabeVersuche: 1 }), uebergabe);
+    // Nur ein fester Code, nie ein Text (Meldungen können Inhalte tragen).
+    await dbAbgewiesen(aendern({ ...stand, uebergabeGrund: 'fibu antwortet nicht' }), uebergabe);
+    await dbAbgewiesen(aendern({ fibuGeprueftAm: new Date() }), geprueft);
+    await aendern(stand);
+    await aendern({ fibuAngenommenAm: new Date(), uebergabeGrund: null, uebergabeVersuche: 0 });
+    await aendern({ fibuGeprueftAm: new Date() });
+    await aendern({ fibuGeprueftAm: null });
+
+    const e = await dokument();
+    const abgeholt = await binden(e);
+    await dbAbgewiesen(aendern(stand, abgeholt), uebergabe);
+    const f = await dokument();
+    await dbAbgewiesen(
+      binden(f, { ...abholung(f), vonArt: 'MANDANT', vonId: randomUUID() }),
+      {
+        sqlState: '23514',
+        meldung: /violates check constraint "fibu_document_reference_urheber_check"/,
+      },
+      'Urheber an einer Abholung',
     );
   });
 

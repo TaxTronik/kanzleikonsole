@@ -37,7 +37,12 @@ export type ScheduleTimeZone = 'UTC' | 'Europe/Berlin';
 export interface QueueScheduleDefinition {
   schedulerId: string;
   repeat: Readonly<
-    | { every: number }
+    /**
+     * `offset` (ms) fixes the phase within `every`: runs start at multiples of
+     * `every` plus `offset` (FP-G2-N01). Without it BullMQ keeps the phase of the
+     * first registration, so jobs registered together start together.
+     */
+    | { every: number; offset?: number }
     | {
         pattern: string;
         tz: ScheduleTimeZone;
@@ -462,9 +467,10 @@ export const JOB_QUEUES = {
       // fibu mit dem Systemakteur holen, wie einen Upload als Dokument ablegen
       // und bestätigen. Minütlich wie tcms-nachrichten-zustellen; kein
       // BullMQ-Retry: der Zustand liegt in fibu_abholung und in fibu, der
-      // nächste Lauf setzt fort.
+      // nächste Lauf setzt fort. Abholung, Stammdaten und Zeitstempel teilen
+      // sich den Lease je Tenant; `offset` versetzt ihre Starts (FP-G2-N01).
       schedulerId: 'fibu-abholung',
-      repeat: { every: MINUTE },
+      repeat: { every: MINUTE, offset: 5 * SECOND },
       expectedMaxGapMs: MINUTE,
     },
   },
@@ -476,7 +482,7 @@ export const JOB_QUEUES = {
       // Alle 15 Minuten; fibu ist idempotent, der Worker sendet nur Änderungen;
       // kein BullMQ-Retry, der nächste Lauf setzt fort.
       schedulerId: 'fibu-stammdaten',
-      repeat: { every: 15 * MINUTE },
+      repeat: { every: 15 * MINUTE, offset: 25 * SECOND },
       expectedMaxGapMs: 15 * MINUTE,
     },
   },
@@ -489,7 +495,7 @@ export const JOB_QUEUES = {
       // ist idempotent und listet ein Siegel, bis es gestempelt ist; kein
       // BullMQ-Retry, der nächste Lauf setzt fort.
       schedulerId: 'fibu-zeitstempel',
-      repeat: { every: 15 * MINUTE },
+      repeat: { every: 15 * MINUTE, offset: 7 * MINUTE + 40 * SECOND },
       expectedMaxGapMs: 15 * MINUTE,
     },
   },
@@ -498,6 +504,18 @@ export const JOB_QUEUES = {
   // Referenz als Systemakteur (POST /v1/system/belege). Ein Job je Version und
   // Zweck, ohne Zeitplan; Wiederholung über BullMQ (FIBU_BELEG_JOB_OPTIONS).
   fibuBelege: { name: 'fibu-belege', schedule: null },
+  fibuBelegeNachreichen: {
+    name: 'fibu-belege-nachreichen',
+    schedule: {
+      // FP-A9-10 (FIBU-NACHWEIS-001): Belege, die fibu nach einem langen Ausfall
+      // nie erhalten oder durch eine Wiederherstellung aus einer älteren
+      // Sicherung verloren hat, erneut übergeben. Der Zustand liegt in
+      // fibu_document_reference; kein BullMQ-Retry, der nächste Lauf setzt fort.
+      schedulerId: 'fibu-belege-nachreichen',
+      repeat: { every: 15 * MINUTE, offset: 11 * MINUTE + 50 * SECOND },
+      expectedMaxGapMs: 15 * MINUTE,
+    },
+  },
 } as const satisfies Record<string, QueueDefinition>;
 
 export type JobQueueKey = keyof typeof JOB_QUEUES;
@@ -671,11 +689,21 @@ export interface FibuBelegJob {
 }
 
 /**
+ * Job-ID je Version und Zweck (BullMQ verbietet ':' in eigenen Job-IDs):
+ * Solange der Auftrag besteht, auch gescheitert, reiht BullMQ keinen zweiten
+ * mit derselben ID ein.
+ */
+export function fibuBelegJobId(versionId: string, zweck: FibuBelegJob['zweck']): string {
+  return `fibu-beleg-${versionId}-${zweck}`;
+}
+
+/**
  * fibu-Anbindung F6: Wiederholung nur für Ausfälle (fibu nicht erreichbar,
  * Zeitlimit, 5xx, Speicher); endgültige Ablehnungen beendet der Worker mit
  * UnrecoverableError. Acht Versuche mit exponentiellem Abstand ab einer Minute
- * decken rund zwei Stunden Ausfall ab. Fertige Jobs 24 h (Idempotenz der
- * Job-ID), gescheiterte 7 Tage zur Diagnose. `age` in Sekunden.
+ * decken rund zwei Stunden Ausfall ab, danach übernimmt fibu-belege-nachreichen.
+ * Fertige Jobs 24 h (Idempotenz der Job-ID), gescheiterte 7 Tage zur Diagnose.
+ * `age` in Sekunden.
  */
 export const FIBU_BELEG_JOB_OPTIONS = {
   attempts: 8,
@@ -729,6 +757,7 @@ export type QueueJobDataByName = {
   [JOB_QUEUES.fibuStammdaten.name]: EmptyJob;
   [JOB_QUEUES.fibuZeitstempel.name]: EmptyJob;
   [JOB_QUEUES.fibuBelege.name]: FibuBelegJob;
+  [JOB_QUEUES.fibuBelegeNachreichen.name]: EmptyJob;
 };
 
 type AssertTrue<T extends true> = T;

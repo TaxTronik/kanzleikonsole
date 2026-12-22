@@ -419,6 +419,9 @@ const ALLOWED_PRISMA_CLIENT_FILES = new Set<string>([
   // und Rechnungsstellerdaten an; die App-Rolle belegt RLS, Guard und Prüfeinträge der
   // Übermittlung.
   'apps/web/src/server/fibu/__tests__/elster-db.test.ts',
+  // FIBU-NACHWEIS-001 (FP-A9-10): Owner legt Mandanten und Dokumente in einem frischen
+  // Tenant an; die App-Rolle bindet und liest nicht übergebene Belege unter RLS.
+  'apps/web/src/server/fibu/__tests__/uebergabe-db.test.ts',
 ]);
 
 function walk(dir: string, acc: string[]): void {

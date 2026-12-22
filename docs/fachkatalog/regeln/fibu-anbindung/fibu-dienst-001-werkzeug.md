@@ -79,6 +79,14 @@ implementation:
     für fünf verschiedene Mandanten in Folge. Auf Vorgänge mit PDF-Druck wartet die
     Konsole bis zu 60 Sekunden (FP-A4-02). Einstellungen → Integrationen zeigt
     fibu mit anhaltenden Störungen seines Workers.
+    Stand 22. Dezember 2026 (FP-A5-02, FP-A9-11, FP-G2-N03, ungeprüfter
+    Entwurf) – Der Worker meldet nicht zugelassene Mandanten als ruhend und
+    nach der Zulassung wieder als aktiv. Hat fibu den zuletzt angenommenen
+    Stand nicht mehr (Wiederherstellung aus einer Sicherung), sendet er alle
+    Mandanten erneut; ein verlorener Merker kostet nur Anfragen. Fällt fibu
+    aus, endet der Lauf nach wenigen Anfragen, und der nächste prüft denselben
+    Abschnitt. Lehnt fibu den Zeitstempel eines Siegels ab, stempelt der Lauf
+    die übrigen weiter (FP-A9-12); erst fünf Ablehnungen in Folge beenden ihn.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidungen 1, 2 und 6
@@ -117,6 +125,10 @@ code_refs:
   - packages/tax/src/steuerregion.ts
   - apps/worker/src/jobs/fibu-stammdaten.ts
   - apps/worker/src/jobs/fibu-stammdaten-abgleichen.ts
+  - apps/worker/src/jobs/fibu-stammdaten-deps.ts
+  - apps/worker/src/fibu/ausfall.ts
+  - apps/worker/src/fibu/systemakteur.ts
+  - apps/worker/src/scheduler.ts
   - apps/worker/src/jobs/fibu-zeitstempel.ts
   - apps/worker/src/jobs/fibu-zeitstempel-stempeln.ts
   - apps/worker/src/fibu/dienst.ts
@@ -162,6 +174,7 @@ test_refs:
   - apps/worker/src/jobs/__tests__/fibu-stammdaten-db.test.ts
   - apps/worker/src/jobs/__tests__/fibu-zeitstempel.test.ts
   - apps/worker/src/__tests__/fibu-systemakteur-guard.test.ts
+  - apps/worker/src/__tests__/scheduler.test.ts
   - scripts/tests/fibu-compose.test.mjs
   - apps/web/src/lib/__tests__/navigation-registry.test.ts
   - apps/web/src/app/__tests__/protected-layouts.test.tsx
@@ -218,6 +231,8 @@ Mandantenoberfläche). Nicht für die Ablage von Dateien (`FIBU-NACHWEIS-001`) u
 | Zugelassener, nicht anonymisierter Mandant, Modul an                                  | Name und Steuerregion an fibu (Systemakteur)                                                                          | fibu braucht den Mandanten vor der Einrichtung     |
 | Einrichtung, Freischaltung von taxone, Rahmendaten oder Betriebe mit „verwalten“ (F6) | Stammdaten unmittelbar vorher an fibu (handelnde Person); nicht zugelassen oder anonymisiert: Abbruch mit festem Text | Einrichtung wartet nicht auf den nächsten Lauf     |
 | Anonymisierter Mandant, Modul an (F6)                                                 | Name der Konsole, Steuerregion und `anonymisiert` an fibu (Systemakteur); 404 gilt als erledigt                       | fibu sperrt danach Mandantin und Prüfer            |
+| Nicht zugelassener, nicht anonymisierter Mandant, Modul an (FP-A5-02)                 | Name, Steuerregion und `zustand: ruht` an fibu; 404 gilt als erledigt; nach der Zulassung wieder ohne `zustand`       | fibu plant nichts, was die Konsole nicht annimmt   |
+| fibu hat einen angenommenen Stand nicht mehr (FP-A9-11)                               | Alle Mandanten erneut senden                                                                                          | Nach einem Restore fehlen dort neuere Änderungen   |
 | Steuerverbindung mit gültigem Land vorhanden                                          | Steuerregion = Land der ersten (primäre zuerst)                                                                       | Sitz des Finanzamts ist maßgeblich                 |
 | Keine solche Verbindung, Einstellung `tax_region` der Instanz                         | Steuerregion = Einstellung der Instanz                                                                                | Standardkalender der Kanzlei                       |
 | Weder Verbindung noch Einstellung                                                     | Steuerregion `null`                                                                                                   | Nur bundeseinheitliche Feiertage, Frist nie später |
@@ -279,8 +294,9 @@ wird nicht übertragen; die Aktion endet mit fester Meldung, fibu wird nicht ger
 ### Stammdaten an fibu (Nachtrag 17. Dezember 2026)
 
 Der Worker-Job `fibu-stammdaten` gleicht alle 15 Minuten je Tenant mit eingeschaltetem Modul
-Name und Steuerregion der zugelassenen, nicht anonymisierten Mandanten mit fibu ab
-(`PUT /v1/mandanten/:mandantId` als Systemakteur ohne Mandanten-Claim, unter dem Lease des
+Name und Steuerregion der Mandanten mit fibu ab (zugelassene seit F5, anonymisierte seit F6,
+nicht zugelassene als ruhend seit FP-A5-02, siehe unten;
+`PUT /v1/mandanten/:mandantId` als Systemakteur ohne Mandanten-Claim, unter dem Lease des
 Systemakteurs). Die Steuerregion folgt dem Quellstand des Moduls (`76ca3380`,
 `apps/web/src/server/fibu/calendar.ts`, Befund M1): Bundesland der ersten aktiven
 Steuerverbindung mit gültigem Land (primäre zuerst, dann die älteste), sonst die Einstellung
@@ -289,7 +305,8 @@ Regel liegt in `@taxtronik/tax` (`steuerregion.ts`); dort liest auch die Fristen
 Einstellung der Instanz, und die Web-App nutzt denselben Leser. Einen USt-Status überträgt die Konsole
 nicht (Entscheidung im F3b-Nachzug); der umsatzsteuerliche Status gehört zur Einrichtung der
 Buchhaltung in fibu. fibu schreibt bei unverändertem Stand nichts; der Worker sendet nur
-Änderungen (Prüfsumme je Mandant im Speicher des Prozesses, nach einem Neustart einmal alles).
+Änderungen (Prüfsumme je Mandant im Speicher des Prozesses, nach einem Neustart einmal alles;
+nach einer Wiederherstellung von fibu siehe unten).
 
 Seit F6 liest der Job zusätzlich jeden anonymisierten Mandanten und meldet ihn mit
 `anonymisiert: true`, dem Namen, den die Konsole nach dem Anonymisieren führt, und der Steuerregion
@@ -302,6 +319,37 @@ zählt als Fehler und wird im nächsten Lauf erneut versucht. Je Tenant und Lauf
 höchstens 500 Mandanten in der Reihenfolge der ID; der nächste Lauf setzt dahinter fort und
 beginnt nach dem letzten wieder vorn (vorher las er immer dieselben ersten 500). Im Log stehen nur
 Zähler (`anonymisiert`, `unbekannt`), nie Namen oder IDs.
+
+### Ruhende Mandanten, Restore und Ausfall (Nachtrag 22. Dezember 2026)
+
+Ungeprüfter Entwurf. Befunde: `docs/reviews/2026-12-21-fibu-anbindung-pruefung.md`.
+
+- **Ruhende Mandanten (FP-A5-02, FP-A9-02).** Nicht zugelassene, nicht anonymisierte Mandanten meldet
+  der Worker mit `zustand: 'ruht'`. fibu plant dann für sie keine Prüfungen und Abrufe und nimmt
+  ihre Dateien aus der Abholliste. Einen Mandanten, den fibu nicht kennt, legt die Meldung nicht an
+  (404, erledigt). Nach der Zulassung meldet der Worker den Mandanten ohne `zustand`; das hebt die
+  Ruhe auf. Die Abholung meldet abweichende Zustände selbst, bevor sie die Liste liest
+  (`FIBU-NACHWEIS-001`). Bücher und Zugang ändert der Zustand nicht.
+- **Wiederherstellung von fibu (FP-A9-11).** Der Merker des Workers gilt nur, solange fibu den Stand
+  noch hat. Bevor ein Lauf etwas sendet, und sonst bei jedem Lauf nach zehn Minuten, fragt er den
+  Mandanten mit der jüngsten Änderung ab (derselbe PUT, der bei gleichem Stand nichts schreibt).
+  Nennt fibu einen anderen Änderungszeitpunkt oder kennt es den Mandanten nicht mehr, sendet der
+  Worker alle Mandanten erneut, auch die Anonymisierungen. Unabhängig davon sendet er jeden
+  Mandanten spätestens nach 24 Stunden erneut.
+- **Ausfall (FP-G2-N03).** Antwortet fibu nicht, endet der Lauf des Tenants beim ersten Fehler,
+  bei 5xx-Antworten nach drei in Folge. Der nächste Lauf prüft denselben Abschnitt erneut. Eine
+  Ablehnung (400, 409) betrifft nur den einen Mandanten. Nicht übertragene Mandanten zählt der Lauf
+  als Rückstand (`/staff/admin/jobs`).
+- **Gemeinsamer Lease (FP-G2-N01).** Abholung, Stammdaten und Zeitstempel teilen sich den Lease je
+  Tenant. Ihre Zeitpläne haben einen festen Versatz und starten nie im selben Moment (bis dahin
+  lagen die Starts wenige Millisekunden auseinander; in der Nachstellung mit verkürztem Takt
+  entfiel etwa die Hälfte der Läufe).
+  Stammdaten und Zeitstempel warten bis zu drei Minuten auf einen belegten Lease; die Abholung wartet
+  nicht, sie läuft nach einer Minute erneut. Übersprungene Läufe und gescheiterte Freigaben stehen
+  im Log.
+- **Nachweise.** `fibu-stammdaten-db.test.ts` gegen PostgreSQL und einen nachgebildeten fibu-Dienst
+  mit dem echten Client, Antworten über die Schemas des vendorten Vertrags; Versatz der Zeitpläne in
+  `job-queues.test.ts` und `scheduler.test.ts`.
 
 ## Bekannte Abweichungen und Grenzen
 
@@ -398,10 +446,13 @@ Tagessiegel von fibu mit ihrer TSA aus den Einstellungen; fibu ruft keine TSA.
   `trustAnchored` als Base64 ab (`zeitstempelAbliefern`), mit der Adresse der TSA ohne
   Zugangsdaten, Query und Fragment.
 - **Fehler und Wiederholung.** Lokaler Entwicklungsstempel: nichts abgeliefert, Zähler
-  `ohneTsa`. TSA-Fehler, Antwort ohne Token oder nicht verankert, Ablehnung durch fibu (400 mit
-  Prüfcode) oder Störung: Zähler `fehler`, Lauf des Tenants endet, der nächste Lauf versucht es
-  erneut. 409 `VORGANG_ABGESCHLOSSEN` (anderer Lauf war schneller) und 404 betreffen nur das
-  Siegel. Dieselbe Antwort erneut ist in fibu idempotent. Im Log stehen nie Mandanten-IDs,
+  `ohneTsa`. TSA-Fehler, Antwort ohne Token oder nicht verankert oder Störung von fibu: Zähler
+  `fehler`, Lauf des Tenants endet, der nächste Lauf versucht es erneut. Eine Ablehnung durch fibu
+  (400 mit Prüfcode, Zähler `abgelehnt`), 409 `VORGANG_ABGESCHLOSSEN` (anderer Lauf war schneller)
+  und 404 betreffen nur das Siegel; der Lauf fährt mit dem nächsten fort. Fünf Ablehnungen in Folge
+  beenden ihn, dann liegt es nicht am einzelnen Siegel; abgelehnte Siegel kommen im nächsten Lauf
+  zuletzt dran (FP-A9-12, 22. Dezember 2026; bis dahin beendete die erste Ablehnung den Lauf, und
+  spätere Siegel blieben ohne Zeitstempel). Dieselbe Antwort erneut ist in fibu idempotent. Im Log stehen nie Mandanten-IDs,
   Siegel-Hashes, Tokens oder die Adresse der TSA.
 - **Texte.** Die drei neuen Prüfcodes `ZEITSTEMPEL_UNGUELTIG`, `ZEITSTEMPEL_FREMDER_WERT` und
   `ZEITSTEMPEL_ZEIT_UNPLAUSIBEL` haben feste Texte (`ungueltig-texte.ts`); eine Person sieht sie

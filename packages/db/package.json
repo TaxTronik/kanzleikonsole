@@ -40,6 +40,7 @@
     "./like-pattern": "./src/like-pattern.ts",
     "./uuid": "./src/uuid.ts",
     "./document-version-mime": "./src/document-version-mime.ts",
+    "./fibu-bindung": "./src/fibu-bindung.ts",
     "./testing/audit-aufraeumen": "./src/testing/audit-aufraeumen.ts",
     "./testing/db-fehler": "./src/testing/db-fehler.ts"
   },

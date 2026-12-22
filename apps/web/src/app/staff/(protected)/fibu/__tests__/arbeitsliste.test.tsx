@@ -1,19 +1,21 @@
 // @vitest-environment jsdom
-// Fachkatalog: FIBU-AKTEUR-001
+// Fachkatalog: FIBU-AKTEUR-001, FIBU-NACHWEIS-001
 // F6 (ADR 0016): Arbeitsliste /staff/fibu. Einstieg fibuKanzleiSeite (Akteur
 // ohne Mandant, Mandantenliste der Konsole), Lesen über arbeitslisteLesen;
 // Namen der Mandanten ergänzt die Konsole, Zeilen zu Mandanten, die sie nicht
 // kennt, erscheinen nicht. „Zuletzt festgeschrieben“ ist der Berliner Tag
 // (31.12.2026 23:30 UTC → 01.01.2027). Zustände ohne Daten zeigen den festen
 // Hinweis. Die Zahl „Zur Freigabe“ (Vertragsregel FIBU-POST-FOUREYES-001 von
-// fibu) berechnet fibu.
-import { cleanup, render, screen } from '@testing-library/react';
+// fibu) berechnet fibu. FP-A9-10: Belege, die fibu nicht übernommen hat, stehen
+// mit Mandant, Beleg und Grund darüber, auch wenn fibu nicht antwortet.
+import { cleanup, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
   seite: vi.fn(),
   lesen: vi.fn(),
   findMany: vi.fn(),
+  nichtUebergeben: vi.fn(),
 }));
 
 vi.mock('@/server/fibu/seite', () => ({
@@ -22,6 +24,7 @@ vi.mock('@/server/fibu/seite', () => ({
   fibuTenantLesen: (_seite: unknown, fn: (tx: unknown) => unknown) =>
     fn({ client: { findMany: h.findMany } }),
 }));
+vi.mock('@/server/fibu/uebergabe', () => ({ nichtUebergebeneBelegeTx: h.nichtUebergeben }));
 vi.mock('@/components/fibu/zustand', () => ({
   FibuZustandHinweis: ({ zustand }: { zustand: { art: string } }) => (
     <p data-fibu-zustand={zustand.art}>Zustand {zustand.art}</p>
@@ -67,6 +70,7 @@ beforeEach(() => {
     { id: M1, name: 'Muster GbR' },
     { id: M2, name: 'Beispiel GmbH' },
   ]);
+  h.nichtUebergeben.mockResolvedValue({ belege: [], gesamt: 0 });
 });
 
 afterEach(() => cleanup());
@@ -126,5 +130,51 @@ describe('Arbeitsliste /staff/fibu', () => {
     render(await FibuWorklistPage());
     expect(screen.getByText('Zustand NICHT_ERREICHBAR')).toBeTruthy();
     expect(h.findMany).not.toHaveBeenCalled();
+  });
+
+  it('FP-A9-10: nennt nicht übergebene Belege der zugreifbaren Mandanten, auch wenn fibu nicht antwortet', async () => {
+    const dokumentId = '44444444-4444-4444-8444-444444444444';
+    h.nichtUebergeben.mockResolvedValue({
+      gesamt: 51,
+      belege: [
+        {
+          id: 'b1',
+          mandant: { id: M1, name: 'Muster A GmbH' },
+          dokument: { id: dokumentId, titel: 'Rechnung Beispiel' },
+          eingereichtAm: new Date('2026-12-31T23:30:00.000Z'),
+          grund: 'Die Finanzbuchführung war nicht erreichbar.',
+          versuche: 8,
+        },
+      ],
+    });
+    h.lesen.mockResolvedValue({ ok: false, zustand: { art: 'NICHT_ERREICHBAR', requestId: null } });
+    render(await FibuWorklistPage());
+    expect(screen.getByText('Zustand NICHT_ERREICHBAR')).toBeTruthy();
+    expect(h.nichtUebergeben).toHaveBeenCalledWith(expect.anything(), {
+      tenantId: TENANT,
+      mandantIds: [M1, M2],
+    });
+    const abschnitt = within(screen.getByRole('region', { name: /Nicht übergebene Belege/ }));
+    expect(abschnitt.getByText('51')).toBeTruthy();
+    expect(abschnitt.getByText(/Angezeigt sind die ältesten 1\./)).toBeTruthy();
+    expect(abschnitt.getByRole('link', { name: 'Muster A GmbH' }).getAttribute('href')).toBe(
+      `/staff/clients/${M1}/fibu/belege`,
+    );
+    expect(abschnitt.getByRole('link', { name: 'Rechnung Beispiel' }).getAttribute('href')).toBe(
+      `/staff/documents/${dokumentId}`,
+    );
+    expect(abschnitt.getByText('01.01.2027')).toBeTruthy();
+    expect(abschnitt.getByText('Die Finanzbuchführung war nicht erreichbar.')).toBeTruthy();
+    cleanup();
+
+    // Ohne solche Belege kein Abschnitt; ohne fibu-Recht keine Abfrage.
+    h.nichtUebergeben.mockResolvedValue({ belege: [], gesamt: 0 });
+    render(await FibuWorklistPage());
+    expect(screen.queryByText(/Nicht übergebene Belege/)).toBeNull();
+    cleanup();
+    h.nichtUebergeben.mockClear();
+    h.seite.mockResolvedValue({ ...SEITE, akteur: { rechte: [] } });
+    render(await FibuWorklistPage());
+    expect(h.nichtUebergeben).not.toHaveBeenCalled();
   });
 });

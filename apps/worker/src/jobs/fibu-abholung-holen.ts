@@ -24,8 +24,12 @@ import { konsolenSpeicher } from '../fibu/ablage';
 import { fibuAbholdienst } from '../fibu/dienst';
 import { withWorkerTenantContext } from '../tenant-context';
 import { holeFibuAbholungenAb, type FibuAbholDeps } from './fibu-abholung';
+import { meldeZustaende } from './fibu-stammdaten';
+import { fibuStammdatenDeps } from './fibu-stammdaten-deps';
 
 const evidence = new EvidenceService(new LocalTimestampAdapter());
+/** Fortsetzung je Tenant über das Zeitbudget hinaus, für die Lebensdauer des Prozesses. */
+const fortsetzung = new Map<string, string>();
 
 export function fibuAbholDeps(): FibuAbholDeps {
   return {
@@ -33,6 +37,8 @@ export function fibuAbholDeps(): FibuAbholDeps {
     runAtomic: (tenantId, fn) => withWorkerTenantContext(tenantId, fn),
     istAktiv: isWorkerFibuActive,
     abholdienst: fibuAbholdienst,
+    meldeZustand: (lauf) => meldeZustaende(fibuStammdatenDeps(), lauf),
+    fortsetzung,
     speicher: konsolenSpeicher(prismaOwner, log),
     audit: (tx, event) => evidence.record(tx, event),
     log,
@@ -46,8 +52,8 @@ export const fibuAbholungWorker = createWorker(
     if (ergebnis.abgerufen > 0 || ergebnis.fehler > 0) {
       log.info({ ...ergebnis }, 'fibu-abholung: done');
     }
-    // Nur Zähler: Job-Ergebnisse liegen in Redis.
-    return ergebnis;
+    // Nur Zähler: Job-Ergebnisse liegen in Redis; `backlog` zeigt /staff/admin/jobs.
+    return { ...ergebnis, backlog: ergebnis.rueckstand };
   },
   { connection, concurrency: 1 },
 );

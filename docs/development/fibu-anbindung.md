@@ -272,7 +272,16 @@ Akteursbestätigung (`rechte`, `ltg`), maßgeblich bleibt fibu.
 - **Stammdaten vor der Einrichtung.** fibu kennt einen Mandanten erst nach
   `mandantStammdatenSetzen`. Der Worker gleicht alle 15 Minuten ab; die
   Einrichtung übermittelt die Stammdaten deshalb unmittelbar davor
-  (`server/fibu/stammdaten.ts`, dieselbe Regel wie der Worker).
+  (`server/fibu/stammdaten.ts`, dieselbe Regel wie der Worker). Nicht
+  zugelassene Mandanten meldet nur der Worker, mit `zustand: 'ruht'`; fibu legt
+  sie dadurch nicht an.
+- **Belege.** Die Web-App reiht einen Beleg nur ein (`server/fibu/belege.ts`),
+  die Übergabe und jede Wiederholung gehören dem Worker (`jobs/fibu-belege.ts`,
+  `jobs/fibu-belege-nachreichen.ts`). Ein neuer Ablehnungsgrund von fibu kommt in
+  `FIBU_BELEG_ABLEHNUNGEN` (`@taxtronik/db/fibu-bindung`); trägt ihn das Feld
+  `konflikt` einer 409, übernimmt der Worker ihn ohne weitere Änderung, und die
+  Wiederholung ist begrenzt. Den Text für `/staff/fibu` verlangt der Typ von
+  `UEBERGABE_TEXTE` (`server/fibu/uebergabe.ts`).
 - **Erneute Anmeldung.** Client-Komponenten rufen Aktionen über
   `useFibuAction().run(…, { stepUp })`; fehlt die Bestätigung, öffnet
   `withStepUp` den Dialog (`components/step-up-dialog.tsx`) und wiederholt die

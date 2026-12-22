@@ -9,7 +9,18 @@
 // FIBU_DEPLOYMENT != disabled) und je Lauf höchstens einmal gleichzeitig
 // (Lease in fibu_systemakteur):
 //
-//   1. Abruf `GET /v1/system/abholung?limit=50` mit dem Systemakteur.
+//   0. Zustand der Mandanten melden (`meldeZustand`, fibu-stammdaten.ts), dann
+//      erst abholen: fibu nimmt die Dateien ruhender und anonymisierter
+//      Mandanten aus der Liste (FP-A5-02). Scheitert die Meldung, holt der Lauf
+//      trotzdem ab.
+//   1. Abruf `GET /v1/system/abholung?limit=50` mit dem Systemakteur, danach
+//      jede weitere Seite mit `nach` = ID des letzten Eintrags, bis eine Seite
+//      nicht voll ist. Was die Konsole zurückstellt, steht weiter vorn in der
+//      Liste und hält die Einträge dahinter nicht auf (FP-A5-02, FP-A9-02). Nach
+//      FIBU_ABHOL_BUDGET_MS je Tenant endet das Blättern; der nächste Lauf setzt
+//      hinter dem letzten Eintrag fort, sonst beginnt jeder Lauf vorn. Kennt
+//      fibu die Fortsetzung nicht (400 am Feld `nach`, etwa nach einer
+//      Wiederherstellung), beginnt der Lauf einmal vorn.
 //   2. Je Eintrag nach dem Stand in fibu_abholung (eine Zeile je Abhol-ID):
 //      - ABGELEGT/BESTAETIGT: nur (erneut) bestätigen, nie ein zweites Dokument.
 //      - ABGEWIESEN von der Konsole (ZU_GROSS, VIRUS, DATEI_ABWEICHUNG,
@@ -54,6 +65,12 @@
 // nur. Ein Absturz vor dem Commit hinterlässt nur eine offene
 // Speicherabsicht, die der Cleanup-Worker auflöst.
 //
+// Rückstand (`rueckstand`, unter /staff/admin/jobs): Einträge, die fibu nach dem
+// Lauf weiter führt: zurückgestellt, gescheitert, zur Klärung oder vor dem Ende
+// des Zeitbudgets nicht mehr erreicht (von der letzten abgerufenen Seite). Eine
+// zurückgestellte Abholung schreibt nur beim ersten Mal und bei neuem Grund eine
+// Logzeile.
+//
 // Nie im Log: Dateiname, Betreff, Text, Bytes, Mandanten-IDs. Geloggt werden
 // Tenant, Abhol-ID, Art, Quelle, Ablageklasse, fester Grund und Fehlerklasse.
 // =============================================================================
@@ -87,10 +104,12 @@ import type {
   AbholNachricht,
   FibuAbholdienst,
 } from '../fibu/dienst';
-import { beanspruche, type Abhollauf, type LeaseDb } from '../fibu/systemakteur';
+import { unterLease, type Abhollauf, type LeaseDb } from '../fibu/systemakteur';
 
-/** Einträge je Abruf (Vertrag: 1–100). */
+/** Einträge je Seite des Abrufs (Vertrag: 1–100). */
 export const FIBU_ABHOL_LIMIT = 50;
+/** So lange blättert ein Lauf je Tenant; danach setzt der nächste Lauf fort. */
+export const FIBU_ABHOL_BUDGET_MS = 2 * 60_000;
 /**
  * Größte Datei, die die Konsole aus fibu ablegt: die Grenze des Vertrags (eine
  * Quelle mit fibu). Sie entspricht MAX_UPLOAD_BYTES der Konsole (clamd
@@ -132,6 +151,12 @@ export interface FibuAbholDeps {
   istAktiv: (tenantId: string) => Promise<boolean>;
   /** Abholdienst über den Systemclient; `null` = fibu nicht konfiguriert. */
   abholdienst: () => FibuAbholdienst | null;
+  /** Meldet abweichende Zustände der Mandanten vor dem Abruf (meldeZustaende). */
+  meldeZustand: (lauf: Abhollauf) => Promise<{ gesendet: number; fehler: number }>;
+  /** Letzter Eintrag (ID) je Tenant, wenn der vorige Lauf das Zeitbudget verbraucht hat. */
+  fortsetzung: Map<string, string>;
+  /** Uhr des Zeitbudgets (Tests); Vorgabe Date.now. */
+  jetzt?: () => number;
   speicher: AbholSpeicher;
   audit: AbholAudit;
   log: {
@@ -154,8 +179,12 @@ export interface FibuAbholErgebnis {
   abweisungGemeldet: number;
   /** Von fibu abgelehnte Bestätigungen, die fibu weiter listet (kein Abruf). */
   uebergangen: number;
-  /** Abruf, Ablage oder Bestätigung gescheitert (nächster Lauf). */
+  /** Vor dem Abruf gemeldete Zustände von Mandanten. */
+  zustandGemeldet: number;
+  /** Meldung, Abruf, Ablage oder Bestätigung gescheitert (nächster Lauf). */
   fehler: number;
+  /** Einträge, die fibu nach dem Lauf weiter führt (Kopf). */
+  rueckstand: number;
 }
 
 function leeresErgebnis(): FibuAbholErgebnis {
@@ -169,7 +198,9 @@ function leeresErgebnis(): FibuAbholErgebnis {
     abgewiesen: 0,
     abweisungGemeldet: 0,
     uebergangen: 0,
+    zustandGemeldet: 0,
     fehler: 0,
+    rueckstand: 0,
   };
 }
 
@@ -201,6 +232,12 @@ interface TenantLauf {
   dienst: FibuAbholdienst;
   lauf: Abhollauf;
   ergebnis: FibuAbholErgebnis;
+  /** Abholungen, die fibu nach diesem Lauf nicht mehr führt. */
+  erledigt: Set<string>;
+  /** Abholungen, deren Bestätigung in diesem Lauf gescheitert ist. */
+  gescheitert: Set<string>;
+  /** Der Lauf hat schon einmal vorn neu begonnen (Fortsetzung unbekannt). */
+  neuBegonnen: boolean;
 }
 
 interface Stand {
@@ -226,8 +263,9 @@ async function vermerke(
   eintrag: AbholEintrag,
   status: 'ZURUECKGESTELLT' | 'ABGEWIESEN',
   grund: ZurueckGrund | AbweisGrund,
-  befund: NachrichtBefund | null = null,
+  angaben: { befund?: NachrichtBefund | null; bekannt?: boolean } = {},
 ): Promise<void> {
+  const { befund = null, bekannt = false } = angaben;
   await t.deps.db.$executeRaw`
     INSERT INTO fibu_abholung (tenant_id, abholung_id, art, status, grund)
     VALUES (${t.tenantId}::uuid, ${eintrag.id}::uuid, ${eintrag.art}, ${status}, ${grund})
@@ -248,7 +286,7 @@ async function vermerke(
   if (status === 'ABGEWIESEN') {
     t.deps.log.error(felder, 'fibu-abholung: Datei abgewiesen (nicht abgelegt, nicht bestätigt)');
     if (istEigeneAbweisung(grund)) await meldeAbweisung(t, eintrag.id, grund);
-  } else {
+  } else if (!bekannt) {
     t.deps.log.warn(
       felder,
       'fibu-abholung: zurückgestellt (nicht bestätigt, nächster Lauf prüft erneut)',
@@ -290,6 +328,7 @@ async function meldeAbweisung(
     }
     return;
   }
+  t.erledigt.add(abholungId);
   t.ergebnis.abweisungGemeldet += 1;
   t.deps.log.info(
     { tenantId: t.tenantId, abholungId, abweisung: fibuGrund },
@@ -323,6 +362,7 @@ async function bestaetige(
       await lehneAb(t, abholungId, referenz, fehler instanceof FibuKonflikt);
       return;
     }
+    t.gescheitert.add(abholungId);
     t.ergebnis.fehler += 1;
     deps.log.warn(
       { tenantId, abholungId, ...fehlerFelder(fehler) },
@@ -342,6 +382,7 @@ async function bestaetige(
        WHERE tenant_id = ${tenantId}::uuid AND abholung_id = ${abholungId}::uuid
          AND status = 'ABGELEGT'`;
   });
+  t.erledigt.add(abholungId);
   t.ergebnis.bestaetigt += 1;
 }
 
@@ -393,6 +434,7 @@ async function lehneAb(
     );
     return;
   }
+  t.erledigt.add(abholungId);
   t.ergebnis.abgewiesen += 1;
   deps.log.error(
     { tenantId, abholungId, grund },
@@ -447,15 +489,20 @@ async function pruefeNachricht(
  * einen anderen Mandanten; sie wird nie zugestellt und als Fehler
  * protokolliert (ohne Thread-, Mandanten-ID, Betreff oder Text).
  */
-async function stelleNachrichtZurueck(t: TenantLauf, eintrag: AbholNachricht): Promise<void> {
+async function stelleNachrichtZurueck(
+  t: TenantLauf,
+  eintrag: AbholNachricht,
+  stand: Stand | null,
+): Promise<void> {
   const { grund, befund } = await pruefeNachricht(t, eintrag);
-  if (befund === 'THREAD_FREMD') {
+  const bekannt = stand?.grund === grund;
+  if (befund === 'THREAD_FREMD' && !bekannt) {
     t.deps.log.error(
       { tenantId: t.tenantId, abholungId: eintrag.id, art: eintrag.art, befund },
       'fibu-abholung: Thread der Nachricht gehört nicht zu ihrem Mandanten; nie zustellen, Klärung nötig',
     );
   }
-  await vermerke(t, eintrag, 'ZURUECKGESTELLT', grund, befund);
+  await vermerke(t, eintrag, 'ZURUECKGESTELLT', grund, { befund, bekannt });
 }
 
 /** Holt, prüft und legt eine Datei ab; `null` = nicht abgelegt (vermerkt oder Fehler). */
@@ -547,55 +594,97 @@ async function verarbeite(t: TenantLauf, eintrag: AbholEintrag): Promise<void> {
   // Nachrichten an das Portal-Postfach haben keinen Zustellweg im Worker
   // (Befund F6, siehe Kopf); geprüft werden Mandant und Thread.
   if (eintrag.art === 'NACHRICHT') {
-    await stelleNachrichtZurueck(t, eintrag);
+    await stelleNachrichtZurueck(t, eintrag, stand);
     return;
   }
   const vorab = await vorpruefung(t, eintrag);
   if (vorab) {
-    await vermerke(t, eintrag, vorab.status, vorab.grund);
+    await vermerke(t, eintrag, vorab.status, vorab.grund, {
+      bekannt: stand?.grund === vorab.grund,
+    });
     return;
   }
   const referenz = await holeUndLegeAb(t, eintrag);
   if (referenz) await bestaetige(t, eintrag.id, referenz);
 }
 
-/** Abruf und je Eintrag Verarbeitung; `false`, wenn der Lauf abbricht. */
-async function verarbeiteAbruf(t: TenantLauf): Promise<{ gesehen: Set<string>; weiter: boolean }> {
-  const { deps, tenantId, ergebnis } = t;
-  const gesehen = new Set<string>();
-  let eintraege: AbholEintrag[];
+/** Kennt fibu den Fortsetzungspunkt nicht (400 am Feld `nach`)? */
+function istFortsetzungUnbekannt(fehler: unknown): boolean {
+  return fehler instanceof FibuUngueltig && !fehler.lokal && Object.hasOwn(fehler.felder, 'nach');
+}
+
+/** Eine Seite des Abrufs; `null`, wenn er scheitert (gezählt und protokolliert). */
+async function holeSeite(t: TenantLauf, nach: string | undefined): Promise<AbholEintrag[] | null> {
   try {
-    eintraege = await t.dienst.holen(t.lauf.akteur, FIBU_ABHOL_LIMIT);
+    return await t.dienst.holen(t.lauf.akteur, FIBU_ABHOL_LIMIT, nach);
   } catch (fehler) {
-    ergebnis.fehler += 1;
-    deps.log.warn({ tenantId, ...fehlerFelder(fehler) }, 'fibu-abholung: Abruf gescheitert');
-    return { gesehen, weiter: false };
-  }
-  ergebnis.abgerufen += eintraege.length;
-  for (const eintrag of eintraege) {
-    if (!(await t.lauf.bestaetigen())) {
-      deps.log.warn({ tenantId }, 'fibu-abholung: Lease verloren, Lauf beendet');
-      return { gesehen, weiter: false };
-    }
-    gesehen.add(eintrag.id);
-    try {
-      await verarbeite(t, eintrag);
-    } catch (fehler) {
-      ergebnis.fehler += 1;
-      deps.log.error(
-        { tenantId, abholungId: eintrag.id, art: eintrag.art, ...fehlerFelder(fehler) },
-        'fibu-abholung: Eintrag nicht verarbeitet (nächster Lauf)',
+    if (nach !== undefined && !t.neuBegonnen && istFortsetzungUnbekannt(fehler)) {
+      t.neuBegonnen = true;
+      t.deps.log.warn(
+        { tenantId: t.tenantId },
+        'fibu-abholung: Fortsetzung in fibu unbekannt, Abruf beginnt vorn',
       );
+      return holeSeite(t, undefined);
     }
+    t.ergebnis.fehler += 1;
+    t.deps.log.warn(
+      { tenantId: t.tenantId, ...fehlerFelder(fehler) },
+      'fibu-abholung: Abruf gescheitert',
+    );
+    return null;
   }
-  return { gesehen, weiter: true };
+}
+
+/** Verarbeitet einen Eintrag; ein unerwarteter Fehler betrifft nur ihn. */
+async function verarbeiteEinzeln(t: TenantLauf, eintrag: AbholEintrag): Promise<void> {
+  try {
+    await verarbeite(t, eintrag);
+  } catch (fehler) {
+    t.ergebnis.fehler += 1;
+    t.deps.log.error(
+      { tenantId: t.tenantId, abholungId: eintrag.id, art: eintrag.art, ...fehlerFelder(fehler) },
+      'fibu-abholung: Eintrag nicht verarbeitet (nächster Lauf)',
+    );
+  }
+}
+
+/** Ende des Blätterns: ganze Liste, Zeitbudget verbraucht oder Abbruch. */
+type AbrufEnde = 'fertig' | 'budget' | 'abbruch';
+
+/** Seite für Seite abrufen und je Eintrag verarbeiten (Kopf, Schritte 1 und 2). */
+async function verarbeiteAbruf(t: TenantLauf): Promise<AbrufEnde> {
+  const { deps, tenantId, ergebnis } = t;
+  const jetzt = deps.jetzt ?? Date.now;
+  const ende = jetzt() + FIBU_ABHOL_BUDGET_MS;
+  const start = deps.fortsetzung.get(tenantId);
+  let nach = start;
+  deps.fortsetzung.delete(tenantId);
+  for (;;) {
+    const seite = await holeSeite(t, nach);
+    if (!seite) return 'abbruch';
+    ergebnis.abgerufen += seite.length;
+    for (const eintrag of seite) {
+      // Mindestens ein Eintrag je Lauf: Die Fortsetzung rückt immer weiter.
+      if (nach !== undefined && nach !== start && jetzt() >= ende) {
+        deps.fortsetzung.set(tenantId, nach);
+        return 'budget';
+      }
+      if (!(await t.lauf.bestaetigen())) {
+        deps.log.warn({ tenantId }, 'fibu-abholung: Lease verloren, Lauf beendet');
+        return 'abbruch';
+      }
+      await verarbeiteEinzeln(t, eintrag);
+      nach = eintrag.id;
+    }
+    if (seite.length < FIBU_ABHOL_LIMIT) return 'fertig';
+  }
 }
 
 /** Abgelegte, noch nicht bestätigte Zeilen ohne erneuten Abruf bestätigen. */
-async function fuehreNach(t: TenantLauf, gesehen: ReadonlySet<string>): Promise<void> {
+async function fuehreNach(t: TenantLauf): Promise<void> {
   const { deps, tenantId, ergebnis } = t;
   const offen = await deps.db.fibuAbholung.findMany({
-    where: { tenantId, status: 'ABGELEGT', abholungId: { notIn: [...gesehen] } },
+    where: { tenantId, status: 'ABGELEGT', abholungId: { notIn: [...t.gescheitert] } },
     select: { abholungId: true, documentReferenceId: true },
     orderBy: [{ erstmalsAm: 'asc' }, { id: 'asc' }],
     take: FIBU_ABHOL_LIMIT,
@@ -620,7 +709,22 @@ async function fuehreNach(t: TenantLauf, gesehen: ReadonlySet<string>): Promise<
   }
 }
 
-/** Ein Lauf für einen Tenant (Lease, Abruf, je Eintrag Ablage und Bestätigung, Nachführung). */
+/** Zustand der Mandanten vor dem Abruf melden; ein Fehler hält den Abruf nicht auf. */
+async function meldeZustandVorab(t: TenantLauf): Promise<void> {
+  try {
+    const { gesendet, fehler } = await t.deps.meldeZustand(t.lauf);
+    t.ergebnis.zustandGemeldet += gesendet;
+    t.ergebnis.fehler += fehler;
+  } catch (fehler) {
+    t.ergebnis.fehler += 1;
+    t.deps.log.error(
+      { tenantId: t.tenantId, ...fehlerFelder(fehler) },
+      'fibu-abholung: Zustand der Mandanten nicht gemeldet (Abruf läuft weiter)',
+    );
+  }
+}
+
+/** Ein Lauf für einen Tenant (Lease, Zustand, Abruf, je Eintrag Ablage und Bestätigung, Nachführung). */
 export async function holeTenantAb(
   deps: FibuAbholDeps,
   tenantId: string,
@@ -629,18 +733,26 @@ export async function holeTenantAb(
   const dienst = deps.abholdienst();
   if (!dienst || !(await deps.istAktiv(tenantId))) return;
   ergebnis.tenants += 1;
-  const lauf = await beanspruche(deps.db, tenantId);
-  if (!lauf) {
-    ergebnis.gesperrt += 1;
-    return;
-  }
-  const t: TenantLauf = { deps, tenantId, dienst, lauf, ergebnis };
-  try {
-    const abruf = await verarbeiteAbruf(t);
-    if (abruf.weiter) await fuehreNach(t, abruf.gesehen);
-  } finally {
-    await lauf.freigeben().catch(() => undefined);
-  }
+  // Ohne Wartezeit: Der nächste Lauf kommt nach einer Minute.
+  const auftrag = { job: 'fibu-abholung', wartenMs: 0 };
+  const gelaufen = await unterLease(deps, tenantId, auftrag, async (lauf) => {
+    const t: TenantLauf = {
+      deps,
+      tenantId,
+      dienst,
+      lauf,
+      ergebnis,
+      erledigt: new Set(),
+      gescheitert: new Set(),
+      neuBegonnen: false,
+    };
+    await meldeZustandVorab(t);
+    const vorher = ergebnis.abgerufen;
+    const ende = await verarbeiteAbruf(t);
+    ergebnis.rueckstand += ergebnis.abgerufen - vorher - t.erledigt.size;
+    if (ende !== 'abbruch') await fuehreNach(t);
+  });
+  if (!gelaufen) ergebnis.gesperrt += 1;
 }
 
 /** Ein Lauf über alle Tenants (Regelbetrieb) oder genau einen. */

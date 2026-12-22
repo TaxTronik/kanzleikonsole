@@ -11,15 +11,19 @@
 // Liste): offene Transaktionen, Stapel im Entwurf und in Prüfung, Stapel, die
 // die Person nach dem Vier-Augen-Prinzip freigeben dürfte, fehlgeschlagene
 // Exporte, abgewiesene Dateien der Abholung (neu) und offene Prüfbefunde.
-// Namen der Mandanten ergänzt die Konsole.
+// Namen der Mandanten ergänzt die Konsole. Darüber stehen Belege, die fibu
+// nicht übernommen hat (FP-A9-10, FIBU-NACHWEIS-001) – aus der Konsole, also
+// auch, wenn fibu nicht antwortet.
 // =============================================================================
 
 import Link from 'next/link';
 import { ENDPUNKTE } from '@taxtronik/fibu-contract';
 import { berlinerKalendertag, kalendertag } from '@taxtronik/fibu-contract/anzeige';
 import type { ReactNode } from 'react';
+import { NichtUebergebeneBelegeListe } from '@/components/fibu/nicht-uebergebene-belege';
 import { FibuZustandHinweis } from '@/components/fibu/zustand';
 import { fibuKanzleiSeite, fibuLesen, fibuTenantLesen } from '@/server/fibu/seite';
+import { nichtUebergebeneBelegeTx } from '@/server/fibu/uebergabe';
 
 const TITEL = 'Finanzbuchführung';
 
@@ -71,10 +75,15 @@ export default async function FibuWorklistPage() {
       </Rahmen>
     );
   }
+  const { tenantId } = seite.session.user;
+  const nichtUebergeben = await fibuTenantLesen(seite, (tx) =>
+    nichtUebergebeneBelegeTx(tx, { tenantId, mandantIds: seite.liste.mandantIds }),
+  );
   const liste = await fibuLesen(seite, ENDPUNKTE.arbeitslisteLesen);
   if (!liste.ok) {
     return (
       <Rahmen>
+        <NichtUebergebeneBelegeListe daten={nichtUebergeben} />
         <FibuZustandHinweis zustand={liste.zustand} />
       </Rahmen>
     );
@@ -83,7 +92,7 @@ export default async function FibuWorklistPage() {
   const namen = await fibuTenantLesen(seite, async (tx) => {
     if (ids.length === 0) return new Map<string, string>();
     const mandanten = await tx.client.findMany({
-      where: { tenantId: seite.session.user.tenantId, id: { in: ids } },
+      where: { tenantId, id: { in: ids } },
       select: { id: true, name: true },
     });
     return new Map(mandanten.map((m) => [m.id, m.name]));
@@ -96,6 +105,7 @@ export default async function FibuWorklistPage() {
 
   return (
     <Rahmen>
+      <NichtUebergebeneBelegeListe daten={nichtUebergeben} />
       {rows.length === 0 ? (
         <p className="card p-6 text-sm text-muted">
           Noch keine Buchhaltung eingerichtet oder kein Zugriff auf einen Mandanten mit Buchhaltung.

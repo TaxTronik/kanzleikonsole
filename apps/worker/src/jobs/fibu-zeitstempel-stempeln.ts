@@ -22,12 +22,16 @@ import { fibuZeitstempeldienst } from '../fibu/dienst';
 import { resolveTsa } from '../tsa-port';
 import { rueckstandVon, stempleFibuSiegel, type FibuZeitstempelDeps } from './fibu-zeitstempel';
 
+/** Von fibu abgelehnte Siegel je Tenant, für die Lebensdauer des Prozesses. */
+const abgelehnt: FibuZeitstempelDeps['abgelehnt'] = new Map();
+
 export function fibuZeitstempelDeps(): FibuZeitstempelDeps {
   return {
     db: prismaOwner,
     istAktiv: isWorkerFibuActive,
     zeitstempeldienst: fibuZeitstempeldienst,
     tsa: (tenantId) => resolveTsa(tenantId, 'stamp'),
+    abgelehnt,
     log,
   };
 }

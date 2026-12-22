@@ -7,8 +7,8 @@
 // GbR, keins von beiden → null) mit primärer Verbindung zuerst und ohne
 // archivierte Verbindungen; Body genau Name und Steuerregion (kein
 // USt-Status), geprüft mit dem Schema des Vertrags; Bestätigung knd SYSTEM
-// ohne cli, geprüft mit dem Code des Dienstes (pruefeAkteur); nur zugelassene
-// Mandanten; zweiter Lauf ohne Änderung sendet nichts, ein umbenannter
+// ohne cli, geprüft mit dem Code des Dienstes (pruefeAkteur); nicht zugelassene
+// Mandanten legt fibu nicht an; zweiter Lauf ohne Änderung sendet nichts, ein umbenannter
 // Mandant wird erneut gesendet; ein Fehler bei einem Mandanten hält die übrigen
 // nicht auf und wird im nächsten Lauf wiederholt; Gate aus → keine Anfrage;
 // nie Name oder Mandanten-ID im Log.
@@ -21,6 +21,13 @@
 // anonymisiert, die Konsole aber nicht (Wiederherstellung), zählt 409
 // STATUS_UNPASSEND als Fehler ohne Namen und IDs im Log; die Grenze je Lauf
 // setzt im nächsten Lauf dahinter fort und beginnt danach vorn.
+//
+// FP-A5-02: Ein nicht mehr zugelassener Mandant wird als ruhend gemeldet, nach
+// der Zulassung wieder als aktiv. FP-A9-11: Nach einer Wiederherstellung von
+// fibu aus einer älteren Sicherung sendet der Job alle Mandanten erneut; ein
+// verlorener Merker kostet nur Anfragen. FP-G2-N03: Bei ausgefallenem fibu endet
+// der Lauf nach wenigen Anfragen und die Fortsetzung bleibt stehen. FP-G2-N01:
+// Auf den Lease eines anderen fibu-Jobs wartet der Lauf, statt still auszufallen.
 //
 // Fachkatalog: FIBU-DIENST-001, TAX-DEADLINE-WORKDAY-001, DSGVO-MANDATE-ANONYMIZATION-001
 // =============================================================================
@@ -43,6 +50,7 @@ vi.mock('../../logger', () => ({
 
 import {
   AKTEUR_HEADER,
+  MandantStammdatenAntwortSchema,
   MandantStammdatenBodySchema,
   bodySha256,
   pruefeAkteur,
@@ -57,7 +65,13 @@ import {
 } from '../../__tests__/app-role-db';
 import { withWorkerTenantContext } from '../../tenant-context';
 import { stammdatendienstUeber, type FibuStammdatendienst } from '../../fibu/dienst';
-import { gleicheFibuStammdatenAb, type FibuStammdatenDeps } from '../fibu-stammdaten';
+import { beanspruche } from '../../fibu/systemakteur';
+import {
+  FIBU_STAMMDATEN_GUELTIG_MS,
+  gleicheFibuStammdatenAb,
+  type FibuStammdatenDeps,
+  type GesendeteStaende,
+} from '../fibu-stammdaten';
 
 const describeDb = enabled ? describe : describe.skip;
 
@@ -67,8 +81,13 @@ class FakeFibu {
   stammdaten = new Map<string, unknown>();
   /** Mandanten, die fibu als anonymisiert vermerkt hat (Vertrag F6). */
   anonymisiert = new Set<string>();
+  /** Letzte Änderung je Mandant (eigene Uhr, je Schreibvorgang eine Sekunde weiter). */
+  geaendertAm = new Map<string, string>();
+  private uhr = Date.UTC(2026, 11, 1);
   /** Mandanten, für die der nächste PUT mit 503 scheitert. */
   stoerung = new Set<string>();
+  /** Jeder PUT scheitert: 503 bzw. Verbindung ohne Antwort beendet. */
+  ausfall: '503' | 'TRANSPORT' | null = null;
   anfragen: Array<{ methode: string; pfad: string; claims: Record<string, unknown> }> = [];
   server!: Server;
   url = '';
@@ -88,6 +107,20 @@ class FakeFibu {
   async stoppen() {
     this.server.closeAllConnections();
     await new Promise<void>((r) => this.server.close(() => r()));
+  }
+
+  /** Sicherung des Bestands; der Rückgabewert spielt sie wieder ein (Restore). */
+  sichere(): () => void {
+    const stand = [
+      new Map(this.stammdaten),
+      new Set(this.anonymisiert),
+      new Map(this.geaendertAm),
+    ] as const;
+    return () => {
+      this.stammdaten = new Map(stand[0]);
+      this.anonymisiert = new Set(stand[1]);
+      this.geaendertAm = new Map(stand[2]);
+    };
   }
 
   client(): FibuClient {
@@ -137,14 +170,24 @@ class FakeFibu {
       return;
     }
     const mandantId = m[1]!;
-    if (this.stoerung.delete(mandantId)) {
+    if (this.ausfall === 'TRANSPORT') {
+      req.socket.destroy();
+      return;
+    }
+    if (this.ausfall === '503' || this.stoerung.delete(mandantId)) {
       this.json(res, 503, { ok: false, fehler: { code: 'ZEITLIMIT' } });
       return;
     }
+    this.setze(res, mandantId, body);
+  }
+
+  /** Stammdaten eines Mandanten setzen (Regeln des Dienstes). */
+  private setze(res: ServerResponse, mandantId: string, body: Buffer) {
     const daten = MandantStammdatenBodySchema.parse(JSON.parse(body.toString('utf8')));
     const neu = !this.stammdaten.has(mandantId);
-    // Wie der Dienst (F6): Anonymisierung legt nie an, Rücknahme ist 409.
-    if (daten.anonymisiert === true && neu) {
+    // Wie der Dienst: Anonymisierung (F6) und Ruhe (FP-V5-N01) legen nie an,
+    // die Rücknahme der Anonymisierung ist 409.
+    if ((daten.anonymisiert === true || daten.zustand === 'ruht') && neu) {
       this.json(res, 404, { ok: false, fehler: { code: 'NICHT_GEFUNDEN' } });
       return;
     }
@@ -156,11 +199,13 @@ class FakeFibu {
       return;
     }
     if (daten.anonymisiert === true) this.anonymisiert.add(mandantId);
-    this.stammdaten.set(mandantId, daten);
-    this.json(res, 200, {
-      ok: true,
-      daten: { mandantId, neu, geaendertAm: new Date().toISOString() },
-    });
+    // Unveränderter Stand schreibt nichts: Der Zeitpunkt bleibt.
+    if (neu || JSON.stringify(this.stammdaten.get(mandantId)) !== JSON.stringify(daten)) {
+      this.stammdaten.set(mandantId, daten);
+      this.geaendertAm.set(mandantId, new Date((this.uhr += 1000)).toISOString());
+    }
+    const antwort = { mandantId, neu, geaendertAm: this.geaendertAm.get(mandantId) };
+    this.json(res, 200, { ok: true, daten: MandantStammdatenAntwortSchema.parse(antwort) });
   }
 }
 
@@ -176,8 +221,10 @@ describeDb('fibu-stammdaten gegen PostgreSQL und einen Fake-fibu-Server', () => 
   /** Mandant im Tenant ohne Einstellung und ohne Verbindung. */
   let ohneAlles = '';
   let istAktiv = true;
-  let gesendet = new Map<string, string>();
+  let gesendet: GesendeteStaende = new Map();
   let fortsetzung = new Map<string, string>();
+  let jetzt = Date.now();
+  const VIERTELSTUNDE = 15 * 60_000;
   type LogFn = (obj: Record<string, unknown>, msg: string) => void;
   let log: { info: Mock<LogFn>; warn: Mock<LogFn>; error: Mock<LogFn> };
 
@@ -191,6 +238,7 @@ describeDb('fibu-stammdaten gegen PostgreSQL und einen Fake-fibu-Server', () => 
       stammdatendienst: () => dienst,
       gesendet,
       fortsetzung,
+      jetzt: () => jetzt,
       log,
     };
   }
@@ -288,7 +336,9 @@ describeDb('fibu-stammdaten gegen PostgreSQL und einen Fake-fibu-Server', () => 
   beforeEach(() => {
     fibu.stammdaten.clear();
     fibu.anonymisiert.clear();
+    fibu.geaendertAm.clear();
     fibu.stoerung.clear();
+    fibu.ausfall = null;
     fibu.anfragen = [];
     gesendet = new Map();
     fortsetzung = new Map();
@@ -298,7 +348,7 @@ describeDb('fibu-stammdaten gegen PostgreSQL und einen Fake-fibu-Server', () => 
 
   it('Regionsregel: Steuerverbindung, Einstellung der GbR, keins von beiden', async () => {
     const a = await lauf(mitEinstellung);
-    expect(a).toMatchObject({ tenants: 1, mandanten: 3, gesendet: 3, neu: 3, fehler: 0 });
+    expect(a).toMatchObject({ tenants: 1, mandanten: 4, gesendet: 3, neu: 3, fehler: 0 });
     expect(fibu.stammdaten.get(mitVerbindung)).toEqual({
       name: await nameVon(mitVerbindung),
       steuerregion: 'DE-BY',
@@ -309,7 +359,8 @@ describeDb('fibu-stammdaten gegen PostgreSQL und einen Fake-fibu-Server', () => 
       steuerregion: 'DE-HE',
     });
     expect(fibu.stammdaten.get(ungueltigeVerbindung)).toMatchObject({ steuerregion: 'DE-HE' });
-    // Nicht zugelassene Mandanten werden nicht übertragen.
+    // Nicht zugelassen: als ruhend gemeldet, von fibu dafür nicht angelegt (FP-A5-02).
+    expect(a).toMatchObject({ unbekannt: 1, ruhend: 0 });
     expect(fibu.stammdaten.has(nichtZugelassen)).toBe(false);
 
     const b = await lauf(ohneEinstellung);
@@ -322,7 +373,7 @@ describeDb('fibu-stammdaten gegen PostgreSQL und einen Fake-fibu-Server', () => 
 
   it('Bestätigung knd SYSTEM ohne cli; nur PUT /v1/mandanten/:id; Body ohne USt-Status', async () => {
     await lauf(mitEinstellung);
-    expect(fibu.anfragen).toHaveLength(3);
+    expect(fibu.anfragen).toHaveLength(4);
     const akteure = new Set<unknown>();
     for (const { methode, pfad, claims } of fibu.anfragen) {
       expect(methode).toBe('PUT');
@@ -343,13 +394,13 @@ describeDb('fibu-stammdaten gegen PostgreSQL und einen Fake-fibu-Server', () => 
   it('idempotent: ohne Änderung keine Anfrage, ein umbenannter Mandant erneut', async () => {
     await lauf(mitEinstellung);
     const vorher = fibu.anfragen.length;
-    expect(await lauf(mitEinstellung)).toMatchObject({ gesendet: 0, unveraendert: 3 });
+    expect(await lauf(mitEinstellung)).toMatchObject({ gesendet: 0, unveraendert: 4 });
     expect(fibu.anfragen.length).toBe(vorher);
     await prismaOwner.client.update({
       where: { id: ohneVerbindung },
       data: { name: 'Synthetic Beispiel GmbH & Co. KG' },
     });
-    expect(await lauf(mitEinstellung)).toMatchObject({ gesendet: 1, neu: 0, unveraendert: 2 });
+    expect(await lauf(mitEinstellung)).toMatchObject({ gesendet: 1, neu: 0, unveraendert: 3 });
     expect(fibu.stammdaten.get(ohneVerbindung)).toMatchObject({
       name: 'Synthetic Beispiel GmbH & Co. KG',
     });
@@ -357,14 +408,30 @@ describeDb('fibu-stammdaten gegen PostgreSQL und einen Fake-fibu-Server', () => 
 
   it('Fehler bei einem Mandanten: die übrigen gehen durch, der nächste Lauf wiederholt', async () => {
     fibu.stoerung.add(mitVerbindung);
-    expect(await lauf(mitEinstellung)).toMatchObject({ gesendet: 2, fehler: 1 });
+    expect(await lauf(mitEinstellung)).toMatchObject({ gesendet: 2, fehler: 1, rueckstand: 1 });
     expect(fibu.stammdaten.has(mitVerbindung)).toBe(false);
     expect(log.warn).toHaveBeenCalledWith(
       expect.objectContaining({ tenantId: mitEinstellung, fehler: 'FibuNichtVerfuegbar' }),
       'fibu-stammdaten: Abgleich gescheitert (nächster Lauf versucht erneut)',
     );
-    expect(await lauf(mitEinstellung)).toMatchObject({ gesendet: 1, unveraendert: 2, fehler: 0 });
+    expect(await lauf(mitEinstellung)).toMatchObject({ gesendet: 1, unveraendert: 3, fehler: 0 });
     expect(fibu.stammdaten.get(mitVerbindung)).toMatchObject({ steuerregion: 'DE-BY' });
+  });
+
+  it('FP-G2-N01: wartet auf den Lease eines anderen fibu-Jobs; ohne Freigabe steht der übersprungene Lauf im Log', async () => {
+    const anderer = await beanspruche(prismaOwner, mitEinstellung);
+    const uebersprungen = await gleicheFibuStammdatenAb(
+      { ...deps(), leaseWartenMs: 100 },
+      { tenantId: mitEinstellung },
+    );
+    expect(uebersprungen).toMatchObject({ gesperrt: 1, gesendet: 0 });
+    expect(log.warn).toHaveBeenCalledWith(
+      { tenantId: mitEinstellung, wartenMs: 100 },
+      'fibu-stammdaten: Lauf übersprungen, ein anderer fibu-Job arbeitet noch',
+    );
+    const wartend = lauf(mitEinstellung);
+    setTimeout(() => void anderer!.freigeben(), 200);
+    expect(await wartend).toMatchObject({ gesperrt: 0, gesendet: 3 });
   });
 
   it('Gate: ohne aktives Modul keine Anfrage an fibu', async () => {
@@ -518,4 +585,124 @@ describeDb('fibu-stammdaten gegen PostgreSQL und einen Fake-fibu-Server', () => 
     expect([...fibu.stammdaten.keys()].sort()).toEqual(ids.slice(0, 2));
     expect(await mitGrenze()).toMatchObject({ mandanten: 2, unveraendert: 2, gesendet: 0 });
   });
+
+  // FP-A5-02, FP-A9-02 (FIBU-DIENST-001, FIBU-NACHWEIS-001)
+  it('FP-A5-02: nicht mehr zugelassener Mandant wird als ruhend gemeldet, nach der Zulassung wieder als aktiv', async () => {
+    const { tenantId, staff } = await neuerTenant('ruht');
+    const mandant = await createActiveClientFixture(prismaOwner, tenantId, staff, 'Muster A GmbH');
+    const name = await nameVon(mandant);
+    expect(await lauf(tenantId)).toMatchObject({ gesendet: 1, neu: 1 });
+
+    await prismaOwner.client.update({ where: { id: mandant }, data: { allowActive: false } });
+    const ruhe = await lauf(tenantId);
+    expect(fibu.stammdaten.get(mandant)).toEqual({ name, steuerregion: null, zustand: 'ruht' });
+    expect(ruhe).toMatchObject({ gesendet: 1, neu: 0, ruhend: 1, fehler: 0 });
+    // Unverändert ruhend: keine weitere Anfrage.
+    const anfragen = fibu.anfragen.length;
+    expect(await lauf(tenantId)).toMatchObject({ gesendet: 0, unveraendert: 1 });
+    expect(fibu.anfragen).toHaveLength(anfragen);
+
+    await prismaOwner.client.update({ where: { id: mandant }, data: { allowActive: true } });
+    expect(await lauf(tenantId)).toMatchObject({ gesendet: 1, ruhend: 0, fehler: 0 });
+    // Ohne `zustand` gilt der Mandant in fibu als aktiv (Vorgabe des Vertrags).
+    expect(fibu.stammdaten.get(mandant)).toEqual({ name, steuerregion: null });
+  });
+
+  // FP-A9-11 (FIBU-DIENST-001, DSGVO-MANDATE-ANONYMIZATION-001)
+  it('FP-A9-11: nach einer Wiederherstellung von fibu gehen alle Stammdaten erneut hinaus', async () => {
+    const { tenantId, staff } = await neuerTenant('restore');
+    const anonym = await createActiveClientFixture(prismaOwner, tenantId, staff, 'Muster A GmbH');
+    const umbenannt = await createActiveClientFixture(prismaOwner, tenantId, staff, 'Muster B KG');
+    await lauf(tenantId);
+    const spieleEin = fibu.sichere();
+
+    // Nach der Sicherung: anonymisiert, umbenannt, neu angelegt; fibu hat alles angenommen.
+    await anonymisiereInKonsole(tenantId, anonym);
+    await prismaOwner.client.update({
+      where: { id: umbenannt },
+      data: { name: 'Muster B GmbH & Co. KG' },
+    });
+    const neu = await createActiveClientFixture(prismaOwner, tenantId, staff, 'Muster C OHG');
+    jetzt += VIERTELSTUNDE;
+    expect(await lauf(tenantId)).toMatchObject({ gesendet: 3, fehler: 0 });
+
+    spieleEin();
+    expect(fibu.stammdaten.get(anonym)).toMatchObject({ name: 'Synthetic Muster A GmbH' });
+    expect(fibu.stammdaten.has(neu)).toBe(false);
+    jetzt += VIERTELSTUNDE;
+    const nachher = await lauf(tenantId);
+    expect(fibu.stammdaten.get(anonym)).toEqual({
+      name: 'Anonymisiert',
+      steuerregion: null,
+      anonymisiert: true,
+    });
+    expect(fibu.stammdaten.get(umbenannt)).toMatchObject({ name: 'Muster B GmbH & Co. KG' });
+    expect(fibu.stammdaten.get(neu)).toMatchObject({ name: await nameVon(neu) });
+    expect(nachher).toMatchObject({ bestandVerloren: 1, fehler: 0, rueckstand: 0 });
+
+    // Danach wieder ruhig: je Lauf eine Abfrage des Bestands, kein Mandant erneut.
+    jetzt += VIERTELSTUNDE;
+    const anfragen = fibu.anfragen.length;
+    expect(await lauf(tenantId)).toMatchObject({
+      bestandVerloren: 0,
+      gesendet: 0,
+      unveraendert: 3,
+    });
+    expect(fibu.anfragen).toHaveLength(anfragen + 1);
+  });
+
+  it('FP-A9-11: eine Änderung im selben Lauf verdeckt den Verlust nicht', async () => {
+    const { tenantId, staff } = await neuerTenant('restore-b');
+    const alt = await createActiveClientFixture(prismaOwner, tenantId, staff, 'Muster A GmbH');
+    const spaeter = await createActiveClientFixture(prismaOwner, tenantId, staff, 'Muster B KG');
+    await lauf(tenantId);
+    const spieleEin = fibu.sichere();
+    await prismaOwner.client.update({ where: { id: alt }, data: { name: 'Muster A AG' } });
+    await lauf(tenantId);
+    spieleEin();
+    // Kein Zeitabstand: Die Abfrage läuft, weil etwas zu senden ist, und davor.
+    await prismaOwner.client.update({ where: { id: spaeter }, data: { name: 'Muster B AG' } });
+    const nachher = await lauf(tenantId);
+    expect(fibu.stammdaten.get(alt)).toMatchObject({ name: 'Muster A AG' });
+    expect(nachher).toMatchObject({ bestandVerloren: 1, fehler: 0 });
+    expect(fibu.stammdaten.get(spaeter)).toMatchObject({ name: 'Muster B AG' });
+  });
+
+  it('FP-A9-11: verlorener Merker und abgelaufener Merker kosten nur Anfragen', async () => {
+    await lauf(mitEinstellung);
+    const zeitpunkte = new Map(fibu.geaendertAm);
+    gesendet = new Map();
+    expect(await lauf(mitEinstellung)).toMatchObject({ gesendet: 3, neu: 0, fehler: 0 });
+    expect(fibu.geaendertAm).toEqual(zeitpunkte);
+    // Spätestens nach einem Tag sendet der Job unveränderte Mandanten erneut.
+    jetzt += FIBU_STAMMDATEN_GUELTIG_MS;
+    expect(await lauf(mitEinstellung)).toMatchObject({ gesendet: 2, bestandVerloren: 0 });
+    expect(fibu.geaendertAm).toEqual(zeitpunkte);
+  });
+
+  // FP-G2-N03 (FIBU-DIENST-001)
+  it.each(['TRANSPORT', '503'] as const)(
+    'FP-G2-N03: fibu ausgefallen (%s): Lauf endet nach wenigen Anfragen, die Fortsetzung bleibt',
+    async (ausfall) => {
+      const { tenantId, staff } = await neuerTenant(`ausfall-${ausfall.toLowerCase()}`);
+      const ids: string[] = [];
+      for (let i = 1; i <= 6; i += 1) {
+        ids.push(await createActiveClientFixture(prismaOwner, tenantId, staff, `Muster ${i} GmbH`));
+      }
+      ids.sort();
+      const mitGrenze = () => gleicheFibuStammdatenAb({ ...deps(), jeLauf: 5 }, { tenantId });
+      fibu.ausfall = ausfall;
+      const ergebnis = await mitGrenze();
+      const versuche = ausfall === 'TRANSPORT' ? 1 : 3;
+      expect(fibu.anfragen).toHaveLength(versuche);
+      expect(fortsetzung.has(tenantId)).toBe(false);
+      expect(ergebnis).toMatchObject({ gesendet: 0, fehler: versuche, rueckstand: 5 });
+
+      // fibu ist zurück: derselbe Abschnitt, dann der Rest.
+      fibu.ausfall = null;
+      expect(await mitGrenze()).toMatchObject({ gesendet: 5, fehler: 0, rueckstand: 0 });
+      expect(await mitGrenze()).toMatchObject({ gesendet: 1 });
+      expect([...fibu.stammdaten.keys()].sort()).toEqual(ids);
+    },
+  );
 });

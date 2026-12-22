@@ -50,15 +50,21 @@ export type AbholBestaetigung = ReturnType<typeof AbholungBestaetigenBodySchema.
 export type AbholDateiInhalt = Omit<FibuDatei, 'kopf'> & {
   kopf: ReturnType<typeof AbholungDateiKopfSchema.parse>;
 };
-/** Stammdaten eines Mandanten für fibu (Vertrag: Name und Steuerregion). */
+/** Stammdaten eines Mandanten für fibu (Vertrag: Name, Steuerregion, Zustand, Anonymisierung). */
 export type FibuStammdaten = ReturnType<typeof MandantStammdatenBodySchema.parse>;
 /** Fester Grund einer endgültigen Abweisung (Vertrag). */
 export type AbholAbweisungsgrund = (typeof ABHOLUNG_ABWEISUNGSGRUENDE)[number];
 
 /** Die Aufrufe des Abholjobs (für Tests austauschbar). */
 export interface FibuAbholdienst {
-  /** `GET /v1/system/abholung?limit=…`; mehr als angefragt ist ein Protokollfehler. */
-  holen(akteur: FibuAkteurAngaben, limit: number): Promise<AbholEintrag[]>;
+  /**
+   * `GET /v1/system/abholung?limit=…&nach=…`: eine Seite offener Abholungen,
+   * älteste zuerst; mit `nach` (ID des letzten Eintrags der vorigen Seite) die
+   * folgende. Eine Seite mit weniger als `limit` Einträgen ist die letzte. Kennt
+   * fibu `nach` nicht, wirft es FibuUngueltig (400 am Feld `nach`). Mehr
+   * Einträge als angefragt sind ein Protokollfehler.
+   */
+  holen(akteur: FibuAkteurAngaben, limit: number, nach?: string): Promise<AbholEintrag[]>;
   /** `GET …/:abholungId/datei`; Länge und SHA-256 prüft der Client gegen den Kopf. */
   datei(akteur: FibuAkteurAngaben, abholungId: string, maxBytes: number): Promise<AbholDateiInhalt>;
   /**
@@ -87,10 +93,10 @@ export interface FibuAbholdienst {
 /** Abholdienst über einen Client, der nur den Systemakteur bestätigt. */
 export function abholdienstUeber(client: FibuClient): FibuAbholdienst {
   return {
-    holen: async (akteur, limit) => {
+    holen: async (akteur, limit, nach) => {
       const { daten } = await client.rufe(ENDPUNKTE.abholungLesen, {
         params: {},
-        query: { limit: String(limit) },
+        query: { limit: String(limit), ...(nach === undefined ? {} : { nach }) },
         akteur,
       });
       // Geprüft hat der Client; hier nur der Typ des Vertrags.
@@ -135,18 +141,26 @@ export function abholdienstUeber(client: FibuClient): FibuAbholdienst {
   };
 }
 
+/** Antwort von fibu auf die Stammdaten eines Mandanten. */
+export type StammdatenQuittung = Pick<
+  ReturnType<typeof MandantStammdatenAntwortSchema.parse>,
+  'neu' | 'geaendertAm'
+>;
+
 /** Stammdatenabgleich des Worker-Jobs fibu-stammdaten (für Tests austauschbar). */
 export interface FibuStammdatendienst {
   /**
    * `PUT /v1/mandanten/:mandantId` als Systemakteur: legt den Mandanten in fibu
    * an oder gleicht ihn an; ein unveränderter Stand schreibt dort nichts.
-   * Liefert, ob fibu ihn neu angelegt hat.
+   * Liefert, ob fibu ihn neu angelegt hat, und den Zeitpunkt seiner letzten
+   * Änderung dort. Eine Meldung mit `zustand: 'ruht'` oder `anonymisiert: true`
+   * für einen Mandanten, den fibu nicht kennt, wirft FibuNichtGefunden.
    */
   setzen(
     akteur: FibuAkteurAngaben,
     mandantId: string,
     stammdaten: FibuStammdaten,
-  ): Promise<boolean>;
+  ): Promise<StammdatenQuittung>;
 }
 
 /** Stammdatendienst über einen Client, der nur den Systemakteur bestätigt. */
@@ -162,7 +176,7 @@ export function stammdatendienstUeber(client: FibuClient): FibuStammdatendienst 
       if (antwort.mandantId !== mandantId) {
         throw new FibuProtokollFehler('SCHEMA', { pfade: ['mandantId'] });
       }
-      return antwort.neu;
+      return { neu: antwort.neu, geaendertAm: antwort.geaendertAm };
     },
   };
 }
