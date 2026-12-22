@@ -166,13 +166,14 @@ export async function markUnpaid(shownClientId: string, documentId: string) {
   });
 }
 
+/** Der Grund ist freiwillig: Ohne Angabe steht wie im taxone-Kern „Storno“; der Vertrag verlangt einen Text. */
 export async function cancelInvoice(shownClientId: string, documentId: string, reason: string) {
   return taxone({
     shownClientId,
     parse: () =>
       eingabe(BelegMit(StornoGrundBodySchema), {
         params: { belegId: documentId },
-        body: { reason },
+        body: { reason: reason?.trim() === '' ? 'Storno' : reason },
       }),
     aufruf: async (dienst, e) => ({
       data: (await dienst.rufe(ENDPUNKTE.portalRechnungStornieren, e)).daten,

@@ -686,6 +686,22 @@ describe('Kontofragen und Eingang', () => {
   });
 });
 
+// Der Dialog nennt den Grund freiwillig; der Vertrag verlangt einen Text (1 bis 500).
+describe('Storno ohne Grund', () => {
+  it.each(['', '   '])('%j: „Storno“ wie im taxone-Kern', async (grund) => {
+    expect(await belege.cancelInvoice(MANDANT, ID, grund)).toMatchObject({ ok: true });
+    expect(m.rufe.mock.calls[0]![1]).toMatchObject({ body: { reason: 'Storno' } });
+  });
+
+  it('ohne Text (kein Formular der Oberfläche): kein Dienstaufruf', async () => {
+    expect(await belege.cancelInvoice(MANDANT, ID, null as never)).toMatchObject({
+      ok: false,
+      errorCode: 'VALIDATION_ERROR',
+    });
+    expect(m.rufe).not.toHaveBeenCalled();
+  });
+});
+
 describe('Fehler und Texte', () => {
   it('TAXONE_ABGELEHNT zeigt die Meldung des Kerns (Entscheidung F6)', async () => {
     m.rufe.mockRejectedValue(
