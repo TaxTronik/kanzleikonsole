@@ -171,6 +171,8 @@ describe('parseFormData-Migrationsrest', () => {
     // Mandantenanlage: Schnellanlage und Onboarding lesen gemeinsam über
     // server/clients/create.ts statt je einmal in ihrer Action (-2). Der erneute
     // Versand eines Login-Links liest von Beginn an über parseFormData (+1).
-    expect(shared).toBe(181);
+    // FIBU-NACHWEIS-001: „Erneut übergeben“ und „Erledigt“ der Belegübergabe
+    // (staff/fibu/actions.ts) lesen von Beginn an über parseFormData (+1).
+    expect(shared).toBe(182);
   });
 });
