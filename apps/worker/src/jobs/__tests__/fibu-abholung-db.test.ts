@@ -787,6 +787,7 @@ describeDb('fibu-abholung gegen PostgreSQL und einen Fake-fibu-Server', () => {
     });
     expect(anfragenZu(unbekannt.id, 'datei') + anfragenZu(unbekannt.id, 'bestaetigung')).toBe(0);
     expect(fibu.abgewiesen.get(unbekannt.id)).toBe('KLASSE_UNBEKANNT');
+    expect((await stand(bekannt.id))?.status).toBe('BESTAETIGT');
     expect(vorbereitet).toHaveLength(1);
   });
 
