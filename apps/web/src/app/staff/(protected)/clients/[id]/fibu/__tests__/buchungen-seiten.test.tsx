@@ -420,11 +420,35 @@ describe('Stapelliste: Filter, Rechte, Einrichtung', () => {
     expect(screen.getByText('Anna Muster · Anna Muster · –')).toBeTruthy();
   });
 
-  it('liest ohne eingerichtete Buchhaltung keine Stapel', async () => {
-    dienstAntwortet({ uebersichtLesen: uebersicht([], false) });
+  it('zeigt ohne eingerichtete Buchhaltung nur den Hinweis, keine Stapelliste', async () => {
+    dienstAntwortet({ uebersichtLesen: uebersicht([], false), stapelListeLesen: { batches: [] } });
     await listenseite();
     expect(screen.getByText(/noch keine Buchhaltung eingerichtet/)).toBeTruthy();
-    expect(aufrufeVon('stapelListeLesen')).toHaveLength(0);
+    expect(screen.queryByText(/Keine Buchungsstapel/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Stapel anlegen' })).toBeNull();
+  });
+
+  it('FP-A9-14: fragt Übersicht und Stapel gleichzeitig ab', async () => {
+    const antworten: Record<string, unknown> = {
+      uebersichtLesen: uebersicht([]),
+      stapelListeLesen: { batches: [] },
+    };
+    const offen = new Map<string, () => void>();
+    h.lesen.mockImplementation(
+      (_seite: unknown, endpunkt: { name: string }) =>
+        new Promise((fertig) => {
+          offen.set(endpunkt.name, () =>
+            fertig({ ok: true, daten: antworten[endpunkt.name], requestId: null }),
+          );
+        }),
+    );
+    const seite = listenseite();
+    await vi.waitFor(() =>
+      expect([...offen.keys()].sort()).toEqual(['stapelListeLesen', 'uebersichtLesen']),
+    );
+    for (const beantworten of offen.values()) beantworten();
+    await seite;
+    expect(screen.getByText(/Keine Buchungsstapel/)).toBeTruthy();
   });
 });
 

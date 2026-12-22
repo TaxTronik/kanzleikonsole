@@ -148,7 +148,12 @@ interface Abgelegt {
   mime: string;
 }
 
-async function ablegen(k: EingangKontext, dateiname: string, datei: File): Promise<Abgelegt> {
+async function ablegen(
+  k: EingangKontext,
+  dateiname: string,
+  gemeldet: string,
+  bytes: Buffer,
+): Promise<Abgelegt> {
   const context = {
     tenantId: k.tenantId,
     actorId: k.kontaktId,
@@ -165,10 +170,10 @@ async function ablegen(k: EingangKontext, dateiname: string, datei: File): Promi
       });
       if (!mandant) throw new MandantFehlt();
     },
-    readBytes: async () => Buffer.from(await datei.arrayBuffer()),
+    readBytes: async () => bytes,
     storage: () => ({ tier: 'GOBD', classification: 'GOBD_INVOICE' }),
     commitTx: async (tx, { commit }) => {
-      const mime = mimeFuer(commit.detectedMime, datei.type);
+      const mime = mimeFuer(commit.detectedMime, gemeldet);
       const { document, version } = await createDocumentWithVersion(tx, {
         documentData: {
           tenantId: k.tenantId,
@@ -245,14 +250,16 @@ async function eineDatei(k: EingangKontext, datei: File, e: EingangErgebnis): Pr
     e.abgewiesen.push({ fileName: dateiname, reason: EINGANG_GRUENDE.zuGross });
     return;
   }
-  const grund = vorpruefung(new Uint8Array(await datei.arrayBuffer()));
+  // Nur einmal einlesen; Vorprüfung und Ablage sehen dieselben Bytes (FP-A9-14).
+  const inhalt = await datei.arrayBuffer();
+  const grund = vorpruefung(new Uint8Array(inhalt));
   if (grund) {
     e.abgewiesen.push({ fileName: dateiname, reason: grund });
     return;
   }
   let abgelegt: Abgelegt;
   try {
-    abgelegt = await ablegen(k, dateiname, datei);
+    abgelegt = await ablegen(k, dateiname, datei.type, Buffer.from(inhalt));
   } catch (fehler) {
     const reason = grundAus(fehler);
     if (reason === EINGANG_GRUENDE.nichtGespeichert) {

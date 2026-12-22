@@ -100,7 +100,12 @@ export default async function FibuBatchesPage({
     );
   }
   const status = statusFilter((await searchParams)['status']);
-  const uebersicht = await fibuLesen(seite, ENDPUNKTE.uebersichtLesen);
+  // Ohne eingerichtete Buchhaltung ist die Stapelliste leer; beide Abrufe zugleich
+  // sparen in allen übrigen Fällen eine Wartezeit (FP-A9-14).
+  const [uebersicht, liste] = await Promise.all([
+    fibuLesen(seite, ENDPUNKTE.uebersichtLesen),
+    fibuLesen(seite, ENDPUNKTE.stapelListeLesen, { query: status ? { status } : {} }),
+  ]);
   if (!uebersicht.ok) {
     return (
       <FibuMandantZustand
@@ -119,9 +124,6 @@ export default async function FibuBatchesPage({
       </FibuFrame>
     );
   }
-  const liste = await fibuLesen(seite, ENDPUNKTE.stapelListeLesen, {
-    query: status ? { status } : {},
-  });
   if (!liste.ok) {
     return (
       <FibuMandantZustand

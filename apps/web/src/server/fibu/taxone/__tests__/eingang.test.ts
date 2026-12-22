@@ -138,6 +138,19 @@ describe('taxoneEingangAnnehmen', () => {
     });
   });
 
+  it('FP-A9-14: liest die Datei nur einmal ein und legt genau diese Bytes ab', async () => {
+    const datei = pdf();
+    const lesen = vi.spyOn(datei, 'arrayBuffer');
+    let abgelegt: Buffer | null = null;
+    m.runJournaledUpload.mockImplementationOnce(async (opts: Record<string, unknown>) => {
+      abgelegt = await (opts['readBytes'] as () => Promise<Buffer>)();
+      return { result: { dokumentId: DOK, versionId: VERSION, sha256: 'ab', mime: 'x/y' } };
+    });
+    await taxoneEingangAnnehmen(K, [datei]);
+    expect(abgelegt).toEqual(Buffer.from('%PDF-1.7\n1 0 obj\n'));
+    expect(lesen).toHaveBeenCalledTimes(1);
+  });
+
   it('weist vor jedem Scan ab: leer, zu groß, fremdes Format, mehr als 20', async () => {
     const leer = new File([], 'leer.pdf');
     const gross = new File([new Uint8Array(15 * 1024 * 1024 + 1)], 'gross.pdf');
