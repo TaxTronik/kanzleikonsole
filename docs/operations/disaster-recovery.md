@@ -301,18 +301,23 @@ Rechte (`0700`/`0600`) beim nächsten Aufruf.
   --confirm-overwrite RESTORE_FIBU_DATABASE
 ```
 
-**Ablauf.** Anders als beim Tax-CMS wird erst eingespielt und geprüft, dann
-getauscht:
+**Ablauf.** Der Dump wird neben der bisherigen Datenbank eingespielt und geprüft;
+erst dann tauschen beide den Namen. Einzelheiten:
+[fibu-Betrieb, Abschnitt 7](fibu-betrieb.md#7-backup-und-restore-prüfkette-und-siegel).
 
 1. Argumente, Bestätigung, `.sha256`, ein gültiger Ring und die
    Datenbankpasswörter werden vor jeder Wirkung geprüft.
 2. `fibu-worker` und `fibu-api` stoppen; der bisherige Stand geht nach
-   `backups/fibu-pre-restore/`.
+   `backups/fibu-pre-restore/` (entfällt, wenn die Datenbank fehlt oder leer ist).
+   Scheitert diese Sicherung, endet der Restore, und die Datenbank bleibt
+   unverändert: Ursache beheben und wiederholen. Nur wenn `pg_dump` sie wegen eines
+   Schadens nicht lesen kann, `--confirm-ohne-sicherung BISHERIGER_STAND_UNGESICHERT`
+   anhängen; sie bleibt dann als `fibu_ungesichert_<Zeit>` in `fibu-db`.
 3. Der Dump wird in einer Transaktion in die neue Datenbank `fibu_restore_neu`
    eingespielt. Das braucht vorübergehend Platz für beide Datenbanken.
 4. Dort müssen die fibu-Tabellen vorhanden sein, und jede Schlüssel-ID der Siegel
    muss im Ring stehen; sonst endet der Restore, und die Meldung nennt die
-   fehlenden IDs.
+   fehlenden IDs und den Ausweg, falls dieser Ring endgültig verloren ist.
 5. Eine Transaktion benennt die bisherige Datenbank in `fibu_vor_restore_<Zeit>`
    und die neue in `fibu` um.
 6. `fibu-migrate` stellt Rechte und ausstehende Migrationen her. Nach einer
@@ -320,12 +325,20 @@ getauscht:
    startet `fibu-api`, die bisherige Datenbank wird gelöscht, und `fibu-worker`
    startet.
 
+**Sperre.** Solange der Restore läuft (`.taxtronik/fibu-geheim/sperre`), enden
+`deploy`, `update`, `rollback`, `backup-full`, jede fibu-Rotation und ein zweiter
+Restore sofort mit `Ein anderer fibu-Vorgang laeuft`; `backup`, `fibu backup` und
+der Zeitplan warten bis zu 30 Minuten. Umgekehrt endet auch der Restore sofort,
+solange einer dieser Vorgänge läuft. Die Datei `sperre` nicht löschen. Einen Start
+mit `docker start` verhindert sie nicht.
+
 **Abbruch.** Bis zum Umbenennen bleibt eine vorhandene Datenbank `fibu`
 unverändert; die Meldung nennt den Befehl, der die Dienste mit ihr wieder startet.
 Gab es keinen gültigen Stand oder endet der Restore zwischen Umbenennen und
 letzter Prüfung, bleibt der Merker `.taxtronik/fibu-geheim/restore-offen` stehen.
 Solange er steht, verweigern `deploy`, `update`, `rollback`, jede fibu-Sicherung
-und `backup-full` vor dem ersten Schritt. Den Restore wiederholen, bei
+und `backup-full` vor dem ersten Schritt, und die fibu-Dienste erhalten keine
+Datenbankverbindung. Den Restore wiederholen, bei
 einem beschädigten Dump mit einem anderen.
 
 **Vollständiges DR.** Alle Dumps vom **selben** Sicherungszeitpunkt: fibu

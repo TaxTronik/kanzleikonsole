@@ -883,6 +883,15 @@ test('Doku: Disaster-Recovery 3.8 folgt dem Restore und der Reihenfolge aus dem 
   const abbruch = abschnitt('**Abbruch.**', '**Vollständiges DR.**');
   assert.match(abbruch, /`\.taxtronik\/fibu-geheim\/restore-offen`/);
   assert.match(abbruch, /`backup-full`/);
+  // Der Schritt steht fuer sich und verweist auf das fibu-Runbook, nicht auf
+  // das anders arbeitende Tax-CMS.
+  const weg = abschnitt('**Ablauf.**', '**Vollständiges DR.**');
+  assert.doesNotMatch(weg, /Tax-CMS/);
+  assert.match(weg, /\(fibu-betrieb\.md#7-backup-und-restore-prüfkette-und-siegel\)/);
+  assert.match(weg, /`--confirm-ohne-sicherung BISHERIGER_STAND_UNGESICHERT`/);
+  const sperre = abschnitt('**Sperre.**', '**Abbruch.**');
+  assert.match(sperre, /`\.taxtronik\/fibu-geheim\/sperre`/);
+  assert.match(sperre, /warten bis zu 30 Minuten/);
 
   // Reihenfolge: Werkzeuge, Dateien, Volumes, Images und Datenbankserver,
   // Konsole, fibu, Freigabe, Zeitplan und Signal, Pruefung. Ob sie auf einem
@@ -927,6 +936,9 @@ test('Doku: Disaster-Recovery 3.8 folgt dem Restore und der Reihenfolge aus dem 
     'restore-offen',
     'fibu_restore_neu',
     'fibu_vor_restore_',
+    'fibu_ungesichert_',
+    'BISHERIGER_STAND_UNGESICHERT',
+    'Ein anderer fibu-Vorgang laeuft',
     'FIBU_DATENBANK',
     'FIBU_RESTORE',
     'FIBU_SIEGEL',
