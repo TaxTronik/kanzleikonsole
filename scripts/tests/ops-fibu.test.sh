@@ -1367,7 +1367,8 @@ backup_docker_stub() {
 docker() {
   printf 'docker %s\n' "$*" >>"$CALLS"
   case "$*" in
-    *"{{.State.Running}}"*) printf 'true' ;;
+    *"{{.State.Running}}"*fibu-db) printf 'true' ;;
+    *"{{.State.Running}}"*) printf 'false' ;;
     *Health*) printf 'healthy' ;;
     "exec taxtronik-fibu-db pg_dump"*) printf 'PGDMPwegwerf' ;;
     "exec -i taxtronik-fibu-db pg_restore --list"*) cat >/dev/null; fibu_dump_inhalt ;;
@@ -1529,7 +1530,8 @@ docker() {
     "compose "*" up "*fibu-migrate|"compose "*" up "*fibu-api|"compose "*" up "*fibu-worker)
       grep -Fq -- "/$dienst:" "$IMAGES" || { echo "Image fuer $dienst fehlt (pull_policy never)" >&2; return 1; }
       [[ "$dienst" != fibu-migrate ]] || printf schema >"$STAND" ;;
-    *"{{.State.Running}}"*) printf 'true' ;;
+    *"{{.State.Running}}"*fibu-db) printf 'true' ;;
+    *"{{.State.Running}}"*) printf 'false' ;;
     *Health*) printf 'healthy' ;;
     "exec taxtronik-fibu-db pg_dump"*) printf 'PGDMPwegwerf' ;;
     "exec -i taxtronik-fibu-db pg_restore --list"*) cat >/dev/null; fibu_dump_inhalt ;;
@@ -2305,9 +2307,9 @@ run_test test_rollback_requires_a_target_that_knows_fibu
 run_test test_backup_writes_checked_dump_with_checksum_and_uploads_both
 run_test test_restore_validates_arguments_before_any_effect
 run_test test_restore_order_and_seal_key_gate
+run_test test_only_one_fibu_operation_at_a_time
 run_test test_restore_on_a_new_host_resolves_the_signed_release
 run_test test_open_restore_marker_blocks_every_entry_point
-run_test test_only_one_fibu_operation_at_a_time
 run_test test_schedule_rotates_although_the_upload_fails
 run_test test_backup_schedule_coexists_with_the_tcms_block
 run_test test_full_backup_payload_includes_the_secrets_dir

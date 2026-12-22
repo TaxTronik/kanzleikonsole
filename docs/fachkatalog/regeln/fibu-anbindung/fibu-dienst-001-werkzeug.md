@@ -63,7 +63,8 @@ implementation:
     vorhanden ist (nachweislich leere Dumps zählen nicht); es entstehen keine
     neuen Bücher neben gesicherten. Wiederherstellung, deploy, Rotation und
     Sicherung laufen nie gleichzeitig. Signale beenden die Wiederherstellung an
-    jeder Stelle; eine lesbare Datenbank wird nie ohne Sicherung ersetzt, und
+    jeder Stelle; Bücher, die sich nicht sichern lassen, ersetzt sie nur nach
+    ausdrücklicher Bestätigung und hebt sie auf, und
     fibu-api startet erst, wenn der neue Stand geprüft und der Merker entfernt
     ist.
 sources:
@@ -374,13 +375,14 @@ Technische Absicherung im Betrieb, keine neue fachliche Aussage. Befunde:
 
 - **Tausch erst nach der Prüfung.** `./taxtronik fibu restore` spielt in eine neue Datenbank ein,
   prüft dort Tabellen und Schlüssel-IDs der Siegel gegen den Ring und benennt beide Datenbanken in
-  einer Transaktion um. Eine beschädigte Datenbank hindert den Restore nicht und bleibt unter
-  anderem Namen erhalten. Beschädigt heißt nachweislich nicht lesbar: Scheitert nur die Ablage der
-  Sicherung (voll, Rechte) oder kommt ein Signal (Strg-C, Verbindungsabbruch), endet der Restore mit
-  dem bisherigen Stand.
+  einer Transaktion um.
+- **Kein Ersatz ohne Sicherung.** Scheitert die Sicherung der bisherigen Datenbank, endet der Restore
+  mit dem bisherigen Stand. Ob ein Schaden, ein Neustart des Servers, ein verweigerter Zugriff oder
+  die Ablage die Ursache ist, entscheidet nicht die CLI: Erst mit `--confirm-ohne-sicherung` setzt sie
+  die Datenbank unter anderem Namen beiseite. Nur eine fehlende oder leere ersetzt sie ohne Rückfrage.
 - **Ein Vorgang zur Zeit.** Restore, deploy, update, Rollback, Einrichtung, Rotation und Sicherung
   schließen einander von Anfang bis Ende aus, damit keine Buchung zwischen Sicherung und Tausch
-  verlorengeht.
+  verlorengeht. Startet jemand `fibu-api` oder `fibu-worker` von Hand, endet der Restore vor dem Tausch.
 - **Kein stiller Halbzustand.** Gibt es keinen gültigen Stand, sperrt der Merker `restore-offen` in
   der Ablage deploy, update, Rollback, Rotation und Sicherung, und die fibu-Dienste erhalten keine
   Datenbankverbindung; doctor meldet `FEHLT`. `fibu-api` startet erst nach dem Entfernen des Merkers;

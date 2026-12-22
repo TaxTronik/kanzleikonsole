@@ -468,11 +468,15 @@ Wurzeln der genutzten TSAs in den Tresor außerhalb von TaxTronik. doctor warnt 
    gestoppt und `fibu-db` gestartet. Enthält der Dump keine fibu-Tabellen, endet
    der Restore hier; die Datenbank bleibt unverändert. Dann wird der bisherige Stand nach
    `backups/fibu-pre-restore/` gesichert. Fehlt die Datenbank `fibu` oder ist sie
-   leer, entfällt die Sicherung. Scheitert sie, liest die CLI die Datenbank noch
-   einmal ohne Ablage: Ist sie lesbar (Ablage voll, Rechte), endet der Restore
-   mit dem unveränderten bisherigen Stand. Nur eine nachweislich beschädigte Datenbank hält ihn
-   nicht auf; sie wird nicht gelöscht, sondern bleibt als
-   `fibu_ungesichert_<Zeit>` in `fibu-db`.
+   leer, entfällt die Sicherung. Scheitert sie, endet der Restore mit dem
+   unveränderten bisherigen Stand, gleich aus welchem Grund: Ablage voll oder
+   nicht beschreibbar, `fibu-db` neu gestartet, Zugriff verweigert, Datenbank
+   beschädigt. Die Ursache steht in der Ausgabe darüber; beheben und
+   wiederholen. Nur wenn `pg_dump` die Datenbank auch dann nicht lesen kann
+   (etwa `invalid page in block …`):
+   `--confirm-ohne-sicherung BISHERIGER_STAND_UNGESICHERT` anhängen. Sie wird
+   dann nicht gelöscht, sondern bleibt als `fibu_ungesichert_<Zeit>` in
+   `fibu-db`.
 3. Rollen `fibu_owner`/`fibu_app` aus der Ablage angleichen (Werte nur als
    SQL-Literal über stdin an `psql` im Container `fibu-db`, lokaler Socket,
    keine Verbindungs-URL) und den Dump in einer Transaktion in eine neue
@@ -504,7 +508,9 @@ einander von Anfang bis Ende aus (Sperre `.taxtronik/fibu-geheim/sperre`): Was
 Vorgang endet sofort mit `Ein anderer fibu-Vorgang laeuft`; nur `backup`,
 `fibu backup` und der Zeitplan warten bis zu 30 Minuten. Die Sperre endet mit
 dem Vorgang, nach einem harten Abbruch mit seinem letzten Programm; die Datei
-nicht löschen.
+nicht löschen. Ein Start von Hand (`docker start`, `./taxtronik compose`)
+beachtet sie nicht: Läuft `fibu-api` oder `fibu-worker` vor dem Tausch wieder,
+stoppt der Restore sie und endet mit dem bisherigen Stand.
 
 **Abbruch.** Strg-C, `kill` und eine abgerissene Verbindung beenden den Restore
 an jeder Stelle (Exit 130, 143, 129); die CLI räumt kurz auf und meldet, welcher
@@ -512,7 +518,7 @@ Stand gilt. Bis Schritt 5 bleibt eine vorhandene Datenbank `fibu` unverändert;
 die Meldung nennt den Befehl, der `fibu-api` und `fibu-worker` mit ihr wieder
 startet. Ist der neue Stand schon geprüft (Schritt 6), fehlt nur der Start der
 Dienste; ein weiterer Restore ist dann nicht nötig. Gab es keinen gültigen Stand
-(leer, fehlend, nicht lesbar) oder bricht der Restore zwischen dem Umbenennen und
+(leer, fehlend) oder bricht der Restore zwischen dem Umbenennen und
 dieser Prüfung ab, steht der Merker `restore-offen` in der Ablage
 `.taxtronik/fibu-geheim/` (`0600`, ohne Geheimnisse). Bis ein Restore
 gelingt, verweigern `deploy`, `update`, `rollback`, `rotate-token`, `rotate-key`
@@ -526,6 +532,14 @@ beschädigten Dump mit einem anderen oder mit der Sicherung aus
 `backups/fibu-pre-restore/`. Die Konsole ohne fibu weiterbetreiben:
 `./taxtronik fibu disable` (Daten und Merker bleiben); zurück mit
 `./taxtronik fibu setup managed --no-start`, `fibu restore` und `deploy`.
+
+In seltenen Fällen verliert bash ein Signal: Läuft der Restore nach Strg-C
+weiter, Strg-C wiederholen; hilft das nicht, `kill -9` mit der PID aus der
+Datei `sperre`. Fehlt am Ende die Meldung zum geltenden Stand (`kill -9`,
+Stromausfall), `./taxtronik fibu status` aufrufen: Nennt es eine nicht
+abgeschlossene Wiederherstellung, den Restore wiederholen. Sonst gilt die
+Datenbank `fibu`; `./taxtronik compose --profile fibu up -d --no-deps fibu-api fibu-worker`
+startet die Dienste.
 
 **Erster Start.** `deploy`, `update` und `fibu setup managed` halten eine
 Datenbank ohne Schema nur dann für den ersten Start, wenn es weder den
@@ -684,7 +698,7 @@ Entwicklung möglich) bleiben die Siegel offen.
 | `--tsa-url entfaellt (E13)` (auch `--tsa-ca`, `--tsa-kette`)                                                    | Die Konsole stempelt mit der TSA aus ihren Einstellungen (Abschnitt 10); Option weglassen.                                                                                                                                                                                                                        |
 | `Registry-Compose verweigert: … verankert kein fibu-Release`                                                    | Der installierte Release gibt keine fibu-Images frei; Update auf einen Release mit fibu oder `fibu disable`.                                                                                                                                                                                                      |
 | `Registry-Compose verweigert: fibu-Images … weichen … ab`                                                       | `.env` oder Prozessumgebung nennt andere Digests als der signierte Stand; nicht von Hand ändern, deploy/update/rollback nutzen.                                                                                                                                                                                   |
-| `fibu-migrate fehlgeschlagen`                                                                                   | Logs (`compose --profile fibu logs fibu-migrate`); `fibu-api`/`fibu-worker` laufen auf dem bisherigen Stand weiter.                                                                                                                                                                                               |
+| `fibu-migrate fehlgeschlagen`                                                                                   | Logs (`compose --profile fibu logs fibu-migrate`); `fibu-api`/`fibu-worker` laufen auf dem bisherigen Stand weiter. Nach dem Tausch eines Restores gibt es ihn nicht mehr: Ursache beheben, Restore wiederholen.                                                                                                  |
 | `Eine fibu-Rotation (…) ist nicht abgeschlossen`                                                                | Denselben `rotate-…`-Befehl erneut ausführen.                                                                                                                                                                                                                                                                     |
 | `Ein anderer fibu-Vorgang laeuft (PID … seit …)`                                                                | Restore, deploy, Rotation oder Sicherung läuft noch (Abschnitt 7, „Ein Vorgang zur Zeit“). Ende abwarten und wiederholen.                                                                                                                                                                                         |
 | `Siegel mit den Schluessel-IDs … sind mit dem vorhandenen Ring nicht pruefbar` (restore)                        | Vor dem Tausch erkannt, die bisherige Datenbank ist unverändert. Ring desselben Zeitpunkts zurücklegen und den Restore wiederholen; ist er endgültig verloren: `--confirm-siegel-unpruefbar` (Abschnitt 7).                                                                                                       |
@@ -693,14 +707,15 @@ Entwicklung möglich) bleiben die Siegel offen.
 | doctor: `haengt im fibu-Backend- oder Ausgangsnetz`                                                             | app/worker wurden außerhalb der CLI mit falschem Netz gestartet; `./taxtronik fibu setup managed` erzeugt sie neu.                                                                                                                                                                                                |
 | doctor: `gleicht TCMS_SERVICE_TOKEN` / `gleicht TCMS_ACTOR_PRIVATE_KEY`                                         | Werte kopiert; `FIBU_SERVICE_TOKEN` bzw. das fibu-Schlüsselpaar leeren und `fibu setup` ausführen (bei `managed` danach rotieren).                                                                                                                                                                                |
 | `SHA-256 des Dumps stimmt nicht …` (restore)                                                                    | Dump beschädigt oder falsche Prüfsummendatei; anderen Dump wählen.                                                                                                                                                                                                                                                |
-| `pg_restore fehlgeschlagen. Die bisherige fibu-Datenbank ist unveraendert; …`                                   | Mit dem bisherigen Stand weiterarbeiten (Befehl in der Meldung) oder den Restore wiederholen, bei beschädigtem Dump mit einem anderen.                                                                                                                                                                            |
+| `pg_restore fehlgeschlagen.`, danach `Die bisherige fibu-Datenbank ist unveraendert. …`                         | Mit dem bisherigen Stand weiterarbeiten (Befehl in der Meldung) oder den Restore wiederholen, bei beschädigtem Dump mit einem anderen.                                                                                                                                                                            |
 | `fibu-Restore abgebrochen (SIG…). …`                                                                            | Strg-C, `kill` oder Verbindungsabbruch. Die Meldung nennt den geltenden Stand und den nächsten Befehl (Abschnitt 7, „Abbruch“).                                                                                                                                                                                   |
-| `Der bisherige fibu-Stand ist lesbar, liess sich aber nicht nach … sichern` (restore)                           | Ablage voll oder nicht beschreibbar; Datenbank unverändert, fibu gestoppt. Platz schaffen bzw. Rechte korrigieren und den Restore wiederholen.                                                                                                                                                                    |
+| `Der bisherige fibu-Stand liess sich nicht sichern …` (restore)                                                 | Datenbank unverändert, fibu gestoppt. Ursache aus der Ausgabe darüber beheben (Platz, Rechte, `fibu-db`) und den Restore wiederholen; bei einer beschädigten Datenbank `--confirm-ohne-sicherung` (Abschnitt 7, Schritt 2).                                                                                       |
+| `… wurde waehrend des Restores gestartet. Kein Tausch …` (restore)                                              | Jemand hat fibu von Hand gestartet; Datenbank mit allen Buchungen unverändert, fibu wieder gestoppt. Restore wiederholen.                                                                                                                                                                                         |
 | `Der Dump enthaelt keine fibu-Datenbank` (restore)                                                              | Falscher oder leerer Dump (z. B. eine Sicherung vor dem ersten Start); Datenbank unverändert, fibu gestoppt. Anderen Dump wählen; gab es nie Bücher: `./taxtronik deploy`.                                                                                                                                        |
-| `… Es gibt keinen gueltigen fibu-Stand …` (restore)                                                             | Vor dem Restore war die Datenbank leer, nicht lesbar oder fehlte. Restore mit einem anderen Dump wiederholen; bis dahin bleibt fibu gesperrt (Abschnitt 7, „Abbruch“).                                                                                                                                            |
+| `Es gibt keinen gueltigen fibu-Stand …` (restore)                                                               | Vor dem Restore war die Datenbank leer oder fehlte, oder ein früherer Restore brach nach dem Tausch ab. Restore mit einem anderen Dump wiederholen; bis dahin bleibt fibu gesperrt (Abschnitt 7, „Abbruch“).                                                                                                      |
 | `fibu-Wiederherstellung nicht abgeschlossen …`, Log: `…_DATEI: Datei ist leer`, doctor: `FEHLT FIBU_RESTORE`    | Ein Restore wurde unterbrochen. `./taxtronik fibu restore` wiederholen; Phase und Dump nennt `./taxtronik fibu status` (Abschnitt 7, „Abbruch“).                                                                                                                                                                  |
 | `Die fibu-Datenbank ist leer, aber es gab schon Daten …`                                                        | Kein erster Start, sondern Datenverlust (z. B. neues Volume): `./taxtronik fibu restore`. Bewusster Neubeginn: Abschnitt 7, „Erster Start“.                                                                                                                                                                       |
-| `Datenbank fibu fehlt oder ist nicht lesbar`, doctor: `FEHLT FIBU_DATENBANK`                                    | `./taxtronik fibu restore` mit dem letzten Dump; eine beschädigte Datenbank bleibt dabei als `fibu_ungesichert_…` erhalten.                                                                                                                                                                                       |
+| `Datenbank fibu fehlt oder ist nicht lesbar`, doctor: `FEHLT FIBU_DATENBANK`                                    | `./taxtronik fibu restore` mit dem letzten Dump; eine beschädigte Datenbank ersetzt er erst mit `--confirm-ohne-sicherung` und hebt sie als `fibu_ungesichert_…` auf (Abschnitt 7, Schritt 2).                                                                                                                    |
 | doctor: `WARN FIBU_DATENBANK_REST`                                                                              | Rest einer Wiederherstellung (`fibu_ungesichert_…`, `fibu_vor_restore_…`, `fibu_restore_neu`); prüfen und löschen (Abschnitt 7, „Aufgehobene Datenbanken“).                                                                                                                                                       |
 | `FIBU_ACTOR_KEY_ID ist ungueltig …`, `FIBU_ACTOR_PRIVATE_KEY fehlt, kid/oeffentliche Schluessel sind gesetzt …` | Zugangswerte widersprechen sich, z. B. nach einer Änderung von Hand. Korrigieren oder neu anlegen: `./taxtronik fibu disable`, dann `./taxtronik fibu setup managed` (Daten und Ring bleiben). Einen Abbruch während der ersten Anlage behebt `fibu setup managed` selbst.                                        |
 | `FIBU_ACTOR_KEY_ID fehlt …` bzw. `FIBU_ACTOR_PRIVATE_KEY fehlt …; bei FIBU_DEPLOYMENT=external …`               | deploy/update ersetzen den beim externen fibu hinterlegten Schlüssel nicht. Kennung zum öffentlichen Schlüssel aus der Meldung beim Betreiber erfragen und in die `.env` eintragen bzw. die Ablage aus der Sicherung zurücklegen. Sonst `./taxtronik fibu setup external` und den neuen Eintrag dort hinterlegen. |
