@@ -11,6 +11,7 @@ import { UserMenu } from '@/components/user-menu';
 import { readPortalLayoutData } from '@/server/settings/layout-data';
 import { readInstanzName } from '@/server/settings/instanz-name';
 import { InstanzNameProvider } from '@/components/instanz-name';
+import { ShownClientProvider } from '@/components/shown-client';
 import { isModuleRouteEnabled } from '@/server/settings/module-route-gate';
 import { brandPaletteStyle } from '@/lib/brand-palette';
 import { TenantLogo } from '@/components/tenant-logo';
@@ -150,7 +151,9 @@ export default async function PortalLayout({ children }: { children: ReactNode }
               />
             </div>
           </div>
-          <InstanzNameProvider name={instanzName}>{children}</InstanzNameProvider>
+          <InstanzNameProvider name={instanzName}>
+            <ShownClientProvider clientId={clientId}>{children}</ShownClientProvider>
+          </InstanzNameProvider>
         </main>
       </div>
     </AccessibleDisplayProvider>
