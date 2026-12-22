@@ -6,14 +6,16 @@
 # und S3-Upload. Regel: Ein Abbruch an jeder Stelle laesst den bisherigen
 # Stand unversehrt oder ist am Merker FIBU_RESTORE_STATE als unfertig
 # erkennbar; Strg-C, kill und Verbindungsabbruch beenden den Restore und
-# raeumen auf; eine beschaedigte oder fehlende Datenbank verhindert die
-# Wiederherstellung nicht, eine gesunde gilt nie als beschaedigt.
+# raeumen auf; waehrend eines Restores bucht niemand und laeuft kein zweiter
+# Vorgang. Nur eine fehlende oder leere Datenbank ersetzt er ohne Sicherung,
+# jede andere erst nach ausdruecklicher Bestaetigung.
 #
 # Server: ein WEGWERF-Server ueber PGHOST/PGPORT/PGUSER/PGPASSWORD (der Test
 # legt dort die Datenbanken fibu* und die Rollen fibu, fibu_owner, fibu_app an
 # und entfernt sie wieder; gibt es sie schon, bricht er ab) oder, ohne PGHOST,
 # ein eigener Cluster aus initdb/pg_ctl der Version 18.
-# Nicht Teil von `pnpm test:ops` (braucht den Server):
+# Nicht Teil von `pnpm test:ops` (braucht den Server); laeuft im CI-Job
+# `restore` gegen dessen PostgreSQL-Service. Von Hand:
 #   bash scripts/tests/fibu-restore-postgres.test.sh
 # =============================================================================
 set -euo pipefail
@@ -87,7 +89,11 @@ fi
 # (<Signal>:vor|nach:<Muster>) sendet das Signal dort einmal an die ganze
 # Prozessgruppe wie Strg-C im Terminal; das laufende Programm endet daraufhin
 # selbst mit Exit 1 wie die docker-CLI (bash wertet das ohne trap als
-# gewoehnlichen Fehler). VOLL=1: kein Platz fuer Dumps in Dateien.
+# gewoehnlichen Fehler); HUP und INT kommen im Aufraeumen ein zweites Mal.
+# HALT (<Muster>): wartet nach dieser Stelle, bis weiter() den Lauf freigibt.
+# VOLL=1: kein Platz fuer Dumps in Dateien. SERVER_WEG=1: ab pg_dump antwortet
+# der Server nicht mehr. VON_HAND=1: Waehrend pg_restore startet jemand
+# fibu-api (docker start) und bucht. MIGRATION_RC: Exit-Code von fibu-migrate.
 pg_docker_stub() {
   cat <<'STUB'
 LAUF_PID="$BASHPID"
@@ -103,18 +109,40 @@ unterbrechung() {
   [[ "$1" == "${stelle%%:*}" && "$2" == *"${stelle#*:}"* && ! -e "$CALLS.unterbrochen" ]] || return 1
   : >"$CALLS.unterbrochen"
   printf 'UNTERBRECHUNG %s\n' "$UNTERBRECHUNG" >>"$CALLS"
+  if [[ "$stelle" == "vor:CREATE DATABASE" ]]; then
+    # Das psql im Container laeuft weiter und legt die Datenbank etwas spaeter an.
+    setsid psql -X -q -U fibu -d postgres -c 'SELECT pg_sleep(1) /* fibu_restore_neu */' -c 'CREATE DATABASE fibu_restore_neu' </dev/null >/dev/null 2>&1 &
+    until [[ "$(sql postgres "SELECT count(*) FROM pg_stat_activity WHERE query LIKE 'SELECT pg_sleep(1) /*%'")" == 1 ]]; do sleep 0.05; done
+  fi
   bash -c 'trap "exit 1" HUP INT TERM; kill -s "$1" 0; sleep 10' _ "$signal"
   return 0
+}
+zweites_signal() {
+  [[ -e "$CALLS.unterbrochen" && "${UNTERBRECHUNG:-}" =~ ^(HUP|INT): && "$1" == *"DROP DATABASE IF EXISTS fibu_restore_neu"* ]] || return 0
+  printf 'ZWEITES SIGNAL\n' >>"$CALLS"
+  kill -s "${UNTERBRECHUNG%%:*}" 0
+}
+halt() {
+  [[ -n "${HALT:-}" && "$1" == *"$HALT"* && ! -e "$CALLS.halt" ]] || return 0
+  : >"$CALLS.halt"
+  local frist=$((SECONDS + 60))
+  until [[ -e "$CALLS.weiter" ]] || (( SECONDS > frist )); do sleep 0.1; done
 }
 docker() {
   local eingabe=/dev/null rc=0 text
   case "$1" in
-    inspect) case "$*" in *State.Running*) printf 'true' ;; *Health*) printf 'healthy' ;; esac; return 0 ;;
+    inspect)
+      case "$*" in
+        *State.Running*fibu-db) printf 'true' ;;
+        *State.Running*fibu-api) [[ ! -e "$CALLS.api-laeuft" ]] || printf 'true' ;;
+        *Health*) printf 'healthy' ;;
+      esac
+      return 0 ;;
     exec) ;;
     *)
       printf 'docker %s\n' "$*" >>"$CALLS"
       if unterbrechung vor "docker $*"; then return 1; fi
-      [[ "$1" != wait ]] || printf '0'
+      case "$*" in stop*fibu-api) rm -f -- "$CALLS.api-laeuft" ;; wait*) printf '%s' "${MIGRATION_RC:-0}" ;; esac
       return 0 ;;
   esac
   shift
@@ -129,13 +157,24 @@ docker() {
   # Passwoerter der Rollen stehen im SQL-Text: nur die Kommandozeile protokollieren.
   printf 'exec %s\n' "$*" >>"$CALLS"
   abbruch vor "$text"
+  zweites_signal "$text"
   if unterbrechung vor "$text"; then return 1; fi
+  if [[ "${SERVER_WEG:-}" == 1 && ( "$1" == pg_dump || -e "$CALLS.server-weg" ) ]]; then
+    : >"$CALLS.server-weg"
+    echo 'connection to server failed: No such file or directory' >&2
+    return 1
+  fi
   if [[ "${VOLL:-}" == 1 && "$1" == pg_dump && ! /dev/stdout -ef /dev/null ]]; then
     "$@" <"$eingabe" | head -c 512 || true
     echo 'write /dev/stdout: no space left on device' >&2
     return 1
   fi
   "$@" <"$eingabe" || rc=$?
+  halt "$text"
+  if [[ "${VON_HAND:-}" == 1 && "$text" == "pg_restore -U fibu"* ]]; then
+    : >"$CALLS.api-laeuft"
+    psql -X -q -U fibu -d fibu -c "INSERT INTO public.fibu_journal_entry VALUES (100001, 'Musterbuchung waehrend des Restores')" </dev/null
+  fi
   abbruch nach "$text"
   if unterbrechung nach "$text"; then return 1; fi
   return "$rc"
@@ -146,6 +185,7 @@ compose() {
     [[ ! -e "$FIBU_RESTORE_STATE" ]] || printf 'DIENST TROTZ MERKER %s\n' "$*" >>"$CALLS" ;;
   esac
   abbruch vor "compose $*"
+  halt "compose $*"
   if unterbrechung vor "compose $*"; then return 1; fi
   if unterbrechung nach "compose $*"; then return 1; fi
 }
@@ -166,7 +206,7 @@ INSERT INTO public._prisma_migrations VALUES ('20261216200000_basis');
 CREATE TABLE public.fibu_audit_seal (tenant_id int, client_id int, seal_sequence int, key_id text, created_at timestamptz DEFAULT now());
 CREATE TABLE public.fibu_audit_seal_timestamp (tenant_id int, client_id int, seal_sequence int);
 INSERT INTO public.fibu_audit_seal VALUES (1, 1, 1, '$kid');
-CREATE TABLE public.fibu_journal_entry (id int PRIMARY KEY, text text);
+CREATE TABLE public.fibu_journal_entry (id int PRIMARY KEY, text text) WITH (autovacuum_enabled = false);
 INSERT INTO public.fibu_journal_entry SELECT n, md5(n::text) || repeat(md5((n * 7)::text), 6) FROM generate_series(1, $zeilen) n;
 SQL
 }
@@ -220,6 +260,36 @@ restore() {
 }
 deploy() { cli 'load_env; start_fibu_for_deploy'; }
 
+# Vorgang im Hintergrund bis zu seinem Haltepunkt (HALT); danach weiter.
+bis_zum_halt() {
+  local frist=$((SECONDS + 60))
+  rm -f -- "$CALLS.halt" "$CALLS.weiter"
+  "$@" &
+  VORGANG=$!
+  until [[ -e "$CALLS.halt" ]]; do
+    (( SECONDS < frist )) && kill -0 "$VORGANG" 2>/dev/null || { cat "$OUT" >&2; test_fail "Haltepunkt nicht erreicht: $*"; }
+    sleep 0.1
+  done
+}
+weiter() { : >"$CALLS.weiter"; }
+
+assert_abgewiesen() {
+  local name="$1"
+  shift
+  if OUT="$T/zweiter.out" CALLS="$T/zweiter.calls" "$@"; then cat "$T/zweiter.out" >&2; test_fail "$name: zweiter Vorgang lief neben dem ersten"; fi
+  assert_contains "$T/zweiter.out" "Ein anderer fibu-Vorgang laeuft"
+  if grep -Eq 'pg_|DROP|RENAME|docker stop|fibu-(migrate|api|worker)' "$T/zweiter.calls" 2>/dev/null; then
+    cat "$T/zweiter.calls" >&2; test_fail "$name: Seitenwirkung vor der Ablehnung"
+  fi
+}
+
+# Datenbank unveraendert, kein Merker, kein Rest. $2: Buchungen.
+assert_unversehrt() {
+  [[ "$(buchungen)" == "$2" && "$(datenbanken)" == "fibu" && ! -e "$RESTORE_STATE" ]] || \
+    { cat "$OUT" >&2; test_fail "$1: bisheriger Stand nicht unversehrt ($(buchungen) Buchungen, $(datenbanken))"; }
+  assert_contains "$OUT" "Die bisherige fibu-Datenbank ist unveraendert"
+}
+
 # Restore in eigener Prozessgruppe, unterbrochen mit <signal> an <stelle>.
 # Setzt RC und verlangt, dass danach nur noch aufgeraeumt wird.
 unterbrochener_restore() {
@@ -240,6 +310,10 @@ unterbrochener_restore() {
   [[ "$RC" == "$code" ]] || { cat "$OUT" >&2; test_fail "$signal, $stelle: Exit $RC statt $code"; }
   assert_contains "$OUT" "fibu-Restore abgebrochen (SIG$signal)"
   assert_not_contains "$CALLS" "DIENST TROTZ MERKER"
+  case "$signal/$stelle" in
+    HUP/*"CREATE DATABASE"|HUP/*"pg_restore -U fibu"|HUP/*RENAME|INT/*"CREATE DATABASE"|INT/*"pg_restore -U fibu"|INT/*RENAME)
+      assert_contains "$CALLS" "ZWEITES SIGNAL" ;;
+  esac
 }
 
 assert_deploy_und_sicherung_gesperrt() {
@@ -249,6 +323,26 @@ assert_deploy_und_sicherung_gesperrt() {
   assert_not_contains "$CALLS" "fibu-api"
   if cli 'cmd_fibu_backup --zeitplan'; then cat "$OUT" >&2; test_fail "$1: Zeitplan-Sicherung meldete Erfolg"; fi
   assert_not_contains "$CALLS" "upload"
+}
+
+# Haelt pg_dump an einer Sperre auf fibu_journal_entry fest und fuehrt dann auf
+# dem Server $1 aus ($pid: Sitzung von pg_dump, $PPID: die eigene). kill -9
+# beendet alle Sitzungen, der Server laeuft neu an.
+server_stoeren() {
+  psql -X -q -U fibu -d fibu >/dev/null 2>&1 <<SQL
+BEGIN;
+LOCK TABLE public.fibu_journal_entry;
+DO \$\$ BEGIN
+  WHILE NOT EXISTS (SELECT 1 FROM pg_stat_activity WHERE application_name = 'pg_dump' AND wait_event_type = 'Lock') LOOP
+    PERFORM pg_sleep(0.05); PERFORM pg_stat_clear_snapshot();
+  END LOOP;
+END \$\$;
+COPY (SELECT pid FROM pg_stat_activity WHERE application_name = 'pg_dump') TO PROGRAM 'read pid; $1';
+SELECT pg_sleep(60);
+SQL
+}
+stoerer_abwarten() {
+  until [[ "$(sql fibu "SELECT count(*) FROM pg_locks WHERE relation = 'public.fibu_journal_entry'::regclass AND mode = 'AccessExclusiveLock'")" == "1" ]]; do sleep 0.1; done
 }
 
 # ---------------------------------------------------------------------------
@@ -377,21 +471,29 @@ test_pg_deliberate_new_start_after_a_failed_restore() {
   pass "FP-L1-N02: a deliberate new start works after removing stamp, dumps and the restore marker as documented"
 }
 
-# FP-G2-N02: Eine beschaedigte Seite laesst pg_dump scheitern; der Restore
-# laeuft trotzdem und hebt die beschaedigte Datenbank auf.
+# FP-G2-N02: Eine beschaedigte Seite laesst pg_dump scheitern. Mit
+# ausdruecklicher Bestaetigung laeuft der Restore trotzdem und hebt die
+# beschaedigte Datenbank auf.
 test_pg_damaged_database_does_not_prevent_the_restore() {
   local datei rest
   testumgebung beschaedigt
   bestand_anlegen fibu_vorlage 2000 "$AKTIV"
   # Seite 5 auf der Platte ueberschreiben, dann als Dateien kopieren: Die
   # Kopie hat keine Seiten im Puffer, der Schaden wird beim Lesen sichtbar.
+  # Autovacuum ist fuer die Tabelle aus: Es aenderte die Seite im Puffer, der
+  # naechste Checkpoint schriebe sie heil zurueck, und count(*) laese danach
+  # nur noch den Index.
   sql fibu_vorlage 'CHECKPOINT'
   datei="$(sql fibu_vorlage "SELECT pg_relation_filepath('public.fibu_journal_entry')")"
   sql postgres "COPY (SELECT 1) TO PROGRAM 'cat >/dev/null; dd if=/dev/urandom of=$datei bs=8192 seek=5 count=1 conv=notrunc 2>/dev/null'"
   sql postgres 'CREATE DATABASE fibu OWNER fibu TEMPLATE fibu_vorlage STRATEGY file_copy'
   sql postgres 'DROP DATABASE fibu_vorlage'
   [[ "$(buchungen)" == "keine" ]] || test_fail "Testaufbau: Tabelle ist trotz Schaden lesbar"
-  restore "$GUT" || { cat "$OUT" >&2; test_fail "beschaedigte Datenbank verhindert den Restore"; }
+  if restore "$GUT"; then cat "$OUT" >&2; test_fail "Datenbank ohne Sicherung und ohne Bestaetigung ersetzt"; fi
+  assert_unversehrt "ohne Bestaetigung" keine
+  assert_contains "$OUT" "--confirm-ohne-sicherung BISHERIGER_STAND_UNGESICHERT"
+  if restore "$GUT" --confirm-ohne-sicherung ja; then test_fail "falsches Bestaetigungswort angenommen"; fi
+  restore "$GUT" --confirm-ohne-sicherung BISHERIGER_STAND_UNGESICHERT || { cat "$OUT" >&2; test_fail "beschaedigte Datenbank verhindert den Restore"; }
   [[ "$(buchungen)" == "2000" ]] || test_fail "$(buchungen) statt 2000 Buchungen"
   [[ ! -e "$RESTORE_STATE" ]] || test_fail "Merker nach gelungenem Restore"
   rest="$(datenbanken)"
@@ -400,7 +502,131 @@ test_pg_damaged_database_does_not_prevent_the_restore() {
   [[ "$(sql "${BASH_REMATCH[1]}" "SELECT to_regclass('public.fibu_journal_entry') IS NOT NULL")" == "t" ]] || test_fail "aufgehobene Datenbank ist leer"
   cli '_DOCTOR_ERRS=0; _DOCTOR_WARNS=0; load_env; _doctor_fibu'
   grep -Eq "WARN +FIBU_DATENBANK_REST .*fibu_ungesichert_" "$OUT" || { cat "$OUT" >&2; test_fail "doctor nennt die aufgehobene Datenbank nicht"; }
-  pass "FP-G2-N02: a damaged fibu database no longer blocks the restore and is kept under another name"
+  pass "FP-G2-N02: a damaged fibu database no longer blocks a confirmed restore and is kept under another name"
+}
+
+# FP-G2-N02: Ob eine gescheiterte Vorabsicherung an einem Schaden liegt, stellt
+# die CLI nicht fest. Neustart des Servers waehrend pg_dump, verweigerter
+# Zugriff und ein Server, der nicht antwortet, sahen wie ein Schaden aus; der
+# Restore ersetzte die gesunde Datenbank und meldete Erfolg.
+test_pg_failed_backup_never_replaces_the_previous_database() {
+  local fall stoerer rc
+  for fall in neustart kein-zugriff server-weg; do
+    testumgebung "sicherung-$fall"
+    bestand_anlegen fibu 6 "$AKTIV"
+    stoerer=""; rc=0
+    case "$fall" in
+      neustart)
+        ( while :; do server_stoeren 'kill -9 $pid' || sleep 0.2; done ) &
+        stoerer=$!
+        stoerer_abwarten ;;
+      kein-zugriff) sql postgres 'ALTER DATABASE fibu ALLOW_CONNECTIONS false' ;;
+      server-weg) export SERVER_WEG=1 ;;
+    esac
+    restore "$GUT" || rc=$?
+    unset SERVER_WEG
+    if [[ -n "$stoerer" ]]; then
+      kill "$stoerer"; wait "$stoerer" 2>/dev/null || true
+      until sql postgres "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query LIKE '%pg_sleep%' AND pid <> pg_backend_pid()" >/dev/null 2>&1; do sleep 0.2; done
+      assert_contains "$OUT" "server closed the connection unexpectedly"
+    fi
+    [[ "$rc" == 1 ]] || { cat "$OUT" >&2; test_fail "$fall: Restore ohne Sicherung des bisherigen Stands (Exit $rc, $(datenbanken))"; }
+    if [[ "$fall" == kein-zugriff ]]; then
+      # Auch mit Bestaetigung bleibt die Datenbank der gueltige Stand, wenn der Dump nichts taugt.
+      if restore "$KAPUTT" --confirm-ohne-sicherung BISHERIGER_STAND_UNGESICHERT; then test_fail "abgeschnittener Dump eingespielt"; fi
+      assert_not_contains "$OUT" "keinen gueltigen fibu-Stand"
+      sql postgres 'ALTER DATABASE fibu ALLOW_CONNECTIONS true'
+    fi
+    assert_unversehrt "$fall" 6
+    restore "$GUT" || { cat "$OUT" >&2; test_fail "$fall: Wiederholung scheitert"; }
+    [[ "$(buchungen)" == "2000" && "$(datenbanken)" == "fibu" ]] || test_fail "$fall: Wiederholung unvollstaendig"
+  done
+  pass "FP-G2-N02: a server restart, a refused connection or a silent server during the backup never replaces the previous database"
+}
+
+# FP-G2-N02: Laesst der Schaden den Server beim Lesen abstuerzen, laeuft er nach
+# der gescheiterten Sicherung erst wieder an. Der bestaetigte Restore griff
+# sofort zu und scheiterte bei jedem Versuch. Die angehaltene Sitzung beendet
+# der Server erst nach 5 Sekunden; so lange nimmt er keine Verbindung an.
+test_pg_confirmed_restore_waits_until_a_crashed_server_is_back() {
+  local stoerer
+  testumgebung absturz
+  bestand_anlegen fibu 6 "$AKTIV"
+  server_stoeren 'kill -STOP $PPID; kill -9 $pid' &
+  stoerer=$!
+  stoerer_abwarten
+  restore "$GUT" --confirm-ohne-sicherung BISHERIGER_STAND_UNGESICHERT || { cat "$OUT" >&2; test_fail "Restore scheitert am Wiederanlauf des Servers"; }
+  wait "$stoerer" 2>/dev/null || true
+  assert_contains "$OUT" "server closed the connection unexpectedly"
+  [[ "$(buchungen)" == "2000" && ! -e "$RESTORE_STATE" ]] || test_fail "Restore unvollstaendig: $(buchungen) Buchungen"
+  [[ "$(datenbanken)" =~ ^fibu\ fibu_ungesichert_[0-9]{8}t[0-9]{6}$ ]] || test_fail "ungesicherte Datenbank nicht aufgehoben: $(datenbanken)"
+  pass "FP-G2-N02: a confirmed restore waits until a server that crashed while reading the damaged database is back"
+}
+
+# FP-G2-N02: Der Server antwortet, die Datenbank fibu nimmt aber keine
+# Verbindung an (volle Platte des Servers, Verbindungsgrenze, gesperrt). Das
+# belegt keinen Schaden: deploy, Sicherung und doctor rieten trotzdem zum
+# Restore, der die gesunde Datenbank ersetzt haette.
+test_pg_refused_connection_is_not_a_damaged_database() {
+  local fall
+  testumgebung kein-zugriff
+  bestand_anlegen fibu 6 "$AKTIV"
+  sql postgres 'ALTER DATABASE fibu ALLOW_CONNECTIONS false'
+  for fall in 'load_env; start_fibu_for_deploy' 'cmd_fibu_backup --zeitplan' \
+    '_DOCTOR_ERRS=0; _DOCTOR_WARNS=0; load_env; _doctor_fibu; (( _DOCTOR_ERRS == 0 ))'; do
+    : >"$CALLS"
+    if cli "$fall"; then cat "$OUT" >&2; test_fail "$fall: Erfolg ohne Zugriff auf die Datenbank"; fi
+    assert_contains "$OUT" "not currently accepting connections"
+    assert_contains "$OUT" "belegt keinen Schaden"
+    assert_not_contains "$OUT" "taxtronik fibu restore"
+    assert_not_contains "$CALLS" "fibu-migrate"
+  done
+  [[ ! -e "$RESTORE_STATE" && ! -e "$BACKUP_STAMP" ]] || test_fail "Merker oder Stempel ohne Zugriff auf die Datenbank"
+  sql postgres 'ALTER DATABASE fibu ALLOW_CONNECTIONS true'
+  deploy || { cat "$OUT" >&2; test_fail "deploy nach Behebung der Ursache scheitert"; }
+  # Dasselbe an der neuen Datenbank ist kein Fehler des Dumps.
+  if cli "einspielen_echt() $(declare -f fibu_restore_einspielen | tail -n +2)
+      fibu_restore_einspielen() { einspielen_echt \"\$@\"; fibu_db_query 'ALTER DATABASE fibu_restore_neu ALLOW_CONNECTIONS false' postgres; }
+      cmd_fibu_restore --file '$GUT' --confirm-overwrite RESTORE_FIBU_DATABASE"; then
+    test_fail "Tausch ohne Pruefung der neuen Datenbank"
+  fi
+  assert_contains "$OUT" "not currently accepting connections"
+  assert_not_contains "$OUT" "enthaelt keine fibu-Datenbank"
+  assert_unversehrt "neue Datenbank nicht abfragbar" 6
+  pass "FP-G2-N02: a fibu database that refuses connections is never reported as damaged, and nothing suggests replacing it"
+}
+
+# FP-G2-N02: Auch ein Ende durch set -e (hier: volle Platte hinter stdout, ein
+# unerwartet scheiternder Befehl) raeumt auf und nennt den geltenden Stand. bash
+# verwirft lokale Variablen, bevor der EXIT-Trap laeuft.
+test_pg_end_by_errexit_cleans_up_and_names_the_state() {
+  local fall davor rc
+  for fall in ausgabe einspielen tausch; do
+    testumgebung "errexit-$fall"
+    bestand_anlegen fibu 6 "$AKTIV"
+    davor=""
+    case "$fall" in
+      ausgabe) davor='fibu_restore_dienste_stoppen() { exec >/dev/full; };' ;;
+      einspielen) davor="echt() $(declare -f fibu_restore_einspielen | tail -n +2)"$'\n''fibu_restore_einspielen() { echt "$@"; false; };' ;;
+      tausch) davor="echt() $(declare -f fibu_restore_tauschen | tail -n +2)"$'\n''fibu_restore_tauschen() { echt "$@"; exec >/dev/full; };' ;;
+    esac
+    # Im Hintergrund: In einer Bedingung waere set -e unwirksam. Vor dem Trap
+    # nimmt bash auch die Umleitung in cli zurueck, daher eine zweite nach OUT.
+    rc=0
+    cli "$davor cmd_fibu_restore --file '$GUT' --confirm-overwrite RESTORE_FIBU_DATABASE" 2>>"$OUT" &
+    wait "$!" || rc=$?
+    [[ "$rc" != 0 ]] || { cat "$OUT" >&2; test_fail "$fall: Restore meldete Erfolg"; }
+    assert_not_contains "$OUT" "unbound variable"
+    if [[ "$fall" == tausch ]]; then
+      assert_contains "$OUT" "eingesetzt, aber nicht geprueft; fibu bleibt gesperrt (Merker $RESTORE_STATE)"
+      assert_deploy_und_sicherung_gesperrt "$fall"
+    else
+      assert_unversehrt "$fall" 6
+    fi
+    restore "$GUT" || { cat "$OUT" >&2; test_fail "$fall: Wiederholung scheitert"; }
+    [[ "$(buchungen)" == "2000" && "$(datenbanken)" == "fibu" && ! -e "$RESTORE_STATE" ]] || test_fail "$fall: Wiederholung unvollstaendig"
+  done
+  pass "FP-G2-N02: a restore ended by errexit cleans up and names the valid state like every other end"
 }
 
 # FP-G2-N02: Scheitert nur die Ablage der Vorabsicherung (kein Platz, keine
@@ -443,7 +669,8 @@ test_pg_missing_database_does_not_prevent_the_restore() {
   testumgebung ungueltig
   bestand_anlegen fibu 6 "$AKTIV"
   sql postgres "UPDATE pg_database SET datconnlimit = -2 WHERE datname = 'fibu'"
-  restore "$GUT" || { cat "$OUT" >&2; test_fail "Rest eines unterbrochenen DROP DATABASE verhindert den Restore"; }
+  if restore "$GUT"; then cat "$OUT" >&2; test_fail "ungueltige Datenbank ohne Bestaetigung ersetzt"; fi
+  restore "$GUT" --confirm-ohne-sicherung BISHERIGER_STAND_UNGESICHERT || { cat "$OUT" >&2; test_fail "Rest eines unterbrochenen DROP DATABASE verhindert den Restore"; }
   [[ "$(buchungen)" == "2000" && ! -e "$RESTORE_STATE" ]] || test_fail "Restore ueber eine ungueltige Datenbank unvollstaendig"
   pass "FP-G2-N02: a missing or half-dropped fibu database no longer blocks the restore"
 }
@@ -462,6 +689,62 @@ test_pg_open_template_session_does_not_break_the_restore() {
   wait "$sitzung" 2>/dev/null || true
   [[ "$rc" == "0" && "$(buchungen)" == "2000" ]] || { cat "$OUT" >&2; test_fail "Restore bei offener Sitzung auf template1: rc $rc, $(buchungen) Buchungen"; }
   pass "FP-G2-N02: an open session on template1 cannot leave the installation without a fibu database"
+}
+
+# Zwei Restores teilten sich fibu_restore_neu: Der zweite loeschte und tauschte
+# die Datenbank, die der erste gerade pruefte. Ein deploy startete fibu-api
+# zwischen Sicherung und Tausch; dessen Buchungen gingen verloren.
+test_pg_only_one_operation_at_a_time() {
+  local zeitplan
+  testumgebung gleichzeitig
+  bestand_anlegen fibu 6 "$AKTIV"
+  HALT='pg_restore -U fibu' bis_zum_halt restore "$GUT"
+  assert_abgewiesen "zweiter Restore" restore "$GUT"
+  assert_abgewiesen "deploy" cli 'load_env; configure_fibu_for_env; start_fibu_for_deploy'
+  # Die Sicherung wartet, statt den Lauf der Nacht ausfallen zu lassen.
+  OUT="$T/zeitplan.out" CALLS="$T/zeitplan.calls" cli 'cmd_fibu_backup --zeitplan' &
+  zeitplan=$!
+  until grep -Fq "warte hoechstens 30 min" "$T/zeitplan.out" 2>/dev/null; do sleep 0.1; done
+  weiter
+  wait "$VORGANG" || { cat "$OUT" >&2; test_fail "Restore neben abgewiesenen Vorgaengen scheitert"; }
+  wait "$zeitplan" || { cat "$T/zeitplan.out" >&2; test_fail "wartende Sicherung scheitert"; }
+  [[ "$(buchungen)" == "2000" && "$(datenbanken)" == "fibu" && ! -e "$RESTORE_STATE" ]] || test_fail "Restore unvollstaendig: $(buchungen) Buchungen, $(datenbanken)"
+  assert_contains "$T/zeitplan.calls" "upload"
+  # Umgekehrt: deploy laeuft und hat noch nicht gesichert.
+  HALT='fibu-db' bis_zum_halt cli 'load_env; configure_fibu_for_env; start_fibu_for_deploy'
+  assert_abgewiesen "Restore waehrend deploy" restore "$GUT"
+  weiter
+  wait "$VORGANG" || { cat "$OUT" >&2; test_fail "deploy neben abgewiesenem Restore scheitert"; }
+  pass "a second restore or a deploy never runs during a restore, a scheduled backup waits for it"
+}
+
+# Ein Start von Hand kennt die Sperre nicht.
+test_pg_service_started_by_hand_stops_the_restore() {
+  testumgebung von-hand
+  bestand_anlegen fibu 6 "$AKTIV"
+  if VON_HAND=1 restore "$GUT"; then cat "$OUT" >&2; test_fail "Tausch trotz laufender fibu-api: $(buchungen) Buchungen, die neue ist verloren"; fi
+  assert_unversehrt "fibu-api von Hand gestartet" 7
+  [[ ! -e "$CALLS.api-laeuft" ]] || test_fail "fibu-api laeuft nach dem Abbruch weiter"
+  pass "a service started by hand during the restore stops it before the swap, no booking is lost"
+}
+
+# Nach dem Tausch gibt es keinen bisherigen Stand, auf dem fibu weiterliefe;
+# doctor nennt den Restore, nicht `fibu setup`, als Weg.
+test_pg_failed_migration_after_the_swap_names_the_restore() {
+  testumgebung migration
+  bestand_anlegen fibu 6 "$AKTIV"
+  if MIGRATION_RC=1 deploy; then test_fail "deploy trotz gescheiterter Migration"; fi
+  assert_contains "$OUT" "bleiben auf dem bisherigen Stand"
+  if MIGRATION_RC=1 restore "$GUT"; then test_fail "Restore trotz gescheiterter Migration"; fi
+  assert_contains "$OUT" "fibu-migrate fehlgeschlagen (Exit 1)"
+  assert_contains "$OUT" "eingesetzt, aber nicht geprueft; fibu bleibt gesperrt (Merker $RESTORE_STATE)"
+  assert_not_contains "$OUT" "bisherigen Stand"
+  assert_deploy_und_sicherung_gesperrt "nach gescheiterter Migration"
+  cli '_DOCTOR_ERRS=0; _DOCTOR_WARNS=0; load_env; _doctor_fibu'
+  grep -Eq 'FEHLT +FIBU_RESTORE' "$OUT" || { cat "$OUT" >&2; test_fail "doctor meldet den offenen Restore nicht"; }
+  assert_not_contains "$OUT" "ist veraltet"
+  restore "$GUT" || { cat "$OUT" >&2; test_fail "Wiederholung scheitert"; }
+  pass "a failed migration after the swap and doctor point to the restore marker, not to the previous state"
 }
 
 # FP-L1-N02/FP-G2-N02: harter Abbruch an jeder Stelle, je einmal ueber einem
@@ -531,6 +814,7 @@ test_pg_signal_ends_the_restore_at_every_step() {
         [[ "$stand" == "2000" && -e "$RESTORE_STATE" ]] || test_fail "$fall: getauscht, aber Stand $stand ohne Merker"
         assert_deploy_und_sicherung_gesperrt "$fall" ;;
       bestand/*)
+        [[ "$stelle" != "vor:CREATE DATABASE" ]] || sleep 1.5
         [[ "$stand" == "6" && "$(datenbanken)" == "fibu" && ! -e "$RESTORE_STATE" ]] || \
           { cat "$OUT" >&2; test_fail "$fall: bisheriger Stand nicht unversehrt: $stand Buchungen, $(datenbanken)"; }
         assert_contains "$OUT" "Die bisherige fibu-Datenbank ist unveraendert"
@@ -596,9 +880,16 @@ run_test test_pg_first_start_needs_the_absence_of_stamp_and_dumps
 run_test test_pg_empty_old_backup_does_not_block_the_first_start
 run_test test_pg_deliberate_new_start_after_a_failed_restore
 run_test test_pg_damaged_database_does_not_prevent_the_restore
+run_test test_pg_failed_backup_never_replaces_the_previous_database
+run_test test_pg_confirmed_restore_waits_until_a_crashed_server_is_back
+run_test test_pg_refused_connection_is_not_a_damaged_database
+run_test test_pg_end_by_errexit_cleans_up_and_names_the_state
 run_test test_pg_unusable_backup_store_does_not_replace_a_healthy_database
 run_test test_pg_missing_database_does_not_prevent_the_restore
 run_test test_pg_open_template_session_does_not_break_the_restore
+run_test test_pg_only_one_operation_at_a_time
+run_test test_pg_service_started_by_hand_stops_the_restore
+run_test test_pg_failed_migration_after_the_swap_names_the_restore
 run_test test_pg_abort_at_every_step_is_safe_or_marked
 run_test test_pg_signal_ends_the_restore_at_every_step
 run_test test_pg_hangup_after_the_api_start_keeps_new_bookings
@@ -607,6 +898,12 @@ run_test test_pg_unusable_dump_is_rejected_before_the_swap
 if (( TESTS_FAILED > 0 )); then
   printf '\n%s fibu-restore-postgres tests failed, %s passed:\n' "$TESTS_FAILED" "$TESTS_RUN" >&2
   printf '  not ok - %s\n' "${FAILED_TESTS[@]}" >&2
+  exit 1
+fi
+# Kein Test entfaellt still: Jede Funktion test_pg_* muss bestanden haben.
+TESTS_DEFINIERT="$(compgen -A function test_pg_ | wc -l)"
+if (( TESTS_RUN != TESTS_DEFINIERT )); then
+  printf '\nnur %s von %s fibu-restore-postgres tests ausgefuehrt.\n' "$TESTS_RUN" "$TESTS_DEFINIERT" >&2
   exit 1
 fi
 printf '\n%s fibu-restore-postgres tests passed.\n' "$TESTS_RUN"

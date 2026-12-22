@@ -61,10 +61,19 @@ implementation:
     Merker Start, Migration, Rotation und Sicherung von fibu. Eine leere Datenbank gilt
     nur dann als erster Start, wenn weder Sicherungsstempel noch Dump
     vorhanden ist (nachweislich leere Dumps zählen nicht); es entstehen keine
-    neuen Bücher neben gesicherten. Signale beenden die Wiederherstellung an
-    jeder Stelle; eine lesbare Datenbank wird nie ohne Sicherung ersetzt, und
+    neuen Bücher neben gesicherten. Wiederherstellung, deploy, Rotation und
+    Sicherung laufen nie gleichzeitig. Signale beenden die Wiederherstellung an
+    jeder Stelle; Bücher, die sich nicht sichern lassen, ersetzt sie nur nach
+    ausdrücklicher Bestätigung und hebt sie auf, und
     fibu-api startet erst, wenn der neue Stand geprüft und der Merker entfernt
-    ist.
+    ist. Das Full-Backup der Konsole lehnt bei offenem Merker ab, bevor es
+    Dienste anhält, und enthält den Sicherungsstempel, damit auch ein neuer Host
+    keine leeren Bücher beginnt. Ein Stempel, der nachweislich nur eine leere
+    Datenbank belegt, bleibt draußen. Verweigert die Datenbank fibu nur die
+    Verbindung, gilt sie nicht als beschädigt. Mit dem Merker verlieren die
+    fibu-Dienste ihre Datenbankverbindung sofort. Die tägliche Sicherung
+    (FP-L1-N10) entsteht lokal auch ohne Object Store, meldet dann einen Fehler
+    und lässt immer die eingestellte Zahl brauchbarer Dumps stehen.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidungen 1, 2 und 6
@@ -375,24 +384,48 @@ Technische Absicherung im Betrieb, keine neue fachliche Aussage. Befunde:
 
 - **Tausch erst nach der Prüfung.** `./taxtronik fibu restore` spielt in eine neue Datenbank ein,
   prüft dort Tabellen und Schlüssel-IDs der Siegel gegen den Ring und benennt beide Datenbanken in
-  einer Transaktion um. Eine beschädigte Datenbank hindert den Restore nicht und bleibt unter
-  anderem Namen erhalten. Beschädigt heißt nachweislich nicht lesbar: Scheitert nur die Ablage der
-  Sicherung (voll, Rechte) oder kommt ein Signal (Strg-C, Verbindungsabbruch), endet der Restore mit
-  dem bisherigen Stand.
+  einer Transaktion um.
+- **Kein Ersatz ohne Sicherung.** Scheitert die Sicherung der bisherigen Datenbank, endet der Restore
+  mit dem bisherigen Stand. Ob ein Schaden, ein Neustart des Servers, ein verweigerter Zugriff oder
+  die Ablage die Ursache ist, entscheidet nicht die CLI: Erst mit `--confirm-ohne-sicherung` setzt sie
+  die Datenbank unter anderem Namen beiseite. Nur eine fehlende oder leere ersetzt sie ohne Rückfrage.
+- **Ein Vorgang zur Zeit.** Restore, deploy, update, Rollback, Einrichtung, Rotation und Sicherung
+  schließen einander von Anfang bis Ende aus, damit keine Buchung zwischen Sicherung und Tausch
+  verlorengeht. Startet jemand `fibu-api` oder `fibu-worker` von Hand, endet der Restore vor dem Tausch.
+  Eine Sicherung, die auf die Sperre wartet, liest danach die Konfiguration neu: Es gelten
+  Aufbewahrungszahl und Ablage zu diesem Zeitpunkt, ein inzwischen abgeschaltetes fibu bleibt in Ruhe.
 - **Kein stiller Halbzustand.** Gibt es keinen gültigen Stand, sperrt der Merker `restore-offen` in
   der Ablage deploy, update, Rollback, Rotation und Sicherung, und die fibu-Dienste erhalten keine
-  Datenbankverbindung; doctor meldet `FEHLT`. `fibu-api` startet erst nach dem Entfernen des Merkers;
-  ein verlangter zweiter Restore verwirft deshalb keine Buchungen.
+  Datenbankverbindung, auch nicht über Dateien aus dem abgebrochenen Lauf; doctor meldet `FEHLT`.
+  Jedes Ende, das die CLI noch bemerkt, nennt den geltenden Stand. `fibu-api` startet erst nach dem
+  Entfernen des Merkers; ein verlangter zweiter Restore verwirft deshalb keine Buchungen.
 - **Keine leeren Bücher.** Eine Datenbank ohne Schema gilt nur ohne Sicherungsstempel und ohne Dump
   in den Ablagen der CLI als erster Start und wird nie als Sicherung abgelegt. Lesbare Dumps ohne
   jede Tabelle und ein Stempel, der einen solchen nennt, sind kein Beleg für frühere Bücher.
 - **Neuer Host.** Ohne Last-Good-Stand löst der Restore den signierten Release-Vertrag selbst auf;
-  `deploy` und Restore sperren sich nicht gegenseitig.
+  `deploy` und Restore sperren sich nicht gegenseitig. Das Full-Backup enthält den
+  Sicherungsstempel; nach dem Zurücklegen hält `deploy` an der leeren Datenbank an, auch wenn noch
+  kein Dump in der Ablage liegt. Der Stempel fehlt im Archiv nur, wenn die laufende Datenbank kein
+  Schema hat und er einen Dump ohne jede Tabelle nennt, der auf dem Quellhost liegt: Der neue Host
+  verlangte sonst einen Restore ohne Dump. In jedem Zweifel bleibt er im Archiv. Nach dem `rollback`
+  gehört ein zweites `deploy` zur Reihenfolge: Erst dieses plant die tägliche Sicherung und startet
+  ein verwaltetes Signal.
+- **Full-Backup.** `./taxtronik backup-full` lehnt bei offenem Merker ab, bevor es Konsole und fibu
+  anhält; ohne fibu (`fibu disable`) läuft es weiter.
+- **Kein Zugriff ist kein Schaden.** Antwortet der Server, die Datenbank fibu aber nicht (voller
+  Datenträger, Verbindungsgrenze, gesperrt), brechen deploy, Sicherung und doctor mit der Meldung des
+  Servers ab und raten nicht zur Wiederherstellung.
+- **Sicherung ohne Object Store.** `fibu backup` und der Zeitplan legen den Dump zuerst lokal ab und
+  enden ohne Upload mit Fehler und ohne Stempel. Die Rotation schafft vor dem Dump Platz; die
+  `FIBU_BACKUP_KEEP` neuesten Dumps mit Prüfsumme und der des laufenden Laufs bleiben (FP-L1-N10).
 - **Ohne Ring des Sicherungszeitpunkts** verlangt der Restore die Bestätigung
   `--confirm-siegel-unpruefbar`; die betroffenen Siegel bleiben unprüfbar und gemeldet.
 - **Nachweise.** `fibu-restore-postgres.test.sh` (echtes PostgreSQL 18, harter Abbruch und Signale
-  an jeder Stelle, volle Ablage, leere Altsicherung), `ops-fibu.test.sh` (neuer Host mit signiertem
-  Release-Vertrag).
+  an jeder Stelle, Absturz des Servers, verweigerte Verbindung, volle Ablage, leere Altsicherung; im
+  CI-Job `restore`), `ops-fibu.test.sh` (neuer Host mit signiertem Release-Vertrag, Stempel im
+  Full-Backup, Full-Backup bei offenem Merker, Entzug der Verbindung, Rotation, Sicherung ohne Object
+  Store, Ablauf der beiden Disaster-Recovery-Anleitungen), `fibu-compose.test.mjs` (CI-Schritt,
+  Disaster-Recovery-Anleitung).
 
 ## Fachliche Prüffragen
 

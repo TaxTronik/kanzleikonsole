@@ -24,8 +24,8 @@ ausfällt? Dieses Runbook beschreibt den Wiederherstellungs-Pfad.
 | Audit-Archive (gerollt)     | SeaweedFS `gobd/tenants/.../audit-archive/...ndjson`             | Object-Lock COMPLIANCE 10 J.                                                                                         | bleibt erhalten — `verify:chain` rekonstruiert Chain   |
 | Tagesversiegelungen         | Postgres `audit_seal`                                            | im pg_dump enthalten                                                                                                 | mit pg_restore zurück                                  |
 | Tax-CMS (verwaltet)         | eigene Datenbank `tcms` im Container `tcms-db`                   | `backup`, `update`, `tcms backup`: Custom-Dump lokal + Bucket `backups` (`tcmsdump/…`); im `backup-full` quiesziert  | `./taxtronik tcms restore` (Abschnitt 3.7)             |
-| fibu (verwaltet)            | eigene Datenbank `fibu` im Container `fibu-db` (mit Prüfkette)   | `backup`, `update`, `fibu backup`, täglich per Host-Cron: Dump lokal + Bucket (`fibudump/…`); im `backup-full`       | `./taxtronik fibu restore` (Abschnitt 3.8)             |
-| fibu-Ablage (Ring, Secrets) | `.taxtronik/fibu-geheim/` am Server (nie im Dump)                | im `backup-full` age-verschlüsselt; zusätzlich Tresor                                                                | zurücklegen vor `fibu restore` (Abschnitt 3.8)         |
+| fibu (verwaltet)            | eigene Datenbank `fibu` im Container `fibu-db` (mit Prüfkette)   | `backup`, `update`, `fibu backup`, täglich per Host-Cron: Dump lokal + Bucket (`fibudump/…`); im `backup-full`       | `./taxtronik fibu restore` nach 3.5 (Abschnitt 3.8)    |
+| fibu-Ablage (Ring, Secrets) | `.taxtronik/fibu-geheim/` am Server (nie im Dump)                | im `backup-full` age-verschlüsselt, samt Sicherungsstempel; zusätzlich Tresor                                        | zurücklegen vor dem ersten `deploy` (Abschnitt 3.8)    |
 | Konfiguration (.env)        | Datei am Server                                                  | außerhalb taxtronik (z. B. Ansible-Vault)                                                                            | manuell                                                |
 | TLS-Zertifikate             | Reverse-Proxy                                                    | außerhalb taxtronik                                                                                                  | manuell                                                |
 
@@ -277,11 +277,18 @@ daneben `.sha256`) entsteht mit jedem `./taxtronik backup`, jedem
 Update-Pflichtbackup, vor jedem fibu-Migrationsschritt, mit
 `./taxtronik fibu backup` und täglich per Host-Cron (01:45) lokal unter
 `backups/` und im Bucket `backups` unter `fibudump/JJJJ/MM/TT/`. Im Full-Backup
-liegt er unter `database/`; `fibu-api` und `fibu-worker` sind dabei gestoppt,
-und das Archiv enthält zusätzlich `.taxtronik/fibu-geheim/` mit dem
-Siegel-Schlüsselring und allen fibu-Geheimnissen (Datenbankpasswörter,
-Dienst-Tokens, Akteursschlüssel; sie stehen nicht in der `.env`). Die
-Laufzeitdateien unter `.taxtronik/fibu-laufzeit/` sind abgeleitet; die CLI
+liegt er unter `database/`; `fibu-api` und `fibu-worker` sind dabei gestoppt.
+Das Archiv enthält zusätzlich, soweit vorhanden:
+
+- `.taxtronik/fibu-geheim/` mit dem Siegel-Schlüsselring und allen
+  fibu-Geheimnissen (Datenbankpasswörter, Dienst-Tokens, Akteursschlüssel; sie
+  stehen nicht in der `.env`);
+- den Sicherungsstempel `.taxtronik.fibu-backup-stamp`. Er belegt, dass es
+  fibu-Bücher gab: Mit ihm beginnt `deploy` auf einem neuen Host keine leeren;
+- den Release-Stand `.taxtronik.state` und bei laufender Token- oder
+  Schlüsselrotation `.taxtronik.fibu-rotation`.
+
+Die Laufzeitdateien unter `.taxtronik/fibu-laufzeit/` sind abgeleitet; die CLI
 stellt sie beim nächsten Aufruf neu bereit.
 
 **Der Ring gehört zum Dump.** Die Siegel sind HMACs mit Schlüsseln, die nur im
@@ -294,22 +301,92 @@ Rechte (`0700`/`0600`) beim nächsten Aufruf.
   --confirm-overwrite RESTORE_FIBU_DATABASE
 ```
 
-Ablauf wie beim Tax-CMS (Argumente, Bestätigung, `.sha256` und ein gültiger Ring
-vor jeder Wirkung; `fibu-worker` und `fibu-api` stoppen; bisheriger Stand nach
-`backups/fibu-pre-restore/`; Rollen aus der Ablage; Dump in einer Transaktion;
-`fibu-migrate`; `fibu-api`). Zusätzlich startet `fibu-worker` nur, wenn jede
-Schlüssel-ID der wiederhergestellten Siegel im Ring steht; sonst bleibt er
-gestoppt, und die Meldung nennt die fehlenden IDs. Danach `./taxtronik doctor`
-(`FIBU_SIEGEL`, `FIBU_ZEITSTEMPEL`) lesen.
+**Ablauf.** Der Dump wird neben der bisherigen Datenbank eingespielt und geprüft;
+erst dann tauschen beide den Namen. Einzelheiten:
+[fibu-Betrieb, Abschnitt 7](fibu-betrieb.md#7-backup-und-restore-prüfkette-und-siegel).
 
-Bei einem vollständigen DR zuerst die Konsole-Datenbank (3.5), dann den
-fibu-Dump **desselben** Sicherungszeitpunkts einspielen: fibu referenziert
-Tenant-, Personen- und Mandanten-IDs der Konsole, und Dateien aus fibu
-übernimmt die Konsole über die Abholtabelle. Das Superuser-Passwort
-(`.taxtronik/fibu-geheim/db-superuser-passwort`) muss zum Volume `fibu-db-data`
-passen; auf einem neuen Volume gilt der Wert aus der wiederhergestellten Ablage. Einzelheiten und
-Fehlerbilder: [fibu-Betrieb, Abschnitt 7](fibu-betrieb.md#7-backup-und-restore-prüfkette-und-siegel); offene
-Zeitstempel der Siegel stempelt die Konsole nach (Abschnitt 10 dort).
+1. Argumente, Bestätigung, `.sha256`, ein gültiger Ring und die
+   Datenbankpasswörter werden vor jeder Wirkung geprüft.
+2. `fibu-worker` und `fibu-api` stoppen; der bisherige Stand geht nach
+   `backups/fibu-pre-restore/` (entfällt, wenn die Datenbank fehlt oder leer ist).
+   Scheitert diese Sicherung, endet der Restore, und die Datenbank bleibt
+   unverändert: Ursache beheben und wiederholen. Nur wenn `pg_dump` sie wegen eines
+   Schadens nicht lesen kann, `--confirm-ohne-sicherung BISHERIGER_STAND_UNGESICHERT`
+   anhängen; sie bleibt dann als `fibu_ungesichert_<Zeit>` in `fibu-db`.
+3. Der Dump wird in einer Transaktion in die neue Datenbank `fibu_restore_neu`
+   eingespielt. Das braucht vorübergehend Platz für beide Datenbanken.
+4. Dort müssen die fibu-Tabellen vorhanden sein, und jede Schlüssel-ID der Siegel
+   muss im Ring stehen; sonst endet der Restore, und die Meldung nennt die
+   fehlenden IDs und den Ausweg, falls dieser Ring endgültig verloren ist.
+5. Eine Transaktion benennt die bisherige Datenbank in `fibu_vor_restore_<Zeit>`
+   und die neue in `fibu` um.
+6. `fibu-migrate` stellt Rechte und ausstehende Migrationen her. Nach einer
+   weiteren Prüfung der Siegel fällt der Merker (siehe „Abbruch“) weg, dann
+   startet `fibu-api`, die bisherige Datenbank wird gelöscht, und `fibu-worker`
+   startet.
+
+**Sperre.** Solange der Restore läuft (`.taxtronik/fibu-geheim/sperre`), enden
+`deploy`, `update`, `rollback`, `backup-full`, jede fibu-Rotation und ein zweiter
+Restore sofort mit `Ein anderer fibu-Vorgang laeuft`; `backup`, `fibu backup` und
+der Zeitplan warten bis zu 30 Minuten. Umgekehrt endet auch der Restore sofort,
+solange einer dieser Vorgänge läuft. Die Datei `sperre` nicht löschen. Einen Start
+mit `docker start` verhindert sie nicht.
+
+**Abbruch.** Bis zum Umbenennen bleibt eine vorhandene Datenbank `fibu`
+unverändert; die Meldung nennt den Befehl, der die Dienste mit ihr wieder startet.
+Gab es keinen gültigen Stand oder endet der Restore zwischen Umbenennen und
+letzter Prüfung, bleibt der Merker `.taxtronik/fibu-geheim/restore-offen` stehen.
+Solange er steht, verweigern `deploy`, `update`, `rollback`, jede fibu-Sicherung
+und `backup-full` vor dem ersten Schritt, und die fibu-Dienste erhalten keine
+Datenbankverbindung. Den Restore wiederholen, bei
+einem beschädigten Dump mit einem anderen.
+
+**Vollständiges DR.** Alle Dumps vom **selben** Sicherungszeitpunkt: fibu
+referenziert Tenant-, Personen- und Mandanten-IDs der Konsole, und Dateien aus
+fibu übernimmt die Konsole über die Abholtabelle. Reihenfolge:
+
+1. Auf einem neuen Host zuerst die Werkzeuge selbst installieren: Docker Engine
+   mit Compose v2, Git, Node.js, pnpm und `curl`
+   ([Voraussetzungen](initial-deploy.md#voraussetzungen)), dazu `cron` für die
+   tägliche Sicherung. Mit zurückgelegtem `.taxtronik.state` prüft `deploy` sie
+   nur noch, auch beim 1-Klick-Weg mit Traefik.
+2. Aus dem Full-Backup vor dem ersten `deploy` zurücklegen: `.env`,
+   `.taxtronik.state`, `.taxtronik.fibu-backup-stamp`, `.taxtronik.fibu-rotation`
+   (falls im Archiv) und `.taxtronik/fibu-geheim/`; den fibu-Dump aus `database/`
+   mit seiner `.sha256` nach `backups/`.
+3. Auf einem neuen Host jetzt die Volumes nach Abschnitt 4 füllen. Sie müssen
+   dafür leer sein; `deploy` und 3.5 starten SeaweedFS und Redis, danach sind sie
+   es nicht mehr. Container, an denen `docker inspect` die Namen zeigt, gibt es
+   noch nicht: `compose_seaweed_data`, `compose_redis_data`, `compose_n8n_data`
+   und beim Traefik-Weg `compose_traefik_acme` (mit `COMPOSE_PROJECT_NAME` dessen
+   Wert statt `compose`). `docker run -v` legt sie leer an. Compose übernimmt sie
+   später und warnt nur, dass es sie nicht selbst angelegt hat.
+4. Auf einem neuen Host `./taxtronik deploy`. Es bezieht die Images, startet die
+   Datenbankserver und hält an der leeren fibu-Datenbank an. Dieser Abbruch ist
+   gewollt; Stempel und Dump dafür nicht wegräumen. Fragt es nach Kanzlei und
+   Administrator, sind die Angaben vorläufig: 3.5 ersetzt sie.
+5. Konsole-Datenbank (3.5), bei verwaltetem Tax-CMS danach dessen Dump (3.7). Auf
+   einem neuen Host außerdem den n8n-Dump einspielen und `revoke-all-sessions`
+   ausführen (Abschnitt 4).
+6. `./taxtronik fibu restore` wie oben. Der Befehl läuft auch, solange die
+   Schreibdienste der Konsole nach 3.5 gesperrt sind.
+7. `./taxtronik rollback <version>` mit der in 3.5 bestätigten Version. Es braucht
+   `.taxtronik.state` und startet Konsole und fibu, fibu ohne Migrationsschritt:
+   deshalb erst nach dem fibu-Restore. `deploy` ist nach 3.5 bis dahin gesperrt.
+   Wurde 3.5 nicht ausgeführt, entfällt dieser Schritt.
+8. `./taxtronik deploy`. Erst dieser Lauf plant die tägliche fibu-Sicherung in der
+   crontab des neuen Hosts, sichert die fibu-Datenbank neu und startet ein
+   verwaltetes Signal. `rollback` tut nichts davon.
+9. `./taxtronik doctor` lesen: `FIBU_DATENBANK`, `FIBU_RESTORE` (nur bei
+   offenem Merker), `FIBU_SIEGEL`, `FIBU_ZEITSTEMPEL`, `FIBU_BACKUP_ZEITPLAN` und
+   `FIBU_BACKUP`. Die beiden letzten müssen `OK` melden (mit
+   `FIBU_BACKUP_SCHEDULE=off` ist der Zeitplan nur `INFO`).
+
+Das Superuser-Passwort (`.taxtronik/fibu-geheim/db-superuser-passwort`) muss zum
+Volume `fibu-db-data` passen; auf einem neuen Volume gilt der Wert aus der
+wiederhergestellten Ablage. Einzelheiten und Fehlerbilder:
+[fibu-Betrieb, Abschnitt 7](fibu-betrieb.md#7-backup-und-restore-prüfkette-und-siegel);
+offene Zeitstempel der Siegel stempelt die Konsole nach (Abschnitt 10 dort).
 
 ## 4. Restore-Procedure (SeaweedFS)
 
