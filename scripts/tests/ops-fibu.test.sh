@@ -2576,14 +2576,23 @@ test_repeated_signal_leaves_no_plain_dump_behind() {
   export SECRETS_DIR="$TMP_DIR/doppelsig.geheim" CALLS="$TMP_DIR/doppelsig.calls" MARKE="$TMP_DIR/doppelsig.marke"
   managed_env "$env_file"
   for fall in HUP INT TERM INT-fertig; do
-    for stelle in 1 2 3 4 5; do
+    # 0: zwischen zwei Dateien, die ein Aufruf von rm loescht.
+    for stelle in 0 1 2 3 4 5; do
       rm -rf -- "$dest"; mkdir -p "$dest"; rm -f -- "$MARKE.zweites"
       # shellcheck disable=SC2016 # Expansion erst in fibu_run
-      FALL="$fall" fibu_run_gruppe "$env_file" "$(backup_docker_stub)"'
+      FALL="$fall" STELLE="$stelle" fibu_run_gruppe "$env_file" "$(backup_docker_stub)"'
         eval "docker_basis() $(declare -f docker | tail -n +2)"
         docker() {
           docker_basis "$@"
           case "$FALL $*" in *-fertig*) ;; *" pg_dump "*) kill -s "$FALL" 0; sleep 10 ;; esac
+        }
+        rm() {
+          local datei
+          for datei in "$@"; do
+            [[ "$datei" != -* ]] || continue
+            command rm -f -- "$datei"
+            [[ "$STELLE" != 0 || -e "$MARKE.zweites" ]] || { : >"$MARKE.zweites"; kill -s "${FALL%%-*}" "$BASHPID"; }
+          done
         }
         load_env; '"$(zweites_signal cleanup_fibu_dump "$stelle")"'
         fibu_publish_dump "$1" fibu-db-20260101-000000-abc.dump; exit "$?"' "$dest" >"$out" 2>&1
@@ -2606,8 +2615,9 @@ test_repeated_signal_leaves_no_plain_dump_behind() {
 # FP-L1-N02, FP-G2-N02, FIBU-DIENST-001: Dasselbe beim Restore. Ohne Aufraeumen
 # blieben die eingespielte Datenbank, die Verbindungsdateien, ein von Hand
 # gestarteter Dienst und der Mensch ohne Auskunft zurueck, welcher Stand gilt.
-# Stellen: Befehlsersetzungen vor dem Einspielen, vor dem Tausch und danach, sowie
-# das Bereitstellen hinter dem Merker (dessen Umleitung verschluckte die Hinweise).
+# Stellen: Befehlsersetzungen vor dem Einspielen, vor dem Tausch und danach, beim
+# Anlegen des Merkers (dessen Zwischendatei blieb liegen), sowie das Bereitstellen
+# dahinter (dessen Umleitung verschluckte die Hinweise).
 test_repeated_signal_ends_the_restore_like_any_other_abort() {
   local env_file="$TMP_DIR/doppelrest.env" out="$TMP_DIR/doppelrest.out" dump="$TMP_DIR/doppelrest-dumps/fibu-db-20260101-000000-abc.dump"
   local lz="$TMP_DIR/doppelrest.geheim.betrieb/fibu-laufzeit" fall signal stelle stub rc soll datei
@@ -2632,10 +2642,11 @@ test_repeated_signal_ends_the_restore_like_any_other_abort() {
       esac
       docker_basis "$@"
     }
+    mktemp() { command mktemp "$@"; [[ "${FALL#*-} $*" != "zwischendatei "*merker.tmp.* || -e "$MARKE.erstes" ]] || signal; }
     tar() { [[ "${FALL#*-}" != merker || -e "$MARKE.erstes" || ! -e "$RESTORE_STATE" ]] || signal; command tar "$@"; }
     '"$(zweites_signal fibu_restore_beenden)"'
     cmd_fibu_restore --file "$1" --confirm-overwrite RESTORE_FIBU_DATABASE'
-  for fall in HUP-vorbereiten HUP-einspielen HUP-merker HUP-eingesetzt INT-einspielen INT-eingesetzt TERM-merker TERM-eingesetzt; do
+  for fall in HUP-vorbereiten HUP-einspielen HUP-zwischendatei HUP-merker HUP-eingesetzt INT-einspielen INT-eingesetzt TERM-merker TERM-eingesetzt; do
     signal="${fall%%-*}"; stelle="${fall#*-}"
     case "$signal" in HUP) soll=129 ;; INT) soll=130 ;; *) soll=143 ;; esac
     rm -f -- "$RESTORE_STATE" "$MARKE.erstes" "$MARKE.zweites" "$CALLS.api-laeuft" "$CALLS.sql"; : >"$CALLS"
@@ -2647,7 +2658,7 @@ test_repeated_signal_ends_the_restore_like_any_other_abort() {
     grep -Fq "fibu-Restore abgebrochen (SIG$signal). " "$out" || { cat "$out" >&2; test_fail "$fall: the restore ends without saying which state is valid"; }
     [[ -e "$MARKE.zweites" ]] || test_fail "Testaufbau $fall: no second signal"
     [[ -z "$(find "$BACKUP_HOST_DIR" "$TMP_DIR" -maxdepth 2 \( -name '.fibu-db-*' -o -name 'doppelrest.merker.tmp.*' \) 2>/dev/null)" ]] || test_fail "$fall: temporary files stay behind"
-    [[ "$stelle" != einspielen ]] || grep -Fq "DROP DATABASE IF EXISTS fibu_restore_neu" "$CALLS.sql" || test_fail "$fall: the new database stays behind"
+    [[ ! "$stelle" =~ ^(einspielen|zwischendatei)$ ]] || grep -Fq "DROP DATABASE IF EXISTS fibu_restore_neu" "$CALLS.sql" || test_fail "$fall: the new database stays behind"
     case "$stelle" in
       merker|eingesetzt)
         [[ -e "$RESTORE_STATE" ]] || { cat "$out" >&2; test_fail "$fall: no open marker"; }

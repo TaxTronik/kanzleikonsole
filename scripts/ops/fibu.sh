@@ -2134,7 +2134,7 @@ fibu_publish_dump() (
     if [[ "$stage/$name.sha256" -ef "$dest/$name.sha256" && ! "$stage/$name" -ef "$dest/$name" ]]; then
       rm -f -- "$dest/$name.sha256"
     fi
-    rm -f -- "$stage/$name.sha256" && rm -f -- "$stage/$name"
+    rm -f -- "$stage/$name.sha256" "$stage/$name"
     [[ ! -d "$stage" ]] || rmdir -- "$stage"
   }
   trap cleanup_fibu_dump EXIT
