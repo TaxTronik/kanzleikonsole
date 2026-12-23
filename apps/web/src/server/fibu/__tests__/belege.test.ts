@@ -2,10 +2,14 @@
 // fibu-Anbindung F6: Die Web-App stellt Belege nur als Auftrag in die Queue
 // `fibu-belege` (S-06: nur IDs, Hash und Codes), ohne fibu bleibt alles wie
 // bisher (kein Redis), ungültige Angaben werfen ohne Werte in der Meldung.
+// FP-A7-16: „Erneut übergeben“ ersetzt den alten Auftrag derselben Job-ID, lässt einen
+// laufenden stehen und scheitert nie.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
   add: vi.fn(),
+  remove: vi.fn(),
+  warn: vi.fn(),
   getWebQueue: vi.fn(),
   konfiguriert: true,
 }));
@@ -14,10 +18,15 @@ vi.mock('@/server/jobs/bullmq', () => ({
   WEB_QUEUE_TIMEOUT_MS: 20,
   getWebQueue: h.getWebQueue,
 }));
+vi.mock('@/server/logger', () => ({ log: { warn: h.warn } }));
 vi.mock('../dienst', () => ({ fibuKonfiguriert: () => h.konfiguriert }));
 
-import { fibuBelegJobId } from '@taxtronik/config/job-queues';
-import { fibuBelegBindenTx, fibuBelegEinreichenLassen } from '../belege';
+import { fibuBelegJobId, type FibuBelegJob } from '@taxtronik/config/job-queues';
+import {
+  fibuBelegBindenTx,
+  fibuBelegEinreichenLassen,
+  fibuBelegErneutEinreichenLassen,
+} from '../belege';
 
 const AUFTRAG = {
   tenantId: '11111111-1111-4111-8111-111111111111',
@@ -36,7 +45,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.konfiguriert = true;
   h.add.mockResolvedValue({ id: 'job' });
-  h.getWebQueue.mockReturnValue({ add: h.add });
+  h.getWebQueue.mockReturnValue({ add: h.add, remove: h.remove });
 });
 
 describe('fibuBelegEinreichenLassen', () => {
@@ -113,5 +122,51 @@ describe('fibuBelegEinreichenLassen', () => {
       (e: unknown) => e,
     );
     expect(fehler).toBeInstanceOf(Error);
+  });
+});
+
+describe('fibuBelegErneutEinreichenLassen (FP-A7-16)', () => {
+  const { dateiname: _dateiname, mime: _mime, ...job } = AUFTRAG;
+  const id = fibuBelegJobId(AUFTRAG.versionId, AUFTRAG.zweck);
+  const erneut = () => fibuBelegErneutEinreichenLassen(job satisfies FibuBelegJob);
+  /** Aufträge der Queue nach ID; wie BullMQ nimmt `add` eine vorhandene ID nicht an. */
+  let auftraege: Map<string, 'wartet' | 'gescheitert' | 'läuft'>;
+
+  beforeEach(() => {
+    auftraege = new Map();
+    h.add.mockImplementation(async (_name: string, _job: unknown, o: { jobId: string }) => {
+      if (!auftraege.has(o.jobId)) auftraege.set(o.jobId, 'wartet');
+    });
+    h.remove.mockImplementation(async (jobId: string) =>
+      auftraege.get(jobId) !== 'läuft' && auftraege.delete(jobId) ? 1 : 0,
+    );
+  });
+
+  it.each([
+    ['gescheitert', 'wartet'],
+    [null, 'wartet'],
+    // Ein laufender bleibt; die Anforderung an der Bindung holt der nächste Lauf nach.
+    ['läuft', 'läuft'],
+  ] as const)('früherer Auftrag %s: danach %s', async (vorher, danach) => {
+    if (vorher) auftraege.set(id, vorher);
+    await erneut();
+    expect([...auftraege]).toEqual([[id, danach]]);
+    expect(h.getWebQueue).toHaveBeenCalledWith('fibu-belege');
+    expect(h.add).toHaveBeenCalledWith('einreichen', job, expect.objectContaining({ jobId: id }));
+    expect(h.warn).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['Redis nicht erreichbar', () => Promise.reject(new Error('ECONNREFUSED'))],
+    ['Redis antwortet nicht rechtzeitig', () => new Promise(() => undefined)],
+  ])('%s: wirft nicht, sondern protokolliert ohne Beleg und Person', async (_fall, antwort) => {
+    h.remove.mockImplementation(antwort);
+    await erneut();
+    expect(h.warn).toHaveBeenCalledTimes(1);
+    expect(h.warn.mock.calls[0]![0]).toEqual({
+      component: 'fibu-belege',
+      tenantId: AUFTRAG.tenantId,
+      errName: expect.any(String),
+    });
   });
 });
