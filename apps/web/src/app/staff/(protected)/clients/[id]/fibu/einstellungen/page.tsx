@@ -12,12 +12,15 @@
 // taxone-Einstellungen des Mandanten, eine ungültige IBAN ist gekennzeichnet). Nicht mehr: die Gesellschafter – der
 // Vertrag bietet dafür keinen Lesepfad (Bericht F6). Das Ändern der
 // DATEV-Kopfdaten eines bestehenden Betriebs hatte schon der Quellstand nicht.
+// Seit dem Vertrag `fd8688c` nennt der Stand der Shop-Anbindung auch den Rückstand
+// beim Abruf der Rechnungsbelege (FP-A6-02).
 // =============================================================================
 
 import { ENDPUNKTE, type ShopStandAntwortSchema } from '@taxtronik/fibu-contract';
 import {
   berlinerKalendertag,
   GELDKONTO,
+  kalendertag,
   MONATE,
   text,
   VORANMELDUNG_TURNUS,
@@ -44,6 +47,36 @@ import { ShopAbrufForm, ShopAnbindungForm, ShopEntsperrenForm } from './shop-for
 type ShopStand = z.output<typeof ShopStandAntwortSchema>;
 
 const TITEL = 'Einstellungen';
+
+const zahl = (wert: number) => wert.toLocaleString('de-DE');
+const rechnungen = (wert: number) => `${zahl(wert)} ${wert === 1 ? 'Rechnung' : 'Rechnungen'}`;
+
+/** Rechnungen aus dem Shop, zu denen fibu noch nicht alle Belege (PDF, XML) hat. */
+function ShopBelegstand({ belege }: { belege: NonNullable<ShopStand['belege']> }) {
+  const { offen, faellig, abweichend, aeltesterSeit } = belege;
+  if (offen === 0) return <>Alle Belege sind abgerufen.</>;
+  const wartend = offen - faellig;
+  return (
+    <>
+      <span className="badge-yellow">{rechnungen(offen)} ohne vollständige Belege</span>
+      {aeltesterSeit ? (
+        <span>
+          , älteste empfangen am {kalendertag(berlinerKalendertag(new Date(aeltesterSeit)))}
+        </span>
+      ) : null}
+      <span className="block text-xs text-secondary">
+        {zahl(faellig)} beim nächsten Abruf
+        {wartend > 0 ? `, ${zahl(wartend)} nach einer Wartezeit` : ''}
+      </span>
+      {abweichend > 0 ? (
+        <span className="mt-1 block text-xs text-red-700">
+          Bei {rechnungen(abweichend)} hat der Shop einen Beleg geliefert, der nicht angenommen
+          wurde: Prüfsumme, Größe oder Dateityp passt nicht zur Rechnung. Bitte im Shop prüfen.
+        </span>
+      ) : null}
+    </>
+  );
+}
 
 function ShopSection({
   clientId,
@@ -79,6 +112,14 @@ function ShopSection({
           </dd>
           <dt className="text-muted">Geändert</dt>
           <dd>{zeitpunktBerlin(endpoint.updatedAt)}</dd>
+          {stand.belege ? (
+            <>
+              <dt className="text-muted">Belege</dt>
+              <dd>
+                <ShopBelegstand belege={stand.belege} />
+              </dd>
+            </>
+          ) : null}
           {cursor ? (
             <>
               <dt className="text-muted">Letzter Lauf · Folgenummer</dt>

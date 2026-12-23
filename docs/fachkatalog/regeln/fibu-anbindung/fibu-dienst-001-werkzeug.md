@@ -157,6 +157,7 @@ code_refs:
   - apps/web/src/app/api/health/detail/route.ts
   - packages/fibu-client/src/client.ts
   - packages/fibu-client/src/schutzschalter.ts
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/einstellungen/page.tsx'
 test_refs:
   - apps/web/src/server/fibu/__tests__/zustand.test.ts
   - apps/web/src/server/fibu/__tests__/seite.test.ts
@@ -197,6 +198,7 @@ test_refs:
   - apps/web/src/server/fibu/taxone/__tests__/aktion.test.ts
   - apps/e2e/tests/25-fibu.spec.ts
   - apps/e2e/tests/27-fibu-taxone.spec.ts
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/seiten-einstellungen.test.tsx'
 feature_refs:
   - docs/adr/0016-fibu-als-eigener-dienst.md
 related_rules:
@@ -425,6 +427,10 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   prüfen, ob die Änderung übernommen wurde“. Bricht die Verbindung des Browsers ab, sagt die
   Buchungsoberfläche ebenfalls, dass die Bestätigung fehlt, und fordert keinen zweiten Versuch
   (`client.test.ts` in `packages/fibu-client`, `aktion.test.ts` und `route.test.ts`).
+- **Rückstand der Shop-Belege (FP-A6-02, 23. Dezember 2026).** Die Einstellungen der Buchhaltung nennen
+  bei der Shop-Anbindung, zu wie vielen Rechnungen Belege fehlen, seit wann die älteste wartet, wie
+  viele beim nächsten Abruf an der Reihe sind und wie viele der Shop mit abweichender Prüfsumme,
+  Größe oder abweichendem Dateityp geliefert hat (`seiten-einstellungen.test.tsx`).
 - **Zeitlimit im Dienst (FP-A5-01, 23. Dezember 2026).** Endet eine Anfrage in fibu an einem Zeitlimit
   der Datenbank, antwortet fibu 503 mit `ZEITLIMIT` und hat nichts geändert. Der Client erkennt diesen
   Umschlag, und die Oberfläche sagt, dass der Schritt nicht ausgeführt ist und sofort wiederholt werden
