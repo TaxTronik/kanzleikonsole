@@ -600,35 +600,40 @@ test_pg_refused_connection_is_not_a_damaged_database() {
   pass "FP-G2-N02: a fibu database that refuses connections is never reported as damaged, and nothing suggests replacing it"
 }
 
-# FP-G2-N02: Auch ein Ende durch set -e (hier: volle Platte hinter stdout, ein
-# unerwartet scheiternder Befehl) raeumt auf und nennt den geltenden Stand. bash
-# verwirft lokale Variablen, bevor der EXIT-Trap laeuft.
+# FP-G2-N02: Auch ein Ende durch set -e (ein unerwartet scheiternder Befehl)
+# raeumt auf und nennt den geltenden Stand. bash verwirft lokale Variablen, bevor
+# der EXIT-Trap laeuft. Eine volle Platte hinter stdout beendet den Restore nicht.
 test_pg_end_by_errexit_cleans_up_and_names_the_state() {
   local fall davor rc
-  for fall in ausgabe einspielen tausch; do
+  for fall in ausgabe vorbereiten einspielen tausch; do
     testumgebung "errexit-$fall"
     bestand_anlegen fibu 6 "$AKTIV"
     davor=""
     case "$fall" in
       ausgabe) davor='fibu_restore_dienste_stoppen() { exec >/dev/full; };' ;;
+      vorbereiten) davor='fibu_restore_dienste_stoppen() { false; };' ;;
       einspielen) davor="echt() $(declare -f fibu_restore_einspielen | tail -n +2)"$'\n''fibu_restore_einspielen() { echt "$@"; false; };' ;;
-      tausch) davor="echt() $(declare -f fibu_restore_tauschen | tail -n +2)"$'\n''fibu_restore_tauschen() { echt "$@"; exec >/dev/full; };' ;;
+      tausch) davor='run_fibu_migrate() { false; };' ;;
     esac
     # Im Hintergrund: In einer Bedingung waere set -e unwirksam. Vor dem Trap
     # nimmt bash auch die Umleitung in cli zurueck, daher eine zweite nach OUT.
     rc=0
     cli "$davor cmd_fibu_restore --file '$GUT' --confirm-overwrite RESTORE_FIBU_DATABASE" 2>>"$OUT" &
     wait "$!" || rc=$?
-    [[ "$rc" != 0 ]] || { cat "$OUT" >&2; test_fail "$fall: Restore meldete Erfolg"; }
     assert_not_contains "$OUT" "unbound variable"
-    if [[ "$fall" == tausch ]]; then
-      assert_contains "$OUT" "eingesetzt, aber nicht geprueft; fibu bleibt gesperrt (Merker $RESTORE_STATE)"
-      assert_deploy_und_sicherung_gesperrt "$fall"
+    if [[ "$fall" == ausgabe ]]; then
+      [[ "$rc" == 0 ]] || { cat "$OUT" >&2; test_fail "$fall: Restore scheitert an seiner Ausgabe"; }
     else
-      assert_unversehrt "$fall" 6
+      [[ "$rc" != 0 ]] || { cat "$OUT" >&2; test_fail "$fall: Restore meldete Erfolg"; }
+      if [[ "$fall" == tausch ]]; then
+        assert_contains "$OUT" "eingesetzt, aber nicht geprueft; fibu bleibt gesperrt (Merker $RESTORE_STATE)"
+        assert_deploy_und_sicherung_gesperrt "$fall"
+      else
+        assert_unversehrt "$fall" 6
+      fi
+      restore "$GUT" || { cat "$OUT" >&2; test_fail "$fall: Wiederholung scheitert"; }
     fi
-    restore "$GUT" || { cat "$OUT" >&2; test_fail "$fall: Wiederholung scheitert"; }
-    [[ "$(buchungen)" == "2000" && "$(datenbanken)" == "fibu" && ! -e "$RESTORE_STATE" ]] || test_fail "$fall: Wiederholung unvollstaendig"
+    [[ "$(buchungen)" == "2000" && "$(datenbanken)" == "fibu" && ! -e "$RESTORE_STATE" ]] || test_fail "$fall: Restore unvollstaendig"
   done
   pass "FP-G2-N02: a restore ended by errexit cleans up and names the valid state like every other end"
 }
