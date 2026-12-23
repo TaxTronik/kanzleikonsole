@@ -395,6 +395,7 @@ cmd_update() {
   # Produktion nur ueber den Release-Kanal: vor Handoff, .env-Vorbereitung,
   # Pflichtbackup, Fetch, Build und Migration.
   refuse_source_channel_in_production Update
+  dienstlauf_sperren
 
   # Der alte Prozess hat Backup und Fast-forward bereits sicher abgeschlossen.
   # Nur ein exakt an Checkout, State und Migrationsmarker gebundener 0600-Marker
@@ -408,6 +409,7 @@ cmd_update() {
       clear_update_handoff
       info "Sicheren Update-Handoff uebernommen; neuer Operator setzt denselben Lauf fort"
       continue_update_after_checkout
+      dienstlauf_freigeben
       return 0
     fi
     warn "Veralteten oder ungueltigen Update-Handoff verworfen; Update beginnt sicher mit neuem Pflichtbackup."
@@ -456,9 +458,9 @@ cmd_update() {
     # Der globale umask 077 schuetzt Operator-Secrets, darf aber von Git neu
     # angelegte getrackte Quellen nicht auf 0600/0700 beschraenken: Docker COPY
     # wuerde diese Modi sonst in die non-root-Runtime-Images uebernehmen.
-    (umask 022; git merge --ff-only "$UPDATE_COMMIT_SHA")
+    (umask 022; git merge --ff-only "$UPDATE_COMMIT_SHA" 6>&-)
   else
-    git fetch "$remote" || die "Git-Fetch von $remote fehlgeschlagen; Arbeitsbaum bleibt unveraendert."
+    git fetch "$remote" 6>&- || die "Git-Fetch von $remote fehlgeschlagen; Arbeitsbaum bleibt unveraendert."
     target_ref="${TAXTRONIK_UPDATE_REF:-$remote/main}"
     target_commit="$(source_update_target_commit "$target_ref")" || \
       die "Update-Ziel '$target_ref' ist ungueltig oder nach dem Fetch kein eindeutiger Commit."
@@ -466,7 +468,7 @@ cmd_update() {
     # Fast-forward und damit vor jeder Ausfuehrung des neuen Operator-Codes.
     # Gemergt wird genau der gepruefte Commit, nicht erneut der bewegliche Ref.
     authorize_source_update_target "$checkout_source_commit" "$target_commit"
-    (umask 022; git merge --ff-only "$target_commit") || \
+    (umask 022; git merge --ff-only "$target_commit" 6>&-) || \
       die "Fast-forward auf ${target_commit} fehlgeschlagen (lokale Aenderungen oder kein Nachfolger); Operator bleibt unveraendert."
   fi
   checkout_target_commit="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || true)"
@@ -483,4 +485,5 @@ cmd_update() {
     return 0
   fi
   continue_update_after_checkout
+  dienstlauf_freigeben
 }

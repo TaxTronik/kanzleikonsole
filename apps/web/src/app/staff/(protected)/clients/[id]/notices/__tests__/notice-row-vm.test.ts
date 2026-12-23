@@ -524,11 +524,11 @@ describe('Bescheid, Zugang und Beträge', () => {
     expect(vm.retrieval).toEqual({
       issuedAt: fmtDateShort(inDays(-30)),
       notificationDate: fmtDateShort(inDays(-29)),
-      notificationStatus: 'FAILED',
-      consentStatus: 'CONFIRMED',
-      eligibility2027Status: 'UNKNOWN',
+      notificationStatus: 'technisch fehlgeschlagen',
+      consentStatus: 'aktiv erteilt und nachgewiesen',
+      eligibility2027Status: 'unbekannt',
       postalRequest: {
-        status: 'EFFECTIVE',
+        status: 'wirksamer Antrag liegt vor',
         receivedSuffix: ` (Zugang ${fmtDateShort(inDays(-100))})`,
       },
       legacyFallback: true,

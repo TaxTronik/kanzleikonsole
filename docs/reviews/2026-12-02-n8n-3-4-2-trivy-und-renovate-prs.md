@@ -126,3 +126,6 @@ dort weitere Treffer.
       Renovate-PR 19 ist Vorabversion und nicht übernommen.
       [Bericht zu n8n 3.4.5](2026-12-07-n8n-3-4-5.md)
 - [ ] **Trivy 0.77.0** frühestens ab dem 8. Dezember, dann ebenfalls mit Signaturprüfung.
+
+**Nachtrag vom 22. Dezember 2026:** Was von den offenen Punkten dieses Berichts inzwischen erledigt
+ist, steht im [Abgleich früherer Berichte](2026-12-21-vollpruefung-nachweise/fruehere-berichte.md).

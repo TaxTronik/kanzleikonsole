@@ -4,10 +4,10 @@
 // „Nachweis prüfen" (TCMS-SAMPLE-PROOF-001). Reine Anzeige; Aktionen und
 // Zustand kommen aus quantenlos-hooks.ts.
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { Check, Copy, Hourglass, RefreshCw, ShieldAlert, ShieldCheck } from 'lucide-react';
-import { fmtDateTimeShort } from '@/lib/fmt';
+import { fmtDateTimeShort, fmtIsoDate } from '@/lib/fmt';
 import type { LosPruefErgebnis, LosRahmenTyp, LosZiehung, PendingLos } from '@/server/risk';
 
 function QuelleBadge({ quelleKlasse }: { quelleKlasse: string }) {
@@ -101,12 +101,14 @@ export function LosZiehungenListe({
   pruefErgebnisse,
   pruefBusy,
   onPruefen,
+  nav,
 }: {
   ziehungen: LosZiehung[];
   neueste: string | null;
   pruefErgebnisse: Record<string, LosPruefErgebnis>;
   pruefBusy: string | null;
   onPruefen: (ziehung: LosZiehung) => void;
+  nav?: ReactNode;
 }) {
   return (
     <div className="card overflow-hidden">
@@ -136,6 +138,7 @@ export function LosZiehungenListe({
           ))}
         </ul>
       )}
+      {nav}
     </div>
   );
 }
@@ -171,7 +174,9 @@ function LosZiehungEintrag({
             </span>
             <span className="text-xs text-secondary">
               {fmtDateTimeShort(new Date(z.gezogenAm))}
-              {z.zeitraum ? ` · Zeitraum ${z.zeitraum.von} – ${z.zeitraum.bis}` : ''}
+              {z.zeitraum
+                ? ` · Zeitraum ${fmtIsoDate(z.zeitraum.von)} – ${fmtIsoDate(z.zeitraum.bis)}`
+                : ''}
             </span>
           </div>
           <dl className="grid grid-cols-1 md:grid-cols-2 gap-x-4 gap-y-1.5 mt-1">

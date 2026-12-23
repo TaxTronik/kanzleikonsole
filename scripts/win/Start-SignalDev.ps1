@@ -78,8 +78,7 @@ function Resolve-EmbeddingProfile([string]$Requested) {
   return @{ Runtime = 'cpu'; Device = 'cpu'; Venv = '.venv' }
 }
 
-if (-not (Test-Path -LiteralPath $EnvFile)) {
-  Copy-Item -LiteralPath (Join-Path $Root '.env.example') -Destination $EnvFile
+if ((Invoke-EnvTool create $EnvFile (Join-Path $Root '.env.example') SECRET_BOX_KEY 32) -eq 'created') {
   $script:EnvChanged = $true
 }
 

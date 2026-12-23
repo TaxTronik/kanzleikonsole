@@ -3,7 +3,7 @@
 // Welle 15) statt Quelltextprüfung. Die Seitenstruktur prüft weiterhin
 // page-render.test.tsx per SSR. Der Dateiname bleibt, weil die Regeln ihn als
 // test_ref führen; daher createElement statt JSX.
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { createElement } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IdentitySubjectOption } from '@/server/gwg/identity-subject';
@@ -42,18 +42,22 @@ vi.mock('@/components/ui/modal', async (importOriginal) => ({
   },
 }));
 
-import { IdentityDocumentReview, type IdentityReviewGroup } from '../identity-document-review';
+import { IdentityDocumentReview } from '../identity-document-review';
+import { GwgIdentitySubjectsProvider } from '../identity-subjects-context';
+import type { IdentityReviewGroup } from '../identity-review-state';
 import { AddBeneficialOwnerRoleForm } from '../add-beneficial-owner-role-form';
+import { renderGwg as render } from './gwg-seite';
 
 const CHECK_ID = 'check-1';
 const CLIENT_ID = 'client-1';
 const SUBJECT: IdentitySubjectOption = {
-  key: 'NATURAL_CLIENT:client-1',
+  key: 'client:client-1',
   id: 'client-1',
   kind: 'NATURAL_CLIENT',
   name: 'Max Muster',
   roles: ['MANDANT'],
-} as IdentitySubjectOption;
+  personState: 'Angaben 1',
+};
 
 function group(setId: string, overrides: Partial<IdentityReviewGroup> = {}): IdentityReviewGroup {
   return {
@@ -89,15 +93,20 @@ function group(setId: string, overrides: Partial<IdentityReviewGroup> = {}): Ide
 }
 
 function renderReview(groups: IdentityReviewGroup[], disabled = false) {
+  const review = createElement(IdentityDocumentReview, {
+    checkId: CHECK_ID,
+    clientId: CLIENT_ID,
+    groups,
+    subjectOptions: [SUBJECT],
+    clientDocuments: [],
+    grandfathered: false,
+    disabled,
+  });
   return render(
-    createElement(IdentityDocumentReview, {
-      checkId: CHECK_ID,
-      clientId: CLIENT_ID,
-      groups,
-      subjectOptions: [SUBJECT],
-      clientDocuments: [],
-      grandfathered: false,
-      disabled,
+    createElement(GwgIdentitySubjectsProvider, {
+      initialOptions: [SUBJECT],
+      identityPage: { loadedAt: 0, checkId: 'check-1', sets: groups },
+      children: review,
     }),
   );
 }
@@ -142,7 +151,9 @@ describe('GwG interaktive Komponentenverträge', () => {
     expect(screen.getByTestId('replacement-form').closest('details')!.open).toBe(true);
     unmount();
 
-    const { unmount: unmountUnassigned } = renderReview([group('set-1', { subjectKey: null })]);
+    const unassigned = group('set-1', { subjectKey: null });
+    unassigned.documents[0]!.naturalClientSubjectId = null;
+    const { unmount: unmountUnassigned } = renderReview([unassigned]);
     expect(screen.queryByRole('button', { name: 'Ausweis ersetzen' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Bearbeiten' }));
     expect(screen.queryByTestId('replacement-form')).toBeNull();
@@ -166,6 +177,7 @@ describe('GwG interaktive Komponentenverträge', () => {
         issueDate: '2021-01-15',
         expiryDate: '2031-01-14',
         subjectKey: SUBJECT.key,
+        assignedKey: SUBJECT.key,
         ownerName: 'Max Muster',
       },
     });
@@ -181,6 +193,8 @@ describe('GwG interaktive Komponentenverträge', () => {
       documentSetId: 'set-1',
       expectedRevision: 'rev-set-1',
       subjectKey: SUBJECT.key,
+      // Womit der Ausweis verglichen wurde, prüft der Server gegen seinen Stand.
+      expectedPersonState: SUBJECT.personState,
       number: 'L01X00T47',
     });
     await waitFor(() => expect(screen.getByText('Angaben bestätigt')).toBeTruthy());
@@ -218,7 +232,10 @@ describe('GwG interaktive Komponentenverträge', () => {
     expect(Object.fromEntries(h.selectCurrent.mock.calls[0]![1] as FormData)).toEqual({
       checkId: CHECK_ID,
       clientId: CLIENT_ID,
+      shownClientKind: 'JURPERS',
       documentSetId: 'set-2',
+      // Gezeigter Stand aller aktiven Ausweise.
+      shownIdentitySets: JSON.stringify({ 'set-1': 'rev-set-1', 'set-2': 'rev-set-2' }),
     });
     await waitFor(() => expect(h.refresh).toHaveBeenCalled());
   });
@@ -230,6 +247,12 @@ describe('GwG interaktive Komponentenverträge', () => {
         clientId: CLIENT_ID,
         representativeId: 'rep-1',
         personName: 'Max Muster',
+        share: '',
+        onShareChange: () => undefined,
+        error: undefined,
+        onSaved: () => undefined,
+        onSend: () => undefined,
+        onResult: () => undefined,
       }),
     );
     const form = container.querySelector('form')!;

@@ -16,6 +16,7 @@ import {
   type Geschaeftsprofil,
 } from '@taxtronik/tcms-domain';
 import { TCMS_TEXT_ISOLIERT, TcmsText } from '@/components/tcms/text';
+import { fmtDecimal } from '@/lib/fmt';
 
 type Key = keyof Geschaeftsprofil;
 
@@ -99,7 +100,7 @@ const INHALT: Readonly<Record<Key, (p: Geschaeftsprofil) => ReactNode>> = {
       <Zeile label="Zielländer">
         <Laender codes={p.p3.laender} />
       </Zeile>
-      <Zeile label="B2B-Anteil">{p.p3.b2bAnteilProzent} %</Zeile>
+      <Zeile label="B2B-Anteil">{fmtDecimal(p.p3.b2bAnteilProzent)} %</Zeile>
       <Zeile label="EU-B2B · Inland-B2B">
         {jn(p.p3.b2bEU)} · {jn(p.p3.b2bInland)}
       </Zeile>

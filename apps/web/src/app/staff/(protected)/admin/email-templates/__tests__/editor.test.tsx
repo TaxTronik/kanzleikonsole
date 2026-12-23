@@ -113,7 +113,7 @@ describe('E-Mail-Vorlagen: Rechnungen', () => {
         systemStandard={SYSTEM_STANDARD}
       />,
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Text von „Rechnung versendet“ anpassen' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Text anpassen: Rechnung versendet' }));
     const standard = RECHNUNG_MAIL_VORLAGEN['invoice-sent'];
     const feld = screen.getByLabelText<HTMLTextAreaElement>('Mail-Text (Markdown)');
     expect(feld.value).toBe(standard.bodyMd);
@@ -149,9 +149,7 @@ describe('E-Mail-Vorlagen: Rechnungen', () => {
         systemStandard={SYSTEM_STANDARD}
       />,
     );
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Text von „Vollmacht zur Signatur“ anpassen' }),
-    );
+    fireEvent.click(screen.getByRole('button', { name: 'Text anpassen: Vollmacht zur Signatur' }));
     const feld = screen.getByLabelText('Mail-Text (Markdown)');
     const hinweis = document.getElementById(feld.getAttribute('aria-describedby')!);
     expect(hinweis?.textContent).toContain('{{client.name}} – Name der Kanzlei');

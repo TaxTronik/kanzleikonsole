@@ -148,7 +148,6 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
                 ...viaVisibleClient,
               },
               orderBy: [{ decidedAt: 'desc' }, { id: 'asc' }],
-              take: 20,
               select: {
                 id: true,
                 subject: true,
@@ -207,16 +206,13 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
               createdAt: { gte: decidedSince },
             },
             orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
-            take: 200,
             select: { resourceId: true },
           })
         : [];
-      // Jüngste zuerst, je Termin eine Zeile, höchstens 20 Termine.
+      // Jüngste zuerst, je Termin eine Zeile; der Zeitraum begrenzt die Liste.
       const recentAppointmentMails = [
         ...new Set(recentAppointmentMailRows.map((row) => row.resourceId)),
-      ]
-        .slice(0, 20)
-        .map((resourceId) => ({ resourceId }));
+      ].map((resourceId) => ({ resourceId }));
       const mailedAppointments =
         recentAppointmentMails.length > 0
           ? await tx.appointment.findMany({

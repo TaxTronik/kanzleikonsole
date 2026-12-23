@@ -22,11 +22,15 @@ import { TeamEditorButton } from './team-editor';
 import { fmtDateShort } from '@/lib/fmt';
 import { workflowStepState } from '@/lib/workflow-step-state';
 import { isPauseElapsed } from '@/server/workflows/auto-resume';
+import { ListPageNav } from '@/components/offset-pagination';
+import { firstListParam, type ListParam } from '@/lib/list-page';
 import type { ClientWorkflowsData } from '@/server/workflows/queries';
 
 export function WorkflowSection({
   clientId,
   instances,
+  archive,
+  archiveNav,
   staffList,
   formTemplates,
   requestTemplates,
@@ -34,27 +38,32 @@ export function WorkflowSection({
   emptyHint = 'Kein laufender Workflow.',
 }: {
   clientId: string;
+  /** Laufende und pausierte Workflows. */
   instances: ClientWorkflowsData['instances'];
+  /** Eine Seite der abgeschlossenen und abgebrochenen Workflows. */
+  archive: ClientWorkflowsData['archive'];
+  /**
+   * Adresse der Seite mit ihren Angaben. `archiv` klappt das Archiv auf und bleibt
+   * beim Blättern erhalten, `page` wählt die Archivseite.
+   */
+  archiveNav: { basePath: string; query: Record<string, ListParam> };
   staffList: ClientWorkflowsData['staffList'];
   formTemplates: ClientWorkflowsData['formTemplates'];
   requestTemplates: ClientWorkflowsData['requestTemplates'];
   emailTemplates: ClientWorkflowsData['emailTemplates'];
   emptyHint?: string;
 }) {
-  // ACTIVE + PAUSED bilden den „laufenden" Block (oben). COMPLETED + CANCELLED gehen ins Archiv (unten).
-  const active = instances.filter((i) => i.status === 'ACTIVE' || i.status === 'PAUSED');
-  const done = instances.filter((i) => i.status === 'COMPLETED' || i.status === 'CANCELLED');
   const now = new Date();
 
   return (
     <>
-      {active.length === 0 ? (
+      {instances.length === 0 ? (
         <div className="card p-10 text-center mb-6">
           <p className="text-sm text-disabled">{emptyHint}</p>
         </div>
       ) : (
         <div className="space-y-6 mb-8">
-          {active.map((inst) => {
+          {instances.map((inst) => {
             const total = inst.items.length;
             const doneCount = inst.items.filter((it) => it.doneAt).length;
             // Workflow-Team: offizielle Member-Liste + implizit alle, die in
@@ -201,15 +210,18 @@ export function WorkflowSection({
         </div>
       )}
 
-      {done.length > 0 && (
-        <details className="card overflow-hidden">
+      {archive.totalCount > 0 && (
+        <details
+          className="card overflow-hidden"
+          open={Boolean(firstListParam(archiveNav.query['archiv']))}
+        >
           <summary className="px-6 py-4 border-b border-default cursor-pointer text-sm text-secondary flex items-center gap-2">
             <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-            {done.length} abgeschlossene{done.length === 1 ? 'r' : ''} / abgebrochene Workflow
-            {done.length === 1 ? '' : 's'} — Archiv
+            {archive.totalCount} abgeschlossene{archive.totalCount === 1 ? 'r' : ''} / abgebrochene
+            Workflow{archive.totalCount === 1 ? '' : 's'} — Archiv
           </summary>
           <ul className="divide-y divide-border-subtle">
-            {done.map((inst) => {
+            {archive.rows.map((inst) => {
               const totalI = inst.items.length;
               const doneI = inst.items.filter((it) => it.doneAt).length;
               const cancelled = inst.status === 'CANCELLED';
@@ -246,6 +258,11 @@ export function WorkflowSection({
               );
             })}
           </ul>
+          <ListPageNav
+            list={archive}
+            basePath={archiveNav.basePath}
+            query={{ ...archiveNav.query, archiv: '1' }}
+          />
         </details>
       )}
     </>

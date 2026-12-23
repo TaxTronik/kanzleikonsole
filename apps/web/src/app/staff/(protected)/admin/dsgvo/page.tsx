@@ -4,21 +4,36 @@ import { Shield, Plus, AlertTriangle } from 'lucide-react';
 import { requireStaffPage } from '@/server/auth/staff-page';
 
 import { withTenantContext } from '@taxtronik/db';
+import { ListPageNav } from '@/components/offset-pagination';
+import { loadListPage, type ListParam } from '@/lib/list-page';
 import { DSGVO_REQUEST_STATUS_LABELS, DSGVO_REQUEST_TYPE_LABELS } from '@/lib/domain-labels';
 import { fmtDateShort, isOverdueDay } from '@/lib/fmt';
 
-export default async function DsgvoPage() {
+const PAGE_SIZE = 50;
+
+export default async function DsgvoPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ page?: ListParam }>;
+}) {
   const session = await requireStaffPage({ admin: true });
 
+  const { page } = await searchParams;
   const { tenantId, staffId } = session.user;
 
   const requests = await withTenantContext(
     { tenantId, actorId: staffId, actorType: 'STAFF' },
     (tx) =>
-      tx.dsgvoRequest.findMany({
-        orderBy: [{ status: 'asc' }, { dueDate: 'asc' }, { createdAt: 'desc' }],
-        take: 200,
+      // Die Reihenfolge der Stände (Eingegangen, In Bearbeitung, …) stellt Offenes nach vorn.
+      loadListPage(page, PAGE_SIZE, {
+        count: () => tx.dsgvoRequest.count(),
+        load: (range) =>
+          tx.dsgvoRequest.findMany({
+            ...range,
+            orderBy: [{ status: 'asc' }, { dueDate: 'asc' }, { createdAt: 'desc' }, { id: 'asc' }],
+          }),
       }),
+    { isolationLevel: 'RepeatableRead' },
   );
 
   return (
@@ -37,7 +52,7 @@ export default async function DsgvoPage() {
       </div>
 
       <div className="card overflow-hidden">
-        {requests.length === 0 ? (
+        {requests.totalCount === 0 ? (
           <div className="px-6 py-16 text-center">
             <Shield className="h-12 w-12 text-disabled mx-auto mb-3" />
             <p className="text-sm text-disabled">Keine DSGVO-Anfragen vorhanden.</p>
@@ -54,7 +69,7 @@ export default async function DsgvoPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-border-subtle">
-              {requests.map((r) => {
+              {requests.rows.map((r) => {
                 const overdue =
                   r.dueDate &&
                   isOverdueDay(r.dueDate) &&
@@ -105,6 +120,7 @@ export default async function DsgvoPage() {
             </tbody>
           </table>
         )}
+        <ListPageNav list={requests} basePath="/staff/admin/dsgvo" />
       </div>
     </div>
   );

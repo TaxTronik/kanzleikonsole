@@ -34,6 +34,16 @@ beforeEach(() => {
   m.guard.mockResolvedValue({ ok: true, tenantId: 'tenant', staffId: 'staff', ctx: {} });
 });
 describe('DSGVO-MANDATE-ANONYMIZATION-001 / TAX-MASTER-DATA-001 tax redaction', () => {
+  it('weist eine Gesellschaft ohne internen Code ab', async () => {
+    const client = { findFirst: vi.fn().mockResolvedValue({ kind: 'JURPERS' }), update: vi.fn() };
+    m.context.mockImplementation(async (_ctx, fn) => fn({ $queryRaw: vi.fn(), client }));
+    expect(await confirmClientAnonymizationAction({ clientId })).toEqual({
+      ok: false,
+      error: 'Die Anonymisierung gilt nur für natürliche Personen.',
+    });
+    expect(client.update).not.toHaveBeenCalled();
+  });
+
   it('redacts legacy, active and archived tax master data without rewriting retained ELSTER snapshots', async () => {
     const tx = {
       $queryRaw: vi.fn(),

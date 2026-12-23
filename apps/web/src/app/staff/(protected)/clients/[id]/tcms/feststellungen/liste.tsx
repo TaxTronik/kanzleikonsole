@@ -440,7 +440,6 @@ export function FeststellungenListe({
       ['MIT_BEFUND', 'ZUR_GEGENZEICHNUNG', 'IN_DURCHFUEHRUNG', 'UEBERFAELLIG'].includes(d.anzeige),
     )
     .sort((a, b) => b.faelligAm.localeCompare(a.faelligAm))
-    .slice(0, 40)
     .map((d) => [d.id, `${d.code} · ${d.periodeLabel}`] as const);
   return (
     <>

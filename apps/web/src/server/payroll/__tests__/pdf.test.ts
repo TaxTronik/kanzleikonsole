@@ -85,6 +85,8 @@ describe('PAYROLL-INTAKE-001 reproducible private review PDF', () => {
         schema: PAYROLL_SCHEMA,
         employer: {
           employmentStart: '2027-02-01',
+          weeklyHours: '38.5',
+          grossPay: '4200.5',
           employmentType: 'MINIJOB',
           payBasis: 'MONTHLY',
           immediateRegistrationHint: 'POSSIBLY_REQUIRED',
@@ -106,6 +108,8 @@ describe('PAYROLL-INTAKE-001 reproducible private review PDF', () => {
     const extracted = await extractText(new Uint8Array(bytes), { mergePages: true });
     const text = extracted.text.replace(/\s+/g, ' ');
     for (const expected of [
+      'Wochenstunden 38,5',
+      'Vereinbarte Bruttovergütung in EUR 4.200,50 €',
       'Beschäftigungsart Minijob',
       'Vergütungsbasis Monatlich',
       'Voraussichtlich erforderlich',

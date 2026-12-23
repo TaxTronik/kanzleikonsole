@@ -1,5 +1,6 @@
 import data from './tables.json';
 import { STBVV_CATALOG, STBVV_VERSION, type FeeDefinition } from './catalog';
+import { exactProduct, roundHalfUp } from '../rounding';
 
 export class FeeInputError extends Error {}
 function check(condition: unknown, message: string): asserts condition {
@@ -10,7 +11,7 @@ export function feeNumber(n: number, label: string, max = 1e12): number {
     throw new FeeInputError(`${label}: ungültiger Betrag.`);
   return n;
 }
-const cents = (n: number) => Math.round((n + Number.EPSILON) * 100);
+const cents = (n: number) => roundHalfUp(n * 100);
 type TableName = keyof typeof data.tables;
 /** Each 'bis' boundary is inclusive. Continuations use only the EXCESS. */
 export function fullFeeCents(table: TableName, value: number): number {
@@ -206,7 +207,7 @@ function calculateValueLine(
   const converted = definition.valueSign === 'ABSOLUTE' ? Math.abs(raw) : raw;
   const minimum =
     definition.id === '24-1-10' && input.nonNaturalPerson ? 25000 : definition.minimumValue;
-  const initialValue = Math.max(minimum, converted * definition.valueMultiplier);
+  const initialValue = Math.max(minimum, exactProduct(converted, definition.valueMultiplier));
   const trace: string[] = [];
   if (definition.valueSign === 'ABSOLUTE')
     trace.push(`Gewinn / Verlust ${raw}: absoluter Betrag ${converted}.`);
@@ -214,7 +215,7 @@ function calculateValueLine(
     `Grundlage ${converted} × ${definition.valueMultiplier}; Mindestwert ${minimum}; Gegenstandswert ${initialValue}.`,
   );
   const table = valueTableFee(input, definition, initialValue, trace);
-  let fee = Math.round((table.base * input.rate) / definition.denominator);
+  let fee = roundHalfUp((table.base * input.rate) / definition.denominator);
   if (input.consumerFirstConsultation) {
     check(definition.id === '21-1', 'Verbraucher-Erstberatungsgrenze nur bei § 21 Abs. 1.');
     fee = Math.min(fee, 19000);

@@ -51,12 +51,17 @@ async function rejection(promise: Promise<unknown>): Promise<unknown> {
 
 describe('Web-Adapter check-mutation', () => {
   it('übersetzt fachliche Ablehnungen in ActionErrors mit unveränderter Meldung', async () => {
-    expect(() => assertGwgEditable('VERIFIED')).toThrow(new ActionError(NOT_EDITABLE));
+    expect(() => assertGwgEditable('VERIFIED')).toThrow(new ActionError(NOT_EDITABLE, 'CONFLICT'));
     const claim = await rejection(
       claimCheckMutation(fakeTx(null), { checkId: 'c', clientId: 'k', expectedStatus: 'DRAFT' }),
     );
     expect(claim).toBeInstanceOf(ActionError);
-    expect(toActionError(claim)).toEqual({ ok: false, error: STATUS_CHANGED });
+    // Die Seite zeigt die Prüfung nicht mehr, wie sie besteht, und lädt den Stand nach.
+    expect(toActionError(claim)).toEqual({
+      ok: false,
+      error: STATUS_CHANGED,
+      errorCode: 'CONFLICT',
+    });
   });
 
   it('lässt andere Fehler unverändert durch', () => {
@@ -64,7 +69,7 @@ describe('Web-Adapter check-mutation', () => {
     expect(gwgCheckActionError(failure)).toBe(failure);
     expect(
       gwgCheckActionError(new GwgCheckRuleError('NOT_FOUND', 'GwG-Check nicht gefunden.')),
-    ).toEqual(new ActionError('GwG-Check nicht gefunden.'));
+    ).toEqual(new ActionError('GwG-Check nicht gefunden.', 'CONFLICT'));
   });
 });
 
@@ -74,11 +79,16 @@ describe('withEditableGwgCheckTx', () => {
     access.assertClientAccessTx.mockImplementationOnce(async () => {
       events.push('access');
     });
-    const tx = fakeTx({ status: 'DRAFT' }, events);
+    const tx = fakeTx({ status: 'DRAFT', client: { kind: 'JURPERS' } }, events);
     await withEditableGwgCheckTx(
       tx,
       actor,
-      { clientId: 'client-1', checkId: 'check-1', select: { status: true } },
+      {
+        clientId: 'client-1',
+        checkId: 'check-1',
+        shownClientKind: undefined,
+        select: { status: true },
+      },
       async () => {
         events.push('operation');
       },
@@ -90,12 +100,12 @@ describe('withEditableGwgCheckTx', () => {
   it('lehnt ohne Mandantenzugriff ab, bevor gelockt wird', async () => {
     const forbidden = new Error('Kein Zugriff auf diesen Mandanten.');
     access.assertClientAccessTx.mockRejectedValueOnce(forbidden);
-    const tx = fakeTx({ status: 'DRAFT' });
+    const tx = fakeTx({ status: 'DRAFT', client: { kind: 'JURPERS' } });
     await expect(
       withEditableGwgCheckTx(
         tx,
         actor,
-        { clientId: 'k', checkId: 'c', select: { status: true } },
+        { clientId: 'k', checkId: 'c', shownClientKind: undefined, select: { status: true } },
         vi.fn(),
       ),
     ).rejects.toBe(forbidden);
@@ -103,27 +113,77 @@ describe('withEditableGwgCheckTx', () => {
   });
 
   it('meldet fehlende und abgeschlossene Prüfungen als ActionError', async () => {
-    const input = { clientId: 'k', checkId: 'c', select: { status: true } as const };
+    const input = {
+      clientId: 'k',
+      checkId: 'c',
+      shownClientKind: undefined,
+      select: { status: true } as const,
+    };
     expect(await rejection(withEditableGwgCheckTx(fakeTx(null), actor, input, vi.fn()))).toEqual(
-      new ActionError('GwG-Check nicht gefunden.'),
+      new ActionError('GwG-Check nicht gefunden.', 'CONFLICT'),
     );
     expect(
-      await rejection(withEditableGwgCheckTx(fakeTx({ status: 'EXPIRED' }), actor, input, vi.fn())),
-    ).toEqual(new ActionError(NOT_EDITABLE));
+      await rejection(
+        withEditableGwgCheckTx(
+          fakeTx({ status: 'EXPIRED', client: { kind: 'JURPERS' } }),
+          actor,
+          input,
+          vi.fn(),
+        ),
+      ),
+    ).toEqual(new ActionError(NOT_EDITABLE, 'CONFLICT'));
     const claim = await rejection(
-      withEditableGwgCheckTx(fakeTx({ status: 'DRAFT' }), actor, input, (_check, mutation) =>
-        mutation.claim(),
+      withEditableGwgCheckTx(
+        fakeTx({ status: 'DRAFT', client: { kind: 'JURPERS' } }),
+        actor,
+        input,
+        (_check, mutation) => mutation.claim(),
       ),
     );
-    expect(claim).toEqual(new ActionError(STATUS_CHANGED));
+    expect(claim).toEqual(new ActionError(STATUS_CHANGED, 'CONFLICT'));
+  });
+
+  it('GWG-REPRESENTATIVE-AUTHORITY-001: weist eine Seite mit früherer Mandantenart zuerst ab', async () => {
+    const geschlossen = { status: 'EXPIRED', client: { kind: 'PERSGES' } } as const;
+    const input = {
+      clientId: 'k',
+      checkId: 'c',
+      select: { status: true } as const,
+      beforeEditable: vi.fn(),
+    };
+    const operation = vi.fn();
+    const mit = (shownClientKind: 'JURPERS' | 'PERSGES' | undefined) =>
+      rejection(
+        withEditableGwgCheckTx(
+          fakeTx(geschlossen),
+          actor,
+          { ...input, shownClientKind },
+          operation,
+        ),
+      );
+    expect(await mit('JURPERS')).toMatchObject({
+      message: expect.stringMatching(/^Die Mandantenart wurde zwischenzeitlich geändert/),
+      errorCode: 'CONFLICT',
+    });
+    expect(input.beforeEditable).not.toHaveBeenCalled();
+    // Dieselbe Mandantenart und Aufrufe ohne gezeigte Seite gelangen zur nächsten Prüfung.
+    expect(await mit('PERSGES')).toEqual(new ActionError(NOT_EDITABLE, 'CONFLICT'));
+    expect(await mit(undefined)).toEqual(new ActionError(NOT_EDITABLE, 'CONFLICT'));
+    expect(input.beforeEditable).toHaveBeenCalledTimes(2);
+    expect(operation).not.toHaveBeenCalled();
   });
 
   it('gibt Fehler der Operation und der Vorbedingung unverändert weiter', async () => {
-    const input = { clientId: 'k', checkId: 'c', select: { status: true } as const };
+    const input = {
+      clientId: 'k',
+      checkId: 'c',
+      shownClientKind: undefined,
+      select: { status: true } as const,
+    };
     const failure = new ActionError('Doppelrollen sind nur bei Rechtsträgern vorgesehen.');
     await expect(
       withEditableGwgCheckTx(
-        fakeTx({ status: 'VERIFIED' }),
+        fakeTx({ status: 'VERIFIED', client: { kind: 'JURPERS' } }),
         actor,
         {
           ...input,
@@ -135,9 +195,14 @@ describe('withEditableGwgCheckTx', () => {
       ),
     ).rejects.toBe(failure);
     await expect(
-      withEditableGwgCheckTx(fakeTx({ status: 'DRAFT' }), actor, input, async () => {
-        throw failure;
-      }),
+      withEditableGwgCheckTx(
+        fakeTx({ status: 'DRAFT', client: { kind: 'JURPERS' } }),
+        actor,
+        input,
+        async () => {
+          throw failure;
+        },
+      ),
     ).rejects.toBe(failure);
   });
 });

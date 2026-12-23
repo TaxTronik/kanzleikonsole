@@ -187,22 +187,7 @@ function sollText(z: WertZeile, toleranzEur: number | null): string {
   return z.def.sollEur != null ? fmtEur(z.def.sollEur) : '—';
 }
 
-export function DurchfuehrungEditor({
-  formId,
-  bearbeitbar,
-  sperrGrund,
-  schritte,
-  kennzahlen,
-  werte: gespeicherteWerte,
-  pruefung,
-  toleranzEur,
-  periodeKurz,
-  ergebnis,
-  ergebnisKommentar,
-  nachweise,
-  ergebnisZusatz,
-  minBefund,
-}: {
+interface Angaben {
   formId: string;
   bearbeitbar: boolean;
   sperrGrund?: string | null;
@@ -213,12 +198,59 @@ export function DurchfuehrungEditor({
   pruefung: readonly KennzahlPruefung[];
   toleranzEur: number | null;
   periodeKurz: string;
+}
+
+interface Ergebnis {
   ergebnis: 'OHNE_BEFUND' | 'MIT_BEFUND' | null;
   ergebnisKommentar: string | null;
-  nachweise: ReactNode;
   ergebnisZusatz?: ReactNode;
   minBefund: number;
-}) {
+}
+
+/**
+ * `fassung`: Mit jedem anderen Stand entstehen die Felder aus der Antwort des Dienstes
+ * neu. Die Nachweis-Karte dazwischen nicht: Eine gewählte Datei und die Meldung ihres
+ * Formulars bleiben beim Speichern des Entwurfs stehen.
+ */
+export function DurchfuehrungEditor({
+  fassung,
+  nachweise,
+  ergebnis,
+  ergebnisKommentar,
+  ergebnisZusatz,
+  minBefund,
+  ...angaben
+}: Angaben & Ergebnis & { fassung: string; nachweise: ReactNode }) {
+  const { formId, bearbeitbar, sperrGrund } = angaben;
+  return (
+    <>
+      <AngabenKarten key={`angaben-${fassung}`} {...angaben} />
+      {nachweise}
+      <ErgebnisKarte
+        key={`ergebnis-${fassung}`}
+        formId={formId}
+        bearbeitbar={bearbeitbar}
+        sperrGrund={sperrGrund}
+        ergebnis={ergebnis}
+        ergebnisKommentar={ergebnisKommentar}
+        ergebnisZusatz={ergebnisZusatz}
+        minBefund={minBefund}
+      />
+    </>
+  );
+}
+
+function AngabenKarten({
+  formId,
+  bearbeitbar,
+  sperrGrund,
+  schritte,
+  kennzahlen,
+  werte: gespeicherteWerte,
+  pruefung,
+  toleranzEur,
+  periodeKurz,
+}: Angaben) {
   const werte = werteAusListe(gespeicherteWerte);
   const f = bearbeitbar ? formId : undefined;
   const titel = bearbeitbar ? undefined : (sperrGrund ?? undefined);
@@ -234,7 +266,6 @@ export function DurchfuehrungEditor({
   const [erklaert, setErklaert] = useState<Record<string, boolean>>(() =>
     Object.fromEntries(kennzahlen.map((k) => [k.key, werte[k.key]?.erklaert ?? false])),
   );
-  const [wahl, setWahl] = useState(ergebnis);
 
   // Werte, Differenzen und Lage des gespeicherten Stands laut Dienst.
   const zeilen = werteZeilen(kennzahlen, werte, pruefung);
@@ -397,11 +428,33 @@ export function DurchfuehrungEditor({
       </section>
     ) : null;
 
-  const optionen = [
-    { wert: 'OHNE_BEFUND', text: 'ohne Befund' },
-    { wert: 'MIT_BEFUND', text: 'mit Befund' },
-  ] as const;
-  const ergebnisKarte = (
+  return (
+    <>
+      {schrittKarte}
+      {toleranzKarten}
+      {werteKarte}
+    </>
+  );
+}
+
+const ERGEBNIS_OPTIONEN = [
+  { wert: 'OHNE_BEFUND', text: 'ohne Befund' },
+  { wert: 'MIT_BEFUND', text: 'mit Befund' },
+] as const;
+
+function ErgebnisKarte({
+  formId,
+  bearbeitbar,
+  sperrGrund,
+  ergebnis,
+  ergebnisKommentar,
+  ergebnisZusatz,
+  minBefund,
+}: Ergebnis & Pick<Angaben, 'formId' | 'bearbeitbar' | 'sperrGrund'>) {
+  const f = bearbeitbar ? formId : undefined;
+  const titel = bearbeitbar ? undefined : (sperrGrund ?? undefined);
+  const [wahl, setWahl] = useState(ergebnis);
+  return (
     <section className="card" aria-labelledby="df-ergebnis">
       <div className="card-header">
         <h3 id="df-ergebnis" className="text-sm font-semibold text-primary">
@@ -415,7 +468,7 @@ export function DurchfuehrungEditor({
         <fieldset>
           <legend className="sr-only">Ergebnis der Durchführung</legend>
           <div className="flex flex-col gap-1.5">
-            {optionen.map((o) => (
+            {ERGEBNIS_OPTIONEN.map((o) => (
               <label key={o.wert} className="inline-flex items-center gap-2">
                 <input
                   type="radio"
@@ -466,15 +519,5 @@ export function DurchfuehrungEditor({
         {ergebnisZusatz}
       </div>
     </section>
-  );
-
-  return (
-    <>
-      {schrittKarte}
-      {toleranzKarten}
-      {werteKarte}
-      {nachweise}
-      {ergebnisKarte}
-    </>
   );
 }

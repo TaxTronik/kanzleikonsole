@@ -21,10 +21,13 @@ if (enabled) assertLoopbackDatabases('WORKER_DB_TEST');
 const h = vi.hoisted(() => {
   // Außerhalb der Produktion erwartet der Worker die Test-URL als Ziel.
   process.env['N8N_DELIVERY_MODE'] = 'production';
-  return { fetch: vi.fn() };
+  return {
+    fetch: vi.fn(),
+    queue: { getJobs: vi.fn(), getJob: vi.fn(), add: vi.fn() },
+  };
 });
 vi.mock('bullmq', () => import('./mocks/bullmq'));
-vi.mock('../../queues', () => ({ connection: {}, queues: {} }));
+vi.mock('../../queues', () => ({ connection: {}, queues: { n8nDeliver: h.queue } }));
 vi.mock('../../logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -159,5 +162,47 @@ const URL = 'https://n8n.example.com/webhook/ziel';
     });
     await zustellen(deliveryIds[0]!);
     expect(await stand(outboxId)).toEqual({ status: 'SKIPPED', deliveries: ['SKIPPED'] });
+  });
+
+  it('der Nachlauf erreicht jede verlorene Zustellung hinter mehr als 500 wartenden', async () => {
+    const createdAt = (i: number) => new Date(Date.now() - 60 * 60_000 + i * 1_000);
+    const { id: outboxId } = await prismaOwner.n8nOutbox.create({
+      data: { tenantId, event: EVENT, payload: {}, status: 'PENDING' },
+    });
+    // Je 501 ältere warten schon in der Queue, je 501 jüngere verloren ihren Job:
+    // Zustellungen und Alt-Ereignisse ohne Zustellung.
+    const zustellungen = await prismaOwner.n8nDelivery.createManyAndReturn({
+      data: Array.from({ length: 1_002 }, (_, i) => ({
+        tenantId,
+        outboxId,
+        endpointNameSnapshot: 'Route',
+        targetUrl: URL,
+        createdAt: createdAt(i),
+      })),
+      select: { id: true },
+    });
+    const alt = await prismaOwner.n8nOutbox.createManyAndReturn({
+      data: Array.from({ length: 1_002 }, (_, i) => ({
+        tenantId,
+        event: EVENT,
+        payload: {},
+        createdAt: createdAt(i),
+      })),
+      select: { id: true },
+    });
+    h.queue.getJobs.mockResolvedValue([
+      ...zustellungen.slice(0, 501).map(({ id }) => ({ data: { deliveryId: id } })),
+      ...alt.slice(0, 501).map(({ id }) => ({ data: { outboxId: id } })),
+    ]);
+
+    await processors.get('n8n-outbox-reconcile')!({ data: {} });
+
+    // Der Nachlauf arbeitet kanzleiübergreifend; geprüft werden die eigenen, älteste zuerst.
+    const eigene = new Set([...zustellungen, ...alt].map(({ id }) => id));
+    const eingereiht = h.queue.add.mock.calls
+      .map(([, data]) => data as { deliveryId?: string; outboxId?: string })
+      .map((data) => data.deliveryId ?? data.outboxId!)
+      .filter((id) => eigene.has(id));
+    expect(eingereiht).toEqual([...zustellungen.slice(501), ...alt.slice(501)].map(({ id }) => id));
   });
 });

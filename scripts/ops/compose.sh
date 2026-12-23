@@ -61,6 +61,17 @@ ensure_compose_image_pinning() {
   ensure_fibu_image_pinning "$commit"
 }
 
+# rc 0, wenn die globale Option (vor dem Unterkommando) ihren Wert als naechstes
+# Argument erwartet. --workdir und --insecure-registry nennt die Hilfe von
+# Compose nicht, sie wirken aber.
+compose_global_option_takes_value() {
+  case "$1" in
+    --profile|-p|--project-name|-f|--file|--env-file|--project-directory|--workdir) return 0 ;;
+    --ansi|--progress|--parallel|--insecure-registry) return 0 ;;
+  esac
+  return 1
+}
+
 # Compose-Unterkommando hinter globalen Optionen. `compose --profile x up app`
 # muss denselben Writer-Guard ausloesen wie `compose up app`; frueher pruefte
 # der Wrapper nur das erste Argument, sodass jede globale Option davor den
@@ -68,13 +79,26 @@ ensure_compose_image_pinning() {
 # uebersprungen; Ausgabe leer, wenn kein Unterkommando folgt.
 compose_subcommand() {
   while (( $# > 0 )); do
-    case "$1" in
-      --profile|-p|--project-name|-f|--file|--env-file|--project-directory|--ansi|--progress|--parallel)
-        shift 2 || return 0 ;;
-      -*) shift ;;
-      *) printf '%s' "$1"; return 0 ;;
-    esac
+    if compose_global_option_takes_value "$1"; then
+      shift 2 || return 0
+    elif [[ "$1" == -* ]]; then
+      shift
+    else
+      printf '%s' "$1"
+      return 0
+    fi
   done
+}
+
+# rc 0, wenn das Unterkommando Container starten oder fortsetzen kann. Genannt
+# sind die uebrigen: Ein unbekanntes (neue Compose-Version, Wert einer hier
+# fehlenden globalen Option) gilt als Start und wird eher zu oft geprueft.
+compose_subcommand_starts() {
+  case "$1" in
+    ""|attach|build|commit|config|convert|cp|create|down|events|exec|export|help|images|kill|logs|ls) return 1 ;;
+    pause|port|ps|publish|pull|push|rm|stats|stop|top|version|volumes|wait) return 1 ;;
+  esac
+  return 0
 }
 
 # Dienste, die nie in die kanzleikonsole-Datenbank schreiben und die die
@@ -84,61 +108,113 @@ compose_subcommand() {
 # weil `--profile` vorn stand.
 COMPOSE_NON_WRITER_SERVICES=" tcms-db tcms-migrate tcms-api fibu-db fibu-migrate fibu-api fibu-worker risk-layer "
 
+# rc 0, wenn die Option hinter dem Unterkommando ihren Wert als naechstes
+# Argument erwartet. `-t` ist bei up und restart die Wartezeit, bei run ein
+# Schalter; Kurzoptionen koennen gebuendelt sein (`-dt 5`).
+compose_option_takes_value() {
+  local subcommand="$1" option="$2"
+  if [[ "$subcommand" == "run" ]]; then
+    case "$option" in
+      --cap-add|--cap-drop|--entrypoint|--env|--env-from-file|--label|--name|--publish|--pull|--user|--volume|--workdir) return 0 ;;
+    esac
+    [[ "$option" =~ ^-[diPqTt]*[elpuvw]$ ]]
+    return
+  fi
+  case "$option" in
+    --wait-timeout|--timeout|--scale|--pull|--exit-code-from|--attach|--no-attach) return 0 ;;
+  esac
+  [[ "$option" =~ ^-[dVwy]*t$ ]]
+}
+
 # Dienstliste eines Aufrufs, je Zeile einer. Unbekannte Optionen mit Wert
 # koennen ihren Wert wie einen Dienst aussehen lassen.
 compose_operands() {
-  local seen_subcommand=0 arg
+  local subcommand="" arg
   while (( $# > 0 )); do
     arg="$1"; shift
-    if (( seen_subcommand == 0 )); then
-      case "$arg" in
-        --profile|-p|--project-name|-f|--file|--env-file|--project-directory|--ansi|--progress|--parallel)
-          shift || true ;;
-        -*) ;;
-        *) seen_subcommand=1 ;;
-      esac
+    if [[ -z "$subcommand" ]]; then
+      if compose_global_option_takes_value "$arg"; then
+        shift || true
+      elif [[ "$arg" != -* ]]; then
+        subcommand="$arg"
+      fi
       continue
     fi
-    case "$arg" in
-      --wait-timeout|--timeout|-t|--scale|--pull|--exit-code-from|--attach|--no-attach) shift || true ;;
-      -*) ;;
-      *) printf '%s\n' "$arg" ;;
-    esac
+    if compose_option_takes_value "$subcommand" "$arg"; then
+      shift || true
+    elif [[ "$arg" != -* ]]; then
+      printf '%s\n' "$arg"
+    fi
   done
 }
 
-# rc 0, wenn der Aufruf Writer starten kann: up/start/restart ohne Dienstliste
-# (alle Dienste) oder mit mindestens einem Dienst ausserhalb der Liste oben.
-# Ein Optionswert, der wie ein Dienst aussieht, fuehrt nur zu mehr Pruefung,
-# nie zu weniger.
+# rc 0, wenn der Aufruf dieses Profil (oder alle) aktiviert. Wie bei Compose
+# ersetzt --profile den Wert von COMPOSE_PROFILES, und Leerzeichen um dessen
+# Namen zaehlen nicht.
+compose_profile_active() {
+  local wanted="$1" profiles=""; shift
+  while (( $# > 0 )); do
+    case "$1" in
+      --profile) profiles+=",${2:-}"; shift 2 || break ;;
+      --profile=*) profiles+=",${1#*=}"; shift ;;
+      -*) if compose_global_option_takes_value "$1"; then shift 2 || break; else shift; fi ;;
+      *) break ;;
+    esac
+  done
+  [[ -n "$profiles" ]] || profiles=",${COMPOSE_PROFILES:-}"
+  profiles="${profiles//[[:space:]]/},"
+  [[ "$profiles" == *",$wanted,"* || "$profiles" == *",*,"* ]]
+}
+
+# rc 0, wenn der Aufruf Writer starten kann: ohne Dienstliste (alle Dienste)
+# oder mit mindestens einem Dienst ausserhalb der Liste oben (`scale` mit
+# =<Anzahl>). `run` startet einen einzelnen Dienst, dahinter folgt dessen
+# Befehl; migrate und backup-dir-init gehoeren zum Ablauf der CLI, und die
+# Konfigurationspruefung (run_app_env_check) schreibt nicht. Ein Optionswert,
+# der wie ein Dienst aussieht, fuehrt nur zu mehr Pruefung, nie zu weniger.
 compose_starts_writers() {
-  local operands arg
-  case "$(compose_subcommand "$@")" in up|start|restart) ;; *) return 1 ;; esac
+  local operands arg subcommand
+  subcommand="$(compose_subcommand "$@")"
+  compose_subcommand_starts "$subcommand" || return 1
   operands="$(compose_operands "$@")"
+  if [[ "$subcommand" == "run" ]]; then
+    [[ -z "${_TAXTRONIK_INTERNAL_COMPOSE_OVERRIDE:-}" ]] && grep -qxE 'app|worker|n8n' <<<"$operands"
+    return
+  fi
   [[ -n "$operands" ]] || return 0
   while IFS= read -r arg; do
-    [[ "$COMPOSE_NON_WRITER_SERVICES" == *" $arg "* ]] || return 0
+    [[ "$COMPOSE_NON_WRITER_SERVICES" == *" ${arg%%=*} "* ]] || return 0
   done <<<"$operands"
   return 1
 }
 
 # rc 0, wenn der Aufruf tcms-api oder tcms-migrate starten kann: beim Namen
-# genannt (`scale` mit =<Anzahl>), als Folge von `restart tcms-db`
-# (`restart: true` in docker-compose.tcms.yml) oder ohne Dienstliste (bei `up`
-# nur mit dem Profil tcms).
+# genannt (`scale` mit =<Anzahl>) oder ohne Dienstliste (bei `up` nur mit dem
+# Profil tcms).
 compose_starts_tcms() {
-  local operands args=" $* " subcommand
+  local operands subcommand
   subcommand="$(compose_subcommand "$@")"
-  case "$subcommand" in up|start|restart|run|scale) ;; *) return 1 ;; esac
+  compose_subcommand_starts "$subcommand" || return 1
   operands="$(compose_operands "$@")"
   if [[ -n "$operands" ]]; then
-    if [[ "$subcommand" == "restart" && "$args" != *" --no-deps "* ]]; then operands="${operands//tcms-db/tcms-migrate}"; fi
     grep -qxE 'tcms-(api|migrate)(=[0-9]+)?' <<<"$operands"
     return
   fi
-  [[ "$subcommand" != "up" || "$args" == *" --profile tcms "* || "$args" == *" --profile=tcms "* || \
-     "$args" == *" --profile * "* || "$args" == *" --profile=* "* || \
-     ",${COMPOSE_PROFILES:-}," == *",tcms,"* || ",${COMPOSE_PROFILES:-}," == *",*,"* ]]
+  [[ "$subcommand" != "up" ]] || compose_profile_active tcms "$@"
+}
+
+# Den Migrationsschritt startet nur tcms_migrate_lauf (setzt den Datenbanknamen):
+# Davor ist geklaert, ob eine leere Datenbank der erste Start oder ein Verlust
+# ist, oder der Bestand ist gesichert. Gilt fuer den Namen und fuer sein Profil.
+assert_tcms_migrate_nur_cli() {
+  local operands
+  [[ -z "${_TAXTRONIK_INTERNAL_TCMS_MIGRATE_DB:-}" ]] || return 0
+  compose_subcommand_starts "$(compose_subcommand "$@")" || return 0
+  operands="$(compose_operands "$@")"
+  if grep -qxE 'tcms-migrate(=[0-9]+)?' <<<"$operands" || \
+     { [[ -z "$operands" ]] && compose_profile_active tcms-migrate "$@"; }; then
+    die "tcms-migrate startet nur ueber ./taxtronik deploy, tcms setup oder tcms restore. Sie pruefen vorher den Bestand und sichern ihn; von Hand begaenne eine verlorene Datenbank leer neu."
+  fi
 }
 
 compose() {
@@ -159,6 +235,7 @@ compose() {
       die "TCMS_DEPLOYMENT muss managed, external oder disabled sein (./taxtronik doctor)."
     if [[ "$tcms_mode" == "managed" ]]; then
       if compose_starts_tcms "$@"; then tcms_assert_start_erlaubt "tcms-api und tcms-migrate starten nicht."; fi
+      assert_tcms_migrate_nur_cli "$@"
       [[ -f "$TCMS_COMPOSE" ]] || die "TCMS-Compose-Datei fehlt im Checkout: $TCMS_COMPOSE"
       compose_files+=(-f "$TCMS_COMPOSE")
     fi

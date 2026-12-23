@@ -43,12 +43,15 @@ code_refs:
   - apps/web/src/app/api/staff/clients/[id]/subsumtion/[analysisId]/export/route.ts
   - packages/db/prisma/migrations/20261222119000_confidential_analysis_documents/migration.sql
   - packages/db/prisma/migrations/20261222119001_confidential_analysis_reminders/migration.sql
+  - packages/db/prisma/migrations/20261222132000_document_folder_reparent_hidden/migration.sql
+  - apps/web/src/app/staff/(protected)/documents/folder-actions.ts
 test_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/vertrauliche-analyse-db.test.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/workspace-views.test.tsx
   - apps/web/src/server/risk/__tests__/delegate-notes.test.ts
   - apps/web/src/server/risk/__tests__/los-db.test.ts
   - apps/web/src/server/timeline/__tests__/timeline-vertraulich.test.ts
+  - apps/web/src/app/staff/(protected)/documents/__tests__/folder-hidden-documents-db.test.ts
   - packages/db/src/__tests__/risk-confidential-documents.test.ts
   - packages/db/src/__tests__/document-title-search-candidates.test.ts
 feature_refs:
@@ -117,6 +120,10 @@ weil sie diese Stelle ohnehin sieht. Der Auftragstext der Delegation ist frei
 geschrieben und bleibt für alle mit Mandantenzugriff lesbar; das Formular weist
 darauf hin.
 
+Löscht eine unbeteiligte Person einen Ordner, in dem auch ein Dokument einer
+vertraulichen Subsumtion liegt, wandert es wie der übrige Inhalt in den
+übergeordneten Ordner. Weder die Rückmeldung noch das Auditprotokoll nennt es.
+
 Ein Ausgangsdokument, aus dem der Sachverhalt übernommen wurde, liegt in der
 Mandantenakte und nicht im Aktenregal der Subsumtion. Es bleibt dort sichtbar.
 Soll auch der Mandant als solcher nur wenigen zugänglich sein, ist der Mandant
@@ -147,7 +154,9 @@ einschränkende Datenbankregel auf Dokumenten verlangt für das Aktenregal
 vertraulicher Subsumtionen die volle Stufe; die Titelsuche wiederholt sie, weil
 sie ohne Zeilenregeln läuft. Beim Kennzeichnen bereinigt eine Datenbankfunktion
 die vorhandenen Wiedervorlagen in derselben Transaktion. Bereits vertrauliche
-Subsumtionen wurden mit der Migration einmalig bereinigt.
+Subsumtionen wurden mit der Migration einmalig bereinigt. Beim Löschen eines
+Ordners hängt der Datenbanktrigger `document_folder_reparent_documents` alle
+Dokumente um, auch die der löschenden Person verborgenen.
 
 ## Bekannte Abweichungen und Grenzen
 
@@ -170,4 +179,6 @@ Die Datenbanksuite der Webanwendung ruft Seite, Liste, Zeitleiste und
 Dokumentenliste als unbeteiligte, zugewiesene und voll berechtigte Person auf und
 prüft Delegation sowie nachträgliches Kennzeichnen. Die Suiten in `packages/db`
 prüfen die Dokumentregel für Lesen, Ändern und Anlegen mit der App-Rolle und die
-Übereinstimmung der Titelsuche. Sie belegen keine fachliche Freigabe.
+Übereinstimmung der Titelsuche. `folder-hidden-documents-db.test.ts` löscht
+Ordner mit je einem verborgenen Dokument als Person ohne Recht daran. Sie belegen
+keine fachliche Freigabe.

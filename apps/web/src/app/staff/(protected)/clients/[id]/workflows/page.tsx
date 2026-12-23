@@ -15,6 +15,7 @@ import { requireModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
 import { StartWorkflowForm } from './start-form';
 import { WorkflowSection } from './workflow-section';
+import type { ListParam } from '@/lib/list-page';
 import { loadClientWorkflows } from '@/server/workflows/queries';
 
 export default async function ClientWorkflowsPage({
@@ -22,7 +23,7 @@ export default async function ClientWorkflowsPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ filter?: string }>;
+  searchParams: Promise<{ filter?: string; archiv?: ListParam; page?: ListParam }>;
 }) {
   const { id: clientId } = await params;
   const session = await requireClientPageAccess(clientId);
@@ -40,11 +41,19 @@ export default async function ClientWorkflowsPage({
   );
   if (!client) notFound();
 
-  const { instances, templates, staffList, formTemplates, requestTemplates, emailTemplates } =
-    await loadClientWorkflows(ctx, {
-      clientId,
-      mineStaffId: filter === 'mine' ? staffId : undefined,
-    });
+  const {
+    instances,
+    archive,
+    templates,
+    staffList,
+    formTemplates,
+    requestTemplates,
+    emailTemplates,
+  } = await loadClientWorkflows(ctx, {
+    clientId,
+    mineStaffId: filter === 'mine' ? staffId : undefined,
+    archivePage: sp.page,
+  });
 
   return (
     <div className="p-8 max-w-5xl">
@@ -90,6 +99,11 @@ export default async function ClientWorkflowsPage({
       <WorkflowSection
         clientId={clientId}
         instances={instances}
+        archive={archive}
+        archiveNav={{
+          basePath: `/staff/clients/${clientId}/workflows`,
+          query: { filter: sp.filter, archiv: sp.archiv },
+        }}
         staffList={staffList}
         formTemplates={formTemplates}
         requestTemplates={requestTemplates}

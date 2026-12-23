@@ -14,7 +14,7 @@
 import { useState, type DragEvent } from 'react';
 import { bulkResultMessage, type FolderNode } from '@/components/document-browser-utils';
 import { titleFromFileName } from '@/lib/document-file-name';
-import { sendUpload } from '@/lib/upload-error';
+import { isUploadUnconfirmed, sendUpload } from '@/lib/upload-error';
 import type { DocumentBulkResult } from '@/server/documents/document-bulk';
 import type { DocumentOps } from './ops';
 import type { SelectionItem } from './browser-selection';
@@ -249,16 +249,20 @@ export function useBrowserOperations({
         void (async () => {
           ops.setOpError(null);
           const errs: string[] = [];
+          let answered = true;
           for (const f of files) {
             const fd = dropUploadFormData(f, typeId, scope.clientId, currentFolderId);
             try {
               await sendUpload('/api/staff/documents/commit', fd);
+              answered = true;
             } catch (error) {
+              answered = !isUploadUnconfirmed(error);
               errs.push(`${f.name}: ${(error as Error).message}`);
             }
           }
           if (errs.length) ops.setOpError(`Upload-Fehler:\n${errs.join('\n')}`);
-          router.refresh();
+          // Ohne Verbindung lüde Next die ganze Seite neu; die Meldung wäre weg.
+          if (answered) router.refresh();
         })().catch((err) => {
           console.warn('[doc-explorer] Drop-Upload fehlgeschlagen', err);
           ops.setOpError('Drop-Upload fehlgeschlagen.');

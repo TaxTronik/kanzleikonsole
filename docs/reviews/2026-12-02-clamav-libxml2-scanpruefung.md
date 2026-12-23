@@ -151,3 +151,6 @@ die Engine-Bibliotheken. Die Engine-Bibliotheken deckt die bestehende Engine-Pr�
 
 Die Bereiche Abhängigkeiten, Imagepflege und CI-Betrieb bleiben offen. Fachliche Logik wurde
 nicht geändert; ASSURANCE-RELEASE-EVIDENCE-001 ist nur in den technischen Nachweisen ergänzt.
+
+**Nachtrag vom 22. Dezember 2026:** Was von den offenen Punkten dieses Berichts inzwischen erledigt
+ist, steht im [Abgleich früherer Berichte](2026-12-21-vollpruefung-nachweise/fruehere-berichte.md).

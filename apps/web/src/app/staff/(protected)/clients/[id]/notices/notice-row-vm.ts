@@ -14,7 +14,7 @@
 import type { ComponentProps } from 'react';
 import { berlinCalendarDate } from '@taxtronik/tax';
 import { fmtDateShort, fmtEUR } from '@/lib/fmt';
-import { NOTICE_KIND_LABELS, NOTICE_STATUS_LABELS } from '@/lib/domain-labels';
+import { domainLabel, NOTICE_KIND_LABELS, NOTICE_STATUS_LABELS } from '@/lib/domain-labels';
 import { taxNoticeKlageFristErledigt } from '@/server/fristen/eintrag';
 import type { NoticeStatusSelect } from './status-select';
 import { NOTICE_STATUS_TRANSITIONS } from './transitions';
@@ -75,6 +75,28 @@ export const REVIEW_REASON_LABELS: Record<string, string> = {
   NOTIFICATION_OUTCOME_UNKNOWN: 'Ergebnis der Benachrichtigung ist unbekannt',
   NOTIFICATION_DUTY_DEVIATION_REQUIRES_SECTION_110_REVIEW:
     'Benachrichtigungsabweichung: Wiedereinsetzung nach § 110 AO prüfen',
+};
+
+// Nachweise zum Datenabruf; Wortlaut wie in der Erfassung (new/page.tsx).
+const RETRIEVAL_NOTIFICATION_LABELS: Record<string, string> = {
+  SENT: 'versandt',
+  FAILED: 'technisch fehlgeschlagen',
+  UNKNOWN: 'Ergebnis unbekannt',
+};
+const RETRIEVAL_CONSENT_LABELS: Record<string, string> = {
+  CONFIRMED: 'aktiv erteilt und nachgewiesen',
+  NOT_GIVEN: 'nicht erteilt',
+  UNKNOWN: 'unbekannt',
+};
+const RETRIEVAL_ELIGIBILITY_LABELS: Record<string, string> = {
+  CONFIRMED: 'Voraussetzungen bestätigt',
+  NOT_MET: 'nicht erfüllt',
+  UNKNOWN: 'unbekannt',
+};
+const POSTAL_REQUEST_LABELS: Record<string, string> = {
+  NONE_EFFECTIVE: 'kein wirksamer Antrag',
+  EFFECTIVE: 'wirksamer Antrag liegt vor',
+  UNKNOWN: 'unbekannt',
 };
 
 const LEGAL_REMEDY_HINTS: Record<string, string> = {
@@ -282,16 +304,21 @@ function retrievalEvidenceVm(n: NoticeRowInput): RetrievalEvidenceVm {
     issuedAt: dateLabel(n.retrievalIssuedAt),
     notificationDate: dateLabel(n.retrievalNotificationDate),
     notificationStatus:
-      n.retrievalNotificationStatus !== 'NOT_RECORDED' ? n.retrievalNotificationStatus : null,
-    consentStatus: n.retrievalConsentStatus !== 'NOT_APPLICABLE' ? n.retrievalConsentStatus : null,
+      n.retrievalNotificationStatus !== 'NOT_RECORDED'
+        ? domainLabel(RETRIEVAL_NOTIFICATION_LABELS, n.retrievalNotificationStatus)
+        : null,
+    consentStatus:
+      n.retrievalConsentStatus !== 'NOT_APPLICABLE'
+        ? domainLabel(RETRIEVAL_CONSENT_LABELS, n.retrievalConsentStatus)
+        : null,
     eligibility2027Status:
       n.retrievalEligibility2027Status !== 'NOT_APPLICABLE'
-        ? n.retrievalEligibility2027Status
+        ? domainLabel(RETRIEVAL_ELIGIBILITY_LABELS, n.retrievalEligibility2027Status)
         : null,
     postalRequest:
       n.retrievalPostalRequestStatus !== 'NOT_APPLICABLE'
         ? {
-            status: n.retrievalPostalRequestStatus,
+            status: domainLabel(POSTAL_REQUEST_LABELS, n.retrievalPostalRequestStatus),
             receivedSuffix: n.retrievalPostalRequestReceivedAt
               ? ` (Zugang ${fmtDateShort(n.retrievalPostalRequestReceivedAt)})`
               : '',

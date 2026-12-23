@@ -83,7 +83,9 @@ describe('TaxScheduleForm', () => {
   );
 
   it('zeigt jede Terminart und bietet Dauerfrist und Beraten nur an, wo sie gelten', () => {
-    const { container } = render(<TaxScheduleForm clientId="client-1" revision="stand-1" configs={[]} />);
+    const { container } = render(
+      <TaxScheduleForm clientId="client-1" revision="stand-1" configs={[]} />,
+    );
     const zeilen = within(container.querySelector('tbody')!).getAllByRole('row');
     expect(zeilen.map((r) => r.querySelectorAll('td')[1]!.textContent)).toEqual(
       SCHEDULE_KINDS.map((kind) => SCHEDULE_LABELS[kind]),

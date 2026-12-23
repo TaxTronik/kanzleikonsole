@@ -738,7 +738,9 @@ User-Agent bei Signatur.
   - 6 Listen-Widgets (Letzte Aktivitäten, Fällige Anforderungen,
     GwG-Ablauf, Ungeprüfte Bescheide, Nächste Steuertermine,
     **Meine Wiedervorlagen**)
-- Listen-Widgets pre-fetchen 20–25 Items mit schlanker Custom-Scrollbar
+- Listen-Widgets zeigen bis zu 20 Einträge mit schlanker Scrollbar und verlinken
+  bei weiteren die vollständige Übersicht; GwG-Ablauf, ungeprüfte Bescheide,
+  Notizen und Lesezeichen sind vollständig
 - „Letzte Aktivitäten“ zeigt Mitarbeitenden nur Vorgänge zugänglicher Mandanten,
   der Leitung alle
 - **Bewusst keine Mitarbeiter-Überwachungs-Widgets**
@@ -782,7 +784,7 @@ User-Agent bei Signatur.
   offen. Verknüpfte Wiedervorlagen erscheinen am Zettel mit Status,
   Fälligkeit und Detail-Link; die Aktion ist nur bei Mandantenbezug sichtbar
 - Gesamtansicht unter `/staff/phone-notes` mit denselben Inline-Aktionen +
-  Mandanten-Link
+  Mandanten-Link; aus Akte und Ticket heraus nur die Zettel dieses Mandanten
 
 ## Wiedervorlagen ⚙
 
@@ -799,7 +801,8 @@ User-Agent bei Signatur.
 - Bei mandantenbezogenen Wiedervorlagen werden Zuweisungen ebenfalls gegen
   `OPEN`/`RESTRICTED` und das Vertraulich-Flag geprüft; rein interne
   Wiedervorlagen benötigen nur einen aktiven Tenant-Mitarbeiter
-- Inline-Block am Mandantendetail mit offenen + erledigten Sektionen
+- Inline-Block am Mandantendetail mit allen offenen und den 50 zuletzt
+  erledigten Wiedervorlagen; ältere über die Ticketübersicht
 - Dashboard-Widget „Meine Wiedervorlagen" (Items mir zugewiesen oder von
   mir erstellt ohne Assignee)
 - Worker `reminders-daily` schickt zur Fälligkeit eine Notification an
@@ -1815,7 +1818,8 @@ bleibt das Modul inaktiv (gleiches Muster wie der Risk-Layer).
 - Pro Request: Prisma-Middleware setzt `app.current_tenant_id` /
   `app.current_actor_id` / `app.current_actor_type` via `SET LOCAL`
 - Doppelte Verteidigung: App-Filter + RLS-Policy + DB-Trigger
-- BullMQ-Worker für Hintergrund-Jobs (22 Worker):
+- BullMQ-Worker für Hintergrund-Jobs (vollständige Liste mit Zeitplan:
+  `packages/config/src/job-queues.ts`):
   `audit-anchor` (Takt alle 2 Sekunden, je Tenant höchstens ein Stempel pro
   Minute, Rechnung/GwG sofort; nicht blockierende RFC-3161-Checkpoints),
   `evidence-seal`, `gwg-expiry-check`,
@@ -1848,9 +1852,17 @@ bleibt das Modul inaktiv (gleiches Muster wie der Risk-Layer).
   PDF-Ausweisquellen nach) und `mail-outbox-retention` (04:15 UTC, löscht
   Mail-Outbox-Versandaufträge ein Jahr nach dem letzten Statuswechsel im
   Endstatus), `tcms-nachrichten-zustellen` (minütlich, Postausgang des
-  Tax-CMS zustellen) sowie `gwg-object-lock-extend` (stündlich, verlängert den
+  Tax-CMS zustellen), `gwg-object-lock-extend` (stündlich, verlängert den
   Object-Lock von GwG-Belegen mit Tax-CMS-Verweis bis zu ihrem
-  Aufbewahrungsende, RT3D-K-01).
+  Aufbewahrungsende, RT3D-K-01), `mail-outbox-deliver` (Mandanten-Mails aus
+  der Mail-Outbox), `mailbox-poll` (alle 5 Minuten, Abruf der Postfächer),
+  `sanctions-refresh` (05:15 Berlin, Sanktionslisten), `update-check`
+  (signiertes Update-Manifest), `n8n-connection-probe` (signierter Test jeder
+  aktiven n8n-Verbindung), `workflow-feedback` (minütlich),
+  `workflow-auto-resume` (setzt pausierte Workflows am Pausentermin fort),
+  `portal-inbox-cleanup` (sechsstündlich), `dsgvo-export` (Auskunftspakete auf
+  Anforderung) und die Jobs des fibu-Moduls (`fibu-abholung`,
+  `fibu-stammdaten`, `fibu-zeitstempel`, `fibu-belege`).
   Ein asynchroner Virus-Scan-Job existiert bewusst nicht — Scans laufen
   ausschließlich synchron beim Upload-Commit in `@taxtronik/storage`.
   Die Worker-Jobs haben eigene Unit-Tests
@@ -1866,8 +1878,8 @@ bleibt das Modul inaktiv (gleiches Muster wie der Risk-Layer).
   `/api/integrations/n8n/v1/*` sowie Legacy-`/api/n8n/*`
   gehören dabei auf die Staff/API-Seite oder eine interne App-URL
 - SeaweedFS für Document-Storage mit Object-Lock-Buckets
-- Reproduzierbare Release-Pins: SeaweedFS 4.41 und n8n 2.33.7 jeweils per
-  Image-Digest, BullMQ 5.81.3 im pnpm-Lockfile
+- Reproduzierbare Release-Pins: SeaweedFS 4.54 und n8n 3.7.4 jeweils per
+  Image-Digest, BullMQ 5.81.6 im pnpm-Lockfile
 - ClamAV-Synchron-Scan vor jedem Upload (`prepareBytesCommitWithTier`)
 - Eigenständige Packages: `@taxtronik/db`, `@taxtronik/config`,
   `@taxtronik/evidence`, `@taxtronik/storage`, `@taxtronik/tax`,

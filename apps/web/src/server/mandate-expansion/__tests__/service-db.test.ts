@@ -205,7 +205,7 @@ if (!enabled && process.env['CI'] === 'true') {
           checkId,
           versionId: secondVersionId,
           expectedBindingRevision: 1,
-          note: 'Changed working basis requires review',
+          note: 'Changed working basis\r\nrequires review',
           confirmed: true,
         }),
       );
@@ -217,6 +217,34 @@ if (!enabled && process.env['CI'] === 'true') {
         (await owner.gwgStructureBinding.findUniqueOrThrow({ where: { id: bindingId } }))
           .structureVersionId,
       ).toBe(versionId);
+    });
+    it('rejects the same version and note again, even if the stored note has CRLF', async () => {
+      const setStatus = (status: 'IN_REVIEW' | 'DRAFT') =>
+        owner.gwgCheck.update({
+          where: { id: checkId },
+          data: {
+            status,
+            reviewSubmittedAt: status === 'IN_REVIEW' ? new Date() : null,
+            reviewSubmittedBy: status === 'IN_REVIEW' ? staffId : null,
+          },
+        });
+      await setStatus('IN_REVIEW');
+      await anwendungAbgewiesen(
+        actor((tx) =>
+          gwg.bindGwgStructureTx(tx, session, {
+            clientId,
+            checkId,
+            versionId: secondVersionId,
+            expectedBindingRevision: 2,
+            note: 'Changed working basis\nrequires review',
+            confirmed: true,
+          }),
+        ),
+        'bereits gebunden',
+      );
+      const check = await owner.gwgCheck.findUniqueOrThrow({ where: { id: checkId } });
+      expect(check.status).toBe('IN_REVIEW');
+      await setStatus('DRAFT');
     });
     it('hides binding metadata and all node labels when either linked mandate is inaccessible', async () => {
       expect(

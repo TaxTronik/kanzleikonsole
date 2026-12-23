@@ -14,30 +14,46 @@ import { hasUnsavedInput } from '@/components/form-saved-values';
  * `ownState`: Die Felder liegen im State des Formulars, der aus der ersten
  * Vorbelegung stammt. Einen neuen Serverstand zeigen sie nie, also gilt er auch nicht.
  *
+ * `savedInput`: die gespeicherten Angaben dieses Formulars, wenn der Stand für einen
+ * größeren Datensatz gilt. Sind sie unverändert, folgt er auch bei offenen Eingaben.
+ *
  * Das Formular braucht `autoComplete="off"`: Firefox stellt sonst nach dem
  * Neuladen die alten Eingaben zum neuen Stand wieder her.
  */
 export function FormRevision({
+  name = 'expectedRevision',
   revision,
   result,
   ownState = false,
+  savedInput,
 }: {
+  name?: string;
   revision: string;
   result: { revision?: string } | null;
   ownState?: boolean;
+  savedInput?: string;
 }) {
   const input = useRef<HTMLInputElement>(null);
-  const [read, setRead] = useState(revision);
+  const [read, setRead] = useState({ revision, savedInput });
   const [lastResult, setLastResult] = useState(result);
   if (result !== lastResult) {
     setLastResult(result);
-    if (result?.revision) setRead(result.revision);
+    // Was die Action daraus gespeichert hat, zeigt erst der Refresh.
+    if (result?.revision) setRead({ revision: result.revision, savedInput: undefined });
   }
 
   useEffect(() => {
     const form = input.current?.form;
-    if (!ownState && form && !hasUnsavedInput(form)) setRead(revision);
-  }, [ownState, revision]);
+    if (ownState || !form) return;
+    const shown = !hasUnsavedInput(form);
+    setRead((current) =>
+      shown ||
+      revision === current.revision ||
+      (savedInput !== undefined && savedInput === current.savedInput)
+        ? { revision, savedInput }
+        : current,
+    );
+  }, [ownState, revision, savedInput]);
 
-  return <input ref={input} type="hidden" name="expectedRevision" value={read} />;
+  return <input ref={input} type="hidden" name={name} value={read.revision} />;
 }

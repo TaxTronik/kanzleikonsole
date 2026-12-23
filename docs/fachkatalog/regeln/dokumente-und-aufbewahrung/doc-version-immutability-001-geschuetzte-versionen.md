@@ -252,8 +252,8 @@ DATEV-Belegexport schreibt `client.belege.export` mit dem Mandanten als
 Ressource, Anzahl, allen exportierten Dokument-IDs in Archivreihenfolge und dem
 Zeitraum. Beide Nachweise entstehen erst nach Größen-, Eintrags- und
 Slot-Prüfung und vor dem ersten Objektabruf; abgelehnte Exporte (413/429)
-erzeugen keinen. Die ID-Liste wird nicht gekürzt; die ZIP-Eintragsgrenze
-begrenzt sie vorab. Ein DATEV-Beleg, dessen Objekt erst beim Streamen fehlt,
+erzeugen keinen. Weder die Auswahl noch die ID-Liste wird gekürzt; die
+ZIP-Eintragsgrenze begrenzt sie vorab. Ein DATEV-Beleg, dessen Objekt erst beim Streamen fehlt,
 bleibt im Nachweis und erscheint in `index.csv` als FEHLT. Einzelabrufe
 protokollieren `document.download` mit der Dokument-ID, Vorschauen
 `document.preview` nur beim tatsächlichen Byteabruf. Der CSV-Export des

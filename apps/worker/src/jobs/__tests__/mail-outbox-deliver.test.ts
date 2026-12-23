@@ -21,8 +21,8 @@ import { processors } from './mocks/bullmq';
 import '../mail-outbox-deliver';
 
 const deliver = () => processors.get('mail-outbox-deliver')!({ data: {} });
-/** Ein Batch mit `processed` bearbeiteten und `failed` gescheiterten Aufträgen. */
-function batch(processed: number, failed = 0) {
+/** Ein Batch mit `processed` bearbeiteten, `failed` gescheiterten und `escalated` hängenden Aufträgen. */
+function batch(processed: number, failed = 0, escalated = 0) {
   return async (_deps: unknown, input: { run: TenantRun; failedIds: Set<string> }) => {
     for (let i = 0; i < failed; i++) {
       input.run.record({ tenantId: 'tenant-1' }, new Error('kaputt'));
@@ -33,7 +33,7 @@ function batch(processed: number, failed = 0) {
       providerAccepted: processed,
       retryPending: 0,
       noRecipient: 0,
-      escalated: 0,
+      escalated,
       skipped: 0,
       resendContentCleared: 0,
     };
@@ -65,6 +65,12 @@ describe('mail-outbox-deliver: Ausgang des Laufs', () => {
       expect.objectContaining({ providerAccepted: 3 }),
       'mail-outbox-deliver: done',
     );
+  });
+
+  it('eskaliert hinter einem vollen Batch hängender Versuche die übrigen im selben Lauf', async () => {
+    h.process.mockImplementationOnce(batch(0, 0, 25)).mockImplementationOnce(batch(0, 0, 3));
+    await expect(deliver()).resolves.toMatchObject({ escalated: 28 });
+    expect(h.process).toHaveBeenCalledTimes(2);
   });
 
   it('endet auch dann nach acht Batches, wenn jeder Auftrag scheitert', async () => {

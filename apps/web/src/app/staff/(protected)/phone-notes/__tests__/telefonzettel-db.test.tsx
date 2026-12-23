@@ -73,7 +73,8 @@ if (!enabled && process.env.CI === 'true') {
     takenByStaff: f.staffId,
     ...data,
   });
-  const seite = async () => renderToStaticMarkup(await PhoneNotesPage());
+  const seite = async (page?: string) =>
+    renderToStaticMarkup(await PhoneNotesPage({ searchParams: Promise.resolve({ page }) }));
   const widget = () =>
     withTenantContext(
       { tenantId: f.tenantId, actorId: f.staffId, actorType: 'STAFF' },
@@ -141,12 +142,13 @@ if (!enabled && process.env.CI === 'true') {
         ],
       });
 
-    it('auf der Seite auch bei mehr als 100 gelesenen offenen Zetteln', async () => {
+    it('auf der ersten Seite auch bei mehr als 100 gelesenen offenen Zetteln', async () => {
       await anlegen(101);
       const html = await seite();
       const namen = reihenfolge(html);
       expect(namen.slice(0, 2)).toEqual(['Neu 002', 'Neu 001']);
-      expect(namen).toHaveLength(100);
+      expect(namen).toHaveLength(50);
+      expect(html).toContain('103 offen');
       expect(html).toContain('2 ungelesen');
     });
 
@@ -184,9 +186,9 @@ if (!enabled && process.env.CI === 'true') {
     it('auf der Telefonzettel-Seite bei mehr als 100 erledigten', async () => {
       await erledigteZettel(101);
       const namen = reihenfolge(await seite());
-      expect(namen).toHaveLength(100);
+      expect(namen).toHaveLength(50);
       expect(namen[0]).toBe('Erledigt 100');
-      expect(namen).not.toContain('Erledigt 000');
+      expect(reihenfolge(await seite('3'))).toEqual(['Erledigt 000']);
     });
 
     it('im Mandanten-Cockpit bei mehr als 20 erledigten', async () => {

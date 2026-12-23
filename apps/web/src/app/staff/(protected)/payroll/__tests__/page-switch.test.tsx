@@ -11,6 +11,7 @@ import { PAYROLL_SCHEMA } from '@/server/payroll/definition';
 
 const h = vi.hoisted(() => ({
   items: [] as Array<Record<string, unknown> & { id: string }>,
+  task: null as { status: string; evidence: string | null } | null,
   actions: new Map<string, ReturnType<typeof vi.fn>>(),
 }));
 vi.mock('server-only', () => ({}));
@@ -58,7 +59,7 @@ const tx = {
   payrollAttachment: none,
   payrollExport: none,
   payrollRevision: none,
-  payrollExternalTask: none,
+  payrollExternalTask: { findUnique: async () => h.task },
 };
 
 import PayrollPage from '../page';
@@ -91,6 +92,7 @@ const sent = (name: string): Record<string, unknown> =>
   Object.fromEntries((action(name).mock.calls.at(-1)![0] as FormData).entries());
 
 beforeEach(() => {
+  h.task = null;
   h.items = [
     intake(A, 'Person A', { jobTitle: 'Buchhaltung', employmentType: 'REGULAR', grossPay: '4200' }),
     intake(B, 'Person B', { jobTitle: 'Empfang', employmentType: 'MINIJOB', grossPay: '556' }),
@@ -158,6 +160,39 @@ it('verlangt die Bestätigung der Nummern für jede Speicherung neu', async () =
   expect(within(formOf('Geprüfte Nummern speichern')).getByRole('status').textContent).toBe(
     'Gespeichert.',
   );
+});
+
+it('überschreibt mit offenen Eingaben keine fremde Änderung derselben Angaben', async () => {
+  const view = render(await page(A));
+  fireEvent.change(field('Tätigkeit'), { target: { value: 'Eigener Entwurf' } });
+  fireEvent.change(field('Beraternummer'), { target: { value: '1234567' } });
+  // Der Arbeitgeber speichert im Portal; die DATEV-Nummern ändert er nicht.
+  Object.assign(h.items[0]!, { revision: 2, employerAnswers: { jobTitle: 'Aus dem Portal' } });
+  view.rerender(await page(A));
+  await send('Kanzleientwurf speichern');
+  expect(sent('draft')).toMatchObject({ revision: '1', jobTitle: 'Eigener Entwurf' });
+  await send('Geprüfte Nummern speichern');
+  expect(sent('numbers')).toMatchObject({ revision: '2', advisorNumber: '1234567' });
+});
+
+it('ersetzt keinen Nachweis zur Sofortmeldung, den inzwischen jemand anderes festgehalten hat', async () => {
+  const view = render(await page(A));
+  fireEvent.change(field('Prüfgrund oder externer Nachweis'), {
+    target: { value: 'Branche geprüft, nicht betroffen' },
+  });
+  Object.assign(h.items[0]!, { revision: 2, employerAnswers: { jobTitle: 'Aus dem Portal' } });
+  view.rerender(await page(A));
+  await send('Externe Prüfung dokumentieren');
+  expect(sent('evidence')).toMatchObject({ revision: '2' });
+
+  fireEvent.change(field('Prüfgrund oder externer Nachweis'), {
+    target: { value: 'Branche geprüft, nicht betroffen' },
+  });
+  h.task = { status: 'EVIDENCE_RECORDED', evidence: 'Protokoll der Meldung vom 21.12.2026' };
+  Object.assign(h.items[0]!, { revision: 3 });
+  view.rerender(await page(A));
+  await send('Externe Prüfung dokumentieren');
+  expect(sent('evidence')).toMatchObject({ revision: '2' });
 });
 
 it('leert einmalige Angaben nach dem Speichern und behält andere Entwürfe', async () => {

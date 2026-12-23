@@ -9,6 +9,7 @@
 // Klärung offener Starts: quantenlos-recovery.tsx.
 // =============================================================================
 
+import type { ReactNode } from 'react';
 import { Dices, KeyRound, Trash2 } from 'lucide-react';
 import { fmtDateTimeShort } from '@/lib/fmt';
 import { ThemeSync } from '@/components/theme-sync';
@@ -69,10 +70,12 @@ interface Props {
   initialPending: PendingLos | null;
   initialStart: LosStart | null;
   initialZiehungen: LosZiehung[];
+  /** Seitennavigation der Ziehungen. */
+  ziehungenNav?: ReactNode;
   initialIbmToken: IbmTokenStatus;
 }
 
-export function QuantenlosPanel({ initialIbmToken, ...initial }: Props) {
+export function QuantenlosPanel({ initialIbmToken, ziehungenNav, ...initial }: Props) {
   const los = useLosZiehung(initial);
   const token = useIbmToken(initialIbmToken);
 
@@ -104,6 +107,7 @@ export function QuantenlosPanel({ initialIbmToken, ...initial }: Props) {
         pruefErgebnisse={los.pruefErgebnisse}
         pruefBusy={los.pruefBusy}
         onPruefen={los.pruefen}
+        nav={ziehungenNav}
       />
     </div>
   );

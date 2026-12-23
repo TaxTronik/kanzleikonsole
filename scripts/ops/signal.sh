@@ -191,7 +191,7 @@ build_signal_from_source() {
     parent="$(dirname "$dir")"
     mkdir -p "$parent" || die "Signal-Checkout-Elternpfad konnte nicht angelegt werden: $parent"
     info "Signal-Quellstand klonen: $url -> $dir"
-    (umask 022; git clone --no-checkout "$url" "$dir") || \
+    (umask 022; git clone --no-checkout "$url" "$dir" 6>&-) || \
       die "Signal-Git-Repository konnte nicht geklont werden."
     newly_cloned=1
   fi
@@ -219,7 +219,7 @@ build_signal_from_source() {
   fi
 
   info "Signal-Git-Ref beziehen: $ref"
-  (umask 022; git -C "$dir" fetch --prune origin "$ref") || \
+  (umask 022; git -C "$dir" fetch --prune origin "$ref" 6>&-) || \
     die "Signal-Git-Ref konnte nicht bezogen werden: $ref"
   # Sonde: jeder Git-Fehler ergibt keinen gueltigen SHA und damit Abbruch.
   sha="$(git -C "$dir" rev-parse --verify FETCH_HEAD 2>/dev/null || true)"

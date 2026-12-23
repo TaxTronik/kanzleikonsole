@@ -55,7 +55,7 @@ function buildForms() {
           builder.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({
             contents:
               path === 'router'
-                ? 'export const useRouter = () => ({refresh(){}});export const unstable_rethrow=()=>{};export const unstable_isUnrecognizedActionError=()=>false;'
+                ? 'export const useRouter = () => ({refresh(){}});export const unstable_rethrow=()=>{};export const unstable_isUnrecognizedActionError=()=>false;export const notFound=()=>{throw new Error("notFound")};'
                 : `async function capture(action, data) {
                  await window.captureForm({action, fields:Object.fromEntries(data)});
                  return {ok:true};

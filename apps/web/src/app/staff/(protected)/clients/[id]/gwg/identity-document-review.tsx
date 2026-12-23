@@ -1,16 +1,21 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { FormEvent, ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { ChevronDown, Download, FileCheck, FileSearch, Loader2, Pencil, X } from 'lucide-react';
 import { GWG_ID_DOCUMENT_TYPE_LABELS } from '@taxtronik/gwg/id-document-labels';
-import { extendIdentityDocumentSetAction, updateIdDocumentsAction } from './id-document-actions';
+import {
+  extendIdentityDocumentSetAction,
+  updateIdDocumentsAction,
+  type IdentitySetFilesResult,
+} from './id-document-actions';
 import { RemoveEvidenceLinkButton } from './remove-evidence-link-button';
 import { SelectCurrentIdentitySetButton } from './select-current-identity-set-button';
 import { type ActionResult } from './actions';
+import type { SavedIdentityDocumentSet } from '@/server/gwg/identity-document-confirmation';
 import {
-  identitySubjectRoleLabel,
+  identitySubjectText,
   selectableIdentitySubjectOptions,
   type IdentitySubjectOption,
 } from '@/server/gwg/identity-subject';
@@ -24,55 +29,31 @@ import {
   useUnlinkedGwgDocumentSearch,
   type SelectableGwgDocument,
 } from './use-gwg-document-search';
-import { useGwgIdentitySubjects } from './identity-subjects-context';
+import {
+  ShownIdentitySetsField,
+  useGwgIdentitySubjects,
+  useIdentityReview,
+} from './identity-subjects-context';
 import { useGwgEditState } from './edit-state-context';
 import { AddIdDocumentForm } from './add-id-doc-form';
 import {
-  useIdentityReviewState,
-  type IdentityReviewLocalState,
-  type IdentityReviewSavedState,
-} from './use-identity-review-state';
-import { useActionForm } from '@/components/action-form';
-
-export {
-  applyIdentityReviewSave,
-  reconcileIdentityReviewServerState,
-} from './use-identity-review-state';
-export type {
-  IdentityReviewEditableFields,
-  IdentityReviewLocalState,
-  IdentityReviewSavedState,
-} from './use-identity-review-state';
-
-export interface IdentityReviewDocument {
-  id: string;
-  gwgCheckId: string;
-  documentSetId: string;
-  documentId: string | null;
-  type: 'PERSONALAUSWEIS' | 'REISEPASS';
-  ownerName: string;
-  number: string | null;
-  issuedBy: string | null;
-  issueDate: string | null;
-  expiryDate: string | null;
-  verifiedAt: string | null;
-  naturalClientSubjectId: string | null;
-  beneficialOwnerSubjectId: string | null;
-  representativeSubjectId: string | null;
-  identityAssignmentConfirmedAt: string | null;
-  identityAssignmentConfirmedBy: string | null;
-  notes: string | null;
-  viewports?: IdentityViewport[];
-  document: { id: string; title: string; createdAt: string } | null;
-}
-
-export interface IdentityReviewGroup {
-  key: string;
-  documentSetId: string;
-  documents: IdentityReviewDocument[];
-  subjectKey: string | null;
-  revision: string;
-}
+  identityReviewHasOpenInput,
+  identityReviewHasUnsavedChanges,
+  identityReviewSubjects,
+  openIdentityReview,
+  storedIdentitySet,
+  type IdentityReviewDocument,
+  type IdentityReviewEditableFields,
+  type IdentityReviewGroup,
+  type IdentityReviewState,
+  type StoredIdentitySet,
+} from './identity-review-state';
+import type { OwnIdentitySet } from './own-identity-sets';
+import { useGwgActionForm } from './conflict-notice';
+import { ownToggle } from './details-toggle';
+import { DiscardedIdentityInput } from './discarded-identity-input';
+import { useUncovered } from './uncover';
+import { GwgCheckFields } from './shown-check';
 
 interface IdentitySetFileCandidate {
   key: string;
@@ -242,18 +223,19 @@ function InlineEvidence({
   );
 }
 
+/** Vorder-/Rückseite ergänzen; der Aufrufer zeigt das Formular nur, solange Platz ist. */
 function IdentitySetFileManager({
   checkId,
   clientId,
   targetDocumentSetId,
-  currentDocumentCount,
+  remaining,
   clientDocuments,
   mergeCandidates,
 }: {
   checkId: string;
   clientId: string;
   targetDocumentSetId: string;
-  currentDocumentCount: number;
+  remaining: number;
   clientDocuments: SelectableGwgDocument[];
   mergeCandidates: IdentitySetFileCandidate[];
 }) {
@@ -262,19 +244,21 @@ function IdentitySetFileManager({
   const [uploadedDocuments, setUploadedDocuments] = useState<SelectableGwgDocument[]>([]);
   const [selectedCandidates, setSelectedCandidates] = useState<IdentitySetFileCandidate[]>([]);
   const router = useRouter();
+  const { identitySetsChanged } = useGwgIdentitySubjects();
   const {
     state,
     pending: isPending,
     formProps,
-  } = useActionForm<ActionResult & { reviewReset?: boolean }>(async (previous, data) => {
-    const result = await extendIdentityDocumentSetAction(previous, data);
-    if (result.ok) {
+  } = useGwgActionForm<IdentitySetFilesResult>(extendIdentityDocumentSetAction, {
+    onResult: (result) => {
+      if (!result?.ok) return;
       setSelectedCandidates([]);
       setPickerOpen(false);
-    }
-    return result;
+      identitySetsChanged(result);
+      // Auch wenn „Abbrechen“ das Formular inzwischen geschlossen hat: Gespeichert ist es.
+      router.refresh();
+    },
   });
-  const remaining = Math.max(0, 2 - currentDocumentCount);
   const documentSearch = useUnlinkedGwgDocumentSearch({
     checkId,
     clientId,
@@ -282,13 +266,6 @@ function IdentitySetFileManager({
     query,
     enabled: pickerOpen,
   });
-
-  useEffect(() => {
-    if (!state?.ok) return;
-    // Refresh außerhalb der Form-Transition (Action revalidiert die aktuelle
-    // Route nicht mehr — sonst hing die Transition bis zum nächsten Klick).
-    router.refresh();
-  }, [router, state]);
 
   const allCandidates = useMemo(() => {
     const byKey = new Map<string, IdentitySetFileCandidate>();
@@ -462,14 +439,6 @@ function IdentitySetFileManager({
     </Modal>
   ) : null;
 
-  if (remaining === 0) {
-    return (
-      <p className="text-xs text-muted">
-        Dieser Ausweissatz enthält bereits die maximal zulässigen zwei Dateien.
-      </p>
-    );
-  }
-
   return (
     <div className="rounded-md border border-default bg-surface-raised p-3">
       <p className="text-sm font-medium text-primary">Vorder-/Rückseite ergänzen</p>
@@ -478,9 +447,9 @@ function IdentitySetFileManager({
         Seite hochladen. Danach wird der komplette Satz erneut bestätigt.
       </p>
       <form {...formProps} className="mt-3 space-y-3">
-        <input type="hidden" name="checkId" value={checkId} />
-        <input type="hidden" name="clientId" value={clientId} />
+        <GwgCheckFields checkId={checkId} clientId={clientId} />
         <input type="hidden" name="targetDocumentSetId" value={targetDocumentSetId} />
+        <ShownIdentitySetsField />
         {selectedDocumentIds.map((documentId) => (
           <input key={documentId} type="hidden" name="documentIds" value={documentId} />
         ))}
@@ -600,7 +569,6 @@ function IdentityReviewNotices({
   grandfathered,
   invalidated,
   editing,
-  disabled,
   hasCompetingActiveSets,
   attachedDocuments,
   group,
@@ -610,7 +578,6 @@ function IdentityReviewNotices({
   grandfathered: boolean;
   invalidated: boolean;
   editing: boolean;
-  disabled: boolean;
   hasCompetingActiveSets: boolean;
   attachedDocuments: readonly unknown[];
   group: IdentityReviewGroup;
@@ -628,11 +595,11 @@ function IdentityReviewNotices({
       )}
       {invalidated && (
         <div className="alert-info-sm">
-          Die zugeordnete Person wurde geändert. Die Ausweisdaten bleiben sichtbar, müssen aber mit
-          der aktuellen Person erneut bestätigt werden.
+          Die zugeordnete Person oder die Dateien wurden geändert. Die Ausweisdaten bleiben
+          sichtbar, müssen aber mit dem aktuellen Stand bestätigt werden.
         </div>
       )}
-      {editing && !disabled && hasCompetingActiveSets && (
+      {editing && hasCompetingActiveSets && (
         <div className="alert-error-sm space-y-2">
           <p>
             Für diese Person sind mehrere Ausweissätze aktiv. Wählen Sie den tatsächlich aktuellen
@@ -652,7 +619,6 @@ function IdentityReviewNotices({
             vollständigen Ausweissatz zuordnen.
           </p>
           {editing &&
-            !disabled &&
             group.documents
               .filter((entry) => !entry.document)
               .map((entry) => (
@@ -680,7 +646,7 @@ function IdentityReviewMetadata({
 }: {
   displayedType: IdentityReviewDocument['type'];
   displayedNumber: string;
-  fields: IdentityReviewLocalState['fields'];
+  fields: IdentityReviewEditableFields;
   displayedExpiryDate: string;
   displayedOwnerName: string;
 }) {
@@ -721,22 +687,23 @@ function IdentityReviewFields({
   first,
   fields,
   patchFields,
-  disabled,
   isPending,
   subjectOptions,
   selectedSubjectKey,
   selectSubject,
+  personRemoved,
   duplicateRoleNames,
 }: {
   group: IdentityReviewGroup;
   first: IdentityReviewDocument;
-  fields: IdentityReviewLocalState['fields'];
-  patchFields: (patch: Partial<IdentityReviewLocalState['fields']>) => void;
-  disabled: boolean;
+  fields: IdentityReviewEditableFields;
+  patchFields: (patch: Partial<IdentityReviewEditableFields>) => void;
   isPending: boolean;
   subjectOptions: IdentitySubjectOption[];
   selectedSubjectKey: string;
   selectSubject: (key: string) => void;
+  /** Die hier gewählte Person ist inzwischen nicht mehr erfasst. */
+  personRemoved: boolean;
   duplicateRoleNames: Set<string>;
 }) {
   return (
@@ -756,7 +723,7 @@ function IdentityReviewFields({
                 type: event.target.value as 'PERSONALAUSWEIS' | 'REISEPASS',
               })
             }
-            disabled={disabled || isPending}
+            disabled={isPending}
           >
             <option value="PERSONALAUSWEIS">Personalausweis</option>
             <option value="REISEPASS">Reisepass</option>
@@ -773,21 +740,23 @@ function IdentityReviewFields({
             value={selectedSubjectKey}
             onChange={(event) => selectSubject(event.target.value)}
             required
-            disabled={disabled || isPending}
+            disabled={isPending}
           >
             <option value="" disabled>
               — erfasste Person auswählen —
             </option>
             {subjectOptions.map((option) => (
               <option key={option.key} value={option.key}>
-                {option.name} — {identitySubjectRoleLabel(option)}
+                {identitySubjectText(option)}
               </option>
             ))}
           </select>
           {!selectedSubjectKey && (
             <p className="mt-1 text-xs text-amber-700">
-              Der bisherige Anzeigewert „{first.ownerName}“ besitzt noch keine bestätigte
-              1:1-Zuordnung. Bitte die konkrete Person auswählen.
+              {personRemoved
+                ? 'Die gewählte Person ist nicht mehr erfasst.'
+                : `Der bisherige Anzeigewert „${first.ownerName}“ besitzt noch keine bestätigte 1:1-Zuordnung.`}{' '}
+              Bitte die konkrete Person auswählen.
             </p>
           )}
           {duplicateRoleNames.size > 0 && (
@@ -814,7 +783,7 @@ function IdentityReviewFields({
             onChange={(event) => patchFields({ number: event.target.value })}
             required
             maxLength={100}
-            disabled={disabled || isPending}
+            disabled={isPending}
           />
         </div>
         <div>
@@ -829,7 +798,7 @@ function IdentityReviewFields({
             value={fields.issueDate}
             onChange={(event) => patchFields({ issueDate: event.target.value })}
             required
-            disabled={disabled || isPending}
+            disabled={isPending}
           />
         </div>
         <div>
@@ -844,7 +813,7 @@ function IdentityReviewFields({
             value={fields.expiryDate}
             onChange={(event) => patchFields({ expiryDate: event.target.value })}
             required
-            disabled={disabled || isPending}
+            disabled={isPending}
           />
         </div>
       </div>
@@ -860,54 +829,109 @@ function IdentityReviewFields({
           onChange={(event) => patchFields({ issuedBy: event.target.value })}
           required
           maxLength={200}
-          disabled={disabled || isPending}
+          disabled={isPending}
         />
       </div>
     </>
   );
 }
 
+type IdentityReviewResult = ActionResult & {
+  reviewReset?: boolean;
+  revision?: string;
+  savedAt?: number;
+  saved?: SavedIdentityDocumentSet;
+  verified?: boolean;
+  unchanged?: boolean;
+};
+
+function savedReviewText(state: IdentityReviewResult): string {
+  if (state.verified) return 'Ausweisangaben wurden als geprüft markiert.';
+  return state.unchanged
+    ? 'Die Ausweisangaben sind unverändert; der bisherige Prüfstand gilt weiter.'
+    : 'Ausweisangaben wurden gespeichert. Die Prüfung muss separat bestätigt werden.';
+}
+
+/** Eine Erfolgsmeldung gilt nur, solange der angezeigte Stand noch der bestätigte ist. */
 function IdentityReviewFeedback({
   state,
-  invalidated,
+  rejection,
+  holds,
 }: {
-  state: (ActionResult & { verified?: boolean }) | null;
-  invalidated: boolean;
+  state: IdentityReviewResult | null;
+  /** Grund der letzten Abweisung; er folgt dem Ausweis und endet mit einem fremden Stand. */
+  rejection: string | null;
+  holds: boolean;
 }) {
+  // Die Meldung zu einer fremden Änderung dagegen gehört zum nachgeladenen Stand.
+  const error = state?.errorCode === 'CONFLICT' ? state.error : rejection;
   return (
     <>
-      {state?.error && <div className="alert-error-sm">{state.error}</div>}
-      {state?.ok && !invalidated && (
-        <div className="alert-success-sm">
-          {state.verified
-            ? 'Ausweisangaben wurden als geprüft markiert.'
-            : 'Ausweisangaben wurden gespeichert. Die Prüfung muss separat bestätigt werden.'}
-        </div>
-      )}
+      {error && <div className="alert-error-sm">{error}</div>}
+      {state?.ok && holds && <div className="alert-success-sm">{savedReviewText(state)}</div>}
     </>
   );
 }
 
-function identityReviewHasUnsavedChanges(
-  local: IdentityReviewLocalState,
-  server: IdentityReviewLocalState,
-  state: (ActionResult & { revision?: string; saved?: IdentityReviewSavedState }) | null,
-) {
-  const acknowledged =
-    state?.ok && state.revision === local.revision && state.saved
-      ? state.saved
-      : { ...server.fields, subjectKey: server.selectedSubjectKey };
-  return (
-    local.fields.type !== acknowledged.type ||
-    local.fields.number !== acknowledged.number ||
-    local.fields.issuedBy !== acknowledged.issuedBy ||
-    local.fields.issueDate !== acknowledged.issueDate ||
-    local.fields.expiryDate !== acknowledged.expiryDate ||
-    local.selectedSubjectKey !== acknowledged.subjectKey
+/** Angezeigter Stand der Karte; eine abgeschlossene Prüfung zeigt nur Gespeichertes. */
+function shownIdentityReview(input: {
+  disabled: boolean;
+  stored: StoredIdentitySet;
+  review: IdentityReviewState;
+  own: OwnIdentitySet | undefined;
+  state: IdentityReviewResult | null;
+  subjects: IdentitySubjectOption[];
+}) {
+  const { stored, review, state, subjects } = input;
+  if (input.disabled) {
+    return {
+      ...openIdentityReview(stored),
+      feedback: null,
+      invalidated: false,
+      hasUnsavedChanges: false,
+      savedHolds: false,
+      storedKey: identityReviewSubjects(openIdentityReview(stored), subjects).storedKey,
+      selectedKey: '',
+      expectedRevision: stored.revision,
+    };
+  }
+  const invalidated = input.own?.reconfirm === true;
+  const hasUnsavedChanges = identityReviewHasUnsavedChanges(review, subjects);
+  return {
+    ...review,
+    ...identityReviewSubjects(review, subjects),
+    feedback: state,
+    invalidated,
+    hasUnsavedChanges,
+    savedHolds: !invalidated && !hasUnsavedChanges && state?.revision === review.stored.revision,
+    expectedRevision: input.own?.revision ?? review.stored.revision,
+  };
+}
+
+/** Von der Seite gezeigte Bestätigung; sie gilt nur für genau den angezeigten Stand. */
+function isStoredConfirmation(group: IdentityReviewGroup): boolean {
+  const first = group.documents[0]!;
+  return group.documents.every(
+    (entry) =>
+      entry.document !== null &&
+      entry.verifiedAt !== null &&
+      entry.identityAssignmentConfirmedAt !== null &&
+      entry.identityAssignmentConfirmedBy !== null &&
+      Boolean(entry.number?.trim()) &&
+      Boolean(entry.issuedBy?.trim()) &&
+      entry.issueDate !== null &&
+      entry.expiryDate !== null &&
+      entry.type === first.type &&
+      entry.number === first.number &&
+      entry.issuedBy === first.issuedBy &&
+      entry.issueDate === first.issueDate &&
+      entry.expiryDate === first.expiryDate,
   );
 }
 
 function canConfirmIdentityReview(input: {
+  /** Bestätigen lässt sich nur, was die Karte zeigt. */
+  filesOutdated: boolean;
   hasUnsavedChanges: boolean;
   confirmed: boolean;
   expired: boolean;
@@ -915,9 +939,10 @@ function canConfirmIdentityReview(input: {
   attachedCount: number;
   totalCount: number;
   selectedSubjectKey: string;
-  fields: IdentityReviewLocalState['fields'];
+  fields: IdentityReviewEditableFields;
 }) {
   return (
+    !input.filesOutdated &&
     !input.hasUnsavedChanges &&
     !input.confirmed &&
     !input.expired &&
@@ -932,8 +957,8 @@ function canConfirmIdentityReview(input: {
   );
 }
 
-function useReviewExpansion(reviewMode: boolean, disabled: boolean) {
-  const [expanded, setExpanded] = useState(reviewMode && !disabled);
+function useReviewExpansion(initiallyOpen: boolean, disabled: boolean) {
+  const [expanded, setExpanded] = useState(initiallyOpen && !disabled);
   const [previousDisabled, setPreviousDisabled] = useState(disabled);
   if (previousDisabled !== disabled) {
     setPreviousDisabled(disabled);
@@ -946,6 +971,7 @@ function IdentityReviewCard({
   checkId,
   clientId,
   group,
+  subjects,
   subjectOptions,
   clientDocuments,
   mergeCandidates,
@@ -958,6 +984,8 @@ function IdentityReviewCard({
   checkId: string;
   clientId: string;
   group: IdentityReviewGroup;
+  /** Alle erfassten Rollen; `subjectOptions` enthält je Person die auswählbare. */
+  subjects: IdentitySubjectOption[];
   subjectOptions: IdentitySubjectOption[];
   clientDocuments: SelectableGwgDocument[];
   mergeCandidates: IdentitySetFileCandidate[];
@@ -969,80 +997,57 @@ function IdentityReviewCard({
 }) {
   const { markDraft } = useGwgEditState();
   const router = useRouter();
-  const { invalidatedIdentitySets, acknowledgeIdentitySet } = useGwgIdentitySubjects();
+  const {
+    ownIdentitySets,
+    identityReviewSaved,
+    identityReviewRejected,
+    outdatedIdentitySetFiles,
+    patchIdentityFields,
+    selectIdentitySubject,
+  } = useGwgIdentitySubjects();
+  // Das Bestätigungsformular verschwindet mit einem fremden Stand; die Meldung steht dann
+  // weiter in der Karte.
+  const card = useRef<HTMLDetailsElement>(null);
+  const { documentSetId } = group;
   const first = group.documents[0]!;
-  const [expanded, setExpanded] = useReviewExpansion(reviewMode, disabled);
-  const [editing, setEditing] = useState(false);
+  const stored = storedIdentitySet(group);
+  const own = ownIdentitySets[documentSetId];
+  const review = useIdentityReview(documentSetId, stored);
+  // Wechselt der Ausweis mit seiner Person den Abschnitt, baut sich die Karte dort neu auf.
+  // Offene Eingaben bestehen weiter und sollen auch dort zu sehen sein.
+  const [movedWithInput] = useState(() => !disabled && identityReviewHasOpenInput(review));
+  const [expanded, setExpanded] = useReviewExpansion(reviewMode || movedWithInput, disabled);
+  const [editRequested, setEditing] = useState(movedWithInput);
+  const editing = editRequested && !disabled;
   const [replacementOpen, setReplacementOpen] = useState(false);
   const {
     state,
     pending: isPending,
     formProps,
-  } = useActionForm<
-    ActionResult & {
-      reviewReset?: boolean;
-      revision?: string;
-      saved?: IdentityReviewSavedState;
-      verified?: boolean;
-    }
-  >(
-    async (previous, data) => {
-      const result = await updateIdDocumentsAction(previous, data);
-      if (result.ok) {
-        setExpanded(true);
-        setEditing(false);
-        setReplacementOpen(false);
+  } = useGwgActionForm<IdentityReviewResult>(updateIdDocumentsAction, {
+    afterSuccess: 'keep',
+    active: !disabled,
+    element: card,
+    onResult: (result) => {
+      if (!result?.ok) {
+        const reported = result?.errorCode === 'CONFLICT';
+        identityReviewRejected(documentSetId, (!reported && result?.error) || null);
+        return;
       }
-      return result;
-    },
-    { afterSuccess: 'keep' },
-  );
-  const serverState = useMemo<IdentityReviewLocalState>(
-    () => ({
-      revision: group.revision,
-      fields: {
-        type: first.type,
-        number: first.number ?? '',
-        issuedBy: first.issuedBy ?? '',
-        issueDate: first.issueDate ?? '',
-        expiryDate: first.expiryDate ?? '',
-      },
-      selectedSubjectKey: group.subjectKey ?? '',
-      ownerName: first.ownerName,
-      confirmedRevision: null,
-    }),
-    [
-      first.expiryDate,
-      first.issueDate,
-      first.issuedBy,
-      first.number,
-      first.ownerName,
-      first.type,
-      group.revision,
-      group.subjectKey,
-    ],
-  );
-  const subjectKeys = useMemo(() => subjectOptions.map((option) => option.key), [subjectOptions]);
-  const acknowledgeInvalidation = useCallback(
-    (generation: number) => acknowledgeIdentitySet(group.documentSetId, generation),
-    [acknowledgeIdentitySet, group.documentSetId],
-  );
-  const { localState, patchFields, selectSubject, markSubmitted } = useIdentityReviewState({
-    initial: serverState,
-    incoming: serverState,
-    subjectKeys,
-    actionState: state,
-    onAcknowledgeInvalidation: acknowledgeInvalidation,
-    onReviewReset: markDraft,
-  });
-  useEffect(() => {
-    if (state?.ok) {
+      if (result.saved && result.revision) {
+        const { saved, revision, verified = false, savedAt = 0 } = result;
+        identityReviewSaved(documentSetId, { saved, revision, verified, savedAt });
+      }
+      if (result.reviewReset) markDraft();
+      setExpanded(true);
+      setEditing(false);
+      setReplacementOpen(false);
       // Die Karte kann den eigenen Erfolgszustand lokal zeigen. Andere
       // Bereiche der GwG-Seite (Entscheidungsgate, Status, Prüfhinweise)
       // benötigen zusätzlich den frischen Serverstand.
       router.refresh();
-    }
-  }, [router, state]);
+    },
+  });
   // Nach der Entscheidung (VERIFIED/REJECTED/EXPIRED) die Karten einklappen:
   // die im Review-Modus aufgeklappten 65vh-Vorschau-Frames blieben sonst nach
   // dem Verifizieren offen und erzeugten 1–2 Viewport-Höhen scheinbar leeren,
@@ -1054,11 +1059,14 @@ function IdentityReviewCard({
       document: NonNullable<IdentityReviewDocument['document']>;
     } => entry.document !== null,
   );
-  const invalidation = invalidatedIdentitySets[group.documentSetId];
-  const invalidatedRevision = invalidation?.revision;
-  const invalidated = invalidatedRevision !== undefined;
-  const { fields, selectedSubjectKey, revision: currentRevision } = localState;
-  const currentSubject = subjectOptions.find((option) => option.key === selectedSubjectKey);
+  const shown = shownIdentityReview({ disabled, stored, review, own, state, subjects });
+  const { fields, feedback, rejection, invalidated, hasUnsavedChanges, savedHolds } = shown;
+  // „Nicht zugeordnete Nachweise“ entsteht oft erst mit dem Umzug und ist dann zugeklappt.
+  useUncovered(card, movedWithInput);
+  useUncovered(card, rejection);
+  const { expectedRevision } = shown;
+  const selectedSubjectKey = shown.selectedKey;
+  const personNamed = (key: string) => subjectOptions.find((option) => option.key === key);
   const duplicateRoleNames = new Set(
     subjectOptions
       .filter((option, index, all) => {
@@ -1073,37 +1081,23 @@ function IdentityReviewCard({
       .map((option) => option.name.normalize('NFKC').trim().toLocaleLowerCase('de-DE')),
   );
   const displayedType = fields.type;
-  const displayedOwnerName = invalidated ? (currentSubject?.name ?? '') : localState.ownerName;
   const displayedNumber = fields.number;
   const displayedExpiryDate = fields.expiryDate;
-  const hasUnsavedChanges = identityReviewHasUnsavedChanges(localState, serverState, state);
   const expired = Boolean(displayedExpiryDate && displayedExpiryDate < berlinYmd(new Date()));
-  const persistedConfirmation =
-    currentRevision === group.revision &&
-    group.subjectKey !== null &&
-    attachedDocuments.length === group.documents.length &&
-    group.documents.every(
-      (entry) =>
-        entry.verifiedAt !== null &&
-        entry.identityAssignmentConfirmedAt !== null &&
-        entry.identityAssignmentConfirmedBy !== null &&
-        Boolean(entry.number?.trim()) &&
-        Boolean(entry.issuedBy?.trim()) &&
-        entry.issueDate !== null &&
-        entry.expiryDate !== null &&
-        entry.type === first.type &&
-        entry.number === first.number &&
-        entry.issuedBy === first.issuedBy &&
-        entry.issueDate === first.issueDate &&
-        entry.expiryDate === first.expiryDate,
-    );
-  const confirmed =
-    grandfathered ||
-    (!expired &&
-      !invalidated &&
-      !hasUnsavedChanges &&
-      (localState.confirmedRevision === localState.revision || persistedConfirmation));
+  const { revision } = shown.stored;
+  const confirmedHere =
+    !invalidated &&
+    shown.storedKey !== '' &&
+    (shown.confirmedRevision === revision ||
+      (revision === group.revision && isStoredConfirmation(group)));
+  const confirmed = grandfathered || (!expired && !hasUnsavedChanges && confirmedHere);
+  // Ein bestätigter oder abgeschlossener Nachweis nennt die Person, wie sie geprüft wurde.
+  const displayedOwnerName =
+    disabled || confirmedHere
+      ? shown.stored.ownerName
+      : (personNamed(shown.storedKey)?.name ?? shown.stored.ownerName);
   const canConfirmDirectly = canConfirmIdentityReview({
+    filesOutdated: outdatedIdentitySetFiles.has(documentSetId),
     hasUnsavedChanges,
     confirmed,
     expired,
@@ -1114,18 +1108,12 @@ function IdentityReviewCard({
     fields,
   });
 
-  function submitReview(event: FormEvent<HTMLFormElement>) {
-    markSubmitted(invalidatedRevision ?? localState.revision, invalidation?.generation ?? null);
-    formProps.onSubmit(event);
-  }
-
   return (
     <details
+      ref={card}
       className="group rounded-md border border-default bg-surface"
       open={expanded}
-      onToggle={(event) => {
-        setExpanded(event.currentTarget.open);
-      }}
+      onToggle={ownToggle(expanded, setExpanded)}
     >
       <IdentityReviewSummary
         confirmed={confirmed}
@@ -1143,12 +1131,16 @@ function IdentityReviewCard({
           grandfathered={grandfathered}
           invalidated={invalidated}
           editing={editing}
-          disabled={disabled}
           hasCompetingActiveSets={hasCompetingActiveSets}
           attachedDocuments={attachedDocuments}
           group={group}
           checkId={checkId}
           clientId={clientId}
+        />
+        <DiscardedIdentityInput
+          documentSetId={documentSetId}
+          review={shown}
+          selected={personNamed(selectedSubjectKey)}
         />
         {attachedDocuments.length > 0 ? (
           <div className={`grid gap-4 ${attachedDocuments.length > 1 ? 'xl:grid-cols-2' : ''}`}>
@@ -1168,7 +1160,7 @@ function IdentityReviewCard({
                 }
                 active={expanded}
                 removeControl={
-                  editing && !disabled ? (
+                  editing ? (
                     <RemoveEvidenceLinkButton
                       checkId={checkId}
                       clientId={clientId}
@@ -1192,7 +1184,7 @@ function IdentityReviewCard({
               displayedExpiryDate={displayedExpiryDate}
               displayedOwnerName={displayedOwnerName}
             />
-            <IdentityReviewFeedback state={state} invalidated={invalidated || hasUnsavedChanges} />
+            <IdentityReviewFeedback state={feedback} rejection={rejection} holds={savedHolds} />
             {hasUnsavedChanges && (
               <p className="text-xs text-amber-700">
                 Ungespeicherte Änderungen: Bitte die Angaben zuerst unter „Bearbeiten“ speichern.
@@ -1201,15 +1193,15 @@ function IdentityReviewCard({
             {!disabled && (
               <div className="flex flex-wrap gap-2">
                 {canConfirmDirectly && (
-                  <form {...formProps} onSubmit={submitReview}>
-                    <input type="hidden" name="checkId" value={checkId} />
-                    <input type="hidden" name="clientId" value={clientId} />
+                  <form {...formProps}>
+                    <GwgCheckFields checkId={checkId} clientId={clientId} />
                     <input type="hidden" name="documentSetId" value={group.documentSetId} />
                     <input type="hidden" name="intent" value="confirm" />
+                    <input type="hidden" name="expectedRevision" value={expectedRevision} />
                     <input
                       type="hidden"
-                      name="expectedRevision"
-                      value={invalidatedRevision ?? currentRevision}
+                      name="expectedPersonState"
+                      value={personNamed(selectedSubjectKey)?.personState ?? ''}
                     />
                     <input type="hidden" name="type" value={fields.type} />
                     <input type="hidden" name="subjectKey" value={selectedSubjectKey} />
@@ -1234,7 +1226,7 @@ function IdentityReviewCard({
                 >
                   <Pencil className="h-3.5 w-3.5" /> Bearbeiten
                 </button>
-                {group.subjectKey && (
+                {shown.storedKey && (
                   <button
                     type="button"
                     className="btn-primary text-xs"
@@ -1251,22 +1243,27 @@ function IdentityReviewCard({
           </div>
         )}
 
-        {editing && !disabled && (
-          <IdentitySetFileManager
-            checkId={checkId}
-            clientId={clientId}
-            targetDocumentSetId={group.documentSetId}
-            currentDocumentCount={group.documents.length}
-            clientDocuments={clientDocuments}
-            mergeCandidates={mergeCandidates}
-          />
-        )}
+        {editing &&
+          (group.documents.length < 2 ? (
+            <IdentitySetFileManager
+              checkId={checkId}
+              clientId={clientId}
+              targetDocumentSetId={group.documentSetId}
+              remaining={2 - group.documents.length}
+              clientDocuments={clientDocuments}
+              mergeCandidates={mergeCandidates}
+            />
+          ) : (
+            <p className="text-xs text-muted">
+              Dieser Ausweissatz enthält bereits die maximal zulässigen zwei Dateien.
+            </p>
+          ))}
 
-        {editing && !disabled && group.subjectKey && (
+        {editing && shown.storedKey && (
           <details
             className="group/replace rounded-md border border-default bg-surface-raised"
             open={replacementOpen}
-            onToggle={(event) => setReplacementOpen(event.currentTarget.open)}
+            onToggle={ownToggle(replacementOpen, setReplacementOpen)}
           >
             <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm font-medium text-primary">
               Ausweis ersetzen
@@ -1279,7 +1276,7 @@ function IdentityReviewCard({
                 clientDocuments={clientDocuments}
                 variant="identity"
                 subjectOptions={subjectOptions}
-                defaultSubjectKey={group.subjectKey}
+                defaultSubjectKey={shown.storedKey}
                 defaultType={displayedType}
                 replacement={{ mode: 'set', documentSetId: group.documentSetId }}
               />
@@ -1288,57 +1285,50 @@ function IdentityReviewCard({
         )}
 
         {editing && (
-          <form {...formProps} className="space-y-4" onSubmit={submitReview}>
-            <input type="hidden" name="checkId" value={checkId} />
-            <input type="hidden" name="clientId" value={clientId} />
+          <form {...formProps} className="space-y-4">
+            <GwgCheckFields checkId={checkId} clientId={clientId} />
             <input type="hidden" name="documentSetId" value={group.documentSetId} />
             <input type="hidden" name="intent" value="save" />
-            <input
-              type="hidden"
-              name="expectedRevision"
-              value={invalidatedRevision ?? currentRevision}
-            />
+            <input type="hidden" name="expectedRevision" value={expectedRevision} />
 
             <IdentityReviewFields
               group={group}
               first={first}
               fields={fields}
-              patchFields={patchFields}
-              disabled={disabled}
+              patchFields={(patch) => patchIdentityFields(documentSetId, patch)}
               isPending={isPending}
               subjectOptions={subjectOptions}
               selectedSubjectKey={selectedSubjectKey}
-              selectSubject={selectSubject}
+              selectSubject={(key) => selectIdentitySubject(documentSetId, key)}
+              personRemoved={review.chosen === ''}
               duplicateRoleNames={duplicateRoleNames}
             />
 
-            <IdentityReviewFeedback state={state} invalidated={invalidated} />
-            {!disabled && (
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="submit"
-                  className="btn-primary text-sm"
-                  disabled={
-                    isPending ||
-                    attachedDocuments.length !== group.documents.length ||
-                    subjectOptions.length === 0
-                  }
-                >
-                  {isPending ? 'Speichert…' : 'Angaben speichern'}
-                </button>
-                <button
-                  type="button"
-                  className="btn-secondary text-sm"
-                  onClick={() => {
-                    setEditing(false);
-                    setReplacementOpen(false);
-                  }}
-                  disabled={isPending}
-                >
-                  Abbrechen
-                </button>
-              </div>
-            )}
+            <IdentityReviewFeedback state={feedback} rejection={rejection} holds={savedHolds} />
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="submit"
+                className="btn-primary text-sm"
+                disabled={
+                  isPending ||
+                  attachedDocuments.length !== group.documents.length ||
+                  subjectOptions.length === 0
+                }
+              >
+                {isPending ? 'Speichert…' : 'Angaben speichern'}
+              </button>
+              <button
+                type="button"
+                className="btn-secondary text-sm"
+                onClick={() => {
+                  setEditing(false);
+                  setReplacementOpen(false);
+                }}
+                disabled={isPending}
+              >
+                Abbrechen
+              </button>
+            </div>
           </form>
         )}
         {historicalEvidence}
@@ -1364,7 +1354,8 @@ function EmptyIdentityDocumentReview({
   disabled: boolean;
   historicalEvidence?: ReactNode;
 }) {
-  const [editing, setEditing] = useState(false);
+  const [editRequested, setEditing] = useState(false);
+  const editing = editRequested && !disabled;
   return (
     <details className="group rounded-md border border-default bg-surface">
       <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-3">
@@ -1446,6 +1437,9 @@ export function IdentityDocumentReview({
   if (groups.length === 0) {
     return defaultSubjectKey ? (
       <EmptyIdentityDocumentReview
+        // Der Mandant als Person behält in der Folgeprüfung Kennung und Karte. Ein offenes
+        // Formular samt Ausweishilfe gehört zur vorigen Prüfung.
+        key={checkId}
         checkId={checkId}
         clientId={clientId}
         subjectOptions={availableSubjectOptions}
@@ -1488,6 +1482,7 @@ export function IdentityDocumentReview({
           checkId={checkId}
           clientId={clientId}
           group={group}
+          subjects={allSubjectOptions}
           subjectOptions={availableSubjectOptions}
           clientDocuments={clientDocuments}
           mergeCandidates={mergeCandidates}

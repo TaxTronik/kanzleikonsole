@@ -2,14 +2,28 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { withTenantContext, type TenantContext } from '@taxtronik/db';
 import { sourceIsFresh } from '@taxtronik/tax';
+import { domainLabel, SCREENING_OUTCOME_LABELS } from '@/lib/domain-labels';
 import { fmtDateShort, fmtDateTimeMedium } from '@/lib/fmt';
 import { requireClientPageAccess } from '@/server/auth/client-page-access';
 import { latestScreeningContextTx } from '@/server/screening/gwg-gate';
 import { assertClientAccessTx } from '@/server/auth/rbac';
 import { requireModulePage } from '@/server/settings/module-page';
+import { staffNamesTx } from '@/server/staff/names';
+import { ListPageNav } from '@/components/offset-pagination';
+import { loadListPage, type ListParam } from '@/lib/list-page';
 import { ScreeningForms, ScreeningReviewForm } from './forms';
-export default async function ScreeningPage({ params }: { params: Promise<{ id: string }> }) {
+
+const PAGE_SIZE = 25;
+
+export default async function ScreeningPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ page?: ListParam }>;
+}) {
   const { id } = await params;
+  const { page } = await searchParams;
   const session = await requireClientPageAccess(id);
   const ctx: TenantContext = {
     tenantId: session.user.tenantId,
@@ -17,31 +31,46 @@ export default async function ScreeningPage({ params }: { params: Promise<{ id: 
     actorType: 'STAFF',
   };
   await requireModulePage('staff', 'sanctionsScreening');
-  const data = await withTenantContext(ctx, async (tx) => {
-    await assertClientAccessTx(tx, session, id);
-    return {
-      context: await latestScreeningContextTx(tx, ctx.tenantId, id),
-      client: await tx.client.findUnique({ where: { id }, select: { name: true } }),
-      state: await tx.sanctionsSourceState.findUnique({
-        where: { tenantId: ctx.tenantId },
-        include: {
-          snapshot: {
-            select: { sourceVersion: true, publishedAt: true, sha256: true, entryCount: true },
+  const data = await withTenantContext(
+    ctx,
+    async (tx) => {
+      await assertClientAccessTx(tx, session, id);
+      const ownRuns = { tenantId: ctx.tenantId, clientId: id };
+      const runs = await loadListPage(page, PAGE_SIZE, {
+        count: () => tx.screeningRun.count({ where: ownRuns }),
+        load: (range) =>
+          tx.screeningRun.findMany({
+            ...range,
+            where: ownRuns,
+            orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+            include: {
+              reviews: { orderBy: { createdAt: 'desc' } },
+              snapshot: { select: { sourceVersion: true, publishedAt: true } },
+            },
+          }),
+      });
+      return {
+        context: await latestScreeningContextTx(tx, ctx.tenantId, id),
+        client: await tx.client.findUnique({ where: { id }, select: { name: true } }),
+        state: await tx.sanctionsSourceState.findUnique({
+          where: { tenantId: ctx.tenantId },
+          include: {
+            snapshot: {
+              select: { sourceVersion: true, publishedAt: true, sha256: true, entryCount: true },
+            },
           },
-        },
-      }),
-      runs: await tx.screeningRun.findMany({
-        where: { tenantId: ctx.tenantId, clientId: id },
-        orderBy: { createdAt: 'desc' },
-        take: 50,
-        include: {
-          reviews: { orderBy: { createdAt: 'desc' } },
-          snapshot: { select: { sourceVersion: true, publishedAt: true } },
-        },
-      }),
-    };
-  });
+        }),
+        runs,
+        staffNames: await staffNamesTx(
+          tx,
+          runs.rows.flatMap((run) => [run.createdBy, ...run.reviews.map((r) => r.createdBy)]),
+        ),
+      };
+    },
+    { isolationLevel: 'RepeatableRead' },
+  );
   if (!data.client) notFound();
+  const staffName = (staffId: string) => data.staffNames.get(staffId) ?? 'unbekannte Person';
   return (
     <div className="max-w-5xl space-y-6 p-4 sm:p-8">
       <div>
@@ -70,13 +99,15 @@ export default async function ScreeningPage({ params }: { params: Promise<{ id: 
         </Link>
       </p>
       <ScreeningForms clientId={id} defaultName={data.client.name} context={data.context} />
-      <h2 className="text-lg font-semibold text-primary">Letzte 50 unveränderliche Prüfläufe</h2>
-      {data.runs.length === 0 && (
+      <h2 className="text-lg font-semibold text-primary">
+        Unveränderliche Prüfläufe ({data.runs.totalCount})
+      </h2>
+      {data.runs.totalCount === 0 && (
         <p className="card px-5 py-10 text-center text-sm text-muted">
           Für diesen Mandanten sind noch keine Prüfläufe gespeichert.
         </p>
       )}
-      {data.runs.map((run) => (
+      {data.runs.rows.map((run) => (
         <article key={run.id} className="card space-y-4 p-5">
           <h3 className="font-semibold text-primary">
             {run.kind === 'PEP' ? 'Manuelle PEP-Recherche' : 'EU-Namensabgleich'} ·{' '}
@@ -84,7 +115,7 @@ export default async function ScreeningPage({ params }: { params: Promise<{ id: 
             {run.previousRunId ? ' · automatischer Folgelauf' : ''}
           </h3>
           <p className="text-sm text-muted break-words">
-            Bearbeiter: {run.createdBy ?? 'System'} · Quellversion:{' '}
+            Bearbeitung: {run.createdBy ? staffName(run.createdBy) : 'System'} · Quellversion:{' '}
             {run.snapshot?.sourceVersion ?? 'manuelle Quellen'}
           </p>
           <pre className="overflow-auto whitespace-pre-wrap break-words rounded-lg bg-surface-raised p-4 text-xs text-secondary">
@@ -95,8 +126,8 @@ export default async function ScreeningPage({ params }: { params: Promise<{ id: 
               key={review.id}
               className="space-y-2 border-l-2 border-strong pl-4 text-sm text-secondary"
             >
-              <strong>{review.outcome}</strong> · {fmtDateTimeMedium(review.createdAt)} ·{' '}
-              {review.createdBy}
+              <strong>{domainLabel(SCREENING_OUTCOME_LABELS, review.outcome)}</strong> ·{' '}
+              {fmtDateTimeMedium(review.createdAt)} · {staffName(review.createdBy)}
               <p className="whitespace-pre-wrap">{review.note}</p>
               <ul>
                 {(review.sources as string[]).map((url) => (
@@ -117,6 +148,7 @@ export default async function ScreeningPage({ params }: { params: Promise<{ id: 
           <ScreeningReviewForm clientId={id} runId={run.id} pep={run.kind === 'PEP'} />
         </article>
       ))}
+      <ListPageNav card list={data.runs} basePath={`/staff/clients/${id}/screening`} />
     </div>
   );
 }

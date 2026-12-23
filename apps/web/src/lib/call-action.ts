@@ -9,6 +9,10 @@
 // macht daraus ein gewöhnliches Fehlerergebnis, das neben den Eingaben steht.
 //
 // Die Steuersignale von Next (redirect, notFound, …) laufen weiter.
+//
+// Wer die Seite auch nach einer Ablehnung nachlädt, nimmt `refreshAfterAnswer`:
+// Scheitert der Abruf von `router.refresh()`, lädt Next die ganze Seite neu. Ohne
+// Verbindung oder nach einem Update wären damit Meldung und Eingaben weg.
 // =============================================================================
 
 import { unstable_isUnrecognizedActionError, unstable_rethrow } from 'next/navigation';
@@ -33,6 +37,19 @@ export const ACTION_UNCONFIRMED =
 export const ACTION_OUTDATED =
   'Die Anwendung wurde inzwischen aktualisiert. Bitte Eingaben sichern und die Seite neu laden.';
 
+/** Fehlerergebnisse, die hier entstanden sind und nicht vom Server kommen. */
+const unanswered = new WeakSet<object>();
+
+/** Stammt dieses Ergebnis vom Server? Nur dann lässt sich die Seite sicher nachladen. */
+export function serverAnswered(result: object): boolean {
+  return !unanswered.has(result);
+}
+
+/** Lädt die Seite nach einem Aufruf neu, auch nach einer Ablehnung, aber nicht ohne Antwort. */
+export function refreshAfterAnswer(router: { refresh: () => void }, result: object): void {
+  if (serverAnswered(result)) router.refresh();
+}
+
 export function callAction<R>(call: () => Promise<R>): Promise<ActionCallResult<R>>;
 export async function callAction(call: () => Promise<unknown>): Promise<unknown> {
   try {
@@ -40,9 +57,11 @@ export async function callAction(call: () => Promise<unknown>): Promise<unknown>
   } catch (error) {
     unstable_rethrow(error);
     console.error(error);
-    return {
+    const failure: ActionCallFailure = {
       ok: false,
       error: unstable_isUnrecognizedActionError(error) ? ACTION_OUTDATED : ACTION_UNCONFIRMED,
-    } satisfies ActionCallFailure;
+    };
+    unanswered.add(failure);
+    return failure;
   }
 }

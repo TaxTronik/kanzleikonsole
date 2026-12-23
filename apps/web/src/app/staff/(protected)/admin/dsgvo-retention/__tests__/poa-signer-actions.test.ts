@@ -116,7 +116,11 @@ describe('confirmPoaSignerAnonymizationAction', () => {
 
     const result = await confirmPoaSignerAnonymizationAction({ clientId: CLIENT_ID });
 
-    expect(result.ok).toBe(false);
+    expect(result).toEqual({
+      ok: false,
+      error:
+        'Dieser Weg gilt nur für Unterzeichner juristischer Personen und Personengesellschaften.',
+    });
     expect(m.redactPoa).not.toHaveBeenCalled();
   });
 });

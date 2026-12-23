@@ -61,6 +61,7 @@ configure_official_docker_apt_repository() {
   install -d -m 0755 /etc/apt/keyrings
   key_tmp="$(mktemp /etc/apt/keyrings/docker.asc.tmp.XXXXXX)"
   curl --proto '=https' --tlsv1.2 --retry 3 --fail --silent --show-error \
+    --connect-timeout 10 --max-time 60 \
     "https://download.docker.com/linux/${os_id}/gpg" --output "$key_tmp" || {
       rm -f -- "$key_tmp"
       die "Offizieller Docker-Repository-Key konnte nicht geladen werden."
@@ -143,6 +144,7 @@ install_one_click_node() {
   destination="$(managed_node_install_path)"
   info "Offizielles Node.js v$HOST_NODE_VERSION fuer linux-$platform laden und SHA-256 pruefen"
   if ! curl --proto '=https' --tlsv1.2 --retry 3 --fail --silent --show-error \
+      --connect-timeout 10 --speed-limit 1024 --speed-time 30 \
       "https://nodejs.org/download/release/v${HOST_NODE_VERSION}/node-v${HOST_NODE_VERSION}-linux-${platform}.tar.xz" \
       --output "$archive"; then
     rm -f -- "$archive"; rmdir "$staging" 2>/dev/null || true
@@ -331,9 +333,15 @@ confirm_initial_setup_plan() {
 
 apply_initial_setup_plan() {
   [[ ! -e "$ENVFILE" ]] || die "Initialplan darf eine vorhandene .env nicht ueberschreiben."
-  env_aus_vorlage
-  _TAXTRONIK_ENV_CREATED_THIS_RUN=1
+  env_neu_anlegen write_initial_setup_plan
+  mark_initial_install_pending
 
+  export TENANT_NAME="$_SETUP_TENANT_NAME"
+  export ADMIN_EMAIL="$_SETUP_ADMIN_EMAIL"
+}
+
+# Laeuft in der Subshell von env_neu_anlegen; ENVFILE ist deren Zwischendatei.
+write_initial_setup_plan() {
   set_env DEPLOYMENT_METHOD "$_SETUP_METHOD"
   set_env TAXTRONIK_DEPLOY_CHANNEL "$_SETUP_DEPLOY_CHANNEL"
   set_env TAXTRONIK_IMAGE_PREFIX "$_SETUP_IMAGE_PREFIX"
@@ -385,23 +393,19 @@ apply_initial_setup_plan() {
     set_env RISK_LAYER_LLM_BACKEND auto
     set_env RISK_LAYER_LLM_TIMEOUT ""
   fi
+  set_env TENANT_NAME "$_SETUP_TENANT_NAME"
+  set_env ADMIN_EMAIL "$_SETUP_ADMIN_EMAIL"
   # Ohne Antwort (aeltere Aufrufer) bleibt das Tax-CMS deaktiviert.
   set_env TCMS_DEPLOYMENT "${_SETUP_TCMS_MODE:-disabled}"
   if [[ "${_SETUP_TCMS_MODE:-disabled}" == "external" ]]; then
     set_env TCMS_URL "$_SETUP_TCMS_URL"
     set_env TCMS_SERVICE_TOKEN "$_SETUP_TCMS_TOKEN"
     # Ausdrueckliche Einrichtung wie `tcms setup external`; deploy selbst legt
-    # nie ein Paar an. Ein wiederholtes Initialsetup behaelt ein vorhandenes.
+    # nie ein Paar an. Zuletzt, damit der oeffentliche Teil erst erscheint, wenn
+    # alles andere geschrieben ist.
     tcms_external_keypair_anlegen
     tcms_print_public_key_entry
   fi
-  set_env TENANT_NAME "$_SETUP_TENANT_NAME"
-  set_env ADMIN_EMAIL "$_SETUP_ADMIN_EMAIL"
-
-  mark_initial_install_pending
-
-  export TENANT_NAME="$_SETUP_TENANT_NAME"
-  export ADMIN_EMAIL="$_SETUP_ADMIN_EMAIL"
 }
 
 # Tax-CMS im Initialsetup (TCMS Stufe 2), Frage analog Signal. Standard ist

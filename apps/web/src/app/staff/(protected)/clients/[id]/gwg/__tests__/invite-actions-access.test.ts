@@ -108,6 +108,23 @@ describe('GwG-Einladungen — mandanteninterne Zugriffskontrolle', () => {
     expect(m.kickMailOutboxDelivery).not.toHaveBeenCalled();
   });
 
+  it('nennt eine ungültige Angabe am Feld und dass nichts versendet wurde', async () => {
+    const result = await sendInviteAction({
+      clientId: CLIENT_ID,
+      inviteName: 'A',
+      inviteEmail: 'keine-adresse',
+    });
+    expect(result).toMatchObject({
+      ok: false,
+      errorCode: 'VALIDATION_ERROR',
+      error: expect.stringMatching(
+        /^Bitte einen Namen mit mindestens 2 Zeichen angeben\. .+ Es wurde keine Einladung versendet\.$/,
+      ),
+      fieldErrors: { inviteName: [expect.any(String)], inviteEmail: [expect.any(String)] },
+    });
+    expect(m.withTenantContext).not.toHaveBeenCalled();
+  });
+
   it('zieht bei gleichem Tenant ohne Mandantenzugriff keine Einladung zurück', async () => {
     const tx = {
       gwgOnboardingInvite: {
@@ -157,7 +174,10 @@ describe('GwG-Einladungen — mandanteninterne Zugriffskontrolle', () => {
 
     expect(result).toEqual({
       ok: false,
-      error: 'Die Einladung wurde bereits geändert oder versendet. Bitte laden Sie die Seite neu.',
+      // Der Bereich lädt den aktuellen Stand daraufhin selbst nach.
+      errorCode: 'CONFLICT',
+      error:
+        'Die Einladung wurde inzwischen geändert oder versendet. Es wurde keine weitere Einladung versendet; der aktuelle Stand wird nachgeladen.',
     });
     expect(m.lockLifecycle).toHaveBeenCalledOnce();
     expect(m.prepareBinding).not.toHaveBeenCalled();
@@ -238,6 +258,7 @@ describe('GwG-Einladungen — mandanteninterne Zugriffskontrolle', () => {
     await expect(action).resolves.toEqual({
       ok: true,
       link: expect.stringContaining('/gwg-onboarding?token='),
+      inviteId: INVITE_ID,
     });
     expect(m.emitN8nEvent).toHaveBeenCalledWith(
       'gwg.invite.created',

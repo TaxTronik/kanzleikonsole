@@ -2,6 +2,7 @@
 // Fachkatalog: GWG-BENEFICIAL-OWNERS-001
 // Fachkatalog: GWG-REVERIFICATION-VALIDITY-001
 // Fachkatalog: GWG-REPRESENTATIVE-AUTHORITY-001
+// Fachkatalog: GWG-IDENTIFICATION-EVIDENCE-001
 // Fachkatalog: CLIENT-MANDATE-LIFECYCLE-001
 // Fachkatalog: CLIENT-OFFBOARDING-001
 // Fachkatalog: DOC-UPLOAD-JOURNAL-001
@@ -11,6 +12,8 @@
 // ersetzt.
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ohneSchutztrigger } from '@taxtronik/db/testing/admin-verbindung';
+import { anwendungAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 import type { TxClient } from '@taxtronik/db';
 import type { StaffSession } from '@/server/auth/staff';
 
@@ -94,8 +97,17 @@ import {
   prepareOffboardingAction,
 } from '@/app/staff/(protected)/mandate-expansion/actions';
 import { startGwgCheckCycleTx } from '@/server/gwg/check-cycle';
+import { updateIdentityDocumentSetTx } from '@/server/gwg/identity-document-confirmation';
+import { removeGwgEvidenceLinkTx } from '@/server/gwg/identity-document-links';
+import {
+  addIdentityDocumentSetTx,
+  extendIdentityDocumentSetTx,
+} from '@/server/gwg/identity-document-sets';
+import { NO_IDENTITY_PDF_PAGE_COUNTS } from '@/server/gwg/identity-source';
+import { identitySubjectOptions } from '@/server/gwg/identity-subject';
 import { addGwgPersonTx, updateGwgPersonGeneralTx } from '@/server/gwg/persons';
-import { gwgPersonGeneralRevision } from '@/server/gwg/revisions';
+import { requireGwgReverificationTx } from '@/server/gwg/reverification';
+import { gwgIdentityDocumentSetRevision, gwgPersonGeneralRevision } from '@/server/gwg/revisions';
 import {
   GENERIC_TOKEN_ERROR,
   loadInviteByRawToken,
@@ -112,6 +124,7 @@ import { readResolvedConsentOptionsTx } from '@/server/privacy/consent-catalog';
 import { consentDisplayRevision, visibleConsentOptions } from '@/server/privacy/consent-display';
 import { renderNoticeForTenantTx } from '@/server/privacy/service';
 import { submitOnboardingAction, uploadIdImageAction } from '../actions';
+import { initialWizardState } from '../draft-sync';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -152,7 +165,7 @@ const REPRESENTATIVE = {
   isPep: true,
 };
 const MANDATE_ENDED =
-  'Das Mandat ist beendet. Eine GwG-Einladung setzt ein laufendes Mandat voraus.';
+  'Das Mandat ist beendet. Eine GwG-Einladung setzt ein laufendes Mandat voraus. Es wurde keine Einladung versendet; der aktuelle Stand wird nachgeladen.';
 
 type SubmitInput = Parameters<typeof submitOnboardingAction>[0];
 type SubmittedOwner = SubmitInput['owners'][number];
@@ -167,12 +180,16 @@ type SubmittedRepresentative = SubmitInput['representatives'][number];
     withTenantContext({ tenantId, actorId: staffId, actorType: 'STAFF' }, run);
 
   /** Mandant mit offenem Prüfentwurf, wie ihn die Kanzlei vor der Einladung anlegt. */
-  async function newCheck(): Promise<{ clientId: string; checkId: string }> {
+  async function newCheck(
+    client: { kind: 'JURPERS' | 'NATPERS'; name: string } = {
+      kind: 'JURPERS',
+      name: 'Max Beispiel GmbH',
+    },
+  ): Promise<{ clientId: string; checkId: string }> {
     const { id: clientId } = await owner.client.create({
       data: {
         tenantId,
-        kind: 'JURPERS',
-        name: 'Max Beispiel GmbH',
+        ...client,
         responsibilities: { create: { tenantId, staffId, role: 'BERUFSTRAEGER' } },
       },
       select: { id: true },
@@ -261,12 +278,22 @@ type SubmittedRepresentative = SubmitInput['representatives'][number];
     };
   }
 
+  const consent = () => ({
+    noticeAcknowledged: true as const,
+    signedByName: 'Anna Muster',
+    selections: consentForNewDeclaration(),
+    displayRevision,
+  });
+
   async function submit(
     token: string,
     owners: SubmittedOwner[],
     representatives: SubmittedRepresentative[],
+    contractId?: string,
   ) {
-    const contract = await upload(token, 'EXTRA');
+    const contract = contractId
+      ? { ok: true, documentId: contractId }
+      : await upload(token, 'EXTRA');
     expect(contract).toMatchObject({ ok: true });
     return submitOnboardingAction({
       token,
@@ -275,14 +302,26 @@ type SubmittedRepresentative = SubmitInput['representatives'][number];
       owners,
       representatives,
       extraDocuments: [{ documentId: contract.documentId!, type: 'GESELLSCHAFTSVERTRAG' }],
-      consent: {
-        noticeAcknowledged: true,
-        signedByName: 'Anna Muster',
-        selections: consentForNewDeclaration(),
-        displayRevision,
-      },
+      consent: consent(),
     });
   }
+
+  /** Selbstauskunft einer natürlichen Person als Mandant. */
+  const submitNatural = (
+    token: string,
+    owners: SubmittedOwner[],
+    clientName = 'Anna Muster',
+    representatives: SubmittedRepresentative[] = [],
+  ) =>
+    submitOnboardingAction({
+      token,
+      master: { companyName: clientName, ...ADDRESS },
+      legalEntity: null,
+      owners,
+      representatives,
+      extraDocuments: [],
+      consent: consent(),
+    });
 
   const linkedRepresentative = (ownerLocalId: string): SubmittedRepresentative => ({
     localId: 'neu-vertretung',
@@ -334,8 +373,7 @@ type SubmittedRepresentative = SubmitInput['representatives'][number];
       include: { documents: true },
     });
     const sourceHash = handoverPreparationHash(run);
-    await owner.$transaction(async (tx) => {
-      await tx.$executeRaw`SET LOCAL session_replication_role = replica`;
+    await ohneSchutztrigger(async (tx) => {
       const document = await tx.document.create({
         data: {
           tenantId,
@@ -441,8 +479,7 @@ type SubmittedRepresentative = SubmitInput['representatives'][number];
   afterAll(async () => {
     // Unveränderliche Test-Belege halten den Tenant; die Trigger ruhen nur hier.
     if (tenantId) {
-      await owner.$transaction(async (tx) => {
-        await tx.$executeRaw`SET LOCAL session_replication_role = replica`;
+      await ohneSchutztrigger(async (tx) => {
         await tx.documentVersion.deleteMany({ where: { document: { tenantId } } });
         await tx.gwgIdDocument.deleteMany({ where: { check: { client: { tenantId } } } });
         await tx.mandateArtifact.deleteMany({ where: { tenantId } });
@@ -627,6 +664,920 @@ type SubmittedRepresentative = SubmitInput['representatives'][number];
     });
   });
 
+  // GWG-IDENTIFICATION-EVIDENCE-001: Die Personen werden bei jeder Selbstauskunft neu angelegt.
+  // Ihre Ausweise verlieren dabei kurz die Zuordnung und erhalten sie mit den Angaben zurück.
+  describe('erneute Selbstauskunft und Ausweise', () => {
+    const ANNA = {
+      fullName: 'Anna Muster',
+      birthDate: '1980-01-02',
+      birthPlace: 'Berlin',
+      nationality: 'deutsch',
+      ...ADDRESS,
+      sharePercent: '100',
+      isPep: false,
+    };
+    type DraftPerson =
+      LoadedInviteDraft['owners'][number] | LoadedInviteDraft['representatives'][number];
+    /** Ausweisangaben, wie das Formular sie vorbelegt. */
+    const prefilled = (person: DraftPerson) => ({
+      idType: person.idType,
+      idNumber: person.idNumber,
+      idIssuedBy: person.idIssuedBy,
+      idIssueDate: person.idIssueDate,
+      idExpiryDate: person.idExpiryDate,
+      idFrontDocumentId: person.idFront!.documentId,
+      idBackDocumentId: person.idBack!.documentId,
+      idFrontViewport: person.idFront!.viewport!,
+      idBackViewport: person.idBack!.viewport!,
+      identityAssistedFields: [],
+    });
+    type Identity = Partial<ReturnType<typeof prefilled>>;
+
+    /** Reicht den vorbelegten Entwurf ein; `changes` ersetzt Angaben je Person. */
+    async function resubmit(
+      token: string,
+      changes: { owner?: Identity & { fullName?: string }; representative?: Identity } = {},
+    ) {
+      const { owners, representatives } = await openDraft(token);
+      return submit(
+        token,
+        owners.map((person) => ({
+          localId: person.id,
+          ...ANNA,
+          ...prefilled(person),
+          ...changes.owner,
+        })),
+        representatives.map((person) =>
+          person.linkedOwnerId
+            ? { ...linkedRepresentative(person.linkedOwnerId), localId: person.id }
+            : {
+                localId: person.id,
+                fullName: person.fullName,
+                linkedOwnerLocalId: null,
+                ...prefilled(person),
+                ...changes.representative,
+              },
+        ),
+      );
+    }
+
+    /** Erste Selbstauskunft: getrennte Personen oder eine Person in beiden Rollen. */
+    async function submitted(roles: 'getrennt' | 'doppelt'): Promise<Check> {
+      const check = await newCheck();
+      const token = await invite(check);
+      const representative =
+        roles === 'doppelt'
+          ? linkedRepresentative('neu-1')
+          : {
+              localId: 'neu-2',
+              fullName: 'Max Muster',
+              linkedOwnerLocalId: null,
+              ...(await identitySource(token)),
+            };
+      await expect(submit(token, [await submittedOwner(token)], [representative])).resolves.toEqual(
+        { ok: true },
+      );
+      return check;
+    }
+
+    const identityRows = (check: Check, superseded = false) =>
+      owner.gwgIdDocument.findMany({
+        where: {
+          gwgCheckId: check.checkId,
+          type: { in: ['PERSONALAUSWEIS', 'REISEPASS'] },
+          supersededAt: superseded ? { not: null } : null,
+        },
+        orderBy: { documentId: 'asc' },
+      });
+
+    it.each(['getrennt', 'doppelt'] as const)(
+      'nimmt die vorbelegten Dateien an (Rollen: %s)',
+      async (roles) => {
+        const check = await submitted(roles);
+        const before = await identityRows(check);
+        expect(before).toHaveLength(roles === 'getrennt' ? 4 : 2);
+
+        // Völlig unverändert, danach mit einer berichtigten Nummer.
+        await expect(resubmit(await invite(check))).resolves.toEqual({ ok: true });
+        expect(await identityRows(check)).toEqual(before);
+        const changed = { idNumber: 'L01X00T48' };
+        await expect(
+          resubmit(await invite(check), { owner: changed, representative: changed }),
+        ).resolves.toEqual({ ok: true });
+        expect(await identityRows(check)).toEqual(
+          before.map((entry) => ({ ...entry, number: 'L01X00T48' })),
+        );
+        expect(await identityRows(check, true)).toEqual([]);
+      },
+    );
+
+    // Gegenprüfung 2026-12-23: Wer nur eine Seite austauschte, konnte nie absenden.
+    it.each(
+      (['owner', 'representative', 'doppelt'] as const).flatMap((person) =>
+        (['Rückseite', 'Vorderseite', 'beide Seiten'] as const).map(
+          (side) => [side, person] as const,
+        ),
+      ),
+    )('%s ersetzt (%s): löst den bisherigen Ausweis dieser Person ab', async (side, person) => {
+      const check = await submitted(person === 'doppelt' ? 'doppelt' : 'getrennt');
+      const token = await invite(check);
+      const draft = await openDraft(token);
+      const shown = person === 'representative' ? draft.representatives[0]! : draft.owners[0]!;
+      const before = await identityRows(check);
+      const own = [shown.idFront!.documentId, shown.idBack!.documentId];
+      const others = before.filter((entry) => !own.includes(entry.documentId!));
+      const { idFrontDocumentId, idFrontViewport, idBackDocumentId, idBackViewport } =
+        await identitySource(token);
+      const replaced = {
+        ...(side !== 'Rückseite' && { idFrontDocumentId, idFrontViewport }),
+        ...(side !== 'Vorderseite' && { idBackDocumentId, idBackViewport }),
+      };
+      await expect(
+        resubmit(token, {
+          [person === 'representative' ? 'representative' : 'owner']: replaced,
+        }),
+      ).resolves.toEqual({ ok: true });
+
+      const files = [
+        side === 'Rückseite' ? own[0]! : idFrontDocumentId,
+        side === 'Vorderseite' ? own[1]! : idBackDocumentId,
+      ];
+      const active = await identityRows(check);
+      const current = active.filter((entry) => files.includes(entry.documentId!));
+      expect(current).toHaveLength(2);
+      expect(active.filter((entry) => !files.includes(entry.documentId!))).toEqual(others);
+      const [subject] = before.filter((entry) => own.includes(entry.documentId!));
+      const assignment = {
+        beneficialOwnerSubjectId: subject!.beneficialOwnerSubjectId,
+        representativeSubjectId: subject!.representativeSubjectId,
+      };
+      for (const entry of current) {
+        expect(entry).toMatchObject({ ...assignment, documentSetId: current[0]!.documentSetId });
+      }
+      expect(current[0]!.documentSetId).not.toBe(subject!.documentSetId);
+
+      // Der bisherige Ausweis bleibt bei seiner Person sichtbar.
+      const old = await identityRows(check, true);
+      expect(old.map((entry) => entry.documentId)).toEqual(
+        own.filter((documentId) => !files.includes(documentId)).sort(),
+      );
+      for (const entry of old) {
+        expect(entry).toMatchObject({
+          ...assignment,
+          documentSetId: subject!.documentSetId,
+          supersededByDocumentSetId: current[0]!.documentSetId,
+        });
+      }
+      expect(m.audit).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          action: 'gwg.onboarding.submit',
+          after: expect.objectContaining({ supersededIdentityCount: old.length }),
+        }),
+      );
+
+      // Die nächste Einladung zeigt den neuen Ausweis und lässt sich wieder absenden.
+      const third = await invite(check);
+      const next = await openDraft(third);
+      const nextPerson = person === 'representative' ? next.representatives[0]! : next.owners[0]!;
+      expect([nextPerson.idFront?.documentId, nextPerson.idBack?.documentId]).toEqual(files);
+      await expect(resubmit(third)).resolves.toEqual({ ok: true });
+      expect(await identityRows(check)).toEqual(active);
+      // Gegenprüfung 2026-12-23: Jede weitere Selbstauskunft nahm alten Ausweisen die Person.
+      expect(await identityRows(check, true)).toEqual(old);
+    });
+
+    it('erledigt nur die Hinweise zum abgelösten Ausweis', async () => {
+      const check = await submitted('getrennt');
+      const rows = await identityRows(check);
+      await owner.notification.createMany({
+        data: rows.map((entry) => ({
+          tenantId,
+          kind: 'GWG_ID_EXPIRY_SOON' as const,
+          title: 'Ausweisdokument läuft bald ab',
+          resourceType: 'gwg_id_document',
+          resourceId: entry.id,
+        })),
+      });
+      const token = await invite(check);
+      const { idBackDocumentId, idBackViewport } = await identitySource(token);
+      await expect(
+        resubmit(token, { owner: { idBackDocumentId, idBackViewport } }),
+      ).resolves.toEqual({ ok: true });
+
+      const [old] = await identityRows(check, true);
+      const notices = await owner.notification.findMany({
+        where: { resourceId: { in: rows.map((entry) => entry.id) } },
+      });
+      expect(notices).toHaveLength(4);
+      expect(notices.filter((notice) => notice.readAt).map((notice) => notice.resourceId)).toEqual([
+        old!.id,
+      ]);
+    });
+
+    it('ordnet den alten Ausweis keiner anderen Person zu, die unter derselben ID genannt wird', async () => {
+      const check = await submitted('getrennt');
+      const [previous] = (await openDraft(await invite(check))).owners;
+      const token = await invite(check);
+      await expect(
+        resubmit(token, {
+          owner: { fullName: 'Erika Beispiel', ...(await identitySource(token)) },
+        }),
+      ).resolves.toEqual({ ok: true });
+      expect(await identityRows(check, true)).toEqual([]);
+      const old = (await identityRows(check)).filter((entry) =>
+        [previous!.idFront!.documentId, previous!.idBack!.documentId].includes(entry.documentId!),
+      );
+      expect(old).toHaveLength(2);
+      for (const entry of old) {
+        expect(entry).toMatchObject({
+          beneficialOwnerSubjectId: null,
+          representativeSubjectId: null,
+          supersededAt: null,
+        });
+      }
+    });
+
+    /** Geprüfte Datei der Kanzlei in der Akte des Mandanten. */
+    function officeDocument(check: Check): Promise<string> {
+      return owner.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT set_config('app.current_tenant_id',${tenantId},true), set_config('app.current_actor_id',${staffId},true), set_config('app.current_actor_type','STAFF',true)`;
+        const document = await tx.document.create({
+          data: {
+            tenantId,
+            clientId: check.clientId,
+            title: 'Neuer Ausweis',
+            classification: 'GWG_EVIDENCE',
+            mimeType: 'image/png',
+            versions: {
+              create: {
+                versionNo: 1,
+                storageBucket: 'gwg',
+                storageKey: `tenants/${tenantId}/${randomUUID()}.png`,
+                storageVersionId: randomUUID(),
+                sha256: Buffer.alloc(32, 2),
+                sizeBytes: 8n,
+                createdById: staffId,
+                scanStatus: 'CLEAN',
+                scanCompletedAt: new Date(),
+              },
+            },
+          },
+        });
+        return document.id;
+      });
+    }
+
+    const UNCONFIRMED = {
+      identityAssignmentConfirmedAt: null,
+      identityAssignmentConfirmedBy: null,
+      verifiedAt: null,
+    };
+    type IdentityRow = Awaited<ReturnType<typeof identityRows>>[number];
+    interface OfficeConfirmation {
+      intents?: Array<'save' | 'confirm'>;
+      /** Stand einer älteren Seite; sonst gilt der jetzt gezeigte. */
+      personState?: string;
+    }
+    const shownSets = (rows: IdentityRow[]) =>
+      Object.fromEntries(
+        rows.map(({ documentSetId }) => [
+          documentSetId,
+          gwgIdentityDocumentSetRevision(
+            rows.filter((entry) => entry.documentSetId === documentSetId),
+          ),
+        ]),
+      );
+
+    /** Personenstand, den die GwG-Seite jetzt für diese Auswahl zeigt. */
+    async function shownPersonState(check: Check, subjectKey: string): Promise<string> {
+      const { client, ...people } = await owner.gwgCheck.findUniqueOrThrow({
+        where: { id: check.checkId },
+        select: {
+          client: { select: { name: true, kind: true } },
+          representatives: true,
+          beneficialOwners: true,
+        },
+      });
+      return identitySubjectOptions({
+        clientId: check.clientId,
+        clientName: client.name,
+        clientKind: client.kind,
+        ...people,
+      }).find((option) => option.key === subjectKey)!.personState;
+    }
+
+    /** Die Kanzlei ordnet den einzigen Ausweis einer Person zu und bestätigt ihn. */
+    async function confirmByOffice(
+      check: Check,
+      rows: IdentityRow[],
+      subjectKey: string,
+      { intents = ['save', 'confirm'], personState = '' }: OfficeConfirmation = {},
+    ) {
+      for (const intent of intents) {
+        const current = await owner.gwgIdDocument.findMany({
+          where: { id: { in: rows.map((entry) => entry.id) } },
+        });
+        const expectedPersonState = personState || (await shownPersonState(check, subjectKey));
+        await inTx((tx) =>
+          updateIdentityDocumentSetTx(
+            tx,
+            {
+              ...check,
+              intent,
+              documentSetId: rows[0]!.documentSetId,
+              type: 'PERSONALAUSWEIS',
+              subjectKey,
+              number: ID_CARD.idNumber,
+              issuedBy: ID_CARD.idIssuedBy,
+              issueDate: ID_CARD.idIssueDate,
+              expiryDate: ID_CARD.idExpiryDate,
+              expectedRevision: gwgIdentityDocumentSetRevision(current),
+              expectedPersonState,
+            },
+            actor(),
+            NO_IDENTITY_PDF_PAGE_COUNTS,
+          ),
+        );
+      }
+    }
+
+    /** Die Kanzlei tauscht den Ausweis der Vertretung gegen eine Datei aus der Akte. */
+    async function replaceByOffice(check: Check): Promise<string> {
+      const documentId = await officeDocument(check);
+      const rows = await identityRows(check);
+      const { representativeSubjectId } = rows.find((entry) => entry.representativeSubjectId)!;
+      await inTx((tx) =>
+        addIdentityDocumentSetTx(
+          tx,
+          {
+            ...check,
+            type: 'PERSONALAUSWEIS',
+            subjectKey: `representative:${representativeSubjectId}`,
+            replacementMode: 'subject',
+            shownIdentitySets: shownSets(rows),
+            viewports: [],
+            documentIds: [documentId],
+          },
+          actor(),
+          NO_IDENTITY_PDF_PAGE_COUNTS,
+        ),
+      );
+      return documentId;
+    }
+
+    // Gegenprüfung 2026-12-23: Der abgelöste Ausweis zählte mit, der Link war sofort ungültig.
+    it.each(['getrennt', 'doppelt'] as const)(
+      'öffnet den Link, nachdem die Kanzlei einen Ausweis ersetzt hat (Rollen: %s)',
+      async (roles) => {
+        const check = await submitted(roles);
+        const outdated = await invite(check);
+        const documentId = await replaceByOffice(check);
+        await expect(loadInviteByRawToken(outdated)).resolves.toMatchObject({ ok: false });
+
+        const token = await invite(check);
+        const draft = await openDraft(token);
+        const person = roles === 'doppelt' ? draft.owners[0]! : draft.representatives[0]!;
+        expect([person.idFront?.documentId, person.idBack]).toEqual([documentId, null]);
+        const { idBackDocumentId, idBackViewport } = await identitySource(token);
+        const complete = {
+          idNumber: 'L01X00T49',
+          idIssuedBy: 'Stadt Berlin',
+          idIssueDate: '2025-01-15',
+          idExpiryDate: '2035-01-14',
+          idBackDocumentId,
+          idBackViewport,
+        };
+        await expect(
+          submitDraftWithBack(
+            token,
+            draft,
+            roles === 'doppelt' ? 'owner' : 'representative',
+            complete,
+          ),
+        ).resolves.toEqual({ ok: true });
+        const current = (await identityRows(check)).filter((entry) => entry.number === 'L01X00T49');
+        expect(current.map((entry) => entry.documentId).sort()).toEqual(
+          [documentId, idBackDocumentId].sort(),
+        );
+        expect(new Set(current.map((entry) => entry.documentSetId)).size).toBe(1);
+        expect(await identityRows(check, true)).toHaveLength(2);
+      },
+    );
+
+    /** Ergänzt die fehlende Rückseite; die übrigen Angaben bleiben vorbelegt. */
+    async function submitDraftWithBack(
+      token: string,
+      draft: LoadedInviteDraft,
+      person: 'owner' | 'representative',
+      complete: Identity,
+    ) {
+      const identity = (entry: DraftPerson, own: boolean) =>
+        own
+          ? {
+              idType: entry.idType,
+              idFrontDocumentId: entry.idFront!.documentId,
+              idFrontViewport: entry.idFront!.viewport!,
+              identityAssistedFields: [],
+              ...complete,
+            }
+          : prefilled(entry);
+      return submit(
+        token,
+        draft.owners.map(
+          (entry) =>
+            ({
+              localId: entry.id,
+              ...ANNA,
+              ...identity(entry, person === 'owner'),
+            }) as SubmittedOwner,
+        ),
+        draft.representatives.map((entry) =>
+          entry.linkedOwnerId
+            ? { ...linkedRepresentative(entry.linkedOwnerId), localId: entry.id }
+            : ({
+                localId: entry.id,
+                fullName: entry.fullName,
+                linkedOwnerLocalId: null,
+                ...identity(entry, person === 'representative'),
+              } as SubmittedRepresentative),
+        ),
+      );
+    }
+
+    it('belegt abgelöste Rechtsträgernachweise nicht vor und nimmt sie nicht an', async () => {
+      const check = await submitted('doppelt');
+      const contract = await owner.gwgIdDocument.findFirstOrThrow({
+        where: { gwgCheckId: check.checkId, type: 'GESELLSCHAFTSVERTRAG' },
+      });
+      const extraDocuments = async () => (await openDraft(await invite(check))).extraDocuments;
+      expect(await extraDocuments()).toMatchObject([{ documentId: contract.documentId }]);
+      await owner.gwgIdDocument.update({
+        where: { id: contract.id },
+        data: { supersededAt: new Date(), supersededByDocumentSetId: randomUUID() },
+      });
+      expect(await extraDocuments()).toEqual([]);
+
+      const token = await invite(check);
+      const [person] = (await openDraft(token)).owners;
+      await expect(
+        submit(
+          token,
+          [{ localId: person!.id, ...ANNA, ...prefilled(person!) }],
+          [linkedRepresentative(person!.id)],
+          contract.documentId!,
+        ),
+      ).resolves.toEqual({
+        ok: false,
+        error: 'Referenziertes Dokument wurde nicht über diesen Onboarding-Link hochgeladen.',
+      });
+    });
+
+    it('stellt bei mehreren aktuellen Ausweisen einer Person keine Einladung aus', async () => {
+      const check = await submitted('doppelt');
+      await replaceByOffice(check);
+      // Altbestand aus der Zeit, als eine Person mehrere aktive Ausweise haben konnte.
+      await owner.gwgIdDocument.updateMany({
+        where: { gwgCheckId: check.checkId },
+        data: { supersededAt: null, supersededByDocumentSetId: null },
+      });
+      const attempt = await sendInviteAction({
+        clientId: check.clientId,
+        inviteName: 'Anna Muster',
+        inviteEmail: 'anna.muster@example.test',
+        gwgCheckId: check.checkId,
+      });
+      expect(attempt).toEqual({
+        ok: false,
+        errorCode: 'CONFLICT',
+        error:
+          'Für mindestens eine Person sind mehrere aktuelle Ausweise hinterlegt. Es wurde keine Einladung versendet; der aktuelle Stand wird nachgeladen. Bitte zuerst nicht zugeordnete Ausweise ihrer Person zuordnen und je Person einen Ausweis als aktuell festlegen.',
+      });
+      await expect(
+        owner.gwgOnboardingInvite.count({
+          where: { clientId: check.clientId, status: 'PENDING' },
+        }),
+      ).resolves.toBe(0);
+    });
+
+    // Gegenprüfung 2026-12-23: Die Sperre verwies auf das Festlegen, das hier nicht geht.
+    it('nennt bei zu vielen Dateien die überzählige und lädt nach dem Lösen wieder ein', async () => {
+      const check = await submitted('doppelt');
+      const rows = await identityRows(check);
+      // Altbestand: Heute lässt die Anwendung höchstens zwei Dateien je Ausweis zu.
+      const {
+        id: _id,
+        viewports: _viewports,
+        identityAssistedFields: _assisted,
+        ...shared
+      } = rows[0]! as IdentityRow & { identityAssistedFields?: unknown };
+      const extra = await owner.gwgIdDocument.create({
+        data: { ...shared, documentId: await officeDocument(check), notes: null },
+      });
+      const attempt = () =>
+        sendInviteAction({
+          clientId: check.clientId,
+          inviteName: 'Anna Muster',
+          inviteEmail: 'anna.muster@example.test',
+          gwgCheckId: check.checkId,
+        });
+      await expect(attempt()).resolves.toEqual({
+        ok: false,
+        errorCode: 'CONFLICT',
+        error:
+          'Mindestens ein aktueller Ausweis hat mehr als zwei Dateien. Es wurde keine Einladung versendet; der aktuelle Stand wird nachgeladen. Bitte zuerst die Zuordnung der überzähligen Datei entfernen.',
+      });
+
+      const shownIdentitySets = shownSets(await identityRows(check));
+      await inTx((tx) =>
+        removeGwgEvidenceLinkTx(
+          tx,
+          { ...check, gwgIdDocumentId: extra.id, shownIdentitySets },
+          actor(),
+        ),
+      );
+      await expect(attempt()).resolves.toMatchObject({ ok: true });
+    });
+
+    // Gegenprüfung 2026-12-23: Eine unveränderte Einreichung löste die ergänzte Datei ab.
+    it('behält eine Datei, die die Kanzlei neben einem beidseitigen PDF ergänzt hat', async () => {
+      const check = await newCheck();
+      const token = await invite(check);
+      const source = await identitySource(token);
+      const half = { ...source.idFrontViewport, height: 0.5 };
+      await expect(
+        submit(
+          token,
+          [
+            await submittedOwner(token, {
+              ...source,
+              idFrontViewport: half,
+              idBackDocumentId: source.idFrontDocumentId,
+              idBackViewport: { ...half, side: 'back', y: 0.5 },
+            }),
+          ],
+          [linkedRepresentative('neu-1')],
+        ),
+      ).resolves.toEqual({ ok: true });
+      const rows = await identityRows(check);
+      expect(rows).toHaveLength(1);
+      await inTx(async (tx) =>
+        extendIdentityDocumentSetTx(
+          tx,
+          {
+            ...check,
+            targetDocumentSetId: rows[0]!.documentSetId,
+            documentIds: [await officeDocument(check)],
+            shownIdentitySets: shownSets(rows),
+          },
+          actor(),
+        ),
+      );
+      const before = await identityRows(check);
+      expect(before).toHaveLength(2);
+
+      await expect(resubmit(await invite(check))).resolves.toEqual({ ok: true });
+      expect(await identityRows(check)).toEqual(before);
+      await expect(
+        resubmit(await invite(check), { owner: { idNumber: 'L01X00T48' } }),
+      ).resolves.toEqual({ ok: true });
+      expect(await identityRows(check)).toEqual(
+        before.map((entry) => ({ ...entry, number: 'L01X00T48' })),
+      );
+      expect(await identityRows(check, true)).toEqual([]);
+
+      // Erst ein Austausch beginnt einen neuen Ausweis.
+      const third = await invite(check);
+      const { idBackDocumentId, idBackViewport } = await identitySource(third);
+      const idFrontViewport = { ...half, height: 1 };
+      await expect(
+        resubmit(third, { owner: { idFrontViewport, idBackDocumentId, idBackViewport } }),
+      ).resolves.toEqual({ ok: true });
+      expect((await identityRows(check, true)).map((entry) => entry.documentId)).toEqual(
+        before
+          .map((entry) => entry.documentId)
+          .filter((documentId) => documentId !== rows[0]!.documentId),
+      );
+    });
+
+    // Gegenprüfung 2026-12-23: Beides ging mit jeder weiteren Selbstauskunft verloren.
+    it('lässt einem schon abgelösten Ausweis Person und Bestätigung', async () => {
+      const check = await submitted('doppelt');
+      const rows = await identityRows(check);
+      await confirmByOffice(check, rows, `representative:${rows[0]!.representativeSubjectId}`);
+      await replaceByOffice(check);
+      const old = await identityRows(check, true);
+      expect(old).toHaveLength(2);
+      for (const entry of old) {
+        expect(entry.representativeSubjectId).toBe(rows[0]!.representativeSubjectId);
+        expect(entry.identityAssignmentConfirmedAt).toBeInstanceOf(Date);
+        expect(entry.identityAssignmentConfirmedBy).toBe(staffId);
+      }
+
+      const token = await invite(check);
+      const { idBackDocumentId, idBackViewport } = await identitySource(token);
+      await expect(
+        submitDraftWithBack(token, await openDraft(token), 'owner', {
+          idNumber: 'L01X00T49',
+          idIssuedBy: 'Stadt Berlin',
+          idIssueDate: '2025-01-15',
+          idExpiryDate: '2035-01-14',
+          idBackDocumentId,
+          idBackViewport,
+        }),
+      ).resolves.toEqual({ ok: true });
+      expect(await identityRows(check, true)).toEqual(old);
+
+      // Geänderte Angaben entwerten die Bestätigung wie bei einer Änderung durch die Kanzlei.
+      const next = await invite(check);
+      const [person] = (await openDraft(next)).owners;
+      await expect(
+        submit(
+          next,
+          [{ localId: person!.id, ...ANNA, ...prefilled(person!), birthPlace: 'Hamburg' }],
+          [linkedRepresentative(person!.id)].map((entry) => ({
+            ...entry,
+            localId: rows[0]!.representativeSubjectId!,
+          })),
+        ),
+      ).resolves.toEqual({ ok: true });
+      expect(await identityRows(check, true)).toEqual(
+        old.map((entry) => ({ ...entry, ...UNCONFIRMED })),
+      );
+    });
+
+    // Gegenprüfung 2026-12-23: Die alten Ausweise wechselten mit der Rolle auf die andere Kennung
+    // der Person und verloren dabei ihre Bestätigung.
+    it.each([
+      ['owner', 'hinzukommt und wieder endet'],
+      ['representative', 'getrennt von der anderen weiterläuft'],
+    ] as const)(
+      'lässt alten Ausweisen auf der ID %s die Bestätigung, wenn eine Rolle %s',
+      async (side, _verlauf) => {
+        const ownerSide = side === 'owner';
+        const check = await submitted(ownerSide ? 'getrennt' : 'doppelt');
+        const rows = (await identityRows(check)).filter(
+          (entry) => !ownerSide || entry.beneficialOwnerSubjectId,
+        );
+        const [{ beneficialOwnerSubjectId, representativeSubjectId }] = rows as [IdentityRow];
+        const subjectId = (beneficialOwnerSubjectId ?? representativeSubjectId)!;
+        await confirmByOffice(check, rows, `${side}:${subjectId}`);
+        const replacing = await invite(check);
+        await expect(
+          resubmit(replacing, { owner: await identitySource(replacing) }),
+        ).resolves.toEqual({ ok: true });
+        const old = await identityRows(check, true);
+        expect(old).toHaveLength(2);
+        for (const entry of old) {
+          expect(entry).toMatchObject({ beneficialOwnerSubjectId, representativeSubjectId });
+          expect(entry.identityAssignmentConfirmedAt).toBeInstanceOf(Date);
+        }
+
+        const submitRoles = async (own: 'verknüpft' | 'getrennt') => {
+          const token = await invite(check);
+          const { owners, representatives } = await openDraft(token);
+          const anna = owners[0]!;
+          const others = representatives
+            .filter((person) => !person.linkedOwnerId)
+            .map((person) => ({
+              localId: person.id,
+              fullName: person.fullName,
+              linkedOwnerLocalId: null,
+              ...prefilled(person),
+            }));
+          const second =
+            own === 'verknüpft'
+              ? [linkedRepresentative(anna.id)]
+              : ownerSide
+                ? []
+                : [
+                    {
+                      localId: subjectId,
+                      fullName: 'Anna Muster',
+                      linkedOwnerLocalId: null,
+                      ...(await identitySource(token)),
+                    },
+                  ];
+          await expect(
+            submit(
+              token,
+              [{ localId: anna.id, ...ANNA, ...prefilled(anna) }],
+              [...others, ...second],
+            ),
+          ).resolves.toEqual({ ok: true });
+          expect(await identityRows(check, true)).toEqual(old);
+        };
+        if (ownerSide) await submitRoles('verknüpft');
+        await submitRoles('getrennt');
+      },
+    );
+
+    // Gegenprüfung 2026-12-23: Den Ausweis natürlicher Personen ordnet die Kanzlei dem Mandanten
+    // zu. Das Formular zeigte ihn dann nicht, und ein neuer löste ihn nicht ab.
+    describe('natürliche Person als Mandant', () => {
+      const confirmed = async (check: Check) => {
+        const [result] = await owner.$queryRaw<Array<{ confirmed: boolean }>>`
+          SELECT app.gwg_check_has_confirmed_identity(${check.checkId}::uuid) AS confirmed`;
+        return result!.confirmed;
+      };
+
+      async function naturalCheck(): Promise<Check & { rows: IdentityRow[] }> {
+        const check = await newCheck({ kind: 'NATPERS', name: 'Anna Muster' });
+        const token = await invite(check);
+        await expect(submitNatural(token, [await submittedOwner(token)])).resolves.toEqual({
+          ok: true,
+        });
+        await confirmByOffice(check, await identityRows(check), `client:${check.clientId}`);
+        const rows = await identityRows(check);
+        expect(rows.map((entry) => entry.naturalClientSubjectId)).toEqual([
+          check.clientId,
+          check.clientId,
+        ]);
+        await expect(confirmed(check)).resolves.toBe(true);
+        return { ...check, rows };
+      }
+
+      // Der offene Entwurf behält beim Wechsel der Mandantenart die Vertretungen des
+      // Rechtsträgers; das Formular scheiterte an ihnen.
+      it('GWG-REPRESENTATIVE-AUTHORITY-001: nimmt die Selbstauskunft nach dem Wechsel vom Rechtsträger an', async () => {
+        const check = await newCheck();
+        await addRepresentative(check, 'Erika Beispiel');
+        await inTx(async (tx) => {
+          await tx.client.update({
+            where: { id: check.clientId },
+            data: { kind: 'NATPERS', name: 'Anna Muster' },
+          });
+          await requireGwgReverificationTx(tx, { tenantId, clientId: check.clientId });
+        });
+        const token = await invite(check);
+        const loaded = await loadInviteByRawToken(token);
+        if (!loaded.ok) throw new Error('Einladung nicht nutzbar');
+        const { client, draft } = loaded.invite;
+        expect(draft!.representatives).toMatchObject([{ fullName: 'Erika Beispiel' }]);
+        const { representatives } = initialWizardState({
+          savedDraft: null,
+          initialDraft: draft,
+          client,
+          inviteName: 'Anna Muster',
+        });
+        expect(representatives).toEqual([]);
+        // Abgesendet wird, was das Formular daraus gemacht hat.
+        const submitted = representatives.map(({ id, fullName }) => ({
+          ...linkedRepresentative(''),
+          localId: id,
+          fullName,
+          linkedOwnerLocalId: null,
+        }));
+        await expect(
+          submitNatural(token, [await submittedOwner(token)], undefined, submitted),
+        ).resolves.toEqual({ ok: true });
+        const stored = await owner.gwgCheck.findUniqueOrThrow({
+          where: { id: check.checkId },
+          include: { beneficialOwners: true, representatives: true },
+        });
+        expect(stored).toMatchObject({
+          representativeNames: [],
+          representatives: [],
+          beneficialOwners: [{ fullName: 'Anna Muster' }],
+        });
+      });
+
+      it('belegt den zugeordneten Ausweis vor und lässt die Zuordnung stehen', async () => {
+        const { rows, ...check } = await naturalCheck();
+        const token = await invite(check);
+        const [person] = (await openDraft(token)).owners;
+        expect(person).toMatchObject({ fullName: 'Anna Muster', idNumber: ID_CARD.idNumber });
+        await expect(
+          submitNatural(token, [{ localId: person!.id, ...ANNA, ...prefilled(person!) }]),
+        ).resolves.toEqual({ ok: true });
+        expect(await identityRows(check)).toEqual(
+          rows.map((entry) => ({ ...entry, ...UNCONFIRMED })),
+        );
+        await expect(confirmed(check)).resolves.toBe(false);
+      });
+
+      it.each([
+        ['mit unverändertem Namen', 'Anna Muster'],
+        ['mit überall geändertem Namen', 'Anna Beispiel'],
+      ])('löst ihn bei anderen Dateien ab (%s)', async (_label, fullName) => {
+        const { rows, ...check } = await naturalCheck();
+        const token = await invite(check);
+        const [person] = (await openDraft(token)).owners;
+        const next = { ...(await submittedOwner(token)), localId: person!.id, fullName };
+        await expect(submitNatural(token, [next], fullName)).resolves.toEqual({ ok: true });
+
+        const current = await identityRows(check);
+        expect(current.map((entry) => entry.documentId).sort()).toEqual(
+          [next.idFrontDocumentId, next.idBackDocumentId].sort(),
+        );
+        for (const entry of current) {
+          expect(entry).toMatchObject({
+            naturalClientSubjectId: null,
+            beneficialOwnerSubjectId: person!.id,
+            verifiedAt: null,
+          });
+        }
+        // Der alte Ausweis bleibt beim Mandanten; bestätigt ist er nur für denselben Namen.
+        const old = await identityRows(check, true);
+        expect(old).toEqual(
+          rows.map((entry) => ({
+            ...entry,
+            ...(fullName !== 'Anna Muster' && UNCONFIRMED),
+            supersededAt: expect.any(Date),
+            supersededByDocumentSetId: current[0]!.documentSetId,
+          })),
+        );
+        await expect(confirmed(check)).resolves.toBe(false);
+
+        // Nach der Zuordnung durch die Kanzlei gilt der neue, und die nächste Einladung geht.
+        await confirmByOffice(check, current, `client:${check.clientId}`);
+        await expect(confirmed(check)).resolves.toBe(true);
+        const third = await invite(check);
+        const [again] = (await openDraft(third)).owners;
+        expect(again!.idFront?.documentId).toBe(next.idFrontDocumentId);
+        await expect(
+          submitNatural(
+            third,
+            [{ localId: again!.id, ...ANNA, fullName, ...prefilled(again!) }],
+            fullName,
+          ),
+        ).resolves.toEqual({ ok: true });
+        expect(await identityRows(check, true)).toEqual(old);
+      });
+
+      // Schon früher abgelöste behielten sie; bestätigt waren sie nur für den alten Namen.
+      it.each(['Selbstauskunft', 'Kanzlei'] as const)(
+        'nimmt allen alten Ausweisen die Bestätigung, wenn der Name wechselt (%s)',
+        async (source) => {
+          const { rows, ...check } = await naturalCheck();
+          const submitNext = async (fullName: string) => {
+            const token = await invite(check);
+            const [person] = (await openDraft(token)).owners;
+            const next = { ...(await submittedOwner(token)), localId: person!.id, fullName };
+            await expect(submitNatural(token, [next], fullName)).resolves.toEqual({ ok: true });
+          };
+          await submitNext('Anna Muster');
+          await confirmByOffice(check, await identityRows(check), `client:${check.clientId}`);
+          const old = await identityRows(check, true);
+          expect(old.map((entry) => entry.verifiedAt)).toEqual(
+            rows.map((entry) => entry.verifiedAt),
+          );
+
+          if (source === 'Selbstauskunft') await submitNext('Anna Beispiel');
+          else {
+            const change = (data: { street?: string; name?: string }) =>
+              inTx(async (tx) => {
+                await tx.client.update({ where: { id: check.clientId }, data });
+                await requireGwgReverificationTx(tx, { tenantId, clientId: check.clientId });
+              });
+            // Eine neue Anschrift lässt den Verlauf stehen.
+            await change({ street: 'Marktplatz 7' });
+            expect(await identityRows(check, true)).toEqual(old);
+            await change({ name: 'Anna Beispiel' });
+          }
+          const after = await identityRows(check, true);
+          expect(after).toHaveLength(source === 'Selbstauskunft' ? 4 : 2);
+          for (const entry of after)
+            expect(entry).toMatchObject({ ...UNCONFIRMED, naturalClientSubjectId: check.clientId });
+        },
+      );
+
+      // Die Seite zeigt die erfassten Personenangaben; bestätigt wurde ohne Vergleich mit ihnen.
+      it('bestätigt nur gegen die gezeigten Personenangaben', async () => {
+        const { rows: _, ...check } = await naturalCheck();
+        const subjectKey = `client:${check.clientId}`;
+        const personState = await shownPersonState(check, subjectKey);
+        const token = await invite(check);
+        const [person] = (await openDraft(token)).owners;
+        await expect(
+          submitNatural(token, [
+            { localId: person!.id, ...ANNA, birthDate: '1985-05-05', ...prefilled(person!) },
+          ]),
+        ).resolves.toEqual({ ok: true });
+        const current = await identityRows(check);
+        await anwendungAbgewiesen(
+          confirmByOffice(check, current, subjectKey, { intents: ['confirm'], personState }),
+          /Angaben der zugeordneten Person wurden zwischenzeitlich geändert/,
+        );
+        await confirmByOffice(check, current, subjectKey, { intents: ['confirm'] });
+        await expect(confirmed(check)).resolves.toBe(true);
+      });
+
+      it('nimmt ihm die Bestätigung, wenn niemand wie der Mandant heißt', async () => {
+        const { rows, ...check } = await naturalCheck();
+        const token = await invite(check);
+        await expect(
+          submitNatural(token, [await submittedOwner(token, { fullName: 'Erika Beispiel' })]),
+        ).resolves.toEqual({ ok: true });
+        const kept = (await identityRows(check)).filter((entry) => entry.naturalClientSubjectId);
+        expect(kept).toEqual(rows.map((entry) => ({ ...entry, ...UNCONFIRMED })));
+        await expect(confirmed(check)).resolves.toBe(false);
+        const [person] = (await openDraft(await invite(check))).owners;
+        expect(person!.idFront?.documentId).not.toBe(rows[0]!.documentId);
+      });
+    });
+  });
+
   it('schließt die Einreichung ab, wenn die Benachrichtigung in der Datenbank scheitert', async () => {
     const check = await newCheck();
     const token = await invite(check);
@@ -700,7 +1651,7 @@ type SubmittedRepresentative = SubmitInput['representatives'][number];
           inviteEmail: 'anna.muster@example.test',
           gwgCheckId: check.checkId,
         }),
-      ).resolves.toEqual({ ok: false, error: MANDATE_ENDED });
+      ).resolves.toEqual({ ok: false, error: MANDATE_ENDED, errorCode: 'CONFLICT' });
 
       await expect(endMandate(check.clientId, false)).resolves.toMatchObject({ ok: true });
       await expect(invite(check)).resolves.toEqual(expect.any(String));
@@ -730,7 +1681,7 @@ type SubmittedRepresentative = SubmitInput['representatives'][number];
           inviteEmail: 'anna.muster@example.test',
           gwgCheckId: check.checkId,
         }),
-      ).resolves.toEqual({ ok: false, error: MANDATE_ENDED });
+      ).resolves.toEqual({ ok: false, error: MANDATE_ENDED, errorCode: 'CONFLICT' });
     });
 
     it('entwertet eine noch offene Einladung aus der Zeit vor dieser Regel beim Öffnen', async () => {

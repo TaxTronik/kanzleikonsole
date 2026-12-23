@@ -109,10 +109,10 @@ BEGIN
   END IF;
   IF TG_OP = 'UPDATE'
      AND OLD."gwg_destroyed_at" IS NOT NULL
-     AND (to_jsonb(NEW) - 'updated_at')
-         IS DISTINCT FROM (to_jsonb(OLD) - 'updated_at')
+     AND (to_jsonb(NEW) - 'updated_at' - 'folder_id')
+         IS DISTINCT FROM (to_jsonb(OLD) - 'updated_at' - 'folder_id')
   THEN
-    RAISE EXCEPTION 'Endgültig vernichteter GwG-Beleg ist bis auf updated_at unveränderlich.'
+    RAISE EXCEPTION 'Endgültig vernichteter GwG-Beleg ist bis auf Ablageordner und updated_at unveränderlich.'
       USING ERRCODE = 'restrict_violation';
   END IF;
   RETURN NEW;

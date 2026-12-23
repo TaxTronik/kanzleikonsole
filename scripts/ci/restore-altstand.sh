@@ -3,7 +3,8 @@
 # Dump eines aelteren Migrationsstands auf eine Datenbank mit aktuellem Schema:
 # der dokumentierte Rueckweg ueber Migrationen hinweg
 # (docs/operations/disaster-recovery.md, Abschnitte 3.5 und 9.2).
-# Fachkatalog: ACCESS-TENANT-RLS-001, AUDIT-HASH-CHAIN-001
+# Fachkatalog: ACCESS-TENANT-RLS-001, AUDIT-HASH-CHAIN-001, MAIL-OUTBOX-001,
+# TAX-DEADLINE-AUTOREQUEST-001, WORKFLOW-LIFECYCLE-001
 #
 #   bash scripts/ci/restore-altstand.sh
 #
@@ -12,7 +13,9 @@
 #   1. ohne --confirm-overwrite bleibt die gefuellte Datenbank unveraendert,
 #   2. ein Absturz (SIGKILL) mitten in pg_restore laesst sie unveraendert,
 #   3. derselbe Aufruf laeuft danach durch, der Rest des Absturzes ist weg,
-#   4. die Datenbank traegt genau den alten Stand samt Daten und App-Rechten,
+#   4. die Datenbank traegt genau den alten Stand samt Daten und App-Rechten;
+#      beim Sichern wartender Versand ist angehalten und gemeldet, in der
+#      gesicherten Datenbank bleibt er unberuehrt,
 #   5. der bisherige Stand liegt vollstaendig in der gesperrten Kopie,
 #   6. auf dem alten Stand laufen die spaeteren Migrationen wieder durch,
 #   7. ein beschaedigter Dump laesst die Datenbank unveraendert,
@@ -102,6 +105,7 @@ SQL
 } >"$work/alt.sql"
 sql -d "$old" -f "$work/alt.sql" >/dev/null
 sql -d "$old" -f "$root/scripts/ci/migration-cutoff/los-ziehung-fixtures.sql"
+sql -d "$old" -f "$root/scripts/ci/migration-cutoff/wartender-versand-fixtures.sql"
 pg_dump --format=custom --no-owner --compress=6 -d "$old" -f "$work/alt.dump"
 old_ledger="$(ledger "$old")"
 old_tables="$(sql -d "$old" -c "SELECT count(*) FROM pg_class WHERE relkind = 'r' AND relnamespace = 'public'::regnamespace")"
@@ -159,10 +163,15 @@ echo "[altstand] 4. Alter Stand mit Daten und App-Rechten"
 [[ "$(ledger "$target")" == "$old_ledger" ]] || fail "Migrationsstand: $(ledger "$target"), erwartet $old_ledger"
 [[ "$(sql -d "$target" -c "SELECT count(*) FROM pg_class WHERE relkind = 'r' AND relnamespace = 'public'::regnamespace")" == "$old_tables" ]] || \
   fail "Anzahl der Tabellen weicht vom alten Stand ab."
-[[ "$(sql -d "$target" -c "SELECT count(*) || '|' || count(*) FILTER (WHERE slug = 'nur-neu') FROM tenant")" == '2|0' ]] || \
+[[ "$(sql -d "$target" -c "SELECT count(*) || '|' || count(*) FILTER (WHERE slug = 'nur-neu') FROM tenant")" == '3|0' ]] || \
   fail "Daten entsprechen nicht dem Dump."
 [[ "$(sql -d "$target" -c "SELECT count(*) FROM audit_log WHERE id BETWEEN 9150001 AND 9150004")" == 4 ]] || \
   fail "Audit-Eintraege des Dumps fehlen."
+sql -d "$target" -f "$root/scripts/ci/migration-cutoff/wartender-versand-asserts.sql"
+held='Wartender Versand angehalten (Mandanten-E-Mails: 2, Mails zu automatischen Anforderungen: 1, n8n-Zustellungen: 1, n8n-Ereignisse: 2).'
+grep -Fq "$held" "$work/3" || fail "Die Ausgabe nennt den angehaltenen Versand nicht: $held"
+[[ "$(sql -d "$old" -c "SELECT count(*) FROM mail_outbox WHERE status IN ('QUEUED', 'RETRY_PENDING')")" == 2 ]] || \
+  fail "Der Restore hat Auftraege der gesicherten Datenbank veraendert."
 app="$(PGUSER=taxtronik_app PGPASSWORD="${ALTSTAND_APP_PASSWORD:-taxtronik_app}" sql -d "$target" \
   -c "SELECT count(*) || '|' || current_setting('lock_timeout') FROM tenant")"
 [[ "$app" == '0|5s' ]] || fail "App-Rolle: $app (erwartet 0|5s: RLS ohne Kontext, lock_timeout)"

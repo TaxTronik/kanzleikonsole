@@ -233,3 +233,6 @@ Nach Commit `d9954437` geprüft; der Scanner- und Renovate-Teil folgt in einem e
 - [ ] **PostgreSQL 18 (Debian, nur CI-Dienste)** und **Dockerfile-Frontend 1.29**: Das Frontend
       überschneidet sich mit PR 11 und braucht einen Build beider Images. Beides zusammen mit dem
       Rest von PR 12, sobald Renovate den PR neu aufgebaut hat.
+
+**Nachtrag vom 22. Dezember 2026:** Was von den offenen Punkten dieses Berichts inzwischen erledigt
+ist, steht im [Abgleich früherer Berichte](2026-12-21-vollpruefung-nachweise/fruehere-berichte.md).

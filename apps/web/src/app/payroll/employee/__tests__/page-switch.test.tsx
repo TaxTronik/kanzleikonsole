@@ -80,6 +80,19 @@ it('übernimmt nach einem Vorgangswechsel keine Angaben des vorherigen', async (
   expect(sent(h.upload)).toMatchObject({ id: B, resumeId: 'offen' });
 });
 
+it('überschreibt mit offenen Eingaben keine Angaben aus einem anderen Fenster', async () => {
+  const view = render(await page(intake(A, { firstName: 'Anna' })));
+  fireEvent.change(field('Vorname'), { target: { value: 'Anna Maria' } });
+  view.rerender(await page(intake(A, { firstName: 'Anna' }, 2)));
+  await send('Auswahl speichern');
+  expect(sent(h.save)).toMatchObject({ revision: '2', firstName: 'Anna Maria' });
+  view.rerender(await page(intake(A, { firstName: 'Anne' }, 3)));
+  fireEvent.change(field('Vorname'), { target: { value: 'Anna M.' } });
+  view.rerender(await page(intake(A, { firstName: 'Annika' }, 4)));
+  await send('Auswahl speichern');
+  expect(sent(h.save)).toMatchObject({ revision: '3', firstName: 'Anna M.' });
+});
+
 it('beschriftet die Dateiauswahl für neue und begonnene Anlagen', async () => {
   const { container } = render(await page(intake(A, {})));
   expect(screen.getAllByLabelText('Datei auswählen')).toEqual([

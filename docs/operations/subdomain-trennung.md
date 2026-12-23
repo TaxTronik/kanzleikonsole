@@ -12,7 +12,8 @@ Kanzlei-LAN).
 │ /staff/* + /api/staff/*      │       │ /portal/* + /api/portal/*    │
 │ /api/auth/staff/*            │       │ /api/auth/portal/*           │
 │ /api/integrations/n8n/v1/*   │       │ /poa/sign, /gwg-onboarding   │
-│ /api/n8n/* (Legacy-HMAC)     │       │                              │
+│ /api/n8n/* (Legacy-HMAC)     │       │ /payroll/employee            │
+│ /audit-verify/* (alte Links) │       │ /audit-verify/*              │
 └──────────────┬───────────────┘       └──────────────┬───────────────┘
                │                                      │
                └────────────┬─────────────────────────┘
@@ -44,7 +45,7 @@ portal.kanzlei.example.de.  IN A   <server-ip>
 staff.kanzlei.example.de {
   encode gzip
   # Nur Staff-Pfade durchreichen — Portal-Pfade werfen 404
-  @staffPaths path /staff/* /api/staff/* /api/auth/staff/* /api/integrations/n8n/v1/* /api/n8n/* /api/health /_next/* /favicon.* /static/*
+  @staffPaths path / /staff/* /api/staff/* /api/auth/staff/* /api/integrations/n8n/v1 /api/integrations/n8n/v1/* /api/n8n/* /audit-verify/* /api/health /api/health/client-ip /_next/* /identity-assets/* /.well-known/security.txt /icon.svg /favicon.* /static/*
   handle @staffPaths {
     reverse_proxy localhost:3000
   }
@@ -55,7 +56,7 @@ staff.kanzlei.example.de {
 
 portal.kanzlei.example.de {
   encode gzip
-  @portalPaths path /portal/* /api/portal/* /api/auth/portal/* /poa/sign /poa/sign* /gwg-onboarding /gwg-onboarding* /api/health /_next/* /favicon.* /static/*
+  @portalPaths path / /portal/* /api/portal/* /api/auth/portal/* /poa/sign /poa/sign* /gwg-onboarding /gwg-onboarding* /payroll/employee /payroll/employee/* /audit-verify/* /api/health /_next/* /identity-assets/* /.well-known/security.txt /icon.svg /favicon.* /static/*
   handle @portalPaths {
     reverse_proxy localhost:3000
   }
@@ -64,6 +65,22 @@ portal.kanzlei.example.de {
   }
 }
 ```
+
+`/api/health/client-ip` ruft die Prüfung der Client-IP beim Deploy über
+`NEXTAUTH_URL` auf (`TRUST_PROXY_REQUIRED=true`,
+[Tag-2-Betrieb](day-2-operations.md)). Mit `/api/staff/live` und
+`/api/portal/live` prüft die offene Seite vor jedem zeitgesteuerten Nachladen,
+ob die App antwortet; beide Pfade decken die Listen über `/api/staff/*` und
+`/api/portal/*` ab. Fehlt einer davon, aktualisieren sich offene Seiten nicht
+mehr von selbst.
+
+Unter `/identity-assets/*` liegen Skripte und Sprachmodelle der lokalen
+Ausweiserkennung. Ohne diesen Pfad liest weder die GwG-Seite der Kanzlei noch
+die Selbstauskunft Ausweisbilder und PDF-Dateien aus.
+
+Bestehende Proxy-Konfigurationen übernimmt kein Update: Nach einem
+Versionswechsel die Listen mit den eigenen vergleichen und fehlende Pfade
+ergänzen.
 
 > Wenn Mitarbeiter auch GwG-Onboarding-Links versenden, müssen die
 > Wizard-Routen (`/gwg-onboarding`) sowohl auf Staff- als auch auf
@@ -111,21 +128,27 @@ Hardware-Pfad ohne Passwort-/TOTP-Fallback. Details stehen im
 > host-only, was im Subdomain-Setup ebenfalls die richtige Trennung gibt
 > (jedes Cookie nur für seine Subdomain).
 
-### 4. Mail-Links
+### 4. Versandte und kopierte Links
 
 Magic-Links für Portal-Login, GwG-Onboarding-Einladungen, PoA-Signatur etc.
 nutzen `PORTAL_PUBLIC_URL` als Basis. `NEXTAUTH_URL` bleibt die Staff-/App-Basis
 für Server-Callbacks und das Kanzlei-UI:
 
-| Mail                         | Empfänger   | Basis-URL           |
-| ---------------------------- | ----------- | ------------------- |
-| Magic-Link Portal-Login      | Mandant     | `PORTAL_PUBLIC_URL` |
-| GwG-Onboarding               | Mandant     | `PORTAL_PUBLIC_URL` |
-| PoA-Sign                     | Mandant     | `PORTAL_PUBLIC_URL` |
-| Staff-Reset-Link (zukünftig) | Mitarbeiter | Staff-Subdomain     |
+| Link                         | Empfänger    | Basis-URL           |
+| ---------------------------- | ------------ | ------------------- |
+| Magic-Link Portal-Login      | Mandant      | `PORTAL_PUBLIC_URL` |
+| GwG-Onboarding               | Mandant      | `PORTAL_PUBLIC_URL` |
+| PoA-Sign                     | Mandant      | `PORTAL_PUBLIC_URL` |
+| Personalfragebogen (kopiert) | Beschäftigte | `PORTAL_PUBLIC_URL` |
+| Audit-Prüfseite (kopiert)    | Prüfende     | `PORTAL_PUBLIC_URL` |
+| Staff-Reset-Link (zukünftig) | Mitarbeiter  | Staff-Subdomain     |
 
 Der aktuelle Code nutzt `PORTAL_PUBLIC_URL` für mandantengerichtete Links und
-fällt nur im Single-Host-Setup auf `NEXTAUTH_URL` zurück.
+fällt nur im Single-Host-Setup auf `NEXTAUTH_URL` zurück. Dasselbe gilt für den
+Prüfer-Link: Prüfende arbeiten außerhalb der Kanzlei und erreichen eine nur
+intern freigegebene Staff-Subdomain nicht. Früher kopierte Links beginnen noch
+mit der Staff-Adresse und gelten 14 Tage; deshalb steht `/audit-verify/*` in
+beiden Listen.
 
 ### 4.1 n8n
 

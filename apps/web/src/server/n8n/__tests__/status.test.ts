@@ -4,7 +4,7 @@ const h = vi.hoisted(() => ({
   tx: {
     n8nConnection: { findUnique: vi.fn() },
     n8nDelivery: { count: vi.fn(), findMany: vi.fn() },
-    n8nOutbox: { count: vi.fn(), findMany: vi.fn() },
+    n8nOutbox: { groupBy: vi.fn(), findMany: vi.fn() },
   },
 }));
 
@@ -41,7 +41,10 @@ beforeEach(() => {
     .mockResolvedValueOnce(20)
     .mockResolvedValueOnce(51)
     .mockResolvedValueOnce(0);
-  h.tx.n8nOutbox.count.mockResolvedValue(0);
+  h.tx.n8nOutbox.groupBy.mockResolvedValue([
+    { event: 'request.opened', _count: { _all: 3 } },
+    { event: 'client.created', _count: { _all: 700 } },
+  ]);
   h.tx.n8nDelivery.findMany
     .mockResolvedValueOnce([delivery(999, 'DELIVERED')])
     .mockResolvedValueOnce(Array.from({ length: 51 }, (_, index) => delivery(index + 1, 'FAILED')));
@@ -56,7 +59,11 @@ describe('readN8nSetupStatus', () => {
       actorId: '00000000-0000-4000-8000-000000000002',
     });
 
-    expect(result.deliveryCounts.failed).toBe(51);
+    expect(result.deliveryCounts).toMatchObject({ failed: 51, unrouted: 703 });
+    expect(result.unroutedEvents).toEqual([
+      { event: 'client.created', count: 700 },
+      { event: 'request.opened', count: 3 },
+    ]);
     expect(result.failedDeliveries).toHaveLength(50);
     expect(result.failedDeliveries.every((item) => item.status === 'FAILED')).toBe(true);
     expect(result.hasMoreFailedDeliveries).toBe(true);

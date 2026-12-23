@@ -27,6 +27,8 @@ import { TenantRun } from '../tenant-run';
 // RF-8: record() braucht nur den Tx — gleiches Muster wie risk-analyse-llm.ts.
 const evidence = new EvidenceService(new LocalTimestampAdapter());
 
+const euro = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' });
+
 // `dueDate` ist `@db.Date` (UTC-Mitternacht). Eine Zahlung AM Fälligkeitstag
 // ist rechtzeitig (§ 271, § 188 Abs. 1 BGB) — überfällig erst ab dem Folgetag,
 // also `dueDate < berlinTodayUtcMidnight()`. Helfer liegt geteilt in date-util.
@@ -96,7 +98,7 @@ async function markOverdue(
     // R-11: gemeinsamer Upsert mit Sperre und Sanitizer (Mandantenname im
     // Text); je Empfänger wird eine offene Meldung aktualisiert statt dupliziert.
     const title = `Rechnung ${inv.number} überfällig (${daysOverdue} Tag${daysOverdue === 1 ? '' : 'e'})`;
-    const body = `Mandant: ${inv.client.name} · Brutto: ${Number(inv.totalAmount.toString()).toFixed(2)} €`;
+    const body = `Mandant: ${inv.client.name} · Brutto: ${euro.format(Number(inv.totalAmount.toString()))}`;
     const result = await notify(
       tx,
       recipients.map((staffId) => ({

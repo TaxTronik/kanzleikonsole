@@ -50,8 +50,8 @@ const BROKEN_POOL_COOLDOWN_MS = 30_000;
 // Fest vorgegebenes Programm; Passwort und Hash sind ausschließlich Daten.
 // bcryptjs lädt der Thread selbst als echtes Node-Modul: zuerst den
 // ESM-Einstieg relativ zum Arbeitsverzeichnis (so liegt er im
-// Standalone-Paket, next.config: serverExternalPackages; geprüft durch
-// scripts/verify-standalone-trace.mjs), ersatzweise den CommonJS-Build ab
+// Standalone-Paket, next.config: serverExternalPackages und
+// WORKER_THREAD_PACKAGES; geprüft durch scripts/verify-standalone-trace.mjs), ersatzweise den CommonJS-Build ab
 // apps/web eines Repository-Checkouts. Ein require.resolve im Hauptprozess
 // würde Turbopack durch eine Bundle-Modul-ID ersetzen.
 const PASSWORD_HASH_WORKER = `

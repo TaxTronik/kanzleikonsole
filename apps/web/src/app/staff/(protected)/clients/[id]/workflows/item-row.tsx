@@ -19,7 +19,7 @@ import { HandoverButton } from './handover-button';
 import { CompleteWithoutExecutionButton, ResendUncertainButton } from './step-exceptions';
 import { STEP_KIND_ICON } from './step-kind-icon';
 import { fmtDateShort, fmtDateTimeShort, isOverdueDay } from '@/lib/fmt';
-import { callAction } from '@/lib/call-action';
+import { callAction, refreshAfterAnswer } from '@/lib/call-action';
 import { WORKFLOW_DATE_MAX, WORKFLOW_DATE_MIN } from '@/lib/workflow-dates';
 import type { WorkflowStepKind } from '@/lib/workflow-step-kinds';
 import {
@@ -264,7 +264,7 @@ function WorkflowItemDetails({
         setItemDueDateAction({ id: p.id, dueDate: value || null }),
       );
       if (!result.ok) onError(result.error ?? 'Frist konnte nicht geändert werden.');
-      router.refresh();
+      refreshAfterAnswer(router, result);
     });
   }
 
@@ -357,7 +357,7 @@ export function WorkflowItemRow(p: Props) {
       if (!result.ok) setError(result.error ?? fallback);
       // Auch nach einem Fehler: Der Stand kann sich geändert haben (unklarer
       // Versand, andere Person).
-      router.refresh();
+      refreshAfterAnswer(router, result);
     });
   }
 

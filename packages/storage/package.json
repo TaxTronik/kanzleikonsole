@@ -12,7 +12,8 @@
     "./errors": "./src/errors.ts",
     "./clamav-ping": "./src/clamav-ping.ts",
     "./tiers": "./src/tiers.ts",
-    "./client": "./src/client.ts"
+    "./client": "./src/client.ts",
+    "./s3-timeouts": "./src/s3-timeouts.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

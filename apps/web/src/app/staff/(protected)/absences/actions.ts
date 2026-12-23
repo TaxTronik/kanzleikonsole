@@ -16,7 +16,7 @@ import {
 } from '@/server/actions/staff-action';
 import { formDefault, formOptional } from '@/server/actions/form-data';
 import { audit } from '@/server/actions/audit';
-import { berlinTodayUtcMidnight } from '@/lib/fmt';
+import { berlinTodayUtcMidnight, fmtIsoDate } from '@/lib/fmt';
 import { VACATION_DECISION_NOTE_LIMIT } from '@/lib/text-limits';
 
 export type ActionResult = BaseActionResult;
@@ -105,7 +105,7 @@ export async function createVacationRequestAction(
           tenantId,
           kind: 'VACATION_REQUESTED',
           title: `Urlaubsantrag: ${g.session.user.fullName}`,
-          body: `${parsed.data.startDate} – ${parsed.data.endDate} (${workdays} Werktage)`,
+          body: `${fmtIsoDate(parsed.data.startDate)} – ${fmtIsoDate(parsed.data.endDate)} (${workdays} Werktag${workdays === 1 ? '' : 'e'})`,
           href: '/staff/absences',
           resourceType: 'vacation_request',
           resourceId: req.id,
@@ -301,7 +301,7 @@ export async function reportAbsenceAction(
         tenantId,
         kind: 'ABSENCE_REPORTED',
         title: `${parsed.data.kind === 'SICKNESS' ? 'Krankmeldung' : 'Abwesenheitsmeldung'}: ${session.user.fullName}`,
-        body: `${parsed.data.startDate} – ${parsed.data.endDate || 'offen'}`,
+        body: `${fmtIsoDate(parsed.data.startDate)} – ${fmtIsoDate(parsed.data.endDate || null) ?? 'offen'}`,
         href: '/staff/absences',
         resourceType: 'absence',
         resourceId: absence.id,

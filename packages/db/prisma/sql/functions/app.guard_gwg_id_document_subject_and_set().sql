@@ -11,6 +11,8 @@ DECLARE
   new_subject_count INTEGER;
   locked_set UUID;
   authorized_check_destruction BOOLEAN := FALSE;
+  assigns BOOLEAN := TRUE;
+  confirms BOOLEAN;
 BEGIN
   IF TG_OP = 'DELETE' THEN
     RETURN OLD;
@@ -131,6 +133,38 @@ BEGIN
     END IF;
   END IF;
 
+  -- Geprueft wird, was dieser Vorgang zuordnet oder bestaetigt. Eine bestehende Zuordnung und
+  -- Bestaetigung bleibt richtig, auch wenn der Mandant spaeter anders heisst oder keine
+  -- natuerliche Person mehr ist. Sonst liesse sich sein Ausweis nicht mehr vernichten.
+  IF TG_OP = 'UPDATE' THEN
+    assigns := ROW(
+      NEW."gwg_check_id",
+      NEW."natural_client_subject_id",
+      NEW."beneficial_owner_subject_id",
+      NEW."representative_subject_id"
+    ) IS DISTINCT FROM ROW(
+      OLD."gwg_check_id",
+      OLD."natural_client_subject_id",
+      OLD."beneficial_owner_subject_id",
+      OLD."representative_subject_id"
+    );
+  END IF;
+  confirms := NEW."identity_assignment_confirmed_at" IS NOT NULL;
+  IF confirms AND NOT assigns THEN
+    confirms := ROW(
+      NEW."owner_name",
+      NEW."identity_assignment_confirmed_at",
+      NEW."identity_assignment_confirmed_by"
+    ) IS DISTINCT FROM ROW(
+      OLD."owner_name",
+      OLD."identity_assignment_confirmed_at",
+      OLD."identity_assignment_confirmed_by"
+    );
+  END IF;
+  IF NOT (assigns OR confirms) THEN
+    RETURN NEW;
+  END IF;
+
   IF NEW."natural_client_subject_id" IS NOT NULL THEN
     IF NEW."natural_client_subject_id" IS DISTINCT FROM check_client
        OR check_kind <> 'NATPERS'
@@ -162,12 +196,15 @@ BEGIN
   END IF;
 
   -- Bei der expliziten Bestaetigung muss auch der Anzeigesnapshot zur aktuell
-  -- referenzierten Person passen. Spaetere Namensaenderungen am Client machen
-  -- den unveraenderlichen Snapshot nicht rueckwirkend falsch.
-  IF NEW."identity_assignment_confirmed_at" IS NOT NULL
-     AND LOWER(regexp_replace(BTRIM(NEW."owner_name"), '\s+', ' ', 'g'))
+  -- referenzierten Person passen.
+  -- Verglichen wird wie cleanName in der Anwendung: Kopierte geschuetzte Leerzeichen und
+  -- zerlegte Umlaute unterscheiden keine Personen.
+  IF confirms
+     AND LOWER(BTRIM(regexp_replace(
+           normalize(NEW."owner_name", NFKC), '[\s\u1680\u2028\u2029\ufeff]+', ' ', 'g')))
          IS DISTINCT FROM
-         LOWER(regexp_replace(BTRIM(subject_name), '\s+', ' ', 'g'))
+         LOWER(BTRIM(regexp_replace(
+           normalize(subject_name, NFKC), '[\s\u1680\u2028\u2029\ufeff]+', ' ', 'g')))
   THEN
     RAISE EXCEPTION 'owner_name passt nicht zum bestaetigten Identitaets-Subject.'
       USING ERRCODE = 'check_violation';

@@ -91,7 +91,10 @@ weiteres Backup mit dem noch installierten Release.
 
 `./taxtronik backup` schreibt den Dump zuerst lokal unter `backups/` (bzw.
 `BACKUP_HOST_DIR`/`BACKUP_LOCAL_DIR`) und lädt dieselbe Datei danach in den
-S3-Backup-Bucket. Zusätzlich streamt der Worker täglich um 01:00 UTC einen
+S3-Backup-Bucket. Ist der Object Store gestört, entstehen die lokalen Dumps
+trotzdem, auch die von Tax-CMS und fibu. Der Lauf endet dann mit Fehler und nennt
+die gescheiterten Teile. Vor einem Update oder einer Migration gilt das weiterhin
+als fehlendes Pflichtbackup. Zusätzlich streamt der Worker täglich um 01:00 UTC einen
 Dump direkt nach S3; dieser Tagesjob erzeugt keine lokale Kopie. In einer
 Single-Tenant-Installation reiht „Backup starten“ in der Admin-Übersicht einen
 zusätzlichen Lauf dieses Worker-Jobs ein — ebenfalls direkt nach S3 und ohne
@@ -120,9 +123,42 @@ gestoppt. Anschließend werden `seaweed_data`, `redis_data` und `n8n_data` cold
 gesichert. Erst nach gemeinsamer age-Verschlüsselung, Löschen des
 Klartext-Stagings und Ed25519-Signatur/SHA-256-Inventar starten die
 Schreibdienste wieder. Ein Kapazitäts-Preflight rechnet konservativ ohne
-Kompressionsgewinn. Abbruchsignale lösen Wiederanlauf und Staging-Cleanup aus,
-auch bei getrennter SSH-Verbindung oder wiederholtem Strg-C; ein Host-Crash muss
-dennoch extern überwacht werden.
+Kompressionsgewinn.
+
+Abbruchsignale lösen Wiederanlauf und Staging-Cleanup aus, auch bei getrennter
+SSH-Verbindung oder wiederholtem Strg-C. Beides läuft in einem eigenen Prozess:
+`kill` auf die CLI beendet nur das Warten darauf. Dasselbe gilt für `rollback`
+und `tcms restore`; alle drei verlangen `setsid` aus `util-linux` und `env` aus
+`coreutils` ab Version 8.31. Fehlt eines davon oder ist das temporäre Verzeichnis
+voll, endet der Lauf, bevor er Dienste stoppt.
+
+In einer systemd-Unit gilt das nur für das erste `systemctl stop`: systemd sendet
+Signale an alle Prozesse der Unit, auch an das Aufräumen. Ein zweites
+`systemctl stop` oder `systemctl kill` und der Ablauf von `TimeoutStopSec`
+(Vorgabe 90 Sekunden) beenden es, und die Dienste bleiben aus. Für solche Läufe
+`TimeoutStopSec` deutlich höher setzen, etwa auf 30 Minuten. Einen Host-Crash muss
+die Überwachung von außen melden.
+
+Diese Befehle laufen auf einem Host nie gleichzeitig, auch das Aufräumen nach
+einem Abbruch zählt dazu:
+
+- `deploy`, `update`, `rollback`, `restore`,
+- `backup`, `backup-files`, `backup-full`,
+- `tcms restore`, `tcms setup`, `tcms disable`, `tcms rotate-token`,
+  `tcms rotate-key`, `tcms rotate-code-key`.
+
+`backup` und `backup-files` warten bis zu einer Stunde auf das Ende des anderen
+Laufs, die übrigen Befehle brechen nach drei Sekunden ab, ohne etwas zu ändern.
+Während der Wartezeit von `tcms rotate-key` (rund fünf Minuten) dürfen andere
+Läufe starten; die Rotation wartet danach bis zu einer Stunde auf sie.
+
+`tcms backup` und sein täglicher Zeitplan laufen auch daneben. Sie ändern keine
+Daten, starten aber `tcms-db`, wenn sie nicht läuft, und laden SeaweedFS neu,
+wenn es die Zugangsdaten ablehnt oder der Backup-Bucket fehlt.
+
+Einzelne Compose-Befehle wie `./taxtronik up` prüft die Sperre nicht: während
+eines solchen Laufs nicht verwenden. Die Sperrdatei `.taxtronik.state.lock` bleibt
+liegen und muss nicht gelöscht werden.
 
 Beim Wiederanlauf starten zuerst Redis und SeaweedFS, danach jeder Dienst für
 sich: Wird ein verwaltetes `tcms-api` oder fibu nicht gesund, laufen App, Worker

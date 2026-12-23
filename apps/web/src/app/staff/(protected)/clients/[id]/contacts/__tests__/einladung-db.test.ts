@@ -1,8 +1,9 @@
 // Fachkatalog: ACCESS-TENANT-RLS-001
 //
 // Ansprechpartner anlegen und Login-Link senden gegen PostgreSQL (Rolle
-// taxtronik_app) und Redis: echte Actions der Mandantenakte und des
-// Onboarding-Assistenten. Ersetzt sind Sitzung, Mailversand, next/cache und Logger.
+// taxtronik_app): echte Actions der Mandantenakte und des Onboarding-Assistenten
+// samt echter Versanddrossel. Ersetzt sind Sitzung samt Widerruf, Mailversand,
+// Redis (zählender Ersatz), next/cache und Logger.
 //
 // Die Kanzlei erfährt, ob ein Link versendet wurde. Ein vorhandener
 // Ansprechpartner wird nur nach Bestätigung geändert oder reaktiviert.
@@ -16,13 +17,24 @@ const m = vi.hoisted(() => ({
   session: null as unknown,
   ziel: null as string | null,
   sendTemplateMail: vi.fn(),
+  zaehler: new Map<string, number>(),
 }));
 
 vi.mock('server-only', () => ({}));
 vi.mock('@/server/logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
+vi.mock('@/server/redis', () => ({
+  getRedis: () => ({
+    eval: async (_skript: string, _anzahl: number, schluessel: string, fenster: string) => {
+      const anzahl = (m.zaehler.get(schluessel) ?? 0) + 1;
+      m.zaehler.set(schluessel, anzahl);
+      return [anzahl, Number(fenster)];
+    },
+  }),
+}));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => m.session }));
+vi.mock('@/server/auth/revocation', () => ({ revokeAllSessions: vi.fn() }));
 vi.mock('@/server/mail/dispatch', () => ({ sendTemplateMail: m.sendTemplateMail }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn(), revalidateTag: vi.fn() }));
 vi.mock('next/navigation', () => ({
@@ -47,7 +59,7 @@ if (!enabled && process.env['CI'] === 'true') {
 
 const EMAIL = 'anna.muster@example.test';
 
-(enabled ? describe : describe.skip)('Ansprechpartner einladen (PostgreSQL, Redis)', () => {
+(enabled ? describe : describe.skip)('Ansprechpartner einladen (PostgreSQL)', () => {
   let db!: typeof import('@taxtronik/db');
   let owner!: PrismaClient;
   const tenantIds: string[] = [];

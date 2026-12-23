@@ -205,10 +205,10 @@ function PayrollDetailView({ detail }: { detail: PayrollDetail }) {
           <PayrollActionForm
             action={saveEmployerDraftAction}
             label="Kanzleientwurf speichern"
+            edits={{ revision: item.revision, saved: item.employerAnswers }}
             afterSuccess="keep"
           >
             <input type="hidden" name="id" value={item.id} />
-            <input type="hidden" name="revision" value={item.revision} />
             <input type="hidden" name="submit" value="0" />
             <PayrollFields
               fields={schema.employer}
@@ -240,10 +240,13 @@ function PayrollDetailView({ detail }: { detail: PayrollDetail }) {
         <PayrollActionForm
           action={confirmPayrollNumbersAction}
           label="Geprüfte Nummern speichern"
+          edits={{
+            revision: item.revision,
+            saved: [item.advisorNumber, item.clientNumber, item.personnelNumber],
+          }}
           afterSuccess="keep"
         >
           <input type="hidden" name="id" value={item.id} />
-          <input type="hidden" name="revision" value={item.revision} />
           {(
             [
               ['advisorNumber', 'Beraternummer', item.advisorNumber],
@@ -279,12 +282,12 @@ function PayrollDetailView({ detail }: { detail: PayrollDetail }) {
         <PayrollActionForm
           action={recordImmediateRegistrationAction}
           label="Externe Prüfung dokumentieren"
+          edits={{ revision: item.revision, saved: [detail.task?.status, detail.task?.evidence] }}
         >
           <input type="hidden" name="id" value={item.id} />
-          <input type="hidden" name="revision" value={item.revision} />
           <label className="block">
             Ergebnis der externen Prüfung
-            <select className="input" name="status">
+            <select className="input" name="status" defaultValue="NOT_REQUIRED">
               <option value="NOT_REQUIRED">Nach Einzelfallprüfung nicht erforderlich</option>
               <option value="EVIDENCE_RECORDED">Externe Meldung durch Nachweis dokumentiert</option>
             </select>

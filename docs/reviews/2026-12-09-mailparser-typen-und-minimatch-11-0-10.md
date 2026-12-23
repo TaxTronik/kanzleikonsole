@@ -109,3 +109,6 @@ Auftrag: das veraltete `@types/mailparser` entfernen und im selben Zug Renovate-
 - [ ] **PR 18** schließt Renovate erst nach dem Push; nicht geprüft.
 
 Fachliche Logik wurde nicht geändert.
+
+**Nachtrag vom 22. Dezember 2026:** Was von den offenen Punkten dieses Berichts inzwischen erledigt
+ist, steht im [Abgleich früherer Berichte](2026-12-21-vollpruefung-nachweise/fruehere-berichte.md).

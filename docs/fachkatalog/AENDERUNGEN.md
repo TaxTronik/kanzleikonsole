@@ -1327,6 +1327,339 @@ exceptions:
   - id: FK-EXC-20261222-563
     date: '2026-12-22'
     paths:
+      - apps/web/src/lib/fmt.ts
+    rule_ids:
+      - INV-VAT-TOTALS-001
+    reason: >-
+      round2 nutzt die gemeinsame Rundungsfunktion aus packages/tax.
+      Formel und Ergebnis bleiben gleich. Keine fachliche Freigabe.
+    tests:
+      - packages/tax/src/stbvv/calculator.test.ts
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
+  - id: FK-EXC-20261222-564
+    date: '2026-12-22'
+    paths:
+      - apps/web/src/app/staff/(protected)/invoices/actions.ts
+    rule_ids:
+      - INV-LIFECYCLE-FREEZE-001
+      - INV-STORNO-REFERENCE-001
+    reason: >-
+      Nur der Wortlaut der Ablehnung: Statusbezeichnungen statt Codes.
+      Zulässige Wechsel und Sperren bleiben gleich. Keine fachliche
+      Freigabe.
+    tests:
+      - apps/web/src/server/invoicing/__tests__/invoice-actions.test.ts
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
+  - id: FK-EXC-20261222-565
+    date: '2026-12-22'
+    paths:
+      - apps/web/src/server/dsgvo/workflow.ts
+    rule_ids:
+      - DSGVO-REQUEST-EVIDENCE-001
+    reason: >-
+      Nur der Wortlaut der Ablehnung eines unzulässigen Statuswechsels.
+      Nachweispflichten und zulässige Wechsel bleiben gleich. Keine
+      fachliche Freigabe.
+    tests:
+      - apps/web/src/server/dsgvo/__tests__/workflow.test.ts
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
+  - id: FK-EXC-20261222-566
+    date: '2026-12-22'
+    paths:
+      - apps/web/src/app/staff/(protected)/clients/[id]/notices/notice-transition.ts
+      - apps/web/src/app/staff/(protected)/clients/[id]/notices/notice-row-vm.ts
+    rule_ids:
+      - TAX-NOTICE-APPEAL-001
+      - TAX-CONTROL-STATUS-001
+      - TAX-NOTICE-DATARETRIEVAL-001
+    reason: >-
+      Bezeichnungen statt Codes in Bescheidzeile und Ablehnung.
+      Fristberechnung, Status und zulässige Wechsel bleiben gleich. Keine
+      fachliche Freigabe.
+    tests:
+      - apps/web/src/app/staff/(protected)/clients/[id]/notices/__tests__/notice-row-vm.test.ts
+      - apps/web/src/app/staff/(protected)/clients/[id]/notices/__tests__/notice-transition.test.ts
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
+  - id: FK-EXC-20261222-567
+    date: '2026-12-22'
+    paths:
+      - apps/web/src/app/api/staff/search/route.ts
+    rule_ids:
+      - ACCESS-SEARCH-SCOPE-001
+    reason: >-
+      Untertitel der Treffer mit Bezeichnungen statt Codes. Suchumfang und
+      Zugriffsfilter bleiben gleich. Keine fachliche Freigabe.
+    tests:
+      - apps/web/src/app/api/staff/search/__tests__/route.test.ts
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
+  - id: FK-EXC-20261222-568
+    date: '2026-12-22'
+    paths:
+      - apps/web/src/server/client-assistance/definitions.ts
+      - apps/web/src/server/payroll/definition.ts
+    rule_ids:
+      - CLIENT-ASSISTANCE-001
+      - PAYROLL-INTAKE-001
+    reason: >-
+      Beträge und Zahlen in der Ausgabe in deutscher Schreibweise.
+      Gespeicherte Antworten, Prüfung und Freigabe bleiben gleich. Keine
+      fachliche Freigabe.
+    tests:
+      - apps/web/src/server/client-assistance/__tests__/snapshot.test.ts
+      - apps/web/src/server/payroll/__tests__/pdf.test.ts
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
+  - id: FK-EXC-20261222-569
+    date: '2026-12-22'
+    paths:
+      - apps/web/src/components/gwg-submission-summary.tsx
+    rule_ids:
+      - GWG-REVERIFICATION-VALIDITY-001
+    reason: >-
+      Anteil mit Dezimalkomma. Inhalt und Prüfablauf der Einreichung
+      bleiben gleich. Keine fachliche Freigabe.
+    tests:
+      - apps/web/src/components/__tests__/gwg-submission-summary.test.tsx
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
+  - id: FK-EXC-20261222-570
+    date: '2026-12-22'
+    paths:
+      - apps/web/src/app/staff/(protected)/admin/dsgvo-retention/page.tsx
+      - apps/web/src/app/staff/(protected)/admin/dsgvo-retention/actions.ts
+      - apps/web/src/app/staff/(protected)/admin/dsgvo-retention/__tests__/page.test.tsx
+    rule_ids:
+      - DSGVO-MANDATE-ANONYMIZATION-001
+      - POA-SIGNER-RETENTION-001
+    reason: >-
+      Bezeichnung der Mandantenart in Liste, Hinweis und Ablehnung statt
+      Codes. Voraussetzungen, Fristen und Umfang der Anonymisierung
+      bleiben gleich. Keine fachliche Freigabe.
+    tests:
+      - apps/web/src/app/staff/(protected)/admin/dsgvo-retention/__tests__/page.test.tsx
+      - apps/web/src/app/staff/(protected)/admin/dsgvo-retention/__tests__/poa-signer-actions.test.ts
+      - apps/web/src/app/staff/(protected)/admin/dsgvo-retention/__tests__/tax-data-actions.test.ts
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
+  - id: FK-EXC-20261222-571
+    date: '2026-12-22'
+    paths:
+      - apps/web/src/app/staff/(protected)/mandate-expansion/vdb/page.tsx
+    rule_ids:
+      - VDB-PREPARATION-001
+    reason: >-
+      Status der Vollmacht mit Bezeichnung statt Code. Vorbereitung,
+      Nachweise und zulässige Schritte bleiben gleich. Keine fachliche
+      Freigabe.
+    tests:
+      - apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/calendar-dates.test.tsx
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
+  - id: FK-EXC-20261222-572
+    date: '2026-12-22'
+    paths:
+      - apps/web/src/app/staff/(protected)/stbvv/actions.ts
+    rule_ids:
+      - STBVV-CALCULATION-001
+      - INV-NUMBER-ALLOCATION-001
+    reason: >-
+      Nur der Wortlaut der Ablehnung außerhalb des Rechnungsmodus
+      „In-App“. Berechnung, Übernahme und Nummernvergabe bleiben gleich.
+      Keine fachliche Freigabe.
+    tests:
+      - apps/web/src/app/staff/(protected)/stbvv/__tests__/actions.test.ts
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
+  - id: FK-EXC-20261222-573
+    date: '2026-12-22'
+    paths:
+      - apps/web/src/app/staff/(protected)/absences/actions.ts
+    rule_ids:
+      - ABSENCE-CALENDAR-001
+    reason: >-
+      Datum im Hinweis in deutscher Schreibweise, Einzahl bei einem
+      Werktag. Zählung der Werktage, Empfänger und Freigabe bleiben
+      gleich. Keine fachliche Freigabe.
+    tests:
+      - apps/web/src/app/staff/(protected)/absences/__tests__/abwesenheiten-db.test.tsx
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
+  - id: FK-EXC-20261222-574
+    date: '2026-12-22'
+    paths:
+      - apps/web/src/app/staff/(protected)/admin/privacy/consent-options-editor.tsx
+    rule_ids:
+      - DSGVO-CONSENT-SNAPSHOT-001
+    reason: >-
+      Vertragszeitraum des Dienstleisters in deutscher Schreibweise.
+      Optionen, Pflichtangaben und gespeicherter Nachweis bleiben gleich.
+      Keine fachliche Freigabe.
+    tests:
+      - apps/web/src/server/privacy/__tests__/consent-policy-ui.test.ts
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
+  - id: FK-EXC-20261222-575
+    date: '2026-12-22'
+    paths:
+      - apps/web/src/app/staff/(protected)/admin/quantenlos/quantenlos-ziehungen.tsx
+    rule_ids:
+      - TCMS-SAMPLE-PROOF-001
+    reason: >-
+      Zeitraum einer Ziehung in deutscher Schreibweise. Rahmen, Ziehung
+      und Nachweisprüfung bleiben gleich. Keine fachliche Freigabe.
+    tests:
+      - apps/web/src/app/staff/(protected)/admin/quantenlos/__tests__/quantenlos-ziehungen.test.tsx
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
+  - id: FK-EXC-20261222-576
+    date: '2026-12-22'
+    paths:
+      - apps/web/src/app/staff/(protected)/admin/settings/infra-actions.ts
+    rule_ids:
+      - AUDIT-HASH-CHAIN-001
+    reason: >-
+      Die Erfolgsmeldung des TSA-Tests nennt den Zeitpunkt in Kanzleizeit.
+      Prüfung von Imprint und Vertrauenskette bleibt gleich. Keine
+      fachliche Freigabe.
+    tests:
+      - apps/web/src/app/staff/(protected)/admin/settings/__tests__/infra-actions-tsa.test.ts
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
+  - id: FK-EXC-20261222-577
+    date: '2026-12-22'
+    paths:
+      - apps/worker/src/jobs/reminders-daily.ts
+    rule_ids:
+      - TAX-NOTICE-APPEAL-001
+      - REMINDER-TICKET-001
+    reason: >-
+      Datum im Hinweis in deutscher Schreibweise; frühere Hinweise mit
+      ISO-Datum werden weiter erkannt. Stufen, Empfänger und Fristen
+      bleiben gleich. Keine fachliche Freigabe.
+    tests:
+      - apps/worker/src/jobs/__tests__/reminders-daily.test.ts
+      - apps/worker/src/jobs/__tests__/reminders-daily-app-role-db.test.ts
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
+  - id: FK-EXC-20261222-578
+    date: '2026-12-22'
+    paths:
+      - apps/worker/src/jobs/audit-verify-check.ts
+    rule_ids:
+      - AUDIT-VERIFY-ALERT-001
+    reason: >-
+      Die Meldung nennt den Zeitpunkt des Bruchs in Kanzleizeit. Prüfung,
+      Alarmierung und Zusammenfassung je Bruchstelle bleiben gleich. Keine
+      fachliche Freigabe.
+    tests:
+      - apps/worker/src/jobs/__tests__/audit-verify-check.test.ts
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
+  - id: FK-EXC-20261222-579
+    date: '2026-12-22'
+    paths:
+      - apps/web/src/server/workflows/execute-step.ts
+    rule_ids:
+      - WORKFLOW-LIFECYCLE-001
+    reason: >-
+      Nur der Rückfalltext bei gescheiterter n8n-Übergabe ohne
+      Fehlerangabe. Freigabe und Wiederholung des Schritts bleiben gleich.
+      Keine fachliche Freigabe.
+    tests:
+      - apps/web/src/server/workflows/__tests__/schritt-ausfuehrung-db.test.ts
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
+  - id: FK-EXC-20261222-580
+    date: '2026-12-22'
+    paths:
+      - apps/web/src/app/staff/(protected)/clients/[id]/gwg/legal-entity-details-form.tsx
+      - apps/web/src/components/tcms/formular.ts
+      - apps/web/src/app/staff/(protected)/clients/[id]/tcms/einrichtung/page.tsx
+      - apps/web/src/app/staff/(protected)/clients/[id]/tcms/einrichtung/schritte.tsx
+      - apps/web/src/app/staff/(protected)/mandate-expansion/structure/editor.tsx
+      - apps/web/src/app/staff/(protected)/mandate-expansion/vdb/page.tsx
+      - apps/web/src/components/mandate-expansion/gwg-structure-panel.tsx
+      - apps/web/src/app/staff/(protected)/clients/[id]/tcms/durchfuehrungen/[did]/ansicht.tsx
+      - apps/web/src/components/tcms/durchfuehrung/editor.tsx
+    rule_ids:
+      - GWG-REPRESENTATIVE-AUTHORITY-001
+      - TCMS-DIENST-001
+      - TCMS-AKTEUR-001
+      - MANDATE-STRUCTURE-001
+      - VDB-PREPARATION-001
+      - GWG-BENEFICIAL-OWNERS-001
+      - TCMS-NACHWEIS-001
+    reason: >-
+      Nur die Anzeige ändert sich: Die Erfolgsmeldung bleibt nach dem
+      Neuaufbau des Formulars stehen und erhält den Tastaturfokus, das
+      Dateifeld behält nach einem Teilerfolg seine Auswahl, und das
+      Speichern eines Kontrollentwurfs baut das Nachweisformular nicht
+      mehr neu auf. Eingaben, Prüfungen, Revisionen und gespeicherte Daten
+      sind unverändert. Keine fachliche Freigabe.
+    tests:
+      - apps/web/src/components/__tests__/saved-message.test.tsx
+      - apps/web/src/components/__tests__/speichermeldung-db.test.tsx
+      - apps/web/src/app/staff/(protected)/clients/[id]/tcms/einrichtung/__tests__/seite.test.tsx
+      - apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/erfolgsmeldung-db.test.tsx
+      - apps/web/src/app/staff/(protected)/clients/[id]/tcms/durchfuehrungen/__tests__/seiten.test.tsx
+      - apps/web/src/components/tcms/portal/__tests__/anlagen-upload.test.tsx
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
+  - id: FK-EXC-20261222-581
+    date: '2026-12-22'
+    paths:
+      - apps/web/src/app/staff/(protected)/admin/dsgvo/page.tsx
+      - apps/web/src/app/staff/(protected)/clients/[id]/change-requests/page.tsx
+      - apps/web/src/app/staff/(protected)/clients/[id]/change-requests/__tests__/selected-request.test.tsx
+      - apps/web/src/app/staff/(protected)/clients/[id]/privacy/page.tsx
+      - apps/web/src/app/staff/(protected)/poa/page.tsx
+    rule_ids:
+      - DSGVO-REQUEST-DEADLINE-001
+      - TAX-MASTER-DATA-001
+      - DSGVO-CONSENT-SNAPSHOT-001
+      - POA-LIFECYCLE-001
+    reason: >-
+      Nur der Umfang der Anzeige ändert sich: Die Listen blättern durch
+      den ganzen Bestand und nennen die Gesamtzahl, offene
+      Stammdaten-Anträge stehen zuerst. Fristen, Statuswechsel, Prüfungen
+      und gespeicherte Daten sind unverändert. Keine fachliche Freigabe.
+    tests:
+      - apps/web/src/app/staff/(protected)/__tests__/listen-umfang-db.test.tsx
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
+  - id: FK-EXC-20261222-582
+    date: '2026-12-22'
+    paths:
+      - apps/web/src/app/staff/(protected)/clients/[id]/gwg/gwg-page-data.ts
+    rule_ids:
+      - GWG-SELF-ONBOARDING-001
+      - GWG-RISK-REVIEW-001
+    reason: >-
+      Die GwG-Seite lädt alle Einladungen und Prüfungen des Mandanten
+      statt der zehn neuesten. Zustände, Freigaben und Ablauf der
+      Einladungen sind unverändert. Keine fachliche Freigabe.
+    tests:
+      - apps/web/src/app/staff/(protected)/clients/[id]/__tests__/cockpit-umfang-db.test.tsx
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
+  - id: FK-EXC-20261222-583
+    date: '2026-12-22'
+    paths:
+      - apps/web/src/server/risk/queries.ts
+      - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/[analysisId]/page.tsx
+      - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/vertrauliche-analyse-db.test.tsx
+    rule_ids:
+      - RISK-CONFIDENTIAL-ANALYSIS-001
+      - ACCESS-CLIENT-MODE-001
+    reason: >-
+      Feste Anzeigegrenzen für Subsumtionen, Quelldokumente, Aufträge und
+      Ergebnisse entfallen, das Workflow-Archiv blättert und bleibt dabei
+      aufgeklappt. Wer welche Analyse sieht, entscheiden dieselben
+      Bedingungen und Zeilenregeln wie zuvor. Keine fachliche Freigabe.
+    tests:
+      - apps/web/src/app/staff/(protected)/clients/[id]/__tests__/cockpit-umfang-db.test.tsx
+      - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/vertrauliche-analyse-db.test.tsx
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
+  - id: FK-EXC-20261222-584
+    date: '2026-12-22'
+    paths:
+      - packages/db/prisma/migrations/20261222108000_inbound_message_body_truncated/migration.sql
+    rule_ids:
+      - MAIL-INBOX-001
+    reason: >-
+      Nur Reihenfolge und Laufzeit der Bestandsprüfung. Gekennzeichnet
+      werden dieselben Nachrichten. Keine fachliche Freigabe.
+    tests:
+      - packages/mail/src/__tests__/imap-abruf-db.test.ts
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
+  - id: FK-EXC-20261222-585
+    date: '2026-12-22'
+    paths:
       - apps/web/src/app/staff/(protected)/poa/page.tsx
       - apps/web/src/app/staff/(protected)/tax-deadlines/_list-data.ts
       - packages/db/src/elster-privacy.ts
@@ -1351,7 +1684,7 @@ exceptions:
       - packages/db/src/__tests__/elster-privacy-acknowledgement.test.ts
       - packages/storage/src/__tests__/lazy-config.test.ts
     reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
-  - id: FK-EXC-20261222-564
+  - id: FK-EXC-20261222-586
     date: '2026-12-22'
     paths:
       - apps/web/src/server/gwg-onboarding/document-folders.ts
@@ -1370,7 +1703,7 @@ exceptions:
       - apps/web/src/server/documents/__tests__/title-search.test.ts
       - packages/db/src/__tests__/like-pattern.test.ts
     reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
-  - id: FK-EXC-20261222-565
+  - id: FK-EXC-20261222-587
     date: '2026-12-22'
     paths:
       - apps/web/src/server/settings/layout-settings.ts
@@ -1384,7 +1717,7 @@ exceptions:
     tests:
       - apps/web/src/app/staff/(protected)/admin/settings/__tests__/stammdaten-veraltet-db.test.tsx
     reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
-  - id: FK-EXC-20261222-566
+  - id: FK-EXC-20261222-588
     date: '2026-12-22'
     paths:
       - scripts/ci/scan-service-images.mjs
@@ -1397,6 +1730,87 @@ exceptions:
       fachliche Freigabe.
     tests:
       - scripts/tests/service-image-security.test.mjs
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
+  - id: FK-EXC-20261222-589
+    date: '2026-12-22'
+    paths:
+      - packages/storage/src/s3-timeouts.ts
+      - packages/storage/src/__tests__/s3-timeouts.test.ts
+    rule_ids:
+      - DOC-OBJECT-LOCK-001
+      - DOC-VERSION-IMMUTABILITY-001
+    reason: >-
+      Verbindungen zum Object Store enden nach festen Zeitlimits ohne
+      Übertragung, statt unbegrenzt zu warten. Pausiert der Empfänger
+      eines Downloads, zählt das bis zu zehn Minuten nicht als Stille.
+      Ablageort, Objektversion, Prüfsumme, Größe und Aufbewahrungssperre
+      bleiben unverändert und werden weiter bei jedem Lesen geprüft. Keine
+      fachliche Freigabe.
+    tests:
+      - packages/storage/src/__tests__/s3-timeouts.test.ts
+      - packages/storage/src/__tests__/verified-read.test.ts
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
+  - id: FK-EXC-20261222-590
+    date: '2026-12-22'
+    paths:
+      - apps/web/src/app/staff/(protected)/clients/[id]/gwg/identity-invalidation.ts
+      - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/identity-invalidation.test.ts
+    rule_ids:
+      - GWG-IDENTIFICATION-EVIDENCE-001
+    reason: >-
+      Der Baustein ist entfallen. Welche eigenen Änderungen an Ausweisen
+      die Seite schon kennt, führt jetzt own-identity-sets.ts nach dem
+      Zeitpunkt des Ladens und Speicherns; die Regel beschreibt das
+      Verhalten. Keine fachliche Freigabe.
+    tests:
+      - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/own-identity-sets.test.ts
+      - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
+  - id: FK-EXC-20261222-591
+    date: '2026-12-22'
+    paths:
+      - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/gwg-seite.tsx
+      - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/shown-check.test.tsx
+    rule_ids:
+      - GWG-REPRESENTATIVE-AUTHORITY-001
+    reason: >-
+      Testaufbau: Rahmen mit der gezeigten Mandantenart für Formulartests,
+      Prüfung der gemeinsamen Pflichtfelder und längere Wartezeit der
+      DOM-Tests. Fachliches Verhalten entsteht hier nicht. Keine fachliche
+      Freigabe.
+    tests:
+      - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/shown-check.test.tsx
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
+  - id: FK-EXC-20261222-592
+    date: '2026-12-22'
+    paths:
+      - apps/web/src/app/staff/(protected)/admin/audit/audit-anchor-auto-refresh.tsx
+      - apps/web/src/app/staff/(protected)/admin/quantenlos/quantenlos-hooks.ts
+    rule_ids:
+      - GWG-RISK-REVIEW-001
+    reason: >-
+      Seiten laden nur nach, wenn der Server geantwortet hat; ohne Antwort
+      bleiben Meldung und offene Eingaben stehen. Was gespeichert, geprüft
+      oder entschieden wird, bleibt unverändert. Keine fachliche Freigabe.
+    tests:
+      - apps/web/src/lib/__tests__/call-action.test.ts
+      - apps/web/src/lib/__tests__/reachable-refresh.test.ts
+      - apps/web/src/__tests__/nachladen-ohne-antwort.test.tsx
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
+  - id: FK-EXC-20261222-593
+    date: '2026-12-22'
+    paths:
+      - apps/web/src/app/staff/(protected)/clients/[id]/gwg/uncover.ts
+    rule_ids:
+      - GWG-IDENTIFICATION-EVIDENCE-001
+    reason: >-
+      Gemeinsamer Baustein, der einen zugeklappten Bereich öffnet, in dem
+      ein Hinweis erscheint. Wann ein Hinweis erscheint, beschreiben die
+      Regeln; der Baustein entscheidet darüber nicht. Keine fachliche
+      Freigabe.
+    tests:
+      - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx
+      - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/details-toggle.test.tsx
     reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
   - id: FK-EXC-20261219-753
     date: '2026-12-19'

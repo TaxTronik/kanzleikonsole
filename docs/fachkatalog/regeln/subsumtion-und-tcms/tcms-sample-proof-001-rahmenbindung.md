@@ -59,6 +59,7 @@ test_refs:
   - packages/db/src/__tests__/risk-los-ziehung.test.ts
   - apps/web/src/app/staff/(protected)/admin/quantenlos/__tests__/quantenlos-state.test.ts
   - apps/web/src/app/staff/(protected)/admin/quantenlos/__tests__/quantenlos-hooks.test.tsx
+  - apps/web/src/app/staff/(protected)/__tests__/listen-umfang-db.test.tsx
 feature_refs:
   - docs/anwenderdoku/subsumtion-tcms-quantenlos.md
   - docs/assurance/known-limits.md
@@ -195,8 +196,9 @@ das Audit-Ereignis `risk.los.gezogen` an, auch für Ziehungen eines älteren
 Release-Standes; ein Guard verlangt für jede Zeile das passende Audit-Ereignis
 desselben Tenants Feld für Feld. Die Zeilen sind unveränderlich (kein UPDATE,
 DELETE oder TRUNCATE, auch nicht für Owner und Superuser), RLS wie bei den
-Nachbartabellen. Die Los-Liste liest nur noch diese Tabelle; das Audit-Ereignis
-bleibt der Nachweis. Die Migration `20261012100000_risk_los_ziehung` hat alle
+Nachbartabellen. Die Los-Liste liest nur noch diese Tabelle und blättert durch
+sämtliche Ziehungen; Treffer und **Nachweis prüfen** bleiben auch bei älteren
+erreichbar. Das Audit-Ereignis bleibt der Nachweis. Die Migration `20261012100000_risk_los_ziehung` hat alle
 vorhandenen Ziehungen mit vollständigem Nachweis idempotent und mit
 Zählprüfung übernommen; Ereignisse ohne Nachweis, Commitment, Stichprobe oder
 Rahmen zeigte die Liste schon zuvor nicht an und bleiben nur im Audit-Log.

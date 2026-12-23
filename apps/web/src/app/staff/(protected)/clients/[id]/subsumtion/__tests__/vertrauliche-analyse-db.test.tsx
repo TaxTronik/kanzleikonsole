@@ -109,7 +109,10 @@ describe.skipIf(!enabled)('RISK-CONFIDENTIAL-ANALYSIS-001: vertrauliche Subsumti
 
   const seite = async (analysisId: string) =>
     renderToStaticMarkup(
-      await AnalysisPage({ params: Promise.resolve({ id: f.clientId, analysisId }) }),
+      await AnalysisPage({
+        params: Promise.resolve({ id: f.clientId, analysisId }),
+        searchParams: Promise.resolve({}),
+      }),
     );
   const liste = async () =>
     renderToStaticMarkup(await SubsumtionListPage({ params: Promise.resolve({ id: f.clientId }) }));

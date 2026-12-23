@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client';
 import { withTenantContext, type TenantContext, type TxClient } from '@taxtronik/db';
 import { NUR_PERSONAL } from '@taxtronik/db/staff-client-access';
 import { containsIgnoringCase } from '@taxtronik/db/like-pattern';
@@ -13,8 +14,13 @@ import { readRequestCreationOptionsTx } from '@/server/request-creation-options'
 import type { ModuleConfig } from '@/server/settings/modules';
 import { loadMailDeliveryTx } from '@/server/mail/delivery-status';
 import { loadFormerStaffTx } from '@/server/util/former-staff';
+import { CLIENT_DONE_REMINDERS_CAP } from './reminders/done-limit';
 
 export const CLIENT_REQUESTS_CAP = 50;
+/** So viele erledigte Telefonzettel zeigt das Cockpit; offene zeigt es alle. */
+export const CLIENT_DONE_PHONE_NOTES_CAP = 20;
+const CLIENT_TAX_DEADLINES_CAP = 12;
+const CLIENT_APPOINTMENTS_CAP = 5;
 export const CLIENT_DOCUMENTS_PAGE_SIZE = 50;
 export const CLIENT_DOCUMENTS_SEARCH_MAX = 200;
 
@@ -72,7 +78,7 @@ export async function loadClientCockpitHeader(
       where: await accessibleClientWhereTx(tx, ctx, session, clientId),
       include: {
         contacts: { where: { active: true }, orderBy: { fullName: 'asc' } },
-        gwgChecks: { orderBy: { createdAt: 'desc' }, take: 1 },
+        gwgChecks: { orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 1 },
         responsibilities: {
           include: { staff: { select: { id: true, fullName: true } } },
         },
@@ -162,7 +168,10 @@ export function loadRequestsBlockTx(tx: TxClient, clientId: string) {
   });
 }
 
-/** Steuertermine (Bescheide-Modul) und Termine samt offener Terminanfragen (Termin-Modul). */
+/**
+ * Nächste Steuertermine (Bescheide-Modul) und Termine samt allen offenen Terminanfragen
+ * (Termin-Modul). Ein Eintrag über der Grenze sagt, ob es weitere gibt.
+ */
 export async function loadUpcomingBlockTx(
   tx: TxClient,
   clientId: string,
@@ -177,14 +186,14 @@ export async function loadUpcomingBlockTx(
             status: { in: ['PLANNED', 'REMINDED', 'IN_PROGRESS', 'OVERDUE'] },
           },
           orderBy: { dueDate: 'asc' },
-          take: 12,
+          take: CLIENT_TAX_DEADLINES_CAP + 1,
         })
       : Promise.resolve([]),
     modules.appointments
       ? tx.appointment.findMany({
           where: { clientId, status: { not: 'CANCELLED' }, endsAt: { gte: now } },
           orderBy: { startsAt: 'asc' },
-          take: 5,
+          take: CLIENT_APPOINTMENTS_CAP + 1,
           select: {
             id: true,
             title: true,
@@ -200,7 +209,6 @@ export async function loadUpcomingBlockTx(
       ? tx.appointmentRequest.findMany({
           where: { clientId, status: 'PENDING' },
           orderBy: { createdAt: 'desc' },
-          take: 10,
           select: {
             id: true,
             subject: true,
@@ -213,7 +221,13 @@ export async function loadUpcomingBlockTx(
         })
       : Promise.resolve([]),
   ]);
-  return { taxDeadlines, upcomingAppointments, pendingAppointmentRequests };
+  return {
+    taxDeadlines: taxDeadlines.slice(0, CLIENT_TAX_DEADLINES_CAP),
+    moreTaxDeadlines: taxDeadlines.length > CLIENT_TAX_DEADLINES_CAP,
+    upcomingAppointments: upcomingAppointments.slice(0, CLIENT_APPOINTMENTS_CAP),
+    moreAppointments: upcomingAppointments.length > CLIENT_APPOINTMENTS_CAP,
+    pendingAppointmentRequests,
+  };
 }
 
 /** Mitarbeiterauswahl für Terminanfragen, Wiedervorlagen und Telefonnotizen. */
@@ -232,47 +246,67 @@ export function loadWorkflowsBlockTx(tx: TxClient, clientId: string) {
   });
 }
 
-/** Nicht archivierte Wiedervorlagen: offene nach Fälligkeit, dann die zuletzt erledigten. */
-export function loadRemindersBlockTx(tx: TxClient, clientId: string) {
-  return tx.clientReminder.findMany({
-    where: { clientId, archivedAt: null },
-    orderBy: [{ doneAt: { sort: 'desc', nulls: 'first' } }, { dueDate: 'asc' }],
-    take: 50,
-    include: {
-      riskMarkings: RESEARCH_MARKING_SELECT,
-      assignees: { select: { staffId: true }, orderBy: { createdAt: 'asc' } },
-    },
-  });
+/**
+ * Nicht archivierte Wiedervorlagen: alle offenen nach Fälligkeit, dann die zuletzt
+ * erledigten. Auch für das Nachladen (api/staff/clients/[id]/reminders).
+ */
+export async function loadRemindersBlockTx(tx: TxClient, clientId: string) {
+  const include = {
+    riskMarkings: RESEARCH_MARKING_SELECT,
+    assignees: { select: { staffId: true }, orderBy: { createdAt: 'asc' } },
+  } satisfies Prisma.ClientReminderInclude;
+  const own = { clientId, archivedAt: null };
+  return [
+    ...(await tx.clientReminder.findMany({
+      where: { ...own, doneAt: null },
+      orderBy: { dueDate: 'asc' },
+      include,
+    })),
+    ...(await tx.clientReminder.findMany({
+      where: { ...own, doneAt: { not: null } },
+      orderBy: [{ doneAt: 'desc' }, { dueDate: 'asc' }],
+      take: CLIENT_DONE_REMINDERS_CAP,
+      include,
+    })),
+  ];
 }
 
-export function loadPhoneNotesBlockTx(tx: TxClient, clientId: string) {
-  return tx.phoneNote.findMany({
-    where: { clientId },
-    orderBy: [{ doneAt: { sort: 'desc', nulls: 'first' } }, { createdAt: 'desc' }],
-    take: 20,
-    include: {
-      reminders: {
-        orderBy: [{ doneAt: { sort: 'asc', nulls: 'first' } }, { dueDate: 'asc' }],
-        select: { id: true, subject: true, dueDate: true, doneAt: true },
-      },
+/** Telefonzettel: alle offenen, die neuesten zuerst, dann die zuletzt erledigten. */
+export async function loadPhoneNotesBlockTx(tx: TxClient, clientId: string) {
+  const include = {
+    reminders: {
+      orderBy: [{ doneAt: { sort: 'asc', nulls: 'first' } }, { dueDate: 'asc' }],
+      select: { id: true, subject: true, dueDate: true, doneAt: true },
     },
-  });
+  } satisfies Prisma.PhoneNoteInclude;
+  return [
+    ...(await tx.phoneNote.findMany({
+      where: { clientId, doneAt: null },
+      orderBy: { createdAt: 'desc' },
+      include,
+    })),
+    ...(await tx.phoneNote.findMany({
+      where: { clientId, doneAt: { not: null } },
+      orderBy: [{ doneAt: 'desc' }, { createdAt: 'desc' }],
+      take: CLIENT_DONE_PHONE_NOTES_CAP,
+      include,
+    })),
+  ];
 }
 
+/** Alle Pendelordner: Eine eigene Übersicht gibt es nicht. */
 export function loadBindersBlockTx(tx: TxClient, clientId: string) {
   return tx.pendingBinder.findMany({
     where: { clientId },
     orderBy: [{ status: 'asc' }, { createdAt: 'desc' }],
-    take: 50,
   });
 }
 
-/** Anlieferungen samt Zustellstatus der Abhol-Mail (F-08). */
+/** Alle Anlieferungen samt Zustellstatus der Abhol-Mail (F-08). */
 export async function loadHandoversBlockTx(tx: TxClient, clientId: string) {
   const handovers = await tx.clientHandover.findMany({
     where: { clientId },
     orderBy: [{ status: 'asc' }, { receivedAt: 'desc' }],
-    take: 50,
   });
   const handoverMail = await loadMailDeliveryTx(tx, {
     resourceType: 'client_handover',
@@ -340,7 +374,9 @@ function startBlockQueries(
       ? loadUpcomingBlockTx(tx, clientId, modules, now)
       : Promise.resolve({
           taxDeadlines: [],
+          moreTaxDeadlines: false,
           upcomingAppointments: [],
+          moreAppointments: false,
           pendingAppointmentRequests: [],
         });
   const staffList: Promise<StaffOptions> =

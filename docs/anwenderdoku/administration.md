@@ -184,7 +184,8 @@ Administratoren sehen immer alles.
   Spalte „Details“ nennt bei ZIP-Downloads und DATEV-Belegexporten Anzahl und
   IDs der ausgegebenen Dokumente.
 - **Prüfer-Link:** Ein zeitlich begrenzter, signierter Link erlaubt einem
-  externen Prüfer die reine Chain-Verifikation **ohne** Datenzugriff. Bei
+  externen Prüfer die reine Chain-Verifikation **ohne** Datenzugriff. Er führt
+  auf die Adresse des Mandantenportals. Bei
   großen Ketten zeigt die Seite zuerst den Fortschritt, dann das Ergebnis.
   Einzel-Widerruf ist nicht möglich (nur über Schlüsselrotation) — Links
   sparsam vergeben.
@@ -423,6 +424,10 @@ und der Mandant sie dann doppelt erhält. Den dafür nötigen Inhalt des
 Versandauftrags bewahrt TaxTronik nach dem Fehlschlag 30 Tage auf, bei
 anonymisierten Mandanten nicht; danach steht „Erneut senden" nicht mehr zur
 Verfügung.
+
+Wurde TaxTronik aus einer Sicherung wiederhergestellt, stehen auch Mails auf
+„Versandstatus unklar", die beim Sichern noch warteten. Jede davon erscheint als
+Hinweis. Klären Sie vor „Erneut senden" mit dem Mandanten, ob sie angekommen ist.
 
 Die Versandaufträge selbst enthalten nach dem Abschluss nur noch Anlass,
 Status, Zeitpunkte und den Bezug zum Vorgang. Ein Jahr nach dem letzten

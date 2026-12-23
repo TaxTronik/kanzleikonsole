@@ -1,5 +1,6 @@
 import 'server-only';
 import { z } from 'zod';
+import { portalBaseUrl } from '@taxtronik/config';
 import { withTenantContext, type TxClient } from '@taxtronik/db';
 import type { PayrollIntake, Prisma } from '@prisma/client';
 import { staffActionGuard } from '@/server/actions/staff-action';
@@ -169,6 +170,7 @@ export async function saveEmployer(surface: PayrollSurface, data: FormData) {
       },
     });
     await capturePayrollRevision(tx, item.id);
+    return { revision: String(item.revision + 1) };
   });
 }
 /**
@@ -217,7 +219,9 @@ export async function issueEmployeeInvite(surface: PayrollSurface, data: FormDat
       resourceId: id,
       after: { revision: item.revision, employeePartStarted: started },
     });
-    return '/payroll/employee#invite=' + token;
+    // Auch von der Kanzlei-Domain aus auf die Portal-Domain: Die Kanzleioberfläche kann
+    // nur im Kanzleinetz erreichbar sein (docs/operations/subdomain-trennung.md).
+    return `${portalBaseUrl}/payroll/employee#invite=${token}`;
   });
 }
 /** Begonnener Upload, der noch keine Datei bindet; Prüfexporte zählen nicht dazu. */
@@ -347,6 +351,7 @@ export async function confirmPayrollNumbers(data: FormData) {
       },
     });
     await capturePayrollRevision(tx, item.id);
+    return { revision: String(item.revision + 1) };
   });
 }
 export async function recordImmediateRegistration(data: FormData) {
@@ -389,6 +394,7 @@ export async function recordImmediateRegistration(data: FormData) {
       resourceId: item.id,
       after: { status: input.status, revision: item.revision + 1 },
     });
+    return { revision: String(item.revision + 1) };
   });
 }
 export async function checkDatevGate(data: FormData) {

@@ -42,7 +42,9 @@ export async function GET(req: NextRequest) {
 
   // Nur UUID-förmige Werte behalten: Nicht-UUID-Text ginge sonst in
   // `{ id: { in: ids } }` und würde von der @db.Uuid-Spalte mit P2023 → 500
-  // quittiert (statt schlicht nichts zu matchen).
+  // quittiert (statt schlicht nichts zu matchen). Ohne eigene Obergrenze: Eine
+  // gekürzte Auswahl ergäbe ein unvollständiges ZIP ohne Hinweis. Die Zahl der
+  // Kennungen begrenzt die Adresse, den Umfang ZIP_MAX_ENTRIES.
   const ids = [
     ...new Set(
       (req.nextUrl.searchParams.get('ids') ?? '')
@@ -50,7 +52,7 @@ export async function GET(req: NextRequest) {
         .map((s) => s.trim())
         .filter(isUuid),
     ),
-  ].slice(0, 500);
+  ];
   const folderIds = [
     ...new Set(
       (req.nextUrl.searchParams.get('folders') ?? '')
@@ -58,7 +60,7 @@ export async function GET(req: NextRequest) {
         .map((s) => s.trim())
         .filter(isUuid),
     ),
-  ].slice(0, 200);
+  ];
   if (ids.length === 0 && folderIds.length === 0) {
     return NextResponse.json({ error: 'no_ids' }, { status: 400 });
   }

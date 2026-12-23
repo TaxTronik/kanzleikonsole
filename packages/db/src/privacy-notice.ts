@@ -78,7 +78,10 @@ export interface NoticeRenderInput {
  */
 export function renderPrivacyNotice(input: NoticeRenderInput): string {
   const { kanzleiName, config, providers } = input;
-  const responsible = config.responsibleBody.trim() || kanzleiName;
+  // Ältere mehrzeilige Angaben sind mit CRLF gespeichert. Ohne Angleichung wechselte der
+  // Hash des Hinweises, sobald jemand sie unverändert neu speichert.
+  const multiline = (text: string) => text.replace(/\r\n?/gu, '\n').trim();
+  const responsible = multiline(config.responsibleBody) || kanzleiName;
 
   const providerLines =
     providers.length > 0
@@ -150,7 +153,7 @@ Betroffene haben Rechte auf Auskunft, Berichtigung, Löschung, Einschränkung, D
 
 Kontakt: ${config.privacyContact.trim() || '[Datenschutz-Kontakt der Kanzlei]'}.
 
-Beschwerderecht bei der Aufsichtsbehörde: ${config.supervisoryAuthority.trim() || '[Aufsichtsbehörde]'}.
+Beschwerderecht bei der Aufsichtsbehörde: ${multiline(config.supervisoryAuthority) || '[Aufsichtsbehörde]'}.
 
 ## 11. Automatisierte Entscheidungen
 

@@ -8,6 +8,8 @@
 //   er ab, bleibt die Prüfung VERIFIED und der nächste Lauf holt beides nach;
 //   früher war sie danach EXPIRED und nie wieder Kandidat.
 // - Eine gescheiterte Prüfung hält die übrigen des Tenants nicht auf.
+// - Eine vernichtete Prüfung ist unveränderlich und wird übergangen
+//   (GWG-RETENTION-DESTRUCTION-001).
 //
 // Nur mit ausdrücklichem Opt-in im db-Job (WORKER_DB_TEST=1 oder DB_TESTS=1).
 // Redis (Portal-Widerruf) ist eine Attrappe.
@@ -56,6 +58,7 @@ vi.mock('../../notify', async (importOriginal) => {
 });
 
 import { prisma, prismaOwner } from '@taxtronik/db';
+import { ohneSchutztrigger } from '@taxtronik/db/testing/admin-verbindung';
 import { anwendungAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 import { processors } from './mocks/bullmq';
 import '../gwg-expiry-check';
@@ -168,6 +171,25 @@ describeDb('gwg-expiry-check: Mandatsende und Hinweis der Stufe 3', () => {
         select: { kind: true, resourceId: true, readAt: true },
       }),
     ).toEqual([{ kind: 'GWG_EXPIRY_90D', resourceId: ended.check, readAt: expect.any(Date) }]);
+  });
+
+  it('übergeht eine vernichtete Prüfung, die ihren Status behalten hat', async () => {
+    const { tenant, admin } = await tenantWithAdmin('gwg-vernichtet');
+    const abgelaufen = { validUntil: new Date(Date.now() + 1_500) };
+    const vernichtet = await clientWithCheck(tenant, admin, 'vernichtet', abgelaufen);
+    const laufend = await clientWithCheck(tenant, admin, 'laufend', abgelaufen);
+    await ohneSchutztrigger((tx) =>
+      tx.gwgCheck.update({ where: { id: vernichtet.check }, data: { destroyedAt: new Date() } }),
+    );
+    await waitUntilAfter(abgelaufen.validUntil);
+
+    await expect(run(tenant)).resolves.toMatchObject({ stage3: 1 });
+
+    expect(await statusOf(vernichtet.check)).toBe('VERIFIED');
+    expect(await statusOf(laufend.check)).toBe('EXPIRED');
+    expect(
+      await owner.notification.count({ where: { tenantId: tenant, resourceId: vernichtet.check } }),
+    ).toBe(0);
   });
 
   it('holt Statuswechsel und Hinweis der Stufe 3 gemeinsam nach, wenn der Hinweis scheitert', async () => {

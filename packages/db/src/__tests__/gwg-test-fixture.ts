@@ -10,6 +10,8 @@ type VerifiedLegalEntityFixtureInput = {
   representativeNames?: string[];
   ownershipStructureNotes?: string;
   validUntil?: Date | null;
+  /** Die erste Vertretung ist zugleich wirtschaftlich berechtigt (Doppelrolle). */
+  dualRole?: boolean;
 };
 
 /**
@@ -51,8 +53,17 @@ export async function createVerifiedLegalEntityGwgFixture(
 
     let identifiedRepresentative: { id: string; fullName: string } | null = null;
     for (const [position, fullName] of representativeNames.entries()) {
+      const linkedOwner =
+        input.dualRole && position === 0
+          ? await tx.gwgBeneficialOwner.create({ data: { gwgCheckId: check.id, fullName } })
+          : null;
       const representative = await tx.gwgRepresentative.create({
-        data: { gwgCheckId: check.id, fullName, position },
+        data: {
+          gwgCheckId: check.id,
+          fullName,
+          position,
+          linkedBeneficialOwnerId: linkedOwner?.id ?? null,
+        },
         select: { id: true, fullName: true },
       });
       identifiedRepresentative ??= representative;

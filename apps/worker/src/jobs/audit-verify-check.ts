@@ -14,6 +14,7 @@
 // =============================================================================
 
 import { createWorker } from '../worker-factory';
+import { formatBerlinStamp } from '../date-util';
 import { env } from '../env';
 import { JOB_QUEUES } from '@taxtronik/config/job-queues';
 import { deriveAuditCheckpointMacKey } from '@taxtronik/crypto';
@@ -159,12 +160,13 @@ export function preserveMonotonicId(
   return BigInt(previous) >= BigInt(measured) ? previous : measured;
 }
 
-function auditBreakBody(
+/** Text des Hinweises zu einem Befund (exportiert für Tests). */
+export function auditBreakBody(
   result: Pick<VerificationResult, 'firstBreak' | 'sealBreaks' | 'anchorBreaks' | 'policyBreaks'>,
   monotonicityReason: string | null,
 ): string {
   if (result.firstBreak) {
-    return `Erster Bruch bei Audit-ID ${result.firstBreak.auditId} (${new Date(result.firstBreak.occurredAt).toISOString()})`;
+    return `Erster Bruch bei Audit-ID ${result.firstBreak.auditId} (${formatBerlinStamp(new Date(result.firstBreak.occurredAt))})`;
   }
   return (
     monotonicityReason ??

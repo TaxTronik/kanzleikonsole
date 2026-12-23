@@ -19,17 +19,21 @@ import { TcmsPflichthinweis } from '@/components/tcms/disclaimer';
 import { isoDatumText } from '@/components/tcms/format';
 import { TcmsKopf } from '@/components/tcms/kopf';
 import { TcmsLeer } from '@/components/tcms/leer';
+import { ListPageNav } from '@/components/offset-pagination';
+import { clampListPage, parseListPage, type ListParam } from '@/lib/list-page';
 import type { TcmsNamen } from '@/server/tcms/namen';
 import type { TcmsMandantSeite } from '@/server/tcms/seite';
 import { TcmsText } from '@/components/tcms/text';
+import { faelligeDurchfuehrungen } from './faellige';
 
 type Durchfuehrung = KontextAntwort['durchfuehrungen'][number];
 
-/** Höchstzahl angezeigter Zeilen (ältere über den Filter erreichbar). */
-export const MAX_ZEILEN = 200;
+/** Durchführungen je Seite der Liste. */
+const JE_SEITE = 50;
 
 export const GRUPPEN = [
   { wert: 'offen', label: 'Offen' },
+  { wert: 'faellig', label: 'Fällig in 14 Tagen' },
   { wert: 'gegenzeichnung', label: 'Zur Gegenzeichnung' },
   { wert: 'geplant', label: 'Geplant' },
   { wert: 'abgeschlossen', label: 'Abgeschlossen' },
@@ -59,7 +63,7 @@ export function filterAus(suche: Record<string, string | string[] | undefined>):
   };
 }
 
-function inGruppe(a: AnzeigeStatus, g: Gruppe): boolean {
+function inGruppe(a: AnzeigeStatus, g: Exclude<Gruppe, 'faellig'>): boolean {
   switch (g) {
     case 'offen':
       return istOffen(a);
@@ -76,22 +80,38 @@ function inGruppe(a: AnzeigeStatus, g: Gruppe): boolean {
   }
 }
 
-/** Gefilterte und sortierte Durchführungen (offene nach Fälligkeit, sonst neueste zuerst). */
-export function durchfuehrungenGefiltert(ctx: KontextAntwort, filter: ListenFilter) {
-  const basis = ctx.durchfuehrungen.filter(
-    (d) => (!filter.partei || d.partei === filter.partei) && (!filter.schluessel || d.schluessel),
-  );
-  const anzahl = Object.fromEntries(
-    GRUPPEN.map((g) => [g.wert, basis.filter((d) => inGruppe(d.anzeige, g.wert)).length]),
-  ) as Record<Gruppe, number>;
-  const aufsteigend = filter.gruppe === 'offen' || filter.gruppe === 'gegenzeichnung';
-  const alle = basis
-    .filter((d) => inGruppe(d.anzeige, filter.gruppe))
+const SORTIERUNG: Partial<Record<Gruppe, string>> = {
+  offen: 'nach Fälligkeit',
+  gegenzeichnung: 'nach Fälligkeit',
+  faellig: 'überfällig, nächste 14 Tage, zur Gegenzeichnung',
+};
+
+/** Die Durchführungen einer Gruppe in ihrer Reihenfolge. */
+function gruppeAus(ctx: KontextAntwort, basis: Durchfuehrung[], gruppe: Gruppe): Durchfuehrung[] {
+  if (gruppe === 'faellig') {
+    return faelligeDurchfuehrungen({ stand: ctx.stand, durchfuehrungen: basis });
+  }
+  const aufsteigend = gruppe === 'offen' || gruppe === 'gegenzeichnung';
+  return basis
+    .filter((d) => inGruppe(d.anzeige, gruppe))
     .sort((a, b) => {
       const t = a.faelligAm.localeCompare(b.faelligAm);
       return (aufsteigend ? t : -t) || a.code.localeCompare(b.code, 'de');
     });
-  return { zeilen: alle.slice(0, MAX_ZEILEN), gesamt: alle.length, anzahl };
+}
+
+/** Eine Seite der gefilterten Durchführungen (offene nach Fälligkeit, sonst neueste zuerst). */
+export function durchfuehrungenSeite(ctx: KontextAntwort, filter: ListenFilter, seite: ListParam) {
+  const basis = ctx.durchfuehrungen.filter(
+    (d) => (!filter.partei || d.partei === filter.partei) && (!filter.schluessel || d.schluessel),
+  );
+  const anzahl = Object.fromEntries(
+    GRUPPEN.map((g) => [g.wert, gruppeAus(ctx, basis, g.wert).length]),
+  ) as Record<Gruppe, number>;
+  const alle = gruppeAus(ctx, basis, filter.gruppe);
+  const page = clampListPage(parseListPage(seite), alle.length, JE_SEITE);
+  const rows = alle.slice((page - 1) * JE_SEITE, page * JE_SEITE);
+  return { rows, page, pageSize: JE_SEITE, totalCount: alle.length, anzahl };
 }
 
 export function OhneProgramm({
@@ -122,14 +142,16 @@ export function DurchfuehrungenListe({
   seite,
   ctx,
   filter,
+  auswahl,
   namen,
 }: {
   seite: TcmsMandantSeite;
   ctx: KontextAntwort;
   filter: ListenFilter;
+  auswahl: ReturnType<typeof durchfuehrungenSeite>;
   namen: TcmsNamen;
 }) {
-  const { zeilen, gesamt, anzahl } = durchfuehrungenGefiltert(ctx, filter);
+  const { rows: zeilen, totalCount: gesamt, anzahl } = auswahl;
   const basis = seite.basis;
   const kontrollen = new Map(ctx.kontrollen.map((k) => [k.id, k]));
   const link = (over: Partial<{ status: string; partei: string; schluessel: string }>) => {
@@ -216,9 +238,7 @@ export function DurchfuehrungenListe({
             {gesamt === 1 ? 'Durchführung' : 'Durchführungen'}
           </h3>
           <span className="text-xs text-muted">
-            {filter.gruppe === 'offen' || filter.gruppe === 'gegenzeichnung'
-              ? 'nach Fälligkeit'
-              : 'neueste Fälligkeit zuerst'}
+            {SORTIERUNG[filter.gruppe] ?? 'neueste Fälligkeit zuerst'}
           </span>
         </div>
         {zeilen.length === 0 ? (
@@ -313,11 +333,17 @@ export function DurchfuehrungenListe({
             </table>
           </div>
         )}
-        {gesamt > zeilen.length ? (
-          <div className="card-footer">
-            Angezeigt werden die ersten {zeilen.length} von {gesamt}. Bitte den Filter eingrenzen.
-          </div>
-        ) : null}
+        <ListPageNav
+          list={auswahl}
+          basePath={`${basis}/durchfuehrungen`}
+          query={{
+            status: filter.gruppe === 'offen' ? undefined : filter.gruppe,
+            partei: filter.partei,
+            schluessel: filter.schluessel ? '1' : undefined,
+            stand: ctx.historisch ? ctx.stand : undefined,
+          }}
+          label="Seiten der Durchführungen"
+        />
       </section>
     </>
   );

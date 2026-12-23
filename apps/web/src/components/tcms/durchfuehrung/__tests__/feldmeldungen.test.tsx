@@ -67,6 +67,7 @@ describe('Meldungen der Durchführung nennen das Feld', () => {
         <DurchfuehrungEditor
           {...gemeinsam}
           formId="entwurf"
+          fassung="stand"
           pruefung={d.pruefung.kennzahlen}
           periodeKurz="Sep 2026"
           nachweise={null}

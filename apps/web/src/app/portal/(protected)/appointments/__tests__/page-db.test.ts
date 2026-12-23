@@ -99,7 +99,9 @@ if (!enabled && process.env.CI === 'true') {
     await appointment('INTERNAL', 'Honorarstreit');
     await appointment('PRIVATE', 'Blocker');
 
-    const html = renderToStaticMarkup(await underPortalLayout(PortalAppointmentsPage()));
+    const html = renderToStaticMarkup(
+      await underPortalLayout(PortalAppointmentsPage({ searchParams: Promise.resolve({}) })),
+    );
 
     expect(html).toContain('Jahresgespräch');
     expect(html).toContain('Bearbeiter: Person Beispiel');
@@ -125,7 +127,9 @@ if (!enabled && process.env.CI === 'true') {
       },
     });
 
-    const html = renderToStaticMarkup(await underPortalLayout(PortalAppointmentsPage()));
+    const html = renderToStaticMarkup(
+      await underPortalLayout(PortalAppointmentsPage({ searchParams: Promise.resolve({}) })),
+    );
 
     expect(html).toContain('Beratungswunsch');
     expect(html).toContain('Termin nicht mehr aktuell');

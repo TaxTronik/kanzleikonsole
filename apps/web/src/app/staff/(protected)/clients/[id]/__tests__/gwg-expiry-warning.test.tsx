@@ -1,4 +1,4 @@
-// Fachkatalog: GWG-REVERIFICATION-VALIDITY-001
+// Fachkatalog: GWG-REVERIFICATION-VALIDITY-001, GWG-RETENTION-DESTRUCTION-001
 // =============================================================================
 // GwG-Status im Mandanten-Cockpit (K-01-Folgearbeit): Der Hinweis „läuft bald
 // aus“ rechnet über gwgCheckDaysLeft aus @taxtronik/gwg — dieselbe Funktion,
@@ -12,6 +12,7 @@
 // während der Worker bereits Stufe 2 meldet. Jetzt warnen beide.
 // =============================================================================
 
+import type { GwgCheck } from '@prisma/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { gwgCheckDaysLeft, gwgExpiryStageForDaysLeft } from '@taxtronik/gwg/expiry';
@@ -82,7 +83,7 @@ const CALENDAR_CASES: Array<[string, Date, Date]> = [
   ],
 ];
 
-function render(validUntil: Date | null, now: Date): string {
+function render(validUntil: Date | null, now: Date, check: Partial<GwgCheck> = {}): string {
   return renderToStaticMarkup(
     <GwgStatusCockpitCard
       clientId="client-1"
@@ -93,6 +94,7 @@ function render(validUntil: Date | null, now: Date): string {
           status: 'VERIFIED',
           riskLevel: 'LOW',
           validUntil,
+          ...check,
         } as never
       }
     />,
@@ -145,4 +147,17 @@ describe('GwG-Status im Cockpit: Ablaufhinweis über gwgCheckDaysLeft (K-01)', (
     expect(render(at(now, 30 * DAY + 1), now)).toContain('Gültig bis');
     expect(render(null, now)).not.toContain('Gültig bis');
   });
+
+  it.each(['DRAFT', 'IN_REVIEW', 'VERIFIED', 'REJECTED', 'EXPIRED'] as const)(
+    'nennt eine vernichtete Prüfung (%s) weder offen noch gültig und warnt nicht',
+    (status) => {
+      const now = NOWS['Werktag 10:00 Berlin (Sommerzeit)']!;
+      const karte = render(at(now, -DAY), now, { status, destroyedAt: at(now, -DAY) });
+      expect(karte).toContain('Vernichtet');
+      expect(karte).toContain('Es liegt keine gültige Prüfung vor.');
+      expect(karte).not.toMatch(
+        /Verifiziert|In Prüfung|Entwurf|Abgelehnt|Abgelaufen|Risiko|Gültig bis|läuft bald aus/,
+      );
+    },
+  );
 });

@@ -11,6 +11,7 @@
 
 import type { TxClient } from '@taxtronik/db';
 import {
+  assertGwgCheckNotDestroyed as assertGwgCheckNotDestroyedRule,
   assertGwgEditable as assertGwgEditableRule,
   claimCheckMutation as claimCheckMutationRule,
   GwgCheckRuleError,
@@ -20,14 +21,26 @@ import { ActionError } from '@/server/actions/action-error';
 
 export type { EditableGwgStatus };
 
-/** Fachliche Ablehnung des Pakets → ActionError (Meldung unverändert); alles andere unverändert. */
+/**
+ * Fachliche Ablehnung des Pakets → ActionError (Meldung unverändert); alles andere
+ * unverändert. Jede dieser Ablehnungen heißt, dass die Prüfung nicht mehr so besteht,
+ * wie die Seite sie zeigt: `CONFLICT` lässt sie den aktuellen Stand laden.
+ */
 export function gwgCheckActionError(error: unknown): unknown {
-  return error instanceof GwgCheckRuleError ? new ActionError(error.message) : error;
+  return error instanceof GwgCheckRuleError ? new ActionError(error.message, 'CONFLICT') : error;
 }
 
 export function assertGwgEditable(status: string): asserts status is EditableGwgStatus {
   try {
     assertGwgEditableRule(status);
+  } catch (error) {
+    throw gwgCheckActionError(error);
+  }
+}
+
+export function assertGwgCheckNotDestroyed(check: { destroyedAt: Date | null }): void {
+  try {
+    assertGwgCheckNotDestroyedRule(check);
   } catch (error) {
     throw gwgCheckActionError(error);
   }

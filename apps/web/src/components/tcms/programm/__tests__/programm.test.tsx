@@ -8,11 +8,13 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { BausteinSatzDaten, BausteinSatzSnapshotDaten } from '@taxtronik/tcms-contract';
+import { leeresProfil } from '@taxtronik/tcms-domain';
 import { BausteinBlock, BeschreibungFassung, type BausteinQuelle } from '../beschreibung';
 import { TcmsAktionsDialog, type TcmsAktionsErgebnis } from '../dialog';
 import { codeText } from '../freigaben';
 import { TcmsKnopfAktion } from '../knopf';
 import { ansprechpersonen, kontaktPersonen, rollenText, type KontaktRolle } from '../kontakte';
+import { ProfilAnzeige } from '../profil-anzeige';
 
 const A = 'b1000000-0000-4000-8000-000000000001';
 const J = 'b1000000-0000-4000-8000-000000000011';
@@ -307,6 +309,15 @@ describe('BeschreibungFassung (Kanzlei und Portal, Integration Stufe 3)', () => 
     expect(container.textContent).not.toContain('Stand');
     // Kanzlei-Gesamtansicht: Lückenhinweis für Abschnitte ohne Freitext.
     expect(screen.getAllByText(/Lücke in diesem Abschnitt/).length).toBe(8);
+  });
+});
+
+describe('ProfilAnzeige', () => {
+  it('zeigt den B2B-Anteil mit Dezimalkomma', () => {
+    const profil = leeresProfil();
+    profil.p3.b2bAnteilProzent = 37.5;
+    render(<ProfilAnzeige profil={profil} />);
+    expect(screen.getByText('B2B-Anteil').parentElement!.textContent).toBe('B2B-Anteil37,5 %');
   });
 });
 

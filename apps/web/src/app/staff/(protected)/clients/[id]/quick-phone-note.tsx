@@ -89,7 +89,10 @@ export function QuickPhoneNote({
               Neu
             </button>
           )}
-          <Link href="/staff/phone-notes" className="text-xs text-brand-700 hover:underline">
+          <Link
+            href={`/staff/phone-notes?clientId=${clientId}`}
+            className="text-xs text-brand-700 hover:underline"
+          >
             Alle →
           </Link>
         </div>

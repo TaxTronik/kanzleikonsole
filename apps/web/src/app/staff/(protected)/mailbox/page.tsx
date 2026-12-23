@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { ChevronDown, Download, FileText, Inbox, Mail, Paperclip, Plus } from 'lucide-react';
-import { withTenantContext } from '@taxtronik/db';
+import { withTenantContext, type TxClient } from '@taxtronik/db';
 import { staffActionGuard } from '@/server/actions/staff-action';
 import { requireStaffPage } from '@/server/auth/staff-page';
 import { requireModulePage } from '@/server/settings/module-page';
@@ -13,16 +13,28 @@ import {
   setMailboxEnabled,
 } from './actions';
 import { ActionForm } from '@/components/action-form';
+import { OffsetPagination } from '@/components/offset-pagination';
+import { clampListPage, parseListPage } from '@/lib/list-page';
 import { suggestInboundClientsTx } from '@/server/mailbox/suggestions';
 import { loadMailboxDocumentTypesTx } from '@/server/mailbox/document-types';
 import { loadClientPickerOptionsTx } from '@/server/clients/picker';
 import { ClientCombobox } from '@/components/ui/client-combobox';
 import type { ClientPickerFilter } from '@/lib/client-picker';
-import { fmtDateTimeMedium } from '@/lib/fmt';
+import {
+  domainLabel,
+  INBOUND_ATTACHMENT_STATUS_LABELS,
+  INBOUND_MESSAGE_STATUS_LABELS,
+} from '@/lib/domain-labels';
+import { fmtBytes, fmtDateTimeMedium } from '@/lib/fmt';
 
 // Ablage nur in zugängliche, aktive, nicht beendete und nicht anonymisierte
 // Mandate — dieselbe Schranke wie importAttachment.
 const MAILBOX_CLIENT_FILTERS: ClientPickerFilter[] = ['active', 'notEnded', 'notAnonymized'];
+
+const PAGE_SIZE = 50;
+
+/** Geprüfte Anhänge, die noch einem Mandanten zugeordnet werden müssen. */
+const OPEN_ATTACHMENT_STATUS = ['CLEAN', 'IMPORTING'];
 
 // Zod-Feldname → Element-ID für die verlinkte Fehlerzusammenfassung.
 const MAILBOX_FIELD_IDS: Record<string, string> = {
@@ -54,6 +66,42 @@ function bodyHint(message: {
     : null;
 }
 
+function FilterLink({
+  href,
+  active,
+  children,
+}: {
+  href: string;
+  active: boolean;
+  children: string;
+}) {
+  return (
+    <Link
+      href={href}
+      aria-current={active ? 'page' : undefined}
+      className={active ? 'badge-brand' : 'badge-gray'}
+    >
+      {children}
+    </Link>
+  );
+}
+
+function NoMessages({ onlyOpen }: { onlyOpen: boolean }) {
+  return (
+    <div className="card px-6 py-12 text-center">
+      <Inbox className="mx-auto mb-3 h-10 w-10 text-disabled" aria-hidden="true" />
+      <p className="text-sm font-medium text-primary">
+        {onlyOpen ? 'Kein Anhang wartet auf eine Zuordnung' : 'Noch keine Nachrichten'}
+      </p>
+      <p className="mt-1 text-sm text-muted">
+        {onlyOpen
+          ? 'Alle geprüften Anhänge sind einem Mandanten zugeordnet.'
+          : 'Abgerufene Nachrichten erscheinen hier zur Prüfung und Zuordnung.'}
+      </p>
+    </div>
+  );
+}
+
 export default async function MailboxPage({
   searchParams,
 }: {
@@ -74,15 +122,27 @@ export default async function MailboxPage({
       </div>
     );
   const query = await searchParams;
-  const data = await withTenantContext(g.ctx, async (tx) => {
+  const onlyOpen = query.anhang === 'offen';
+  const loadData = async (tx: TxClient) => {
+    const all = { mailbox: { tenantId: g.tenantId } };
+    const open = { ...all, attachments: { some: { status: { in: OPEN_ATTACHMENT_STATUS } } } };
+    const totalCount = await tx.inboundMessage.count({ where: all });
+    const openCount = await tx.inboundMessage.count({ where: open });
+    const shownCount = onlyOpen ? openCount : totalCount;
+    const page = clampListPage(parseListPage(query.page), shownCount, PAGE_SIZE);
     const messages = await tx.inboundMessage.findMany({
-      where: { mailbox: { tenantId: g.tenantId } },
+      where: onlyOpen ? open : all,
       include: { attachments: true, mailbox: { select: { name: true } } },
-      orderBy: { receivedAt: 'desc' },
-      take: 100,
+      orderBy: [{ receivedAt: 'desc' }, { id: 'asc' }],
+      skip: (page - 1) * PAGE_SIZE,
+      take: PAGE_SIZE,
     });
     const accessWhere = await accessibleClientsWhereFor(tx, g.session);
     return {
+      totalCount,
+      openCount,
+      shownCount,
+      page,
       accounts: await tx.inboundMailbox.findMany({
         where: { tenantId: g.tenantId },
         select: {
@@ -112,7 +172,9 @@ export default async function MailboxPage({
       ),
       types: await loadMailboxDocumentTypesTx(tx, g.tenantId),
     };
-  });
+  };
+  // Zahlen und Seite aus demselben Datenstand, auch während eines Abrufs.
+  const data = await withTenantContext(g.ctx, loadData, { isolationLevel: 'RepeatableRead' });
   return (
     <div className="space-y-6 p-6 sm:p-8">
       <header>
@@ -234,17 +296,16 @@ export default async function MailboxPage({
           <h2 id="mailbox-messages-heading" className="text-base font-semibold text-primary">
             Nachrichten
           </h2>
-          <span className="text-xs text-muted">Letzte 100 Nachrichten</span>
+          <nav className="flex flex-wrap gap-2" aria-label="Nachrichten filtern">
+            <FilterLink href="/staff/mailbox" active={!onlyOpen}>
+              {`Alle (${data.totalCount})`}
+            </FilterLink>
+            <FilterLink href="/staff/mailbox?anhang=offen" active={onlyOpen}>
+              {`Anhang noch nicht zugeordnet (${data.openCount})`}
+            </FilterLink>
+          </nav>
         </div>
-        {data.messages.length === 0 && (
-          <div className="card px-6 py-12 text-center">
-            <Inbox className="mx-auto mb-3 h-10 w-10 text-disabled" aria-hidden="true" />
-            <p className="text-sm font-medium text-primary">Noch keine Nachrichten</p>
-            <p className="mt-1 text-sm text-muted">
-              Abgerufene Nachrichten erscheinen hier zur Prüfung und Zuordnung.
-            </p>
-          </div>
-        )}
+        {data.messages.length === 0 && <NoMessages onlyOpen={onlyOpen} />}
         {data.messages.map((m) => (
           <details key={m.id} className="card group/message min-w-0 overflow-hidden">
             <summary className="flex cursor-pointer list-none items-start gap-3 p-5 sm:p-6 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus [&::-webkit-details-marker]:hidden">
@@ -255,7 +316,9 @@ export default async function MailboxPage({
                 </span>
                 <span className="mt-1 block text-xs text-muted break-words">{m.mailbox.name}</span>
               </span>
-              <span className="badge-gray shrink-0">{m.status}</span>
+              <span className="badge-gray shrink-0">
+                {domainLabel(INBOUND_MESSAGE_STATUS_LABELS, m.status)}
+              </span>
               <ChevronDown
                 className="mt-0.5 h-4 w-4 shrink-0 text-muted transition-transform group-open/message:rotate-180"
                 aria-hidden="true"
@@ -284,7 +347,8 @@ export default async function MailboxPage({
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-medium text-primary break-words">{a.filename}</p>
                       <p className="mt-1 text-xs text-muted">
-                        {a.sizeBytes} Bytes · {a.status}
+                        {fmtBytes(a.sizeBytes)} ·{' '}
+                        {domainLabel(INBOUND_ATTACHMENT_STATUS_LABELS, a.status)}
                       </p>
                     </div>
                   </div>
@@ -307,7 +371,7 @@ export default async function MailboxPage({
                       </Link>
                     )}
                   </div>
-                  {a.status !== 'IMPORTED' && ['CLEAN', 'IMPORTING'].includes(a.status) && (
+                  {OPEN_ATTACHMENT_STATUS.includes(a.status) && (
                     <ActionForm
                       action={importAttachment}
                       className="space-y-4 border-t border-default pt-4"
@@ -358,6 +422,17 @@ export default async function MailboxPage({
             </div>
           </details>
         ))}
+        {data.shownCount > PAGE_SIZE && (
+          <div className="card">
+            <OffsetPagination
+              basePath="/staff/mailbox"
+              baseQs={new URLSearchParams(onlyOpen ? { anhang: 'offen' } : {})}
+              page={data.page}
+              pageSize={PAGE_SIZE}
+              totalCount={data.shownCount}
+            />
+          </div>
+        )}
       </section>
       {isStaffAdmin(g.session) && (
         <details className="card group/account overflow-hidden">

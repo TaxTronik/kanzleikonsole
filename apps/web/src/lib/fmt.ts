@@ -12,7 +12,7 @@
 // (Module-Load = einmal). Wiederholte `.format(date)`-Aufrufe sind günstig.
 // =============================================================================
 
-import { berlinTodayUtcMidnight } from '@taxtronik/tax';
+import { berlinTodayUtcMidnight, roundHalfUp } from '@taxtronik/tax';
 
 export { berlinTodayUtcMidnight };
 
@@ -33,9 +33,7 @@ const TIME_ZONE = 'Europe/Berlin';
 export function round2(n: number): number {
   if (!Number.isFinite(n)) return n;
   const sign = n < 0 ? -1 : 1;
-  const cents = Math.abs(n) * 100;
-  const rounded = Math.round(cents + Math.max(1, cents) * 8 * Number.EPSILON);
-  return (sign * rounded) / 100;
+  return (sign * roundHalfUp(Math.abs(n) * 100)) / 100;
 }
 
 const eurFormatter = new Intl.NumberFormat(LOCALE, {

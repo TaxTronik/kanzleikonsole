@@ -60,6 +60,7 @@ vi.mock('@/components/ui/client-combobox', () => ({
 import { StammdatenForm } from '@/app/portal/(protected)/stammdaten/form';
 import { NoticeStatusSelect } from '@/app/staff/(protected)/clients/[id]/notices/status-select';
 import { RiskAssessmentForm } from '@/app/staff/(protected)/clients/[id]/gwg/risk-assessment-form';
+import { GwgShownClientKind } from '@/app/staff/(protected)/clients/[id]/gwg/shown-check';
 import { SubsumtionCompose } from '@/app/staff/(protected)/clients/[id]/subsumtion/subsumtion-compose';
 import { NotesEditor } from '@/app/staff/(protected)/dashboard/notes-editor';
 import { FormEditor } from '@/app/staff/(protected)/forms/[id]/editor';
@@ -273,24 +274,26 @@ const FAELLE: Fall[] = [
   {
     name: 'GwG-Risikobewertung',
     formular: (
-      <RiskAssessmentForm
-        checkId="check-1"
-        clientId="client-1"
-        factors={[
-          {
-            key: 'branche',
-            label: 'Branche',
-            options: [
-              { value: 0, label: 'Unauffällig' },
-              { value: 2, label: 'Bargeldintensiv' },
-            ],
-          },
-        ]}
-        currentAnswers={{}}
-        currentScore={null}
-        currentLevel={null}
-        currentRevision="rev-1"
-      />
+      <GwgShownClientKind kind="JURPERS">
+        <RiskAssessmentForm
+          checkId="check-1"
+          clientId="client-1"
+          factors={[
+            {
+              key: 'branche',
+              label: 'Branche',
+              options: [
+                { value: 0, label: 'Unauffällig' },
+                { value: 2, label: 'Bargeldintensiv' },
+              ],
+            },
+          ]}
+          currentAnswers={{}}
+          currentScore={null}
+          currentLevel={null}
+          currentRevision="rev-1"
+        />
+      </GwgShownClientKind>
     ),
     eingabe: () => feld('Branche'),
     wert: '2',

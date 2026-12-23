@@ -1,0 +1,1 @@
+CREATE TRIGGER client_natural_person_anchor AFTER UPDATE OF kind ON public.client FOR EACH ROW WHEN (((new.kind = 'NATPERS'::public.client_kind) AND (old.kind IS DISTINCT FROM new.kind))) EXECUTE FUNCTION app.ensure_gwg_natural_person_anchor();

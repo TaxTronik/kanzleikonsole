@@ -1,11 +1,12 @@
 # Behebung der Befunde vom 21. Dezember 2026
 
-Stand: 22. Dezember 2026, auf Basis von `743580e6`. Je Befund aus dem
+Stand: 23. Dezember 2026, auf Basis von `743580e6`. Je Befund aus dem
 [Bericht](../2026-12-21-vollpruefung.md) stehen hier Ursache, Änderung, ausgeführte Tests und
-verbliebene Reste. Jede Behebung hat eine zweite, unabhängige Prüfung mit Gegenproben (Behebung
-ausgebaut, Test rot) durchlaufen; was sie nachgebessert hat, ist eingearbeitet. „Vorher“ meint den
-Stand vor der jeweiligen Behebung. Festlegungen zu offenen Fragen sind vorläufig und von niemandem
-fachlich freigegeben.
+verbliebene Reste. Jede Behebung hat eine zweite, unabhängige Prüfung durchlaufen; wo sie mehr als
+eine Bestätigung ergab, steht es unter „Gegenprüfung“. „Vorher“ meint den Stand vor der jeweiligen
+Behebung, meist durch Ausbauen der Behebung in einer Kopie nachgestellt; „nicht gemessen“ heißt,
+dass dieser Lauf fehlt. `%s` und `%i` stehen in Testnamen für den eingesetzten Fall. Festlegungen zu
+offenen Fragen sind vorläufig und von niemandem fachlich freigegeben.
 
 ## Befunde des Berichts
 
@@ -22,8 +23,8 @@ mehr, das Kalenderabo auch nicht. Das Kanzleiformular nennt, was der Mandant sie
 
 **Nachweis:**
 
-- apps/web/src/app/portal/(protected)/appointments/**tests**/page.test.tsx und
-  apps/web/src/app/api/portal/ical/[token]/**tests**/route.test.ts: jede Terminart und Notiz auf
+- `apps/web/src/app/portal/(protected)/appointments/__tests__/page.test.tsx` und
+  `apps/web/src/app/api/portal/ical/[token]/__tests__/route.test.ts`: jede Terminart und Notiz auf
   Seite und im Kalenderabo. Vorher rot: 11 Fälle, u. a. „not to contain 'Honorarrückstand'“; nachher
   grün: 101 im selben Lauf.
 - `apps/web/src/app/portal/(protected)/appointments/__tests__/page-db.test.ts`: Portalseite gegen
@@ -66,12 +67,12 @@ einmalig, weil ihr Aussteller nicht gespeichert war.
   nur aus, solange nichts gespeichert ist. Vorher rot: expected „Der Vorgang konnte nicht
   gespeichert …“ to contain „stellt jetzt nur noch“ (Trigger schon aktiv, Fachmeldung und Audit
   fehlten); nachher grün.
-- `apps/web/src/server/payroll/__tests__/payroll-flow-db.test.tsx`: bleibt nach der Rückgabe der
-  Kanzlei vorbehalten; das Portal bietet ihn nicht mehr an. Vorher rot: gleiche Meldung; nachher
-  grün.
+- `apps/web/src/server/payroll/__tests__/payroll-flow-db.test.tsx`: bleibt nach der Rückgabe
+  der Kanzlei vorbehalten; das Portal bietet ihn nicht mehr an. Vorher rot: gleiche
+  Meldung; nachher grün.
 - `apps/web/src/app/portal/(protected)/payroll/__tests__/page-forms.test.tsx`: bietet den
-  Arbeitnehmerlink nur vor der ersten Speicherung der Person an. Vorher Gegenprobe ohne Bedingung
-  rot: expected <button> to be null; nachher grün.
+  Arbeitnehmerlink nur vor der ersten Speicherung der Person an. Vorher Gegenprobe ohne
+  Bedingung rot: expected <button> to be null; nachher grün.
 - Bedienprobe Chromium gegen eigenen Stack (Next, PostgreSQL, SeaweedFS, ClamAV, Redis, MailHog):
   Arbeitgeberportal bietet nach der ersten Speicherung keinen Link mehr an, auch nicht nach der
   Rückgabe. Vorher Gegenprobe mit altem Code und altem Schema in eigener Kopie: rot
@@ -79,8 +80,8 @@ einmalig, weil ihr Aussteller nicht gespeichert war.
 
 Regeln: `PAYROLL-INTAKE-001`.
 
-**Festlegung:** Wie festgelegt: ab gespeicherten Angaben oder Anlagen nur noch die Kanzlei,
-zusätzlich Datenbankschutz und Audit.
+**Festlegung:** Ab gespeicherten Angaben oder Anlagen nur noch die Kanzlei, zusätzlich
+Datenbankschutz und Audit.
 
 **Rest:** Links, die vor dem Update schon eingelöst wurden, gelten bis zum Ende ihrer Sitzung weiter
 (höchstens acht Stunden). Offene Links zu Vorgängen mit gespeicherten Angaben widerruft die
@@ -94,9 +95,18 @@ Behoben, in der Gegenprüfung nachgebessert.
 kennen dort keine Anmeldung und umgehen S3-Zugangsdaten und Object-Lock; Master und Filer waren auch
 am Host gebunden. Der SSRF-Schutz von n8n war aus.
 
-**Änderung:** Trennung hält. Nachgebessert: start_apps verbindet app und worker nach einem Rollback
-auf einen Stand vor der Trennung mit taxtronik-dienste; Kommentar zum S3-Gateway nennt auch Port
-18333; Update-Anleitung beschreibt Rollback und eric-bridge richtig.
+**Änderung:** n8n, ClamAV, risk-layer, eric-bridge und Reverse-Proxy stehen in eigenen Netzen
+(taxtronik-n8n, taxtronik-dienste, taxtronik-proxy); im Datennetz bleiben nur eigene Dienste.
+SeaweedFS bindet alles außer dem S3-Gateway an 127.0.0.1 im Container und setzt flüchtige
+JWT-Schlüssel für Volume-Server und Filer. Host-Ports 9333 und 8888 entfallen, Redis hat nur noch im
+Dev-Stack einen Host-Port. N8N_SSRF_PROTECTION_ENABLED ist an; frei sind app, STAFF_COOKIE_DOMAIN
+und SMTP_HOST, weitere Ziele über N8N_SSRF_ALLOWED_*. deploy/update hängt laufende Schreiber vorab
+an das neue ClamAV-Netz, doctor meldet fremde Container im Datennetz. ADR 0005, Architektur,
+Threat-Model, GoBD-Text, DR- und Day-2-Doku berichtigt.
+
+**Gegenprüfung:** Trennung hält. Nachgebessert: start_apps verbindet app und worker nach einem
+Rollback auf einen Stand vor der Trennung mit taxtronik-dienste; Kommentar zum S3-Gateway nennt auch
+Port 18333; Update-Anleitung beschreibt Rollback und eric-bridge richtig.
 
 **Nachweis:**
 
@@ -105,10 +115,10 @@ auf einen Stand vor der Trennung mit taxtronik-dienste; Kommentar zum S3-Gateway
   weg; nachher neue Compose-Dateien: beides blockiert, Altobjekt lesbar, S3-Löschen AccessDenied.
 - Eigener Stapel: alte app/worker mit --no-deps auf neuer Infrastruktur, echte Funktion aus
   deploy.sh. Vorher clamav EAI_AGAIN; nachher clamav erreichbar, zweiter Aufruf ohne Fehler.
-- `scripts/tests/ops-lib.test.sh`: application containers of an older release reach ClamAV after a
-  rollback. Vorher rot; nachher grün.
-- `scripts/tests/netztrennung-compose.test.mjs`: ganze Datei, Linux mit CI=true. Vorher ; nachher
-  grün.
+- `scripts/tests/ops-lib.test.sh`: application containers of an older release reach ClamAV
+  after a rollback. Vorher rot; nachher grün.
+- `scripts/tests/netztrennung-compose.test.mjs`: ganze Datei, Linux mit CI=true. Vorher rot: 10 von
+  11 gegen den alten Stand; nachher grün.
 
 **Festlegung:** Das Datennetz bleibt default (Docker-Name taxtronik), ausgezogen sind die
 Fremddienste: backup.sh, fibu.sh und die DR-Anleitung hängen Hilfscontainer mit --network taxtronik
@@ -132,18 +142,18 @@ Vorgangs ab. Den gesehenen Stand prüft der Server weiter über die Revision.
 
 **Nachweis:**
 
-- `apps/web/src/app/staff/(protected)/payroll/__tests__/page-switch.test.tsx`: zeigt und sendet nach
-  dem Wechsel nur Angaben des gewählten Vorgangs. Vorher rot: expected ['Nur für Person
+- `apps/web/src/app/staff/(protected)/payroll/__tests__/page-switch.test.tsx`: zeigt und sendet
+  nach dem Wechsel nur Angaben des gewählten Vorgangs. Vorher rot: expected ['Nur für Person
   A','MINIJOB'] to deeply equal ['Empfang','MINIJOB']; nachher grün.
 - `apps/web/src/server/payroll/__tests__/payroll-flow-db.test.tsx`: nimmt im Gastzugang keine
-  Angaben für einen anderen Vorgang an. Vorher rot: expected { ok: true } to match object { ok:
-  false }; nachher grün.
+  Angaben für einen anderen Vorgang an. Vorher rot: expected { ok: true } to match object {
+  ok: false }; nachher grün.
 - `apps/web/src/app/payroll/employee/__tests__/page-switch.test.tsx`: übernimmt nach einem
-  Vorgangswechsel keine Angaben des vorherigen. Vorher Gegenprobe ohne key rot: expected ['Nur in
-  Vorgang A','STATUTORY'] to deeply equal ['Max','STATUTORY']; nachher grün.
-- `apps/web/src/server/payroll/__tests__/capability.test.ts`: nimmt nur Formulare des Vorgangs an,
-  zu dem die Sitzung gehört. Vorher neu, zusammen mit der Verlagerung der Prüfung in den Guard; der
-  rote Nachweis ist der Fall in payroll-flow-db; nachher grün.
+  Vorgangswechsel keine Angaben des vorherigen. Vorher Gegenprobe ohne key rot: expected ['Nur
+  in Vorgang A','STATUTORY'] to deeply equal ['Max','STATUTORY']; nachher grün.
+- `apps/web/src/server/payroll/__tests__/capability.test.ts`: nimmt nur Formulare des Vorgangs
+  an, zu dem die Sitzung gehört. Vorher neu, zusammen mit der Verlagerung der Prüfung in den
+  Guard; der rote Nachweis ist der Fall in payroll-flow-db; nachher grün.
 - Bedienprobe Chromium gegen eigenen Stack (Next, PostgreSQL, SeaweedFS, ClamAV, Redis, MailHog):
   Angaben für Person A eingetragen, zu Person B gewechselt und gespeichert: A unverändert, B nur mit
   eigenen Angaben. Vorher Gegenprobe mit altem Code und altem Schema in eigener Kopie: rot
@@ -151,8 +161,7 @@ Vorgangs ab. Den gesehenen Stand prüft der Server weiter über die Revision.
 
 Regeln: `PAYROLL-INTAKE-001`.
 
-**Festlegung:** Zusatzvorgabe umgesetzt: Formulare hängen an der Person, der Server prüft den
-gesehenen Vorgang und Stand.
+**Festlegung:** Formulare hängen an der Person, der Server prüft den gesehenen Vorgang und Stand.
 
 ### H5
 
@@ -204,8 +213,8 @@ Zugangseinwendung. Der Bescheid wird gespeichert und die Frist wie in der Regel 
 **Nachweis:**
 
 - `apps/web/src/app/staff/(protected)/clients/[id]/notices/__tests__/bekanntgabewege-db.test.tsx`:
-  speichert den Datenabruf beim Absenden des Formulars ohne Zugangsnachweis. Vorher rot: 7 Fälle
-  ohne Korrektur; nachher grün.
+  speichert den Datenabruf beim Absenden des Formulars ohne Zugangsnachweis. Vorher rot: 7
+  Fälle ohne Korrektur; nachher grün.
 - `apps/web/src/app/staff/(protected)/clients/[id]/notices/__tests__/bekanntgabewege-db.test.tsx`:
   speichert Datenabruf nach Altrecht / 2026 mit und mit unbekannter Einwilligung / ab 2027 mit
   erfüllten und unbekannten Voraussetzungen. Vorher rot: 7 Fälle ohne Korrektur; nachher grün.
@@ -318,8 +327,8 @@ Start. Eine leere Datenbank auf einem neuen Server bleibt mit --target-url zulä
   Rollen-/Grant-/REVOKE-Invarianten verletzt; nachher grün.
 - `scripts/ci/restore-altstand.sh`: Schritt 8: Ziel nur mit Schema app oder Funktion. Vorher rot:
   Ziel mit Resten ohne --confirm-overwrite angenommen: CREATE SCHEMA app; nachher grün.
-- `packages/db/src/__tests__/restore-security-altstand.test.ts`: nimmt jeden späteren Stand an, auch
-  ohne die Tabellen folgender Migrationen. Vorher rot: 42P01 für alle Stände von S-01 bis
+- `packages/db/src/__tests__/restore-security-altstand.test.ts`: nimmt jeden späteren Stand an,
+  auch ohne die Tabellen folgender Migrationen. Vorher rot: 42P01 für alle Stände von S-01 bis
   20261216190100; nachher grün.
 - `packages/db/src/__tests__/restore-target.test.ts`: 8 Fälle zu Austausch, Fehler, Resten, offenen
   Sitzungen, Rechten. Vorher nicht rot gesehen: mit dem neuen Modul geschrieben; das alte Verhalten
@@ -334,8 +343,8 @@ Start. Eine leere Datenbank auf einem neuen Server bleibt mit --target-url zulä
   nachher abgewiesen, nichts verändert.
 - `apps/web/src/server/backup/__tests__/restore-integrity.test.ts`: gefüllt: nur --production-target
   ersetzt sie; leer: läuft. Vorher rot; nachher grün.
-- `packages/db/src/__tests__/restore-target.test.ts`: Restore: dieselbe Datenbank erkennen. Vorher
-  Funktion fehlte; nachher grün.
+- `packages/db/src/__tests__/restore-target.test.ts`: Restore: dieselbe Datenbank erkennen.
+  Vorher Funktion fehlte; nachher grün.
 
 Regeln: `ACCESS-TENANT-RLS-001`, `AUDIT-HASH-CHAIN-001`.
 
@@ -355,7 +364,12 @@ Behoben, in der Gegenprüfung nachgebessert.
 Dezimaltrenner und liefert „2.500,00“ als 500, 2,5 oder leer; der Server nahm die fertige Zahl
 ungeprüft an.
 
-**Änderung:** Behebung am Browser und auf dem Server bestätigt. Nachgebessert: Ein leerer
+**Änderung:** Ein Textfeld (Betragsfeld, BetragsfeldZahl) und ein strenger Parser (lib/betrag.ts)
+ersetzen die Zahlenfelder an allen genannten Stellen. Die Server-Actions lesen den eingegebenen Text
+mit derselben Regel (betrag-schema.ts). Mehrdeutiges wird am Feld und auf dem Server mit Feldnamen
+und Format abgewiesen.
+
+**Gegenprüfung:** Behebung am Browser und auf dem Server bestätigt. Nachgebessert: Ein leerer
 Stundensatz wird abgewiesen statt mit 120 Euro zu rechnen. Eigene Mandantenfelder senden nur
 berührte Zahlen, damit ältere Werte mit mehr Nachkommastellen beim Speichern nicht gerundet werden.
 Einreichung, Historie und Cockpit zeigen Zahlen mit Dezimalkomma und allen erlaubten
@@ -365,7 +379,7 @@ Nachkommastellen. Der Gebührenrechner nennt den Rahmen als „16,5–41“.
 
 - `apps/e2e/tests/ui/betragsfelder.spec.ts`: neun Formulare getippt, dazu
   invoice-form-layout.spec.ts; chromium-utc und firefox-berlin. Vorher Gegenprobe in eigener Kopie:
-  Betragsfeld wieder type=number, filler 7, invoices betraege 10, plan-totals 11 Fälle rot; nachher
+  Betragsfeld wieder type=number, filler 7, invoices beträge 10, plan-totals 11 Fälle rot; nachher
   grün: 40 von 40, nach den Nachbesserungen.
 - `apps/web/src/app/staff/(protected)/clients/[id]/billing/__tests__/actions.test.ts`: leer,
   Leerzeichen und null ergeben „Stundensatz: Pflichtfeld.“ (INV-VAT-TOTALS-001). Vorher rot: 3
@@ -422,10 +436,10 @@ erzeugten Text bereinigt Migration 109002.
 Regeln: `STBVV-CALCULATION-001`.
 
 **Rest:** create-draft.test.ts schrieb den alten Vermerk als Bestandsabbild ohne Begründung fest;
-Erwartung auf den neuen Wortlaut geändert. Durchlauf an p_rechnung-pruefung mit den echten Actions:
-Kalkulation speichern, übernehmen, versenden, bezahlen, stornieren, kopieren; PDF-Text und XML
-beider Belege gelesen. Kein Vermerk, keine Kennung, keine interne Begründung; Leistungszeitraum in
-beiden.
+Erwartung auf den neuen Wortlaut geändert. Durchlauf in einer eigenen Datenbank mit den echten
+Actions: Kalkulation speichern, übernehmen, versenden, bezahlen, stornieren, kopieren; PDF-Text und
+XML beider Belege gelesen. Kein Vermerk, keine Kennung, keine interne Begründung; Leistungszeitraum
+in beiden.
 
 ### H12
 
@@ -448,9 +462,6 @@ Beispielrechnungen haben neutrale Betreffe, damit sie einen fehlenden Hinweis ni
   nachher grün.
 
 Regeln: `INV-VAT-TOTALS-001`, `INV-ARCHIVE-EINVOICE-001`.
-
-**Rest:** KoSIT-Validator 1.6.2 (XRechnung-Konfiguration 2026-01-31) und veraPDF 1.30.4 sind jetzt
-gelaufen, siehe gelaufen.
 
 ### H13
 
@@ -482,8 +493,9 @@ Regeln: `POA-SIGNING-CONFIRMATION-001`, `POA-LIFECYCLE-001`, `ACCESS-NOTIFICATIO
 unterschreiben (Link, Code und Versandfassung gelten; Widerruf ist der eigene Schritt). Als
 ungeprüfter Entwurf und Prüffrage in der Regel vermerkt.
 
-**Rest:** POA_SIGNED geht nur an die anlegende Person. Ist sie ausgeschieden oder ohne Zugriff,
-sieht niemand den Hinweis; als Prüffrage in POA-LIFECYCLE-001 vermerkt.
+**Rest:** Ist die anlegende Person ausgeschieden oder ohne Zugriff, geht der Hinweis an einen
+Ersatzempfänger (Migration `20261222114003_poa_signed_recipient_fallback`). Den Kreis der Empfänger
+führt POA-LIFECYCLE-001 als Prüffrage.
 
 ### H14
 
@@ -494,7 +506,12 @@ erlaubt höchstens 24 Stunden ab Transaktionsbeginn, der immer etwas früher lie
 CHECK und Trigger verlangten storage_version_id, die der nicht versionierte Bucket general nie
 liefert.
 
-**Änderung:** Erstbehebung (Frist setzt die Datenbank) bestätigt. Danach scheiterte im Browser
+**Änderung:** createPortalInboxUploadBatchTx gibt keine Frist mehr vor, die Datenbank setzt sie über
+ihren Spaltendefault ab Transaktionsbeginn. INBOX_BATCH_TTL_MS und inboxBatchExpiresAt entfallen;
+der Fall in constants.test.ts, der die anwendungsseitige Frist festschrieb, ist entfernt, weil genau
+diese Frist der Fehler war.
+
+**Gegenprüfung:** Erstbehebung (Frist setzt die Datenbank) bestätigt. Danach scheiterte im Browser
 weiter jede saubere Anlage mit 23514: Die Datenbank verlangte eine Objektversion, der ausgelieferte
 Bucket general ist nicht versioniert. Migration 20261222103003 macht die Version bei Staging-Anlagen
 optional (nie leer), der Speicher-Recovery und die Orphan-Bereinigung kommen mit der Null-Version
@@ -503,20 +520,20 @@ eine Seite mit verlorenem Entwurf lädt neu hoch.
 
 **Nachweis:**
 
-- `apps/e2e/tests/18-portal-inbox.spec.ts`: Anlagen kommen mit neuem Anliegen und Antwort an und
-  lassen sich übernehmen. Vorher Bedienprobe rot: 23514 portal_inbox_attachment_scan_check; nachher
-  grün im Browser gegen eigene Datenbank, SeaweedFS und ClamAV.
-- apps/web/src/server/inbox/**tests**/portal-flow-db.test.ts und accept-attachment-db.test.ts: alle
+- `apps/e2e/tests/18-portal-inbox.spec.ts`: Anlagen kommen mit neuem Anliegen und Antwort an
+  und lassen sich übernehmen. Vorher Bedienprobe rot: 23514 portal_inbox_attachment_scan_check;
+  nachher grün im Browser gegen eigene Datenbank, SeaweedFS und ClamAV.
+- `apps/web/src/server/inbox/__tests__/portal-flow-db.test.ts` und accept-attachment-db.test.ts: alle
   Fälle mit Speicher ohne Objektversion. Vorher 6 rot (23514); nachher grün; portal-flow-db
   zusätzlich 30 Läufe hintereinander grün.
-- `apps/web/src/server/inbox/__tests__/portal-flow-db.test.ts`: ersetzt bei drei offenen Entwürfen
-  den ältesten verlassenen. Vorher rot; nachher grün.
+- `apps/web/src/server/inbox/__tests__/portal-flow-db.test.ts`: ersetzt bei drei offenen
+  Entwürfen den ältesten verlassenen. Vorher rot; nachher grün.
 - `apps/e2e/tests/inbox-composer-state.spec.ts`: Datei und Grund (3 Fälle), erneute Übertragung nach
   verlorenem Entwurf (2 Fälle). Vorher rot; nachher 10/10 grün.
 - `apps/worker/src/jobs/__tests__/storage-orphan-cleanup-db.test.ts`: (8) Null-Version im nicht
   versionierten Bucket. Vorher rot; nachher 8/8 grün.
 - `packages/storage/src/__tests__/object-version.test.ts`: 3 Fälle zur Null-Version. Vorher rot;
-  nachher 113/113 im Paket grün.
+  nachher 113/113 grün.
 
 Regeln: `PORTAL-INBOX-SUBMISSION-001`, `DSGVO-OPERATIONAL-RETENTION-001`.
 
@@ -534,8 +551,12 @@ Behoben, Gegenprüfung ohne Mangel.
 das nur Zeilen, die auch eine UPDATE-Policy zulässt; Portal-Kontakte haben keine, also fand jede
 Antwort „keinen Verlauf“.
 
-**Änderung:** Keine Nachbesserung am Kern. Antwort im bestehenden Verlauf im Browser gesendet und in
-der Kanzlei gelesen.
+**Änderung:** Neue eng begrenzte SECURITY-DEFINER-Funktion app.portal_inbox_lock_contact_thread:
+prüft den aktuellen Kontaktzugriff, sperrt genau eine Zeile des eigenen Mandanten und gibt nur
+wahr/falsch zurück. Keine UPDATE-Policy für Kontakte. Die Signatur von addPortalInboxMessageTx ist
+unverändert.
+
+**Gegenprüfung:** Antwort im bestehenden Verlauf im Browser gesendet und in der Kanzlei gelesen.
 
 **Nachweis:**
 
@@ -584,9 +605,9 @@ irreführender Kommentar zum Verbindungsabbruch ist berichtigt.
 - `apps/web/src/server/audit-access/__tests__/full-verify.test.ts`: geteilter Durchgang, keine
   Wiederverwendung, Neubeginn nach Fehler. Vorher neu mit der Umsetzung, kein eigener roter Lauf;
   nachher grün.
-- `apps/web/src/server/audit-access/__tests__/full-verify.test.ts`: meldet den Fehler auch einem
-  Aufruf, der erst danach weiterprüft. Vorher rot: promise resolved "undefined" instead of
-  rejecting; nachher grün.
+- `apps/web/src/server/audit-access/__tests__/full-verify.test.ts`: meldet den Fehler auch
+  einem Aufruf, der erst danach weiterprüft. Vorher rot: promise resolved "undefined" instead
+  of rejecting; nachher grün.
 
 Regeln: `AUDIT-VERIFY-ALERT-001`, `BACKUP-DRILL-INTEGRITY-001`, `AUDIT-HASH-CHAIN-001`.
 
@@ -617,11 +638,11 @@ Schreibmarke; der Platzhalter zeigt Zeilenumbrüche statt „\n“.
   Einfügen. Vorher rot in der Gegenprobe (Korrektur nur im Speicher zurückgenommen): 12 von 13 mit
   Editor und Anzeige aus HEAD; nachher grün.
 - `apps/web/src/app/staff/(protected)/knowledge/__tests__/article-editor-roundtrip.test.tsx`: fügt
-  im Quelltext an der Schreibmarke ein, auch bei gespeicherten Windows-Zeilenenden. Vorher rot:
-  Einfügung an falscher Stelle, Text abgeschnitten; nachher grün.
-- `apps/web/src/app/staff/(protected)/knowledge/__tests__/article-document.test.ts`: macht aus einem
-  Listentext mit Strich und der Unterliste darunter keine Tabelle. Vorher rot: <ul><li><table>…;
-  nachher grün.
+  im Quelltext an der Schreibmarke ein, auch bei gespeicherten Windows-Zeilenenden. Vorher
+  rot: Einfügung an falscher Stelle, Text abgeschnitten; nachher grün.
+- `apps/web/src/app/staff/(protected)/knowledge/__tests__/article-document.test.ts`: macht aus
+  einem Listentext mit Strich und der Unterliste darunter keine Tabelle. Vorher rot:
+  <ul><li><table>…; nachher grün.
 - `apps/e2e/tests/knowledge-article-editor.spec.ts`: 3 Fälle im Chromium (Tastatur, Tabelle,
   Aufgaben). Vorher nicht gegen den Altstand gelaufen; nachher grün.
 
@@ -652,8 +673,7 @@ erst danach aufgelöst.
 
 Regeln: `ACCESS-CLIENT-MODE-001`.
 
-**Festlegung:** Das Widget bleibt für alle und zeigt nur zugängliche Ereignisse (Festlegung im
-Paket).
+**Festlegung:** Das Widget bleibt für alle und zeigt nur zugängliche Ereignisse.
 
 ### M2
 
@@ -677,28 +697,27 @@ gefunden“. Rechercheaufträge nach außen gibt weiterhin nur die Zuweisung an 
 
 - `apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/vertrauliche-analyse-db.test.tsx`:
   Unbeteiligte, Zugewiesene, nur an der Wiedervorlage Zuständige, volle Stufe, Delegation,
-  Bereinigung. Vorher Gegenprobe in eigener Kopie mit Stand vor dem Paket: 4 von 6 Fällen rot; ohne
-  Policy in eigener DB 2 Fälle rot; nachher grün (eigener Lauf).
+  Bereinigung. Vorher Gegenprobe in eigener Kopie mit dem Stand vor der Behebung: 4 von 6 Fällen
+  rot; ohne Policy in eigener DB 2 Fälle rot; nachher grün.
 - `packages/db/src/__tests__/risk-confidential-documents.test.ts`: verbirgt sie vor allen übrigen
   Kanzleipersonen; lässt sie Unbeteiligte weder ändern noch anlegen. Vorher Policy in eigener DB
-  entfernt: zusammen mit der Titelsuche 4 von 10 Fällen rot; nachher grün (eigener Lauf).
+  entfernt: zusammen mit der Titelsuche 4 von 10 Fällen rot; nachher grün.
 - `packages/db/src/__tests__/document-title-search-candidates.test.ts`: Titelsuche und Policyliste
   mit der neuen Policy. Vorher Policy in eigener DB entfernt: zusammen mit
-  risk-confidential-documents 4 von 10 Fällen rot; nachher grün (eigener Lauf).
+  risk-confidential-documents 4 von 10 Fällen rot; nachher grün.
 - `apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/workspace-views.test.tsx`:
   ohne Aktenregal kein Reiter, alter Link führt zur Subsumtion. Vorher neu ergänzt, kein eigener
-  Rot-Lauf festgehalten; nachher grün (eigener Lauf).
+  Rot-Lauf festgehalten; nachher grün.
 - `apps/web/src/server/risk/__tests__/delegate-notes.test.ts`: vertrauliche Analyse ohne Begriff,
-  Normanker und Zitat. Vorher neu ergänzt, kein eigener Rot-Lauf festgehalten; nachher grün (eigener
-  Lauf).
+  Normanker und Zitat. Vorher neu ergänzt, kein eigener Rot-Lauf festgehalten; nachher grün.
 
 Regeln: RISK-CONFIDENTIAL-ANALYSIS-001 (neu, ungeprüfter Entwurf), `RISK-ARCHIVE-SNAPSHOT-001`,
 `ACCESS-TENANT-RLS-001`.
 
-**Festlegung:** Laut Festlegung. Die allgemeine Dokumentenliste blendet die Dokumente aus, statt sie
-neutral zu benennen, weil auch Inhalt und Download geschützt sein müssen. Zwei Tests schrieben das
-alte Verhalten fest und wurden angepasst: timeline-vertraulich (echter Titel für Zugewiesene) und
-die Policyliste in document-title-search-candidates.
+**Festlegung:** Die allgemeine Dokumentenliste blendet die Dokumente aus, statt sie neutral zu
+benennen, weil auch Inhalt und Download geschützt sein müssen. Zwei Tests schrieben das alte
+Verhalten fest und wurden angepasst: timeline-vertraulich (echter Titel für Zugewiesene) und die
+Policyliste in document-title-search-candidates.
 
 **Rest:** Das Ausgangsdokument, aus dem der Sachverhalt übernommen wurde, bleibt in der
 Mandantenakte sichtbar. Die Benachrichtigung an die zugewiesene Person nennt den Begriff ihrer
@@ -720,11 +739,11 @@ sie nennt jetzt nur „gesetzt“.
 **Nachweis:**
 
 - `apps/web/src/app/staff/(protected)/admin/settings/__tests__/smtp-passwort-db.test.ts`: gibt der
-  Seite nur den Zustand des Passworts mit, nie den Wert. Vorher rot: Seitendaten enthielten das
-  Klartextpasswort; nachher grün.
+  Seite nur den Zustand des Passworts mit, nie den Wert. Vorher rot: Seitendaten
+  enthielten das Klartextpasswort; nachher grün.
 - `apps/web/src/app/staff/(protected)/admin/settings/integrations/__tests__/page-signal-embedding.test.tsx`:
-  zeigt von AUTH_SECRET nur, dass es gesetzt ist. Vorher rot: „Synt…9Z“ statt „gesetzt“ (gegen die
-  alte Seite); nachher grün.
+  zeigt von AUTH_SECRET nur, dass es gesetzt ist. Vorher rot: „Synt…9Z“ statt „gesetzt“
+  (gegen die alte Seite); nachher grün.
 - `apps/web/src/app/staff/(protected)/admin/settings/__tests__/smtp-passwort-db.test.ts`: gibt der
   Seite nur den Zustand des Passworts mit, nie den Wert; mit Code vom Basisstand (Containerkopie).
   Vorher rot; nachher grün.
@@ -762,8 +781,8 @@ Namens der Instanz (E21).
   öffnen, speichern und löschen; beide Schalter aus. Vorher rot in der Gegenprobe (Behebung in
   eigener Kopie zurückgenommen): Schalter 6, Kanzleiplan 6 Fälle; nachher Kanzleiplan nur zur
   Ansicht; Speichern und Löschen abgewiesen; Seiten leiten bei ausgeschalteter Auswertung um.
-- bwa/plan/**tests**/page.test.tsx, bwa/plan/**tests**/actions.test.ts,
-  server/bwa/**tests**/plans.test.ts: Texte nennen die Instanz statt „Kanzlei“. Vorher rot: 5 Fälle;
+- `bwa/plan/__tests__/page.test.tsx`, `bwa/plan/__tests__/actions.test.ts`,
+  `server/bwa/__tests__/plans.test.ts`: Texte nennen die Instanz statt „Kanzlei“. Vorher rot: 5 Fälle;
   nachher grün: 29.
 
 Regeln: `BWA-PROJECTION-001`.
@@ -785,8 +804,8 @@ Tagesbetrieb nennen Betreibern mit kopierter Vorlage die nötige Änderung.
 
 - `scripts/tests/nginx-template.test.mjs`: location /api/ mit echtem nginx und Echo-Backend. Vorher
   rot: Host taxtronik_app, 203.0.113.99 und angreifer.example durchgereicht; nachher grün.
-- `scripts/tests/nginx-template.test.mjs`: Cache-Control der App kommt genau einmal an. Vorher rot:
-  doppelt; nachher grün.
+- `scripts/tests/nginx-template.test.mjs`: Cache-Control der App kommt genau einmal an.
+  Vorher rot: doppelt; nachher grün.
 - `scripts/tests/nginx-template.test.mjs`: echter nginx mit Vorlage der Basis (Gegenprobe). Vorher 3
   von 10 rot, darunter location /api/; nachher 10 von 10 grün.
 
@@ -799,15 +818,17 @@ Behoben, Gegenprüfung ohne Mangel.
 **Ursache:** Das Muster verlangte uses: am Zeilenanfang und übersah die Listenform; eine leere
 Trefferliste galt als Erfolg.
 
-**Änderung:** Keine weitere Änderung.
+**Änderung:** Gemeinsame Extraktion in scripts/workflow-werte.awk für beide Pin-Guards; sie nennen
+die Anzahl und brechen ohne Workflow oder Fund ab.
 
 **Nachweis:**
 
 - Kopie der Workflows mit `- uses: actions/checkout@v4` und `- uses: fremd/action@main`:
   check-ci-actions-pinned.sh. Vorher alter Guard: OK, rc=0; nachher neuer Guard: nennt beide Zeilen,
   rc=1.
-- `scripts/tests/check-ci-pins.test.mjs`: alle Schreibweisen, Abgleich mit dem YAML-Parser. Vorher ;
-  nachher grün; 75 Actions, 7 Images.
+- `scripts/tests/check-ci-pins.test.mjs`: alle Schreibweisen, Abgleich mit dem YAML-Parser. Vorher
+  rot: 19 von 19 damaligen Fällen; "- uses: fremd/action@v4" ergab OK mit rc=0; der Fall "eigene
+  Zeile" war nur wegen der neuen Anzahlmeldung rot; nachher grün; 75 Actions, 7 Images.
 
 **Festlegung:** Der Guard läuft samt Gegenproben als pnpm guard:selbsttest im Quality-Job.
 
@@ -835,16 +856,16 @@ Laufzeit.
 **Nachweis:**
 
 - `apps/web/src/server/risk/__tests__/anonymize.test.ts`: gängige Schreibweisen bekannter Daten
-  (Tabellentest). Vorher Gegenprobe in eigener Kopie mit Stand vor dem Paket: 105 von 128 Fällen
-  rot. Mit der ersten Behebung waren 43 Fälle rot; 6 später ergänzte Fälle (Bezeichnung vor Telefon
-  und IdNr, kleine IBAN) ebenfalls zuerst rot. Jetzt 136 Fälle; nachher grün (eigener Lauf).
+  (Tabellentest). Vorher Gegenprobe in eigener Kopie mit dem Stand vor der Behebung: 105 von 128
+  Fällen rot. Mit der ersten Behebung waren 43 Fälle rot; 6 später ergänzte Fälle (Bezeichnung vor
+  Telefon und IdNr, kleine IBAN) ebenfalls zuerst rot. Jetzt 136 Fälle; nachher grün.
 - `apps/web/src/server/risk/__tests__/research-stammdaten-db.test.ts`: ersetzt frühere Kontakte,
-  Vertretung, Berechtigte, Unterzeichnende und Steuernummern. Vorher Gegenprobe in eigener Kopie mit
-  Stand vor dem Paket: „Frau Altmann schied aus…“ stand im Klartext in der Vorschau; nachher grün
-  (eigener Lauf).
+  Vertretung, Berechtigte, Unterzeichnende und Steuernummern. Vorher Gegenprobe in eigener
+  Kopie mit dem Stand vor der Behebung: „Frau Altmann schied aus…“ stand im Klartext in der
+  Vorschau; nachher grün.
 - `apps/web/src/server/risk/__tests__/research-vertraulich.test.ts`: Ausschnitt endet an der
   Wortgrenze, nicht im Namen oder in der Nummer. Vorher rot vor der Nachbesserung (1 von 5 Fällen);
-  nachher grün (eigener Lauf).
+  nachher grün.
 
 Regeln: `RISK-EXTERNAL-ANONYMIZATION-001`.
 
@@ -872,15 +893,15 @@ bleiben. Neue Zähler im Audit.
 **Nachweis:**
 
 - `apps/web/src/app/staff/(protected)/admin/dsgvo-retention/__tests__/anonymisierung-db.test.ts`:
-  entfernt den Namen aus allen behandelten Tabellen und hält die Zähler im Audit fest. Vorher rot:
-  Name nach bestätigter Anonymisierung noch in risk_analysis, risk_marking, risk_research_request,
-  risk_research_result; nachher grün.
+  entfernt den Namen aus allen behandelten Tabellen und hält die Zähler im Audit fest.
+  Vorher rot: Name nach bestätigter Anonymisierung noch in risk_analysis, risk_marking,
+  risk_research_request, risk_research_result; nachher grün.
 - `apps/web/src/app/staff/(protected)/admin/dsgvo-retention/__tests__/anonymisierung-db.test.ts`:
-  lässt Datensätze, Nachweisfelder und die Bedeutung einer Einwilligung stehen. Vorher rot: title
-  erwartet null, erhalten der alte Titel; nachher grün.
+  lässt Datensätze, Nachweisfelder und die Bedeutung einer Einwilligung stehen. Vorher rot:
+  title erwartet null, erhalten der alte Titel; nachher grün.
 - `packages/db/src/__tests__/risk-archive-consistency.test.ts`: lässt nach Fristablauf nur das
-  Leeren von Titel und Markierungsfreitext zu. Vorher nach der Behebung ergänzt; belegt die Grenzen
-  der DB-Ausnahme; nachher grün.
+  Leeren von Titel und Markierungsfreitext zu. Vorher nach der Behebung ergänzt; belegt die
+  Grenzen der DB-Ausnahme; nachher grün.
 
 Regeln: `DSGVO-MANDATE-ANONYMIZATION-001`, `RISK-ARCHIVE-SNAPSHOT-001`.
 
@@ -938,20 +959,20 @@ Bestandskraft).
 **Nachweis:**
 
 - `apps/web/src/app/staff/(protected)/clients/[id]/notices/__tests__/bekanntgabewege-db.test.tsx`:
-  führt den Bescheid mit nur angegebenem Aufgabetag als ungeklärte Fristlage. Vorher rot: Quelle
+  führt den Bescheid mit nur angegebenem Aufgabetag als ungeklärte Fristlage. Vorher rot:
+  Quelle entfernt 3 Fälle, Worker 1 Fall, alte Datenbankfunktion 6 Fälle; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/notices/__tests__/bekanntgabewege-db.test.tsx`:
+  beendet die ungeklärte Fristlage erst mit vollständiger Disposition. Vorher rot: Quelle
   entfernt 3 Fälle, Worker 1 Fall, alte Datenbankfunktion 6 Fälle; nachher grün.
 - `apps/web/src/app/staff/(protected)/clients/[id]/notices/__tests__/bekanntgabewege-db.test.tsx`:
-  beendet die ungeklärte Fristlage erst mit vollständiger Disposition. Vorher rot: Quelle entfernt 3
-  Fälle, Worker 1 Fall, alte Datenbankfunktion 6 Fälle; nachher grün.
-- `apps/web/src/app/staff/(protected)/clients/[id]/notices/__tests__/bekanntgabewege-db.test.tsx`:
-  nennt vor dem Speichern die Folge eines nur angegebenen Datums. Vorher rot: Hinweis fehlte;
-  nachher grün.
-- `packages/db/src/__tests__/deadline-daily-review.test.ts`: zählt ungeklärte Fristlagen als offen
-  und verlangt dafür die Notiz (dazu vier Fälle zu Version, Datum und Quelle). Vorher rot: Quelle
-  entfernt 3 Fälle, Worker 1 Fall, alte Datenbankfunktion 6 Fälle; nachher grün.
-- `apps/worker/src/jobs/__tests__/reminders-daily-app-role-db.test.ts`: erinnert täglich an einen
-  offenen Bescheid ohne Fristdatum. Vorher rot: Quelle entfernt 3 Fälle, Worker 1 Fall, alte
-  Datenbankfunktion 6 Fälle; nachher grün.
+  nennt vor dem Speichern die Folge eines nur angegebenen Datums. Vorher rot: Hinweis
+  fehlte; nachher grün.
+- `packages/db/src/__tests__/deadline-daily-review.test.ts`: zählt ungeklärte Fristlagen als
+  offen und verlangt dafür die Notiz (dazu vier Fälle zu Version, Datum und Quelle).
+  Vorher rot: Quelle entfernt 3 Fälle, Worker 1 Fall, alte Datenbankfunktion 6 Fälle; nachher grün.
+- `apps/worker/src/jobs/__tests__/reminders-daily-app-role-db.test.ts`: erinnert täglich an
+  einen offenen Bescheid ohne Fristdatum. Vorher rot: Quelle entfernt 3 Fälle, Worker 1 Fall,
+  alte Datenbankfunktion 6 Fälle; nachher grün.
 - Bedienprobe im Browser (eigener Entwicklungsserver, eigene Datenbank): Postbescheid mit Vorgabe
   „nur angegeben“ erfasst: im Kontrollbuch unter „Ohne Fristdatum“, im CSV und im Tagesabschluss
   (Snapshot 2, ohne Notiz nicht abschließbar). Vorher nicht erneut im Browser am alten Stand
@@ -959,8 +980,8 @@ Bestandskraft).
 
 Regeln: `TAX-CONTROL-STATUS-001`, `TAX-NOTICE-APPEAL-001`.
 
-**Festlegung:** Umgesetzt: kein neuer Risikotermin, offener Eintrag ohne Fristdatum in Kontrollbuch
-und Tageserinnerung.
+**Festlegung:** Kein neuer Risikotermin, offener Eintrag ohne Fristdatum in Kontrollbuch und
+Tageserinnerung.
 
 **Rest:** Offene Entscheidung: Nachweise eines gespeicherten Bescheids lassen sich in der Anwendung
 nicht nachtragen. Wird der Aufgabetag später belegt, bleibt der Eintrag offen, bis
@@ -986,8 +1007,8 @@ verschieben.
   Fälligkeit je Mandant, Zeitraum im Kopf, erledigte Zeilen, leere Gruppe. Vorher rot: 2 failed, 1
   passed; nachher grün.
 - `apps/web/src/app/staff/(protected)/tax-deadlines/__tests__/group-page.test.tsx`: lässt eine zu
-  breite Liste scrollen. Vorher rot: 1 failed, 3 passed (Seite mit overflow-hidden); nachher grün: 4
-  passed.
+  breite Liste scrollen. Vorher rot: 1 failed, 3 passed (Seite mit overflow-hidden); nachher
+  grün: 4 passed.
 - Bedienprobe im Chromium gegen den Entwicklungsserver im Container: Fensterbreiten 390, 768, 1024
   und 1280 px. Vorher 390 und 768 px: Status und „Stoppen“ abgeschnitten und nicht erreichbar;
   nachher Liste scrollt; ab 1024 px passt sie ganz.
@@ -1048,19 +1069,19 @@ erhalten Manifest-Fassung 2; begonnene Ablagen der Fassung 1 behalten ihren Inha
 **Nachweis:**
 
 - `apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/mandatsorganisation-db.test.tsx`:
-  nennt auf Seite, im Prüfstand und im Protokoll jede offene Bescheidfrist. Vorher rot: Übergabe 1
-  Fall, Worker 1 Fall; nachher grün.
-- `apps/worker/src/jobs/__tests__/reminders-daily-app-role-db.test.ts`: erinnert 14, 7 und 1 Tag vor
-  der Klagefrist, bis die Klage nachgewiesen ist. Vorher rot: Übergabe 1 Fall, Worker 1 Fall;
-  nachher grün.
+  nennt auf Seite, im Prüfstand und im Protokoll jede offene Bescheidfrist. Vorher rot:
+  Übergabe 1 Fall, Worker 1 Fall; nachher grün.
+- `apps/worker/src/jobs/__tests__/reminders-daily-app-role-db.test.ts`: erinnert 14, 7 und 1
+  Tag vor der Klagefrist, bis die Klage nachgewiesen ist. Vorher rot: Übergabe 1 Fall,
+  Worker 1 Fall; nachher grün.
 - Bedienprobe im Browser (eigener Entwicklungsserver, eigene Datenbank): Bescheid über die
   Statusauswahl bis „zurückgewiesen“ geführt: Übergabeseite und Kontrollbuch nennen die Klagefrist
   15.01.2027. Vorher nicht erneut im Browser am alten Stand gelaufen; nachher grün.
 
 Regeln: `CLIENT-OFFBOARDING-001`, `TAX-CONTROL-STATUS-001`, `TAX-NOTICE-APPEAL-001`.
 
-**Festlegung:** Umgesetzt: gleiche interne Tageserinnerung wie bei der Einspruchsfrist, im Katalog
-als ungeprüfter Entwurf, keine neue Rechtsaussage.
+**Festlegung:** Gleiche interne Tageserinnerung wie bei der Einspruchsfrist, im Katalog als
+ungeprüfter Entwurf, keine neue Rechtsaussage.
 
 **Rest:** Vor dem Update gespeicherte, nicht abgeschlossene Vorbereitungen mit offenen Bescheiden
 müssen neu vorbereitet werden.
@@ -1182,11 +1203,11 @@ role=alert und role=status. Leere und zu große Dateien nennen den Grund statt �
 - `apps/web/src/app/staff/(protected)/clients/[id]/bwa/__tests__/import-form.test.tsx`:
   Windows-1252: übergibt den Text mit Umlauten, alle fünf Werte kommen an. Vorher rot: Action
   erhielt „Vorl�ufiges Ergebnis“; nachher grün.
-- `apps/web/src/server/bwa/__tests__/addison-parser.test.ts`: nennt fehlende Standardspalten (drei
-  Fälle). Vorher rot: expected [] to deeply equal [ Array(1) ]; nachher grün.
-- `apps/web/src/app/staff/(protected)/clients/[id]/bwa/__tests__/import-db.test.tsx`: Kompakt-CSV in
-  Windows-1252 von den Bytes bis in die Übersicht. Vorher kein Test für den ganzen Weg; nachher
-  grün.
+- `apps/web/src/server/bwa/__tests__/addison-parser.test.ts`: nennt fehlende Standardspalten
+  (drei Fälle). Vorher rot: expected [] to deeply equal [ Array(1) ]; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/bwa/__tests__/import-db.test.tsx`: Kompakt-CSV
+  in Windows-1252 von den Bytes bis in die Übersicht. Vorher kein Test für den ganzen Weg;
+  nachher grün.
 - `apps/web/src/server/risk/__tests__/extract-text.test.ts`: Textdatei in Windows-1252 mit Umlauten.
   Vorher rot: Ersatzzeichen statt Umlaut; nachher grün.
 - `apps/web/src/components/__tests__/document-preview-markdown.test.tsx`: Markdown-Vorschau in
@@ -1285,8 +1306,9 @@ nicht überall erreichbar war. Der Erfolgstext nennt die Reihenfolge.
   Nutzdatenticket, leere Antwort, Fehlertext (drei Fälle, Abfrage über die echte Action mit
   ersetzter Bridge, PostgreSQL). Vorher rot: expected [] to have a length of 1, kein aufklappbarer
   Bereich; nachher grün.
-- `apps/web/src/app/staff/(protected)/clients/[id]/elster/__tests__/page-db.test.tsx`: erreicht auch
-  ältere Ergebnisse als die 25 neuesten. Vorher rot: „Abruf-Historie (26)“ fehlte; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/elster/__tests__/page-db.test.tsx`: erreicht
+  auch ältere Ergebnisse als die 25 neuesten. Vorher rot: „Abruf-Historie (26)“ fehlte;
+  nachher grün.
 
 Regeln: `TAX-MASTER-DATA-001`, `ELSTER-PRIVACY-NOTICE-001`.
 
@@ -1315,7 +1337,7 @@ Rangliste lassen Entwürfe, stornierte Rechnungen und Korrekturbelege aus; die O
 
 Regeln: `INV-STORNO-REFERENCE-001`.
 
-**Festlegung:** Entwürfe und abgebrochene Rechnungen zählen nicht (Festlegung im Paket).
+**Festlegung:** Entwürfe und abgebrochene Rechnungen zählen nicht.
 
 ### M23
 
@@ -1339,8 +1361,7 @@ weiter in die Fehlerseite.
 
 Regeln: `PAYROLL-INTAKE-001`, `CLIENT-MANDATE-LIFECYCLE-001`.
 
-**Festlegung:** Wie festgelegt: Vorgänge bleiben in der Liste, der Fachfehler steht als Hinweis
-daneben.
+**Festlegung:** Vorgänge bleiben in der Liste, der Fachfehler steht als Hinweis daneben.
 
 ### M24
 
@@ -1362,9 +1383,9 @@ Zeiträume“. Nachbesserung: Marge, Quoten und Abweichungen stehen in deutscher
 - `apps/web/src/components/bwa/__tests__/dashboard-projection.test.tsx`: nimmt den jüngsten
   kumulierten Stand; Vergleich nur mit gleich langem Vorjahreszeitraum. Vorher rot: expected … to
   contain 'Basis: 2026-01-2026-09'; nachher grün.
-- `apps/web/src/server/bwa/__tests__/period.test.ts`: Reihenfolge und Vergleich von BWA-Perioden
-  (sieben Fälle). Vorher rot: expected [ '2025-12.2025-12', … ] to deeply equal [ '2026-01.2026-09',
-  … ]; nachher grün.
+- `apps/web/src/server/bwa/__tests__/period.test.ts`: Reihenfolge und Vergleich von
+  BWA-Perioden (sieben Fälle). Vorher rot: expected [ '2025-12.2025-12', … ] to deeply equal [
+  '2026-01.2026-09', … ]; nachher grün.
 
 Regeln: `BWA-PROJECTION-001`.
 
@@ -1396,13 +1417,13 @@ Aufruf der Action ab.
   als volles Jahr zur Planbasis. Vorher rot: promise resolved "undefined" instead of rejecting;
   nachher grün.
 - `apps/web/src/app/staff/(protected)/clients/[id]/bwa/__tests__/import-db.test.tsx`: lehnt eine
-  Teilperiode auch in der Action ab. Vorher rot: Planung wurde angelegt (NEXT_REDIRECT); nachher
-  grün.
+  Teilperiode auch in der Action ab. Vorher rot: Planung wurde angelegt (NEXT_REDIRECT);
+  nachher grün.
 
 Regeln: `BWA-PROJECTION-001`, `BWA-IMPORT-MAPPING-001`.
 
-**Festlegung:** Festlegung umgesetzt: nur volle Jahre, keine Hochrechnung. Abweichende
-Wirtschaftsjahre mit zwölf Monaten gelten als volles Jahr.
+**Festlegung:** Nur volle Jahre, keine Hochrechnung. Abweichende Wirtschaftsjahre mit zwölf Monaten
+gelten als volles Jahr.
 
 **Rest:** Bedienprobe im Browser an der laufenden Anwendung (eigene Datenbank, Demodaten): Assistent
 in Kanzlei und Portal bietet nur 2025 und 2023 an und nennt die übrigen Zeiträume mit Grund.
@@ -1454,23 +1475,23 @@ Kanzlei stammen können; eigene Fassungen bleiben enthalten.
 **Nachweis:**
 
 - `packages/db/src/__tests__/dsgvo-contact-export.test.ts`: enthält Mandantenpost, Bekanntgaben,
-  Fassungen und übrige eigene Vorgänge ohne Beiträge anderer Kontakte. Vorher rot (auch ohne die
-  neuen Leseregeln rot); nachher grün.
-- `packages/db/src/__tests__/dsgvo-contact-export.test.ts`: hält zu jeder Spalte mit Kontaktbezug
-  fest, ob sie enthalten oder ausgenommen ist. Vorher rot; Gegenprobe mit zusätzlicher Spalte
-  client_reminder.zz_contact_id rot; nachher grün.
+  Fassungen und übrige eigene Vorgänge ohne Beiträge anderer Kontakte. Vorher rot (auch
+  ohne die neuen Leseregeln rot); nachher grün.
+- `packages/db/src/__tests__/dsgvo-contact-export.test.ts`: hält zu jeder Spalte mit
+  Kontaktbezug fest, ob sie enthalten oder ausgenommen ist. Vorher rot; Gegenprobe mit
+  zusätzlicher Spalte client_reminder.zz_contact_id rot; nachher grün.
 - `packages/db/src/__tests__/dsgvo-contact-export.test.ts`: meldet jede registrierte Paketstelle
   tatsächlich im Paket. Vorher rot; nachher grün.
-- `packages/db/src/__tests__/dsgvo-contact-export.test.ts`: öffnet dem SYSTEM-Kontext nur das Lesen
-  im eigenen Tenant. Vorher rot; Gegenprobe mit alter Insert-Policy rot; nachher grün.
+- `packages/db/src/__tests__/dsgvo-contact-export.test.ts`: öffnet dem SYSTEM-Kontext nur das
+  Lesen im eigenen Tenant. Vorher rot; Gegenprobe mit alter Insert-Policy rot; nachher grün.
 - `packages/db/src/__tests__/dsgvo-contact-export.test.ts`: liefert die bisherigen Klassen im
-  SYSTEM-Kontext byte-gleich zur früheren Server-Action. Vorher gruen (Bestandsschutz, Vergleich auf
-  die bisherigen Klassen begrenzt); nachher grün.
+  SYSTEM-Kontext byte-gleich zur früheren Server-Action. Vorher grün (Bestandsschutz,
+  Vergleich auf die bisherigen Klassen begrenzt); nachher grün.
 - `packages/db/src/__tests__/dsgvo-contact-export.test.ts`: enthält Mandantenpost, Bekanntgaben,
   Fassungen und übrige eigene Vorgänge ohne Beiträge anderer Kontakte. Vorher rot: fremder
   Bearbeitungsstand im Paket; nachher grün.
-- `packages/db/src/__tests__/dsgvo-contact-export.test.ts`: nennt ausgenommene Daten mit Grund und
-  verlangt die Prüfung der Auditdaten. Vorher rot: Ausnahmen fehlten; nachher grün.
+- `packages/db/src/__tests__/dsgvo-contact-export.test.ts`: nennt ausgenommene Daten mit Grund
+  und verlangt die Prüfung der Auditdaten. Vorher rot: Ausnahmen fehlten; nachher grün.
 
 Regeln: `DSGVO-CONTACT-EXPORT-001`, `CLIENT-ASSISTANCE-001`.
 
@@ -1497,12 +1518,12 @@ damit unverändert vor.
 - `apps/web/src/server/gwg-onboarding/__tests__/owner-submission.test.ts`: übernimmt „1/3“, „1/2“,
   „2 von 3“, „12.500 EUR von 25.000 EUR“ und „12.500 €“ wörtlich statt als Prozentwert. Vorher rot:
   alle fünf Fälle ergaben einen Prozentwert; nachher grün.
-- `apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts`: speichert einen Bruch als Angabe
-  und belegt Anteil und Anschrift der nächsten Einladung unverändert vor. Vorher rot: ownershipPct
-  nicht null; nachher grün.
+- `apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts`: speichert einen Bruch als
+  Angabe und belegt Anteil und Anschrift der nächsten Einladung unverändert vor. Vorher
+  rot: ownershipPct nicht null; nachher grün.
 - `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/page-render.test.tsx`: zeigt der
-  Kanzlei eine Anteilsangabe im Wortlaut, wenn sie keine Prozentangabe ist. Vorher rot: Wortlaut
-  fehlt in der Anzeige; nachher grün.
+  Kanzlei eine Anteilsangabe im Wortlaut, wenn sie keine Prozentangabe ist. Vorher rot:
+  Wortlaut fehlt in der Anzeige; nachher grün.
 - `apps/web/src/server/gwg-onboarding/__tests__/ownership-share.test.ts`: Prozentangaben, Brüche,
   Beträge, erneute Vorbelegung, Notizen der Kanzlei. Vorher neues Modul; roter Vorher-Stand siehe
   owner-submission; nachher grün.
@@ -1530,17 +1551,17 @@ ohne offene Einladung ab.
 **Nachweis:**
 
 - `apps/web/src/server/gwg/__tests__/freigabe-gleichstand-db.test.ts`: gibt eine nach den
-  Rechtsträgerdaten erfasste und allein ausgewiesene Vertretung frei. Vorher rot im Lauf mit 15 von
-  29 Fehlschlägen: Freigabe durch die Datenbank abgelehnt; nachher grün.
+  Rechtsträgerdaten erfasste und allein ausgewiesene Vertretung frei. Vorher rot im Lauf mit
+  15 von 29 Fehlschlägen: Freigabe durch die Datenbank abgelehnt; nachher grün.
 - `apps/web/src/server/gwg/__tests__/freigabe-gleichstand-db.test.ts`: hält die Liste bei einer
-  Namenskorrektur vor den Rechtsträgerdaten lückenlos. Vorher rot im selben Lauf: Korrektur brach
-  ab; nachher grün.
+  Namenskorrektur vor den Rechtsträgerdaten lückenlos. Vorher rot im selben Lauf: Korrektur
+  brach ab; nachher grün.
 - `apps/web/src/server/gwg/__tests__/freigabe-gleichstand-db.test.ts`: repariert eine abweichende
-  Liste beim erneuten Speichern unveränderter Angaben. Vorher rot: ['Anna Muster'] statt ['Anna
-  Muster','Max Muster']; nachher grün.
+  Liste beim erneuten Speichern unveränderter Angaben. Vorher rot: ['Anna Muster'] statt
+  ['Anna Muster','Max Muster']; nachher grün.
 - `apps/web/src/server/gwg/__tests__/freigabe-gleichstand-db.test.ts`: der Datenabgleich der
-  Migration ändert nur offene Prüfungen ohne offene Einladung. Vorher neuer Fall zur Migration;
-  nachher grün.
+  Migration ändert nur offene Prüfungen ohne offene Einladung. Vorher neuer Fall zur
+  Migration; nachher grün.
 
 Regeln: `GWG-REPRESENTATIVE-AUTHORITY-001`, `GWG-ACTIVATION-GATE-001`.
 
@@ -1582,10 +1603,11 @@ zählen nicht); sonst sind die Angaben leer und die Kanzlei erfasst sie neu.
 
 **Nachweis:**
 
-- `apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts`: behält beim Absenden, was die
-  Kanzlei je Vertretung erfasst hat. Vorher rot gegen den alten Stand; nachher grün.
-- `apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts`: entwertet den Link, wenn die
-  Kanzlei eine Angabe der Vertretung ändert. Vorher rot gegen den alten Stand; nachher grün.
+- `apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts`: behält beim Absenden, was
+  die Kanzlei je Vertretung erfasst hat. Vorher rot gegen den alten Stand; nachher grün.
+- `apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts`: entwertet den Link, wenn
+  die Kanzlei eine Angabe der Vertretung ändert. Vorher rot gegen den alten Stand; nachher
+  grün.
 - `apps/web/src/server/gwg/__tests__/snapshot-copy.test.ts`: kopiert nur die
   Identifizierungsgrundlage mit neuen Owner- und Dokumentset-IDs (jetzt mit den fünf Angaben der
   Vertretung). Vorher rot gegen den alten Stand; nachher grün.
@@ -1595,9 +1617,9 @@ zählen nicht); sonst sind die Angaben leer und die Kanzlei erfasst sie neu.
 - `apps/web/src/server/gwg-onboarding/__tests__/invite-draft-revision.test.ts`: geänderte Angaben
   einer Vertretung invalidieren die Einladung (fünf Felder); eine vor der Erweiterung ausgestellte
   Einladung bleibt gebunden. Vorher rot: sechs Fälle; nachher grün.
-- `apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts`: übernimmt sie nicht für eine
-  andere Person unter derselben Vertretung. Vorher rot: Angaben der bisherigen Person blieben
-  stehen; nachher grün.
+- `apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts`: übernimmt sie nicht für
+  eine andere Person unter derselben Vertretung. Vorher rot: Angaben der bisherigen Person
+  blieben stehen; nachher grün.
 
 Regeln: `GWG-REVERIFICATION-VALIDITY-001`, `GWG-SELF-ONBOARDING-001`,
 `GWG-REPRESENTATIVE-AUTHORITY-001`.
@@ -1616,7 +1638,12 @@ Behoben, Gegenprüfung ohne Mangel.
 **Ursache:** Job, Dashboard-Kachel und n8n-Abfrage prüften nur Prüfstatus bzw. Aktivstatus; das
 Mandatsende setzt nur mandateEndedAt.
 
-**Änderung:** Job, Dashboard-Kachel und n8n-Abfrage gegen PostgreSQL mit beendeten und
+**Änderung:** Der Job setzt abgelaufene Prüfungen beendeter und anonymisierter Mandate weiter auf
+EXPIRED, erzeugt dort aber keine Warnungen, Hinweise oder Ausweisanforderungen und schließt offene
+Vorwarnungen. Kachel „GwG läuft bald aus“ und n8n-Abfrage ablaufender Prüfungen führen diese Mandate
+nicht mehr.
+
+**Gegenprüfung:** Job, Dashboard-Kachel und n8n-Abfrage gegen PostgreSQL mit beendeten und
 anonymisierten Mandaten geprüft; hält ohne Änderung.
 
 **Nachweis:**
@@ -1624,8 +1651,8 @@ anonymisierten Mandaten geprüft; hält ohne Änderung.
 - `apps/worker/src/jobs/__tests__/gwg-expiry-mandate-end-db.test.ts`: ganze Datei (2). Vorher rot in
   der Gegenprobe (Quelle auf HEAD): stage1 2 statt 0; nachher grün.
 - `apps/web/src/app/staff/(protected)/dashboard/__tests__/gwg-expiring-widget-db.test.ts`: listet
-  nur laufende Mandate, mit und ohne Zugriffsfilter. Vorher rot in der Gegenprobe (Quelle auf HEAD):
-  beendetes Mandat in der Kachel; nachher grün.
+  nur laufende Mandate, mit und ohne Zugriffsfilter. Vorher rot in der Gegenprobe (Quelle auf
+  HEAD): beendetes Mandat in der Kachel; nachher grün.
 - `apps/web/src/server/n8n/__tests__/operations-db.test.ts`: ganze Datei (6). Vorher rot in der
   Gegenprobe (Quelle auf HEAD); nachher grün.
 
@@ -1634,7 +1661,7 @@ Regeln: `CLIENT-MANDATE-LIFECYCLE-001`, `GWG-REVERIFICATION-VALIDITY-001`.
 **Festlegung:** Statuswechsel auf EXPIRED läuft weiter; Hinweise und Anforderungen entfallen bei
 beendeten und anonymisierten Mandaten.
 
-**Rest:** Die Steuertermin-Erzeugung gehört zum Paket termine (M12), siehe Zusatz 2.
+**Rest:** Die Steuertermin-Erzeugung ist bei M12 behandelt.
 
 ### M33
 
@@ -1652,11 +1679,11 @@ bietet „Gespeicherten Stand übernehmen“ an.
 - `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/risk-assessment-form.test.tsx`:
   beginnt ohne die Antworten des vorigen Zyklus. Vorher rot: '0' statt ''; nachher grün.
 - `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/risk-assessment-form.test.tsx`:
-  übernimmt ohne eigene Eingabe Antworten und Revision gemeinsam. Vorher rot: '0' statt '3'; nachher
-  grün.
+  übernimmt ohne eigene Eingabe Antworten und Revision gemeinsam. Vorher rot: '0' statt '3';
+  nachher grün.
 - `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/risk-assessment-form.test.tsx`:
-  meldet bei eigener Eingabe einen Konflikt und speichert nicht über den fremden Stand. Vorher rot
-  gegen den alten Stand; nachher grün.
+  meldet bei eigener Eingabe einen Konflikt und speichert nicht über den fremden Stand.
+  Vorher rot gegen den alten Stand; nachher grün.
 
 Regeln: `GWG-RISK-REVIEW-001`, `GWG-REVERIFICATION-VALIDITY-001`.
 
@@ -1677,21 +1704,21 @@ Sperre in einer zweiten Verbindung und prüfen Speichern und Widerruf.
 
 **Nachweis:**
 
-- `apps/web/src/app/staff/(protected)/clients/[id]/privacy/__tests__/consent-editor.test.tsx`: zeigt
-  nach dem Widerruf im Editor keine widerrufene Einwilligung mehr. Vorher rot: expected true to be
-  false; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/privacy/__tests__/consent-editor.test.tsx`:
+  zeigt nach dem Widerruf im Editor keine widerrufene Einwilligung mehr. Vorher rot:
+  expected true to be false; nachher grün.
 - `apps/web/src/app/staff/(protected)/clients/[id]/privacy/__tests__/consent-db.test.ts`: erteilt
-  widerrufene Einwilligungen nicht über ein überholtes Formular neu. Vorher rot: erhalten { ok: true
-  }; nachher grün.
-- `apps/web/src/app/staff/(protected)/clients/[id]/privacy/__tests__/consent-db.test.ts`: lässt von
-  zwei gleichzeitigen Speicherungen auf demselben Stand nur eine zu. Vorher rot: zwei statt einer
-  erfolgreichen Speicherung; nachher grün.
+  widerrufene Einwilligungen nicht über ein überholtes Formular neu. Vorher rot: erhalten {
+  ok: true }; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/privacy/__tests__/consent-db.test.ts`: lässt
+  von zwei gleichzeitigen Speicherungen auf demselben Stand nur eine zu. Vorher rot: zwei
+  statt einer erfolgreichen Speicherung; nachher grün.
 - `apps/web/src/app/staff/(protected)/clients/[id]/privacy/__tests__/consent-db.test.ts`: übergeht
-  beim Speichern keinen Widerruf, der gerade geschrieben wird. Vorher Code war richtig; ohne Sperre
-  beim Speichern rot; nachher grün.
+  beim Speichern keinen Widerruf, der gerade geschrieben wird. Vorher Code war richtig; ohne
+  Sperre beim Speichern rot; nachher grün.
 - `apps/web/src/app/staff/(protected)/clients/[id]/privacy/__tests__/consent-db.test.ts`: widerruft
-  auch eine Einwilligung, die gerade erst geschrieben wird. Vorher Code war richtig; ohne Sperre
-  beim Widerruf rot; nachher grün.
+  auch eine Einwilligung, die gerade erst geschrieben wird. Vorher Code war richtig; ohne
+  Sperre beim Widerruf rot; nachher grün.
 
 Regeln: `DSGVO-CONSENT-SNAPSHOT-001`.
 
@@ -1724,15 +1751,19 @@ Behoben, Gegenprüfung ohne Mangel.
 **Ursache:** Statuswechsel und Deaktivierung wurden vor dem Hinweis eigenständig gespeichert; die
 Kandidatensuche findet danach nur noch VERIFIED.
 
-**Änderung:** Mit einem TCP-Proxy zwischen Worker und PostgreSQL die Verbindung genau beim Speichern
-des Hinweises getrennt: Status, Sperre und Hinweis werden zusammen zurückgerollt, der zweite Lauf
-holt alles nach.
+**Änderung:** Statuswechsel, Deaktivierung, Audit, Schließen der Vorwarnungen und der Hinweis
+GWG_EXPIRED stehen in einer Transaktion. Nur der Redis-Widerruf der Portalsitzungen folgt nach dem
+Commit; er hat über den Marker bereits einen Nachholweg.
+
+**Gegenprüfung:** Mit einem TCP-Proxy zwischen Worker und PostgreSQL die Verbindung genau beim
+Speichern des Hinweises getrennt: Status, Sperre und Hinweis werden zusammen zurückgerollt, der
+zweite Lauf holt alles nach.
 
 **Nachweis:**
 
 - eigene Probe (nicht im Repo): TCP-Proxy: Verbindung reißt beim INSERT des Hinweises. Vorher rot
   mit altem Code: nach dem zweiten Lauf 1 statt 2 Hinweise; nachher grün.
-- apps/worker/src/jobs/**tests**/gwg-expiry-mandate-end-db.test.ts, gwg-expiry-check.test.ts,
+- `apps/worker/src/jobs/__tests__/gwg-expiry-mandate-end-db.test.ts`, gwg-expiry-check.test.ts,
   gwg-expiry-check-db.test.ts: ganze Dateien (2, 32, 2). Vorher rot in der Gegenprobe (Quelle auf
   HEAD); nachher grün.
 
@@ -1751,8 +1782,8 @@ nur client_reminder.
 **Nachweis:**
 
 - `apps/web/src/app/staff/(protected)/admin/dsgvo-retention/__tests__/anonymisierung-db.test.ts`:
-  entfernt den Namen aus allen behandelten Tabellen und hält die Zähler im Audit fest. Vorher rot:
-  Name nach bestätigter Anonymisierung noch in client_reminder_note.body; nachher grün.
+  entfernt den Namen aus allen behandelten Tabellen und hält die Zähler im Audit fest.
+  Vorher rot: Name nach bestätigter Anonymisierung noch in client_reminder_note.body; nachher grün.
 
 Regeln: `DSGVO-MANDATE-ANONYMIZATION-001`.
 
@@ -1853,7 +1884,7 @@ Nachricht beantwortet sie.
   Gegenprobe (Behebung in eigener Kopie zurückgenommen): 2 und 1 Fall; nachher Rückfrage lässt die
   Anforderung OPEN, die Abgabe setzt RESPONDED und SUBMITTED; bei ausgeschaltetem Modul keine
   Formularkarte, die Antwort setzt RESPONDED.
-- portal-producers-db.test.ts und requests/[id]/**tests**/page.test.tsx: Modul Formulare
+- portal-producers-db.test.ts und `requests/[id]/__tests__/page.test.tsx`: Modul Formulare
   ausgeschaltet. Vorher rot: Anforderung blieb OPEN, Karte verlinkte auf eine gesperrte Seite;
   nachher grün.
 
@@ -1876,11 +1907,11 @@ Portal nicht abrufbar ist; die Erklärungsliste zeigt den Zustand.
 **Nachweis:**
 
 - `apps/web/src/app/staff/(protected)/clients/[id]/notices/filings/__tests__/freigabe-db.test.ts`:
-  verlinkt die Berechnung erst nach der eigenen Dokumentfreigabe und weist die Kanzlei darauf hin.
-  Vorher rot: Link 2 Fälle, Bescheid-Link 1 Fall; nachher grün.
+  verlinkt die Berechnung erst nach der eigenen Dokumentfreigabe und weist die Kanzlei
+  darauf hin. Vorher rot: Link 2 Fälle, Bescheid-Link 1 Fall; nachher grün.
 - `apps/web/src/app/staff/(protected)/clients/[id]/notices/filings/__tests__/freigabe-db.test.ts`:
-  zeigt Berechnung und Bescheid nur, wenn die Route das Dokument ausliefert. Vorher rot: Link 2
-  Fälle, Bescheid-Link 1 Fall; nachher grün.
+  zeigt Berechnung und Bescheid nur, wenn die Route das Dokument ausliefert. Vorher rot:
+  Link 2 Fälle, Bescheid-Link 1 Fall; nachher grün.
 - Bedienprobe im Browser (eigener Entwicklungsserver, eigene Datenbank): Erklärung freigegeben:
   Hinweis erscheint, Portal ohne Link; nach Dokumentfreigabe ein Link. Die Auslieferung selbst prüft
   freigabe-db.test.ts, im Prüfstack fehlte der Dateispeicher. Vorher nicht erneut im Browser am
@@ -1888,8 +1919,8 @@ Portal nicht abrufbar ist; die Erklärungsliste zeigt den Zustand.
 
 Regeln: `DOC-PORTAL-SHARING-001`.
 
-**Festlegung:** Umgesetzt: keine automatische Mitfreigabe, Link nur bei freigegebenem Dokument,
-Hinweis beim Freigeben.
+**Festlegung:** Keine automatische Mitfreigabe, Link nur bei freigegebenem Dokument, Hinweis beim
+Freigeben.
 
 ### M42
 
@@ -1936,9 +1967,9 @@ Upload-Route prüft vor dem Speichern (409).
 - `apps/web/src/app/api/portal/documents/__tests__/commit-journal.test.ts`: Upload einer Seite mit
   anderem oder ohne Mandanten. Vorher rot in der Gegenprobe ohne Abgleich: „expected 200 to be 409“;
   nachher grün.
-- apps/web/src/app/portal/(protected)/**tests**/shown-client-forms.test.tsx,
-  appointments/**tests**/request-form.test.tsx, requests/[id]/**tests**/response-form.test.tsx,
-  components/tcms/**tests**/meldung-schluessel.test.tsx: Formulare senden den angezeigten Mandanten.
+- `apps/web/src/app/portal/(protected)/__tests__/shown-client-forms.test.tsx`,
+  `appointments/__tests__/request-form.test.tsx`, `requests/[id]/__tests__/response-form.test.tsx`,
+  `components/tcms/__tests__/meldung-schluessel.test.tsx`: Formulare senden den angezeigten Mandanten.
   Vorher rot in der Gegenprobe ohne Wert: 6 Fälle, „expected '' to be 'mandant-a'“; nachher grün.
 - Bedienprobe im Browser (Chromium, eigener Next-Entwicklungsserver, eigene Datenbank): zwei Tabs,
   Profilwechsel im zweiten; Terminanfrage und Nachricht im ersten. Vorher rot in der Gegenprobe
@@ -1961,7 +1992,8 @@ Entscheidung überstanden den Wechsel von Vorgang und Fassung.
 **Änderung:** Beide Formulare hängen an der Vorgangs-ID, ihre Felder an der Fassung. Die
 Erfolgsmeldung bleibt dadurch stehen, eine Eingabe aber nie an einer anderen Fassung. Bei der
 Prüfung fiel auf, dass „Einreichen“ in den Assistenten nur einen Entwurf speicherte: siehe eigener
-Eintrag „lohn-pruefung-1“. AssistancePage ist in Teilkomponenten zerlegt (Komplexität unter 20).
+Eintrag „Knopf ‚Einreichen‘ speichert nur einen Entwurf“. AssistancePage ist in Teilkomponenten
+zerlegt (Komplexität unter 20).
 
 **Nachweis:**
 
@@ -1969,7 +2001,8 @@ Eintrag „lohn-pruefung-1“. AssistancePage ist in Teilkomponenten zerlegt (Ko
   Prüfentscheidung und Reimport beim Wechsel zu einem anderen Vorgang. Vorher rot: expected
   'RETURNED' to be 'REVIEWED'; nachher grün.
 - `apps/web/src/components/client-assistance/__tests__/assistance-page-switch.test.tsx`: verwirft
-  sie auch, wenn inzwischen eine neue Fassung vorliegt. Vorher rot vor der Änderung; nachher grün.
+  sie auch, wenn inzwischen eine neue Fassung vorliegt. Vorher rot vor der Änderung; nachher
+  grün.
 - Bedienprobe Chromium gegen eigenen Stack (Next, PostgreSQL, SeaweedFS, ClamAV, Redis, MailHog):
   Prüfvermerk und Entscheidung verfallen beim Wechsel des Vorgangs. Vorher Gegenprobe mit altem Code
   und altem Schema in eigener Kopie: rot (assistance-page-switch); nachher grün.
@@ -1984,19 +2017,21 @@ Behoben, Gegenprüfung ohne Mangel.
 Antwort-Entwurfs, auch beim Verwerfen und Ablaufen; der Aufräumjob brach daran für alle folgenden
 Kanzleien ab.
 
-**Änderung:** Keine Nachbesserung am Kern.
+**Änderung:** Der Trigger prüft den Zielverlauf nur noch beim Anlegen und beim Absenden. Der
+Aufräumjob trennt Fehler je Kanzlei (TenantRun), arbeitet die übrigen ab und endet danach als
+fehlgeschlagen. Verwerfen ist für bereits verworfene oder abgelaufene Entwürfe wiederholbar.
 
 **Nachweis:**
 
 - `apps/worker/src/jobs/__tests__/portal-inbox-cleanup-db.test.ts`: Antwort-Entwürfe zu erledigten
   Verläufen; Fehler einer Kanzlei hält die folgende nicht auf. Vorher Altstand 3 von 5 rot; nachher
   6/6 grün.
-- `apps/web/src/server/inbox/__tests__/portal-flow-db.test.ts`: verwirft einen Antwort-Entwurf auch
-  nach dem Erledigen. Vorher Altstand rot; nachher grün.
+- `apps/web/src/server/inbox/__tests__/portal-flow-db.test.ts`: verwirft einen Antwort-Entwurf
+  auch nach dem Erledigen. Vorher Altstand rot; nachher grün.
 
 Regeln: `DSGVO-OPERATIONAL-RETENTION-001`, `PORTAL-INBOX-SUBMISSION-001`.
 
-**Festlegung:** Wie im Paket vorgeschlagen: Prüfung bei INSERT und beim Übergang nach CONSUMED.
+**Festlegung:** Prüfung bei INSERT und beim Übergang nach CONSUMED.
 
 ### M46
 
@@ -2006,7 +2041,9 @@ Behoben, Gegenprüfung ohne Mangel.
 gleich blieb; nach Kontosperre oder Rechteentzug scheiterten Antworten, Erledigen und Wiederöffnen
 für alle.
 
-**Änderung:** Keine Nachbesserung am Kern.
+**Änderung:** Der Trigger prüft Zuweisung und Erledigende nur beim Anlegen und bei Änderung des
+Feldes; neue Zuordnungen bleiben streng. Wiederöffnen löst eine Zuweisung ohne Zugriff und hält das
+im Audit fest.
 
 **Nachweis:**
 
@@ -2087,10 +2124,11 @@ verweisen.
   Text, nur leere Variablen, Vorlage ohne Text. Vorher rot in der Gegenprobe (Korrektur in eigener
   Kopie zurückgenommen): 4 Fälle; nachher grün.
 - `apps/web/src/app/staff/(protected)/forms/__tests__/vorlagen-und-pruefung-db.test.ts`: lehnt ab,
-  solange Workflows sie verwenden, und nennt die Verwendung. Vorher rot in der Gegenprobe (Korrektur
-  in eigener Kopie zurückgenommen): 5 Fälle; nachher grün.
+  solange Workflows sie verwenden, und nennt die Verwendung. Vorher rot in der Gegenprobe
+  (Korrektur in eigener Kopie zurückgenommen): 5 Fälle; nachher grün.
 - `apps/web/src/server/forms/__tests__/formular-zuweisung-db.test.ts`: Vorlage ohne Felder: kein
-  Einstieg weist sie zu. Vorher rot vor der Nachbesserung: Zuweisung wurde angenommen; nachher grün.
+  Einstieg weist sie zu. Vorher rot vor der Nachbesserung: Zuweisung wurde angenommen; nachher
+  grün.
 
 Regeln: `WORKFLOW-LIFECYCLE-001`, `FORM-SCHEMA-SNAPSHOT-001`.
 
@@ -2118,14 +2156,14 @@ möglich ist.
   Grund. Vorher rot in der Gegenprobe (Korrektur in eigener Kopie zurückgenommen): 6 Fälle; nachher
   grün.
 - `apps/web/src/app/staff/(protected)/clients/[id]/workflows/__tests__/schritt-abschluss-db.test.ts`:
-  verbucht einen offenen n8n-Handoff, damit der Worker ihn nicht nachholt. Vorher rot in der
-  Gegenprobe (Korrektur in eigener Kopie zurückgenommen): 1 Fall; nachher grün.
+  verbucht einen offenen n8n-Handoff, damit der Worker ihn nicht nachholt. Vorher rot in
+  der Gegenprobe (Korrektur in eigener Kopie zurückgenommen): 1 Fall; nachher grün.
 - `apps/web/src/app/staff/(protected)/clients/[id]/workflows/__tests__/schritt-abschluss-db.test.ts`:
-  hält ein schon übergebenes Ereignis nicht für eine laufende Ausführung. Vorher rot vor der
-  Nachbesserung: „wird gerade ausgeführt“; nachher grün.
+  hält ein schon übergebenes Ereignis nicht für eine laufende Ausführung. Vorher rot vor
+  der Nachbesserung: „wird gerade ausgeführt“; nachher grün.
 - `apps/web/src/components/work/__tests__/my-day-toggle.test.tsx`: bietet für einen nicht
-  ausgeführten Schritt keinen Haken an. Vorher rot in der Gegenprobe (Korrektur in eigener Kopie
-  zurückgenommen): 1 Fall; nachher grün.
+  ausgeführten Schritt keinen Haken an. Vorher rot in der Gegenprobe (Korrektur in eigener
+  Kopie zurückgenommen): 1 Fall; nachher grün.
 - `apps/web/src/app/staff/(protected)/clients/[id]/workflows/__tests__/item-row.test.tsx`:
   Hinweistext bei laufender Ausführung. Vorher rot vor der Nachbesserung; nachher grün.
 
@@ -2152,8 +2190,8 @@ erledigt, lässt er sich nach dem Zurücksetzen anstoßen.
   angestoßen, nicht erledigt lässt sich abhaken (je externer Schrittart). Vorher rot in der
   Gegenprobe (Korrektur in eigener Kopie zurückgenommen): 5 Fälle; nachher grün.
 - `apps/web/src/app/staff/(protected)/clients/[id]/workflows/__tests__/schritt-abschluss-db.test.ts`:
-  protokolliert Abhaken und Zurücksetzen einer Aufgabe je einmal. Vorher rot in der Gegenprobe
-  (Korrektur in eigener Kopie zurückgenommen): 1 Fall; nachher grün.
+  protokolliert Abhaken und Zurücksetzen einer Aufgabe je einmal. Vorher rot in der
+  Gegenprobe (Korrektur in eigener Kopie zurückgenommen): 1 Fall; nachher grün.
 
 Regeln: `WORKFLOW-LIFECYCLE-001`.
 
@@ -2173,16 +2211,16 @@ der Person, die erneut anstößt; ein noch offener bleibt der ersten zugeordnet.
 **Nachweis:**
 
 - `apps/web/src/server/workflows/__tests__/n8n-schritt-db.test.ts`: ohne Route angestoßen, Route
-  angelegt, erneut angestoßen: genau eine Zustellung. Vorher rot: Schritt blieb blockiert (ohne
-  replanUnsent 4 rot, 2 grün); nachher grün.
+  angelegt, erneut angestoßen: genau eine Zustellung. Vorher rot: Schritt blieb blockiert
+  (ohne replanUnsent 4 rot, 2 grün); nachher grün.
 - `apps/web/src/server/workflows/__tests__/n8n-schritt-db.test.ts`: inaktive Route: nach dem
   Einschalten lässt sich der Schritt erneut anstoßen. Vorher rot; nachher grün.
-- `apps/web/src/server/workflows/__tests__/n8n-schritt-db.test.ts`: ausgeschaltete Integration: der
-  übersprungene Versuch zählt nach dem Einschalten nicht mit. Vorher rot; nachher grün.
-- `apps/web/src/server/workflows/__tests__/n8n-schritt-db.test.ts`: zwei gleichzeitige Anstöße nach
-  Anlage der Route ergeben eine Zustellung. Vorher rot; nachher grün.
+- `apps/web/src/server/workflows/__tests__/n8n-schritt-db.test.ts`: ausgeschaltete Integration:
+  der übersprungene Versuch zählt nach dem Einschalten nicht mit. Vorher rot; nachher grün.
+- `apps/web/src/server/workflows/__tests__/n8n-schritt-db.test.ts`: zwei gleichzeitige Anstöße
+  nach Anlage der Route ergeben eine Zustellung. Vorher rot; nachher grün.
 - `apps/web/src/server/workflows/__tests__/n8n-schritt-db.test.ts`: plant ein schon versuchtes,
-  quittiertes Ereignis nicht noch einmal. Vorher gruen (Absicherung); nachher grün.
+  quittiertes Ereignis nicht noch einmal. Vorher grün (Absicherung); nachher grün.
 
 Regeln: `WORKFLOW-LIFECYCLE-001`.
 
@@ -2240,8 +2278,8 @@ Worker verbucht eine beim Versand entdeckte Routenänderung genauso.
   Event entfernt, Route gelöscht, neues Signatur-Secret: abgebrochen, gemeldet und zuordenbar.
   Vorher rot: expected 'SKIPPED' to be 'UNROUTED'; nachher grün.
 - `apps/web/src/app/staff/(protected)/admin/settings/__tests__/n8n-routen-db.test.ts`: nach einem
-  Versuch abgebrochen: Zuordnen nimmt dieselbe Zustellung wieder auf. Vorher rot (Lauf vor der
-  Behebung: 18 failed, 2 passed); nachher grün.
+  Versuch abgebrochen: Zuordnen nimmt dieselbe Zustellung wieder auf. Vorher rot (Lauf vor
+  der Behebung: 18 failed, 2 passed); nachher grün.
 - `apps/worker/src/jobs/__tests__/n8n-deliver-db.test.ts`: Route geändert, deaktiviert oder
   gelöscht: nicht gesendet, aber zuordenbar. Vorher rot (3 failed, 2 passed); nachher grün.
 - `packages/n8n-shared/src/__tests__/routing.test.ts`: n8nRouteStillTargets, 9 Fälle. Vorher neu
@@ -2270,15 +2308,15 @@ ausgewählte Fassungen und wird mit eigener Meldung durchgesetzt.
   Seiten, 1001 Anforderungen). Vorher rot: Bestandsgrenze 2 Fälle, Auswahlgrenze 1 Fall; nachher
   grün.
 - `apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/mandatsorganisation-db.test.tsx`:
-  begrenzt nur die Auswahl auf 200 Fassungen und sagt das. Vorher rot: Bestandsgrenze 2 Fälle,
-  Auswahlgrenze 1 Fall; nachher grün.
+  begrenzt nur die Auswahl auf 200 Fassungen und sagt das. Vorher rot: Bestandsgrenze 2
+  Fälle, Auswahlgrenze 1 Fall; nachher grün.
 - Bedienprobe im Browser (eigener Entwicklungsserver, eigene Datenbank): Mandat mit 230 zusätzlichen
   Dokumenten: 5 Seiten, je eine Fassung auf Seite 1 und 5 gewählt, Eingaben blieben stehen, beide
   gespeichert. Vorher nicht erneut im Browser am alten Stand gelaufen; nachher grün.
 
 Regeln: `CLIENT-OFFBOARDING-001`.
 
-**Festlegung:** Umgesetzt: 200 gilt nur für die Auswahl, Bestand seitenweise.
+**Festlegung:** 200 gilt nur für die Auswahl, Bestand seitenweise.
 
 ### M56
 
@@ -2305,14 +2343,15 @@ Dialog sagt bei vorhandenen Anhängen, wo die Dateien bleiben.
   Schritt, Altbestand, Nebenläufigkeit. Vorher rot in der Gegenprobe (Korrektur nur im Speicher
   zurückgenommen): 4 Fälle ohne Bereinigung, 8 ohne Filter bei der Übernahme, 2 ohne Zeilensperre;
   nachher grün.
-- `apps/web/src/app/staff/(protected)/knowledge/__tests__/article-links-db.test.ts`: verklemmt sich
-  nicht mit einem Schritt, der gerade angestoßen wird. Vorher rot: 40P01 deadlock detected; nachher
+- `apps/web/src/app/staff/(protected)/knowledge/__tests__/article-links-db.test.ts`: verklemmt
+  sich nicht mit einem Schritt, der gerade angestoßen wird. Vorher rot: 40P01 deadlock
+  detected; nachher grün.
+- `apps/web/src/app/staff/(protected)/knowledge/__tests__/article-links-db.test.ts`: speichert
+  eine Vorlage mit Leitfäden auch bei abgeschaltetem Modul. Vorher rot: ok false; nachher
   grün.
-- `apps/web/src/app/staff/(protected)/knowledge/__tests__/article-links-db.test.ts`: speichert eine
-  Vorlage mit Leitfäden auch bei abgeschaltetem Modul. Vorher rot: ok false; nachher grün.
 - `apps/web/src/app/staff/(protected)/knowledge/__tests__/article-links-db.test.ts`: lässt
   angehängte Dateien als kanzleiinterne Dokumente stehen. Vorher Beleg für den Dialogtext, von
-  Anfang an gruen; nachher grün.
+  Anfang an grün; nachher grün.
 - `apps/web/src/app/staff/(protected)/knowledge/__tests__/article-links-ui.test.tsx`: 5 Fälle:
   Verwendungen, Anhangshinweis, Abbrechen, Ladefehler, abwählen. Vorher rot: 3 von 5 nach geänderter
   Erwartung zum Dialogtext; nachher grün.
@@ -2353,9 +2392,6 @@ Person erschien dort als „niemand“. Die Auswahl zeigt jetzt „Nicht mehr w�
 
 Regeln: `REMINDER-TICKET-001`.
 
-**Rest:** Der Vorschlag, beim Deaktivieren eines Kontos auf offene Tickets hinzuweisen, ist nicht
-umgesetzt.
-
 ### M58
 
 Behoben, Gegenprüfung ohne Mangel.
@@ -2363,17 +2399,19 @@ Behoben, Gegenprüfung ohne Mangel.
 **Ursache:** Das Formular sendete für die Standardauswahl null, die Action setzt die angemeldete
 Person nur bei fehlendem Feld ein.
 
-**Änderung:** Das Formular lässt das Feld bei der Standardauswahl weg. Ergänzt ist ein Test an der
-echten Server-Action für ohne Auswahl, Auswahl und ausdrücklich niemand.
+**Änderung:** Das Formular lässt das Feld bei der Standardauswahl weg.
+
+**Gegenprüfung:** Das Formular lässt das Feld bei der Standardauswahl weg. Ergänzt ist ein Test an
+der echten Server-Action für ohne Auswahl, Auswahl und ausdrücklich niemand.
 
 **Nachweis:**
 
 - `apps/web/src/app/staff/(protected)/clients/[id]/workflows/__tests__/add-step-form.test.tsx`:
-  lässt bei „ich (Standard)“ den Server die anlegende Person eintragen. Vorher rot in der Gegenprobe
-  (Korrektur in eigener Kopie zurückgenommen): 1 Fall; nachher grün.
+  lässt bei „ich (Standard)“ den Server die anlegende Person eintragen. Vorher rot in der
+  Gegenprobe (Korrektur in eigener Kopie zurückgenommen): 1 Fall; nachher grün.
 - `apps/web/src/app/staff/(protected)/clients/[id]/workflows/__tests__/schritt-abschluss-db.test.ts`:
-  trägt an einem neuen Schritt ohne Auswahl die anlegende Person ein. Vorher rot in der Gegenprobe
-  (Korrektur in eigener Kopie zurückgenommen): 1 Fall; nachher grün.
+  trägt an einem neuen Schritt ohne Auswahl die anlegende Person ein. Vorher rot in der
+  Gegenprobe (Korrektur in eigener Kopie zurückgenommen): 1 Fall; nachher grün.
 
 Regeln: `WORKFLOW-LIFECYCLE-001`.
 
@@ -2429,16 +2467,18 @@ dauerhaft an; sie wird nach 24 Stunden allein gesperrt.
 
 **Nachweis:**
 
-- `packages/mail/src/__tests__/imap-abruf-db.test.ts`: importiert eine Mail mit NUL-Zeichen in jedem
-  Feld zwischen zwei normalen Mails. Vorher rot: Cursor blieb vor der NUL-Mail stehen; nachher grün.
-- `packages/mail/src/__tests__/imap-abruf-db.test.ts`: importiert UTF-16-Text, der als iso-8859-1
-  angegeben ist. Vorher rot: Nachricht nicht importiert; nachher grün.
+- `packages/mail/src/__tests__/imap-abruf-db.test.ts`: importiert eine Mail mit NUL-Zeichen in
+  jedem Feld zwischen zwei normalen Mails. Vorher rot: Cursor blieb vor der NUL-Mail stehen;
+  nachher grün.
+- `packages/mail/src/__tests__/imap-abruf-db.test.ts`: importiert UTF-16-Text, der als
+  iso-8859-1 angegeben ist. Vorher rot: Nachricht nicht importiert; nachher grün.
 - `packages/mail/src/__tests__/imap-abruf-db.test.ts`: sperrt nur die Nachricht, deren Daten
   PostgreSQL dauerhaft ablehnt. Vorher rot: Cursor blieb stehen; nachher grün.
-- `packages/mail/src/__tests__/imap-abruf-db.test.ts`: hält bei einem Scannerausfall weiter an der
-  Nachricht an. Vorher gruen (Gegenprobe); nachher grün.
-- `packages/mail/src/__tests__/imap-abruf-db.test.ts`: meldet den Abbruch am Postfach, beendet nicht
-  den Prozess und setzt danach fort. Vorher rot: Uncaught Exception read ECONNRESET; nachher grün.
+- `packages/mail/src/__tests__/imap-abruf-db.test.ts`: hält bei einem Scannerausfall weiter an
+  der Nachricht an. Vorher grün (Gegenprobe); nachher grün.
+- `packages/mail/src/__tests__/imap-abruf-db.test.ts`: meldet den Abbruch am Postfach, beendet
+  nicht den Prozess und setzt danach fort. Vorher rot: Uncaught Exception read ECONNRESET;
+  nachher grün.
 - `packages/mail/src/__tests__/imap-abruf-db.test.ts`: sperrt nach 24 Stunden nur diese Nachricht
   (Inhalt verweigert / leer geliefert). Vorher rot: lastUid blieb 1; nachher grün.
 - `packages/mail/src/__tests__/imap-abruf-db.test.ts`: gesamte Datei mit imap.ts vom Basisstand
@@ -2460,9 +2500,13 @@ Behoben, in der Gegenprüfung nachgebessert.
 Ableitungstrigger kennt nur portal_inbox_thread und rollte Hinweis und Journaleintrag gemeinsam
 zurück.
 
-**Änderung:** Ablehnung 554, Hinweis und „Erneut senden“ im Browser bestätigt. Ergänzt: Bricht der
-Versand ohne Ergebnis ab, erfuhr die Kanzlei nie davon; der Aufräumjob schließt solche Vormerkungen
-nach einer Stunde als unklar ab, mit Hinweis und ohne Neuversand.
+**Änderung:** Hinweis und dessen Erledigung hängen am Verlauf (portal_inbox_thread,
+Verlaufskennung). Der Journaleintrag client_activity_mail_failed bleibt erhalten, „Erneut senden“
+wird angeboten, eine spätere Zustellung erledigt den Hinweis.
+
+**Gegenprüfung:** Ablehnung 554, Hinweis und „Erneut senden“ im Browser bestätigt. Ergänzt: Bricht
+der Versand ohne Ergebnis ab, erfuhr die Kanzlei nie davon; der Aufräumjob schließt solche
+Vormerkungen nach einer Stunde als unklar ab, mit Hinweis und ohne Neuversand.
 
 **Nachweis:**
 
@@ -2485,8 +2529,12 @@ Behoben, in der Gegenprüfung nachgebessert.
 der Autolinker nahm die schließende Klammer in die Adresse auf, und die Portalseite prüfte die
 Kennung nicht.
 
-**Änderung:** Link in der echten Mail endet genau auf der Verlaufskennung, alte fehlerhafte Adresse
-liefert 404. Ergänzt: Der Autolinker nahm typografische Anführungszeichen, Guillemets und
+**Änderung:** Die Adresse steht allein auf einer Zeile. Der Autolinker lässt abschließende
+Satzzeichen und unpaarige Klammern außerhalb der Adresse. Portal- und Kanzleiseite des Verlaufs
+melden eine ungültige Kennung als nicht gefunden.
+
+**Gegenprüfung:** Link in der echten Mail endet genau auf der Verlaufskennung, alte fehlerhafte
+Adresse liefert 404. Ergänzt: Der Autolinker nahm typografische Anführungszeichen, Guillemets und
 Auslassungspunkte in die Adresse auf.
 
 **Nachweis:**
@@ -2522,11 +2570,11 @@ und mit STARTTLS. Regel- und Eskalationstexte angepasst.
   abgelehnter Verbindung und stellt danach genau einmal zu; DNS; Ausnahme vor dem Versand. Vorher
   rot: UNKNOWN statt RETRY_PENDING; nachher grün.
 - `apps/worker/src/jobs/__tests__/mail-outbox-verbindungsaufbau-db.test.ts`: sendet nach einem
-  Abbruch hinter DATA nie erneut (UNKNOWN). Vorher gruen (Gegenprobe); nachher grün.
+  Abbruch hinter DATA nie erneut (UNKNOWN). Vorher grün (Gegenprobe); nachher grün.
 - `apps/worker/src/jobs/__tests__/tax-deadline-notification.test.ts`: 3 neue Fälle zum
   Verbindungsaufbau. Vorher rot gegen die alte Dateifassung: UNKNOWN; nachher grün.
-- `apps/web/src/server/inbox/__tests__/client-notification.test.ts`: bietet nach einer Ausnahme vor
-  dem SMTP-Kontakt den Neuversand an. Vorher rot: safeToRetry false; nachher grün.
+- `apps/web/src/server/inbox/__tests__/client-notification.test.ts`: bietet nach einer Ausnahme
+  vor dem SMTP-Kontakt den Neuversand an. Vorher rot: safeToRetry false; nachher grün.
 - `packages/mail/src/__tests__/smtp-abbruchstufen.test.ts`: ein nicht vertrauenswürdiges Zertifikat
   verhindert jede Übergabe (465 und 587). Vorher rot: unklar; nachher grün.
 - `apps/worker/src/jobs/__tests__/mail-outbox-verbindungsaufbau-db.test.ts`: gesamte Datei mit
@@ -2536,9 +2584,9 @@ und mit STARTTLS. Regel- und Eskalationstexte angepasst.
 
 Regeln: `MAIL-OUTBOX-001`, `TAX-DEADLINE-AUTOREQUEST-001`.
 
-**Festlegung:** FESTLEGUNG umgesetzt. Grenze: Nur wenn nachweislich keine Verbindung zustande kam,
-wird wiederholt; im Zweifel „unklar“. Zertifikatsablehnung gilt als Beweis der Nichtzustellung: Sie
-erfolgt, bevor Anmeldung und Nachricht gesendet sind.
+**Festlegung:** Grenze: Nur wenn nachweislich keine Verbindung zustande kam, wird wiederholt; im
+Zweifel „unklar“. Zertifikatsablehnung gilt als Beweis der Nichtzustellung: Sie erfolgt, bevor
+Anmeldung und Nachricht gesendet sind.
 
 **Rest:** Steuertermin-Anforderung im Modus BOTH: Ist das n8n-Ereignis schon ausgelöst, bleibt es
 bei PARTIAL_FAILURE ohne Neuversand (bestehende Regel). Scheitert nach einem SMTP-Fehler zusätzlich
@@ -2555,8 +2603,13 @@ hatte die Endung vorher aus dem Titel entfernt. Nach der ersten Behebung blieb e
 neuen Fassung behielt der Titel die Endung der vorigen, und Formate, die der Typ nicht hergibt
 (.odt, .msg, .xlsm), bekamen eine falsche oder keine Endung.
 
-**Änderung:** Neue Funktion titleForNewVersion: Die Versionsroute passt die Endung im Titel an die
-neue Datei an und protokolliert title und previousTitle. Die Titelgrenze von 500 Zeichen gilt in
+**Änderung:** Die Endung richtet sich nach dem gespeicherten Typ der ausgelieferten Fassung
+(downloadNameMime, attachmentDisposition). Lange Titel werden vor der Endung gekürzt. Die
+Uploadformulare entfernen eine Endung nur noch, wenn der Typ sie eindeutig wiederherstellt
+(titleKeepingFileType).
+
+**Gegenprüfung:** Neue Funktion titleForNewVersion: Die Versionsroute passt die Endung im Titel an
+die neue Datei an und protokolliert title und previousTitle. Die Titelgrenze von 500 Zeichen gilt in
 Eingabefeld, beiden Uploadrouten und beim Anhängen der Endung.
 
 **Nachweis:**
@@ -2584,7 +2637,13 @@ Fassung 2 eines Word-Dokuments ging als Word-Datei hinaus. Offen waren zwei Lese
 wählte die Darstellung nach der Endung im alten Titel, und Vollmachten gingen auch mit einer
 Bildfassung als PDF hinaus.
 
-**Änderung:** Vorschau und Auge verwenden deliveredPreviewKind; die Titelendung zählt nur bei
+**Änderung:** Neue Spalte document_version.mime_type mit dem beim Upload erkannten Typ jeder
+Fassung; NULL fällt auf document.mime_type zurück. Alle Leser und Schreiber nutzen
+documentVersionMime. Ein Trigger lässt nur den Übergang leer auf Wert durch den Systemnachtrag zu.
+Der tägliche Job document-version-mime-backfill trägt den Typ bei Dokumenten mit mehreren Fassungen
+aus den hashgeprüften Bytes nach.
+
+**Gegenprüfung:** Vorschau und Auge verwenden deliveredPreviewKind; die Titelendung zählt nur bei
 untypisierten Dateien. effectiveDocumentMime nimmt PDF bei Vollmachten nur noch an, wenn kein
 genauer Typ gespeichert ist.
 
@@ -2629,7 +2688,7 @@ eigener Abschnitt für Belege ohne bestandene Virenprüfung.
 
 Regeln: `DOC-VERSION-IMMUTABILITY-001`.
 
-**Festlegung:** Festlegung umgesetzt: ohne Papierkorb, Manifest mit Anzahl und Titel.
+**Festlegung:** Ohne Papierkorb, Manifest mit Anzahl und Titel.
 
 ### M67
 
@@ -2691,10 +2750,10 @@ fortsetzen. Der Titel vertraulicher Analysen steht nicht mehr in der Aufgabe.
 
 - `apps/web/src/server/risk/__tests__/los-db.test.ts`: legt die Review-Aufgabe zum Berliner
   Kalendertag an und gibt den Auftrag frei; setzt einen blockierten Auftrag fort. Vorher Gegenprobe
-  in eigener Kopie mit Stand vor dem Paket: 4 von 4 Fällen rot (PrismaClientValidationError);
-  nachher grün (eigener Lauf).
+  in eigener Kopie mit dem Stand vor der Behebung: 4 von 4 Fällen rot (PrismaClientValidationError);
+  nachher grün.
 - `apps/web/src/server/risk/__tests__/los.test.ts`: erwartete Wiedervorlage. Vorher schrieb das alte
-  Feld gegen einen Mock fest, Erwartung berichtigt; nachher grün (eigener Lauf).
+  Feld gegen einen Mock fest, Erwartung berichtigt; nachher grün.
 
 Regeln: `TCMS-SAMPLE-PROOF-001`, `RISK-CONFIDENTIAL-ANALYSIS-001`.
 
@@ -2711,11 +2770,11 @@ schlüsselsortierte Darstellung.
 **Nachweis:**
 
 - `apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/document-surface.test.tsx`:
-  speichert beim bloßen Öffnen nichts. Vorher Gegenprobe in eigener Kopie mit Stand vor dem Paket: 1
-  Speicheraufruf statt 0; nachher grün (eigener Lauf).
-- `apps/web/src/server/risk/__tests__/reformat-db.test.ts`: schreibt für ein unverändertes Dokument
-  keinen Audit-Eintrag. Vorher Gegenprobe in eigener Kopie mit Stand vor dem Paket: Audit-Eintrag
-  entstand; nachher grün (eigener Lauf).
+  speichert beim bloßen Öffnen nichts. Vorher Gegenprobe in eigener Kopie mit dem Stand vor der
+  Behebung: 1 Speicheraufruf statt 0; nachher grün.
+- `apps/web/src/server/risk/__tests__/reformat-db.test.ts`: schreibt für ein unverändertes
+  Dokument keinen Audit-Eintrag. Vorher Gegenprobe in eigener Kopie mit dem Stand vor der
+  Behebung: Audit-Eintrag entstand; nachher grün.
 
 Regeln: `RISK-AI-SUGGESTION-001`.
 
@@ -2773,8 +2832,8 @@ Serverstand.
 
 - `apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/bewertungsentwurf.test.tsx`:
   bleibt nach einer Textauswahl und nach einem Klick außerhalb erhalten und wird mit gespeichert.
-  Vorher Gegenprobe in eigener Kopie mit Stand vor dem Paket: 8 von 9 Fällen rot; nachher grün
-  (eigener Lauf).
+  Vorher Gegenprobe in eigener Kopie mit dem Stand vor der Behebung: 8 von 9 Fällen rot; nachher
+  grün.
 
 Regeln: `RISK-ARCHIVE-SNAPSHOT-001`.
 
@@ -2800,8 +2859,8 @@ geschieht dasselbe beim Öffnen der Ereignisse. Ohne Bestätigung des Dienstes b
   ohne Bestätigung bleibt gesperrt. Vorher rot: 6 failed | 1 passed (Verknüpfung blieb offen,
   Löschen gesperrt); nachher grün.
 - `apps/web/src/server/tcms/durchfuehrung/__tests__/abgleich.test.ts`: nur genau dieser Nachweis
-  dieser Durchführung und als entfernt geführt. Vorher nicht einzeln rot gelaufen; ergänzt den roten
-  DB-Test darüber; nachher grün.
+  dieser Durchführung und als entfernt geführt. Vorher nicht einzeln rot gelaufen; ergänzt den
+  roten DB-Test darüber; nachher grün.
 
 Regeln: `TCMS-NACHWEIS-001`.
 
@@ -2860,7 +2919,7 @@ heißen „Entwurf gespeichert, aber noch nicht …“ bzw. bei offenem Ausgang 
 
 Regeln: `TCMS-DIENST-001`, `TCMS-NACHWEIS-001`.
 
-**Rest:** In durchfuehrungen/**tests**/actions.test.ts ist der alte Fall „andere Fehler gehen an die
+**Rest:** In `durchfuehrungen/__tests__/actions.test.ts` ist der alte Fall „andere Fehler gehen an die
 Fehlerabbildung“ ersetzt: Er schrieb die Meldung ohne den gespeicherten Entwurf fest.
 
 ### M76
@@ -2877,11 +2936,11 @@ Einstellungen ignoriert Submits aus Portalen.
 **Nachweis:**
 
 - `apps/web/src/app/staff/(protected)/clients/[id]/tcms/ereignisse/__tests__/triage-verwerfen.test.tsx`:
-  Verwerfen einer Folge löst genau diese eine Aktion aus. Vorher rot: folgenAnlegen 1-mal aufgerufen
-  statt 0-mal; nachher grün (in dieser Prüfung erneut gelaufen, Altstand rot).
-- `apps/web/src/components/ui/__tests__/modal-pending.test.tsx`: ein Formular im Dialog sendet das
-  Formular dahinter nicht mit ab. Vorher rot: umgebendes Formular mit abgesendet; nachher grün (in
-  dieser Prüfung erneut gelaufen, Altstand rot).
+  Verwerfen einer Folge löst genau diese eine Aktion aus. Vorher rot: folgenAnlegen 1-mal
+  aufgerufen statt 0-mal; nachher grün (in dieser Prüfung erneut gelaufen, Altstand rot).
+- `apps/web/src/components/ui/__tests__/modal-pending.test.tsx`: ein Formular im Dialog sendet
+  das Formular dahinter nicht mit ab. Vorher rot: umgebendes Formular mit abgesendet; nachher
+  grün (in dieser Prüfung erneut gelaufen, Altstand rot).
 
 Regeln: `TCMS-DIENST-001`.
 
@@ -2923,11 +2982,12 @@ keep gespeichert aussahen.
 **Nachweis:**
 
 - `apps/web/src/app/staff/(protected)/clients/[id]/edit/__tests__/stammdaten-speichern.test.tsx`:
-  zeigt nach dem Speichern die neue Rechtsform und sendet sie erneut. Vorher rot: expected 'NATPERS'
-  to be 'JURPERS'; nachher grün (in dieser Prüfung erneut gelaufen, Altstand rot).
+  zeigt nach dem Speichern die neue Rechtsform und sendet sie erneut. Vorher rot:
+  expected 'NATPERS' to be 'JURPERS'; nachher grün (in dieser Prüfung erneut gelaufen, Altstand
+  rot).
 - `apps/web/src/app/staff/(protected)/clients/[id]/edit/__tests__/stammdaten-speichern.test.tsx`:
-  zeigt die gespeicherte Priorität und übernimmt eine fremde Änderung. Vorher rot: Priorität ''
-  statt 'A'; nachher grün (in dieser Prüfung erneut gelaufen, Altstand rot).
+  zeigt die gespeicherte Priorität und übernimmt eine fremde Änderung. Vorher rot:
+  Priorität '' statt 'A'; nachher grün (in dieser Prüfung erneut gelaufen, Altstand rot).
 - `apps/web/src/app/staff/(protected)/admin/dsgvo/__tests__/status-speichern.test.tsx`: zeigt nach
   dem Speichern den neuen Status und sendet ihn erneut (echte Seite). Vorher rot mit keep:
   Antwortweg blieb stehen; rot ohne key und gegen den Altstand: RECEIVED statt IN_PROGRESS; nachher
@@ -2960,14 +3020,15 @@ leer; die Bestätigung des Abschlusses hängt am gespeicherten Prüfstand.
   equal [ 'Kanzlei Muster, Hauptstr. 1', …(1) ]; nachher grün (in dieser Prüfung erneut gelaufen,
   Altstand rot).
 - `apps/web/src/app/staff/(protected)/calendar/__tests__/appointment-edit-save.test.tsx`: behält
-  Titel und Auswahl nach einer Ablehnung. Vorher rot: expected [ 'Jahresgespräch', …(1) ] to deeply
-  equal [ 'Neuer Titel', …(1) ]; nachher grün (in dieser Prüfung erneut gelaufen, Altstand rot).
+  Titel und Auswahl nach einer Ablehnung. Vorher rot: expected [ 'Jahresgespräch', …(1) ] to
+  deeply equal [ 'Neuer Titel', …(1) ]; nachher grün (in dieser Prüfung erneut gelaufen, Altstand
+  rot).
 - `apps/web/src/app/staff/(protected)/clients/[id]/edit/__tests__/stammdaten-speichern.test.tsx`:
-  behält Aktennotiz und Kontrollkästchen nach einer Ablehnung. Vorher rot: Eingaben zurückgesetzt;
-  nachher grün (in dieser Prüfung erneut gelaufen, Altstand rot).
+  behält Aktennotiz und Kontrollkästchen nach einer Ablehnung. Vorher rot: Eingaben
+  zurückgesetzt; nachher grün (in dieser Prüfung erneut gelaufen, Altstand rot).
 - `apps/web/src/server/onboarding/__tests__/completion-action.test.ts`: lässt Telefon und Rolle
-  stehen, wenn das Formular den Kontakt nicht vorbelegt hat. Vorher rot: Objekt enthielt phone,
-  obwohl das Feld leer war; nachher grün (in dieser Prüfung erneut gelaufen, Altstand rot).
+  stehen, wenn das Formular den Kontakt nicht vorbelegt hat. Vorher rot: Objekt enthielt
+  phone, obwohl das Feld leer war; nachher grün (in dieser Prüfung erneut gelaufen, Altstand rot).
 - `apps/web/src/app/staff/(protected)/clients/onboarding/__tests__/onboarding-page.test.tsx`:
   Ansprechpartner-Schritt erneut geöffnet. Vorher rot: Telefon und Rolle leer statt vorbelegt;
   nachher grün (in dieser Prüfung erneut gelaufen, Altstand rot).
@@ -2975,18 +3036,18 @@ leer; die Bestätigung des Abschlusses hängt am gespeicherten Prüfstand.
   ohne bisherigen eigenen Fall: alle Felder ausfüllen, ablehnen, Verbindungsabbruch, gleiche Werte
   beim zweiten Versuch. Vorher rot gegen den Altstand: alle 25 Fälle; nachher grün.
 - `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/add-id-doc-form.test.tsx`: behält
-  Ausweistyp, Person, Angaben und Dateien nach einer Ablehnung. Vorher rot gegen den Altstand:
-  PERSONALAUSWEIS, owner:1 und leere Nummer; nachher grün.
-- `apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/calendar-dates.test.tsx`: verlangt
-  nach dem Speichern für jeden Prüfstand eine neue Bestätigung. Vorher rot: beide Bestätigungen
-  blieben angekreuzt; nachher grün.
+  Ausweistyp, Person, Angaben und Dateien nach einer Ablehnung. Vorher rot gegen den
+  Altstand: PERSONALAUSWEIS, owner:1 und leere Nummer; nachher grün.
+- `apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/calendar-dates.test.tsx`:
+  verlangt nach dem Speichern für jeden Prüfstand eine neue Bestätigung. Vorher rot: beide
+  Bestätigungen blieben angekreuzt; nachher grün.
 
 Regeln: `GWG-RISK-REVIEW-001`, `GWG-SCREENING-001`, `DSGVO-CONSENT-SNAPSHOT-001`,
 `CLIENT-OFFBOARDING-001`, `GWG-IDENTIFICATION-EVIDENCE-001`.
 
 **Festlegung:** Leert die Kanzlei im Onboarding ein vorbelegtes Feld ausdrücklich, wird es geleert.
 
-**Rest:** fibu- und taxone-Seiten laut Auftrag ausgenommen.
+**Rest:** fibu- und taxone-Seiten gehören zur Prüfung des fibu-Moduls und sind ausgenommen.
 
 ### M80
 
@@ -3002,11 +3063,12 @@ die Hülle erneut, damit Anzeige und Zustand übereinstimmen.
 **Nachweis:**
 
 - `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/form-input-retention.test.tsx`:
-  PEP-Status bleibt nach einem allgemeinen Fehler gewählt und geht erneut mit. Vorher rot: expected
-  'false' to be 'true'; nachher grün (in dieser Prüfung erneut gelaufen, Altstand rot).
-- `apps/web/src/components/__tests__/form-input-retention.test.tsx`: Anfrage anlegen: Priorität und
-  Vorlage bleiben und gehen unverändert erneut mit. Vorher rot: Auswahl zurückgesprungen; nachher
-  grün (in dieser Prüfung erneut gelaufen, Altstand rot).
+  PEP-Status bleibt nach einem allgemeinen Fehler gewählt und geht erneut mit. Vorher
+  rot: expected 'false' to be 'true'; nachher grün (in dieser Prüfung erneut gelaufen, Altstand
+  rot).
+- `apps/web/src/components/__tests__/form-input-retention.test.tsx`: Anfrage anlegen: Priorität
+  und Vorlage bleiben und gehen unverändert erneut mit. Vorher rot: Auswahl
+  zurückgesprungen; nachher grün (in dieser Prüfung erneut gelaufen, Altstand rot).
 - `apps/web/src/app/staff/(protected)/__tests__/eingaben-nach-ablehnung.test.tsx`: neue GwG-Person;
   Abwesenheit. Vorher rot: PEP 'false' statt 'true'; [ 'SICKNESS', '', '' ]; nachher grün (in dieser
   Prüfung erneut gelaufen, Altstand rot).
@@ -3081,17 +3143,17 @@ wahr und zeigte einen Verbindungsabbruch als bestätigt.
   Portal-Stammdaten, Bescheidstatus, Risikobewertung und BWA-Planung. Vorher rot: Unable to find an
   element with the text: Keine Bestätigung vom Server…; nachher grün (in dieser Prüfung erneut
   gelaufen, Altstand rot).
-- `apps/web/src/app/gwg-onboarding/__tests__/wizard-flow.test.tsx`: Übermittlung ohne Antwort des
-  Servers. Vorher rot: Meldung nicht gefunden; nachher grün (in dieser Prüfung erneut gelaufen,
-  Altstand rot).
+- `apps/web/src/app/gwg-onboarding/__tests__/wizard-flow.test.tsx`: Übermittlung ohne Antwort
+  des Servers. Vorher rot: Meldung nicht gefunden; nachher grün (in dieser Prüfung erneut
+  gelaufen, Altstand rot).
 - `apps/web/src/app/portal/(protected)/forms/[id]/__tests__/filler.test.tsx`: zeigt einen
-  Verbindungsabbruch als Meldung und behält die Antworten. Vorher rot: TypeError: Failed to fetch;
-  nachher grün (in dieser Prüfung erneut gelaufen, Altstand rot).
+  Verbindungsabbruch als Meldung und behält die Antworten. Vorher rot: TypeError: Failed to
+  fetch; nachher grün (in dieser Prüfung erneut gelaufen, Altstand rot).
 - `apps/web/src/app/staff/(protected)/documents/__tests__/acknowledge-button.test.tsx`: gilt ohne
   Antwort des Servers nicht als bestätigt; Ablehnung nennt den Grund. Vorher rot: 2 Fälle; nachher
   grün.
-- `apps/web/src/__tests__/verbindungsabbruch.test.tsx`: Sachverhalt der Subsumtion. Vorher rot gegen
-  den Altstand; nachher grün.
+- `apps/web/src/__tests__/verbindungsabbruch.test.tsx`: Sachverhalt der Subsumtion. Vorher rot
+  gegen den Altstand; nachher grün.
 
 Regeln: `GWG-RISK-REVIEW-001`, `INV-VAT-TOTALS-001`, `GWG-SELF-ONBOARDING-001`.
 
@@ -3117,8 +3179,8 @@ Dieselbe Ursache im Editor der Anforderungsvorlagen ist mit behoben.
   zeigt und sendet nach „Erklärung erfassen“ bzw. einer anderen Erklärung die angeklickte Erklärung.
   Vorher rot: Schlüssel 2 Fälle, Aktion 1 Fall, Vorlagen 2 Fälle; nachher grün.
 - `apps/web/src/app/staff/(protected)/clients/[id]/notices/filings/__tests__/freigabe-db.test.ts`:
-  ändert Steuerart und Zeitraum einer gespeicherten Erklärung nicht. Vorher rot: Schlüssel 2 Fälle,
-  Aktion 1 Fall, Vorlagen 2 Fälle; nachher grün.
+  ändert Steuerart und Zeitraum einer gespeicherten Erklärung nicht. Vorher rot: Schlüssel 2
+  Fälle, Aktion 1 Fall, Vorlagen 2 Fälle; nachher grün.
 - `apps/web/src/app/staff/(protected)/admin/request-templates/__tests__/editor.test.tsx`: lädt nach
   einer neuen bzw. anderen Vorlage die angeklickte Vorlage und sendet ihre ID. Vorher rot: Schlüssel
   2 Fälle, Aktion 1 Fall, Vorlagen 2 Fälle; nachher grün.
@@ -3150,8 +3212,8 @@ gespeicherten Stand.
   „Übernehmen“. Vorher rot: Feld bleibt leer statt der übernehmenden Person (Gegenprobe ohne key);
   nachher grün.
 - `apps/web/src/app/staff/(protected)/clients/[id]/tcms/feststellungen/__tests__/seiten.test.tsx`:
-  Filterfelder folgen den Suchparametern. Vorher rot: alter Filter bleibt stehen (Gegenprobe ohne
-  key); nachher grün.
+  Filterfelder folgen den Suchparametern. Vorher rot: alter Filter bleibt stehen (Gegenprobe
+  ohne key); nachher grün.
 
 **Rest:** Geprüft per Re-Render in jsdom, nicht mit echter Navigation im Browser.
 
@@ -3174,10 +3236,10 @@ anderen Person. Der Vergleichswert bleibt jetzt stehen, solange eigene Eingaben 
 **Nachweis:**
 
 - `apps/web/src/app/staff/(protected)/admin/dsgvo/__tests__/status-db.test.tsx`: wertet ein
-  ausgetauschtes Ergebnisdokument als ungeprüft. Vorher rot: resultReviewedAt blieb gesetzt; nachher
-  grün.
-- `apps/web/src/app/staff/(protected)/admin/dsgvo/__tests__/status-db.test.tsx`: lässt Prüfdatum und
-  prüfende Person bei einer reinen Notizänderung stehen. Vorher rot; nachher grün.
+  ausgetauschtes Ergebnisdokument als ungeprüft. Vorher rot: resultReviewedAt blieb gesetzt;
+  nachher grün.
+- `apps/web/src/app/staff/(protected)/admin/dsgvo/__tests__/status-db.test.tsx`: lässt Prüfdatum
+  und prüfende Person bei einer reinen Notizänderung stehen. Vorher rot; nachher grün.
 - `apps/web/src/app/staff/(protected)/admin/dsgvo/__tests__/status-db.test.tsx`: setzt den
   Prüfvermerk nur bei ausdrücklicher neuer Bestätigung. Vorher rot; nachher grün.
 - `apps/web/src/app/staff/(protected)/admin/dsgvo/__tests__/status-db.test.tsx`: überschreibt mit
@@ -3186,11 +3248,11 @@ anderen Person. Der Vergleichswert bleibt jetzt stehen, solange eigene Eingaben 
   Felder und Versandangaben im offenen Status; lehnt eine Prüfbestätigung ohne Ergebnis ab. Vorher
   rot; nachher grün.
 - `apps/web/src/app/staff/(protected)/admin/dsgvo/__tests__/status-speichern.test.tsx`: verwirft
-  einen gesetzten Prüfhaken, sobald ein anderes Ergebnis vorliegt. Vorher rot: Haken blieb gesetzt;
-  nachher grün.
-- `apps/web/src/app/staff/(protected)/admin/dsgvo/__tests__/status-speichern.test.tsx`: sendet nach
-  dem Neuladen nur dann den neuen Stand, wenn es keine fremde Eingabe überschreibt. Vorher rot:
-  expected 08:02:00 to be 08:01:00; nachher grün.
+  einen gesetzten Prüfhaken, sobald ein anderes Ergebnis vorliegt. Vorher rot: Haken blieb
+  gesetzt; nachher grün.
+- `apps/web/src/app/staff/(protected)/admin/dsgvo/__tests__/status-speichern.test.tsx`: sendet
+  nach dem Neuladen nur dann den neuen Stand, wenn es keine fremde Eingabe
+  überschreibt. Vorher rot: expected 08:02:00 to be 08:01:00; nachher grün.
 
 Regeln: `DSGVO-REQUEST-EVIDENCE-001`.
 
@@ -3202,10 +3264,15 @@ Behoben, in der Gegenprüfung nachgebessert.
 Unlesbare Grenzen fielen erst beim Mandanten auf. Vorlagen aus der Zeit vor der Prüfung trugen
 solche Grenzen weiter und ließen sich noch zuweisen; danach war der Stand eingefroren.
 
-**Änderung:** Speichern der Vorlage prüft die Grenzen (bestätigt). Nachgebessert: Direkte Zuweisung,
-Anforderung mit Formular, beide Workflow-Schritte sowie Anlage und Verteilung einer Kampagne lehnen
-eine Vorlage mit unlesbaren oder vertauschten Grenzen ab und nennen das Feld. Gespeicherte Grenzen
-ab einer Billion werden wieder gelesen.
+**Änderung:** Beim Speichern der Vorlage prüft und normalisiert pruefeGrenzen Minimum und Maximum je
+Feldtyp (Zahl, Betrag, Datum) und weist Unlesbares oder Minimum über Maximum mit dem Feldnamen ab.
+Der Editor zeigt Betragsfeld oder Datumsfeld. Eingefrorene Grenzen liest derselbe Baustein, ältere
+mit Dezimalpunkt weiterhin.
+
+**Gegenprüfung:** Speichern der Vorlage prüft die Grenzen (bestätigt). Nachgebessert: Direkte
+Zuweisung, Anforderung mit Formular, beide Workflow-Schritte sowie Anlage und Verteilung einer
+Kampagne lehnen eine Vorlage mit unlesbaren oder vertauschten Grenzen ab und nennen das Feld.
+Gespeicherte Grenzen ab einer Billion werden wieder gelesen.
 
 **Nachweis:**
 
@@ -3324,9 +3391,9 @@ Wahrheitswert dienen.
 - `apps/web/src/app/staff/(protected)/__tests__/abgelehnte-aktionen.test.tsx`: 30 Fälle zu den
   Nebenstellen. Vorher rot: 29 von 30 Fällen ohne Meldung; nachher grün (in dieser Prüfung erneut
   gelaufen, Altstand rot).
-- `apps/web/src/__tests__/action-form-contract.test.ts`: jeder Aufruf fängt eine Ablehnung auf und
-  wertet das Ergebnis aus. Vorher rot: 41 verworfene oder ungesicherte Aufrufe gemeldet; nachher
-  grün (in dieser Prüfung erneut gelaufen, Altstand rot).
+- `apps/web/src/__tests__/action-form-contract.test.ts`: jeder Aufruf fängt eine Ablehnung auf
+  und wertet das Ergebnis aus. Vorher rot: 41 verworfene oder ungesicherte Aufrufe gemeldet;
+  nachher grün (in dieser Prüfung erneut gelaufen, Altstand rot).
 - `apps/web/src/app/staff/(protected)/__tests__/abgelehnte-aktionen.test.tsx`: Benachrichtigungen zu
   Wiedervorlagen umschalten (Ablehnung und fehlende Antwort). Vorher rot: keine Meldung; nachher
   grün.
@@ -3439,11 +3506,10 @@ Migration verwirft Prüfergebnisse, die von einer Test-URL stammen können.
   der Produktionsroute: gestörte und intakte Produktion bleiben nach einem Test der Test-URL
   unverändert (samt Alarmbedingung). Vorher rot (Lauf vor der Behebung: 18 failed, 2 passed);
   nachher grün.
-- `packages/db/src/__tests__/n8n-bestand-migration.test.ts`: verwirft Prüfergebnisse, die von der
-  Test-URL stammen können. Vorher neu mit der Migration; nachher grün.
+- `packages/db/src/__tests__/n8n-bestand-migration.test.ts`: verwirft Prüfergebnisse, die von
+  der Test-URL stammen können. Vorher neu mit der Migration; nachher grün.
 
-**Festlegung:** Wie festgelegt: Ein Test über die Test-URL ändert den Prüfstatus der
-Produktionsroute nie.
+**Festlegung:** Ein Test über die Test-URL ändert den Prüfstatus der Produktionsroute nie.
 
 ### M97
 
@@ -3452,15 +3518,20 @@ Behoben, in der Gegenprüfung nachgebessert.
 **Ursache:** Die Tenant-Schleife hatte keinen Fehlerabfang, und der Rückstand wurde erst nach ihr
 gemeldet.
 
-**Änderung:** Behebung hält. Ergänzt ist der bisher fehlende Regressionstest gegen PostgreSQL mit
-echter Kette: Die erste Kanzlei hat einen gebrochenen Vorgängerhash, die zweite wird trotzdem
-archiviert, der Rückstand nach dem letzten Versuch gemeldet.
+**Änderung:** Neuer gemeinsamer Weg TenantRun: Fehler je Kanzlei bzw. Eintrag protokollieren und
+sammeln, übrige bearbeiten, am Ende scheitern. audit-rotate archiviert die übrigen Tenants, misst
+den Rückstand auch der gescheiterten und zählt ihn einmal je Lauf (nach dem letzten Versuch).
+
+**Gegenprüfung:** Ergänzt ist der bisher fehlende Regressionstest gegen PostgreSQL mit echter Kette:
+Die erste Kanzlei hat einen gebrochenen Vorgängerhash, die zweite wird trotzdem archiviert, der
+Rückstand nach dem letzten Versuch gemeldet.
 
 **Nachweis:**
 
 - `apps/worker/src/jobs/__tests__/audit-rotate-isolation-db.test.ts`: archiviert die folgende
-  Kanzlei und meldet den Rückstand nach dem letzten Versuch. Vorher rot in der Gegenprobe (Quelle
-  auf HEAD): AUDIT_ARCHIVE_CHAIN_INVALID: prev_hash zeigt nicht auf vorigen this_hash; nachher grün.
+  Kanzlei und meldet den Rückstand nach dem letzten Versuch. Vorher rot in der Gegenprobe
+  (Quelle auf HEAD): AUDIT_ARCHIVE_CHAIN_INVALID: prev_hash zeigt nicht auf vorigen this_hash;
+  nachher grün.
 - `apps/worker/src/jobs/__tests__/audit-rotate.test.ts`: ganze Datei (36). Vorher rot in der
   Gegenprobe (Quelle auf HEAD); nachher grün.
 
@@ -3477,25 +3548,32 @@ Behoben, in der Gegenprüfung nachgebessert.
 **Ursache:** Fehler wurden je Tenant abgefangen und nur ins Ergebnis geschrieben; BullMQ sah einen
 erfolgreichen Job, die konfigurierten Wiederholungen griffen nie.
 
-**Änderung:** Wiederholung mit echter BullMQ-Queue nachgestellt: Kanzlei A scheitert an der TSA, B
-wird gesiegelt, der Job endet nach drei Versuchen als failed. Nachgebessert: Der Restore-Drill
+**Änderung:** evidence-seal, audit-verify-check, backup-drill und tax-news-fetch bearbeiten alles
+und scheitern danach. Prüflauf und Restore-Drill speichern je Versuch Ergebnis (und Audit), der
+Hinweis an die Kanzlei folgt erst nach dem letzten Versuch. Echte Befunde (Kettenbruch, fehlender
+Tenant, kein Backup) werden sofort gemeldet und nicht wiederholt.
+
+**Gegenprüfung:** Wiederholung mit echter BullMQ-Queue nachgestellt: Kanzlei A scheitert an der TSA,
+B wird gesiegelt, der Job endet nach drei Versuchen als failed. Nachgebessert: Der Restore-Drill
 meldet einen Befund sofort, auch wenn im selben Lauf eine andere Kanzlei abbricht, und
 Abbruchhinweise (Drill und Audit-Prüflauf) haben einen eigenen Schlüssel, damit sie keinen
 ungelesenen Befund überschreiben.
 
 **Nachweis:**
 
-- `apps/worker/src/jobs/__tests__/backup-drill-integrity.test.ts`: meldet einen Kettenbruch sofort,
-  auch wenn die Prüfung eines anderen Tenants abbricht. Vorher rot: Hinweis fehlte; nachher grün.
-- `apps/worker/src/jobs/__tests__/backup-drill-integrity.test.ts`: meldet die abgebrochene Prüfung
-  eines Tenants nach dem letzten Versuch. Vorher rot: Hinweis unter dem Schlüssel des Befunds;
+- `apps/worker/src/jobs/__tests__/backup-drill-integrity.test.ts`: meldet einen Kettenbruch
+  sofort, auch wenn die Prüfung eines anderen Tenants abbricht. Vorher rot: Hinweis fehlte;
   nachher grün.
-- `apps/worker/src/jobs/__tests__/audit-verify-check-failure-db.test.ts`: ersetzt einen ungelesenen
-  Kettenbefund nicht durch einen späteren Abbruch. Vorher rot: Befund überschrieben; nachher grün.
+- `apps/worker/src/jobs/__tests__/backup-drill-integrity.test.ts`: meldet die abgebrochene
+  Prüfung eines Tenants nach dem letzten Versuch. Vorher rot: Hinweis unter dem Schlüssel des
+  Befunds; nachher grün.
+- `apps/worker/src/jobs/__tests__/audit-verify-check-failure-db.test.ts`: ersetzt einen
+  ungelesenen Kettenbefund nicht durch einen späteren Abbruch. Vorher rot: Befund
+  überschrieben; nachher grün.
 - eigene Probe (nicht im Repo): evidence-seal über BullMQ und Redis: A scheitert, B gesiegelt,
   failed nach 3 Versuchen; isFinalAttempt [false, false, true]. Vorher rot mit altem
   evidence-seal.ts: Job galt als erfolgreich; nachher grün.
-- apps/worker/src/jobs/**tests**/evidence-seal.test.ts, tax-news-fetch.test.ts: ganze Dateien (10,
+- `apps/worker/src/jobs/__tests__/evidence-seal.test.ts`, tax-news-fetch.test.ts: ganze Dateien (10,
   7). Vorher rot in der Gegenprobe (Quelle auf HEAD); nachher grün.
 
 Regeln: `AUDIT-RFC3161-ANCHOR-001`, `AUDIT-VERIFY-ALERT-001`, `BACKUP-DRILL-INTEGRITY-001`.
@@ -3519,9 +3597,10 @@ auch schon eingerichtete Cron-Zeilen.
 
 - `scripts/tests/ops-lib.test.sh`:
   test_s3_preflight_reloads_seaweedfs_only_for_credentials_or_buckets. Vorher rot: S3 preflight
-  'gueltig': expected 'fertig', got 'reload'; nachher grün.
-- `scripts/tests/ops-lib.test.sh`: test_scheduled_backup_finds_host_tools_with_the_cron_environment.
-  Vorher rot: cron run does not search /usr/local/bin: /usr/bin:/bin; nachher grün.
+  'gültig': expected 'fertig', got 'reload'; nachher grün.
+- `scripts/tests/ops-lib.test.sh`:
+  test_scheduled_backup_finds_host_tools_with_the_cron_environment. Vorher rot: cron run does not
+  search /usr/local/bin: /usr/bin:/bin; nachher grün.
 - Bedienprobe: ./taxtronik gegen eigenes PostgreSQL 18 und echtes SeaweedFS (docker-Aufrufe über
   einen Shim auf eigene Prüfcontainer): gültige Zugangsdaten, PATH=/usr/bin:/bin, Aufruf aus /.
   Vorher Command node nicht gefunden; nachher Sicherung lokal und im Bucket.
@@ -3544,15 +3623,17 @@ Behoben, Gegenprüfung ohne Mangel.
 **Ursache:** Für den EntryPoint websecure war kein readTimeout gesetzt; Traefik v3 bricht das Lesen
 einer Anfrage nach 60 Sekunden ab.
 
-**Änderung:** Keine weitere Änderung.
+**Änderung:** readTimeout 300 s am EntryPoint websecure (Festlegung). Uploadgrenzen in
+initial-deploy.md beschrieben.
 
 **Nachweis:**
 
 - Isolierter Traefik v3.7.19 mit echter gerenderter Konfiguration: Upload 25 MB mit 320 kB/s. Vorher
   alt: Abbruch nach 60,1 s (499); nachher neu: 200 nach 86,4 s.
-- `scripts/tests/traefik-upload.test.mjs`: Lesezeitlimit. Vorher ; nachher grün.
+- `scripts/tests/traefik-upload.test.mjs`: Lesezeitlimit. Vorher rot (Datei gesamt 5 von 5);
+  nachher grün.
 
-**Festlegung:** 300 s laut Festlegung.
+**Festlegung:** 300 s.
 
 ### M101
 
@@ -3586,8 +3667,8 @@ dem erfolgreichen Restore.
 - Bedienprobe: ./taxtronik gegen eigenes PostgreSQL 18 und echtes SeaweedFS (docker-Aufrufe über
   einen Shim auf eigene Prüfcontainer): pg_restore scheitert nach dem Stopp. Vorher
   Migrationsvermerk gelöscht; nachher Vermerk bleibt, Startsperre pending, Wiederholung gelingt.
-- `scripts/tests/ops-lib.test.sh`: test_production_restore_checks_the_compose_contract_first. Vorher
-  rot; nachher grün.
+- `scripts/tests/ops-lib.test.sh`: test_production_restore_checks_the_compose_contract_first.
+  Vorher rot; nachher grün.
 - `scripts/tests/ops-lib.test.sh`: test_failed_production_restore_also_leaves_writers_stopped.
   Vorher rot; nachher grün.
 - `scripts/tests/ops-lib.test.sh`: die drei Fälle zu Argumenten, Pfad und Quelle mit alter
@@ -3614,12 +3695,13 @@ Hinweis am Postfach und setzt danach fort.
 
 **Nachweis:**
 
-- `packages/mail/src/__tests__/imap-abruf-db.test.ts`: arbeitet 100 Mails in einem Lauf ab und lädt
-  jeden Kopfdatensatz einmal. Vorher rot: lastUid 10 statt 100; nachher grün.
-- `packages/mail/src/__tests__/imap-abruf-db.test.ts`: holt ohne neue Nachrichten keine Kopfdaten.
-  Vorher rot: Abfrage bis Infinity; nachher grün.
-- `packages/mail/src/__tests__/imap-abruf-db.test.ts`: beendet den Lauf bei erschöpftem Zeitbudget
-  nach einem Stapel und setzt fort. Vorher rot: 25 statt 10 Kopfdatensätze geladen; nachher grün.
+- `packages/mail/src/__tests__/imap-abruf-db.test.ts`: arbeitet 100 Mails in einem Lauf ab
+  und lädt jeden Kopfdatensatz einmal. Vorher rot: lastUid 10 statt 100; nachher grün.
+- `packages/mail/src/__tests__/imap-abruf-db.test.ts`: holt ohne neue Nachrichten keine
+  Kopfdaten. Vorher rot: Abfrage bis Infinity; nachher grün.
+- `packages/mail/src/__tests__/imap-abruf-db.test.ts`: beendet den Lauf bei erschöpftem
+  Zeitbudget nach einem Stapel und setzt fort. Vorher rot: 25 statt 10 Kopfdatensätze
+  geladen; nachher grün.
 - `apps/worker/src/jobs/__tests__/mailbox-poll.test.ts`: alle 4 Fälle (Budgetaufteilung, überzogenes
   Budget, Fehler eines Postfachs, einzelne Kanzlei). Vorher rot: 4 von 4 mit der alten expansion.ts;
   nachher grün.
@@ -3756,8 +3838,8 @@ Vergleich (M105) schließt das.
 - `apps/web/src/app/staff/(protected)/clients/__tests__/mandantenanlage-db.test.ts`: vertraulicher
   Treffer ohne Namen, eigener Treffer mit Namen, auf beiden Wegen. Vorher rot: 12 von 14 (mit M105);
   nachher grün.
-- `apps/web/src/app/staff/(protected)/clients/__tests__/mandantenanlage-db.test.ts`: vergleicht Name
-  und E-Mail-Adresse wörtlich. Vorher rot; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/__tests__/mandantenanlage-db.test.ts`: vergleicht
+  Name und E-Mail-Adresse wörtlich. Vorher rot; nachher grün.
 
 Regeln: `ACCESS-CLIENT-MODE-001`.
 
@@ -3809,12 +3891,12 @@ entschieden.
 **Nachweis:**
 
 - `apps/web/src/app/staff/(protected)/admin/dsgvo-retention/__tests__/anonymisierung-db.test.ts`:
-  entfernt den Namen aus allen behandelten Tabellen und hält die Zähler im Audit fest. Vorher rot:
-  Name nach bestätigter Anonymisierung noch in form_submission (review_notes) und
+  entfernt den Namen aus allen behandelten Tabellen und hält die Zähler im Audit fest.
+  Vorher rot: Name nach bestätigter Anonymisierung noch in form_submission (review_notes) und
   form_submission_revision; nachher grün.
 - `apps/web/src/app/staff/(protected)/admin/dsgvo-retention/__tests__/anonymisierung-db.test.ts`:
-  verweigert das Ersetzen ohne Anonymisierungsvermerk und ohne berechtigte Rolle. Vorher rot:
-  function app.anonymize_client_form_revisions(uuid) does not exist; nachher grün.
+  verweigert das Ersetzen ohne Anonymisierungsvermerk und ohne berechtigte Rolle. Vorher
+  rot: function app.anonymize_client_form_revisions(uuid) does not exist; nachher grün.
 - `apps/web/src/app/staff/(protected)/admin/dsgvo-retention/__tests__/anonymisierung-db.test.ts`:
   lässt auch dem Tabelleneigentümer nur das exakte Zielbild. Vorher rot; nachher grün.
 
@@ -3835,23 +3917,25 @@ laufendes, nicht anonymisiertes Mandat. Die GwG-Seite nennt den Grund am gesperr
 
 **Nachweis:**
 
-- `apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts`: widerruft offene Einladungen und
-  verweigert neue, bis das Mandat wieder läuft. Vorher rot gegen den alten Stand; nachher grün.
-- `apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts`: entwertet eine noch offene
-  Einladung aus der Zeit vor dieser Regel beim Öffnen. Vorher rot gegen den alten Stand; nachher
-  grün.
-- `apps/web/src/server/mandate-expansion/__tests__/service.test.ts`: sets the reviewed actual date
-  and returns contacts for additional revocation. Vorher rot: kein Widerruf; nachher grün.
-- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/page-render.test.tsx`: sperrt neue
-  Einladungen nach dem Mandatsende mit Grund. Vorher rot: Grund fehlt; nachher grün.
 - `apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts`: widerruft offene Einladungen
-  auch mit dem Abschluss der Mandatsübergabe. Vorher rot mit altem offboarding.ts; nachher grün.
+  und verweigert neue, bis das Mandat wieder läuft. Vorher rot gegen den alten Stand;
+  nachher grün.
+- `apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts`: entwertet eine noch offene
+  Einladung aus der Zeit vor dieser Regel beim Öffnen. Vorher rot gegen den alten Stand;
+  nachher grün.
+- `apps/web/src/server/mandate-expansion/__tests__/service.test.ts`: sets the reviewed actual
+  date and returns contacts for additional revocation. Vorher rot: kein Widerruf; nachher
+  grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/page-render.test.tsx`: sperrt
+  neue Einladungen nach dem Mandatsende mit Grund. Vorher rot: Grund fehlt; nachher grün.
+- `apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts`: widerruft offene Einladungen
+  auch mit dem Abschluss der Mandatsübergabe. Vorher rot mit altem offboarding.ts; nachher
+  grün.
 
 Regeln: `GWG-SELF-ONBOARDING-001`, `CLIENT-MANDATE-LIFECYCLE-001`, `CLIENT-OFFBOARDING-001`.
 
-**Festlegung:** Festlegung umgesetzt. Maßgeblich ist ein gesetztes Mandatsende. Eine Wiederaufnahme
-belebt widerrufene Einladungen nicht. allowActive ändert sich bei einer Freigabe nach dem
-Mandatsende nicht.
+**Festlegung:** Maßgeblich ist ein gesetztes Mandatsende. Eine Wiederaufnahme belebt widerrufene
+Einladungen nicht. allowActive ändert sich bei einer Freigabe nach dem Mandatsende nicht.
 
 ### N5
 
@@ -4002,15 +4086,20 @@ Behoben, Gegenprüfung ohne Mangel.
 **Ursache:** Schleifen über Kanzleien und Datensätze fingen Fehler nicht je Durchgang ab; der erste
 Fehler beendete den Lauf für alle folgenden.
 
-**Änderung:** Alle Schleifen gelesen und die Regressionstests gegen den alten Stand rot gesehen. Nur
-der Kommentar in tenant-run.ts behauptete einen Alarm, den es für fehlgeschlagene Jobs nicht gibt;
-berichtigt.
+**Änderung:** Alle Worker-Jobs mit solchen Schleifen (fibu ausgenommen) nutzen TenantRun: je Kanzlei
+und, wo sinnvoll, je Datensatz. materializeTaxDeadlines meldet Einzelfehler über eine neue
+Abhängigkeit; im Web (eine gemeinsame Transaktion) bricht es weiter ab. Wiederholungen bearbeiten
+nur Offenes (Statusprüfung beim Schreiben, Hinweis in derselben Transaktion, Dedupe).
+
+**Gegenprüfung:** Alle Schleifen gelesen und die Regressionstests gegen den alten Stand rot gesehen.
+Nur der Kommentar in tenant-run.ts behauptete einen Alarm, den es für fehlgeschlagene Jobs nicht
+gibt; berichtigt.
 
 **Nachweis:**
 
 - `apps/worker/src/__tests__/tenant-run.test.ts`: ganze Datei (5). Vorher neu mit dem Baustein;
   nachher grün.
-- apps/worker/src/jobs/**tests**/tax-deadline-materialize.test.ts, poa-expiry-check(-db).test.ts,
+- `apps/worker/src/jobs/__tests__/tax-deadline-materialize.test.ts`, poa-expiry-check(-db).test.ts,
   invoice-overdue-check(-db).test.ts, pdf-page-count-backfill.test.ts,
   mail-outbox-retention.test.ts, update-check.test.ts, workflow-n8n-dispatch.test.ts,
   workflow-feedback.test.ts, workflow-auto-resume.test.ts, tcms-nachrichten-zustellen.test.ts,
@@ -4036,23 +4125,23 @@ Quantenlos-Ziehung ebenso.
 **Nachweis:**
 
 - `apps/web/src/app/api/staff/__tests__/export-dateinamen.test.ts`: sechs Exporte kurz nach Berliner
-  Mitternacht. Vorher Gegenprobe in eigener Kopie mit Stand vor dem Paket: 4 von 6 Fällen rot (die
-  übrigen zwei hatten andere Pakete umgestellt); nachher grün (eigener Lauf).
-- `apps/web/src/server/risk/__tests__/delegate.test.ts`: rechnet die Standardfälligkeit in Berliner
-  Kalendertagen. Vorher Gegenprobe in eigener Kopie mit Stand vor dem Paket: ein Tag zu früh;
-  nachher grün (eigener Lauf).
+  Mitternacht. Vorher Gegenprobe in eigener Kopie mit dem Stand vor der Behebung: 4 von 6 Fällen rot
+  (die übrigen zwei hatten andere Pakete umgestellt); nachher grün.
+- `apps/web/src/server/risk/__tests__/delegate.test.ts`: rechnet die Standardfälligkeit in
+  Berliner Kalendertagen. Vorher Gegenprobe in eigener Kopie mit dem Stand vor der Behebung: ein
+  Tag zu früh; nachher grün.
 - `apps/web/src/server/risk/__tests__/los-db.test.ts`: grenzt beide Rahmen nach Berliner
-  Kalendertagen ab. Vorher Gegenprobe in eigener Kopie mit Stand vor dem Paket: LosRahmenLeerError;
-  nachher grün (eigener Lauf).
+  Kalendertagen ab. Vorher Gegenprobe in eigener Kopie mit dem Stand vor der Behebung:
+  LosRahmenLeerError; nachher grün.
 - `apps/web/src/lib/gwg/__tests__/identity-ocr.test.ts`: zählt den heutigen Tag nach Berliner
-  Kalender. Vorher Gegenprobe in eigener Kopie mit Stand vor dem Paket: 1 von 17 Fällen rot; nachher
-  grün (eigener Lauf).
+  Kalender. Vorher Gegenprobe in eigener Kopie mit dem Stand vor der Behebung: 1 von 17 Fällen rot;
+  nachher grün.
 - `apps/web/src/components/mandate-expansion/__tests__/gwg-structure-panel.test.tsx`: nennt die
-  Prüfung mit dem Berliner Kalendertag ihrer Anlage. Vorher Gegenprobe in eigener Kopie mit Stand
-  vor dem Paket: rot; nachher grün (eigener Lauf).
-- `apps/web/src/server/dsgvo/__tests__/export-download.test.ts`: benennt die Datei wie der frühere
-  Browser-Download. Vorher Gegenprobe in eigener Kopie mit Stand vor dem Paket: Vortag im
-  Dateinamen; nachher grün (eigener Lauf).
+  Prüfung mit dem Berliner Kalendertag ihrer Anlage. Vorher Gegenprobe in eigener Kopie mit
+  dem Stand vor der Behebung: rot; nachher grün.
+- `apps/web/src/server/dsgvo/__tests__/export-download.test.ts`: benennt die Datei wie der
+  frühere Browser-Download. Vorher Gegenprobe in eigener Kopie mit dem Stand vor der Behebung:
+  Vortag im Dateinamen; nachher grün.
 
 Regeln: `TCMS-SAMPLE-PROOF-001`, `GWG-BENEFICIAL-OWNERS-001`.
 
@@ -4102,7 +4191,7 @@ Regeln: `STBVV-CALCULATION-001`.
 
 **Festlegung:** Status am Link und „Als neue Kalkulation kopieren“.
 
-**Rest:** Durchlauf an p_rechnung-pruefung mit den echten Actions: Kalkulation speichern,
+**Rest:** Durchlauf in einer eigenen Datenbank mit den echten Actions: Kalkulation speichern,
 übernehmen, versenden, bezahlen, stornieren, kopieren; PDF-Text und XML beider Belege gelesen. Die
 Mandantenseite zeigt „2026-0001 Storniert“ und öffnet die Kopie mit vorbelegtem Formular.
 
@@ -4124,7 +4213,7 @@ mit beiden Jahren.
 
 Regeln: `BWA-PROJECTION-001`.
 
-**Festlegung:** Festlegung umgesetzt: Die Vorauswahl folgt dem Jahr der Hochrechnung.
+**Festlegung:** Die Vorauswahl folgt dem Jahr der Hochrechnung.
 
 **Rest:** Bedienprobe im Browser an der laufenden Anwendung (eigene Datenbank, Demodaten): finale
 Planungen 2026 und 2027 angelegt, 2026 ist vorausgewählt; bei Wahl von 2027 steht der Hinweis mit
@@ -4144,11 +4233,12 @@ abrufbar.
 
 **Nachweis:**
 
-- `apps/web/src/server/payroll/__tests__/pdf.test.ts`: druckt deutsche Bezeichnungen und Berliner
-  Zeit statt interner Codes und UTC. Vorher rot: interne Codes und UTC-Zeitpunkt im PDF-Text;
-  nachher grün.
-- `apps/web/src/server/client-assistance/__tests__/snapshot.test.ts`: druckt Bearbeitungsstand und
-  Tage in deutscher Schreibweise und Berliner Zeit. Vorher rot vor der Änderung; nachher grün.
+- `apps/web/src/server/payroll/__tests__/pdf.test.ts`: druckt deutsche Bezeichnungen und
+  Berliner Zeit statt interner Codes und UTC. Vorher rot: interne Codes und UTC-Zeitpunkt im
+  PDF-Text; nachher grün.
+- `apps/web/src/server/client-assistance/__tests__/snapshot.test.ts`: druckt Bearbeitungsstand
+  und Tage in deutscher Schreibweise und Berliner Zeit. Vorher rot vor der Änderung; nachher
+  grün.
 - `apps/web/src/components/client-assistance/__tests__/assistance-page-switch.test.tsx`: zeigt
   Bearbeitungsstand und Berliner Tag in Leseform. Vorher rot: expected … to contain 'V1 ·
   Eingereicht · 22.12.2026 · Portal'; nachher grün.
@@ -4216,9 +4306,9 @@ führt zu einem neuen Upload.
 
 **Nachweis:**
 
-- `apps/web/src/server/payroll/__tests__/payroll-flow-db.test.tsx`: der Kanzlei halten nur deren
-  Prüfung auf und lassen sich danach abschließen. Vorher rot: Fachmeldung und Abschluss nach der
-  Einreichung fehlten (Datenbankteil schon migriert); nachher grün.
+- `apps/web/src/server/payroll/__tests__/payroll-flow-db.test.tsx`: der Kanzlei halten nur
+  deren Prüfung auf und lassen sich danach abschließen. Vorher rot: Fachmeldung und
+  Abschluss nach der Einreichung fehlten (Datenbankteil schon migriert); nachher grün.
 - `apps/web/src/server/payroll/__tests__/payroll-flow-db.test.tsx`: verwirft die Kanzlei mit
   Nachweis und Vormerkung zur Speicherbereinigung. Vorher rot: expected … to contain 'Upload
   verwerfen'; nachher grün.
@@ -4230,15 +4320,17 @@ führt zu einem neuen Upload.
 - `packages/db/src/__tests__/payroll-intake.test.ts`: holds the staff review, not the submission,
   for a hidden staff source …. Vorher rot nach der Migration, weil der Fall das alte Verhalten
   festschrieb; angepasst; nachher grün.
-- `apps/web/src/server/payroll/__tests__/payroll-flow-db.test.tsx`: der Beteiligten nennen den Grund
-  und lassen sich von der Kanzlei verwerfen. Vorher rot vor der Nachbesserung; nachher grün.
+- `apps/web/src/server/payroll/__tests__/payroll-flow-db.test.tsx`: der Beteiligten nennen den
+  Grund und lassen sich von der Kanzlei verwerfen. Vorher rot vor der Nachbesserung; nachher
+  grün.
 - `packages/db/src/__tests__/payroll-part-guards.test.ts`: verwirft nur die Kanzlei, und nur
   begonnene Anlagen ohne Prüfexport. Vorher rot vor der Nachbesserung; nachher grün.
 - `apps/web/src/server/payroll/__tests__/storage.test.ts`: rät nach einem Speicherfehler zum
   erneuten Versuch und behält dessen Ursache; Ablehnungsgründe in der Meldung. Vorher rot vor der
   Nachbesserung; nachher grün.
-- `apps/web/src/server/payroll/__tests__/action-result.test.ts`: loggt die technische Ursache eines
-  abgebrochenen Uploads, nicht die fachliche. Vorher rot vor der Nachbesserung; nachher grün.
+- `apps/web/src/server/payroll/__tests__/action-result.test.ts`: loggt die technische Ursache
+  eines abgebrochenen Uploads, nicht die fachliche. Vorher rot vor der Nachbesserung; nachher
+  grün.
 - Bedienprobe Chromium gegen eigenen Stack (Next, PostgreSQL, SeaweedFS, ClamAV, Redis, MailHog):
   Speicher während des Uploads gestoppt: Meldung, Verwerfen durch die Kanzlei, neuer Upload und
   Abgabe. Vorher Gegenprobe mit altem Code und altem Schema in eigener Kopie: rot (payroll-flow-db);
@@ -4246,9 +4338,8 @@ führt zu einem neuen Upload.
 
 Regeln: `PAYROLL-INTAKE-001`, `DOC-UPLOAD-JOURNAL-001`.
 
-**Festlegung:** Wie festgelegt: offene Kanzleianlagen halten nur den Abschluss der Kanzleiprüfung
-auf. Das Verwerfen kam hinzu, weil sonst ein nicht mehr auffindbarer Dateistand die Prüfung
-dauerhaft blockierte.
+**Festlegung:** Offene Kanzleianlagen halten nur den Abschluss der Kanzleiprüfung auf. Das Verwerfen
+kam hinzu, weil sonst ein nicht mehr auffindbarer Dateistand die Prüfung dauerhaft blockierte.
 
 ### N19
 
@@ -4294,9 +4385,9 @@ zusammen.
 - `apps/web/src/server/gwg-onboarding/__tests__/residence.test.ts`: ergibt für neun Anschriften
   dieselben Felder, darunter „Musterweg 1, Hinterhaus“ und „Musterweg 1, 2. Stock“. Vorher rot:
   dieselben Fälle gegen die alte Funktion, 6 von 9 falsch, z. B. Land „10115 Berlin“; nachher grün.
-- `apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts`: speichert einen Bruch als Angabe
-  und belegt Anteil und Anschrift der nächsten Einladung unverändert vor. Vorher rot gegen den alten
-  Stand; nachher grün.
+- `apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts`: speichert einen Bruch als
+  Angabe und belegt Anteil und Anschrift der nächsten Einladung unverändert vor. Vorher
+  rot gegen den alten Stand; nachher grün.
 - `apps/web/src/server/gwg-onboarding/__tests__/residence.test.ts`: „D 10115 Berlin“, „D02 AF30
   Dublin“, „VLT 1117 Valletta“, „SW1A 1AA London“, „110 00 Praha 1“, „B 7 Nord, Ulm“. Vorher rot:
   Irland, Malta und „D 10115“; nachher grün.
@@ -4320,15 +4411,15 @@ sind unverändert.
 **Nachweis:**
 
 - `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/risk-assessment-form.test.tsx`:
-  weist vor der Freigabe hin, wenn der PEP-Faktor 0 ist, und sperrt nicht. Vorher rot: Hinweis
-  fehlt; nachher grün.
+  weist vor der Freigabe hin, wenn der PEP-Faktor 0 ist, und sperrt nicht. Vorher rot:
+  Hinweis fehlt; nachher grün.
 - `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/risk-assessment-form.test.tsx`:
-  weist schon bei der Auswahl hin und verschwindet mit einer PEP-Bewertung. Vorher rot: Hinweis
-  fehlt; nachher grün.
+  weist schon bei der Auswahl hin und verschwindet mit einer PEP-Bewertung. Vorher rot:
+  Hinweis fehlt; nachher grün.
 
 Regeln: `GWG-RISK-REVIEW-001`, `GWG-REPRESENTATIVE-AUTHORITY-001`.
 
-**Festlegung:** Festlegung umgesetzt: Hinweis, keine Änderung der Risikostufe.
+**Festlegung:** Hinweis, keine Änderung der Risikostufe.
 
 **Rest:** Offene Prüffrage im Katalog für den Berufsträger: Muss die PEP-Angabe einer Vertretung
 einen positiven PEP-Faktor und damit HIGH erzwingen, oder genügt der Hinweis?
@@ -4350,11 +4441,11 @@ personalDataInAudit samt Zweig entfernt.
 
 **Nachweis:**
 
-- `packages/db/src/__tests__/dsgvo-contact-export.test.ts`: nennt ausgenommene Daten mit Grund und
-  verlangt die Prüfung der Auditdaten. Vorher rot; nachher grün.
+- `packages/db/src/__tests__/dsgvo-contact-export.test.ts`: nennt ausgenommene Daten mit Grund
+  und verlangt die Prüfung der Auditdaten. Vorher rot; nachher grün.
 - `apps/web/src/app/staff/(protected)/admin/dsgvo-retention/__tests__/anonymisierung-db.test.ts`:
-  schreibt beim Anonymisieren eines Kontakts keine Klardaten in das Audit-Ereignis. Vorher von
-  Anfang an gruen (Verhalten stimmte, Beschreibung nicht); Gegenprobe mit Name und E-Mail im
+  schreibt beim Anonymisieren eines Kontakts keine Klardaten in das Audit-Ereignis. Vorher
+  von Anfang an grün (Verhalten stimmte, Beschreibung nicht); Gegenprobe mit Name und E-Mail im
   Ereignis rot; nachher grün.
 
 Regeln: `DSGVO-CONTACT-EXPORT-001`.
@@ -4387,8 +4478,8 @@ zulässig“ sagt jetzt, was zu tun ist.
   Vorher mit der Umsetzung ergänzt; nachher grün.
 - `apps/web/src/app/staff/(protected)/admin/settings/__tests__/tsa-form.test.tsx`: Hinweis auf die
   genutzte Stelle. Vorher nach der Umsetzung geschrieben, kein roter Lauf; nachher grün.
-- apps/web/src/app/staff/(protected)/admin/settings/**tests**/tsa-form.test.tsx und
-  apps/web/src/server/compliance/**tests**/verfahrensdoku.test.ts: Vorbelegung bei Umgebungsvorgabe;
+- `apps/web/src/app/staff/(protected)/admin/settings/__tests__/tsa-form.test.tsx` und
+  `apps/web/src/server/compliance/__tests__/verfahrensdoku.test.ts`: Vorbelegung bei Umgebungsvorgabe;
   Adresse ohne Benutzer, Passwort und Parameter. Vorher rot: 6 failed; nachher grün.
 
 Regeln: `GOBD-VERFAHRENSDOKU-001`, `AUDIT-RFC3161-ANCHOR-001`.
@@ -4441,8 +4532,9 @@ mehr angeboten wurde; sein Wert war dann undefined.
 - `apps/web/src/app/gwg-onboarding/__tests__/identity-manual-entry.test.tsx`: GWG-OCR-ASSIST-001
   übernimmt die übrigen Vorschläge nach einer Handeingabe. Vorher rot: TypeError Cannot read
   properties of undefined (reading 'trim'); nachher grün.
-- `apps/web/src/components/gwg/__tests__/identity-suggestion-choices.test.tsx`: übernimmt nach einer
-  Handeingabe nur noch angebotene Felder. Vorher rot gegen den alten Stand; nachher grün.
+- `apps/web/src/components/gwg/__tests__/identity-suggestion-choices.test.tsx`: übernimmt nach
+  einer Handeingabe nur noch angebotene Felder. Vorher rot gegen den alten Stand; nachher
+  grün.
 
 Regeln: `GWG-OCR-ASSIST-001`.
 
@@ -4460,13 +4552,13 @@ Pflicht.
 **Nachweis:**
 
 - `apps/web/src/app/staff/(protected)/clients/[id]/privacy/__tests__/consent-db.test.ts`: speichert
-  trotz leer gelassener Empfänger- und Spezialdienstleisterzeile. Vorher rot: „Einwilligungsdaten
-  konnten nicht gelesen werden.“; nachher grün.
+  trotz leer gelassener Empfänger- und Spezialdienstleisterzeile. Vorher rot:
+  „Einwilligungsdaten konnten nicht gelesen werden.“; nachher grün.
 - `apps/web/src/app/staff/(protected)/clients/[id]/privacy/__tests__/consent-db.test.ts`: verwirft
   eine ausgefüllte Zeile ohne Namen nicht stillschweigend. Vorher rot; nachher grün.
 - `apps/web/src/app/staff/(protected)/clients/[id]/privacy/__tests__/consent-editor.test.tsx`:
-  verlangt in einer ausgefüllten Zeile einen Empfänger, in einer leeren nicht. Vorher rot; nachher
-  grün.
+  verlangt in einer ausgefüllten Zeile einen Empfänger, in einer leeren nicht. Vorher
+  rot; nachher grün.
 
 Regeln: `DSGVO-CONSENT-SNAPSHOT-001`.
 
@@ -4498,8 +4590,8 @@ protokolliert, die Einreichung bleibt bestehen.
 **Nachweis:**
 
 - `apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts`: schließt die Einreichung ab,
-  wenn die Benachrichtigung in der Datenbank scheitert. Vorher rot: { ok: false, error } statt { ok:
-  true }; nachher grün.
+  wenn die Benachrichtigung in der Datenbank scheitert. Vorher rot: { ok: false, error }
+  statt { ok: true }; nachher grün.
 
 Regeln: `GWG-SELF-ONBOARDING-001`.
 
@@ -4510,14 +4602,19 @@ Behoben, Gegenprüfung ohne Mangel.
 **Ursache:** Die Fehlerbehandlung löschte das Paketobjekt, ohne zu prüfen, ob die
 Abschlusstransaktion trotz Fehlermeldung gespeichert war.
 
-**Änderung:** Mit einem TCP-Proxy die Antwort auf das letzte COMMIT unterdrückt: Das Paket bleibt
-erhalten, das Ergebnis ist DONE.
+**Änderung:** fail() setzt zuerst bedingt FAILED. Trifft das keine Zeile und steht der Auftrag mit
+genau diesem Paket auf DONE, bleibt das Paket, überholte Pakete werden abgeräumt, das Ergebnis ist
+DONE. Gelöscht wird nur nach gespeichertem FAILED; ist der Stand nicht feststellbar, bleibt das
+Objekt liegen und wird protokolliert.
+
+**Gegenprüfung:** Mit einem TCP-Proxy die Antwort auf das letzte COMMIT unterdrückt: Das Paket
+bleibt erhalten, das Ergebnis ist DONE.
 
 **Nachweis:**
 
 - eigene Probe (nicht im Repo): TCP-Proxy: Antwort auf das letzte COMMIT geht verloren. Vorher rot
   mit altem Code: FAILED, Paketobjekt gelöscht, Zeile auf DONE; nachher grün.
-- apps/worker/src/jobs/**tests**/dsgvo-export-db.test.ts, dsgvo-export.test.ts: ganze Dateien (4,
+- `apps/worker/src/jobs/__tests__/dsgvo-export-db.test.ts`, dsgvo-export.test.ts: ganze Dateien (4,
   8). Vorher rot in der Gegenprobe (Quelle auf HEAD); nachher grün.
 
 Regeln: `DSGVO-CONTACT-EXPORT-001`.
@@ -4541,8 +4638,8 @@ neueste.
 - `apps/web/src/server/poa/__tests__/poa-resend-db.test.ts`: bindet nach einer Umklassierung weiter
   die versandte Fassung (zugestellt / Zustellung fehlgeschlagen). Vorher rot; Gegenprobe mit altem
   Code und altem Schema in eigener Kopie: rot; nachher grün.
-- `apps/web/src/server/poa/__tests__/poa-resend-db.test.ts`: bindet beim ersten Versand die neueste
-  Fassung. Vorher Schutzfall, vorher und nachher grün; nachher grün.
+- `apps/web/src/server/poa/__tests__/poa-resend-db.test.ts`: bindet beim ersten Versand die
+  neueste Fassung. Vorher Schutzfall, vorher und nachher grün; nachher grün.
 
 Regeln: `POA-SIGNING-SNAPSHOT-001`, `POA-LIFECYCLE-001`, `DOC-VERSION-IMMUTABILITY-001`.
 
@@ -4563,13 +4660,14 @@ nur auf, wenn feststeht, dass keine Datei gespeichert ist.
 **Nachweis:**
 
 - `apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts`: entfernt nach gescheiterter
-  Finalisierung Datei und leeren Dokumentsatz. Vorher rot: Dokument ohne Datei blieb stehen; nachher
-  grün.
+  Finalisierung Datei und leeren Dokumentsatz. Vorher rot: Dokument ohne Datei blieb stehen;
+  nachher grün.
 - `apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts`: entfernt den leeren
-  Dokumentsatz, wenn der Speicher den Upload ablehnt. Vorher rot gegen den alten Stand; nachher
+  Dokumentsatz, wenn der Speicher den Upload ablehnt. Vorher rot gegen den alten Stand;
+  nachher grün.
+- `apps/web/src/app/gwg-onboarding/__tests__/actions-expiry.test.ts`: räumt nach einem
+  gescheiterten PUT nur eindeutig leere Dokumentsätze weg. Vorher rot: zwei Fälle; nachher
   grün.
-- `apps/web/src/app/gwg-onboarding/__tests__/actions-expiry.test.ts`: räumt nach einem gescheiterten
-  PUT nur eindeutig leere Dokumentsätze weg. Vorher rot: zwei Fälle; nachher grün.
 - `packages/db/src/__tests__/gwg-onboarding-document-discard.test.ts`: Grenzen der Funktion: Rolle,
   fremde Einladung, abgeschlossene und verknüpfte Versionen. Vorher neue Funktion; nachher grün.
 
@@ -4659,16 +4757,16 @@ Vorgänge an, vorher erkannte er die alte Grenze nicht.
 - `apps/web/src/components/client-assistance/__tests__/assistance-page-db.test.tsx`: öffnet weder
   fremde noch andersartige Vorgänge. Vorher Schutzfall, vorher und nachher grün; nachher grün.
 - `apps/web/src/components/client-assistance/__tests__/assistance-page-switch.test.tsx`: sucht
-  Word-Dateien gezielt statt unter den neuesten Dokumenten. Vorher rot: Abfrage ohne DOCX-Filter;
-  nachher grün.
+  Word-Dateien gezielt statt unter den neuesten Dokumenten. Vorher rot: Abfrage ohne
+  DOCX-Filter; nachher grün.
 - `apps/web/src/server/payroll/__tests__/payroll-flow-db.test.tsx`: zeigt alle Revisionen und
-  Prüfversuche eines Vorgangs. Vorher rot: expected … to contain 'Revision 0: ' (nur die letzten 20
-  geladen); nachher grün.
+  Prüfversuche eines Vorgangs. Vorher rot: expected … to contain 'Revision 0: ' (nur die letzten
+  20 geladen); nachher grün.
 - `apps/web/src/server/payroll/__tests__/payroll-flow-db.test.tsx`: führt seitenweise zu jedem
   Vorgang. Vorher Absicherung des neuen Blätterns, vorher nicht rot; nachher grün.
 - `apps/web/src/components/client-assistance/__tests__/assistance-page-db.test.tsx`: findet auch
-  Belege jenseits der 200 neuesten über den Titel. Vorher Gegenprobe mit altem Code und altem Schema
-  in eigener Kopie: rot; nachher grün.
+  Belege jenseits der 200 neuesten über den Titel. Vorher Gegenprobe mit altem Code und
+  altem Schema in eigener Kopie: rot; nachher grün.
 - `apps/web/src/server/payroll/__tests__/payroll-flow-db.test.tsx`: führt seitenweise zu jedem
   Vorgang (201 Vorgänge). Vorher Gegenprobe mit altem Code und altem Schema in eigener Kopie: rot;
   mit 101 Vorgängen war der Test auch mit altem Code grün; nachher grün.
@@ -4685,10 +4783,15 @@ Behoben, in der Gegenprüfung nachgebessert.
 **Ursache:** Beim Deaktivieren und beim Rollen- oder Rechteentzug blieb die Zuweisung offener
 Verläufe stehen; „Meine“ und „Team“ zeigen solche Verläufe nicht.
 
-**Änderung:** Die Freigabe lief in der Transaktion des Entzugs und konnte sich mit einer laufenden
-Antwort gegenseitig blockieren (40P01). Sie läuft jetzt nach dem gespeicherten Entzug in Abschnitten
-zu 50; den Rest holt der Aufräumjob. Das Zuweisungsfeld folgt dem gespeicherten Stand und nennt
-Personen „ohne Zugriff“ statt „Teamkorb“.
+**Änderung:** Benutzerverwaltung gibt offene Verläufe ohne verbleibenden Zugriff in derselben
+Transaktion in den Teamkorb, je Verlauf mit Audit-Eintrag portal_inbox.thread_released. Der
+Aufräumjob holt das alle sechs Stunden je Kanzlei nach (Altbestand, Vertraulichkeit, geänderte
+Zuständigkeit, Betriebswege).
+
+**Gegenprüfung:** Die Freigabe lief in der Transaktion des Entzugs und konnte sich mit einer
+laufenden Antwort gegenseitig blockieren (40P01). Sie läuft jetzt nach dem gespeicherten Entzug in
+Abschnitten zu 50; den Rest holt der Aufräumjob. Das Zuweisungsfeld folgt dem gespeicherten Stand
+und nennt Personen „ohne Zugriff“ statt „Teamkorb“.
 
 **Nachweis:**
 
@@ -4711,7 +4814,12 @@ Behoben, in der Gegenprüfung nachgebessert.
 dem Neuladen aber wieder den Dateinamen, und jede Ablehnung wurde als „kann sicher fortgesetzt
 werden“ gemeldet.
 
-**Änderung:** Abbruch nach dem Journaleintrag, Neuladen und „Übernahme fortsetzen“ im Browser
+**Änderung:** Die Kanzleiansicht zeigt eine begonnene Übernahme mit Titel und Typ schreibgeschützt
+und „Übernahme fortsetzen“. Abweichende Angaben werden mit Nennung der begonnenen Zuordnung
+abgewiesen, eine nicht mehr fortsetzbare mit Hinweis auf die Ablehnung; die Fortsetzung wird nur bei
+vorgemerktem Dokument zugesagt.
+
+**Gegenprüfung:** Abbruch nach dem Journaleintrag, Neuladen und „Übernahme fortsetzen“ im Browser
 bestätigt. Dabei gefunden: Jede Übernahme mit dem eingebauten Typ „GwG Nachweis“ endete mit
 „Unerwarteter Fehler“, weil dessen feste 5 Jahre an den Speicher gingen, der individuelle Jahre nur
 für GoBD zulässt. Behoben im gemeinsamen Uploadbaustein.
@@ -4720,11 +4828,11 @@ für GoBD zulässt. Behoben im gemeinsamen Uploadbaustein.
 
 - `apps/web/src/server/inbox/__tests__/accept-attachment-db.test.ts`: übernimmt eine Anlage mit
   Dokumenttyp der Schutzstufe GWG. Vorher rot; nachher 6/6 grün.
-- `apps/web/src/server/documents/__tests__/resumable-upload.test.ts`: gibt individuelle Jahre nur
-  für GOBD weiter. Vorher rot; nachher 16/16 grün.
-- `apps/web/src/server/inbox/__tests__/accept-attachment-db.test.ts`: nennt nach dem Neuladen die
-  begonnene Zuordnung und setzt genau sie fort. Vorher Altstand 3/3 rot; nachher grün; zusätzlich
-  Bedienprobe.
+- `apps/web/src/server/documents/__tests__/resumable-upload.test.ts`: gibt individuelle Jahre
+  nur für GOBD weiter. Vorher rot; nachher 16/16 grün.
+- `apps/web/src/server/inbox/__tests__/accept-attachment-db.test.ts`: nennt nach dem Neuladen
+  die begonnene Zuordnung und setzt genau sie fort. Vorher Altstand 3/3 rot; nachher grün;
+  zusätzlich Bedienprobe.
 
 Regeln: `DOC-UPLOAD-JOURNAL-001`, `PORTAL-INBOX-SUBMISSION-001`, `DOC-OBJECT-LOCK-001`.
 
@@ -4810,9 +4918,9 @@ der Mandant inzwischen neu eingereicht, lehnt die Action ab und verlangt ein ern
 - `apps/web/src/app/staff/(protected)/forms/__tests__/vorlagen-und-pruefung-db.test.ts`: lässt ein
   Formular im Stand PENDING, DRAFT, REVIEWED unverändert. Vorher rot in der Gegenprobe (Korrektur in
   eigener Kopie zurückgenommen): 3 Fälle; nachher grün.
-- `apps/web/src/app/staff/(protected)/forms/__tests__/vorlagen-und-pruefung-db.test.ts`: prüft keine
-  Antworten, die nach dem Öffnen der Seite neu eingereicht wurden. Vorher rot vor der Nachbesserung:
-  ungesehene Antworten galten als geprüft; nachher grün.
+- `apps/web/src/app/staff/(protected)/forms/__tests__/vorlagen-und-pruefung-db.test.ts`: prüft
+  keine Antworten, die nach dem Öffnen der Seite neu eingereicht wurden. Vorher rot vor
+  der Nachbesserung: ungesehene Antworten galten als geprüft; nachher grün.
 
 Regeln: `FORM-SCHEMA-SNAPSHOT-001`.
 
@@ -4868,9 +4976,9 @@ Antwortfrist einer Anforderung behält über die Zeitumstellung die Berliner Uhr
 - `apps/web/src/app/staff/(protected)/clients/[id]/workflows/__tests__/schritt-abschluss-db.test.ts`:
   rechnet Vorlagenfristen ab dem Berliner Starttag. Vorher rot in der Gegenprobe (Korrektur in
   eigener Kopie zurückgenommen): 1 Fall; nachher grün.
-- `apps/web/src/server/workflows/__tests__/schritt-ausfuehrung-db.test.ts`: rechnet die Antwortfrist
-  in Berliner Kalendertagen, auch über die Zeitumstellung. Vorher rot in der Gegenprobe (Korrektur
-  in eigener Kopie zurückgenommen): 1 Fall; nachher grün.
+- `apps/web/src/server/workflows/__tests__/schritt-ausfuehrung-db.test.ts`: rechnet die
+  Antwortfrist in Berliner Kalendertagen, auch über die Zeitumstellung. Vorher rot in der
+  Gegenprobe (Korrektur in eigener Kopie zurückgenommen): 1 Fall; nachher grün.
 
 Regeln: `WORKFLOW-LIFECYCLE-001`.
 
@@ -4886,8 +4994,8 @@ nennen Berliner Zeit und den Namen.
 **Nachweis:**
 
 - `apps/web/src/app/staff/(protected)/clients/[id]/workflows/__tests__/schritt-abschluss-db.test.ts`:
-  vermerkt Pause, Abbruch und Wiederherstellung mit Berliner Zeit und Namen. Vorher rot in der
-  Gegenprobe (Korrektur in eigener Kopie zurückgenommen): 1 Fall; nachher grün.
+  vermerkt Pause, Abbruch und Wiederherstellung mit Berliner Zeit und Namen. Vorher rot in
+  der Gegenprobe (Korrektur in eigener Kopie zurückgenommen): 1 Fall; nachher grün.
 - `apps/web/src/app/staff/(protected)/clients/[id]/workflows/__tests__/instanz-status.test.tsx`:
   Abzeichen je Status. Vorher rot in der Gegenprobe (Korrektur in eigener Kopie zurückgenommen): 2
   Fälle; nachher grün.
@@ -4907,9 +5015,9 @@ mit irreführendem Text ab.
 
 **Nachweis:**
 
-- `apps/web/src/app/staff/(protected)/forms/__tests__/vorlagen-und-pruefung-db.test.ts`: nennt eine
-  Kampagne ohne Einreichungen als Hindernis. Vorher rot in der Gegenprobe (Korrektur in eigener
-  Kopie zurückgenommen): 1 Fall; nachher grün.
+- `apps/web/src/app/staff/(protected)/forms/__tests__/vorlagen-und-pruefung-db.test.ts`: nennt
+  eine Kampagne ohne Einreichungen als Hindernis. Vorher rot in der Gegenprobe (Korrektur in
+  eigener Kopie zurückgenommen): 1 Fall; nachher grün.
 
 Regeln: `FORM-SCHEMA-SNAPSHOT-001`.
 
@@ -4920,7 +5028,11 @@ Behoben, Gegenprüfung ohne Mangel.
 **Ursache:** Der Antworttext des n8n-Ziels wurde ungefiltert in die Meldung übernommen; PostgreSQL
 lehnt U+0000 ab, und die Schleife über die Routen fing nichts ab.
 
-**Änderung:** NUL-Antwort und zweite Route gegen PostgreSQL geprüft; hält ohne Änderung.
+**Änderung:** webhookVerificationError entfernt NUL-Zeichen, ebenso die gespeicherte Fehlermeldung
+der n8n-Zustellung. Die Verbindungsprüfung fängt je Route ab und scheitert am Ende nur, wenn eine
+Prüfung abbrach, nicht wenn ein Ziel den Test nicht besteht.
+
+**Gegenprüfung:** NUL-Antwort und zweite Route gegen PostgreSQL geprüft; hält ohne Änderung.
 
 **Nachweis:**
 
@@ -4945,8 +5057,8 @@ Bestandszeilen an der alten Grenze kennzeichnet die Migration.
 
 **Nachweis:**
 
-- `packages/mail/src/__tests__/imap-abruf-db.test.ts`: speichert eine reine HTML-Mail als lesbaren
-  Text ohne Markup. Vorher rot: bodyText leer; nachher grün.
+- `packages/mail/src/__tests__/imap-abruf-db.test.ts`: speichert eine reine HTML-Mail als
+  lesbaren Text ohne Markup. Vorher rot: bodyText leer; nachher grün.
 - `packages/mail/src/__tests__/imap-abruf-db.test.ts`: kennzeichnet einen gekürzten Text und
   zerreißt dabei kein Zeichen. Vorher rot: bodyTruncated undefined; nachher grün.
 - `apps/web/src/app/staff/(protected)/mailbox/__tests__/page.test.tsx`: kennzeichnet einen gekürzten
@@ -4968,7 +5080,9 @@ Behoben, Gegenprüfung ohne Mangel.
 **Ursache:** Der Zeitraum lief in UTC-Tagen, Beträge kamen als Rohwert der Datenbank, manifest.txt
 nannte falsche Audit-Aktionen, der ZIP-Name trug den UTC-Tag.
 
-**Änderung:** Unverändert übernommen.
+**Änderung:** from/to sind Kalendertage in Europe/Berlin, Beträge stehen mit zwei Nachkommastellen
+und Komma (negativ ohne Apostroph), Hinweis nennt document.upload und document.version.add, ZIP-Name
+nach Berliner Tag (auch beim Sammeldownload). Zeitraumprüfung in exportRange ausgelagert.
 
 **Nachweis:**
 
@@ -4998,17 +5112,17 @@ scheiterte.
 
 **Nachweis:**
 
-- `packages/mail/src/__tests__/imap-abruf-db.test.ts`: pausiert ein IMAP-Postfach nach der ersten
-  Ablehnung und nennt die Zugangsdaten. Vorher rot: 2 statt 1 Anmeldung; nachher grün.
-- `packages/mail/src/__tests__/imap-abruf-db.test.ts`: pausiert ein Microsoft-Postfach und verlangt
-  die erneute Verbindung. Vorher rot: 2 statt 1 Anmeldung; nachher grün.
+- `packages/mail/src/__tests__/imap-abruf-db.test.ts`: pausiert ein IMAP-Postfach nach der
+  ersten Ablehnung und nennt die Zugangsdaten. Vorher rot: 2 statt 1 Anmeldung; nachher grün.
+- `packages/mail/src/__tests__/imap-abruf-db.test.ts`: pausiert ein Microsoft-Postfach und
+  verlangt die erneute Verbindung. Vorher rot: 2 statt 1 Anmeldung; nachher grün.
 - `apps/web/src/app/staff/(protected)/mailbox/__tests__/zugangsdaten-db.test.ts`: alle 3 Fälle.
   Vorher rot: replaceMailboxSecret is not a function; nachher grün.
 - `apps/web/src/app/staff/(protected)/mailbox/__tests__/page.test.tsx`: bietet nur der
-  Administration das Ersetzen der Zugangsdaten an, ohne sie anzuzeigen. Vorher rot: „Zugangsdaten
-  ersetzen“ fehlte; nachher grün.
-- `packages/mail/src/__tests__/imap-abruf-db.test.ts`: pausiert nicht wegen eines Kennworts, das
-  während des Laufs ersetzt wurde. Vorher rot: enabled false; nachher grün.
+  Administration das Ersetzen der Zugangsdaten an, ohne sie anzuzeigen. Vorher rot:
+  „Zugangsdaten ersetzen“ fehlte; nachher grün.
+- `packages/mail/src/__tests__/imap-abruf-db.test.ts`: pausiert nicht wegen eines Kennworts,
+  das während des Laufs ersetzt wurde. Vorher rot: enabled false; nachher grün.
 
 Regeln: `MAIL-INBOX-001`, `AUDIT-HASH-CHAIN-001`.
 
@@ -5024,20 +5138,24 @@ Behoben, in der Gegenprüfung nachgebessert.
 **Ursache:** Eskalation und Zustellung liefen ohne Absicherung je Auftrag; der Kanzlei-Hinweis
 verlangt per Trigger einen bestehenden Vorgang und riss bei gelöschtem Bezug den ganzen Lauf ab.
 
-**Änderung:** Die Absicherung je Auftrag hält. Ein Rest blieb: 25 nicht beanspruchbare Aufträge
+**Änderung:** Eskalation und Zustellung sind je Auftrag abgesichert, der Lauf endet danach als
+Fehler. Fehlt der Vorgang (Fremdschlüsselverletzung), wird der Endstatus gespeichert und der Hinweis
+am Mandanten angelegt. Mehrere Stapel laufen nur weiter, solange es Fortschritt gibt.
+
+**Gegenprüfung:** Die Absicherung je Auftrag hält. Ein Rest blieb: 25 nicht beanspruchbare Aufträge
 standen bei jedem Takt wieder vorn, der Lauf endete nach diesem Stapel, und keine Mail ging mehr
 hinaus. Gescheiterte Aufträge lässt der Lauf jetzt in den folgenden Stapeln aus; höchstens acht
 Stapel je Lauf bleiben.
 
 **Nachweis:**
 
-- `apps/worker/src/jobs/__tests__/mail-outbox-isolation-db.test.ts`: erreicht hinter einem ganzen
-  Batch nicht beanspruchbarer Aufträge die gesunden. Vorher rot: processed 2 statt providerAccepted
-  1; nachher grün.
-- `apps/worker/src/jobs/__tests__/mail-outbox-deliver.test.ts`: bearbeitet nach einem Batch, der
-  ganz gescheitert ist, die Aufträge dahinter. Vorher rot; nachher grün.
-- `apps/worker/src/jobs/__tests__/mail-outbox-deliver.test.ts`: endet auch dann nach acht Batches,
-  wenn jeder Auftrag scheitert. Vorher rot; nachher grün.
+- `apps/worker/src/jobs/__tests__/mail-outbox-isolation-db.test.ts`: erreicht hinter einem
+  ganzen Batch nicht beanspruchbarer Aufträge die gesunden. Vorher rot: processed 2 statt
+  providerAccepted 1; nachher grün.
+- `apps/worker/src/jobs/__tests__/mail-outbox-deliver.test.ts`: bearbeitet nach einem Batch,
+  der ganz gescheitert ist, die Aufträge dahinter. Vorher rot; nachher grün.
+- `apps/worker/src/jobs/__tests__/mail-outbox-deliver.test.ts`: endet auch dann nach acht
+  Batches, wenn jeder Auftrag scheitert. Vorher rot; nachher grün.
 - `apps/worker/src/jobs/__tests__/mail-outbox-isolation-db.test.ts`: die vier vorhandenen Fälle.
   Vorher rot in der Gegenprobe (Quelle auf HEAD); nachher grün.
 
@@ -5073,7 +5191,13 @@ Bucket, bei Fristverlängerung behielten geschützte Altversionen die kürzere S
 Nachholen bei Nachweisen, die inzwischen einer GwG-Prüfung zugeordnet sind: Der Trigger
 block_version_during_gwg_destruction wies es ab, die Oberfläche meldete „Datenbankfehler.“
 
-**Änderung:** Migration 20261222121003: Der Trigger lässt an zugeordneten Nachweisen genau den
+**Änderung:** Eine Höherstufung legt alle ungeschützten Versionen in einem Vorgang geschützt ab
+(runJournaledUploads: alle prüfen und journalisieren, dann schreiben, ein Commit). Bei längerer
+GoBD-Frist kommt die neueste Fassung als weitere Version hinzu und der Lock der übrigen wird
+verlängert. Erneute Wahl des Typs holt früher höhergestufte Dokumente nach („Versionen sichern“).
+Dialog, Audit (securedVersions), Regeln und Handbuch angepasst.
+
+**Gegenprüfung:** Migration 20261222121003: Der Trigger lässt an zugeordneten Nachweisen genau den
 Übergang ungeschützt zu geschützter Kopie derselben Bytes zu. Jede andere Änderung und jede Änderung
 während einer Vernichtung bleibt gesperrt.
 
@@ -5091,9 +5215,9 @@ während einer Vernichtung bleibt gesperrt.
 Regeln: `DOC-VERSION-IMMUTABILITY-001`, `DOC-OBJECT-LOCK-001`, `DOC-RETENTION-CLASS-001`,
 `GWG-RETENTION-DESTRUCTION-001`.
 
-**Festlegung:** Festlegung umgesetzt: Bei einer Höherstufung werden alle Versionen gesichert. Der
-Lock wird vor dem Commit verlängert; scheitert danach der Commit, bleibt die längere Sperre
-bestehen. Eine geschützte Altversion ohne Storage-Version führt zur Ablehnung.
+**Festlegung:** Bei einer Höherstufung werden alle Versionen gesichert. Der Lock wird vor dem Commit
+verlängert; scheitert danach der Commit, bleibt die längere Sperre bestehen. Eine geschützte
+Altversion ohne Storage-Version führt zur Ablehnung.
 
 **Rest:** Früher höhergestufte Dokumente mit ungeschützten Altversionen sichert kein Job
 automatisch; dafür den Typ erneut wählen, auch als Auswahl.
@@ -5107,8 +5231,11 @@ Buchhaltungsformat für Tag und Monat. Offen waren zwei Fälle: Ein Erweiterungs
 setzte das Datumssystem 1904 wieder zurück, und reine Uhrzeiten und Dauern erschienen als Datum im
 Jahr 1899 oder 1904.
 
-**Änderung:** Nur das echte workbookPr zählt für date1904. Zellen mit reinem Zeitformat liefert der
-Leser als Text wie 08:00 oder 40:30.
+**Änderung:** date1904 aus xl/workbook.xml verschiebt Datumszellen um 1462 Tage. _X und *X zählen im
+Zahlenformat als Leerraum bzw. Füllzeichen, nicht als Datumsangabe.
+
+**Gegenprüfung:** Nur das echte workbookPr zählt für date1904. Zellen mit reinem Zeitformat liefert
+der Leser als Text wie 08:00 oder 40:30.
 
 **Nachweis:**
 
@@ -5131,8 +5258,12 @@ Behoben, in der Gegenprüfung nachgebessert.
 keinen Zweig. Offen waren die Auswahl nach alter Titelendung (siehe M65) und die ungekürzte
 Darstellung sehr langer Texte.
 
-**Änderung:** Auswahl nach dem gespeicherten Typ; Text und Markdown zeigen höchstens 500.000 Zeichen
-und nennen die Kürzung.
+**Änderung:** Der Dialog zeigt Textdateien als Textknoten in <pre> (UTF-8 oder Windows-1252). Auge
+und Dialog verwenden dieselbe Funktion previewKind. Detailseite und Portalliste bieten das Auge nur
+noch für darstellbare Dateien an; TIFF, HEIC und SVG erhalten keines mehr.
+
+**Gegenprüfung:** Auswahl nach dem gespeicherten Typ; Text und Markdown zeigen höchstens 500.000
+Zeichen und nennen die Kürzung.
 
 **Nachweis:**
 
@@ -5150,8 +5281,13 @@ Behoben, Gegenprüfung ohne Mangel.
 **Ursache:** Ordneraktionen prüften den Baum und schrieben danach ohne gemeinsame Sperre; für
 laufende Timer fehlte eine Eindeutigkeit in der Datenbank.
 
-**Änderung:** Unverändert übernommen. Migration 121001 zusätzlich mit vier laufenden Einträgen einer
-Person ausgeführt (zurückgerollt): Jeder ältere endet mit dem Beginn des nächsten.
+**Änderung:** Alle Ordneraktionen nehmen als erste Anweisung eine Advisory-Sperre je Kanzlei;
+Löschen sperrt den Ordner, der Upload hält das Ziel mit FOR KEY SHARE. Ein partieller Unique-Index
+lässt je Person nur einen laufenden Zeiteintrag zu; der zweite Start meldet „Es läuft bereits ein
+Timer. Bitte die Seite neu laden.“
+
+**Gegenprüfung:** Migration 121001 zusätzlich mit vier laufenden Einträgen einer Person ausgeführt
+(zurückgerollt): Jeder ältere endet mit dem Beginn des nächsten.
 
 **Nachweis:**
 
@@ -5195,16 +5331,17 @@ Die Oberfläche bietet das Einreichen nur dort an, wo der Server es zulässt.
 
 - `apps/web/src/app/staff/(protected)/clients/[id]/reminders/__tests__/rechercheergebnis-db.test.ts`:
   lehnt unbeteiligte Personen ab; lehnt Ergebnisse zu einer archivierten Subsumtion ab; nimmt das
-  Ergebnis einer zuständigen Person einmal an. Vorher Gegenprobe in eigener Kopie mit Stand vor dem
-  Paket: 4 von 5 Fällen rot; nachher grün (eigener Lauf).
+  Ergebnis einer zuständigen Person einmal an. Vorher Gegenprobe in eigener Kopie mit dem Stand vor
+  der Behebung: 4 von 5 Fällen rot; nachher grün.
 - `apps/web/src/app/staff/(protected)/clients/[id]/reminders/__tests__/rechercheergebnis-angebot.test.tsx`:
-  bietet das Einreichen nur an, wo der Server es zulässt. Vorher neu, kein eigener Rot-Lauf
-  festgehalten; nachher grün (eigener Lauf).
+  bietet das Einreichen nur an, wo der Server es zulässt. Vorher neu, kein eigener
+  Rot-Lauf festgehalten; nachher grün.
 
 Regeln: `RISK-ARCHIVE-SNAPSHOT-001`.
 
-**Festlegung:** Nach einer Umverteilung zählt auch die Zuständigkeit am Ticket, nicht nur die an der
-Markierung.
+**Festlegung:** Ergebnisse zu einer archivierten Subsumtion werden mit einem Hinweis abgelehnt.
+Einreichen darf, wer an der Markierung oder am Ticket zuständig ist oder Schreibrecht am Mandanten
+hat.
 
 **Rest:** Antworten externer Workflows, die nach der Archivierung eintreffen, bleiben wie bisher
 eigenständige Folgeobjekte.
@@ -5246,17 +5383,17 @@ sperrt weiterhin.
 **Nachweis:**
 
 - `apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/mandatsorganisation-db.test.tsx`:
-  zeigt einen anonymisierten Mandanten als neutralen Knoten und bleibt bearbeitbar. Vorher rot:
-  Dienst 1 Fall, Name im Vermerk 1 Fall, alte Datenbankregel 1 Fall; nachher grün.
+  zeigt einen anonymisierten Mandanten als neutralen Knoten und bleibt bearbeitbar. Vorher
+  rot: Dienst 1 Fall, Name im Vermerk 1 Fall, alte Datenbankregel 1 Fall; nachher grün.
 - Bedienprobe im Browser (eigener Entwicklungsserver, eigene Datenbank): Verknüpften Mandanten
   anonymisiert: neutraler Knoten, alter Name nicht im Seiteninhalt, Speichern mit und ohne den
   Knoten gelingt. Vorher nicht erneut im Browser am alten Stand gelaufen; nachher grün.
 
 Regeln: `MANDATE-STRUCTURE-001`.
 
-**Festlegung:** Umgesetzt: neutraler Knoten „Anonymisierter Mandant“.
+**Festlegung:** Neutraler Knoten „Anonymisierter Mandant“.
 
-**Rest:** MS/**tests**/service.test.ts schrieb das alte Verhalten fest („does not expose historical
+**Rest:** `MS/__tests__/service.test.ts` schrieb das alte Verhalten fest („does not expose historical
 labels…“); der Fall prüft jetzt den neutralen Knoten, weil die Festlegung das verlangt.
 
 ### N60
@@ -5271,14 +5408,13 @@ dafür deren ID, weiterhin keinen Sachverhalt.
 
 **Nachweis:**
 
-- `apps/web/src/server/risk/__tests__/engine-nutzer.test.ts`: nennt der Engine bei allen drei Läufen
-  die auslösende Person. Vorher Gegenprobe in eigener Kopie, nutzer in reanalyze.ts entfernt: rot;
-  nachher grün (eigener Lauf).
+- `apps/web/src/server/risk/__tests__/engine-nutzer.test.ts`: nennt der Engine bei allen drei
+  Läufen die auslösende Person. Vorher Gegenprobe in eigener Kopie, nutzer in reanalyze.ts
+  entfernt: rot; nachher grün.
 - `apps/web/src/server/jobs/__tests__/risk-analyse-queue.test.ts`: Auftrag enthält die Person.
-  Vorher keine eigene Gegenprobe; nachher grün (eigener Lauf).
+  Vorher keine eigene Gegenprobe; nachher grün.
 - `apps/worker/src/jobs/__tests__/risk-analyse-llm.test.ts`: Engine-Aufruf mit Person. Vorher
-  Gegenprobe in eigener Kopie mit Stand vor dem Paket: 1 von 14 Fällen rot; nachher grün (eigener
-  Lauf).
+  Gegenprobe in eigener Kopie mit dem Stand vor der Behebung: 1 von 14 Fällen rot; nachher grün.
 
 Regeln: `RISK-AI-SUGGESTION-001`.
 
@@ -5300,9 +5436,8 @@ auflöst.
 **Nachweis:**
 
 - `apps/web/src/server/risk/__tests__/extract-text.test.ts`: übernimmt Zeichenreferenzen, die im
-  Word-Dokument als Text stehen, unverändert. Vorher Gegenprobe in eigener Kopie mit Stand vor dem
-  Paket: 8 von 33 Fällen rot, darunter der Import einer echten Word-Datei; nachher grün (eigener
-  Lauf).
+  Word-Dokument als Text stehen, unverändert. Vorher Gegenprobe in eigener Kopie mit dem Stand
+  vor der Behebung: 8 von 33 Fällen rot, darunter der Import einer echten Word-Datei; nachher grün.
 
 Regeln: `RISK-AI-SUGGESTION-001`.
 
@@ -5322,14 +5457,14 @@ still den vollständigen Bericht erhalten; sie erhält jetzt 400 mit dem Hinweis
 
 - `apps/web/src/app/api/staff/clients/[id]/subsumtion/[analysisId]/export/__tests__/route.test.ts`:
   exportiert mehr als 1000 gewählte Markierungen vollständig; begrenzt den Anfragekörper; prüft
-  Herkunft und Vertraulichkeit. Vorher Gegenprobe in eigener Kopie mit Stand vor dem Paket: 8 von 14
-  Fällen rot; nur die Ablehnung alter Adressen entfernt: 1 Fall rot; nachher grün (eigener Lauf).
-- `apps/web/src/lib/__tests__/route-download.test.ts`: sends a payload as a POST body instead of the
-  URL. Vorher keine eigene Gegenprobe; nachher grün (eigener Lauf).
+  Herkunft und Vertraulichkeit. Vorher Gegenprobe in eigener Kopie mit dem Stand vor der Behebung: 8
+  von 14 Fällen rot; nur die Ablehnung alter Adressen entfernt: 1 Fall rot; nachher grün.
+- `apps/web/src/lib/__tests__/route-download.test.ts`: sends a payload as a POST body
+  instead of the URL. Vorher keine eigene Gegenprobe; nachher grün.
 - `apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/export-panel.test.tsx`:
-  überträgt 1000 von 1001 Markierungen außerhalb der Adresse. Vorher Gegenprobe in eigener Kopie mit
-  Stand vor dem Paket: rot, wegen fehlender Farbfunktion schon vor dem Klick; nachher grün (eigener
-  Lauf).
+  überträgt 1000 von 1001 Markierungen außerhalb der Adresse. Vorher Gegenprobe in eigener
+  Kopie mit dem Stand vor der Behebung: rot, wegen fehlender Farbfunktion schon vor dem Klick;
+  nachher grün.
 
 Regeln: `RISK-ARCHIVE-SNAPSHOT-001`, `RISK-CONFIDENTIAL-ANALYSIS-001`.
 
@@ -5346,15 +5481,16 @@ Herkunftsfarbe. Text, Liste, Exportauswahl, Word und PDF nutzen sie; die Legende
 **Nachweis:**
 
 - `apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/marking-style.test.ts`:
-  zeigt bei eigenen Markierungen die gewählte Farbe. Vorher Gegenprobe in eigener Kopie mit Stand
-  vor dem Paket: 1 von 12 Fällen rot; nachher grün (eigener Lauf).
+  zeigt bei eigenen Markierungen die gewählte Farbe. Vorher Gegenprobe in eigener Kopie mit
+  dem Stand vor der Behebung: 1 von 12 Fällen rot; nachher grün.
 - `apps/web/src/server/risk/export/__tests__/report-model.test.ts`: übernimmt die Farbe der
-  Markierung in Text und Tabelle. Vorher Gegenprobe in eigener Kopie mit Stand vor dem Paket:
-  Herkunftsfarbe statt #a855f7; nachher grün (eigener Lauf).
+  Markierung in Text und Tabelle. Vorher Gegenprobe in eigener Kopie mit dem Stand vor der
+  Behebung: Herkunftsfarbe statt #a855f7; nachher grün.
 
 Regeln: `RISK-ARCHIVE-SNAPSHOT-001`.
 
-**Festlegung:** Laut Festlegung.
+**Festlegung:** Die eigene Farbe übersteuert die Herkunftsfarbe; „streitig“ geht beiden vor. Die
+Legende erklärt die Reihenfolge.
 
 ### N64
 
@@ -5364,10 +5500,14 @@ Behoben, in der Gegenprüfung nachgebessert.
 zählt eines. Die Kanzlei kürzte danach still, das Portal wies ab. Dieselbe Ursache traf alle übrigen
 mehrzeiligen Formulare der Konsole.
 
-**Änderung:** parseFormData liefert Texte überall mit LF-Umbrüchen; für Formulare ohne parseFormData
-gibt es formText und formEntries. Die eigene Hülle server/tcms/formulardaten.ts ist entfallen.
-Gekürzt wird im Tax-CMS nie; zu lange Texte sind ein Feldfehler, und der Dienst wird nicht zum
-Speichern gerufen. Terminwunsch, Service-Rückmeldung, Bescheid-Erläuterung,
+**Änderung:** Alle 14 TCMS-Aktionsdateien lesen ihr Formular über server/tcms/formulardaten.ts, das
+Zeilenumbrüche einheitlich als LF zählt. Gekürzt wird nie mehr; zu lange Texte sind ein Feldfehler,
+und der Dienst wird nicht gerufen.
+
+**Gegenprüfung:** ParseFormData liefert Texte überall mit LF-Umbrüchen; für Formulare ohne
+parseFormData gibt es formText und formEntries. Die eigene Hülle server/tcms/formulardaten.ts ist
+entfallen. Gekürzt wird im Tax-CMS nie; zu lange Texte sind ein Feldfehler, und der Dienst wird
+nicht zum Speichern gerufen. Terminwunsch, Service-Rückmeldung, Bescheid-Erläuterung,
 Jahresabschluss-Rückfrage, Beratungsaufnahme und Lohnaufnahme nehmen Texte an der Höchstlänge jetzt
 an.
 
@@ -5384,8 +5524,8 @@ an.
   lang abgewiesen); nachher grün.
 - `apps/web/src/server/actions/__tests__/form-newlines.test.ts`: fünf Formulargruppen ohne
   parseFormData an der Höchstlänge. Vorher rot: 5 failed; nachher grün.
-- `apps/web/src/app/portal/(protected)/appointments/__tests__/actions-access.test.ts`: Notiz an der
-  Höchstlänge mit Zeilenumbrüchen. Vorher rot: 1 Fall; nachher grün.
+- `apps/web/src/app/portal/(protected)/appointments/__tests__/actions-access.test.ts`: Notiz an
+  der Höchstlänge mit Zeilenumbrüchen. Vorher rot: 1 Fall; nachher grün.
 - `apps/web/src/server/client-assistance/__tests__/form-data.test.ts`: Antwort mit 12.000 Zeichen
   und Umbruch. Vorher rot: 1 Fall; nachher grün.
 - `apps/web/src/server/actions/__tests__/form-data-migration.test.ts`: kein Object.fromEntries auf
@@ -5414,15 +5554,16 @@ Upload-Text behauptet bei offenem Ausgang nicht mehr „nicht angehängt“.
 - `apps/web/src/server/tcms/__tests__/zustand.test.ts`: 5xx auf Schreibzugriff: Ausgang offen (alter
   Erwartungswert für 503 nach der Festlegung angepasst). Vorher rot: 4 failed | 23 passed (mit
   aktion.test.ts); nachher grün.
-- `apps/web/src/server/tcms/__tests__/aktion.test.ts`: N65: gestörtes Lesen vor dem Schreiben ist
-  „nicht erreichbar“, danach und beim Schreiben offen. Vorher rot: im selben Lauf; nachher grün.
+- `apps/web/src/server/tcms/__tests__/aktion.test.ts`: N65: gestörtes Lesen vor dem Schreiben
+  ist „nicht erreichbar“, danach und beim Schreiben offen. Vorher rot: im selben Lauf;
+  nachher grün.
 - `apps/web/src/server/tcms/durchfuehrung/__tests__/nachweis-aktion.test.ts`: offener Ausgang: kein
   „nicht angehängt“. Vorher rot: 9 failed | 47 passed (mit portal-aktionen.test.ts); nachher grün.
 
 Regeln: `TCMS-DIENST-001`, `TCMS-NACHWEIS-001`.
 
-**Festlegung:** Festlegung umgesetzt: 5xx auf einen Schreibzugriff ist ein offener Ausgang;
-Leitfaden und Test angeglichen.
+**Festlegung:** 5xx auf einen Schreibzugriff ist ein offener Ausgang; Leitfaden und Test
+angeglichen.
 
 ### N66
 
@@ -5437,8 +5578,8 @@ Dienst bestätigten Position fort und zählt die Einträge zusammen; „Von vorn
 **Nachweis:**
 
 - `apps/web/src/app/staff/(protected)/tcms/__tests__/audit.test.tsx`: Fortsetzung über das
-  Zeitbudget hinaus (5 Fälle, auch Bruch hinter der ersten Grenze und unbrauchbarer Zustand). Vorher
-  rot: 5 failed | 14 passed; nachher grün.
+  Zeitbudget hinaus (5 Fälle, auch Bruch hinter der ersten Grenze und unbrauchbarer
+  Zustand). Vorher rot: 5 failed | 14 passed; nachher grün.
 
 Regeln: `TCMS-DIENST-001`.
 
@@ -5487,9 +5628,9 @@ beginnt ohne Vorauswahl, die Rückmeldung bleibt stehen.
 
 **Nachweis:**
 
-- `apps/web/src/app/staff/(protected)/clients/[id]/tcms/feststellungen/__tests__/seiten.test.tsx`: §
-  153 nach „Weitere Klärung“: Folgeentscheidung ohne Vorauswahl, Rückmeldung bleibt stehen. Vorher
-  rot: 1 failed | 15 passed; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/tcms/feststellungen/__tests__/seiten.test.tsx`:
+  § 153 nach „Weitere Klärung“: Folgeentscheidung ohne Vorauswahl, Rückmeldung bleibt
+  stehen. Vorher rot: 1 failed | 15 passed; nachher grün.
 
 Regeln: `TCMS-DIENST-001`.
 
@@ -5568,8 +5709,8 @@ Speichervorgangs.
 **Nachweis:**
 
 - `apps/web/src/app/staff/(protected)/clients/[id]/workflows/__tests__/item-row.test.tsx`: zeigt
-  nach einer Übergabe Zuständigkeit, Frist und Stand aus den Props. Vorher rot in der Gegenprobe
-  (Korrektur in eigener Kopie zurückgenommen): 1 Fall; nachher grün.
+  nach einer Übergabe Zuständigkeit, Frist und Stand aus den Props. Vorher rot in der
+  Gegenprobe (Korrektur in eigener Kopie zurückgenommen): 1 Fall; nachher grün.
 
 Regeln: `WORKFLOW-LIFECYCLE-001`.
 
@@ -5615,8 +5756,7 @@ angepasst.
 
 Regeln: `ACCESS-CLIENT-MODE-001`.
 
-**Festlegung:** Kacheln und Listen zeigen den für die Person sichtbaren Bestand (Festlegung im
-Paket).
+**Festlegung:** Kacheln und Listen zeigen den für die Person sichtbaren Bestand.
 
 ### N75
 
@@ -5641,13 +5781,10 @@ gehen unverändert erneut mit.
   Einwilligungsstand. Vorher rot: Eingaben nach Ablehnung leer; nachher grün (in dieser Prüfung
   erneut gelaufen, Altstand rot).
 - `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/add-id-doc-form.test.tsx`: behält
-  Ausweistyp, Person, Angaben und Dateien nach einer Ablehnung. Vorher rot gegen den Altstand;
-  nachher grün.
+  Ausweistyp, Person, Angaben und Dateien nach einer Ablehnung. Vorher rot gegen den
+  Altstand; nachher grün.
 
 Regeln: `GWG-IDENTIFICATION-EVIDENCE-001`.
-
-**Rest:** components/tcms/kontrollen/zustaendigkeit.tsx gehört laut Auftrag als M77 zum Paket tcms
-und ist dort noch zu beheben.
 
 ### N76
 
@@ -5677,9 +5814,9 @@ andere Fehler.
 - `apps/web/src/app/staff/(protected)/__tests__/eingabegrenzen.test.tsx`: begrenzt Beschreibung und
   Einheit einer Rechnungsposition und die Notizen eines Bescheids. Vorher rot: maxLength -1; nachher
   grün.
-- `apps/web/src/app/staff/(protected)/clients/__tests__/create-client-actions.test.ts`: lehnt einen
-  Namen ab, den Bearbeitung und Portal nicht mehr annehmen. Vorher rot gegen den alten Stand;
-  nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/__tests__/create-client-actions.test.ts`: lehnt
+  einen Namen ab, den Bearbeitung und Portal nicht mehr annehmen. Vorher rot gegen den
+  alten Stand; nachher grün.
 - `apps/web/src/app/staff/(protected)/__tests__/eingabegrenzen.test.tsx`: begrenzt den Namen bei der
   Mandantenanlage. Vorher rot mit alter Seite; nachher grün.
 
@@ -5725,7 +5862,7 @@ Zeitraum steht ein Strich. Die zwei ungenutzten Abfragen sind entfernt.
 - `apps/web/src/app/staff/(protected)/reports/__tests__/umsatz-und-antwortrate-db.test.tsx`: alte,
   neue und abgebrochene Anforderungen. Vorher rot: Gesamtbestand gezählt; nachher grün.
 
-**Festlegung:** 90 Tage, abgebrochene zählen nicht im Nenner (Festlegung im Paket).
+**Festlegung:** 90 Tage, abgebrochene zählen nicht im Nenner.
 
 ### N79
 
@@ -5750,8 +5887,8 @@ Beim Bearbeiten wird ein leerer Name abgelehnt.
 - `apps/web/src/app/staff/(protected)/clients/[id]/contacts/__tests__/einladung-db.test.ts`: nimmt
   beim Bearbeiten keinen leeren Namen an. Vorher rot; nachher grün.
 - `apps/web/src/app/staff/(protected)/clients/[id]/contacts/__tests__/einladung-db.test.ts`: fragt
-  auch bei zwei gleichzeitigen Anlagen derselben E-Mail nach. Vorher grün (vor der Sperre nicht
-  nachstellbar); nachher grün.
+  auch bei zwei gleichzeitigen Anlagen derselben E-Mail nach. Vorher grün (vor der Sperre
+  nicht nachstellbar); nachher grün.
 
 Regeln: `ACCESS-TENANT-RLS-001`.
 
@@ -5773,8 +5910,8 @@ einmal (safe-return-to.ts statt drei Kopien).
 
 - `apps/web/src/__tests__/proxy-session-cookie.test.ts`: Pfad und Query für Portal und Kanzlei,
   _rsc, Längengrenze. Vorher rot: 5 failed, 12 passed; nachher grün.
-- `apps/web/src/__tests__/redirect-location.test.ts`: behält das Rücksprungziel beim Zurückleiten
-  auf die Anmeldung. Vorher rot; nachher grün.
+- `apps/web/src/__tests__/redirect-location.test.ts`: behält das Rücksprungziel beim
+  Zurückleiten auf die Anmeldung. Vorher rot; nachher grün.
 - `apps/web/src/__tests__/proxy-session-cookie.test.ts`: Rücksprungziel bei vorhandenem Cookie:
   Layout erhält Pfad und Query, Angabe des Clients wird verworfen. Vorher rot: 4 failed; nachher
   grün.
@@ -5807,9 +5944,9 @@ umstellen, statt es zu verlieren.
 
 **Nachweis:**
 
-- `apps/web/src/app/staff/(protected)/admin/settings/__tests__/smtp-passwort-db.test.ts`: erhält ein
-  nicht entschlüsselbares Passwort beim Ändern anderer Felder. Vorher rot: Zustand fehlte, Passwort
-  leer; nachher grün.
+- `apps/web/src/app/staff/(protected)/admin/settings/__tests__/smtp-passwort-db.test.ts`: erhält
+  ein nicht entschlüsselbares Passwort beim Ändern anderer Felder. Vorher rot: Zustand
+  fehlte, Passwort leer; nachher grün.
 - `apps/web/src/app/staff/(protected)/admin/settings/__tests__/n8n-unlesbar-db.test.ts`: alle 7
   Fälle (Seite, Speichern, Ersetzen, Entfernen, andere Instanz, API-Test, Alt-Konfiguration). Vorher
   rot: 7 von 7, u. a. apiKeyEncrypted und signingSecretEncrypted null; nachher grün.
@@ -5880,7 +6017,10 @@ Behoben, in der Gegenprüfung nachgebessert.
 **Ursache:** Beide Jobs lasen invoiceMode bzw. poaMode nicht; der Modulschalter des Workers kannte
 nur boolesche Module.
 
-**Änderung:** Beide Jobs halten. Weiterer Einstieg derselben Ursache: Wird eine schon versandte
+**Änderung:** Neuer Helfer isModeTenantModuleEnabled in packages/db. Bei „Aus“ laufen Statuswechsel
+und Audit weiter, Hinweise entfallen.
+
+**Gegenprüfung:** Beide Jobs halten. Weiterer Einstieg derselben Ursache: Wird eine schon versandte
 Vollmacht bei ausgeschaltetem Modul unterschrieben, ging POA_SIGNED mit gesperrtem Link hinaus. Nach
 der Festlegung entfällt auch dieser Hinweis; Status und Nachweis bleiben.
 
@@ -5889,7 +6029,7 @@ der Festlegung entfällt auch dieser Hinweis; Status und Nachweis bleiben.
 - `apps/web/src/app/staff/(protected)/poa/__tests__/sign-contact-db.test.ts`: schreibt bei
   ausgeschaltetem Vollmachtsmodul mit Ansprechpartner / freier Unterzeichnerin nur Status und
   Nachweis. Vorher rot: Hinweis POA_SIGNED vorhanden; nachher grün.
-- apps/worker/src/jobs/**tests**/invoice-overdue-check-db.test.ts, poa-expiry-check-db.test.ts:
+- `apps/worker/src/jobs/__tests__/invoice-overdue-check-db.test.ts`, poa-expiry-check-db.test.ts:
   Modul aus. Vorher rot in der Gegenprobe (Quelle auf HEAD): notified 1; nachher grün.
 
 Regeln: `INV-DUE-OVERDUE-001`, `POA-LIFECYCLE-001`.
@@ -5897,7 +6037,7 @@ Regeln: `INV-DUE-OVERDUE-001`, `POA-LIFECYCLE-001`.
 **Festlegung:** Bei abgeschaltetem Modul laufen die Statuswechsel weiter, Hinweise entfallen.
 
 **Rest:** Die Kanzlei erfährt von einer Unterschrift bei ausgeschaltetem Modul nur noch aus
-Vollmachtenliste und Protokoll. Das folgt der Festlegung, ist dort aber nicht eigens genannt.
+Vollmachtenliste und Protokoll.
 
 ### N85
 
@@ -5958,8 +6098,8 @@ Meldung verlangt eine weitere Rotation.
 - `apps/web/src/server/n8n-settings/__tests__/rueckkanal-db.test.ts`: Import, Rotation, Import: das
   angelegte Credential gilt weiter; warnt beim Import, solange das Credential das alte Token enthält
   (7 Fälle). Vorher rot (5 failed, 2 passed); nachher grün.
-- `packages/db/src/__tests__/n8n-bestand-migration.test.ts`: übernimmt die letzte Erneuerung des
-  Rückkanal-Tokens aus dem Protokoll. Vorher neu mit der Migration; nachher grün.
+- `packages/db/src/__tests__/n8n-bestand-migration.test.ts`: übernimmt die letzte Erneuerung
+  des Rückkanal-Tokens aus dem Protokoll. Vorher neu mit der Migration; nachher grün.
 
 **Rest:** Listen, Anlegen und Ändern des Credentials samt gespeichertem Token zusätzlich in einem
 n8n 3.7.4 ohne Netz ausgeführt.
@@ -6001,10 +6141,10 @@ angeglichen.
 
 - `apps/web/src/server/n8n-settings/__tests__/n8n-settings-db.test.ts`: legt eine aktivierte Route
   an und gibt die Verbindung für explizite Routen frei; bricht bei geändertem Ziel wartende
-  Zustellungen ab und setzt die Verifikation zurück. Vorher gruen (Verhalten unverändert, belegt den
+  Zustellungen ab und setzt die Verifikation zurück. Vorher grün (Verhalten unverändert, belegt den
   Text); nachher grün.
 
-**Festlegung:** Wie festgelegt nur Dokumentation geändert.
+**Festlegung:** Nur Dokumentation geändert.
 
 **Rest:** Reine Textänderung; geprüft durch Abgleich mit ADR 0013, dem Code und Prettier.
 
@@ -6015,8 +6155,12 @@ Behoben, Gegenprüfung ohne Mangel.
 **Ursache:** Die Host-Prüfung lief vor der Lease-Logik; ihr Fehler landete im Abfang für
 Datenbankfehler und wurde nur protokolliert.
 
-**Änderung:** Im Produktionsmodus mit nicht auflösbarem Host gegen PostgreSQL geprüft: DELAYED mit
-Fehlertext und Wartezeit; ein Datenbankfehler startet keine Wartezeit.
+**Änderung:** Eigener Fehlertyp TsaHostError. audit-anchor speichert ihn wie einen TSA-Fehler als
+DELAYED mit Fehlertext und wachsender Wartezeit. Datenbankfehler beim Lesen der Einstellung starten
+weiterhin keine Wartezeit.
+
+**Gegenprüfung:** Im Produktionsmodus mit nicht auflösbarem Host gegen PostgreSQL geprüft: DELAYED
+mit Fehlertext und Wartezeit; ein Datenbankfehler startet keine Wartezeit.
 
 **Nachweis:**
 
@@ -6031,7 +6175,10 @@ Behoben, Gegenprüfung ohne Mangel.
 
 **Ursache:** Bei leerer Trefferliste kehrte der Job zurück, bevor er den Marker schrieb.
 
-**Änderung:** Mit echtem Parser, Job und PostgreSQL geprüft: Auch ein leerer, erreichbarer Feed
+**Änderung:** Der Marker wird je Kanzlei geschrieben, sobald mindestens einer ihrer Feeds abgerufen
+wurde, auch ohne neue Einträge. Der manuelle Abruf folgt derselben Regel.
+
+**Gegenprüfung:** Mit echtem Parser, Job und PostgreSQL geprüft: Auch ein leerer, erreichbarer Feed
 setzt den Marker.
 
 **Nachweis:**
@@ -6052,7 +6199,10 @@ Behoben, in der Gegenprüfung nachgebessert.
 **Ursache:** audit-rotate las AUDIT_ARCHIVE_* aus process.env; der worker-Dienst reichte die
 Variablen nicht durch.
 
-**Änderung:** Die Archivseite der Administration nannte fest 90 Tage. Sie zeigt jetzt
+**Änderung:** Drei Variablen in Env-Schema (web- und worker-Profil, leer = Vorgabe), Compose,
+.env.example und turbo.json aufgenommen; der Job liest das geprüfte Env.
+
+**Gegenprüfung:** Die Archivseite der Administration nannte fest 90 Tage. Sie zeigt jetzt
 AUDIT_ARCHIVE_MIN_AGE_DAYS; der app-Container erhält den Wert. Regeltext ergänzt.
 
 **Nachweis:**
@@ -6061,13 +6211,15 @@ AUDIT_ARCHIVE_MIN_AGE_DAYS; der app-Container erhält den Wert. Regeltext ergän
   eingestellte Mindestalter der Auslagerung (30 Tage, 1 Tag). Vorher rot; nachher grün.
 - `scripts/tests/worker-env-compose.test.mjs`: Einstellungen der Audit-Archivierung: app erhält das
   Mindestalter. Vorher rot; nachher grün.
-- `packages/config/src/__tests__/env-audit-archive.test.ts`: 9 Fälle. Vorher ; nachher grün.
-- `apps/worker/src/jobs/__tests__/audit-rotate*.test.ts`: 37 Fälle. Vorher ; nachher grün.
+- `packages/config/src/__tests__/env-audit-archive.test.ts`: 9 Fälle. Vorher rot: 9 von 9; nachher
+  grün.
+- `apps/worker/src/jobs/__tests__/audit-rotate*.test.ts`: 37 Fälle. Vorher nicht gemessen; nachher
+  grün.
 
 Regeln: `AUDIT-ARCHIVE-001`.
 
-**Festlegung:** Einstellbar laut Festlegung. Grenzen: 1–3650 Tage, 1–50000 Einträge. HARD wird
-weiter mit Warnung wie SOFT behandelt.
+**Festlegung:** Einstellbar. Grenzen: 1–3650 Tage, 1–50000 Einträge. HARD wird weiter mit Warnung
+wie SOFT behandelt.
 
 ### N92
 
@@ -6099,7 +6251,10 @@ Behoben, Gegenprüfung ohne Mangel.
 **Ursache:** Testdateien und Shell-Skripte werden in package.json und ci.yml einzeln aufgezählt;
 Lücken meldete niemand.
 
-**Änderung:** Keine weitere Änderung.
+**Änderung:** sync-contract-redteam läuft in guard:tcms-contract, die Python-Tests (auf unittest
+umgestellt, kein pytest nötig) in test:ops. Neuer Guard meldet nicht aufgerufene Testdateien unter
+scripts/ und nicht geprüfte Shell-Skripte. shellcheck erfasst scripts/ci, scripts/release und
+packages/db/scripts.
 
 **Nachweis:**
 
@@ -6108,8 +6263,8 @@ Lücken meldete niemand.
 - `scripts/tests/test_provision_signal_llm.py`: python:3.12-slim ohne Netz; Gegenprobe mit
   abgeschwächtem tar-Filter. Vorher Gegenprobe rot (13 Tests, 1 Fehler); nachher unverändert: 13
   Tests, OK.
-- `scripts/tests/sync-contract-redteam.test.mjs`: über pnpm guard:tcms-contract. Vorher ; nachher
-  grün, 21 Tests.
+- `scripts/tests/sync-contract-redteam.test.mjs`: über pnpm guard:tcms-contract. Vorher nicht
+  gemessen; nachher grün, 21 Tests.
 
 **Festlegung:** unittest statt pytest, damit keine neue Abhängigkeit in die CI kommt.
 
@@ -6137,9 +6292,9 @@ werden drei Suiten rot.
 - `packages/evidence/src/__tests__/cli-verify-db.test.ts`: echter CLI-Prozess: fremdes Token fällt
   ohne und bei leerer Variable auf. Vorher rot: 5 failed; „TSA-Modus: local … Kette intakt“ trotz
   falschem Token; nachher grün.
-- `packages/evidence/src/__tests__/service-verifychain.test.ts`: vorhandenes Token gilt im lokalen
-  Modus nie als bestätigt. Vorher mit der Umsetzung ergänzt, kein eigener roter Lauf notiert;
-  nachher grün.
+- `packages/evidence/src/__tests__/service-verifychain.test.ts`: vorhandenes Token gilt im
+  lokalen Modus nie als bestätigt. Vorher mit der Umsetzung ergänzt, kein eigener roter Lauf
+  notiert; nachher grün.
 - `apps/worker/src/__tests__/tsa-port.test.ts`: Prüfport ohne auflösbare TSA prüft Tokens trotzdem.
   Vorher mit der Umsetzung ergänzt, kein eigener roter Lauf notiert; nachher grün.
 - `packages/evidence/src/__tests__/cli-verify-db.test.ts`: gemischte Siegel mit und ohne Token an
@@ -6180,14 +6335,16 @@ Behoben, Gegenprüfung ohne Mangel.
 
 **Ursache:** Der Löschfehler wurde im finally verworfen, der Erfolgstext stand vorher fest.
 
-**Änderung:** Keine weitere Änderung.
+**Änderung:** Löschen gehört zum Ergebnis: Ablehnung ergibt fail mit Pfad des liegengebliebenen
+Testobjekts; Lese- und Löschfehler werden beide genannt.
 
 **Nachweis:**
 
 - packages/storage/scripts/deploy-readiness.ts gegen eigenes SeaweedFS, vorgeschalteter Proxy lehnt
   DELETE mit AccessDenied ab: storage:roundtrip. Vorher alter Code: ok; nachher neuer Code: Fehler,
   nennt Ursache und Testobjekt; ohne Proxy ok.
-- `packages/storage/src/__tests__/deploy-readiness.test.ts`: 5 Fälle. Vorher ; nachher grün.
+- `packages/storage/src/__tests__/deploy-readiness.test.ts`: 5 Fälle. Vorher rot: 2 von 5, status ok
+  trotz AccessDenied; nachher grün.
 
 **Festlegung:** fail statt warn, weil der Dateikopf Schreiben, Lesen und Löschen zusagt.
 
@@ -6198,8 +6355,12 @@ Behoben, Gegenprüfung ohne Mangel.
 **Ursache:** Der Feed-Parser ließ Codepunkt 0 und einzelne Surrogate durch; ein abgelehnter Eintrag
 verwarf den ganzen gemischten Stapel, in der Kennung schon die Dublettensuche.
 
-**Änderung:** Feed mit &#0; in Titel und Kennung über den echten Job in PostgreSQL gespeichert: alle
-drei Einträge und Hinweise vorhanden, auch die der zweiten Kanzlei.
+**Änderung:** Der Parser ersetzt &#0; und einzelne Surrogate durch das Ersatzzeichen, entfernt rohe
+NUL-Zeichen und teilt beim Kürzen keine Surrogatpaare. Lehnt PostgreSQL einen Stapel wegen des
+Inhalts ab, speichert storeTaxNewsItems die Einträge einzeln.
+
+**Gegenprüfung:** Feed mit &#0; in Titel und Kennung über den echten Job in PostgreSQL gespeichert:
+alle drei Einträge und Hinweise vorhanden, auch die der zweiten Kanzlei.
 
 **Nachweis:**
 
@@ -6249,7 +6410,8 @@ Pools.
 
 Regeln: `ACCESS-TENANT-RLS-001`.
 
-**Rest:** Die beiden fibu-Dateien hashen weiter im Haupt-Thread, siehe Hinweis.
+**Rest:** Die beiden fibu-Dateien hashen weiter im Haupt-Thread; sie gehören zur Prüfung des
+fibu-Moduls.
 
 ### N100
 
@@ -6277,7 +6439,10 @@ Behoben, Gegenprüfung ohne Mangel.
 **Ursache:** Puffer /tmp war auf 64 MB begrenzt, gleichzeitige Uploads waren nicht begrenzt; volle
 Platte ergab 500 für alle beteiligten Uploads.
 
-**Änderung:** Traefik-Teil unverändert; die Meldung in den Formularen steht unter Zusatz 3.
+**Änderung:** Eigener Router für Uploads mit inFlightReq 6 je Host, tmpfs 320 MB, mem_limit 512 MB.
+Weitere gleichzeitige Uploads erhalten 429 statt 500.
+
+**Gegenprüfung:** Traefik-Teil unverändert; die Meldung in den Formularen steht unter Zusatz 3.
 
 **Nachweis:**
 
@@ -6287,8 +6452,8 @@ Platte ergab 500 für alle beteiligten Uploads.
   Speicherabbruch.
 - Isolierter Traefik v3.7.19: Download 400 MB über HTTP/1.1 und HTTP/2. Vorher alt: Abbruch nach 21
   Byte; nachher neu: vollständig.
-- Chromium über HTTP/2: 9 Uploads per fetch. Vorher ; nachher 6 mit 200, 3 mit lesbarem Status 429,
-  zweimal gleich.
+- Chromium über HTTP/2: 9 Uploads per fetch. Vorher nicht gemessen; nachher 6 mit 200, 3 mit
+  lesbarem Status 429, zweimal gleich.
 
 **Festlegung:** Ablehnung mit 429 statt Warten: Traefik kann hier nicht einreihen.
 
@@ -6303,12 +6468,14 @@ Behoben, Gegenprüfung ohne Mangel.
 **Ursache:** Der postgres-Aufruf setzte kein jit; die Kosten der RLS-Funktionen treiben kurze
 Abfragen über die JIT-Schwelle.
 
-**Änderung:** Keine weitere Änderung.
+**Änderung:** -c jit=off im postgres-Aufruf, in day-2-operations.md mit Prüfbefehl für
+Bestandsinstallationen beschrieben.
 
 **Nachweis:**
 
-- Eigener Stapel, Postgres aus der Compose-Datei: SHOW jit. Vorher ; nachher off.
-- `scripts/tests/netztrennung-compose.test.mjs`: jit=off. Vorher ; nachher grün.
+- Eigener Stapel, Postgres aus der Compose-Datei: SHOW jit. Vorher nicht gemessen; nachher off.
+- `scripts/tests/netztrennung-compose.test.mjs`: jit=off. Vorher rot: Parameter fehlt; nachher
+  grün.
 
 **Festlegung:** Serverweit statt je Rolle: gilt auch für Worker, Owner und Drill.
 
@@ -6358,8 +6525,9 @@ Behoben, Gegenprüfung ohne Mangel.
 
 **Nachweis:**
 
-- `apps/web/src/server/gwg/__tests__/control-list.test.ts`: loads only the listed fields of a check,
-  never its risk answers or free text. Vorher rot gegen den alten Stand; nachher grün.
+- `apps/web/src/server/gwg/__tests__/control-list.test.ts`: loads only the listed fields of a
+  check, never its risk answers or free text. Vorher rot gegen den alten Stand; nachher
+  grün.
 - Vergleich auf PostgreSQL mit 3.000 Mandaten: alte und neue Abfrage liefern denselben Ergebnis-Hash
   über 6.000 Zeilen. Vorher Median 722 bis 774 ms; nachher Median 221 bis 314 ms.
 
@@ -6403,9 +6571,9 @@ liest der Server danach.
 
 **Nachweis:**
 
-- `apps/web/src/app/gwg-onboarding/__tests__/identity-source.test.ts`: reads the file only after the
-  transaction with permission, source and audit has ended. Vorher rot gegen den alten Stand; nachher
-  grün.
+- `apps/web/src/app/gwg-onboarding/__tests__/identity-source.test.ts`: reads the file only
+  after the transaction with permission, source and audit has ended. Vorher rot gegen den
+  alten Stand; nachher grün.
 - `apps/web/src/app/gwg-onboarding/__tests__/identity-source.test.ts`: hides raw bytes errors and
   audits only a source that was released; F-05 reports an unreadable object store as temporary.
   Vorher rot gegen den alten Stand; nachher grün.
@@ -6445,7 +6613,9 @@ Behoben, Gegenprüfung ohne Mangel.
 **Ursache:** Beim Umhängen von Thread und Anhang auf die v2-Trigger (Migration 20260901006000)
 blieben deren alte Zweige in app.portal_inbox_guard stehen.
 
-**Änderung:** Keine Nachbesserung.
+**Änderung:** Beide Zweige und die nur dort genutzten Variablen sind per Vorwärtsmigration und in
+der kanonischen SQL-Quelle entfernt. Ein Strukturtest vergleicht die in der Funktion behandelten
+Tabellen mit den Tabellen, an denen der Trigger hängt.
 
 **Nachweis:**
 
@@ -6479,7 +6649,7 @@ Regeln: `ACCESS-TENANT-RLS-001`.
 
 Behoben, Gegenprüfung ohne Mangel.
 
-**Ursache:** Der Workflow-Versand hatte einen eigenen Umsetzer neben renderSafeMarkdown.
+**Ursache:** Der Workflow-Versand hatte eine eigene Umwandlung neben renderSafeMarkdown.
 
 **Änderung:** Der Schritt nutzt renderSafeMarkdown samt Maskierung der Variablen und
 Klartextfassung, markdownToInlineHtml ist entfernt.
@@ -6487,8 +6657,8 @@ Klartextfassung, markdownToInlineHtml ist entfernt.
 **Nachweis:**
 
 - `apps/web/src/server/workflows/__tests__/schritt-ausfuehrung-db.test.ts`: speichert und sendet
-  Fettdruck, Liste und Link wie der zentrale Versand. Vorher rot in der Gegenprobe (Korrektur in
-  eigener Kopie zurückgenommen): 1 Fall; nachher grün.
+  Fettdruck, Liste und Link wie der zentrale Versand. Vorher rot in der Gegenprobe
+  (Korrektur in eigener Kopie zurückgenommen): 1 Fall; nachher grün.
 
 Regeln: `MAIL-OUTBOX-001`.
 
@@ -6519,16 +6689,13 @@ Behoben, Gegenprüfung ohne Mangel.
 **Ursache:** Der Override semver@6 hebt auf 6.3.2 an; die Ausnahme für 6.3.1 blieb in
 Workspace-Datei und Soll-Liste stehen.
 
-**Änderung:** Zeile ist entfernt; siehe Zusatz 4.
+**Änderung:** Die Ausnahme semver@6.3.1 ist aus pnpm-workspace.yaml und der Soll-Liste entfernt; der
+Guard verlangt jetzt, dass jede Ausnahme im Lockfile vorkommt.
 
 **Nachweis:**
 
 - Linux-Kopie mit wieder eingetragener Ausnahme semver@6.3.1 in Workspace-Datei und Soll-Liste:
   check-pnpm-supply-chain.sh. Vorher rot: steht nicht im Lockfile; nachher ohne sie OK.
-
-**Festlegung:** Die Zeile wurde entfernt und wieder eingesetzt: verifyDepsBeforeRun: error blockiert
-nach der Änderung jeden pnpm-Aufruf im gemeinsamen Arbeitsbaum, bis pnpm install läuft, und das war
-dem Paket untersagt.
 
 ### N113
 
@@ -6560,9 +6727,9 @@ Integrationen zeigt die Zeile „Tax-CMS“, bei aktivem Modul ohne Dienst als �
 
 **Nachweis:**
 
-- `apps/web/src/app/api/health/detail/__tests__/route.test.ts`: Tax-CMS: ohne Dienst kein Eintrag;
-  konfiguriert mit Status, gestört 503. Vorher rot: 3 failed | 35 passed (mit Integrationsseite);
-  nachher grün.
+- `apps/web/src/app/api/health/detail/__tests__/route.test.ts`: Tax-CMS: ohne Dienst kein
+  Eintrag; konfiguriert mit Status, gestört 503. Vorher rot: 3 failed | 35 passed (mit
+  Integrationsseite); nachher grün.
 - `apps/web/src/app/staff/(protected)/admin/settings/integrations/__tests__/page-signal-embedding.test.tsx`:
   Integrationsseite: Tax-CMS (3 Fälle). Vorher rot: im selben Lauf; nachher grün.
 
@@ -6583,8 +6750,9 @@ entfallen.
 - `apps/web/src/server/tcms/__tests__/abruf-speicherfehler.test.ts`: je Route (Nachweis,
   Ereignis-Anlage, Portal-Anlage): Speicher gestört → 503 mit fester Meldung; erreichbar → Bytes mit
   nosniff. Vorher rot: 6 failed (Ereignis und Portal: ECONNREFUSED ungefangen); nachher grün.
-- `apps/web/src/server/tcms/__tests__/abruf.test.ts`: Objektspeicher gestört: eigenes Ergebnis statt
-  Ausnahme. Vorher nicht einzeln rot gelaufen; ergänzt den roten Routentest darüber; nachher grün.
+- `apps/web/src/server/tcms/__tests__/abruf.test.ts`: Objektspeicher gestört: eigenes Ergebnis
+  statt Ausnahme. Vorher nicht einzeln rot gelaufen; ergänzt den roten Routentest darüber; nachher
+  grün.
 
 Regeln: `TCMS-NACHWEIS-001`.
 
@@ -6625,9 +6793,9 @@ payrollEmployerAction schon ausführt.
 
 **Nachweis:**
 
-- `apps/web/src/server/payroll/__tests__/action-surfaces.test.ts`: zählt jede Aktion genau einmal
-  gegen das Schreiblimit. Vorher rot: der zweite Guard-Aufruf ließ die Speicherung scheitern
-  (expected { ok: false } to match object { ok: true }); nachher grün.
+- `apps/web/src/server/payroll/__tests__/action-surfaces.test.ts`: zählt jede Aktion genau
+  einmal gegen das Schreiblimit. Vorher rot: der zweite Guard-Aufruf ließ die Speicherung
+  scheitern (expected { ok: false } to match object { ok: true }); nachher grün.
 - Ablaufprobe mit echtem Redis: 60 Speicherungen möglich, danach „Zu viele Aktionen.“: eine Zählung
   je Speicherung. Vorher Gegenprobe mit altem Code und altem Schema in eigener Kopie: rot
   (action-surfaces); nachher grün.
@@ -6641,12 +6809,15 @@ Behoben, Gegenprüfung ohne Mangel.
 **Ursache:** Der manuelle Abruf legte jeden Eintrag in eigener Transaktion an und verließ sich bei
 bekannten auf den Unique-Fehler.
 
-**Änderung:** Gebündeltes Speichern über storeTaxNewsItems in Worker und manuellem Abruf geprüft;
-hält ohne Änderung.
+**Änderung:** Worker und manueller Abruf speichern über storeTaxNewsItems (bekannte Einträge vorab
+filtern, Rest gebündelt mit skipDuplicates).
+
+**Gegenprüfung:** Gebündeltes Speichern über storeTaxNewsItems in Worker und manuellem Abruf
+geprüft; hält ohne Änderung.
 
 **Nachweis:**
 
-- apps/web/src/server/tax-news/**tests**/fetcher-db.test.ts, fetcher.test.ts: ganze Dateien (2, 4).
+- `apps/web/src/server/tax-news/__tests__/fetcher-db.test.ts`, fetcher.test.ts: ganze Dateien (2, 4).
   Vorher rot in der Gegenprobe (Quelle auf HEAD); nachher grün.
 - `apps/worker/src/jobs/__tests__/tax-news-fetch-db.test.ts`: ganze Datei (2). Vorher nur aktueller
   Stand ausgeführt; nachher grün.
@@ -6664,11 +6835,10 @@ genutzt. Ungenutzte Exporte und leere Importe sind entfernt, hashToken kommt aus
 **Nachweis:**
 
 - `packages/risk-layer/src/__tests__/marking-data.test.ts`: übernimmt jedes Feld der Markierung;
-  erkennt dieselbe Markierung. Vorher kein Rot-Lauf: Redundanz ohne Verhaltensänderung; nachher grün
-  (eigener Lauf).
+  erkennt dieselbe Markierung. Vorher kein Rot-Lauf: Redundanz ohne Verhaltensänderung; nachher
+  grün.
 - `apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/guards-tx.test.ts`:
-  verbliebene Guards. Vorher angepasst, die Fälle prüften ungenutzte Guards; nachher grün (eigener
-  Lauf).
+  verbliebene Guards. Vorher angepasst, die Fälle prüften ungenutzte Guards; nachher grün.
 
 Regeln: `RISK-AI-SUGGESTION-001`, `POA-SIGNING-CONFIRMATION-001`.
 
@@ -6723,9 +6893,9 @@ sich die Props teilen.
 - `apps/web/src/components/__tests__/action-form-behaviour.test.tsx`: vier neue Fälle: Neurendern
   vor neuen Serverdaten, spätere Serverstände, während der Übermittlung eingeblendete Felder, nur
   onSubmit. Vorher rot: 3 der 4 Fälle, Werte vom Seitenaufbau statt der gespeicherten; nachher grün.
-- `apps/web/src/components/__tests__/payroll-action-form.test.tsx`: behält die Angaben und setzt
-  einen angefangenen Upload fort. Vorher rot gegen den Altstand: Kennung des Uploads nach fehlender
-  Antwort verloren; nachher grün.
+- `apps/web/src/components/__tests__/payroll-action-form.test.tsx`: behält die Angaben und
+  setzt einen angefangenen Upload fort. Vorher rot gegen den Altstand: Kennung des Uploads nach
+  fehlender Antwort verloren; nachher grün.
 
 Regeln: `PAYROLL-INTAKE-001`, `TCMS-DIENST-001`.
 
@@ -6740,16 +6910,23 @@ Behoben, in der Gegenprüfung nachgebessert.
 Aufrufer getElsterConfig() nutzen; runWithRequestId wurde nur noch von Tests aufgerufen und hielt
 einen eigenen Speicher neben dem von Next.
 
-**Änderung:** Beide samt Re-Export entfernt. Die Log-Tests laufen jetzt gegen den echten
+**Änderung:** Zuerst lockGwgOnboardingUploadTx und meldungsAnlagenZuordnen samt Tests und
+Katalogverweisen entfernt, danach die übrigen ungenutzten Exporte. Eine Erreichbarkeitsanalyse ab
+allen Einstiegen zählt 78 entfernte Deklarationen in 60 Dateien; übrig sind nur Testrücksetzer,
+Guard- und Registerdaten, Schema-Begleittypen, das dokumentierte Skript migrate-invite-v2-audit.ts
+und Code des fibu-Moduls. Schutzaussagen der gelöschten Tests stehen jetzt an den laufenden
+Einstiegen.
+
+**Gegenprüfung:** Beide samt Re-Export entfernt. Die Log-Tests laufen jetzt gegen den echten
 Request-Speicher von Next. Erreichbarkeit und Exporte erneut bestimmt: übrig sind Testrücksetzer,
-Guard- und Registerdaten, Begleittypen und Code der fibu-Sitzung.
+Guard- und Registerdaten, Begleittypen und Code des fibu-Moduls.
 
 **Nachweis:**
 
 - `packages/config/src/__tests__/env-profiles.test.ts`: ELSTER-Umgebung über getElsterConfig().
-  Vorher gruen; nachher grün.
-- apps/web/src/server/**tests**/log-context.test.ts und log-request-error.test.ts: Request-ID aus
-  dem Next-Speicher. Vorher gruen mit eigenem Speicher; nachher grün.
+  Vorher grün; nachher grün.
+- `apps/web/src/server/__tests__/log-context.test.ts` und log-request-error.test.ts: Request-ID aus
+  dem Next-Speicher. Vorher grün mit eigenem Speicher; nachher grün.
 - `apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts`: Absenden während des Uploads,
   PostgreSQL. Vorher Gegenprobe ohne erneute Prüfung: 1 rot; nachher grün.
 
@@ -6766,7 +6943,15 @@ Stellen, Seitenzahl an 9, dazu Token-Hash, Mandantenzugriff, Dauer, UTC-Tag, Bet
 relative Zeit, Dateigröße, Bundesländer, Schrittarten, TSA-Pflicht, Warteschlangenzustände und
 Sicherungsgrenze.
 
-**Änderung:** Je eine Fassung: @taxtronik/db/uuid, lib/list-page.ts, hashToken,
+**Änderung:** Je eine Fassung für Token-Hash (server/auth/token-hash.ts), Seitenparameter
+(lib/list-page.ts), freien Rasterplatz (grid-layout-geometry.ts), Beschriftungen
+(lib/domain-labels.ts, @taxtronik/gwg/id-document-labels), Anlagenauswahl der Mandantenpost, Bindung
+der n8n-Zugangsdaten und die Normalisierung der GwG-Vergleichswerte
+(server/gwg/snapshot-normalize.ts). safeStaffReturnTo war schon in lib/return-to.ts zusammengeführt.
+Der Portalabruf von Anlagen prüft die Freigabe jetzt an derselben Stelle wie die übrigen
+Bedingungen.
+
+**Gegenprüfung:** Je eine Fassung: @taxtronik/db/uuid, lib/list-page.ts, hashToken,
 assertClientAccessTx, fmtMinutes, fmtRelative, fmtBytes, startOfUtcDay, vorschaubetrag, alsRegion,
 WORKFLOW_STEP_KINDS, @taxtronik/evidence/tsa-policy, lib/job-states.ts, @taxtronik/db/backup-limits,
 KontoSteuerartSchema, TCMS_FREIGABE_ART_LABEL, NORMSTUFE_BADGE, KartenKopf, isoZeitpunktText,
@@ -6785,7 +6970,7 @@ BEFUND_FELD. Der Tabellen-Guard prüft jetzt auch Worker und Pakete.
 - `apps/web/src/server/inbox/__tests__/attachment-delivery.test.ts`: ohne Freigabe, gelöscht. Vorher
   Gegenproben: 1 und 2 rot; nachher grün.
 - `apps/web/src/server/auth/__tests__/staff-login-ticket.redis.test.ts`: Anmeldeticket am echten
-  Redis. Vorher gruen; nachher grün.
+  Redis. Vorher grün; nachher grün.
 
 Regeln: `AUDIT-RFC3161-ANCHOR-001`, `GWG-RISK-REVIEW-001`, `GWG-SELF-ONBOARDING-001`,
 `DOC-PORTAL-SHARING-001`.
@@ -6797,8 +6982,13 @@ Behoben, Gegenprüfung ohne Mangel.
 **Ursache:** Nach Umstellungen blieben ungenutzte Speicher- und Einstellungsfunktionen samt
 Attrappen und Doku stehen.
 
-**Änderung:** Unverändert übernommen; repoweite Suche nach allen genannten Namen ohne Treffer, keine
-weiteren ungenutzten Exporte in den betroffenen Modulen.
+**Änderung:** Entfernt: commitDocumentFromBytes, commitBytesWithTier, getBucketForClassification,
+writePortalInboxRetention, writeSmtpConfig, deleteSmtpConfig, writeMailDispatch und weitere
+ungenutzte Einzel-Schreibvarianten der Einstellungen mit Re-Exporten, Attrappen, Kommentaren und
+Verweisen in ADR 0005 und FEATURES.md.
+
+**Gegenprüfung:** Repoweite Suche nach allen genannten Namen ohne Treffer, keine weiteren
+ungenutzten Exporte in den betroffenen Modulen.
 
 **Nachweis:**
 
@@ -6813,25 +7003,17 @@ Behoben, in der Gegenprüfung nachgebessert.
 **Ursache:** Spalte, Lesezweig und Anzeige für einen Stundensatz je Zeiteintrag waren angelegt, eine
 Eingabe gab es nie.
 
-**Änderung:** Zweig, Tabellenspalte, Prisma-Feld und Zusage in FEATURES.md und Regel sind entfernt;
-es gilt der Satz aus dem Formular. Migration 20261222122000 entfernt die Spalte und bricht ab, falls
-Werte gespeichert sind. Nachbesserung: Mit BEGIN/COMMIT zeigte prisma migrate deploy beim Abbruch
-nur „current transaction is aborted“; die Migration ist jetzt eine einzige, für sich atomare
-DO-Anweisung, Grund und Ausweg erscheinen beim Deploy. Der Hinweis nennt auch prisma migrate
-resolve. Stunden und Satz stehen auf Rechnung und Seite in deutscher Schreibweise.
+**Änderung:** Lesezweig, Tabellenspalte in der Anzeige und Zusage in FEATURES.md und Regel sind
+entfernt; es gilt der Satz aus dem Formular. Die Datenbankspalte bleibt ungenutzt stehen. Stunden
+und Satz stehen auf Rechnung und Seite in deutscher Schreibweise.
 
 **Nachweis:**
 
-- `packages/db/src/__tests__/time-entry-hourly-rate-migration.test.ts`: Spalte entfernt; Abbruch bei
-  gespeichertem Satz ohne Datenverlust; leere Spalte entfällt, Eintrag bleibt. Vorher rot: expected
-  1 to be +0 (Spalte vorhanden), Migration fehlte; nachher grün.
 - `apps/web/src/server/invoicing/__tests__/create-draft.test.ts`: ein Satz für alle Einträge,
   Einzel- und Sammelposition. Vorher rot: netAmount 194.21 statt 204 (eigener Satz 96,50 wurde
   verwendet); nachher grün.
 - `apps/web/src/app/staff/(protected)/clients/[id]/billing/__tests__/page-db.test.tsx`: Tabelle ohne
   Spalte Stundensatz. Vorher rot: fünfte Spalte „Stundensatz“ mit „Default“; nachher grün.
-- `packages/db/src/__tests__/time-entry-hourly-rate-migration.test.ts`: ist eine einzige Anweisung,
-  damit der Grund des Abbruchs beim Deploy erscheint. Vorher rot: BEGIN am Anfang; nachher grün.
 - `apps/web/src/server/invoicing/__tests__/time-billing.test.ts`: „120,00 €/Std.“ und „0,42 Std.“ in
   der Positionsbeschreibung. Vorher rot: 120.00 €/Std.; nachher grün.
 
@@ -6845,7 +7027,7 @@ entfallen.
 
 ## Zusätzliche Funde während der Behebung
 
-### Anmeldung 1: Zusatz a
+### Z1: Deaktivieren eines Kontos nennt offene Zuständigkeiten nicht
 
 Behoben, in der Gegenprüfung nachgebessert.
 
@@ -6878,7 +7060,7 @@ Regeln: `REMINDER-TICKET-001`.
 **Rest:** Zuständigkeiten im Tax-CMS liegen im Dienst und stehen nicht in der Übersicht; in
 REMINDER-TICKET-001 benannt.
 
-### Anmeldung 2: Zusatz b
+### Z2: Deaktivierte Person fehlt in Telefonzetteln und Auswahllisten
 
 Behoben, in der Gegenprüfung nachgebessert.
 
@@ -6887,7 +7069,7 @@ fehlte darin und wurde durch leere oder falsche Vorbelegung ersetzt.
 
 **Änderung:** Telefonzettel nennen die Person als „nicht mehr wählbar“, auf der Seite und in der
 Akte. Die Übernahme als Wiedervorlage verlangt dann eine ausdrückliche Auswahl. Das Postfach hatte
-das Paket postfach bereits gelöst.
+die Behebung der Postfachbefunde bereits gelöst.
 
 **Nachweis:**
 
@@ -6911,7 +7093,7 @@ das Paket postfach bereits gelöst.
 
 Regeln: `REMINDER-TICKET-001`, `WORKFLOW-LIFECYCLE-001`.
 
-### Anmeldung 3: Zusatz c
+### Z3: Anmeldung verliert nach widerrufener Sitzung das Ziel
 
 Behoben, in der Gegenprüfung nachgebessert.
 
@@ -6935,17 +7117,17 @@ Portal, auch über den Magic Link. Alle Seiten mit eigenem redirect sind umgeste
   Funktion, kein Rotlauf; nachher grün: 42 passed.
 - Gegenprobe mit alter Fassung außerhalb des Arbeitsbaums: alte staff-page.ts und
   portal/documents/page.tsx. Vorher rot: 2 failed; nachher grün.
-- (Prüfdatei außerhalb des Repositorys): alle 153 Kanzleiseiten mit
-  widerrufener Sitzung aufgerufen (Test außerhalb des Repos). Vorher entfällt; nachher 153 passed.
+- Einmaliger Aufruf: alle 153 Kanzleiseiten mit widerrufener Sitzung aufgerufen, nicht als
+  dauerhafter Test abgelegt. Vorher nicht gemessen; nachher 153 passed.
 - `apps/web/src/__tests__/anmeldeziel-guard.test.ts`: wörtliche Umleitung zur Anmeldung ohne Ziel.
-  Vorher Strukturtest fehlte; der Stand vor dem Paket enthielt 26 solche Dateien; nachher grün: 2
+  Vorher Strukturtest fehlte; der Stand vor der Behebung enthielt 26 solche Dateien; nachher grün: 2
   passed.
 
 Regeln: `ACCESS-TENANT-RLS-001`.
 
 **Rest:** Nicht im Browser geprüft; belegt durch Aufrufe der echten Seiten- und Aktionsmodule.
 
-### Anmeldung 4: Zusatz d
+### Z4: Entwicklungsserver protokolliert Kennwörter aus Server-Actions
 
 Behoben, Gegenprüfung ohne Mangel.
 
@@ -6964,7 +7146,7 @@ Behoben, Gegenprüfung ohne Mangel.
 **Rest:** next dev protokolliert weiter Anfrage-URLs, also auch Magic-Link-Token. Betrifft nur die
 Entwicklung.
 
-### Anmeldung 5: Zusatz e1
+### Z5: Abmelde-Route liest das Token ohne Widerrufsprüfung
 
 Behoben, Gegenprüfung ohne Mangel.
 
@@ -6984,7 +7166,7 @@ weiteren Sitzungen. An der Route kam nur das gemeinsame Rücksprungziel hinzu.
 
 Regeln: `ACCESS-TENANT-RLS-001`.
 
-### Anmeldung 6: Zusatz e2
+### Z6: Anmeldung ohne Hashvergleich bei erschöpftem Kontingent
 
 Behoben, Gegenprüfung ohne Mangel.
 
@@ -7005,7 +7187,7 @@ festschrieb, ist umgestellt.
 
 Regeln: `ACCESS-TENANT-RLS-001`.
 
-### Profil 1: P1
+### Z7: Portal zeigt nach Profilwechsel in einem anderen Tab den falschen Mandanten
 
 Behoben, in der Gegenprüfung nachgebessert.
 
@@ -7016,11 +7198,20 @@ nicht; Formulare sendeten den des Layouts. Der Abgleich des Pakets kannte nur de
 den Kontakt, griff nicht bei notFound() und half nicht, wenn im alten Tab das schon aktive Profil
 gewählt wurde.
 
-**Änderung:** Hülle und Abgleich des Pakets am echten Einstieg bestätigt. Nachgebessert: Layout und
-Seite vergleichen Mandant und Kontakt; portalPage fängt notFound() der Seite ab und zeigt unter
+**Änderung:** Neue Hülle portalPage (components/portal-page.tsx) nennt für jeden Rückgabezweig den
+Mandanten der Sitzung, mit der die Seite gerendert ist. ShownClientPage
+(components/shown-client.tsx) vergleicht ihn im Browser mit dem Layout: Bei Abweichung oder
+fehlender Angabe steht statt der Seite „Mandantenprofil gewechselt“ mit „Seite neu laden“, sonst
+senden Formulare den Mandanten der Seite. Alle 25 Portalseiten außerhalb von taxone nutzen die
+Hülle. Der serverseitige Abgleich ist unverändert; SHOWN_CLIENT_FIELD, shownClientOf,
+PROFILE_SWITCHED, ShownClientProvider, useShownClientId, ShownClientField und guard.shownClientId
+behalten Namen, Aufruf und Text.
+
+**Gegenprüfung:** Hülle und Abgleich des Pakets am echten Einstieg bestätigt. Nachgebessert: Layout
+und Seite vergleichen Mandant und Kontakt; portalPage fängt notFound() der Seite ab und zeigt unter
 fremdem Layout den Hinweis, bei passendem Layout weiter 404; switchPortalProfileAction lädt bei
 schon aktivem Profil das Layout neu; Benachrichtigungen und Widerruf vergleichen zusätzlich den
-Kontakt. Namen, Aufruf und Text der von der fibu-Sitzung genutzten Bausteine sind unverändert,
+Kontakt. Namen, Aufruf und Text der auch von den fibu-Seiten genutzten Bausteine sind unverändert,
 contactId am ShownClientProvider ist optional.
 
 **Nachweis:**
@@ -7054,10 +7245,10 @@ Regeln: `ACCESS-TENANT-RLS-001`.
 eigenen Namen, Speichern wird abgelehnt. Neuanlagen wie Nachricht oder Terminanfrage vergleichen
 weiter nur den Mandanten; als Verfasser steht dort immer die angemeldete Person.
 
-**Rest:** Die Seiten unter portal/(protected)/taxone gehören der fibu-Sitzung und sind in diesem
-Zweig bis zum Zusammenführen ungeschützt.
+**Rest:** Die Seiten unter portal/(protected)/taxone gehören zum fibu-Modul und haben diesen Schutz
+noch nicht.
 
-### Profil 2: P2
+### Z8: Angefangene Belege bleiben nach dem Abmelden im Browser
 
 Behoben, in der Gegenprüfung nachgebessert.
 
@@ -7067,7 +7258,15 @@ Abmeldeknöpfe sandten nur das Formular. Nach der Behebung blieb eine Lücke: So
 Paket zum Anhalten offener Editoren nicht da war oder nicht geladen werden konnte, legte der Editor
 seinen Stand beim Verlassen der Seite nach dem Räumen erneut ab.
 
-**Änderung:** LogoutForm räumt beim Absenden und beim Verlassen der Seite (pagehide,
+**Änderung:** LogoutForm (components/browser-data.tsx) räumt vor dem POST localStorage und
+sessionStorage nach einer Positivliste (lib/browser-data.ts) und hält das Abmelden auch bei
+gesperrtem Speicher nicht auf. Sie steht in der Portal-Seitenleiste, im Nutzermenü und in der
+Kanzlei-Seitenleiste. BrowserDataOwner im Portal-Layout merkt sich den Kontakt und räumt, wenn ein
+anderer Kontakt oder ein anderes Profil den Browser übernimmt (Ablauf, Widerruf); dieselbe Person
+behält ihren Stand. Offene Editoren in anderen Tabs hält das storage-Ereignis über
+clearEditorStashes an.
+
+**Gegenprüfung:** LogoutForm räumt beim Absenden und beim Verlassen der Seite (pagehide,
 visibilitychange) noch einmal; ihre Zuhörer sind jünger als die des Editors und laufen danach.
 Übrige Umsetzung bestätigt.
 
@@ -7095,7 +7294,7 @@ Dashboard lädt keinen Teil des Pakets mit dem Editor-Speicher. „Zuletzt“ un
 der Kanzlei bleiben gemäß ACCESS-SEARCH-SCOPE-001. Beim ersten Aufruf nach der Auslieferung fallen
 vorhandene Stände einmalig weg, weil unbekannt ist, wem sie gehören.
 
-### Portal 1: Z-H1
+### Z9: Datenbank gibt Portalkontakten alle Termine der Kanzlei frei
 
 Behoben, Gegenprüfung ohne Mangel.
 
@@ -7126,10 +7325,9 @@ sich zu solchen Terminen keine Mail an den Mandanten mehr auslösen.
 Regeln: `APPT-CLIENT-VISIBILITY-001`, `MAIL-OUTBOX-001`.
 
 **Rest:** RLS blendet Zeilen aus, keine Spalten: Das Notizfeld sichtbarer Termine schützt weiter nur
-der Code (Seite und Route laden es nicht). appointment_request hat weiter nur eine Tenant-Policy;
-die Portalabfragen filtern dort nach Mandant.
+der Code (Seite und Route laden es nicht).
 
-### Postfach 1: Zusatz 1
+### Z10: Zeilensperren ohne passende UPDATE-Policy
 
 Behoben, in der Gegenprüfung nachgebessert.
 
@@ -7150,7 +7348,7 @@ Regeln: `GWG-SCREENING-001`, `ACCESS-TENANT-RLS-001`.
 
 **Festlegung:** Enge Sperrfunktion statt breiterer UPDATE-Policy.
 
-### Postfach 2: Zusatz 2
+### Z11: Browserabläufe zu Postfach und Portalantwort nicht belegt
 
 Behoben, in der Gegenprüfung nachgebessert.
 
@@ -7167,7 +7365,7 @@ Regeln: `PORTAL-INBOX-SUBMISSION-001`.
 
 **Rest:** Lokal mit Chromium 1259 statt des in CI verwendeten Builds 1255.
 
-### Gwg 1: ZUSATZ-GLEICHSTAND
+### Z12: Anwendung und Datenbank urteilen beim Identitätsnachweis verschieden
 
 Behoben, Gegenprüfung ohne Mangel.
 
@@ -7185,11 +7383,11 @@ bleiben unverändert und werden nicht nachträglich an den Satzregeln gemessen.
   Rechtsträger und natürliche Personen, u. a. abgelöster Satz, drei Dateien, zwei aktive Sätze,
   ungeprüfte jüngste Version. Vorher rot: 15 von 29 (gesamte Suite); nachher grün: 32 von 32.
 - `apps/web/src/server/gwg/__tests__/freigabe-gleichstand-db.test.ts`: rechnet den Ablauftag in
-  Kanzleizeit, unabhängig von der Zeitzone der Sitzung. Vorher rot: Etc/GMT+12, Tag -1; nachher
-  grün.
+  Kanzleizeit, unabhängig von der Zeitzone der Sitzung. Vorher rot: Etc/GMT+12, Tag -1;
+  nachher grün.
 - `apps/web/src/server/gwg/__tests__/freigabe-gleichstand-db.test.ts`: misst eine bereits
-  freigegebene Prüfung nicht nachträglich an den Satzregeln. Vorher rot im Zwischenstand der eigenen
-  Funktion; nachher grün.
+  freigegebene Prüfung nicht nachträglich an den Satzregeln. Vorher rot im Zwischenstand der
+  eigenen Funktion; nachher grün.
 
 Regeln: `GWG-ACTIVATION-GATE-001`, `GWG-REPRESENTATIVE-AUTHORITY-001`.
 
@@ -7197,10 +7395,10 @@ Regeln: `GWG-ACTIVATION-GATE-001`, `GWG-REPRESENTATIVE-AUTHORITY-001`.
 Risiko, Personendaten, Registerbelegen und PEP-Abgleich prüft weiter nur die Anwendung; das steht
 jetzt in den Regeln.
 
-**Rest:** gwg-gate-db.test.ts und Migration 20261222103002 (Paket postfach) gelesen, nicht
-verdoppelt; Suite läuft mit.
+**Rest:** gwg-gate-db.test.ts und Migration 20261222103002 gelesen, nicht verdoppelt; Suite läuft
+mit.
 
-### Dsgvo 1: Zusatz (alle Tabellen mit Personenbezug, Bestand)
+### Z13: Kein Register der Tabellen mit Personenbezug
 
 Behoben, in der Gegenprüfung nachgebessert.
 
@@ -7227,33 +7425,34 @@ die Oberfläche als alert.
 
 **Nachweis:**
 
-- `apps/web/src/server/dsgvo/__tests__/client-data-register-db.test.ts`: kennt für jede verbundene
-  Tabelle eine Entscheidung. Vorher rot in der Gegenprobe mit neuer Tabelle zz_probe_tabelle;
-  nachher grün.
-- `apps/web/src/server/dsgvo/__tests__/client-data-register-db.test.ts`: kennt für jede Spalte einer
-  anonymisierten Tabelle eine Entscheidung. Vorher rot in der Gegenprobe mit neuer Spalte
+- `apps/web/src/server/dsgvo/__tests__/client-data-register-db.test.ts`: kennt für jede
+  verbundene Tabelle eine Entscheidung. Vorher rot in der Gegenprobe mit neuer Tabelle
+  zz_probe_tabelle; nachher grün.
+- `apps/web/src/server/dsgvo/__tests__/client-data-register-db.test.ts`: kennt für jede Spalte
+  einer anonymisierten Tabelle eine Entscheidung. Vorher rot in der Gegenprobe mit neuer Spalte
   client_reminder.zz_freitext; nachher grün.
 - `apps/web/src/app/staff/(protected)/admin/dsgvo-retention/__tests__/anonymisierung-db.test.ts`:
-  entfernt den Namen aus allen behandelten Tabellen und hält die Zähler im Audit fest. Vorher rot:
-  Name nach bestätigter Anonymisierung noch in 16 Tabellen, u. a. client_consent, request,
-  request_response, workflow_item, workflow_email_recipient; nachher grün.
+  entfernt den Namen aus allen behandelten Tabellen und hält die Zähler im Audit fest.
+  Vorher rot: Name nach bestätigter Anonymisierung noch in 16 Tabellen, u. a. client_consent,
+  request, request_response, workflow_item, workflow_email_recipient; nachher grün.
 - `apps/web/src/app/staff/(protected)/admin/dsgvo-retention/__tests__/anonymisierung-db.test.ts`:
-  bietet ein früher anonymisiertes Mandat mit Resten zum Nachlauf an und schließt ihn ab. Vorher
-  rot: Nachlauf nicht vorhanden; nachher grün.
+  bietet ein früher anonymisiertes Mandat mit Resten zum Nachlauf an und schließt ihn
+  ab. Vorher rot: Nachlauf nicht vorhanden; nachher grün.
 - `apps/web/src/app/staff/(protected)/admin/dsgvo-retention/__tests__/anonymisierung-db.test.ts`:
-  lässt Anforderungen mit eigener Löschfrist und feste Nachweise unverändert. Vorher nach der
-  Behebung ergänzt; nachher grün.
+  lässt Anforderungen mit eigener Löschfrist und feste Nachweise unverändert. Vorher nach
+  der Behebung ergänzt; nachher grün.
 - `apps/web/src/app/staff/(protected)/admin/dsgvo-retention/__tests__/nachlauf-button.test.tsx`:
-  führt den Nachlauf erst nach Bestätigung aus und zeigt eine Ablehnung. Vorher neu; nachher grün.
+  führt den Nachlauf erst nach Bestätigung aus und zeigt eine Ablehnung. Vorher neu;
+  nachher grün.
 - `apps/web/src/app/staff/(protected)/admin/dsgvo-retention/__tests__/anonymisierung-db.test.ts`:
-  entfernt den Namen aus allen behandelten Tabellen und hält die Zähler im Audit fest. Vorher rot: {
-  form_submission: 1 } mit Namen im Formularnamen; nachher grün.
+  entfernt den Namen aus allen behandelten Tabellen und hält die Zähler im Audit fest.
+  Vorher rot: { form_submission: 1 } mit Namen im Formularnamen; nachher grün.
 - `apps/web/src/app/staff/(protected)/admin/dsgvo-retention/__tests__/anonymisierung-db.test.ts`:
-  erkennt einen Rest in jeder einzelnen Spalte des Nachlaufs. Vorher neu, Code war richtig; ohne
-  einen Filtereintrag rot; nachher grün.
+  erkennt einen Rest in jeder einzelnen Spalte des Nachlaufs. Vorher neu, Code war richtig;
+  ohne einen Filtereintrag rot; nachher grün.
 - `apps/web/src/app/staff/(protected)/admin/dsgvo-retention/__tests__/anonymisierung-db.test.ts`:
-  ersetzt bei einem vertraulichen Mandat auch dann alles, wenn eine nicht zugeordnete Partnerin
-  bestätigt. Vorher neu, von Anfang an gruen; nachher grün.
+  ersetzt bei einem vertraulichen Mandat auch dann alles, wenn eine nicht zugeordnete
+  Partnerin bestätigt. Vorher neu, von Anfang an grün; nachher grün.
 - `apps/web/src/server/dsgvo/__tests__/client-data-register-db.test.ts`: kennt jede Spalte einer
   Tabelle, die wegen ihres Inhalts ausgenommen ist. Vorher rot; nachher grün.
 
@@ -7271,7 +7470,7 @@ einer Handliste. Für Dokumente, Rechnungen, Steuer-, BWA- und Zeitdaten fehlt e
 Fristablauf. Das zuletzt erzeugte Auskunftspaket sowie Rohergebnis und Archivblob einer Subsumtion
 werden nicht automatisch gelöscht.
 
-### Lohn 1: Z-L1
+### Z14: Lohnanlagen und Prüfexport scheitern an fehlender Objektversion
 
 Behoben, Gegenprüfung ohne Mangel.
 
@@ -7302,7 +7501,7 @@ Regeln: `PAYROLL-INTAKE-001`, `DOC-UPLOAD-JOURNAL-001`.
 
 **Festlegung:** Muster der Migration 20261222103003 übernommen.
 
-### Lohn 2: Z-L2
+### Z15: Einmalige Bestätigung bleibt nach dem Speichern der Personalnummern stehen
 
 Behoben, Gegenprüfung ohne Mangel.
 
@@ -7316,8 +7515,8 @@ gespeicherten Werten behalten sie (afterSuccess="keep").
 **Nachweis:**
 
 - `apps/web/src/app/staff/(protected)/payroll/__tests__/page-switch.test.tsx`: verlangt die
-  Bestätigung der Nummern für jede Speicherung neu. Vorher rot: expected true to be false; nachher
-  grün.
+  Bestätigung der Nummern für jede Speicherung neu. Vorher rot: expected true to be false;
+  nachher grün.
 - `apps/web/src/app/staff/(protected)/payroll/__tests__/page-switch.test.tsx`: leert einmalige
   Angaben nach dem Speichern und behält andere Entwürfe. Vorher rot: expected 'Protokoll vom
   21.12.2026' to be ''; nachher grün.
@@ -7330,7 +7529,7 @@ gespeicherten Werten behalten sie (afterSuccess="keep").
 
 Regeln: `PAYROLL-INTAKE-001`.
 
-### Lohn 3: lohn-pruefung-1
+### Z16: Knopf ‚Einreichen‘ speichert nur einen Entwurf
 
 Behoben, in der Gegenprüfung nachgebessert.
 
@@ -7344,10 +7543,10 @@ einzelnen Frist in der Fristengruppe übergeben wieder die Frist.
 
 **Nachweis:**
 
-- `apps/web/src/components/__tests__/action-form.test.tsx`: übergibt den gewählten Knopf auch neben
-  einem Feld namens `id`. Vorher rot; nachher grün.
-- `apps/e2e/tests/17-expansion.spec.ts`: an assistant case reaches the review only through the
-  submit button. Vorher Bedienprobe vor der Behebung: Vorgang blieb Entwurf; der Test selbst
+- `apps/web/src/components/__tests__/action-form.test.tsx`: übergibt den gewählten Knopf auch
+  neben einem Feld namens `id`. Vorher rot; nachher grün.
+- `apps/e2e/tests/17-expansion.spec.ts`: an assistant case reaches the review only through
+  the submit button. Vorher Bedienprobe vor der Behebung: Vorgang blieb Entwurf; der Test selbst
   entstand danach; nachher grün.
 - Chromium-Probe der Funktion mit Knöpfen namens id: Sammelformular der Fristengruppe. Vorher rot:
   [["ids","9"]] ohne id; nachher grün: [["ids","9"],["id","f2"]].
@@ -7357,7 +7556,7 @@ Regeln: `CLIENT-ASSISTANCE-001`.
 **Rest:** „Stoppen“ und „Stopp aufheben“ nicht auf der Seite selbst bedient, nur die Funktion im
 Browser geprüft.
 
-### Lohn 4: lohn-pruefung-2
+### Z17: Dateiauswahl in der Lohnerfassung ohne Beschriftung
 
 Behoben, in der Gegenprüfung nachgebessert.
 
@@ -7368,19 +7567,20 @@ keine Beschriftung (axe: label).
 
 **Nachweis:**
 
-- `apps/web/src/app/payroll/employee/__tests__/page-switch.test.tsx`: beschriftet die Dateiauswahl
-  für neue und begonnene Anlagen. Vorher rot in der Gegenprobe ohne Beschriftung; nachher grün.
+- `apps/web/src/app/payroll/employee/__tests__/page-switch.test.tsx`: beschriftet die
+  Dateiauswahl für neue und begonnene Anlagen. Vorher rot in der Gegenprobe ohne Beschriftung;
+  nachher grün.
 - `apps/web/src/app/portal/(protected)/payroll/__tests__/page-forms.test.tsx`: beschriftet die
   Dateiauswahl. Vorher rot in der Gegenprobe ohne Beschriftung; nachher grün.
 - axe in der Bedienprobe: /portal/payroll und /payroll/employee. Vorher je Verstoß „label“; nachher
   ohne Befund.
 
-### Termine 1: Zusatz 1
+### Z18: Termine an Tagesgrenzen und Umstellungstagen nicht belegt
 
 Behoben, in der Gegenprüfung nachgebessert.
 
-**Ursache:** Auftrag aus zusatz.json: Tagesgrenzen, Umstellungstage und der Erhalt erledigter und
-von Hand geänderter Termine waren nicht belegt.
+**Ursache:** Tagesgrenzen, Umstellungstage und der Erhalt erledigter und von Hand geänderter Termine
+waren nicht belegt.
 
 **Änderung:** Tests mit gestellter Uhr um 22:30 und 23:30 Uhr UTC sowie an beiden Umstellungstagen
 für Umplanung, Anforderungen und Auswertung. Erledigte, übersprungene, versäumte und gestoppte
@@ -7406,7 +7606,7 @@ schließen den aktuellen Stand.
 
 Regeln: `TAX-DEADLINE-AUTOREQUEST-001`, `TAX-CONTROL-STATUS-001`.
 
-### Termine 2: Zusatz 2
+### Z19: Vollmachten-Job mahnt nach dem Mandatsende
 
 Behoben, Gegenprüfung ohne Mangel.
 
@@ -7419,19 +7619,19 @@ Vollmacht wieder angemahnt.
 **Nachweis:**
 
 - `apps/worker/src/jobs/__tests__/poa-expiry-check-db.test.ts`: mahnt nach Mandatsende und
-  Anonymisierung nicht, nach Wiederaufnahme schon. Vorher rot: 1 failed, 3 passed; nachher grün.
+  Anonymisierung nicht, nach Wiederaufnahme schon. Vorher rot: 1 failed, 3 passed; nachher
+  grün.
 - Gegenprobe in eigener Kopie: Prüfung des Mandatsendes im Vollmachten-Job entfernt. Vorher 1 rot;
   nachher grün mit Korrektur.
 
 Regeln: `POA-LIFECYCLE-001`, `CLIENT-MANDATE-LIFECYCLE-001`.
 
-**Festlegung:** Nach der Festlegung zu M12 behandelt; in beiden Regeln als ungeprüfter Entwurf
-ergänzt.
+**Festlegung:** Wie M12 behandelt; in beiden Regeln als ungeprüfter Entwurf ergänzt.
 
 **Rest:** Offene Fachfrage im Regeltext: Soll die Kanzlei nach dem Mandatsende über auslaufende
 Vollmachten informiert werden, etwa um sie zu widerrufen oder zurückzugeben?
 
-### Bescheide 1: Z-B1
+### Z20: Bescheiderfassung meldet nur „Datenbankfehler“
 
 Behoben, Gegenprüfung ohne Mangel.
 
@@ -7459,7 +7659,7 @@ Katalog. Die Übergabe ist mit 231 Fassungen über fünf Seiten getestet.
 
 Regeln: `TAX-NOTICE-APPEAL-001`, `TAX-NOTICE-DATARETRIEVAL-001`, `CLIENT-OFFBOARDING-001`.
 
-### Rechnung 1: Z1
+### Z21: StBVV-Positionen mit Dezimalpunkt
 
 Behoben, in der Gegenprüfung nachgebessert.
 
@@ -7484,15 +7684,14 @@ Migrationsnummer.
 
 Regeln: `STBVV-CALCULATION-001`, `INV-ARCHIVE-EINVOICE-001`.
 
-**Festlegung:** Zusatzauftrag: Dezimalkomma, Parität PDF/XML, Migration ohne Scheitern an
-Bestandsdaten.
+**Festlegung:** Dezimalkomma, Parität PDF/XML, Migration ohne Scheitern an Bestandsdaten.
 
-**Rest:** Durchlauf an p_rechnung-pruefung mit den echten Actions: Kalkulation speichern,
+**Rest:** Durchlauf in einer eigenen Datenbank mit den echten Actions: Kalkulation speichern,
 übernehmen, versenden, bezahlen, stornieren, kopieren; PDF-Text und XML beider Belege gelesen.
 Migration 109002 läuft nur einmal: Legt das vorige Image während der Umstellung noch einen Entwurf
 an, bringt ihn die erneute Übernahme auf den neuen Wortlaut.
 
-### Bwa 1: Z1
+### Z22: BWA-Import liest nachgestelltes Minus nicht
 
 Behoben, Gegenprüfung ohne Mangel.
 
@@ -7514,7 +7713,7 @@ Regeln: `BWA-IMPORT-MAPPING-001`.
 gespeichert als -300,00. Gegenprobe: 10 Unit- und 2 Datenbankfälle rot. Ob Addison nachgestellte
 Minuszeichen tatsächlich exportiert, ist nicht belegt.
 
-### Bwa 2: Z2
+### Z23: BWA-Import liest Windows-1252 falsch
 
 Behoben, Gegenprüfung ohne Mangel.
 
@@ -7534,7 +7733,7 @@ Regeln: `BWA-IMPORT-MAPPING-001`.
 **Rest:** Bedienprobe im Browser an der laufenden Anwendung (eigene Datenbank, Demodaten): siehe
 M18.
 
-### Bwa 3: Z3
+### Z24: BWA-Import übergeht fehlende Spalten ohne Meldung
 
 Behoben, Gegenprüfung ohne Mangel.
 
@@ -7553,7 +7752,7 @@ Regeln: `BWA-IMPORT-MAPPING-001`.
 **Rest:** Bedienprobe im Browser an der laufenden Anwendung (eigene Datenbank, Demodaten): Warnung
 nennt drei fehlende Spalten, die übrigen Werte sind gespeichert. Gegenprobe: 3 Fälle rot.
 
-### Bwa 4: Z4
+### Z25: BWA-Import scheitert an UTF-16-Dateien
 
 Behoben, in der Gegenprüfung nachgebessert.
 
@@ -7567,21 +7766,20 @@ Screenreader ausgezeichnet.
 
 **Nachweis:**
 
-- `apps/web/src/app/staff/(protected)/clients/[id]/bwa/__tests__/import-form.test.tsx`: meldet eine
-  UTF-16-Datei verständlich und sendet sie nicht. Vorher rot: Meldung fehlte, Action wurde
-  aufgerufen; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/bwa/__tests__/import-form.test.tsx`: meldet
+  eine UTF-16-Datei verständlich und sendet sie nicht. Vorher rot: Meldung fehlte, Action
+  wurde aufgerufen; nachher grün.
 - `apps/web/src/app/staff/(protected)/clients/[id]/bwa/__tests__/import-db.test.tsx`: meldet
   NUL-Zeichen verständlich und speichert nichts. Vorher rot: „Datenbankfehler.“; nachher grün.
 
 Regeln: `BWA-IMPORT-MAPPING-001`.
 
-**Festlegung:** UTF-16 wird abgelehnt, nicht umgewandelt; der Auftrag verlangt eine verständliche
-Meldung.
+**Festlegung:** UTF-16 wird abgelehnt, nicht umgewandelt; die Meldung nennt Ursache und Abhilfe.
 
 **Rest:** Bedienprobe im Browser an der laufenden Anwendung (eigene Datenbank, Demodaten):
 UTF-16-Datei mit Ursache und Abhilfe abgelehnt, nichts gespeichert. Gegenprobe: 2 Fälle rot.
 
-### Betrag 1: Z1
+### Z26: BWA-Import streicht Dezimalpunkte aus Beträgen
 
 Behoben, in der Gegenprüfung nachgebessert.
 
@@ -7602,22 +7800,9 @@ Periode in der Warnung. Gespeicherte Zahlen und Grenzen mit Dezimalpunkt bleiben
 
 Regeln: `BWA-IMPORT-MAPPING-001`.
 
-**Rest:** Nachgestelltes Minus und Windows-1252 im BWA-Import gehören zum Paket bwa.
+**Rest:** Nachgestelltes Minus und Windows-1252 im BWA-Import stehen bei den BWA-Befunden.
 
-### Betrag 2: Z2
-
-Behoben, Gegenprüfung ohne Mangel.
-
-**Änderung:** Keine Änderung nötig. Die n8n-Eingänge nehmen keine Beträge an. betragPflicht,
-betragOptional und die Portal-Actions nehmen Zahlen und Text an; vor dem Update geöffnete Seiten
-senden weiter gültige Werte.
-
-**Nachweis:**
-
-- `apps/web/src/server/forms/__tests__/validate-answers.test.ts`: Zahl und Text als Antwort. Vorher
-  entfällt, Bestandsprüfung; nachher grün.
-
-### Betrag 3: Z3
+### Z27: Guard für Betragsfelder übersieht Schreibweisen
 
 Behoben, in der Gegenprüfung nachgebessert.
 
@@ -7636,7 +7821,7 @@ ausgenommen.
 
 **Rest:** Eigene Zahlenfelder der fibu-Seiten prüft der Guard nicht.
 
-### Dokumente 1: Z1
+### Z28: Upload und Download zeigen interne Fehlercodes
 
 Behoben, in der Gegenprüfung nachgebessert.
 
@@ -7660,7 +7845,7 @@ zum Status. Der Rechnungsdownload verwendet dieselbe Funktion statt einer eigene
   Rechnungsdownload zeigt eine Meldung statt rate_limited. Vorher rot: 1 von 2 mit HEAD-Stand;
   nachher grün.
 
-### Dokumente 2: Z2
+### Z29: Dokumenttyp-Import übernimmt Jahre unabhängig von der Schutzstufe
 
 Behoben, Gegenprüfung ohne Mangel.
 
@@ -7678,7 +7863,7 @@ Ohne ohne Frist, GwG-Typ abgewiesen ohne Schreiben.
 
 Regeln: `DOC-RETENTION-CLASS-001`, `MAIL-INBOX-001`.
 
-### Wissen 1: Z1
+### Z30: Rundlauf des Wissenseditors nicht belegt
 
 Behoben, in der Gegenprüfung nachgebessert.
 
@@ -7695,8 +7880,8 @@ Verlustprüfung selbst brauchte bei 100 000 Zeichen bis zu 199 s und bleibt jetz
   Rundlauf je Element, Bestandsartikel, getippter Text, 1500 Zufallsdokumente. Vorher rot: Strich
   mit Unterliste; Vergleich und Zitat im Listenpunkt; nachher grün.
 - `apps/web/src/app/staff/(protected)/knowledge/__tests__/article-document.test.ts`: prüft auch
-  lange Lücken und breite Tabellen in vertretbarer Zeit. Vorher rot in eigener Kopie: 42 s für eine
-  der sechs Eingaben, Frist 20 s; nachher grün.
+  lange Lücken und breite Tabellen in vertretbarer Zeit. Vorher rot in eigener Kopie: 42 s
+  für eine der sechs Eingaben, Frist 20 s; nachher grün.
 - `apps/web/src/app/staff/(protected)/knowledge/__tests__/article-editor-roundtrip.test.tsx`: 13
   Fälle am echten Formular. Vorher rot in der Gegenprobe (Korrektur nur im Speicher zurückgenommen):
   12 von 13 mit HEAD; nachher grün.
@@ -7706,7 +7891,7 @@ Verlustprüfung selbst brauchte bei 100 000 Zeichen bis zu 199 s und bleibt jetz
 **Festlegung:** Bestandsartikel stammen aus Nachbildungen des früheren Editorformats und den
 Markdown-Dateien des Repositorys; echte Artikel einer Kanzlei lagen nicht vor.
 
-### Recherche 1: Zusatz: decodeEntities und NUL-Zeichen
+### Z31: Ungültige Zeichenreferenz bricht die Textübernahme ab
 
 Behoben, Gegenprüfung ohne Mangel.
 
@@ -7720,17 +7905,17 @@ brach die Übernahme ab. NUL-Zeichen kann PostgreSQL nicht speichern.
 
 - `apps/web/src/server/risk/__tests__/extract-text.test.ts`: entfernt NUL-Zeichen, die PostgreSQL
   nicht speichern kann; ungültige Referenzen werden zu U+FFFD. Vorher Gegenprobe in eigener Kopie
-  mit Stand vor dem Paket: 8 von 33 Fällen rot, darunter &#0;, &#9999999999;, &#x110000;, &#xD83D;
-  und NUL; nachher grün (eigener Lauf).
+  mit dem Stand vor der Behebung: 8 von 33 Fällen rot, darunter &#0;, &#9999999999;, &#x110000;,
+  &#xD83D; und NUL; nachher grün.
 
 Regeln: `RISK-AI-SUGGESTION-001`.
 
-### Recherche 2: Zusatz: use-subsumtion-llm.ts ohne Regel
+### Z32: Statusabfrage der KI-Markierung ohne Test und Regelbezug
 
 Behoben, in der Gegenprüfung nachgebessert.
 
-**Ursache:** Der Hook fängt Verbindungsfehler seit dem Paket formular über callAction ab, war aber
-keiner Regel zugeordnet und hatte keinen eigenen Test.
+**Ursache:** Der Hook fängt Verbindungsfehler seit der Behebung der Formularfehler über callAction
+ab, war aber keiner Regel zugeordnet und hatte keinen eigenen Test.
 
 **Änderung:** Kein Codefehler gefunden: Die Statusabfrage verhält sich wie vorher. Der Hook steht
 jetzt in code_refs von RISK-AI-SUGGESTION-001, mit einem Satz zum Verhalten bei abgebrochener
@@ -7741,16 +7926,16 @@ unterbricht jetzt mehrere.
 **Nachweis:**
 
 - `apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/llm-status.test.tsx`: hält
-  einen Verbindungsabbruch weder für das Ende noch für ein Scheitern des Laufs. Vorher Gegenprobe
-  mit einem Hook, der beim Abbruch beendet: alter Test grün, neuer Test rot; nachher grün (eigener
-  Lauf).
+  einen Verbindungsabbruch weder für das Ende noch für ein Scheitern des Laufs. Vorher
+  Gegenprobe mit einem Hook, der beim Abbruch beendet: alter Test grün, neuer Test rot; nachher
+  grün.
 
 Regeln: `RISK-AI-SUGGESTION-001`.
 
 **Festlegung:** Regelbezug statt Ausnahme. Das Fragment aus formular.json nennt die Datei ebenfalls
 und schadet nicht.
 
-### Ablauf 1: Zusatz-a
+### Z33: Workflow-Versand gibt den Schritt bei unklarem Ausgang frei
 
 Behoben, Gegenprüfung ohne Mangel.
 
@@ -7766,20 +7951,20 @@ gescheitert“. Ein verrutschter Kommentar in mail-delivery-status.ts steht wied
 **Nachweis:**
 
 - `apps/web/src/server/workflows/__tests__/schritt-ausfuehrung-db.test.ts`: offen → unklar: kein
-  zweiter Versand ohne ausdrückliche Bestätigung. Vorher rot in der Gegenprobe (Korrektur in eigener
-  Kopie zurückgenommen): 2 Fälle; nachher grün.
-- `apps/web/src/server/workflows/__tests__/schritt-ausfuehrung-db.test.ts`: nach einem Absturz: 30
-  Minuten gesperrt, danach unklar statt erneut gesendet. Vorher rot in der Gegenprobe (Korrektur in
-  eigener Kopie zurückgenommen): 3 Fälle; nachher grün.
+  zweiter Versand ohne ausdrückliche Bestätigung. Vorher rot in der Gegenprobe (Korrektur in
+  eigener Kopie zurückgenommen): 2 Fälle; nachher grün.
+- `apps/web/src/server/workflows/__tests__/schritt-ausfuehrung-db.test.ts`: nach einem Absturz:
+  30 Minuten gesperrt, danach unklar statt erneut gesendet. Vorher rot in der Gegenprobe
+  (Korrektur in eigener Kopie zurückgenommen): 3 Fälle; nachher grün.
 - `apps/web/src/server/workflows/__tests__/schritt-ausfuehrung-db.test.ts`: angenommen, Abschluss
-  gescheitert: wird ohne zweite Mail erledigt. Vorher rot in der Gegenprobe (Korrektur in eigener
-  Kopie zurückgenommen): 1 Fall; nachher grün.
+  gescheitert: wird ohne zweite Mail erledigt. Vorher rot in der Gegenprobe (Korrektur in
+  eigener Kopie zurückgenommen): 1 Fall; nachher grün.
 
 Regeln: `MAIL-OUTBOX-001`, `WORKFLOW-LIFECYCLE-001`.
 
 **Festlegung:** Unklarer Ausgang wie bei den übrigen Versandwegen: bewusste Freigabe.
 
-### Ablauf 2: Zusatz-b
+### Z34: Workflow-Schritt nutzt eine deaktivierte Formularvorlage
 
 Behoben, in der Gegenprüfung nachgebessert.
 
@@ -7795,17 +7980,17 @@ vor jeder Wirkung ab, ebenso Anforderung, Versand aus der Akte und Jahreswechsel
   Anforderungsvorlage mit deaktiviertem Formular vor dem Anstoßen ab. Vorher rot in der Gegenprobe
   (Korrektur in eigener Kopie zurückgenommen): 1 Fall; nachher grün.
 - `apps/web/src/server/forms/__tests__/formular-zuweisung-db.test.ts`: Vorlage ohne Felder: kein
-  Einstieg weist sie zu. Vorher rot in der Gegenprobe (Korrektur in eigener Kopie zurückgenommen): 1
-  Fall; nachher grün.
+  Einstieg weist sie zu. Vorher rot in der Gegenprobe (Korrektur in eigener Kopie
+  zurückgenommen): 1 Fall; nachher grün.
 
 Regeln: `WORKFLOW-LIFECYCLE-001`, `FORM-SCHEMA-SNAPSHOT-001`.
 
-### Ablauf 3: Zusatz-Zustände
+### Z35: Zustände der Workflow-Schritte nicht vollständig getestet
 
 Behoben, Gegenprüfung ohne Mangel.
 
-**Ursache:** Zusatzauftrag: Zustände und Übergänge je Schrittart aufzeichnen und alle testen,
-Mandantenmails höchstens einmal.
+**Ursache:** Die Zustände und Übergänge je Schrittart waren nirgends vollständig aufgezeichnet und
+nur zum Teil getestet.
 
 **Änderung:** Die Tabelle je Schrittart steht in WORKFLOW-LIFECYCLE-001 und stimmt mit
 workflow-step-state.ts, Server-Actions und Oberfläche überein. Der fehlende Übergang „angenommen,
@@ -7821,7 +8006,7 @@ Abschluss gescheitert“ hat jetzt einen Test.
 
 Regeln: `WORKFLOW-LIFECYCLE-001`, `MAIL-OUTBOX-001`.
 
-### Ablauf 4: Tests
+### Z36: Testreste einer Suite stören die Worker-Suiten
 
 Behoben, in der Gegenprüfung nachgebessert.
 
@@ -7838,7 +8023,7 @@ eigenen Testkanzlei.
   Handoffs einen echten Fehlerfall nicht verhungern (nach den Web-Suiten auf derselben Datenbank).
   Vorher rot: claimed 29 statt 21; nachher grün.
 
-### N8n 1: Zusatz NUL-Zeichen
+### Z37: n8n-Antworten mit NUL-Zeichen brechen ab
 
 Behoben, in der Gegenprüfung nachgebessert.
 
@@ -7864,7 +8049,7 @@ Regeln: `REQ-LIFECYCLE-001`, `AUDIT-HASH-CHAIN-001`.
 **Festlegung:** Bereinigen statt abweisen, damit eine echte Mandantenantwort nicht an einem
 unsichtbaren Zeichen scheitert.
 
-### N8n 2: Zusatz (a) Dedupe-Schlüssel
+### Z38: Übersprungenes n8n-Ereignis blockiert den erneuten Anstoß
 
 Behoben, Gegenprüfung ohne Mangel.
 
@@ -7879,12 +8064,12 @@ nicht erneut geplant.
 
 - `apps/web/src/server/workflows/__tests__/n8n-schritt-db.test.ts`: inaktive Route (UNROUTED) und
   ausgeschaltete Integration (SKIPPED), danach erneut angestoßen. Vorher rot; nachher grün.
-- `apps/web/src/server/workflows/__tests__/n8n-schritt-db.test.ts`: ein bloß wiederholter Emit ohne
-  ausdrücklichen Anstoß plant nicht neu. Vorher gruen (Absicherung); nachher grün.
+- `apps/web/src/server/workflows/__tests__/n8n-schritt-db.test.ts`: ein bloß wiederholter Emit
+  ohne ausdrücklichen Anstoß plant nicht neu. Vorher grün (Absicherung); nachher grün.
 
 Regeln: `WORKFLOW-LIFECYCLE-001`.
 
-### N8n 3: Zusatz (b) Ereignis an Aufgaben
+### Z39: n8n-Ereignis an Aufgabe und Upload-Schritt wird nie gesendet
 
 Behoben, Gegenprüfung ohne Mangel.
 
@@ -7900,8 +8085,8 @@ Editoren und Schrittzeile nennen den Zeitpunkt.
 - `apps/web/src/server/workflows/__tests__/n8n-schritt-db.test.ts`: TASK und DOCUMENT_UPLOAD:
   Abhaken löst das Ereignis genau einmal aus, auch nach Zurücksetzen. Vorher rot (Suite mit 3
   failed, 9 passed); nachher grün.
-- `apps/web/src/server/workflows/__tests__/n8n-schritt-db.test.ts`: ohne Route bleibt die Aufgabe
-  erledigt; erneutes Abhaken sendet nach. Vorher rot; nachher grün.
+- `apps/web/src/server/workflows/__tests__/n8n-schritt-db.test.ts`: ohne Route bleibt die
+  Aufgabe erledigt; erneutes Abhaken sendet nach. Vorher rot; nachher grün.
 - `apps/web/src/app/staff/(protected)/clients/[id]/workflows/__tests__/item-row.test.tsx`: Hinweis
   am Haken. Vorher neu; nachher grün.
 - `apps/web/src/app/staff/(protected)/clients/[id]/workflows/__tests__/add-step-form.test.tsx`:
@@ -7912,23 +8097,7 @@ Regeln: `WORKFLOW-LIFECYCLE-001`.
 **Festlegung:** Sollverhalten aus dem Editor abgeleitet, der das Feld für jede Schrittart anbietet;
 als ungeprüfter Entwurf in der Regel festgehalten.
 
-### N8n 4: Zusatz (c) ohne Ausführung erledigt
-
-Behoben, Gegenprüfung ohne Mangel.
-
-**Ursache:** Kein Fehler; das Verhalten aus Runde 2 sollte erhalten bleiben.
-
-**Änderung:** Beim Umbau zu M52 und M54 erhalten: „Ohne Ausführung erledigen“ verbucht den offenen
-Handoff und sendet nichts, erneutes Anstoßen öffnet ihn wieder.
-
-**Nachweis:**
-
-- `apps/web/src/server/workflows/__tests__/n8n-schritt-db.test.ts`: ohne Ausführung erledigt,
-  zurückgesetzt, angestoßen: der Schritt sendet doch noch. Vorher gruen (Absicherung); nachher grün.
-
-Regeln: `WORKFLOW-LIFECYCLE-001`.
-
-### Mail 1: Zusatz 1
+### Z40: Guard wertet ein Aktionsergebnis als Fehlertext
 
 Behoben, in der Gegenprüfung nachgebessert.
 
@@ -7941,13 +8110,10 @@ im Guard.
 **Nachweis:**
 
 - `apps/web/src/__tests__/db-fehlerabgleich.test.ts`: kein Treffer mehr in Dateien des Pakets mail.
-  Vorher rot: n8n-unlesbar-db.test.ts:137; nachher für dieses Paket behoben; Datei bleibt rot wegen
-  zweier fremder Treffer.
+  Vorher rot: n8n-unlesbar-db.test.ts:137; nachher behoben; Datei bleibt rot wegen zweier fremder
+  Treffer.
 
-**Rest:** Der Guard bleibt insgesamt rot, bis die zwei fremden Stellen behoben sind (siehe
-hinweise_an_andere).
-
-### Mail 2: Zusatz 2
+### Z41: Störungen im SMTP-Dialog nicht belegt
 
 Behoben, in der Gegenprüfung nachgebessert.
 
@@ -7970,7 +8136,7 @@ Regeln: `MAIL-OUTBOX-001`, `TAX-DEADLINE-AUTOREQUEST-001`.
 **Rest:** Trennt der Server unter Linux sofort bei der Annahme, meldet Node das als gescheiterten
 Verbindungsaufbau; „nicht versendet“ ist dann richtig (40 von 40 Versuchen, kein Byte beim Server).
 
-### Tcms 1: Zusatz zu M77
+### Z42: Zuständigkeit im Tax-CMS springt nach dem Speichern zurück
 
 Behoben, Gegenprüfung ohne Mangel.
 
@@ -7983,14 +8149,14 @@ aus Kontrolle und Stand-ID sitzt an den Personenfeldern.
 **Nachweis:**
 
 - `apps/web/src/app/staff/(protected)/clients/[id]/tcms/__tests__/objektwechsel.test.tsx`:
-  gespeichert, Seite noch nicht neu geladen: die Eingabe springt nicht zurück. Vorher rot: mit M77
-  (9 failed); nachher grün.
+  gespeichert, Seite noch nicht neu geladen: die Eingabe springt nicht zurück. Vorher
+  rot: mit M77 (9 failed); nachher grün.
 
 Regeln: `TCMS-DIENST-001`.
 
 **Rest:** Gegen Fixtures und Attrappen getestet, kein laufender TCMS-Dienst.
 
-### Mandanten 1: Zusatz-a
+### Z43: Stammdatenfelder ohne Längengrenze
 
 Behoben, in der Gegenprüfung nachgebessert.
 
@@ -8007,7 +8173,7 @@ Längengrenze.
 - `apps/web/src/app/staff/(protected)/__tests__/eingabegrenzen.test.tsx`: beide Anlageseiten. Vorher
   rot (maxLength entfernt); nachher grün.
 
-### Mandanten 2: Zusatz-b
+### Z44: Terminanfragen in der Datenbank nur nach Kanzlei getrennt
 
 Behoben, Gegenprüfung ohne Mangel.
 
@@ -8024,7 +8190,7 @@ eigenen Namen, offene Anfragen zurücknehmen. Kanzlei- und Systemkontext bleiben
 
 Regeln: `ACCESS-TENANT-RLS-001`, `APPT-CLIENT-VISIBILITY-001`.
 
-### Mandanten 3: Zusatz-c
+### Z45: Erfolgsmeldung verschwindet nach dem Speichern der Stammdaten
 
 Behoben, in der Gegenprüfung nachgebessert.
 
@@ -8046,10 +8212,11 @@ DB-Fall über die echten Seiten.
   Vorher rot: 2 von 3 (Baustein entfernt); nachher grün.
 - `apps/web/src/components/__tests__/speichermeldung-db.test.tsx`: Mandantenhilfe: bleibt nach
   Neuanlage und Bearbeiten stehen, nicht beim Wechsel. Vorher rot; nachher grün.
-- `apps/web/src/components/__tests__/speichermeldung-db.test.tsx`: GwG-Rechtsträger: bleibt nach dem
-  Speichern stehen. Vorher nicht als Fehler gemessen (fehlender DB-Fall ergänzt); nachher grün.
+- `apps/web/src/components/__tests__/speichermeldung-db.test.tsx`: GwG-Rechtsträger: bleibt nach
+  dem Speichern stehen. Vorher nicht als Fehler gemessen (fehlender DB-Fall ergänzt); nachher
+  grün.
 
-### Listen 1: Z1
+### Z46: Ungültige Kennung in der Adresse führt zur Fehlerseite
 
 Behoben, in der Gegenprüfung nachgebessert.
 
@@ -8077,7 +8244,7 @@ Regeln: `ACCESS-CLIENT-MODE-001`, `CLIENT-ASSISTANCE-001`.
 **Festlegung:** Eine ungültige Mandantenkennung führt wie ein unbekannter Mandant zur
 Mandantenliste.
 
-### Listen 2: Z2
+### Z47: Vorgabedaten kurz nach Mitternacht um einen Tag falsch
 
 Behoben, Gegenprüfung ohne Mangel.
 
@@ -8097,11 +8264,11 @@ Arbeitsbaum bereits umgestellt; der Sammel-Download hat einen Test erhalten.
 - `apps/web/src/app/staff/(protected)/clients/[id]/notices/filings/__tests__/filings-section.test.tsx`:
   Zeitraum am Jahreswechsel. Vorher rot: 2025 statt 2026; nachher grün.
 - `apps/web/src/app/api/staff/documents/__tests__/bulk-download-filenames.test.ts`: Berliner
-  Kalendertag im ZIP-Namen. Vorher gruen: Code war bereits umgestellt; nachher grün.
+  Kalendertag im ZIP-Namen. Vorher grün: Code war bereits umgestellt; nachher grün.
 
 Regeln: `GWG-CONTROL-EXPORT-001`, `YEAR-END-CAMPAIGN-001`.
 
-### Listen 3: Z3
+### Z48: Personenliste lädt Nachweise aller Mandate
 
 Behoben, Gegenprüfung ohne Mangel.
 
@@ -8114,9 +8281,9 @@ für die angezeigten Gruppen. Bei 3.000 Mandanten und 12.000 Ausweisdateien sink
 
 **Nachweis:**
 
-- `apps/web/src/server/gwg/__tests__/control-list.test.ts`: lädt für eine Seite nur deren Ausweise,
-  mit den Gruppennummern des Exports. Vorher rot: 120 statt 51, 50 und 19 (Gegenprobe); nachher
-  grün.
+- `apps/web/src/server/gwg/__tests__/control-list.test.ts`: lädt für eine Seite nur deren
+  Ausweise, mit den Gruppennummern des Exports. Vorher rot: 120 statt 51, 50 und 19
+  (Gegenprobe); nachher grün.
 - `apps/web/src/server/gwg/__tests__/control-list-db.test.ts`: Seiten gleich Export gegen
   PostgreSQL; gesperrter Mandant verbindet nichts. Vorher neu; nachher grün.
 
@@ -8128,7 +8295,7 @@ wird.
 
 **Rest:** Der Aufwand für das Personengerüst wächst weiter mit der Zahl der sichtbaren Mandate.
 
-### Formular 1: Zusatz 1
+### Z49: Betragsfelder verlieren die Eingabe nach einem Fehler
 
 Behoben, Gegenprüfung ohne Mangel.
 
@@ -8145,43 +8312,11 @@ Feldgruppen.
 - `apps/web/src/__tests__/action-form-contract.test.ts`: Formulare und Aufrufe außerhalb der Hülle.
   Vorher grün; nachher grün.
 
-### Formular 2: Zusatz 2
-
-Behoben, Gegenprüfung ohne Mangel.
-
-**Änderung:** Schon bereinigt: Zahlen liest normalizeNumber, normalizeValue liegt unter der Grenze
-20 und steht nicht in der Komplexitäts-Baseline.
-
-**Nachweis:**
-
-- `apps/web/src/app/staff/(protected)/admin/custom-fields/actions.ts`: ESLint complexity 20. Vorher
-  grün; nachher grün.
-
-### Formular 3: Zusatz 3
-
-Behoben, Gegenprüfung ohne Mangel.
-
-**Änderung:** Alle drei Dateien entsprechen Prettier.
-
-**Nachweis:**
-
-- `apps/web/src/app/staff/(protected)/clients/[id]/notices/filings/__tests__/actions-journal.test.ts`:
-  prettier --check, auch filings-section.test.tsx und validate-answers.test.ts. Vorher grün; nachher
-  grün.
-
-### Formular 4: Zusatz 4
-
-Behoben, Gegenprüfung ohne Mangel.
-
-**Änderung:** zustaendigkeit.tsx nicht angefasst.
-
-**Rest:** Behebung im Paket tcms (M77).
-
-### Formular 5: Zusatz 5
+### Z50: Neuer Aufrufer von parseFormData ungeprüft
 
 Behoben, in der Gegenprüfung nachgebessert.
 
-**Ursache:** Neuer Aufrufer replaceMailboxSecret in staff/mailbox/actions.ts (Paket postfach).
+**Ursache:** Neuer Aufrufer replaceMailboxSecret in staff/mailbox/actions.ts.
 
 **Änderung:** Aufrufer geprüft: liest ID und Zugangsdaten richtig über parseFormData. Zahl auf 182
 gesetzt, Kommentar mit MAIL-INBOX-001.
@@ -8193,7 +8328,7 @@ gesetzt, Kommentar mit MAIL-INBOX-001.
 
 Regeln: `MAIL-INBOX-001`.
 
-### Dbhinweis 1: Zusatz
+### Z51: Laufzeit und rollender Betrieb der Hinweisfunktion nicht gemessen
 
 Behoben, in der Gegenprüfung nachgebessert.
 
@@ -8224,7 +8359,7 @@ bricht Hinweise von Personen mit 42883 ab; das Deployment lässt diesen Zustand 
 erst nach erfolgreicher Migration starten und ein Rückweg über Migrationen einen Datenbankrestore
 verlangt.
 
-### Worker 1: Zusatz 1
+### Z52: BWA-Import scheitert an nicht speicherbaren Zeichen
 
 Behoben, in der Gegenprüfung nachgebessert.
 
@@ -8236,34 +8371,14 @@ rohe NUL-Zeichen entfallen vor dem Parsen.
 
 **Nachweis:**
 
-- `apps/web/src/lib/xlsx/__tests__/xml.test.ts`: nicht speicherbare Zeichen (8 Fälle). Vorher rot: 7
-  Fälle; nachher grün.
-- `apps/web/src/server/bwa/__tests__/datev-parser.test.ts`: liefert Bezeichnungen ohne Zeichen, die
-  PostgreSQL nicht speichert. Vorher rot in der Gegenprobe (Quelle auf HEAD); nachher grün.
+- `apps/web/src/lib/xlsx/__tests__/xml.test.ts`: nicht speicherbare Zeichen (8 Fälle). Vorher
+  rot: 7 Fälle; nachher grün.
+- `apps/web/src/server/bwa/__tests__/datev-parser.test.ts`: liefert Bezeichnungen ohne Zeichen,
+  die PostgreSQL nicht speichert. Vorher rot in der Gegenprobe (Quelle auf HEAD); nachher grün.
 
 Regeln: `BWA-IMPORT-MAPPING-001`.
 
-**Rest:** Eine Addison-CSV mit rohen NUL-Zeichen (etwa UTF-16) scheitert weiter mit allgemeinem
-Fehler; nicht Teil des Zusatzauftrags. Belegt bis zum Parser-Ergebnis, nicht über den Upload in der
-Oberfläche.
-
-### Worker 2: Zusatz 2
-
-Behoben, Gegenprüfung ohne Mangel.
-
-**Ursache:** Die Steuertermin-Erzeugung bei Mandatsende gehört zu M12 im Paket termine.
-
-**Änderung:** Nichts vorweggenommen: In packages/tax/src/materialize.ts ist nur die Fehlermeldung je
-Termin aus N11 geändert.
-
-**Nachweis:**
-
-- `packages/tax/src/__tests__/materialize.test.ts`: ganze Datei (30). Vorher rot in der Gegenprobe
-  (Quelle auf HEAD) für N11; nachher grün.
-
-**Rest:** Offen bis Paket termine.
-
-### Nachweis 1: Zusatz
+### Z53: Vollprüfung der Audit-Kette übersieht Eingriffe
 
 Behoben, in der Gegenprüfung nachgebessert.
 
@@ -8301,11 +8416,12 @@ Einträge ohne externen Anker erkennt eine Prüfung ab Genesis allein nicht. Das
 keinen Prüflauf, oder werden Checkpoints und Prüfergebnis passend zurückgespielt oder mit dem
 Worker-Geheimnis neu geschrieben, bleibt es unentdeckt. Steht in docs/assurance/known-limits.md.
 
-### Sicherung 1: Zusatzauftrag
+### Z54: Sicherung und Wiederherstellung nie im Zusammenhang ausgeführt
 
 Behoben, Gegenprüfung ohne Mangel.
 
-**Ursache:** Auftrag: Sicherung, Wiederherstellung und Selbsttest einmal ganz durchführen.
+**Ursache:** Sicherung, Wiederherstellung und Selbsttest waren noch nie in einem Zug ausgeführt
+worden.
 
 **Änderung:** Keine Codeänderung; Durchlauf in eigenen Prüfcontainern.
 
@@ -8313,24 +8429,25 @@ Behoben, Gegenprüfung ohne Mangel.
 
 - Bedienprobe: ./taxtronik gegen eigenes PostgreSQL 18 und echtes SeaweedFS (docker-Aufrufe über
   einen Shim auf eigene Prüfcontainer): Sicherung vom Stand 743580e6 (304 Migrationen) auf das
-  Schema mit 313 Migrationen, Produktivpfad. Vorher ; nachher 35015 Zeilen Abbild (Schema,
-  Eigentümer, Rechte, Standardrechte, Policies, Funktionen, Trigger, Sequenzen, Prüfsummen je
-  Tabelle) gleich dem Basisstand; Abweichungen nur bei fünf gleichbedeutend umgeschriebenen
+  Schema mit 313 Migrationen, Produktivpfad. Vorher nicht gemessen; nachher 35015 Zeilen Abbild
+  (Schema, Eigentümer, Rechte, Standardrechte, Policies, Funktionen, Trigger, Sequenzen, Prüfsummen
+  je Tabelle) gleich dem Basisstand; Abweichungen nur bei fünf gleichbedeutend umgeschriebenen
   CHECK-Texten und Einträgen des Sicherungslaufs selbst.
 - Bedienprobe: ./taxtronik gegen eigenes PostgreSQL 18 und echtes SeaweedFS (docker-Aufrufe über
   einen Shim auf eigene Prüfcontainer): danach alle neuen Migrationen, Vergleich mit einer
-  durchmigrierten Datenbank. Vorher ; nachher 35373 Zeilen gleich, gleiche Ausnahmen.
+  durchmigrierten Datenbank. Vorher nicht gemessen; nachher 35373 Zeilen gleich, gleiche Ausnahmen.
 - Bedienprobe: ./taxtronik gegen eigenes PostgreSQL 18 und echtes SeaweedFS (docker-Aufrufe über
   einen Shim auf eigene Prüfcontainer): Hashkette, RLS-Prüfung, Ledger, Fremdschlüssel-Indizes, neue
-  Audit-Einträge nach dem Restore. Vorher ; nachher Kette intakt vor und nach neuen Einträgen, 158
-  Tabellen mit RLS, Sequenz läuft ohne Lücke weiter.
+  Audit-Einträge nach dem Restore. Vorher nicht gemessen; nachher Kette intakt vor und nach neuen
+  Einträgen, 158 Tabellen mit RLS, Sequenz läuft ohne Lücke weiter.
 - Bedienprobe: ./taxtronik gegen eigenes PostgreSQL 18 und echtes SeaweedFS (docker-Aufrufe über
   einen Shim auf eigene Prüfcontainer): Totalverlust: neuer Cluster, leere Datenbank der
-  Erstinstallation. Vorher ; nachher gleiches Abbild, Migrationen und Hashkette in Ordnung.
+  Erstinstallation. Vorher nicht gemessen; nachher gleiches Abbild, Migrationen und Hashkette in
+  Ordnung.
 - scripts/ci/restore-roundtrip.sh (mit restore-selftest.sh): unverändert auf dem wiederhergestellten
-  Stand. Vorher ; nachher Exit 0.
-- `scripts/ci/restore-altstand.sh`: ältester unterstützter Dump, Absturz, Wiederanlauf. Vorher ;
-  nachher Exit 0.
+  Stand. Vorher nicht gemessen; nachher Exit 0.
+- `scripts/ci/restore-altstand.sh`: ältester unterstützter Dump, Absturz, Wiederanlauf. Vorher nicht
+  gemessen; nachher Exit 0.
 
 Regeln: `ACCESS-TENANT-RLS-001`, `AUDIT-HASH-CHAIN-001`, `BACKUP-DRILL-INTEGRITY-001`.
 
@@ -8339,7 +8456,7 @@ Vergleich des vollständigen Schemas. Aktivierung über rollback <version> nur b
 geprüft (keine signierten Images). Kommen weitere Migrationen hinzu, prüft sie restore-altstand.sh
 in der CI.
 
-### Tcmsops 1: Z1
+### Z55: Tax-CMS-Restore löscht den Bestand vor der Prüfung
 
 Behoben, in der Gegenprüfung nachgebessert.
 
@@ -8363,15 +8480,15 @@ Startet tcms-db nicht, nennt die Meldung den Weg zurück. Die Startsperre erfass
 
 **Nachweis:**
 
-- `scripts/tests/tcms-restore-postgres.test.sh`: test_pg_failed_restore_keeps_the_previous_database.
-  Vorher rot: abgeschnittener Dump: bisheriger Stand verloren (keine statt 6 Eintraege, keine
-  Migrationen); nachher grün.
 - `scripts/tests/tcms-restore-postgres.test.sh`:
-  test_pg_failed_migration_keeps_the_previous_database. Vorher rot: gescheiterter Migrationsschritt:
-  bisheriger Stand verloren (2000 statt 6 Eintraege); nachher grün.
+  test_pg_failed_restore_keeps_the_previous_database. Vorher rot: abgeschnittener Dump: bisheriger
+  Stand verloren (keine statt 6 Einträge, keine Migrationen); nachher grün.
+- `scripts/tests/tcms-restore-postgres.test.sh`:
+  test_pg_failed_migration_keeps_the_previous_database. Vorher rot: gescheiterter
+  Migrationsschritt: bisheriger Stand verloren (2000 statt 6 Einträge); nachher grün.
 - `scripts/tests/tcms-restore-postgres.test.sh`:
   test_pg_failed_restore_into_an_empty_database_blocks_everything. Vorher rot: nach gescheitertem
-  Restore: deploy startete das Tax-CMS auf einem unfertigen Stand (0 Eintraege); nachher grün.
+  Restore: deploy startete das Tax-CMS auf einem unfertigen Stand (0 Einträge); nachher grün.
 - `scripts/tests/tcms-restore-postgres.test.sh`:
   test_pg_first_start_needs_the_absence_of_stamp_and_dumps. Vorher rot: leere Datenbank mit Beleg
   (stempel): deploy startete das Tax-CMS auf einem unfertigen Stand; nachher grün.
@@ -8383,12 +8500,12 @@ Startet tcms-db nicht, nennt die Meldung den Weg zurück. Die Startsperre erfass
   output to contain: ./taxtronik tcms restore; nachher grün.
 - `scripts/tests/tcms-restore-postgres.test.sh`:
   test_pg_unusable_backup_store_does_not_replace_a_healthy_database. Vorher rot: expected output to
-  contain: Die bisherige TCMS-Datenbank ist unveraendert; nachher grün.
+  contain: Die bisherige TCMS-Datenbank ist unverändert; nachher grün.
 - `scripts/tests/tcms-restore-postgres.test.sh`:
   test_pg_missing_database_does_not_prevent_the_restore. Vorher rot: Restore verweigert; expected
   output to contain: ./taxtronik tcms restore; nachher grün.
 - `scripts/tests/tcms-restore-postgres.test.sh`: test_pg_open_sessions_do_not_break_the_restore.
-  Vorher rot: Restore bei offenen Sitzungen: rc 1, keine Eintraege; nachher grün.
+  Vorher rot: Restore bei offenen Sitzungen: rc 1, keine Einträge; nachher grün.
 - `scripts/tests/tcms-restore-postgres.test.sh`: test_pg_abort_at_every_step_is_safe_or_marked.
   Vorher rot: bestand, nach:CREATE DATABASE: Stand keine ohne Merker; nachher grün.
 - `scripts/tests/tcms-restore-postgres.test.sh`: test_pg_signal_ends_the_restore_at_every_step.
@@ -8405,20 +8522,20 @@ Startet tcms-db nicht, nennt die Meldung den Weg zurück. Die Startsperre erfass
   ersten; nachher grün.
 - `scripts/tests/ops-tcms.test.sh`: test_open_restore_blocks_every_tcms_start_and_backup. Vorher
   rot: open restore did not stop: configure_tcms_for_env; nachher grün.
-- `scripts/tests/ops-tcms.test.sh`: test_start_tcms_runs_migration_before_api_and_falls_back. Vorher
-  rot: tcms-migrate started without an explicit database name; nachher grün.
+- `scripts/tests/ops-tcms.test.sh`: test_start_tcms_runs_migration_before_api_and_falls_back.
+  Vorher rot: tcms-migrate started without an explicit database name; nachher grün.
 - `scripts/tests/ops-tcms.test.sh`: test_tcms_restore_restores_roles_then_data_then_migrates (an den
   neuen Ablauf angepasst). Vorher rot: restore failed; nachher grün.
-- `scripts/tests/ops-tcms.test.sh`: test_tcms_restore_provides_release_and_images_first. Vorher rot:
-  release preparation failed (Funktion fehlte); nachher grün.
-- `scripts/tests/tcms-compose.test.mjs`: verwaltet: nur tcms-migrate folgt der Datenbank eines
-  Restores. Vorher rot: AssertionError: tcms-migrate blieb auf /tcms; nachher grün.
-- `scripts/tests/tcms-restore-postgres.test.sh`: assert_wiederhergestellt (alle Fälle mit gelungenem
-  Restore). Vorher rot: tcms-migrate gehoert nicht zur eingesetzten Datenbank (MIGRATION in
-  tcms_restore_neu); nachher grün.
-- `scripts/tests/tcms-restore-postgres.test.sh`: test_pg_full_server_disk_is_not_a_damaged_database.
-  Vorher rot: Server-Platte voll: Merker trotz unversehrtem Stand; danach rot: deploy nennt den
-  Speicherplatz nicht; nachher grün.
+- `scripts/tests/ops-tcms.test.sh`: test_tcms_restore_provides_release_and_images_first. Vorher
+  rot: release preparation failed (Funktion fehlte); nachher grün.
+- `scripts/tests/tcms-compose.test.mjs`: verwaltet: nur tcms-migrate folgt der Datenbank
+  eines Restores. Vorher rot: AssertionError: tcms-migrate blieb auf /tcms; nachher grün.
+- `scripts/tests/tcms-restore-postgres.test.sh`: assert_wiederhergestellt (alle Fälle mit
+  gelungenem Restore). Vorher rot: tcms-migrate gehört nicht zur eingesetzten Datenbank
+  (MIGRATION in tcms_restore_neu); nachher grün.
+- `scripts/tests/tcms-restore-postgres.test.sh`:
+  test_pg_full_server_disk_is_not_a_damaged_database. Vorher rot: Server-Platte voll: Merker trotz
+  unversehrtem Stand; danach rot: deploy nennt den Speicherplatz nicht; nachher grün.
 - `scripts/tests/tcms-restore-postgres.test.sh`:
   test_pg_server_that_does_not_start_leaves_a_way_back. Vorher rot: expected output to contain:
   ./taxtronik compose --profile tcms up -d --no-deps tcms-api; nachher grün.
@@ -8435,7 +8552,7 @@ fibu, weil fibu.sh dafür hätte geändert werden müssen.
 endet dann mit Exit 2, tcms-api läuft gesund weiter, doctor meldet TCMS_MIGRATE bis zum nächsten
 deploy. Das liegt an der Reihenfolge von docker compose restart und hängt nicht am Restore.
 
-### Tcmsops 2: Z2
+### Z56: Tax-CMS-Sicherung rotiert nach gescheitertem Upload nicht
 
 Behoben, in der Gegenprüfung nachgebessert.
 
@@ -8455,8 +8572,8 @@ Datenbank endet weiter ohne Rotation.
 - `scripts/tests/ops-tcms.test.sh`:
   test_scheduled_tcms_backup_rotates_only_its_directory_and_stamps. Vorher rot: no rotation after a
   failed upload: 6 dumps instead of 3; nachher grün.
-- `scripts/tests/ops-tcms.test.sh`: test_unreachable_bucket_keeps_local_dumps_and_catches_up. Vorher
-  rot: FEHLER: S3-Preflight fehlgeschlagen (kein lokaler Dump); nachher grün.
+- `scripts/tests/ops-tcms.test.sh`: test_unreachable_bucket_keeps_local_dumps_and_catches_up.
+  Vorher rot: FEHLER: S3-Preflight fehlgeschlagen (kein lokaler Dump); nachher grün.
 - `scripts/tests/ops-tcms.test.sh`: test_rotation_never_removes_the_dump_of_this_run. Vorher rot:
   rotation removed the dump of the current run; nachher grün.
 - `scripts/tests/ops-tcms.test.sh`: test_scheduled_tcms_backup_rotates_only_its_directory_and_stamps
@@ -8470,7 +8587,7 @@ Zeitplantest hatte 'keine Rotation nach gescheitertem Upload' festgeschrieben. D
 rotierte ohne neuen Dump nicht. Auf einer durch Altbestand schon vollen Platte scheiterte dann jeder
 weitere Lauf, obwohl die Aufbewahrung Platz freigeben könnte.
 
-### Tcmsops 3: Z3
+### Z57: Externer Tax-CMS: fehlende Schlüssel fallen zu spät auf
 
 Behoben, Gegenprüfung ohne Mangel.
 
@@ -8492,30 +8609,37 @@ geprüft; doctor nennt je Modus den Weg.
 - `scripts/tests/ops-tcms.test.sh`: test_managed_keys_are_never_replaced_silently. Vorher rot:
   ohne-kid: deploy accepted an unusable managed key pair; nachher grün.
 - `scripts/tests/ops-tcms.test.sh`: test_initial_setup_asks_for_the_tax_cms. Vorher rot: expected
-  output to contain: =MCowBQYDK2VwAyEA (oeffentlicher Eintrag fehlte); nachher grün.
+  output to contain: =MCowBQYDK2VwAyEA (öffentlicher Eintrag fehlte); nachher grün.
 
-### Tcmsops2 1: V1
+### Z58: Wiederanlauf nach dem Backup hängt an jedem einzelnen Dienst
 
-Behoben, in der Gegenprüfung nachgebessert.
+Behoben, in der Gegenprüfung nachgebessert: siehe Z188, Z197.
 
 **Ursache:** Der Wiederanlauf war eine Kette: Scheiterte tcms-api oder fibu-api, startete die
-Konsole nicht. Darueber hinaus hob der Exit-Trap die Signalbehandlung auf: Ein zweites SIGHUP
+Konsole nicht. Darüber hinaus hob der Exit-Trap die Signalbehandlung auf: Ein zweites SIGHUP
 (Kernel und Login-Shell), ein wiederholtes Strg-C oder SIGPIPE hinter `| tee` beendete den
 Wiederanlauf.
 
-**Änderung:** Erste Fassung (jeder Dienst fuer sich) bestaetigt. Nachgebessert: shield_exit_cleanup
-in core.sh ignoriert HUP, INT und PIPE waehrend der Wiederherstellung und leitet Meldungen ohne
-Terminal um; genutzt in full_backup_exit_cleanup und rollback_failure_recover. Beide Laeufe haben
-jetzt auch einen HUP-Trap, damit erst der laufende Befehl endet.
+**Änderung:** Redis und SeaweedFS bleiben Voraussetzung, danach startet jeder Dienst für sich in
+einer Subshell (tcms-api, fibu-api, fibu-worker, Konsole, Health). Der Lauf endet mit Fehler und
+nennt je offenem Dienst den Befehl zum Nachholen. cmd_backup_full lädt die versiegelte Sicherung
+trotzdem offsite, und der Exit-Trap startet nicht alles ein zweites Mal. Im gescheiterten Rollback
+laufen die Wiederherstellung von Tax-CMS und fibu ebenfalls unabhängig voneinander.
+
+**Gegenprüfung:** Erste Fassung (jeder Dienst für sich) bestätigt. Nachgebessert:
+shield_exit_cleanup in core.sh ignoriert HUP, INT und PIPE während der Wiederherstellung und leitet
+Meldungen ohne Terminal um; genutzt in full_backup_exit_cleanup und rollback_failure_recover. Beide
+Läufe haben jetzt auch einen HUP-Trap, damit erst der laufende Befehl endet.
 
 **Nachweis:**
 
 - `cmd_backup_full`: Probe mit echtem docker compose 5.7.1 und Stellvertreter-Containern, tcms-api
-  ungesund: Lauf bis zum Ende und Abbruch beim Dump. Vorher rot auf dem Stand vor dem Paket: app,
-  worker, n8n Exited; nachher grün: Konsole laeuft, Exit 1, tcms-api mit Befehl genannt.
+  ungesund: Lauf bis zum Ende und Abbruch beim Dump. Vorher rot auf dem Stand vor der Behebung: app,
+  worker, n8n Exited; nachher grün: Konsole läuft, Exit 1, tcms-api mit Befehl genannt.
 - `cmd_backup_full`: Pseudo-Terminal: Verbindung getrennt (auch mit `| tee`), Strg-C einmal und
-  zweimal. Vorher rot: Konsole blieb nach Trennung in mehreren Laeufen und nach zweitem Strg-C aus,
-  dabei blieb Klartext-Staging liegen; nachher grün in allen Laeufen.
+  zweimal. Vorher rot: Konsole blieb nach Trennung in mehreren Läufen und nach zweitem Strg-C aus,
+  dabei blieb Klartext-Staging liegen; nachher grün mit Signalen an die Shell. Ein zweites Strg-C im
+  selben Terminal brach `docker compose` weiter ab, siehe Z197.
 - `scripts/tests/ops-tcms.test.sh`:
   test_full_backup_restart_survives_repeated_signals_and_a_closed_terminal. Vorher rot: expected
   'anlauf-tcms' before 'start_apps'; nachher grün.
@@ -8526,15 +8650,18 @@ jetzt auch einen HUP-Trap, damit erst der laufende Befehl endet.
   test_failed_rollback_recovers_each_extra_service_on_its_own. Vorher rot in den Gegenproben ohne
   Behebung (Kopie); nachher grün.
 
-**Festlegung:** SIGTERM beendet den Wiederanlauf weiterhin.
+**Festlegung:** SIGTERM an die CLI beendet den Wiederanlauf nicht mehr (Z197).
 
-### Tcmsops2 2: V2
+### Z59: Voll-Backup prüft den Tax-CMS erst nach dem Stopp
 
 Behoben, Gegenprüfung ohne Mangel.
 
-**Ursache:** cmd_backup_full pruefte Merker und TCMS-Datenbank erst nach dem Stoppen der Dienste.
+**Ursache:** cmd_backup_full prüfte Merker und TCMS-Datenbank erst nach dem Stoppen der Dienste.
 
-**Änderung:** Keine weitere Aenderung.
+**Änderung:** Bei verwaltetem Tax-CMS steht `tcms_assert_kein_offener_restore "Kein Full-Backup."`
+direkt nach `require_cmd flock`. Zusätzlich prüft tcms_prepare_db_for_backup vor dem Anlegen des
+Ziels und vor dem Stoppen, ob die Datenbank unerwartet leer, fehlend, fremd oder unlesbar ist (die
+Funktion nimmt dafür die Folge der Meldung als Argument). Der Merker kommt nicht ins Archiv.
 
 **Nachweis:**
 
@@ -8544,26 +8671,30 @@ Behoben, Gegenprüfung ohne Mangel.
   full backup had effects before the refusal; compose stop trotz unbrauchbarer Datenbank; nachher
   grün.
 
-### Tcmsops2 3: V3
+### Z60: Voll-Backup enthält den Sicherungsstempel nicht
 
 Behoben, in der Gegenprüfung nachgebessert.
 
-**Ursache:** root_files kannte den Sicherungsstempel nicht. Zwei Luecken blieben nach der ersten
+**Ursache:** root_files kannte den Sicherungsstempel nicht. Zwei Lücken blieben nach der ersten
 Fassung: ein Host ohne Stempel (Zeitplan aus, Bucket nie erreicht) und der Zustand einer
-unterbrochenen Token- oder Schluesselrotation.
+unterbrochenen Token- oder Schlüsselrotation.
 
-**Änderung:** Fehlt der Stempel am Host, entsteht er im Archiv aus dem enthaltenen TCMS-Dump.
+**Änderung:** encrypt_full_backup_payload nimmt einen vorhandenen `.taxtronik.tcms-backup-stamp`
+auf. full_backup_tcms_stempel_widerlegt lässt ihn nur weg, wenn die Datenbank leer ist und der
+genannte Dump nachweislich keine Tabelle enthält; im Zweifel bleibt er im Archiv.
+
+**Gegenprüfung:** Fehlt der Stempel am Host, entsteht er im Archiv aus dem enthaltenen TCMS-Dump.
 `.taxtronik.tcms-rotation` kommt mit ins Archiv; ohne ihn lehnte rotate-token auf dem neuen Host ab.
 
 **Nachweis:**
 
 - `scripts/tests/ops-tcms.test.sh`: test_full_backup_carries_the_tcms_backup_stamp_to_a_new_host
-  (neu: Fall nur-dump, bis zur Ablehnung des ersten Starts). Vorher rot: archive with a TCMS dump
-  carries no stamp naming it; nachher grün.
+  (neu: Fall nur-dump, bis zur Ablehnung des ersten Starts). Vorher rot: archive with a
+  TCMS dump carries no stamp naming it; nachher grün.
 - `scripts/tests/ops-tcms.test.sh`: test_full_backup_keeps_env_and_the_state_of_running_rotations.
   Vorher rot: running token or actor key rotation missing in the full backup; nachher grün.
 - `scripts/tests/ops-tcms.test.sh`: test_full_backup_omits_the_tcms_stamp_of_a_proven_empty_dump.
-  Vorher rot in der Gegenprobe ohne Pruefung des leeren Dumps; nachher grün.
+  Vorher rot in der Gegenprobe ohne Prüfung des leeren Dumps; nachher grün.
 - `rotate-token`: Probe: unterbrochene Token-Rotation, .env auf neuem Host, rotate-token mit und
   ohne Zustandsdatei. Vorher ohne Zustand: TCMS_SERVICE_TOKENS muss vor einer Rotation genau das
   aktuelle Token enthalten; nachher mit Zustand: Rotation abgeschlossen.
@@ -8571,29 +8702,31 @@ unterbrochenen Token- oder Schluesselrotation.
 **Festlegung:** Am Quellhost entsteht kein Stempel; doctor meldet dort die fehlende Sicherung
 weiter.
 
-**Rest:** age ist im Test eine Attrappe, das Pruefabbild enthaelt kein age.
+**Rest:** age ist im Test eine Attrappe, das Prüfabbild enthält kein age.
 
-### Tcmsops2 4: V4
+### Z61: Tax-CMS-Restore ohne bereitgestellte Images
 
 Behoben, Gegenprüfung ohne Mangel.
 
 **Ursache:** tcms restore startete Container mit pull_policy never ohne vorheriges Bereitstellen der
 Images.
 
-**Änderung:** Keine weitere Aenderung.
+**Änderung:** Der Code ist schon durch die Behebung der Tax-CMS-Betriebsbefunde erledigt
+(tcms_restore_release_bereitstellen, vor jedem Stopp). Hier kamen der Test am Kommando
+cmd_tcms_restore und die Beschreibung in Schritt 3.7 dazu; am Code war nichts mehr zu ändern.
 
 **Nachweis:**
 
 - `cmd_tcms_restore`: cmd_tcms_restore mit echtem docker pull aus eigener lokaler Registry
   (registry:2), mit und ohne .taxtronik.state; Registry nicht erreichbar. Vorher kein Vorher-Lauf;
-  nachher grün: beide Images per Digest geholt; ohne Registry Abbruch vor jeder Aenderung.
+  nachher grün: beide Images per Digest geholt; ohne Registry Abbruch vor jeder Änderung.
 - `scripts/tests/ops-tcms.test.sh`:
   test_tcms_restore_on_a_new_host_pulls_images_or_stops_before_any_change. Vorher rot in der
   Gegenprobe ohne tcms_restore_release_bereitstellen; nachher grün.
 
 **Rest:** Pull aus der produktiven Registry lief nicht.
 
-### Tcmsops2 5: V5
+### Z62: Checkliste zur Notfallwiederherstellung nennt nicht alle Dateien
 
 Behoben, in der Gegenprüfung nachgebessert.
 
@@ -8601,7 +8734,12 @@ Behoben, in der Gegenprüfung nachgebessert.
 `docker compose up -d postgres …`, das im Checkout mangels Compose-Datei scheitert, und `pnpm dev`
 als Start der Produktion.
 
-**Änderung:** Liste, Schritt 3.7 und Checkliste 8 um die Rotationsdatei ergaenzt, Absatz zum
+**Änderung:** Abschnitt 4 nennt alle Dateien aus root_files dieses Stands und wohin sie gehören,
+dazu die festen Volume-Namen (`compose_…` bzw. Wert von `COMPOSE_PROJECT_NAME`). Checkliste 8 und
+Schritt 3.7 sind angepasst, 7.1 nennt den Tax-CMS-Restore. Der CI-Schritt schreibt dafür jetzt
+`testbericht-restore-tcms.log` und archiviert es.
+
+**Gegenprüfung:** Liste, Schritt 3.7 und Checkliste 8 um die Rotationsdatei ergänzt, Absatz zum
 fehlenden Stempel angepasst. Checkliste nennt jetzt `./taxtronik --infra up -d --wait …` und
 `./taxtronik deploy`. Ein Test vergleicht die Liste mit root_files.
 
@@ -8617,33 +8755,26 @@ fehlenden Stempel angepasst. Checkliste nennt jetzt `./taxtronik --infra up -d -
 
 **Rest:** Der CI-Job restore lief nicht.
 
-### Tcmsops2 6: V6
+### Z63: Neustart des Tax-CMS ohne gesunde Datenbank
 
-Behoben, in der Gegenprüfung nachgebessert.
+Behoben, in der Gegenprüfung nachgebessert: siehe Z183.
 
 **Ursache:** compose restart beachtet depends_on nur mit restart: true. doctor nannte zu Exit 2
 immer eine nicht erreichbare Datenbank; Exit 2 deckt aber jeden Fehler der Rollenvorbereitung ab.
 
-**Änderung:** Reihenfolge bestaetigt. doctor sagt jetzt
-`nichts migriert, meist war tcms-db nach einem Neustart noch nicht erreichbar` und verweist sonst
-auf das Protokoll; Tabelle in tcms-betrieb.md angepasst.
+**Änderung:** Der Schritt lief danach erst nach gesunder Datenbank. Dabei folgte er aber jedem
+Neustart, auch nach einem Datenverlust; seit Z183 läuft er bei einem Neustart von Hand gar nicht
+mehr. `doctor` verweist auf das Protokoll und auf `deploy`.
+
+**Gegenprüfung:** Die Reihenfolge beim Neustart war damals bestätigt. Meldung und Ablauf sind mit
+Z183 ersetzt.
 
 **Nachweis:**
 
-- `infra/compose/docker-compose.tcms.yml`: Echtes compose --profile tcms restart mit PostgreSQL 18,
-  tcms-migrate und tcms-api. Vorher rot ohne restart: true: Exited (2), Connection refused; nachher
-  grün: Exited (0), tcms-api gesund.
-- `tcms-migrate`: tcms-migrate mit falschem Superuser-Passwort bei gesunder Datenbank. Vorher Exit
-  2, die alte doctor-Meldung waere falsch gewesen; nachher neue Meldung passt.
 - `scripts/tests/ops-tcms.test.sh`:
-  test_doctor_names_the_next_step_for_the_tcms_migration_container. Vorher rot: neue Formulierung
-  fehlte; nachher grün.
-- `scripts/tests/tcms-compose.test.mjs`: restart: true entfernt. Vorher rot in der Gegenprobe;
-  nachher grün.
+  test_doctor_names_the_next_step_for_the_tcms_migration_container. Vorher rot; nachher grün.
 
-**Rest:** Compose vor 2.17 nicht geprueft.
-
-### Infra 1: Zusatz 1
+### Z64: n8n-Runner startet weder bei Installation noch bei Updates
 
 Behoben, in der Gegenprüfung nachgebessert.
 
@@ -8663,7 +8794,7 @@ kennt (ältere Rollback-Ziele kennen ihn nicht). Kommentar und Anleitung bericht
 
 **Rest:** Kein vollständiger Installationslauf mit gebauten Images.
 
-### Infra 2: Zusatz 2
+### Z65: Alte Container bleiben unbemerkt im gemeinsamen Netz
 
 Behoben, in der Gegenprüfung nachgebessert.
 
@@ -8676,8 +8807,8 @@ Hinweis `up -d` falsch, weil der Dienst an einem Profil hängt.
 
 **Nachweis:**
 
-- `scripts/tests/ops-lib.test.sh`: deploy and update report foreign containers next to object store
-  and Redis. Vorher rot; nachher grün.
+- `scripts/tests/ops-lib.test.sh`: deploy and update report foreign containers next to
+  object store and Redis. Vorher rot; nachher grün.
 - `scripts/tests/ops-lib.test.sh`: doctor names containers that share a network with object store
   and Redis (eric-bridge). Vorher rot; nachher grün.
 
@@ -8686,7 +8817,7 @@ umhängen.
 
 **Rest:** eric-bridge wird weiterhin nicht automatisch neu erstellt; die Ausgabe nennt den Befehl.
 
-### Infra 3: Zusatz 3
+### Z66: Uploads zeigen bei Proxy-Ablehnung einen Code
 
 Behoben, in der Gegenprüfung nachgebessert.
 
@@ -8714,19 +8845,7 @@ Regeln: `TENANT-DISPLAY-NAME-001`, `DOC-UPLOAD-JOURNAL-001`, `DOC-VERSION-IMMUTA
 **Rest:** Uploads über Server-Actions erhalten den Status 429 von Next nicht; dort erscheint die
 Meldung aus callAction oder die des jeweiligen Formulars.
 
-### Infra 4: Zusatz 4
-
-Behoben, Gegenprüfung ohne Mangel.
-
-**Änderung:** Keine Änderung nötig: semver@6.3.1 steht weder in pnpm-workspace.yaml noch im
-Lockfile.
-
-**Nachweis:**
-
-- Linux: pnpm guard:supply-chain: . Vorher ; nachher OK.
-- Linux: pnpm guard:selbsttest: . Vorher ; nachher 29/29 grün.
-
-### Nachlese 1: R1
+### Z67: Einspruchserinnerung entfällt nach einem Ausfall
 
 Behoben, Gegenprüfung ohne Mangel.
 
@@ -8741,11 +8860,12 @@ für Einspruch und Klage.
 - `apps/worker/src/jobs/__tests__/reminders-daily-app-role-db.test.ts`: „ausgefallener Lauf“, vier
   Fälle gegen PostgreSQL als App-Rolle. Vorher rot in der Gegenprobe (Korrektur in eigener Kopie
   zurückgenommen): 4 von 8 ohne Stufen, 4 von 8 ohne Wiedererkennung; nachher grün: 8 von 8.
-- `apps/worker/src/jobs/__tests__/reminders-daily.test.ts`: ganze Datei. Vorher ; nachher grün: 22.
+- `apps/worker/src/jobs/__tests__/reminders-daily.test.ts`: ganze Datei. Vorher nicht gemessen;
+  nachher grün: 22.
 
 Regeln: `TAX-NOTICE-APPEAL-001`, `TAX-CONTROL-STATUS-001`.
 
-### Nachlese 2: R2
+### Z68: Anforderung aus einer Rückfrage ohne Mail
 
 Behoben, Gegenprüfung ohne Mangel.
 
@@ -8764,7 +8884,7 @@ Regeln: `TAX-NOTICE-DECISION-001`, `MAIL-OUTBOX-001`.
 
 **Festlegung:** Ausweisanforderung ohne Mail: Der Text nennt Person, Dokumentart und Ablaufdatum.
 
-### Nachlese 3: R3
+### Z69: „Gelesen“ nimmt kanzleiweite Hinweise allen
 
 Behoben, in der Gegenprüfung nachgebessert.
 
@@ -8781,12 +8901,12 @@ mail-outbox.ts.
 - `apps/web/src/server/notifications/__tests__/broadcast-read-db.test.ts`: 6 Fälle als App-Rolle:
   eigene Markierung, andere Personen, neuer Anlass. Vorher rot in der Gegenprobe (Korrektur in
   eigener Kopie zurückgenommen): 3 von 6, wenn Lesen für alle schließt; nachher grün: 6 von 6.
-- `apps/worker/src/jobs/__tests__/mail-outbox-db.test.ts`: schließt den Kanzlei-Hinweis, sobald kein
-  Auftrag zum Vorgang mehr gescheitert ist. Vorher rot in der Gegenprobe (Korrektur in eigener Kopie
-  zurückgenommen): je 1 von 8, wenn er nie schließt oder trotz offenem Fehler schließt; nachher
-  grün: 8 von 8.
+- `apps/worker/src/jobs/__tests__/mail-outbox-db.test.ts`: schließt den Kanzlei-Hinweis, sobald
+  kein Auftrag zum Vorgang mehr gescheitert ist. Vorher rot in der Gegenprobe (Korrektur in
+  eigener Kopie zurückgenommen): je 1 von 8, wenn er nie schließt oder trotz offenem Fehler
+  schließt; nachher grün: 8 von 8.
 - `apps/web/src/server/notifications/__tests__/notification-read-cost-db.test.ts`: ganze Datei.
-  Vorher ; nachher grün: 8.
+  Vorher nicht gemessen; nachher grün: 8.
 
 Regeln: `ACCESS-NOTIFICATION-RECIPIENT-001`, `MAIL-OUTBOX-001`.
 
@@ -8797,7 +8917,7 @@ während des Rollouts weiter read_at.
 für sich lesen. Vor der Umstellung gesetzte read_at bleiben für alle gelesen. Die im ersten Ergebnis
 genannten 140 ms je Zählung wurden nicht nachgemessen.
 
-### Nachlese 4: R4
+### Z70: Kontrollabgleich erreicht spätere Instanzen nie
 
 Behoben, Gegenprüfung ohne Mangel.
 
@@ -8814,11 +8934,11 @@ keine andere an die Reihe.
   Kopie zurückgenommen): je 1 von 10 bei fester Reihenfolge und bei mitgezähltem Modul; nachher
   grün: 10 von 10.
 - `apps/worker/src/jobs/__tests__/workflow-auto-resume-db.test.ts`: 2 Fälle gegen PostgreSQL. Vorher
-  ; nachher grün: 2.
+  grün (unverändert); nachher grün: 2.
 
 Regeln: `WORKFLOW-LIFECYCLE-001`.
 
-### Nachlese 5: R5
+### Z71: DB-Suiten brechen unter Windows ohne Meldung ab
 
 Behoben, Gegenprüfung ohne Mangel.
 
@@ -8837,42 +8957,15 @@ Testkonzept nennt die Ursache.
   mit Node 24.15.0, dreimal unter Linux mit Node 24.24.0. Vorher Ursache nachgestellt: reiner
   pg-Verbindungsaufbau mit Node 24.15.0 bricht in 9 von 48 Prozessen ab (je 1500 Verbindungen);
   nachher grün: 11 von 11, keine neue Restdatenbank.
-- `scripts/tests/db-suites-ci.test.mjs`: Warnung nur für Windows mit libuv 1.51. Vorher ; nachher
-  grün: 8.
+- `scripts/tests/db-suites-ci.test.mjs`: Warnung nur für Windows mit libuv 1.51. Vorher rot: Export
+  fehlt; nachher grün: 8.
 
 **Rest:** Der Absturz selbst liegt in der lokalen Node-Fassung. Bis 24.24.0 installiert ist, können
 große DB-Läufe unter Windows weiter abbrechen. Zwei gleichzeitige Läufe derselben Suite auf einem
 Server stören sich beim Anlegen der Rollen (tuple concurrently updated); die Konfiguration
 serialisiert sie.
 
-### Nachlese 6: Z-e1
-
-Behoben, Gegenprüfung ohne Mangel.
-
-**Ursache:** Die Logout-Route las das Token ohne Widerrufsprüfung.
-
-**Änderung:** Im Paket anmeldung behoben und gegengeprüft (Zusatz e1); hier nichts geändert.
-
-**Nachweis:**
-
-- `apps/web/src/server/auth/__tests__/logout-revoked-session.test.ts`: widerrufene Sitzung widerruft
-  nichts. Vorher im Paket anmeldung belegt; nachher grün: 13.
-- `apps/web/src/app/api/staff/force-logout/route.test.ts`: ganze Datei. Vorher ; nachher grün.
-
-### Nachlese 7: Z-e2
-
-Behoben, Gegenprüfung ohne Mangel.
-
-**Ursache:** Ein erschöpftes Passwortkontingent antwortete ohne Hashvergleich.
-
-**Änderung:** Im Paket anmeldung behoben und gegengeprüft (Zusatz e2); hier nichts geändert.
-
-**Nachweis:**
-
-- `apps/web/src/server/auth/__tests__`: ganze Suite samt staff-login-enumeration. Vorher im Paket
-  anmeldung belegt; nachher grün: 651, 6 Redis-Fälle übersprungen.
-
-### Nachlese 8: A1
+### Z72: XRechnung ohne Pflichtangaben erst beim Empfänger sichtbar
 
 Behoben, Gegenprüfung ohne Mangel.
 
@@ -8885,8 +8978,8 @@ Versand bleibt möglich.
 **Nachweis:**
 
 - `apps/web/src/app/staff/(protected)/invoices/[id]/__tests__/page.test.tsx`: nennt am Entwurf
-  Angaben, ohne die ein Prüfprogramm die E-Rechnung abweist. Vorher rot in der Gegenprobe (Korrektur
-  in eigener Kopie zurückgenommen): Hinweis fehlt; nachher grün: 16 von 16.
+  Angaben, ohne die ein Prüfprogramm die E-Rechnung abweist. Vorher rot in der Gegenprobe
+  (Korrektur in eigener Kopie zurückgenommen): Hinweis fehlt; nachher grün: 16 von 16.
 
 Regeln: `INV-ARCHIVE-EINVOICE-001`.
 
@@ -8896,7 +8989,7 @@ Prüffrage in der Regel.
 **Rest:** Leitweg-ID fehlt weiter in den Stammdaten (Entscheidung). KoSIT lief dafür nicht; der
 CI-Job XRechnung-Konformität prüft die Beispieldateien.
 
-### Nachlese 9: A2
+### Z73: Zufallstest überschreitet das Zeitlimit
 
 Behoben, Gegenprüfung ohne Mangel.
 
@@ -8908,9 +9001,10 @@ Behoben, Gegenprüfung ohne Mangel.
 **Nachweis:**
 
 - `apps/web/src/server/fristen/__tests__/kontrollbuch-seite.test.ts`: 150 Zufallsbelegungen mit
-  --testTimeout=500. Vorher ; nachher grün: 3 von 3, das eigene Zeitlimit greift.
+  --testTimeout=500. Vorher rot: Test timed out in 1500ms; nachher grün: 3 von 3, das eigene
+  Zeitlimit greift.
 
-### Nachlese 10: A3
+### Z74: Hebesatz mit 400 % vorbelegt
 
 Behoben, Gegenprüfung ohne Mangel.
 
@@ -8922,17 +9016,17 @@ Browserfall angepasst.
 
 **Nachweis:**
 
-- `apps/web/src/components/bwa/__tests__/tax-hebesatz.test.tsx`: nennt ohne eingegebenen Hebesatz
-  keine Beträge. Vorher rot in der Gegenprobe (Korrektur in eigener Kopie zurückgenommen): expected
-  '400' to be ''; nachher grün.
-- `apps/e2e/tests/21-bwa-basis-state.spec.ts`: ganze Datei in Chromium. Vorher ; nachher grün: 12
-  von 12.
+- `apps/web/src/components/bwa/__tests__/tax-hebesatz.test.tsx`: nennt ohne eingegebenen
+  Hebesatz keine Beträge. Vorher rot in der Gegenprobe (Korrektur in eigener Kopie
+  zurückgenommen): expected '400' to be ''; nachher grün.
+- `apps/e2e/tests/21-bwa-basis-state.spec.ts`: ganze Datei in Chromium. Vorher angepasst; nachher
+  grün: 12 von 12.
 
 Regeln: `BWA-TAX-ESTIMATE-001`.
 
-**Festlegung:** Zugunsten der Regel; der Konflikt steht unter konflikte.
+**Festlegung:** Zugunsten der Regel; vorher widersprachen sich Regel und Oberfläche.
 
-### Nachlese 11: A4
+### Z75: Verbindungstest und Betriebsalarm nur mit Attrappen geprüft
 
 Behoben, Gegenprüfung ohne Mangel.
 
@@ -8943,11 +9037,11 @@ Abonnement, Verbindung, Routing und n8n Cloud ab.
 
 **Nachweis:**
 
-- `apps/worker/src/jobs/__tests__/n8n-connection-probe-db.test.ts`: wählt nur aktive Routen selbst
-  betriebener Verbindungen, ebenso der Betriebsalarm. Vorher rot in der Gegenprobe (Korrektur in
-  eigener Kopie zurückgenommen): 2 von 3 ohne Filter testMode; nachher grün: 3 von 3.
+- `apps/worker/src/jobs/__tests__/n8n-connection-probe-db.test.ts`: wählt nur aktive Routen
+  selbst betriebener Verbindungen, ebenso der Betriebsalarm. Vorher rot in der Gegenprobe
+  (Korrektur in eigener Kopie zurückgenommen): 2 von 3 ohne Filter testMode; nachher grün: 3 von 3.
 
-### Nachlese 12: A5
+### Z76: Vendor-Guards unter Windows immer rot
 
 Behoben, Gegenprüfung ohne Mangel.
 
@@ -8959,13 +9053,14 @@ Guard weiter. Gilt für tcms-contract, tcms-domain und fibu-contract.
 
 **Nachweis:**
 
-- `scripts/tests/check-tcms-contract-vendor.test.mjs`: besteht auch mit CRLF im Checkout, meldet
-  dann aber weiter jede Änderung. Vorher rot in der Gegenprobe (Korrektur in eigener Kopie
-  zurückgenommen): 1 von 21; nachher grün: 21.
-- `scripts/tests/check-fibu-contract-vendor.test.mjs`: ganze Datei. Vorher ; nachher grün: 10.
-- `scripts/tests/check-taxone-vendor.test.mjs`: ganze Datei. Vorher ; nachher grün: 8.
+- `scripts/tests/check-tcms-contract-vendor.test.mjs`: besteht auch mit CRLF im Checkout,
+  meldet dann aber weiter jede Änderung. Vorher rot in der Gegenprobe (Korrektur in eigener
+  Kopie zurückgenommen): 1 von 21; nachher grün: 21.
+- `scripts/tests/check-fibu-contract-vendor.test.mjs`: ganze Datei. Vorher rot unter Windows: 4
+  Fälle in beiden Dateien; nachher grün: 10.
+- `scripts/tests/check-taxone-vendor.test.mjs`: ganze Datei. Vorher nicht gemessen; nachher grün: 8.
 
-### Nachlese 13: BERICHTE
+### Z77: Offene Punkte früherer Berichte unvollständig erfasst
 
 Behoben, in der Gegenprüfung nachgebessert.
 
@@ -8979,25 +9074,30 @@ Stand: 147 erledigt oder überholt, 11 hier behoben, 204 offen.
 
 **Nachweis:**
 
-- `scripts/tests/service-image-security.test.mjs`: eine abgelehnte Herstellerabfrage nennt den Stand
-  des Anfragelimits, eine gelungene liefert nur den Inhalt. Vorher rot in der Gegenprobe: nur
-  „returned error: 403“; nachher grün: 17, auch unter Linux mit curl 7.88.
+- `scripts/tests/service-image-security.test.mjs`: eine abgelehnte Herstellerabfrage nennt den
+  Stand des Anfragelimits, eine gelungene liefert nur den Inhalt. Vorher rot in der
+  Gegenprobe: nur „returned error: 403“; nachher grün: 17, auch unter Linux mit curl 7.88.
 
 Regeln: `ASSURANCE-RELEASE-EVIDENCE-001`.
 
-**Rest:** Die offenen Punkte brauchen Betrieb, Forgejo-Lauf, Entscheidung, Berufsträger oder gehören
-der fibu-Sitzung; je Punkt steht der Grund in fruehere_berichte. 32 feste Wartezeiten in
-07-compliance.spec.ts bleiben, weil ihr Entfernen nur ein voller E2E-Lauf belegt.
+**Rest:** Die offenen Punkte brauchen Betrieb, einen Forgejo-Lauf, eine Entscheidung oder einen
+Berufsträger oder gehören zur Prüfung des fibu-Moduls; je Punkt steht der Grund im
+[Abgleich früherer Berichte](fruehere-berichte.md).
 
-### Nachlese2 1: S1
+### Z78: Rückgabe von Dateien ohne Objektversion nicht möglich
 
 Behoben, Gegenprüfung ohne Mangel.
 
 **Ursache:** Rückgabe und Datenbanktrigger verlangten für jede Datei eine Objektversion; der Bucket
 `general` (Schutzstufe Ohne) ist nicht versioniert und vergibt keine.
 
-**Änderung:** Keine Produktänderung nötig. Der bisher fehlende durchgehende Ablauf über die echten
-Actions und Routen ist als DB-Test ergänzt.
+**Änderung:** `storageObjectBound` erkennt eine fehlende Objektversion bei ungeschützten Fassungen
+an; Dokumentversion, Größe und SHA-256 binden die Datei weiter. Die Migration lockert
+`app.guard_form_submission_revision()` genau dafür. Geschützte Fassungen brauchen ihre konkrete
+Objektversion wie bisher.
+
+**Gegenprüfung:** Keine Produktänderung nötig. Der bisher fehlende durchgehende Ablauf über die
+echten Actions und Routen ist als DB-Test ergänzt.
 
 **Nachweis:**
 
@@ -9008,21 +9108,27 @@ Actions und Routen ist als DB-Test ergänzt.
 - `apps/web/src/server/workflows/__tests__/year-end-db.test.ts`: Rückgabe einer Einreichung mit
   Datei (ohne Objektversion). Vorher rot mit der alten Triggerfunktion; nachher grün.
 - `apps/web/src/app/staff/(protected)/admin/gwg-retention/__tests__/actions-db.test.ts`: vernichtet
-  auch eine ältere Fassung im nicht versionierten Bucket. Vorher rot in der Kopie; nachher grün.
+  auch eine ältere Fassung im nicht versionierten Bucket. Vorher rot in der Kopie; nachher
+  grün.
 - `apps/web/src/app/api/portal/interactions/[id]/document/__tests__/route.test.ts`: Objektversion
   null, ungeschützt: 200. Vorher rot in der Kopie; nachher grün.
 
 Regeln: `YEAR-END-CAMPAIGN-001`, `TAX-NOTICE-DECISION-001`, `DOC-VERSION-IMMUTABILITY-001`,
 `GWG-RETENTION-DESTRUCTION-001`.
 
-### Nachlese2 2: S2
+### Z79: Formulare überschreiben zwischenzeitliche Änderungen
 
 Behoben, in der Gegenprüfung nachgebessert.
 
 **Ursache:** Die Formulare schickten den geladenen Stand nicht mit; wer zuletzt speicherte,
 überschrieb zwischenzeitliche Änderungen anderer ohne Hinweis.
 
-**Änderung:** Drei fehlende Formulare ergänzt: Tax-CMS-Würdigung, automatisches Speichern der
+**Änderung:** Seite und Formular führen den Stand (`revision`), die Aktion sperrt die Zeile und
+vergleicht (`assertFormRevision`). Weicht er ab oder fehlt er, bleibt der gespeicherte Stand; die
+Eingabe steht mit einer Konfliktmeldung im Formular. Die Bewertung einer Markierung vergleicht
+feldweise. Im Tax-CMS vergleicht die Konsole vor dem Aufruf mit dem frisch gelesenen Stand.
+
+**Gegenprüfung:** Drei fehlende Formulare ergänzt: Tax-CMS-Würdigung, automatisches Speichern der
 Subsumtions-Formatierung und Portal-Formular zweier Kontakte. Der Sammeltest aller Kanzleiformulare
 hält jetzt die Sperre der anderen Person offen und belegt so Vergleich und Sperre.
 
@@ -9036,11 +9142,11 @@ hält jetzt die Sperre der anderen Person offen und belegt so Vergleich und Sper
   überschreibt keine inzwischen geänderten Würdigungsangaben. Vorher rot in der Kopie ohne
   Vergleich; nachher grün.
 - `apps/web/src/app/staff/(protected)/clients/[id]/tcms/feststellungen/__tests__/seiten.test.tsx`:
-  Würdigungsangaben: sendet den angezeigten Stand, auch nach neu geladenen Werten. Vorher rot in der
-  Kopie ohne key; nachher grün.
+  Würdigungsangaben: sendet den angezeigten Stand, auch nach neu geladenen Werten. Vorher
+  rot in der Kopie ohne key; nachher grün.
 - `apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/document-surface.test.tsx`:
-  wiederholt ein Speichern nach fremder Änderung nicht und bittet um Neuladen. Vorher rot in der
-  Kopie; nachher grün.
+  wiederholt ein Speichern nach fremder Änderung nicht und bittet um Neuladen. Vorher rot
+  in der Kopie; nachher grün.
 - `apps/web/src/app/staff/(protected)/__tests__/veraltete-formulare-db.test.tsx`: 18 Formulare,
   während die andere Person noch speichert (überlappende Transaktionen). Vorher rot in der Kopie: 16
   von 18 ohne Sperre, 17 von 18 ohne Vergleich; nachher grün.
@@ -9054,29 +9160,36 @@ eine Wiederholung nach verlorener Antwort durchgeht.
 **Rest:** Tax-CMS: Bei Beschreibung, Kontaktrollen und Würdigung bleibt zwischen Lesen und Speichern
 ein kurzes Zeitfenster, weil der Vertrag dort keinen gesehenen Stand kennt.
 
-### Nachlese2 3: S3
+### Z80: Download bei gestörtem Objektspeicher mit Fehler 500
 
 Behoben, in der Gegenprüfung nachgebessert.
 
 **Ursache:** Die Downloadwege fingen Fehler des Objektspeichers nicht ab; Next antwortete mit 500
 ohne Hinweis, ob ein neuer Versuch hilft.
 
-**Änderung:** Vorschau antwortet wie der Download (503 bzw. 502 mit Meldung). DSGVO-Auskunft,
+**Änderung:** `storage-failure.ts` ordnet Speicherfehler ein: Speicher nicht erreichbar oder Objekt
+nicht lesbar ergibt 503 mit der Bitte, es später erneut zu versuchen; weicht die Datei von der
+hinterlegten Fassung ab, 502 mit eigener Meldung. Die Ursache steht nur im Log. Die in dateien
+genannten Einzeldownloads nutzen den Baustein.
+
+**Gegenprüfung:** Vorschau antwortet wie der Download (503 bzw. 502 mit Meldung). DSGVO-Auskunft,
 Textübernahme, Annahme von Anlagen, Postfach-Übernahme und Umklassifizierung melden die Störung
 verständlich.
 
 **Nachweis:**
 
-- `apps/web/src/server/documents/__tests__/delivery.test.ts`: R-05: Download und Vorschau behalten
-  Header und Fehlerantwort. Vorher rot: Vorschau 502 ohne Meldung; nachher grün.
+- `apps/web/src/server/documents/__tests__/delivery.test.ts`: R-05: Download und Vorschau
+  behalten Header und Fehlerantwort. Vorher rot: Vorschau 502 ohne Meldung; nachher grün.
 - `apps/web/src/server/dsgvo/__tests__/export-download.test.ts`: auditiert nichts, wenn der Speicher
   gestört ist. Vorher rot: technische Meldung; nachher grün.
-- `apps/web/src/server/storage/__tests__/storage-failure-downloads.test.ts`: DSGVO-Auskunft: 503 mit
-  Meldung. Vorher neu, kein eigener Rotlauf der Route; nachher grün.
+- `apps/web/src/server/storage/__tests__/storage-failure-downloads.test.ts`: DSGVO-Auskunft: 503
+  mit Meldung. Vorher neu, kein eigener Rotlauf der Route; nachher grün.
 - `apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/import-client-doc.test.ts`:
-  meldet einen gestörten Speicher verständlich. Vorher rot: „Unerwarteter Fehler“; nachher grün.
-- `apps/web/src/server/inbox/__tests__/accept-attachment-db.test.ts`: verspricht keine Fortsetzung,
-  wenn noch nichts begonnen wurde. Vorher rot: „Unerwarteter Fehler“; nachher grün.
+  meldet einen gestörten Speicher verständlich. Vorher rot: „Unerwarteter Fehler“; nachher
+  grün.
+- `apps/web/src/server/inbox/__tests__/accept-attachment-db.test.ts`: verspricht keine
+  Fortsetzung, wenn noch nichts begonnen wurde. Vorher rot: „Unerwarteter Fehler“; nachher
+  grün.
 - `apps/web/src/app/staff/(protected)/mailbox/__tests__/import-db.test.ts`: gestörter Speicher;
   unterbrochene Übernahme wird fortgesetzt. Vorher rot: zweimal „Unerwarteter Fehler“; nachher grün.
 - `apps/web/src/app/staff/(protected)/documents/__tests__/retag-race.test.ts`: bricht bei gestörtem
@@ -9084,14 +9197,18 @@ verständlich.
 
 Regeln: `DOC-VERSION-IMMUTABILITY-001`.
 
-### Nachlese2 4: S4
+### Z81: Eingabefehler in Durchführungen ohne Feldnamen
 
 Behoben, Gegenprüfung ohne Mangel.
 
 **Ursache:** Die Eingabeprüfung der Durchführung meldete „Unzulässige Zeichen“ oder einen unlesbaren
 Betrag ohne Feld und ohne Zuordnung.
 
-**Änderung:** Keine Änderung nötig; Kanzlei- und Portal-Action nutzen dieselbe Feldlogik.
+**Änderung:** Jede Meldung nennt das Feld („Kommentar zu Schritt 2: …“, „Bemerkung <Kennzahl>: …“).
+In der Kanzlei führt sie als Sprungziel zum Feld, im Portal steht sie am Feld. Das Portal nennt das
+Feld jetzt wie die Kanzlei „Kommentar“.
+
+**Gegenprüfung:** Kanzlei- und Portal-Action nutzen dieselbe Feldlogik.
 
 **Nachweis:**
 
@@ -9101,24 +9218,27 @@ Betrag ohne Feld und ohne Zuordnung.
 
 Regeln: `TCMS-DIENST-001`.
 
-### Nachlese2 5: S5
+### Z82: Wissensanhänge zeigen den Typ der ersten Fassung
 
 Behoben, Gegenprüfung ohne Mangel.
 
 **Ursache:** Seite und Bearbeitung lasen `kb_attachment.mime_type`, den Typ der ersten Fassung;
 ausgeliefert wird die neueste.
 
-**Änderung:** Keine Änderung nötig; Artikelseite und Editor am echten Einstieg geprüft.
+**Änderung:** `article-attachments.ts` liest den Typ der neuesten Fassung (`documentVersionMime`);
+Symbol und Bildeinfügung folgen ihm.
+
+**Gegenprüfung:** Artikelseite und Editor am echten Einstieg geprüft.
 
 **Nachweis:**
 
-- `apps/web/src/app/staff/(protected)/knowledge/__tests__/articles-db.test.tsx`: richtet Symbol und
-  Einfügen eines Anhangs nach der neuesten Fassung. Vorher rot in der Kopie mit dem Typ des
-  Dokuments; nachher grün.
+- `apps/web/src/app/staff/(protected)/knowledge/__tests__/articles-db.test.tsx`: richtet Symbol
+  und Einfügen eines Anhangs nach der neuesten Fassung. Vorher rot in der Kopie mit dem Typ
+  des Dokuments; nachher grün.
 
 Regeln: `DOC-VERSION-IMMUTABILITY-001`.
 
-### Nachlese2 6: S6
+### Z83: Rückfall auf das vorige Image nutzt eine abgewählte Vorlage
 
 Behoben, Gegenprüfung ohne Mangel.
 
@@ -9127,9 +9247,12 @@ Migrationen läuft. Eine echte Unverträglichkeit: Die neue Zuordnung am Rechnun
 `email_template_slug` stehen, das alte Image hätte nach einem Rückfall eine abgewählte Vorlage
 verwendet.
 
-**Änderung:** Keine Änderung nötig. Die acht roten Fälle sind dieselben, die der Umsetzer nennt;
-jeder ist eine gelockerte Prüfung, eine zusätzliche Policy oder die wörtliche Suche, der zweite Fall
-des Tagesabschlusses nur Folge des ersten.
+**Änderung:** Bei geänderter Zuordnung leert die Aktion den alten Verweis. Alle übrigen roten Fälle
+der alten Suiten sind gewollte Verhaltensänderungen und einzeln eingeordnet.
+
+**Gegenprüfung:** Die acht roten Fälle sind bestätigt; jeder ist eine gelockerte Prüfung, eine
+zusätzliche Policy oder die wörtliche Suche, der zweite Fall des Tagesabschlusses nur Folge des
+ersten.
 
 **Nachweis:**
 
@@ -9138,7 +9261,8 @@ des Tagesabschlusses nur Folge des ersten.
   nicht selbst gefahren; nachher Web 1 rot, db 7 rot, Worker, Mail und Evidence grün; tickets-db
   gesondert in passend benannter DB grün.
 - `apps/web/src/server/invoicing/__tests__/rechnungsversand-db.test.tsx`: hält den alten
-  Slug-Verweis nur, solange die Zuordnung unverändert ist. Vorher rot in der Kopie; nachher grün.
+  Slug-Verweis nur, solange die Zuordnung unverändert ist. Vorher rot in der Kopie; nachher
+  grün.
 
 **Rest:** Rote Fälle des alten Stands, alle unschädlich: deadline-daily-review (2; 111000 erlaubt
 Snapshot-Version 2), document-title-search-candidates (Policy-Abgleich; 119000), payroll-intake (1;
@@ -9146,7 +9270,7 @@ Snapshot-Version 2), document-title-search-candidates (Policy-Abgleich; 119000),
 document-title-search-candidates, portal-inbox-contact- und -staff-search-candidates). Folge eines
 Rückfalls: gelesene kanzleiweite Hinweise erscheinen wieder als ungelesen (127000).
 
-### Nachlese2 7: S7
+### Z84: Freigabe vieler Dokumente überschreitet die Abfragegrenze
 
 Behoben, Gegenprüfung ohne Mangel.
 
@@ -9155,21 +9279,26 @@ Behoben, Gegenprüfung ohne Mangel.
 Zeile einzeln gegen document und document_version unter RLS. Kennt der Planer die Tabellengröße
 nicht, läuft jede Prüfung über den ganzen Bestand, teils quadratisch.
 
-**Änderung:** Keine Änderung nötig. Bedingungen, Reihenfolge und Meldungen der neuen
-Anweisungstrigger entsprechen den alten; der Abschluss derselben Übergabe wartet weiterhin.
+**Änderung:** Je ein Anweisungstrigger prüft alle Freigaben und alle Ausgabequellen gebündelt, liest
+jede Tabelle einmal und ohne Verbund. Bedingungen, Reihenfolge und Meldungen bleiben; Ändern und
+Löschen prüfen weiter je Zeile. Keine Zeitgrenze wurde angehoben. Das ANALYZE, mit dem ein früheres
+Paket den Test beruhigt hatte, ist entfernt.
+
+**Gegenprüfung:** Bedingungen, Reihenfolge und Meldungen der neuen Anweisungstrigger entsprechen den
+alten; der Abschluss derselben Übergabe wartet weiterhin.
 
 **Nachweis:**
 
-- `packages/db/src/__tests__/mandate-handover-checks.test.ts`: liest den Dokumentbestand für 200
-  Fassungen nicht je Fassung erneut. Vorher rot mit den alten Triggern in eigener DB: Abbruch nach
-  30 s; nachher grün.
+- `packages/db/src/__tests__/mandate-handover-checks.test.ts`: liest den Dokumentbestand für
+  200 Fassungen nicht je Fassung erneut. Vorher rot mit den alten Triggern in eigener DB:
+  Abbruch nach 30 s; nachher grün.
 - `apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/mandatsorganisation-db.test.tsx`:
-  begrenzt nur die Auswahl auf 200 Fassungen und sagt das. Vorher kein eigener Rotlauf; nachher
-  grün, dreimal neben den DB-Suiten des alten Stands, je rund 0,6 s.
+  begrenzt nur die Auswahl auf 200 Fassungen und sagt das. Vorher kein eigener Rotlauf;
+  nachher grün, dreimal neben den DB-Suiten des alten Stands, je rund 0,6 s.
 
 Regeln: `CLIENT-OFFBOARDING-001`.
 
-### Nachlese2 8: S8
+### Z85: Reste in Testdaten, Tests und Dokumentation
 
 Behoben, Gegenprüfung ohne Mangel.
 
@@ -9178,14 +9307,17 @@ versionierte Testdatei wäre es in der CI ebenfalls gewesen. (b) listExtractable
 keinen Test zum Typ der neuesten Fassung. (d) Die Übersicht offener Zuständigkeiten las sich als
 vollständig, obwohl das Tax-CMS fehlt.
 
-**Änderung:** Keine Änderung nötig.
+**Änderung:** (a) Platzhalternamen in anonymize.test.ts, research-stammdaten-db.test.ts und zwei
+Kommentaren. (b) Test ergänzt. (c) Baseline war bereits angepasst, nichts zu tun. (d) Der
+Dienstvertrag kennt keine Abfrage je Person oder über alle Mandanten; Seite und Rückfrage beim
+Deaktivieren sagen deshalb, dass Tax-CMS-Zuständigkeiten fehlen, und verlinken das Tax-CMS.
 
 **Nachweis:**
 
 - `scripts/check-demo-namen.mjs`: ganzer Stand samt neuer Dateien im Container. Vorher
   Regressionslauf; nachher grün.
-- `apps/web/src/server/documents/__tests__/version-mime-db.test.ts`: bietet der Subsumtion Dokumente
-  nach dem Typ der neuesten Fassung an. Vorher rot in der Kopie; nachher grün.
+- `apps/web/src/server/documents/__tests__/version-mime-db.test.ts`: bietet der Subsumtion
+  Dokumente nach dem Typ der neuesten Fassung an. Vorher rot in der Kopie; nachher grün.
 - `apps/web/src/app/staff/(protected)/admin/users/__tests__/offene-vorgaenge-db.test.tsx`: sagt bei
   aktivem Tax-CMS, dass dessen Zuständigkeiten fehlen. Vorher rot in der Kopie; nachher grün.
 - `apps/web/src/app/staff/(protected)/admin/users/__tests__/row-forms-ablehnung.test.tsx`: Rückfrage
@@ -9198,7 +9330,7 @@ Regeln: `RISK-EXTERNAL-ANONYMIZATION-001`, `DOC-VERSION-IMMUTABILITY-001`, `TCMS
 **Rest:** (d) Die Zuständigkeiten selbst erscheinen erst, wenn der Dienst eine Abfrage je Person
 anbietet.
 
-### Redundanz 1: redundanz-Z1
+### Z86: Ungenutzte Abhängigkeiten
 
 Behoben, Gegenprüfung ohne Mangel.
 
@@ -9208,51 +9340,63 @@ Behoben, Gegenprüfung ohne Mangel.
 **Änderung:** `@tiptap/markdown` und `xmlbuilder2` aus der Web-App sowie `@eslint/eslintrc` aus dem
 Wurzelpaket entfernt; die Lockfile verliert dadurch 103 Zeilen und ändert keine Version.
 
+**Gegenprüfung:** Die Kommentare in pnpm-workspace.yaml und renovate.json sind angeglichen.
+
 **Nachweis:**
 
 - `scripts/check-pnpm-supply-chain.sh`: Lieferkettenprüfung und frische Linux-Installation mit
   leerem Store. Vorher nicht anwendbar; nachher grün.
 
-### Redundanz 2: redundanz-Z2
+### Z87: Kalendertagprüfung nimmt Jahr 26 an
 
 Behoben, in der Gegenprüfung nachgebessert.
 
 **Ursache:** Die gemeinsame Kalendertagprüfung isCalendarDay war weiter als ihre Vorgänger: Ein
 Formularfeld ohne Datumsgrenze nahm 0026-01-01 an.
 
-**Änderung:** Jahre unter 1000 sind wieder ungültig. Lohn-Upload und Vollmachts-PDF mit dem alten
-Stand verglichen: gleiche Grenzen und Meldungen.
+**Änderung:** isCalendarDay in lib/fmt.ts ersetzt vier Kopien der Kalendertagprüfung; DSGVO- und
+Bescheid-Aktionen nutzen z.iso.date(). control-list.ts nutzt berlinYmd, live-refresh-policy.ts den
+Pfadvergleich aus notification-feed.ts, Vollmachts-PDF und die drei Lohn-Uploads readUploadFile,
+immediateAnchorLikePatterns escapeLikePattern. packages/tax und Worker teilen formatBerlinDate.
+
+**Gegenprüfung:** Jahre unter 1000 sind wieder ungültig. Lohn-Upload und Vollmachts-PDF mit dem
+alten Stand verglichen: gleiche Grenzen und Meldungen.
 
 **Nachweis:**
 
 - `apps/web/src/server/forms/__tests__/validate-answers.test.ts`: 0026-01-01, 0000-01-01, 2026-02-30
   ohne Datumsgrenze. Vorher rot; nachher grün.
-- `apps/web/src/lib/__tests__/fmt.test.ts`: unvollständig getippte Jahre. Vorher rot; nachher grün.
-- apps/web/src/server/payroll/**tests**/upload-form.test.ts und poa-pdf-lesen.test.ts: ohne Datei,
+- `apps/web/src/lib/__tests__/fmt.test.ts`: unvollständig getippte Jahre. Vorher rot; nachher
+  grün.
+- `apps/web/src/server/payroll/__tests__/upload-form.test.ts` und poa-pdf-lesen.test.ts: ohne Datei,
   fremder Verweis, falscher Typ. Vorher Gegenproben rot; nachher grün.
 
 Regeln: `YEAR-END-CAMPAIGN-001`, `FORM-SCHEMA-SNAPSHOT-001`, `PAYROLL-INTAKE-001`,
 `POA-SIGNING-CONFIRMATION-001`.
 
-### Redundanz 3: redundanz-Z3
+### Z88: Ungenutzte Spalten und Enum-Werte
 
 Behoben, Gegenprüfung ohne Mangel.
 
 **Ursache:** Spalten und Enum-Wert aus frühen Entwürfen wurden nie angebunden.
 
-**Änderung:** Mit eigenem Skript alle Felder und Enum-Werte gegen den Produktcode geprüft: genau
+**Änderung:** TaxDeadline.amountDue und TaxNotice.appealReason sind in schema.prisma als ungenutzt
+gekennzeichnet. Bei ClientResponsibilityRole.VERTRETER steht, dass keine Oberfläche ihn vergibt,
+vorhandene Einträge beim Zugriff aber zählen. Keine Migration, keine Entfernung.
+
+**Gegenprüfung:** Mit eigenem Skript alle Felder und Enum-Werte gegen den Produktcode geprüft: genau
 amountDue, appealReason und VERTRETER ohne Verwendung, dazu drei von der Datenbank gesetzte
 Zeitstempel. Die Kommentare stimmen.
 
 **Nachweis:**
 
 - eigene Schemaanalyse: Felder und Enum-Werte ohne Verwendung. Vorher nicht anwendbar; nachher grün.
-- `packages/db/src/__tests__/owner-role-privileges.test.ts`: Rollenrechte. Vorher gruen; nachher
+- `packages/db/src/__tests__/owner-role-privileges.test.ts`: Rollenrechte. Vorher grün; nachher
   grün.
 
 **Festlegung:** Expand/Contract: nur kennzeichnen.
 
-### Redundanz 4: redundanz-Z4
+### Z89: ZIP-Exporte mit falscher Ortszeit
 
 Behoben, in der Gegenprüfung nachgebessert.
 
@@ -9260,9 +9404,13 @@ Behoben, in der Gegenprüfung nachgebessert.
 fehlten ein bis zwei Stunden, am späten Abend stimmte das Datum nicht. Der Guard sah nur
 Formatierer, keine getHours-Aufrufe, und prüfte nicht alle Pakete.
 
-**Änderung:** Einträge tragen Berliner Zeit; Zeitpunkte außerhalb 1980 bis 2099 werden auf beiden
-Wegen begrenzt (buildZip brach dort ab). Der Guard prüft alle eigenen Pakete und Stundenzugriffe in
-Serverzeit. Dateigrößen erscheinen in deutscher Schreibweise.
+**Änderung:** Sanktionsprüfung, StBVV-Berechnungen, Postfachabruf, DSGVO-Export, Nachweiswahl der
+GwG-Prüfung, VdB-Nachweisverlauf, Backup-Code-Datei und GwG-Ablaufwarnung nutzen die gemeinsamen
+Berliner Formatierer. Wiedervorlagen nennen die Fälligkeit in deutscher Schreibweise.
+
+**Gegenprüfung:** Einträge tragen Berliner Zeit; Zeitpunkte außerhalb 1980 bis 2099 werden auf
+beiden Wegen begrenzt (buildZip brach dort ab). Der Guard prüft alle eigenen Pakete und
+Stundenzugriffe in Serverzeit. Dateigrößen erscheinen in deutscher Schreibweise.
 
 **Nachweis:**
 
@@ -9276,3 +9424,4537 @@ Serverzeit. Dateigrößen erscheinen in deutscher Schreibweise.
   Folgestufe. Vorher Gegenproben rot; nachher grün.
 
 Regeln: `DOC-VERSION-IMMUTABILITY-001`.
+
+### Z90: Portal zeigt eine Steuererstattung als negative Nachzahlung in Rot
+
+Behoben, in der Gegenprüfung nachgebessert.
+
+**Ursache:** Die Kanzlei erfasst zum Bescheid einen Betrag mit Vorzeichen (payAmount, negativ =
+Erstattung). Die Portalseite las Erstattung aus refundAmount, das nirgends geschrieben wird, und
+zeigte payAmount immer als Nachzahlung.
+
+**Änderung:** Das Portal leitet Erstattung und Nachzahlung aus dem Vorzeichen von payAmount ab und
+zeigt die Erstattung als positiven Betrag in Grün. refundAmount zählt nur noch als Rückfall für
+Altdaten. Beträge von 0,00 und fehlende Angaben sind farblich neutral, auch bei der Erklärung und
+beim Saldo. Dieselbe Farbregel gilt jetzt für den Saldo in der Erklärungsübersicht der Kanzlei, die
+„—“ und 0,00 € grün zeigte (gemeinsame Funktion saldoFarbe).
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/notices/filings/__tests__/freigabe-db.test.ts`:
+  fünf Fälle: Betrag -500,00, 500,00, 0,00, leer und Altwert 250 in refundAmount, je Betrag und
+  Farbe auf der Portalseite gegen PostgreSQL. Vorher rot: 5 failed, 9 passed (Gegenprobe mit dem
+  Stand vor dem Paket); nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/notices/filings/__tests__/filings-section.test.tsx`:
+  Saldo der Erklärung: Farbe bei Erstattung, Nachzahlung, 0,00 und ohne Angabe. Vorher rot: 2
+  failed, 19 passed; nachher grün.
+
+Regeln: `DOC-PORTAL-SHARING-001`, `TAX-NOTICE-APPEAL-001`.
+
+### Z91: Meldung zu überfälligen Rechnungen nennt den Betrag mit Dezimalpunkt
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Der Überfälligkeits-Job setzte den Decimal-Betrag mit toFixed in die Meldung ein; der
+Test schrieb „119.00 €“ fest.
+
+**Änderung:** Die Meldung nennt den Bruttobetrag über den de-DE-Währungsformatierer, etwa „1.234,50
+€“. Die Testerwartung ist umgestellt.
+
+**Nachweis:**
+
+- `apps/worker/src/jobs/__tests__/invoice-overdue-check.test.ts`: Text der Meldung mit
+  Tausenderpunkt, Cent und vollem Euro. Vorher rot: 5 failed, 33 passed (Gegenprobe zusammen mit
+  reminders-daily); nachher grün.
+
+Regeln: `INV-DUE-OVERDUE-001`.
+
+### Z92: Weitere Zahlen mit Dezimalpunkt in Ansichten und PDF
+
+Behoben, in der Gegenprüfung nachgebessert.
+
+**Ursache:** Dieselbe Ursache in weiteren Ansichten: toFixed, String(Decimal) oder Rohwerte statt
+der gemeinsamen Formatierer.
+
+**Änderung:** Deutsche Schreibweise für GwG-Anteile (Formular, Kurzangabe, Einreichungsübersicht),
+Auswertungen (Stunden, Tage mit Einzahl), B2B-Anteil im Tax-CMS-Profil, Kontrastwert im Branding
+sowie Beträge und Zahlen in den PDF der Mandantenassistenz und der Lohnerfassung. Die GwG-Kurzangabe
+rundete auf ganze Prozent, 24,9 und 25,1 sahen gleich aus; sie steht jetzt ungerundet. Die
+Bruttovergütung im Personalfragebogen steht als Währungsbetrag „4.200,50 €“; nach der ersten
+Umsetzung stand dort „4.200,5“, und der Test schrieb das fest.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/page-render.test.tsx`: Kurzangabe
+  bei 24,9, 25,1 und 33,33 Prozent. Vorher rot: 3 failed, erwartet „WB 24,9 %“; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/ui-state.test.ts`: Anteil in der
+  Rollenansicht nach dem Speichern. Vorher rot: 1 failed, „Anteil: 100 %“ nicht gefunden; nachher
+  grün.
+- `apps/web/src/components/__tests__/gwg-submission-summary.test.tsx`: Anteil in der
+  Einreichungsübersicht. Vorher rot: 2 failed, erwartet „33,33 %“; nachher grün.
+- `apps/web/src/app/staff/(protected)/reports/__tests__/billing-access.test.ts`: Stunden und Tage
+  der Auswertung. Vorher rot: 4 failed, „1.5 h“ und „1.0 Tage“; nachher grün.
+- `apps/web/src/components/tcms/programm/__tests__/programm.test.tsx`: B2B-Anteil. Vorher rot: 1
+  failed, „37.5 %“; nachher grün.
+- `apps/web/src/app/staff/(protected)/admin/settings/__tests__/branding-a11y.test.tsx`:
+  Kontrastangabe. Vorher rot: 1 failed, erwartet „5,17:1“; nachher grün.
+- `apps/web/src/server/client-assistance/__tests__/snapshot.test.ts`: Beträge in der Ausgabe,
+  Unlesbares bleibt im Wortlaut. Vorher rot: 3 failed, erwartet „1.234,50 €“; nachher grün.
+- `apps/web/src/server/payroll/__tests__/pdf.test.ts`: Wochenstunden im PDF. Vorher rot: 1 failed,
+  erwartet „Wochenstunden 38,5“; nachher grün.
+- `apps/web/src/server/payroll/__tests__/pdf.test.ts`: Bruttovergütung als Betrag mit zwei
+  Nachkommastellen. Vorher rot: 1 failed, 3 passed („4.200,5“ statt „4.200,50 €“); nachher grün.
+
+Regeln: `GWG-BENEFICIAL-OWNERS-001`, `GWG-REVERIFICATION-VALIDITY-001`, `CLIENT-ASSISTANCE-001`,
+`PAYROLL-INTAKE-001`.
+
+**Rest:** Außerhalb von Web, Worker, Mail und PDF geben zwei Betriebsbefehle Größen mit Dezimalpunkt
+aus (restore.ts, evidence verify.ts); die Prozentangabe in packages/tcms-domain/src/profil-regeln.ts
+ist vendort. Siehe Hinweise.
+
+### Z93: Gebührenrechner sperrt wegen ausgeblendeter Angaben
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Beim Wechsel des Gebührentatbestands blieben Angaben der früheren Art im Zustand,
+obwohl ihre Felder ausgeblendet waren: Anzahl, Ausgangswert, Auslagenbetrag, Anrechnungsziel.
+
+**Änderung:** Der Wechsel auf Zeitgebühr oder manuellen Fremdbetrag setzt die Anzahl auf 1.
+Ausgeblendete Werte der früheren Art werden nicht mehr gesendet, eine Anrechnung auf eine nicht mehr
+vorhandene Beratungsposition entfällt. Der Rechenweg steht mit Dezimalkomma im Formular.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/stbvv/__tests__/calculator-form.test.tsx`: sechs neue Fälle:
+  Wechsel auf Zeit- und Fremdbetrag, geleerter Ausgangswert, frühere Auslagenart, entfallene
+  Beratung, Rechenweg. Vorher rot: 6 failed, 9 passed (eigene Gegenprobe, gleiches Ergebnis);
+  nachher grün.
+
+Regeln: `STBVV-CALCULATION-001`.
+
+### Z94: Gebührenrechner rundet halbe Cent ab
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Rechnerisch halbe Cent liegen als Gleitkommazahl oft knapp unter der Hälfte. Math.round
+rundete sie ab; ein absoluter Number.EPSILON wirkt ab Werten über 2 nicht.
+
+**Änderung:** roundHalfUp hebt solche Werte mit relativer Korrektur über die Grenze und gilt für
+Wertgebühr, Auslagen und round2. 605,00 × 4,1/20 ergibt 124,03, 10,75 km ergeben 4,52 Euro. Der
+Gegenstandswert steht ohne Rechenrest im Nachweis. Gespeicherte Kalkulationen werden nicht neu
+gerechnet.
+
+**Nachweis:**
+
+- `packages/tax/src/stbvv/calculator.test.ts`: halber Cent bei Wertgebühr und Fahrtkosten, Vergleich
+  aller Wertgebühren mit exakter Ganzzahlrechnung, Gegenstandswert ohne Rechenrest. Vorher rot: 3
+  failed, 12 passed (12402 statt 12403; eigene Gegenprobe, gleiches Ergebnis); nachher grün.
+
+Regeln: `STBVV-CALCULATION-001`, `INV-VAT-TOTALS-001`.
+
+**Festlegung:** Aufrunden ab dem halben Cent ist eine ungeprüfte Produktannahme. Die Regel nennt sie
+so und führt sie als offene fachliche Prüffrage.
+
+**Rest:** Fachliche Bestätigung der Rundungsregel durch einen Berufsträger steht aus.
+
+### Z95: Steuererklärung überschreibt neuere Beträge
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** saveTaxFilingAction aktualisierte die Erklärung ohne Standvergleich und ohne
+Zeilensperre; das Formular behielt den Anfangsstand.
+
+**Änderung:** Das Formular sendet den angezeigten Stand mit. Der Server sperrt die Zeile, vergleicht
+und lehnt einen veralteten Stand mit der üblichen Meldung ab, vor dem Ablegen des PDF und erneut
+beim Speichern. Ein neuer Stand der Seite erreicht auch das Formular.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/notices/filings/__tests__/freigabe-db.test.ts`:
+  drei Fälle gegen PostgreSQL als App-Rolle: älteres Formular mit und ohne PDF abgewiesen; von zwei
+  gleichzeitigen Speicherungen wird genau eine angenommen; eine Freigabe dazwischen gilt nicht als
+  Änderung (Schutzfall, schon vorher grün). Vorher rot: 2 failed, 12 passed (eigene Gegenprobe,
+  gleiches Ergebnis); nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/notices/filings/__tests__/filings-section.test.tsx`:
+  sendet immer den Stand, dessen Angaben das Formular zeigt. Vorher rot: 1 failed, 20
+  passed in der Gegenprobe ohne Stand und Schlüssel (Betrag 100,00 statt 4000,00); nachher grün.
+
+Regeln: `DOC-PORTAL-SHARING-001`, `DOC-UPLOAD-JOURNAL-001`.
+
+### Z96: Übergabeprotokoll druckt Kennungen, Codes und UTC-Zeiten
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Der Stand der Übergabe enthielt nur Kennungen und Codes; Protokoll und Struktur-PDF
+druckten sie samt UTC-Zeitstempel.
+
+**Änderung:** Neue Ablagen halten Namen der Freigebenden und Bezeichnungen fest (Manifest-Fassung
+3); Protokoll und Seite nennen sie mit Berliner Zeit und deutschem Datum. Das Struktur-PDF nennt
+Bezeichnungen und Dezimalkomma (Druckfassung 2). Ablagen der Fassungen 1 und 2 bleiben bytegleich.
+
+**Nachweis:**
+
+- `apps/web/src/server/mandate-expansion/__tests__/pdf.test.ts`: Namen, Bezeichnungen und Berliner
+  Zeit im Protokoll; Text der Fassungen 1 und 2 unverändert. Vorher rot: 4 failed, 13 passed
+  zusammen mit artifacts.test.ts; nachher grün.
+- `apps/web/src/server/mandate-expansion/__tests__/artifacts.test.ts`: Manifest-Fassung 3 bei neuer
+  Ablage, begonnene Ablage behält ihre Fassung. Vorher rot: siehe pdf.test.ts (version 2 statt 3);
+  nachher grün.
+- `apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/mandatsorganisation-db.test.tsx`:
+  Seite, Stand und Protokoll mit Personen, Bezeichnungen und Berliner Daten gegen PostgreSQL. Vorher
+  rot: 3 failed, 4 passed (Gegenprobe mit dem Stand vor dem Paket; der rote Lauf fehlte bisher);
+  nachher grün.
+- `apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/calendar-dates.test.tsx`:
+  Struktur- und Übergabeansichten mit Bezeichnungen und deutschen Daten. Vorher rot: 3 failed, 4
+  passed (Gegenprobe zusammen mit gwg-structure-panel); nachher grün.
+
+Regeln: `CLIENT-OFFBOARDING-001`, `MANDATE-STRUCTURE-001`.
+
+### Z97: Interne Codes und ISO-Daten in Ansichten und Meldungen
+
+Behoben, in der Gegenprüfung nachgebessert.
+
+**Ursache:** Dieselbe Ursache in weiteren Ansichten: Status, Arten und Personen gingen als Code oder
+UUID, Daten als ISO-Text oder UTC-Zeitstempel in Text und Meldungen. Tests schrieben das zum Teil
+fest.
+
+**Änderung:** Bezeichnungen und Namen statt Codes in Sanktionsabgleich, Gebührenkalkulation,
+globaler Suche, Sicherungskarte der Administration, Bescheidzeile, GwG-Einladung beim Onboarding,
+Bescheid-Erinnerung des Workers und in den Ablehnungen unzulässiger Statuswechsel bei Bescheid,
+Rechnung und Betroffenenanfrage. Ausgeschiedene ohne Datensatz heißen „unbekannte Person“. Dazu
+gekommen: Vollmachtsstatus in der VDB-Vorbereitung, Mandantenart und Hinweise der
+DSGVO-Anonymisierung, Rechnungsmodus und Einzelrechte in Gebührenrechner und Übergabe,
+Workflow-Auswertung, Rückfalltext der n8n-Übergabe. Datumsangaben stehen in deutscher Schreibweise
+statt als ISO-Datum in den Hinweisen zu Urlaub, Abwesenheit, Bescheidfristen und Wiedervorlagen,
+beim Vertragszeitraum in den Einwilligungsoptionen und beim Zeitraum einer Quantenlos-Ziehung. Die
+Meldung zum Bruch der Audit-Kette und der TSA-Test nennen Kanzleizeit statt UTC. Erinnerungen mit
+der früheren Datumsschreibweise erkennt der Worker weiter, sonst käme in derselben Stufe eine
+zweite.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/screening/__tests__/page.test.tsx`: Name,
+  „System“ und Ergebnis in Leseform. Vorher rot: 1 failed (neue Datei); nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/stbvv/__tests__/page.test.tsx`: nennt die
+  bearbeitende Person mit Namen. Vorher rot: 1 failed; nachher grün.
+- `apps/web/src/app/api/staff/search/__tests__/route.test.ts`: Untertitel der Treffer mit
+  Bezeichnungen. Vorher rot: 1 failed, 4 passed; nachher grün.
+- `apps/web/src/app/staff/(protected)/admin/__tests__/admin-status-cards.test.tsx`: fehlgeschlagene
+  Sicherung. Vorher rot: 1 failed; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/notices/__tests__/notice-row-vm.test.ts`:
+  Benachrichtigung, Einwilligung, Voraussetzungen, Postantrag. Vorher rot: 1 failed; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/notices/__tests__/notice-transition.test.ts`:
+  „Bestandskräftig“ → „Neu“ ist nicht zulässig. Vorher rot: 1 failed; nachher grün.
+- `apps/web/src/server/invoicing/__tests__/invoice-actions.test.ts`: unzulässige Wechsel mit
+  Bezeichnungen. Vorher rot: 2 failed; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/onboarding/__tests__/onboarding-page.test.tsx`:
+  begonnene und abgelaufene Einladung. Vorher rot: 2 failed; nachher grün.
+- `apps/web/src/server/dsgvo/__tests__/workflow.test.ts`: unzulässiger Wechsel mit Bezeichnungen.
+  Vorher rot: 1 failed, 8 passed; nachher grün.
+- `apps/worker/src/jobs/__tests__/reminders-daily.test.ts`: Erinnerung nennt „GewSt-Messbescheid“.
+  Vorher rot: 1 failed, 21 passed; nachher grün.
+- `apps/web/src/app/staff/(protected)/admin/dsgvo-retention/__tests__/page.test.tsx`: Mandantenart
+  mit Bezeichnung (neue Datei). Vorher rot: Teil des Laufs mit 6 failed, 76 passed; nachher grün.
+- `apps/web/src/app/staff/(protected)/admin/dsgvo-retention/__tests__/poa-signer-actions.test.ts`:
+  Ablehnung ohne Codes. Vorher rot: Teil des Laufs mit 6 failed, 76 passed; nachher grün.
+- `apps/web/src/app/staff/(protected)/admin/dsgvo-retention/__tests__/tax-data-actions.test.ts`:
+  Ablehnung ohne Codes. Vorher rot: Teil des Laufs mit 6 failed, 76 passed; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/stbvv/__tests__/page.test.tsx`: Rechnungsmodus
+  und Einzelrecht mit Bezeichnung. Vorher rot: Teil des Laufs mit 6 failed, 76 passed; nachher grün.
+- `apps/web/src/app/staff/(protected)/stbvv/__tests__/actions.test.ts`: Ablehnung nennt „In-App“.
+  Vorher rot: Teil des Laufs mit 6 failed, 76 passed; nachher grün.
+- `apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/calendar-dates.test.tsx`:
+  Vollmachtsstatus und Einzelrecht mit ihren Bezeichnungen. Vorher rot: Teil des Laufs mit 6
+  failed, 76 passed; nachher grün.
+- `apps/web/src/app/staff/(protected)/absences/__tests__/abwesenheiten-db.test.tsx`: Zeitraum und
+  Werktage im Hinweis zu Urlaubsantrag und gemeldeter Abwesenheit, offenes Ende. Vorher rot: 11
+  failed, 13 passed; nachher grün.
+- `apps/web/src/server/privacy/__tests__/consent-policy-ui.test.ts`: Vertragszeitraum eines
+  Dienstleisters mit beiden, einem und keinem Datum. Vorher rot: 3 failed, 12 passed; nachher grün.
+- `apps/web/src/app/staff/(protected)/admin/quantenlos/__tests__/quantenlos-ziehungen.test.tsx`:
+  Zeitraum einer Ziehung (neue Datei). Vorher rot: 1 failed; nachher grün.
+- `apps/web/src/app/staff/(protected)/admin/settings/__tests__/infra-actions-tsa.test.ts`: Zeitpunkt
+  des TSA-Tests in Kanzleizeit. Vorher rot: 1 failed, 1 passed; nachher grün.
+- `apps/worker/src/jobs/__tests__/reminders-daily.test.ts`: Datum in Wiedervorlage und
+  Bescheid-Erinnerung. Vorher rot: 1 failed (Lauf zusammen mit audit-verify-check: 2 failed, 39
+  passed); nachher grün.
+- `apps/worker/src/jobs/__tests__/reminders-daily-app-role-db.test.ts`: Frist in deutscher
+  Schreibweise; eine Erinnerung mit früherer Schreibweise verhindert eine zweite in derselben Stufe.
+  Vorher rot: 1 failed, 8 passed; der zweite Fall ohne die Erkennung ebenfalls 1 failed, 8 passed;
+  nachher grün.
+- `apps/worker/src/jobs/__tests__/audit-verify-check.test.ts`: erster Bruch mit Audit-ID und
+  Kanzleizeit, Zeitpunkt nach Mitternacht Berliner Zeit. Vorher rot: 1 failed; nachher grün.
+- `apps/web/src/server/workflows/__tests__/schritt-ausfuehrung-db.test.ts`: Rückfalltext bei
+  gescheiterter n8n-Übergabe ohne Fehlertext. Vorher rot: 1 failed, 28 passed; nachher grün.
+
+Regeln: `GWG-SCREENING-001`, `ACCESS-SEARCH-SCOPE-001`, `STBVV-CALCULATION-001`,
+`TAX-NOTICE-APPEAL-001`, `DSGVO-REQUEST-EVIDENCE-001`, `GWG-SELF-ONBOARDING-001`,
+`VDB-PREPARATION-001`, `DSGVO-MANDATE-ANONYMIZATION-001`, `POA-SIGNER-RETENTION-001`,
+`CLIENT-OFFBOARDING-001`, `ABSENCE-CALENDAR-001`, `DSGVO-CONSENT-SNAPSHOT-001`,
+`TCMS-SAMPLE-PROOF-001`, `AUDIT-VERIFY-ALERT-001`, `AUDIT-HASH-CHAIN-001`, `WORKFLOW-LIFECYCLE-001`.
+
+**Rest:** Drei Dateien anderer Pakete sind offen, siehe sf6-zusatz-rest. CSV-Exporte (Mandantenart,
+Rechnungsstatus, Anforderungsstatus) geben weiter Codes aus, siehe Hinweise.
+
+### Z98: Interne Codes in Posteingang, Rückfragen und Einwilligungsstand
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Dieselbe Ursache wie sf6-zusatz an drei Dateien, die zum Paket schlusslisten gehören
+und gerade von dessen Gegenprüfung bearbeitet werden.
+
+**Änderung:** Nichts geändert, weil dieses Paket fremde Dateien nicht anfassen darf.
+
+**Gegenprüfung:** Posteingang, Rückfragen zu Bescheiden und der Einwilligungsstand des Mandanten
+nennen Status, Steuerart, Größen und Daten in Leseform. Der Titel einer Rückfrage wird beim Anlegen
+gespeichert; bereits gespeicherte Rückfragen behalten ihren Titel, und keine Stelle vergleicht ihn.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/mailbox/__tests__/page.test.tsx`: nennt Status und Größe
+  mit Bezeichnung und Einheit. Vorher rot (Gegenprobe des Prüfers: 2 failed); nachher grün.
+- `apps/web/src/app/staff/(protected)/interactions/__tests__/bescheid-rueckfrage-db.test.ts`: Titel
+  der Rückfrage „Einkommensteuer 2025“. Vorher rot (Gegenprobe des Prüfers: 5 failed in den
+  DB-Suiten); nachher grün.
+- `apps/web/src/server/privacy/__tests__/consent-policy-ui.test.ts`: nennt im Einwilligungsstand
+  den Vertragszeitraum mit deutschem Datum. Vorher rot (Gegenprobe des Prüfers); nachher grün.
+
+Regeln: `TAX-NOTICE-DECISION-001`, `MAIL-INBOX-001`, `DSGVO-CONSENT-SNAPSHOT-001`.
+
+### Z99: Strukturseite nennt eine offene Ablage mit internem Code
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Die Strukturseite gab den Status einer nicht abgeschlossenen PDF-Ablage unverändert
+aus.
+
+**Änderung:** Statt `RESERVED` oder `PENDING` steht „Ablage noch unvollständig“ wie bei der
+Mandatsübergabe.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/mandatsorganisation-db.test.tsx`:
+  nennt eine Ablage im Stand RESERVED unvollständig. Vorher rot: expected 'Version 1 ·
+  mandate-artifact/1 · RESE…' to contain 'Ablage noch unvollständig'; nachher grün.
+- `apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/mandatsorganisation-db.test.tsx`:
+  nennt eine Ablage im Stand PENDING unvollständig. Vorher rot: expected 'Version 1 ·
+  mandate-artifact/1 · PEND…' to contain 'Ablage noch unvollständig'; nachher grün.
+
+Regeln: `MANDATE-STRUCTURE-001`.
+
+### Z100: Nach einem Teilerfolg sendet die Wiederholung keine Anlagen
+
+Behoben, in der Gegenprüfung nachgebessert.
+
+**Ursache:** `clearOneTimeInputs` leerte nach jedem ok-Ergebnis die Dateifelder. Bei einem
+Teilerfolg (Warnung) blieben die Dateinamen in der Anzeige stehen, das Feld war aber leer; die
+Wiederholung sendete keine Anlagen.
+
+**Änderung:** `useActionForm`/`ActionForm` kennen `keepFiles`: Bei einem Teilerfolg behält das
+Dateifeld seine Auswahl, Kennwörter werden weiter geleert. Die TCMS-Formulare setzen es bei einer
+Warnung. Der Anlagen-Upload im Portal und das Meldeformular senden beim zweiten Versuch genau die
+angezeigten Dateien. Beim Speichern eines Kontrollentwurfs (Portal und Kanzlei) entstehen nur noch
+die Felder neu: Gewählte Dateien, ihr Hinweis und im Portal der Fokus auf dem Knopf bleiben stehen.
+Die Attrappe für Dateifelder leert die Auswahl jetzt auch bei `form.reset()` wie der Browser.
+
+**Nachweis:**
+
+- `apps/web/src/components/tcms/portal/__tests__/anlagen-upload.test.tsx`: Teilerfolg: Hinweis,
+  zweites Absenden sendet die angezeigten Dateien. Vorher rot: expected [] to deeply equal [
+  'a.csv', 'b.csv' ]; nachher grün.
+- `apps/web/src/components/tcms/__tests__/meldung-schluessel.test.tsx`: offener Ausgang: die
+  Wiederholung sendet Schlüssel und angezeigte Anlagen erneut. Vorher rot: expected [] to
+  deeply equal [ 'vertrag.pdf', 'umsatz.csv' ]; nachher grün.
+- `apps/web/src/components/__tests__/action-form-behaviour.test.tsx`: leert nach Erfolg Dateien
+  und Kennwörter, mit `keepFiles` nur die Kennwörter. Vorher rot: expected [] to deeply equal
+  [ 'a.csv' ] (Gegenprobe ohne die Auswertung von `keepFiles`); nachher grün.
+- `apps/web/src/app/portal/(protected)/tcms/__tests__/portal-seiten.test.tsx`: Entwurf speichern
+  lässt begonnene Anlagen samt Hinweis und den Fokus stehen. Vorher rot: expected <body> to
+  be <button type="submit"> (Fokus und Dateifeld weg); nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/tcms/durchfuehrungen/__tests__/seiten.test.tsx`:
+  neuer Stand der Angaben: Felder folgen, das Nachweisformular behält Datei und Meldung.
+  Vorher rot: Dateifeld wurde durch ein leeres ersetzt; nachher grün.
+
+Regeln: `TCMS-NACHWEIS-001`, `TCMS-DIENST-001`.
+
+### Z101: Einwilligungskatalog überschreibt eine fremde Änderung
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Der Katalogeditor hielt die Optionen in useState, nahm `expectedRevision` aber direkt
+aus den Props. Nach einem Neuaufbau der Seite sendete er alte Eingaben mit dem neuen Stand und
+überschrieb eine fremde Änderung ohne Meldung.
+
+**Änderung:** Der Editor sendet über `FormRevision` den Stand, aus dem seine Eingaben stammen. Die
+Action gibt den gespeicherten Stand zurück, damit mehrere eigene Speicherungen nacheinander
+gelingen. Eine ältere Ansicht wird abgewiesen.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/admin/privacy/__tests__/consent-options-db.test.tsx`:
+  überschreibt nach einem Neuaufbau der Seite keine Änderung einer anderen Person. Vorher
+  rot: kein Konflikt gemeldet, fremder Katalog überschrieben; nachher grün.
+- `apps/web/src/app/staff/(protected)/admin/privacy/__tests__/consent-options-db.test.tsx`:
+  speichert mehrmals nacheinander, auch bevor die Seite neu geladen ist. Vorher rot:
+  expected { active: true }, received undefined; nachher grün.
+
+Regeln: `DSGVO-CONSENT-SNAPSHOT-001`.
+
+### Z102: Weitere Formulare senden alte Eingaben mit neuem Stand
+
+Behoben, in der Gegenprüfung nachgebessert.
+
+**Ursache:** Dieselbe Ursache wie Z101: Weitere Formulare behielten offene Eingaben beim Neuaufbau
+und sendeten dazu den neuen Stand aus den Props (Lohnvorgang in Kanzlei, Portal und
+Arbeitnehmerlink, Jahreszuordnung der Abhängigkeiten, Ansprechpartner im Onboarding,
+Tax-CMS-Profil). Übersehen war „Externe Prüfung dokumentieren“ (Sofortmeldung) im Lohnvorgang.
+
+**Änderung:** `FormRevision` hebt den Stand nur noch, wenn die Felder ihn zeigen oder sich dieselben
+Angaben nicht geändert haben (`savedInput`, `name`). Die genannten Formulare nutzen es; die
+Lohn-Actions geben den gespeicherten Stand zurück. „Profil ändern“ friert den gelesenen Stand ein
+und weist auf eine zwischenzeitliche Änderung hin. Der Nachweis zur Sofortmeldung nutzt dieselbe
+Bindung: Hat inzwischen jemand anderes einen Nachweis festgehalten, wird die offene Eingabe
+abgewiesen statt ihn zu ersetzen. Die Regel PAYROLL-INTAKE-001 beschreibt die mitgesendete Revision.
+
+**Nachweis:**
+
+- `apps/web/src/components/__tests__/form-revision.test.tsx`: folgt trotz offener Eingaben,
+  wenn sich nur andere Teile des Datensatzes geändert haben. Vorher rot: expected [ '1',
+  'eigene' ] to deeply equal [ '2', 'eigene' ]; nachher grün.
+- `apps/web/src/components/__tests__/form-revision.test.tsx`: kennt nach dem eigenen Speichern
+  die gespeicherten Angaben erst mit dem Refresh. Vorher rot: expected [ '2', 'weitere' ] to
+  deeply equal [ '3', 'weitere' ]; nachher grün.
+- `apps/web/src/app/payroll/employee/__tests__/page-switch.test.tsx`: überschreibt mit offenen
+  Eingaben keine Angaben aus einem anderen Fenster. Vorher rot: expected { resumeId: '',
+  …(22) } to match object { revision: '3', firstName: 'Anna M.' }; nachher grün.
+- `apps/web/src/app/portal/(protected)/payroll/__tests__/page-forms.test.tsx`: hebt den Stand
+  bei offenen Eingaben nur ohne fremde Änderung derselben Angaben. Vorher rot: expected {
+  resumeId: '', …(13) } to match object { revision: '1', …(1) }; nachher grün.
+- `apps/web/src/app/staff/(protected)/payroll/__tests__/page-switch.test.tsx`: überschreibt mit
+  offenen Eingaben keine fremde Änderung derselben Angaben. Vorher rot: expected [ '3',
+  'Buchhaltung' ] to deeply equal [ '2', 'Buchhaltung' ]; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/tcms/profil/__tests__/seite.test.tsx`: „Profil
+  ändern“ behält beim Neuaufbau den Stand, auf dem die Eingaben beruhen. Vorher rot:
+  expected { …(4) } to deeply equal { …(4) }; nachher grün.
+- `apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/dependencies-year.test.tsx`:
+  überschreibt mit einer offenen Eingabe kein inzwischen bestätigtes Jahr. Vorher rot:
+  expected '2025' to be '2024'; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/onboarding/__tests__/onboarding-page.test.tsx`: hebt
+  den Stand der Vorbelegung bei offenen Eingaben nicht an. Vorher rot: expected { …(7) } to
+  match object { …(3) }; nachher grün.
+- `apps/web/src/app/staff/(protected)/payroll/__tests__/page-switch.test.tsx`: ersetzt keinen
+  Nachweis zur Sofortmeldung, den inzwischen jemand anderes festgehalten hat. Vorher rot:
+  expected { resumeId: '', …(4) } to match object { revision: '2' } (gesendet wurde '3'); nachher
+  grün.
+- `apps/web/src/server/payroll/__tests__/payroll-flow-db.test.tsx`: ersetzt einen Nachweis zur
+  Sofortmeldung nicht aus einer älteren Ansicht. Vorher nicht einzeln rot gesehen; neu ist die
+  zurückgegebene Revision, die Ablehnung einer alten Revision bestand schon; nachher grün.
+
+Regeln: `PAYROLL-INTAKE-001`, `WORKFLOW-DEPENDENCY-001`, `TCMS-DIENST-001`.
+
+**Festlegung:** Die Prüfentscheidung im Lohnvorgang („Kanzleiprüfung und Rückgabe“) sendet weiter
+den angezeigten Stand: Sie gilt dem, was die Seite gerade zeigt, und würde sonst nach eigenen
+Änderungen auf derselben Seite abgewiesen. `FormVersion` im DSGVO-Antrag bleibt eigenständig, weil
+es den Stand am Zurücksetzen des Formulars erkennt.
+
+### Z103: Meldung zur Mandatsübergabe verschwindet sofort
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Die Meldung stand im Formular, das die Seite mit dem gespeicherten Stand im `key` neu
+aufbaut. Sie verschwand, bevor sie jemand lesen konnte; mit dem Absendeknopf fiel auch der
+Tastaturfokus auf die Seite zurück.
+
+**Änderung:** `ActionForm` mit `successMessage` zeigt seine Meldung über eine umgebende
+`SavedMessageScope`, die Vorbereitung der Mandatsübergabe steht darin. Die gemeinsame Statuszeile
+`SavedMessageLine` übernimmt den Fokus, wenn der Absendeknopf verschwunden ist.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/erfolgsmeldung-db.test.tsx`:
+  Mandatsübergabe: nach der ersten Vorbereitung. Vorher rot: expected null to be truthy
+  (Meldung fehlt nach dem Neuaufbau); nachher grün.
+- `apps/web/src/components/__tests__/saved-message.test.tsx`: Rechtsträger-Angaben und
+  Mandantenhilfe: Fokus auf der Meldung. Vorher rot: expected <body> to be <div role="status">;
+  nachher grün.
+
+Regeln: `CLIENT-OFFBOARDING-001`.
+
+### Z104: Meldung zu VDB, GwG-Struktur und Tax-CMS verschwindet sofort
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Die Meldung stand im Formular, das die Seite mit dem gespeicherten Stand im `key` neu
+aufbaut. Sie verschwand, bevor sie jemand lesen konnte; mit dem Absendeknopf fiel auch der
+Tastaturfokus auf die Seite zurück.
+
+**Änderung:** VDB-Nachweis, GwG-Strukturbindung und Einrichtungsassistent des Tax-CMS zeigen die
+Meldung über `SavedMessageScope`; ein folgender Fehler oder ein anderer Schritt nimmt sie weg.
+Struktureditor, Rechtsträger-Angaben, Steuerdaten und Mandantenhilfe nutzen dieselbe Statuszeile
+samt Fokusübernahme.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/erfolgsmeldung-db.test.tsx`: VDB:
+  nach dem Protokollieren eines Nachweises. Vorher rot: expected null to be truthy; nachher
+  grün.
+- `apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/erfolgsmeldung-db.test.tsx`:
+  GwG-Prüfung: nach dem Binden einer Strukturversion. Vorher rot: expected null to be truthy;
+  nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/tcms/einrichtung/__tests__/seite.test.tsx`:
+  bleibt nach dem Neuaufbau stehen, übernimmt den Fokus und weicht einem Fehler. Vorher
+  rot: Unable to find an element with the text: Entwurf gespeichert.; nachher grün.
+
+Regeln: `VDB-PREPARATION-001`, `MANDATE-STRUCTURE-001`, `GWG-BENEFICIAL-OWNERS-001`.
+
+**Festlegung:** „Verbindung entfernen“ bei den Abhängigkeiten zeigt keine bleibende Meldung: Die
+Zeile selbst verschwindet, die Änderung ist sichtbar.
+
+### Z105: Kein Test gegen verschwindende Erfolgsmeldungen
+
+Behoben, in der Gegenprüfung nachgebessert.
+
+**Ursache:** Kein Test verhinderte neue Formulare, deren Erfolgsmeldung beim Neuaufbau verloren
+geht.
+
+**Änderung:** Neuer Strukturtest ohne Ausnahmenliste: Ein `ActionForm` mit `successMessage`, dessen
+`key` oder der eines umgebenden Elements mehr als Kennungen enthält, muss in `SavedMessageScope`
+stehen. Er meldet jetzt auch eine Hülle, die selbst mit dem Stand neu entsteht (eigener `key` oder
+umgebendes Element), und behandelt Fassungskennungen wie `versionId` als Stand.
+
+**Nachweis:**
+
+- `apps/web/src/__tests__/erfolgsmeldung-stand.test.ts`: jede Erfolgsmeldung übersteht den
+  Neuaufbau ihres Formulars. Vorher rot: gegen die Quellen des geprüften Stands vier Funde
+  (Mandatsübergabe zweimal, VDB, GwG-Struktur); nachher grün.
+- `apps/web/src/__tests__/erfolgsmeldung-stand.test.ts`: erkennt eine Hülle, die selbst mit
+  dem Stand neu entsteht. Vorher rot: expected [ false ] to deeply equal [ true ]; nachher grün.
+- `apps/web/src/__tests__/erfolgsmeldung-stand.test.ts`: erkennt den Stand am Formular und an
+  umgebenden Elementen (Fall `versionId`). Vorher rot: expected [ false ] to deeply equal [ true
+  ]; nachher grün.
+
+**Festlegung:** Formularbausteine mit eigenem `useSavedMessage` erfasst der Strukturtest nicht; sie
+sind durch die Tests ihrer Seiten belegt.
+
+### Z106: „Plan gespeichert.“ der Signal-Suche verschwindet
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Gleiche Ursache wie Z103: Der Zeitplan der Signal-Suche baut sich mit dem neuen Plan neu
+auf, „Plan gespeichert.“ verschwand.
+
+**Änderung:** Die Bestätigung des Zeitplans bleibt nach dem Neuladen des Status stehen und weicht
+beim nächsten Speichern.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/admin/settings/integrations/__tests__/signal-embedding-card-structure.test.tsx`:
+  zeigt die Bestätigung des Plans auch nach dem Neuladen des Status. Vorher rot: Unable
+  to find an element with the text: Plan gespeichert.; nachher grün.
+
+### Z107: Hinweis auf offene Portal-Sitzungen verschwindet beim Mandatsabschluss
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Der Abschluss des Mandats nimmt die Vorbereitung und damit das Formular von der Seite.
+Auch die Meldung über nicht bestätigte Token-Widerrufe verschwand, obwohl CLIENT-OFFBOARDING-001 sie
+ausdrücklich verlangt.
+
+**Änderung:** Der Abschluss ist eine eigene Komponente, die ohne Vorbereitung eingehängt bleibt. Sie
+zeigt danach „Mandat beendet, Portal gesperrt.“ oder „Das Mandat ist beendet.“ mit den unbestätigten
+Widerrufen. Die Bestätigung gilt weiter nur für den gespeicherten Prüfstand.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/erfolgsmeldung-db.test.tsx`:
+  Mandatsabschluss: nennt einen nicht bestätigten Token-Widerruf auch nach dem Neuaufbau.
+  Vorher rot: Unable to find an accessible element with the role "alert"; nachher grün.
+
+Regeln: `CLIENT-OFFBOARDING-001`.
+
+**Festlegung:** Stichprobe der übrigen Sitzungswiderrufe (Ansprechpartner, berufliches Profil,
+GwG-Ablehnung, DSGVO-Anonymisierung): Sie widerrufen vor der Änderung und brechen bei einem Fehler
+ab, ein Teilerfolg entsteht dort nicht.
+
+### Z108: Rollenbereich lässt sich nach anderer Änderung nicht speichern
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Das Rollenformular las Angaben und Revision nur einmal in useState. Nach dem Speichern
+der allgemeinen Angaben sendeten „Rollendaten speichern“ und „Nicht mehr wirtschaftlich berechtigt“
+die alte Revision.
+
+**Änderung:** Der offene Rollenbereich übernimmt einen neuen Stand der Seite; ein schon eingegebener
+Anteil bleibt stehen. Wurde der Anteil inzwischen anderswo geändert, behält die Eingabe ihre alte
+Revision und wird abgewiesen.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`:
+  speichert den Anteil nach einer Änderung der allgemeinen Angaben. Vorher rot: expected {
+  nationality: 'AT', pct: '50' } to deeply equal { nationality: 'AT', pct: '40' }; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`:
+  entfernt die Person nach einer Änderung der allgemeinen Angaben. Vorher rot: expected {
+  nationality: 'AT', pct: '50' } to be null; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`:
+  überschreibt einen anderswo geänderten Anteil nicht mit der offenen Eingabe. Vorher rot:
+  expected '50' to be '75' (neuer Anteil nicht übernommen; die Abweisung selbst bestand schon);
+  nachher grün.
+
+Regeln: `GWG-BENEFICIAL-OWNERS-001`.
+
+### Z109: „Gespeichert.“ neben einer noch nicht abgelegten Fassung
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Die Formulare zum Ablegen der Struktur- und Übergabeausgaben blieben beim Wechsel der
+Fassung bestehen. „Gespeichert.“ stand dann neben einer neuen Fassung, von der noch nichts abgelegt
+war.
+
+**Änderung:** Die Meldung gilt nur der abgelegten Fassung und verschwindet mit ihr. Der Strukturtest
+kennt die Übergabe als begründete Ausnahme.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/mandatsorganisation-db.test.tsx`:
+  nimmt die Meldung einer Ablage zurück, sobald eine neue Fassung vorliegt. Vorher rot,
+  für jede der beiden Seiten einzeln; nachher grün.
+
+Regeln: `CLIENT-OFFBOARDING-001`, `MANDATE-STRUCTURE-001`.
+
+### Z110: Schaltfläche zum Löschen eines Sicherheitsschlüssels falsch benannt
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Beim Löschen eines Sicherheitsschlüssels nannte die Schaltfläche im Screenreader nicht
+den sichtbaren Text (WCAG 2.5.3). Eine Suche über alle Schaltflächen und Links mit eigenem Namen
+fand keine weitere Stelle.
+
+**Änderung:** Der Name beginnt mit dem sichtbaren Text, auch während des Löschens.
+
+**Nachweis:**
+
+- `apps/e2e/tests/12-accessibility.spec.ts`: Regel label-content-name-mismatch auf den geprüften
+  Seiten; Sicherheitsschlüssel nur per Quelltextsuche. Vorher E-Mail-Vorlagen rot (Fehler aus der
+  Behebung, vor Abschluss behoben); nachher grün (alle neun Fälle, 23. Dezember).
+
+### Z111: Namensänderung einer Vertretung verwirft offene GwG-Eingaben
+
+Behoben, in der Gegenprüfung nachgebessert.
+
+**Ursache:** Rollenbereich und Rechtsträger-Angaben trugen die Revision des ganzen Rechtsträgers im
+`key`. Dazu gehören die Namen aller Vertretungen. Jede Namensänderung baute beide neu auf und
+verwarf offene Eingaben ohne Hinweis. Nach dem Speichern der Rechtsträger-Angaben lud die Seite
+nicht neu; die Rollenbereiche wiesen danach jedes Speichern als „zwischenzeitlich geändert“ ab.
+
+**Änderung:** Beide Formulare übernehmen den neuen Stand der Seite und behalten offene Eingaben. Hat
+jemand anderes die Rechtsträger-Angaben oder die Rollen der Person geändert, gelten dessen Werte.
+Wird ein Speichern abgewiesen, lädt die Seite den aktuellen Stand nach, und die Meldung bleibt
+stehen. „Gespeichert.“ verschwindet, sobald andere Werte gelten. Zwei frühere Fassungen dieser
+Behebung hatten eigene Fehler; die Gegenprüfungen fanden sie.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: behält
+  und speichert den offenen Anteil derselben Person. Vorher rot: expected undefined to be '40';
+  nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: behält
+  und speichert den offenen Anteil einer anderen Person. Vorher rot: expected undefined to be '40';
+  nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: behält
+  und speichert die offene Rollenwahl, ohne neuere Angaben zu überschreiben. Vorher rot:
+  expected undefined to be true; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: behält
+  und speichert offene Rechtsträger-Angaben. Vorher rot: expected 'HRB 1' to be 'HRB 7'; nachher
+  grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: zeigt
+  nach dem Entfernen der wirtschaftlichen Berechtigung die geltenden Rollen. Vorher rot mit
+  der ersten Fassung: Bereich blieb mit alter Auswahl offen; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: zeigt
+  den vor dem Neuladen zurückgesetzten Stand (ohne weitere Änderung). Vorher rot mit der ersten
+  Fassung: expected 'HRB 7' to be 'HRB 1'; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`:
+  überschreibt einen anderswo geänderten Anteil nicht mit der offenen Eingabe. Vorher rot
+  mit der ersten Fassung: fremder Anteil nicht angezeigt; nachher grün.
+
+Regeln: `GWG-BENEFICIAL-OWNERS-001`.
+
+### Z112: GwG: Speichern ohne Änderung nimmt Einreichung und Risikobewertung zurück
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Die Formulare für Personen, Rollen und Rechtsträger meldeten dem Risikoformular bei
+jedem Speichern eine Rücknahme der Bewertung, auch wenn der Server nichts geändert hatte. Das
+Risikoformular erwartete danach den leeren Stand und ließ sich bis zum Neuladen nicht speichern.
+Zusätzlich hielt der Server ältere Strukturtexte mit Windows-Zeilenumbruch (CRLF) für geändert, seit
+Eingaben mit LF ankommen: Speichern ohne Änderung nahm eine laufende Einreichung zurück und löschte
+die Risikobewertung. Dieser zweite Teil ist eine Folge der Zeilenumbruch-Behebung aus dieser
+Änderungsreihe.
+
+**Änderung:** Der Server nennt in der Antwort, ob er die Bewertung zurückgenommen hat; nur dann
+zieht das Risikoformular nach, und nur, wenn eine gespeichert war. Der Vergleich gleicht die
+Zeilenumbrüche älterer Texte an.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: löst
+  mit unverändertem Speichern nichts aus, auch bei älterem Text mit CRLF. Vorher rot:
+  Prüfung danach DRAFT statt IN_REVIEW; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/risk-assessment-form.test.tsx`:
+  meldet keine Rücknahme, wenn noch keine Bewertung gespeichert war. Vorher rot: Hinweis
+  erschien; nachher grün.
+
+Regeln: `GWG-RISK-REVIEW-001`, `GWG-BENEFICIAL-OWNERS-001`.
+
+### Z113: GwG: Rollenwechsel und Prüfungsabschluss behandeln offene Eingaben falsch
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Der Ausweisbezug einer Person nennt ihre Rolle und diente zugleich als Schlüssel ihrer
+Karte. Erhielt oder verlor sie die Vertretung, baute sich die ganze Karte neu auf. „Rollen
+speichern“ schloss außerdem den Bereich samt eingegebenem Anteil. Nach dem Abschluss der Prüfung
+zeigten offene Formulare weiter nie gespeicherte Eingaben. Nach dem Abbrechen sendeten die
+allgemeinen Angaben die frühere Revision.
+
+**Änderung:** Die Karte bleibt beim Rollenwechsel stehen. Ein eingegebener Anteil hält den
+Rollenbereich offen, mit dem Hinweis, dass er noch nicht gespeichert ist. Abgeschlossene Prüfungen
+zeigen nur Gespeichertes. Abbrechen übernimmt den geltenden Stand.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: behält
+  beim Rollenwechsel offene Angaben und den Anteil derselben Person. Vorher rot: Eingaben
+  nach „Rollen speichern“ verschwunden; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: zeigt
+  nach dem Abschluss der Prüfung nur Gespeichertes. Vorher rot: Feld zeigte HRB 7 statt HRB
+  1; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/person-general-conflict.test.ts`:
+  beginnt nach dem Abbrechen mit dem inzwischen geltenden Stand. Vorher rot: expected
+  'revision-alt' to be 'revision-neu'; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/identity-review-state.test.ts`:
+  übernimmt die neue Kennung derselben Person. Vorher rot: Auswahl blieb leer; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/person-cards.test.ts`: behält den
+  Schlüssel über jede Folge von Rollenwechseln. Vorher neu; nachher grün.
+
+Regeln: `GWG-BENEFICIAL-OWNERS-001`, `GWG-PERSON-LINKS-001`.
+
+### Z114: Ältere Texte mit CRLF gelten an drei Stellen als geändert
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Eingaben kommen seit der Zeilenumbruch-Behebung mit LF an, ältere Texte sind mit CRLF
+gespeichert. Drei weitere Vergleiche hielten beides für verschieden: der Hash des
+Datenschutzhinweises im Onboarding, die Sperre gegen eine doppelte Strukturbindung und die Erkennung
+offener Eingaben in Formularen mit Revision.
+
+**Änderung:** Alle drei gleichen die Umbrüche vor dem Vergleich an.
+
+**Nachweis:**
+
+- `packages/db/src/__tests__/privacy-notice.test.ts`: ergibt für ältere Angaben mit CRLF
+  denselben Text wie nach erneutem Speichern. Vorher rot: Texte verschieden; nachher grün.
+- `apps/web/src/server/mandate-expansion/__tests__/service-db.test.ts`: rejects the same version
+  and note again, even if the stored note has CRLF. Vorher rot: zweite Bindung angelegt;
+  nachher grün.
+- `apps/web/src/components/__tests__/form-revision.test.tsx`: hält einen älteren mehrzeiligen
+  Text mit CRLF nicht für eine offene Eingabe. Vorher rot: expected [ '1', 'fremd' ] to
+  deeply equal [ '2', 'fremd' ]; nachher grün.
+
+Regeln: `DSGVO-CONSENT-SNAPSHOT-001`, `MANDATE-STRUCTURE-001`.
+
+### Z115: GwG: Abgeschlossene Prüfung zeigt ungespeicherte Risikobewertung und Ausweisangaben
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Risikoformular und Ausweiskarte sperrten nach dem Abschluss nur die Felder. Angezeigt
+wurden weiter die offenen Eingaben: bei gespeicherter Stufe HIGH etwa LOW samt eigenem Score, an der
+Ausweiskarte eine nie gespeicherte Nummer. Die Neuerfassung behielt bedienbare Knöpfe. Bei den
+übrigen GwG-Formularen war das schon behoben (Z113).
+
+**Änderung:** Beide zeigen nach dem Abschluss allein den gespeicherten Stand, ohne Hinweise auf
+offene Eingaben und ohne Knöpfe.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/risk-assessment-form.test.tsx`:
+  zeigt nach dem Abschluss der Prüfung nur die gespeicherte Bewertung. Vorher rot; nachher
+  grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/ui-state.test.ts`: zeigt nach
+  dem Abschluss der Prüfung nur gespeicherte Ausweisangaben. Vorher rot; nachher grün.
+
+Regeln: `GWG-RISK-REVIEW-001`, `GWG-IDENTIFICATION-EVIDENCE-001`.
+
+### Z116: GwG: Formular bleibt nach einer fremden Rücknahme gesperrt oder meldet weiter Erfolg
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z159.
+
+**Ursache:** Risikoformular und Ausweiskarte erkannten einen neuen Seitenstand daran, dass seine
+Revision noch nicht vorgekommen war. Nahm jemand eine Änderung zurück, galt wieder eine bekannte
+Revision: Das Formular blieb im Konflikt gesperrt oder zeigte „Risikobewertung gespeichert.“ neben
+dem alten Stand, und jedes Speichern wurde bis zum Neuladen abgewiesen.
+
+**Änderung:** Maßgeblich ist jeder neue Stand der Seite, auch wenn er einem früheren gleicht; an der
+Ausweiskarte nur einer, der nach der letzten eigenen Änderung geladen wurde (Z159). Jedes Speichern
+und jede Abweisung lädt die Seite nach. Erfolgsmeldungen stehen nur, solange der eigene gespeicherte
+Stand gilt.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/risk-assessment-form.test.tsx`:
+  löst den Konflikt mit einer zurückgesetzten fremden Bewertung (zwei Fälle). Vorher rot;
+  nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/risk-assessment-form.test.tsx`:
+  zeigt die Rücknahme der eigenen Bewertung statt der Erfolgsmeldung. Vorher rot; nachher
+  grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/risk-assessment-form.test.tsx`:
+  lädt nach einer Abweisung den fremden Stand nach und lässt ihn übernehmen. Vorher rot;
+  nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/identity-document-review-state.test.ts`:
+  zeigt eine fremde Rücknahme, aber keinen vor dem eigenen Speichern geladenen Stand.
+  Vorher rot; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/ui-state.test.ts`: nimmt die
+  Erfolgsmeldung zurück, sobald ein anderer Stand gilt. Vorher rot; nachher grün.
+
+Regeln: `GWG-RISK-REVIEW-001`, `GWG-IDENTIFICATION-EVIDENCE-001`.
+
+### Z117: GwG: Unverändertes Speichern nimmt Einreichung und Ausweisbestätigung zurück
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Risikobewertung und Ausweisangaben schrieben immer, auch bei gleichen Werten. Eine
+laufende Einreichung fiel dadurch auf Entwurf zurück, ein geprüfter Ausweis verlor seine
+Bestätigung. Bei Vertretungen zählte schon ein doppeltes Leerzeichen im gespeicherten Namen als
+Änderung.
+
+**Änderung:** Beide Dienste vergleichen vor dem Schreiben. Gleiche Werte prüfen nur, ob der Stand
+noch gilt, und ändern nichts; die Ausweiskarte sagt das. Leerraum in Vertreternamen zählt nicht als
+Änderung.
+
+**Nachweis:**
+
+- `apps/web/src/server/gwg/__tests__/services-db.test.ts`: unverändertes Speichern nimmt nichts
+  zurück. Vorher rot; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: wertet
+  Leerzeichen in einem gespeicherten Namen nicht als Änderung. Vorher rot: 'Erika Beispiel'
+  statt 'Erika Beispiel'; nachher grün.
+
+Regeln: `GWG-RISK-REVIEW-001`, `GWG-OCR-ASSIST-001`.
+
+**Festlegung:** Unverändertes Speichern von Risikobewertung und Ausweisangaben lässt Einreichung und
+Bestätigung bestehen. Die Regel verlangt die Rücknahme nur bei einer inhaltlichen Änderung; fachlich
+bestätigt ist das nicht.
+
+### Z118: GwG: Rollenwechsel trennt Ausweis, Auswahl und Vorschläge von der Person
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z123, Z124, Z125.
+
+**Ursache:** Erhält eine wirtschaftlich berechtigte Person die Vertretung, wechselt die Kennung,
+unter der die Seite sie führt. Die Ausweiskarte hielt das für eine ungespeicherte Zuordnung und bot
+bei unbestätigtem Ausweis „Als geprüft markieren“ an, das der Server immer abwies. Eine bewusst
+gewählte andere Person sprang in Ausweisformular und Neuerfassung auf die bisherige zurück; der
+Ausweis wäre der falschen Person zugeordnet worden. Vorschläge aus der Ausweishilfe verschwanden.
+
+**Änderung:** Auswahl, offene Angaben und Vorschläge folgen der Person über die gespeicherte
+Verknüpfung, nie über den Namen. Der Ausweis bleibt auf der bisherigen Kennung gespeichert und lässt
+sich dort bestätigen. Ist die gewählte Person nicht mehr erfasst, bleibt die Auswahl leer.
+
+**Nachweis:**
+
+- `apps/web/src/server/gwg/__tests__/services-db.test.ts`: bestätigt den Ausweis einer
+  nachträglichen Doppelrolle. Vorher rot; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/ui-state.test.ts`: meldet eine
+  neue Rolle derselben Person nicht als ungespeicherte Zuordnung. Vorher rot; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/add-id-doc-form.test.tsx`: behält
+  die gewählte Person samt Ausweishilfe, wenn ihre Rollen wechseln. Vorher rot; nachher
+  grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/add-id-doc-form.test.tsx`: hält
+  übernommene Ausweisangaben bei der Person, wenn ihre Rollen wechseln. Vorher rot; nachher
+  grün.
+- `apps/web/src/server/gwg/__tests__/identity-subject.test.ts`: führt die Kennung einer Person
+  nur über ihre gespeicherte Verknüpfung mit. Vorher rot; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/identity-review-state.test.ts`:
+  sechs Fälle zu Rollenwechsel und entfernter Person. Vorher rot; nachher grün.
+
+Regeln: `GWG-REPRESENTATIVE-AUTHORITY-001`, `GWG-IDENTIFICATION-EVIDENCE-001`, `GWG-OCR-ASSIST-001`.
+
+### Z119: GwG: Abweisung im Rollenbereich unsichtbar, zweites Speichern abgewiesen
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z126, Z127.
+
+**Ursache:** Wies der Server das Speichern ab, weil jemand anderes die Rollen geändert hatte,
+schloss sich der Bereich mit dem nachgeladenen Stand wie nach einem Erfolg; die Meldung erschien
+erst beim nächsten Öffnen. Vor dem neuen Seitenstand kannte der Bereich die eben gespeicherten
+Rollen nicht: Ein zweites Speichern scheiterte mit „bereits vorhanden“, und eine fremde Rücknahme
+ließ Haken und „Rollen gespeichert.“ stehen.
+
+**Änderung:** Die Begründung steht auch am geschlossenen Bereich, bis erneut gespeichert oder
+bearbeitet wird. Der Bereich rechnet nach dem Speichern mit den gespeicherten Rollen und übernimmt
+danach jeden Stand der Seite.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: zeigt
+  eine Abweisung auch, wenn sich der Bereich mit dem neuen Stand schließt (drei Knöpfe). Vorher rot;
+  nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`:
+  speichert die Rolle ein zweites Mal, bevor der neue Stand der Seite ankommt. Vorher
+  rot; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: behält
+  eine nach dem Speichern getroffene Wahl, wenn der gespeicherte Stand ankommt. Vorher
+  rot; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: bietet
+  eine eben gespeicherte Doppelrolle nicht noch einmal an. Vorher rot; nachher grün.
+
+Regeln: `GWG-BENEFICIAL-OWNERS-001`, `GWG-REPRESENTATIVE-AUTHORITY-001`.
+
+### Z120: GwG: Erstes Speichern der Angaben einer Vertretung wird immer abgewiesen
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Die Seite bildete die Revision aus den Anzeigewerten, der Server aus den gespeicherten.
+Eine fehlende Angabe war einmal leerer Text, einmal `null`. Bei jeder nur mit Namen erfassten
+Vertretung, also jeder aus der Selbstauskunft, meldete das erste Speichern deshalb einen Konflikt.
+
+**Änderung:** Auch die Seite bildet die Revision aus den gespeicherten Werten.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`:
+  speichert die allgemeinen Angaben einer nur mit Namen erfassten Vertretung sofort.
+  Vorher rot: Konfliktmeldung; nachher grün.
+
+Regeln: `GWG-REPRESENTATIVE-AUTHORITY-001`.
+
+### Z121: GwG: Angaben natürlicher Mandanten erscheinen als „Nicht erfasst“
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z129.
+
+**Ursache:** Die Personenkarte suchte Angaben nur bei Vertretungen und zugeordneten wirtschaftlich
+Berechtigten. Eine natürliche Person als Mandant ist beides nicht; ihre Selbstauskunft liegt vor,
+wurde aber nicht gezeigt. „Bearbeiten“ öffnete ein Formular, dessen Speichern immer an
+„Personenbezug fehlt“ scheiterte.
+
+**Änderung:** Die Karte zeigt die Personen der Selbstauskunft zum Lesen, mit Anteil, PEP-Kennzeichen
+und den aus dem Ausweis übernommenen Feldern. Eine Verknüpfung mit dem Mandanten stellt sie nicht
+her.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/page-render.test.tsx`: zeigt bei
+  natürlichen Mandanten die erfassten Angaben statt einer nicht speicherbaren Maske.
+  Vorher rot; nachher grün.
+
+Regeln: `GWG-IDENTIFICATION-EVIDENCE-001`, `GWG-SELF-ONBOARDING-001`.
+
+**Festlegung:** Die Selbstauskunft steht unverknüpft neben dem Mandantennamen. Ein Namensvergleich
+findet nicht statt.
+
+**Rest:** Ohne Selbstauskunft kann die Kanzlei Geburtsdatum, Geburtsort, Staatsangehörigkeit und
+PEP-Status einer natürlichen Person nicht eintragen, und das Freigabegate verlangt sie nicht. Beides
+steht unter [Widersprüche](widersprueche.md).
+
+### Z122: GwG: Ausweis lässt sich gegen nie angezeigte Personenangaben bestätigen
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z125, Z176, Z180.
+
+**Ursache:** Die Revision eines Ausweissatzes enthält nur Ausweisfelder. Änderte jemand Namen oder
+Geburtsdatum der Person, während „Als geprüft markieren“ auf einer anderen Seite offen stand, galt
+der noch ungeprüfte Ausweis trotzdem als bestätigt. Der Server schrieb dabei den neuen Namen in den
+Satz.
+
+**Änderung:** Das Bestätigen sendet einen Hash der angezeigten Personenangaben mit. Weicht er ab,
+weist der Server ab und die Seite lädt die aktuellen Angaben nach.
+
+**Nachweis:**
+
+- `apps/web/src/server/gwg/__tests__/services-db.test.ts`: bestätigt nicht gegen inzwischen
+  geänderte Personenangaben. Vorher rot; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`:
+  bestätigt ihn erst gegen die aktuellen Angaben der Person. Vorher rot; nachher grün.
+
+Regeln: `GWG-IDENTIFICATION-EVIDENCE-001`.
+
+### Z123: GwG: Ausweis einer Doppelrolle nicht ersetzbar und nach Ende der Vertretung verloren
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z133.
+
+**Ursache:** Eine Doppelrolle hat zwei Kennungen. Ersetzen, Erfassen und „als aktuell festlegen“
+suchten nur unter einer: Lag der Ausweis unter der anderen, hieß es „nicht mehr vorhanden“, oder
+zwei aktive Sätze sperrten die Freigabe ohne Ausweg. Speichern verschob den Ausweis auf die
+Vertretung; endete sie, hatte die weiter wirtschaftlich berechtigte Person keinen Ausweis mehr.
+
+**Änderung:** Ersetzen und Festlegen berücksichtigen beide Kennungen derselben, ausdrücklich
+verknüpften Person. Speichern behält eine Zuordnung, die diese Person schon bezeichnet. Das Ende der
+wirtschaftlichen Berechtigung behandelt Z133.
+
+**Nachweis:**
+
+- `apps/web/src/server/gwg/__tests__/services-db.test.ts`: ein ausdrücklicher Ersatz löst ihn ab
+  (zwei Wege). Vorher rot; nachher grün.
+- `apps/web/src/server/gwg/__tests__/services-db.test.ts`: das Festlegen eines Satzes löst
+  auch den auf der anderen ID ab. Vorher rot; nachher grün.
+- `apps/web/src/server/gwg/__tests__/services-db.test.ts`: bleibt beim Speichern dort und nach
+  dem Ende der Vertretung bestätigt. Vorher rot; nachher grün.
+
+Regeln: `GWG-REPRESENTATIVE-AUTHORITY-001`, `GWG-IDENTIFICATION-EVIDENCE-001`.
+
+### Z124: GwG: Ausweis springt nach dem Entfernen einer Person auf die verbleibende
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** War nur noch eine Person erfasst, wählten Ausweiskarte und Neuerfassung sie von selbst
+aus, auch wenn vorher eine andere gewählt oder gespeichert war. Ein Speichern hätte ihr den fremden
+Ausweis zugeordnet. Kamen eine neue Person und ihr Ausweis gleichzeitig auf die offene Seite, kannte
+die neue Karte die Person noch nicht und wählte die bisherige.
+
+**Änderung:** Ist die gewählte Person nicht mehr erfasst, bleibt die Auswahl leer. Einem nicht
+zugeordneten Ausweis schlägt die Seite nur den Mandanten selbst vor und nennt den gespeicherten
+Namen. Neue Karten sehen den aktuellen Personenstand sofort.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`:
+  schlägt für den Ausweis einer entfernten Person keine andere vor. Vorher rot; nachher
+  grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: zeigt
+  eine anderswo erfasste Person mit ihrem bestätigten Ausweis richtig an. Vorher rot;
+  nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/identity-review-state.test.ts`:
+  springt auf keine andere Person, wenn die gewählte nicht mehr erfasst ist. Vorher rot;
+  nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/add-id-doc-form.test.tsx`: behält
+  die gewählte Person samt Ausweishilfe, wenn ihre Rollen wechseln. Vorher rot; nachher
+  grün.
+
+Regeln: `GWG-IDENTIFICATION-EVIDENCE-001`.
+
+**Festlegung:** Die einzige erfasste Person wird bei nicht zugeordneten Ausweisen nur noch
+vorausgewählt, wenn der Mandant selbst eine natürliche Person ist.
+
+### Z125: GwG: Ausweiskarte zeigt nach Personen- und Rollenänderungen einen falschen Prüfstand
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z155.
+
+**Ursache:** Die Karte merkte sich eigene und fremde Stände an einzelnen Revisionen. Verlor eine
+Person die Vertretung, stand an ihrem bestätigten Ausweis „Prüfung offen“. Nahm jemand die eigene
+Bestätigung sofort zurück, blieb „bestätigt“ stehen. Nach einer eigenen Personenänderung ließ sich
+ein anderswo neu zugeordneter Ausweis bis zum Neuladen nicht mehr speichern, und ein offenes
+Formular konnte eine fremde Ausweisänderung ohne Hinweis überschreiben.
+
+**Änderung:** Die Karte übernimmt jeden Seitenstand, der nach der letzten eigenen Änderung geladen
+wurde (Z159). Nach eigenen Personen- und Dateiänderungen bleiben offene Angaben stehen; der Server
+nennt dafür auch die Revision davor.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/ui-state.test.ts`: erkennt die
+  Bestätigung auch, wenn die Person ihre Vertretung verliert oder neu dazukommt. Vorher
+  rot; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/identity-document-review-state.test.ts`:
+  zeigt eine fremde Rücknahme, aber keinen vor dem eigenen Speichern geladenen Stand.
+  Vorher rot; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/ui-state.test.ts`: sendet nach
+  einem fremden Stand nicht die Revision der eigenen Personenänderung. Vorher nicht
+  gemessen; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/own-identity-sets.test.ts`:
+  verlangen nach einer Personenänderung die Bestätigung, bis die Angaben gespeichert
+  sind. Vorher rot: Baustein fehlt; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/ui-state.test.ts`: behält offene
+  Ausweisangaben über eine eigene Personenänderung hinweg. Vorher rot; nachher grün.
+
+Regeln: `GWG-IDENTIFICATION-EVIDENCE-001`.
+
+### Z126: GwG: Abweisung ohne Nachladen oder ohne sichtbaren Grund
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z134.
+
+**Ursache:** Nur ein Teil der Abweisungen wegen fremder Änderungen trug den Code, auf den die Seite
+nachlädt. Bei entfernter Person oder Rolle, abgelöstem Ausweis und abgeschlossener Prüfung
+scheiterte jeder weitere Versuch gleich. Lud die Seite nach, verschwand mit der Karte auch die
+Begründung.
+
+**Änderung:** Alle diese Abweisungen gelten als Konflikt und laden den aktuellen Stand nach.
+Verschwindet das Formular damit, steht der Grund mit dem Namen der Person über der Seite (Verhalten
+im Einzelnen: Z134).
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: nennt
+  den Grund, wenn die Person inzwischen anderswo entfernt wurde (vier Knöpfe). Vorher rot; nachher
+  grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: folgt
+  der Person, wenn ihre Vertretung inzwischen anderswo endete. Vorher rot; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/conflict-notice.test.tsx`: alle
+  Fälle. Vorher rot: Baustein fehlt; nachher grün.
+- `apps/web/src/server/gwg/__tests__/editable-check.test.ts`: abgeschlossene, fehlende und geänderte
+  Prüfung. Vorher rot; nachher grün.
+
+Regeln: `GWG-BENEFICIAL-OWNERS-001`, `GWG-IDENTIFICATION-EVIDENCE-001`, `GWG-RISK-REVIEW-001`.
+
+### Z127: GwG: Meldungen passen nicht zum angezeigten Stand
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** In einer abgeschlossenen Prüfung blieben die Aufforderung „erneut speichern“ und der
+Hinweis zum PEP-Faktor stehen, obwohl nichts mehr zu bearbeiten ist. „Gespeichert.“ stand auch neben
+einem gerade geänderten, noch nicht gespeicherten Anteil.
+
+**Änderung:** Beides erscheint nur, solange die Prüfung offen und der angezeigte Wert gespeichert
+ist.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`:
+  fordert nach einer Abweisung und dem Abschluss der Prüfung nicht zum Speichern auf.
+  Vorher rot; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`:
+  speichert den Anteil nach einer Änderung der allgemeinen Angaben. Vorher rot; nachher
+  grün.
+
+Regeln: `GWG-RISK-REVIEW-001`, `GWG-BENEFICIAL-OWNERS-001`.
+
+### Z128: GwG: Leerzeichen verhindern die Bestätigung eines neu erfassten Ausweises
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z137.
+
+**Ursache:** Die Neuerfassung speicherte Nummer und Behörde samt Leerzeichen am Rand, Speichern und
+Bestätigen kürzten sie. Ein so erfasster Ausweis galt sofort als geändert. Auch ein doppeltes
+Leerzeichen im Namen aus der Selbstauskunft nahm beim unveränderten Speichern die Einreichung
+zurück.
+
+**Änderung:** Auch die Neuerfassung kürzt. Der Vergleich mit gespeicherten Werten wertet solchen
+Leerraum nicht als Änderung.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: wertet
+  Leerzeichen am Rand gespeicherter Angaben nicht als Änderung. Vorher rot; nachher grün.
+
+Regeln: `GWG-IDENTIFICATION-EVIDENCE-001`.
+
+### Z129: GwG: Falsche Herkunft bei Angaben natürlicher Mandanten
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Nach einem Wechsel der Mandantenart nannte die Karte von der Kanzlei erfasste Personen
+„Angaben aus der Selbstauskunft“. Bei mehreren Personen fasste sie die aus dem Ausweis übernommenen
+Felder zusammen, ohne die Person zu nennen.
+
+**Änderung:** Die Ansicht heißt „Erfasste Personenangaben“ und nennt die Selbstauskunft nur noch bei
+einem Anteil im Wortlaut. Eine Einladung zu dieser Prüfung genügt nicht als Beleg, weil die Kanzlei
+danach weitere Personen erfassen kann. Die übernommenen Felder stehen bei der jeweiligen Person.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/page-render.test.tsx`: zeigt bei
+  natürlichen Mandanten die erfassten Angaben statt einer nicht speicherbaren Maske.
+  Vorher rot; nachher grün.
+
+Regeln: `GWG-SELF-ONBOARDING-001`, `GWG-IDENTIFICATION-EVIDENCE-001`.
+
+### Z130: Sicherung: Ohne Object Store entsteht auch kein lokaler Dump
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z132, Z140.
+
+**Ursache:** `./taxtronik backup` prüfte den Object Store vor dem Dump und brach bei jeder Störung
+ab. Die Anleitung verspricht „zuerst lokal“. Tax-CMS und fibu wurden dann ebenfalls nicht gesichert.
+Schon der Start der Infrastruktur endete mit Fehler, weil Compose auf einen gesunden Object Store
+wartet.
+
+**Änderung:** Jede Datenbank wird für sich gesichert, zuerst lokal. Startet die Infrastruktur nicht
+vollständig, startet der Lauf PostgreSQL einzeln. Am Ende steht ein Fehler mit den gescheiterten
+Teilen. Vor Update und Migration gilt ein gescheiterter Upload weiter als fehlendes Pflichtbackup.
+
+**Nachweis:**
+
+- `scripts/tests/ops-lib.test.sh`: a failing object store neither prevents local dumps nor
+  hides the failed backup. Vorher rot; nachher grün.
+
+### Z131: Sicherung: Tax-CMS-Volume ohne Compose-Labels gilt als „noch keine Daten“
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Die Sicherung suchte das Volume nur über sein Compose-Label. Compose nutzt aber auch
+ein von Hand angelegtes oder zurückgespieltes Volume ohne Labels. Der Lauf endete dann erfolgreich
+ohne Dump, sofern kein früherer Beleg vorlag.
+
+**Änderung:** Fehlt das Label, zählt der genaue Name des Volumes im Compose-Projekt.
+
+**Nachweis:**
+
+- `scripts/tests/ops-lib.test.sh`: TCMS backup recognises its volume by label or by exact
+  name. Vorher rot; nachher grün.
+
+### Z132: Restore: Lokale Datei braucht einen gesunden Object Store
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Der Restore aus einer lokalen Datei soll laut Anleitung ohne Object Store laufen. Er
+startete aber die ganze Infrastruktur und brach ab, wenn SeaweedFS nicht gesund wurde. App, Worker
+und n8n waren dann schon gestoppt.
+
+**Änderung:** Mit `--file` genügt PostgreSQL. Ein Restore aus dem Bucket bricht weiter ab, jetzt mit
+einer klaren Meldung.
+
+**Nachweis:**
+
+- `scripts/tests/ops-lib.test.sh`: restore from a local file works without the object
+  store, restore from the bucket does not. Vorher rot; nachher grün.
+
+### Z133: GwG: Rollenwechsel entwertet einen Ausweis, ohne es zu sagen
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z153.
+
+**Ursache:** Ein Datenbanktrigger nimmt einem auf der Vertretung bestätigten Ausweis die
+Bestätigung, sobald die wirtschaftliche Berechtigung beginnt oder endet. Der Server meldete das
+nicht: Beim Ergänzen gingen offene Ausweiseingaben beim Nachladen verloren, beim Entfernen stand im
+Audit-Protokoll 0 statt der Zahl der entwerteten Dateien. Ein in dieser Prüfung geschriebener
+Regelsatz behauptete sogar, der Ausweis bleibe bestätigt; belegt hatte ihn nur ein Test mit
+nachgebildeter Datenbank.
+
+**Änderung:** Beide Wege nehmen die Bestätigung ausdrücklich zurück, melden den Satz an die Seite
+und zählen ihn im Protokoll. Offene Ausweiseingaben bleiben stehen. Regeltext und Test sind
+berichtigt; am Trigger ändert sich nichts.
+
+**Nachweis:**
+
+- `apps/web/src/server/gwg/__tests__/services-db.test.ts`: entwertet mit dem Ende der
+  Berechtigung auch den Ausweis auf der Vertreter-ID und meldet ihn. Vorher rot; nachher
+  grün.
+- `apps/web/src/server/gwg/__tests__/services-db.test.ts`: meldet und protokolliert den
+  Ausweis, den eine ergänzte Berechtigung entwertet. Vorher rot; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: behält
+  die offene Ausweisnummer, wenn die Person wirtschaftlich berechtigt wird. Vorher rot;
+  nachher grün.
+
+Regeln: `GWG-REPRESENTATIVE-AUTHORITY-001`, `GWG-IDENTIFICATION-EVIDENCE-001`.
+
+### Z134: GwG: Hinweis über der Seite erscheint zu spät, zu kurz oder gar nicht
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z141.
+
+**Ursache:** Der mit Z126 eingeführte Hinweis merkte sich jede Abweisung, bis dasselbe Formular
+erneut sendete oder verschwand. Eine längst erledigte stand deshalb nach dem Abschluss der Prüfung
+wieder oben. Umgekehrt verschwand ein ungelesener Hinweis, sobald irgendein anderes Formular
+gesendet wurde, von mehreren blieb nur einer, und in einer mit dem neuen Stand zugeklappten
+Personenkarte war die Begründung unsichtbar.
+
+**Änderung:** Eine Abweisung gilt als gesehen, wenn ihr Formular den nachgeladenen Stand sichtbar
+überdauert. Verschwindet es oder ist sein Bereich zugeklappt, steht sie oben, auch mehrere zugleich.
+Nur Schließen oder ein erneutes Senden desselben Formulars entfernt sie.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/conflict-notice.test.tsx`: hält
+  sie für gesehen, wenn das Formular den nachgeladenen Stand überdauert. Vorher rot;
+  nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/conflict-notice.test.tsx`: zeigt
+  sie über der Seite, wenn der neue Stand den Bereich des Formulars zuklappt. Vorher
+  rot; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/conflict-notice.test.tsx`: zeigt
+  die Meldungen mehrerer Formulare und nimmt nur die eigene zurück. Vorher rot; nachher
+  grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/conflict-notice.test.tsx`: zeigt
+  nach dem Übernehmen und der Entscheidung keine alte Abweisung mehr. Vorher rot; nachher
+  grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: zeigt
+  die Abweisung eines anderswo bestätigten Ausweises %s (Fall „über der Seite, wenn der
+  Bereich zugeklappt ist“). Vorher rot; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: zeigt
+  eine mit der Rollenbearbeitung geschlossene Abweisung nicht noch einmal. Vorher rot;
+  nachher grün.
+
+Regeln: `GWG-BENEFICIAL-OWNERS-001`, `GWG-IDENTIFICATION-EVIDENCE-001`.
+
+### Z135: GwG: Allgemeine Angaben von einer überholten Seite schreiben nur eine von zwei Rollen
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Der Server prüfte nur die mitgesendeten Kennungen. Hatte eine Person inzwischen eine
+zweite Rolle, änderte er nur einen der beiden Datensätze, ohne Hinweis. Die Eingabe verschwand beim
+Nachladen, oder der Ausweis ließ sich nicht mehr bestätigen („Datenbankfehler“). Erneutes Speichern
+galt als unverändert und behob das nicht.
+
+**Änderung:** Gespeichert wird nur, wenn die Person genau die angezeigten Rollen hat; sonst weist
+der Server ab und die Seite lädt nach. Schon auseinandergelaufene Angaben gleicht das nächste
+Speichern an.
+
+**Nachweis:**
+
+- `apps/web/src/server/gwg/__tests__/services-db.test.ts`: speichert allgemeine Angaben nur für
+  genau die gezeigten Rollen. Vorher rot; nachher grün.
+- `apps/web/src/server/gwg/__tests__/services-db.test.ts`: gleicht auseinandergelaufene Angaben
+  einer Doppelrolle beim Speichern an. Vorher rot; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`:
+  speichert allgemeine Angaben erst, wenn die Seite die geltenden Rollen zeigt. Vorher
+  nicht rot: die Seite sendete im Test schon den neuen Stand; nachher grün.
+
+Regeln: `GWG-BENEFICIAL-OWNERS-001`, `GWG-REPRESENTATIVE-AUTHORITY-001`.
+
+### Z136: GwG: Neuerfassung löst einen fremden Nachweis still ab
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z142.
+
+**Ursache:** Wer von einer älteren Seite einen Ausweis neu erfasste, ersetzte damit einen inzwischen
+von jemand anderem erfassten und bestätigten, ohne Hinweis. Bei Registernachweisen löste ein Ersatz
+jeden Nachweis desselben Typs ab, auch einen nie gezeigten. „Ausweis ersetzen“ bot außerdem andere
+Personen an und meldete deren Wahl als fremde Änderung.
+
+**Änderung:** Eine Neuerfassung löst nichts mehr ab: Gibt es schon einen aktiven Nachweis, weist der
+Server ab und die Seite zeigt ihn. Ein Ersatz nennt die gezeigten Nachweise und gilt fest für die
+Person des bisherigen Ausweises.
+
+**Nachweis:**
+
+- `apps/web/src/server/gwg/__tests__/services-db.test.ts`: eine Neuerfassung lässt ihn stehen,
+  auch wenn ihre Seite ihn nicht zeigte. Vorher rot; nachher grün.
+- `apps/web/src/server/gwg/__tests__/services-db.test.ts`: GWG-IDENTIFICATION-EVIDENCE-001:
+  ersetzt nur den gezeigten Rechtsträgernachweis. Vorher rot; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/form-parsing.test.ts`: verlangt
+  zum Ersetzen eines Rechtsträgernachweises die gezeigten Nachweise. Vorher rot; nachher
+  grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`:
+  ersetzt ihn nur für die Person, der er gehört. Vorher rot; nachher grün.
+
+Regeln: `GWG-IDENTIFICATION-EVIDENCE-001`.
+
+### Z137: GwG: Kopierter Name verhindert die Bestätigung des Ausweises
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z143.
+
+**Ursache:** Ein aus Word oder PDF kopierter Name kann ein geschütztes Leerzeichen oder einen
+zerlegten Umlaut enthalten. Die Anwendung vereinheitlichte ihn vor dem Bestätigen, der
+Datenbankwächter verglich mit dem unveränderten gespeicherten Namen. Jeder Versuch endete mit
+„Datenbankfehler“.
+
+**Änderung:** Alle Wege speichern Personennamen vereinheitlicht. Der Wächter vergleicht beide Namen
+in derselben Form, damit auch vorhandene Namen passen. Verschiedene Namen weist er weiter ab.
+
+**Nachweis:**
+
+- `apps/web/src/server/gwg/__tests__/services-db.test.ts`: bestätigt und behält den Ausweis
+  bei kopiertem Namen (drei Fälle). Vorher rot vor der Migration: Datenbankfehler; nachher
+  grün.
+
+Regeln: `GWG-IDENTIFICATION-EVIDENCE-001`.
+
+**Festlegung:** Personennamen werden beim Speichern vereinheitlicht: Unicode-Normalform NFKC,
+einfache Leerzeichen, kein Leerraum am Rand. Vorhandene Namen bleiben unverändert, bis jemand sie
+speichert.
+
+### Z138: GwG: Abgewiesene Einladung lädt nicht nach und nennt den falschen Ausweg
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z145.
+
+**Ursache:** War die Prüfung inzwischen eingereicht oder das Mandat beendet, scheiterte jeder
+weitere Klick auf „Einladung versenden“ gleich. Die Meldung riet zu einem neuen Prüfzyklus, obwohl
+eine Prüfung zur Freigabe lag. Der Einladungsschritt der Mandatsanlage verlangte ein Neuladen von
+Hand.
+
+**Änderung:** Jede dieser Abweisungen sagt, dass nichts versendet wurde, nennt den tatsächlichen
+Stand und lädt ihn nach, auf der GwG-Seite und in der Mandatsanlage. Eingaben bleiben stehen.
+
+**Nachweis:**
+
+- `apps/web/src/server/gwg-onboarding/__tests__/invite-binding.test.ts`: nennt eine inzwischen
+  eingereichte Pruefung statt eines neuen Zyklus. Vorher rot; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/onboarding/__tests__/onboarding-page.test.tsx`: lädt
+  nach der Abweisung den aktuellen Stand nach und behält Meldung und Eingaben. Vorher
+  rot; nachher grün.
+- `apps/web/src/server/onboarding/__tests__/completion-action.test.ts`: meldet einen Fachfehler
+  beim Einladen ohne Redirect. Vorher rot; nachher grün.
+
+Regeln: `GWG-SELF-ONBOARDING-001`.
+
+### Z139: GwG-Regeln versprechen mehr, als der Server prüft
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Zwei in dieser Prüfung ergänzte Sätze galten zu weit: Eine fremde Personenänderung
+weist der Server nur beim Bestätigen ab, nicht beim Speichern eines unbestätigten Ausweises. Und nur
+ein auf der Owner-ID gespeicherter Ausweis bleibt nach dem Ende der Vertretung zugeordnet.
+
+**Änderung:** Beide Sätze sind eingeschränkt. Neuerfassung, Ersatz, Namensvergleich und
+Rollenprüfung stehen jetzt in den Regeln.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/identity-review-state.test.ts`:
+  verliert eine auf der Vertretung gespeicherte Zuordnung mit dieser Rolle. Vorher grün:
+  Verhalten unverändert; nachher grün.
+
+Regeln: `GWG-IDENTIFICATION-EVIDENCE-001`, `GWG-BENEFICIAL-OWNERS-001`, `GWG-SELF-ONBOARDING-001`.
+
+### Z140: Sicherung: Hängender Object Store hält das Backup für immer an
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z147.
+
+**Ursache:** Das AWS-SDK wartet ohne Angabe unbegrenzt. Nimmt der Object Store Verbindungen an,
+antwortet aber nicht, blieb `./taxtronik backup` vor dem ersten Dump stehen, ohne Fehler. Auch
+Sicherungslauf, Restore, Drill, Gesundheitsprüfung und die Prüfung der Nachweiskette hatten kein
+Limit; nur die Dokumentzugriffe der Anwendung waren begrenzt.
+
+**Änderung:** Jede S3-Verbindung bricht ab, wenn der Aufbau 5 Sekunden dauert oder 30 Sekunden
+nichts übertragen wird, bei Sicherungen 120 Sekunden, bei der Vorprüfung 10. Laufende große
+Übertragungen sind nicht betroffen.
+
+**Nachweis:**
+
+- `packages/storage/src/__tests__/s3-timeouts.test.ts`: gelten für jeden S3-Client, den
+  Produktivcode erzeugt. Vorher rot; nachher grün.
+- `packages/storage/src/__tests__/s3-timeouts.test.ts`: bricht ab, wenn der Object Store
+  annimmt und nie antwortet. Vorher nicht anwendbar: prüft die neuen Limits; nachher grün.
+- `scripts/tests/ops-lib.test.sh`: S3 preflight reloads SeaweedFS only for rejected
+  credentials or missing buckets (Fall „haengt“). Vorher rot: Lauf endete nicht; nachher grün.
+
+### Z141: GwG: Hinweis über der Seite kehrt nach dem Erledigen wieder oder fehlt ganz
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z156.
+
+**Ursache:** Die Meldung einer zugeklappten Karte landete versehentlich in einer Liste, die jeder
+weitere Seitenstand erneut anzeigte. „Es wurde nichts gespeichert“ stand deshalb auch nach dem
+Schließen und nach einem gelungenen Speichern wieder da. Bei „Als geprüft markieren“ und beim
+Ergänzen eines vollen Ausweissatzes fehlte der Hinweis dagegen: Das gesendete Formular verschwand,
+die Karte selbst blieb. Wer ein Formular während des Speicherns schloss, sah die Abweisung gar
+nicht.
+
+**Änderung:** Geschlossene und erledigte Meldungen bleiben weg. Maßgeblich ist die Karte statt des
+gesendeten Formulars. Während des Speicherns lassen sich Personenformulare nicht schließen.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/conflict-notice.test.tsx`: holt
+  eine geschlossene oder erledigte Meldung mit einem weiteren Stand nicht zurück. Vorher
+  rot; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: zeigt
+  sie auch nach „Als geprüft markieren“ und nach dem Schließen nicht wieder. Vorher rot;
+  nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: nennt
+  den Grund, wenn der Satz inzwischen voll ist und das Formular verschwindet. Vorher
+  rot; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/form-input-retention.test.tsx`:
+  lässt sich während des Speicherns nicht schließen (zwei Formulare). Vorher rot; nachher grün.
+
+Regeln: `GWG-IDENTIFICATION-EVIDENCE-001`, `GWG-BENEFICIAL-OWNERS-001`.
+
+### Z142: GwG: Ergänzen, Lösen, Ersetzen und Festlegen übergehen fremde Änderungen am Ausweis
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z155.
+
+**Ursache:** Diese vier Aktionen sendeten nicht mit, welchen Stand die Seite zeigt. War der Ausweis
+inzwischen einer anderen Person zugeordnet und bestätigt, landete die neue Seite bei ihr und nahm
+ihr die Bestätigung. Ein Ersatz löste auch einen inzwischen bestätigten oder nie gezeigten Ausweis
+ab.
+
+**Änderung:** Alle vier senden den Stand jedes gezeigten Ausweissatzes. Weicht einer der betroffenen
+ab, weist der Server ab und die Seite lädt nach. Direkt nach dem eigenen Speichern gehen sie ohne
+Neuladen weiter. Auch ein inzwischen voller Satz lädt jetzt nach.
+
+**Nachweis:**
+
+- `apps/web/src/server/gwg/__tests__/services-db.test.ts`: Aktionen gelten nur für den
+  gezeigten Ausweisstand (neun Fälle). Vorher rot; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: löst
+  keinen Ausweis, den inzwischen jemand bestätigt hat. Vorher rot; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`:
+  ergänzt und entfernt Dateien gleich nach dem eigenen Speichern. Vorher rot; nachher grün.
+
+Regeln: `GWG-IDENTIFICATION-EVIDENCE-001`.
+
+**Festlegung:** Ersetzen, Ergänzen, Lösen und Festlegen gelten nur für den Ausweisstand, den die
+Seite zeigt.
+
+### Z143: GwG: Alte Schreibweise eines Namens kostet beim Ändern anderer Angaben die Ausweisbestätigung
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Seit Z137 werden Namen beim Speichern vereinheitlicht. Stand im Bestand ein doppeltes
+oder geschütztes Leerzeichen, schrieb schon eine Änderung am PEP-Status den Namen um. Der
+Datenbanktrigger hielt das für einen neuen Namen und nahm die Bestätigung zurück; das Protokoll
+nannte 0 Ausweise. Bei einer Doppelrolle liefen die Namen beider Rollen auseinander.
+
+**Änderung:** Ist der Name bis auf die Schreibweise gleich, bleibt die gespeicherte stehen. Alle
+Wege nutzen denselben Personenvergleich.
+
+**Nachweis:**
+
+- `apps/web/src/server/gwg/__tests__/services-db.test.ts`: behält bei einer anderen Änderung
+  die gespeicherten Schreibweisen und den Ausweis (vier Fälle, auch mit verschiedenen
+  Schreibweisen je Rolle). Vorher rot; nachher grün.
+- `apps/web/src/server/gwg/__tests__/person-name.test.ts`: behält die gespeicherte Schreibweise,
+  solange der Name derselbe ist. Vorher rot; nachher grün.
+
+Regeln: `GWG-IDENTIFICATION-EVIDENCE-001`, `GWG-REPRESENTATIVE-AUTHORITY-001`.
+
+**Festlegung:** Eine andere Schreibweise desselben Namens (Leerraum, Unicode-Form) gilt nicht als
+Namensänderung und wird nicht nebenbei bereinigt.
+
+### Z144: GwG: Audit-Protokoll zählt entwertete Ausweise falsch
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z163.
+
+**Ursache:** Die Zahl der entwerteten Ausweisdateien enthielt auch nie bestätigte; die Rückmeldung
+an die Seite nannte nur bestätigte. Bei einer Doppelrolle stand umgekehrt 0 im Protokoll, weil der
+Datenbanktrigger die Bestätigung schon vor dem Zählen zurückgenommen hatte. Dasselbe galt, wenn das
+Speichern der Rollen die Angaben einer unveränderten Doppelrolle anglich.
+
+**Änderung:** Gezählt werden nur bestätigte Dateien, und zwar vor dem Schreiben der Person.
+
+**Nachweis:**
+
+- `apps/web/src/server/gwg/__tests__/services-db.test.ts`: protokolliert den Ausweis, den das
+  Angleichen einer unveränderten Doppelrolle entwertet. Vorher rot; nachher grün.
+- `apps/web/src/server/gwg/__tests__/services-db.test.ts`: zählt einen nie bestätigten Ausweis
+  nicht als entwertet. Vorher rot; nachher grün.
+- `apps/web/src/server/gwg/__tests__/services-db.test.ts`: löst mit dem Ende der Vertretung den
+  bestätigten und den unbestätigten Ausweis. Vorher rot; nachher grün.
+
+Regeln: `GWG-REPRESENTATIVE-AUTHORITY-001`.
+
+### Z145: Mandatsanlage: Abgewiesene Einladung sieht aus wie versendet
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** War die Prüfung inzwischen freigegeben, entfernte das mit Z138 eingeführte Nachladen
+das Einladungsformular samt Begründung. Übrig blieb der grüne Kasten der früheren Einladung. Auf der
+GwG-Seite lautete die Antwort auf eine ungültige E-Mail-Adresse nur „Validierungsfehler.“; in der
+Mandatsanlage fehlte bei Eingabefehlern der Hinweis, dass nichts versendet wurde. Am Feld selbst
+stand auf beiden Seiten nichts.
+
+**Änderung:** Der Grund steht über dem Schritt, wenn das Formular verschwindet. Eingabefehler stehen
+am Feld, und beide Formulare nennen, dass nichts versendet wurde.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/onboarding/__tests__/onboarding-page.test.tsx`: nennt
+  nach „Einladung senden“ den Grund auch, wenn die Prüfung freigegeben ist. Vorher rot; nachher
+  grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/invite-actions-access.test.ts`:
+  nennt eine ungültige Angabe am Feld und dass nichts versendet wurde. Vorher rot;
+  nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/invite-forms.test.tsx`: nennt den
+  Grund am Feld und dass nichts versendet wurde (beide Formulare, zwei Fälle). Vorher
+  rot; nachher grün.
+- `apps/web/src/server/onboarding/__tests__/completion-action.test.ts`: lädt nach, wenn die
+  Einladung zum aktuellen Stand nicht mehr passt. Vorher rot; nachher grün.
+
+Regeln: `GWG-SELF-ONBOARDING-001`.
+
+### Z146: Mandatsanlage: „Selbst erfassen“ verwirft eine inzwischen erteilte Freigabe
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Der Schritt bietet „Selbst erfassen“ nur vor der Freigabe an, der Server prüfte das
+nicht. Auf einer noch offenen älteren Seite begann der Klick eine neue Prüfung und setzte den
+aktiven Mandanten auf inaktiv.
+
+**Änderung:** Eine gültig freigegebene Prüfung löst der Server auf diesem Weg nicht ab. Er weist ab,
+nennt den Grund und lädt nach. Eine neue Prüfung beginnt weiter über die GwG-Seite.
+
+**Nachweis:**
+
+- `apps/web/src/server/gwg-onboarding/__tests__/manual-capture.test.ts`: löst eine inzwischen
+  freigegebene Prüfung nicht ab. Vorher rot; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/onboarding/__tests__/onboarding-page.test.tsx`: nennt
+  nach „Selbst erfassen“ den Grund auch, wenn die Prüfung freigegeben ist. Vorher rot; nachher grün.
+
+Regeln: `GWG-SELF-ONBOARDING-001`, `GWG-ACTIVATION-GATE-001`.
+
+**Festlegung:** „Selbst erfassen“ in der Mandatsanlage löst eine gültige Freigabe nicht ab.
+
+### Z147: Download großer Dokumente bricht ab, wenn der Empfänger pausiert
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Das Zeitlimit von 30 Sekunden zählt Stille auf der Verbindung zum Object Store. Nimmt
+der Browser länger nichts ab, liest auch die Anwendung nicht weiter, und der Abbruch traf eine
+gesunde Übertragung.
+
+**Änderung:** Hat der Empfänger schon Daten abgenommen, darf er bis zu zehn Minuten pausieren.
+Bleibt der Object Store selbst stehen, bricht der Download weiter nach 30 Sekunden ab. Dasselbe gilt
+für Antworten, die nie jemand liest: Sie geben Verbindung und Speicher dann frei. Scheitert bei
+Mailanhängen das Protokoll des Abrufs, wird die geöffnete Datei sofort geschlossen.
+
+**Nachweis:**
+
+- `packages/storage/src/__tests__/s3-timeouts.test.ts`: überdauert eine Pause des Empfängers.
+  Vorher rot; nachher grün.
+- `packages/storage/src/__tests__/s3-timeouts.test.ts`: gibt eine nie gelesene Antwort frei.
+  Vorher rot; nachher grün.
+- `packages/storage/src/__tests__/s3-timeouts.test.ts`: behält von einer nie gelesenen Antwort
+  mit %i KB keinen Zeitgeber (sechs Fälle). Vorher rot bei 1 KB unmittelbar und 80 KB als
+  Web-Stream, übrige Größen vorher grün; nachher grün.
+- `apps/web/src/server/inbox/__tests__/attachment-delivery.test.ts`: liefert ohne Protokoll
+  nichts aus und schließt die geöffnete Datei. Vorher rot; nachher grün.
+- `packages/storage/src/__tests__/verified-read.test.ts`: zählt eine Pause des Empfängers
+  nicht als Stille des Object Store. Vorher rot; nachher grün.
+
+### Z148: Deploy und Provisionierung warten unbegrenzt auf stumme Gegenstellen
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Der Health-Smoke nach Deploy, Update und Rollback rief `curl` ohne Zeitlimit auf. Nahm
+die Anwendung Verbindungen an, ohne zu antworten, endete er nie statt nach 30 Versuchen. Die
+Provisionierung lud den Docker-Schlüssel und das Node-Archiv ebenso ohne Limit.
+
+**Änderung:** Jeder Versuch endet nach 10 Sekunden. Die beiden Downloads brechen bei fehlender
+Verbindung oder stehender Übertragung ab.
+
+**Nachweis:**
+
+- `scripts/tests/ops-lib.test.sh`: health smoke gives up on a service that never answers.
+  Vorher rot; nachher grün.
+
+### Z149: Tax-CMS: Störung bei einem Mandanten sperrt den Dienst für alle
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Der Schutzschalter zählte Fehler aller Mandanten gemeinsam. Fünf Fehlschläge eines
+einzelnen Mandanten pausierten das Tax-CMS für die ganze Installation.
+
+**Änderung:** Es pausiert nur der betroffene Mandant. Eine gemeinsame Pause gibt es erst, wenn fünf
+Mandanten nacheinander gar keine Antwort bekommen.
+
+**Nachweis:**
+
+- `packages/tcms-client/src/__tests__/client.test.ts`: pausiert nach ausbleibenden Antworten
+  nur diesen Mandanten. Vorher rot; nachher grün.
+- `packages/tcms-client/src/__tests__/client.test.ts`: ein beantworteter Fehler pausiert niemanden
+  (mehrere Fälle). Vorher rot; nachher grün.
+- `packages/tcms-client/src/__tests__/client.test.ts`: ein Ausfall bei fünf Mandanten in Folge
+  pausiert alle. Vorher rot; nachher grün.
+- `packages/http-utils/src/__tests__/mandanten-schutzschalter.test.ts`: alle Fälle. Vorher rot:
+  Baustein fehlt; nachher grün.
+
+Regeln: `TCMS-DIENST-001`.
+
+**Festlegung:** Fünf Mandanten nacheinander ohne Antwort gelten als Ausfall des Dienstes; die Zahl
+ist nicht aus Betriebsdaten abgeleitet.
+
+### Z150: Anmeldung: Produktions-Build enthielt bcryptjs nicht mehr
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** In dieser Prüfung entstanden: Seit alle Kennwortprüfungen im Worker-Pool laufen, zeigt
+kein Import mehr das Paket dem Build. Die Prüfung `verify-standalone-trace.mjs` brach den Build ab;
+ohne sie wäre keine Anmeldung möglich gewesen.
+
+**Änderung:** `next.config.mjs` nimmt das Paket ausdrücklich auf, wie schon die Parser der anderen
+Worker-Threads.
+
+**Nachweis:**
+
+- `apps/web/src/server/auth/__tests__/password-hash-pool.test.ts`: P14: bcryptjs liegt im
+  Standalone-Paket, obwohl kein Import es dem Tracing zeigt. Vorher rot; nachher grün.
+
+### Z151: Tax-CMS-Nachrichten: Gescheiterte Sperrfreigabe bleibt unbemerkt
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Scheiterte am Ende eines Laufs die Freigabe der Sperre, verschluckte der Worker den
+Fehler. Der nächste Lauf wurde dann ohne erkennbaren Grund übersprungen, bis die Sperre ablief.
+
+**Änderung:** Der Fehler steht im Protokoll. Das Ergebnis des Laufs bleibt, die Sperre läuft weiter
+von selbst ab.
+
+**Nachweis:**
+
+- `apps/worker/src/jobs/__tests__/tcms-nachrichten-db.test.ts`: protokolliert eine gescheiterte
+  Freigabe der Sperre und behält das Ergebnis. Vorher rot; nachher grün.
+
+### Z152: nginx bricht lange Formularaktionen vor der Anwendung ab
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Einzelne Aktionen warten selbst bis zu 60 Sekunden auf einen Dienst, etwa das Tax-CMS.
+Die nginx-Vorlage hatte dasselbe Limit und brach zuerst ab; ob die Aktion gelang, blieb offen.
+
+**Änderung:** Die Vorlage wartet 300 Sekunden.
+
+**Nachweis:**
+
+- `scripts/tests/nginx-template.test.mjs`: Seiten und Formularaktionen dürfen länger warten
+  als die App auf ihre Dienste. Vorher rot; nachher grün.
+
+### Z153: GwG: Person mit bestätigtem zweiseitigem Ausweis lässt sich nicht entfernen
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z157, Z158.
+
+**Ursache:** In dieser Prüfung entstanden: Mit Z133 wurde ein Ausweis in einem Schritt entbestätigt
+und in einem zweiten von der Person gelöst. Der verzögerte Satzwächter der Datenbank prüfte damals
+auch den Zwischenstand jeder Datei und lehnte Ausweise aus Vorder- und Rückseite ab. Die Tests
+kannten nur Ausweise mit einer Datei.
+
+**Änderung:** Zuordnung und Bestätigung entfallen in einem Schritt; gezählt wird vorher. Den Wächter
+selbst berichtigt Z157.
+
+**Nachweis:**
+
+- `apps/web/src/server/gwg/__tests__/services-db.test.ts`: entfernt die Berechtigung bei
+  Vorder- und Rückseite (vier Fälle). Vorher rot; nachher grün.
+
+Regeln: `GWG-BENEFICIAL-OWNERS-001`, `GWG-REPRESENTATIVE-AUTHORITY-001`.
+
+### Z154: GwG: Vernichtete Prüfung blockiert den Mandanten dauerhaft
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z161, Z162.
+
+**Ursache:** Eine vernichtete Prüfung behält ihren letzten Status. War das Entwurf, Einreichung oder
+Freigabe, zählte sie weiter als offene oder gültige Prüfung, ließ sich aber nicht mehr ändern. Neue
+Prüfung, GwG-relevante Stammdatenänderung und Selbstauskunft scheiterten an der Datenbank; die Seite
+bot keinen neuen Zyklus an. Ablaufwarnungen, Dashboard, n8n, Sanktionslistenabgleich und Mails
+werteten den alten Status ebenfalls.
+
+**Änderung:** Vernichtete Prüfungen gelten an den genannten Stellen weder als offen noch als gültig;
+Einladung und Anzeige behandeln Z161 und Z162. Ändern und Entscheiden weist der Server mit
+Begründung ab. Die Seite bietet „Neue Prüfung beginnen“ an; übernommen wird nichts.
+
+**Nachweis:**
+
+- `apps/web/src/server/gwg/__tests__/vernichtete-pruefung-db.test.ts`: 17 Fälle zu Neubeginn,
+  Stammdaten, Selbstauskunft, Bearbeitung und Entscheidung. Vorher rot; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/page-render.test.tsx`: renders a
+  destroyed %s skeleton without persons, evidence or decision controls. Vorher rot; nachher
+  grün.
+- `packages/gwg/src/__tests__/check-lifecycle.test.ts`: weist eine vernichtete Prüfung ab,
+  auch wenn sie noch als Entwurf geführt wird. Vorher rot; nachher grün.
+- `apps/worker/src/jobs/__tests__/gwg-expiry-mandate-end-db.test.ts`: übergeht eine vernichtete
+  Prüfung, die ihren Status behalten hat. Vorher rot; nachher grün.
+- `apps/web/src/server/n8n/__tests__/operations-db.test.ts`: liefert keine vernichtete
+  GwG-Prüfung. Vorher rot; nachher grün.
+- `apps/web/src/app/staff/(protected)/dashboard/__tests__/gwg-expiring-widget-db.test.ts`: Fall
+  Vernichtet Beispiel GmbH. Vorher rot; nachher grün.
+- `packages/mail/src/__tests__/outbox-relevance.test.ts`: Fall Prüfung vernichtet. Vorher rot;
+  nachher grün.
+
+Regeln: `GWG-RETENTION-DESTRUCTION-001`, `GWG-REVERIFICATION-VALIDITY-001`,
+`GWG-SELF-ONBOARDING-001`.
+
+**Festlegung:** Nach einer vernichteten Prüfung lässt sich eine leere neue beginnen; die vernichtete
+bleibt sichtbar. Die Regel sah das für nie abgeschlossene Prüfungen bisher ausdrücklich nicht vor.
+
+**Rest:** Fachliche Bestätigung offen, siehe [Widersprüche](widersprueche.md).
+
+### Z155: GwG: Eigene Änderung am Ausweis gilt danach als fremde
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z159, Z167.
+
+**Ursache:** Mit Z142 senden Dateiaktionen den gezeigten Ausweisstand mit. Die Seite merkte sich
+dafür nur die letzte eigene Speicherung und verwarf sie nie. Kehrte ein Ausweis zu seinem früheren
+Stand zurück, etwa weil eine geänderte Person die Bestätigung aufhob, wurden Ergänzen, Lösen und
+Ersetzen bis zum vollen Neuladen immer abgewiesen. Lösen und Ergänzen meldeten ihren neuen Stand gar
+nicht; eine zweite Aktion gleich danach scheiterte, und eine schon eingetippte Ausweisnummer ging
+beim Nachladen verloren.
+
+**Änderung:** Die Seite führt die eigenen Stände je Ausweis; welcher gilt, regelt Z159. Lösen und
+Ergänzen melden ihren neuen Stand. Offene Angaben bleiben stehen. Bestätigen lässt sich der Ausweis
+erst, wenn die Seite seine geltenden Dateien zeigt.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`:
+  ergänzt ihn nach Bestätigung und Personenänderung (zwei Fälle). Vorher rot; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: löst
+  ihn, nachdem jemand die eigene Änderung zurückgestellt hat. Vorher rot; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`:
+  ergänzt und löst Dateien nacheinander, ohne dass die Seite neu geladen ist. Vorher
+  rot; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: löst
+  eine Datei auch, wenn ein Stand zwischen zwei eigenen Änderungen eintrifft. Vorher rot;
+  nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: behält
+  beim Ergänzen die offene Nummer und speichert sie auch vor dem Neuladen. Vorher rot;
+  nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/own-identity-sets.test.ts`: alle
+  Fälle. Vorher rot: Baustein fehlt; nachher grün.
+
+Regeln: `GWG-IDENTIFICATION-EVIDENCE-001`.
+
+### Z156: GwG: Geschlossene Abweisung kehrt im Formular zum Ergänzen zurück
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Das Formular blieb bei einem vollen Ausweissatz unsichtbar eingehängt und behielt seine
+Abweisung. War nach dem Lösen einer Datei wieder Platz, stand dort erneut „Es wurde nichts
+gespeichert“, obwohl zuletzt alles gelungen war.
+
+**Änderung:** Das Formular besteht nur noch, solange Platz ist.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: nennt
+  den Grund, wenn der Satz inzwischen voll ist und das Formular verschwindet. Vorher
+  rot; nachher grün.
+
+Regeln: `GWG-IDENTIFICATION-EVIDENCE-001`.
+
+### Z157: GwG: Prüfung mit zweiseitigem Ausweis einer wirtschaftlich berechtigten Person lässt sich nicht vernichten
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Der verzögerte Satzwächter der Datenbank verglich am Ende der Transaktion den
+Zwischenstand jeder geänderten Datei mit dem Endstand der übrigen. Schreibt ein Ablauf dieselben
+Ausweiszeilen zweimal, lehnte er Ausweise aus Vorder- und Rückseite ab, bestätigte wie unbestätigte.
+Die Vernichtung löscht erst die Person und leert dann die Ausweisangaben: Fällige Aufzeichnungen
+blieben über das Fristende hinaus gespeichert.
+
+**Änderung:** Der Wächter liest den gespeicherten Endstand des ganzen Satzes. Uneinheitliche Sätze
+lehnt er weiter ab.
+
+**Nachweis:**
+
+- `packages/db/src/__tests__/gwg-destruction.test.ts`: vernichtet eine Prüfung mit dem zweiseitigen
+  Ausweis (je Rolle, bestätigt und unbestätigt). Vorher rot: 5 von 8 Fällen; eine reine Vertretung
+  war nicht betroffen; nachher grün.
+- `packages/db/src/__tests__/gwg-identity-assignment.test.ts`: haelt homonyme Vertreter getrennt
+  und ein Vorder-/Rueckseiten-Set konsistent. Vorher rot; nachher grün.
+
+Regeln: `GWG-RETENTION-DESTRUCTION-001`, `GWG-IDENTIFICATION-EVIDENCE-001`.
+
+### Z158: GwG: Zweite Selbstauskunft mit vorbelegten Ausweisdateien scheitert
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z169, Z170.
+
+**Ursache:** Gleiche Ursache wie Z157: Die Einreichung ersetzt die Personen und schreibt danach die
+übernommenen Ausweisdateien. Bei Vorder- und Rückseite endete das Absenden immer mit „Unerwarteter
+Fehler“, bis der Mandant neue Dateien hochlud. Der vorhandene Test lud beim zweiten Mal immer neue
+hoch.
+
+**Änderung:** Behoben mit dem Satzwächter aus Z157; der Ablauf der Einreichung ist unverändert.
+
+**Nachweis:**
+
+- `apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts`: nimmt die vorbelegten
+  Dateien an (Rollen: %s). Vorher rot; nachher grün.
+
+Regeln: `GWG-SELF-ONBOARDING-001`, `GWG-IDENTIFICATION-EVIDENCE-001`.
+
+### Z159: GwG: Prüfknopf fehlt nach einer fremden Rücknahme oder erscheint zu früh
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z165, Z166.
+
+**Ursache:** In dieser Prüfung entstanden (Z155): Die Seite erkannte ihren Stand daran, ob seine
+Revision in der Folge der eigenen Änderungen vorkam. Löste jemand die eben ergänzte Datei wieder,
+galt der geltende Stand als überholt, und „Als geprüft markieren“ fehlte bis zum vollen Neuladen.
+Umgekehrt verwarf eine Abweisung an einem Ausweis die Merkposten aller anderen; traf danach ein
+überholter Stand ein, ließ sich eine nie gezeigte Datei bestätigen.
+
+**Änderung:** Der Zeitpunkt entscheidet: Die Seite trägt den Beginn ihres Ladens, jede gespeicherte
+Änderung ihr Ende. Eine danach geladene Seite gilt immer. Eine Abweisung betrifft nur den eigenen
+Ausweis.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`:
+  bestätigt ihn, nachdem jemand die eben ergänzte Datei wieder gelöst hat. Vorher rot;
+  nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`:
+  bestätigt ihn, nachdem jemand die nach dem Ergänzen gespeicherte Nummer zurückgestellt
+  hat. Vorher rot; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`:
+  bestätigt keine ungezeigte Datei, wenn ein anderer Ausweis abgewiesen wurde. Vorher rot;
+  nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/own-identity-sets.test.ts`: sechs
+  Fälle zur Reihenfolge von eigener Änderung und Seite. Vorher rot: Baustein neu gefasst; nachher
+  grün.
+
+Regeln: `GWG-IDENTIFICATION-EVIDENCE-001`.
+
+### Z160: GwG: „Abbrechen“ während einer Dateiaktion lässt die Karte veralten
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Das Nachladen hing am eingehängten Formular. Wer beim Ergänzen, Lösen oder Festlegen
+vor der Antwort „Abbrechen“ wählte, sah danach weiter die alten Dateien, obwohl die Änderung
+gespeichert war.
+
+**Änderung:** Die Seite lädt nach jeder gespeicherten Dateiaktion neu, auch wenn das Formular schon
+geschlossen ist.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: lädt
+  nach dem Ergänzen neu. Vorher rot; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: lädt
+  nach dem Lösen neu. Vorher rot; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: lädt
+  nach dem Festlegen des aktuellen Ausweises neu. Vorher rot; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/add-id-doc-form.test.tsx`: lädt
+  die Seite auch neu, wenn das Formular vor der Antwort geschlossen wurde. Vorher rot;
+  nachher grün.
+
+Regeln: `GWG-IDENTIFICATION-EVIDENCE-001`.
+
+### Z161: Mandatsanlage bietet Einladungen an, die der Server immer abweist
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z168.
+
+**Ursache:** Seite und Server entschieden nach eigenen Bedingungen. Bei eingereichter, abgelehnter,
+abgelaufener oder vernichteter Prüfung und nach dem Ende des Mandats zeigte die Mandatsanlage
+„Einladung senden“, und jeder Versuch scheiterte. War eine eingereichte Prüfung vernichtet, war auch
+die Begründung falsch.
+
+**Änderung:** Beide fragen dieselbe Regel. Ohne mögliche Einladung nennt die Seite den Stand und
+führt zum nächsten Schritt.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/onboarding/__tests__/gwg-einladung-db.test.tsx`:
+  bietet sie genau dann an, wenn der Server sie annimmt (15 Ausgangslagen). Vorher rot: 11 von 14;
+  die fünfzehnte kam mit Z175 dazu; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/onboarding/__tests__/gwg-einladung-db.test.tsx`:
+  nennt den Stand und den nächsten Schritt (vier Fälle). Vorher rot: 3 von 4; VERIFIED war
+  nicht betroffen; nachher grün.
+- `apps/web/src/server/gwg-onboarding/__tests__/invite-binding.test.ts`: vernichtete Prüfung.
+  Vorher rot; nachher grün.
+
+Regeln: `GWG-SELF-ONBOARDING-001`, `GWG-RETENTION-DESTRUCTION-001`.
+
+**Festlegung:** Nach einer vernichteten, abgelehnten oder abgelaufenen Prüfung beginnt die Kanzlei
+zuerst eine neue Prüfung und lädt dann ein. Die Mandatsanlage legt sie nicht von selbst an.
+
+### Z162: GwG-Karte und Mandatsanlage zeigen vernichtete Prüfungen als laufend oder gültig
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z171.
+
+**Ursache:** Eine vernichtete Prüfung behält ihren Status. Die GwG-Karte der Mandantenakte wertete
+nur ihn und zeigte „Verifiziert“ mit Ablaufwarnung, „Entwurf“ oder „In Prüfung“. Die Mandatsanlage
+zeigte die Platzhalter der vernichteten Einladung und „Einreichung prüfen“.
+
+**Änderung:** Die Karte zeigt „Vernichtet“ mit Datum und ohne Warnung. Einladungen einer
+vernichteten Prüfung erscheinen nirgends mehr. Den Prüfverlauf behandelt Z171.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/__tests__/gwg-expiry-warning.test.tsx`: nennt
+  eine vernichtete Prüfung weder offen noch gültig und warnt nicht (fünf Status). Vorher rot;
+  nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/onboarding/__tests__/gwg-einladung-db.test.tsx`:
+  vernichtete Prüfung: keine Platzhalter, nach Neubeginn Einladung (fünf Status). Vorher rot;
+  nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/onboarding/__tests__/gwg-einladung-db.test.tsx`: die
+  GwG-Seite zeigt sie nach dem Neubeginn nicht und stellt trotzdem aus. Vorher rot;
+  nachher grün.
+
+Regeln: `GWG-RETENTION-DESTRUCTION-001`.
+
+### Z163: GwG: Protokoll einer Stammdatenänderung zählt unbestätigte Ausweise als entwertet
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Die Zahl stammte aus der Rücknahme über alle aktiven Ausweisdateien, auch nie
+bestätigte. Personen- und Rollenänderungen zählten nach Z144 schon richtig.
+
+**Änderung:** Gezählt werden nur vorher bestätigte Dateien.
+
+**Nachweis:**
+
+- `apps/web/src/server/gwg/__tests__/services-db.test.ts`: zählt bei einer Stammdatenänderung den
+  zweiseitigen Ausweis (bestätigt und unbestätigt). Vorher rot; nachher grün.
+- `apps/web/src/server/gwg/__tests__/reverification.test.ts`: Zahl der entwerteten Ausweise. Vorher
+  rot; nachher grün.
+
+Regeln: `GWG-REVERIFICATION-VALIDITY-001`.
+
+### Z164: Dokumentation und Stammdatenseite nennen falsche Folge einer Stammdatenänderung
+
+Behoben, in der Gegenprüfung nachgebessert.
+
+**Ursache:** `docs/compliance/gwg.md` und `docs/compliance/dsgvo-konzept.md` beschrieben eine
+Rücksetzung auf „In Prüfung“. Die Stammdatenseite nannte vor und nach dem Speichern `IN_REVIEW`.
+Regel und Anwendung lassen die Freigabe verfallen, setzen den Mandanten inaktiv und legen einen
+Entwurf an.
+
+**Änderung:** Dokumente, beide Texte der Stammdatenseite und drei gleichlautende Kommentare im Code
+entsprechen jetzt der Regel.
+
+**Nachweis:**
+
+- `apps/web/src/server/gwg/__tests__/reverification.test.ts`: vorhandene Fälle zum Ablauf der
+  Freigabe. Vorher nicht gemessen; nachher grün.
+
+Regeln: `GWG-REVERIFICATION-VALIDITY-001`.
+
+### Z165: GwG: Umgezogene Ausweiskarte zeigt alte Angaben und schreibt sie zurück
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z177.
+
+**Ursache:** In dieser Prüfung entstanden (Z159). Ordnete jemand einen Ausweis um und speicherte vor
+dem Nachladen eine weitere Angabe, konnte ein überholter Seitenstand die Karte im neuen Abschnitt
+neu aufbauen. Sie begann mit den alten Angaben, kannte aber schon die Revision der eigenen Änderung:
+Die alten Angaben galten als offene Eingabe, und das nächste Speichern stellte sie ohne Hinweis
+wieder her. Unabhängig davon gingen beim Umzug offene Eingaben verloren, etwa nach „Nicht mehr
+wirtschaftlich berechtigt“.
+
+**Änderung:** Der Eingabestand jedes Ausweises liegt im Zustand der Seite statt in der Karte und
+zieht mit um. Ein Seitenstand, der vor der eigenen Änderung geladen wurde, ändert ihn nicht.
+Ausweiskarten außerhalb dieses Zustands melden einen Programmfehler.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: zeigt
+  die eigene Nummer, wenn er %s mit einem überholten Stand umzieht (zwei Fälle). Vorher
+  rot; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: behält
+  die offene Nummer, wenn die wirtschaftliche Berechtigung endet. Vorher rot; nachher grün.
+
+Regeln: `GWG-IDENTIFICATION-EVIDENCE-001`.
+
+### Z166: GwG: Älterer Seitenstand verdeckt eben gespeicherte Personenangaben
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z176.
+
+**Ursache:** Traf während des Speicherns ein vorher geladener Stand ein, zeigten „Allgemeine
+Angaben“ wieder den alten Wert. Der Ausweis ließ sich trotzdem bestätigen, und zwar gegen den neuen,
+nicht gezeigten. Anteil, Rollen und Rechtsträger-Angaben übernahmen ältere Stände ebenso.
+
+**Änderung:** Auch diese Formulare vergleichen den Zeitpunkt der eigenen Speicherung mit dem Beginn
+des Ladens und übergehen ältere Stände.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`:
+  bestätigt gegen den gezeigten Geburtsort, wenn %s ein älterer Stand eintrifft (zwei
+  Fälle). Vorher rot: nach dem Speichern; während des Speicherns im Test vorher grün; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/person-general-conflict.test.ts`:
+  übernimmt nach dem eigenen Speichern nur danach geladene Stände der Seite. Vorher nicht
+  gemessen; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: behält
+  Eingaben nach dem Speichern, wenn eine ältere Seite eintrifft. Vorher rot; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/page-render.test.tsx`: merkt sich
+  als Ladezeitpunkt den Beginn, nicht das Ende der Abfragen. Vorher grün; rot, wenn der
+  Zeitpunkt nach den Abfragen genommen wird; nachher grün.
+
+Regeln: `GWG-IDENTIFICATION-EVIDENCE-001`, `GWG-BENEFICIAL-OWNERS-001`.
+
+### Z167: GwG: Speichern der Rechtsträger-Angaben lässt die nächste Ausweisaktion scheitern
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Weicht im Altbestand der Name der Vertretung vom Namen der verknüpften wirtschaftlich
+berechtigten Person ab, gleicht das Speichern ihn an und ändert dabei auch deren Ausweis. Das
+Formular meldete das der Seite nicht. Das nächste Speichern am Ausweis galt als fremde Änderung, die
+offene Nummer ging verloren.
+
+**Änderung:** Das Formular meldet die geänderten Ausweise wie die übrigen Personenformulare.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`:
+  speichert ihn, nachdem die Rechtsträger-Angaben den Namen der Vertretung angeglichen
+  haben. Vorher rot; nachher grün.
+
+Regeln: `GWG-REPRESENTATIVE-AUTHORITY-001`, `GWG-IDENTIFICATION-EVIDENCE-001`.
+
+### Z168: GwG: Neustart bei beendetem Mandat bietet eine Einladung an, die immer scheitert
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Das Formular „Änderung erfassen und Prüfung neu starten“ zeigte die Auswahl „Neue
+Angaben und Nachweise direkt beim Mandanten anfordern“, sobald ein Ansprechpartner aktiv war. Bei
+beendetem oder anonymisiertem Mandat verfiel die Freigabe, und erst danach kam die Absage der
+Einladung.
+
+**Änderung:** Die Auswahl erscheint nur bei laufendem Mandat, nach derselben Regel wie die übrigen
+Einladungen.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/page-render.test.tsx`: %s: neuer
+  Zyklus mit passender Einladungswahl. Vorher rot bei beendetem und anonymisiertem Mandat;
+  nachher grün.
+
+Regeln: `GWG-SELF-ONBOARDING-001`.
+
+### Z169: GwG-Selbstauskunft: Austausch einer einzelnen Ausweisseite scheitert immer
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z172, Z173, Z174.
+
+**Ursache:** Die neue Datei kam in den bisherigen Ausweissatz. Die ersetzte alte Datei blieb darin,
+aber ohne Person, und die Datenbank lehnte den uneinheitlichen Satz zu Recht ab. Der Mandant sah
+„Unerwarteter Fehler“. Ersetzte er beide Seiten, gelang das Absenden, der alte Ausweis blieb aber
+als aktiver Nachweis ohne Zuordnung stehen.
+
+**Änderung:** Sind nicht alle bisherigen Dateien wieder dabei, entsteht ein neuer Satz. Er löst den
+bisherigen Ausweis derselben Person ab; offene Hinweise dazu enden. Der alte bleibt sichtbar. Nennt
+das Formular an derselben Stelle eine andere Person, wird nichts abgelöst.
+
+**Nachweis:**
+
+- `apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts`: %s ersetzt (%s): löst den
+  bisherigen Ausweis dieser Person ab (neun Fälle). Vorher rot; nachher grün.
+- `apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts`: ordnet den alten Ausweis
+  keiner anderen Person zu, die unter derselben ID genannt wird. Vorher grün: sichert die
+  Grenze ab; nachher grün.
+- `apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts`: nimmt die vorbelegten
+  Dateien an (Rollen: %s). Vorher grün: schon mit Z157 behoben; nachher grün.
+- `apps/web/src/server/gwg-onboarding/__tests__/previous-identity.test.ts`: alle Fälle. Vorher rot:
+  Baustein fehlt; nachher grün.
+- `apps/web/src/server/gwg-onboarding/__tests__/identity-persistence.test.ts`: eine Seite
+  ersetzt. Vorher nicht gemessen; nachher grün.
+
+Regeln: `GWG-IDENTIFICATION-EVIDENCE-001`, `GWG-SELF-ONBOARDING-001`.
+
+**Festlegung:** Reicht der Mandant andere Ausweisdateien ein, gilt der neue Ausweis und der
+bisherige derselben Person als abgelöst. Bestätigen muss ihn weiter die Kanzlei. Fachlich bestätigt
+ist das nicht.
+
+### Z170: GwG-Einladung: Link ist ungültig, sobald die Kanzlei einen Ausweis ersetzt hat
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z173, Z175.
+
+**Ursache:** Der abgelöste Ausweis behält seine Person und zählte beim Öffnen des Links mit. Bei
+zwei Ausweisen bricht der Aufbau des Formulars ab: Die Einladung ging heraus, der Mandant sah
+„Einladung ungültig oder nicht mehr verfügbar.“ Weitere Einladungen halfen nicht.
+
+**Änderung:** Formular, Dateiabruf und Einreichung berücksichtigen nur aktuelle Nachweise. Hat eine
+Person mehrere aktuelle Ausweise oder ein Ausweis mehr als zwei Dateien, wird keine Einladung
+ausgestellt, und die Seiten nennen den Grund.
+
+**Nachweis:**
+
+- `apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts`: öffnet den Link, nachdem
+  die Kanzlei einen Ausweis ersetzt hat (Rollen: %s). Vorher rot; nachher grün.
+- `apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts`: stellt bei mehreren
+  aktuellen Ausweisen einer Person keine Einladung aus. Vorher rot; nachher grün.
+- `apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts`: belegt abgelöste
+  Rechtsträgernachweise nicht vor und nimmt sie nicht an. Vorher rot; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/onboarding/__tests__/gwg-einladung-db.test.tsx`:
+  nennt %s als Grund und führt zur GwG-Prüfung (zwei Fälle). Vorher rot; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/onboarding/__tests__/gwg-einladung-db.test.tsx`:
+  GwG-Seite, %s: bietet sie genau dann an, wenn der Server sie annimmt (15 Ausgangslagen). Vorher
+  grün: sichert Seite und Server gegen Auseinanderlaufen; nachher grün.
+
+Regeln: `GWG-SELF-ONBOARDING-001`, `GWG-IDENTIFICATION-EVIDENCE-001`.
+
+**Festlegung:** Bei mehreren aktuellen Ausweisen einer Person legt zuerst die Kanzlei einen fest.
+Das Formular wählt nicht von selbst.
+
+### Z171: GwG: Prüfverlauf zeigt vernichtete Prüfungen als gültig oder offen
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Der Verlauf wertete wie die GwG-Karte (Z162) nur den Status. Eine vernichtete Prüfung
+trug weiter „Verifiziert“ in Grün oder „Entwurf“, die jüngste dazu „aktuell“.
+
+**Änderung:** Das Abzeichen heißt „Vernichtet“. Der frühere Status steht nur im Text.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/page-render.test.tsx`: zeigt eine
+  vernichtete Prüfung (%s) im Verlauf nicht als offen oder gültig (fünf Status). Vorher rot; nachher
+  grün.
+
+Regeln: `GWG-RETENTION-DESTRUCTION-001`.
+
+### Z172: GwG-Selbstauskunft: Jede weitere Einreichung nimmt alten Ausweisen Person und Bestätigung
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z179.
+
+**Ursache:** Die Einreichung legt die Personen neu an. Die Datenbank leert dabei die Zuordnung aller
+Ausweise der gelöschten Personen, auch der schon abgelösten. Neu zugeordnet wurden nur die
+aktuellen. Ein alter Ausweis wanderte so unter „Alte, nicht zugeordnete Nachweise“ und ließ sich
+dort nicht mehr zuordnen, auch wenn der Mandant nichts geändert hatte.
+
+**Änderung:** Frühere Ausweise bleiben bei ihrer Person, solange sie unter derselben Kennung und
+demselben Namen weiter erfasst ist. Die Bestätigung eines alten Ausweises bleibt, wenn die Person
+unter derselben Kennung mit unveränderten Angaben weiter erfasst ist.
+
+**Nachweis:**
+
+- `apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts`: lässt einem schon abgelösten
+  Ausweis Person und Bestätigung. Vorher rot; nachher grün.
+- `apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts`: %s ersetzt (%s): löst den
+  bisherigen Ausweis dieser Person ab (neun Fälle). Vorher rot: alle neun, seit der Test eine
+  dritte Einreichung anschließt; nachher grün.
+- `apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts`: erledigt nur die Hinweise
+  zum abgelösten Ausweis. Vorher grün: sichert die Zusage aus Z169 ab; nachher grün.
+- `apps/web/src/server/gwg-onboarding/__tests__/previous-identity.test.ts`: nennt auch abgelöste
+  Ausweise und den des natürlichen Mandanten. Vorher rot; nachher grün.
+
+Regeln: `GWG-IDENTIFICATION-EVIDENCE-001`, `GWG-SELF-ONBOARDING-001`.
+
+### Z173: GwG-Selbstauskunft: Ausweis eines natürlichen Mandanten wird weder vorbelegt noch abgelöst
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z179, Z180.
+
+**Ursache:** Bei einer natürlichen Person als Mandant ordnet die Kanzlei den Ausweis dem Mandanten
+selbst zu; nur das genügt der Freigabe. Vorbelegung und Ablösung kannten nur wirtschaftlich
+Berechtigte und Vertretungen. Der Mandant musste seinen Ausweis jedes Mal neu hochladen. Danach
+galten zwei Ausweise als aktuell, und der Freigabe genügte der alte.
+
+**Änderung:** Heißt genau eine erfasste Person wie der Mandant, ist sein Ausweis bei ihr vorbelegt.
+Dieselben Dateien behalten die Zuordnung zum Mandanten, andere lösen den Ausweis ab. In jedem Fall
+ist der aktuelle Ausweis neu zu bestätigen. Eine Namensänderung in der Selbstauskunft nimmt auch dem
+abgelösten die Bestätigung.
+
+**Nachweis:**
+
+- `apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts`: belegt den zugeordneten
+  Ausweis vor und lässt die Zuordnung stehen. Vorher rot; nachher grün.
+- `apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts`: löst ihn bei anderen
+  Dateien ab (%s) (zwei Fälle). Vorher rot; nachher grün.
+- `apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts`: nimmt ihm die Bestätigung,
+  wenn niemand wie der Mandant heißt. Vorher rot; nachher grün.
+- `apps/web/src/server/gwg-onboarding/__tests__/invite-identity.test.ts`: findet nur beim
+  natürlichen Mandanten die eine gleichnamige Person. Vorher rot; nachher grün.
+- `apps/web/src/server/gwg-onboarding/__tests__/identity-persistence.test.ts`: lässt die
+  Zuordnung zum natürlichen Mandanten nur für denselben Satz stehen. Vorher rot; nachher
+  grün.
+
+Regeln: `GWG-IDENTIFICATION-EVIDENCE-001`, `GWG-SELF-ONBOARDING-001`.
+
+**Festlegung:** Der Name entscheidet hier nur über Vorbelegung und Ablösung. Den neuen Ausweis
+ordnet die Kanzlei selbst dem Mandanten zu und bestätigt ihn. Heißt keine oder mehr als eine
+erfasste Person wie der Mandant, bleibt sein Ausweis stehen und ist neu zu bestätigen. Fachlich
+bestätigt ist das nicht; es steht unter [Widersprüche](widersprueche.md).
+
+### Z174: GwG-Selbstauskunft: Unveränderte Einreichung löst eine von der Kanzlei ergänzte Datei ab
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Enthielt ein PDF beide Seiten und hatte die Kanzlei eine zweite Datei ergänzt, zeigte
+das Formular nur das PDF. Die Einreichung verglich mit allen Dateien des Satzes, hielt die nicht
+gezeigte für entfernt und legte einen neuen Satz an.
+
+**Änderung:** Verglichen wird mit den Dateien, die das Formular gezeigt hat. Sind sie unverändert,
+läuft der Satz mit allen Dateien weiter.
+
+**Nachweis:**
+
+- `apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts`: behält eine Datei, die die
+  Kanzlei neben einem beidseitigen PDF ergänzt hat. Vorher rot; nachher grün.
+- `apps/web/src/server/gwg-onboarding/__tests__/identity-persistence.test.ts`: führt den Satz
+  bei unveränderter Einreichung mit allen Dateien weiter. Vorher rot; nachher grün.
+
+Regeln: `GWG-IDENTIFICATION-EVIDENCE-001`, `GWG-SELF-ONBOARDING-001`.
+
+### Z175: GwG-Einladung: Sperre nennt bei zu vielen Ausweisdateien einen Schritt, den es nicht gibt
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Mehrere aktuelle Ausweise und ein Ausweis mit mehr als zwei Dateien (Altbestand)
+teilten sich einen Hinweis: „als aktuell festlegen“. Bei einem einzigen Ausweis fehlt der Knopf
+dafür, und der Server lehnt den Schritt ab.
+
+**Änderung:** Beide Gründe haben einen eigenen Hinweis. Bei zu vielen Dateien lautet er, unter
+„Bearbeiten“ die Zuordnung der überzähligen zu entfernen.
+
+**Nachweis:**
+
+- `apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts`: nennt bei zu vielen Dateien
+  die überzählige und lädt nach dem Lösen wieder ein. Vorher rot; nachher grün.
+- `apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts`: stellt bei mehreren
+  aktuellen Ausweisen einer Person keine Einladung aus. Vorher rot: neuer Wortlaut; nachher
+  grün.
+- `apps/web/src/server/gwg-onboarding/__tests__/invite-identity.test.ts`: unterscheidet mehrere
+  Ausweise von zu vielen Dateien. Vorher rot; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/onboarding/__tests__/gwg-einladung-db.test.tsx`:
+  nennt %s als Grund und führt zur GwG-Prüfung (zwei Fälle). Vorher rot; nachher grün.
+
+Regeln: `GWG-SELF-ONBOARDING-001`.
+
+### Z176: GwG: Offenes Personenformular verdeckt den Stand, gegen den der Ausweis bestätigt wird
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z181.
+
+**Ursache:** Lagen die „Allgemeinen Angaben“ offen, zeigte ein neuer Seitenstand sich dort nicht:
+Bis zum nächsten Speichern standen die alten Werte im Formular. „Als geprüft markieren“ galt aber
+schon den neuen. Ein von anderer Seite geändertes Geburtsdatum ließ sich so bestätigen, ohne je zu
+sehen zu sein.
+
+**Änderung:** Das offene Formular übernimmt jeden neuen Stand. Eigene Eingaben bleiben stehen;
+verdecken sie einen geänderten Wert, nennt ihn der Hinweis über dem Formular.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: zeigt
+  im offenen Personenformular die Angaben, gegen die er bestätigt wird. Vorher rot;
+  nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/person-general-conflict.test.ts`:
+  zieht im offenen Formular jeden neuen Stand nach und behält eigene Eingaben. Vorher
+  rot; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/person-general-conflict.test.ts`:
+  meldet keine Änderung, wenn nur die Rollen oder die eigene Eingabe gespeichert sind.
+  Vorher rot; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/person-general-conflict.test.ts`:
+  nennt einen verdeckten PEP-Status und ein verdecktes Geburtsdatum lesbar. Vorher rot;
+  nachher grün.
+
+Regeln: `GWG-IDENTIFICATION-EVIDENCE-001`.
+
+### Z177: GwG: Grund eines abgewiesenen Speicherns verschwindet mit der umziehenden Ausweiskarte
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z182, Z185.
+
+**Ursache:** Wechselte ein Ausweis durch eine Rollenänderung den Abschnitt, während sein Speichern
+lief, traf die Antwort die abgebaute Karte. Konflikte meldet die Seite selbst; ein gewöhnlicher
+Fehler wie ein Ausstellungsdatum in der Zukunft stand nirgends.
+
+**Änderung:** Der Grund liegt wie die Eingaben im Zustand der Seite und zieht mit um.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: nennt
+  den Grund der Abweisung auch, wenn er dabei den Abschnitt wechselt. Vorher rot; nachher
+  grün.
+
+Regeln: `GWG-IDENTIFICATION-EVIDENCE-001`.
+
+### Z178: GwG-Vernichtung scheitert am Ausweis eines umbenannten Mandanten, nachdem die Dateien gelöscht sind
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Der Wächter der Datenbank verglich bei jeder Änderung an einem bestätigten Ausweis
+dessen Namen mit dem heutigen des Mandanten, und ob dieser noch eine natürliche Person ist. Hatte
+sich eines davon geändert, scheiterte der Abschluss der Vernichtung und jede Wiederholung. Die
+Dateien waren dann schon gelöscht, Name und Ausweisnummer blieben gespeichert.
+
+**Änderung:** Der Wächter prüft nur, was ein Vorgang zuordnet, umbenennt oder bestätigt. Eine
+bestehende Bestätigung bleibt gültig; neu bestätigen lässt sich der Ausweis unter dem alten Namen
+nicht. Hängen gebliebene Vorgänge lassen sich nach dem Update wiederholen.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/admin/gwg-retention/__tests__/actions-db.test.ts`: vernichtet
+  Beleg und Prüfung eines Mandanten, der %s (zwei Fälle). Vorher rot: Vernichtung meldet
+  einen Fehler; nachher grün.
+- `packages/db/src/__tests__/gwg-identity-assignment.test.ts`: laesst den bestaetigten Ausweis
+  stehen, wenn der Mandant %s ist, bestaetigt ihn aber nicht neu (zwei Fälle). Vorher
+  rot: 'owner_name passt nicht zum bestaetigten Identitaets-Subject.'; nachher grün.
+
+Regeln: `GWG-RETENTION-DESTRUCTION-001`, `GWG-IDENTIFICATION-EVIDENCE-001`.
+
+### Z179: GwG-Selbstauskunft: Alte Ausweise verlieren die Bestätigung beim Rollenwechsel und behalten sie bei neuem Namen
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Alte Ausweise wurden auf die Kennung geschrieben, die für den aktuellen gilt. Kam eine
+Vertretung hinzu oder endete die Doppelrolle, wechselten sie die Kennung und verloren dabei ihre
+Bestätigung. Schon abgelöste Ausweise eines natürlichen Mandanten übersprang der Dienst dagegen
+ganz; sie blieben auch nach einer Umbenennung bestätigt.
+
+**Änderung:** Ein alter Ausweis bleibt auf seiner Kennung, solange es sie nach der Einreichung für
+dieselbe Person gibt. Ändert sich der Name des natürlichen Mandanten, verlieren alle seine Ausweise
+die Bestätigung, auch bei einer Umbenennung durch die Kanzlei im offenen Entwurf.
+
+**Nachweis:**
+
+- `apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts`: lässt alten Ausweisen auf der ID
+  %s die Bestätigung, wenn eine Rolle %s (je Rolle hinzugekommen und entfallen). Vorher rot; nachher
+  grün.
+- `apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts`: nimmt allen alten Ausweisen
+  die Bestätigung, wenn der Name wechselt (%s) (zwei Fälle). Vorher rot; nachher grün.
+- `apps/web/src/server/gwg-onboarding/__tests__/previous-identity.test.ts`: lässt ihn bei seiner
+  ID, wenn beide Einträge getrennt weiterbestehen. Vorher rot: beide Ausweise beim ersten
+  Eintrag; nachher grün.
+
+Regeln: `GWG-IDENTIFICATION-EVIDENCE-001`, `GWG-SELF-ONBOARDING-001`.
+
+### Z180: GwG: Ausweis eines natürlichen Mandanten lässt sich gegen überholte Personenangaben bestätigen
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Die Seite zeigt beim natürlichen Mandanten die Personen aus seiner Selbstauskunft. Der
+mitgesendete Stand enthielt nur seinen Namen. Reichte er dieselben Dateien mit anderem Geburtsdatum
+ein, nahm der Server die Bestätigung von der noch offenen alten Seite an.
+
+**Änderung:** Der Stand umfasst alle gezeigten Personen mit Name, Geburtsdatum, Geburtsort, Wohnsitz
+und Staatsangehörigkeit. Hat sich etwas davon geändert, weist der Server ab, und die Seite lädt
+nach.
+
+**Nachweis:**
+
+- `apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts`: bestätigt nur gegen die
+  gezeigten Personenangaben. Vorher rot: Bestätigung angenommen; nachher grün.
+- `apps/web/src/server/gwg/__tests__/identity-subject.test.ts`: nennt im Personenstand
+  natuerlicher Mandanten die erfassten Personenangaben. Vorher rot: Stand enthält nur den
+  Namen; nachher grün.
+
+Regeln: `GWG-IDENTIFICATION-EVIDENCE-001`.
+
+### Z181: GwG: Hinweis im offenen Personenformular nennt überholte Werte oder verschweigt den gespeicherten
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Der Hinweis verglich mit dem Stand beim Öffnen und trug einen alten Text weiter. Nach
+einer Rücknahme fehlte der gespeicherte Wert, nach einer weiteren Änderung stand der vorige da. War
+die eigene Eingabe zwischendurch auch von anderer Seite gespeichert, galt sie nicht mehr als eigene
+und ging mit der nächsten fremden Änderung verloren.
+
+**Änderung:** Das Formular merkt sich, welche Felder bearbeitet wurden, und bildet den Hinweis jedes
+Mal neu aus dem gespeicherten Stand.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: zeigt
+  im offenen Personenformular die Angaben, gegen die er bestätigt wird. Vorher rot:
+  Hinweis auf den zurückgenommenen Wert fehlt; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/person-general-conflict.test.ts`:
+  nennt den gespeicherten Wert auch nach einer Rücknahme. Vorher nicht gemessen: neue
+  Schnittstelle; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/person-general-conflict.test.ts`:
+  behält die eigene Eingabe, wenn derselbe Wert zwischendurch gespeichert war. Vorher
+  nicht gemessen: neue Schnittstelle; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/person-general-conflict.test.ts`:
+  nennt keinen überholten Wert. Vorher nicht gemessen: neue Schnittstelle; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/person-general-conflict.test.ts`:
+  meldet einen geschlossenen Hinweis erst mit der nächsten Änderung wieder. Vorher nicht
+  gemessen: neue Schnittstelle; nachher grün.
+
+Regeln: `GWG-IDENTIFICATION-EVIDENCE-001`.
+
+### Z182: GwG: Grund eines abgewiesenen Speicherns am Ausweis steht zu lange oder bleibt verborgen
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z184.
+
+**Ursache:** Die Karte zeigte auch ihr letztes Aktionsergebnis, das bis zum nächsten Versuch
+bestehen bleibt. Der Grund stand so neben Angaben, die inzwischen jemand anderes gespeichert hatte.
+Zog die Karte beim Speichern zu „Nicht zugeordnete Nachweise“ um, war dieser Abschnitt zugeklappt
+und der Grund nicht zu sehen.
+
+**Änderung:** Der Grund erscheint nur, solange die eigenen Angaben gelten. Liegt die Karte mit einem
+Grund in einem zugeklappten Abschnitt, öffnet sie ihn.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: zeigt
+  den Grund einer Abweisung nicht neben einem fremden Stand. Vorher rot: Meldung steht
+  weiter da; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: nennt
+  den Grund der Abweisung auch, wenn er dabei den Abschnitt wechselt. Vorher rot: Meldung
+  im zugeklappten Abschnitt; nachher grün.
+
+Regeln: `GWG-IDENTIFICATION-EVIDENCE-001`.
+
+### Z183: Tax-CMS: Neustart von Hand legt nach einem Datenverlust ein leeres Schema an
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z187.
+
+**Ursache:** `tcms-api` hing in Compose vom Migrationsschritt ab, und der folgte seit einer früheren
+Behebung jedem Neustart der Datenbank. War deren Volume verloren, legte schon
+`compose --profile tcms restart` ein leeres Schema an, ohne die Prüfung auf einen ersten Start und
+ohne Sicherung. Danach meldete `doctor` ein gesundes Tax-CMS, und die Rotation hätte mit der Zeit
+die guten Dumps verdrängt.
+
+**Änderung:** Der Schritt hat ein eigenes Profil, und kein Dienst hängt von ihm ab. Nur `deploy`,
+`update`, `tcms setup` und `tcms restore` starten ihn. Von Hand lehnt die CLI ab und nennt diese
+Befehle. `doctor` verweist nach jedem gescheiterten Lauf auf Protokoll und `deploy`.
+
+**Nachweis:**
+
+- `scripts/tests/tcms-compose.test.mjs`: verwaltet: kein Aufruf mit dem Profil tcms startet
+  tcms-migrate mit. Vorher rot; nachher grün.
+- `scripts/tests/ops-tcms.test.sh`: test_only_the_cli_starts_the_tcms_migration. Vorher rot;
+  nachher grün.
+- `scripts/tests/ops-tcms.test.sh`:
+  test_doctor_names_the_next_step_for_the_tcms_migration_container. Vorher rot; nachher grün.
+- Echtes Compose 5.8.1 mit PostgreSQL 18, Datenbank-Volume gelöscht: `restart tcms-db`, `restart`,
+  `up -d`, `start` und `up -d tcms-api` von Hand. Vorher rot: in allen fünf Fällen neues leeres
+  Schema; nachher grün: Datenbank bleibt leer.
+- `scripts/tests/ops-tcms.test.sh`: test_start_tcms_runs_migration_before_api_and_falls_back.
+  Vorher grün: belegt, dass `deploy` eine leere Datenbank mit früheren Dumps ablehnt; nachher grün.
+
+### Z184: GwG: Personenbereich klappt von selbst zu oder auf und verdeckt Eingaben und Meldungen
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z189.
+
+**Ursache:** Ob der Bereich einer Person offen war, bestimmte bei jedem Nachladen die Seite: Galt
+der Ausweis als bestätigt, klappte sie ihn zu, auch wenn darin eine Eingabe offen war oder der Grund
+einer Abweisung stand. Kam derselbe Grund ein zweites Mal, blieb ein inzwischen zugeklappter Bereich
+zu. Umgekehrt sprang ein bewusst zugeklappter wieder auf, wenn der Grund mit einem fremden Stand
+entfiel.
+
+**Änderung:** Die Seite öffnet einen Bereich nur noch, wenn der Ausweis zu bestätigen ist; sie
+klappt ihn nie zu. Jede neue Abweisung deckt ihren Bereich einmal auf, auch bei gleichem Wortlaut.
+Entfällt der Grund, geschieht nichts.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: lässt
+  einen offenen Bereich offen, wenn die Seite den Ausweis als bestätigt zeigt. Vorher
+  rot: Bereich ist zu, Eingabe und Grund darin; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: deckt
+  auch dieselbe Abweisung wieder auf, wenn der Bereich beim Speichern zu ist. Vorher
+  rot: zweiter Grund bleibt verdeckt; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: lässt
+  einen zugeklappten Abschnitt zu, wenn der Grund mit einem fremden Stand entfällt. Vorher rot:
+  Abschnitt springt auf; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: zeigt
+  die Abweisung eines anderswo bestätigten Ausweises %s (Fall „im offenen Bereich“).
+  Vorher rot: Bereich klappt zu, der Grund steht nur über der Seite; nachher grün.
+
+Regeln: `GWG-IDENTIFICATION-EVIDENCE-001`, `GWG-BENEFICIAL-OWNERS-001`.
+
+**Festlegung:** Nach dem Bestätigen bleibt der Bereich offen und ist erst beim nächsten Öffnen der
+Seite zu.
+
+### Z185: GwG: Eingaben in einem Ausweis gehen verloren, während ein anderer gespeichert wird
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z190.
+
+**Ursache:** In dieser Prüfung entstanden. Vor dem Senden löscht das Formular den alten
+Abweisungsgrund. Das geschah innerhalb der laufenden Aktion; React wandte deshalb bis zur Antwort
+des Servers bei jedem Zeichen den zuvor übernommenen Seitenstand erneut an. Hatte jemand anderes in
+dieser Zeit den zweiten Ausweis geändert, nahmen dessen Felder nichts mehr an.
+
+**Änderung:** Der alte Grund wird gelöscht, bevor die Aktion beginnt. Eingaben in anderen Ausweisen
+bleiben stehen.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: behält
+  Eingaben in einem Ausweis, während ein anderer gespeichert wird. Vorher rot: Feld zeigt
+  weiter den fremden Wert; nachher grün.
+
+Regeln: `GWG-IDENTIFICATION-EVIDENCE-001`.
+
+### Z186: GwG: Geprüfter Rechtsträger lässt sich nicht auf „natürliche Person“ umstellen
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z191, Z192, Z193, Z194.
+
+**Ursache:** Nach einer abgeschlossenen Prüfung legt die Stammdatenänderung eine neue an und
+kopierte dabei auch die Vertretungen. Die Datenbank lässt sie bei natürlichen Personen nicht zu. Das
+Speichern endete jedes Mal mit „Datenbankfehler.“, ohne Grund und ohne Ausweg.
+
+**Änderung:** Eine neue Prüfung übernimmt Vertretungen nur bei Rechtsträgern. In der bisherigen
+Prüfung bleiben sie erhalten; ihre Ausweise stehen in der neuen als nicht zugeordnete Nachweise.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/edit/__tests__/stammdaten-db.test.tsx`: stellt
+  nach einer Prüfung mit Status %s auf eine natürliche Person um (drei Fälle). Vorher
+  rot: „Datenbankfehler.“; nachher grün.
+- `apps/web/src/server/gwg/__tests__/services-db.test.ts`: beginnt nach dem Wechsel zur
+  natürlichen Person die nächste Prüfung. Vorher rot: Datenbank lehnt die Kopie ab; nachher
+  grün.
+- `apps/web/src/server/gwg/__tests__/snapshot-copy.test.ts`: %s erhält %i Vertretungen (drei
+  Fälle). Vorher rot: eine Vertretung bei der natürlichen Person; nachher grün.
+
+Regeln: `GWG-REPRESENTATIVE-AUTHORITY-001`, `GWG-REVERIFICATION-VALIDITY-001`.
+
+**Festlegung:** Beim Wechsel zur natürlichen Person kommen erfasste Vertretungen nicht in die neue
+Prüfung.
+
+### Z187: Compose-Aufruf von Hand umgeht die Startsperre des Tax-CMS
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z196.
+
+**Ursache:** Bei `run` hielt die CLI `-t` für eine Wartezeit und übersprang das nächste Wort, also
+den Dienstnamen. `compose run -t tcms-migrate` startete so den gesperrten Schritt. Bei gebündelten
+Optionen wie `up -dt 5` hielt sie die Zahl für einen Dienst; der Start des Tax-CMS trotz offenem
+Restore fiel dann nicht auf. `COMPOSE_PROFILES` las sie anders als Compose: Leerzeichen verdeckten
+ein Profil, und neben `--profile` zählte die Variable weiter.
+
+**Änderung:** Die CLI liest dokumentierte Optionen mit Wert je Unterbefehl und Profile wie Compose.
+Das gilt für alle Startsperren der Betriebs-CLI, auch für die der Konsole während einer Migration.
+
+**Nachweis:**
+
+- `scripts/tests/ops-tcms.test.sh`: test_only_the_cli_starts_the_tcms_migration. Vorher rot;
+  nachher grün.
+- `scripts/tests/ops-tcms.test.sh`: test_compose_writer_guard_sees_subcommand_after_global_options.
+  Vorher rot bei `--profile tcms up -dt 5`; nachher grün.
+- Echtes Compose 5.8.1: `run -t`, `run -it`, `run -dt`, `run -e WERT` und `up -dt 5` mit einem
+  unbekannten Dienst; die Fehlermeldung nennt das Wort, das Compose als Dienst liest. Vorher nicht
+  anwendbar; nachher grün: stimmt mit der Deutung der CLI überein.
+
+### Z188: Sicherung und Rollback: Zweites Signal lässt Dienste gelegentlich angehalten
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z197, Z198.
+
+**Ursache:** Beim Abbruch beendete ein Signal das Skript nur; aufgeräumt wurde erst danach. Trifft
+in diesem Moment ein zweites Signal ein, etwa bei einer getrennten SSH-Verbindung, lässt bash 5.2
+das Aufräumen gelegentlich aus. App und Worker blieben dann aus.
+
+**Änderung:** Das Signal startet das Aufräumen selbst. Das gilt für die Vollsicherung, den Rollback
+und den Dump des Tax-CMS.
+
+**Nachweis:**
+
+- `scripts/tests/ops-tcms.test.sh`: test_signals_clean_up_without_the_exit_trap. Vorher rot;
+  nachher grün.
+- `scripts/tests/ops-tcms.test.sh`: test_failed_rollback_recovery_survives_repeated_signals. Vorher
+  rot; nachher grün.
+- Probe mit bash 5.2.15 unter Linux, je 1500 Abbrüche: Signal an die ganze Prozessgruppe. Vorher
+  rot: 5-mal ohne Aufräumen; nachher 0-mal; eine größere Probe fand später noch 10 Ausfälle in 5000
+  Läufen, behoben mit Z197.
+
+### Z189: GwG: Personenbereich bleibt zu, obwohl der Ausweis wieder zu prüfen ist
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** In dieser Prüfung entstanden. Der Bereich merkte sich jedes Auf- und Zuklappen, auch
+das der Ausweiskarte darin. In der Prüfansicht ist diese Karte beim Laden offen. Der dadurch
+vorgemerkte Wert „zu“ machte ein späteres Öffnen durch die Seite sofort rückgängig. Der Berufsträger
+sah nur die geänderte Marke in der Kopfzeile.
+
+**Änderung:** Der Bereich wertet nur sein eigenes Auf- und Zuklappen aus. Die Ausweiskarte und ihr
+Ersatzformular nutzen dieselbe Funktion.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/details-toggle.test.tsx`: öffnet
+  sich, wenn ihr Ausweis wieder zu prüfen ist, auch mit offener Karte darin. Vorher
+  rot, auch im StrictMode; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: öffnet
+  den Bereich in der Prüfansicht, wenn jemand den Ausweis wieder ändert. Vorher rot:
+  Bereich bleibt zu; nachher grün.
+
+Regeln: `GWG-IDENTIFICATION-EVIDENCE-001`.
+
+### Z190: GwG: Alter Abweisungsgrund steht noch neben „gespeichert“
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z204.
+
+**Ursache:** Der Grund einer Abweisung verschwand erst mit der nachgeladenen Seite. Gelang der
+zweite Versuch, stand bis dahin „Es wurde nichts gespeichert“ neben der Erfolgsmeldung.
+
+**Änderung:** Mit jedem neuen Versuch verschwindet der alte Grund sofort.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: nennt
+  ein gelungener zweiter Versuch den alten Grund nicht mehr: %s (Ausweis, Rollen, Anteil,
+  Rechtsträger). Vorher rot in allen vier Formularen; nachher grün.
+
+Regeln: `GWG-IDENTIFICATION-EVIDENCE-001`, `GWG-BENEFICIAL-OWNERS-001`.
+
+### Z191: GwG-Selbstauskunft: Nach dem Wechsel zur natürlichen Person nicht absendbar
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Wechselte der Mandant während eines offenen Entwurfs zur natürlichen Person, übernahm
+das Formular weiter die Vertretungen des Rechtsträgers. Es zeigte sie nicht an, meldete aber bei
+jedem „Weiter“ „Keine Vertretung erwartet.“ Entfernen ließen sie sich nicht.
+
+**Änderung:** Bei natürlichen Personen beginnt das Formular ohne Vertretungen, aus dem Prüfentwurf
+wie aus einem gespeicherten Zwischenstand. Mit dem Absenden entfallen sie im Entwurf.
+
+**Nachweis:**
+
+- `apps/web/src/app/gwg-onboarding/__tests__/wizard-flow.test.tsx`: lässt sich ohne die früheren
+  Vertretungen absenden (Prüfentwurf der Kanzlei, gespeicherter Zwischenstand). Vorher rot: bleibt
+  in Schritt 2; nachher grün.
+- `apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts`: nimmt die Selbstauskunft
+  nach dem Wechsel vom Rechtsträger an. Vorher rot: Das Formular beginnt mit der Vertretung
+  des Rechtsträgers; nachher grün.
+
+Regeln: `GWG-REPRESENTATIVE-AUTHORITY-001`, `GWG-SELF-ONBOARDING-001`.
+
+### Z192: GwG-Vernichtung: Prüfung mit Doppelrolle nach dem Wechsel zur natürlichen Person nicht löschbar
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Die Vernichtung löscht zuerst die wirtschaftlich Berechtigten und löst damit den
+Verweis einer Vertretung auf sie. Der Datenbankwächter verlangte bei jeder Änderung an einer
+Vertretung einen Rechtsträger und brach ab. Die fällige Löschung blieb bei jedem Versuch liegen,
+ohne dass die Meldung den Grund nannte. Bei abgeschlossenen Prüfungen ist der Zustand erst
+erreichbar, seit der Wechsel der Mandantenart gelingt (Z186).
+
+**Änderung:** Der Wächter prüft die Mandantenart nur beim Erfassen und inhaltlichen Ändern einer
+Vertretung. Das Lösen eines Verweises lässt er bei jeder Mandantenart zu.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/admin/gwg-retention/__tests__/actions-db.test.ts`: vernichtet
+  eine Prüfung mit Doppelrolle und Status %s nach dem Wechsel zur natürlichen Person (VERIFIED,
+  REJECTED, EXPIRED). Vorher rot: Integritätsprüfung fehlgeschlagen; nachher grün.
+- `packages/db/src/__tests__/gwg-identity-assignment.test.ts`: erlaubt bei natuerlichen Personen
+  nur das Loesen von Verweisen einer Vertretung. Vorher rot; nachher grün.
+
+Regeln: `GWG-RETENTION-DESTRUCTION-001`, `GWG-REPRESENTATIVE-AUTHORITY-001`.
+
+### Z193: GwG: PEP-Angabe einer fremden Person sperrt die Prüfung einer natürlichen Person
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z203.
+
+**Ursache:** Beim Wechsel zur natürlichen Person kommen die wirtschaftlich Berechtigten des
+Rechtsträgers mit in die neue Prüfung. War einer davon als PEP erfasst, verlangte das Freigabegate
+eine Bewertung als PEP mit Stufe HIGH, auch wenn sie auf den Mandanten nicht zutraf. Die Seite bot
+keinen Weg, die Person zu entfernen. Der PEP-Hinweis nannte außerdem Vertretungen, die die Seite
+nicht zeigt, und der Sanktionsabgleich verlangte für sie einen Nachweis.
+
+**Änderung:** Die Kanzlei kann erfasste Personen einer natürlichen Person als Mandant aus der
+offenen Prüfung entfernen; die Risikobewertung ist danach neu zu speichern. Das Freigabegate ist
+unverändert. PEP-Hinweis und Sanktionsabgleich lassen frühere Vertretungen außer Betracht.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/mandantenart-db.test.tsx`:
+  entfernt eine übernommene PEP-Person und lässt die Prüfung einreichen. Vorher rot: kein
+  Knopf, Einreichung abgewiesen; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/mandantenart-db.test.tsx`:
+  entfernt auch eine Person mit früherer Doppelrolle; die Vertretung bleibt unverändert.
+  Vorher rot; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/mandantenart-db.test.tsx`: nennt
+  im PEP-Hinweis keine Vertretung, die die Seite nicht zeigt. Vorher rot; nachher grün.
+- `apps/web/src/server/screening/__tests__/gwg-gate.test.ts`: does not count leftover
+  representatives of a natural person. Vorher rot; nachher grün.
+
+Regeln: `GWG-IDENTIFICATION-EVIDENCE-001`, `GWG-RISK-REVIEW-001`, `GWG-SCREENING-001`.
+
+**Festlegung:** Die Kanzlei entscheidet, welche erfassten Personen nicht zu einem natürlichen
+Mandanten gehören. Vertretungen aus der Zeit als Rechtsträger zählen bei ihm weder im PEP-Hinweis
+noch im Sanktionsabgleich.
+
+### Z194: GwG: Offene Seite meldet nach dem Wechsel der Mandantenart „Datenbankfehler.“
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z200.
+
+**Ursache:** Wechselte der Mandant zur natürlichen Person, während die Prüfseite woanders noch offen
+war, scheiterte dort das Speichern von Personenangaben und Rollen an der Datenbank. Andere Formulare
+nannten zwar einen Grund, luden den neuen Stand aber nicht nach. Jeder weitere Versuch scheiterte
+ebenso.
+
+**Änderung:** Der Server prüft die Mandantenart vor dem Schreiben, weist mit verständlicher Meldung
+ab, und die Seite lädt den neuen Stand nach. Das gilt auch in der Gegenrichtung für das Entfernen
+einer erfassten Person.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/mandantenart-db.test.tsx`: lädt
+  nach der Abweisung einmal neu: %s (acht Formulare). Vorher rot in allen acht Fällen; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/mandantenart-db.test.tsx`: lässt
+  sich mit einer Entfernung von vor der Rückkehr zum Rechtsträger nicht überraschen.
+  Vorher rot; nachher grün.
+
+Regeln: `GWG-REPRESENTATIVE-AUTHORITY-001`, `GWG-BENEFICIAL-OWNERS-001`.
+
+### Z195: GwG-Kontrollliste: Natürliche Person nach dem Wechsel nicht verknüpfbar
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Den Personenanker einer natürlichen Person legte nur eine neue Prüfung an. Wechselte
+die Mandantenart im offenen Entwurf, fehlte er, und die Kontrollliste bot die Person nicht zur
+Verknüpfung an.
+
+**Änderung:** Der Anker entsteht auch beim Wechsel der Mandantenart. Die Migration ergänzt fehlende
+Anker.
+
+**Nachweis:**
+
+- `packages/db/src/__tests__/gwg-person-links.test.ts`: gives a client that becomes a natural
+  person its own anchor, but only with a check. Vorher rot: kein Anker; nachher grün.
+
+Regeln: `GWG-PERSON-LINKS-001`.
+
+### Z196: Compose-Aufruf von Hand umgeht die Startsperren über seltene Optionen und Befehle
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Compose kennt zwei nicht dokumentierte globale Optionen mit Wert, `--workdir` und
+`--insecure-registry`. Die CLI hielt deren Wert für den Unterbefehl; keine Startsperre griff. Die
+Sperre der Konsole während Migration oder Restore kannte außerdem nur `up`, `start` und `restart`:
+`scale app=1` und `run worker` starteten die Schreibdienste trotzdem.
+
+**Änderung:** Alle Sperren lesen die globalen Optionen aus derselben Liste. Als Start gilt jeder
+Unterbefehl außer den bekannten, die nichts starten; ein unbekannter ist damit gesperrt.
+`run migrate` und die Konfigurationsprüfung der CLI bleiben möglich.
+
+**Nachweis:**
+
+- `scripts/tests/ops-tcms.test.sh`: test_compose_writer_guard_sees_subcommand_after_global_options.
+  Vorher rot: `--workdir /srv up -d app` startet; nachher grün.
+- `scripts/tests/ops-tcms.test.sh`: test_only_the_cli_starts_the_tcms_migration. Vorher rot:
+  `--workdir /srv up -d tcms-migrate` startet; nachher grün.
+
+**Festlegung:** Von Hand sind bei offener Migration oder offenem Restore auch `scale`, `watch`,
+`unpause` und `run` für App, Worker und n8n gesperrt.
+
+### Z197: Sicherung, Rollback und Tax-CMS-Restore: Zweites Strg-C bricht den Wiederanlauf ab
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z205, Z212, Z213.
+
+**Ursache:** Strg-C erreicht jedes Programm im Terminal. Die Shell ignorierte es während des
+Aufräumens, `docker compose` aber nicht: Beim zweiten Strg-C brach der Start ab, und App, Worker und
+n8n blieben aus. Die frühere Probe schickte das Signal nur an die Shell und bemerkte das nicht. Dazu
+kam ein Fehler von bash 5.2: Trifft ein Signal eine laufende Funktion, scheiterte das Aufräumen in
+10 von 5000 Läufen, auch bei nur einem Signal.
+
+**Änderung:** Das Aufräumen läuft in einem frischen Prozess mit eigener Sitzung. Weder Strg-C noch
+der Zustand der abgebrochenen Shell erreichen ihn. Ob das auf dem Host möglich ist, prüft der Lauf,
+bevor er Dienste stoppt. Das gilt auch für den Restore des Tax-CMS.
+
+**Nachweis:**
+
+- `scripts/tests/ops-tcms.test.sh`: test_second_ctrl_c_does_not_reach_the_restart. Vorher rot:
+  Wiederanlauf bricht vor dem Tax-CMS ab; nachher grün.
+- `scripts/tests/ops-tcms.test.sh`: test_cleanup_does_not_depend_on_the_interrupted_shell. Vorher
+  rot: Exit 1, kein Wiederanlauf; nachher grün.
+- `scripts/tests/ops-tcms.test.sh`: test_only_the_run_itself_cleans_up. Vorher rot in der ersten
+  Fassung: 3 von 1500 Läufen starteten die Konsole zweimal; nachher grün.
+- `scripts/tests/ops-tcms.test.sh`: test_cleanup_script_reproduces_the_shell. Vorher nicht
+  anwendbar; nachher grün.
+- `scripts/tests/tcms-restore-postgres.test.sh`: test_pg_second_signal_does_not_stop_the_cleanup.
+  Vorher rot: neue Datenbank bleibt stehen; nachher grün.
+- Probe mit bash 5.2.15 unter Linux, Abbruch zu zufälliger Zeit: ein oder zwei Signale an Lauf oder
+  Prozessgruppe. Vorher rot: Konsole in 10 von 5000 Läufen aus; nachher grün: in 3900 Läufen 0-mal.
+- Probe mit Docker Compose 5.7.1 und eigenen Containern: sieben Abläufe: Strg-C einmal; zweimal nach
+  0,1, nach 2 und nach 5 Sekunden; SIGHUP zweimal nach 0,1 und nach 2 Sekunden; SIGTERM und dann
+  Strg-C. Vorher rot: nach dem zweiten Strg-C nur Redis und SeaweedFS; nachher grün: alle vier
+  Dienste laufen in allen sieben Fällen.
+
+**Festlegung:** Das Beenden des ursprünglichen Prozesses beendet das Aufräumen nicht mehr.
+Vollsicherung, Rollback und Tax-CMS-Restore verlangen `setsid` aus util-linux.
+
+**Rest:** Trifft das Signal den regulären Wiederanlauf am Ende der Sicherung, startet dieser ein
+zweites Mal. In seltenen Fällen ist der Exit-Code 2 statt 129, 130 oder 143; aufgeräumt wird auch
+dann.
+
+### Z198: Rollback: Signal beim Wechsel des Checkouts lässt den falschen Stand liegen
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Dass der Checkout gewechselt hat, vermerkte der Rollback erst danach. Kam ein Signal
+während des Wechsels, galt er als unverändert: Der Lauf endete ohne Meldung, der Checkout stand auf
+dem Rollback-Ziel, Container und Konfiguration auf dem bisherigen Stand.
+
+**Änderung:** Der Wechsel wird vorher angekündigt und von Strg-C nicht mehr unterbrochen. Nach einem
+Signal stellt der Rollback Checkout und Container des bisherigen Stands wieder her. Scheitert der
+Wechsel selbst, bleibt alles unangetastet.
+
+**Nachweis:**
+
+- `scripts/tests/ops-tcms.test.sh`: test_signal_during_the_checkout_switch_restores_last_good.
+  Vorher rot: Checkout bleibt auf dem Rollback-Ziel; nachher grün.
+
+### Z199: Web-Tests: Vier neue Testdateien fehlen in der Freigabeliste für eigene Datenbankverbindungen
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** In dieser Prüfung entstanden. Der Guard gegen eigene Prisma-Verbindungen prüft auch
+Tests. Vier neue Testdateien standen nicht in seiner Liste; der CI-Job `unit` wäre rot gewesen.
+
+**Änderung:** Die vier Dateien sind mit Begründung eingetragen.
+
+**Nachweis:**
+
+- `apps/web/src/app/__tests__/prisma-client-guard.test.ts`: alle Fälle. Vorher rot: zwei Fälle;
+  nachher grün.
+
+### Z200: GwG: Seite von vor dem Wechsel der Mandantenart speichert, reicht ein und bestätigt weiter
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z209.
+
+**Ursache:** Die Mandantenart verglichen nur die Formulare für Personen, Rollen und
+Rechtsträger-Angaben, und nur beim Wechsel von oder zu einer natürlichen Person. Die erste
+Risikobewertung, Rechtsträgernachweise und die Einreichung nahm der Server auch von einer Seite an,
+die noch den früheren Mandanten zeigte. Eine Bewertung für die GmbH galt danach für die natürliche
+Person; ein Registerauszug verschwand auf der neu geladenen Seite.
+
+**Änderung:** Jedes Formular, das die gezeigte Prüfung ändert, sendet die Mandantenart der Seite
+mit. Der Server vergleicht sie an einer Stelle, bevor er etwas anderes prüft, weist bei Abweichung
+ab, und die Seite lädt den neuen Stand nach. Ohne die Angabe nimmt er nichts an. Das gilt auch
+zwischen juristischer Person und Personengesellschaft.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/mandantenart-db.test.tsx`: weist
+  eine Seite mit %s ab, wenn inzwischen %s gilt. Vorher rot in allen vier Richtungen;
+  nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/mandantenart-db.test.tsx`:
+  speichert keine erste Risikobewertung. Vorher rot: gespeichert; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/mandantenart-db.test.tsx`: löst
+  keinen Rechtsträgernachweis. Vorher rot: gelöst; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/mandantenart-db.test.tsx`: reicht
+  nichts ein und nennt danach die Mängel zum neuen Stand. Vorher rot: Mängel des neuen
+  Stands auf der alten Seite; nachher grün.
+- `apps/web/src/server/gwg/__tests__/editable-check.test.ts`: weist eine Seite mit früherer
+  Mandantenart zuerst ab. Vorher rot: andere Meldung; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/shown-check.test.tsx`: alle Fälle.
+  Vorher nicht anwendbar; nachher grün.
+
+Regeln: `GWG-REPRESENTATIVE-AUTHORITY-001`, `GWG-RISK-REVIEW-001`,
+`GWG-IDENTIFICATION-EVIDENCE-001`.
+
+**Festlegung:** Auch ein Wechsel zwischen juristischer Person und Personengesellschaft verlangt
+einen neuen Blick auf die Seite, bevor gespeichert, eingereicht oder entschieden wird.
+
+### Z201: GwG: „Als aktuell festlegen“ scheitert dauerhaft, wenn die Person des Ausweises entfernt ist
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Der Server suchte zuerst die Person des gewählten Ausweises und meldete ohne sie einen
+Eingabefehler. Dass die Seite veraltet war, prüfte er erst danach. Sie lud deshalb nie nach, und
+jeder Versuch scheiterte gleich.
+
+**Änderung:** Der Vergleich mit dem gezeigten Stand steht an erster Stelle. Die Seite lädt nach der
+Abweisung einmal neu und zeigt den Ausweis als nicht zugeordnet.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/mandantenart-db.test.tsx`: lädt
+  neu, wenn die Person eines doppelten Ausweises inzwischen entfernt ist. Vorher rot: kein
+  Nachladen; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/mandantenart-db.test.tsx`: legt
+  keinen aktuellen Ausweis fest. Vorher rot: kein Nachladen; nachher grün.
+
+Regeln: `GWG-IDENTIFICATION-EVIDENCE-001`.
+
+### Z202: GwG: Abgewiesene Einreichung nennt Mängel, die auf der Seite nicht zu sehen sind
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z207, Z210.
+
+**Ursache:** Fehlten beim Einreichen Angaben, meldete der Server die Mängel des gespeicherten
+Stands. Hatte jemand anderes die Prüfung inzwischen geändert, blieb auf der Seite der alte Stand
+stehen, und die genannten Mängel ließen sich dort nicht finden.
+
+**Änderung:** Nach jeder abgewiesenen Einreichung lädt die Seite den aktuellen Stand. Die Mängel
+bleiben sichtbar.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/decision-forms.test.tsx`: zeigt
+  Fehler der Einreichung zum aktuellen Stand, ohne den Status zu wechseln. Vorher rot:
+  kein Nachladen; nachher grün.
+
+Regeln: `GWG-RISK-REVIEW-001`.
+
+### Z203: GwG: Nach dem Entfernen einer Person meldet das Bestätigen des Ausweises eine fremde Änderung
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** In dieser Prüfung entstanden, mit Z193. Beim Bestätigen des Mandantenausweises
+vergleicht der Server die gezeigten Personen. Nach dem eigenen Entfernen kannte die Seite bis zum
+Nachladen noch die alte Liste.
+
+**Änderung:** Die Seite führt die eigene Entfernung sofort nach. Der Ausweis lässt sich ohne Warten
+bestätigen.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/mandantenart-db.test.tsx`:
+  bestätigt den Ausweis des Mandanten gleich nach dem Entfernen. Vorher rot:
+  Konfliktmeldung; nachher grün.
+
+Regeln: `GWG-IDENTIFICATION-EVIDENCE-001`.
+
+### Z204: GwG: Alter Abweisungsgrund bleibt neben dem Erfolg eines anderen Formulars stehen
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z211.
+
+**Ursache:** Der Rollenbereich und der Einladungsbereich enthalten je mehrere Formulare mit eigener
+Meldung. Wies der Server das eine ab und gelang danach das andere, standen „Gespeichert.“ und „Es
+wurde nichts gespeichert“ dauerhaft nebeneinander. Nach dem Zurückziehen einer Einladung bot die
+Seite außerdem ihren ungültigen Link weiter zum Kopieren an.
+
+**Änderung:** Beide Bereiche führen nur die letzte Abweisung. Jedes Senden darin löscht sie. Mit dem
+Zurückziehen verschwindet der Link dieser Einladung.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: zeigt
+  nach einem Erfolg im selben Bereich keinen Grund einer früheren Abweisung mehr. Vorher
+  rot: beide Meldungen; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/invite-forms.test.tsx`: zeigt
+  beim Senden und Zurückziehen nur die letzte Abweisung und keinen ungültigen Link.
+  Vorher rot; nachher grün.
+
+Regeln: `GWG-BENEFICIAL-OWNERS-001`, `GWG-SELF-ONBOARDING-001`.
+
+### Z205: Sicherung, Rollback und Tax-CMS-Restore: Zweites SIGTERM bricht den Wiederanlauf ab
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z214.
+
+**Ursache:** In dieser Prüfung entstanden, mit Z197. `setsid` zweigt nur ab, wenn der Aufrufer
+Leiter seiner Prozessgruppe ist. Unter cron, `timeout` oder aus einem Skript blieb das Aufräumen
+derselbe Prozess; ein zweites SIGTERM beendete es, die Dienste blieben aus und das Klartext-Staging
+liegen. Hatte die CLI noch andere Kindprozesse, wartete `setsid` auf eines davon statt auf das
+Aufräumen und meldete einen Fehler. War das temporäre Verzeichnis voll, blieb dort eine angefangene
+Datei zurück.
+
+**Änderung:** Das Aufräumen läuft immer als eigener Kindprozess, auf den die CLI gezielt wartet. Bis
+er besteht, wirkt auch SIGTERM nicht. Die Hilfsdatei ist schon vor dem Schreiben gelöscht und nur
+noch über den offenen Deskriptor lesbar.
+
+**Nachweis:**
+
+- `scripts/tests/ops-tcms.test.sh`: test_second_term_only_ends_the_waiting. Vorher rot:
+  Wiederanlauf bricht vor dem Tax-CMS ab; nachher grün.
+- `scripts/tests/ops-tcms.test.sh`: test_unprepared_cleanup_stops_early_and_leaves_nothing_behind.
+  Vorher rot: angefangene Datei bleibt liegen; nachher grün.
+- Probe mit bash 5.2.15 unter Linux, Lauf aus einem Skript gestartet: zwei SIGTERM kurz
+  nacheinander, Abstand zufällig. Vorher rot: in 155 von 300 Läufen kein Wiederanlauf; nachher grün:
+  in 1200 Läufen 0-mal, Exit-Code immer 143.
+
+**Festlegung:** Vollsicherung, Rollback und Tax-CMS-Restore verlangen außer `setsid` jetzt `env` aus
+coreutils ab Version 8.31.
+
+### Z206: Web-Tests: Wartezeit von einer Sekunde reicht unter Last nicht
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Tests mit Seite, Datenbank und PDF-Erzeugung warteten höchstens eine Sekunde auf die
+Antwort. Lief der Rechner unter Last, scheiterte zum Beispiel „nimmt die Meldung einer Ablage
+zurück, sobald eine neue Fassung vorliegt“, obwohl die Ablage danach gelang.
+
+**Änderung:** Alle DOM-Tests warten bis zu zehn Sekunden. Die Grenze je Test beendet weiterhin einen
+hängenden Test.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/mandatsorganisation-db.test.tsx`:
+  nimmt die Meldung einer Ablage zurück, sobald eine neue Fassung vorliegt. Vorher rot in
+  einem von vier Läufen; nachher grün, auch mit zwölf ausgelasteten Prozessorkernen.
+
+### Z207: Seite lädt nach einem unbeantworteten Klick hart neu, Eingaben und Meldung sind weg
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z219, Z220.
+
+**Ursache:** Brach die Verbindung ab oder lief nach einem Update schon eine neue Fassung, meldete
+das Formular „Keine Bestätigung vom Server.“ und lud die Seite trotzdem nach. Next.js lädt sie dann
+vollständig neu: Alle ungespeicherten Eingaben und die Meldung selbst verschwinden. Bei „Zur
+Freigabe einreichen“ entstand das in dieser Prüfung (Z202). Weitere Formulare und die
+Dokumentenliste luden nach jeder Ablehnung nach, ohne eine fehlende Antwort davon zu unterscheiden.
+
+**Änderung:** Nachgeladen wird nur, wenn der Server geantwortet hat. Alle Stellen nutzen dieselbe
+Prüfung; ein Test durchsucht die Quelltexte nach Nachladen ohne sie.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/decision-forms.test.tsx`: meldet
+  eine fehlende Antwort und lädt dabei nichts nach. Vorher rot: Nachladen ausgelöst; nachher grün.
+- `apps/web/src/__tests__/nachladen-ohne-antwort.test.tsx`: nur mit Antwort vom Server (je
+  Formular). Vorher rot bei „Kontaktpaket anfordern“ und „Mail erneut senden“; nachher grün.
+- `apps/web/src/__tests__/nachladen-ohne-antwort.test.tsx`: lädt die Liste ohne Antwort auf
+  den letzten Upload nicht nach. Vorher rot: Nachladen ausgelöst; nachher grün.
+- `apps/web/src/__tests__/action-form-contract.test.ts`: kein Nachladen nach einem Aufruf ohne
+  Antwort. Vorher rot: 16 Stellen gemeldet; nachher grün.
+
+Regeln: `GWG-RISK-REVIEW-001`.
+
+### Z208: Zeitgesteuertes Nachladen ersetzt die Seite, sobald der Server kurz nicht antwortet
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z215, Z221.
+
+**Ursache:** Gleiche Ursache wie Z207. Einige Seiten laden regelmäßig nach, ohne dass jemand
+klickt, etwa Startseite, Arbeitskorb und die Nachrichten im Portal alle zwei Minuten. War der Server
+in diesem Moment nicht erreichbar, etwa während eines Updates, lud der Browser die Seite vollständig
+neu und zeigte eine Fehlerseite.
+
+**Änderung:** Vor jedem Takt fragt die Seite, ob der Server antwortet. Antwortet er nicht, bleibt
+sie stehen und versucht es im nächsten Takt.
+
+**Nachweis:**
+
+- `apps/web/src/__tests__/nachladen-ohne-antwort.test.tsx`: lädt im Takt nur nach, solange
+  der Server erreichbar ist. Vorher rot: keine Prüfung vor dem Nachladen; nachher grün.
+- `apps/web/src/lib/__tests__/reachable-refresh.test.ts`: alle Fälle. Vorher nicht anwendbar;
+  nachher grün.
+
+**Rest:** Nach einem Update lädt der nächste Takt die Seite einmal vollständig neu, weil Next.js bei
+neuer Programmfassung nicht anders nachladen kann. Solange jemand etwas eingibt, setzt der Takt aus
+(Z221).
+
+### Z209: GwG: Strukturversion lässt sich von einer Seite mit früherer Mandantenart übernehmen
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Das Formular „Version für diese GwG-Prüfung binden“ steht auf der GwG-Seite, liegt aber
+in einem anderen Modul. Die Umstellung aus Z200 erfasste es nicht: Die Struktur einer GmbH ließ sich
+an die Prüfung der inzwischen natürlichen Person binden. War die Prüfung oder die Bindung veraltet,
+wies der Server ab, die Seite lud aber nie nach, und jeder weitere Versuch scheiterte gleich.
+
+**Änderung:** Auch dieses Formular sendet die gezeigte Mandantenart, und der Server vergleicht sie.
+Nach einer Abweisung wegen eines neuen Stands lädt die Seite nach. Meldung und Vermerk bleiben
+stehen, die Bestätigung ist neu zu setzen.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/mandatsorganisation-db.test.tsx`:
+  zeigt einen anonymisierten Mandanten als neutralen Knoten und bleibt bearbeitbar (darin die
+  Übernahme von veralteten Seiten). Vorher rot: Abweisung ohne Nachladen; nachher grün.
+- `apps/web/src/components/mandate-expansion/__tests__/gwg-structure-panel.test.tsx`: behält nach
+  einer fremden Änderung Meldung und Vermerk, aber nicht die Bestätigung. Vorher rot;
+  nachher grün.
+
+Regeln: `MANDATE-STRUCTURE-001`, `GWG-REPRESENTATIVE-AUTHORITY-001`.
+
+### Z210: GwG: Nachgeladener Stand ersetzt offene Eingaben ohne Hinweis
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z216, Z217, Z218.
+
+**Ursache:** Hatte jemand anderes denselben Ausweis oder die Rechtsträger-Angaben geändert, übernahm
+die Seite beim Nachladen dessen Werte im ganzen Formular. Was dort selbst eingegeben, aber nicht
+gespeichert war, verschwand kommentarlos. Mit Z202 geschah das auch nach einer abgewiesenen
+Einreichung. Ebenso verschwand der Anteil einer Doppelrolle, die jemand anderes inzwischen angelegt
+hatte.
+
+**Änderung:** Es gelten weiter die Werte des gespeicherten Stands; eine Mischung beider Stände hätte
+niemand geprüft. Der Bereich klappt aber auf und nennt jede ersetzte Eingabe mit Feld und Wert, bis
+jemand speichert oder den Hinweis schließt.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: nennt
+  offene Angaben und die gewählte Person, die ein fremder Stand ersetzt. Vorher rot: kein
+  Hinweis; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: nennt
+  offene Rechtsträger-Angaben, die ein fremder Stand ersetzt. Vorher rot: kein Hinweis;
+  nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: nennt
+  den Anteil einer Doppelrolle, die jemand anderes mit einem anderen ergänzt hat. Vorher
+  rot: kein Hinweis; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: nennt
+  in einem zugeklappten Abschnitt die ersetzten Eingaben statt des überholten Grundes.
+  Vorher rot: kein Hinweis; nachher grün.
+
+Regeln: `GWG-IDENTIFICATION-EVIDENCE-001`, `GWG-BENEFICIAL-OWNERS-001`.
+
+**Festlegung:** Der fremde Stand gilt, die eigenen Eingaben stehen nur noch im Hinweis. Wer sie
+behalten will, gibt sie erneut ein.
+
+### Z211: GwG: Von anderen zurückgezogener Einladungslink bleibt zum Kopieren stehen
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Der Link verschwand nur, wenn man die Einladung im selben Fenster selbst zurückzog
+(Z204). Zog jemand anderes sie zurück oder beendete die Einreichung offene Einladungen, bot die
+Seite den ungültigen Link auch nach dem Nachladen an, zusammen mit „Einladung erstellt.“
+
+**Änderung:** Der Link steht nur, solange die Einladung in der geladenen Liste noch offen ist oder
+dort noch nicht erscheint.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/invite-forms.test.tsx`: blendet den
+  Link aus, sobald die Einladung zurückgezogen, abgeschickt oder mit ihrer Prüfung vernichtet ist.
+  Vorher rot: Link steht noch da; nachher grün.
+
+Regeln: `GWG-SELF-ONBOARDING-001`.
+
+### Z212: Betriebs-CLI: Neuer Rollback läuft neben dem Aufräumen des abgebrochenen
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z231, Z232, Z233.
+
+**Ursache:** Seit Z197 stellt ein abgebrochener Rollback den letzten guten Stand auch dann fertig
+wieder her, wenn der Aufruf schon beendet ist. Eine Sperre fehlte. Ein sofort wiederholter Rollback
+meldete Erfolg, danach startete die Wiederherstellung des ersten das Tax-CMS wieder in der alten
+Version; `.env` und laufende Dienste passten nicht mehr zusammen. Dieselbe Lücke bestand vorher
+schon zwischen `deploy`, `update`, `rollback`, den Sicherungen und den Restores: Ein `backup` konnte
+Object Store und Redis starten, während `backup-full` deren Daten kalt sichert.
+
+**Änderung:** Alle diese Befehle teilen sich eine Sperre, die auch das Aufräumen nach einem Abbruch
+hält. `deploy`, `update`, `rollback`, `backup-full`, `restore` und `tcms restore` brechen ab, bevor
+sie etwas ändern. `backup` und `backup-files` warten bis zu einer Stunde, damit eine geplante
+Sicherung nicht ausfällt.
+
+**Nachweis:**
+
+- `scripts/tests/ops-tcms.test.sh`: test_a_new_rollback_waits_until_the_killed_one_has_recovered.
+  Vorher rot: zweiter Rollback lief neben der Wiederherstellung; nachher grün.
+- `scripts/tests/ops-tcms.test.sh`: test_runs_that_touch_services_exclude_each_other. Vorher rot:
+  keine Sperre; nachher grün.
+
+**Festlegung:** Von `deploy`, `update`, `rollback`, den Sicherungen und den Restores läuft auf einem
+Host immer nur einer. Einzelne Compose-Befehle wie `./taxtronik up` prüft die Sperre nicht.
+
+### Z213: Tax-CMS-Restore räumt in seltenen Fällen nach einem Abbruch nicht auf
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** bash 5.2 kann den Befehl für ein Signal gelegentlich nicht lesen und endet dann mit
+Exit-Code 2. Bei Vollsicherung und Rollback räumt in diesem Fall die Behandlung des Programmendes
+auf. Der Tax-CMS-Restore hatte sie nicht: Die unfertige Datenbank und ein laufender
+Migrationsschritt blieben stehen, `tcms-api` war gestoppt, und der Hinweis auf den nächsten Schritt
+fehlte.
+
+**Änderung:** Auch der Restore räumt bei jedem unerwarteten Ende auf und nennt den geltenden Stand.
+Ein regulärer Abbruch meldet weiter nur seinen eigenen Grund.
+
+**Nachweis:**
+
+- `scripts/tests/ops-tcms.test.sh`: test_tcms_restore_cleans_up_after_an_unexpected_end. Vorher
+  rot: kein Aufräumen, keine Meldung; nachher grün.
+- Probe der Gegenprüfung mit bash 5.2.15 unter Linux, vereinfachtes Aufräumen: ein SIGTERM zu
+  zufälliger Zeit in einer Schleife aus Befehlsersetzungen. Vorher rot: 53 von 4000 Läufen ohne
+  Aufräumen; nachher grün: 0 von 4000.
+
+### Z214: Betriebsdoku verspricht den Wiederanlauf auch nach einem zweiten Signal von systemd
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Der Changelogtext zu Z205 nannte systemd als Beispiel. systemd sendet Signale aber an
+alle Prozesse einer Unit, auch an das Aufräumen. Ein zweites `systemctl stop` oder `kill` und der
+Ablauf der Stoppfrist beenden es, und die Dienste bleiben aus. Ein einzelnes `systemctl stop` ist
+unkritisch.
+
+**Änderung:** Der Changelog nennt systemd nicht mehr. Die Betriebsdoku beschreibt die Grenze und rät
+zu einer langen Stoppfrist (`TimeoutStopSec`).
+
+**Nachweis:**
+
+- Probe der Gegenprüfung mit systemd 252 in einem eigenen Container: Vollsicherung als Unit: ein
+  `systemctl stop`; danach zwei Signale kurz nacheinander. Vorher Text sagte Wiederanlauf auch beim
+  zweiten Signal zu; nachher Text entspricht der Probe: ein Stopp 40 von 40 richtig, zwei Signale 40
+  von 40 ohne Wiederanlauf.
+
+**Rest:** Unter systemd beendet ein zweites Signal das Aufräumen weiterhin. TaxTronik liefert selbst
+keine Unit für diese Befehle aus.
+
+### Z215: Zeitgesteuertes Nachladen fällt bei getrennten Domains ganz aus
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Entstanden mit Z208. Vor jedem Takt fragte die Seite `/api/health/client-ip` ab. Die
+Betriebsdoku empfiehlt für Kanzlei und Portal getrennte Domains; deren Pfadlisten ließen diesen Pfad
+nicht durch, der Proxy antwortete mit 404. Die Seite hielt den Server für nicht erreichbar, und
+Startseite, Arbeitskorb oder Portal-Nachrichten aktualisierten sich nie.
+
+**Änderung:** Jede Oberfläche fragt einen eigenen Pfad unter `/api/staff/` beziehungsweise
+`/api/portal/` ab. Beide gibt jede bestehende Pfadliste schon frei. Ein Test hält die Pfade gegen
+die dokumentierten Listen.
+
+**Nachweis:**
+
+- `apps/web/src/__tests__/subdomain-paths.test.ts`: lassen die Erreichbarkeitsprüfung vor dem
+  Nachladen auf beiden Domains zu. Vorher rot: keine der beiden Listen gibt den Pfad frei;
+  nachher grün.
+- `apps/web/src/lib/__tests__/reachable-refresh.test.ts`: fragt die Seite den Pfad der eigenen
+  Oberfläche ab (Kanzlei und Portal). Vorher nicht anwendbar; nachher grün.
+
+### Z216: GwG: Offener Anteil verschwindet, wenn jemand die wirtschaftliche Berechtigung entfernt
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Z210 nannte den Anteil nur, wenn die Berechtigung neu dazukam. Entfernte jemand
+anderes sie bei einer Person, die als Vertretung bestehen blieb, schloss sich der Bereich ohne
+Hinweis.
+
+**Änderung:** Auch dann nennt der Bereich den eingegebenen Anteil. Wer die Berechtigung selbst
+entfernt, bekommt keinen Hinweis.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: nennt
+  den offenen Anteil, wenn jemand die wirtschaftliche Berechtigung entfernt. Vorher rot:
+  kein Hinweis; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: nennt
+  den offenen Anteil nicht nach eigenem Entfernen der Berechtigung. Vorher Gegenprobe, auch
+  vorher grün; nachher grün.
+
+Regeln: `GWG-BENEFICIAL-OWNERS-001`.
+
+### Z217: GwG: Eingaben an einem inzwischen ersetzten Ausweis verschwinden ohne Hinweis
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z225, Z226.
+
+**Ursache:** Nach dem Ersetzen oder Lösen eines Ausweises zeigt die Seite dessen Karte nicht mehr.
+Mit ihr entfiel der Hinweis aus Z210.
+
+**Änderung:** Ein Hinweis über den Personen nennt den Ausweis und jede entfallene Eingabe mit Feld
+und Wert, bis jemand ihn schließt. Zeigt ein aktueller Ausweis dieselben Angaben schon, erscheint
+keiner.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: nennt
+  sie, nachdem jemand ihn ersetzt hat. Vorher rot: kein Hinweis; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: nennt
+  sie auch, wenn mit ihm die Person verschwunden ist. Vorher rot: kein Hinweis; nachher
+  grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: nennt
+  nichts, wenn der neue Ausweis dieselbe Eingabe schon zeigt oder nichts offen war.
+  Vorher Gegenprobe, auch vorher grün; nachher grün.
+
+Regeln: `GWG-IDENTIFICATION-EVIDENCE-001`.
+
+**Festlegung:** Der Hinweis erscheint auch, wenn man den Ausweis selbst ersetzt oder gelöst hat und
+dort noch Eingaben offen waren.
+
+### Z218: GwG: Gewählte Person fehlt im Hinweis, wenn sie zugleich entfernt wurde
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Entfernte jemand anderes die im Ausweis gewählte Person und änderte zugleich den
+Ausweis, leerte die Seite zuerst die Auswahl. Der Hinweis aus Z210 fand danach keine Eingabe mehr.
+
+**Änderung:** Die Seite merkt sich die Bezeichnung der Person, bevor sie die Auswahl leert.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: nennt
+  die gewählte Person auch, wenn sie mit der Änderung des Ausweises verschwindet. Vorher
+  rot: kein Hinweis; nachher grün.
+
+Regeln: `GWG-IDENTIFICATION-EVIDENCE-001`.
+
+### Z219: Backup-Status, Glocke und angeklickte Benachrichtigung laden weiter ohne Serverantwort nach
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Drei Stellen aus Z207 und Z208 fehlten. Scheiterte die Abfrage des Backup-Status mehr
+als zwei Stunden nach dem Start, meldete die Seite „Backup abgeschlossen.“ und lud nach. Die Glocke
+lud Live-Seiten nach, wenn der Abruf ihrer Kurzliste scheiterte. Ein Klick auf eine
+Benachrichtigung, deren Ziel schon offen ist, lud immer nach.
+
+**Änderung:** Alle drei laden nur nach, wenn der Server antwortet. Ohne Antwort meldet das Backup
+nach zwei Stunden „Status unbekannt“. Verlässt man die Seite, endet die Abfrage; bisher lief sie
+weiter und konnte eine andere Seite nachladen.
+
+**Nachweis:**
+
+- `apps/web/src/__tests__/nachladen-ohne-antwort.test.tsx`: meldet ohne Antwort des Servers
+  keinen Abschluss und lädt nicht nach. Vorher rot: „Backup abgeschlossen.“; nachher grün.
+- `apps/web/src/__tests__/nachladen-ohne-antwort.test.tsx`: fragt nach dem Verlassen der Seite
+  nicht weiter. Vorher rot: weitere Abfragen; nachher grün.
+- `apps/web/src/components/__tests__/notifications-bell-wiring.test.tsx`: antwortet der Server
+  nicht mehr, bleibt die Seite stehen. Vorher rot: Nachladen ohne Prüfung; nachher grün.
+- `apps/web/src/__tests__/nachladen-ohne-antwort.test.tsx`: ohne Antwort bleibt die Seite stehen
+  (Benachrichtigung). Vorher rot: Nachladen ausgelöst; nachher grün.
+
+### Z220: Quelltextprüfung übersieht übliche Schreibweisen des Nachladens ohne Antwort
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z227.
+
+**Ursache:** Der Test aus Z207 fand das Nachladen nur direkt nach dem Aufruf. In `else`, `finally`,
+`.then()`, `useEffect` oder über eine Hilfsfunktion meldete er nichts. So blieb eine Stelle aus
+Z219 unentdeckt.
+
+**Änderung:** Die Prüfung verfolgt den Ablauf nach jedem Aufruf einschließlich dieser Formen.
+Gegenbeispiele und zulässige Fälle sichern sie ab.
+
+**Nachweis:**
+
+- `apps/web/src/__tests__/action-form-contract.test.ts`: kein Nachladen nach einem Aufruf ohne
+  Antwort. Vorher rot: Backup-Status und angeklickte Benachrichtigung gemeldet; nachher grün.
+
+### Z221: Zeitgesteuertes Nachladen stört beim Tippen
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Der Bericht sagte zu, dass jeder Takt aussetzt, solange jemand etwas eingibt. Das galt
+nur für einen der vier. Beim Kontaktpaket (DSGVO), beim Signal-Embedding und beim Audit-Zeitstempel
+lud die Seite auch dann nach. Nach einem Update wären Eingaben verloren gegangen.
+
+**Änderung:** Alle vier Takte setzen aus, solange der Cursor in einem Eingabefeld steht, auch wenn
+das Tippen erst während der Abfrage beginnt.
+
+**Nachweis:**
+
+- `apps/web/src/lib/__tests__/reachable-refresh.test.ts`: lässt den Takt aus, solange jemand
+  tippt. Vorher rot: lädt nach; nachher grün.
+- `apps/web/src/__tests__/nachladen-ohne-antwort.test.tsx`: wartet, solange jemand tippt, und
+  lädt danach einmal nach. Vorher rot: 29-mal nachgeladen; nachher grün.
+
+### Z222: GwG: Übernahme einer Strukturversion scheitert dauerhaft neben einer verborgenen Übernahme
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z228.
+
+**Ursache:** Enthielt eine frühere Übernahme einen Mandanten, auf den die angemeldete Person keinen
+Zugriff hat, verbarg die Datenbank sie vollständig. Seite und Server vergaben deshalb deren laufende
+Nummer ein zweites Mal. Jeder Versuch endete mit „Eintrag existiert bereits“.
+
+**Änderung:** Eine Datenbankfunktion liefert die höchste vergebene Nummer, ohne Inhalte
+preiszugeben. Die Seite sagt, dass die geltende Übernahme nicht einsehbar ist und eine neue sie
+ablöst.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/mandatsorganisation-db.test.tsx`:
+  zählt auch Übernahmen, deren Struktur der angemeldeten Person verborgen ist. Vorher rot:
+  Hinweis fehlt, Übernahme abgewiesen; nachher grün.
+
+Regeln: `MANDATE-STRUCTURE-001`.
+
+**Festlegung:** Wer eine frühere Übernahme nicht sehen darf, erfährt, dass es sie gibt, aber nicht
+ihren Inhalt, und darf sie durch eine eigene ablösen.
+
+### Z223: Personalfragebogen: Arbeitnehmerlink der Kanzlei führt auf die Kanzlei-Domain
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z230.
+
+**Ursache:** Der Link übernahm die Adresse, unter der er erstellt wurde. Bei getrennten Domains
+zeigte ein Link der Kanzlei auf deren Domain. Ist sie auf das Kanzleinetz begrenzt, konnte die
+beschäftigte Person ihn nicht öffnen.
+
+**Änderung:** Der Server bildet den Link immer mit der Adresse des Mandantenportals.
+
+**Nachweis:**
+
+- `apps/web/src/server/payroll/__tests__/payroll-flow-db.test.tsx`: stellt der Arbeitgeberkontakt
+  nur aus, solange nichts gespeichert ist (darin der Ersatzlink der Kanzlei). Vorher rot: Link ohne
+  Portaladresse; nachher grün.
+
+Regeln: `PAYROLL-INTAKE-001`.
+
+### Z224: Betriebsdoku: Pfadlisten für getrennte Domains sperren öffentliche Seiten
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z229, Z230.
+
+**Ursache:** Die Listen für den Reverse-Proxy sind älter als einige Seiten. Wer sie übernahm,
+sperrte den Personalfragebogen, die öffentliche Prüfung des Audit-Protokolls, die Startadresse, das
+Seitensymbol, die Selbstprüfung der Proxy-Einstellung und den Verbindungstest für n8n.
+
+**Änderung:** Die Listen sind ergänzt. Ein Test vergleicht sie mit allen Seiten und Schnittstellen
+der App; eine neue Seite ohne Eintrag fällt damit auf.
+
+**Nachweis:**
+
+- `apps/web/src/__tests__/subdomain-paths.test.ts`: reichen jede Seite und Route der App auf
+  einer der beiden Domains durch. Vorher rot: sieben Pfade fehlen; nachher grün.
+- `apps/web/src/__tests__/subdomain-paths.test.ts`: nennen öffentliche Seiten dort, wohin ihre
+  Links zeigen. Vorher rot: Einträge fehlen; nachher grün.
+
+**Rest:** Bestehende Installationen mit getrennten Domains müssen ihre Pfadlisten selbst ergänzen.
+Mit einer gemeinsamen Domain ist nichts zu tun.
+
+### Z225: GwG: Hinweis auf offene Ausweiseingaben gilt in der Folgeprüfung weiter
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z237.
+
+**Ursache:** Der Hinweis aus Z217 merkte sich nicht, zu welcher Prüfung die Eingaben gehörten.
+Startete man eine Korrekturprüfung, erschienen Eingaben der abgeschlossenen Prüfung als Hinweis der
+neuen, auch wenn dort nie ein Ausweis ersetzt worden war.
+
+**Änderung:** Die Seite führt die Kennung der Prüfung mit. In einer anderen Prüfung verwirft sie
+offene Ausweiseingaben und Hinweise.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`:
+  übernimmt offene Eingaben nicht in die Folgeprüfung. Vorher rot: Hinweis erscheint; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`:
+  übernimmt schon genannte Eingaben nicht in die Folgeprüfung. Vorher rot: Hinweis bleibt; nachher
+  grün.
+
+Regeln: `GWG-IDENTIFICATION-EVIDENCE-001`.
+
+### Z226: GwG: Hinweis auf offene Ausweiseingaben fehlt oder bleibt fälschlich stehen
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z236.
+
+**Ursache:** Der Hinweis aus Z217 entfiel, sobald irgendein aktueller Ausweis denselben Wert
+zeigte. Haben zwei Personen dieselbe Ausstellungsbehörde, genügte der Ausweis der anderen. Umgekehrt
+blieb ein Hinweis stehen, wenn die Eingaben inzwischen im neuen Ausweis gespeichert waren.
+
+**Änderung:** Es zählt nur ein Ausweis derselben Person oder mit derselben Ausweisnummer. Jeder neue
+Stand der Seite prüft auch die schon gezeigten Hinweise und entfernt erledigte.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: nennt
+  sie auch, wenn der Ausweis einer anderen Person denselben Wert zeigt. Vorher rot: kein
+  Hinweis; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: nennt
+  sie nicht mehr, sobald der neue Ausweis sie zeigt. Vorher rot: Hinweis bleibt; nachher
+  grün.
+
+Regeln: `GWG-IDENTIFICATION-EVIDENCE-001`.
+
+### Z227: Quelltextprüfung übersieht Nachladen über benannte Funktionen und `onDone`
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z238.
+
+**Ursache:** Die Prüfung aus Z220 erkannte nur das wörtliche `router.refresh()`. Eine
+Zwischenfunktion wie `const laden = () => router.refresh()`, das aus dem Router entnommene `refresh`
+und der Ergebnisrückruf `onDone` blieben unbemerkt. Eine betroffene Stelle gab es nicht.
+
+**Änderung:** Die Prüfung ordnet solche Funktionen dem Nachladen zu. In der Ticketansicht heißt der
+Rückruf, der nur nach einem Erfolg läuft, jetzt `onSaved`.
+
+**Nachweis:**
+
+- `apps/web/src/__tests__/action-form-contract.test.ts`: meldet Nachladen, das auch ohne
+  Antwort liefe. Vorher rot: zwölf neue Gegenbeispiele nicht gemeldet; nachher grün.
+
+### Z228: GwG: Hinweis auf eine nicht einsehbare Strukturübernahme fehlt nach dem Abschluss
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Den Hinweis aus Z222 zeigte die Seite nur bei offener Prüfung. Danach nannte sie eine
+ältere Übernahme als letzte, ohne Hinweis auf die geltende.
+
+**Änderung:** Der Hinweis steht auch nach dem Abschluss, dort ohne den Satz zur Ablösung. Bei einer
+vernichteten Prüfung entfällt er.
+
+**Nachweis:**
+
+- `apps/web/src/components/mandate-expansion/__tests__/gwg-structure-panel.test.tsx`: nennt eine
+  nicht einsehbare letzte Übernahme auch bei abgeschlossener Prüfung. Vorher rot: Hinweis
+  fehlt; nachher grün.
+
+Regeln: `MANDATE-STRUCTURE-001`.
+
+### Z229: Betriebsdoku: Pfadlisten für getrennte Domains sperren die Ausweiserkennung
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Die Prüfung aus Z224 kannte nur Seiten und Schnittstellen. Skripte und Sprachmodelle
+der lokalen Ausweiserkennung liegen unter `/identity-assets/`, die Kontaktangaben für
+Sicherheitsmeldungen unter `/.well-known/security.txt`. Beide fehlten in den Listen; hinter einem
+solchen Proxy las die Kanzlei keinen Ausweis aus, die Selbstauskunft ebenso wenig.
+
+**Änderung:** Beide Listen nennen die Pfade. Der Test vergleicht sie jetzt auch mit den
+ausgelieferten Dateien.
+
+**Nachweis:**
+
+- `apps/web/src/__tests__/subdomain-paths.test.ts`: reichen gemeinsame Dateien samt
+  Ausweiserkennung auf beiden Domains durch. Vorher rot: Pfade fehlen in beiden Listen; nachher
+  grün.
+
+**Rest:** Bestehende Installationen mit getrennten Domains müssen ihre Pfadlisten selbst ergänzen.
+
+### Z230: Prüfer-Link führt auf die Kanzlei-Domain
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Der Link für externe Prüfende begann mit der Adresse der Kanzlei. Bei getrennten
+Domains ist sie oft nur aus dem Kanzleinetz erreichbar; der Link ließ sich dann nicht öffnen.
+
+**Änderung:** Der Link beginnt mit der Adresse des Mandantenportals. Schon ausgegebene Links gelten
+auf der Kanzlei-Domain bis zu ihrem Ablauf nach 14 Tagen weiter.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/admin/audit/__tests__/page.test.tsx`: nennt im Prüfer-Link
+  die Portaladresse. Vorher rot: Adresse der Kanzlei; nachher grün.
+- `apps/web/src/__tests__/subdomain-paths.test.ts`: nennen öffentliche Seiten dort, wohin ihre
+  Links zeigen. Vorher rot: Prüfseite fehlt im Portal; nachher grün.
+
+**Festlegung:** Die öffentliche Prüfseite des Audit-Protokolls ist bei getrennten Domains über das
+Portal erreichbar. Sie zeigt keine Mandantendaten und verlangt einen signierten, befristeten Link.
+
+**Rest:** Bestehende Installationen mit getrennten Domains müssen `/audit-verify/*` in der
+Portal-Liste ergänzen, sonst öffnen sich neue Prüfer-Links nicht.
+
+### Z231: Betriebs-CLI: Tax-CMS-Einrichtung und -Rotation laufen neben Sicherung oder Update
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z243.
+
+**Ursache:** Die gemeinsame Sperre aus Z212 fehlte bei `tcms setup`, `tcms disable` und den drei
+Rotationen. Sie starten Dienste und schreiben die `.env`; neben einer kalten Vollsicherung oder
+einem Update konnten sie Dienste zu früh starten oder dessen Werte überschreiben. Außerdem lasen die
+Befehle die `.env` schon vor der Sperre. Wer warten musste, arbeitete danach mit veralteten Werten.
+
+**Änderung:** Auch diese Befehle nehmen die Sperre. `rotate-key` gibt sie nur während seiner
+Wartezeit frei und prüft danach alles neu. Alle Befehle laden die `.env` erst, wenn sie die Sperre
+haben.
+
+**Nachweis:**
+
+- `scripts/tests/ops-tcms.test.sh`: test_runs_that_touch_services_exclude_each_other. Vorher rot:
+  `.env` vor der Sperre geladen, Tax-CMS-Befehle ohne Sperre; nachher grün.
+- `scripts/tests/ops-tcms.test.sh`: test_key_rotation_holds_the_run_lock_except_while_it_waits.
+  Vorher rot: keine Sperre, alte Werte nach der Wartezeit; nachher grün.
+
+**Festlegung:** `tcms setup`, `disable`, `rotate-token`, `rotate-key` und `rotate-code-key` laufen
+nicht neben `deploy`, `update`, `rollback`, Sicherungen und Restores. Nur `tcms backup` ist
+ausgenommen.
+
+### Z232: Abgewiesener Tax-CMS-Restore lässt `tcms-api` gestoppt
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** `tcms restore` nahm zuerst seine eigene Sperre und dann die gemeinsame aus Z212.
+Während er wartete, hielten Vollsicherung und Update das für einen laufenden Restore und starteten
+das Tax-CMS nicht wieder. Der Restore brach danach ab, und `tcms-api` blieb aus.
+
+**Änderung:** Der Restore nimmt zuerst die gemeinsame Sperre. Wer abgewiesen wird, gilt nie als
+laufend.
+
+**Nachweis:**
+
+- `scripts/tests/ops-tcms.test.sh`: test_a_waiting_tcms_restore_does_not_count_as_running. Vorher
+  rot: `tcms-api` nicht gestartet; nachher grün.
+
+### Z233: Betriebs-CLI: Aufräumarbeiten von Git halten die Sperre nach dem Lauf
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** `git fetch` und `git merge` starten gelegentlich ein Aufräumen im Hintergrund. Es erbte
+die Sperre aus Z212 und hielt sie nach dem Ende des Befehls. Ein sofort wiederholtes `update`
+meldete dann einen laufenden Betriebslauf, den es nicht gab.
+
+**Änderung:** Alle Git-Aufrufe der CLI, die ein solches Aufräumen auslösen können, starten ohne die
+Sperre.
+
+**Nachweis:**
+
+- `scripts/tests/ops-lib.test.sh`: test_background_git_cleanup_never_keeps_the_run_lock. Vorher
+  rot: Sperre bleibt gehalten; nachher grün.
+
+### Z234: Volle Platte ersetzt `.env` und Zustandsdateien durch leere oder halbe Dateien
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z239, Z240, Z241, Z242.
+
+**Ursache:** Die CLI schrieb `.env`, Release-Stand, Migrations- und Restore-Merker,
+Tax-CMS-Rotation, Traefik-Routen und Exportmanifest mit mehreren Ausgaben in eine Zwischendatei.
+bash meldet davon nur den Fehler der letzten. Reichte der Platz nicht, trat trotzdem die
+unvollständige Datei an die Stelle der alten; bei der `.env` gingen alle Geheimnisse verloren. Den
+Hinweis gab die Sitzung am fibu-Modul.
+
+**Änderung:** Ein gemeinsamer Weg schreibt, erzwingt das Speichern, vergleicht den Inhalt und
+ersetzt erst dann. Sonst bleibt die alte Datei, und der Befehl endet mit einem Fehler. Umlaute in
+einer als ANSI gespeicherten `.env` kosten beim Schreiben keine Zeile mehr. Auch Setup- und
+Windows-Startskripte legen eine neue `.env` ganz oder gar nicht an.
+
+**Nachweis:**
+
+- `scripts/tests/ops-lib.test.sh`: test_state_files_survive_write_errors. Vorher rot: Release-Stand
+  leer; nachher grün.
+- `scripts/tests/ops-lib.test.sh`: test_set_env_never_loses_values_to_a_write_error. Vorher rot:
+  `.env` leer; nachher grün.
+- `scripts/tests/ops-lib.test.sh`: test_set_env_keeps_every_line_of_a_latin1_env. Vorher rot:
+  letzte Zeile verloren, Schlüssel doppelt; nachher grün.
+- `scripts/tests/ops-lib.test.sh`: test_new_env_is_complete_or_absent. Vorher rot: halbe `.env`
+  bleibt liegen; nachher grün.
+- `scripts/tests/ops-lib.test.sh`: test_object_export_has_a_complete_manifest_or_none. Vorher rot:
+  halbes Manifest bleibt liegen; nachher grün.
+- `scripts/tests/ops-tcms.test.sh`: test_tcms_state_files_survive_write_errors. Vorher rot:
+  Rotationszustand leer; nachher grün.
+- `scripts/tests/env-tool.test.mjs`: Schreibfehler lassen die Datei unveraendert und keine
+  Teilkopie der Geheimnisse zurueck. Vorher nicht anwendbar; nachher grün.
+- `scripts/tests/env-tool.test.mjs`: create legt eine fehlende .env aus der Vorlage an und
+  laesst eine vorhandene stehen. Vorher nicht anwendbar; nachher grün.
+
+### Z235: Tax-CMS: Volles temporäres Verzeichnis lässt eine gute Sicherung leer aussehen
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Ob eine Sicherung Tabellen enthält, prüfte die CLI mit `grep` auf einem langen Text.
+bash legt ihn dafür im temporären Verzeichnis ab. War es voll, scheiterte die Prüfung, und die
+Sicherung galt als leer. Nach einem Verlust der Datenbank hätte `deploy` dann ohne Rückfrage ein
+leeres Tax-CMS angelegt.
+
+**Änderung:** Die Prüfung läuft in der Shell und braucht keinen Speicherplatz. Der Restore nutzt
+dieselbe.
+
+**Nachweis:**
+
+- `scripts/tests/ops-tcms.test.sh`: test_a_full_tmpdir_never_makes_a_tcms_dump_look_empty. Vorher
+  rot: Sicherung mit Tabellen gilt als leer; nachher grün.
+
+### Z236: GwG: Hinweis auf eine gewählte Person bleibt nach einem Rollenwechsel stehen
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z244.
+
+**Ursache:** Der Hinweis aus Z226 verglich die gewählte Person über den Text der Auswahl. Der nennt
+auch Rollen und die Nummer des Eintrags. Wurde eine andere Person entfernt oder die gewählte
+zugleich vertretungsberechtigt, wich der Text ab, und der Hinweis blieb stehen, obwohl der neue
+Ausweis die Eingaben schon zeigte. Regel und Changelog verschwiegen außerdem, dass auch ein Ausweis
+mit derselben Nummer genügt.
+
+**Änderung:** Die Seite führt die Kennung der gewählten Person mit und zieht sie bei Rollenwechseln
+nach. Der Text dient nur noch der Anzeige; bei einer entfernten Person bleibt er der einzige
+Vergleich.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: nennt
+  nichts, wenn der neue Ausweis ihr gehört und eine andere Person entfernt. Vorher rot: Hinweis
+  bleibt; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: nennt
+  nichts, wenn der neue Ausweis ihr gehört und die gewählte zugleich Vertretung ist. Vorher rot:
+  Hinweis bleibt; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: nennt
+  sie mit ihrem geltenden Eintrag, bis der neue Ausweis ihr gehört. Vorher rot: alte
+  Nummer des Eintrags; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/identity-document-review-state.test.ts`:
+  erkennt eine genannte Person an ihrer Kennung, eine entfernte am Text. Vorher nicht
+  anwendbar; nachher grün.
+
+Regeln: `GWG-IDENTIFICATION-EVIDENCE-001`.
+
+### Z237: GwG: Angaben aus der Ausweishilfe erscheinen bei natürlichen Personen in der Folgeprüfung
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z245.
+
+**Ursache:** Z225 verwarf beim Wechsel der Prüfung offene Ausweiseingaben, nicht aber die aus der
+Ausweishilfe ausgewählten Personenangaben. Ein Mandant als natürliche Person hat in jeder Prüfung
+dieselbe Kennung; seine Angaben standen deshalb auch in der neuen „nur zum Abgleich“. Gespeichert
+wurden sie nicht.
+
+**Änderung:** Wechselt die Prüfung, entfallen auch diese Angaben.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/form-input-retention.test.tsx`:
+  zeigt Angaben aus der Ausweishilfe nur in der Prüfung, in der sie ausgewählt wurden.
+  Vorher rot: Geburtsort bleibt stehen; nachher grün.
+
+Regeln: `GWG-IDENTIFICATION-EVIDENCE-001`.
+
+### Z238: Quelltextprüfung übersieht ein von außen übernommenes `refresh`
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Die Prüfung aus Z227 kannte `refresh` nur, wenn es in derselben Datei aus dem Router
+stammt. Kommt es aus einem anderen Hook oder als Eigenschaft einer Komponente, blieb ein Nachladen
+ohne Antwort unbemerkt. Eine betroffene Stelle gab es nicht.
+
+**Änderung:** Jedes herausgelöste `refresh` zählt als Nachladen. Dass anders benannte Rückrufe aus
+fremden Dateien nicht erkannt werden, steht jetzt im Kopf der Prüfung.
+
+**Nachweis:**
+
+- `apps/web/src/__tests__/action-form-contract.test.ts`: meldet Nachladen, das auch ohne
+  Antwort liefe. Vorher rot: drei neue Gegenbeispiele nicht gemeldet; nachher grün.
+
+### Z239: Abgebrochene Ersteinrichtung gilt als fertig
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z247.
+
+**Ursache:** Der Assistent legte die `.env` aus der Vorlage an und trug die Antworten danach einzeln
+ein. Scheiterte ein späterer Schreibvorgang, etwa auf voller Platte, blieb eine `.env` mit
+Vorlagenwerten zurück. Der Assistent erscheint nur ohne `.env`, fragte also nie wieder. Auch
+`SECRET_BOX_KEY` entsteht nur bei einer neuen `.env` und fehlte dann auf Dauer; die App
+verschlüsselt in diesem Fall mit `AUTH_SECRET`. Die Setup-Skripte für Entwicklung und Windows hatten
+dieselbe Lücke beim Schlüssel, die beiden Windows-Startskripte legten ihn nie an.
+
+**Änderung:** Die Ersteinrichtung baut die `.env` mit allen Antworten und dem Schlüssel daneben auf
+und setzt sie erst fertig ein. Scheitert etwas, gibt es keine `.env`, und der Assistent beginnt neu.
+Die Skripte legen Datei und Schlüssel in einem Schritt an.
+
+**Nachweis:**
+
+- `scripts/tests/ops-lib.test.sh`: test_new_env_is_complete_or_absent. Vorher rot: `.env` mit
+  Vorlagenwerten bleibt; nachher grün.
+- `scripts/tests/env-tool.test.mjs`: create setzt ein Secret mit der neuen Datei zusammen
+  ein. Vorher rot: kein Schlüssel; nachher grün.
+- `scripts/tests/env-tool.test.mjs`: Setup- und Startskripte legen die .env nur ueber
+  create an. Vorher rot: ohne Schlüssel; nachher grün.
+
+**Rest:** Eine `.env`, die nach einem früheren Abbruch Vorlagenwerte enthält, erkennt die CLI nicht.
+Sie ist zu löschen, solange noch keine Daten bestehen.
+
+### Z240: Gleichzeitig gestartete Setup-Skripte überschreiben die `.env`
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z246.
+
+**Ursache:** `env-tool.mjs create` prüfte, ob die `.env` fehlt, und setzte die neue danach mit
+`rename` ein. Lief ein zweites Setup zugleich, ersetzte es die schon gefüllte `.env` durch die
+Vorlage.
+
+**Änderung:** Die neue Datei wird nur eingesetzt, wenn an der Stelle noch keine liegt. Das zweite
+Setup verwendet dann die vorhandene.
+
+**Nachweis:**
+
+- `scripts/tests/env-tool.test.mjs`: create ersetzt keine .env, die ein gleichzeitiges Setup
+  angelegt hat. Vorher rot: `.env` überschrieben; nachher grün.
+
+**Rest:** Auf Dateisystemen ohne harte Links, etwa exFAT, bleibt ein sehr kurzes Zeitfenster.
+
+### Z241: Gescheiterter Offsite-Upload leert den Beleg des vorigen
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Die CLI leitete die Ausgabe des Uploads direkt in den Receipt um. Die Umleitung leert
+die Datei, bevor der Upload beginnt. Scheiterte eine Wiederholung, fehlten die Versionskennungen des
+erfolgreichen Uploads, mit denen man die Sicherung im Offsite-Bucket findet.
+
+**Änderung:** Die CLI fängt die Ausgabe auf, prüft sie und ersetzt den Receipt erst danach.
+
+**Nachweis:**
+
+- `scripts/tests/ops-lib.test.sh`: test_failed_offsite_upload_keeps_the_receipt. Vorher rot:
+  Receipt verloren; nachher grün.
+
+### Z242: Täglicher Tax-CMS-Sicherungslauf schafft auf voller Platte keinen Platz
+
+Behoben, in der Gegenprüfung nachgebessert: siehe Z248.
+
+**Ursache:** Das Protokoll des Zeitplans liegt auf derselben Platte wie seine Sicherungen. War sie
+ganz voll, scheiterte schon die erste Meldung, und der Lauf brach vor der Rotation ab. Damit blieb
+die Platte voll, anders als die Betriebsdoku zusagt.
+
+**Änderung:** Hinweise und Warnungen der CLI beenden einen Befehl nicht mehr, wenn sie sich nicht
+schreiben lassen.
+
+**Nachweis:**
+
+- `scripts/tests/ops-tcms.test.sh`:
+  test_scheduled_tcms_backup_rotates_only_its_directory_and_stamps. Vorher rot: keine Rotation;
+  nachher grün.
+
+### Z243: Betriebsdoku: `tcms backup` liest angeblich nur die Datenbank
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Zu Z231 schrieb die Doku, der Befehl lese nur. Er startet aber `tcms-db`, wenn sie
+nicht läuft, und lädt SeaweedFS neu, wenn es die Zugangsdaten ablehnt oder der Backup-Bucket fehlt.
+
+**Änderung:** Die Doku nennt beides.
+
+### Z244: GwG: Bereich mit einem Hinweis klappt nach jedem Nachladen wieder auf
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Der Hinweis auf ersetzte Eingaben klappt seine Bereiche auf, sobald er sich ändert.
+Seit Z236 entstand er bei jedem Laden der Seite neu, wenn er eine gewählte Person nannte. Wer den
+Bereich zugeklappt hatte, fand ihn nach jedem Speichern wieder offen.
+
+**Änderung:** Nur eine neue Ersetzung klappt auf. Nachladen und Rollenwechsel ändern höchstens den
+Text.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx`: nennt
+  offene Angaben und die gewählte Person, die ein fremder Stand ersetzt. Vorher rot:
+  Bereich nach dem Nachladen offen; nachher grün.
+
+Regeln: `GWG-IDENTIFICATION-EVIDENCE-001`.
+
+### Z245: GwG: Formular für den ersten Ausweis reicht bei natürlichen Personen in die Folgeprüfung
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Ein Mandant als natürliche Person hat in jeder Prüfung dieselbe Karte. Begann jemand
+anderes eine Folgeprüfung, während das Formular für seinen ersten Ausweis offen war, blieben
+Ausweisnummer und Angaben aus der Ausweishilfe darin stehen. Die Regel sagt das Gegenteil.
+
+**Änderung:** In einer anderen Prüfung beginnt das Formular leer.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/form-input-retention.test.tsx`:
+  beginnt das Formular für den ersten Ausweis in der Folgeprüfung neu. Vorher rot:
+  Formular mit alter Nummer bleibt offen; nachher grün.
+
+Regeln: `GWG-IDENTIFICATION-EVIDENCE-001`.
+
+### Z246: Setup-Skripte füllen eine `.env` ohne Vorlage, wenn dort ein Link ins Leere liegt
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Seit Z240 gilt ein symbolischer Link ohne Ziel als vorhandene `.env`. Das Setup legte
+dann keine an, meldete es aber und schrieb danach nur die erzeugten Werte in eine neue Datei.
+Vorlagenwerte und `SECRET_BOX_KEY` fehlten.
+
+**Änderung:** Als vorhanden gilt nur ein Pfad, dessen Ziel existiert. Ein Link ins Leere wird durch
+die vollständige `.env` ersetzt, wie in der Betriebs-CLI.
+
+**Nachweis:**
+
+- `scripts/tests/env-tool.test.mjs`: create ersetzt eine .env, die nur ein Link ins Leere
+  ist. Vorher rot: meldet `exists`; nachher grün.
+
+### Z247: Abbruch beim Schreiben der `.env` lässt eine Kopie mit Geheimnissen liegen
+
+Behoben, in der Gegenprüfung nachgebessert.
+
+**Ursache:** Strg-C, SIGTERM oder ein geschlossenes Terminal beendete die CLI mitunter genau
+zwischen Schreiben und Ersetzen. Die Zwischendatei blieb dann neben der `.env` liegen, lesbar nur
+für den Betriebsbenutzer, und kein späterer Lauf entfernte sie.
+
+**Änderung:** Geschrieben wird in einem eigenen Prozess. Er entfernt seine Zwischendatei auch nach
+einem Abbruch und lässt sich dabei von keinem zweiten Signal unterbrechen: Ein geschlossenes
+Terminal meldet sich meist doppelt.
+
+**Nachweis:**
+
+- `scripts/tests/ops-lib.test.sh`: test_interrupted_writes_leave_no_copy_of_secrets. Vorher rot:
+  Kopie bleibt liegen, mit dem ersten Entwurf noch beim zweiten Signal; nachher grün.
+
+**Rest:** SIGKILL und Stromausfall lassen sich so nicht abfangen; eine Datei `.env.tmp.*` ist dann
+von Hand zu löschen. Trifft ein Signal genau das Anlegen, kann eine leere Datei bleiben.
+
+### Z248: Tax-CMS: Volle Platte bricht die Einrichtung eines externen Tax-CMS nach dem Umstellen ab
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** `tcms setup external` gibt am Ende den öffentlichen Schlüssel aus. Diese Ausgabe nutzt
+nicht die Funktionen aus Z242. Ließ sie sich nicht schreiben, endete der Befehl, nachdem die `.env`
+schon umgestellt war, und startete App und Worker nicht neu.
+
+**Änderung:** Auch diese Ausgabe beendet den Befehl nicht mehr.
+
+**Nachweis:**
+
+- `scripts/tests/ops-tcms.test.sh`: test_external_keys_change_only_with_an_explicit_setup. Vorher
+  rot: Befehl endet mit Fehler; nachher grün.
+
+### Z249: Neue Schwachstellen in `domutils` sperren den Security-Lauf
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Nach dem 21. Dezember erschienen sechs Meldungen zu `domutils` bis 4.0.2, zwei davon
+hoch: Tief verschachteltes HTML kostet quadratische Zeit oder erschöpft den Stack. Das Paket kommt
+über `mailparser` und `htmlparser2` in den Abruf eingehender Mails. Die betroffenen Funktionen ruft
+dort niemand auf, der Dependency-Audit sperrt aber jeden Lauf und jedes Release.
+
+**Änderung:** Ein Override hebt `domutils` auf 4.1.2. Eine korrigierte Fassung für die von
+`htmlparser2` angefragte Linie 3 gibt es nicht. Die neuen Pakete haben keine Installations-Hooks,
+einen Herkunftsnachweis und sind älter als sieben Tage.
+
+**Nachweis:**
+
+- `packages/mail/src/__tests__/nodemailer-compat.test.ts`: reads deeply nested HTML without
+  exhausting the stack (GHSA-f3vc-4w2g-4762). Vorher rot:
+  `RangeError: Maximum call stack size exceeded`; nachher grün.
+- `packages/mail/src/__tests__/nodemailer-compat.test.ts`: converts a mail that only holds
+  HTML into text with the pinned domutils. Vorher grün (sichert die Verträglichkeit); nachher
+  grün.
+
+**Rest:** Eine siebte Meldung (mittel) betrifft `cron-parser` über `bullmq` 5 und braucht `bullmq`
+6, siehe Offen im Bericht.
+
+### Z250: Posteingang zeigt nur die letzten 100 Nachrichten
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Die Seite las mit `take: 100` nur die neuesten Nachrichten, ohne Blättern und ohne Zahl
+der offenen Anhänge.
+
+**Änderung:** Der Posteingang blättert mit 50 Nachrichten je Seite und Gesamtzahl. Die Seite nennt,
+wie viele Nachrichten einen noch nicht zugeordneten Anhang haben, und zeigt sie über `?anhang=offen`
+allein.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/mailbox/__tests__/page-db.test.tsx`: blättert bis zur
+  ältesten Nachricht und nennt die Gesamtzahl. Vorher rot in meiner Gegenprobe mit den Seiten
+  vor dem Paket: expected [ … ] to have a length of 50 but got 100; nachher grün.
+- `apps/web/src/app/staff/(protected)/mailbox/__tests__/page-db.test.tsx`: nennt Nachrichten mit
+  offenem Anhang auf jeder Seite und zeigt sie auf Wunsch allein. Vorher rot in meiner
+  Gegenprobe mit den Seiten vor dem Paket: der Verweis `?anhang=offen` fehlt; nachher grün.
+- `apps/web/src/app/staff/(protected)/mailbox/__tests__/page-db.test.tsx`: meldet, wenn kein
+  Anhang mehr auf eine Zuordnung wartet. Vorher rot in meiner Gegenprobe mit den Seiten vor
+  dem Paket: expected [ 'Nachricht 101', … ] to deeply equal []; nachher grün.
+
+Regeln: `MAIL-INBOX-001`.
+
+### Z251: Rückmeldungen erreichen ältere Bescheide und Workflows nicht
+
+Behoben, in der Gegenprüfung nachgebessert.
+
+**Ursache:** Bescheide, Workflows und Anfragen wurden mit je `take: 200` geladen; die Auswahl war
+zudem nicht auf einen Mandanten eingegrenzt.
+
+**Änderung:** Zuerst wird der Mandant über die Serversuche gewählt (neue Filter `reviewedNotice` und
+`feedbackWorkflow`), danach lädt `loadInteractionSourcesAction` alle seine Bescheide oder Workflows
+und Kontakte. Die Liste der Rückmeldungen blättert mit 50 je Seite, Antworten ohne Kanzleiprüfung
+stehen zuerst. Die Auswahl nennt Steuerart, Zeitraum und Bescheiddatum im Klartext und beim Workflow
+den Stand auf Deutsch; vorher stand dort „EST 2025“ und „(ACTIVE)“, ein Änderungsbescheid war vom
+ersten nicht zu unterscheiden.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/interactions/__tests__/umfang-db.test.tsx`: zeigt eine alte
+  Antwort ohne Kanzleiprüfung zuerst und blättert durch den Rest. Vorher rot in meiner
+  Gegenprobe mit den Seiten vor dem Paket: expected … to contain 'Eine Antwort wartet auf die
+  Kanzleipr…'; nachher grün.
+- `apps/web/src/app/staff/(protected)/interactions/__tests__/umfang-db.test.tsx`: bietet zu workflow
+  alle Vorgänge des gewählten Mandanten an. Vorher rot vor der Nachbesserung: expected 'Vorgang 201
+  (ACTIVE)' to be 'Vorgang 201 (aktiv)'; danach auf „laufend“ festgelegt; nachher grün.
+- `apps/web/src/app/staff/(protected)/interactions/__tests__/umfang-db.test.tsx`: bietet zu notice
+  alle Vorgänge des gewählten Mandanten an. Vorher rot vor der Nachbesserung: expected 'EST Bescheid
+  201' to be 'Einkommensteuer Bescheid 201 vom …'; nachher grün.
+- `apps/web/src/app/staff/(protected)/interactions/__tests__/kontaktauswahl-db.test.tsx`: findet zu
+  notice und workflow zugängliche Mandanten und lädt deren Vorgänge und aktive Kontakte. Vorher rot
+  vor der Nachbesserung: expected { ok: true, choice: … } to deeply equal … (Bezeichnungen); nachher
+  grün.
+
+Regeln: `TAX-NOTICE-DECISION-001`, `CLIENT-FEEDBACK-001`.
+
+### Z252: Gelöschter Ordner verliert verborgene Dokumente
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** `deleteFolderAction` hängte Dokumente mit einer Abfrage unter RLS um; für verborgene
+griff danach der Fremdschlüssel `ON DELETE SET NULL`.
+
+**Änderung:** Das Umhängen übernimmt der Trigger `document_folder_reparent_documents` (BEFORE
+DELETE, SECURITY DEFINER, fester search_path), unabhängig von der Sichtbarkeit. Der Audit-Eintrag
+nennt nur Ordner und Ziel, keine Anzahl. Dabei gefunden: Ein Ordner mit einem vernichteten GwG-Beleg
+ließ sich gar nicht löschen; der Schutz erlaubt jetzt allein den Wechsel des Ordners.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/documents/__tests__/folder-hidden-documents-db.test.ts`: hängt
+  ein verborgenes Dokument mit um und verrät es nicht: vertrauliche Subsumtion, Lohnunterlage,
+  Mandatsübergabe, Mandatsübergabe mit ungültiger Quelle. Vorher rot in meiner Gegenprobe (alte
+  Action, Trigger in der eigenen Datenbank abgeschaltet), alle vier: expected null to be '<uuid des
+  Elternordners>'; nachher grün.
+- `apps/web/src/app/staff/(protected)/documents/__tests__/folder-hidden-documents-db.test.ts`:
+  löscht auch einen Ordner mit einem vernichteten GwG-Beleg. Vorher vom ersten Durchgang rot
+  belegt („Datenbankfehler.“); von mir nur grün gelaufen; nachher grün.
+- `apps/web/src/app/staff/(protected)/documents/__tests__/folder-concurrency-db.test.ts`:
+  gleichzeitiges Verschieben, Anlegen, Hochladen und Löschen. Vorher Regressionslauf, war vorher
+  grün; nachher grün.
+- `packages/db/src/__tests__/gwg-destruction.test.ts`: Vernichtungssuite samt Meldung „… ist bis auf
+  Ablageordner und updated_at unveränderlich“. Vorher Regressionslauf nach der Migration, vorher
+  nicht eigens rot gelaufen; nachher grün.
+
+Regeln: `RISK-CONFIDENTIAL-ANALYSIS-001`, `GWG-RETENTION-DESTRUCTION-001`, `ACCESS-TENANT-RLS-001`.
+
+**Festlegung:** Der Ablageordner gilt nicht als Teil des GwG-Vernichtungsnachweises. Das steht in
+der Regel als ungeprüfter Entwurf und braucht die Durchsicht eines Berufsträgers.
+
+### Z253: Portal kürzt vier Listen ohne Hinweis
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Vier Portalseiten lasen feste Mengen (`take` 20 bis 100), Offenes stand nicht vorn.
+
+**Änderung:** Terminanfragen, hinterlegte Unterlagen, Rückmeldungen und Stammdaten-Änderungen
+blättern im Mandantenportal, Offenes zuerst. Ein laufender Stammdaten-Antrag sperrt die Eingabe auch
+dann, wenn 20 jüngere entschieden sind.
+
+**Nachweis:**
+
+- `apps/web/src/app/portal/(protected)/__tests__/listen-umfang-db.test.tsx`: Termine: alte offene
+  Anfrage zuerst, entschiedene über alle Seiten. Vorher rot in meiner Gegenprobe mit den
+  Seiten vor dem Paket: expected [ 'Anliegen 031', … ] to deeply equal [ 'Anliegen 001', … ];
+  nachher grün.
+- `apps/web/src/app/portal/(protected)/__tests__/listen-umfang-db.test.tsx`: Hinterlegte
+  Unterlagen: vollständige Zahlen, Abgeholtes geblättert. Vorher rot in meiner Gegenprobe mit
+  den Seiten vor dem Paket: expected … to contain 'In Bearbeitung (101)'; nachher grün.
+- `apps/web/src/app/portal/(protected)/__tests__/listen-umfang-db.test.tsx`: Rückmeldungen: offene
+  Anfrage vor jüngeren beantworteten. Vorher rot in meiner Gegenprobe mit den Seiten vor dem
+  Paket: expected … to contain 'Antwort verbindlich übermitteln'; nachher grün.
+- `apps/web/src/app/portal/(protected)/__tests__/listen-umfang-db.test.tsx`: Stammdaten: laufender
+  Antrag sperrt auch hinter 20 jüngeren, Verlauf geblättert. Vorher rot in meiner Gegenprobe
+  mit den Seiten vor dem Paket: expected … to contain 'Änderung in Prüfung'; nachher grün.
+
+Regeln: `APPT-CLIENT-VISIBILITY-001`, `TAX-MASTER-DATA-001`, `TAX-NOTICE-DECISION-001`,
+`CLIENT-FEEDBACK-001`.
+
+### Z254: Neun Übersichten der Kanzlei kürzen ohne Hinweis
+
+Behoben, in der Gegenprüfung nachgebessert.
+
+**Ursache:** Neun Übersichten der Kanzlei lasen eine feste Menge und nannten sie nicht oder nannten
+die geladene Zahl als Gesamtzahl.
+
+**Änderung:** Abwesenheiten, DSGVO-Anfragen, Stammdaten-Änderungen, Einwilligungen, Sanktions- und
+PEP-Prüfläufe, Gebührenkalkulationen, Telefonzettel, Vollmachten und Wissensdatenbank samt Suche
+blättern mit Gesamtzahl. Offenes steht zuerst; Zähler kommen aus dem Bestand. Alle offenen
+Urlaubsanträge stehen zur Entscheidung. Die Vertretungssicht nannte ab der neunten offenen
+Anforderung nur „+ N weitere“; diese stehen jetzt aufklappbar darunter.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/__tests__/listen-umfang-db.test.tsx`: Abwesenheiten: alle
+  offenen Anträge, exakte Vertretungszahl, eigene Listen geblättert. Vorher rot in meiner
+  Gegenprobe mit den Seiten vor dem Paket: expected … to contain '32 Urlaubsanträge zur
+  Entscheidung'; vor der Nachbesserung rot: expected [ 'Beleg 001', … ] to have a length of 201 but
+  got 8; nachher grün.
+- `apps/web/src/app/staff/(protected)/__tests__/listen-umfang-db.test.tsx`: DSGVO-Anfragen: über
+  alle Seiten. Vorher rot in meiner Gegenprobe mit den Seiten vor dem Paket: expected … to contain
+  '1–50 von 201'; nachher grün.
+- `apps/web/src/app/staff/(protected)/__tests__/listen-umfang-db.test.tsx`: Stammdaten-Änderungen:
+  alter offener Antrag vor 50 jüngeren entschiedenen. Vorher rot in meiner Gegenprobe mit den
+  Seiten vor dem Paket: expected 50 to be 150; nachher grün.
+- `apps/web/src/app/staff/(protected)/__tests__/listen-umfang-db.test.tsx`: Einwilligungen:
+  Historie vollständig, aktueller Stand auf jeder Seite. Vorher rot in meiner Gegenprobe mit
+  den Seiten vor dem Paket: expected … to contain '1–25 von 26'; nachher grün.
+- `apps/web/src/app/staff/(protected)/__tests__/listen-umfang-db.test.tsx`: Screening: jeder
+  unveränderliche Prüflauf erreichbar. Vorher rot in meiner Gegenprobe mit den Seiten vor dem
+  Paket: expected … to contain 'Unveränderliche Prüfläufe (51)'; nachher grün.
+- `apps/web/src/app/staff/(protected)/__tests__/listen-umfang-db.test.tsx`: Gebührenkalkulationen:
+  auch die älteste erreichbar und kopierbar. Vorher rot in meiner Gegenprobe mit den Seiten
+  vor dem Paket: expected 50 to be 150; nachher grün.
+- `apps/web/src/app/staff/(protected)/__tests__/listen-umfang-db.test.tsx`: Telefonzettel: Zahlen
+  aus dem Bestand, ältere Zettel erreichbar. Vorher rot in meiner Gegenprobe mit den Seiten
+  vor dem Paket: expected … to contain '120 offen'; nachher grün.
+- `apps/web/src/app/staff/(protected)/__tests__/listen-umfang-db.test.tsx`: Vollmachten: Übersicht
+  über alle Seiten, je Mandat vollständig. Vorher rot in meiner Gegenprobe mit den Seiten vor
+  dem Paket: expected … to contain '1–50 von 201'; nachher grün.
+- `apps/web/src/app/staff/(protected)/__tests__/listen-umfang-db.test.tsx`: Wissensdatenbank:
+  Artikel und Suchtreffer mit Gesamtzahl. Vorher rot in meiner Gegenprobe mit den Seiten vor
+  dem Paket: expected 50 to be 100; nachher grün.
+
+Regeln: `ABSENCE-CALENDAR-001`, `DSGVO-REQUEST-DEADLINE-001`, `DSGVO-CONSENT-SNAPSHOT-001`,
+`GWG-SCREENING-001`, `STBVV-CALCULATION-001`, `REMINDER-TICKET-001`, `POA-LIFECYCLE-001`,
+`TAX-MASTER-DATA-001`, `KNOWLEDGE-CONTEXT-001`.
+
+### Z255: Mandantenakte kürzt offene Vorgänge
+
+Behoben, in der Gegenprüfung nachgebessert.
+
+**Ursache:** Die Mandantenakte lud Offenes und Erledigtes gemeinsam mit einer Grenze; Pendelordner,
+Terminanfragen und GwG-Einladungen hatten eine Grenze ohne Hinweis.
+
+**Änderung:** Offene Wiedervorlagen, Telefonzettel, Terminanfragen, Pendelordner und Anlieferungen
+sind vollständig. Dazu kommen die 50 zuletzt erledigten Wiedervorlagen und 20 Telefonzettel mit
+Hinweis und Verweis; Termine und Steuertermine verlinken weitere. Auf der GwG-Seite stehen alle
+Einladungen und Prüfungen. Der Verweis zu weiteren Telefonzetteln führte in die Liste aller
+Mandanten ohne Filter; jetzt zeigt die Telefonzettel-Seite über `?clientId=` nur die Zettel dieses
+Mandanten, mit Zugriffsprüfung. Akte, Schnellerfassung und Ticket verlinken dorthin.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/__tests__/cockpit-umfang-db.test.tsx`:
+  Pendelordner und Anlieferungen vollständig: Es gibt keine zweite Liste. Vorher rot in
+  meiner Gegenprobe mit den Seiten vor dem Paket: expected [ … ] to have a length of 51 but got 50;
+  nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/__tests__/cockpit-umfang-db.test.tsx`: jede
+  offene Wiedervorlage, auch beim Nachladen; Erledigtes als Auswahl. Vorher rot in meiner
+  Gegenprobe mit den Seiten vor dem Paket: expected … to contain 'Wiedervorlagen (51)'; nachher
+  grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/__tests__/cockpit-umfang-db.test.tsx`: jeder
+  offene Telefonzettel; Erledigtes als Auswahl mit Verweis. Vorher rot vor der Nachbesserung:
+  expected … to contain 'href="/staff/phone-notes?clientId=…'; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/__tests__/cockpit-umfang-db.test.tsx`: jede
+  offene Terminanfrage; weitere Termine mit Verweis. Vorher rot in meiner Gegenprobe mit den
+  Seiten vor dem Paket: expected [ … ] to have a length of 11 but got 10; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/__tests__/cockpit-umfang-db.test.tsx`: GwG:
+  aktive Einladung auch hinter zehn jüngeren, Prüfverlauf vollständig. Vorher rot in meiner
+  Gegenprobe mit den Seiten vor dem Paket: expected [ … ] to have a length of 11 but got 10; nachher
+  grün.
+- `apps/web/src/app/staff/(protected)/__tests__/listen-umfang-db.test.tsx`: Telefonzettel: Zahlen
+  aus dem Bestand, ältere Zettel erreichbar (Filter nach Mandant, gesperrter Mandant 404). Vorher
+  rot vor der Nachbesserung: expected … to contain 'Zweitmandat Beispiel'; nachher grün.
+
+Regeln: `REMINDER-TICKET-001`, `GWG-SELF-ONBOARDING-001`, `APPT-CLIENT-VISIBILITY-001`,
+`ACCESS-CLIENT-MODE-001`.
+
+### Z256: Workflow-Archiv zeigt nur 20 Vorgänge
+
+Behoben, in der Gegenprüfung nachgebessert.
+
+**Ursache:** Das Workflow-Archiv eines Mandanten zeigte nur die 20 jüngsten abgeschlossenen Vorgänge
+und nannte 20 als Zahl.
+
+**Änderung:** Das Archiv nennt die volle Zahl und blättert mit 20 je Seite, auch auf der
+Aufgabenansicht einer Subsumtion. Es klappte beim Zurückblättern auf die erste Seite zu; die Adresse
+`?archiv=1&page=…` hält es jetzt offen.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/__tests__/cockpit-umfang-db.test.tsx`: Workflows:
+  Archiv mit voller Zahl, seitenweise (folgt „Weiter“ und „Zurück“). Vorher rot in meiner Gegenprobe
+  mit den Seiten vor dem Paket: expected … to contain '26 abgeschlossene'; vor der Nachbesserung
+  rot: expected … to match /<details[^>]* open/; nachher grün.
+
+Regeln: `WORKFLOW-LIFECYCLE-001`.
+
+### Z257: Ticketverlauf, Subsumtion und Dokumentauswahl sind begrenzt
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Folgetickets, Subsumtionen samt Aufträgen und Ergebnissen sowie Dokumentauswahlen
+hatten feste Grenzen von 20 bis 200 ohne Hinweis oder Suche.
+
+**Änderung:** Die Grenzen in `server/risk/queries.ts`, im Ticketverlauf und in der Dokumentauswahl
+des Tax-CMS-Nachweises sind entfallen; die Abfragen bleiben je Mandant oder Ticket begrenzt.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/__tests__/cockpit-umfang-db.test.tsx`:
+  Ticketverlauf: jedes Folgeticket. Vorher rot in meiner Gegenprobe mit den Seiten vor dem Paket:
+  expected [ … ] to have a length of 21 but got 20; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/__tests__/cockpit-umfang-db.test.tsx`:
+  Subsumtion: alle Analysen, Quelldokumente, Aufträge und Ergebnisse. Vorher rot in meiner
+  Gegenprobe mit den Seiten vor dem Paket: expected [ … ] to have a length of 101 but got 100;
+  nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/__tests__/cockpit-umfang-db.test.tsx`:
+  Dokumentauswahl für Subsumtion und Durchführungsnachweis: jedes wählbare Dokument. Vorher
+  rot in meiner Gegenprobe mit den Seiten vor dem Paket: expected [ … ] to have a length of 201 but
+  got 100; nachher grün.
+
+Regeln: `REMINDER-TICKET-001`, `RISK-CONFIDENTIAL-ANALYSIS-001`, `TCMS-NACHWEIS-001`.
+
+### Z258: Kalender und Dashboard kürzen ohne Hinweis
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Kalender und Dashboard kürzten ihre Listen ohne Hinweis; für Notizen, Lesezeichen und
+ungeprüfte Bescheide gibt es keine andere Übersicht.
+
+**Änderung:** Der Kalender zeigt jede Entscheidung und Terminmail des Zeitraums. GwG-Ablauf,
+ungeprüfte Bescheide, Notizen und Lesezeichen sind im Dashboard vollständig. Die übrigen Listen
+zeigen 20 Einträge und verlinken bei weiteren die vollständige Übersicht.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/__tests__/listen-umfang-db.test.tsx`: Kalender: jede
+  Entscheidung und jede Terminmail der letzten Tage. Vorher rot in meiner Gegenprobe mit den
+  Seiten vor dem Paket: expected [ … ] to have a length of 21 but got 20; nachher grün.
+- `apps/web/src/app/staff/(protected)/__tests__/listen-umfang-db.test.tsx`: persönliche Notizen
+  und Lesezeichen vollständig: Nur das Widget zeigt sie. Vorher rot in meiner Gegenprobe mit
+  den Seiten vor dem Paket: expected [ … ] to have a length of 51 but got 50; nachher grün.
+- `apps/web/src/app/staff/(protected)/__tests__/listen-umfang-db.test.tsx`: ungeprüfte Bescheide
+  vollständig; Auswahlen nennen den Weg zum Rest. Vorher rot in meiner Gegenprobe mit den
+  Seiten vor dem Paket: expected [ … ] to have a length of 21 but got 20; nachher grün.
+
+Regeln: `APPT-CLIENT-VISIBILITY-001`, `ACCESS-CLIENT-MODE-001`.
+
+### Z259: Struktur-, VDB- und Übergabeverlauf sind begrenzt
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Struktur-, VDB- und Übergabeseite sowie der GwG-Strukturverlauf lasen je 20 bis 100
+Einträge ohne Hinweis.
+
+**Änderung:** Alle abgelegten Strukturfassungen, Übergabevorgänge und Übernahmen in die GwG-Prüfung
+sind sichtbar. Die VDB-Seite blättert durch die Vollmachten (20 je Seite), zeigt je Vollmacht den
+ganzen Verlauf und bietet alle sauberen Fassungen als Nachweis an.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/__tests__/listen-umfang-db.test.tsx`: Mandatsorganisation:
+  Vollmachten der VDB-Seite geblättert, alle Nachweise und Fassungen. Vorher rot in meiner
+  Gegenprobe mit den Seiten vor dem Paket: expected … to contain '1–20 von 201'; nachher grün.
+
+Regeln: `VDB-PREPARATION-001`, `MANDATE-STRUCTURE-001`, `CLIENT-OFFBOARDING-001`.
+
+**Rest:** Die Auswahl der VDB-Nachweise enthält jede saubere Fassung und wird bei mehreren tausend
+Dokumenten sehr lang; eine Suche wäre besser.
+
+### Z260: Workflow-Abhängigkeiten berücksichtigen nur 1.000 Schritte
+
+Behoben, in der Gegenprüfung nachgebessert.
+
+**Ursache:** `loadDependenciesTx` lud nur die 1.000 neuesten Workflow-Schritte und Verbindungen
+allein zwischen ihnen; ältere Verbindungen fehlten oder galten als nicht einsehbar.
+
+**Änderung:** Alle Verbindungen, deren abhängigen Schritt die Person sieht, werden geladen und aus
+sämtlichen Vorgängern bewertet. Die beiden Auswahlfelder bieten die 1.000 neuesten Schritte an und
+sagen das; ältere findet eine Suche nach Mandant, Vorgang, Schritt oder Veranlagungsjahr. Auch der
+Abschnitt „Veranlagungsjahre bestätigen“ sagt jetzt, dass er nur die Vorgänge der neuesten Schritte
+aufführt und die Suche ältere zeigt.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/__tests__/listen-umfang-db.test.tsx`: Abhängigkeiten:
+  Bereitschaft vollständig, ältere Schritte über die Suche wählbar. Vorher rot in meiner
+  Gegenprobe mit den Seiten vor dem Paket: expected … to contain 'Wartet auf Vorleistungen'; vor der
+  Nachbesserung rot: expected … to contain 'Ältere erscheinen nach einer Suche'; nachher grün.
+
+Regeln: `WORKFLOW-DEPENDENCY-001`, `ACCESS-CLIENT-MODE-001`.
+
+### Z261: Quantenlos zeigt nur zehn Ziehungen
+
+Behoben, in der Gegenprüfung nachgebessert.
+
+**Ursache:** `listLosZiehungen` lud nur die zehn neuesten Ziehungen. Treffer einer Audit-Ziehung und
+„Nachweis prüfen“ gibt es nur auf dieser Seite; ab der elften Ziehung waren sie nicht mehr zu
+erreichen.
+
+**Änderung:** Die Quantenlos-Seite blättert durch alle Ziehungen, zehn je Seite mit Gesamtzahl.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/__tests__/listen-umfang-db.test.tsx`: Quantenlos: jede
+  Ziehung samt Nachschau und Nachweisprüfung erreichbar. Vorher rot: expected … to contain
+  '1–10 von 11'; nachher grün.
+- `apps/web/src/server/risk/__tests__/los.test.ts`: listLosZiehungen: Zählung und Bereich. Vorher
+  bestehende Suite, an die geblätterte Rückgabe angepasst; nachher grün.
+
+Regeln: `TCMS-SAMPLE-PROOF-001`.
+
+### Z262: Tax-CMS-Audit bietet nur 2.000 Mandanten an
+
+Behoben, in der Gegenprüfung nachgebessert.
+
+**Ursache:** Das Tax-CMS-Audit bot nur die ersten 2.000 Mandanten zur Auswahl an und kannte die
+Namen der übrigen nicht, ohne Hinweis.
+
+**Änderung:** Der Filter sucht den Mandanten jetzt auf dem Server. Namen werden nur für den Filter
+und die gezeigten Einträge gelesen; ein nicht mehr vorhandener Mandant erscheint als „Unbekannter
+Mandant“.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/tcms/__tests__/audit.test.tsx`: sucht im ganzen Bestand
+  und liest nur die Namen der gezeigten Einträge. Vorher rot: expected 'SELECT' to be
+  'INPUT'; nachher grün.
+- `apps/web/src/app/staff/(protected)/tcms/__tests__/audit.test.tsx`: behält den gewählten
+  Mandanten auch ohne Eintrag auf der Seite. Vorher rot: expected 'a1000000-…' to be
+  'Kleinwerk Manufaktur GmbH'; nachher grün.
+- `apps/web/src/components/__tests__/filter-form.test.tsx`: benutzen FilterForm und nennen jede
+  Vorgabe. Vorher Regressionslauf; durch meine Änderung kurz rot, dann behoben; nachher grün.
+
+Regeln: `TCMS-DIENST-001`.
+
+### Z263: Portal nennt weitere Tax-CMS-Meldungen nicht
+
+Behoben, in der Gegenprüfung nachgebessert.
+
+**Ursache:** Die Tax-CMS-Übersicht im Mandantenportal zeigte nur sechs Meldungen und sagte das
+nicht. Auch die Seite „Ereignis melden“ ließ offen, dass der Dienst höchstens 20 liefert.
+
+**Änderung:** Bei mehr als sechs Meldungen steht „Die 6 neuesten“ mit dem Verweis „Weitere
+Meldungen“. Ab 20 Meldungen sagt „Ereignis melden“, dass ältere fehlen und die Kanzlei Auskunft
+gibt; die Zahl neben der Überschrift entfällt dann. Eine Gesamtzahl nennt der Dienst nicht.
+
+**Nachweis:**
+
+- `apps/web/src/app/portal/(protected)/tcms/__tests__/portal.test.tsx`: nennt eine Auswahl der
+  Meldungen als solche, aber keine Gesamtzahl. Vorher rot: expected { zeilen: 6, hinweis:
+  undefined, … } to deeply equal …; nachher grün.
+- `apps/web/src/app/portal/(protected)/tcms/__tests__/portal-seiten.test.tsx`: sagt ab 20
+  Meldungen, dass ältere hier fehlen. Vorher rot: expected false to be true; nachher grün.
+
+Regeln: `TCMS-DIENST-001`.
+
+**Rest:** Weiterblättern und Gesamtzahl müssen im Tax-CMS-Dienst entstehen.
+
+### Z264: Tax-CMS eines Mandanten kürzt vier Listen
+
+Behoben, in der Gegenprüfung nachgebessert.
+
+**Ursache:** Im Tax-CMS eines Mandanten waren vier Listen fest gekürzt: Durchführungen auf 200 mit
+dem Rat, den Filter einzugrenzen, der dafür nicht reicht; die Quelle einer Feststellung auf 40 und
+der Freigabeverlauf auf 8 ohne Hinweis; „N weitere“ im Cockpit ohne Verweis.
+
+**Änderung:** Die Durchführungen blättern mit 50 je Seite, die Filter bleiben erhalten. Als Quelle
+einer Feststellung ist jede passende Durchführung wählbar. Ältere Freigabeschritte lassen sich
+aufklappen. „N weitere“ im Cockpit öffnet den neuen Filter „Fällig in 14 Tagen“ mit genau der
+Auswahl der Karte, die Gegenzeichnungen führen zu ihrer Liste.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/tcms/durchfuehrungen/__tests__/seiten.test.tsx`:
+  blättert bis zur ältesten Durchführung und behält dabei die Filter. Vorher rot: expected
+  [ … ] to have a length of 201 but got 200; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/tcms/feststellungen/__tests__/seiten.test.tsx`:
+  Erfassen: jede Durchführung mit Handlungsbedarf ist als Quelle wählbar. Vorher rot:
+  expected [ … ] to have a length of 42 but got 41; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/tcms/beschreibung/__tests__/seite.test.tsx`:
+  Freigabeverlauf: ältere Schritte bleiben hinter „Ältere Schritte“ erreichbar. Vorher rot:
+  expected … to contain '„Rückgabegrund 1“'; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/tcms/__tests__/seiten.test.tsx`: Fällige
+  Kontrollen: gekürzte Karte führt zu den Durchführungen. Vorher rot: Unable to find an
+  accessible element with the role "link" and name "2 weitere"; nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/tcms/__tests__/seiten.test.tsx`: Fällige
+  Kontrollen: das Ziel zeigt jede abgeschnittene Zeile und dieselbe Zahl. Vorher rot:
+  expected [ …(9) ] to deeply equal [ …(11) ] (mit dem Verweis auf die offenen Durchführungen);
+  nachher grün.
+- `apps/web/src/app/staff/(protected)/clients/[id]/tcms/durchfuehrungen/__tests__/seiten.test.tsx`:
+  nennt am Filter der fälligen Durchführungen dessen Zeitraum. Vorher rot: expected 'Fällig
+  (11)' to be 'Fällig in 14 Tagen (11)'; nachher grün.
+
+Regeln: `TCMS-DIENST-001`.
+
+### Z265: ZIP-Download lässt Dokumente still weg
+
+Behoben, in der Gegenprüfung nachgebessert.
+
+**Ursache:** Der ZIP-Sammeldownload schnitt die Auswahl still auf 500 Dokumente und 200 Ordner ab;
+das Archiv war dann unvollständig, ohne dass es jemand erfuhr.
+
+**Änderung:** Jede gewählte Datei und jeder gewählte Ordner kommt in das Archiv. Umfang und Größe
+begrenzen weiterhin die vorhandenen Prüfungen, die mit einer Meldung ablehnen.
+
+**Nachweis:**
+
+- `apps/web/src/app/api/staff/documents/__tests__/bulk-download-filenames.test.ts`: nimmt jeden
+  gewählten Ordner auf, auch über 200. Vorher rot: expected [ … ] to have a length of 201 but
+  got 200; nachher grün.
+
+Regeln: `DOC-VERSION-IMMUTABILITY-001`.
+
+### Z266: Cockpit nennt keine wartenden Gegenzeichnungen
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Das Cockpit nahm die Zahl der wartenden Gegenzeichnungen aus der Zählung zum
+Wirksamkeitszeitraum. Ohne laufenden Zeitraum oder bei früheren Fälligkeiten stand dort 0, obwohl
+die Karte darunter solche Durchführungen zeigte.
+
+**Änderung:** Das Cockpit zählt die Durchführungen, zu denen der Verweis führt.
+
+**Nachweis:**
+
+- `apps/web/src/app/staff/(protected)/clients/[id]/tcms/__tests__/seiten.test.tsx`: Fällige
+  Kontrollen: das Ziel zeigt jede abgeschnittene Zeile und dieselbe Zahl. Vorher rot:
+  expected '0 Durchführungen warten auf Gegenzeic…' to be '1 Durchführung wartet auf Gegenzeichn…';
+  nachher grün.
+
+Regeln: `TCMS-DIENST-001`.
+
+### Z267: Nach einem Restore geht wartender Versand doppelt hinaus
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Der Restore spielte Warteschlangen (mail_outbox, tax_deadline, n8n_delivery,
+n8n_outbox, workflow_n8n_dispatch) unverändert ein. Worker und Nachläufe hielten Aufträge, die kurz
+nach der Sicherung hinausgegangen waren, für offen und versandten sie erneut.
+
+**Änderung:** Der Restore hält wartenden Versand nach dem Einspielen an und meldet die Anzahl:
+Mandanten-Mails und Mails zu automatischen Anforderungen stehen auf Versand unklar mit Hinweis an
+die Kanzlei, n8n-Zustellungen auf fehlgeschlagen, n8n-Ereignisse ohne Zustellung auf nicht
+zugeordnet. Erneut gesendet wird nur nach bewusster Freigabe. Ohne Sicht auf alle Kanzleien bricht
+der Schritt ab.
+
+**Nachweis:**
+
+- `scripts/ci/restore-altstand.sh`: ganzer Restore eines alten Dumps im Linux-Container: wartender
+  Versand steht danach still, die Quelldatenbank bleibt unverändert. Vorher rot (eigene Gegenprobe
+  im Linux-Container ohne holdOutgoing): E-Mails: 1601 QUEUED, 1602 RETRY_PENDING, erwartet 1601
+  UNKNOWN, 1602 UNKNOWN; nachher grün.
+- `apps/web/src/server/backup/__tests__/restore-outgoing-db.test.ts`: sechs Fälle: Mails, Mitteilung
+  des Tax-CMS, automatische Anforderung, n8n-Zustellungen und Ereignisse, RLS-Verbindung, Ausgabe.
+  Vorher rot: 5 failed, 1 passed (expected { mails: +0 … } to deeply equal { mails: 2 … }); nachher
+  grün.
+- `apps/web/src/server/backup/__tests__/restore-integrity.test.ts`: hält wartenden Versand nach
+  Einspielung und Rechteprüfung an und meldet ihn. Vorher rot: expected "vi.fn()" to be
+  called once, but got 0 times; nachher grün.
+- Eigene Bedienprobe außerhalb des Repositorys (`processMailOutbox`,
+  `processTaxDeadlineNotifications`, `n8n-outbox-reconcile`, `runWorkflowN8nDispatch` gegen
+  PostgreSQL): die echten Zustelljobs auf einem Stand mit wartendem Versand: nach dem Anhalten
+  senden sie in zwei Läufen nichts. Vorher ohne Anhalten: 2 Mails, 1 Mail zur automatischen
+  Anforderung, mindestens 3 n8n-Übergaben; nachher grün.
+
+Regeln: `MAIL-OUTBOX-001`, `TAX-DEADLINE-AUTOREQUEST-001`, `WORKFLOW-LIFECYCLE-001`.
+
+**Festlegung:** Anhalten statt verwerfen: Die Kanzlei entscheidet je Fall. Bereits begonnene
+Versuche (SENDING) bleiben dem Worker, der sie nach 30 Minuten als unklar meldet.
+
+**Rest:** Nicht abgedeckt: pg_restore von Hand; nach der Sicherung entstandene automatische
+Anforderungen legt TaxTronik neu an und benachrichtigt erneut; das Tax-CMS übergibt Mitteilungen aus
+seiner eigenen Sicherung erneut. n8n setzt wartende Ausführungen aus seinem eigenen Dump beim Start
+fort. Alle vier Punkte stehen in disaster-recovery.md.
+
+### Z268: Nachläufe erreichen ältere Aufträge nicht
+
+Behoben, in der Gegenprüfung nachgebessert.
+
+**Ursache:** Der n8n-Nachlauf las höchstens 500 Zustellungen und 500 Alt-Ereignisse ohne Reihenfolge
+und sortierte erst danach die bereits wartenden aus. Standen 500 wartende vorn, erreichte er
+verlorene nie. Die n8n-Übersicht zählte nicht zugeordnete Ereignisse aus derselben begrenzten Liste.
+Dasselbe Muster bestand in zwei weiteren Nachläufen: Die Nachführung der Tax-CMS-Mitteilungen las je
+Lauf die 50 ältesten offenen Zeilen, auch wenn sie dauerhaft nicht meldbar waren. Die Eskalation
+hängender Mailversuche las in jedem Stapel dieselben 25, wenn ihr Statuswechsel scheiterte, und ein
+voller Stapel löste keinen weiteren aus.
+
+**Änderung:** Der Nachlauf liest alle offenen Zustellungen und Alt-Ereignisse (nur Kennungen),
+älteste zuerst, und reiht jede verlorene wieder ein. Die Übersicht zählt nicht zugeordnete
+Ereignisse vollständig in der Datenbank und zeigt die jüngsten 20. Die Nachführung der
+Tax-CMS-Mitteilungen nimmt die am längsten nicht geprüften Zeilen zuerst und vermerkt jede gelesene
+als geprüft; so kommen alle reihum dran. Hängende Mailversuche, deren Eskalation scheitert, lässt
+der nächste Stapel desselben Laufs aus, und ein voller Stapel hängender Versuche zieht den nächsten
+nach.
+
+**Nachweis:**
+
+- `apps/worker/src/jobs/__tests__/n8n-deliver-db.test.ts`: der Nachlauf erreicht jede verlorene
+  Zustellung hinter mehr als 500 wartenden. Vorher rot: expected [ …(511) ] to deeply equal [
+  …(1002) ]; eigene Gegenprobe mit take: 500 ebenfalls rot; nachher grün.
+- `apps/web/src/server/n8n/__tests__/status-db.test.ts`: zählt nicht zugeordnete Ereignisse
+  vollständig und zeigt die jüngsten 20. Vorher rot: expected 500 to be 540; eigene Gegenprobe
+  (Zählung aus der begrenzten Liste): expected 20 to be 540; nachher grün.
+- `apps/worker/src/jobs/__tests__/n8n-deliver.test.ts`: 42 Fälle, an die neue Abfrage angepasst.
+  Vorher entfällt: Attrappen angepasst, den Fehler belegt die DB-Suite; nachher grün.
+- `apps/web/src/server/n8n/__tests__/status.test.ts`: an groupBy angepasst. Vorher entfällt:
+  Attrappen angepasst, den Fehler belegt die DB-Suite; nachher grün.
+- `apps/worker/src/jobs/__tests__/tcms-nachrichten-db.test.ts`: erreicht hinter mehr als einem
+  vollen Limit nicht meldbarer Zeilen jede jüngere Meldung. Vorher rot: zweiter Lauf meldet
+  nichts, expected { gemeldet: 0 … } to match object { gemeldet: 1, fehler: 49 }; nachher grün.
+- `apps/worker/src/jobs/__tests__/mail-outbox-isolation-db.test.ts`: eskaliert hinter einem
+  ganzen Batch nicht eskalierbarer Versuche die übrigen. Vorher rot: expected [] to deeply
+  equal [ …(2) ] (gescheiterte Eskalationen wurden nicht vermerkt); nachher grün.
+- `apps/worker/src/jobs/__tests__/mail-outbox-deliver.test.ts`: eskaliert hinter einem vollen
+  Batch hängender Versuche die übrigen im selben Lauf. Vorher rot: Lauf endete nach dem
+  ersten Batch, expected … to match object { escalated: 28 }; nachher grün.
+
+Regeln: `MAIL-OUTBOX-001`.
+
+**Festlegung:** Keine Obergrenze im Nachlauf: Gelesen werden nur Kennungen offener Zeilen; jede
+Grenze vor dem Abgleich mit der Queue brächte den Fehler zurück.
+
+**Rest:** Der Abruf offener Mitteilungen beim Tax-CMS liefert immer die 50 ältesten. Sind alle
+zurückgestellt (Empfänger nicht erreichbar), warten jüngere bis zu sieben Tage. Der Vertrag kennt
+nur limit, kein Weiterblättern; das ist in tcms-betrieb.md und in der Regel beschrieben und nur im
+Tax-CMS lösbar.
+
+### Z269: Sichtung einer Rückmeldung überschreibt den Anforderungsstatus
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Die Sichtung einer Rückmeldung setzte die Anforderung ohne Blick auf ihren aktuellen
+Stand auf geschlossen. Zurückgezogene oder bereits geschlossene Anforderungen verloren Status,
+Person und Zeitpunkt. Der Sammelabschluss prüfte den Stand vor der Sperre und überschrieb einen
+zeitgleichen Einzelabschluss.
+
+**Änderung:** Sichtung und Sammelabschluss schließen über eine gemeinsame Funktion, die die
+Anforderung sperrt und nur offene, laufende oder beantwortete schließt. Die Sichtung protokolliert
+den Abschluss selbst und erledigt den Hinweis zur Antwort. Eine zweite Sichtung derselben Antwort
+wird mit einer Meldung abgewiesen.
+
+**Nachweis:**
+
+- `apps/web/src/server/requests/__tests__/close-db.test.ts`: sechs Fälle, darunter zurückgezogene
+  Anforderung, erste Sichtung bleibt, zeitgleiche Antwort und zeitgleicher Einzelabschluss. Vorher
+  rot: 6 failed (u. a. expected { status: 'CLOSED' … } to deeply equal { status: 'CANCELLED' … });
+  vier eigene Gegenproben einzeln rot: ohne gemeinsame Abschlussfunktion 3 Fälle, ohne Sperre der
+  Rückmeldung 1, ohne Sperre der Anforderung 1 (affected: 2 statt 1), ohne Prüfung der ersten
+  Sichtung 1; nachher grün.
+- `apps/web/src/app/staff/(protected)/requests/__tests__/bulk-actions.test.ts`: Attrappe um die
+  Sperrabfrage ergänzt. Vorher entfällt: Attrappe angepasst, den Fehler belegt die DB-Suite; nachher
+  grün.
+
+Regeln: `REQ-LIFECYCLE-001`, `CLIENT-FEEDBACK-001`, `TAX-NOTICE-DECISION-001`.
+
+**Festlegung:** Die Sichtung löst wie bisher kein n8n-Ereignis request.closed aus.
+
+### Z270: Migration sperrt den Eingangskorb zu lange
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Migration 20261222108000 prüfte jeden Bestandstext mit einem Ausdruck, der je Zeichen
+einen Treffer bildet, und das nach dem ALTER TABLE. inbound_message war dabei bis zum COMMIT auch
+für Leser gesperrt.
+
+**Änderung:** Die Migration ermittelt gekürzte Texte vor dem ALTER TABLE und schließt kurze Texte
+über die Bytelänge aus. Gekennzeichnet werden dieselben Zeilen. release.md, Abschnitt 4, nennt die
+Regel für künftige Migrationen.
+
+**Nachweis:**
+
+- Messung außerhalb des Repositorys (eigene Datenbank, 200.000 Nachrichten, im Mittel 5.157 Zeichen,
+  4.005 gekürzt): längste Wartezeit eines parallelen Lesers und Schreibers während der Migration.
+  Vorher rot: 148,7 s Wartezeit bei 148,8 s Laufzeit; nachher 0,05 s Wartezeit bei 0,85 s Laufzeit;
+  dieselben 4.005 Zeilen (Prüfsumme gleich).
+- Vergleich beider Bedingungen (PostgreSQL): 14 Grenzfälle mit 19.999 bis 20.001 Einheiten,
+  Umlauten, Euro-Zeichen, Emoji und leerem Text: gleiches Ergebnis. Vorher entfällt: Vergleich alter
+  und neuer Bedingung; nachher grün.
+- `packages/db/scripts/migrate-deploy.mjs`: alle neuen Migrationen auf basis_leer, Ledger und
+  db:sql:check. Vorher entfällt: Ablaufprüfung; nachher grün (345 Migrationen).
+- Messung außerhalb des Repositorys (alle 41 neuen Migrationen auf dem großen Bestand): Laufzeit und
+  Sperren je Migration. Vorher 20261222108000 allein 148,8 s; nachher alle zusammen 7,4 s mit
+  Startzeiten; längste 108000 mit 0,70 s, davon Sperre unter 0,1 s; danach 119001 0,35 s, 102003
+  0,23 s, 110000 0,18 s.
+
+Regeln: `MAIL-INBOX-001`.
+
+**Festlegung:** Die Indizes in 102003 und 110000 bleiben ohne CONCURRENTLY: Sie sperren unter 0,3 s.
+
+**Rest:** Der Prüfserver läuft mit fsync=off; auf langsamen Datenträgern dauern die Migrationen
+länger. Ältere Worker kennzeichnen Nachrichten, die sie zwischen Migration und Neustart abrufen, wie
+bisher nicht als gekürzt.
+
+### Z271: `restore --list` verschweigt ältere Sicherungen
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** `restore --list` nannte die Zahl aller Sicherungen, gab aber nur die 50 neuesten aus.
+Größen standen dort, beim Laden und in `verify:chain` mit Dezimalpunkt.
+
+**Änderung:** Die Liste gibt jede Sicherung aus. Größen stehen in deutscher Schreibweise.
+
+**Nachweis:**
+
+- `apps/web/src/server/backup/__tests__/restore-integrity.test.ts`: nennt jedes Backup mit
+  Größe in deutscher Schreibweise, neueste zuerst. Vorher rot: drei der 53 Sicherungen fehlen
+  (Gegenprobe); nachher grün.
+- `packages/evidence/src/__tests__/cli-verify-db.test.ts`: bestätigt lückenlos anschließende
+  Segmente. Vorher rot: Größe mit Dezimalpunkt (Gegenprobe); nachher grün.
+
+Regeln: `BACKUP-DRILL-INTEGRITY-001`, `AUDIT-ARCHIVE-001`.
+
+### Z272: Vier Testsuiten aktualisieren die Statistik nicht
+
+Behoben, Gegenprüfung ohne Mangel.
+
+**Ursache:** Vier Testsuiten zu Leseaufwand und Suche riefen `ANALYZE` als `taxtronik_owner` auf.
+Dieser Rolle fehlt das Recht; PostgreSQL warnt nur und überspringt die Tabelle. Das Ergebnis hing
+davon ab, wann Autovacuum zuletzt lief. Im ganzen `db`-Job auf einer Datenbank fielen dadurch zwei
+Fälle aus.
+
+**Änderung:** Eine gemeinsame Hilfe führt `ANALYZE` über die Admin-Verbindung der Suiten aus und
+bricht ohne Recht ab. Die Rolle der Anwendung bekommt kein zusätzliches Recht.
+
+**Nachweis:**
+
+- `apps/web/src/server/notifications/__tests__/notification-read-cost-db.test.ts`: ganze Datei auf
+  einer Datenbank mit vier schon analysierten Hinweisen. Vorher rot: 2 failed, 6 passed (gelesene
+  Zeilen 7610 statt höchstens 20); nachher grün.
+
+Regeln: `ACCESS-NOTIFICATION-RECIPIENT-001`.

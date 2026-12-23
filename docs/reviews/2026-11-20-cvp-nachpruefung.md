@@ -328,3 +328,6 @@ Kommando nicht wieder her.
 2. Späte Rechercheergebnisse nach Archivierung (Berufsträger).
 3. StBVV-Auslagentext und Hebesatz-Vorbelegung (Befunde 6 und 7).
 4. Wiederholung der kalten Wiederherstellung mit dem Betreiber (Aufgabe 5).
+
+**Nachtrag vom 22. Dezember 2026:** Was von den offenen Punkten dieses Berichts inzwischen erledigt
+ist, steht im [Abgleich früherer Berichte](2026-12-21-vollpruefung-nachweise/fruehere-berichte.md).

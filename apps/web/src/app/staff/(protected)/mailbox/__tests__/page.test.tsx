@@ -72,6 +72,7 @@ vi.mock('@taxtronik/db', () => ({
     run({
       inboundMailbox: { findMany: m.mailboxes },
       inboundMessage: {
+        count: async () => 1,
         findMany: async () => [
           {
             id: 'msg-1',
@@ -178,6 +179,25 @@ describe('Interner Posteingang — Mandantenzuordnung', () => {
 });
 
 describe('MAIL-INBOX-001 Text und Zustand des Eingangs', () => {
+  it('nennt Status und Größe mit Bezeichnung und Einheit', async () => {
+    m.message = {
+      status: 'COMPLETE',
+      attachments: ['PENDING', 'SCAN_ERROR', 'BLOCKED', 'CLEAN', 'IMPORTING', 'IMPORTED'].map(
+        (status, i) => attachment({ part: i, status, sizeBytes: 1536 }),
+      ),
+    };
+    const html = await render();
+    expect(html).toContain('>Abgerufen</span>');
+    expect([...html.matchAll(/>1,5 KB · ([^<]+)</g)].map(([, status]) => status)).toEqual([
+      'Prüfung ausstehend',
+      'Prüfung fehlgeschlagen',
+      'Gesperrt',
+      'Geprüft',
+      'Übernahme läuft',
+      'Übernommen',
+    ]);
+  });
+
   it('kennzeichnet einen gekürzten Text', async () => {
     m.message = { status: 'COMPLETE', bodyText: 'Anfang', bodyTruncated: true };
     const html = await render();

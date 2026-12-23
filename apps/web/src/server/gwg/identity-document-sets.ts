@@ -15,6 +15,7 @@ import type { TxClient } from '@taxtronik/db';
 import { resolveNotificationsTx } from '@taxtronik/db/notification';
 import type { IdentitySourceView } from '@/lib/gwg/identity-viewport';
 import { ActionError } from '@/server/actions/action-error';
+import { isUniqueViolation } from '@/server/actions/database-error';
 import { evidenceService } from '@/server/container';
 import { organizeGwgDocumentsTx } from '@/server/gwg-onboarding/document-folders';
 import { withEditableGwgCheckTx, type GwgStaffActor } from './editable-check';
@@ -24,19 +25,27 @@ import {
   identitySubjectSourceOf,
   identityValidationFailure,
   isPersonalIdType,
-  SUBJECT_NO_LONGER_PART_OF_CHECK,
+  subjectNoLongerPartOfCheck,
   type ResolvedIdentitySubject,
 } from './identity-document-validation';
 import { validateIdentityViewportsTx, type IdentityPdfPageCounts } from './identity-source';
 import {
+  assertShownIdentitySetsTx,
+  changedIdentitySetFilesTx,
+  type InvalidatedIdentitySet,
+  type ShownIdentitySets,
+} from './invalidated-identity-sets';
+import {
   identityAssignmentForSubject,
   resolveIdentitySubject,
+  samePersonAssignments,
   type PersistedIdentityAssignment,
 } from './identity-subject';
+import type { ShownClientKind } from './shown-client-kind';
 
 // --- Neuer bzw. ersetzender Satz ----------------------------------------------
 
-export interface NewIdentityDocumentSetInput {
+export interface NewIdentityDocumentSetInput extends ShownClientKind {
   checkId: string;
   clientId: string;
   type: GwgIdDocumentType;
@@ -47,6 +56,10 @@ export interface NewIdentityDocumentSetInput {
   expiryDate?: string;
   replacementMode: 'none' | 'set' | 'subject' | 'type';
   replaceDocumentSetId?: string;
+  /** Bei `type`: die Nachweise, die der Browser als aktuell gezeigt hat. */
+  replacedDocumentIds?: string[];
+  /** Beim Ersatz eines Ausweises: alle Ausweissätze, die der Browser zeigt. */
+  shownIdentitySets: ShownIdentitySets;
   viewports: IdentitySourceView[];
   documentIds: string[];
 }
@@ -147,7 +160,7 @@ function resolveNewIdentitySubject(
     ? resolveIdentitySubject(subjectSource, data.subjectKey ?? '')
     : null;
   if (isPersonalIdType(data.type) && !subject) {
-    throw new ActionError(SUBJECT_NO_LONGER_PART_OF_CHECK);
+    throw subjectNoLongerPartOfCheck();
   }
   assertIdentityDatesForSubject(subjectSource, subject, data.issueDate, data.expiryDate);
   return subject;
@@ -181,34 +194,61 @@ async function assertLinkableEvidenceDocumentsTx(
   if (alreadyLinked) {
     throw new ActionError(
       'Dieser Aktenbeleg ist dieser GwG-Prüfung bereits zugeordnet. Bitte den vorhandenen Nachweis aufklappen und dort bearbeiten.',
+      'CONFLICT',
     );
   }
 }
 
-function replacementTargetMissingMessage(mode: NewIdentityDocumentSetInput['replacementMode']) {
-  return mode === 'set'
-    ? 'Der zu ersetzende Ausweissatz ist nicht mehr vorhanden.'
-    : mode === 'subject'
-      ? 'Für diese Person ist kein aktiver Ausweissatz mehr vorhanden.'
-      : 'Der zu ersetzende Rechtsträgernachweis ist nicht mehr vorhanden.';
+const NOTHING_SAVED = 'Es wurde nichts gespeichert; der aktuelle Stand wird nachgeladen.';
+
+/**
+ * Ersetzt wird nur, was der Browser als aktuell gezeigt hat. Eine Neuerfassung löst keinen
+ * vorhandenen Nachweis ab, den jemand anderes inzwischen zugeordnet hat.
+ */
+function replacementConflict(
+  data: NewIdentityDocumentSetInput,
+  active: Array<{ id: string; documentSetId: string | null }>,
+): string | null {
+  switch (data.replacementMode) {
+    case 'none':
+      if (active.length === 0) return null;
+      return isPersonalIdType(data.type)
+        ? `Für diese Person ist bereits ein Ausweis zugeordnet. ${NOTHING_SAVED} Zum Austausch bitte den vorhandenen Ausweis bearbeiten und dort „Ausweis ersetzen“ wählen.`
+        : `Für diesen Nachweistyp ist bereits ein Nachweis zugeordnet. ${NOTHING_SAVED} Zum Austausch bitte „Nachweis ersetzen“ wählen.`;
+    case 'set':
+      return active.some((entry) => entry.documentSetId === data.replaceDocumentSetId)
+        ? null
+        : `Der zu ersetzende Ausweissatz ist nicht mehr als aktiver Nachweis dieser Person vorhanden. ${NOTHING_SAVED}`;
+    case 'subject':
+      return active.length > 0
+        ? null
+        : `Für diese Person ist kein aktiver Ausweissatz mehr vorhanden. ${NOTHING_SAVED}`;
+    case 'type': {
+      const shown = new Set(data.replacedDocumentIds);
+      return active.length === shown.size && active.every((entry) => shown.has(entry.id))
+        ? null
+        : `Der zu ersetzende Rechtsträgernachweis wurde zwischenzeitlich geändert. ${NOTHING_SAVED}`;
+    }
+  }
 }
 
 /**
- * Pro Person gibt es genau einen aktiven Ausweissatz. Eine neue Erfassung
- * löst daher alle bisherigen aktiven Ausweise dieser Person ab. Bei
- * Rechtsträgern gilt dieselbe Invariante je Nachweistyp.
+ * Pro Person gibt es genau einen aktiven Ausweissatz. Ein Ersatz löst daher alle
+ * bisherigen aktiven Ausweise dieser Person ab, bei einer verknüpften Doppelrolle
+ * auch den auf der jeweils anderen ID. Bei Rechtsträgern gilt dieselbe Invariante
+ * je Nachweistyp.
  */
 async function findReplacedIdentityDocumentsTx(
   tx: TxClient,
   data: NewIdentityDocumentSetInput,
-  assignment: PersistedIdentityAssignment,
+  assignments: PersistedIdentityAssignment[],
 ) {
   const replacementWhere = isPersonalIdType(data.type)
     ? {
         gwgCheckId: data.checkId,
         type: { in: ['PERSONALAUSWEIS', 'REISEPASS'] as GwgIdDocumentType[] },
         supersededAt: null,
-        ...assignment,
+        OR: assignments,
       }
     : { gwgCheckId: data.checkId, type: data.type, supersededAt: null };
   const replacedDocuments = await tx.gwgIdDocument.findMany({
@@ -226,12 +266,15 @@ async function findReplacedIdentityDocumentsTx(
       identityAssignmentConfirmedAt: true,
     },
   });
-  const explicitReplacement = data.replacementMode !== 'none';
-  const requestedSetPresent =
-    data.replacementMode !== 'set' ||
-    replacedDocuments.some((entry) => entry.documentSetId === (data.replaceDocumentSetId || null));
-  if (explicitReplacement && (replacedDocuments.length === 0 || !requestedSetPresent)) {
-    throw new ActionError(replacementTargetMissingMessage(data.replacementMode));
+  const conflict = replacementConflict(data, replacedDocuments);
+  if (conflict) throw new ActionError(conflict, 'CONFLICT');
+  if (isPersonalIdType(data.type)) {
+    await assertShownIdentitySetsTx(
+      tx,
+      data.checkId,
+      replacedDocuments.map((entry) => entry.documentSetId),
+      data.shownIdentitySets,
+    );
   }
   return replacedDocuments;
 }
@@ -254,6 +297,7 @@ async function supersedeReplacedDocumentsTx(
   if (superseded.count !== replacedDocuments.length) {
     throw new ActionError(
       'Der zu ersetzende Nachweis wurde parallel geändert. Bitte Seite neu laden und erneut versuchen.',
+      'CONFLICT',
     );
   }
 }
@@ -294,7 +338,6 @@ function newIdentityAuditAfter(
   data: NewIdentityDocumentSetInput,
   subject: ResolvedIdentitySubject,
   assignmentConfirmedAt: Date | null,
-  replaced: boolean,
 ) {
   const personal = isPersonalIdType(data.type);
   return {
@@ -304,20 +347,16 @@ function newIdentityAuditAfter(
     documentIds: data.documentIds,
     identityAssignmentConfirmedAt: assignmentConfirmedAt?.toISOString() ?? null,
     verifiedAt: assignmentConfirmedAt?.toISOString() ?? null,
-    replacementMode:
-      replaced && data.replacementMode === 'none'
-        ? personal
-          ? 'subject'
-          : 'type'
-        : data.replacementMode,
+    replacementMode: data.replacementMode,
   };
 }
 
 /**
  * Erfasst einen Ausweissatz (bis zu zwei Dateien) oder einen
- * Rechtsträgernachweis aus der Akte und löst den bisherigen aktiven Satz
- * derselben Person bzw. desselben Nachweistyps ab. Die Zuordnung bleibt
- * unbestätigt, bis ein Mitarbeiter den gespeicherten Satz ausdrücklich prüft.
+ * Rechtsträgernachweis aus der Akte. Den bisherigen aktiven Satz derselben
+ * Person bzw. desselben Nachweistyps löst nur ein ausdrücklicher Ersatz ab. Die
+ * Zuordnung bleibt unbestätigt, bis ein Mitarbeiter den gespeicherten Satz
+ * ausdrücklich prüft.
  */
 export async function addIdentityDocumentSetTx(
   tx: TxClient,
@@ -331,6 +370,7 @@ export async function addIdentityDocumentSetTx(
     {
       clientId: data.clientId,
       checkId: data.checkId,
+      shownClientKind: data.shownClientKind,
       select: {
         status: true,
         client: { select: { id: true, name: true, kind: true } },
@@ -351,7 +391,11 @@ export async function addIdentityDocumentSetTx(
 
       const assignmentConfirmedAt = newIdentityAssignmentConfirmedAt(data);
       const assignment = subject ? identityAssignmentForSubject(subject) : NO_IDENTITY_ASSIGNMENT;
-      const replacedDocuments = await findReplacedIdentityDocumentsTx(tx, data, assignment);
+      const replacedDocuments = await findReplacedIdentityDocumentsTx(
+        tx,
+        data,
+        samePersonAssignments(assignment, check.representatives),
+      );
       const replaced = replacedDocuments.length > 0;
 
       const documentSetId = randomUUID();
@@ -393,7 +437,7 @@ export async function addIdentityDocumentSetTx(
         resourceType: data.documentIds.length === 1 ? 'gwg_id_document' : 'gwg_id_document_set',
         resourceId,
         before: replaced ? { replacedDocuments } : undefined,
-        after: newIdentityAuditAfter(data, subject, assignmentConfirmedAt, replaced),
+        after: newIdentityAuditAfter(data, subject, assignmentConfirmedAt),
       });
       return replaced ? { reviewReset: check.status === 'IN_REVIEW' } : undefined;
     },
@@ -402,11 +446,12 @@ export async function addIdentityDocumentSetTx(
 
 // --- Satz um Dateien ergänzen ---------------------------------------------------
 
-export interface IdentityDocumentSetExtensionInput {
+export interface IdentityDocumentSetExtensionInput extends ShownClientKind {
   checkId: string;
   clientId: string;
   targetDocumentSetId: string;
   documentIds: string[];
+  shownIdentitySets: ShownIdentitySets;
 }
 
 type ActiveIdentityDocument = Awaited<ReturnType<typeof loadActiveIdentityDocumentsTx>>[number];
@@ -452,13 +497,14 @@ function extensionTargetDocuments(
   const targetDocuments = existingDocuments.filter(
     (entry) => entry.documentSetId === targetDocumentSetId,
   );
-  if (
-    targetDocuments.length === 0 ||
-    targetDocuments.some((entry) => !isPersonalIdType(entry.type))
-  ) {
+  if (targetDocuments.length === 0) {
     throw new ActionError(
-      'Der Ziel-Ausweissatz ist nicht mehr vorhanden oder enthält keinen Personalausweis/Reisepass.',
+      'Der Ziel-Ausweissatz ist nicht mehr vorhanden. Es wurde nichts gespeichert; der aktuelle Stand wird nachgeladen.',
+      'CONFLICT',
     );
+  }
+  if (targetDocuments.some((entry) => !isPersonalIdType(entry.type))) {
+    throw new ActionError('Der Ziel-Satz enthält keinen Personalausweis oder Reisepass.');
   }
   return targetDocuments;
 }
@@ -482,7 +528,10 @@ function extensionSources(
     (entry) => entry.documentId !== null && selectedIds.has(entry.documentId),
   );
   if (selectedLinked.some((entry) => entry.documentSetId === data.targetDocumentSetId)) {
-    throw new ActionError('Mindestens eine ausgewählte Datei gehört bereits zum Ziel-Ausweissatz.');
+    throw new ActionError(
+      'Mindestens eine ausgewählte Datei gehört bereits zum Ziel-Ausweissatz.',
+      'CONFLICT',
+    );
   }
   if (selectedLinked.some((entry) => !isPersonalIdType(entry.type))) {
     throw new ActionError(
@@ -497,6 +546,7 @@ function extensionSources(
   if (sourceDocuments.some(isConfirmedOrForeignSourceDocument)) {
     throw new ActionError(
       'Ein bereits bestätigter Ausweissatz kann nicht mit einem anderen Satz zusammengeführt werden.',
+      'CONFLICT',
     );
   }
 
@@ -540,6 +590,13 @@ function mergedIdentitySetDocumentIds(
   ].sort();
 }
 
+function fileLinkedMeanwhile(): ActionError {
+  return new ActionError(
+    'Mindestens eine Datei wurde zwischenzeitlich bereits zugeordnet. Bitte Seite neu laden.',
+    'CONFLICT',
+  );
+}
+
 /** Gemeinsame Werte des Zielsatzes; jede Strukturänderung entwertet die Bestätigung. */
 function extendedSetSharedData(targetDocumentSetId: string, first: ActiveIdentityDocument) {
   return {
@@ -570,11 +627,16 @@ export async function extendIdentityDocumentSetTx(
   tx: TxClient,
   data: IdentityDocumentSetExtensionInput,
   actor: GwgStaffActor,
-): Promise<{ reviewReset: boolean }> {
+): Promise<{ reviewReset: boolean; invalidatedIdentitySets: InvalidatedIdentitySet[] }> {
   return withEditableGwgCheckTx(
     tx,
     actor,
-    { clientId: data.clientId, checkId: data.checkId, select: { status: true } },
+    {
+      clientId: data.clientId,
+      checkId: data.checkId,
+      shownClientKind: data.shownClientKind,
+      select: { status: true },
+    },
     async (check, mutation) => {
       await mutation.claim();
 
@@ -586,6 +648,12 @@ export async function extendIdentityDocumentSetTx(
       const { sourceSetIds, sourceDocuments, unlinkedDocumentIds } = extensionSources(
         existingDocuments,
         data,
+      );
+      await assertShownIdentitySetsTx(
+        tx,
+        data.checkId,
+        [data.targetDocumentSetId, ...sourceSetIds],
+        data.shownIdentitySets,
       );
       const uniqueDocumentIds = mergedIdentitySetDocumentIds(
         targetDocuments,
@@ -620,16 +688,18 @@ export async function extendIdentityDocumentSetTx(
       if (normalized.count !== rowsToNormalize.length) {
         throw new ActionError(
           'Ein Ausweissatz wurde parallel geändert. Bitte Seite neu laden und erneut versuchen.',
+          'CONFLICT',
         );
       }
       if (unlinkedDocumentIds.length > 0) {
-        await tx.gwgIdDocument.createMany({
-          data: unlinkedDocumentIds.map((documentId) => ({
-            gwgCheckId: data.checkId,
-            documentId,
-            ...sharedData,
-            notes: 'Ausweissatz durch Kanzlei ergänzt',
-          })),
+        const rows = unlinkedDocumentIds.map((documentId) => ({
+          gwgCheckId: data.checkId,
+          documentId,
+          ...sharedData,
+          notes: 'Ausweissatz durch Kanzlei ergänzt',
+        }));
+        await tx.gwgIdDocument.createMany({ data: rows }).catch((error: unknown) => {
+          throw isUniqueViolation(error) ? fileLinkedMeanwhile() : error;
         });
       }
       await organizeGwgDocumentsTx(tx, {
@@ -666,7 +736,15 @@ export async function extendIdentityDocumentSetTx(
           identityAssignmentRequiresConfirmation: true,
         },
       });
-      return { reviewReset: check.status === 'IN_REVIEW' };
+      return {
+        reviewReset: check.status === 'IN_REVIEW',
+        invalidatedIdentitySets: await changedIdentitySetFilesTx(
+          tx,
+          data.checkId,
+          data.targetDocumentSetId,
+          data.shownIdentitySets,
+        ),
+      };
     },
   );
 }

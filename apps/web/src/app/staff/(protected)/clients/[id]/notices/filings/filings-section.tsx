@@ -12,7 +12,7 @@ import { NOTICE_KIND_LABELS, NOTICE_KINDS } from '@/lib/domain-labels';
 import { confirmDialog, noticeDialog } from '@/components/ui/modal';
 import { MAX_UPLOAD_BYTES_BY_KIND, formatUploadLimit } from '@/lib/upload-limits.mjs';
 import { callAction } from '@/lib/call-action';
-import { erwarteterSaldo } from '@/lib/steuer-saldo';
+import { erwarteterSaldo, saldoFarbe } from '@/lib/steuer-saldo';
 import type { PortalAbruf } from '@/server/documents/delivery-readiness';
 
 // F-09: dieselbe Grenze wie die serverseitige Prüfung (binärer FormData-Upload).
@@ -22,6 +22,8 @@ type Kind = (typeof NOTICE_KINDS)[number];
 
 interface Filing {
   id: string;
+  /** Gespeicherter Stand der Angaben, die das Formular ersetzt. */
+  revision: string;
   kind: string;
   period: string;
   filingDate: Date | null;
@@ -94,7 +96,7 @@ export function FilingsSection({ clientId, filings }: { clientId: string; filing
 
       {editing && (
         <FilingForm
-          key={editing === 'NEW' ? 'neu' : editing.id}
+          key={editing === 'NEW' ? 'neu' : `${editing.id}:${editing.revision}`}
           initial={editing === 'NEW' ? null : editing}
           clientId={clientId}
           onCancel={() => setEditing(null)}
@@ -156,12 +158,7 @@ export function FilingsSection({ clientId, filings }: { clientId: string; filing
                     <td className="px-4 py-3 text-primary font-medium">
                       {fmtEUR(f.expectedAssessed)}
                     </td>
-                    <td
-                      className={
-                        'px-4 py-3 font-medium ' +
-                        (saldo !== null && saldo < 0 ? 'text-red-700' : 'text-emerald-700')
-                      }
-                    >
+                    <td className={`px-4 py-3 font-medium ${saldoFarbe(saldo)}`}>
                       {saldo !== null ? fmtEUR(saldo) : '—'}
                       {f.matchedNoticeId && (
                         <Link
@@ -285,6 +282,7 @@ function FilingForm({
         saveTaxFilingAction(
           {
             filingId: initial?.id ?? null,
+            expectedRevision: initial?.revision,
             clientId,
             kind,
             period: period.trim(),

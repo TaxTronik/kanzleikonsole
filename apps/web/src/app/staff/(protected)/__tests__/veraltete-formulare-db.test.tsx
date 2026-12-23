@@ -696,7 +696,7 @@ const params = <T,>(werte: T) => ({ params: Promise.resolve(werte) });
       async () => {
         const [{ n }] = await f.owner.$queryRaw<[{ n: bigint }]>`
         SELECT count(*) AS n FROM pg_stat_activity
-         WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+         WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0`;
         expect(n).toBe(1n);
       },
       { timeout: 5000 },

@@ -25,6 +25,7 @@ const FELDER = [
 type Erklaerung = Parameters<typeof FilingsSection>[0]['filings'][number];
 const erklaerung = (werte: Partial<Erklaerung> = {}): Erklaerung => ({
   id: 'e1',
+  revision: 'stand-1',
   kind: 'EST',
   period: '2025',
   filingDate: null,
@@ -126,23 +127,62 @@ describe('Erklärung bearbeiten bei offenem Formular', () => {
   });
 });
 
+// Schlussprüfung 2026-12-22: Das offene Formular behält seinen Stand; der Stift
+// öffnet den neu geladenen.
+describe('Erklärung bearbeiten nach einer fremden Änderung', () => {
+  it('sendet immer den Stand, dessen Angaben das Formular zeigt', async () => {
+    const abgelehnt = 'Die Angaben der Steuererklärung wurden inzwischen geändert.';
+    m.speichern.mockResolvedValueOnce({ ok: false, error: abgelehnt });
+    const seite = render(
+      <FilingsSection clientId="mandant" filings={[erklaerung({ expectedAssessed: 100 })]} />,
+    );
+    fireEvent.click(screen.getByTitle('Bearbeiten'));
+    seite.rerender(
+      <FilingsSection
+        clientId="mandant"
+        filings={[erklaerung({ revision: 'stand-2', expectedAssessed: 4000 })]}
+      />,
+    );
+    expect(feld('Festgesetzte Steuer (Soll)').value).toBe('100,00');
+    speichern();
+    expect((await screen.findByRole('alert')).textContent).toBe(abgelehnt);
+
+    fireEvent.click(screen.getByTitle('Bearbeiten'));
+    expect(feld('Festgesetzte Steuer (Soll)').value).toBe('4000,00');
+    speichern();
+    await waitFor(() => expect(m.speichern).toHaveBeenCalledTimes(2));
+    expect(m.speichern.mock.calls.map(([e]) => [e.expectedRevision, e.expectedAssessed])).toEqual([
+      ['stand-1', '100,00'],
+      ['stand-2', '4000,00'],
+    ]);
+  });
+});
+
 // Vollprüfung 2026-12-21 (N32): Saldo = Erstattung minus Nachzahlung.
 describe('Saldo der Erklärung', () => {
-  it.each<[number | null, number | null, string]>([
-    [0, 500, '-500,00'],
-    [null, 500, '-500,00'],
-    [500, null, '500,00'],
-    [500, 0, '500,00'],
-    [0, 0, '0,00'],
-    [null, null, '—'],
-  ])('Erstattung %s, Nachzahlung %s ergibt %s', (expectedRefund, expectedPay, erwartet) => {
-    render(
-      <FilingsSection clientId="mandant" filings={[erklaerung({ expectedRefund, expectedPay })]} />,
-    );
-    const saldo = screen.getAllByRole('row')[1]!.children[3]!;
-    expect(saldo.textContent!.replace(/\s*€/, '')).toBe(erwartet);
-    expect(saldo.className.includes('text-red-700')).toBe(erwartet.startsWith('-'));
-  });
+  it.each<[number | null, number | null, string, string]>([
+    [0, 500, '-500,00', 'text-red-700'],
+    [null, 500, '-500,00', 'text-red-700'],
+    [500, null, '500,00', 'text-emerald-700'],
+    [500, 0, '500,00', 'text-emerald-700'],
+    [0, 0, '0,00', 'text-primary'],
+    [null, null, '—', 'text-primary'],
+  ])(
+    'Erstattung %s, Nachzahlung %s ergibt %s in %s',
+    (expectedRefund, expectedPay, erwartet, farbe) => {
+      render(
+        <FilingsSection
+          clientId="mandant"
+          filings={[erklaerung({ expectedRefund, expectedPay })]}
+        />,
+      );
+      const saldo = screen.getAllByRole('row')[1]!.children[3]!;
+      expect(saldo.textContent!.replace(/\s*€/, '')).toBe(erwartet);
+      expect(saldo.className.split(' ').filter((k) => /^text-[a-z]+(-\d+)?$/.test(k))).toEqual([
+        farbe,
+      ]);
+    },
+  );
 });
 
 // Fachkatalog: DOC-PORTAL-SHARING-001

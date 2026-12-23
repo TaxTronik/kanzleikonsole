@@ -1,13 +1,19 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ShieldCheck } from 'lucide-react';
 import { fmtDateTimeShort } from '@/lib/fmt';
 import { emitNotificationsChanged } from '@/lib/live-events';
-import { submitCheckForReviewAction, verifyCheckAction, rejectCheckAction } from './actions';
+import {
+  submitCheckForReviewAction,
+  verifyCheckAction,
+  rejectCheckAction,
+  type ActionResult,
+} from './actions';
 import { useGwgEditState } from './edit-state-context';
-import { useActionForm } from '@/components/action-form';
+import { useGwgActionForm } from './conflict-notice';
+import { GwgCheckFields } from './shown-check';
 
 /** GWG-RISK-REVIEW-001: Hinweis ohne Sperre; die Entscheidung trifft der Berufsträger. */
 function PepRepresentativeNotice({ names = [] }: { names?: readonly string[] }) {
@@ -53,21 +59,34 @@ export function GwgDecisionForms({
 }) {
   const router = useRouter();
   const { status: liveStatus, markInReview, markVerified, markRejected } = useGwgEditState(status);
+  // Einreichen, Verifizieren und Ablehnen teilen sich eine Meldung; es gilt die letzte.
+  const decision = useId();
+  const [latest, setLatest] = useState<ActionResult | null | undefined>(undefined);
+  const shared = { group: decision, onResult: setLatest };
   const {
     state: submitState,
     pending: submitPending,
     formProps: submitFormProps,
-  } = useActionForm(submitCheckForReviewAction);
+  } = useGwgActionForm<ActionResult>(submitCheckForReviewAction, {
+    ...shared,
+    onResult: (result) => {
+      setLatest(result);
+      // Fehlende Angaben nennt der Server zum aktuellen Stand. Den zeigt danach auch die
+      // Seite. Einen Konflikt lädt schon das gemeinsame Formular nach; jede andere
+      // Abweisung, auch die ohne Antwort vom Server, lässt offene Eingaben stehen.
+      if (result?.errorCode === 'INCOMPLETE') router.refresh();
+    },
+  });
   const {
     state: verifyState,
     pending: verifyPending,
     formProps: verifyFormProps,
-  } = useActionForm(verifyCheckAction);
+  } = useGwgActionForm<ActionResult>(verifyCheckAction, shared);
   const {
     state: rejectState,
     pending: rejectPending,
     formProps: rejectFormProps,
-  } = useActionForm(rejectCheckAction);
+  } = useGwgActionForm<ActionResult>(rejectCheckAction, shared);
 
   // Der Formularzustand liefert den Erfolg vor bzw. unabhaengig vom RSC-Refresh.
   // Dadurch wechselt Badge und Entscheidungsbereich sofort auf IN_REVIEW. Die
@@ -99,7 +118,9 @@ export function GwgDecisionForms({
     router.refresh();
   }, [markRejected, rejectState, router]);
 
-  const error = submitState?.error ?? verifyState?.error ?? rejectState?.error ?? null;
+  // Nach einem POST ohne JavaScript steht das Ergebnis nur im Formularzustand.
+  const result = latest === undefined ? (submitState ?? verifyState ?? rejectState) : latest;
+  const error = result?.error;
 
   if (liveStatus === 'VERIFIED' || liveStatus === 'REJECTED') {
     return (
@@ -126,8 +147,7 @@ export function GwgDecisionForms({
           Stand geprüft, protokolliert und dem zugeordneten Berufsträger vorgelegt.
         </p>
         <form {...submitFormProps}>
-          <input type="hidden" name="checkId" value={checkId} />
-          <input type="hidden" name="clientId" value={clientId} />
+          <GwgCheckFields checkId={checkId} clientId={clientId} />
           <button type="submit" className="btn-primary" disabled={submitPending}>
             <ShieldCheck className="h-4 w-4" />
             {submitPending ? 'Prüft Vollständigkeit…' : 'Zur Freigabe einreichen'}
@@ -190,8 +210,7 @@ export function GwgDecisionForms({
             </label>
             <div className="flex flex-wrap items-center gap-3">
               <form id="gwg-verify-form" {...verifyFormProps} className="shrink-0">
-                <input type="hidden" name="checkId" value={checkId} />
-                <input type="hidden" name="clientId" value={clientId} />
+                <GwgCheckFields checkId={checkId} clientId={clientId} />
                 <input type="hidden" name="reviewSnapshotHash" value={reviewSnapshotHash ?? ''} />
                 <input type="hidden" name="reviewSnapshotVersion" value="3" />
                 <button type="submit" className="btn-primary" disabled={verifyPending}>
@@ -200,8 +219,7 @@ export function GwgDecisionForms({
                 </button>
               </form>
               <form {...rejectFormProps} className="flex min-w-64 flex-1 items-center gap-2">
-                <input type="hidden" name="checkId" value={checkId} />
-                <input type="hidden" name="clientId" value={clientId} />
+                <GwgCheckFields checkId={checkId} clientId={clientId} />
                 <label className="sr-only" htmlFor={`gwg-reject-${checkId}-reason`}>
                   Ablehnungsgrund
                 </label>

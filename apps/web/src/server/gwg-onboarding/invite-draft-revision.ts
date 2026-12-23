@@ -112,10 +112,17 @@ export function gwgInviteClientBaselineHash(source: GwgInviteClientRevisionSourc
  * Revisionshash für einen gebundenen DRAFT. Erwartbare Scanner-Übergänge
  * (PENDING → CLEAN und scanCompletedAt) sind bewusst ausgeschlossen. Eine neue
  * Dateiversion ändert dagegen ID/Nummer/Hash und invalidiert den Link.
- * Seit v3 gehören die allgemeinen Angaben der Vertretungen dazu.
+ * Seit v3 gehören die allgemeinen Angaben der Vertretungen dazu und, welche
+ * Nachweise abgelöst sind.
  */
 export function gwgInviteDraftRevisionHash(source: GwgInviteDraftRevisionSource): string {
-  return digest('check:v3', draftSnapshot(source, representativeSnapshot));
+  return digest('check:v3', {
+    ...draftSnapshot(source, representativeSnapshot),
+    supersededIdDocuments: source.idDocuments
+      .filter((document) => document.supersededAt)
+      .map((document) => document.id)
+      .sort(),
+  });
 }
 
 /**

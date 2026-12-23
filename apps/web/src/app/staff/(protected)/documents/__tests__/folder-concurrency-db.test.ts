@@ -120,7 +120,7 @@ function gate() {
       const [row] = await owner.$queryRaw<Array<{ waiting: boolean }>>`
         SELECT EXISTS(
           SELECT 1 FROM pg_stat_activity
-           WHERE datname = current_database() AND wait_event_type = 'Lock'
+           WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0
         ) AS waiting`;
       if (row?.waiting) return 'wartet';
       await new Promise((resolve) => setTimeout(resolve, 5));

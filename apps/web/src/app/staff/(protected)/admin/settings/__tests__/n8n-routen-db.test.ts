@@ -97,6 +97,8 @@ import type { RouteDraft } from '../n8n-form-types';
   afterAll(async () => {
     // Die Audit-Zeilen bleiben; offene Aufträge holte sonst eine Worker-Suite ab.
     await offeneAbraeumen();
+    // Eine aktive Route mit gescheitertem Test löste sonst in der Worker-Suite den Betriebsalarm aus.
+    await owner.n8nConnection.update({ where: { id: connectionId }, data: { enabled: false } });
     await owner.$disconnect();
   });
 

@@ -9,7 +9,8 @@ import { useEffect, useState, useTransition } from 'react';
 import { Download } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { requestContactExportAction } from '../actions';
-import { callAction } from '@/lib/call-action';
+import { callAction, refreshAfterAnswer } from '@/lib/call-action';
+import { createReachableRefresh } from '@/lib/reachable-refresh';
 import { fmtDateTimeShort } from '@/lib/fmt';
 
 export type ExportJobStatus = 'REQUESTED' | 'RUNNING' | 'DONE' | 'FAILED';
@@ -50,8 +51,12 @@ export function ExportContactButton({
 
   useEffect(() => {
     if (!active) return;
-    const timer = setInterval(() => router.refresh(), EXPORT_STATUS_REFRESH_MS);
-    return () => clearInterval(timer);
+    const reachable = createReachableRefresh(() => router.refresh());
+    const timer = setInterval(reachable.tick, EXPORT_STATUS_REFRESH_MS);
+    return () => {
+      clearInterval(timer);
+      reachable.stop();
+    };
   }, [active, router]);
 
   function handleClick() {
@@ -59,7 +64,7 @@ export function ExportContactButton({
     startTransition(async () => {
       const r = await callAction(() => requestContactExportAction(requestId, contactId));
       if (!r.ok) setError(r.error ?? 'Anforderung fehlgeschlagen.');
-      router.refresh();
+      refreshAfterAnswer(router, r);
     });
   }
 

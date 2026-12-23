@@ -104,14 +104,49 @@ describe('GwG-Invite-Binding', () => {
         }),
       ).resolves.toEqual({
         ok: false,
-        error: 'Das Mandat ist beendet. Eine GwG-Einladung setzt ein laufendes Mandat voraus.',
+        errorCode: 'CONFLICT',
+        error:
+          'Das Mandat ist beendet. Eine GwG-Einladung setzt ein laufendes Mandat voraus. Es wurde keine Einladung versendet; der aktuelle Stand wird nachgeladen.',
       });
       expect(tx.gwgCheck.findFirst).not.toHaveBeenCalled();
     }
   });
 
-  it('fordert fuer IN_REVIEW und terminale Checks einen neuen Zyklus', async () => {
-    for (const status of ['IN_REVIEW', 'VERIFIED', 'REJECTED', 'EXPIRED']) {
+  it('nennt eine inzwischen eingereichte Pruefung statt eines neuen Zyklus', async () => {
+    const result = await prepareGwgInviteBindingTx(txWith({ ...draft(), status: 'IN_REVIEW' }), {
+      tenantId: 'tenant-1',
+      clientId: 'client-1',
+      requestedCheckId: 'check-1',
+      bindLatestDraft: false,
+    });
+    expect(result).toMatchObject({
+      ok: false,
+      errorCode: 'CONFLICT',
+      error: expect.stringContaining('zur Freigabe eingereicht'),
+    });
+    expect(result).not.toMatchObject({ error: expect.stringContaining('Prüfzyklus') });
+  });
+
+  // GWG-RETENTION-DESTRUCTION-001: Eine vernichtete Prüfung behält ihren Status.
+  it('nennt eine vernichtete Prüfung in jedem Status als solche', async () => {
+    for (const status of ['DRAFT', 'IN_REVIEW', 'VERIFIED', 'REJECTED', 'EXPIRED']) {
+      await expect(
+        prepareGwgInviteBindingTx(txWith({ ...draft(), status, destroyedAt: new Date() }), {
+          tenantId: 'tenant-1',
+          clientId: 'client-1',
+          bindLatestDraft: true,
+        }),
+      ).resolves.toEqual({
+        ok: false,
+        errorCode: 'CONFLICT',
+        error:
+          'Die letzte GwG-Prüfung wurde vernichtet. Es wurde keine Einladung versendet; der aktuelle Stand wird nachgeladen. Bitte zuerst eine neue Prüfung beginnen.',
+      });
+    }
+  });
+
+  it('fordert fuer terminale Checks einen neuen Zyklus', async () => {
+    for (const status of ['VERIFIED', 'REJECTED', 'EXPIRED']) {
       await expect(
         prepareGwgInviteBindingTx(txWith({ ...draft(), status }), {
           tenantId: 'tenant-1',

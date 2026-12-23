@@ -15,7 +15,14 @@ import { recentVisibleAuditTx } from '@/server/audit/client-scope';
 import { actionLabel, resourceLabel } from '@/server/audit/labels';
 import { PhoneNoteRow } from '../phone-note-check';
 import { clientAccessFilter, optionalClientAccessFilter } from '@/server/auth/client-access-filter';
-import { ListShell, NOTICE_KIND_LABELS, type RenderCtx } from './_shared';
+import {
+  ListShell,
+  MoreLink,
+  NOTICE_KIND_LABELS,
+  WIDGET_ROWS,
+  widgetRows,
+  type RenderCtx,
+} from './_shared';
 
 // --- Recent Activity ----------------------------------------------------------
 
@@ -96,21 +103,29 @@ export async function RecentActivity({ tx, clientAccess }: RenderCtx): Promise<R
 // --- Upcoming Requests --------------------------------------------------------
 
 export async function UpcomingRequests({ tx, clientAccess }: RenderCtx): Promise<ReactNode> {
-  const items = await tx.request.findMany({
+  const rows = await tx.request.findMany({
     where: {
       status: { in: ['OPEN', 'IN_PROGRESS'] },
       dueAt: { not: null },
       ...clientAccessFilter(clientAccess),
     },
     orderBy: { dueAt: 'asc' },
-    take: 20,
+    take: WIDGET_ROWS + 1,
     include: { client: { select: { id: true, name: true } } },
   });
+  const { items, more } = widgetRows(rows);
   return (
     <ListShell
       title="Fällige Anforderungen"
       isEmpty={items.length === 0}
       emptyText="Keine fälligen Anforderungen."
+      footer={
+        more && (
+          <MoreLink href="/staff/requests?status=OUTSTANDING&sort=due&dir=asc">
+            Weitere Anforderungen
+          </MoreLink>
+        )
+      }
     >
       {items.map(
         (r: { id: string; title: string; dueAt: Date | null; client: { name: string } }) => (
@@ -140,12 +155,13 @@ export async function GwgExpiring({ tx, clientAccess }: RenderCtx): Promise<Reac
   const checks = await tx.gwgCheck.findMany({
     where: {
       status: 'VERIFIED',
+      destroyedAt: null,
       validUntil: { lte: cutoff },
       // Wie gwg-expiry-check: Beendete und anonymisierte Mandate werden nicht gemahnt.
       ...clientAccessFilter(clientAccess, { mandateEndedAt: null, anonymizedAt: null }),
     },
+    // Ohne Grenze: Eine eigene Seite zu ablaufenden Prüfungen gibt es nicht.
     orderBy: { validUntil: 'asc' },
-    take: 20,
     include: { client: { select: { id: true, name: true } } },
   });
   return (
@@ -181,8 +197,8 @@ export async function GwgExpiring({ tx, clientAccess }: RenderCtx): Promise<Reac
 export async function UnreviewedNotices({ tx, clientAccess }: RenderCtx): Promise<ReactNode> {
   const items = await tx.taxNotice.findMany({
     where: { status: 'NEU', ...clientAccessFilter(clientAccess) },
+    // Ohne Grenze: Eine mandantenübergreifende Bescheidliste gibt es nicht.
     orderBy: { createdAt: 'desc' },
-    take: 20,
     include: { client: { select: { id: true, name: true } } },
   });
   return (
@@ -219,21 +235,25 @@ export async function UnreviewedNotices({ tx, clientAccess }: RenderCtx): Promis
 // --- Steuertermine ------------------------------------------------------------
 
 export async function TaxDeadlines({ tx, clientAccess }: RenderCtx): Promise<ReactNode> {
-  const items = await tx.taxDeadline.findMany({
+  const rows = await tx.taxDeadline.findMany({
     where: {
       status: { in: ['PLANNED', 'REMINDED', 'IN_PROGRESS', 'OVERDUE'] },
       ...clientAccessFilter(clientAccess),
     },
     orderBy: { dueDate: 'asc' },
-    take: 20,
+    take: WIDGET_ROWS + 1,
     include: { client: { select: { id: true, name: true } } },
   });
+  const { items, more } = widgetRows(rows);
   return (
     <ListShell
       icon={CalendarDays}
       title="Nächste Steuertermine"
       isEmpty={items.length === 0}
       emptyText="Keine Termine."
+      footer={
+        more && <MoreLink href="/staff/tax-deadlines?view=list">Weitere Steuertermine</MoreLink>
+      }
     >
       {items.map(
         (d: {
@@ -265,7 +285,7 @@ export async function TaxDeadlines({ tx, clientAccess }: RenderCtx): Promise<Rea
 // --- Telefonzettel ------------------------------------------------------------
 
 export async function PhoneNotesWidget({ tx, clientAccess }: RenderCtx): Promise<ReactNode> {
-  const items = await tx.phoneNote.findMany({
+  const rows = await tx.phoneNote.findMany({
     where: {
       doneAt: null,
       // clientId nullable: Zettel ohne Mandantenbezug bleiben sichtbar.
@@ -273,9 +293,10 @@ export async function PhoneNotesWidget({ tx, clientAccess }: RenderCtx): Promise
     },
     // Ungelesene (NULL) nach vorn, sonst schneidet `take` sie ab.
     orderBy: [{ readAt: { sort: 'asc', nulls: 'first' } }, { createdAt: 'desc' }],
-    take: 20,
+    take: WIDGET_ROWS + 1,
     include: { client: { select: { id: true, name: true } } },
   });
+  const { items, more } = widgetRows(rows);
   return (
     <ListShell
       icon={Phone}
@@ -283,13 +304,16 @@ export async function PhoneNotesWidget({ tx, clientAccess }: RenderCtx): Promise
       isEmpty={items.length === 0}
       emptyText="Keine Telefonzettel."
       footer={
-        <Link
-          href="/staff/phone-notes"
-          className="inline-flex items-center gap-1 text-brand-700 hover:underline"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          Neuen Telefonzettel anlegen
-        </Link>
+        <span className="flex flex-wrap justify-between gap-2">
+          <Link
+            href="/staff/phone-notes"
+            className="inline-flex items-center gap-1 text-brand-700 hover:underline"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Neuen Telefonzettel anlegen
+          </Link>
+          {more && <MoreLink href="/staff/phone-notes">Weitere Telefonzettel</MoreLink>}
+        </span>
       }
     >
       {items.map(

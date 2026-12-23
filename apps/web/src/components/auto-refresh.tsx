@@ -9,7 +9,8 @@
 // Eingabefeld tippt. Im Hintergrund pausiert der Takt; nach der Rückkehr lädt
 // sie nur dann sofort neu, wenn der Tab mindestens 60 s verborgen war. Alle
 // übrigen Seiten aktualisieren sich über Server-Actions, gezielte Refreshes der
-// Glocke bei neuen Benachrichtigungen oder blockweises Nachladen.
+// Glocke bei neuen Benachrichtigungen oder blockweises Nachladen. Antwortet der
+// Server gerade nicht, entfällt der Takt (lib/reachable-refresh.ts).
 //
 // Unabhängig davon erzwingt die Komponente auf JEDER Seite einen Reload, wenn
 // der Browser sie aus dem Back/Forward-Cache wiederherstellt (Auth-Prüfung).
@@ -23,24 +24,9 @@ import {
   isAutomaticRefreshEnabled,
 } from '@/lib/live-refresh-policy';
 import { notificationCountPoller } from '@/lib/notification-count-poller';
+import { createReachableRefresh } from '@/lib/reachable-refresh';
+import { isUserTyping } from '@/lib/user-typing';
 import { startVisibilityInterval, type VisibilitySource } from '@/lib/visibility-interval';
-
-/**
- * True, wenn der Nutzer gerade in einem Eingabefeld tippt — dann darf kein
- * router.refresh() dazwischenfunken (Formulare/Modals würden gestört).
- * Auch von der Notifications-Bell genutzt (Notification-getriebener Refresh).
- */
-export function isUserTyping(): boolean {
-  const ae = document.activeElement;
-  if (!ae) return false;
-  const tag = (ae.tagName ?? '').toLowerCase();
-  return (
-    tag === 'input' ||
-    tag === 'textarea' ||
-    tag === 'select' ||
-    (ae as HTMLElement).isContentEditable
-  );
-}
 
 export function shouldReloadRestoredPage(persisted: boolean): boolean {
   return persisted;
@@ -90,18 +76,21 @@ export function AutoRefresh() {
     return () => window.removeEventListener('pageshow', onPageShow);
   }, []);
 
-  useEffect(
-    () =>
-      startAutoRefresh({
-        pathname,
-        refresh: () => {
-          router.refresh();
-          // Das Staff-Layout liest beim Refresh den Glocken-Zähler mit; die
-          // Glocke muss ihn dann nicht zusätzlich abfragen.
-          notificationCountPoller.markFresh();
-        },
-      }),
-    [pathname, router],
-  );
+  useEffect(() => {
+    const reachable = createReachableRefresh(() => router.refresh());
+    const stopSchedule = startAutoRefresh({
+      pathname,
+      refresh: () => {
+        reachable.tick();
+        // Das Staff-Layout liest beim Refresh den Glocken-Zähler mit; die
+        // Glocke muss ihn dann nicht zusätzlich abfragen.
+        notificationCountPoller.markFresh();
+      },
+    });
+    return () => {
+      stopSchedule();
+      reachable.stop();
+    };
+  }, [pathname, router]);
   return null;
 }

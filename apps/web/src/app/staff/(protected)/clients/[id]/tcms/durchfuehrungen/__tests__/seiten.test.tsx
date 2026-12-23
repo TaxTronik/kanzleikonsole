@@ -4,7 +4,7 @@
 // Seiten-Helfer und die Aktionen sind gemockt; die Prüfkette testet
 // server/tcms/__tests__/seite.test.ts, die Aktionen actions.test.ts.
 // Fachkatalog: TCMS-NACHWEIS-001, TCMS-DIENST-001
-import { fireEvent, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
@@ -71,11 +71,12 @@ vi.mock('../[did]/actions', () => ({
 }));
 
 import { DEMO, tcmsFixtures } from '@/__tests__/tcms-fixtures';
-import { renderServer } from '@/__tests__/render-helpers';
+import { renderServer, resolveServerTree } from '@/__tests__/render-helpers';
 import { erwarteIsoliert, MARKE, markiert } from '@/__tests__/tcms-isolation';
 import { ENDPUNKTE } from '@taxtronik/tcms-contract';
 import { KEINE_PERSON, UNBEKANNTE_PERSON } from '@/server/tcms/namen';
 import TcmsDurchfuehrungenPage from '../page';
+import { nachweisHochladenAction } from '../[did]/actions';
 import TcmsDurchfuehrungPage from '../[did]/page';
 
 const BASIS = `/staff/clients/${DEMO.talwind}/tcms`;
@@ -128,14 +129,13 @@ function durchfuehrung(daten: unknown) {
   h.lesen.mockResolvedValue({ ok: true, daten, requestId: 'r' });
 }
 
-async function detail(did: string, suche: Record<string, string> = {}) {
-  return renderServer(
-    TcmsDurchfuehrungPage({
-      params: Promise.resolve({ id: DEMO.talwind, did }),
-      searchParams: Promise.resolve(suche),
-    }),
-  );
-}
+const detailSeite = (did: string, suche: Record<string, string> = {}) =>
+  TcmsDurchfuehrungPage({
+    params: Promise.resolve({ id: DEMO.talwind, did }),
+    searchParams: Promise.resolve(suche),
+  });
+const detail = (did: string, suche?: Record<string, string>) =>
+  renderServer(detailSeite(did, suche));
 
 describe('Durchführungen – Liste', () => {
   it('zeigt offene Durchführungen aus dem Kontext mit Status des Dienstes und Links zur Durchführung', async () => {
@@ -175,6 +175,67 @@ describe('Durchführungen – Liste', () => {
     for (const zeile of within(liste).getAllByRole('row').slice(1)) {
       expect(zeile.textContent).toMatch(/abgeschlossen – (ohne|mit) Befund/);
     }
+  });
+
+  // Der Status „Fällig“ gilt ab dem Ende der Periode, auch wenn die Frist noch weiter weg
+  // ist. Der Filter heißt deshalb nicht wie der Status.
+  it('nennt am Filter der fälligen Durchführungen dessen Zeitraum', async () => {
+    const ctx = tcmsFixtures.kontextTalwind();
+    const spaeter = ctx.durchfuehrungen.find(
+      (d) => d.anzeige === 'FAELLIG' && d.faelligAm.startsWith('2026-11-29'),
+    )!;
+    await renderServer(
+      TcmsDurchfuehrungenPage({
+        params: Promise.resolve({ id: DEMO.talwind }),
+        searchParams: Promise.resolve({ status: 'faellig' }),
+      }),
+    );
+    const aktiv = within(screen.getByRole('navigation', { name: /Filter/ }))
+      .getAllByRole('link')
+      .find((link) => link.getAttribute('aria-current') === 'page');
+    const zeilen = within(screen.getByRole('table')).getAllByRole('row').slice(1);
+    expect(aktiv?.textContent).toBe(`Fällig in 14 Tagen (${zeilen.length})`);
+    expect(zeilen).toHaveLength(11);
+    expect(zeilen.some((zeile) => zeile.textContent?.includes(spaeter.code))).toBe(false);
+  });
+
+  it('blättert bis zur ältesten Durchführung und behält dabei die Filter', async () => {
+    const ctx = tcmsFixtures.kontextTalwind();
+    const [vorlage] = ctx.durchfuehrungen;
+    ctx.durchfuehrungen = Array.from({ length: 201 }, (_, i) => ({
+      ...vorlage!,
+      id: `durchfuehrung-${i}`,
+      periodeLabel: `Periode ${i + 1}`,
+      anzeige: 'OHNE_BEFUND' as const,
+      partei: 'KANZLEI' as const,
+      faelligAm: new Date(Date.UTC(2020, 0, 1 + i)).toISOString(),
+    }));
+    h.lesenOptional.mockResolvedValue({ ok: true, daten: ctx, requestId: 'r' });
+    const seite = async (suche: Record<string, string>) =>
+      renderServer(
+        TcmsDurchfuehrungenPage({
+          params: Promise.resolve({ id: DEMO.talwind }),
+          searchParams: Promise.resolve(suche),
+        }),
+      );
+    let ansicht = await seite({ status: 'abgeschlossen', partei: 'KANZLEI' });
+    const gesehen: string[] = [];
+    for (;;) {
+      const liste = within(ansicht.container).getByRole('region', { name: /Abgeschlossen · 201/ });
+      for (const zeile of within(liste).getAllByRole('row').slice(1)) {
+        gesehen.push(/Periode \d+/.exec(zeile.textContent ?? '')![0]);
+      }
+      const weiter = within(liste).queryByRole('link', { name: 'Weiter' });
+      if (!weiter) break;
+      const ziel = new URL(weiter.getAttribute('href')!, 'https://local.test');
+      expect(ziel.pathname).toBe(`${BASIS}/durchfuehrungen`);
+      expect(ziel.searchParams.get('partei')).toBe('KANZLEI');
+      ansicht.unmount();
+      ansicht = await seite(Object.fromEntries(ziel.searchParams));
+    }
+    expect(gesehen).toHaveLength(201);
+    expect(new Set(gesehen).size).toBe(201);
+    expect(gesehen.at(-1)).toBe('Periode 1');
   });
 
   it('ohne Programm: Hinweis statt Liste', async () => {
@@ -226,6 +287,36 @@ describe('Kontrolldurchführung', () => {
     // Daten der kanzleikonsole: Abgleich und Dokumente nur dieses Mandanten.
     expect(h.tenantLesen).toHaveBeenCalledOnce();
     expect(h.lesen.mock.calls[0]![2]).toEqual({ params: { durchfuehrungId: d.id }, query: {} });
+  });
+
+  it('neuer Stand der Angaben: Felder folgen, das Nachweisformular behält Datei und Meldung', async () => {
+    const d = tcmsFixtures.durchfuehrungInDurchfuehrung();
+    durchfuehrung(d);
+    vi.mocked(nachweisHochladenAction).mockResolvedValue({
+      ok: false,
+      error: 'Der Virenscan läuft noch.',
+    });
+    const { rerender } = await detail(d.id);
+    const datei = screen.getByLabelText<HTMLInputElement>('Datei hochladen');
+    fireEvent.change(datei, { target: { files: [new File(['a'], 'abstimmung.pdf')] } });
+    await act(async () => void fireEvent.submit(datei.form!));
+    expect(screen.getByText('Der Virenscan läuft noch.')).toBeTruthy();
+    const kommentar = () => screen.getByLabelText<HTMLInputElement>('Kommentar zu Schritt 1');
+    const befund = () => screen.getByRole<HTMLInputElement>('radio', { name: 'ohne Befund' });
+    expect(befund().checked).toBe(false);
+    fireEvent.change(kommentar(), { target: { value: ' Gezogen ' } });
+
+    durchfuehrung({
+      ...d,
+      inhalt: 'nach dem Speichern',
+      ergebnis: 'OHNE_BEFUND',
+      schritte: d.schritte.map((s, i) => (i === 0 ? { ...s, kommentar: 'Gezogen' } : s)),
+    });
+    rerender(<>{await resolveServerTree(detailSeite(d.id))}</>);
+    expect([kommentar().value, befund().checked]).toEqual(['Gezogen', true]);
+    expect(screen.getByLabelText('Datei hochladen')).toBe(datei);
+    expect(screen.getByText('abstimmung.pdf')).toBeTruthy();
+    expect(screen.getByText('Der Virenscan läuft noch.')).toBeTruthy();
   });
 
   it('RT3B-K-04: Dateiname des Nachweises aus der eigenen Ablage, auch am Entfernen', async () => {

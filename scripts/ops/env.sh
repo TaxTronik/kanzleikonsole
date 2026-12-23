@@ -101,18 +101,35 @@ rand_b64() {
 # geschrieben: Jeder Compose-Aufruf erzeugt die Traefik-Routen, auch `stop` auf
 # voller Platte.
 datei_ersetzen() {
-  local ziel="$1" inhalt="$2" modus="${3:-0600}" tmp
+  local ziel="$1" inhalt="$2" modus="${3:-0600}"
   # Scheitert chmod (Datei eines anderen Eigentuemers), wird sie doch ersetzt.
   if [[ ! -L "$ziel" ]] && _datei_hat_inhalt "$ziel" "$inhalt" && chmod "$modus" -- "$ziel" 2>/dev/null; then
     return 0
   fi
-  tmp="$(mktemp "$ziel.tmp.XXXXXX")" || return 1
-  if printf '%s' "$inhalt" >"$tmp" && datei_wegschreiben "$tmp" && _datei_hat_inhalt "$tmp" "$inhalt" && \
-     chmod "$modus" -- "$tmp" && mv -f -- "$tmp" "$ziel"; then
-    return 0
-  fi
-  rm -f -- "$tmp"
-  return 1
+  # Eigener Prozess, weil seine Traps die des Aufrufers nicht beruehren duerfen.
+  (
+    _datei_entwurf="$(mktemp "$ziel.tmp.XXXXXX")" || exit 1
+    entwurf_loeschen_bei_ende _datei_entwurf
+    { printf '%s' "$inhalt" >"$_datei_entwurf" && datei_wegschreiben "$_datei_entwurf" && \
+      _datei_hat_inhalt "$_datei_entwurf" "$inhalt" && chmod "$modus" -- "$_datei_entwurf" && \
+      mv -f -- "$_datei_entwurf" "$ziel"; } || exit 1
+  )
+}
+
+# entwurf_loeschen_bei_ende <variable>: Die Subshell loescht die Datei, die
+# <variable> nennt, auch nach Strg-C, SIGTERM oder geschlossenem Terminal; oft
+# enthaelt sie Geheimnisse. Der EXIT-Trap allein reicht nicht: Ein geschlossenes
+# Terminal sendet SIGHUP meist zweimal (Kernel und Login-Shell), und das zweite
+# beendete das Aufraeumen. Danach endet die Subshell an demselben Signal, sonst
+# liefe der Aufrufer nach Strg-C weiter.
+entwurf_loeschen_bei_ende() {
+  local signal loeschen="rm -f -- \"\$$1\""
+  # shellcheck disable=SC2064 # Name der Variablen und Signal jetzt einsetzen, ihr Wert gilt beim Ende
+  trap "$loeschen" EXIT
+  for signal in HUP INT TERM; do
+    # shellcheck disable=SC2064 # wie oben
+    trap "trap '' HUP INT TERM; $loeschen; trap - EXIT $signal; kill -$signal \"\$BASHPID\"" "$signal"
+  done
 }
 
 # fsync mit Schreibfehlern als rc; `sync <datei>` verweigert Git Bash unter Windows.
@@ -120,14 +137,30 @@ datei_wegschreiben() { dd if=/dev/null of="$1" conv=notrunc,fsync status=none; }
 
 _datei_hat_inhalt() { cmp -s -- "$1" <(printf '%s' "$2" 2>/dev/null); }
 
-# Eine halb kopierte .env gaelte beim naechsten Aufruf als vorhanden.
-env_aus_vorlage() {
+# env_neu_anlegen [<funktion>]: Neue .env neben ihrem Platz aufbauen, <funktion>
+# ergaenzt sie; erst fertig kommt sie an ihren Platz. Nach einem Fehler dazwischen
+# gaelte sonst die blosse Vorlage beim naechsten Aufruf als Konfiguration, und die
+# Antworten aus dem Initialsetup waeren verloren. SECRET_BOX_KEY entsteht nur hier:
+# In einer vorhandenen .env machte ein neuer Wert die Daten unlesbar, die mit
+# AUTH_SECRET verschluesselt sind; dort ist zuerst ein Re-Wrap noetig.
+# shellcheck disable=SC2120 # Funktion optional: provision.sh uebergibt sie, ohne Assistent bleibt die Vorlage
+env_neu_anlegen() {
   local vorlage
   [[ -f "$ROOT/.env.example" ]] || die ".env.example fehlt."
-  # Der Punkt bewahrt abschliessende Zeilenumbrueche vor der Befehlsersetzung.
-  if ! vorlage="$(cat -- "$ROOT/.env.example" && printf '.')" || ! datei_ersetzen "$ENVFILE" "${vorlage%.}"; then
-    die "$ENVFILE konnte nicht aus .env.example angelegt werden."
-  fi
+  # Links von `||` gilt set -e nicht: Jeder Schritt beendet den Block selbst.
+  # set_env und die Funktion schreiben in die Datei, die ENVFILE nennt. Endet eine
+  # Funktion mit die, sieht der EXIT-Trap noch deren lokale Variablen: Der Name des
+  # Entwurfs darf dort nicht vorkommen (set_env hat ein eigenes `neu`).
+  (
+    _env_entwurf="$(mktemp "$ENVFILE.tmp.XXXXXX")" || exit 1
+    entwurf_loeschen_bei_ende _env_entwurf
+    # Der Punkt bewahrt abschliessende Zeilenumbrueche vor der Befehlsersetzung.
+    vorlage="$(cat -- "$ROOT/.env.example" && printf '.')" || exit 1
+    datei_ersetzen "$_env_entwurf" "${vorlage%.}" || die ".env.example konnte nicht kopiert werden."
+    ENVFILE="$_env_entwurf" ensure_secret SECRET_BOX_KEY 32
+    (( $# == 0 )) || ENVFILE="$_env_entwurf" "$@"
+    mv -f -- "$_env_entwurf" "$ENVFILE"
+  ) || die "$ENVFILE wurde nicht angelegt (Meldung oben; freier Speicherplatz, Rechte). Nach der Korrektur denselben Befehl wiederholen."
 }
 
 # Schreibt KEY=value woertlich: ersetzt jede Zeile KEY=..., haengt sonst an
@@ -351,14 +384,14 @@ bake_db_urls_into_env() {
 
 # Interaktive .env-Vorbereitung fuer deploy/update.
 prepare_env_interactive() {
-  local env_created="${_TAXTRONIK_ENV_CREATED_THIS_RUN:-0}" deploy_channel=""
+  local deploy_channel=""
   # Das doctor-Gate prueft hier nur die Konfiguration. Den Live-Zustand der
   # DB-Rollen und Container (S-01) stellt der Ablauf erst danach her.
   local _TAXTRONIK_INTERNAL_DOCTOR_CONFIG_ONLY=1
   if [[ ! -f "$ENVFILE" ]]; then
     info ".env fehlt — aus Vorlage anlegen"
-    env_aus_vorlage
-    env_created=1
+    # shellcheck disable=SC2119 # ohne Funktion: Vorlage samt SECRET_BOX_KEY
+    env_neu_anlegen
   fi
   chmod 0600 "$ENVFILE" || die "Dateirechte fuer $ENVFILE konnten nicht auf 0600 gesetzt werden."
   deploy_channel="$(deployment_channel 2>/dev/null || true)"
@@ -376,10 +409,6 @@ prepare_env_interactive() {
   fi
   # Prod-Default (NODE_ENV, TAXTRONIK_VERSION) + fehlende Secrets generieren.
   doctor --fix >/dev/null || true
-  # Nur bei einer soeben neu angelegten Installation automatisch trennen.
-  # Bei Legacy-Daten würde ein neuer Box-Key bestehende Ciphertexte unlesbar
-  # machen; dort ist zuerst ein kontrollierter Re-Wrap erforderlich.
-  [[ $env_created -eq 1 ]] && ensure_secret SECRET_BOX_KEY 32
   bake_db_urls_into_env
 
   # Nur veröffentlichte Releases brauchen eine manuell gewählte SemVer. Source

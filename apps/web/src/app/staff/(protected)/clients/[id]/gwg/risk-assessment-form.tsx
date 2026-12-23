@@ -1,10 +1,13 @@
 ﻿'use client';
 
 import { useState, useTransition, type ReactNode, type SubmitEvent } from 'react';
+import { useRouter } from 'next/navigation';
 import { computeRiskScore, type RiskFactor } from '@/server/gwg/risk-score';
 import { pepFactorDenied } from '@/server/gwg/pep-representatives';
 import { saveRiskAnswersAction } from './actions';
+import { useConflictReport } from './conflict-notice';
 import { useGwgEditState } from './edit-state-context';
+import { useShownClientKind } from './shown-check';
 import { useRiskAnswers } from './use-risk-answers';
 import { callAction } from '@/lib/call-action';
 
@@ -85,6 +88,65 @@ function RiskScoreSummary({ score, level }: { score: number; level: keyof typeof
   );
 }
 
+/**
+ * Eine abgeschlossene Prüfung zeigt nur die gespeicherte Bewertung. Die Aufforderung, den
+ * PEP-Faktor zu prüfen, richtet sich an die laufende Bewertung.
+ */
+export function RiskAssessmentForm(props: Props) {
+  return props.disabled ? (
+    <SavedRiskAssessment {...props} />
+  ) : (
+    <EditableRiskAssessment {...props} />
+  );
+}
+
+function RiskFactorFields({
+  checkId,
+  factors,
+  answers,
+  pepRepresentatives = [],
+  onChange,
+}: Pick<Props, 'checkId' | 'factors' | 'pepRepresentatives'> & {
+  answers: Record<string, number>;
+  /** Ohne `onChange` sind die Felder gesperrt. */
+  onChange?: (key: string, value: number) => void;
+}) {
+  return factors.map((f) => (
+    <RiskFactorField
+      key={f.key}
+      id={`gwg-risk-${checkId}-${f.key}`}
+      factor={f}
+      value={answers[f.key]}
+      onChange={(value) => onChange?.(f.key, value)}
+      disabled={!onChange}
+    >
+      {f.key === 'pep' && pepRepresentatives.length > 0 && pepFactorDenied(answers) && (
+        <p className="mt-1 text-xs text-amber-700 dark:text-amber-300" role="status">
+          Als PEP angegeben: {pepRepresentatives.join(', ')} (Vertretung). Bitte prüfen, ob „Keine
+          PEP“ zutrifft.
+        </p>
+      )}
+    </RiskFactorField>
+  ));
+}
+
+function SavedRiskAssessment({
+  checkId,
+  factors,
+  currentAnswers,
+  currentScore,
+  currentLevel,
+}: Props) {
+  return (
+    <div className="space-y-4">
+      <RiskFactorFields checkId={checkId} factors={factors} answers={currentAnswers} />
+      {currentScore !== null && currentLevel !== null && (
+        <RiskScoreSummary score={currentScore} level={currentLevel} />
+      )}
+    </div>
+  );
+}
+
 function RiskStateNotices({
   conflict,
   resetNotice,
@@ -126,7 +188,7 @@ function RiskStateNotices({
   );
 }
 
-export function RiskAssessmentForm({
+function EditableRiskAssessment({
   checkId,
   clientId,
   factors,
@@ -134,79 +196,93 @@ export function RiskAssessmentForm({
   currentScore,
   currentLevel,
   currentRevision,
-  pepRepresentatives = [],
-  disabled,
+  pepRepresentatives,
 }: Props) {
+  const router = useRouter();
+  const shownClientKind = useShownClientKind();
   const { markDraft, riskInvalidationGeneration } = useGwgEditState();
-  const { answers, revision, conflict, resetNotice, setAnswer, adoptStored, markSaved } =
-    useRiskAnswers({ currentAnswers, currentRevision, riskInvalidationGeneration });
+  const {
+    answers,
+    revision,
+    conflict,
+    resetNotice,
+    hasUnsavedAnswers,
+    setAnswer,
+    adoptStored,
+    markSaved,
+  } = useRiskAnswers({ currentAnswers, currentRevision, riskInvalidationGeneration });
   const [error, setError] = useState<string | null>(null);
   const [savedRevision, setSavedRevision] = useState<string | null>(null);
   const [reviewReset, setReviewReset] = useState(false);
   const [isPending, startTransition] = useTransition();
+  const reportConflict = useConflictReport();
 
   // Eine Erfolgsmeldung gilt nur für den Stand, den sie bestätigt hat.
-  const saved = savedRevision === revision && !conflict;
+  const saved = savedRevision === revision && !conflict && !hasUnsavedAnswers;
 
   function handleSubmit(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
     setError(null);
     setSavedRevision(null);
     setReviewReset(false);
+    reportConflict(null);
     startTransition(async () => {
       const r = await callAction(() =>
         saveRiskAnswersAction({
           checkId,
           clientId,
+          shownClientKind,
           answers,
           expectedRevision: revision,
         }),
       );
-      if (r.error) setError(r.error);
-      else {
+      reportConflict(r);
+      if (r.error) {
+        setError(r.error);
+      } else {
         markSaved(answers, r.revision);
         setSavedRevision(r.revision ?? revision);
         if (r.reviewReset) {
           markDraft();
           setReviewReset(true);
         }
+        // Ein vor dem Speichern angeforderter Stand der Seite kann noch eintreffen.
+        router.refresh();
       }
     });
   }
 
   const allAnswered = factors.every((f) => answers[f.key] !== undefined && answers[f.key] !== null);
   // Die Berechnung selbst ist rein und umfasst nur wenige Faktoren. Sie wird
-  // sofort im Browser angezeigt; der Server-Button speichert anschließend den
-  // Snapshot samt Audit-Nachweis, ohne eine zweite vollständige Seitennachladung.
+  // sofort im Browser angezeigt; erst der Server-Button speichert den Snapshot
+  // samt Audit-Nachweis.
   const preview = allAnswered ? computeRiskScore(answers) : null;
   const shownScore = preview?.score ?? currentScore;
   const shownLevel = preview?.level ?? currentLevel;
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
-      {factors.map((f) => (
-        <RiskFactorField
-          key={f.key}
-          id={`gwg-risk-${checkId}-${f.key}`}
-          factor={f}
-          value={answers[f.key]}
-          onChange={(value) => setAnswer(f.key, value)}
-          disabled={disabled}
-        >
-          {f.key === 'pep' && pepRepresentatives.length > 0 && pepFactorDenied(answers) && (
-            <p className="mt-1 text-xs text-amber-700 dark:text-amber-300" role="status">
-              Als PEP angegeben: {pepRepresentatives.join(', ')} (Vertretung). Bitte prüfen, ob
-              „Keine PEP“ zutrifft.
-            </p>
-          )}
-        </RiskFactorField>
-      ))}
+      <RiskFactorFields
+        checkId={checkId}
+        factors={factors}
+        answers={answers}
+        pepRepresentatives={pepRepresentatives}
+        onChange={setAnswer}
+      />
 
       {shownScore !== null && shownLevel !== null && (
         <RiskScoreSummary score={shownScore} level={shownLevel} />
       )}
 
-      <RiskStateNotices conflict={conflict} resetNotice={resetNotice} onAdopt={adoptStored} />
+      <RiskStateNotices
+        conflict={conflict}
+        resetNotice={resetNotice}
+        onAdopt={() => {
+          adoptStored();
+          setError(null);
+          reportConflict(null);
+        }}
+      />
       {error && (
         <div className="alert-error-sm" role="alert">
           {error}
@@ -219,27 +295,25 @@ export function RiskAssessmentForm({
         </div>
       )}
 
-      {!disabled && (
-        <div>
-          <button
-            type="submit"
-            className="btn-primary"
-            disabled={isPending || conflict || !allAnswered}
-            aria-describedby={!allAnswered ? `gwg-risk-${checkId}-incomplete-hint` : undefined}
-          >
-            {isPending
-              ? 'Speichert…'
-              : currentScore === null
-                ? 'Bewertung speichern'
-                : 'Bewertung aktualisieren'}
-          </button>
-          {!allAnswered && (
-            <p id={`gwg-risk-${checkId}-incomplete-hint`} className="text-xs text-muted mt-1">
-              Bitte alle Faktoren bewerten, bevor die Bewertung berechnet wird.
-            </p>
-          )}
-        </div>
-      )}
+      <div>
+        <button
+          type="submit"
+          className="btn-primary"
+          disabled={isPending || conflict || !allAnswered}
+          aria-describedby={!allAnswered ? `gwg-risk-${checkId}-incomplete-hint` : undefined}
+        >
+          {isPending
+            ? 'Speichert…'
+            : currentScore === null
+              ? 'Bewertung speichern'
+              : 'Bewertung aktualisieren'}
+        </button>
+        {!allAnswered && (
+          <p id={`gwg-risk-${checkId}-incomplete-hint`} className="text-xs text-muted mt-1">
+            Bitte alle Faktoren bewerten, bevor die Bewertung berechnet wird.
+          </p>
+        )}
+      </div>
     </form>
   );
 }

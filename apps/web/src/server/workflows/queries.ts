@@ -10,9 +10,10 @@
 import { withTenantContext, type TenantContext } from '@taxtronik/db';
 import { NUR_PERSONAL } from '@taxtronik/db/staff-client-access';
 import type { Prisma } from '@prisma/client';
+import { loadListPage, type ListParam } from '@/lib/list-page';
 import { countsBy, idsOf } from '@/server/db/counts-by';
 
-const COMPLETED_INSTANCES_CAP = 20;
+const ARCHIVE_PAGE_SIZE = 20;
 
 const workflowInstanceInclude = {
   members: { select: { staffId: true } },
@@ -41,37 +42,64 @@ const workflowInstanceInclude = {
 
 export async function loadClientWorkflows(
   ctx: TenantContext,
-  opts: { clientId: string; analysisId?: string; mineStaffId?: string },
+  opts: { clientId: string; analysisId?: string; mineStaffId?: string; archivePage?: ListParam },
 ) {
-  return withTenantContext(ctx, async (tx) => {
-    const instanceWhere = {
-      clientId: opts.clientId,
-      ...(opts.analysisId ? { analysisId: opts.analysisId } : {}),
-      ...(opts.mineStaffId
-        ? {
-            OR: [
-              { startedByStaff: opts.mineStaffId },
-              { items: { some: { assigneeStaffId: opts.mineStaffId, doneAt: null } } },
-            ],
-          }
-        : {}),
-    } satisfies Prisma.WorkflowInstanceWhereInput;
+  return withTenantContext(
+    ctx,
+    async (tx) => {
+      const instanceWhere = {
+        clientId: opts.clientId,
+        ...(opts.analysisId ? { analysisId: opts.analysisId } : {}),
+        ...(opts.mineStaffId
+          ? {
+              OR: [
+                { startedByStaff: opts.mineStaffId },
+                { items: { some: { assigneeStaffId: opts.mineStaffId, doneAt: null } } },
+              ],
+            }
+          : {}),
+      } satisfies Prisma.WorkflowInstanceWhereInput;
 
-    const [instances, templates, staffList, formTemplates, requestTemplates, emailTemplates] =
-      await Promise.all([
-        Promise.all([
-          tx.workflowInstance.findMany({
-            where: { ...instanceWhere, status: { in: ['ACTIVE', 'PAUSED'] } },
-            orderBy: [{ status: 'asc' }, { startedAt: 'desc' }],
-            include: workflowInstanceInclude,
-          }),
-          tx.workflowInstance.findMany({
-            where: { ...instanceWhere, status: { in: ['COMPLETED', 'CANCELLED'] } },
-            orderBy: [{ completedAt: { sort: 'desc', nulls: 'last' } }, { startedAt: 'desc' }],
-            take: COMPLETED_INSTANCES_CAP,
-            include: workflowInstanceInclude,
-          }),
-        ]).then(([ongoing, completed]) => [...ongoing, ...completed]),
+      const archived = {
+        ...instanceWhere,
+        status: { in: ['COMPLETED', 'CANCELLED'] },
+      } satisfies Prisma.WorkflowInstanceWhereInput;
+
+      const [
+        instances,
+        archive,
+        templates,
+        staffList,
+        formTemplates,
+        requestTemplates,
+        emailTemplates,
+      ] = await Promise.all([
+        tx.workflowInstance.findMany({
+          where: { ...instanceWhere, status: { in: ['ACTIVE', 'PAUSED'] } },
+          orderBy: [{ status: 'asc' }, { startedAt: 'desc' }],
+          include: workflowInstanceInclude,
+        }),
+        loadListPage(opts.archivePage, ARCHIVE_PAGE_SIZE, {
+          count: () => tx.workflowInstance.count({ where: archived }),
+          load: (range) =>
+            tx.workflowInstance.findMany({
+              ...range,
+              where: archived,
+              orderBy: [
+                { completedAt: { sort: 'desc', nulls: 'last' } },
+                { startedAt: 'desc' },
+                { id: 'asc' },
+              ],
+              // Das Archiv nennt nur den Fortschritt.
+              select: {
+                id: true,
+                name: true,
+                status: true,
+                completedAt: true,
+                items: { select: { doneAt: true } },
+              },
+            }),
+        }),
         tx.workflowTemplate.findMany({
           where: { active: true },
           orderBy: { name: 'asc' },
@@ -99,21 +127,24 @@ export async function loadClientWorkflows(
           select: { id: true, name: true, category: true },
         }),
       ]);
-    const steps = await tx.workflowStep.groupBy({
-      by: ['templateId'],
-      where: { templateId: { in: idsOf(templates) } },
-      _count: { _all: true },
-    });
-    const stepCount = countsBy(steps, 'templateId');
-    return {
-      instances,
-      templates: templates.map((t) => ({ ...t, stepCount: stepCount(t.id) })),
-      staffList,
-      formTemplates,
-      requestTemplates,
-      emailTemplates,
-    };
-  });
+      const steps = await tx.workflowStep.groupBy({
+        by: ['templateId'],
+        where: { templateId: { in: idsOf(templates) } },
+        _count: { _all: true },
+      });
+      const stepCount = countsBy(steps, 'templateId');
+      return {
+        instances,
+        archive,
+        templates: templates.map((t) => ({ ...t, stepCount: stepCount(t.id) })),
+        staffList,
+        formTemplates,
+        requestTemplates,
+        emailTemplates,
+      };
+    },
+    { isolationLevel: 'RepeatableRead' },
+  );
 }
 
 export type ClientWorkflowsData = Awaited<ReturnType<typeof loadClientWorkflows>>;

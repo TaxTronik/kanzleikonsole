@@ -68,7 +68,7 @@ describe('testTsaAction', () => {
     expect(mocks.tsaVerify).toHaveBeenCalledWith(payload, Buffer.from('trusted-token'));
     expect(result).toMatchObject({
       ok: true,
-      error: expect.stringContaining('trust-verifiziert'),
+      error: expect.stringMatching(/trust-verifiziert \(23\.08\.2026, 14:00 Uhr\)\.$/),
     });
   });
 

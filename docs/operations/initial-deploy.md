@@ -12,7 +12,9 @@ Wer Konfiguration und Aktivierung bewusst trennen möchte, verwendet zuerst
 
 Solange noch keine `.env` existiert, fragt der Assistent zuerst nach dem
 Betriebsweg. Er schreibt bis zur abschließenden, wörtlichen Bestätigung keine
-Konfiguration.
+Konfiguration. Danach entsteht die `.env` mit allen Antworten ganz oder gar nicht:
+Scheitert das Schreiben, etwa auf voller Platte, beginnt der Assistent beim
+nächsten Aufruf neu.
 
 ## Betriebswege
 

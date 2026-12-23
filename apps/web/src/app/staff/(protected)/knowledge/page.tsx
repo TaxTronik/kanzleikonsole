@@ -3,18 +3,21 @@ import { BookOpen, CalendarDays, Plus, UserRound } from 'lucide-react';
 import { requireStaffPage } from '@/server/auth/staff-page';
 import { requireModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
-import { searchArticles, type SearchHit } from './actions';
+import { searchArticles } from './actions';
 import { fmtDateShort } from '@/lib/fmt';
 import { isUuid } from '@/lib/uuid';
-import { searchTerm } from '@/lib/list-page';
+import { loadListPage, searchTerm, type ListParam } from '@/lib/list-page';
 import { FilterForm } from '@/components/filter-form';
+import { ListPageNav } from '@/components/offset-pagination';
 import { countsBy } from '@/server/db/counts-by';
 import { InlineCategoryForm } from './inline-category-form';
+
+const PAGE_SIZE = 50;
 
 export default async function KnowledgePage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string; cat?: string; drafts?: string }>;
+  searchParams: Promise<{ q?: string; cat?: string; drafts?: string; page?: ListParam }>;
 }) {
   const session = await requireStaffPage();
   await requireModulePage('staff', 'knowledge');
@@ -27,34 +30,39 @@ export default async function KnowledgePage({
   const catFilter = !showDrafts && sp.cat && isUuid(sp.cat) ? sp.cat : undefined;
   const { tenantId, staffId } = session.user;
 
-  let searchHits: SearchHit[] | null = null;
-  if (query) {
-    searchHits = await searchArticles(query);
-  }
+  const searchHits = query ? await searchArticles(query, sp.page) : null;
+  const shown = { published: !showDrafts, ...(catFilter ? { categoryId: catFilter } : {}) };
 
   const [categories, publishedByCategory, articles, draftCount, staffUsers] =
-    await withTenantContext({ tenantId, actorId: staffId, actorType: 'STAFF' }, async (tx) =>
-      Promise.all([
-        tx.kbCategory.findMany({
-          orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
-        }),
-        // Alle Kategorien stehen in der Seitenleiste, daher ohne ID-Filter.
-        tx.kbArticle.groupBy({
-          by: ['categoryId'],
-          where: { published: true, categoryId: { not: null } },
-          _count: { _all: true },
-        }),
-        tx.kbArticle.findMany({
-          where: { published: !showDrafts, ...(catFilter ? { categoryId: catFilter } : {}) },
-          orderBy: { updatedAt: 'desc' },
-          take: 50,
-          include: { category: { select: { name: true } } },
-        }),
-        tx.kbArticle.count({ where: { published: false } }),
-        tx.staffUser.findMany({
-          select: { id: true, fullName: true },
-        }),
-      ]),
+    await withTenantContext(
+      { tenantId, actorId: staffId, actorType: 'STAFF' },
+      async (tx) =>
+        Promise.all([
+          tx.kbCategory.findMany({
+            orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+          }),
+          // Alle Kategorien stehen in der Seitenleiste, daher ohne ID-Filter.
+          tx.kbArticle.groupBy({
+            by: ['categoryId'],
+            where: { published: true, categoryId: { not: null } },
+            _count: { _all: true },
+          }),
+          loadListPage(sp.page, PAGE_SIZE, {
+            count: () => tx.kbArticle.count({ where: shown }),
+            load: (range) =>
+              tx.kbArticle.findMany({
+                ...range,
+                where: shown,
+                orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
+                include: { category: { select: { name: true } } },
+              }),
+          }),
+          tx.kbArticle.count({ where: { published: false } }),
+          tx.staffUser.findMany({
+            select: { id: true, fullName: true },
+          }),
+        ]),
+      { isolationLevel: 'RepeatableRead' },
     );
   const articleCount = countsBy(publishedByCategory, 'categoryId');
   const staffNames = new Map(staffUsers.map((staff) => [staff.id, staff.fullName]));
@@ -89,14 +97,14 @@ export default async function KnowledgePage({
         <div className="card overflow-hidden">
           <div className="px-6 py-4 border-b border-default">
             <h2 className="text-sm font-medium text-primary">
-              {searchHits.length} Treffer für „{query}"
+              {searchHits.totalCount} Treffer für „{query}"
             </h2>
           </div>
-          {searchHits.length === 0 ? (
+          {searchHits.totalCount === 0 ? (
             <p className="px-6 py-10 text-sm text-disabled text-center">Nichts gefunden.</p>
           ) : (
             <ul className="divide-y divide-border-subtle">
-              {searchHits.map((h) => (
+              {searchHits.rows.map((h) => (
                 <li key={h.id} className="px-6 py-4">
                   <Link
                     href={`/staff/knowledge/${h.id}`}
@@ -127,6 +135,7 @@ export default async function KnowledgePage({
               ))}
             </ul>
           )}
+          <ListPageNav list={searchHits} basePath="/staff/knowledge" query={{ q: query }} />
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
@@ -190,7 +199,7 @@ export default async function KnowledgePage({
 
           {/* Artikel-Liste */}
           <div className="lg:col-span-3 card overflow-hidden">
-            {articles.length === 0 ? (
+            {articles.totalCount === 0 ? (
               <div className="px-6 py-16 text-center">
                 <BookOpen className="h-12 w-12 text-disabled mx-auto mb-3" />
                 <p className="text-sm text-disabled">
@@ -199,7 +208,7 @@ export default async function KnowledgePage({
               </div>
             ) : (
               <ul className="divide-y divide-border-subtle">
-                {articles.map((a) => (
+                {articles.rows.map((a) => (
                   <li key={a.id} className="px-6 py-4 hover:bg-gray-50">
                     <Link href={`/staff/knowledge/${a.id}`} className="block">
                       <div className="flex items-center gap-2 mb-1">
@@ -223,6 +232,11 @@ export default async function KnowledgePage({
                 ))}
               </ul>
             )}
+            <ListPageNav
+              list={articles}
+              basePath="/staff/knowledge"
+              query={{ cat: catFilter, drafts: showDrafts ? '1' : undefined }}
+            />
           </div>
         </div>
       )}

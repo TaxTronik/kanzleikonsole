@@ -32,6 +32,8 @@ code_refs:
   - packages/db/prisma/migrations/20260831200000_mandate_history_integrity/migration.sql
 test_refs:
   - apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/calendar-dates.test.tsx
+  - apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/erfolgsmeldung-db.test.tsx
+  - apps/web/src/app/staff/(protected)/__tests__/listen-umfang-db.test.tsx
   - apps/web/src/server/mandate-expansion/__tests__/service.test.ts
 feature_refs:
   - docs/development/module/mandate-expansion.md
@@ -87,6 +89,10 @@ Der Arbeitsstand hat sich zwischen Anzeige und Bestätigung geändert oder ein e
 Das Formular schlägt den aktuellen Kalendertag in Europe/Berlin als Nachweisdatum vor. Die Eingabe und die serverseitige Prüfung erlauben einen gültigen Kalendertag bis einschließlich heute. Der Datensatz kodiert das gewählte Datum wie bisher mit 00:00 UTC in `recordedAt`. Der Erstellungszeitpunkt steht getrennt in `createdAt`.
 
 VdbRecord referenziert Mandant, Vollmacht, optional konkrete Dokumentversion und Mitarbeiter über echte Fremdschlüssel. Scope-Trigger und Tenant-RLS schützen die Zuordnung; revisionsweise Einträge und Audit halten den Verlauf fest. Der Exportbutton ist ohne aktivierte reale Formatspezifikation gesperrt.
+
+Die Seite blättert durch die Vollmachten des Mandanten (20 je Seite) und zeigt zu jeder
+den vollständigen Verlauf. Als Nachweis stehen alle sauberen Dokumentfassungen des
+Mandanten zur Wahl.
 
 ## Bekannte Abweichungen und Grenzen
 

@@ -1,5 +1,5 @@
 // Fachkatalog: GWG-IDENTIFICATION-EVIDENCE-001, GWG-RISK-REVIEW-001,
-// GWG-REVERIFICATION-VALIDITY-001
+// GWG-REVERIFICATION-VALIDITY-001, GWG-RETENTION-DESTRUCTION-001
 // =============================================================================
 // K-01: Lebenszyklus der GwG-Prüfung mit Tx-Signatur (vormals Web:
 // server/gwg/reverification.ts und check-mutation.ts). Tx-Attrappe; die
@@ -14,6 +14,7 @@ import {
   assertGwgEditable,
   claimCheckMutation,
   confirmUnchangedCheck,
+  GWG_CHECK_DESTROYED_MESSAGE,
   GWG_CHECK_NOT_EDITABLE_MESSAGE,
   GWG_CHECK_NOT_FOUND_MESSAGE,
   GWG_CHECK_STATUS_CHANGED_MESSAGE,
@@ -103,13 +104,13 @@ describe('Bearbeitbarkeit und Status-Claim (§ 8 GwG)', () => {
     expect(tx.gwgCheck.updateMany.mock.calls).toEqual([
       [
         {
-          where: { id: 'check-1', clientId: 'client-1', status: 'IN_REVIEW' },
+          where: { id: 'check-1', clientId: 'client-1', status: 'IN_REVIEW', destroyedAt: null },
           data: { status: 'DRAFT', reviewSubmittedAt: null, reviewSubmittedBy: null },
         },
       ],
       [
         {
-          where: { id: 'check-1', clientId: 'client-1', status: 'DRAFT' },
+          where: { id: 'check-1', clientId: 'client-1', status: 'DRAFT', destroyedAt: null },
           data: {
             status: 'DRAFT',
             reviewSubmittedAt: null,
@@ -143,7 +144,7 @@ describe('Bearbeitbarkeit und Status-Claim (§ 8 GwG)', () => {
       message: GWG_CHECK_STATUS_CHANGED_MESSAGE,
     });
     expect(gone.tx.gwgCheck.findFirst).toHaveBeenCalledWith({
-      where: { id: 'c', clientId: 'k', status: 'DRAFT' },
+      where: { id: 'c', clientId: 'k', status: 'DRAFT', destroyedAt: null },
       select: { id: true },
     });
   });
@@ -169,10 +170,10 @@ describe('withLockedEditableGwgCheckTx', () => {
     ]);
     expect(tx.gwgCheck.findFirst).toHaveBeenCalledWith({
       where: { id: 'check-1', clientId: 'client-1' },
-      select: { status: true },
+      select: { status: true, destroyedAt: true },
     });
     expect(tx.gwgCheck.updateMany).toHaveBeenCalledWith({
-      where: { id: 'check-1', clientId: 'client-1', status: 'IN_REVIEW' },
+      where: { id: 'check-1', clientId: 'client-1', status: 'IN_REVIEW', destroyedAt: null },
       data: expect.objectContaining({ status: 'DRAFT', riskAnswers: Prisma.DbNull }),
     });
   });
@@ -204,6 +205,14 @@ describe('withLockedEditableGwgCheckTx', () => {
     const error = await ruleError(withLockedEditableGwgCheckTx(closed.tx, input, vi.fn()));
     expect(error).toMatchObject({ code: 'NOT_EDITABLE', message: GWG_CHECK_NOT_EDITABLE_MESSAGE });
     expect(closed.tx.gwgCheck.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('weist eine vernichtete Prüfung ab, auch wenn sie noch als Entwurf geführt wird', async () => {
+    const { tx } = fakeTx({ status: 'DRAFT', destroyedAt: new Date() });
+    const operation = vi.fn();
+    const error = await ruleError(withLockedEditableGwgCheckTx(tx, input, operation));
+    expect(error).toMatchObject({ code: 'NOT_EDITABLE', message: GWG_CHECK_DESTROYED_MESSAGE });
+    expect(operation).not.toHaveBeenCalled();
   });
 
   it('gibt Fehler der Operation unverändert weiter', async () => {

@@ -10,6 +10,7 @@ import { FileButton } from '@/components/file-button';
 import { brandContrastInfo } from '@/lib/brand-palette';
 import { useServerActionState } from '@/components/action-form';
 import { FormRevision } from '@/components/form-revision';
+import { fmtDecimal } from '@/lib/fmt';
 
 const MAX_LOGO_BYTES = 200 * 1024; // 200 KB nach base64
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
@@ -55,8 +56,8 @@ export function BrandingForm({ initial, revision }: { initial: BrandingInfo; rev
   const contrast = brandContrastInfo(previewAccent);
   const contrastDescription =
     contrast.onBrandHex === '#000000'
-      ? `Die Akzentfarbe ist hell. Weiße Beschriftung hätte nur ${contrast.whiteContrast.toFixed(2)}:1 Kontrast. Die Oberfläche verwendet deshalb automatisch schwarze Beschriftung mit ${contrast.onBrandContrast.toFixed(2)}:1; die Markenfarbe bleibt unverändert.`
-      : `Auf der Akzentfarbe verwendet die Oberfläche automatisch weiße Beschriftung mit ${contrast.onBrandContrast.toFixed(2)}:1 Kontrast.`;
+      ? `Die Akzentfarbe ist hell. Weiße Beschriftung hätte nur ${fmtDecimal(contrast.whiteContrast)}:1 Kontrast. Die Oberfläche verwendet deshalb automatisch schwarze Beschriftung mit ${fmtDecimal(contrast.onBrandContrast)}:1; die Markenfarbe bleibt unverändert.`
+      : `Auf der Akzentfarbe verwendet die Oberfläche automatisch weiße Beschriftung mit ${fmtDecimal(contrast.onBrandContrast)}:1 Kontrast.`;
 
   return (
     <SettingsForm result={state} pending={isPending} action={formAction} className="space-y-4">

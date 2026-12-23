@@ -48,10 +48,8 @@ fi
 
 # -------------------------------------------------------------------- .env
 step ".env vorbereiten"
-ENV_CREATED=0
 if [[ ! -f .env ]]; then
-  cp .env.example .env
-  ENV_CREATED=1
+  node scripts/env-tool.mjs create .env .env.example SECRET_BOX_KEY 32 >/dev/null || fail ".env konnte nicht aus .env.example angelegt werden."
   done_ ".env aus .env.example angelegt."
 fi
 
@@ -77,9 +75,7 @@ ensure_secret() {
 
 # Auth / HMAC / Verschlüsselung
 ensure_secret 'AUTH_SECRET'         32
-if [[ $ENV_CREATED -eq 1 ]]; then
-  ensure_secret 'SECRET_BOX_KEY'    32
-elif [[ -z "$(get_env SECRET_BOX_KEY)" ]]; then
+if [[ -z "$(get_env SECRET_BOX_KEY)" ]]; then
   warn "SECRET_BOX_KEY fehlt in bestehender .env; vor dem Setzen Bestands-Secrets migrieren (docs/operations/secret-rotation.md)."
 fi
 ensure_secret 'N8N_HMAC_SECRET'     32

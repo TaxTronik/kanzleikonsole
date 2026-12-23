@@ -7,6 +7,7 @@
  */
 import type {
   AuditActorType,
+  BackupStatus,
   ClientKind,
   DsgvoRequestStatus,
   DsgvoRequestType,
@@ -17,6 +18,7 @@ import type {
   StaffRoleName,
   TaxNoticeKind,
 } from '@prisma/client';
+import { TAX_NOTICE_KIND_LABELS } from '@taxtronik/tax';
 
 // R-14: vorher je Seite kopiert (Status 6×, Priorität 5×, Mandantentyp 5×).
 export const REQUEST_STATUS_LABELS: Readonly<Record<RequestStatus, string>> = {
@@ -57,6 +59,16 @@ export const DOCUMENT_SCOPE_LABELS: Readonly<Record<ClientKind | 'INTERNAL', str
 export function domainLabel(labels: Readonly<Record<string, string>>, value: string): string {
   return labels[value] ?? value;
 }
+
+/** Meldung zu einem abgewiesenen Statuswechsel, mit Bezeichnungen statt Codes. */
+export function statusChangeError(
+  labels: Readonly<Record<string, string>>,
+  from: string,
+  to: string,
+): string {
+  return `Statuswechsel „${domainLabel(labels, from)}“ → „${domainLabel(labels, to)}“ ist nicht zulässig.`;
+}
+
 export const DOCUMENT_CLASSIFICATION_LABELS: Readonly<Record<string, string>> = {
   GOBD_INVOICE: 'GoBD Rechnung',
   GOBD_CONTRACT: 'GoBD Vertrag',
@@ -67,18 +79,7 @@ export const DOCUMENT_CLASSIFICATION_LABELS: Readonly<Record<string, string>> = 
   GENERAL: 'Allgemein',
 };
 
-const NOTICE_LABEL_BY_KIND: Readonly<Record<TaxNoticeKind, string>> = {
-  USTA: 'USt-Voranmeldung',
-  UST_JAHR: 'USt-Jahresbescheid',
-  EST: 'Einkommensteuer',
-  KST: 'Körperschaftsteuer',
-  GEWST_MESSBESCHEID: 'GewSt-Messbescheid',
-  GEWST: 'GewSt-Bescheid',
-  LSTA: 'LSt-Anmeldung',
-  FESTSTELLUNG: 'Feststellungsbescheid',
-  ZERLEGUNG: 'Zerlegungsbescheid',
-  SONSTIGE: 'Sonstige',
-};
+const NOTICE_LABEL_BY_KIND: Readonly<Record<TaxNoticeKind, string>> = TAX_NOTICE_KIND_LABELS;
 
 export const NOTICE_KIND_LABELS: Readonly<Record<string, string>> = NOTICE_LABEL_BY_KIND;
 
@@ -95,6 +96,23 @@ export const NOTICE_STATUS_LABELS: Readonly<Record<string, string>> = {
   ZURUECKGEWIESEN: 'Einspruch zurückgewiesen',
   KLAGE: 'Klage beim Finanzgericht',
   BESTANDSKRAEFTIG: 'Bestandskräftig',
+};
+
+/** Nachrichten im internen Posteingang (CHECK `inbound_message_status_check`). */
+export const INBOUND_MESSAGE_STATUS_LABELS: Readonly<Record<string, string>> = {
+  PENDING: 'Wird verarbeitet',
+  BLOCKED: 'Gesperrt',
+  COMPLETE: 'Abgerufen',
+};
+
+/** Anhänge im internen Posteingang (CHECK `inbound_attachment_status_check`). */
+export const INBOUND_ATTACHMENT_STATUS_LABELS: Readonly<Record<string, string>> = {
+  PENDING: 'Prüfung ausstehend',
+  SCAN_ERROR: 'Prüfung fehlgeschlagen',
+  BLOCKED: 'Gesperrt',
+  CLEAN: 'Geprüft',
+  IMPORTING: 'Übernahme läuft',
+  IMPORTED: 'Übernommen',
 };
 
 // Vollständig über alle NotificationKind-Werte — abgesichert durch den
@@ -232,6 +250,33 @@ export const AUDIT_ACTOR_TYPE_LABELS: Readonly<Record<AuditActorType, string>> =
   STAFF: 'Mitarbeiter',
   CLIENT_CONTACT: 'Mandant',
   SYSTEM: 'System',
+};
+
+/** Knoten und Verbindungen der Mandatsstruktur. */
+export const STRUCTURE_NODE_LABELS = {
+  CLIENT: 'Mandant',
+  PERSON: 'Person',
+  ORGANIZATION: 'Gesellschaft',
+} as const;
+export const STRUCTURE_EDGE_LABELS = {
+  CAPITAL: 'Kapitalanteil',
+  VOTING: 'Stimmrechte',
+  CONTROL: 'Sonstige Kontrolle',
+} as const;
+
+/** Dokumentiertes Ergebnis einer Sanktions- oder PEP-Prüfung (GWG-SCREENING-001). */
+export const SCREENING_OUTCOME_LABELS = {
+  UNRESOLVED: 'Offen / weitere Prüfung nötig',
+  PEP_FOUND: 'PEP-Hinweis gefunden',
+  PEP_NOT_FOUND: 'Bei dieser Recherche kein PEP-Hinweis gefunden',
+  FALSE_POSITIVE: 'Namensähnlichkeit geklärt: andere Person',
+  CONFIRMED: 'Übereinstimmung bestätigt – weitere Maßnahmen prüfen',
+} as const;
+
+export const BACKUP_STATUS_LABELS: Readonly<Record<BackupStatus, string>> = {
+  RUNNING: 'läuft',
+  SUCCESS: 'erfolgreich',
+  FAILED: 'fehlgeschlagen',
 };
 
 export const HANDOVER_STATUS_LABELS: Readonly<Record<HandoverStatus, string>> = {

@@ -7,6 +7,9 @@ trap 'rm -rf "$TMP_DIR"' EXIT
 
 # shellcheck source=../ops-lib.sh
 source "$REPO_ROOT/scripts/ops-lib.sh"
+# Das Aufraeumen nach einem Abbruch laeuft in einer frischen bash: Die Attrappen
+# der Tests stehen nur im Speicher.
+notfall_funktionen() { declare -f; }
 NODE_BIN="$(command -v node 2>/dev/null || command -v node.exe)"
 
 # Quelltext der Operator-CLI fuer Inhaltspruefungen: ops-lib.sh und die von ihr
@@ -2621,6 +2624,7 @@ const [portFile] = process.argv.slice(2);
 const xml = (body) => `<?xml version="1.0" encoding="UTF-8"?>${body}`;
 const server = createServer((request, response) => {
   const key = /Credential=([^/]+)\//.exec(request.headers.authorization ?? '')?.[1] ?? '';
+  if (key === 'haengt') return; // nimmt an und antwortet nie
   response.setHeader('content-type', 'application/xml');
   if (key === 'InvalidAccessKeyId' || key === 'SignatureDoesNotMatch' || key === 'InternalError') {
     response.statusCode = key === 'InternalError' ? 500 : 403;
@@ -2637,7 +2641,7 @@ NODE
   for _ in $(seq 1 100); do [[ -s "$dir/port" ]] && break; sleep 0.1; done
   port="$(cat "$dir/port")"
 
-  for case_name in gueltig InvalidAccessKeyId SignatureDoesNotMatch ohne-bucket InternalError nicht-erreichbar ohne-node; do
+  for case_name in gueltig InvalidAccessKeyId SignatureDoesNotMatch ohne-bucket InternalError nicht-erreichbar haengt ohne-node; do
     case "$case_name" in
       gueltig) expected="fertig" ;;
       InvalidAccessKeyId|SignatureDoesNotMatch|ohne-bucket) expected="reload" ;;
@@ -2666,6 +2670,8 @@ NODE
   kill "$pid"
   assert_contains "$dir/nicht-erreichbar.out" "ECONNREFUSED"
   assert_contains "$dir/nicht-erreichbar.out" "SeaweedFS bleibt unveraendert"
+  assert_contains "$dir/haengt.out" "TimeoutError"
+  assert_contains "$dir/haengt.out" "SeaweedFS bleibt unveraendert"
   assert_contains "$dir/ohne-node.out" "Command 'node' nicht gefunden"
   pass "S3 preflight reloads SeaweedFS only for rejected credentials or missing buckets"
 }
@@ -3017,7 +3023,7 @@ test_run_restore_reaches_the_restore_cli() {
     export S3_ENDPOINT=http://127.0.0.1:1 S3_ACCESS_KEY=test S3_SECRET_KEY=test S3_FORCE_PATH_STYLE=true
     export DATABASE_URL=postgresql://test:test@127.0.0.1:1/test AWS_MAX_ATTEMPTS=1
     export DATABASE_APP_URL="$DATABASE_URL" REDIS_URL=redis://127.0.0.1:1
-    export AUTH_SECRET=0123456789abcdef0123456789abcdef0123456789ab NEXTAUTH_URL=http://localhost:3000
+    export AUTH_SECRET=auth-secret-with-at-least-thirty-two-chars NEXTAUTH_URL=http://localhost:3000
     export SMTP_HOST=127.0.0.1 SMTP_PORT=1 SMTP_FROM=test@example.test
     cd /
     validate_restore_args --list
@@ -3124,6 +3130,27 @@ test_smoke_health_rejects_degraded() {
   fi
   assert_contains "$out" "nur status=ok gilt als bereit"
   pass "health smoke rejects degraded dependencies"
+}
+
+# Nimmt der Dienst Verbindungen nur an, beendet allein das Zeitlimit den Aufruf.
+test_smoke_health_gives_up_on_a_silent_service() {
+  local out="$TMP_DIR/smoke-silent.out" endless="$TMP_DIR/smoke-silent.endless"
+  if (
+    curl() {
+      [[ " $* " == *" --max-time "[1-9]* ]] || : >"$endless"
+      return 28
+    }
+    sleep() { :; }
+    compose() { printf 'compose %s\n' "$*"; }
+    app_port() { printf '3000'; }
+    smoke_health
+  ) >"$out" 2>&1; then
+    test_fail "smoke_health accepted a service that never answered"
+  fi
+  [[ ! -e "$endless" ]] || test_fail "smoke_health waits for an answer without a time limit"
+  assert_contains "$out" "compose logs app --tail 80"
+  assert_contains "$out" "nur status=ok gilt als bereit"
+  pass "health smoke gives up on a service that never answers"
 }
 
 test_deploy_readiness_rejects_missing_hostports() {
@@ -3370,6 +3397,37 @@ test_object_export_propagates_bucket_failure() {
   pass "failed bucket transfer stops the full-backup export before the manifest"
 }
 
+# Ein halbes Manifest neben vollstaendigen Dateien saehe wie ein fertiger Export aus.
+test_object_export_has_a_complete_manifest_or_none() {
+  local dest out="$TMP_DIR/object-manifest.out" fall
+  exportieren() (
+    require_cmd() { :; }
+    prepare_backup_host_dir() { :; }
+    resolve_backup_host_dir() { printf '%s\n' "$TMP_DIR"; }
+    docker() { :; }
+    S3_ACCESS_KEY=test S3_SECRET_KEY=test BACKUP_OBJECT_BUCKETS='first second'
+    # Laenger als 1 KiB: Bei dieser Grenze passt nur der Anfang des Manifests.
+    BACKUP_OBJECT_ENDPOINT="http://$(printf 'x%.0s' {1..1100}):8333"
+    case "$1" in
+      voll) trap '' XFSZ; ulimit -f 1 ;;
+    esac
+    run_backup_files "$2"
+  )
+  for fall in voll ohne-fehler; do
+    dest="$TMP_DIR/object-manifest-$fall"
+    if exportieren "$fall" "$dest" 2>&1 | cat >"$out"; then
+      [[ "$fall" == ohne-fehler ]] || test_fail "$fall: an incomplete manifest was reported as success"
+    else
+      [[ "$fall" != ohne-fehler ]] || { cat "$out" >&2; test_fail "complete export failed"; }
+      [[ -z "$(find "$dest" -name 'manifest.txt*')" ]] || test_fail "$fall: a part of the manifest is left behind"
+      assert_contains "$out" 'manifest.txt des Object-Store-Exports konnte nicht geschrieben werden'
+    fi
+  done
+  assert_contains "$dest/manifest.txt" 'buckets=first,second'
+  assert_contains "$dest/manifest.txt" 'created_utc=2'
+  pass "an object export has a complete manifest or none"
+}
+
 test_object_export_validates_bucket_paths_before_transfer() {
   local invalid calls="$TMP_DIR/invalid-bucket-calls" dest="$TMP_DIR/invalid-bucket-export"
   for invalid in '  ' '*' 'good ../bad' 'buckets.txt' 'manifest.txt'; do
@@ -3440,6 +3498,93 @@ test_run_backup_respects_explicit_staging_path() {
   pass "full backup can override the host backup target with its staging directory"
 }
 
+# Regel: Ein gestoerter Object Store verhindert keine lokale Sicherung. Der Lauf
+# endet mit Fehler, und jede Datenbank wird fuer sich gesichert.
+test_backup_keeps_local_dumps_when_the_object_store_is_down() {
+  local root="$TMP_DIR/backup-ohne-s3" steps="$TMP_DIR/backup-ohne-s3.steps" out="$TMP_DIR/backup-ohne-s3.out" fall
+  mkdir -p "$root/infra/compose"
+  sicherung_ohne_s3() {
+    : >"$steps"
+    (
+      ROOT="$root" BACKUP_HOST_DIR="../../dumps"
+      load_env() { :; }; preflight_common() { :; }; assert_production_env() { :; }
+      require_cmd() { :; }; generate_prisma_client_for_host_tools() { :; }; pg_dump() { :; }
+      wait_postgres_healthy() { echo datenbank-bereit >>"$steps"; }
+      wait_seaweedfs_healthy() { [[ "$fall" != ungesund ]] || die "SeaweedFS nicht healthy."; }
+      sync_postgres_roles_from_env() { :; }; attach_running_writers_to_service_network() { :; }
+      compose() {
+        printf 'compose %s\n' "$*" >>"$steps"
+        [[ "$fall" != start-scheitert || "$*" != "--infra up -d" ]]
+      }
+      s3_preflight() { [[ "$fall" == gesund ]]; }
+      # Wie runner.ts: erst die lokale Datei, danach der Upload.
+      pnpm() { echo dump >"$BACKUP_LOCAL_DIR/taxtronik.dump"; echo hauptdump >>"$steps"; [[ "$fall" == gesund ]]; }
+      backup_tcms_with_upload() { echo tcms >>"$steps"; [[ "$fall" == gesund ]] || die "TCMS-Sicherung beendet."; }
+      backup_fibu_with_upload() { echo fibu >>"$steps"; }
+      cmd_backup
+    ) >"$out" 2>&1
+  }
+  for fall in ungesund start-scheitert; do
+    rm -rf "$root/dumps"
+    if sicherung_ohne_s3; then test_fail "backup without object store reported success ($fall)"; fi
+    [[ -s "$root/dumps/taxtronik.dump" ]] || { cat "$out" >&2; test_fail "no local dump without object store ($fall)"; }
+    assert_before "$steps" hauptdump tcms
+    assert_before "$steps" tcms fibu
+    assert_contains "$out" "TaxTronik-Backup fehlgeschlagen. TCMS-Backup fehlgeschlagen. Bereits geschriebene Dumps liegen lokal unter $root/dumps"
+    assert_not_contains "$out" "Backup fertig"
+  done
+  # Compose bricht am Object Store ab: Die Datenbank startet dann einzeln.
+  assert_before "$steps" "compose --infra up -d --no-deps postgres" datenbank-bereit
+  fall=gesund
+  sicherung_ohne_s3 || { cat "$out" >&2; test_fail "backup with a reachable object store failed"; }
+  assert_contains "$out" "Backup fertig"
+  assert_not_contains "$steps" "--no-deps postgres"
+  pass "a failing object store neither prevents local dumps nor hides the failed backup"
+}
+
+# Regel: Der Restore aus einer lokalen Datei braucht den Object Store nicht.
+test_restore_from_a_file_does_not_need_the_object_store() {
+  local sequence="$TMP_DIR/restore-ohne-s3.sequence" out="$TMP_DIR/restore-ohne-s3.out" dump="$TMP_DIR/restore-ohne-s3.dump"
+  printf 'PGDMP\n' >"$dump"
+  restore_ohne_s3() {
+    : >"$sequence"
+    (
+      stub_restore_steps "$sequence"
+      start_infra() { record_step start-infra; return 1; }
+      wait_postgres_healthy() { record_step datenbank-bereit; }
+      cmd_restore "$@" --target-url postgresql://example/db --confirm-overwrite
+    ) >"$out" 2>&1
+  }
+  restore_ohne_s3 --file "$dump" || { cat "$out" >&2; test_fail "restore from a file needs the object store"; }
+  assert_before "$sequence" "compose --infra up -d --no-deps postgres" datenbank-bereit
+  assert_before "$sequence" datenbank-bereit "run-restore --file"
+  if restore_ohne_s3 --latest; then test_fail "restore from the bucket ignored the failed infrastructure"; fi
+  assert_not_contains "$sequence" run-restore
+  pass "restore from a local file works without the object store, restore from the bucket does not"
+}
+
+# Regel: Ein zurueckgespieltes Volume ohne Compose-Labels enthaelt TCMS-Daten.
+test_tcms_backup_finds_a_volume_without_compose_labels() {
+  local name
+  volume_vorhanden() (
+    COMPOSE_PROJECT_NAME="$1"
+    docker() {
+      case "$*" in
+        *label=com.docker.compose.volume=tcms-db-data*) [[ -z "${MIT_LABEL:-}" ]] || printf 'irgendwo\n' ;;
+        'volume ls -q') printf 'compose_tcms-db-data-alt\ncompose_tcms-db-data\n' ;;
+        *) return 1 ;;
+      esac
+    }
+    tcms_database_volume_exists
+  )
+  volume_vorhanden compose || test_fail "TCMS volume without labels treated as missing"
+  MIT_LABEL=1 volume_vorhanden anderes || test_fail "labelled TCMS volume treated as missing"
+  for name in anderes compose_tcms-db-data; do
+    if volume_vorhanden "$name"; then test_fail "foreign volume counted as TCMS data ($name)"; fi
+  done
+  pass "TCMS backup recognises its volume by label or by exact name"
+}
+
 MOCK_SOURCE_COMMIT=cccccccccccccccccccccccccccccccccccccccc
 MOCK_TARGET_COMMIT=dddddddddddddddddddddddddddddddddddddddd
 
@@ -3504,6 +3649,14 @@ stub_update_runtime() {
   image_tag() { printf 'test-version'; }
 }
 
+# Wie `git gc --auto` nach fetch, merge und clone: ein Prozess, der git
+# ueberlebt und dessen offene Dateien erbt. OPS_GIT_HINTERGRUND: PID-Liste.
+git_im_hintergrund() {
+  [[ -n "${OPS_GIT_HINTERGRUND:-}" && " $* " =~ \ (fetch|merge|clone)\  ]] || return 0
+  sleep 60 >/dev/null 2>&1 &
+  printf '%s %s\n' "$!" "${BASH_REMATCH[1]}" >>"$OPS_GIT_HINTERGRUND"
+}
+
 # Ablauf mit Git-Attrappe: OPS_CHECKOUT_CHANGES=1 liefert einen neuen
 # Ziel-Commit, sonst steht origin/main auf dem installierten Commit. Die
 # S-04-Entscheidung wird nur protokolliert; echte Signaturen pruefen die
@@ -3513,6 +3666,7 @@ run_mock_update() (
   git() {
     record_step "git $*"
     record_step "git-umask $(umask) $*"
+    git_im_hintergrund "$@"
     if [[ "$*" == "-C $ROOT rev-parse HEAD" ]]; then
       if [[ -f "$ROOT/.mock-checkout-advanced" ]]; then printf '%s\n' "$MOCK_TARGET_COMMIT"
       else printf '%s\n' "$MOCK_SOURCE_COMMIT"; fi
@@ -3581,6 +3735,67 @@ test_update_schema_error_stops_before_migration() {
   assert_not_contains "$sequence" "start-apps"
   assert_not_contains "$sequence" "finalize-release-contract"
   pass "a schema error of the target image stops the update before migration and activation"
+}
+
+# Gegenpruefung 14: Nach einem gescheiterten Update hielt das Aufraeumen des
+# Repositorys die geerbte Sperre; der naechste Versuch wurde abgewiesen.
+test_background_git_cleanup_never_keeps_the_run_lock() {
+  local sequence="$TMP_DIR/git-hintergrund.log" out="$TMP_DIR/git-hintergrund.out" root="$TMP_DIR/git-hintergrund-root"
+  local pids="$TMP_DIR/git-hintergrund.pids" fall erwartet pid befehl
+  mkdir -p "$root"; : >"$root/.state.lock"
+  sperre_nach() {
+    : >"$pids"; : >"$sequence"; rm -rf -- "$TMP_DIR/git-hintergrund-signal"
+    if OPS_GIT_HINTERGRUND="$pids" OPS_SEQUENCE="$sequence" OPS_MOCK_ROOT="$root" "$1" >"$out" 2>&1; then
+      cat "$out" >&2; test_fail "$1 did not fail"
+    fi
+    [[ "$(cut -d' ' -f2 "$pids" | xargs)" == "$2" ]] || { cat "$out" "$pids" >&2; test_fail "$1: unexpected git calls"; }
+    while read -r pid befehl; do
+      kill -0 "$pid" 2>/dev/null || test_fail "$1: background process of git $befehl already ended"
+    done <"$pids"
+    flock -n "$root/.state.lock" true || test_fail "$1: background git cleanup still holds the run lock"
+    while read -r pid befehl; do kill "$pid" 2>/dev/null || true; done <"$pids"
+  }
+  gescheitertes_update() { OPS_SCHEMA_STATUS=1 run_mock_update; }
+  release_update() (
+    eval "echtes_$(declare -f fetch_verified_release_tag)"
+    stub_update_runtime
+    images_from_registry() { return 0; }
+    resolve_release_contract() { UPDATE_COMMIT_SHA="$MOCK_TARGET_COMMIT"; TAXTRONIK_VERSION=1.2.3; }
+    fetch_verified_release_tag() { echtes_fetch_verified_release_tag "$@"; }
+    deployment_git_remote() { printf 'origin'; }
+    git() {
+      git_im_hintergrund "$@"
+      case "$*" in
+        *"cat-file -t"*) printf 'tag\n' ;;
+        *"rev-parse refs/tags/"*) printf '%s\n' "$MOCK_TARGET_COMMIT" ;;
+        *"rev-parse HEAD"*) printf '%s\n' "$MOCK_SOURCE_COMMIT" ;;
+      esac
+    }
+    continue_update_after_checkout() { die "Test: Abbruch nach dem Fast-forward."; }
+    cmd_update
+  )
+  signal_bau() (
+    ROOT="$root"; STATE="$root/.state"
+    SIGNAL_GIT_URL=https://git.example.test/signal.git SIGNAL_GIT_REF="$MOCK_TARGET_COMMIT"
+    SIGNAL_GIT_DIR="$TMP_DIR/git-hintergrund-signal"
+    require_safe_build_resources() { :; }
+    git() {
+      git_im_hintergrund "$@"
+      case "$*" in
+        clone*) mkdir -p "${*: -1}/.git" ;;
+        *"remote get-url"*) printf '%s\n' "$SIGNAL_GIT_URL" ;;
+        *checkout*) return 1 ;;
+        *FETCH_HEAD*) printf '%s\n' "$MOCK_TARGET_COMMIT" ;;
+      esac
+    }
+    dienstlauf_sperren
+    build_signal_from_source deploy
+  )
+  for fall in "gescheitertes_update:fetch merge" "release_update:fetch merge" "signal_bau:clone fetch"; do
+    erwartet="${fall#*:}"
+    sperre_nach "${fall%%:*}" "$erwartet"
+  done
+  pass "git cleanup in the background never keeps the lock of a failed run"
 }
 
 test_update_backup_failure_leaves_checkout_untouched() {
@@ -5884,9 +6099,24 @@ test_latin1_env_is_read_completely() {
 
 # Eine halb kopierte Vorlage gaelte beim naechsten Aufruf als vorhandene .env:
 # Der Initialplan verweigerte sie dann, deploy arbeitete ohne die fehlenden Werte.
+# Dieselbe Folge haette ein spaeterer Schreibfehler: Die Antworten des Assistenten
+# entstanden Wert fuer Wert in der schon eingesetzten .env, und SECRET_BOX_KEY
+# erst ganz am Ende. Beides holte kein weiterer Aufruf nach.
 test_new_env_is_complete_or_absent() {
   local root="$TMP_DIR/neue-env" out="$TMP_DIR/neue-env.out" weg rc
   mkdir -p "$root"
+  # Beispielantworten aus dem Assistenten; $1: SMTP-Passwort.
+  plan_uebernehmen() {
+    ROOT="$root" ENVFILE="$root/.env" INSTALL_PENDING="$root/install.pending"
+    _SETUP_METHOD=traefik _SETUP_DEPLOY_CHANNEL=release _SETUP_IMAGE_PREFIX=registry.example/taxtronik
+    _SETUP_RELEASE_VERSION=1.2.3 _SETUP_STAFF_HOST=staff.example.de _SETUP_PORTAL_HOST=portal.example.de
+    _SETUP_N8N_HOST=n8n.example.de _SETUP_ACME_EMAIL=admin@example.de _SETUP_SMTP_HOST=smtp.example.de
+    _SETUP_SMTP_PORT=587 _SETUP_SMTP_FROM=noreply@example.de _SETUP_SMTP_USER=smtp _SETUP_SMTP_PASSWORD="$1"
+    _SETUP_SIGNAL_MODE=disabled _SETUP_SIGNAL_CHANNEL="" _SETUP_SIGNAL_IMAGE="" _SETUP_SIGNAL_GIT_URL=""
+    _SETUP_SIGNAL_GIT_REF="" _SETUP_SIGNAL_GIT_DIR="" _SETUP_SIGNAL_URL="" _SETUP_SIGNAL_TOKEN=""
+    _SETUP_SIGNAL_OPERATOR_TOKEN="" _SETUP_TENANT_NAME=Testkanzlei _SETUP_ADMIN_EMAIL=admin@example.de
+    apply_initial_setup_plan
+  }
   for weg in prepare_env_interactive apply_initial_setup_plan; do
     cp "$REPO_ROOT/.env.example" "$root/.env.example"
     rm -f "$root/.env"
@@ -5894,18 +6124,143 @@ test_new_env_is_complete_or_absent() {
     ( ROOT="$root"; ENVFILE="$root/.env"; trap '' XFSZ; ulimit -f 4; set -e; "$weg" ) 2>&1 </dev/null | cat >"$out" || rc=$?
     [[ ! -e "$root/.env" ]] || test_fail "$weg leaves an incomplete .env behind ($(wc -c <"$root/.env") bytes)"
     (( rc != 0 )) || test_fail "$weg goes on without .env"
-    assert_contains "$out" "$root/.env konnte nicht aus .env.example angelegt werden"
+    assert_contains "$out" "$root/.env wurde nicht angelegt"
     ! compgen -G "$root/.env.tmp.*" >/dev/null || test_fail "$weg leaves a partial copy behind"
   done
-  # Gegenprobe: Mit Platz entsteht die ganze Vorlage, nur fuer den Betreiber lesbar.
-  ( ROOT="$root"; ENVFILE="$root/.env"; env_aus_vorlage )
-  cmp -s "$root/.env" "$root/.env.example" || test_fail "the new .env differs from .env.example"
+  # Vorlage und erste Antworten passen noch, das Passwort nicht mehr.
+  printf '# Vorlage\nSECRET_BOX_KEY=\nSMTP_PASSWORD=\n' >"$root/.env.example"
+  rc=0
+  mit_dateigrenze 4 plan_uebernehmen "$(printf 'p%.0s' {1..5000})" 2>&1 | cat >"$out" || rc=$?
+  (( rc != 0 )) || test_fail "the setup reports success although an answer was not written"
+  assert_contains "$out" "SMTP_PASSWORD bleibt unveraendert"
+  assert_contains "$out" "$root/.env wurde nicht angelegt"
+  [[ ! -e "$root/.env" ]] || test_fail "a failed setup leaves a .env that counts as configured"
+  [[ ! -e "$root/install.pending" ]] || test_fail "a failed setup leaves its resume marker"
+  ! compgen -G "$root/.env.tmp.*" >/dev/null || test_fail "a failed setup leaves a partial copy behind"
+  # Gegenprobe: Mit Platz enthaelt die .env Vorlage, Antworten und Datenschluessel.
+  ( plan_uebernehmen geheim ) >"$out" 2>&1 || { cat "$out" >&2; test_fail "the setup cannot be repeated"; }
+  assert_contains "$root/.env" "# Vorlage"
+  assert_key_equals "$root/.env" SMTP_PASSWORD geheim
+  assert_key_equals "$root/.env" ADMIN_EMAIL admin@example.de
+  [[ "$(ENVFILE="$root/.env"; get_env SECRET_BOX_KEY)" =~ ^[A-Za-z0-9_-]{43}$ ]] || \
+    test_fail "the new .env has no SECRET_BOX_KEY"
+  [[ -f "$root/install.pending" ]] || test_fail "the setup leaves no resume marker"
   [[ "$(file_mode "$root/.env")" == 600 ]] || test_fail "the new .env is not 0600"
+  # In einer vorhandenen .env entsteht er nie: Daten waeren danach unlesbar.
+  printf 'TAXTRONIK_DEPLOY_CHANNEL=release\nSECRET_BOX_KEY=\n' >"$root/.env"
+  (
+    ROOT="$root" ENVFILE="$root/.env"
+    unset TAXTRONIK_DEPLOY_CHANNEL TAXTRONIK_IMAGE_PREFIX SECRET_BOX_KEY
+    doctor() { :; }
+    bake_db_urls_into_env() { exit 0; }
+    prepare_env_interactive
+  ) </dev/null >"$out" 2>&1 || { cat "$out" >&2; test_fail "an existing .env is rejected"; }
+  assert_key_equals "$root/.env" SECRET_BOX_KEY ""
   pass "a new .env is complete or absent"
+}
+
+# Der Receipt nennt die VersionIds im Offsite-Bucket. Eine gescheiterte
+# Wiederholung des Uploads leerte ihn, bevor docker ueberhaupt startete.
+test_failed_offsite_upload_keeps_the_receipt() {
+  local dest="$TMP_DIR/offsite/lauf-1" out="$TMP_DIR/offsite.out" receipt fall rc
+  receipt="$dest.offsite-receipt.txt"
+  mkdir -p "$dest"
+  hochladen() {
+    BACKUP_OFFSITE_ENDPOINT=https://offsite.example.test BACKUP_OFFSITE_BUCKET=sicherung
+    BACKUP_OFFSITE_ACCESS_KEY=zugang BACKUP_OFFSITE_SECRET_KEY=geheim S3_ENDPOINT=http://seaweedfs:8333
+    docker() {
+      printf 'full-backup.tar.age\t10\t2027-03-23\t%s-1\tetag\n' "$1"
+      [[ "$fall" != abgewiesen ]] || { printf 'AccessDenied\n' >&2; return 1; }
+      printf 'manifest.json\t20\t2027-03-23\t%s-2\tetag\n' "$1"
+      [[ "$fall" == unvollstaendig ]] || printf 'manifest.json.sig\t30\t2027-03-23\t%s-3\tetag\n' "$1"
+    }
+    upload_full_backup_offsite "$dest"
+  }
+  fall=erfolg
+  ( hochladen ) >"$out" 2>&1 || { cat "$out" >&2; test_fail "the upload failed"; }
+  [[ "$(wc -l <"$receipt")" -eq 3 && "$(file_mode "$receipt")" == 600 ]] || test_fail "the receipt is incomplete or readable by others"
+  printf 'frueherer Upload\n' >>"$receipt"
+  cp "$receipt" "$receipt.before"
+  for fall in abgewiesen unvollstaendig volle-platte; do
+    rc=0
+    if [[ "$fall" == volle-platte ]]; then
+      mit_dateigrenze 0 hochladen 2>&1 | cat >"$out" || rc=$?
+    else
+      ( hochladen ) >"$out" 2>&1 || rc=$?
+    fi
+    (( rc != 0 )) || test_fail "$fall: the upload was reported as success"
+    cmp -s "$receipt" "$receipt.before" || test_fail "$fall: the earlier receipt was lost"
+    assert_contains "$out" "FEHLER: "
+    ! compgen -G "$receipt.tmp.*" >/dev/null || test_fail "$fall: a partial receipt is left behind"
+  done
+  pass "a failed offsite upload keeps the receipt of an earlier one"
 }
 
 # Dieselbe Ursache in den Zustands- und Markerdateien: Ein leerer Stand verliert
 # den Rueckweg des Rollbacks, eine leere Traefik-Route das Portal.
+# Ein Abbruch mitten im Schreiben liess eine Kopie der .env mit allen Geheimnissen
+# liegen, die kein spaeterer Lauf entfernt.
+test_interrupted_writes_leave_no_copy_of_secrets() {
+  local dir="$TMP_DIR/schreibabbruch" signal weg rc
+  mkdir -p "$dir"
+  cat >"$dir/lauf.sh" <<'EOF'
+set -euo pipefail
+. "$1/scripts/ops-lib.sh"
+dir="$2" signal="$3"; shift 3
+ROOT="$dir" ENVFILE="$dir/.env"
+# Trifft den Prozess, der gerade schreibt, wie Strg-C oder ein beendeter Dienst,
+# und ein zweites Mal beim Aufraeumen: Ein geschlossenes Terminal sendet doppelt.
+datei_wegschreiben() {
+  ! grep -q geheim -- "$1" || { : >"$dir/getroffen"; kill -"$signal" "$BASHPID"; sleep 5; }
+}
+rm() {
+  [[ ! -e "$dir/getroffen" ]] || { : >"$dir/aufgeraeumt"; kill -"$signal" "$BASHPID"; }
+  command rm "$@"
+}
+antwort() { set_env SMTP_PASSWORD geheim; }
+"$@"
+: >"$dir/weiter"
+EOF
+  for signal in HUP INT TERM; do
+    for weg in "set_env SMTP_PASSWORD geheim" "env_neu_anlegen antwort"; do
+      printf 'SMTP_PASSWORD=\nSECRET_BOX_KEY=\n' >"$dir/.env.example"
+      rm -f "$dir/.env" "$dir/getroffen" "$dir/aufgeraeumt" "$dir/weiter"
+      [[ "$weg" != set_env* ]] || printf 'SMTP_PASSWORD=bisher\n' >"$dir/.env"
+      rc=0
+      # Unter nohup oder im Hintergrund erbte der Lauf ignorierte Signale.
+      # shellcheck disable=SC2086 # Funktion und Argumente
+      env --default-signal=HUP,INT,TERM bash "$dir/lauf.sh" "$REPO_ROOT" "$dir" "$signal" $weg \
+        >/dev/null 2>&1 || rc=$?
+      [[ -e "$dir/getroffen" && -e "$dir/aufgeraeumt" ]] || \
+        test_fail "$weg: the $signal case never hit a write and its cleanup"
+      (( rc != 0 )) || test_fail "$weg reports success after $signal"
+      [[ ! -e "$dir/weiter" ]] || test_fail "$weg carries on after $signal"
+      ! compgen -G "$dir/.env.tmp.*" >/dev/null || test_fail "$weg leaves a copy of the secrets after $signal"
+      if [[ "$weg" == set_env* ]]; then
+        assert_key_equals "$dir/.env" SMTP_PASSWORD bisher
+      else
+        [[ ! -e "$dir/.env" ]] || test_fail "$weg leaves a .env after $signal"
+      fi
+    done
+  done
+  # Strg-C trifft die ganze Gruppe. bash bricht den Aufrufer nur ab, wenn die
+  # Subshell am Signal endet; mit exit liefe er hinter `||` mit altem Wert weiter.
+  cat >"$dir/gruppe.sh" <<'EOF'
+set -euo pipefail
+. "$1/scripts/ops-lib.sh"
+dir="$2"
+datei_wegschreiben() { : >"$dir/getroffen"; kill -INT 0; sleep 1; }
+datei_ersetzen "$dir/ziel" neu || :
+: >"$dir/weiter"
+EOF
+  rm -f "$dir/getroffen" "$dir/weiter"; printf 'bisher' >"$dir/ziel"; rc=0
+  setsid --wait env --default-signal=HUP,INT,TERM bash "$dir/gruppe.sh" "$REPO_ROOT" "$dir" >/dev/null 2>&1 || rc=$?
+  [[ -e "$dir/getroffen" ]] || test_fail "Ctrl-C never hit a write"
+  (( rc != 0 )) && [[ ! -e "$dir/weiter" ]] || test_fail "the caller carries on with the old value after Ctrl-C"
+  [[ "$(cat "$dir/ziel")" == bisher ]] || test_fail "Ctrl-C while writing changes the target"
+  pass "interrupted writes leave no copy of the secrets"
+}
+
 test_state_files_survive_write_errors() {
   local dir="$TMP_DIR/zustand-schreibfehler" out="$TMP_DIR/zustand-schreibfehler.out" datei rc
   local commit_a commit_b
@@ -6074,6 +6429,7 @@ run_test test_production_restore_checks_the_compose_contract_first
 run_test test_run_restore_reaches_the_restore_cli
 run_test test_isolated_restore_does_not_stop_production_writers
 run_test test_smoke_health_rejects_degraded
+run_test test_smoke_health_gives_up_on_a_silent_service
 run_test test_deploy_readiness_rejects_missing_hostports
 run_test test_deploy_readiness_rejects_gwg_schema_drift
 run_test test_deploy_readiness_reports_gwg_sql_error_separately
@@ -6085,12 +6441,17 @@ run_test test_host_tool_deps_refresh_stale_checkout
 run_test test_run_backup_uses_resolved_host_path
 run_test test_n8n_dump_publishes_only_a_complete_archive
 run_test test_object_export_propagates_bucket_failure
+run_test test_object_export_has_a_complete_manifest_or_none
 run_test test_object_export_validates_bucket_paths_before_transfer
 run_test test_tcms_backup_rejects_unavailable_volume_inventory
+run_test test_tcms_backup_finds_a_volume_without_compose_labels
+run_test test_backup_keeps_local_dumps_when_the_object_store_is_down
+run_test test_restore_from_a_file_does_not_need_the_object_store
 run_test test_run_backup_respects_explicit_staging_path
 run_test test_update_backs_up_old_checkout_before_fetch
 run_test test_update_schema_error_stops_before_migration
 run_test test_update_backup_failure_leaves_checkout_untouched
+run_test test_background_git_cleanup_never_keeps_the_run_lock
 run_test test_changed_update_reloads_operator_and_resumes_same_run
 run_test test_invalid_update_handoff_restarts_with_backup
 run_test test_source_update_accepts_signed_commit_and_signed_tag
@@ -6142,6 +6503,8 @@ run_test test_set_env_never_loses_values_to_a_write_error
 run_test test_set_env_keeps_every_line_of_a_latin1_env
 run_test test_latin1_env_is_read_completely
 run_test test_new_env_is_complete_or_absent
+run_test test_failed_offsite_upload_keeps_the_receipt
+run_test test_interrupted_writes_leave_no_copy_of_secrets
 run_test test_state_files_survive_write_errors
 run_test test_ensure_secret_reports_known_dev_defaults
 

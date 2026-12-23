@@ -9,6 +9,7 @@
 // erfährt das beim Freigeben, und das Portal verlinkt ein PDF genau dann, wenn
 // die Route es ausliefert (Berechnung und Bescheid).
 import { randomUUID } from 'node:crypto';
+import { Children, isValidElement, type ComponentProps, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { NextRequest } from 'next/server';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -49,8 +50,13 @@ import { GET as portalDownload } from '@/app/api/portal/documents/[id]/download/
 import { underPortalLayout } from '@/__tests__/portal-layout';
 import PortalSteuerPage from '@/app/portal/(protected)/steuer/page';
 import { setDocumentShareAction } from '@/app/staff/(protected)/documents/actions';
+import { betragOptional } from '@/server/actions/betrag-schema';
 import ClientNoticesPage from '../../page';
 import { saveTaxFilingAction, shareTaxFilingAction } from '../actions';
+import { FilingsSection } from '../filings-section';
+
+type Formularstand = ComponentProps<typeof FilingsSection>['filings'][number];
+type Eingabe = Parameters<typeof saveTaxFilingAction>[0];
 
 // B-02: lokal per FILING_SHARE_DB_TEST=1, im db-CI-Job per DB_TESTS=1.
 const enabled = process.env['FILING_SHARE_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
@@ -175,6 +181,21 @@ const HINWEIS = /Berechnungs-PDF ist noch nicht freigegeben/;
   const kanzleiseite = async () =>
     renderToStaticMarkup(await ClientNoticesPage({ params: Promise.resolve({ id: clientId }) }));
 
+  /** Die Erklärung, wie die Kanzleiseite sie dem Bearbeitungsformular übergibt. */
+  async function formularstand(filingId: string): Promise<Formularstand> {
+    const suche = (knoten: ReactNode): Formularstand[] =>
+      Children.toArray(knoten).flatMap((k) =>
+        !isValidElement<{ children?: ReactNode; filings?: Formularstand[] }>(k)
+          ? []
+          : k.type === FilingsSection
+            ? k.props.filings!
+            : suche(k.props.children),
+      );
+    return suche(await ClientNoticesPage({ params: Promise.resolve({ id: clientId }) })).find(
+      (f) => f.id === filingId,
+    )!;
+  }
+
   it('verlinkt die Berechnung erst nach der eigenen Dokumentfreigabe und weist die Kanzlei darauf hin', async () => {
     const documentId = await pdf('Berechnung.pdf');
     const filing = await erklaerung(documentId);
@@ -250,6 +271,7 @@ const HINWEIS = /Berechnungs-PDF ist noch nicht freigegeben/;
   it('ändert Steuerart und Zeitraum einer gespeicherten Erklärung nicht', async () => {
     const filing = await erklaerung(null);
     const eingabe = {
+      expectedRevision: (await formularstand(filing.id)).revision,
       filingId: filing.id,
       clientId,
       kind: 'KST' as const,
@@ -272,6 +294,117 @@ const HINWEIS = /Berechnungs-PDF ist noch nicht freigegeben/;
     expect(eintrag?.after).toMatchObject({ kind: 'EST', period: filing.period });
   });
 
+  // Schlussprüfung 2026-12-22: Das Formular ersetzt Beträge und Notizen auf einmal.
+  // Ein früher geöffnetes darf den Stand einer anderen Person nicht zurücksetzen.
+  describe('zwei Personen an derselben Erklärung', () => {
+    const KONFLIKT = {
+      ok: false,
+      errorCode: 'CONFLICT',
+      error: expect.stringMatching(/^Die Angaben der Steuererklärung wurden inzwischen geändert\./),
+    };
+    let zweite: unknown;
+    beforeAll(async () => {
+      const person = await owner.staffUser.create({
+        data: {
+          tenantId,
+          email: `${randomUUID()}@example.test`,
+          fullName: 'Ben Beispiel',
+          passwordHash: 'unused',
+          roles: { create: { role: 'ADMIN' } },
+        },
+      });
+      zweite = { user: { tenantId, staffId: person.id, roles: ['ADMIN'], permissions: [] } };
+    });
+    const als = async <T>(sitzung: unknown, tun: () => Promise<T>): Promise<T> => {
+      const vorher = m.staff;
+      m.staff = sitzung;
+      try {
+        return await tun();
+      } finally {
+        m.staff = vorher;
+      }
+    };
+    const eingabe = (f: Formularstand, werte: Partial<Eingabe>): Eingabe => ({
+      filingId: f.id,
+      expectedRevision: f.revision,
+      clientId,
+      kind: 'EST',
+      period: f.period,
+      filingDate: null,
+      expectedAssessed: f.expectedAssessed,
+      expectedPrepaid: f.expectedPrepaid,
+      expectedRefund: f.expectedRefund,
+      expectedPay: f.expectedPay,
+      clientNote: f.clientNote,
+      internalNote: f.internalNote,
+      ...werte,
+    });
+    const gespeichert = async (id: string) => {
+      const f = await owner.taxFiling.findUniqueOrThrow({ where: { id } });
+      return [f.expectedAssessed?.toFixed(2) ?? null, f.clientNote, f.internalNote, f.documentId];
+    };
+
+    it('weist das ältere Formular ab, mit und ohne PDF, und lässt den neueren Stand stehen', async () => {
+      const filing = await erklaerung(null);
+      const alt = await formularstand(filing.id);
+      expect(
+        await als(zweite, () =>
+          saveTaxFilingAction(
+            eingabe(alt, { expectedAssessed: '4.000,00', clientNote: 'Bitte 500 € zurücklegen.' }),
+          ),
+        ),
+      ).toEqual({ ok: true, id: filing.id });
+      const stand = await gespeichert(filing.id);
+      expect(stand).toEqual(['4000.00', 'Bitte 500 € zurücklegen.', null, null]);
+
+      const veraltet = eingabe(alt, { internalNote: 'Beleg fehlt' });
+      expect(await saveTaxFilingAction(veraltet)).toEqual(KONFLIKT);
+      const upload = new FormData();
+      upload.set('pdf', new File(['%PDF-1.7'], 'Berechnung.pdf', { type: 'application/pdf' }));
+      const dokumente = await owner.document.count({ where: { tenantId } });
+      expect(await saveTaxFilingAction(veraltet, upload)).toEqual(KONFLIKT);
+      expect(await owner.document.count({ where: { tenantId } })).toBe(dokumente);
+      expect(await saveTaxFilingAction({ ...veraltet, expectedRevision: undefined })).toEqual(
+        KONFLIKT,
+      );
+      expect(await gespeichert(filing.id)).toEqual(stand);
+
+      // Mit neu geladenem Stand bleibt die fremde Notiz erhalten.
+      const neu = await formularstand(filing.id);
+      expect(await saveTaxFilingAction(eingabe(neu, { internalNote: 'Beleg fehlt' }))).toEqual({
+        ok: true,
+        id: filing.id,
+      });
+      expect(await gespeichert(filing.id)).toEqual([
+        '4000.00',
+        'Bitte 500 € zurücklegen.',
+        'Beleg fehlt',
+        null,
+      ]);
+    });
+
+    it('nimmt von zwei gleichzeitigen Speicherungen genau eine an', async () => {
+      const filing = await erklaerung(null);
+      const stand = await formularstand(filing.id);
+      const ergebnisse = await Promise.all(
+        ['100,00', '200,00', '300,00'].map((betrag) =>
+          saveTaxFilingAction(eingabe(stand, { expectedAssessed: betrag })),
+        ),
+      );
+      expect(ergebnisse.filter((r) => r.ok)).toHaveLength(1);
+      expect(ergebnisse.filter((r) => !r.ok)).toEqual([KONFLIKT, KONFLIKT]);
+    });
+
+    it('hält eine Freigabe zwischen Laden und Speichern nicht für eine Änderung der Angaben', async () => {
+      const filing = await erklaerung(null);
+      const stand = await formularstand(filing.id);
+      await shareTaxFilingAction({ filingId: filing.id, clientId, share: true });
+      expect(await saveTaxFilingAction(eingabe(stand, { expectedPay: '20,00' }))).toMatchObject({
+        ok: true,
+      });
+    });
+  });
+
   // Vollprüfung 2026-12-21 (N32): Saldo im Portal = Erstattung minus Nachzahlung.
   it.each([
     [0, 500, '-500,00', 'text-red-700'],
@@ -292,6 +425,55 @@ const HINWEIS = /Berechnungs-PDF ist noch nicht freigegeben/;
       );
       expect(zeile?.[2]).toBe(saldo);
       expect(zeile?.[1]).toBe(farbe);
+    },
+  );
+
+  // Schlussprüfung 2026-12-22: Die Kanzlei erfasst zum Bescheid einen Betrag mit
+  // Vorzeichen (negativ = Erstattung); refundAmount steht nur im Altbestand.
+  const GRUEN = 'font-medium text-emerald-700';
+  const ROT = 'font-medium text-red-700';
+  const NEUTRAL = 'font-medium text-primary';
+  it.each([
+    ['-500,00', null, ['500,00 €', GRUEN], ['—', NEUTRAL]],
+    ['500,00', null, ['—', NEUTRAL], ['500,00 €', ROT]],
+    ['0,00', null, ['—', NEUTRAL], ['0,00 €', NEUTRAL]],
+    ['', null, ['—', NEUTRAL], ['—', NEUTRAL]],
+    ['', 250, ['250,00 €', GRUEN], ['—', NEUTRAL]],
+  ])(
+    'zeigt zum Bescheid mit Betrag „%s“ und Altwert %s Erstattung %j und Nachzahlung %j',
+    async (eingabe, altwert, erstattung, nachzahlung) => {
+      await owner.taxFiling.updateMany({ where: { tenantId }, data: { sharedWithClient: false } });
+      const filing = await erklaerung(null);
+      await owner.taxFiling.update({
+        where: { id: filing.id },
+        data: { sharedWithClient: true, expectedRefund: 0, expectedPay: 0 },
+      });
+      await owner.taxNotice.create({
+        data: {
+          tenantId,
+          clientId,
+          kind: 'EST',
+          period: filing.period,
+          noticeDate: new Date('2026-11-25T00:00:00.000Z'),
+          status: 'GEPRUEFT',
+          filingId: filing.id,
+          payAmount: betragOptional().parse(eingabe),
+          refundAmount: altwert,
+          createdByStaff: staffId,
+        },
+      });
+      const html = renderToStaticMarkup(await underPortalLayout(PortalSteuerPage()));
+      const felder = new Map(
+        [...html.matchAll(/<dt[^>]*>([^<]*)<\/dt><dd class="([^"]*)">([^<]*)<\/dd>/gu)].map(
+          ([, name, farbe, wert]) => [name!, [wert!.replace(/\s/gu, ' '), farbe!]],
+        ),
+      );
+      expect(felder.get('Erstattung')).toEqual(erstattung);
+      expect(felder.get('Nachzahlung')).toEqual(nachzahlung);
+      // „0,00 €“ in der Erklärung ist weder Erstattung noch Nachzahlung.
+      expect(felder.get('Erwartete Erstattung')).toEqual(['0,00 €', NEUTRAL]);
+      expect(felder.get('Erwartete Nachzahlung')).toEqual(['0,00 €', NEUTRAL]);
+      expect(html).toMatch(/<div class="text-sm font-medium text-primary">Saldo: 0,00\s*€<\/div>/u);
     },
   );
 });

@@ -58,3 +58,6 @@ die Datenbank nennt `2.13.9-r3` als Fix.
 - [ ] **Weitere Renovate-Schritte.** Beim nächsten Bot-Lauf das Dashboard aktualisieren und die verbleibenden Gruppen neu bewerten. ClamAV und andere zeitkritische Korrekturen können unabhängig von großen Plattformwechseln geliefert werden. Bei Prisma ist die konfigurierte Herkunftsprüfung erforderlich. PostgreSQL 19 braucht einen eigenen Upgrade- und Wiederherstellungslauf, ein neuer Artifact-Action-Major einen echten Upload und Download auf Forgejo.
 
 **Nachtrag vom 21. November 2026.** Umsetzung, Negativproben, erneute Integrationsläufe und ausstehende Betriebsnachweise stehen in der [Nachprüfung von Imagepflege und Codeabbau](2026-11-21-nachpruefung-imagepflege-und-codeabbau.md).
+
+**Nachtrag vom 22. Dezember 2026:** Was von den offenen Punkten dieses Berichts inzwischen erledigt
+ist, steht im [Abgleich früherer Berichte](2026-12-21-vollpruefung-nachweise/fruehere-berichte.md).

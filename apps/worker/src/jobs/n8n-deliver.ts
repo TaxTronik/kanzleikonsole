@@ -561,6 +561,9 @@ export const n8nOutboxReconcileWorker = createWorker(
   async () => {
     const cutoff = new Date(Date.now() - 5 * 60_000);
     const now = new Date();
+    // Ohne Obergrenze (nur Kennungen): Wartende Jobs fallen erst beim Abgleich
+    // heraus und würden sonst jeden Platz belegen, bevor eine verlorene
+    // Zustellung an die Reihe kommt.
     const [stuckDeliveries, legacyOutboxes] = await Promise.all([
       prismaOwner.n8nDelivery.findMany({
         where: {
@@ -573,7 +576,7 @@ export const n8nOutboxReconcileWorker = createWorker(
           ],
         },
         select: { id: true, status: true },
-        take: 500,
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       }),
       // Rolling-Deploy-Kompatibilität: Vor dieser Migration persistierte
       // Outbox-Events besitzen noch keine Delivery. Falls ihr alter BullMQ-Job
@@ -585,7 +588,7 @@ export const n8nOutboxReconcileWorker = createWorker(
           deliveries: { none: {} },
         },
         select: { id: true },
-        take: 500,
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       }),
     ]);
     if (stuckDeliveries.length === 0 && legacyOutboxes.length === 0) return;

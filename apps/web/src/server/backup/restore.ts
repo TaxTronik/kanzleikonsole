@@ -51,11 +51,13 @@ import { pipeline } from 'node:stream/promises';
 import { PassThrough } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 import { GetObjectCommand, ListObjectsV2Command, S3Client } from '@aws-sdk/client-s3';
+import { S3_BACKUP_TIMEOUTS } from '@taxtronik/storage/s3-timeouts';
 import type { Readable } from 'node:stream';
 import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { env } from '@taxtronik/config';
 import { createPostgresAdapter } from '@taxtronik/db/prisma-adapter';
 import { pgConnArgs, pgRestoreArgs } from '@taxtronik/db/pg-tools';
+import { fmtBytes } from '@/lib/fmt';
 import { prismaOwner } from '@/server/db/prisma-owner';
 import {
   applyCanonicalRoleSettings,
@@ -63,6 +65,7 @@ import {
   assertRestoreTargetSecurity,
 } from '@taxtronik/db/restore-security';
 import { isSameDatabase, replaceDatabase } from '@taxtronik/db/restore-target';
+import { heldDispatchesReport, holdWaitingDispatches } from './restore-outgoing';
 
 const BACKUP_BUCKET = process.env['S3_BUCKET_BACKUPS'] ?? 'backups';
 
@@ -300,6 +303,7 @@ function s3Client(): S3Client {
     region: env.S3_REGION,
     credentials: { accessKeyId: env.S3_ACCESS_KEY, secretAccessKey: env.S3_SECRET_KEY },
     forcePathStyle: true,
+    requestHandler: S3_BACKUP_TIMEOUTS,
   });
 }
 
@@ -489,9 +493,7 @@ async function fetchVerifiedBackup(
 
   process.stdout.write(`Lade Backup ${key} aus dem Object-Store …\n`);
   const dl = await fetchToTempFile(key);
-  process.stdout.write(
-    `  ${(dl.size / 1024 / 1024).toFixed(2)} MB, sha256=${dl.sha.slice(0, 16)}…\n`,
-  );
+  process.stdout.write(`  ${fmtBytes(dl.size)}, sha256=${dl.sha.slice(0, 16)}…\n`);
 
   // P-6: Tampering-Schutz. BackupRecord enthält den am Schreibzeitpunkt
   // berechneten Hash; weicht der heruntergeladene davon ab, hat jemand
@@ -532,7 +534,7 @@ async function obtainDump(args: CliArgs): Promise<DumpSource> {
   // Nachverfolgung (Air-Gapped-Transfer) aus.
   process.stdout.write(`Lokale Dump-Datei: ${args.file}\n`);
   const { sha, size } = await hashLocalFile(args.file);
-  process.stdout.write(`  ${(size / 1024 / 1024).toFixed(2)} MB, sha256=${sha.slice(0, 16)}…\n`);
+  process.stdout.write(`  ${fmtBytes(size)}, sha256=${sha.slice(0, 16)}…\n`);
   if (args.expectSha256 && args.expectSha256 !== sha) {
     throw new Error(
       `Hash-Mismatch gegen --expect-sha256: erwartet ${args.expectSha256}, gelesen ${sha}. ` +
@@ -691,6 +693,20 @@ async function applyRoleSettingsBeforeRestore(targetUrl: string): Promise<void> 
 }
 
 /**
+ * Hält an, was zum Sicherungszeitpunkt auf seinen Versand wartete
+ * (restore-outgoing.ts). Läuft vor der Freigabe der Datenbank, damit kein Worker
+ * es vorher aufgreift; scheitert der Schritt, gilt der Restore als gescheitert.
+ */
+async function holdOutgoing(targetUrl: string): Promise<void> {
+  const db = new PrismaClient({ adapter: createPostgresAdapter(targetUrl) });
+  try {
+    process.stdout.write(heldDispatchesReport(await holdWaitingDispatches(db)));
+  } finally {
+    await db.$disconnect();
+  }
+}
+
+/**
  * Spielt den Dump in eine leere Datenbank ein und nimmt sie ab. `consequence`
  * beschreibt den Zustand nach einer gescheiterten Abnahme.
  */
@@ -710,6 +726,7 @@ async function restoreIntoEmpty(
     (url) => new PrismaClient({ adapter: createPostgresAdapter(url) }),
     options.consequence,
   );
+  await holdOutgoing(targetUrl);
   if (options.smokeTest) await smokeTest(targetUrl);
 }
 
@@ -782,10 +799,8 @@ async function printBackupList(): Promise<void> {
     return;
   }
   process.stdout.write(`Verfügbare Backups (${backups.length}, neueste zuerst):\n`);
-  for (const b of backups.slice(0, 50)) {
-    process.stdout.write(
-      `  ${b.modified.toISOString()}  ${(b.size / 1024 / 1024).toFixed(2)} MB  ${b.key}\n`,
-    );
+  for (const b of backups) {
+    process.stdout.write(`  ${b.modified.toISOString()}  ${fmtBytes(b.size)}  ${b.key}\n`);
   }
 }
 
@@ -843,14 +858,16 @@ export async function main() {
       '\nPRODUKTIONS-RESTORE ABGESCHLOSSEN — App, Worker und n8n bleiben absichtlich gestoppt.\n' +
         '  1. Audit-Chain, RLS/Rollen und Migrationsstand prüfen.\n' +
         '  2. Den zum Backup passenden signierten Release-Vertrag aktivieren.\n' +
-        '  3. Erst danach Dienste starten und Login-/Modul-Smoke durchführen.\n',
+        '  3. Erst danach Dienste starten und Login-/Modul-Smoke durchführen.\n' +
+        '  4. Oben gemeldeten angehaltenen Versand prüfen und bewusst freigeben.\n',
     );
   } else {
     process.stdout.write(
       '\nNächste Schritte für das isolierte Ziel:\n' +
         '  1. pnpm verify:chain    (Hash-Chain + Archive prüfen)\n' +
         '  2. RLS/Rollen und Migrationsstand gegen den vorgesehenen Release prüfen.\n' +
-        '  3. Manuell anmelden + Smoke-Test der wichtigsten Module\n',
+        '  3. Manuell anmelden + Smoke-Test der wichtigsten Module\n' +
+        '  4. Oben gemeldeten angehaltenen Versand prüfen und bewusst freigeben.\n',
     );
   }
 }

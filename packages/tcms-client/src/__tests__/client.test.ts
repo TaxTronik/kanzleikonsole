@@ -4,12 +4,18 @@
 // die Regel scheitert. Die Bestätigung prüft der Code des Dienstes
 // (pruefeAkteur aus dem vendored Vertrag) gegen die rohe Anfrage.
 import { generateKeyPairSync } from 'node:crypto';
+import type { ServerResponse } from 'node:http';
 import { inspect } from 'node:util';
-import { CircuitBreaker } from '@taxtronik/http-utils/resilience';
 import { MandantenListeSchema } from '@taxtronik/tcms-contract';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { NUR_SYSTEMAKTEUR, PERSONEN_AKTEURE, TcmsClient, type TcmsAkteurAngaben } from '../client';
+import {
+  NUR_SYSTEMAKTEUR,
+  PERSONEN_AKTEURE,
+  TcmsClient,
+  tcmsSchutzschalter,
+  type TcmsAkteurAngaben,
+} from '../client';
 import {
   TcmsFehler,
   TcmsKonflikt,
@@ -28,6 +34,7 @@ import {
   payload,
   pruefeEmpfangen,
   starteServer,
+  type Empfangen,
   type TestServer,
 } from './testserver';
 
@@ -44,8 +51,6 @@ const AKTEUR: TcmsAkteurAngaben = {
 };
 const OHNE_CLI: TcmsAkteurAngaben = { ...AKTEUR, cli: undefined };
 const Daten = z.object({ wert: z.number() }).strict();
-/** Breaker, der in Tests mit vielen Protokollfehlern hintereinander nicht öffnet. */
-const offen = () => new CircuitBreaker({ failureThreshold: 1000, resetTimeoutMs: 1 });
 const ok = (daten: unknown = { wert: 1 }) => ({ ok: true, daten });
 
 const server: TestServer[] = [];
@@ -324,7 +329,7 @@ describe('Antwortgrenzen', () => {
       ['JSON', '{"ok":true'],
     ];
     const srv = await mitServer(() => undefined);
-    const client = new TcmsClient(clientOptionen(srv.url, neueSchluessel(), { breaker: offen() }));
+    const client = new TcmsClient(clientOptionen(srv.url, neueSchluessel()));
     for (const [grund, text] of antworten) {
       srv.setze((_a, res) => {
         res.writeHead(200, { 'content-type': 'application/json' });
@@ -353,7 +358,7 @@ describe('Fehlerabbildung', () => {
 
   it('bildet jeden Fehlercode typisiert ab, ohne Rohkörper in message', async () => {
     const srv = await mitServer(() => undefined);
-    const client = new TcmsClient(clientOptionen(srv.url, neueSchluessel(), { breaker: offen() }));
+    const client = new TcmsClient(clientOptionen(srv.url, neueSchluessel()));
     const faelle: Array<[number, Record<string, unknown>, new (...a: never[]) => TcmsFehler]> = [
       [400, { code: 'UNGUELTIG', felder: { 'body.mandantIds': ['doppelt'] } }, TcmsUngueltig],
       [401, { code: 'NICHT_AUTHENTIFIZIERT' }, TcmsNichtAuthentifiziert],
@@ -442,7 +447,7 @@ describe('Fehlerabbildung', () => {
 
   it('meldet Umschläge, deren Code nicht zum Status passt, oder Fremdkörper als Protokollfehler', async () => {
     const srv = await mitServer(() => undefined);
-    const client = new TcmsClient(clientOptionen(srv.url, neueSchluessel(), { breaker: offen() }));
+    const client = new TcmsClient(clientOptionen(srv.url, neueSchluessel()));
     const faelle: Array<[number, unknown, string]> = [
       [404, { ok: false, fehler: { code: 'KONFLIKT' } }, 'STATUS'],
       [418, { ok: false, fehler: { code: 'NICHT_GEFUNDEN' } }, 'STATUS'],
@@ -502,7 +507,7 @@ describe('Fehlerabbildung', () => {
   });
 });
 
-describe('Wiederholung, Zeitlimit, Breaker', () => {
+describe('Wiederholung, Zeitlimit, Schutzschalter', () => {
   it('wiederholt GET bei 503 mit neuer Bestätigung je Versuch', async () => {
     const s = neueSchluessel();
     let n = 0;
@@ -629,30 +634,105 @@ describe('Wiederholung, Zeitlimit, Breaker', () => {
     ).resolves.toMatchObject({ status: 200 });
   });
 
-  it('öffnet den Breaker nur bei Ausfällen, nicht bei fachlichen Antworten', async () => {
-    const srv = await mitServer((_a, res) =>
-      json(res, 404, { ok: false, fehler: { code: 'NICHT_GEFUNDEN' } }),
-    );
-    const breaker = new CircuitBreaker({ failureThreshold: 2, resetTimeoutMs: 60_000 });
-    const client = new TcmsClient(clientOptionen(srv.url, neueSchluessel(), { breaker }));
-    const aufruf = () =>
-      fehlerVon(
-        client.aufruf({
-          methode: 'GET',
-          pfad: '/v1/audit',
-          antwortSchema: Daten,
-          akteur: OHNE_CLI,
+  // Ein Client gilt für alle Kanzleien des Prozesses: Was die Daten eines Mandanten
+  // auslösen, darf die übrigen nicht sperren.
+  describe('Schutzschalter', () => {
+    const GESPERRT = { name: 'TcmsNichtVerfuegbar', grund: 'BREAKER' };
+    const INTERN = (res: ServerResponse) =>
+      json(res, 500, { ok: false, fehler: { code: 'INTERN' } });
+    const mandantNr = (nr: number) => `a1000000-0000-4000-8000-${String(nr).padStart(12, '0')}`;
+    const fuer = (client: TcmsClient, mandant: string) =>
+      client.aufruf({
+        methode: 'GET',
+        pfad: '/v1/mandanten/:mandantId/faelle',
+        params: { mandantId: mandant },
+        antwortSchema: Daten,
+        akteur: { ...AKTEUR, cli: { id: mandant, bt: true, hb: false } },
+      });
+    const ohneMandant = (client: TcmsClient) =>
+      client.aufruf({ methode: 'GET', pfad: '/v1/audit', antwortSchema: Daten, akteur: OHNE_CLI });
+    /** Antwortet nur diesem Mandanten mit dem Ausfall, allen übrigen richtig. */
+    const nurFuer =
+      (mandant: string, ausfall: (res: ServerResponse) => void) =>
+      (anfrage: Empfangen, res: ServerResponse) =>
+        anfrage.target.includes(mandant) ? ausfall(res) : json(res, 200, ok());
+
+    it('pausiert nach ausbleibenden Antworten nur diesen Mandanten', async () => {
+      const srv = await mitServer(nurFuer(mandantNr(1), (res) => void res.destroy()));
+      let jetzt = 0;
+      const client = new TcmsClient(
+        clientOptionen(srv.url, neueSchluessel(), {
+          schutzschalter: tcmsSchutzschalter({ jetzt: () => jetzt }),
         }),
       );
-    for (let i = 0; i < 3; i++) expect(await aufruf()).toBeInstanceOf(TcmsNichtGefunden);
-    expect(breaker.getState()).toBe('closed');
-    srv.setze((_a, res) => json(res, 500, { ok: false, fehler: { code: 'INTERN' } }));
-    await aufruf();
-    await aufruf();
-    expect(breaker.getState()).toBe('open');
-    const anzahl = srv.empfangen.length;
-    expect(await aufruf()).toMatchObject({ name: 'TcmsNichtVerfuegbar', grund: 'BREAKER' });
-    expect(srv.empfangen).toHaveLength(anzahl);
+      for (let i = 0; i < 5; i++) {
+        expect(await fehlerVon(fuer(client, mandantNr(1)))).toMatchObject({ grund: 'TRANSPORT' });
+      }
+      const anzahl = srv.empfangen.length;
+      expect(await fehlerVon(fuer(client, mandantNr(1)))).toMatchObject(GESPERRT);
+      expect(srv.empfangen).toHaveLength(anzahl);
+      await expect(fuer(client, mandantNr(2))).resolves.toMatchObject({ status: 200 });
+      await expect(ohneMandant(client)).resolves.toMatchObject({ status: 200 });
+      // Nach der Pause geht ein Versuch durch und hebt sie auf.
+      jetzt = 30_000;
+      srv.setze((_a, res) => json(res, 200, ok()));
+      await expect(fuer(client, mandantNr(1))).resolves.toMatchObject({ status: 200 });
+      await expect(fuer(client, mandantNr(1))).resolves.toMatchObject({ status: 200 });
+    });
+
+    it.each([
+      ['500', INTERN],
+      [
+        '404',
+        (res: ServerResponse) => json(res, 404, { ok: false, fehler: { code: 'NICHT_GEFUNDEN' } }),
+      ],
+      ['200 außerhalb des Vertrags', (res: ServerResponse) => json(res, 200, { unbekannt: true })],
+    ])('ein beantworteter Fehler (%s) pausiert niemanden', async (_name, antwort) => {
+      const srv = await mitServer((_a, res) => antwort(res));
+      const client = new TcmsClient(clientOptionen(srv.url, neueSchluessel()));
+      for (let i = 0; i < 8; i++) {
+        expect(await fehlerVon(fuer(client, mandantNr(1)))).not.toMatchObject(GESPERRT);
+        expect(await fehlerVon(fuer(client, mandantNr(i + 2)))).not.toMatchObject(GESPERRT);
+      }
+      srv.setze((_a, res) => json(res, 200, ok()));
+      await expect(fuer(client, mandantNr(1))).resolves.toMatchObject({ status: 200 });
+    });
+
+    it('ein 503 des Dienstes pausiert nur den Mandanten, der es fünfmal bekam', async () => {
+      const srv = await mitServer((_a, res) =>
+        json(res, 503, { ok: false, fehler: { code: 'INTERN' } }),
+      );
+      const client = new TcmsClient(clientOptionen(srv.url, neueSchluessel()));
+      for (let i = 0; i < 5; i++) await fehlerVon(fuer(client, mandantNr(1)));
+      expect(await fehlerVon(fuer(client, mandantNr(1)))).toMatchObject(GESPERRT);
+      for (let nr = 2; nr <= 8; nr++) {
+        expect(await fehlerVon(fuer(client, mandantNr(nr)))).not.toMatchObject(GESPERRT);
+      }
+    });
+
+    it.each([
+      ['ohne Antwort', (res: ServerResponse) => void res.destroy()],
+      ['mit 502 eines Proxys', (res: ServerResponse) => json(res, 502, {})],
+    ])('ein Ausfall %s bei fünf Mandanten in Folge pausiert alle', async (_name, ausfall) => {
+      const srv = await mitServer((_a, res) => ausfall(res));
+      const client = new TcmsClient(clientOptionen(srv.url, neueSchluessel()));
+      // Ein Mandant zählt nur einmal, so oft er auch scheitert.
+      for (let i = 0; i < 4; i++) await fehlerVon(fuer(client, mandantNr(1)));
+      for (const nr of [2, 3, 4]) {
+        expect(await fehlerVon(fuer(client, mandantNr(nr)))).not.toMatchObject(GESPERRT);
+      }
+      // Eine Antwort dazwischen zeigt, dass der Dienst läuft: Die Zählung beginnt neu.
+      srv.setze((_a, res) => INTERN(res));
+      await fehlerVon(fuer(client, mandantNr(5)));
+      srv.setze((_a, res) => ausfall(res));
+      for (const nr of [2, 3, 4, 5, 6]) {
+        expect(await fehlerVon(fuer(client, mandantNr(nr)))).not.toMatchObject(GESPERRT);
+      }
+      const anzahl = srv.empfangen.length;
+      expect(await fehlerVon(fuer(client, mandantNr(7)))).toMatchObject(GESPERRT);
+      expect(await fehlerVon(ohneMandant(client))).toMatchObject(GESPERRT);
+      expect(srv.empfangen).toHaveLength(anzahl);
+    });
   });
 });
 

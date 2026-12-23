@@ -21,8 +21,13 @@ export function isPersonalIdType(type: string): type is (typeof PERSONAL_ID_TYPE
 
 export type ResolvedIdentitySubject = ReturnType<typeof resolveIdentitySubject>;
 
-export const SUBJECT_NO_LONGER_PART_OF_CHECK =
-  'Die identifizierte Person gehört nicht mehr zu den erfassten Mandanten-, Vertretungs- oder Eigentümerdaten. Bitte Person neu auswählen.';
+/** Die gewählte Person oder ihre Rolle hat jemand anderes inzwischen entfernt oder geändert. */
+export function subjectNoLongerPartOfCheck(): ActionError {
+  return new ActionError(
+    'Die identifizierte Person gehört nicht mehr zu den erfassten Mandanten-, Vertretungs- oder Eigentümerdaten. Es wurde nichts gespeichert; der aktuelle Stand wird nachgeladen. Bitte die Person danach neu auswählen.',
+    'CONFLICT',
+  );
+}
 
 /** Personenquelle der Ausweiszuordnung aus dem geladenen GwG-Snapshot. */
 export function identitySubjectSourceOf(check: {

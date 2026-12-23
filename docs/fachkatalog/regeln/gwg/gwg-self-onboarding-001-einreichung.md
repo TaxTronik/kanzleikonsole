@@ -41,6 +41,8 @@ code_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/gwg-page-data.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/gwg-page-invitation.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/gwg-page-model.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/natural-client-general.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/identity-assisted-note.tsx
   - apps/web/src/lib/domain-labels.ts
   - apps/web/src/app/gwg-onboarding/wizard-steps.tsx
   - apps/web/src/app/gwg-onboarding/person-steps.tsx
@@ -58,10 +60,20 @@ code_refs:
   - apps/web/src/server/clients/master-data.ts
   - apps/web/src/server/gwg-onboarding/migrate-invite-v2-audit.ts
   - apps/web/src/server/gwg-onboarding/manual-capture.ts
+  - apps/web/src/server/gwg-onboarding/invitee.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/invite-actions.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/invite-section.tsx
+  - apps/web/src/app/staff/(protected)/clients/onboarding/[id]/actions.ts
+  - apps/web/src/app/staff/(protected)/clients/onboarding/[id]/gwg-step-forms.tsx
   - apps/web/src/server/gwg-onboarding/identity-persistence.ts
+  - apps/web/src/server/gwg-onboarding/previous-identity.ts
+  - apps/web/src/server/gwg-onboarding/invite-identity.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/page.tsx
   - apps/web/src/lib/gwg/identity-viewport.ts
   - apps/web/src/app/gwg-onboarding/actions.ts
   - apps/web/src/server/gwg-onboarding/invite-binding.ts
+  - apps/web/src/server/gwg-onboarding/invite-availability.ts
+  - apps/web/src/app/staff/(protected)/clients/onboarding/[id]/page.tsx
   - apps/web/src/server/gwg-onboarding/submission-validation.ts
   - apps/web/src/server/gwg-onboarding/ownership-share.ts
   - apps/web/src/server/gwg-onboarding/residence.ts
@@ -95,9 +107,18 @@ test_refs:
   - apps/web/src/server/gwg-onboarding/__tests__/invite-lifecycle.test.ts
   - apps/web/src/server/gwg-onboarding/__tests__/submission-master-data.test.ts
   - apps/web/src/server/gwg/__tests__/lifecycle-lock-call-sites.test.ts
+  - apps/web/src/server/gwg/__tests__/vernichtete-pruefung-db.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/invite-forms.test.tsx
   - apps/web/src/app/gwg-onboarding/__tests__/identity-source.test.ts
   - apps/web/src/server/gwg-onboarding/__tests__/manual-capture.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/invite-actions-access.test.ts
+  - apps/web/src/app/staff/(protected)/clients/onboarding/__tests__/onboarding-page.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/onboarding/__tests__/gwg-einladung-db.test.tsx
+  - apps/web/src/server/gwg-onboarding/__tests__/invite-binding.test.ts
+  - apps/web/src/server/onboarding/__tests__/completion-action.test.ts
   - apps/web/src/server/gwg-onboarding/__tests__/identity-persistence.test.ts
+  - apps/web/src/server/gwg-onboarding/__tests__/previous-identity.test.ts
+  - apps/web/src/server/gwg-onboarding/__tests__/invite-identity.test.ts
   - apps/web/src/server/gwg-onboarding/__tests__/submission-transaction-structure.test.ts
   - apps/web/src/server/gwg-onboarding/__tests__/submission-validation.test.ts
   - apps/web/src/app/gwg-onboarding/__tests__/bound-draft-submit.test.ts
@@ -240,9 +261,50 @@ nie wieder aufgerufen wurde und der gespeicherte Status deshalb noch auf
 Lehnt der Server das Zurückziehen ab oder bleibt seine Antwort aus, nennt die
 Ansicht den Grund: Der Link kann dann weiter gelten.
 
+Reicht eine natürliche Person ihre Selbstauskunft ein, sieht die Kanzlei die Angaben je
+Person unter „Allgemeine Angaben“, auch Anteil, PEP-Status und die aus dem Ausweis
+übernommenen Felder. Geburtsdatum, Geburtsort, Staatsangehörigkeit und PEP-Status kann
+die Kanzlei dort nicht eintragen; eine Korrektur braucht eine erneute Selbstauskunft
+(GWG-IDENTIFICATION-EVIDENCE-001). Eine Person kann dort auch von der Kanzlei stammen,
+etwa nach einem Wechsel der Mandantenart. Die Ansicht heißt deshalb „Erfasste
+Personenangaben“ und nennt die Selbstauskunft nur bei einem Anteil im Wortlaut als Herkunft.
+
+Ist das Mandat beendet oder die Prüfung inzwischen eingereicht oder abgeschlossen, wird
+keine Einladung versendet. Die GwG-Seite versendet auch dann keine, wenn der Entwurf
+gewechselt hat; die Mandatsanlage bindet die Einladung an den aktuellen Entwurf. Die Ansicht
+nennt den Grund und lädt den aktuellen Stand nach. Verschwindet dabei das Formular, steht
+der Grund darüber.
+
+Eine Einladung gibt es nur, solange der Mandant noch keine Prüfung hat oder die jüngste ein
+offener, nicht vernichteter Entwurf ist. Server, Mandatsanlage und GwG-Seite fragen dafür
+dieselbe Regel (`invite-availability.ts`). Ist sie nicht erfüllt, zeigen beide Seiten statt
+des Formulars den Grund und den nächsten Schritt. Einladungen einer vernichteten Prüfung
+erscheinen nicht mehr. Bis zur Behebung vom 23.12.2026 bot die Mandatsanlage das Formular
+auch bei eingereichter, abgelehnter, abgelaufener oder vernichteter Prüfung und nach dem Ende
+des Mandats an, und das Senden schlug fehl. Die GwG-Seite bot beim Neustart einer Prüfung an, die Angaben direkt beim
+Mandanten anzufordern, auch wenn das Mandat beendet war: Der Neustart gelang, die Einladung
+nicht.
+
+Das Formular zeigt je Person ihren aktuellen Ausweis, bei einer natürlichen Person als
+Mandant auch den ihm selbst zugeordneten (GWG-IDENTIFICATION-EVIDENCE-001). Abgelöste
+Nachweise zeigt es nicht, und der Server nimmt sie nicht mehr an. Hat eine Person in beiden
+Rollen zusammen mehrere aktuelle Ausweise oder ein Ausweis mehr als zwei Dateien, wird keine
+Einladung ausgestellt; die Seiten nennen den Grund. Im ersten Fall legt die Kanzlei zuerst
+einen Ausweis als aktuell fest, im zweiten entfernt sie die Zuordnung der überzähligen Datei.
+Bis zur Behebung vom 23.12.2026 zählte der abgelöste Ausweis mit: Die Einladung ging heraus,
+ihr Link meldete aber sofort „Einladung ungültig oder nicht mehr verfügbar.“
+
+Der Mandant kann die vorbelegten Ausweisdateien unverändert wieder einreichen, eine Seite oder
+beide austauschen. Nach einem Austausch löst der neue Ausweis den bisherigen derselben Person
+ab (GWG-IDENTIFICATION-EVIDENCE-001). Bis zur Behebung vom 23.12.2026 scheiterte das Absenden,
+wenn nur eine Seite neu war.
+
 Einladung und „In der Kanzlei erfassen“ sind gleichwertige Einstiege. Der
 Kanzleiweg öffnet einen vorhandenen DRAFT-/IN_REVIEW-Stand unverändert oder
-legt nach einem abgeschlossenen Stand einen neuen Entwurf an. Offene Links
+legt nach einem abgeschlossenen Stand einen neuen Entwurf an. Eine gültige
+Berufsträgerfreigabe löst er nicht ab: Wurde die Prüfung freigegeben, während
+die Mandatsanlage offen war, weist der Server ab. Bis zur Behebung vom
+23.12.2026 begann er eine neue Prüfung und setzte den Mandanten inaktiv. Offene Links
 werden unter dem Mandanten-Lifecycle-Lock mit Grund widerrufen und auditiert;
 Kontakte, Aktivierungsbedingungen und Berufsträgerfreigabe werden nicht
 übersprungen. Es erfolgt kein automatischer Versand eines Ersatzlinks.
@@ -441,11 +503,18 @@ Mandantentrennung, die Grenzen des Inhalts und das Löschen bei Widerruf,
 Ablösung, Vernichtung und Löschung der Einladung, nicht aber bei Ablauf.
 
 `ownership-share.test.ts` und `residence.test.ts` prüfen Prozentangaben, Brüche,
-Beträge und Anschriften mit Komma in beide Richtungen. `einladung-db.test.ts`
+Beträge und Anschriften mit Komma in beide Richtungen. `gwg-einladung-db.test.tsx`
+vergleicht für jeden Stand der jüngsten Prüfung, ob die Mandatsanlage das Formular genau
+dann anbietet, wenn der Server die Einladung annimmt. `einladung-db.test.ts`
 führt Einladung, Upload und Einreichung gegen PostgreSQL als Anwendungsrolle aus:
 Widerruf und Sperre beim Mandatsende auf beiden Wegen, Einreichung trotz
-gescheitertem Hinweis, Anteil im Wortlaut, Angaben der Vertretung bei gleichem und
-bei geändertem Namen und das Aufräumen gescheiterter Uploads.
+gescheitertem Hinweis, Anteil im Wortlaut, Angaben der Vertretung bei gleichem und bei
+geändertem Namen und das Aufräumen gescheiterter Uploads. Für die erneute Selbstauskunft
+mit den vorbelegten Dateien eines zweiseitigen Ausweises prüft die Suite unveränderte und
+ausgetauschte Seiten je Rolle, eine andere Person unter derselben Kennung, den Ersatz durch
+die Kanzlei vor der Einladung, mehrere aktuelle Ausweise, einen Ausweis mit zu vielen Dateien
+und den Ausweis einer natürlichen Person als Mandant. `gwg-einladung-db.test.tsx`
+vergleicht auch die GwG-Seite mit dem Server.
 `actions-expiry.test.ts` belegt die Fälle, in
 denen der Dokumentsatz stehen bleibt, `identity-source.test.ts` das Lesen der
 Bytes nach dem Ende der Transaktion.

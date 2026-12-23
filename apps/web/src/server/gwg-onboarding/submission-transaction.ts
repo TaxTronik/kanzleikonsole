@@ -7,6 +7,8 @@ import { ActionError } from '@/server/actions/action-error';
 import { evidenceService } from '@/server/container';
 import { withSavepointTx } from '@/server/db/savepoint';
 import type { IdentityPdfPageCounts } from '@/server/gwg/identity-source';
+import { isSamePersonName, personIdentityChanged } from '@/server/gwg/identity-subject';
+import { invalidateClientIdentityDocumentsTx } from '@/server/gwg/invalidated-identity-sets';
 import { gwgRepresentativeNames } from '@/server/gwg/representatives';
 import { startFreshGwgReviewTx } from '@/server/gwg/reverification';
 import { log } from '@/server/logger';
@@ -26,7 +28,9 @@ import {
   OnboardingIdentitySetConflictError,
   persistOnboardingIdentitySetTx,
   type ExistingOnboardingDocument,
+  type OnboardingIdentitySetInput,
 } from './identity-persistence';
+import { naturalClientPerson } from './invite-identity';
 import {
   claimCurrentGwgInviteSubmitTx,
   type ClaimCurrentGwgInviteResult,
@@ -35,9 +39,12 @@ import type { GwgOnboardingLegalEntityDeclaration } from './legal-entity-submiss
 import { toBeneficialOwnerSnapshot } from './owner-submission';
 import { withOwnershipShareNote } from './ownership-share';
 import {
-  keepsRepresentativeGeneralData,
-  type GwgOnboardingRepresentativeInput,
-} from './representative-submission';
+  keepPreviousIdentityTx,
+  previousIdentityDocuments,
+  type CurrentPersonIds,
+  type PreviousIdentityDocument,
+} from './previous-identity';
+import { type GwgOnboardingRepresentativeInput } from './representative-submission';
 import {
   buildOnboardingClientMasterChange,
   type CurrentOnboardingClientMasterData,
@@ -108,7 +115,12 @@ interface SubmittedPeoplePhase {
   ownerDbIds: Map<string, string>;
   representativeDbIds: Map<string, string>;
   representativeByOwnerLocalId: Map<string, string>;
-  existingDocumentById: Map<string, ExistingOnboardingDocument>;
+  /** Aktuelle Nachweise der Prüfung vor der Einreichung. */
+  existingDocuments: PreviousIdentityDocument[];
+  /** Bisherige Ausweise je eingereichter Person, auch abgelöste. */
+  previousIdentities: Map<string, PreviousIdentityDocument[]>;
+  /** IDs, unter denen dieselbe Person mit denselben Angaben weiter erfasst ist. */
+  unchangedPersonIds: Set<string>;
   replacedOwnerCount: number;
   replacedRepresentativeCount: number;
 }
@@ -220,6 +232,7 @@ async function replaceSubmittedPeopleTx(
   input: {
     checkId: string;
     reuseBoundDraft: boolean;
+    client: { kind: ClientKind; name: string; previousName: string };
     owners: OnboardingSubmissionOwner[];
     representatives: GwgOnboardingRepresentativeInput[];
   },
@@ -227,7 +240,16 @@ async function replaceSubmittedPeopleTx(
   const existingOwners = input.reuseBoundDraft
     ? await tx.gwgBeneficialOwner.findMany({
         where: { gwgCheckId: input.checkId },
-        select: { id: true, notes: true, personAnchorId: true },
+        select: {
+          id: true,
+          fullName: true,
+          birthDate: true,
+          birthPlace: true,
+          residence: true,
+          nationality: true,
+          notes: true,
+          personAnchorId: true,
+        },
       })
     : [];
   const existingOwnerIds = new Set(existingOwners.map((entry) => entry.id));
@@ -241,6 +263,7 @@ async function replaceSubmittedPeopleTx(
         select: {
           id: true,
           personAnchorId: true,
+          linkedBeneficialOwnerId: true,
           fullName: true,
           birthDate: true,
           birthPlace: true,
@@ -253,17 +276,26 @@ async function replaceSubmittedPeopleTx(
   const existingRepresentativeById = new Map(
     existingRepresentatives.map((entry) => [entry.id, entry]),
   );
-  const existingCheckDocuments = input.reuseBoundDraft
+  const documents = input.reuseBoundDraft
     ? await tx.gwgIdDocument.findMany({
         where: { gwgCheckId: input.checkId },
-        select: { id: true, documentId: true, documentSetId: true, type: true },
+        select: {
+          id: true,
+          documentId: true,
+          documentSetId: true,
+          type: true,
+          notes: true,
+          viewports: true,
+          naturalClientSubjectId: true,
+          beneficialOwnerSubjectId: true,
+          representativeSubjectId: true,
+          identityAssignmentConfirmedAt: true,
+          identityAssignmentConfirmedBy: true,
+          verifiedAt: true,
+          supersededAt: true,
+        },
       })
     : [];
-  const existingDocumentById = new Map(
-    existingCheckDocuments.flatMap((entry) =>
-      entry.documentId ? [[entry.documentId, entry] as const] : [],
-    ),
-  );
 
   const replacedRepresentativeCount = await tx.gwgRepresentative.deleteMany({
     where: { gwgCheckId: input.checkId },
@@ -281,27 +313,23 @@ async function replaceSubmittedPeopleTx(
   const submittedOwners = new Map(
     input.owners.map((owner) => [owner.localId, toBeneficialOwnerSnapshot(owner)]),
   );
-  await tx.gwgBeneficialOwner.createMany({
-    data: input.owners.map((owner) => {
-      const snapshot = submittedOwners.get(owner.localId)!;
-      return {
-        id: ownerDbIds.get(owner.localId)!,
-        gwgCheckId: input.checkId,
-        ...snapshot,
-        notes: withOwnershipShareNote(
-          existingOwnerNotes.get(owner.localId) ?? null,
-          snapshot.notes,
-        ),
-        personAnchorId:
-          existingOwnerAnchors.get(owner.localId) ??
-          existingRepresentativeById.get(
-            input.representatives.find((person) => person.linkedOwnerLocalId === owner.localId)
-              ?.localId ?? '',
-          )?.personAnchorId ??
-          null,
-      };
-    }),
+  const ownerRows = input.owners.map((owner) => {
+    const snapshot = submittedOwners.get(owner.localId)!;
+    return {
+      id: ownerDbIds.get(owner.localId)!,
+      gwgCheckId: input.checkId,
+      ...snapshot,
+      notes: withOwnershipShareNote(existingOwnerNotes.get(owner.localId) ?? null, snapshot.notes),
+      personAnchorId:
+        existingOwnerAnchors.get(owner.localId) ??
+        existingRepresentativeById.get(
+          input.representatives.find((person) => person.linkedOwnerLocalId === owner.localId)
+            ?.localId ?? '',
+        )?.personAnchorId ??
+        null,
+    };
   });
+  await tx.gwgBeneficialOwner.createMany({ data: ownerRows });
 
   const representativeDbIds = new Map(
     input.representatives.map((representative) => [
@@ -319,7 +347,7 @@ async function replaceSubmittedPeopleTx(
     // Person bereits erfasst hat; das Formular fragt diese Felder nicht ab.
     const general = linkedOwnerLocalId
       ? submittedOwners.get(linkedOwnerLocalId)!
-      : existing && keepsRepresentativeGeneralData(existing.fullName, representative.fullName)
+      : existing && isSamePersonName(existing.fullName, representative.fullName)
         ? existing
         : null;
     return {
@@ -359,11 +387,27 @@ async function replaceSubmittedPeopleTx(
         : [],
     ),
   );
+  const { client } = input;
+  const existingPeople = [...existingOwners, ...existingRepresentatives];
+  const naturalClient =
+    naturalClientPerson(client, input.owners) ??
+    naturalClientPerson({ kind: client.kind, name: client.previousName }, input.owners);
   return {
     ownerDbIds,
     representativeDbIds,
     representativeByOwnerLocalId,
-    existingDocumentById,
+    existingDocuments: documents.filter((entry) => !entry.supersededAt),
+    previousIdentities: previousIdentityDocuments(
+      documents,
+      { owners: existingOwners, representatives: existingRepresentatives },
+      { ...input, naturalClientLocalId: naturalClient?.localId ?? null },
+    ),
+    unchangedPersonIds: new Set(
+      [...ownerRows, ...representativeRows].flatMap((person) => {
+        const before = existingPeople.find((entry) => entry.id === person.id);
+        return before && !personIdentityChanged(before, person) ? [person.id] : [];
+      }),
+    ),
     replacedOwnerCount: replacedOwnerCount.count,
     replacedRepresentativeCount: replacedRepresentativeCount.count,
   };
@@ -373,20 +417,57 @@ async function persistSubmittedIdentitySetsTx(
   tx: TxClient,
   input: {
     checkId: string;
+    clientName: string;
     sourceScope: { tenantId: string; clientId: string };
     owners: OnboardingSubmissionOwner[];
     representatives: GwgOnboardingRepresentativeInput[];
     people: SubmittedPeoplePhase;
     pdfPageCounts?: IdentityPdfPageCounts;
   },
-): Promise<void> {
+): Promise<{ supersededIdentityCount: number }> {
+  const { existingDocuments, previousIdentities } = input.people;
+  const submittedDocumentIds = new Set(
+    [
+      ...input.owners,
+      ...input.representatives.filter((person) => !person.linkedOwnerLocalId),
+    ].flatMap((person) => [person.idFrontDocumentId, person.idBackDocumentId]),
+  );
+  let supersededIdentityCount = 0;
+  const isSubmitted = (entry: PreviousIdentityDocument) =>
+    entry.documentId !== null && submittedDocumentIds.has(entry.documentId);
+  const saveIdentitySet = async (
+    localId: string,
+    person: CurrentPersonIds,
+    identity: OnboardingIdentitySetInput,
+  ) => {
+    const previous = previousIdentities.get(localId) ?? [];
+    const documentSetId = await persistOnboardingIdentitySetTx(
+      tx,
+      input.checkId,
+      existingDocuments,
+      {
+        ...identity,
+        naturalClientSubjectId: previous.find(isSubmitted)?.naturalClientSubjectId ?? null,
+      },
+    );
+    supersededIdentityCount += await keepPreviousIdentityTx(tx, {
+      tenantId: input.sourceScope.tenantId,
+      checkId: input.checkId,
+      documents: previous.filter(
+        (entry) =>
+          entry.supersededAt || (!isSubmitted(entry) && entry.documentSetId !== documentSetId),
+      ),
+      documentSetId,
+      person,
+      unchangedPersonIds: input.people.unchangedPersonIds,
+    });
+  };
+
   for (const owner of input.owners) {
-    const representativeSubjectId =
-      input.people.representativeByOwnerLocalId.get(owner.localId) ?? null;
-    const beneficialOwnerSubjectId = representativeSubjectId
-      ? null
-      : input.people.ownerDbIds.get(owner.localId)!;
-    await persistOnboardingIdentitySetTx(tx, input.checkId, input.people.existingDocumentById, {
+    const ownerId = input.people.ownerDbIds.get(owner.localId)!;
+    const representativeId = input.people.representativeByOwnerLocalId.get(owner.localId) ?? null;
+    const person = { ownerId, representativeId };
+    await saveIdentitySet(owner.localId, person, {
       documentIds: [owner.idFrontDocumentId, owner.idBackDocumentId],
       viewports: [owner.idFrontViewport, owner.idBackViewport],
       sourceScope: input.sourceScope,
@@ -396,15 +477,17 @@ async function persistSubmittedIdentitySetsTx(
       issuedBy: owner.idIssuedBy?.trim() || null,
       issueDate: owner.idIssueDate ? new Date(`${owner.idIssueDate}T00:00:00.000Z`) : null,
       expiryDate: owner.idExpiryDate ? new Date(`${owner.idExpiryDate}T00:00:00.000Z`) : null,
-      beneficialOwnerSubjectId,
-      representativeSubjectId,
+      beneficialOwnerSubjectId: representativeId ? null : ownerId,
+      representativeSubjectId: representativeId,
       pdfPageCounts: input.pdfPageCounts,
     });
   }
 
   for (const representative of input.representatives) {
     if (representative.linkedOwnerLocalId) continue;
-    await persistOnboardingIdentitySetTx(tx, input.checkId, input.people.existingDocumentById, {
+    const representativeId = input.people.representativeDbIds.get(representative.localId)!;
+    const person = { ownerId: null, representativeId };
+    await saveIdentitySet(representative.localId, person, {
       documentIds: [representative.idFrontDocumentId!, representative.idBackDocumentId!],
       viewports: [representative.idFrontViewport, representative.idBackViewport],
       sourceScope: input.sourceScope,
@@ -418,11 +501,16 @@ async function persistSubmittedIdentitySetsTx(
       expiryDate: representative.idExpiryDate
         ? new Date(`${representative.idExpiryDate}T00:00:00.000Z`)
         : null,
-      representativeSubjectId: input.people.representativeDbIds.get(representative.localId)!,
+      representativeSubjectId: representativeId,
       notePrefix: 'Vertretung',
       pdfPageCounts: input.pdfPageCounts,
     });
   }
+
+  // Ausweise neu angelegter Personen verlieren ihre Bestätigung mit der gelöschten Zeile, der
+  // des natürlichen Mandanten nicht.
+  await invalidateClientIdentityDocumentsTx(tx, input.checkId, input.clientName);
+  return { supersededIdentityCount };
 }
 
 async function organizeSubmittedDocumentsTx(
@@ -498,11 +586,13 @@ async function persistSubmittedEntityEvidenceTx(
     checkId: string;
     clientName: string;
     documents: OnboardingExtraDocument[];
-    existingDocumentById: ReadonlyMap<string, ExistingOnboardingDocument>;
+    existingDocuments: readonly ExistingOnboardingDocument[];
   },
 ): Promise<void> {
   for (const evidence of input.documents) {
-    const existingEvidence = input.existingDocumentById.get(evidence.documentId);
+    const existingEvidence = input.existingDocuments.find(
+      (entry) => entry.documentId === evidence.documentId,
+    );
     const data = {
       gwgCheckId: input.checkId,
       type: evidence.type,
@@ -549,6 +639,8 @@ async function recordSubmissionAuditTx(
     review: SubmissionReviewPhase;
     clientChange: OnboardingClientMasterChange;
     people: SubmittedPeoplePhase;
+    /** Durch andere Dateien abgelöste Ausweiszeilen. */
+    supersededIdentityCount: number;
   },
 ): Promise<void> {
   const { submission, claim, review, clientChange, people } = input;
@@ -570,6 +662,7 @@ async function recordSubmissionAuditTx(
       reusedBoundDraft: Boolean(invite.gwgCheckId),
       replacedOwnerCount: people.replacedOwnerCount,
       replacedRepresentativeCount: people.replacedRepresentativeCount,
+      supersededIdentityCount: input.supersededIdentityCount,
       pepCount: owners.filter((owner) => owner.isPep).length,
       noRegisterEntry: legalEntity?.noRegisterEntry ?? null,
       gwgCheckId: review.checkId,
@@ -733,6 +826,11 @@ export async function runOnboardingSubmissionTransactionTx(
   const people = await replaceSubmittedPeopleTx(tx, {
     checkId: review.checkId,
     reuseBoundDraft: Boolean(submission.invite.gwgCheckId),
+    client: {
+      kind: currentClient.kind,
+      name: clientChange.after.name,
+      previousName: currentClient.name,
+    },
     owners: submission.owners,
     representatives: submission.representatives,
   });
@@ -742,9 +840,10 @@ export async function runOnboardingSubmissionTransactionTx(
     representatives: submission.representatives,
     extraDocuments: submission.extraDocuments,
   });
-  await persistSubmittedIdentitySetsTx(tx, {
+  const { supersededIdentityCount } = await persistSubmittedIdentitySetsTx(tx, {
     sourceScope: { tenantId: submission.invite.tenantId, clientId: submission.invite.clientId },
     checkId: review.checkId,
+    clientName: clientChange.after.name,
     owners: submission.owners,
     representatives: submission.representatives,
     people,
@@ -754,7 +853,7 @@ export async function runOnboardingSubmissionTransactionTx(
     checkId: review.checkId,
     clientName: clientChange.after.name,
     documents: submission.extraDocuments,
-    existingDocumentById: people.existingDocumentById,
+    existingDocuments: people.existingDocuments,
   });
 
   // Phase 5: finalize the invite relation and append immutable audit records.
@@ -762,7 +861,14 @@ export async function runOnboardingSubmissionTransactionTx(
     inviteId: submission.invite.id,
     checkId: review.checkId,
   });
-  await recordSubmissionAuditTx(tx, { submission, claim, review, clientChange, people });
+  await recordSubmissionAuditTx(tx, {
+    submission,
+    claim,
+    review,
+    clientChange,
+    people,
+    supersededIdentityCount,
+  });
 
   // Phase 6: best-effort staff notification behind a savepoint, so that its
   // failure cannot abort the submission.

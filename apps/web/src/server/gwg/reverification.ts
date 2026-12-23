@@ -3,6 +3,10 @@ import type { TxClient } from '@taxtronik/db';
 import { resolveNotificationsTx } from '@taxtronik/db/notification';
 import { lockGwgCheckLifecycleTx } from '@taxtronik/gwg/check-lifecycle';
 import { Prisma } from '@prisma/client';
+import {
+  CONFIRMED_IDENTITY_DOCUMENT,
+  invalidateClientIdentityDocumentsTx,
+} from './invalidated-identity-sets';
 import { gwgRepresentativeNames } from './representatives';
 
 // K-01: Der transaktionsgebundene Lifecycle-Lock liegt in @taxtronik/gwg
@@ -127,6 +131,10 @@ export interface CopyGwgSnapshotResult {
  * Kopiert ausschliesslich die Identifizierungsgrundlage eines unveraenderten
  * Terminal-Snapshots in einen frischen Check. Risiko, Pruefstatus,
  * Bestaetigungen und Subject-Zuordnungen werden absichtlich nie uebernommen.
+ *
+ * Vertretungen gibt es nur bei Rechtstraegern (`app.protect_verified_gwg_representative`).
+ * Ist der Mandant jetzt eine natuerliche Person, bleiben sie im bisherigen Check
+ * (GWG-REPRESENTATIVE-AUTHORITY-001).
  */
 export async function copyGwgSnapshotTx(
   tx: TxClient,
@@ -142,6 +150,11 @@ export async function copyGwgSnapshotTx(
     return { copiedOwnerCount: 0, copiedDocumentCount: 0, copiedLinkedDocumentCount: 0 };
   }
 
+  const { kind } = await tx.client.findUniqueOrThrow({
+    where: { id: input.clientId },
+    select: { kind: true },
+  });
+  const representatives = kind === 'NATPERS' ? [] : source.representatives;
   const copiedOwnerIds = new Map(source.beneficialOwners.map((owner) => [owner.id, randomUUID()]));
   const copiedDocumentSetIds = new Map<string, string>();
   const documentsToCopy = source.idDocuments
@@ -192,7 +205,7 @@ export async function copyGwgSnapshotTx(
       registerNumber: source.registerNumber,
       registerAuthority: source.registerAuthority,
       noRegisterEntry: source.noRegisterEntry,
-      representativeNames: gwgRepresentativeNames(source.representatives),
+      representativeNames: gwgRepresentativeNames(representatives),
       ownershipStructureNotes: source.ownershipStructureNotes,
     },
   });
@@ -213,9 +226,9 @@ export async function copyGwgSnapshotTx(
       })),
     });
   }
-  if (source.representatives.length > 0) {
+  if (representatives.length > 0) {
     await tx.gwgRepresentative.createMany({
-      data: source.representatives.map((representative) => ({
+      data: representatives.map((representative) => ({
         gwgCheckId: input.targetCheckId,
         fullName: representative.fullName,
         birthDate: representative.birthDate,
@@ -352,18 +365,20 @@ export async function requireGwgReverificationTx(
   // VERIFIED-Snapshot ist genau die Grundlage, die durch die
   // Stammdatenänderung ersetzt wird. Bei Wiederverwendung eines offenen
   // Checks bleiben dessen unveränderlicher Startanlass und seine Linie intakt.
+  // Eine vernichtete Prüfung behält ihren Status und ist unveränderlich: Auch ein
+  // vernichteter Entwurf ist nur noch Vorgänger (GWG-RETENTION-DESTRUCTION-001).
   const terminalPredecessor = await tx.gwgCheck.findFirst({
     where: {
       tenantId: input.tenantId,
       clientId: input.clientId,
-      status: { in: ['VERIFIED', 'REJECTED', 'EXPIRED'] },
+      OR: [{ status: { in: ['VERIFIED', 'REJECTED', 'EXPIRED'] } }, { destroyedAt: { not: null } }],
     },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     include: GWG_SNAPSHOT_COPY_INCLUDE,
   });
 
   const invalidated = await tx.gwgCheck.updateMany({
-    where: { clientId: input.clientId, status: 'VERIFIED' },
+    where: { clientId: input.clientId, status: 'VERIFIED', destroyedAt: null },
     data: { status: 'EXPIRED' },
   });
 
@@ -373,27 +388,42 @@ export async function requireGwgReverificationTx(
   });
 
   const existing = await tx.gwgCheck.findFirst({
-    where: { clientId: input.clientId, status: { in: ['DRAFT', 'IN_REVIEW'] } },
+    where: {
+      clientId: input.clientId,
+      status: { in: ['DRAFT', 'IN_REVIEW'] },
+      destroyedAt: null,
+    },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     select: { id: true, status: true },
   });
-  const invalidatedIdentityDocuments = existing
-    ? await tx.gwgIdDocument.updateMany({
-        where: {
-          gwgCheckId: existing.id,
-          type: { in: ['PERSONALAUSWEIS', 'REISEPASS'] },
-          supersededAt: null,
-        },
-        data: {
-          naturalClientSubjectId: null,
-          beneficialOwnerSubjectId: null,
-          representativeSubjectId: null,
-          identityAssignmentConfirmedAt: null,
-          identityAssignmentConfirmedBy: null,
-          verifiedAt: null,
-        },
-      })
-    : { count: 0 };
+  let invalidatedIdentityDocuments = 0;
+  if (existing) {
+    const activeIdentityDocuments: Prisma.GwgIdDocumentWhereInput = {
+      gwgCheckId: existing.id,
+      type: { in: ['PERSONALAUSWEIS', 'REISEPASS'] },
+      supersededAt: null,
+    };
+    // Das Protokoll nennt nur Dateien, die eine Bestätigung verlieren.
+    invalidatedIdentityDocuments = await tx.gwgIdDocument.count({
+      where: { AND: [activeIdentityDocuments, CONFIRMED_IDENTITY_DOCUMENT] },
+    });
+    await tx.gwgIdDocument.updateMany({
+      where: activeIdentityDocuments,
+      data: {
+        naturalClientSubjectId: null,
+        beneficialOwnerSubjectId: null,
+        representativeSubjectId: null,
+        identityAssignmentConfirmedAt: null,
+        identityAssignmentConfirmedBy: null,
+        verifiedAt: null,
+      },
+    });
+    const { name } = await tx.client.findUniqueOrThrow({
+      where: { id: input.clientId },
+      select: { name: true },
+    });
+    await invalidateClientIdentityDocumentsTx(tx, existing.id, name);
+  }
   let review: { id: string };
   if (existing) {
     review = await tx.gwgCheck.update({
@@ -434,7 +464,7 @@ export async function requireGwgReverificationTx(
 
   return {
     invalidatedChecks: invalidated.count,
-    invalidatedIdentityDocuments: invalidatedIdentityDocuments.count,
+    invalidatedIdentityDocuments,
     reviewCheckId: review.id,
     // Der DB-Trigger kann bereits beim Statuswechsel deaktiviert haben; dann
     // trifft das explizite updateMany keine Zeile mehr.
@@ -467,6 +497,8 @@ export async function startFreshGwgReviewTx(
       tenantId: input.tenantId,
       clientId: input.clientId,
       status: { in: ['DRAFT', 'IN_REVIEW', 'VERIFIED'] },
+      // Vernichtete Prüfungen sind unveränderlich und behalten ihren Status.
+      destroyedAt: null,
       id: { not: review.id },
     },
     data: { status: 'EXPIRED' },

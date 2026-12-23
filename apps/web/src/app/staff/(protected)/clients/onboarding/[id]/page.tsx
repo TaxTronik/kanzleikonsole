@@ -6,6 +6,7 @@
 // Editoren haben — der Wizard tracked nur den Fortschritt.
 // =============================================================================
 
+import type { Client, GwgCheck } from '@prisma/client';
 import { redirect, notFound } from 'next/navigation';
 import { randomUUID } from 'node:crypto';
 import Link from 'next/link';
@@ -24,15 +25,20 @@ import { withTenantContext, type TxClient } from '@taxtronik/db';
 import { readModules } from '@/server/settings/modules';
 import { contactRevision } from '@/server/clients/contacts';
 import { isGwgProfessionallyReviewed } from '@/server/gwg/professional-review';
+import {
+  gwgInviteBlocker,
+  isDestroyedGwgInvite,
+  isRunningMandate,
+  type GwgInviteBlocker,
+} from '@/server/gwg-onboarding/invite-availability';
+import type { InviteIdentitySource } from '@/server/gwg-onboarding/invite-identity';
 import { loadInviteUploadedDocumentsTx } from '@/server/gwg-onboarding/invite-uploads';
 import { Stepper } from '../stepper';
 import { stepsForTenant, type StepKey } from '../steps';
 import {
   onboardingAddContactAction,
-  onboardingSendGwgAction,
   onboardingSkipAction,
   onboardingCompleteAction,
-  onboardingCaptureGwgInOfficeAction,
 } from './actions';
 import {
   GwgSubmissionSummary,
@@ -42,8 +48,16 @@ import { QuickRequestDialog } from '@/components/quick-request-dialog';
 import { createQuickRequestAction } from '@/app/staff/(protected)/clients/[id]/requests/actions';
 import { ActionForm } from '@/components/action-form';
 import { LoginLinkNotice } from '@/components/contact-invite-feedback';
+import {
+  domainLabel,
+  effectiveGwgInviteStatus,
+  GWG_INVITE_STATUS_LABELS,
+} from '@/lib/domain-labels';
 import { loginLinkDeliveryOf } from '@/lib/login-link-delivery';
 import { OnboardingContactForm } from './contact-form';
+import { GwgInviteForm, GwgOfficeCaptureForm } from './gwg-step-forms';
+import { GwgConflictNotice } from '../../[id]/gwg/conflict-notice';
+import { FormRevision } from '@/components/form-revision';
 import { readRequestCreationOptionsTx } from '@/server/request-creation-options';
 import { loadMailDeliveryTx } from '@/server/mail/delivery-status';
 import { MailDeliveryStatusList } from '@/components/mail-delivery-status';
@@ -68,11 +82,6 @@ const CONTACT_FIELD_IDS: Record<string, string> = {
   phone: 'phone',
   role: 'role',
 };
-const GWG_INVITE_FIELD_IDS: Record<string, string> = {
-  inviteName: 'inviteName',
-  inviteEmail: 'inviteEmail',
-};
-
 /** F-08: Zustellstatus der Einladungsmail statt pauschal „versendet". */
 async function loadInviteMailTx(
   tx: TxClient,
@@ -123,10 +132,12 @@ export default async function OnboardingStepPage({
           countryIso: true,
           allowActive: true,
           onboardingCompletedAt: true,
+          mandateEndedAt: true,
+          anonymizedAt: true,
         },
       });
       if (!client) return null;
-      const [contactCount, gwgInvite, gwgCheck, poaCount, requestCount, requestCreationOptions] =
+      const [contactCount, latestInvite, gwgCheck, poaCount, requestCount, requestCreationOptions] =
         await Promise.all([
           tx.clientContact.count({ where: { clientId: id, active: true } }),
           tx.gwgOnboardingInvite.findFirst({
@@ -141,6 +152,7 @@ export default async function OnboardingStepPage({
               createdAt: true,
               expiresAt: true,
               submittedAt: true,
+              gwgCheck: { select: { destroyedAt: true } },
             },
           }),
           tx.gwgCheck.findFirst({
@@ -148,7 +160,12 @@ export default async function OnboardingStepPage({
             orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
             include: {
               beneficialOwners: { orderBy: { createdAt: 'asc' } },
-              idDocuments: { orderBy: { createdAt: 'asc' }, include: { document: true } },
+              representatives: { select: { id: true, linkedBeneficialOwnerId: true } },
+              idDocuments: {
+                where: { supersededAt: null },
+                orderBy: { createdAt: 'asc' },
+                include: { document: true },
+              },
             },
           }),
           tx.powerOfAttorney.count({ where: { clientId: id } }),
@@ -165,6 +182,7 @@ export default async function OnboardingStepPage({
                 formTemplatesLimited: false,
               }),
         ]);
+      const gwgInvite = latestInvite && !isDestroyedGwgInvite(latestInvite) ? latestInvite : null;
       // D-08: Uploads der Einladung über document.gwg_onboarding_invite_id.
       const uploadedDocuments = gwgInvite
         ? await loadInviteUploadedDocumentsTx(tx, { clientId: id, inviteId: gwgInvite.id })
@@ -178,6 +196,7 @@ export default async function OnboardingStepPage({
       return {
         client,
         contactCount,
+        latestInviteId: latestInvite?.id ?? '',
         gwgInvite,
         gwgInviteMail,
         gwgCheck,
@@ -194,15 +213,17 @@ export default async function OnboardingStepPage({
   const {
     client,
     contactCount,
+    latestInviteId,
     gwgInvite,
     gwgInviteMail,
-    gwgCheck,
     poaCount,
     requestCount,
     requestCreationOptions,
     firstContact,
     uploadedDocuments,
   } = data;
+  // Eine vernichtete Prüfung ist weder Einreichung noch Freigabe (GWG-RETENTION-DESTRUCTION-001).
+  const gwgCheck = data.gwgCheck?.destroyedAt ? null : data.gwgCheck;
   const gwgSummary: GwgSubmissionSummaryData = {
     client: {
       name: client.name,
@@ -265,7 +286,6 @@ export default async function OnboardingStepPage({
   const hasGwgSubmission = Boolean(
     gwgInvite?.submittedAt || gwgCheck || gwgSummary.uploadedDocuments.length > 0,
   );
-  const hasVerifiedGwgStatus = gwgCheck?.status === 'VERIFIED';
   const gwgProfessionallyReviewed = isGwgProfessionallyReviewed(gwgCheck);
   const doneKeys = new Set<StepKey>();
   doneKeys.add('master_data'); // sind wir hier, ist der Mandant da
@@ -315,15 +335,21 @@ export default async function OnboardingStepPage({
       {activeStep === 'gwg' && (
         <div className="space-y-4">
           {loginLink && <LoginLinkNotice delivery={loginLink} />}
-          <GwgStep
-            clientId={client.id}
-            defaultName={firstContact?.fullName ?? ''}
-            defaultEmail={firstContact?.email ?? ''}
-            existingInvite={gwgInvite}
-            hasSubmission={hasGwgSubmission}
-            professionallyReviewed={gwgProfessionallyReviewed}
-            hasVerifiedStatus={hasVerifiedGwgStatus}
-          />
+          {/* Ein neues Objekt je Serverantwort kennzeichnet den Seitenstand. */}
+          <GwgConflictNotice page={{ latestInviteId }}>
+            <GwgStep
+              clientId={client.id}
+              defaultName={firstContact?.fullName ?? ''}
+              defaultEmail={firstContact?.email ?? ''}
+              latestInviteId={latestInviteId}
+              existingInvite={gwgInvite}
+              hasSubmission={hasGwgSubmission}
+              professionallyReviewed={gwgProfessionallyReviewed}
+              inviteBlocked={
+                gwgProfessionallyReviewed ? null : blockedInviteNotice(client, data.gwgCheck)
+              }
+            />
+          </GwgConflictNotice>
           {(gwgInvite || gwgCheck || gwgSummary.uploadedDocuments.length > 0) && (
             <GwgSubmissionSummary data={gwgSummary} title="Aktueller Stand der GwG-Einreichung" />
           )}
@@ -397,10 +423,10 @@ function ContactStep({
       >
         <input type="hidden" name="clientId" value={clientId} />
         <input type="hidden" name="prefilledContactId" value={contact?.id ?? ''} />
-        <input
-          type="hidden"
+        <FormRevision
           name="prefilledRevision"
-          value={contact ? contactRevision(contact) : ''}
+          revision={contact ? contactRevision(contact) : ''}
+          result={null}
         />
         <div className="grid grid-cols-2 gap-3">
           <div>
@@ -494,22 +520,87 @@ function ContactStep({
   );
 }
 
+interface BlockedInviteNotice {
+  text: string;
+  /** Beschriftung des Wegs zur GwG-Prüfung. */
+  link: string;
+}
+
+const NEW_CYCLE = 'Neuen Prüfzyklus starten';
+const BLOCKED_INVITE: Record<
+  Exclude<GwgInviteBlocker, 'CLOSED'> | 'REJECTED' | 'EXPIRED' | 'UNREVIEWED',
+  BlockedInviteNotice
+> = {
+  MANDATE_ENDED: {
+    text: 'Das Mandat ist beendet. Einladungen setzen ein laufendes Mandat voraus.',
+    link: 'GwG-Prüfung öffnen',
+  },
+  DESTROYED: {
+    text: 'Die letzte GwG-Prüfung wurde vernichtet. Eine Einladung ist erst mit einer neuen Prüfung möglich. Beginnen Sie sie in der GwG-Prüfung oder erfassen Sie die Angaben selbst.',
+    link: 'Neue Prüfung beginnen',
+  },
+  IN_REVIEW: {
+    text: 'Die GwG-Prüfung ist zur Freigabe eingereicht. Eine Einladung ist erst wieder möglich, wenn eine Änderung sie in den Entwurf zurücksetzt.',
+    link: 'Einreichung prüfen',
+  },
+  AMBIGUOUS_IDENTITY: {
+    text: 'Für mindestens eine Person sind mehrere aktuelle Ausweise hinterlegt. Ordnen Sie in der GwG-Prüfung nicht zugeordnete Ausweise ihrer Person zu und legen Sie je Person einen Ausweis als aktuell fest; danach ist eine Einladung möglich.',
+    link: 'GwG-Prüfung öffnen',
+  },
+  TOO_MANY_IDENTITY_FILES: {
+    text: 'Mindestens ein aktueller Ausweis hat mehr als zwei Dateien. Entfernen Sie in der GwG-Prüfung die Zuordnung der überzähligen Datei; danach ist eine Einladung möglich.',
+    link: 'GwG-Prüfung öffnen',
+  },
+  REJECTED: {
+    text: 'Die letzte GwG-Prüfung wurde abgelehnt. Eine Einladung ist erst mit einem neuen Prüfzyklus möglich.',
+    link: NEW_CYCLE,
+  },
+  EXPIRED: {
+    text: 'Die letzte GwG-Prüfung ist abgelaufen. Eine Einladung ist erst mit einem neuen Prüfzyklus möglich.',
+    link: NEW_CYCLE,
+  },
+  UNREVIEWED: {
+    text: 'Der historische VERIFIED-Status enthält keinen vollständigen, dokumentierten Berufsträger-Review. Bitte öffnen Sie das GwG-Modul und starten Sie einen neuen Prüfzyklus; erst dessen Freigabe erfüllt den Pflichtschritt.',
+    link: NEW_CYCLE,
+  },
+};
+
+/** Warum der GwG-Schritt keine Einladung anbietet und wie es stattdessen weitergeht. */
+function blockedInviteNotice(
+  client: Pick<Client, 'id' | 'kind' | 'name' | 'mandateEndedAt' | 'anonymizedAt'>,
+  check: (GwgCheck & InviteIdentitySource) | null,
+): BlockedInviteNotice | null {
+  const blocker = gwgInviteBlocker(isRunningMandate(client), client, check);
+  if (blocker !== 'CLOSED') return blocker && BLOCKED_INVITE[blocker];
+  if (check?.status === 'REJECTED') return BLOCKED_INVITE.REJECTED;
+  const expired =
+    check?.status !== 'VERIFIED' || (check.validUntil && check.validUntil < new Date());
+  return expired ? BLOCKED_INVITE.EXPIRED : BLOCKED_INVITE.UNREVIEWED;
+}
+
 function GwgStep({
   clientId,
   defaultName,
   defaultEmail,
+  latestInviteId,
   existingInvite,
   hasSubmission,
   professionallyReviewed,
-  hasVerifiedStatus,
+  inviteBlocked,
 }: {
   clientId: string;
   defaultName: string;
   defaultEmail: string;
-  existingInvite: { id: string; inviteEmail: string; inviteName: string; status: string } | null;
+  /** Zuletzt ausgestellte Einladung, auch wenn sie mit ihrer Prüfung vernichtet ist. */
+  latestInviteId: string;
+  existingInvite: {
+    inviteEmail: string;
+    status: string;
+    expiresAt: Date;
+  } | null;
   hasSubmission: boolean;
   professionallyReviewed: boolean;
-  hasVerifiedStatus: boolean;
+  inviteBlocked: BlockedInviteNotice | null;
 }) {
   const sendFormId = `gwg-send-${clientId}`;
   return (
@@ -522,106 +613,51 @@ function GwgStep({
         Der Mandant erhält per Mail einen Link zum Self-Service-GwG-Formular. Erst nach
         verifizierter Identitätsprüfung wird der Mandant intern auf <em>aktiv</em> geschaltet.
       </p>
-      {!professionallyReviewed && (
-        <ActionForm
-          action={onboardingCaptureGwgInOfficeAction}
-          errorDisplay="inline"
-          className="mb-4 rounded-md border border-default p-4"
-        >
-          <input type="hidden" name="clientId" value={clientId} />
-          <p className="mb-2 text-sm font-medium text-primary">Alternativ: selbst erfassen</p>
-          <p className="mb-3 text-xs text-muted">
-            Zum Beispiel bei einem persönlichen Termin mit gescanntem Ausweis. Offene
-            Einladungslinks werden widerrufen; vorhandene Entwürfe, Einreichungen und Dateien
-            bleiben erhalten. Identifizierung, Risiko- und Berufsträgerprüfung sowie der
-            Ansprechpartner bleiben erforderlich.
-          </p>
-          <button type="submit" className="btn-secondary text-sm">
-            Selbst erfassen
-          </button>
-        </ActionForm>
-      )}
+      {!professionallyReviewed && <GwgOfficeCaptureForm clientId={clientId} />}
 
       {existingInvite && (
         <div className="mb-4 p-3 rounded-md bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 text-xs text-emerald-800 dark:text-emerald-200">
           GwG-Einladung bereits an {existingInvite.inviteEmail} verschickt (Status:{' '}
-          {existingInvite.status}).
+          {domainLabel(
+            GWG_INVITE_STATUS_LABELS,
+            effectiveGwgInviteStatus(existingInvite.status, existingInvite.expiresAt),
+          )}
+          ).
         </div>
       )}
 
-      {hasVerifiedStatus && !professionallyReviewed && (
+      {inviteBlocked && (
         <div className="mb-4 rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-200">
-          Der historische VERIFIED-Status enthält keinen vollständigen, dokumentierten
-          Berufsträger-Review. Bitte öffnen Sie das GwG-Modul und starten Sie einen neuen
-          Prüfzyklus; erst dessen Freigabe erfüllt den Pflichtschritt.
+          {inviteBlocked.text}
         </div>
       )}
 
-      {!professionallyReviewed && !hasVerifiedStatus && (
-        <ActionForm
+      {!professionallyReviewed && !inviteBlocked && (
+        <GwgInviteForm
           id={sendFormId}
-          action={onboardingSendGwgAction}
-          fieldIds={GWG_INVITE_FIELD_IDS}
-          className="space-y-4"
-        >
-          <input type="hidden" name="clientId" value={clientId} />
-          <input type="hidden" name="expectedLatestInviteId" value={existingInvite?.id ?? ''} />
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="label" htmlFor="inviteName">
-                Name des Mandanten <span className="text-red-600">*</span>
-              </label>
-              <input
-                id="inviteName"
-                name="inviteName"
-                type="text"
-                required
-                maxLength={200}
-                defaultValue={defaultName}
-                className="input"
-              />
-            </div>
-            <div>
-              <label className="label" htmlFor="inviteEmail">
-                E-Mail <span className="text-red-600">*</span>
-              </label>
-              <input
-                id="inviteEmail"
-                name="inviteEmail"
-                type="email"
-                required
-                maxLength={255}
-                defaultValue={defaultEmail}
-                className="input"
-              />
-            </div>
-          </div>
-        </ActionForm>
+          clientId={clientId}
+          latestInviteId={latestInviteId}
+          defaultName={defaultName}
+          defaultEmail={defaultEmail}
+        />
       )}
       <div className="flex justify-end gap-2 pt-3 mt-4 border-t border-subtle">
         {professionallyReviewed ? (
           <SkipButton clientId={clientId} next="poa" label="Weiter" />
-        ) : hasVerifiedStatus ? (
-          <Link
-            href={`/staff/clients/${clientId}/gwg?from=onboarding`}
-            className="btn-primary text-sm"
-          >
-            Neuen Prüfzyklus starten
-          </Link>
-        ) : hasSubmission ? (
+        ) : inviteBlocked || hasSubmission ? (
           <>
             <SkipButton clientId={clientId} next="poa" label="Später weiter" />
             <Link
               href={`/staff/clients/${clientId}/gwg?from=onboarding`}
               className="btn-primary text-sm"
             >
-              Einreichung prüfen
+              {inviteBlocked?.link ?? 'Einreichung prüfen'}
             </Link>
           </>
         ) : existingInvite ? (
           <SkipButton clientId={clientId} next="poa" label="Weiter" />
         ) : null}
-        {!professionallyReviewed && !hasVerifiedStatus && (
+        {!professionallyReviewed && !inviteBlocked && (
           <button
             type="submit"
             form={sendFormId}

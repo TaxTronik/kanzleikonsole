@@ -73,7 +73,10 @@ run_backup() {
     export PG_DUMP_PATH="$ROOT/infra/scripts/pg_dump-via-container.sh"
     info "pg_dump fehlt auf dem Host -> nutze pg_dump aus dem Postgres-Container (PG_DUMP_PATH)."
   fi
-  ensure_s3_ready_for_backup || return $?
+  # Der Dump entsteht zuerst lokal. Ein gestoerter Object Store verhindert ihn
+  # nicht; der Runner endet dann mit dem gescheiterten Upload als Fehler.
+  ( ensure_s3_ready_for_backup ) || \
+    warn "Object Store nicht bereit (Meldung oben). Der Dump entsteht lokal unter $backup_dir; ohne Upload endet die Sicherung mit Fehler."
   ( cd "$ROOT" && BACKUP_LOCAL_DIR="$backup_dir" pnpm --filter @taxtronik/web backup:run )
 }
 
@@ -137,10 +140,11 @@ publish_tcms_dump() (
       rm -f -- "$dest/$name.sha256"
     fi
     rm -f -- "$stage/$name" "$stage/$name.sha256"
-    rmdir -- "$stage"
+    # Nach einem Signal laeuft das Aufraeumen auch noch als EXIT-Trap.
+    [[ ! -d "$stage" ]] || rmdir -- "$stage"
   }
   trap cleanup_tcms_dump EXIT
-  trap 'exit 1' HUP INT TERM
+  trap 'cleanup_tcms_dump; exit 1' HUP INT TERM
   if ! docker exec "$TCMS_DB_CONTAINER" pg_dump -U tcms -d tcms --format=custom --compress=6 >"$stage/$name"; then
     warn "pg_dump der TCMS-Datenbank fehlgeschlagen (Meldung oben); Datenbank und Ablage $dest pruefen."
     return 1
@@ -207,11 +211,15 @@ tcms_backup_nachladen() {
 }
 
 # Gibt es noch keine TCMS-Daten (Volume fehlt), gibt es nichts zu sichern.
+# Compose nutzt auch ein von Hand angelegtes oder zurueckgespieltes Volume, dem
+# seine Labels fehlen; dann zaehlt der Name.
 tcms_database_volume_exists() {
   local volumes
   volumes="$(docker volume ls -q --filter 'label=com.docker.compose.volume=tcms-db-data')" ||
     die "TCMS-Datenvolumes konnten nicht abgefragt werden."
-  [[ -n "$volumes" ]]
+  [[ -z "$volumes" ]] || return 0
+  volumes="$(docker volume ls -q)" || die "TCMS-Datenvolumes konnten nicht abgefragt werden."
+  grep -qxF -- "$(_compose_project_name)_tcms-db-data" <<<"$volumes"
 }
 
 # tcms-db fuer eine Sicherung bereitstellen; startet den Container bei Bedarf
@@ -423,14 +431,9 @@ tcms_ensure_backup_schedule() {
 # Zeitpunkt (UTC-Epoche) und Datei der letzten erfolgreichen TCMS-Sicherung
 # (lokal + Bucket), atomar und 0600; keine Geheimnisse.
 tcms_backup_stamp_write() {
-  local file="$1" tmp
-  tmp="$TCMS_BACKUP_STAMP.tmp.$$"
-  if printf 'zeit=%s\ndatei=%s\n' "$(tcms_now)" "$(basename "$file")" >"$tmp" &&
-    chmod 0600 "$tmp" && mv -f -- "$tmp" "$TCMS_BACKUP_STAMP"; then
-    return 0
-  fi
-  rm -f -- "$tmp"
-  return 1
+  local inhalt
+  printf -v inhalt 'zeit=%s\ndatei=%s\n' "$(tcms_now)" "$(basename "$1")"
+  datei_ersetzen "$TCMS_BACKUP_STAMP" "$inhalt"
 }
 
 # Epoche der letzten Sicherung; rc 1 ohne bzw. mit ungueltigem Stempel.
@@ -511,7 +514,7 @@ object_store_backup_buckets() {
 
 run_backup_files() {
   require_cmd docker
-  local host_dir stamp dest bucket buckets endpoint buckets_file
+  local host_dir stamp dest bucket buckets endpoint buckets_file manifest
   buckets="$(object_store_backup_buckets)" || return 1
   prepare_backup_host_dir
   host_dir="$(resolve_backup_host_dir)"
@@ -553,12 +556,16 @@ run_backup_files() {
       }
   done <<<"$buckets"
 
-  {
+  manifest="$(
     printf 'created_utc=%s\n' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
     printf 'endpoint=%s\n' "$endpoint"
     printf 'buckets='
     paste -sd, "$buckets_file"
-  } > "$dest/manifest.txt" || return 1
+  )" || return 1
+  datei_ersetzen "$dest/manifest.txt" "$manifest"$'\n' || {
+    warn "manifest.txt des Object-Store-Exports konnte nicht geschrieben werden: $dest"
+    return 1
+  }
   info "Kanzleidateien-Export fertig: $dest"
 }
 
@@ -679,16 +686,16 @@ restart_after_full_backup() {
   return 1
 }
 
-_FULL_BACKUP_STAGING=""
-_FULL_BACKUP_SERVICES_QUIESCED=0
-
+# Raeumt nach einem Abbruch auf (notfall_traps, $1: Exit-Code). Wie weit die
+# Sicherung war, steht in den exportierten Variablen _FULL_BACKUP_STAGING und
+# _FULL_BACKUP_SERVICES_QUIESCED.
 full_backup_exit_cleanup() {
   local original_rc="${1:-1}"
   shield_exit_cleanup
-  if [[ "$_FULL_BACKUP_SERVICES_QUIESCED" == "1" ]]; then
+  if [[ "${_FULL_BACKUP_SERVICES_QUIESCED:-0}" == "1" ]]; then
     restart_after_full_backup || warn "Notfall-Wiederanlauf nach abgebrochenem Full-Backup unvollstaendig (naechste Schritte oben)."
   fi
-  if [[ -n "$_FULL_BACKUP_STAGING" && -d "$_FULL_BACKUP_STAGING" ]]; then
+  if [[ -n "${_FULL_BACKUP_STAGING:-}" && -d "$_FULL_BACKUP_STAGING" ]]; then
     remove_full_backup_staging "$_FULL_BACKUP_STAGING" || warn "Plaintext-Staging konnte nicht entfernt werden: $_FULL_BACKUP_STAGING"
   fi
   exit "$original_rc"
@@ -824,7 +831,8 @@ offsite_backup_configured() {
 }
 
 upload_full_backup_offsite() {
-  local dest="$1" endpoint="${BACKUP_OFFSITE_ENDPOINT:-}" bucket="${BACKUP_OFFSITE_BUCKET:-}" prefix receipt min_days
+  local dest="$1" endpoint="${BACKUP_OFFSITE_ENDPOINT:-}" bucket="${BACKUP_OFFSITE_BUCKET:-}" prefix min_days inhalt
+  local receipt="$1.offsite-receipt.txt"
   offsite_backup_configured || die "Offsite-Backup nicht vollstaendig konfiguriert (ENDPOINT/BUCKET/ACCESS_KEY/SECRET_KEY)."
   [[ "$endpoint" == https://* ]] || die "BACKUP_OFFSITE_ENDPOINT muss HTTPS verwenden."
   [[ "$endpoint" != "${S3_ENDPOINT:-}" && "$endpoint" != *"seaweedfs"* ]] || \
@@ -834,56 +842,59 @@ upload_full_backup_offsite() {
   prefix="${BACKUP_OFFSITE_PREFIX:-taxtronik/full}/$(basename "$dest")"
   info "Signiertes Full-Backup in immutable Offsite-Bucket hochladen: s3://$bucket/$prefix"
 
-  BACKUP_OFFSITE_ENDPOINT="$endpoint" \
-  BACKUP_OFFSITE_BUCKET="$bucket" \
-  BACKUP_OFFSITE_PREFIX="$prefix" \
-  BACKUP_OFFSITE_MIN_RETENTION_DAYS="$min_days" \
-  BACKUP_OFFSITE_ACCESS_KEY="$BACKUP_OFFSITE_ACCESS_KEY" \
-  BACKUP_OFFSITE_SECRET_KEY="$BACKUP_OFFSITE_SECRET_KEY" \
-  BACKUP_OFFSITE_REGION="${BACKUP_OFFSITE_REGION:-eu-central-1}" \
-  docker run --rm \
-    -e BACKUP_OFFSITE_ENDPOINT \
-    -e BACKUP_OFFSITE_BUCKET \
-    -e BACKUP_OFFSITE_PREFIX \
-    -e BACKUP_OFFSITE_MIN_RETENTION_DAYS \
-    -e BACKUP_OFFSITE_ACCESS_KEY \
-    -e BACKUP_OFFSITE_SECRET_KEY \
-    -e BACKUP_OFFSITE_REGION \
-    -v "$dest:/backup:ro" \
-    --entrypoint /bin/sh \
-    "${TAXTRONIK_AWS_CLI_IMAGE:-$AWS_CLI_IMAGE_DEFAULT}" -ec '
-      export AWS_ACCESS_KEY_ID="$BACKUP_OFFSITE_ACCESS_KEY"
-      export AWS_SECRET_ACCESS_KEY="$BACKUP_OFFSITE_SECRET_KEY"
-      export AWS_DEFAULT_REGION="$BACKUP_OFFSITE_REGION"
-      aws_offsite() { aws --endpoint-url "$BACKUP_OFFSITE_ENDPOINT" "$@"; }
-      MODE="$(aws_offsite s3api get-object-lock-configuration --bucket "$BACKUP_OFFSITE_BUCKET" --query ObjectLockConfiguration.Rule.DefaultRetention.Mode --output text)"
-      DAYS="$(aws_offsite s3api get-object-lock-configuration --bucket "$BACKUP_OFFSITE_BUCKET" --query ObjectLockConfiguration.Rule.DefaultRetention.Days --output text)"
-      YEARS="$(aws_offsite s3api get-object-lock-configuration --bucket "$BACKUP_OFFSITE_BUCKET" --query ObjectLockConfiguration.Rule.DefaultRetention.Years --output text)"
-      VERSIONING="$(aws_offsite s3api get-bucket-versioning --bucket "$BACKUP_OFFSITE_BUCKET" --query Status --output text)"
-      test "$VERSIONING" = Enabled
-      test "$MODE" = COMPLIANCE
-      EFFECTIVE_DAYS=0
-      case "$DAYS" in None|"") : ;; *) EFFECTIVE_DAYS="$DAYS" ;; esac
-      case "$YEARS" in None|"") : ;; *) EFFECTIVE_DAYS=$((YEARS * 365)) ;; esac
-      test "$EFFECTIVE_DAYS" -ge "$BACKUP_OFFSITE_MIN_RETENTION_DAYS"
+  # Erst auffangen: Ein Receipt aus einem frueheren Upload nennt die VersionIds
+  # fuer die Wiederherstellung und bleibt, wenn eine Wiederholung scheitert.
+  inhalt="$(
+    BACKUP_OFFSITE_ENDPOINT="$endpoint" \
+    BACKUP_OFFSITE_BUCKET="$bucket" \
+    BACKUP_OFFSITE_PREFIX="$prefix" \
+    BACKUP_OFFSITE_MIN_RETENTION_DAYS="$min_days" \
+    BACKUP_OFFSITE_ACCESS_KEY="$BACKUP_OFFSITE_ACCESS_KEY" \
+    BACKUP_OFFSITE_SECRET_KEY="$BACKUP_OFFSITE_SECRET_KEY" \
+    BACKUP_OFFSITE_REGION="${BACKUP_OFFSITE_REGION:-eu-central-1}" \
+    docker run --rm \
+      -e BACKUP_OFFSITE_ENDPOINT \
+      -e BACKUP_OFFSITE_BUCKET \
+      -e BACKUP_OFFSITE_PREFIX \
+      -e BACKUP_OFFSITE_MIN_RETENTION_DAYS \
+      -e BACKUP_OFFSITE_ACCESS_KEY \
+      -e BACKUP_OFFSITE_SECRET_KEY \
+      -e BACKUP_OFFSITE_REGION \
+      -v "$dest:/backup:ro" \
+      --entrypoint /bin/sh \
+      "${TAXTRONIK_AWS_CLI_IMAGE:-$AWS_CLI_IMAGE_DEFAULT}" -ec '
+        export AWS_ACCESS_KEY_ID="$BACKUP_OFFSITE_ACCESS_KEY"
+        export AWS_SECRET_ACCESS_KEY="$BACKUP_OFFSITE_SECRET_KEY"
+        export AWS_DEFAULT_REGION="$BACKUP_OFFSITE_REGION"
+        aws_offsite() { aws --endpoint-url "$BACKUP_OFFSITE_ENDPOINT" "$@"; }
+        MODE="$(aws_offsite s3api get-object-lock-configuration --bucket "$BACKUP_OFFSITE_BUCKET" --query ObjectLockConfiguration.Rule.DefaultRetention.Mode --output text)"
+        DAYS="$(aws_offsite s3api get-object-lock-configuration --bucket "$BACKUP_OFFSITE_BUCKET" --query ObjectLockConfiguration.Rule.DefaultRetention.Days --output text)"
+        YEARS="$(aws_offsite s3api get-object-lock-configuration --bucket "$BACKUP_OFFSITE_BUCKET" --query ObjectLockConfiguration.Rule.DefaultRetention.Years --output text)"
+        VERSIONING="$(aws_offsite s3api get-bucket-versioning --bucket "$BACKUP_OFFSITE_BUCKET" --query Status --output text)"
+        test "$VERSIONING" = Enabled
+        test "$MODE" = COMPLIANCE
+        EFFECTIVE_DAYS=0
+        case "$DAYS" in None|"") : ;; *) EFFECTIVE_DAYS="$DAYS" ;; esac
+        case "$YEARS" in None|"") : ;; *) EFFECTIVE_DAYS=$((YEARS * 365)) ;; esac
+        test "$EFFECTIVE_DAYS" -ge "$BACKUP_OFFSITE_MIN_RETENTION_DAYS"
 
-      for FILE in full-backup.tar.age manifest.json manifest.json.sig; do
-        test -f "/backup/$FILE"
-        aws_offsite s3 cp "/backup/$FILE" "s3://$BACKUP_OFFSITE_BUCKET/$BACKUP_OFFSITE_PREFIX/$FILE" --only-show-errors
-        HEAD="$(aws_offsite s3api head-object --bucket "$BACKUP_OFFSITE_BUCKET" \
-          --key "$BACKUP_OFFSITE_PREFIX/$FILE" \
-          --query "[ContentLength,ObjectLockMode,ObjectLockRetainUntilDate,VersionId,ETag]" --output text)"
-        set -- $HEAD
-        test "$1" = "$(wc -c < "/backup/$FILE" | tr -d " ")"
-        test "$2" = COMPLIANCE
-        test "$3" != None && test -n "$3"
-        test "$4" != None && test -n "$4"
-        printf "%s\t%s\t%s\t%s\t%s\n" "$FILE" "$1" "$3" "$4" "$5"
-      done
-    ' > "${dest}.offsite-receipt.txt"
-  chmod 0600 "${dest}.offsite-receipt.txt" 2>/dev/null || true
-  receipt="${dest}.offsite-receipt.txt"
-  [[ "$(wc -l < "$receipt")" -eq 3 ]] || die "Offsite-Receipt unvollstaendig."
+        for FILE in full-backup.tar.age manifest.json manifest.json.sig; do
+          test -f "/backup/$FILE"
+          aws_offsite s3 cp "/backup/$FILE" "s3://$BACKUP_OFFSITE_BUCKET/$BACKUP_OFFSITE_PREFIX/$FILE" --only-show-errors
+          HEAD="$(aws_offsite s3api head-object --bucket "$BACKUP_OFFSITE_BUCKET" \
+            --key "$BACKUP_OFFSITE_PREFIX/$FILE" \
+            --query "[ContentLength,ObjectLockMode,ObjectLockRetainUntilDate,VersionId,ETag]" --output text)"
+          set -- $HEAD
+          test "$1" = "$(wc -c < "/backup/$FILE" | tr -d " ")"
+          test "$2" = COMPLIANCE
+          test "$3" != None && test -n "$3"
+          test "$4" != None && test -n "$4"
+          printf "%s\t%s\t%s\t%s\t%s\n" "$FILE" "$1" "$3" "$4" "$5"
+        done
+      '
+  )" || die "Offsite-Upload fehlgeschlagen (Meldung oben). Ein Receipt aus einem frueheren Upload bleibt unveraendert."
+  [[ "$inhalt" =~ ^[^$'\n']+$'\n'[^$'\n']+$'\n'[^$'\n']+$ ]] || die "Offsite-Receipt unvollstaendig."
+  datei_ersetzen "$receipt" "$inhalt"$'\n' || die "Alle 3 Artefakte sind hochgeladen, aber der Receipt $receipt ist nicht schreibbar. Den Upload nach der Korrektur wiederholen."
   info "Offsite-Upload fuer alle 3 Artefakte mit VersionId, Groesse und COMPLIANCE-Retention verifiziert (Receipt: $receipt)."
 }
 
@@ -907,7 +918,8 @@ s3_preflight() {
   require_env S3_ENDPOINT S3_ACCESS_KEY S3_SECRET_KEY
   require_cmd node
   # Node loest das AWS-SDK ab dem Arbeitsverzeichnis auf; der Aufruf kann aus
-  # jedem Verzeichnis kommen (cron, absoluter Pfad).
+  # jedem Verzeichnis kommen (cron, absoluter Pfad). Das SDK wartet von sich aus
+  # unbegrenzt; mit Zeitlimit gilt ein haengender Object Store als nicht erreichbar.
   ( cd "$ROOT" && node --input-type=module ) <<'NODE'
 import { ListBucketsCommand, S3Client } from '@aws-sdk/client-s3';
 
@@ -919,6 +931,7 @@ const client = new S3Client({
     secretAccessKey: process.env.S3_SECRET_KEY,
   },
   forcePathStyle: true,
+  requestHandler: { connectionTimeout: 5_000, socketTimeout: 10_000 },
 });
 
 try {
@@ -964,33 +977,43 @@ ensure_s3_ready_for_backup() {
   s3_preflight || die "S3-Preflight auch nach SeaweedFS-Neuladen fehlgeschlagen. S3_ENDPOINT/S3_ACCESS_KEY/S3_SECRET_KEY pruefen."
 }
 
+# Jede Datenbank wird fuer sich gesichert: Scheitert eine Sicherung oder ist der
+# Object Store gestoert, entstehen die uebrigen lokalen Dumps trotzdem. Der Lauf
+# endet dann mit Fehler. Subshells, weil auch ein `die` nur seinen Teil beendet.
 cmd_backup() {
+  local fehler=() infra=0
+  dienstlauf_sperren 3600
   load_env; preflight_common; assert_production_env
-  start_infra
+  start_infra_fuer_datenbank || infra=$?
   wait_postgres_healthy
-  wait_seaweedfs_healthy
+  (( infra != 0 )) || ( wait_seaweedfs_healthy ) || warn "SeaweedFS nicht bereit; die Dumps entstehen trotzdem lokal."
   sync_postgres_roles_from_env
-  run_backup
+  ( run_backup ) || fehler+=("TaxTronik-Backup fehlgeschlagen.")
   # shellcheck disable=SC2119 # ohne Ziel: Standardverzeichnis
-  backup_tcms_with_upload || die "TCMS-Backup fehlgeschlagen."
+  ( backup_tcms_with_upload ) || fehler+=("TCMS-Backup fehlgeschlagen.")
   # shellcheck disable=SC2119 # ohne Ziel: Standardverzeichnis
-  backup_fibu_with_upload || die "fibu-Backup fehlgeschlagen."
+  ( backup_fibu_with_upload ) || fehler+=("fibu-Backup fehlgeschlagen.")
+  dienstlauf_freigeben
+  (( ${#fehler[@]} == 0 )) || \
+    die "Backup unvollstaendig (Meldungen oben): ${fehler[*]} Bereits geschriebene Dumps liegen lokal unter $(resolve_backup_host_dir)."
   info "Backup fertig."
 }
 
 cmd_backup_files() {
+  dienstlauf_sperren 3600
   load_env; preflight_common; assert_production_env
   start_infra
   wait_seaweedfs_healthy
   ensure_s3_ready_for_backup
   run_backup_files
+  dienstlauf_freigeben
   info "Kanzleidateien-Backup fertig."
 }
 
 cmd_backup_full() {
+  dienstlauf_sperren
   load_env; preflight_common; assert_production_env
   require_cmd age
-  require_cmd flock
   # Ohne gueltigen TCMS-Stand gibt es keinen gemeinsamen Wiederanlaufpunkt:
   # ablehnen, bevor Dienste stoppen.
   if [[ "$(tcms_deployment_mode)" == "managed" ]]; then tcms_assert_kein_offener_restore "Kein Full-Backup."; fi
@@ -1017,13 +1040,10 @@ cmd_backup_full() {
   if fibu_managed; then fibu_prepare_db_for_backup || true; fi
   dest="$host_dir/full/$(date -u +'%Y%m%dT%H%M%SZ')"
   staging="$dest/.staging"
-  _FULL_BACKUP_STAGING="$staging"
+  export _FULL_BACKUP_STAGING="$staging" _FULL_BACKUP_SERVICES_QUIESCED=0
   mkdir -p "$staging/database" "$staging/object-store-byte-export" "$staging/volumes"
   chmod 0700 "$dest" 2>/dev/null || true
-  trap 'full_backup_exit_cleanup $?' EXIT
-  trap 'exit 129' HUP
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
+  notfall_traps full_backup_exit_cleanup EXIT HUP INT TERM
 
   # Ein Full-Backup ist ein zusammengehoeriger Wiederanlaufpunkt. App, Worker
   # und n8n werden VOR DB-Dumps und Object-Export gestoppt, damit keine DB-
@@ -1069,6 +1089,7 @@ cmd_backup_full() {
   trap - EXIT HUP INT TERM
   flock -u 9
   exec 9>&-
+  dienstlauf_freigeben
 
   if offsite_backup_configured; then
     upload_full_backup_offsite "$dest"

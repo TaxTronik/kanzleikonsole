@@ -1,6 +1,7 @@
 import type { TxClient } from '@taxtronik/db';
-import { ActionError } from '@/server/auth/rbac';
+import { ActionError } from '@/server/actions/action-error';
 import { evidenceService } from '@/server/container';
+import { isGwgProfessionallyReviewed } from '@/server/gwg/professional-review';
 import {
   copyGwgSnapshotTx,
   GWG_SNAPSHOT_COPY_INCLUDE,
@@ -29,6 +30,14 @@ export async function startManualGwgCaptureTx(
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     include: GWG_SNAPSHOT_COPY_INCLUDE,
   });
+  // Die Mandatsanlage bietet den Kanzleiweg dann nicht mehr an. Eine noch offene alte Seite
+  // darf die Freigabe nicht ablösen und den Mandanten nicht inaktiv setzen.
+  if (isGwgProfessionallyReviewed(latest)) {
+    throw new ActionError(
+      'Die GwG-Prüfung wurde inzwischen freigegeben. Es wurde keine neue Prüfung begonnen; der aktuelle Stand wird nachgeladen.',
+      'CONFLICT',
+    );
+  }
   const reused = Boolean(
     latest && ['DRAFT', 'IN_REVIEW'].includes(latest.status) && !latest.destroyedAt,
   );

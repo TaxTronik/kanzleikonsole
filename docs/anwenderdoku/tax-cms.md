@@ -347,9 +347,11 @@ zugeordnet vom Tax-CMS, mit Links in die Bereiche.
 ### Durchführungen
 
 _Tax-CMS → Durchführungen_ listet die Kontrolldurchführungen des Mandanten mit
-Periode, Fälligkeit, Status, Nachweisen und Zuständigkeit. Filter: offen, zur
-Gegenzeichnung, geplant, abgeschlossen, entfallen oder alle; Kanzlei oder
-Mandant; nur Schlüsselkontrollen. Ein Klick öffnet die Durchführung.
+Periode, Fälligkeit, Status, Nachweisen und Zuständigkeit. Filter: offen,
+fällig in 14 Tagen (auch überfällig oder zur Gegenzeichnung, wie auf der Karte
+im Cockpit), zur Gegenzeichnung, geplant, abgeschlossen, entfallen oder alle; Kanzlei oder
+Mandant; nur Schlüsselkontrollen. Die Liste zeigt 50 je Seite. Ein Klick öffnet
+die Durchführung.
 
 In der Durchführung arbeiten Sie die Schritte ab, erfassen Werte (Beträge im
 Format 1.234,56; Differenzen und die Lage zur Toleranz berechnet das Tax-CMS
@@ -448,8 +450,9 @@ Mandanten.
 ## 9. Mandanten-Portal
 
 Kontakte mit Portalzugang sehen unter **Tax-CMS** den Stand des Programms,
-ihre Aufgaben, die Möglichkeit, neue Ereignisse zu melden, und die letzten
-Meldungen. Was ein Kontakt sieht, hängt von seiner Rolle (Abschnitt 5) ab.
+ihre Aufgaben, die Möglichkeit, neue Ereignisse zu melden, und die sechs
+neuesten Meldungen; **Weitere Meldungen** führt zu den neuesten 20. Was ein
+Kontakt sieht, hängt von seiner Rolle (Abschnitt 5) ab.
 Aufgaben, Ereignismeldungen sowie Freigaben und Kenntnisnahmen im Portal
 beschreibt Abschnitt 10.
 
@@ -557,8 +560,8 @@ _Tax-CMS → Ereignis melden_ (gesetzliche Vertretung und
 Tax-Compliance-Beauftragte): Art wählen, Datum, Bezeichnung und Beschreibung
 angeben, optional Anlagen (Grenzen wie oben) beifügen und senden. Die
 Vorgangsnummer vergibt das Tax-CMS; benachrichtigt wird die Hauptbearbeitung
-der Kanzlei. Darunter stehen die bisherigen Meldungen mit Bearbeitungsstand –
-alle Meldungen des Unternehmens für gesetzliche Vertretung und
+der Kanzlei. Darunter stehen die 20 neuesten Meldungen mit Bearbeitungsstand –
+die des ganzen Unternehmens für gesetzliche Vertretung und
 Tax-Compliance-Beauftragte, für andere Kontakte nur die eigenen (mit
 Hinweis).
 

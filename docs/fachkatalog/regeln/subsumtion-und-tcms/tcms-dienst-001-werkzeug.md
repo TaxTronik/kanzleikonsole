@@ -65,6 +65,9 @@ code_refs:
   - apps/web/src/app/portal/(protected)/layout.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/page.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/tcms/durchfuehrungen/[did]/ansicht.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/tcms/durchfuehrungen/liste.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/tcms/durchfuehrungen/faellige.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/tcms/feststellungen/liste.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/tcms/feststellungen/[fid]/ansicht.tsx
   - apps/web/src/components/tcms/feststellungen/formulare.tsx
   - apps/web/src/app/staff/(protected)/tcms/arbeitskorb/ansicht.tsx
@@ -85,6 +88,8 @@ code_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/tcms/laender/page.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/tcms/laender/actions.ts
   - apps/web/src/server/tcms/abruf/auslieferung.ts
+  - packages/tcms-client/src/client.ts
+  - packages/http-utils/src/mandanten-schutzschalter.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/tcms/ereignisse/actions.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/tcms/ereignisse/triage.tsx
   - apps/web/src/server/tcms/portal/anlagen.ts
@@ -100,6 +105,8 @@ test_refs:
   - apps/web/src/server/tcms/__tests__/bereich-d-live.test.tsx
   - apps/web/src/server/tcms/__tests__/durchfuehrungsformulare-live.ts
   - packages/tcms-client/src/__tests__/vertrag.contract.test.ts
+  - packages/tcms-client/src/__tests__/client.test.ts
+  - packages/http-utils/src/__tests__/mandanten-schutzschalter.test.ts
   - apps/web/src/server/tcms/programm/__tests__/programm-live.test.tsx
   - apps/web/src/components/tcms/__tests__/formular.test.tsx
   - apps/web/src/server/tcms/__tests__/zustand.test.ts
@@ -213,6 +220,18 @@ Rollen, Mandant anlegen), zeigt sie die Aktion und bildet die Ablehnung des
 Dienstes ab. Die Auswahl „fällig in 14 Tagen“ im Cockpit ist eine
 Anzeigeauswahl auf den vom Dienst berechneten Status.
 
+Gekürzte Karten nennen den Weg zum Rest. „N weitere“ öffnet im Cockpit den Filter
+„Fällig in 14 Tagen“ mit derselben Auswahl; er enthält auch Überfälliges und alles zur
+Gegenzeichnung. Die Zahl der Durchführungen, die auf Gegenzeichnung warten, umfasst
+alle, auch solche vor dem Wirksamkeitszeitraum. Die Liste der Durchführungen blättert durch
+alle, die der Dienst liefert, der Freigabeverlauf klappt ältere Schritte auf. Beim
+Erfassen einer Feststellung ist jede Durchführung mit Handlungsbedarf als Quelle
+wählbar.
+
+Im Mandanten-Portal liefert der Dienst höchstens die 20 neuesten Meldungen und keine
+Gesamtzahl. Die Portalseiten nennen deshalb keine Gesamtzahl und weisen ab 20 Meldungen
+darauf hin, dass ältere fehlen können.
+
 ## Beispiele
 
 ### Normalfall
@@ -242,6 +261,12 @@ ein offener Ausgang: Die Meldung bittet um Neuladen und Prüfen und rät nie zum
 Wiederholen. Scheitert eine mehrstufige Aktion, nachdem der Dienst schon etwas
 angenommen hat, nennt die Meldung den gespeicherten Teil („Entwurf
 gespeichert, …“, je Datei beim Hochladen), und die Seite lädt den Stand neu.
+
+Bleibt der Dienst mehrmals eine Antwort schuldig, sendet die Konsole 30 Sekunden
+nichts mehr („offener Breaker“), zuerst nur für den betroffenen Mandanten, für alle
+erst nach ausbleibenden Antworten bei fünf verschiedenen Mandanten in Folge. Fehler,
+die der Dienst zu einem Mandanten meldet, sperren andere nicht.
+
 Rechte-
 Kennzeichen der Durchführung tragen denselben Grund (`verweigerung`), damit
 Vorprüfungen und Ablehnungen dieselbe Meldung zeigen. `components/tcms/feststellung.tsx` zeigt

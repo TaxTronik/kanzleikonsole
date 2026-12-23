@@ -1,4 +1,4 @@
-import { env } from '@taxtronik/config';
+import { portalBaseUrl } from '@taxtronik/config';
 import { CopyField } from '@/components/copy-field';
 import { signAuditToken, AUDIT_TOKEN_TTL_DAYS } from '@/server/audit-access/token';
 
@@ -20,10 +20,7 @@ export function AuditAccessCard({ tenantId }: { tenantId: string }) {
       </p>
       <CopyField
         label="Prüfer-Link (read-only)"
-        value={`${env.NEXTAUTH_URL.replace(/\/$/, '')}/audit-verify/${signAuditToken(
-          tenantId,
-          auditLinkExpiresAt,
-        )}`}
+        value={`${portalBaseUrl}/audit-verify/${signAuditToken(tenantId, auditLinkExpiresAt)}`}
       />
     </div>
   );

@@ -23,7 +23,7 @@ const props = {
     { staffId: 'inaktiv', fullName: 'Max Beispiel' },
     { staffId: 'aktiv', fullName: 'Anna Muster' },
   ],
-  onDone: vi.fn(),
+  onSaved: vi.fn(),
   onError: vi.fn(),
 };
 

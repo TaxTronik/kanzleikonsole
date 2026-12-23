@@ -32,8 +32,17 @@ attach_running_writers_to_service_network() {
 
 start_infra() {
   info "Infra starten"
-  compose --infra up -d
+  compose --infra up -d || return
   attach_running_writers_to_service_network
+}
+# Sicherung und Restore aus einer lokalen Datei brauchen nur die Datenbank. Compose
+# endet mit Fehler, wenn der Object Store nicht gesund wird (seaweedfs-init wartet
+# auf ihn). rc 1: PostgreSQL ist gestartet, die uebrige Infrastruktur nicht sicher.
+start_infra_fuer_datenbank() {
+  start_infra && return 0
+  warn "Infrastruktur nicht vollstaendig gestartet (Meldung oben); weiter nur mit der Datenbank."
+  compose --infra up -d --no-deps postgres || die "PostgreSQL konnte nicht gestartet werden."
+  return 1
 }
 start_apps()  {
   assert_writer_start_authorized
@@ -82,7 +91,8 @@ smoke_health() {
     # KEIN curl -f: wir lesen den JSON-Status selbst. `degraded` bedeutet, dass
     # mindestens eine produktive Abhaengigkeit ausgefallen ist, und darf einen
     # Deploy/Update deshalb NICHT als erfolgreich markieren.
-    status="$(curl -sS "$url" 2>/dev/null | node -e "let s='';process.stdin.on('data',d=>s+=d);process.stdin.on('end',()=>{try{console.log(JSON.parse(s).status||'')}catch{process.exit(1)}})" 2>/dev/null || true)"
+    # Mit Zeitlimit: Nimmt der Dienst die Verbindung nur an, hinge der Deploy hier.
+    status="$(curl -sS --max-time 10 "$url" 2>/dev/null | node -e "let s='';process.stdin.on('data',d=>s+=d);process.stdin.on('end',()=>{try{console.log(JSON.parse(s).status||'')}catch{process.exit(1)}})" 2>/dev/null || true)"
     if [[ "$status" == "ok" ]]; then echo "Health: ok"; return 0; fi
     sleep 2
   done
@@ -350,8 +360,10 @@ cmd_deploy() {
   # .env-Vorbereitung, Backup, Build und Migration.
   refuse_source_channel_in_production Deploy
   ensure_bootstrap_host_requirements
+  dienstlauf_sperren
   prepare_env_interactive
   _deploy_core
+  dienstlauf_freigeben
   info "Deploy fertig. Version: $(image_tag)"
   cat <<EOF
 

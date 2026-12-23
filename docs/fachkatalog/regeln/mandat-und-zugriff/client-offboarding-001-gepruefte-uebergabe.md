@@ -25,6 +25,7 @@ sources:
     checked_at: '2026-08-31'
     primary: true
 code_refs:
+  - apps/web/src/app/staff/(protected)/mandate-expansion/offboarding/offboarding-finish.tsx
   - apps/web/src/app/staff/(protected)/mandate-expansion/offboarding/page.tsx
   - apps/web/src/app/staff/(protected)/mandate-expansion/offboarding/document-selection.tsx
   - apps/web/src/server/mandate-expansion/model.ts
@@ -33,6 +34,7 @@ code_refs:
   - apps/web/src/server/mandate-expansion/offboarding.ts
   - apps/web/src/server/mandate-expansion/artifacts.ts
   - apps/web/src/server/mandate-expansion/pdf.ts
+  - apps/web/src/server/staff/names.ts
   - apps/web/src/server/documents/pdf-fonts.ts
   - packages/db/prisma/migrations/20260831120000_mandate_expansion/migration.sql
   - packages/db/prisma/migrations/20260831180000_mandate_artifacts/migration.sql
@@ -41,6 +43,8 @@ code_refs:
 test_refs:
   - apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts
   - apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/mandatsorganisation-db.test.tsx
+  - apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/erfolgsmeldung-db.test.tsx
+  - apps/web/src/app/staff/(protected)/__tests__/listen-umfang-db.test.tsx
   - apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/calendar-dates.test.tsx
   - apps/web/src/server/mandate-expansion/__tests__/model.test.ts
   - apps/web/src/server/mandate-expansion/__tests__/service.test.ts
@@ -112,7 +116,10 @@ Ein gemischter Umfang enthält Rechnungen, Personal- und GwG-Unterlagen. Ohne zu
 
 Beim Öffnen der Vorbereitung schlägt das Formular den aktuellen Kalendertag in Europe/Berlin als tatsächliches Mandatsende vor. Ein bereits vorbereiteter Endtag hat Vorrang. Formular und Server akzeptieren einen gültigen Kalendertag bis einschließlich heute in derselben Zeitzone. Das gewählte Enddatum wird weiterhin als Datenbanktyp DATE gespeichert. Den Zeitpunkt der Vorbereitung zeigt die Seite unter seinem Berliner Kalendertag an. Nach jedem Speichern der Vorbereitung ist ihre Bestätigung wieder leer; auch eine schon angekreuzte Bestätigung des Abschlusses entfällt, sobald sich der gespeicherte Prüfstand ändert.
 
-Vorbereitung, Empfänger und einzelne Freigaben sind tenantgebunden gespeichert; Fassungen besitzen echte DocumentVersion-Fremdschlüssel. MandateArtifact und MandateArtifactSource binden Ausgaben und Quellen. Restriktive Dokument-RLS schützt auch generische Downloads; SQL-Trigger sichern Schutzklasse, interne Ablage und unveränderliche Nachweise. FK-getriebene Nullsetzung nach Vernichtung ist eng begrenzt. Freigaben und Ausgabequellen prüft die Datenbank beim Einfügen je Anweisung: Eine unzulässige Zeile weist die ganze Auswahl ab, und der Aufwand wächst nicht mit Auswahl mal Dokumentbestand. Ändern und Löschen prüft sie weiterhin je Zeile. Der Abschluss serialisiert am Mandanten und prüft den Ausgangsstand erneut. Grenzen der Auswahl: 200 Dokumentfassungen, zusammen 100 MiB, je Fassung und ZIP-Quellenumfang 24 MiB. Die Seite zeigt den Dokumentbestand in Seiten zu 50 Fassungen; Angaben und Auswahl bleiben beim Blättern erhalten und werden erst mit dem Speichern übernommen. Ändert sich die Akte zwischen zwei Seiten, verlangt die Oberfläche eine ausdrückliche Übernahme des neuen Stands. Eine vor der Umstellung im Dezember 2026 gespeicherte, noch nicht abgeschlossene Vorbereitung mit offenen Bescheiden muss wegen des erweiterten Prüfstands erneut vorbereitet werden; bereits begonnene Ablagen behalten ihren Inhalt. Quellobjekte werden weder gelöscht noch verschoben. Aufbewahrungsprüfung und Beendigung bleiben verschiedene Entscheidungen.
+Vorbereitung, Empfänger und einzelne Freigaben sind tenantgebunden gespeichert; Fassungen besitzen echte DocumentVersion-Fremdschlüssel. MandateArtifact und MandateArtifactSource binden Ausgaben und Quellen. Restriktive Dokument-RLS schützt auch generische Downloads; SQL-Trigger sichern Schutzklasse, interne Ablage und unveränderliche Nachweise. FK-getriebene Nullsetzung nach Vernichtung ist eng begrenzt. Freigaben und Ausgabequellen prüft die Datenbank beim Einfügen je Anweisung: Eine unzulässige Zeile weist die ganze Auswahl ab, und der Aufwand wächst nicht mit Auswahl mal Dokumentbestand. Ändern und Löschen prüft sie weiterhin je Zeile. Der Abschluss serialisiert am Mandanten und prüft den Ausgangsstand erneut. Grenzen der Auswahl: 200 Dokumentfassungen, zusammen 100 MiB, je Fassung und ZIP-Quellenumfang 24 MiB. Die Seite zeigt den Dokumentbestand in Seiten zu 50 Fassungen; Angaben und Auswahl bleiben beim Blättern erhalten und werden erst mit dem Speichern übernommen. Ändert sich die Akte zwischen zwei Seiten, verlangt die Oberfläche eine ausdrückliche Übernahme des neuen Stands. Eine vor der Umstellung im Dezember 2026 gespeicherte, noch nicht abgeschlossene Vorbereitung mit offenen Bescheiden muss wegen des erweiterten Prüfstands erneut vorbereitet werden; bereits begonnene Ablagen behalten ihren Inhalt. Prüfprotokoll und Seite nennen freigebende Person, Schutzklasse, Steuerart und Status mit Namen und Bezeichnung und geben Zeitpunkte in Kanzleizeit an. Eine neue Ablage hält Namen und Bezeichnungen in ihrem Manifest fest (Fassung 3); die Kennungen bleiben daneben erhalten. Ablagen der Fassungen 1 und 2 behalten ihren Wortlaut und ihre Bytes. Zuvor druckte das Protokoll die interne Kennung der freigebenden Person, technische Codes und Zeitpunkte in Weltzeit. Quellobjekte werden weder gelöscht noch verschoben. Aufbewahrungsprüfung und Beendigung bleiben verschiedene Entscheidungen.
+
+Die Seite zeigt alle Übergabevorgänge des Mandanten mit ihren Ablagen, den neuesten
+zuerst.
 
 ## Bekannte Abweichungen und Grenzen
 
@@ -126,7 +133,9 @@ Welche Unterlagen müssen im konkreten Fall herausgegeben werden? Wer überwacht
 
 Der Seitentest prüft den letzten Moment vor Berliner Mitternacht, die Sommer-Mitternacht und den Jahreswechsel an den sichtbaren Datumsfeldern einschließlich ihrer Obergrenze. Ein eigener Fall öffnet einen vorhandenen Entwurf mit historischem Endtag. Ein weiterer speichert eine geänderte Vorbereitung und prüft, dass beide Bestätigungen danach leer sind. Der Modelltest prüft an denselben Tageswechseln die Annahme des aktuellen Datums, seine DATE-Kodierung und die Ablehnung des Folgetags.
 
-`mandatsorganisation-db.test.tsx` prüft als Anwendungsrolle Seite, Prüfstand und PDF-Protokoll mit offener Klagefrist und ungeklärter Fristlage, eine Übergabe mit 231 Dokumentfassungen und 1.001 Anforderungen über alle Seiten bis zum Abschluss, die Ablehnung nach einem nachträglichen Dokument sowie die Obergrenze der Auswahl. `einladung-db.test.ts` schließt eine Übergabe mit offener GwG-Einladung ab und prüft Widerruf, ungültigen Link und verweigerte Neuausstellung.
+`mandatsorganisation-db.test.tsx` prüft als Anwendungsrolle Seite, Prüfstand und PDF-Protokoll mit offener Klagefrist und ungeklärter Fristlage, eine Übergabe mit 231 Dokumentfassungen und 1.001 Anforderungen über alle Seiten bis zum Abschluss, die Ablehnung nach einem nachträglichen Dokument sowie die Obergrenze der Auswahl. `einladung-db.test.ts` schließt eine Übergabe mit offener GwG-Einladung ab und prüft Widerruf, ungültigen Link und verweigerte Neuausstellung. `erfolgsmeldung-db.test.tsx` belegt, dass ein nicht bestätigter Session-Widerruf nach dem Abschluss auf der Seite steht.
+
+`pdf.test.ts` und `artifacts.test.ts` lesen den Text des Protokolls auf Namen, Bezeichnungen und Kanzleizeit und prüfen, dass Manifeste der Fassungen 1 und 2 ihren früheren Text behalten.
 
 `mandate-handover-checks.test.ts` prüft die Datenbankregeln als Anwendungsrolle: jede Ablehnung einer Freigabe oder Quelle samt Meldung, das Ändern und Löschen einzelner Zeilen sowie den Leseaufwand für 200 Fassungen, wenn der Planer die Tabellengröße nicht kennt.
 

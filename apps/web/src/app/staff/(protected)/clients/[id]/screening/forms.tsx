@@ -2,7 +2,10 @@
 import { useState } from 'react';
 import { recordPepResearchAction, reviewScreeningAction, runEuScreeningAction } from './actions';
 import { ActionFormError, useActionForm } from '@/components/action-form';
+import { SCREENING_OUTCOME_LABELS } from '@/lib/domain-labels';
 const field = 'input mt-1';
+const PEP_OUTCOMES = ['UNRESOLVED', 'PEP_FOUND', 'PEP_NOT_FOUND'] as const;
+const EU_OUTCOMES = ['UNRESOLVED', 'FALSE_POSITIVE', 'CONFIRMED'] as const;
 const sources = (value: FormDataEntryValue | null) =>
   String(value ?? '')
     .split(/\r?\n/)
@@ -14,20 +17,11 @@ function ReviewFields({ pep }: { pep: boolean }) {
       <label className="label">
         Dokumentiertes Ergebnis
         <select name="outcome" className={field} defaultValue="UNRESOLVED">
-          <option value="UNRESOLVED">Offen / weitere Prüfung nötig</option>
-          {pep ? (
-            <>
-              <option value="PEP_FOUND">PEP-Hinweis gefunden</option>
-              <option value="PEP_NOT_FOUND">Bei dieser Recherche kein PEP-Hinweis gefunden</option>
-            </>
-          ) : (
-            <>
-              <option value="FALSE_POSITIVE">Namensähnlichkeit geklärt: andere Person</option>
-              <option value="CONFIRMED">
-                Übereinstimmung bestätigt – weitere Maßnahmen prüfen
-              </option>
-            </>
-          )}
+          {(pep ? PEP_OUTCOMES : EU_OUTCOMES).map((outcome) => (
+            <option key={outcome} value={outcome}>
+              {SCREENING_OUTCOME_LABELS[outcome]}
+            </option>
+          ))}
         </select>
       </label>
       <label className="label">

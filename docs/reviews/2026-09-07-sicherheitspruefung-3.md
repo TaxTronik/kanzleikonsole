@@ -148,3 +148,6 @@ EOL-Liste; die OS-Schwachstellenprüfung gegen Repository 3.24 wurde ausgeführt
 Der Prüfumfang umfasst die genannten Anwendungspfade und ist kein Nachweis
 vollständiger Sicherheit, kein externer Penetrationstest und keine fachliche
 Freigabe. Produktive Empfänger und VPS-Konfigurationen wurden nicht getestet.
+
+**Nachtrag vom 22. Dezember 2026:** Was von den offenen Punkten dieses Berichts inzwischen erledigt
+ist, steht im [Abgleich früherer Berichte](2026-12-21-vollpruefung-nachweise/fruehere-berichte.md).

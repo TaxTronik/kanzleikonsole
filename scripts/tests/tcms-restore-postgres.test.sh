@@ -68,10 +68,14 @@ printf "CREATE ROLE tcms SUPERUSER LOGIN PASSWORD '%s';\n" "${PGPASSWORD:-}" | \
 # (<Signal>:vor|nach:<Muster>) sendet das Signal dort einmal an die ganze
 # Prozessgruppe wie Strg-C im Terminal; das laufende Programm endet daraufhin
 # selbst mit Exit 1 wie die docker-CLI (bash wertet das ohne trap als
-# gewoehnlichen Fehler). VOLL=1: kein Platz fuer Dumps in Dateien.
+# gewoehnlichen Fehler). ZWEITES=1: dasselbe Signal noch einmal an dieselbe
+# Prozessgruppe, waehrend das Aufraeumen die neue Datenbank entfernt; wie die
+# docker-CLI faengt der Stellvertreter es trotz geerbtem Ignorieren ab. VOLL=1: kein Platz fuer Dumps in Dateien.
 # MIGRATION=fehler: der Migrationsschritt scheitert. API=krank: tcms-api wird
 # nicht healthy.
 cat >"$TMP_DIR/attrappen.sh" <<'STUB'
+# Das Aufraeumen laeuft in einer frischen bash; die Attrappen stehen nur im Speicher.
+notfall_funktionen() { declare -f; }
 abbruch() {
   [[ -n "${ABBRUCH:-}" && "$1" == "${ABBRUCH%%:*}" && "$2" == *"${ABBRUCH#*:}"* ]] || return 0
   printf 'ABBRUCH %s\n' "$ABBRUCH" >>"$CALLS"
@@ -82,10 +86,18 @@ unterbrechung() {
   [[ -n "${UNTERBRECHUNG:-}" ]] || return 1
   local signal="${UNTERBRECHUNG%%:*}" stelle="${UNTERBRECHUNG#*:}"
   [[ "$1" == "${stelle%%:*}" && "$2" == *"${stelle#*:}"* && ! -e "$CALLS.unterbrochen" ]] || return 1
-  : >"$CALLS.unterbrochen"
+  cut -d' ' -f5 "/proc/$$/stat" >"$CALLS.unterbrochen"
   printf 'UNTERBRECHUNG %s\n' "$UNTERBRECHUNG" >>"$CALLS"
   bash -c 'trap "exit 1" HUP INT TERM; kill -s "$1" 0; sleep 10' _ "$signal"
   return 0
+}
+zweites_signal() {
+  [[ -n "${ZWEITES:-}" && -e "$CALLS.unterbrochen" && ! -e "$CALLS.zweites" && "$1" == *"DROP DATABASE IF EXISTS"* ]] || return 0
+  : >"$CALLS.zweites"
+  SIGNAL="SIG${UNTERBRECHUNG%%:*}" GRUPPE="$(<"$CALLS.unterbrochen")" node -e '
+    process.on(process.env.SIGNAL, () => process.exit(1));
+    process.kill(-process.env.GRUPPE, process.env.SIGNAL);
+    setTimeout(() => process.exit(0), 300);'
 }
 docker() {
   local eingabe=/dev/null rc=0 text
@@ -122,6 +134,7 @@ docker() {
   printf 'exec %s\n' "$*" >>"$CALLS"
   abbruch vor "$text"
   if unterbrechung vor "$text"; then return 1; fi
+  zweites_signal "$text" || return 1
   # Volle Platte des Datenbankservers: Die Anmeldung an tcms scheitert schon am
   # Schreiben von pg_internal.init, andere Datenbanken antworten, Neues laesst
   # sich nicht anlegen.
@@ -145,7 +158,8 @@ migrationsschritt() {
   local db="${_TAXTRONIK_INTERNAL_TCMS_MIGRATE_DB:-tcms}"
   printf 'MIGRATION in %s\n' "$db" >>"$CALLS"
   if [[ "${MIGRATION:-}" == fehler ]]; then printf '4\n' >"$CALLS.migrate"; return 0; fi
-  if psql -X -q -U tcms -d "$db" -v ON_ERROR_STOP=1 >/dev/null 2>&1 <<'SQL'
+  printf '0\n' >"$CALLS.migrate"
+  psql -X -q -U tcms -d "$db" -v ON_ERROR_STOP=1 >/dev/null 2>&1 <<'SQL' || printf '3\n' >"$CALLS.migrate"
 BEGIN;
 CREATE TABLE IF NOT EXISTS public._prisma_migrations (migration_name text PRIMARY KEY, finished_at timestamptz, rolled_back_at timestamptz);
 CREATE TABLE IF NOT EXISTS public."TcmsProgramm" (id int PRIMARY KEY);
@@ -153,7 +167,6 @@ CREATE TABLE IF NOT EXISTS public."AuditEvent" (id int PRIMARY KEY, text text);
 INSERT INTO public._prisma_migrations VALUES ('20261222000000_neu', now(), NULL) ON CONFLICT DO NOTHING;
 COMMIT;
 SQL
-  then printf '0\n'; else printf '3\n'; fi >"$CALLS.migrate"
 }
 compose() {
   printf 'compose %s\n' "$*" >>"$CALLS"
@@ -260,7 +273,7 @@ unterbrochener_restore() {
   local signal="$1" stelle="$2" code
   code=$((128 + $(kill -l "$signal")))
   : >"$CALLS"
-  rm -f -- "$CALLS.unterbrochen"
+  rm -f -- "$CALLS.unterbrochen" "$CALLS.zweites"
   RC=0
   set -m
   # Die Shell um die CLI wartet deren Ende ab (trap :), statt am Signal zu sterben.
@@ -641,6 +654,30 @@ test_pg_signal_ends_the_restore_at_every_step() {
   pass "SIGINT, SIGTERM and SIGHUP end the restore at every step and leave the previous database, the marker or the checked new state"
 }
 
+# Strg-C wird oft wiederholt, und die docker-CLI faengt es selbst ab: Das
+# Aufraeumen entfernt die neue Datenbank trotzdem und klaert, ob getauscht wurde.
+test_pg_second_signal_does_not_stop_the_cleanup() {
+  local signal stelle
+  for signal in INT HUP; do
+    for stelle in 'nach:pg_restore -U tcms' 'nach:RENAME'; do
+      testumgebung "zweites-$signal-${stelle//[^A-Za-z_]/-}"
+      bestand_anlegen tcms 6
+      ZWEITES=1 unterbrochener_restore "$signal" "$stelle"
+      [[ -e "$CALLS.zweites" ]] || test_fail "$signal, $stelle: kein zweites Signal"
+      [[ "$(datenbanken)" != *tcms_restore_neu* ]] || { cat "$OUT" >&2; test_fail "$signal, $stelle: neue Datenbank blieb stehen"; }
+      assert_not_contains "$OUT" "ist unklar"
+      assert_not_contains "$OUT" "nicht entfernt"
+      if [[ "$stelle" == *RENAME ]]; then
+        [[ "$(eintraege)" == "2000" ]] || test_fail "$signal, $stelle: $(eintraege) Eintraege"
+        assert_contains "$OUT" "ein weiterer Restore ist nicht noetig"
+      else
+        assert_bisheriger_stand "$signal, $stelle"
+      fi
+    done
+  done
+  pass "a repeated signal does not stop the cleanup of an aborted restore"
+}
+
 # Riss die Verbindung nach dem Start von tcms-api ab, gilt der neue Stand:
 # Was danach gebucht wird, darf kein zweiter Restore verwerfen.
 test_pg_hangup_after_the_api_start_keeps_new_entries() {
@@ -735,6 +772,7 @@ run_test test_pg_missing_database_does_not_prevent_the_restore
 run_test test_pg_open_sessions_do_not_break_the_restore
 run_test test_pg_abort_at_every_step_is_safe_or_marked
 run_test test_pg_signal_ends_the_restore_at_every_step
+run_test test_pg_second_signal_does_not_stop_the_cleanup
 run_test test_pg_hangup_after_the_api_start_keeps_new_entries
 run_test test_pg_unhealthy_api_keeps_the_previous_database
 run_test test_pg_unusable_dump_is_rejected_before_the_swap

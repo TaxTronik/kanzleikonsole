@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { markNotificationReadByIdAction } from '@/server/notifications/actions';
 import { emitNotificationsChanged } from '@/lib/live-events';
-import { callAction } from '@/lib/call-action';
+import { callAction, serverAnswered } from '@/lib/call-action';
 
 export function NotificationOpenLink({
   id,
@@ -26,12 +26,14 @@ export function NotificationOpenLink({
   const pendingRef = useRef(false);
   const [isPending, startTransition] = useTransition();
 
-  async function markRead(): Promise<void> {
-    if (!unread || pendingRef.current) return;
+  /** Hat der Server geantwortet? Nur dann lässt sich die Seite sicher nachladen. */
+  async function markRead(): Promise<boolean> {
+    if (!unread || pendingRef.current) return false;
     pendingRef.current = true;
     try {
       const result = await callAction(() => markNotificationReadByIdAction({ id }));
       if (result.ok) emitNotificationsChanged();
+      return serverAnswered(result);
     } finally {
       pendingRef.current = false;
     }
@@ -49,9 +51,9 @@ export function NotificationOpenLink({
 
     event.preventDefault();
     startTransition(async () => {
-      await markRead();
-      if (href === pathname) router.refresh();
-      else router.push(href);
+      const answered = await markRead();
+      if (href !== pathname) router.push(href);
+      else if (answered) router.refresh();
     });
   }
 

@@ -34,6 +34,7 @@ import { PrivacyConfigForm } from '../admin/privacy/config-form';
 import { LegalForm } from '../admin/settings/legal-form';
 import { GwgDecisionForms } from '../clients/[id]/gwg/decision-forms';
 import { GwgEditStateProvider } from '../clients/[id]/gwg/edit-state-context';
+import { GwgShownClientKind } from '../clients/[id]/gwg/shown-check';
 import { NewGwgPersonForm } from '../clients/[id]/gwg/new-gwg-person-form';
 import { ConsentEditor } from '../clients/[id]/privacy/consent-editor';
 
@@ -89,9 +90,11 @@ const FAELLE: Fall[] = [
   {
     name: 'neue GwG-Person',
     formular: (
-      <GwgEditStateProvider initialStatus="DRAFT">
-        <NewGwgPersonForm checkId="check-1" clientId="client-1" />
-      </GwgEditStateProvider>
+      <GwgShownClientKind kind="JURPERS">
+        <GwgEditStateProvider initialStatus="DRAFT">
+          <NewGwgPersonForm checkId="check-1" clientId="client-1" />
+        </GwgEditStateProvider>
+      </GwgShownClientKind>
     ),
     vorher: () => {
       fireEvent.click(screen.getByRole('button', { name: 'Neue Person erfassen' }));
@@ -112,16 +115,18 @@ const FAELLE: Fall[] = [
   {
     name: 'GwG-Ablehnung mit Begründung',
     formular: (
-      <GwgEditStateProvider initialStatus="IN_REVIEW">
-        <GwgDecisionForms
-          checkId="check-1"
-          clientId="client-1"
-          status="IN_REVIEW"
-          reviewSubmittedAt={null}
-          canVerify
-          reviewSnapshotHash="hash-1"
-        />
-      </GwgEditStateProvider>
+      <GwgShownClientKind kind="JURPERS">
+        <GwgEditStateProvider initialStatus="IN_REVIEW">
+          <GwgDecisionForms
+            checkId="check-1"
+            clientId="client-1"
+            status="IN_REVIEW"
+            reviewSubmittedAt={null}
+            canVerify
+            reviewSnapshotHash="hash-1"
+          />
+        </GwgEditStateProvider>
+      </GwgShownClientKind>
     ),
     werte: [['Ablehnungsgrund', 'Ausweis der Vertretung fehlt.']],
     senden: 'Ablehnen',
@@ -173,16 +178,18 @@ describe('Eingaben nach einer Ablehnung', () => {
 
   it('Verifizieren: Die persönliche Bestätigung gilt genau für den angezeigten Prüfstand', async () => {
     const entscheidung = (reviewSnapshotHash: string) => (
-      <GwgEditStateProvider initialStatus="IN_REVIEW">
-        <GwgDecisionForms
-          checkId="check-1"
-          clientId="client-1"
-          status="IN_REVIEW"
-          reviewSubmittedAt={null}
-          canVerify
-          reviewSnapshotHash={reviewSnapshotHash}
-        />
-      </GwgEditStateProvider>
+      <GwgShownClientKind kind="JURPERS">
+        <GwgEditStateProvider initialStatus="IN_REVIEW">
+          <GwgDecisionForms
+            checkId="check-1"
+            clientId="client-1"
+            status="IN_REVIEW"
+            reviewSubmittedAt={null}
+            canVerify
+            reviewSnapshotHash={reviewSnapshotHash}
+          />
+        </GwgEditStateProvider>
+      </GwgShownClientKind>
     );
     const { rerender } = render(entscheidung('hash-1'));
     const bestaetigung = screen.getByRole<HTMLInputElement>('checkbox');

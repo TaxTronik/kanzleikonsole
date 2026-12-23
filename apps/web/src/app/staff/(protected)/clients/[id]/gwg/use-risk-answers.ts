@@ -26,9 +26,13 @@ function sameAnswers(left: RiskAnswers, right: RiskAnswers): boolean {
  * Beide gehören zusammen. Ändert jemand anders dieselbe Prüfung, kommt der neue
  * Stand beim Auffrischen der Seite an: Ohne eigene Eingabe wird er übernommen,
  * sonst bleiben Eingabe und alte Revision stehen (`conflict`), damit das
- * Speichern den fremden Stand nicht unbemerkt überschreibt.
+ * Speichern den fremden Stand nicht unbemerkt überschreibt. Jeder Stand der Seite
+ * zählt, auch einer mit bekannter Revision: So kommt eine Rücknahme an. Trifft nach
+ * dem eigenen Speichern noch ein älterer Stand ein, gilt am Ende der, den das
+ * Formular danach selbst anfordert.
  */
 export function useRiskAnswers(input: {
+  /** Je Seitenstand ein neues Objekt. */
   currentAnswers: RiskAnswers;
   currentRevision: string;
   riskInvalidationGeneration: number;
@@ -41,14 +45,8 @@ export function useRiskAnswers(input: {
   const [conflict, setConflict] = useState(false);
   const [resetNotice, setResetNotice] = useState(false);
 
-  // Revisionen, die dieses Formular selbst erzeugt hat (eigene Saves): ein
-  // späterer RSC-Refresh mit derselben Revision darf den State nicht anfassen.
-  const [ownRevisions, setOwnRevisions] = useState<readonly string[]>([currentRevision]);
-  const addOwnRevision = (own: string) => setOwnRevisions((known) => [...known, own]);
-
   /** Die gewählten Antworten bleiben stehen und müssen erneut gespeichert werden. */
   function applyReset() {
-    addOwnRevision(RESET_RISK_REVISION);
     setRevision(RESET_RISK_REVISION);
     setConflict(false);
     setResetNotice(true);
@@ -56,7 +54,6 @@ export function useRiskAnswers(input: {
 
   /** Übernimmt den gespeicherten Stand samt der dazugehörigen Revision. */
   function adoptStored() {
-    setOwnRevisions([currentRevision]);
     setAnswers(currentAnswers);
     setStoredAnswers(currentAnswers);
     setRevision(currentRevision);
@@ -73,19 +70,22 @@ export function useRiskAnswers(input: {
   const [handledInvalidation, setHandledInvalidation] = useState(riskInvalidationGeneration);
   if (riskInvalidationGeneration !== handledInvalidation) {
     setHandledInvalidation(riskInvalidationGeneration);
-    applyReset();
+    // Ohne gespeicherte Bewertung, auch keine fremde, gab es nichts zurückzusetzen.
+    if (revision !== RESET_RISK_REVISION || conflict) applyReset();
   }
 
   // (2) Prop-Reconciliation nach RSC-Refresh. Ein Reset aus einer anderen
   // Sitzung wirkt wie das Sofort-Signal; er ist keine abweichende Bewertung.
-  const [lastServerRevision, setLastServerRevision] = useState(currentRevision);
-  if (currentRevision !== lastServerRevision) {
-    setLastServerRevision(currentRevision);
-    if (!ownRevisions.includes(currentRevision)) {
-      if (currentRevision === RESET_RISK_REVISION) applyReset();
-      else if (sameAnswers(answers, storedAnswers) || sameAnswers(answers, currentAnswers)) {
-        adoptStored();
-      } else setConflict(true);
+  const [adopted, setAdopted] = useState({ currentAnswers, currentRevision });
+  if (adopted.currentAnswers !== currentAnswers || adopted.currentRevision !== currentRevision) {
+    setAdopted({ currentAnswers, currentRevision });
+    if (currentRevision === revision) setConflict(false);
+    else if (currentRevision === RESET_RISK_REVISION) applyReset();
+    else if (sameAnswers(answers, storedAnswers) || sameAnswers(answers, currentAnswers)) {
+      adoptStored();
+    } else {
+      setConflict(true);
+      setResetNotice(false);
     }
   }
 
@@ -94,16 +94,14 @@ export function useRiskAnswers(input: {
     revision,
     conflict,
     resetNotice,
+    hasUnsavedAnswers: !sameAnswers(answers, storedAnswers),
     adoptStored,
     setAnswer(key: string, value: number) {
       setAnswers((current) => ({ ...current, [key]: value }));
     },
     /** Während des Speicherns geänderte Antworten gelten weiter als ungespeichert. */
     markSaved(savedAnswers: RiskAnswers, savedRevision: string | undefined) {
-      if (savedRevision) {
-        addOwnRevision(savedRevision);
-        setRevision(savedRevision);
-      }
+      if (savedRevision) setRevision(savedRevision);
       setStoredAnswers(savedAnswers);
       setConflict(false);
       setResetNotice(false);

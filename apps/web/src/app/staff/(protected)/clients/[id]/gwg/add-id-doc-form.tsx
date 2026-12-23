@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { FileSearch, Loader2, X } from 'lucide-react';
 import { addIdDocumentAction } from './id-document-actions';
@@ -8,21 +8,24 @@ import { type ActionResult } from './actions';
 import { DocumentPreviewButton } from '@/components/document-preview';
 import { DocumentUploadButton } from '@/components/document-upload-button';
 import {
-  identitySubjectRoleLabel,
+  followSubjectKey,
+  identitySubjectText,
   selectableIdentitySubjectOptions,
+  selectableSubjectKey,
   type IdentitySubjectOption,
 } from '@/server/gwg/identity-subject';
 import {
   useUnlinkedGwgDocumentSearch,
   type SelectableGwgDocument,
 } from './use-gwg-document-search';
-import { useGwgIdentitySubjects } from './identity-subjects-context';
+import { ShownIdentitySetsField, useGwgIdentitySubjects } from './identity-subjects-context';
 import { Modal } from '@/components/ui/modal';
 import { IdentityCapture } from '@/components/gwg/identity-capture';
 import { fmtDateShort } from '@/lib/fmt';
 import type { IdentitySourceView } from '@/lib/gwg/identity-viewport';
 import type { IdentitySuggestions } from '@/lib/gwg/identity-ocr';
-import { useActionForm } from '@/components/action-form';
+import { useGwgActionForm } from './conflict-notice';
+import { GwgCheckFields } from './shown-check';
 
 const identityTypes = [
   { value: 'PERSONALAUSWEIS', label: 'Personalausweis' },
@@ -45,9 +48,52 @@ function initialDocumentType(types: readonly { value: string }[], preferred?: st
     : types[0]!.value;
 }
 
-function initialIdentitySubject(options: IdentitySubjectOption[], preferred?: string): string {
-  if (preferred && options.some((option) => option.key === preferred)) return preferred;
+/**
+ * Vorauswahl: in der Karte einer Person nur diese, auch wenn der Browser ihre Rollen schon
+ * genauer kennt als die Seite. Ohne Vorgabe die einzige erfasste Person.
+ */
+function initialIdentitySubject(subjects: IdentitySubjectOption[], preferred?: string): string {
+  if (preferred) return selectableSubjectKey(preferred, subjects) ?? '';
+  const options = selectableIdentitySubjectOptions(subjects);
   return options.length === 1 ? options[0]!.key : '';
+}
+
+/**
+ * Gewählte Person. Wechselt mit ihren Rollen die Kennung, folgt die Wahl; ist die
+ * Person nicht mehr erfasst, bleibt die Wahl leer und springt auf keine andere. Mit
+ * `personChanges` beginnt die Ausweishilfe nur für eine andere Person neu.
+ */
+function useSelectedSubject(allSubjects: IdentitySubjectOption[], defaultSubjectKey?: string) {
+  const availableSubjects = useMemo(
+    () => selectableIdentitySubjectOptions(allSubjects),
+    [allSubjects],
+  );
+  const [selection, setSelection] = useState(() => ({
+    key: initialIdentitySubject(allSubjects, defaultSubjectKey),
+    subjects: allSubjects,
+    personChanges: 0,
+  }));
+  if (selection.subjects !== allSubjects) {
+    const { key, subjects, personChanges } = selection;
+    const followed = followSubjectKey(key, subjects, allSubjects);
+    setSelection({
+      key: followed ?? '',
+      subjects: allSubjects,
+      personChanges: followed || !key ? personChanges : personChanges + 1,
+    });
+  }
+  const selectSubject = (key: string) =>
+    setSelection((current) => ({
+      ...current,
+      key,
+      personChanges: current.personChanges + 1,
+    }));
+  return {
+    availableSubjects,
+    selectedSubjectKey: selection.key,
+    personChanges: selection.personChanges,
+    selectSubject,
+  };
 }
 
 interface Props {
@@ -62,9 +108,9 @@ interface Props {
   defaultType?: string;
   /** Bindet das Formular an den voreingestellten Typ und blendet die Typwahl aus. */
   lockType?: boolean;
-  /** Ersetzt im bearbeitbaren Snapshot einen Ausweissatz, alle Ausweise der
-   * Person oder alle Rechtsträgernachweise des Typs. */
-  replacement?: { mode: 'set'; documentSetId: string } | { mode: 'subject' } | { mode: 'type' };
+  /** Ersetzt im bearbeitbaren Snapshot diesen Ausweissatz seiner Person oder die gezeigten
+   * Rechtsträgernachweise des Typs. */
+  replacement?: { mode: 'set'; documentSetId: string } | { mode: 'type'; documentIds: string[] };
 }
 
 export function AddIdDocumentForm({
@@ -82,10 +128,8 @@ export function AddIdDocumentForm({
     useGwgIdentitySubjects(subjectOptions);
   const [views, setViews] = useState<IdentitySourceView[]>([]);
   const [ocrValues, setOcrValues] = useState<IdentitySuggestions>({});
-  const availableSubjects = useMemo(
-    () => selectableIdentitySubjectOptions(allSubjects),
-    [allSubjects],
-  );
+  const { availableSubjects, selectedSubjectKey, personChanges, selectSubject } =
+    useSelectedSubject(allSubjects, defaultSubjectKey);
   const primaryDocumentIdRef = useRef<HTMLInputElement>(null);
   const submittingRef = useRef(false);
   const types = variant === 'identity' ? identityTypes : entityTypes;
@@ -95,35 +139,25 @@ export function AddIdDocumentForm({
   const [selectedDocuments, setSelectedDocuments] = useState<SelectableGwgDocument[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const [selectedSubjectKey, setSelectedSubjectKey] = useState(
-    initialIdentitySubject(availableSubjects, defaultSubjectKey),
-  );
   const router = useRouter();
   const {
     state,
     pending: isPending,
     formProps,
-  } = useActionForm<ActionResult>(async (previous, data) => {
+  } = useGwgActionForm<ActionResult>(async (previous, data) => {
     const result = await addIdDocumentAction(previous, data);
     if (result.ok) {
       setType(initialType);
       setSelectedDocuments([]);
       setViews([]);
       setOcrValues({});
+      // Die Action revalidiert die aktuelle Route nicht. Hier und nicht in einem Effekt: „Abbrechen“
+      // kann das Formular schließen, bevor die Antwort da ist.
+      router.refresh();
     }
     return result;
   });
 
-  if (!availableSubjects.some((option) => option.key === selectedSubjectKey)) {
-    const nextSubjectKey = initialIdentitySubject(availableSubjects, defaultSubjectKey);
-    if (nextSubjectKey !== selectedSubjectKey) setSelectedSubjectKey(nextSubjectKey);
-  }
-  useEffect(() => {
-    if (!state?.ok) return;
-    // Refresh außerhalb der Form-Transition (Action revalidiert die aktuelle
-    // Route nicht mehr — sonst hing die Transition bis zum nächsten Klick).
-    router.refresh();
-  }, [initialType, router, state]);
   useLayoutEffect(() => {
     if (!isPending) submittingRef.current = false;
   }, [isPending, state]);
@@ -193,8 +227,7 @@ export function AddIdDocumentForm({
     <>
       <form {...formProps} className="space-y-4 rounded-md border border-dashed border-strong p-4">
         <AddEvidenceIntro variant={variant} replacement={replacement} />
-        <input type="hidden" name="checkId" value={checkId} />
-        <input type="hidden" name="clientId" value={clientId} />
+        <GwgCheckFields checkId={checkId} clientId={clientId} />
         <input
           type="hidden"
           name="viewports"
@@ -205,9 +238,14 @@ export function AddIdDocumentForm({
           )}
         />
         <input type="hidden" name="replacementMode" value={replacement?.mode ?? 'none'} />
+        <ShownIdentitySetsField />
         {replacement?.mode === 'set' && (
           <input type="hidden" name="replaceDocumentSetId" value={replacement.documentSetId} />
         )}
+        {replacement?.mode === 'type' &&
+          replacement.documentIds.map((id) => (
+            <input key={id} type="hidden" name="replacedDocumentIds" value={id} />
+          ))}
         <input
           ref={primaryDocumentIdRef}
           type="hidden"
@@ -247,34 +285,12 @@ export function AddIdDocumentForm({
             </div>
           )}
           {variant === 'identity' && (
-            <div>
-              <label className="label" htmlFor="id-subjectKey">
-                Identifizierte Person
-              </label>
-              <select
-                id="id-subjectKey"
-                name="subjectKey"
-                className="input"
-                required
-                value={selectedSubjectKey}
-                onChange={(event) => setSelectedSubjectKey(event.target.value)}
-              >
-                <option value="" disabled>
-                  — erfasste Person auswählen —
-                </option>
-                {availableSubjects.map((option) => (
-                  <option key={option.key} value={option.key}>
-                    {option.name} — {identitySubjectRoleLabel(option)}
-                  </option>
-                ))}
-              </select>
-              {availableSubjects.length === 0 && (
-                <p className="mt-1 text-xs text-amber-700">
-                  Erfassen Sie zuerst den Mandanten bzw. eine vertretungs- oder wirtschaftlich
-                  berechtigte Person.
-                </p>
-              )}
-            </div>
+            <SubjectField
+              subjects={availableSubjects}
+              selectedKey={selectedSubjectKey}
+              onSelect={selectSubject}
+              fixed={replacement !== undefined}
+            />
           )}
         </div>
 
@@ -420,7 +436,7 @@ export function AddIdDocumentForm({
 
         {variant === 'identity' && type === 'PERSONALAUSWEIS' && selectedSubjectKey && (
           <IdentityCapture
-            key={selectedSubjectKey}
+            key={personChanges}
             sources={selectedDocuments.map((document) => ({
               id: document.id,
               label: document.title,
@@ -483,6 +499,62 @@ export function AddIdDocumentForm({
       </form>
       {picker}
     </>
+  );
+}
+
+/** Ein Ersatz gilt immer der Person des bisherigen Ausweises; umhängen lässt er sich nicht. */
+function SubjectField({
+  subjects,
+  selectedKey,
+  onSelect,
+  fixed,
+}: {
+  subjects: IdentitySubjectOption[];
+  selectedKey: string;
+  onSelect: (key: string) => void;
+  fixed: boolean;
+}) {
+  if (fixed) {
+    const person = subjects.find((option) => option.key === selectedKey);
+    return (
+      <div>
+        <span className="label">Identifizierte Person</span>
+        <p className="text-sm font-medium text-primary">
+          {person ? identitySubjectText(person) : 'Die Person ist nicht mehr erfasst.'}
+        </p>
+        <input type="hidden" name="subjectKey" value={selectedKey} />
+      </div>
+    );
+  }
+  return (
+    <div>
+      <label className="label" htmlFor="id-subjectKey">
+        Identifizierte Person
+      </label>
+      <select
+        id="id-subjectKey"
+        name="subjectKey"
+        className="input"
+        required
+        value={selectedKey}
+        onChange={(event) => onSelect(event.target.value)}
+      >
+        <option value="" disabled>
+          — erfasste Person auswählen —
+        </option>
+        {subjects.map((option) => (
+          <option key={option.key} value={option.key}>
+            {identitySubjectText(option)}
+          </option>
+        ))}
+      </select>
+      {subjects.length === 0 && (
+        <p className="mt-1 text-xs text-amber-700">
+          Erfassen Sie zuerst den Mandanten bzw. eine vertretungs- oder wirtschaftlich berechtigte
+          Person.
+        </p>
+      )}
+    </div>
   );
 }
 

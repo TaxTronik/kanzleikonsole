@@ -1,5 +1,6 @@
 'use server';
 import { z } from 'zod';
+import type { TxClient } from '@taxtronik/db';
 import { lockWorkflowInstanceTx } from '@taxtronik/db/workflow-lifecycle';
 import { withStaff, ActionError } from '@/server/actions/staff-action';
 import { assertClientAccessTx } from '@/server/auth/rbac';
@@ -8,9 +9,11 @@ import {
   createFeedbackInvitationTx,
   noticeDecisionSnapshot,
 } from '@/server/workflows/interactions';
-import { berlinWallClockToUtc, isCalendarDay } from '@/lib/fmt';
+import { domainLabel, NOTICE_KIND_LABELS } from '@/lib/domain-labels';
+import { berlinWallClockToUtc, fmtDateShort, isCalendarDay } from '@/lib/fmt';
 import { audit } from '@/server/actions/audit';
 import { kickMailOutboxDelivery } from '@/server/mail/outbox';
+import { closeRequestsTx } from '@/server/requests/close';
 import { enqueueRequestOpenedMailTx } from '@/server/requests/opened-mail';
 import { readInstanzNameTx } from '@/server/settings/instanz-name';
 import { formEntries, formFlag, parseFormData } from '@/server/actions/form-data';
@@ -121,7 +124,7 @@ export async function inviteNoticeDecisionAction(data: FormData) {
       });
       const snapshot = noticeDecisionSnapshot.parse({
         version: 1,
-        title: `Bescheid ${notice.kind} ${notice.period}`,
+        title: `${domainLabel(NOTICE_KIND_LABELS, notice.kind)} ${notice.period}`,
         explanation: parsed.data.explanation,
         noticeUpdatedAt: notice.updatedAt.toISOString(),
         documentId: document.id,
@@ -163,31 +166,71 @@ export async function inviteNoticeDecisionAction(data: FormData) {
   return result;
 }
 
-/** Aktive Kontakte des Mandanten, zu dem der gewählte Bescheid oder Workflow gehört. */
-export async function loadInteractionContactsAction(source: 'notice' | 'workflow', id: string) {
+/**
+ * Geprüfte Bescheide bzw. Workflows eines Mandanten und seine aktiven Kontakte.
+ * Bewusst ohne Obergrenze: Ein einzelner Mandant bleibt überschaubar, und jeder
+ * ältere Vorgang muss wählbar sein. Laufende Workflows stehen vor abgeschlossenen.
+ */
+export async function loadInteractionSourcesAction(
+  source: 'notice' | 'workflow',
+  clientId: string,
+) {
   const parsed = z
-    .object({ source: z.enum(['notice', 'workflow']), id: z.string().uuid() })
-    .safeParse({ source, id });
-  if (!parsed.success) return { ok: false, error: 'Auswahl prüfen.', contacts: undefined };
+    .object({ source: z.enum(['notice', 'workflow']), clientId: z.string().uuid() })
+    .safeParse({ source, clientId });
+  if (!parsed.success) return { ok: false, error: 'Auswahl prüfen.', choice: undefined };
   const isNotice = parsed.data.source === 'notice';
   return withStaff(
     async (tx, g) => {
-      const query = { where: { id: parsed.data.id }, select: { clientId: true } } as const;
-      const record = isNotice
-        ? await tx.taxNotice.findUnique(query)
-        : await tx.workflowInstance.findUnique(query);
-      if (!record)
-        throw new ActionError(isNotice ? 'Bescheid nicht gefunden.' : 'Workflow nicht gefunden.');
-      await assertClientAccessTx(tx, g.session, record.clientId);
+      const { clientId } = parsed.data;
+      await assertModuleEnabledTx(tx, g.tenantId, isNotice ? 'taxNotices' : 'workflows');
+      await assertClientAccessTx(tx, g.session, clientId);
       const contacts = await tx.clientContact.findMany({
-        where: { clientId: record.clientId, active: true },
+        where: { clientId, active: true },
         select: { id: true, fullName: true },
         orderBy: [{ fullName: 'asc' }, { id: 'asc' }],
       });
-      return { contacts };
+      const sources = isNotice
+        ? await reviewedNoticesTx(tx, clientId)
+        : await feedbackWorkflowsTx(tx, clientId);
+      return { choice: { sources, contacts } };
     },
     { module: isNotice ? 'noticeDecisions' : 'feedbackSurveys' },
   );
+}
+
+async function reviewedNoticesTx(tx: TxClient, clientId: string) {
+  const notices = await tx.taxNotice.findMany({
+    where: { clientId, status: 'GEPRUEFT' },
+    select: { id: true, kind: true, period: true, noticeDate: true },
+    orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+  });
+  // Das Datum unterscheidet einen Änderungsbescheid vom ursprünglichen.
+  return notices.map((notice) => ({
+    id: notice.id,
+    label: `${domainLabel(NOTICE_KIND_LABELS, notice.kind)} ${notice.period} vom ${fmtDateShort(notice.noticeDate)}`,
+  }));
+}
+
+const WORKFLOW_STATUS_LABELS = {
+  ACTIVE: 'laufend',
+  PAUSED: 'pausiert',
+  COMPLETED: 'abgeschlossen',
+  CANCELLED: 'abgebrochen',
+} as const;
+
+async function feedbackWorkflowsTx(tx: TxClient, clientId: string) {
+  const workflows = await tx.workflowInstance.findMany({
+    where: { clientId, status: { in: ['ACTIVE', 'PAUSED', 'COMPLETED'] } },
+    select: { id: true, name: true, status: true, feedbackContactId: true },
+    orderBy: [{ startedAt: 'desc' }, { id: 'asc' }],
+  });
+  const running = workflows.filter((workflow) => workflow.status !== 'COMPLETED');
+  const completed = workflows.filter((workflow) => workflow.status === 'COMPLETED');
+  return [...running, ...completed].map((workflow) => ({
+    id: workflow.id,
+    label: `${workflow.name} (${WORKFLOW_STATUS_LABELS[workflow.status]}${workflow.feedbackContactId ? ', Feedback eingerichtet' : ''})`,
+  }));
 }
 
 export async function configureFeedbackAction(data: FormData) {
@@ -239,6 +282,9 @@ export async function reviewInteractionAction(data: FormData) {
   const { revoke } = parsed.data;
   return withStaff(
     async (tx, g) => {
+      // Dieselbe Sperre wie die Antwort im Portal: Eine zeitgleiche Antwort oder
+      // Sichtung ist vor der Statusprüfung sichtbar und wird nicht überschrieben.
+      await tx.$queryRaw`SELECT id FROM client_interaction WHERE id=${parsed.data.id}::uuid FOR UPDATE`;
       const row = await tx.clientInteraction.findUnique({ where: { id: parsed.data.id } });
       if (!row) throw new ActionError('Vorgang nicht gefunden.');
       await assertModuleEnabledTx(
@@ -251,16 +297,15 @@ export async function reviewInteractionAction(data: FormData) {
         throw new ActionError('Nur offene Anfragen können zurückgezogen werden.');
       if (!revoke && row.status !== 'RESPONDED')
         throw new ActionError('Es liegt noch keine Antwort vor.');
+      if (!revoke && row.reviewedAt)
+        throw new ActionError('Die Prüfung dieser Antwort ist bereits dokumentiert.');
       await tx.clientInteraction.update({
         where: { id: row.id },
         data: revoke
           ? { status: 'REVOKED' }
           : { reviewedAt: new Date(), reviewedByStaff: g.staffId },
       });
-      await tx.request.update({
-        where: { id: row.requestId },
-        data: { status: 'CLOSED', closedAt: new Date(), closedByStaff: g.staffId },
-      });
+      await closeRequestsTx(tx, g, [row.requestId]);
       await audit(tx, g, {
         action: revoke ? 'interaction.revoked' : 'interaction.reviewed',
         resourceType: 'client_interaction',

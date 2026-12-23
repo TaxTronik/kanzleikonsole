@@ -32,6 +32,7 @@ beforeEach(() => {
 describe('Wissensdatenbank-Suche', () => {
   it('liefert Verfasser und ursprüngliches Erstellungsdatum je Treffer', async () => {
     const createdAt = new Date('2026-03-02T10:00:00.000Z');
+    h.queryRaw.mockResolvedValueOnce([{ count: 1 }]);
     h.queryRaw.mockResolvedValueOnce([
       {
         id: 'article-1',
@@ -45,9 +46,10 @@ describe('Wissensdatenbank-Suche', () => {
         published: false,
       },
     ]);
-    const hits = await searchArticles('  Pauschale ');
+    const { rows: hits, totalCount } = await searchArticles('  Pauschale ');
+    expect(totalCount).toBe(1);
     expect(h.guard).toHaveBeenCalledWith({ module: 'knowledge' });
-    const [strings, ...values] = h.queryRaw.mock.calls[0]!;
+    const [strings, ...values] = h.queryRaw.mock.calls[1]!;
     const sql = (strings as TemplateStringsArray).join('?');
     expect(sql).toMatch(/COALESCE\(s\.full_name, 'Unbekannter Verfasser'\) AS author_name/);
     expect(sql).toMatch(/a\.created_at,\s/);
@@ -71,9 +73,10 @@ describe('Wissensdatenbank-Suche', () => {
   });
 
   it('sucht ohne Modulrecht oder Suchbegriff nicht', async () => {
-    expect(await searchArticles('   ')).toEqual([]);
+    const leer = { rows: [], page: 1, pageSize: 30, totalCount: 0 };
+    expect(await searchArticles('   ')).toEqual(leer);
     h.guard.mockResolvedValueOnce({ ok: false, error: 'forbidden' });
-    expect(await searchArticles('Pauschale')).toEqual([]);
+    expect(await searchArticles('Pauschale')).toEqual(leer);
     expect(h.queryRaw).not.toHaveBeenCalled();
   });
 });

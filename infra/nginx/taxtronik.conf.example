@@ -188,9 +188,11 @@ server {
 
     # ---- Alles andere → App ----
     # Auch /_next/static/: Die langlebigen Cache-Control-Werte setzt die App.
+    # Hier laufen auch Formularaktionen; einzelne warten selbst bis zu 60 s auf einen
+    # Dienst. Mit gleichem Limit bricht nginx zuerst ab, und der Ausgang bleibt offen.
     location / {
         proxy_pass http://taxtronik_app;
-        proxy_read_timeout 60s;
+        proxy_read_timeout 300s;
     }
 
     # ---- Server-Identification raus ----
@@ -239,9 +241,13 @@ server {
 #   STAFF_COOKIE_DOMAIN=staff.kanzlei.example.de
 #   PORTAL_COOKIE_DOMAIN=portal.kanzlei.example.de
 #
-# Staff/API-VHost: /staff/*, /api/staff/*, /api/auth/staff/* und /api/n8n/*
+# Staff/API-VHost: /staff/*, /api/staff/*, /api/auth/staff/*, /api/n8n/*,
+#                 /api/integrations/n8n/v1/* und
+#                 /api/health/client-ip (Client-IP-Prüfung beim Deploy).
 # Portal-VHost:   /portal/*, /api/portal/*, /api/auth/portal/*, /poa/sign,
-#                 /gwg-onboarding sowie gemeinsame Assets (_next/static).
+#                 /gwg-onboarding und /payroll/employee.
+# Beide:          /, /api/health, /audit-verify/*, /.well-known/security.txt und
+#                 gemeinsame Assets (_next/*, /identity-assets/*, icon.svg).
 #
 # Vollständige Pfadliste und Caddy-Variante:
 # docs/operations/subdomain-trennung.md

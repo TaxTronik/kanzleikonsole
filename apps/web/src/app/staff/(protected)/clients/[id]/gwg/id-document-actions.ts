@@ -29,7 +29,10 @@ import {
   removeGwgEvidenceLinkTx,
   selectCurrentIdentityDocumentSetTx,
 } from '@/server/gwg/identity-document-links';
-import { updateIdentityDocumentSetTx } from '@/server/gwg/identity-document-confirmation';
+import {
+  updateIdentityDocumentSetTx,
+  type SavedIdentityDocumentSet,
+} from '@/server/gwg/identity-document-confirmation';
 import {
   withStaff,
   staffAction,
@@ -38,16 +41,24 @@ import {
   type StaffCtx,
 } from '@/server/actions/staff-action';
 import { formDefault } from '@/server/actions/form-data';
+import { ShownIdentitySetsSchema } from '@/server/gwg/invalidated-identity-sets';
+import { ShownClientKindSchema } from '@/server/gwg/shown-client-kind';
 
-import { isPersonalIdType, type ActionResult } from './_action-helpers';
+import {
+  withSavedAt,
+  isPersonalIdType,
+  type ActionResult,
+  type IdentitySetChanges,
+} from './_action-helpers';
 
 // Stabile Typ-Importpfade fuer die Form-Komponenten dieser Route.
-export type { ActionResult, InvalidatedIdentitySet, SavedBeneficialOwner } from './_action-helpers';
+export type { ActionResult, SavedBeneficialOwner } from './_action-helpers';
 
 const AddIdDocSchema = z
   .object({
     checkId: z.string().uuid(),
     clientId: z.string().uuid(),
+    shownClientKind: ShownClientKindSchema,
     type: z.enum([
       'PERSONALAUSWEIS',
       'REISEPASS',
@@ -58,12 +69,14 @@ const AddIdDocSchema = z
       'SONSTIGES',
     ]),
     subjectKey: z.string().max(500).optional().or(z.literal('')),
-    number: z.string().max(100).optional().or(z.literal('')),
-    issuedBy: z.string().max(200).optional().or(z.literal('')),
+    number: z.string().trim().max(100).optional().or(z.literal('')),
+    issuedBy: z.string().trim().max(200).optional().or(z.literal('')),
     issueDate: z.string().date().optional().or(z.literal('')),
     expiryDate: z.string().date().optional().or(z.literal('')),
     replacementMode: z.enum(['none', 'set', 'subject', 'type']).default('none'),
     replaceDocumentSetId: z.string().uuid().optional().or(z.literal('')),
+    replacedDocumentIds: z.array(z.string().uuid()).max(100).default([]),
+    shownIdentitySets: ShownIdentitySetsSchema,
     viewports: IdentitySourceViewsSchema.default([]),
     documentIds: z
       .array(z.string().uuid())
@@ -97,6 +110,13 @@ const AddIdDocSchema = z
         code: 'custom',
         path: ['replaceDocumentSetId'],
         message: 'Der zu ersetzende Ausweissatz fehlt.',
+      });
+    }
+    if (value.replacementMode === 'type' && value.replacedDocumentIds.length === 0) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['replacedDocumentIds'],
+        message: 'Der zu ersetzende Nachweis fehlt.',
       });
     }
     if (isPersonalIdType(value.type) && value.replacementMode === 'type') {
@@ -162,6 +182,7 @@ const AddIdDocForm = z
     viewports: z.preprocess(parseViewportsJson, z.unknown()),
     checkId: z.unknown(),
     clientId: z.unknown(),
+    shownClientKind: z.unknown(),
     type: z.unknown(),
     subjectKey: formDefault('', z.unknown()),
     number: formDefault('', z.unknown()),
@@ -170,6 +191,8 @@ const AddIdDocForm = z
     expiryDate: formDefault('', z.unknown()),
     replacementMode: formDefault('none', z.unknown()),
     replaceDocumentSetId: formDefault('', z.unknown()),
+    replacedDocumentIds: z.preprocess(selectedDocumentEntries, z.array(z.string())),
+    shownIdentitySets: z.unknown(),
   })
   .transform(
     // Rohwerte wie aus formData.get — erst AddIdDocSchema prüft sie.
@@ -287,7 +310,7 @@ export async function addIdDocumentAction(
   formData: FormData,
 ) {
   const parsed = parseFormData(AddIdDocForm, formData, {
-    repeatable: ['documentIds'],
+    repeatable: ['documentIds', 'replacedDocumentIds'],
     absentAsNull: true,
     errorMessage: (issues) => issues.map((issue) => issue.message).join(' '),
   });
@@ -311,6 +334,7 @@ const ExtendIdentityDocumentSetSchema = z
   .object({
     checkId: z.string().uuid(),
     clientId: z.string().uuid(),
+    shownClientKind: ShownClientKindSchema,
     targetDocumentSetId: z.string().uuid(),
     documentIds: z.preprocess(
       selectedDocumentEntries,
@@ -319,6 +343,7 @@ const ExtendIdentityDocumentSetSchema = z
         .min(1, 'Mindestens eine Datei ist erforderlich.')
         .max(2, 'Es können höchstens zwei Dateien auf einmal ergänzt werden.'),
     ),
+    shownIdentitySets: ShownIdentitySetsSchema,
   })
   .superRefine((value, ctx) => {
     if (new Set(value.documentIds).size !== value.documentIds.length) {
@@ -330,6 +355,9 @@ const ExtendIdentityDocumentSetSchema = z
     }
   });
 
+/** Ergebnis einer Dateiaktion an einem Ausweissatz samt dessen neuem Stand. */
+export type IdentitySetFilesResult = ActionResult & IdentitySetChanges & { reviewReset?: boolean };
+
 /**
  * Ergänzt einen bestehenden Ausweissatz direkt aus der Akte
  * (server/gwg/identity-document-sets.ts).
@@ -337,7 +365,7 @@ const ExtendIdentityDocumentSetSchema = z
 export async function extendIdentityDocumentSetAction(
   _prev: ActionResult | null,
   formData: FormData,
-): Promise<ActionResult & { reviewReset?: boolean }> {
+): Promise<IdentitySetFilesResult> {
   const parsed = parseFormData(ExtendIdentityDocumentSetSchema, formData, {
     repeatable: ['documentIds'],
     absentAsNull: true,
@@ -346,11 +374,8 @@ export async function extendIdentityDocumentSetAction(
   if (!parsed.ok) return parsed;
   const data = parsed.data;
 
-  return withStaff((tx, staff) => extendIdentityDocumentSetTx(tx, data, staff), {
-    // Kein revalidate der aktuellen Route (siehe addGwgPersonAction).
-    uniqueError:
-      'Mindestens eine Datei wurde zwischenzeitlich bereits zugeordnet. Bitte Seite neu laden.',
-  });
+  // Kein revalidate der aktuellen Route (siehe addGwgPersonAction).
+  return withSavedAt(withStaff((tx, staff) => extendIdentityDocumentSetTx(tx, data, staff)));
 }
 
 const UpdateIdDocumentsSchema = z
@@ -358,6 +383,7 @@ const UpdateIdDocumentsSchema = z
     intent: formDefault('save', z.enum(['save', 'confirm']).default('save')),
     checkId: z.string().uuid(),
     clientId: z.string().uuid(),
+    shownClientKind: ShownClientKindSchema,
     documentSetId: z.string().uuid(),
     type: z.enum(['PERSONALAUSWEIS', 'REISEPASS']),
     subjectKey: z.string().min(1).max(500),
@@ -366,6 +392,8 @@ const UpdateIdDocumentsSchema = z
     issueDate: formDefault('', z.string().date()),
     expiryDate: z.string().date(),
     expectedRevision: z.string().min(2).max(50_000),
+    // Angezeigter Stand der Person; erforderlich ist er nur zum Bestätigen.
+    expectedPersonState: formDefault('', z.string().max(100_000)),
   })
   .superRefine((document, ctx) => {
     for (const issue of validateIdentityDates({
@@ -411,17 +439,11 @@ export async function updateIdDocumentsAction(
 ): Promise<
   ActionResult & {
     verified?: boolean;
+    unchanged?: boolean;
     reviewReset?: boolean;
-    saved?: {
-      type: 'PERSONALAUSWEIS' | 'REISEPASS';
-      subjectKey: string;
-      ownerName: string;
-      number: string;
-      issuedBy: string;
-      issueDate: string;
-      expiryDate: string;
-    };
+    saved?: SavedIdentityDocumentSet;
     revision?: string;
+    savedAt?: number;
   }
 > {
   const parsed = parseFormData(UpdateIdDocumentsSchema, formData, {
@@ -431,21 +453,25 @@ export async function updateIdDocumentsAction(
   if (!parsed.ok) return parsed;
   const data = parsed.data;
 
-  return staffAction({
-    // P-13: Vorabzählung und gesperrte Transaktion unter demselben Gate.
-    run: async (staff) => {
-      const pageCounts = await prepareSavedIdentityPageCounts(staff, data);
-      return withTenantContext(staff.ctx, (tx) =>
-        updateIdentityDocumentSetTx(tx, data, staff, pageCounts),
-      );
-    },
-  });
+  return withSavedAt(
+    staffAction({
+      // P-13: Vorabzählung und gesperrte Transaktion unter demselben Gate.
+      run: async (staff) => {
+        const pageCounts = await prepareSavedIdentityPageCounts(staff, data);
+        return withTenantContext(staff.ctx, (tx) =>
+          updateIdentityDocumentSetTx(tx, data, staff, pageCounts),
+        );
+      },
+    }),
+  );
 }
 
 const RemoveGwgEvidenceLinkSchema = z.object({
   checkId: z.string().uuid(),
   clientId: z.string().uuid(),
+  shownClientKind: ShownClientKindSchema,
   gwgIdDocumentId: z.string().uuid(),
+  shownIdentitySets: ShownIdentitySetsSchema,
 });
 
 /**
@@ -456,20 +482,22 @@ const RemoveGwgEvidenceLinkSchema = z.object({
 export async function removeGwgEvidenceLinkAction(
   _prev: ActionResult | null,
   formData: FormData,
-): Promise<ActionResult & { reviewReset?: boolean }> {
+): Promise<IdentitySetFilesResult> {
   const parsed = parseFormData(RemoveGwgEvidenceLinkSchema, formData, {
     errorMessage: 'Der Nachweis konnte nicht zugeordnet werden.',
   });
   if (!parsed.ok) return parsed;
   const data = parsed.data;
 
-  return withStaff((tx, staff) => removeGwgEvidenceLinkTx(tx, data, staff));
+  return withSavedAt(withStaff((tx, staff) => removeGwgEvidenceLinkTx(tx, data, staff)));
 }
 
 const SelectCurrentIdentityDocumentSetSchema = z.object({
   checkId: z.string().uuid(),
   clientId: z.string().uuid(),
+  shownClientKind: ShownClientKindSchema,
   documentSetId: z.string().uuid(),
+  shownIdentitySets: ShownIdentitySetsSchema,
 });
 
 /**

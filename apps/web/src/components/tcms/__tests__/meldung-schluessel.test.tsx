@@ -10,13 +10,16 @@
 //     Absenden ist dann eine Wiederholung derselben Meldung;
 //   - hat die Klärung genau diese Meldung bestätigt, beginnt das Formular leer
 //     mit neuem Schlüssel (Vollprüfung 2026-12-21, N67); sonst würde dieselbe
-//     Meldung mit einem verbrauchten Schlüssel noch einmal gesendet.
+//     Meldung mit einem verbrauchten Schlüssel noch einmal gesendet;
+//   - die Wiederholung enthält dieselben Anlagen: Zum selben Schlüssel gehört
+//     genau ein Inhalt, ohne die Dateien wäre es eine andere Meldung.
 // Fachkatalog: TCMS-NACHWEIS-001
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { act } from 'react';
 import { hydrateRoot, type Root } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { chooseFiles, filesIn, sentFiles } from '@/__tests__/file-input';
 import { PORTAL_KACHELN } from '../ereignisse/texte';
 import { ShownClientProvider } from '@/components/shown-client';
 import { Meldebereich } from '../portal/meldebereich';
@@ -43,6 +46,8 @@ const PROPS = {
   accept: '.pdf,.csv',
   uploadHinweis: 'Bis zu 5 Dateien.',
 };
+
+afterEach(() => vi.unstubAllGlobals());
 
 function formular(schluessel: string) {
   return <MeldungFormular {...PROPS} aktion={vi.fn()} schluessel={schluessel} />;
@@ -130,6 +135,31 @@ describe('Idempotenzschlüssel des Meldeformulars (kk-tcms-s10nach)', () => {
       });
     }
   });
+});
+
+it('offener Ausgang: die Wiederholung sendet Schlüssel und angezeigte Anlagen erneut', async () => {
+  const gesendet: Array<{ schluessel: unknown; anlagen: string[] }> = [];
+  const aktion = async (_vorher: unknown, daten: FormData) => {
+    gesendet.push({
+      schluessel: daten.get('idempotenzSchluessel'),
+      anlagen: sentFiles(daten, 'anlagen'),
+    });
+    return { ok: true as const, warnung: 'Ihre Meldung konnte nicht sicher übermittelt werden.' };
+  };
+  render(<MeldungFormular {...PROPS} aktion={aktion} schluessel={SERVER_1} />);
+  const form = screen.getByRole<HTMLFormElement>('form', { name: 'Ereignis melden' });
+  const anlagen = screen.getByLabelText<HTMLInputElement>('Anlagen (optional)');
+  chooseFiles(anlagen, [new File(['a'], 'vertrag.pdf'), new File(['b'], 'umsatz.csv')]);
+
+  await act(async () => void fireEvent.submit(form));
+  expect(await screen.findByText(/nicht sicher übermittelt/)).toBeTruthy();
+  expect(screen.getByText(/vertrag\.pdf \(.*umsatz\.csv \(/)).toBeTruthy();
+  expect(filesIn(anlagen)).toEqual(['vertrag.pdf', 'umsatz.csv']);
+
+  await act(async () => void fireEvent.submit(form));
+  expect(gesendet).toHaveLength(2);
+  expect(gesendet[1]).toEqual(gesendet[0]);
+  expect(gesendet[1]!.anlagen).toEqual(['vertrag.pdf', 'umsatz.csv']);
 });
 
 describe('Klärung bestätigt die Meldung des Formulars (N67)', () => {

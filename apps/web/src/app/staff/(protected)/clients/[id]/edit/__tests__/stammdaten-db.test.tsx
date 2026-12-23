@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Fachkatalog: ACCESS-CLIENT-MODE-001, GWG-REVERIFICATION-VALIDITY-001
+// Fachkatalog: GWG-REVERIFICATION-VALIDITY-001, ACCESS-CLIENT-MODE-001
 //
 // Stammdaten bearbeiten gegen PostgreSQL als Rolle taxtronik_app: echte Seite,
 // echte Formularwerte und echte Actions. Ersetzt sind Sitzung, next/cache,
@@ -9,7 +9,7 @@
 // deren Stand nicht zurücksetzen: weder die Vertraulich-Markierung noch
 // Zuständigkeiten oder GwG-relevante Angaben.
 import { randomUUID } from 'node:crypto';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@taxtronik/db';
 import type { StaffSession } from '@/server/auth/staff';
@@ -233,6 +233,62 @@ const VERALTET = { ok: false, errorCode: 'CONFLICT', error: expect.stringMatchin
     expect(await gespeichert()).toMatchObject({ street: 'Marktplatz 1', allowActive: true });
   });
 
+  // Zusatz zur Vollprüfung 2026-12-21: Hinweis und Meldung nannten den Status IN_REVIEW.
+  it('nennt nach einer neuen Anschrift den Entwurf, den die Speicherung öffnet', async () => {
+    await pruefungAbschliessen();
+    render(await ClientEditPage({ params: Promise.resolve({ id: clientId }) }));
+    const karte = within(
+      screen.getByRole('heading', { name: /^GwG-relevante/ }).closest<HTMLElement>('form')!,
+    );
+    expect(karte.getByText(/öffnen sie als Entwurf neu/)).toBeTruthy();
+    fireEvent.change(karte.getByLabelText('Straße'), { target: { value: 'Marktplatz 1' } });
+    fireEvent.click(karte.getByRole('button', { name: 'GwG-Stammdaten speichern' }));
+    await karte.findByText(/ist die GwG-Prüfung jetzt ein Entwurf/);
+    expect(document.body.textContent).not.toMatch(/IN_REVIEW/);
+    expect((await gespeichert()).allowActive).toBe(false);
+    const pruefungen = await owner.gwgCheck.findMany({
+      where: { clientId },
+      orderBy: { createdAt: 'asc' },
+    });
+    expect(pruefungen.map((pruefung) => pruefung.status)).toEqual(['EXPIRED', 'DRAFT']);
+  });
+
+  // Zusatz zur Vollprüfung 2026-12-21: Die Kopie der Vertretungen scheiterte an der
+  // Datenbankregel „nur bei Rechtsträgern“, und die Umstellung war dauerhaft unmöglich.
+  it.each(['VERIFIED', 'REJECTED', 'EXPIRED'] as const)(
+    'GWG-REPRESENTATIVE-AUTHORITY-001: stellt nach einer Prüfung mit Status %s auf eine natürliche Person um',
+    async (status) => {
+      const { id: vorherId } = await pruefungAbschliessen();
+      if (status !== 'VERIFIED') {
+        await owner.client.update({ where: { id: clientId }, data: { allowActive: false } });
+        await owner.gwgCheck.update({ where: { id: vorherId }, data: { status } });
+      }
+      const daten = await geoeffnet(/^GwG-relevante/, { kind: 'NATPERS', name: 'Max Beispiel' });
+      expect(await saveGwgFieldsAction(null, daten)).toMatchObject({ ok: true });
+      expect(await gespeichert()).toMatchObject({ kind: 'NATPERS', allowActive: false });
+
+      const [vorher, neu] = await owner.gwgCheck.findMany({
+        where: { clientId },
+        orderBy: { createdAt: 'asc' },
+        include: { representatives: true, idDocuments: true },
+      });
+      expect(vorher).toMatchObject({
+        id: vorherId,
+        representatives: [{ fullName: 'Test-Vertretung' }],
+      });
+      expect(neu).toMatchObject({
+        status: 'DRAFT',
+        predecessorCheckId: vorherId,
+        representativeNames: [],
+        representatives: [],
+        // Der Ausweis bleibt als nicht zugeordneter Nachweis zur Prüfung stehen.
+        idDocuments: [
+          { ownerName: 'Test-Vertretung', representativeSubjectId: null, verifiedAt: null },
+        ],
+      });
+    },
+  );
+
   // Zusatz zur Vollprüfung 2026-12-21: Das Formular baut sich mit dem gespeicherten
   // Stand neu auf; die Meldung muss das überstehen.
   it('zeigt die Speichermeldung der Steuerdaten auch nach dem Neuladen der Seite', async () => {
@@ -277,12 +333,13 @@ const VERALTET = { ok: false, errorCode: 'CONFLICT', error: expect.stringMatchin
 
   /** Mandant mit abgeschlossener GwG-Prüfung und Freigabe. */
   async function pruefungAbschliessen() {
-    await createVerifiedLegalEntityGwgFixture(owner, {
+    const pruefung = await createVerifiedLegalEntityGwgFixture(owner, {
       tenantId,
       clientId,
       verifiedBy: adminId,
       registerNumber: `HRB-${randomUUID()}`,
     });
     await owner.client.update({ where: { id: clientId }, data: { allowActive: true } });
+    return pruefung;
   }
 });

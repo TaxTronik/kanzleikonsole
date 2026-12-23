@@ -34,7 +34,7 @@ beforeEach(() => {
 });
 
 describe('REMINDER-TICKET-001 – Mandantenblock aktualisieren', () => {
-  it('filtert das Archiv vor dem Limit und transportiert Nummer und Archivberechtigung', async () => {
+  it('liest alle offenen und die zuletzt erledigten ohne Archiv und transportiert Nummer und Archivberechtigung', async () => {
     const row = {
       id: 'ticket-a',
       ticketNumber: 123,
@@ -49,22 +49,24 @@ describe('REMINDER-TICKET-001 – Mandantenblock aktualisieren', () => {
       assignees: [{ staffId: 'staff-a' }],
       riskMarkings: [],
     };
-    m.findMany.mockResolvedValue([
-      row,
-      { ...row, id: 'ticket-b', ticketNumber: 124, doneByStaff: null },
-    ]);
+    m.findMany
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([
+        row,
+        { ...row, id: 'ticket-b', ticketNumber: 124, doneByStaff: null },
+      ]);
     const response = await GET(
       new Request('https://fixture.test/api/staff/clients/client-a/reminders'),
       { params: Promise.resolve({ id: 'client-a' }) },
     );
     expect(response.status).toBe(200);
-    expect(m.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { clientId: 'client-a', archivedAt: null },
-        orderBy: [{ doneAt: { sort: 'desc', nulls: 'first' } }, { dueDate: 'asc' }],
-        take: 50,
-      }),
-    );
+    const [open, done] = m.findMany.mock.calls.map(([query]) => query);
+    expect(open).toMatchObject({ where: { clientId: 'client-a', archivedAt: null, doneAt: null } });
+    expect(open).not.toHaveProperty('take');
+    expect(done).toMatchObject({
+      where: { clientId: 'client-a', archivedAt: null, doneAt: { not: null } },
+      take: 50,
+    });
     expect((await response.json()).items).toEqual([
       expect.objectContaining({ ticketNumber: 123, archivedAt: null, canArchive: true }),
       expect.objectContaining({ ticketNumber: 124, canArchive: false }),

@@ -281,7 +281,7 @@ export function HardwareKeySettings({ hardwareOnly, keys, isAdmin }: Props) {
                         className="inline-flex items-center gap-1 text-xs text-red-700 hover:underline disabled:cursor-not-allowed disabled:text-disabled disabled:no-underline"
                         disabled={Boolean(pending)}
                         onClick={() => removeKey(key)}
-                        aria-label={`Sicherheitsschlüssel ${key.label} löschen`}
+                        aria-label={`${removing ? 'Löscht…' : 'Löschen'}: Sicherheitsschlüssel ${key.label}`}
                       >
                         <Trash2 className="h-3.5 w-3.5" aria-hidden />
                         {removing ? 'Löscht…' : 'Löschen'}

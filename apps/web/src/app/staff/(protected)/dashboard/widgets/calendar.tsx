@@ -9,7 +9,9 @@ import { SCHEDULE_LABELS } from '@taxtronik/tax';
 import { fmtDateShort, fmtTimeShort } from '@/lib/fmt';
 import { CALENDAR_PAST_MS } from '@/lib/consts';
 import { clientAccessFilter, optionalClientAccessFilter } from '@/server/auth/client-access-filter';
-import { ListShell, type RenderCtx } from './_shared';
+import { ListShell, MoreLink, widgetRows, type RenderCtx } from './_shared';
+
+const CALENDAR_ROWS = 25;
 
 export async function CalendarWidget({ tx, clientAccess, modules }: RenderCtx): Promise<ReactNode> {
   const now = new Date();
@@ -26,7 +28,7 @@ export async function CalendarWidget({ tx, clientAccess, modules }: RenderCtx): 
             ...optionalClientAccessFilter(clientAccess),
           },
           orderBy: { startsAt: 'asc' },
-          take: 20,
+          take: CALENDAR_ROWS + 1,
           select: {
             id: true,
             title: true,
@@ -47,7 +49,7 @@ export async function CalendarWidget({ tx, clientAccess, modules }: RenderCtx): 
             ...clientAccessFilter(clientAccess),
           },
           orderBy: { dueDate: 'asc' },
-          take: 20,
+          take: CALENDAR_ROWS + 1,
           include: { client: { select: { id: true, name: true } } },
         })
       : Promise.resolve([]),
@@ -119,7 +121,7 @@ export async function CalendarWidget({ tx, clientAccess, modules }: RenderCtx): 
     });
   }
   rows.sort((a, b) => a.date.getTime() - b.date.getTime());
-  const limited = rows.slice(0, 25);
+  const { items: limited, more } = widgetRows(rows, CALENDAR_ROWS);
 
   return (
     <ListShell
@@ -127,6 +129,7 @@ export async function CalendarWidget({ tx, clientAccess, modules }: RenderCtx): 
       title="Kalender"
       isEmpty={limited.length === 0}
       emptyText="Keine anstehenden Termine in den nächsten 30 Tagen."
+      footer={more && <MoreLink href="/staff/calendar">Weitere Termine im Kalender</MoreLink>}
     >
       {limited.map((r) =>
         r.kind === 'appt' ? (

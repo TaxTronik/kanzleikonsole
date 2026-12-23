@@ -10,6 +10,9 @@ import {
   historyStatusBadgeClass,
 } from './gwg-page-labels';
 import type { GwgPageData } from './gwg-page-data';
+const statusLabel = (status: GwgCheck['status']) => checkStatusLabels[status] ?? status;
+
+/** Eine vernichtete Prüfung behält ihren Status, gilt aber weder als offen noch als freigegeben. */
 export function GwgCheckHistory({ checkHistory }: Pick<GwgPageData, 'checkHistory'>) {
   const checkHistoryById = new Map(checkHistory.map((check) => [check.id, check]));
   return (
@@ -31,11 +34,15 @@ export function GwgCheckHistory({ checkHistory }: Pick<GwgPageData, 'checkHistor
               <span className="font-medium text-primary">
                 Startanlass:{' '}
                 {changeScopeLabels[historyCheck.changeScope] ?? historyCheck.changeScope}
-                {index === 0 ? ' · aktuell' : ''}
+                {index === 0 && !historyCheck.destroyedAt ? ' · aktuell' : ''}
               </span>
-              <span className={historyStatusBadgeClass(historyCheck.status)}>
-                {checkStatusLabels[historyCheck.status] ?? historyCheck.status}
-              </span>
+              {historyCheck.destroyedAt ? (
+                <span className="badge badge-gray">Vernichtet</span>
+              ) : (
+                <span className={historyStatusBadgeClass(historyCheck.status)}>
+                  {statusLabel(historyCheck.status)}
+                </span>
+              )}
             </div>
             <p className="mt-1 text-xs text-muted">
               Erstellt {fmtDateTimeShort(historyCheck.createdAt)}
@@ -46,7 +53,7 @@ export function GwgCheckHistory({ checkHistory }: Pick<GwgPageData, 'checkHistor
                 ? ` · verifiziert ${fmtDateTimeShort(historyCheck.verifiedAt)}`
                 : ''}
               {historyCheck.destroyedAt
-                ? ` · vernichtet ${fmtDateTimeShort(historyCheck.destroyedAt)}`
+                ? ` · vernichtet ${fmtDateTimeShort(historyCheck.destroyedAt)} · Status bis dahin: ${statusLabel(historyCheck.status)}`
                 : ''}
             </p>
             {historyCheck.predecessorCheckId && (
@@ -128,7 +135,6 @@ export function GwgMasterData({
           <div className="border-t border-default p-4">
             <SavedMessageScope key={check.id}>
               <LegalEntityDetailsForm
-                key={gwgLegalEntityRevision(check)}
                 checkId={check.id}
                 clientId={client.id}
                 current={{

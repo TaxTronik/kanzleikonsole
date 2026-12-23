@@ -16,6 +16,7 @@ import { BetragsfeldZahl } from '@/components/ui/betragsfeld';
 import { ClientCombobox, type ClientComboboxValue } from '@/components/ui/client-combobox';
 import type { Zahlregel } from '@/lib/betrag';
 import { fmtDecimal, fmtEUR } from '@/lib/fmt';
+import { readableTrace } from '@/lib/stbvv-trace';
 import type { ActionResult } from '@/server/actions/types';
 import { ActionFormError, useActionForm } from '@/components/action-form';
 import { callAction } from '@/lib/call-action';
@@ -36,6 +37,43 @@ const newLine = (): FeeLineInput => ({
 const BETRAG: Zahlregel = { min: 0 };
 const BETRAG_MIT_VORZEICHEN: Zahlregel = {};
 const ZAHL: Zahlregel = { min: 0, nachkommastellen: 6, art: 'zahl' };
+
+// Ein Wechsel von Tatbestand oder Auslagenart blendet Felder aus; ihre früheren
+// Angaben bleiben im Formular stehen. Gerechnet und gespeichert wird nur, was zur
+// gewählten Art gehört.
+function shownLine(line: FeeLineInput, lines: readonly FeeLineInput[]): FeeLineInput {
+  const { kind, table } = STBVV_CATALOG.find((d) => d.id === line.feeId)!;
+  const credit = lines.find((l) => l.id === line.creditFromLineId);
+  return {
+    ...line,
+    rawValue: kind === 'VALUE' ? line.rawValue : undefined,
+    weightedHectares: table === 'D' || table === 'Da' ? line.weightedHectares : undefined,
+    minutes: kind === 'TIME' ? line.minutes : undefined,
+    manualAmount: kind === 'EXTERNAL' ? line.manualAmount : undefined,
+    quantity: kind === 'TIME' || kind === 'EXTERNAL' ? 1 : line.quantity,
+    nonNaturalPerson: line.feeId === '24-1-10' ? line.nonNaturalPerson : undefined,
+    creditFromLineId: credit?.feeId === '21-1' ? credit.id : undefined,
+  };
+}
+const EXPENSE_FIELDS: Record<FeeExpenseInput['kind'], ReadonlyArray<keyof FeeExpenseInput>> = {
+  POST_PERCENT: [],
+  POST_ACTUAL: ['amount'],
+  DOCUMENTS: ['pagesBw', 'pagesColor'],
+  ELECTRONIC_DOCUMENTS: ['files', 'scanEquivalentCents'],
+  TRAVEL_KM: ['km'],
+  ABSENCE: ['hours', 'foreignUplift'],
+  ACTUAL: ['amount'],
+};
+function shownExpense(expense: FeeExpenseInput): FeeExpenseInput {
+  const { id, matter, kind, justification } = expense;
+  return {
+    id,
+    matter,
+    kind,
+    justification,
+    ...Object.fromEntries(EXPENSE_FIELDS[kind].map((name) => [name, expense[name]])),
+  };
+}
 function Zahlfeld({
   label,
   value,
@@ -151,8 +189,8 @@ export function FeeCalculatorForm({
     lawVersion: STBVV_VERSION,
     currentLawConfirmed,
     matterReviewConfirmed,
-    lines,
-    expenses,
+    lines: lines.map((l) => shownLine(l, lines)),
+    expenses: expenses.map(shownExpense),
     vatRate,
     vatExemptionReason,
   });
@@ -606,7 +644,7 @@ export function FeeCalculatorForm({
                     <details>
                       <summary>Berechnung</summary>
                       {l.trace.map((t, i) => (
-                        <p key={i}>{t}</p>
+                        <p key={i}>{readableTrace(t, result.lines)}</p>
                       ))}
                     </details>
                   </td>

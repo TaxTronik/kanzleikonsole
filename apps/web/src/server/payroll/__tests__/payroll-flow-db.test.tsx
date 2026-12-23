@@ -56,6 +56,11 @@ vi.mock('@taxtronik/storage', async (importOriginal) => ({
   ...(await import('../../inbox/__tests__/inbox-memory-storage')),
 }));
 
+vi.mock('@taxtronik/config', async (original) => ({
+  ...(await original<typeof import('@taxtronik/config')>()),
+  portalBaseUrl: 'https://portal.example.test',
+}));
+
 import { prisma, prismaOwner as owner } from '@taxtronik/db';
 import * as staffActions from '@/app/staff/(protected)/payroll/actions';
 import * as employerActions from '@/app/portal/(protected)/payroll/actions';
@@ -203,7 +208,7 @@ const tokenOf = (result: PayrollActionResult) => result.link?.split('#invite=')[
       await enter(await issue());
 
       const saved = await saveEmployee(id, false);
-      expect(saved).toEqual({ ok: true });
+      expect(saved).toEqual({ ok: true, revision: await revisionOf(id) });
       const refused = await issue();
       expect(refused.ok).toBe(false);
       expect(refused.error).toContain('stellt jetzt nur noch');
@@ -211,6 +216,8 @@ const tokenOf = (result: PayrollActionResult) => result.link?.split('#invite=')[
       expect((await guestRead())?.answers).toMatchObject({ iban: EMPLOYEE_ANSWERS.iban });
 
       const replacement = await staffActions.issueEmployeeInviteAction(form({ id }));
+      // Die Kanzlei-Domain kann auf das Kanzleinetz begrenzt sein.
+      expect(replacement.link).toContain('https://portal.example.test/payroll/employee#invite=');
       expect(await guestRead()).toBeNull();
       await enter(replacement);
       expect((await guestRead())?.answers).toMatchObject({ lastName: 'Muster' });
@@ -230,7 +237,7 @@ const tokenOf = (result: PayrollActionResult) => result.link?.split('#invite=')[
         ),
       ).toContain(button);
       await enter(await staffActions.issueEmployeeInviteAction(form({ id })));
-      expect(await saveEmployee(id, true)).toEqual({ ok: true });
+      expect(await saveEmployee(id, true)).toMatchObject({ ok: true });
       expect(await review(id, 'RETURNED')).toEqual({ ok: true });
 
       const refused = await employerActions.issueEmployeeInviteAction(form({ id }));
@@ -285,8 +292,8 @@ const tokenOf = (result: PayrollActionResult) => result.link?.split('#invite=')[
         expect(await response.text()).toMatch(/^%PDF-1\.7 /);
       }
 
-      expect(await saveEmployee(id, true)).toEqual({ ok: true });
-      expect(await confirmEmployer(id)).toEqual({ ok: true });
+      expect(await saveEmployee(id, true)).toMatchObject({ ok: true });
+      expect(await confirmEmployer(id)).toMatchObject({ ok: true });
       expect(await review(id, 'REVIEWED')).toEqual({ ok: true });
       for (const kind of ['PDF', 'ZIP']) {
         const exported = await staffActions.createPayrollExportAction(form({ id, kind }));
@@ -309,8 +316,8 @@ const tokenOf = (result: PayrollActionResult) => result.link?.split('#invite=')[
       await enter(await staffActions.issueEmployeeInviteAction(form({ id })));
       const file = pdf();
       const pendingId = await brokenStaffUpload(id, file);
-      expect(await saveEmployee(id, true)).toEqual({ ok: true });
-      expect(await confirmEmployer(id)).toEqual({ ok: true });
+      expect(await saveEmployee(id, true)).toMatchObject({ ok: true });
+      expect(await confirmEmployer(id)).toMatchObject({ ok: true });
       expect((await row(id)).status).toBe('SUBMITTED');
 
       const blocked = await review(id, 'REVIEWED');
@@ -402,9 +409,31 @@ const tokenOf = (result: PayrollActionResult) => result.link?.split('#invite=')[
           error: 'Der begonnene Upload wurde verworfen. Bitte die Datei erneut hochladen.',
         });
         expect(await upload(form({ id, file: pdf() }))).toMatchObject({ ok: true });
-        expect(await submit()).toEqual({ ok: true });
+        expect(await submit()).toMatchObject({ ok: true });
       }
       expect((await row(id)).status).toBe('SUBMITTED');
+    });
+  });
+
+  it('ersetzt einen Nachweis zur Sofortmeldung nicht aus einer älteren Ansicht', async () => {
+    const id = await intake();
+    const gelesen = await revisionOf(id);
+    const festhalten = (revision: string, evidence: string) =>
+      staffActions.recordImmediateRegistrationAction(
+        form({ id, revision, status: 'EVIDENCE_RECORDED', evidence }),
+      );
+    const erster = await festhalten(gelesen, 'Protokoll der Meldung vom 21.12.2026');
+    expect(erster).toEqual({ ok: true, revision: await revisionOf(id) });
+    expect(await festhalten(gelesen, 'Andere Angabe aus älterer Ansicht')).toEqual({
+      ok: false,
+      error: 'Vorgang zwischenzeitlich geändert oder widerrufen.',
+    });
+    expect(
+      await owner.payrollExternalTask.findFirstOrThrow({ where: { intakeId: id } }),
+    ).toMatchObject({ evidence: 'Protokoll der Meldung vom 21.12.2026' });
+    // Der zurückgegebene Stand trägt die nächste eigene Fassung.
+    expect(await festhalten(erster.revision!, 'Ergänztes Protokoll vom 21.12.2026')).toMatchObject({
+      ok: true,
     });
   });
 
@@ -451,7 +480,7 @@ const tokenOf = (result: PayrollActionResult) => result.link?.split('#invite=')[
         const saved = await staffActions.saveEmployerDraftAction(
           form({ id, revision: await revisionOf(id), submit: '0', jobTitle: `Entwurf ${round}` }),
         );
-        expect(saved).toEqual({ ok: true });
+        expect(saved).toEqual({ ok: true, revision: await revisionOf(id) });
         expect(await staffActions.checkDatevGateAction(form({ id }))).toMatchObject({ ok: true });
       }
       const [revisions, checks] = await Promise.all([

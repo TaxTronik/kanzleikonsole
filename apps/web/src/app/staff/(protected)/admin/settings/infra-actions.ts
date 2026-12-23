@@ -16,6 +16,7 @@ import { writeTsaConfigTx, type TsaConfig } from '@/server/settings/tsa';
 import { createRfc3161Adapter, getTsaProvider } from '@taxtronik/evidence';
 import { alsRegion } from '@taxtronik/tax';
 import { staffAction, type ActionResult } from '@/server/actions/staff-action';
+import { fmtRecordStamp } from '@/lib/fmt';
 import { audit } from '@/server/actions/audit';
 import { formDefault, parseFormData } from '@/server/actions/form-data';
 
@@ -202,7 +203,7 @@ export async function testTsaAction(
         // Erfolgsmeldung im Feld `error` (tsa-form zeigt sie bei ok: true an).
         return {
           ok: true,
-          error: `Antwort ${response?.byteLength ?? 0} Bytes — Status granted und trust-verifiziert (${result.timestampedAt}).`,
+          error: `Antwort ${response?.byteLength ?? 0} Bytes — Status granted und trust-verifiziert (${fmtRecordStamp(new Date(result.timestampedAt))}).`,
         };
       } catch (e) {
         return { ok: false, error: tsaTestErrorMessage(e) };

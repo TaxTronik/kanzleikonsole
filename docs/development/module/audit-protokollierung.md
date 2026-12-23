@@ -128,7 +128,7 @@ Regressionen und Property-Tests bilden diese Grenzen ab
   Detailseite), Filter/Detail mit before/after, manueller Prüf-Trigger
   (selbst auditiert), CSV-Export (ratenlimitiert, gekappt, auditiert, inkl.
   Hashes), zeitlich begrenzter Prüfer-Link (HMAC, nur Chain-Attestierung,
-  kein Datenzugriff).
+  kein Datenzugriff; beginnt mit `PORTAL_PUBLIC_URL`).
 - TSA-Konfiguration je Tenant (kostenlose und kommerzielle Presets; keine
   pauschale Qualifikationszusage allein aus dem Anbieternamen; SSRF-Check auf
   Custom-URLs); Auflösung Tenant → ENV → GlobalSign-Default.

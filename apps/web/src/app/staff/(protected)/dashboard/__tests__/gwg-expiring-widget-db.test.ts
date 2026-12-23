@@ -1,11 +1,13 @@
 // Fachkatalog: GWG-REVERIFICATION-VALIDITY-001, CLIENT-MANDATE-LIFECYCLE-001
 //
 // Das Dashboard-Widget „GwG läuft bald aus“ mahnt wie gwg-expiry-check nur
-// laufende Mandate: Beendete und anonymisierte Mandanten fehlen in der Liste.
+// laufende Mandate: Beendete und anonymisierte Mandanten fehlen in der Liste,
+// ebenso vernichtete Prüfungen (GWG-RETENTION-DESTRUCTION-001).
 // Gegen echtes PostgreSQL über die App-Rolle (RLS); läuft nur mit DB_TESTS=1.
 import { randomUUID } from 'node:crypto';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { ohneSchutztrigger } from '@taxtronik/db/testing/admin-verbindung';
 import type { RenderCtx } from '../widgets/_shared';
 import { GwgExpiring } from '../widgets/list-widgets';
 
@@ -65,6 +67,13 @@ if (!enabled && process.env['CI'] === 'true') {
       where: { id: anonymized },
       data: { anonymizedAt: new Date() },
     });
+    const destroyed = await clientWithExpiringCheck('Vernichtet Beispiel GmbH');
+    await ohneSchutztrigger((tx) =>
+      tx.gwgCheck.updateMany({
+        where: { clientId: destroyed },
+        data: { destroyedAt: new Date() },
+      }),
+    );
   });
 
   // Die GwG-Prüfungen sind aufbewahrungspflichtig; der Tenant bleibt in der
@@ -90,6 +99,7 @@ if (!enabled && process.env['CI'] === 'true') {
       expect(html).toContain('Laufend Beispiel GmbH');
       expect(html).not.toContain('Beendet Beispiel GmbH');
       expect(html).not.toContain('Anonymisiert Beispiel GmbH');
+      expect(html).not.toContain('Vernichtet Beispiel GmbH');
     }
   });
 });

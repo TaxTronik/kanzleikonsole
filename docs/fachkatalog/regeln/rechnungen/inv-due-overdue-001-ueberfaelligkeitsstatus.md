@@ -141,6 +141,8 @@ Worker schreibt weder ein falsches Audit-Ereignis noch eine neue Meldung.
 Berliner Tagesbeginn und führt ein bedingtes `SENT`-Update aus. Der
 Evidence-Service und die Notification teilen denselben Tenant-Transaktionsclient.
 Eine bereits offene Ressourcenmeldung desselben Empfängers wird aktualisiert.
+Die Meldung nennt den Bruttobetrag in deutscher Schreibweise („1.234,50 €“);
+zuvor stand er mit Dezimalpunkt darin.
 
 Die Empfänger löst seit der Produktentscheidung vom 2026-10-07 derselbe
 Empfängerfilter wie bei GwG- und Vollmachtswarnungen in derselben Transaktion
@@ -216,7 +218,8 @@ idempotente Aktualisierung, Parallelkollision und Fehlerweitergabe. Mit dem
 echten Empfängerfilter prüfen sie außerdem den aktiven Ersteller, den Fallback
 auf aktive ADMIN/PARTNER bei inaktivem, fehlendem oder nicht mehr berechtigtem
 Ersteller, den Ausschluss nicht berechtigter ADMIN/PARTNER, die Aktualisierung
-offener Meldungen je Empfänger und den Fall ohne Empfänger. Sie beurteilen keine
+offener Meldungen je Empfänger und den Fall ohne Empfänger. Drei Fälle prüfen den
+Betrag in der Meldung mit Tausenderpunkt, Cent und vollem Euro. Sie beurteilen keine
 zivilrechtlichen Verzugsvoraussetzungen. Weitere Fälle belegen, dass ein Fehler
 an einer Rechnung oder Kanzlei die übrigen nicht aufhält und der Lauf danach
 scheitert; der Datenbanktest prüft Status, Audit und fehlende Meldung bei

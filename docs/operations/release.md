@@ -473,6 +473,15 @@ mit dem Image `1.4.x` funktionieren. Der CI-Job `upgrade-path` testet die
 Hinrichtung (alter Migrationsstand → HEAD); die Rückwärts-Verträglichkeit ist
 Review-Disziplin beim Schreiben der Migration.
 
+**Sperren kurz halten:** `./taxtronik deploy` und `update` migrieren, während
+`app`, `worker` und `n8n` weiterlaufen. Die Migration hat weder `lock_timeout`
+noch `statement_timeout`; Anfragen der App brechen dagegen nach 5 Sekunden
+Wartezeit auf eine Sperre ab. Ein `ALTER TABLE` sperrt die Tabelle bis zum
+`COMMIT` auch für Leser. Aufwendige Prüfungen des Bestands gehören deshalb vor
+das `ALTER TABLE` (Muster:
+`20261222108000_inbound_message_body_truncated`). Migrationen auf großen
+Tabellen vor dem Release an einem entsprechend großen Bestand messen.
+
 ## 5. Update-Benachrichtigung (signiertes Manifest)
 
 Jedes Release publiziert zusätzlich ein **Ed25519-signiertes Update-Manifest**

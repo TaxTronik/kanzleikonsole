@@ -54,6 +54,8 @@ const s3 = new S3Client({
     secretAccessKey: process.env['S3_SECRET_KEY'] ?? '',
   },
   forcePathStyle: true,
+  // Ohne Zeitlimit wartete die Prüfung auf einen hängenden Object Store für immer.
+  requestHandler: { connectionTimeout: 5_000, socketTimeout: 30_000 },
 });
 
 // Hard-Cap beim Laden eines Archiv-Objekts. Archiv-Segmente sind kleine
@@ -420,7 +422,7 @@ async function verifyArchiveSegment(
       return false;
     }
     process.stdout.write(
-      `  ✓ Archiv ${range} (${archive.entryCount} Einträge, ${archive.mode}, ${(Number(archive.fileSizeBytes) / 1024).toFixed(1)} KB)\n`,
+      `  ✓ Archiv ${range} (${archive.entryCount} Einträge, ${archive.mode}, ${(Number(archive.fileSizeBytes) / 1024).toFixed(1).replace('.', ',')} KB)\n`,
     );
     return stamped;
   } catch (e) {

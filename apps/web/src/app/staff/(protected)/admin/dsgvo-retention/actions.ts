@@ -78,7 +78,7 @@ export async function confirmClientAnonymizationAction(input: {
         });
         if (!client) return { ok: false, error: 'Mandant nicht gefunden.' };
         if (client.kind !== 'NATPERS') {
-          return { ok: false, error: 'Anonymisierung gilt nur für natürliche Personen (NATPERS).' };
+          return { ok: false, error: 'Die Anonymisierung gilt nur für natürliche Personen.' };
         }
         if (client.anonymizedAt) return { ok: false, error: 'Mandant wurde bereits anonymisiert.' };
 
@@ -327,7 +327,8 @@ export async function confirmPoaSignerAnonymizationAction(input: {
         if (client.kind !== 'JURPERS' && client.kind !== 'PERSGES') {
           return {
             ok: false,
-            error: 'Dieser Pfad gilt nur für Unterzeichner von JURPERS/PERSGES.',
+            error:
+              'Dieser Weg gilt nur für Unterzeichner juristischer Personen und Personengesellschaften.',
           };
         }
         if (!isClientAnonymizationDue(client.mandateEndedAt)) {

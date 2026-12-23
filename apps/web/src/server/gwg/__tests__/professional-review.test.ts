@@ -17,6 +17,7 @@ function reviewed(overrides: Partial<ProfessionalGwgReviewState> = {}): Professi
     reviewSubmittedAt: new Date('2026-07-16T09:00:00.000Z'),
     reviewSubmittedBy: 'staff-2',
     validUntil: new Date('2027-07-16T12:00:00.000Z'),
+    destroyedAt: null,
     ...overrides,
   };
 }
@@ -34,6 +35,8 @@ describe('isGwgProfessionallyReviewed', () => {
     { reviewSubmittedAt: null },
     { reviewSubmittedBy: null },
     { validUntil: new Date('2026-07-16T11:59:59.999Z') },
+    // GWG-RETENTION-DESTRUCTION-001: Die vernichtete Prüfung behält ihren Status.
+    { destroyedAt: new Date('2026-07-16T11:00:00.000Z') },
   ] satisfies Array<Partial<ProfessionalGwgReviewState>>)(
     'lehnt unvollständige oder abgelaufene Nachweise fail-closed ab: %o',
     (override) => {

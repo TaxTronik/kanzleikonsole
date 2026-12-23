@@ -30,6 +30,7 @@ vi.mock('@/server/actions/staff-action', async () => {
 vi.mock('@taxtronik/db', () => ({
   withTenantContext: async (_ctx: unknown, fn: (tx: unknown) => Promise<unknown>) => {
     const tx = {
+      $queryRaw: async () => [],
       request: {
         findMany: async ({
           where,

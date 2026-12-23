@@ -53,11 +53,26 @@ const identity = {
   expiryDate: new Date('2030-01-01T00:00:00Z'),
 };
 
+const existingRow = (
+  id: string,
+  documentId: string | null,
+  documentSetId = 'set-a',
+  values: Partial<ExistingOnboardingDocument> = {},
+): ExistingOnboardingDocument => ({
+  id,
+  documentId,
+  documentSetId,
+  type: 'PERSONALAUSWEIS',
+  notes: null,
+  viewports: null,
+  ...values,
+});
+
 describe('persistOnboardingIdentitySetTx', () => {
   it('GWG-SELF-ONBOARDING-001 fails before mutation if a caller bypasses source bindings', async () => {
     const tx = txMock();
     await expect(
-      persistOnboardingIdentitySetTx(tx, 'check', new Map(), { ...identity, viewports: undefined }),
+      persistOnboardingIdentitySetTx(tx, 'check', [], { ...identity, viewports: undefined }),
     ).rejects.toBeInstanceOf(OnboardingIdentitySetConflictError);
     expect(tx.gwgIdDocument.createMany).not.toHaveBeenCalled();
     expect(tx.gwgIdDocument.updateMany).not.toHaveBeenCalled();
@@ -65,7 +80,7 @@ describe('persistOnboardingIdentitySetTx', () => {
   it('GWG-SELF-ONBOARDING-001 stores one PDF once with two views and never confirms identity', async () => {
     const tx = txMock();
     const version = '00000000-0000-4000-8000-000000000010';
-    await persistOnboardingIdentitySetTx(tx, 'check', new Map(), {
+    await persistOnboardingIdentitySetTx(tx, 'check', [], {
       ...identity,
       documentIds: ['pdf', 'pdf'],
       sourceScope: { tenantId: 'tenant', clientId: 'client' },
@@ -86,7 +101,7 @@ describe('persistOnboardingIdentitySetTx', () => {
   });
   it('creates both sides with one stable document-set id', async () => {
     const tx = txMock();
-    await persistOnboardingIdentitySetTx(tx, 'check', new Map(), identity);
+    await persistOnboardingIdentitySetTx(tx, 'check', [], identity);
 
     const rows = tx.gwgIdDocument.createMany.mock.calls[0]![0].data;
     expect(rows).toHaveLength(2);
@@ -98,10 +113,7 @@ describe('persistOnboardingIdentitySetTx', () => {
   });
 
   it('rejects existing sides that belong to different sets', async () => {
-    const existing = new Map<string, ExistingOnboardingDocument>([
-      ['front', { id: 'a', documentId: 'front', documentSetId: 'set-a', type: 'PERSONALAUSWEIS' }],
-      ['back', { id: 'b', documentId: 'back', documentSetId: 'set-b', type: 'PERSONALAUSWEIS' }],
-    ]);
+    const existing = [existingRow('a', 'front'), existingRow('b', 'back', 'set-b')];
 
     await expect(
       persistOnboardingIdentitySetTx(txMock(), 'check', existing, identity),
@@ -109,9 +121,7 @@ describe('persistOnboardingIdentitySetTx', () => {
   });
 
   it('treats a lost update as a concurrent draft change', async () => {
-    const existing = new Map<string, ExistingOnboardingDocument>([
-      ['front', { id: 'a', documentId: 'front', documentSetId: 'set-a', type: 'PERSONALAUSWEIS' }],
-    ]);
+    const existing = [existingRow('a', 'front')];
 
     await expect(
       persistOnboardingIdentitySetTx(txMock(0), 'check', existing, identity),
@@ -123,9 +133,7 @@ describe('persistOnboardingIdentitySetTx', () => {
     h.validate.mockRejectedValueOnce(storage);
     const tx = txMock();
 
-    await expect(persistOnboardingIdentitySetTx(tx, 'check', new Map(), identity)).rejects.toBe(
-      storage,
-    );
+    await expect(persistOnboardingIdentitySetTx(tx, 'check', [], identity)).rejects.toBe(storage);
     expect(tx.gwgIdDocument.createMany).not.toHaveBeenCalled();
   });
 
@@ -136,21 +144,18 @@ describe('persistOnboardingIdentitySetTx', () => {
     });
     h.validate.mockRejectedValueOnce(database);
 
-    await expect(
-      persistOnboardingIdentitySetTx(txMock(), 'check', new Map(), identity),
-    ).rejects.toBe(database);
+    await expect(persistOnboardingIdentitySetTx(txMock(), 'check', [], identity)).rejects.toBe(
+      database,
+    );
   });
 
   it('keeps reporting an invalid or replaced source view as a conflict, with its cause', async () => {
     const invalid = new Error('Die gewählte PDF-Seite existiert nicht.');
     h.validate.mockRejectedValueOnce(invalid);
 
-    const error = await persistOnboardingIdentitySetTx(
-      txMock(),
-      'check',
-      new Map(),
-      identity,
-    ).catch((caught: unknown) => caught);
+    const error = await persistOnboardingIdentitySetTx(txMock(), 'check', [], identity).catch(
+      (caught: unknown) => caught,
+    );
     expect(error).toBeInstanceOf(OnboardingIdentitySetConflictError);
     expect((error as Error).cause).toBe(invalid);
   });
@@ -186,7 +191,7 @@ describe('P-13 Vorabzählung im Onboarding', () => {
         },
       ],
     ]);
-    await persistOnboardingIdentitySetTx(txMock(), 'check', new Map(), {
+    await persistOnboardingIdentitySetTx(txMock(), 'check', [], {
       ...identity,
       pdfPageCounts: pageCounts,
     });
@@ -194,7 +199,91 @@ describe('P-13 Vorabzählung im Onboarding', () => {
     for (const call of h.validate.mock.calls) expect(call[2]).toBe(pageCounts);
 
     h.validate.mockClear();
-    await persistOnboardingIdentitySetTx(txMock(), 'check', new Map(), identity);
+    await persistOnboardingIdentitySetTx(txMock(), 'check', [], identity);
     for (const call of h.validate.mock.calls) expect(call[2]).toBe(NO_IDENTITY_PDF_PAGE_COUNTS);
+  });
+});
+
+describe('GWG-IDENTIFICATION-EVIDENCE-001: bisheriger oder neuer Satz', () => {
+  it.each([
+    [
+      'alle Dateien wieder eingereicht',
+      [existingRow('a', 'front'), existingRow('b', 'back')],
+      true,
+    ],
+    ['fehlende Rückseite ergänzt', [existingRow('a', 'front')], true],
+    ['eine Seite ersetzt', [existingRow('a', 'front'), existingRow('b', 'andere')], false],
+    [
+      'Datei des alten Nachweises vernichtet',
+      [existingRow('a', 'front'), existingRow('b', null)],
+      false,
+    ],
+  ])('%s', async (_label, existing, reused) => {
+    const tx = txMock();
+    const documentSetId = await persistOnboardingIdentitySetTx(tx, 'check', existing, identity);
+    expect(documentSetId === 'set-a').toBe(reused);
+    const rows = [
+      ...tx.gwgIdDocument.updateMany.mock.calls.map(([call]) => call.data),
+      ...tx.gwgIdDocument.createMany.mock.calls.flatMap(([call]) => call.data),
+    ];
+    expect(rows).toHaveLength(2);
+    for (const row of rows) expect(row.documentSetId).toBe(documentSetId);
+  });
+
+  describe('ein PDF mit beiden Seiten, daneben eine von der Kanzlei ergänzte Datei', () => {
+    const version = '00000000-0000-4000-8000-000000000010';
+    const viewports = [
+      fullIdentityViewport(version, 'front'),
+      { ...fullIdentityViewport(version, 'back'), page: 2 },
+    ] as const;
+    const existing = [
+      existingRow('a', 'zusatz', 'set-a', { notes: 'Ausweissatz durch Kanzlei ergänzt' }),
+      existingRow('b', 'pdf', 'set-a', { viewports }),
+    ];
+
+    it('führt den Satz bei unveränderter Einreichung mit allen Dateien weiter', async () => {
+      const tx = txMock();
+      const documentIds = ['pdf', 'pdf'] as const;
+      await expect(
+        persistOnboardingIdentitySetTx(tx, 'check', existing, {
+          ...identity,
+          documentIds,
+          viewports,
+        }),
+      ).resolves.toBe('set-a');
+      expect(tx.gwgIdDocument.createMany).not.toHaveBeenCalled();
+      const [unshown, shown] = tx.gwgIdDocument.updateMany.mock.calls.map(([call]) => call);
+      expect(unshown.where).toEqual({ gwgCheckId: 'check', id: { in: ['a'] } });
+      // Alle Zeilen eines Satzes tragen dieselben Angaben; Datei und Ansichten bleiben.
+      expect(shown.data).toMatchObject({ ...unshown.data, documentId: 'pdf' });
+      expect(Object.keys(unshown.data)).not.toEqual(
+        expect.arrayContaining(['documentId', 'viewports']),
+      );
+    });
+
+    it('legt einen neuen Satz an, sobald eine Seite ausgetauscht wird', async () => {
+      const documentIds = ['pdf', 'back'] as const;
+      await expect(
+        persistOnboardingIdentitySetTx(txMock(), 'check', existing, { ...identity, documentIds }),
+      ).resolves.not.toBe('set-a');
+    });
+  });
+
+  it('lässt die Zuordnung zum natürlichen Mandanten nur für denselben Satz stehen', async () => {
+    const people = { beneficialOwnerSubjectId: 'owner', naturalClientSubjectId: 'client' };
+    const saved = async (existing: ExistingOnboardingDocument[]) => {
+      const tx = txMock();
+      await persistOnboardingIdentitySetTx(tx, 'check', existing, { ...identity, ...people });
+      return tx.gwgIdDocument.updateMany.mock.calls[0]![0].data;
+    };
+    expect(await saved([existingRow('a', 'front'), existingRow('b', 'back')])).toMatchObject({
+      naturalClientSubjectId: 'client',
+      beneficialOwnerSubjectId: null,
+      identityAssignmentConfirmedAt: null,
+    });
+    expect(await saved([existingRow('a', 'front'), existingRow('b', 'andere')])).toMatchObject({
+      naturalClientSubjectId: null,
+      beneficialOwnerSubjectId: 'owner',
+    });
   });
 });

@@ -17,6 +17,12 @@ export function GwgCheckStatus({
   contacts: Array<{ fullName: string; email: string }>;
   availability: ReturnType<typeof gwgPageAvailability>;
 }) {
+  // GWG-RETENTION-DESTRUCTION-001: Auch ein vernichteter Entwurf ist abgeschlossen.
+  const closedStatus = availability.destroyed
+    ? 'DESTROYED'
+    : check.status === 'VERIFIED' || check.status === 'REJECTED' || check.status === 'EXPIRED'
+      ? check.status
+      : null;
   return (
     <>
       {availability.destroyed && (
@@ -81,23 +87,24 @@ export function GwgCheckStatus({
         </div>
       )}
 
-      {(check.status === 'VERIFIED' ||
-        check.status === 'REJECTED' ||
-        check.status === 'EXPIRED') && (
+      {closedStatus && (
         <section className="card p-5">
           <h2 className="text-sm font-semibold text-primary mb-1">
-            {check.status === 'REJECTED' ? 'Korrekturprüfung' : 'Wiederholungsprüfung'}
+            {closedStatus === 'DESTROYED'
+              ? 'Neue Prüfung'
+              : closedStatus === 'REJECTED'
+                ? 'Korrekturprüfung'
+                : 'Wiederholungsprüfung'}
           </h2>
           <p className="text-xs text-muted mb-4">
-            Noch aufbewahrte Identifizierungsangaben werden in einen neuen, bearbeitbaren Entwurf
-            übernommen. Gelöschte oder zur Vernichtung vorgemerkte Nachweise werden nicht erneut
-            verknüpft. Die alte Pflichtaufzeichnung bleibt unverändert; die Risikobewertung ist
-            erneut durchzuführen.
+            {closedStatus === 'DESTROYED'
+              ? 'Aus der vernichteten Prüfung wird nichts übernommen. Personen, Nachweise und Risikobewertung sind vollständig neu zu erfassen.'
+              : 'Noch aufbewahrte Identifizierungsangaben werden in einen neuen, bearbeitbaren Entwurf übernommen. Gelöschte oder zur Vernichtung vorgemerkte Nachweise werden nicht erneut verknüpft. Die alte Pflichtaufzeichnung bleibt unverändert; die Risikobewertung ist erneut durchzuführen.'}
           </p>
           <StartCheckCycleForm
             clientId={clientId}
             checkId={check.id}
-            status={check.status}
+            status={closedStatus}
             contacts={contacts.map((contact) => ({
               fullName: contact.fullName,
               email: contact.email,

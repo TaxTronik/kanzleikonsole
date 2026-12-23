@@ -42,25 +42,28 @@ function requiredConfirmation(): ConsentSelections {
 }
 
 async function renderPage(consents: ConsentSelections, isRevocation: boolean) {
+  const current = {
+    id: 'consent',
+    consents,
+    isRevocation,
+    createdAt: new Date('2026-09-14T10:00:00Z'),
+    signedByName: 'Erika Mustermann',
+    source: 'STAFF',
+  };
   mocks.withTenantContext.mockResolvedValue({
     client: { id: 'client', name: 'Mandant' },
-    history: [
-      {
-        id: 'consent',
-        consents,
-        isRevocation,
-        createdAt: new Date('2026-09-14T10:00:00Z'),
-        signedByName: 'Erika Mustermann',
-        source: 'STAFF',
-      },
-    ],
+    current,
+    history: { rows: [current], page: 1, pageSize: 25, totalCount: 1 },
     contacts: [],
     notice: { version: 4, body: 'Datenschutzhinweise', complete: true },
     consentOptions: [],
     configComplete: true,
   });
   return renderToStaticMarkup(
-    await ClientPrivacyPage({ params: Promise.resolve({ id: 'client' }) }),
+    await ClientPrivacyPage({
+      params: Promise.resolve({ id: 'client' }),
+      searchParams: Promise.resolve({}),
+    }),
   );
 }
 
@@ -83,9 +86,12 @@ describe('Datenschutz-Seite: eigener Mandanten-Zugriffscheck', () => {
 
   it('lädt bei verweigertem Zugriff keine Einwilligungen', async () => {
     mocks.requireClientPageAccess.mockRejectedValue(new Error('redirect:/staff/clients?denied=1'));
-    await expect(ClientPrivacyPage({ params: Promise.resolve({ id: 'client' }) })).rejects.toThrow(
-      'redirect:/staff/clients?denied=1',
-    );
+    await expect(
+      ClientPrivacyPage({
+        params: Promise.resolve({ id: 'client' }),
+        searchParams: Promise.resolve({}),
+      }),
+    ).rejects.toThrow('redirect:/staff/clients?denied=1');
     expect(mocks.withTenantContext).not.toHaveBeenCalled();
   });
 });

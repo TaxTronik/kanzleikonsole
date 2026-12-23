@@ -20,7 +20,8 @@ Entscheidung zu Sanktionen, Eigentum, Kontrolle oder PEP-Eigenschaften.
   Begründung, mindestens eine Quellen-URL, Zeitpunkt und Bearbeiter.
 - Entscheidungen werden angehängt. Alte Prüfläufe und Entscheidungen bleiben
   unverändert. Ein falsch positives Ergebnis auf einem alten Stand unterdrückt
-  keinen späteren Treffer. Die Oberfläche zeigt die letzten 50 Prüfläufe.
+  keinen späteren Treffer. Die Oberfläche zeigt alle Prüfläufe, neueste zuerst und
+  25 je Seite.
 
 ## Datenquelle und Sicherheit
 

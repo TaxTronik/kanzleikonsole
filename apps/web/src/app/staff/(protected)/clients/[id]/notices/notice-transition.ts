@@ -5,6 +5,7 @@ import {
   startOfUtcDay,
   type HolidayLocationContext,
 } from '@taxtronik/tax';
+import { NOTICE_STATUS_LABELS, statusChangeError } from '@/lib/domain-labels';
 import { begruendungTragfaehig } from '@/server/fristen/eintrag';
 import { NOTICE_STATUS_TRANSITIONS } from './transitions';
 
@@ -156,7 +157,7 @@ function validateTransition(
   const allowed = NOTICE_STATUS_TRANSITIONS[before.status] ?? [];
   return allowed.includes(status)
     ? null
-    : invalid(`Statuswechsel ${before.status} → ${status} ist nicht zulässig.`);
+    : invalid(statusChangeError(NOTICE_STATUS_LABELS, before.status, status));
 }
 
 function validateLegacyScope(

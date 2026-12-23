@@ -229,6 +229,49 @@ describe('STBVV-CALCULATION-001: source tables and full fee inventory', () => {
       'ganzen Cent',
     );
   });
+  // Schlussprüfung 2026-12-22: Als Gleitkommazahl liegen halbe Cent oft knapp unter der Hälfte.
+  it('rundet einen halben Cent bei Wertgebühr und Fahrtkosten auf', () => {
+    // 605,00 € × 4,1/20 = 124,025 €
+    const fee = calc([line('24-1-15', { rawValue: 50000, rate: 4.1 })]).lines[0]!;
+    expect([fee.baseFeeCents, fee.netCents]).toEqual([60500, 12403]);
+    // 10,75 km × 0,42 € = 4,515 €; knapp darunter bleibt es beim Abrunden.
+    const fahrt = (km: number) =>
+      calc([line('24-1-1')], {
+        expenses: [
+          {
+            id: 'fahrt',
+            matter: 'Auftrag 2026',
+            kind: 'TRAVEL_KM',
+            km,
+            justification: 'Geschäftsreise außerhalb der Gemeinde.',
+          },
+        ],
+      }).expenses[0]!.netCents;
+    expect([fahrt(10.75), fahrt(10.74), fahrt(110.75)]).toEqual([452, 451, 4652]);
+  });
+  it('rechnet Wertgebühren wie die exakte Ganzzahlrechnung', () => {
+    const halbAufwaerts = (zaehler: bigint, nenner: bigint) =>
+      Number((2n * zaehler + nenner) / (2n * nenner));
+    const abweichend: string[] = [];
+    for (const d of STBVV_CATALOG.filter((c) => c.kind === 'VALUE' && 'ABC'.includes(c.table!)))
+      for (const rawValue of [500, 12500, 50000, 260000, 2500000])
+        for (let zehntel = Math.ceil(d.min * 10); zehntel <= d.max * 10; zehntel++) {
+          const lines = [line(d.id, { rawValue, rate: zehntel / 10 })];
+          if (d.id === '36-2-1') lines.push(line('36-2-1zeit'));
+          const l = calc(lines).lines[0]!;
+          const exakt = halbAufwaerts(
+            BigInt(l.baseFeeCents!) * BigInt(zehntel),
+            10n * BigInt(d.denominator),
+          );
+          if (l.beforeCreditCents !== exakt) abweichend.push(`${d.id} ${rawValue} ${zehntel}`);
+        }
+    expect(abweichend).toEqual([]);
+  });
+  it('führt den Gegenstandswert ohne Rechenrest der Gleitkommazahl', () => {
+    const fee = calc([line('24-1-7', { rawValue: 1234567 })]).lines[0]!;
+    expect(fee.value).toBe(123456.7);
+    expect(fee.trace[0]).toContain('Gegenstandswert 123456.7.');
+  });
   it('rejects unreviewed law selection, unsupported rates and non-finite money', () => {
     expect(() => calc([line('24-1-1')], { currentLawConfirmed: false })).toThrow('Rechtsstand');
     expect(() => calc([line('24-1-1')], { lawVersion: '2020' })).toThrow('Rechtsstand');

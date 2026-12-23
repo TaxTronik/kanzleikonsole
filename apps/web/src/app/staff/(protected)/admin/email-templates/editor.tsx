@@ -215,7 +215,7 @@ export function EmailTemplateEditor({
                   type="button"
                   onClick={() => openForm({ ...t, id: '', active: true })}
                   className="btn-secondary mt-2 text-xs py-1.5"
-                  aria-label={`Text von „${t.name}“ anpassen`}
+                  aria-label={`Text anpassen: ${t.name}`}
                 >
                   Text anpassen
                 </button>

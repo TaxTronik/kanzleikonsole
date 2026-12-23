@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { pruefeZahl, type Zahlregel } from '@/lib/betrag';
-import { berlinYmd, fmtIsoDate, isCalendarDay } from '@/lib/fmt';
+import { leseZahl, pruefeZahl, type Zahlregel } from '@/lib/betrag';
+import { berlinYmd, fmtDecimal, fmtEUR, fmtIsoDate, isCalendarDay } from '@/lib/fmt';
 export type PayrollField = {
   key: string;
   label: string;
@@ -116,11 +116,16 @@ export function payrollLabel(group: keyof typeof PAYROLL_LABELS, code: string): 
   const labels: Readonly<Record<string, string>> = PAYROLL_LABELS[group];
   return labels[code] ?? code;
 }
-/** Gespeicherte Antwort in Leseform: Auswahl als Bezeichnung, Datum in deutscher Schreibweise. */
+/** Zahlenfelder mit Euro-Betrag; am Schlüssel auch in früher gespeicherten Vorlagen erkennbar. */
+const MONEY_KEYS = new Set(['grossPay']);
+/** Gespeicherte Antwort in Leseform: Auswahl als Bezeichnung, Datum und Zahl in deutscher Schreibweise. */
 export function payrollAnswerText(field: PayrollField, answers: Record<string, string>): string {
   const value = answers[field.key] ?? '';
   if (field.type === 'select') return payrollLabel('option', value);
-  return field.type === 'date' ? fmtIsoDate(value) : value;
+  if (field.type === 'date') return fmtIsoDate(value);
+  const zahl = field.type === 'number' ? leseZahl(value) : null;
+  if (typeof zahl !== 'number') return value;
+  return MONEY_KEYS.has(field.key) ? fmtEUR(zahl) : fmtDecimal(zahl);
 }
 export const DATEV_GATE_MESSAGE =
   'DATEV Lohn und Gehalt: Mitarbeiterneuanlage gesperrt. Die Feldspezifikation der installierten Version und ein dokumentierter Probeimport fehlen. Es wird keine vermeintlich importfähige ASCII-/CSV-Datei erzeugt.';

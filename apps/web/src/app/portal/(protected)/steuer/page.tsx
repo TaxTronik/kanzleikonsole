@@ -11,7 +11,7 @@ import { portalPage } from '@/components/portal-page';
 
 import { fmtDateShort, fmtEUR } from '@/lib/fmt';
 import { NOTICE_KIND_LABELS, NOTICE_STATUS_LABELS } from '@/lib/domain-labels';
-import { erwarteterSaldo } from '@/lib/steuer-saldo';
+import { bescheidErgebnis, erwarteterSaldo, saldoFarbe } from '@/lib/steuer-saldo';
 import { shouldShowAppealDeadlineToClient } from './notice-visibility';
 // Statuse, ab denen wir den Bescheid dem Mandant zeigen — vorher
 // (NEU) ist er noch nicht von der Kanzlei geprüft, daher zurückhalten.
@@ -33,6 +33,13 @@ const NOTICE_DATE_BASIS_LABELS: Record<string, string> = {
   ACTUAL_ACCESS_DETERMINED: 'Fachlich festgestellter Zugangstag',
   DOCUMENT_DATE_RISK_ONLY: 'Dokumentdatum (nur Risikobasis)',
 };
+
+const betrag = (wert: { toString(): string } | null): number | null =>
+  wert === null ? null : Number(wert.toString());
+
+/** Farbe nur für einen tatsächlichen Betrag; 0 und „—“ bleiben neutral. */
+const farbe = <T extends string>(wert: unknown, accent: T): T | undefined =>
+  Number(wert) > 0 ? accent : undefined;
 
 async function PortalSteuerPage() {
   const session = await portalAuth();
@@ -127,21 +134,17 @@ async function PortalSteuerPage() {
                   <KV
                     label="Erwartete Erstattung"
                     value={fmtEUR(f.expectedRefund)}
-                    accent={f.expectedRefund ? 'positive' : undefined}
+                    accent={farbe(f.expectedRefund, 'positive')}
                   />
                   <KV
                     label="Erwartete Nachzahlung"
                     value={fmtEUR(f.expectedPay)}
-                    accent={f.expectedPay ? 'negative' : undefined}
+                    accent={farbe(f.expectedPay, 'negative')}
                   />
                 </dl>
 
                 {saldo !== null && (
-                  <div
-                    className={
-                      'text-sm font-medium ' + (saldo >= 0 ? 'text-emerald-700' : 'text-red-700')
-                    }
-                  >
+                  <div className={`text-sm font-medium ${saldoFarbe(saldo)}`}>
                     Saldo: {fmtEUR({ toString: () => String(saldo) })}
                   </div>
                 )}
@@ -180,6 +183,10 @@ async function PortalSteuerPage() {
                     assessedNum !== null && expectedAssessedNum !== null
                       ? assessedNum - expectedAssessedNum
                       : null;
+                  const { erstattung, nachzahlung } = bescheidErgebnis(
+                    betrag(notice.payAmount),
+                    betrag(notice.refundAmount),
+                  );
                   return (
                     <div className="mt-4 rounded-md border border-emerald-200 bg-emerald-50/40 p-4">
                       <div className="flex items-start justify-between gap-3 mb-2">
@@ -215,13 +222,13 @@ async function PortalSteuerPage() {
                         />
                         <KV
                           label="Erstattung"
-                          value={fmtEUR(notice.refundAmount)}
-                          accent={notice.refundAmount ? 'positive' : undefined}
+                          value={fmtEUR(erstattung)}
+                          accent={farbe(erstattung, 'positive')}
                         />
                         <KV
                           label="Nachzahlung"
-                          value={fmtEUR(notice.payAmount)}
-                          accent={notice.payAmount ? 'negative' : undefined}
+                          value={fmtEUR(nachzahlung)}
+                          accent={farbe(nachzahlung, 'negative')}
                         />
                       </dl>
                       {delta !== null && Math.abs(delta) >= 0.01 && (
