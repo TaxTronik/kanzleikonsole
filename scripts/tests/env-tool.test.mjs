@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { after, test } from 'node:test';
@@ -146,6 +146,36 @@ test('CLI: Werte nur ueber ENV_TOOL_VALUE, Fehler mit Exit 2', () => {
   assert.equal(cli(['get', file, 'bad key']).status, 2);
   assert.equal(cli(['nope']).status, 2);
 });
+
+// Echte Schreibfehler des Kernels (EFBIG) statt einer Attrappe: Nichts, nur der
+// Anfang oder alles bis auf die letzten Zeichen passt.
+test(
+  'Schreibfehler lassen die Datei unveraendert und keine Teilkopie der Geheimnisse zurueck',
+  { skip: process.platform === 'win32' },
+  () => {
+    // 4094 Byte: Der laengere Wert ueberschreitet 4 KiB erst am Dateiende.
+    const before = `ERSTE=1\nKEY=wegwerf\nFUELLER=${'x'.repeat(4065)}\n`;
+    const file = envFile(before);
+    for (const args of [
+      ['set', file, 'KEY'],
+      ['ensure', file, 'NEU', '32'],
+    ]) {
+      for (const grenze of ['0', '1', '4']) {
+        const result = spawnSync(
+          'bash',
+          ['-c', 'ulimit -f "$1"; shift; exec "$@"', '-', grenze, process.execPath, TOOL, ...args],
+          { encoding: 'utf8', env: { ...process.env, ENV_TOOL_VALUE: 'laengerer-wert' } },
+        );
+        assert.equal(result.status, 2, `${args[0]} ${grenze}: ${result.stderr}`);
+        assert.equal(readFileSync(file, 'utf8'), before);
+        assert.deepEqual(
+          readdirSync(dir).filter((name) => name.endsWith('.tmp')),
+          [],
+        );
+      }
+    }
+  },
+);
 
 test(
   'Paritaet mit set_env/get_env aus scripts/ops-lib.sh',

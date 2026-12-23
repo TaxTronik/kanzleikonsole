@@ -76,7 +76,9 @@ implementation:
     Verbindung, gilt sie nicht als beschädigt. Mit dem Merker verlieren die
     fibu-Dienste ihre Datenbankverbindung sofort; noch laufende stoppt der Abbruch. Die tägliche Sicherung
     (FP-L1-N10) entsteht lokal auch ohne Object Store, meldet dann einen Fehler
-    und lässt immer die eingestellte Zahl brauchbarer Dumps stehen.
+    und lässt immer die eingestellte Zahl brauchbarer Dumps stehen. Ein Schreibfehler,
+    etwa auf voller Platte, ersetzt nie Zugangsdaten oder Siegelschlüssel durch
+    unvollständige Dateien.
     Stand 22. Dezember 2026 (FP-A5-06, ungeprüfter Entwurf) – Fehler eines
     Mandanten sperren fibu nicht für andere: Aufrufe ohne Antwort pausieren nur ihn, alle erst bei einem Ausfall
     für fünf verschiedene Mandanten in Folge. Auf Vorgänge mit PDF-Druck wartet die
@@ -481,13 +483,17 @@ Technische Absicherung im Betrieb, keine neue fachliche Aussage. Befunde:
   enden ohne Upload mit Fehler und ohne Stempel. Die Rotation schafft Platz, bevor der
   Lauf die Datenbank braucht (auf einer vollen gemeinsamen Platte antwortet sie sonst nie wieder); die
   `FIBU_BACKUP_KEEP` neuesten Dumps mit Prüfsumme und der des laufenden Laufs bleiben (FP-L1-N10).
+- **Schreibfehler.** Passt eine Datei nicht oder nur teilweise auf die Platte, endet der Befehl mit
+  Fehler; `.env`, Ablage, Siegel-Schlüsselring und Rotationszustand bleiben unverändert (23. Dezember
+  2026). Zuvor leerte etwa `fibu disable` auf voller Platte die `.env` mit allen Geheimnissen der
+  Konsole und meldete Erfolg.
 - **Ohne Ring des Sicherungszeitpunkts** verlangt der Restore die Bestätigung
   `--confirm-siegel-unpruefbar`; die betroffenen Siegel bleiben unprüfbar und gemeldet.
 - **Nachweise.** `fibu-restore-postgres.test.sh` (echtes PostgreSQL 18, harter Abbruch und Signale
   an jeder Stelle, Absturz des Servers, verweigerte Verbindung, volle Ablage, leere Altsicherung; im
   CI-Job `restore`), `ops-fibu.test.sh` (neuer Host mit signiertem Release-Vertrag, Stempel im
   Full-Backup, Full-Backup bei offenem Merker, Entzug der Verbindung, Verbindung für `fibu-migrate`
-  nur im Migrationsschritt, Rotation, Sicherung ohne Object Store, Ablauf der beiden
+  nur im Migrationsschritt, Rotation, Sicherung ohne Object Store, Schreibfehler, Ablauf der beiden
   Disaster-Recovery-Anleitungen), `fibu-compose.test.mjs` (`fibu-migrate` nie als Folge eines anderen
   Aufrufs, CI-Schritt, Disaster-Recovery-Anleitung).
 

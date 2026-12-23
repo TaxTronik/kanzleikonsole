@@ -5757,7 +5757,7 @@ test_set_env_keeps_values_out_of_process_arguments() {
   local secret="wegwerf-Geheimnis|mit&Sonderzeichen/und\\Backslash-0123456789"
   printf 'A=1\nTOKEN=alt\r\nB=2\n' >"$env_file"
   : >"$log"
-  install_argv_spies "$spies" "$log" sed grep awk cat mv chmod mktemp tr head cut rm
+  install_argv_spies "$spies" "$log" sed grep awk cat mv chmod mktemp tr head cut rm sync cmp
   (
     PATH="$spies:$PATH"
     ENVFILE="$env_file"
@@ -5774,6 +5774,107 @@ test_set_env_keeps_values_out_of_process_arguments() {
     test_fail "set_env accepted a value with a line break"
   fi
   pass "set_env writes values literally without passing them to any external program"
+}
+
+# Echte Schreibfehler des Kernels ohne root: Keine Datei wird groesser als $1 KiB,
+# der Rest scheitert (EFBIG), wie auf voller Platte auch erst nach einem Teil.
+mit_dateigrenze() {
+  local grenze="$1"
+  shift
+  ( trap '' XFSZ; ulimit -f "$grenze"; "$@" )
+}
+
+# FIBU-DIENST-001, Nachpruefung FP-L1-N02: Auf voller Platte ersetzte set_env die
+# .env durch eine leere oder abgeschnittene Datei und meldete Erfolg, weil eine
+# Gruppe { ...; } >datei nur ihren letzten Befehl meldet. Alle Geheimnisse waren weg.
+test_set_env_never_loses_values_to_a_write_error() {
+  local env_file="$TMP_DIR/schreibfehler.env" out="$TMP_DIR/schreibfehler.out" grenze key i rc
+  local wert=laengerer-wert-als-jeder-vorhandene
+  {
+    printf 'ERSTE=1\n'
+    for i in {1..100}; do printf 'MUSTER_%s=wegwerf-%s-0123456789\n' "$i" "$i"; done
+    printf 'FUELLER=\nLETZTE=ja\n'
+  } >"$env_file"
+  # 4094 Byte: Mit einem laengeren Wert scheitern bei 4 KiB erst die letzten Zeichen.
+  i=$((4094 - $(wc -c <"$env_file")))
+  (( i > 0 )) || test_fail "fixture is larger than 4 KiB"
+  sed -i "s/^FUELLER=$/FUELLER=$(printf 'x%.0s' $(seq "$i"))/" "$env_file"
+  chmod 0600 "$env_file"
+  cp "$env_file" "$env_file.before"
+  for grenze in 0 1 4; do
+    for key in ERSTE MUSTER_50 LETZTE GANZ_NEU; do
+      rc=0
+      ( ENVFILE="$env_file"; mit_dateigrenze "$grenze" set_env "$key" "$wert" ) 2>&1 | cat >"$out" || rc=$?
+      cmp -s "$env_file" "$env_file.before" || \
+        test_fail "set_env $key damaged .env at a limit of $grenze KiB ($(wc -c <"$env_file") bytes left)"
+      (( rc != 0 )) || test_fail "set_env $key reported success at a limit of $grenze KiB"
+      assert_contains "$out" "$env_file konnte nicht geschrieben werden; $key bleibt unveraendert."
+      ! compgen -G "$env_file.tmp.*" >/dev/null || test_fail "set_env left a partial copy of .env"
+    done
+  done
+  # Kontingent und Netzlaufwerk melden den Fehler oft erst beim Wegschreiben.
+  if ( ENVFILE="$env_file"; sync() { return 1; }; set_env ERSTE "$wert" ) >"$out" 2>&1; then
+    test_fail "set_env ignored a failed fsync"
+  fi
+  cmp -s "$env_file" "$env_file.before" || test_fail "a failed fsync changed .env"
+  # Ein unveraenderter Wert braucht keinen Platz; danach geht es normal weiter.
+  ( ENVFILE="$env_file"; mit_dateigrenze 0 set_env LETZTE ja ) || test_fail "an unchanged value needs disk space"
+  cmp -s "$env_file" "$env_file.before" || test_fail "an unchanged value changed .env"
+  ( ENVFILE="$env_file"; set_env LETZTE "$wert" )
+  assert_key_equals "$env_file" LETZTE "$wert"
+  [[ "$(grep -c '' "$env_file")" == "$(grep -c '' "$env_file.before")" ]] || test_fail "set_env lost lines"
+  pass "a write error leaves .env unchanged and fails"
+}
+
+# Dieselbe Ursache in den Zustands- und Markerdateien: Ein leerer Stand verliert
+# den Rueckweg des Rollbacks, eine leere Traefik-Route das Portal.
+test_state_files_survive_write_errors() {
+  local dir="$TMP_DIR/zustand-schreibfehler" out="$TMP_DIR/zustand-schreibfehler.out" datei rc
+  local commit_a commit_b
+  commit_a="$(printf 'a%.0s' {1..40})"; commit_b="$(printf 'b%.0s' {1..40})"
+  mkdir -p "$dir"
+  schreiben() {
+    STATE="$dir/state" MIGRATION_PENDING="$dir/pending" DB_RESTORE_AUTHORIZATION="$dir/restored"
+    UPDATE_HANDOFF="$dir/handoff" INSTALL_PENDING="$dir/install" TRAEFIK_DYNAMIC="$dir/traefik"
+    TAXTRONIK_RELEASE_COMMIT="$commit_b" DEPLOYMENT_METHOD=traefik
+    NEXTAUTH_URL=https://staff.example.de PORTAL_PUBLIC_URL=https://portal.example.de
+    N8N_HOST=n8n.example.de TRAEFIK_ACME_EMAIL=admin@example.de
+    image_tag() { printf '2.0.0'; }
+    git() { :; }
+    pending_database_migration_requirement() { printf 'true'; }
+    operator_file_fingerprint() { printf 'absent'; }
+    initial_install_pending_is_valid() { return 1; }
+    case "$1" in
+      state) save_state ;;
+      pending) DB_RESTORE_AUTHORIZATION="$dir/keine"; begin_migration_transition ;;
+      restored) write_database_restore_authorization 1.0.0 pending ;;
+      handoff) write_update_handoff "$commit_a" "$commit_b" "$commit_a" ;;
+      install) mark_initial_install_pending ;;
+      traefik) render_traefik_dynamic_config ;;
+    esac
+  }
+  for datei in state pending restored handoff install traefik; do
+    printf 'bisher=1\n' >"$dir/$datei"
+    [[ "$datei" != pending ]] || \
+      printf 'source_version=\nsource_commit=\ntarget_version=2.0.0\ntarget_commit=%s\nrequires_db_restore=false\n' \
+        "$commit_b" >"$dir/$datei"
+    cp "$dir/$datei" "$dir/$datei.before"
+    rc=0
+    mit_dateigrenze 0 schreiben "$datei" 2>&1 | cat >"$out" || rc=$?
+    cmp -s "$dir/$datei" "$dir/$datei.before" || test_fail "a write error emptied the $datei file"
+    (( rc != 0 )) || test_fail "a write error of the $datei file was reported as success"
+    assert_contains "$out" "FEHLER: "
+    ! compgen -G "$dir/$datei.tmp.*" >/dev/null || test_fail "a partial $datei file is left behind"
+    # Gegenprobe: Ohne Schreibfehler schreibt derselbe Aufruf wirklich.
+    ( schreiben "$datei" ) >"$out" 2>&1 || test_fail "the $datei file could not be written"
+    ! cmp -s "$dir/$datei" "$dir/$datei.before" || test_fail "the $datei case writes nothing"
+    [[ "$(file_mode "$dir/$datei")" == "600" ]] || test_fail "the $datei file is not 0600"
+    rm -f "$dir/$datei"
+  done
+  # ps, logs und stop erzeugen die Routen neu und gehen auch auf voller Platte.
+  ( schreiben traefik )
+  mit_dateigrenze 0 schreiben traefik || test_fail "unchanged Traefik routes need disk space"
+  pass "a write error leaves state, marker and route files unchanged"
 }
 
 test_ensure_secret_reports_known_dev_defaults() {
@@ -5959,6 +6060,8 @@ run_test test_identical_redeploy_preserves_previous_state
 run_test test_min_previous_without_state_fails_for_existing_installation
 run_test test_secret_files_are_mode_0600
 run_test test_set_env_keeps_values_out_of_process_arguments
+run_test test_set_env_never_loses_values_to_a_write_error
+run_test test_state_files_survive_write_errors
 run_test test_ensure_secret_reports_known_dev_defaults
 
 if (( TESTS_FAILED > 0 )); then

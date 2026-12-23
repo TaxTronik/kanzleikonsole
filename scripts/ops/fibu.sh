@@ -578,7 +578,8 @@ fibu_material_speichern() {
   ziel="$(fibu_material_pfad "$name")"
   [[ ! -L "$ziel" ]] || die "fibu-Material $name ist ein Symlink; nichts gespeichert."
   tmp="$(mktemp "$ziel.tmp.XXXXXX")" || die "Temporaere Datei fuer fibu-Material $name nicht anlegbar."
-  if ! cat -- "$quelle" >"$tmp" || ! chmod 0600 -- "$tmp" || ! mv -f -- "$tmp" "$ziel"; then
+  if ! cat -- "$quelle" >"$tmp" || ! sync -- "$tmp" || ! cmp -s -- "$quelle" "$tmp" || \
+     ! chmod 0600 -- "$tmp" || ! mv -f -- "$tmp" "$ziel"; then
     rm -f -- "$tmp"
     die "fibu-Material $name konnte nicht gespeichert werden."
   fi
@@ -608,7 +609,7 @@ fibu_siegel_ring_schreiben() {
   [[ "$modus" == "neu" ]] || quelle="$ziel"
   tmp="$(mktemp "$ziel.tmp.XXXXXX")" || die "Temporaere Datei fuer den Siegel-Schluesselring nicht anlegbar."
   if ! fibu_node "$FIBU_NODE_RING" "$modus" <"$quelle" >"$tmp" || ! chmod 0600 -- "$tmp" || \
-     ! fibu_node "$FIBU_NODE_RING" pruefen <"$tmp" >/dev/null || ! mv -f -- "$tmp" "$ziel"; then
+     ! sync -- "$tmp" || ! fibu_node "$FIBU_NODE_RING" pruefen <"$tmp" >/dev/null || ! mv -f -- "$tmp" "$ziel"; then
     rm -f -- "$tmp"
     die "Siegel-Schluesselring konnte nicht geschrieben werden; der bisherige Stand bleibt."
   fi
@@ -636,24 +637,23 @@ fibu_ist_geheimnis() { fibu_geheimnis_datei "${1:-}" >/dev/null; }
 
 fibu_geheimnis_pfad() { printf '%s/%s' "$FIBU_SECRETS_DIR" "$(fibu_geheimnis_datei "$1")"; }
 
-# Entfernt die Zeile KEY= aus der .env (atomar, 0600). Werte laufen nur durch
+# Entfernt die Zeile KEY= aus der .env (datei_ersetzen). Werte laufen nur durch
 # awk (Datei als Eingabe), nie durch eine Kommandozeile.
 fibu_env_zeile_entfernen() {
-  local key="$1" tmp
+  local key="$1" inhalt
   [[ -f "$ENVFILE" ]] && grep -q -- "^${key}=" "$ENVFILE" || return 0
-  tmp="$(mktemp "${ENVFILE}.tmp.XXXXXX")" || die "Temporaere Datei fuer $ENVFILE nicht anlegbar; $key bleibt."
-  if ! awk -v k="${key}=" 'index($0, k) != 1' "$ENVFILE" >"$tmp" || ! chmod 0600 -- "$tmp" || \
-     ! mv -f -- "$tmp" "$ENVFILE"; then
-    rm -f -- "$tmp"
-    die "$key konnte nicht aus $ENVFILE entfernt werden."
+  # Der Punkt bewahrt abschliessende Zeilenumbrueche vor der Befehlsersetzung.
+  if ! inhalt="$(awk -v k="${key}=" 'index($0, k) != 1' "$ENVFILE" && printf '.')" || \
+     ! datei_ersetzen "$ENVFILE" "${inhalt%.}"; then
+    die "$key konnte nicht aus $ENVFILE entfernt werden; die Datei ist unveraendert."
   fi
 }
 
 # Schreibt ein Geheimnis atomar (0600) bzw. entfernt die Datei bei leerem Wert;
 # eine Zeile desselben Namens in der .env (Altstand) faellt dabei weg. Der Wert
-# geht nur ueber printf (Builtin) in die Datei.
+# geht nur ueber printf (Builtin in datei_ersetzen) in die Datei.
 fibu_geheimnis_schreiben() {
-  local key="$1" value="$2" ziel tmp
+  local key="$1" value="$2" ziel
   [[ "$value" != *$'\n'* && "$value" != *$'\r'* ]] || die "$key: Wert darf keinen Zeilenumbruch enthalten."
   fibu_secrets_dir_ensure
   ziel="$(fibu_geheimnis_pfad "$key")"
@@ -661,11 +661,7 @@ fibu_geheimnis_schreiben() {
   if [[ -z "$value" ]]; then
     rm -f -- "$ziel" || die "$key konnte nicht entfernt werden."
   else
-    tmp="$(mktemp "$ziel.tmp.XXXXXX")" || die "Temporaere Datei fuer $key nicht anlegbar."
-    if ! printf '%s' "$value" >"$tmp" || ! chmod 0600 -- "$tmp" || ! mv -f -- "$tmp" "$ziel"; then
-      rm -f -- "$tmp"
-      die "$key konnte nicht gespeichert werden."
-    fi
+    datei_ersetzen "$ziel" "$value" || die "$key konnte nicht gespeichert werden; der bisherige Wert bleibt."
   fi
   fibu_env_zeile_entfernen "$key"
 }
@@ -982,7 +978,7 @@ fibu_laufzeit_erneuern() {
     umask 077
     while read -r datei uid quelle; do
       fibu_laufzeit_inhalt "$quelle" >"$stage/$datei" || exit 1
-      printf '%s %s\n' "$datei" "$uid" >>"$stage/.manifest"
+      printf '%s %s\n' "$datei" "$uid" >>"$stage/.manifest" || exit 1
     done < <(fibu_laufzeit_eintraege "$mode")
   ); then
     rm -rf -- "$stage"
@@ -1696,9 +1692,8 @@ fibu_read_rotation_state() {
 }
 
 fibu_write_rotation_state() {
-  local tmp
-  tmp="$(mktemp "${FIBU_ROTATION_STATE}.tmp.XXXXXX")" || die "fibu-Rotationszustand konnte nicht angelegt werden."
-  {
+  local inhalt
+  inhalt="$(
     printf 'format=1\n'
     printf 'kind=%s\n' "$_FIBU_ROT_KIND"
     printf 'phase=%s\n' "$_FIBU_ROT_PHASE"
@@ -1706,9 +1701,9 @@ fibu_write_rotation_state() {
     printf 'new_id=%s\n' "$_FIBU_ROT_NEW"
     printf 'created_at_epoch=%s\n' "$_FIBU_ROT_CREATED"
     printf 'switched_at_epoch=%s\n' "$_FIBU_ROT_SWITCHED"
-  } >"$tmp"
-  chmod 0600 "$tmp" || { rm -f -- "$tmp"; die "fibu-Rotationszustand konnte nicht auf 0600 gehaertet werden."; }
-  mv -f -- "$tmp" "$FIBU_ROTATION_STATE"
+  )"
+  datei_ersetzen "$FIBU_ROTATION_STATE" "$inhalt"$'\n' || \
+    die "fibu-Rotationszustand konnte nicht geschrieben werden; der bisherige bleibt. Denselben Befehl wiederholen."
 }
 
 fibu_rotation_next_id() {

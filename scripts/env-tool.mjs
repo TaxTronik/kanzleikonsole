@@ -25,7 +25,7 @@
 // =============================================================================
 
 import { randomBytes } from 'node:crypto';
-import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -52,8 +52,17 @@ function readLines(file) {
 
 function writeLines(file, lines, eol) {
   const temp = join(dirname(file), `${basename(file)}.${process.pid}.tmp`);
-  writeFileSync(temp, lines.length > 0 ? lines.join(eol) + eol : '', { mode: 0o600 });
-  renameSync(temp, file);
+  try {
+    // flush: Kontingente und Netzlaufwerke melden einen Fehler oft erst beim Wegschreiben.
+    writeFileSync(temp, lines.length > 0 ? lines.join(eol) + eol : '', {
+      mode: 0o600,
+      flush: true,
+    });
+    renameSync(temp, file);
+  } catch (error) {
+    rmSync(temp, { force: true }); // enthaelt sonst einen Teil der Geheimnisse
+    throw error;
+  }
   if (process.platform !== 'win32') chmodSync(file, 0o600);
 }
 

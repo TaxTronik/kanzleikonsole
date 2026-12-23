@@ -77,16 +77,41 @@ rand_b64() {
   fi
 }
 
+# datei_ersetzen <ziel> <inhalt> [<modus>]: ganz oder gar nicht. rc 1: Das Ziel
+# ist unveraendert, keine Teilkopie bleibt; der Aufrufer meldet den Fehler.
+# Eine Gruppe { printf ...; printf ...; } >datei meldet nur ihren letzten Befehl,
+# und set -e gilt darin nicht, sobald ein Aufrufer sie mit if, && oder || prueft:
+# Auf voller Platte trat so eine leere Datei an die Stelle der .env. Kontingente
+# und Netzlaufwerke melden einen Fehler oft erst beim Wegschreiben (sync). Der
+# Inhalt steht nie in einer Kommandozeile. Gleicher Inhalt wird nicht neu
+# geschrieben: Jeder Compose-Aufruf erzeugt die Traefik-Routen, auch `stop` auf
+# voller Platte.
+datei_ersetzen() {
+  local ziel="$1" inhalt="$2" modus="${3:-0600}" tmp
+  if [[ ! -L "$ziel" ]] && _datei_hat_inhalt "$ziel" "$inhalt"; then
+    chmod "$modus" -- "$ziel"
+    return
+  fi
+  tmp="$(mktemp "$ziel.tmp.XXXXXX")" || return 1
+  if printf '%s' "$inhalt" >"$tmp" && sync -- "$tmp" && _datei_hat_inhalt "$tmp" "$inhalt" && \
+     chmod "$modus" -- "$tmp" && mv -f -- "$tmp" "$ziel"; then
+    return 0
+  fi
+  rm -f -- "$tmp"
+  return 1
+}
+
+_datei_hat_inhalt() { cmp -s -- "$1" <(printf '%s' "$2" 2>/dev/null); }
+
 # Schreibt KEY=value woertlich: ersetzt jede Zeile KEY=..., haengt sonst an
 # (Paritaet mit scripts/env-tool.mjs, Test in scripts/tests/env-tool.test.mjs).
 # Der Wert erreicht kein externes Programm. Frueher stand er als sed-Ausdruck
 # in dessen Kommandozeile und war damit waehrend des Aufrufs fuer jeden
 # lokalen Benutzer in der Prozessliste lesbar (TCMS Stufe 2: Tokens und
 # private Schluessel werden ueber set_env geschrieben). Jetzt bleibt er in der
-# Shell; cat sieht nur den Pfad, geschrieben wird atomar ueber eine 0600-Datei
-# im selben Verzeichnis.
+# Shell; cat sieht nur den Pfad, geschrieben wird mit datei_ersetzen.
 set_env() {
-  local key="$1" value="$2" content line tmp found=0 rc=0
+  local key="$1" value="$2" content line neu="" found=0 rc=0
   [[ "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || die "Ungueltiger .env-Schluessel: $key"
   [[ "$value" != *$'\n'* && "$value" != *$'\r'* ]] || \
     die "$key: Wert darf keinen Zeilenumbruch enthalten; .env bleibt unveraendert."
@@ -96,24 +121,18 @@ set_env() {
   content="$(cat -- "$ENVFILE" && printf '.')" || rc=$?
   (( rc == 0 )) || die "$ENVFILE konnte nicht gelesen werden (cat-Exit $rc); $key wird nicht geschrieben."
   content="${content%.}"
-  tmp="$(mktemp "${ENVFILE}.tmp.XXXXXX")" || \
-    die "Temporaere Datei fuer $ENVFILE konnte nicht angelegt werden; $key wird nicht geschrieben."
-  {
-    if [[ -n "$content" ]]; then
-      while IFS= read -r line; do
-        if [[ "$line" == "${key}="* ]]; then
-          printf '%s=%s\n' "$key" "$value"
-          found=1
-        else
-          printf '%s\n' "$line"
-        fi
-      done <<<"${content%$'\n'}"
-    fi
-    if (( found == 0 )); then printf '%s=%s\n' "$key" "$value"; fi
-  } >"$tmp" || { rm -f -- "$tmp"; die "$ENVFILE konnte nicht geschrieben werden; $key bleibt unveraendert."; }
-  chmod 0600 "$tmp" || { rm -f -- "$tmp"; die "Dateirechte fuer $ENVFILE konnten nicht auf 0600 gesetzt werden."; }
-  mv -f -- "$tmp" "$ENVFILE" || { rm -f -- "$tmp"; die "$ENVFILE konnte nicht ersetzt werden; $key bleibt unveraendert."; }
-  chmod 0600 "$ENVFILE" || die "Dateirechte fuer $ENVFILE konnten nicht auf 0600 gesetzt werden."
+  if [[ -n "$content" ]]; then
+    # Bash legt den Text dafuer notfalls in TMPDIR ab; auch das kann scheitern.
+    while IFS= read -r line; do
+      if [[ "$line" == "${key}="* ]]; then
+        line="${key}=${value}"
+        found=1
+      fi
+      neu+="$line"$'\n'
+    done <<<"${content%$'\n'}" || die "$ENVFILE konnte nicht verarbeitet werden; $key bleibt unveraendert."
+  fi
+  (( found == 1 )) || neu+="${key}=${value}"$'\n'
+  datei_ersetzen "$ENVFILE" "$neu" || die "$ENVFILE konnte nicht geschrieben werden; $key bleibt unveraendert."
 }
 
 # Fuellt nur leere Secrets. Bekannte Dev-/CI-Defaults (dieselbe Liste wie das

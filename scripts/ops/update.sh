@@ -245,7 +245,7 @@ update_handoff_has_single_key() {
 
 write_update_handoff() {
   local checkout_source_commit="$1" checkout_target_commit="$2"
-  local transition_source_commit="$3" state_fingerprint pending_fingerprint tmp
+  local transition_source_commit="$3" state_fingerprint pending_fingerprint inhalt
   [[ "$checkout_source_commit" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ && \
      "$checkout_target_commit" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ && \
      "$checkout_source_commit" != "$checkout_target_commit" ]] || \
@@ -267,9 +267,7 @@ write_update_handoff() {
       die "Update-Handoff darf einen bestehenden Migrationsvertrag nicht durch einen Checkout-Commit ersetzen."
   fi
 
-  tmp="$(mktemp "${UPDATE_HANDOFF}.tmp.XXXXXX")" || \
-    die "Update-Handoff konnte nicht angelegt werden."
-  {
+  inhalt="$(
     printf 'format=1\n'
     printf 'checkout_source_commit=%s\n' "$checkout_source_commit"
     printf 'checkout_target_commit=%s\n' "$checkout_target_commit"
@@ -278,10 +276,8 @@ write_update_handoff() {
     printf 'migration_pending_sha256=%s\n' "$pending_fingerprint"
     printf 'created_at_epoch=%s\n' "$(date -u +'%s')"
     printf 'created_at=%s\n' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-  } >"$tmp"
-  chmod 0600 "$tmp" || { rm -f -- "$tmp"; die "Update-Handoff konnte nicht gehaertet werden."; }
-  mv -f -- "$tmp" "$UPDATE_HANDOFF"
-  chmod 0600 "$UPDATE_HANDOFF" || die "Update-Handoff konnte nicht gehaertet werden."
+  )"
+  datei_ersetzen "$UPDATE_HANDOFF" "$inhalt"$'\n' || die "Update-Handoff konnte nicht geschrieben werden."
 }
 
 update_handoff_is_valid() {

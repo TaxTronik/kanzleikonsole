@@ -48,7 +48,7 @@ install_one_click_base_packages() {
 
 configure_official_docker_apt_repository() {
   [[ -r /etc/os-release ]] || die "1-Klick kann das Betriebssystem nicht erkennen."
-  local os_id="" codename="" arch="" key_tmp="" sources_tmp=""
+  local os_id="" codename="" arch="" key_tmp="" sources=""
   # shellcheck disable=SC1091
   . /etc/os-release
   os_id="${ID:-}"; codename="${VERSION_CODENAME:-${UBUNTU_CODENAME:-}}"
@@ -68,17 +68,16 @@ configure_official_docker_apt_repository() {
   chmod 0644 "$key_tmp"
   mv -f -- "$key_tmp" /etc/apt/keyrings/docker.asc
 
-  sources_tmp="$(mktemp /etc/apt/sources.list.d/docker.sources.tmp.XXXXXX)"
-  {
+  sources="$(
     printf 'Types: deb\n'
     printf 'URIs: https://download.docker.com/linux/%s\n' "$os_id"
     printf 'Suites: %s\n' "$codename"
     printf 'Components: stable\n'
     printf 'Architectures: %s\n' "$arch"
     printf 'Signed-By: /etc/apt/keyrings/docker.asc\n'
-  } >"$sources_tmp"
-  chmod 0644 "$sources_tmp"
-  mv -f -- "$sources_tmp" /etc/apt/sources.list.d/docker.sources
+  )"
+  datei_ersetzen /etc/apt/sources.list.d/docker.sources "$sources"$'\n' 0644 || \
+    die "Docker-Paketquelle konnte nicht geschrieben werden."
 }
 
 start_docker_daemon() {
@@ -263,14 +262,12 @@ one_click_partial_install_can_resume() {
 mark_initial_install_pending() {
   [[ "$(deployment_method)" == "traefik" ]] || return 0
   initial_install_pending_is_valid && return 0
-  local tmp
-  tmp="$(mktemp "${INSTALL_PENDING}.tmp.XXXXXX")" || die "Installationsmarker konnte nicht angelegt werden."
-  {
+  local inhalt
+  inhalt="$(
     printf 'method=traefik\n'
     printf 'created_at=%s\n' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-  } >"$tmp"
-  chmod 0600 "$tmp" || { rm -f -- "$tmp"; die "Installationsmarker konnte nicht gehaertet werden."; }
-  mv -f -- "$tmp" "$INSTALL_PENDING"
+  )"
+  datei_ersetzen "$INSTALL_PENDING" "$inhalt"$'\n' || die "Installationsmarker konnte nicht geschrieben werden."
 }
 
 ensure_bootstrap_host_requirements() {

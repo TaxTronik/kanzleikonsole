@@ -1171,6 +1171,43 @@ test_disable_keeps_volume_ring_and_passwords_and_restarts_writers_first() {
   pass "disable restarts the writers first and keeps volume, passwords and the seal ring"
 }
 
+# Nachpruefung FP-L1-N02: `fibu disable` auf voller Platte leerte die .env und
+# meldete Erfolg. Echte Schreibfehler des Kernels (ulimit -f in KiB, EFBIG) fuer
+# jede Datei, die fibu ersetzt: nichts passt bzw. nur der Anfang.
+test_write_errors_never_replace_fibu_files() {
+  local env_file="$TMP_DIR/schreibfehler.env" out="$TMP_DIR/schreibfehler.out" fall datei grenze code i rc
+  export SECRETS_DIR="$TMP_DIR/schreibfehler.geheim" ROTATION_STATE="$TMP_DIR/schreibfehler.rotation"
+  managed_env "$env_file"
+  fibu_isolated "$env_file" eval 'fibu_siegel_ring_schreiben neu
+    _FIBU_ROT_KIND=token _FIBU_ROT_PHASE=prepared _FIBU_ROT_OLD=a _FIBU_ROT_NEW=b _FIBU_ROT_CREATED=1700000000 _FIBU_ROT_SWITCHED=
+    fibu_write_rotation_state'
+  cp "$SECRETS_DIR/siegel-schluesselring.json" "$TMP_DIR/schreibfehler.ring"
+  fibu_isolated "$env_file" eval 'fibu_siegel_ring_schreiben rotieren'
+  # Altstand in der .env, darunter mehr als 4 KiB: Der Umzug entfernt die Zeile.
+  printf 'FIBU_SERVICE_TOKEN=altstand\n' >>"$env_file"
+  for i in {1..150}; do printf 'MUSTER_%s=wegwerf-%s-0123456789\n' "$i" "$i"; done >>"$env_file"
+  # <datei>|<KiB>|<befehl>
+  while IFS='|' read -r datei grenze code; do
+    fall="$code ($grenze KiB)"
+    cp "$datei" "$datei.vorher"
+    rc=0
+    { fibu_isolated "$env_file" eval "trap '' XFSZ; ulimit -f $grenze; $code" 2>&1 || exit; } | cat >"$out" || rc=$?
+    cmp -s "$datei" "$datei.vorher" || test_fail "a write error damaged $(basename "$datei"): $fall"
+    (( rc != 0 )) || test_fail "a write error was reported as success: $fall"
+    ! compgen -G "$datei.tmp.*" >/dev/null || test_fail "a partial $(basename "$datei") is left behind: $fall"
+    rm -f "$datei.vorher"
+  done <<EOF
+$env_file|0|fibu_env_zeile_entfernen FIBU_SERVICE_TOKEN
+$env_file|4|fibu_env_zeile_entfernen FIBU_SERVICE_TOKEN
+$SECRETS_DIR/dienst-token|0|fibu_geheimnis_schreiben FIBU_SERVICE_TOKEN neuer-wert
+$ROTATION_STATE|0|_FIBU_ROT_KIND=token _FIBU_ROT_PHASE=published _FIBU_ROT_OLD=a _FIBU_ROT_NEW=b _FIBU_ROT_CREATED=1700000000 _FIBU_ROT_SWITCHED=; fibu_write_rotation_state
+$SECRETS_DIR/siegel-schluesselring.json|0|fibu_siegel_ring_schreiben rotieren
+$SECRETS_DIR/siegel-schluesselring.json|0|fibu_material_speichern siegel-schluesselring $TMP_DIR/schreibfehler.ring
+$env_file|0|compose() { :; }; docker() { :; }; smoke_health() { :; }; fibu_sperren() { :; }; cmd_fibu_disable
+EOF
+  pass "a write error never replaces .env, store, seal ring or rotation state of fibu"
+}
+
 doctor_rows() {
   local env_file="$1" out="$2"
   shift 2
@@ -3289,6 +3326,7 @@ run_test test_setup_and_rotation_never_expose_secrets
 run_test test_token_rotation_overlaps_and_retires_the_old_token
 run_test test_key_rotation_waits_five_minutes_and_resumes
 run_test test_disable_keeps_volume_ring_and_passwords_and_restarts_writers_first
+run_test test_write_errors_never_replace_fibu_files
 run_test test_doctor_checks_modes_material_and_never_prints_values
 run_test test_doctor_live_checks_networks_and_seal_keys
 run_test test_doctor_live_reports_missing_or_empty_database
