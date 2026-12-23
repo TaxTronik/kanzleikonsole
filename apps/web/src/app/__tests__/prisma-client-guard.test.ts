@@ -560,13 +560,15 @@ const ALLOWED_PRISMA_OWNER_IMPORTS = new Set<string>([
   // Einmaliger Operator-Cutover: SQL-Migrationsmarker tenantübergreifend lesen
   // und idempotent auditieren. Kein Request-Import, keine externen Nachrichten.
   'apps/web/src/server/gwg-onboarding/migrate-invite-v2-audit.ts <- @/server/db/prisma-owner',
-  // DB-Suiten der Mandantenpost (PORTAL-INBOX-SUBMISSION-001): Der Owner legt nur
+  // DB-Suiten der Mandantenpost (PORTAL-INBOX-SUBMISSION-001), auch die Rückfragen aus
+  // taxone, die dort ankommen (K-T01): Der Owner legt nur
   // Fixtures in frischen Tenants an und liest Ergebnisse gegen; die geprüften Wege
   // laufen als App-Rolle im Kontakt- bzw. Kanzleikontext. Kein App-Request-Pfad.
   'apps/web/src/server/inbox/__tests__/accept-attachment-db.test.ts <- @taxtronik/db',
   'apps/web/src/server/inbox/__tests__/client-notification-db.test.ts <- @taxtronik/db',
   'apps/web/src/server/inbox/__tests__/portal-flow-db.test.ts <- @taxtronik/db',
   'apps/web/src/server/inbox/__tests__/staff-assignment-db.test.ts <- @taxtronik/db',
+  'apps/web/src/server/fibu/taxone/__tests__/rueckfragen-db.test.ts <- @taxtronik/db',
   // PAYROLL-INTAKE-001, CLIENT-ASSISTANCE-001, POA-SIGNING-SNAPSHOT-001: Owner nur für
   // synthetische Fixtures und Nachweise; Seiten und Actions laufen als taxtronik_app.
   'apps/web/src/components/client-assistance/__tests__/assistance-page-db.test.tsx <- @taxtronik/db',
