@@ -548,4 +548,5 @@ Ablage vor dem Auftrag, 202), `dateien-routen.test.ts`, `datei.test.ts` (Prüfer
 `buchungen-belegtitel.test.ts` und `seiten-dokumente-freigaben.test.tsx` Downloads und Titel nur
 über die Bindung. `fibu-abholung-db.test.ts` prüft zusätzlich die Vorprüfung von Nachrichten
 (Thread eines anderen Mandanten). `27-fibu-taxone.spec.ts` lädt im Browser einen Beleg hoch
-(Annahme 202).
+(Annahme 202) und einen Kontoauszug, bevor das passende Bankkonto steht: Portal und Arbeitsliste
+nennen den Grund, die Kanzlei berichtigt das Konto und übergibt erneut, fibu nimmt an (FP-A7-16).

@@ -14,16 +14,27 @@
 //   5. Sie stellt eine Frage; der Text steht im Postfach der Konsole, die
 //      Kanzlei antwortet in der Mandantenakte, die Antwort erscheint im Portal
 //      (E3, K-T01).
-//   6. Eigener Test: Sie lädt eine Umsatzliste mit mehr Buchungen hoch, als eine
+//   6. Eigener Test: Sie lädt einen Kontoauszug hoch, bevor das Bankkonto steht.
+//      Portal und Arbeitsliste nennen den Grund; die Kanzlei richtet das Konto ein,
+//      erst mit einer anderen IBAN als im Auszug, dann mit der richtigen, und
+//      übergibt den Beleg jedes Mal erneut, bis fibu ihn annimmt (FP-A7-16).
+//   7. Eigener Test: Sie lädt eine Umsatzliste mit mehr Buchungen hoch, als eine
 //      Seite Kontofragen fasst (Vertrag, TX1-LST-001: 100), blättert über die
 //      Adresse, beantwortet auf der zweiten Seite und öffnet Adressen, die es
 //      nicht (mehr) gibt.
 // Voraussetzung: Dev-Seed (Mustermann GmbH mit Portal-Kontakt, Nachrichtenfach
 // an), DEV_SKIP_TOTP, MailHog für den Magic-Link wie im CI-Job e2e-paranoid.
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { ADMIN_EMAIL } from './helpers/auth';
-import { berlinToday, ensureLedger, loginAs, snapshot, sqlText } from './helpers/fibu';
+import {
+  berlinToday,
+  ensureLedger,
+  loginAs,
+  snapshot,
+  sqlText,
+  transferRequestedDocuments,
+} from './helpers/fibu';
 import { gotoReady } from './helpers/page-ready';
 import { loginAsMandant } from './helpers/portal-auth';
 import { psql } from './helpers/postgres';
@@ -71,6 +82,24 @@ async function unlockTaxone(lead: Page, clientId: string): Promise<void> {
   await expect(unlock.or(lock)).toBeVisible();
   if (await unlock.isVisible()) await unlock.click();
   await expect(lock).toBeVisible();
+}
+
+/** Gültige IBAN einer erfundenen Bank (Bankleitzahl 00000000) mit richtiger Prüfziffer. */
+function testIban(): string {
+  const account = String(randomInt(1, 10_000_000_000)).padStart(10, '0');
+  const bban = `${'0'.repeat(8)}${account}`;
+  // D = 13, E = 14; Prüfziffer nach ISO 13616 (Modulo 97).
+  const check = 98n - (BigInt(`${bban}131400`) % 97n);
+  return `DE${String(check).padStart(2, '0')}${bban}`;
+}
+
+/** Umsatzliste mit einer Buchung, die das eigene Konto nennt. */
+function accountCsv(run: string, iban: string): Buffer {
+  const day = berlinToday().iso.split('-').reverse().join('.');
+  return Buffer.from(
+    'Auftragskonto;Buchungstag;Betrag;Auftraggeber/Empfänger;Verwendungszweck\n' +
+      `${iban};${day};-12,50;Beispielfirma;Auszug ${run}\n`,
+  );
 }
 
 /** Umsatzliste einer Bank: Abbuchungen des heutigen Tages, zu denen taxone nichts kennt. */
@@ -243,6 +272,119 @@ test.describe('taxone im Portal gegen den fibu-Dienst (F6)', () => {
     await page.reload();
     await expect(page.getByText(antwort)).toBeVisible();
     await snapshot(page, testInfo, '5-portal-antwort');
+  });
+
+  test('FP-A7-16: Kontoauszug ohne passendes Bankkonto, Kanzlei richtet es ein, fibu nimmt an', async ({
+    browser,
+    page,
+    request,
+  }, testInfo) => {
+    const run = randomUUID().slice(0, 8);
+    const clientId = portalClientId();
+    const iban = testIban();
+    const title = `auszug-${run}.csv`;
+    const accepted = () =>
+      psql(
+        `SELECT count(*) FROM fibu_document_reference r JOIN document d ON d.id = r.document_id
+          WHERE d.title = ${sqlText(title)} AND r.fibu_angenommen_am IS NOT NULL`,
+      );
+
+    const lead = await loginAs(browser, ADMIN_EMAIL);
+    await unlockTaxone(lead, clientId);
+    const accounts = lead.locator('#bankkonten');
+    /** Bankkonto mit dieser IBAN: Das erste legt sie an, danach berichtigt sie es. */
+    const saveIban = async (value: string) => {
+      const edit = accounts.getByRole('button', { name: / bearbeiten$/ }).first();
+      if (await accounts.getByText('Noch kein Bankkonto.').isVisible()) {
+        const form = accounts.getByRole('form', { name: 'Bankkonto anlegen' });
+        await form.getByLabel('Bezeichnung').fill('Geschäftskonto');
+        await form.getByLabel('IBAN').fill(value);
+        await form.getByRole('button', { name: 'Bankkonto anlegen' }).click();
+      } else {
+        await edit.click();
+        const form = accounts.getByRole('form', { name: / bearbeiten$/ });
+        await form.getByLabel('IBAN').fill(value);
+        await form.getByRole('button', { name: 'Bankkonto speichern' }).click();
+      }
+      await expect(accounts.getByRole('status')).toContainText('Arbeitsliste');
+      await expect(accounts.getByText(value.replace(/\s/g, ''))).toBeVisible();
+    };
+    const entry = lead
+      .getByRole('region', { name: /^Nicht übergebene Belege/ })
+      .getByRole('row')
+      .filter({ hasText: title });
+    /** Der Eintrag der Arbeitsliste nennt den Grund und führt zu den Bankkonten. */
+    const expectReason = async (reason: RegExp) => {
+      await expect(async () => {
+        await lead.goto('/staff/fibu');
+        await expect(entry).toContainText(reason, { timeout: 2_000 });
+      }).toPass({ timeout: 90_000 });
+    };
+    const openAccounts = async () => {
+      await entry.getByRole('link', { name: /^Bankkonten von .* öffnen$/ }).click();
+      await expect(accounts).toBeVisible();
+    };
+    const transferAgain = async () => {
+      await lead.goto('/staff/fibu');
+      await entry.getByRole('button', { name: `Erneut übergeben: ${title}` }).click();
+      await expect(entry).toContainText('Erneute Übergabe angefordert');
+      await transferRequestedDocuments();
+    };
+
+    // Beim ersten Lauf fehlt das Konto; ein Wiederholungslauf beginnt mit einer anderen IBAN.
+    const missing = await accounts.getByText('Noch kein Bankkonto.').isVisible();
+    if (!missing) await saveIban(testIban());
+
+    // Die Mandantin erfährt vor dem Hochladen, was fehlt; angenommen wird die Datei trotzdem.
+    await loginAsMandant(page, request);
+    await gotoReady(
+      page,
+      '/portal/taxone/eingang',
+      page.getByRole('button', { name: 'Hochladen' }),
+    );
+    const hint = page.getByText(/Kontoauszüge: Ihre Kanzlei muss erst das Bankkonto einrichten/);
+    await expect(hint).toHaveCount(missing ? 1 : 0);
+    await page
+      .locator('input[type="file"][multiple]:not([capture])')
+      .first()
+      .setInputFiles({ name: title, mimeType: 'text/csv', buffer: accountCsv(run, iban) });
+    await expect(page.getByText(`„${title}“ ist angekommen.`, { exact: false })).toBeVisible();
+    const portalEntry = page
+      .getByRole('region', { name: /^Zu (einer Datei|\d+ Dateien) von Ihnen$/ })
+      .getByRole('listitem')
+      .filter({ hasText: title });
+    await expect(async () => {
+      await page.reload();
+      await expect(portalEntry).toContainText(
+        missing ? 'das Bankkonto' : 'zu einem anderen Konto',
+        { timeout: 2_000 },
+      );
+    }).toPass({ timeout: 90_000 });
+    await snapshot(page, testInfo, '6-portal-bankkonto');
+
+    if (missing) {
+      await expectReason(/fehlt ein Bankkonto/);
+      await snapshot(lead, testInfo, '6-kanzlei-bankkonto-fehlt');
+      await openAccounts();
+      await saveIban(testIban());
+      await transferAgain();
+    }
+    await expectReason(/nennt eine andere IBAN/);
+    await snapshot(lead, testInfo, '6-kanzlei-iban-abweichend');
+    expect(accepted()).toBe('0');
+    await openAccounts();
+    await saveIban(iban);
+    await transferAgain();
+    await expect.poll(accepted, { timeout: 90_000, intervals: [2_000] }).toBe('1');
+    await lead.goto('/staff/fibu');
+    await expect(lead.getByRole('heading', { level: 1 })).toBeVisible();
+    await expect(entry).toHaveCount(0);
+    await lead.context().close();
+
+    await page.reload();
+    await expect(page.getByRole('button', { name: 'Hochladen' })).toBeVisible();
+    await expect(portalEntry).toHaveCount(0);
+    await expect(hint).toHaveCount(0);
   });
 
   test('Kontofragen und Listen kommen seitenweise über die Adresse', async ({
