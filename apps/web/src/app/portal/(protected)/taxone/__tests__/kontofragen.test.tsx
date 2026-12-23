@@ -67,12 +67,45 @@ function beleg(nr: number, mehr: Partial<InboundSummary> = {}): InboundSummary {
   };
 }
 
+type Stapelbeleg = Eingang['assignment']['items'][number];
+
+/** E-Rechnung oben auf dem Stapel, der nur noch das Konto fehlt. */
+const eRechnung = (warnings: Stapelbeleg['warnings']): Stapelbeleg => ({
+  id: 'beleg-1',
+  status: 'new',
+  format: 'einvoice',
+  docType: 'invoice',
+  supplierName: 'Beispiel Futter GmbH',
+  invoiceNumber: 'R-1',
+  invoiceDate: '2027-01-10',
+  receivedAt: '2027-01-14T09:00:00.000Z',
+  grossCents: 11_900,
+  businessUnitId: null,
+  accountId: null,
+  suggestedAccountId: null,
+  fileName: 'rechnung.xml',
+  preview: null,
+  mailOnly: false,
+  needsData: false,
+  needsUnit: false,
+  machineRead: false,
+  reading: false,
+  dueDate: null,
+  overdue: false,
+  directDebit: false,
+  debitDue: false,
+  selfBilled: false,
+  warnings,
+});
+
 function belegseite({
+  stapel = [],
   fragen = [],
   seite = { page: 1, pages: 1, total: fragen.length },
   belege = [],
   offen = belege.length,
 }: {
+  stapel?: Stapelbeleg[];
   fragen?: BankQuestion[];
   seite?: { page: number; pages: number; total: number };
   belege?: InboundSummary[];
@@ -89,9 +122,9 @@ function belegseite({
     handedOverCount: 0,
   };
   const assignment: Eingang['assignment'] = {
-    items: [],
+    items: stapel,
     toPay: [],
-    total: 0,
+    total: stapel.length,
     limit: 50,
     accounts: [],
     businessUnits: [],
@@ -239,6 +272,28 @@ describe('Kontofragen', () => {
     expect(nav.getByRole('link', { name: 'Eine Seite weiter' }).getAttribute('href')).toBe(
       '/portal/taxone/eingang?konto=3#konto',
     );
+  });
+});
+
+describe('Stapel', () => {
+  // Die Konsole zeigt den Stapel mit der Oberfläche von taxone (kein eigener Stapel).
+  it('E-Rechnung: Angaben stehen fest, außer sie war nicht eindeutig zu lesen (TX1-EIN-016)', () => {
+    const { unmount } = belegseite({ stapel: [eRechnung([])] });
+    expect(screen.getAllByText('Beispiel Futter GmbH').length).toBeGreaterThan(0);
+    expect(screen.queryByRole('button', { name: /Stimmt nicht\? Ändern/ })).toBeNull();
+    unmount();
+    belegseite({
+      stapel: [
+        eRechnung([
+          {
+            ruleId: 'TX1-EIN-016-UNKLAR',
+            message: 'Die E-Rechnung ließ sich nicht eindeutig lesen.',
+          } as Stapelbeleg['warnings'][number],
+        ]),
+      ],
+    });
+    expect(screen.getByText('Die E-Rechnung ließ sich nicht eindeutig lesen.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Stimmt nicht\? Ändern/ })).toBeTruthy();
   });
 });
 
