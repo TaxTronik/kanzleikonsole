@@ -8,6 +8,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const m = vi.hoisted(() => ({ findMany: vi.fn(), tenantLesen: vi.fn() }));
 
 vi.mock('server-only', () => ({}));
+vi.mock('@/server/auth/rbac', () => ({ hasStaffPermission: () => true }));
+vi.mock('@/server/settings/portal-features', () => ({
+  readPortalFeaturesTx: async () => ({ clientInbox: true }),
+}));
 vi.mock('@/server/fibu/seite', () => ({
   fibuTenantLesen: (seite: unknown, fn: (tx: unknown) => unknown) => {
     m.tenantLesen(seite);
@@ -62,7 +66,8 @@ describe('fragenMitTexten', () => {
         where: { tenantId: TENANT, clientId: MANDANT, id: { in: [F1, F2] } },
       }),
     );
-    expect(ergebnis.items).toEqual([
+    expect(ergebnis.ohneVerlauf).toBeNull();
+    expect(ergebnis.liste.items).toEqual([
       {
         id: F1,
         askedAt: 'a',
@@ -77,7 +82,10 @@ describe('fragenMitTexten', () => {
 
   it('liest nichts, wenn fibu alle Texte liefert', async () => {
     const voll = liste([{ id: F3, askedAt: 'c', text: 'Text' }]);
-    expect(await fragenMitTexten(SEITE as never, voll)).toBe(voll);
+    expect(await fragenMitTexten(SEITE as never, voll)).toEqual({
+      liste: voll,
+      ohneVerlauf: null,
+    });
     expect(m.tenantLesen).not.toHaveBeenCalled();
   });
 });

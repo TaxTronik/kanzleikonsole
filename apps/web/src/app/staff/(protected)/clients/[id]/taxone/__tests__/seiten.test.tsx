@@ -53,7 +53,7 @@ vi.mock('@/server/fibu/taxone/sichten', () => ({
 vi.mock('@/server/fibu/taxone/fragen', () => ({
   fragenMitTexten: async (_seite: unknown, liste: unknown) => {
     h.fragen(liste);
-    return liste;
+    return { liste, ohneVerlauf: null };
   },
 }));
 vi.mock('@taxone/ui', () => {

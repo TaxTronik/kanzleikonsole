@@ -119,6 +119,7 @@ code_refs:
   - apps/web/src/server/fibu/zustand.ts
   - apps/web/src/server/fibu/ungueltig-texte.ts
   - apps/web/src/server/fibu/taxone/rueckfragen.ts
+  - apps/web/src/server/fibu/taxone/fragen.ts
   - apps/web/src/server/fibu/taxone/fragenstand.ts
   - apps/web/src/server/fibu/taxone/kontofrage.ts
   - apps/web/src/server/fibu/taxone/benachrichtigung.ts
@@ -743,6 +744,13 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   keine eindeutige, bleibt der Ausgang offen. Löst die Mandantin die Buchung später, endet der Thread
   mit dem Vermerk der Rücknahme (`kontofrage.ts`, `fragenstand.ts`, `aktionen.test.ts` des Portals,
   E2E `27-fibu-taxone.spec.ts`).
+- **Fragen ohne lesbaren Verlauf (K-T01, 23. Dezember 2026, ungeprüfter Entwurf).** Wer den Verlauf
+  einer Frage nicht lesen kann, sieht den Grund statt einer leeren Frage: in der Mandantenakte ohne
+  das Recht für Mandantenpost, im Portal bei ausgeschaltetem Nachrichtenfach, auf beiden Seiten bei
+  einer Frage ohne Verlauf. Genannt sind Tag, Bezug und ob die Frage beantwortet ist; ein Antwortfeld
+  gibt es dort nicht. Im Portal bleibt eine offene Frage in der Liste und lässt sich zurücknehmen.
+  Vermerkt fibu eine Antwort, deren Nachricht im Verlauf fehlt, steht die Frage als offen da, und die
+  Kanzlei kann die Antwort erneut senden (`fragen.ts`, `fragen-ohne-verlauf.test.tsx`).
 - **Lebenszeichen (fibu D-64).** `/staff/admin/jobs` zeigt den Stand der Konsole-Worker (Redis)
   und des fibu-Workers (`GET /v1/health`, Feld `worker`) mit festen Texten.
 - **Störungen des fibu-Workers (22. Dezember 2026).** Einstellungen → Integrationen zeigt fibu wie das

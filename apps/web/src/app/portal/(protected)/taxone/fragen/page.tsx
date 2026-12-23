@@ -3,6 +3,7 @@
 // Konsole (server/fibu/taxone/fragen.ts). Die Antwort gibt die Betreuung.
 import type { Metadata } from 'next';
 import { QuestionsView } from '@taxone/ui';
+import { FragenOhneVerlauf } from '@/components/fibu/fragen-ohne-verlauf';
 import { portalPage } from '@/components/portal-page';
 import { fibuPortalSeite } from '@/server/fibu/seite';
 import { fragenMitTexten } from '@/server/fibu/taxone/fragen';
@@ -18,13 +19,17 @@ async function TaxoneQuestionsPage() {
   if (!seite.ok) return <TaxoneZustand zustand={seite.zustand} />;
   const list = await taxoneLesen(seite, 'portalFragenLesen');
   if (!list.ok) return <TaxoneZustand zustand={list.zustand} />;
+  const { liste, ohneVerlauf } = await fragenMitTexten(seite, list.daten);
   return (
-    <TaxoneAnsicht
-      ansicht={QuestionsView}
-      list={await fragenMitTexten(seite, list.daten)}
-      advisor={false}
-      actions={{ askAdvisor, withdrawQuestion, answerQuestion, markAnswersSeen }}
-    />
+    <>
+      {ohneVerlauf ? <FragenOhneVerlauf {...ohneVerlauf} /> : null}
+      <TaxoneAnsicht
+        ansicht={QuestionsView}
+        list={liste}
+        advisor={false}
+        actions={{ askAdvisor, withdrawQuestion, answerQuestion, markAnswersSeen }}
+      />
+    </>
   );
 }
 
