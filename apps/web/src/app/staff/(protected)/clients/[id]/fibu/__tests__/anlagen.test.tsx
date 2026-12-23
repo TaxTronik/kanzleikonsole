@@ -338,6 +338,19 @@ describe('Anlegen', () => {
     expect(h.anlegen.mock.calls[0]![1]).toMatchObject({ movable: null });
   });
 
+  it.each(['33.333', '1.000', '100,5', '-5', '12,34567', 'halb'])(
+    'rät bei „%s“ keinen Prozentwert',
+    async (angabe) => {
+      await neu();
+      ausfuellen();
+      setze('Betriebliche Nutzung in Prozent', angabe);
+      klick('Anlagegut anlegen');
+      expect(await screen.findByText(/Bitte einen Prozentwert angeben/)).toBeTruthy();
+      expect(document.activeElement).toBe(feld('Betriebliche Nutzung in Prozent'));
+      expect(h.anlegen).not.toHaveBeenCalled();
+    },
+  );
+
   it('hält unlesbare Beträge am Feld auf', async () => {
     await neu();
     ausfuellen();

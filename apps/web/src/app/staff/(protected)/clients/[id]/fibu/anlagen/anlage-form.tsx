@@ -14,6 +14,7 @@
 
 import { useId, useState, type FormEvent, type ReactNode } from 'react';
 import { DIGITALE_KATEGORIE } from '@taxtronik/fibu-contract/anzeige';
+import { callAction } from '@/lib/call-action';
 import type { ActionResult } from '@/server/actions/types';
 import type { FibuFehlschlag } from '@/server/fibu/zustand';
 import { anlageAendernAction, anlageAnlegenAction } from '../_aktionen/anlagen';
@@ -675,7 +676,7 @@ export function AnlageAnlegenForm({
     betriebe,
     knopf: 'Anlagegut anlegen',
     senden: (body, { businessUnitId }) =>
-      anlageAnlegenAction(clientId, { businessUnitId, ...body }),
+      callAction(() => anlageAnlegenAction(clientId, { businessUnitId, ...body })),
     erfolg: ({ inventoryNumber, name }, anlageId) => ({
       text: `${inventoryNumber.trim()} ${name.trim()} ist angelegt und steht beim Buchen auf Anlagekonten zur Auswahl.`,
       links: anlageId
@@ -694,7 +695,8 @@ export function AnlageAendernForm({ anlage, ...angaben }: Formularangaben & { an
     start: eingabeAus(anlage),
     betriebe: null,
     knopf: 'Änderungen speichern',
-    senden: (body) => anlageAendernAction(clientId, { anlageId: anlage.id, body }),
+    senden: (body) =>
+      callAction(() => anlageAendernAction(clientId, { anlageId: anlage.id, body })),
     erfolg: ({ inventoryNumber, name }) => ({
       text: `${inventoryNumber.trim()} ${name.trim()} ist geändert, der AfA-Plan neu berechnet.`,
       links: [{ label: 'AfA-Plan ansehen', href: fibuHref(clientId, `anlagen/${anlage.id}`) }],

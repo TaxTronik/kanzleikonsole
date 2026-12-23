@@ -15,6 +15,7 @@ import type {
   AnlageDetailSchema,
   AnlageSichtSchema,
 } from '@taxtronik/fibu-contract/bereiche/anlagen';
+import { pruefeZahl } from '@/lib/betrag';
 import type { FieldErrors } from '../_components/feld';
 
 /** Ein Anlagegut der Liste. */
@@ -133,8 +134,13 @@ export function mitMethode(eingabe: AnlageEingabe, method: string): AnlageEingab
 
 /** „25,5 %“ → „25.5“; `null`, wenn es kein Prozentwert mit höchstens vier Nachkommastellen ist. */
 export function prozentAusEingabe(eingabe: string): string | null {
-  const text = eingabe.trim().replace(/\s*%$/, '').replace(',', '.');
-  return /^\d{1,3}(?:\.\d{1,4})?$/.test(text) ? text : null;
+  const gelesen = pruefeZahl(eingabe.trim().replace(/%$/, ''), {
+    art: 'zahl',
+    nachkommastellen: 4,
+    min: 0,
+    max: 100,
+  });
+  return gelesen.ok && gelesen.wert !== null ? String(gelesen.wert) : null;
 }
 
 const KEIN_BETRAG = 'Bitte einen Betrag mit höchstens zwei Nachkommastellen angeben.';

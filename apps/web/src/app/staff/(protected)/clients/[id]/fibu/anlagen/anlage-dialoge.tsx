@@ -15,6 +15,7 @@ import { useRouter } from 'next/navigation';
 import { useId, useState, type FormEvent, type ReactNode } from 'react';
 import { ABGANG_ART, centAus, dezimalAus, kalendertag } from '@taxtronik/fibu-contract/anzeige';
 import { Modal } from '@/components/ui/modal';
+import { callAction } from '@/lib/call-action';
 import type { ActionResult } from '@/server/actions/types';
 import {
   anlageAbgangErfassenAction,
@@ -165,16 +166,16 @@ export function AbgangDialog(angaben: Dialogangaben) {
       pruefen={abgangsfehler}
       senden={(form, berichtigung) => {
         const erloes = centAus(wert(form, 'proceeds'));
-        return anlageAbgangErfassenAction(clientId, {
-          anlageId: anlage.id,
-          body: {
-            disposedOn: wert(form, 'disposedOn'),
-            kind: wert(form, 'kind'),
-            ...(erloes === null ? {} : { proceeds: dezimalAus(erloes) }),
-            evidence: wert(form, 'evidence'),
-            ...berichtigung,
-          },
-        });
+        const body = {
+          disposedOn: wert(form, 'disposedOn'),
+          kind: wert(form, 'kind'),
+          ...(erloes === null ? {} : { proceeds: dezimalAus(erloes) }),
+          evidence: wert(form, 'evidence'),
+          ...berichtigung,
+        };
+        return callAction(() =>
+          anlageAbgangErfassenAction(clientId, { anlageId: anlage.id, body }),
+        );
       }}
       nachErfolg={onClose}
     >
@@ -263,10 +264,12 @@ export function WiderrufDialog(angaben: Dialogangaben) {
       knopf="Abgang widerrufen"
       erfolg={`Der Abgang von ${bezeichnung(anlage)} ist widerrufen. AfA-Plan und Restbuchwert gelten wieder wie vorher.`}
       senden={(form, berichtigung) =>
-        anlageAbgangWiderrufenAction(clientId, {
-          anlageId: anlage.id,
-          body: { reason: wert(form, 'reason'), ...berichtigung },
-        })
+        callAction(() =>
+          anlageAbgangWiderrufenAction(clientId, {
+            anlageId: anlage.id,
+            body: { reason: wert(form, 'reason'), ...berichtigung },
+          }),
+        )
       }
       nachErfolg={onClose}
     >
@@ -301,10 +304,12 @@ export function LoeschenDialog(angaben: Dialogangaben) {
       // Danach gibt es diese Seite nicht mehr; die Liste bestätigt das Entfernen.
       neuLaden={false}
       senden={(form, berichtigung) =>
-        anlageLoeschenAction(clientId, {
-          anlageId: anlage.id,
-          body: { reason: wert(form, 'reason'), ...berichtigung },
-        })
+        callAction(() =>
+          anlageLoeschenAction(clientId, {
+            anlageId: anlage.id,
+            body: { reason: wert(form, 'reason'), ...berichtigung },
+          }),
+        )
       }
       nachErfolg={() => router.push(fibuHref(clientId, 'anlagen?entfernt=1'))}
     >

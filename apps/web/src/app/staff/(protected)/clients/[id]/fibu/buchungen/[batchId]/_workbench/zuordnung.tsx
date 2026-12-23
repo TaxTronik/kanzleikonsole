@@ -81,6 +81,12 @@ const FELDER = {
   },
 } as const;
 
+/** Hilfe neben der Auswahl: wenn sie leer ist oder der nächste Kauf ein Anlagegut braucht. */
+function brauchtHilfe(noetig: keyof typeof FELDER, { wege, ...listen }: Zuordnungen): boolean {
+  const { liste, immer } = FELDER[noetig];
+  return !listen[liste]?.length || (immer && wege[liste] !== null);
+}
+
 /**
  * Was neben der Auswahl steht: warum sie leer ist, der Weg zum Anlegen und das
  * Nachladen. Der Link öffnet einen neuen Tab, damit die Eingaben der Buchung stehen
@@ -97,10 +103,9 @@ function ZuordnungHilfe({
 }) {
   const router = useRouter();
   const [laedt, startTransition] = useTransition();
-  const { liste, leer, ohneRecht, anlegen, immer } = FELDER[noetig];
+  const { liste, leer, ohneRecht, anlegen } = FELDER[noetig];
   const auswahl = zuordnungen[liste];
   const weg = zuordnungen.wege[liste];
-  if (auswahl !== null && auswahl.length > 0 && !(immer && weg)) return null;
   return (
     <div id={id} className="mt-1 space-y-1 text-xs text-muted">
       {auswahl === null ? <p>Die Liste konnte nicht geladen werden.</p> : null}
@@ -147,6 +152,7 @@ export function ZuordnungFeld<Z extends Zeile>({
   const { feld, liste, label } = FELDER[noetig];
   const auswahl = zuordnungen[liste];
   const wert = zeile[feld] ?? '';
+  const hilfe = !disabled && brauchtHilfe(noetig, zuordnungen) ? `${id}-hilfe` : null;
   return (
     <div className="min-w-0">
       <label className="label-sm" htmlFor={id}>
@@ -157,7 +163,7 @@ export function ZuordnungFeld<Z extends Zeile>({
           className="input mt-1"
           required
           disabled={disabled}
-          aria-describedby={disabled ? undefined : `${id}-hilfe`}
+          aria-describedby={hilfe ?? undefined}
           value={wert}
           onChange={(event) => onChange(mitZuordnung(zeile, feld, event.target.value))}
         >
@@ -172,9 +178,7 @@ export function ZuordnungFeld<Z extends Zeile>({
           ))}
         </select>
       </label>
-      {disabled ? null : (
-        <ZuordnungHilfe id={`${id}-hilfe`} noetig={noetig} zuordnungen={zuordnungen} />
-      )}
+      {hilfe ? <ZuordnungHilfe id={hilfe} noetig={noetig} zuordnungen={zuordnungen} /> : null}
     </div>
   );
 }

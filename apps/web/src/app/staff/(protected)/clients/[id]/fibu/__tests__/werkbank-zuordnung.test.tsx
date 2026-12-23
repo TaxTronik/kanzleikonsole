@@ -182,6 +182,8 @@ describe('Fehlende Person oder fehlendes Anlagegut', () => {
     konto('1800');
     expect(link(/erfassen/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Liste neu laden' })).toBeNull();
+    // Kein Verweis auf eine Hilfe, die es nicht gibt.
+    expect(auswahl(PERSON).hasAttribute('aria-describedby')).toBe(false);
   });
 
   it('bietet bei einer nicht geladenen Liste das Nachladen an, nicht das Anlegen', () => {
