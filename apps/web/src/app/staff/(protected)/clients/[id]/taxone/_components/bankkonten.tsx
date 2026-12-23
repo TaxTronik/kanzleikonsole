@@ -179,17 +179,17 @@ function Kontozeile({
   return (
     <li className="space-y-3">
       <div className="flex flex-wrap items-center gap-3">
-        <span className="min-w-0 flex-1">
+        <span className="min-w-0 flex-1 basis-60">
           <span className="block font-medium break-words">
             {konto.label}
             {konto.isDefault ? ' (Standard)' : ''}
           </span>
           <span className="block text-xs break-all text-muted">{konto.iban ?? 'Ohne IBAN'}</span>
         </span>
-        <label className="text-sm">
+        <label className="max-w-full text-sm">
           <span className="sr-only">Geldkonto für {konto.label}</span>
           <select
-            className="input"
+            className="input max-w-full"
             value={konto.moneyAccountKey ?? ''}
             disabled={gesperrt}
             onChange={(event) =>
@@ -304,6 +304,11 @@ export function Bankkonten({
     setError(null);
     setMeldung(text);
   };
+  /** Speichern aus einem Formular; die Meldung zum vorigen Speichern gilt nicht mehr. */
+  const speichern = (eingabe: BankkontoEingabe) => {
+    setMeldung(null);
+    return actions.saveBankAccount(eingabe);
+  };
   const run = (work: () => Promise<Ergebnis>, erfolg: string | null = null) =>
     startTransition(async () => {
       const result = await callAction(work);
@@ -341,7 +346,7 @@ export function Bankkonten({
               mehrere={accounts.length > 1}
               moneyAccountKeys={moneyAccountKeys}
               gesperrt={gesperrt}
-              actions={actions}
+              actions={{ ...actions, saveBankAccount: speichern }}
               run={run}
               onGespeichert={gespeichert}
             />
@@ -354,9 +359,7 @@ export function Bankkonten({
         start={{ label: '', iban: '' }}
         knopf="Bankkonto anlegen"
         gesperrt={gesperrt}
-        speichern={(werte) =>
-          actions.saveBankAccount({ ...werte, isDefault: accounts.length === 0 })
-        }
+        speichern={(werte) => speichern({ ...werte, isDefault: accounts.length === 0 })}
         onGespeichert={() => {
           setAngelegt((n) => n + 1);
           gespeichert('Das Bankkonto ist angelegt.');

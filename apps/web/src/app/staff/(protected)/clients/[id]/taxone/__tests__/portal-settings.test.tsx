@@ -147,6 +147,13 @@ describe('Bankkonten für Kontoauszüge', () => {
       isDefault: true,
     });
     expect(screen.queryByRole('form', { name: 'Geschäftskonto bearbeiten' })).toBeNull();
+    // Die Erfolgsmeldung gilt nur dem letzten Speichern: Scheitert das nächste, geht sie weg.
+    expect(screen.getByText(/Das Bankkonto ist gespeichert/)).toBeTruthy();
+    actions.saveBankAccount.mockResolvedValue({ ok: false, error: 'Bitte noch einmal.' });
+    await klicke('Geschäftskonto bearbeiten');
+    await klicke('Bankkonto speichern');
+    expect(screen.getByText('Bitte noch einmal.')).toBeTruthy();
+    expect(screen.queryByText(/Das Bankkonto ist gespeichert/)).toBeNull();
   });
 
   it('Anlegen: das erste Konto wird Standardkonto; ohne „Verwalten“ gesperrt', async () => {
