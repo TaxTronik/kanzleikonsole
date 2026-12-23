@@ -56,6 +56,7 @@ import {
   exportAnfordernAction,
   pruefungAnfordernAction,
 } from '../_aktionen/auswertungen';
+import { umsatzsteuerjahrSetzenAction } from '../_aktionen/einrichtung';
 import {
   shopAbrufAnfordernAction,
   shopAnbindungSetzenAction,
@@ -103,6 +104,28 @@ function aufruf() {
     stp: eingabe.akteur.stp?.akt ?? null,
   };
 }
+
+describe('Umsatzsteuerjahr (_aktionen/einrichtung.ts)', () => {
+  it('FP-A9-05: sendet die Vorjahressumme und gibt die Hinweise des Dienstes zurück', async () => {
+    const warnings = ['Voranmeldungen für 2026-01 passen nicht mehr zum Voranmeldungszeitraum.'];
+    m.rufe.mockResolvedValue({ daten: { warnings }, requestId: 'r', status: 200 });
+    const angaben = {
+      filingMode: 'MONTHLY',
+      durationExtension: true,
+      specialPrepaymentBase: { amount: '11000.00', note: 'Voranmeldungen beim Vorberater' },
+    };
+    expect(await umsatzsteuerjahrSetzenAction(MANDANT, { jahr: '2026', angaben })).toEqual({
+      ok: true,
+      warnings,
+    });
+    expect(aufruf()).toEqual({
+      name: 'umsatzsteuerjahrSetzen',
+      params: { mandantId: MANDANT, jahr: '2026' },
+      body: angaben,
+      stp: null,
+    });
+  });
+});
 
 describe('Aufträge an den Worker (_aktionen/auswertungen.ts)', () => {
   it('Arbeitsstand einer Erklärung: abgabeAnfordern ohne erneute Anmeldung, Mandant aus dem Pfad', async () => {

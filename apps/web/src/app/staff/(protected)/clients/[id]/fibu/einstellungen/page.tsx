@@ -12,6 +12,9 @@
 // taxone-Einstellungen des Mandanten, eine ungültige IBAN ist
 // gekennzeichnet). Die Gesellschafter haben eine eigene Seite. Das Ändern der
 // DATEV-Kopfdaten eines bestehenden Betriebs hatte schon der Quellstand nicht.
+// Das Formular „Umsatzsteuerjahr“ zeigt die Angaben des gewählten Jahres. Die
+// Vorjahressumme der Sondervorauszahlung nennt fibu nur in `voranmeldungenLesen`;
+// die Seite liest sie für die Jahre, in denen sie gelten kann (FP-A9-05).
 // Seit dem Vertrag `fd8688c` nennt der Stand der Shop-Anbindung auch den Rückstand
 // beim Abruf der Rechnungsbelege (FP-A6-02).
 // =============================================================================
@@ -23,13 +26,12 @@ import {
   kalendertag,
   MONATE,
   text,
-  VORANMELDUNG_TURNUS,
   zeitpunktBerlin,
 } from '@taxtronik/fibu-contract/anzeige';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import type { z } from 'zod';
-import { fibuLesen, fibuMandantSeite } from '@/server/fibu/seite';
+import { fibuLesen, fibuLesenOptional, fibuMandantSeite } from '@/server/fibu/seite';
 import { bankkontenHref } from '@/server/fibu/taxone/pfade';
 import type { FibuSeitenZustand } from '@/server/fibu/zustand';
 import {
@@ -40,8 +42,14 @@ import {
   fibuRechte,
   type FibuRechte,
 } from '../_components/fibu-frame';
+import {
+  mitSondervorauszahlung,
+  umsatzsteuerjahrText,
+  type Umsatzsteuerjahr,
+} from '../_components/umsatzsteuerjahr';
+import { VatYearForm } from '../_components/vat-year-form';
 import { berlinerJahr } from '../jahresabschluss/vorgaben';
-import { BusinessUnitForm, MasterDataSyncForm, VatYearForm } from './settings-forms';
+import { BusinessUnitForm, MasterDataSyncForm } from './settings-forms';
 import { ShopAbrufForm, ShopAnbindungForm, ShopEntsperrenForm } from './shop-forms';
 
 type ShopStand = z.output<typeof ShopStandAntwortSchema>;
@@ -166,6 +174,28 @@ function ShopSection({
   );
 }
 
+type Seite = Extract<Awaited<ReturnType<typeof fibuMandantSeite>>, { ok: true }>;
+
+/** Umsatzsteuerjahre mit erfasster Vorjahressumme, wo sie gelten kann. */
+async function umsatzsteuerjahreLesen(seite: Seite, jahre: readonly Umsatzsteuerjahr[]) {
+  const gelesen = await Promise.all(
+    jahre.map(async (jahr) => {
+      if (!mitSondervorauszahlung(jahr)) return { ok: true as const, jahr };
+      const antwort = await fibuLesenOptional(seite, ENDPUNKTE.voranmeldungenLesen, {
+        query: { jahr: String(jahr.year) },
+      });
+      if (!antwort.ok) return antwort;
+      return { ok: true as const, jahr: { ...jahr, ...antwort.daten?.vatYear } };
+    }),
+  );
+  const gescheitert = gelesen.find((antwort) => !antwort.ok);
+  if (gescheitert) return gescheitert;
+  return {
+    ok: true as const,
+    jahre: gelesen.flatMap((antwort) => (antwort.ok ? [antwort.jahr] : [])),
+  };
+}
+
 export default async function FibuSettingsPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const seite = await fibuMandantSeite(id);
@@ -207,6 +237,8 @@ export default async function FibuSettingsPage({ params }: { params: Promise<{ i
   const stamm = uebersicht.daten;
   if (stamm.ledger === null) return rahmen(<FibuNotSetUp clientId={id} />);
   const jahr = berlinerJahr(berlinerKalendertag());
+  const ustJahre = await umsatzsteuerjahreLesen(seite, stamm.vatYears);
+  if (!ustJahre.ok) return zustandSeite(ustJahre.zustand);
 
   return rahmen(
     <>
@@ -230,19 +262,24 @@ export default async function FibuSettingsPage({ params }: { params: Promise<{ i
         </ul>
         {rechte.admin ? <BusinessUnitForm clientId={id} /> : null}
       </section>
-      <section className="card space-y-3 p-4" aria-labelledby="fibu-vat-title">
+      <section
+        id="umsatzsteuerjahre"
+        className="card scroll-mt-20 space-y-3 p-4"
+        aria-labelledby="fibu-vat-title"
+      >
         <h2 id="fibu-vat-title" className="text-base font-semibold text-primary">
           Umsatzsteuerjahre (alle Betriebe)
         </h2>
         <ul className="text-sm">
-          {stamm.vatYears.map((vatYear) => (
+          {ustJahre.jahre.map((vatYear) => (
             <li key={vatYear.year}>
-              {vatYear.year}: {text(VORANMELDUNG_TURNUS, vatYear.filingMode)}
-              {vatYear.durationExtension ? ', mit Dauerfristverlängerung' : ''}
+              {vatYear.year}: {umsatzsteuerjahrText(vatYear)}
             </li>
           ))}
         </ul>
-        {rechte.admin ? <VatYearForm clientId={id} defaultYear={jahr} /> : null}
+        {rechte.admin ? (
+          <VatYearForm clientId={id} defaultYear={jahr} jahre={ustJahre.jahre} />
+        ) : null}
       </section>
       <section className="card space-y-3 p-4" aria-labelledby="fibu-master-title">
         <h2 id="fibu-master-title" className="text-base font-semibold text-primary">

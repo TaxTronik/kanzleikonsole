@@ -55,7 +55,8 @@ import {
   ExportRequestForm,
   VatReturnRequestForm,
 } from '../_components/request-forms';
-import { MasterDataSyncForm, VatYearForm } from '../einstellungen/settings-forms';
+import { VatYearForm } from '../_components/vat-year-form';
+import { MasterDataSyncForm } from '../einstellungen/settings-forms';
 import {
   berlinerJahr,
   euerJahrVorgabe,
@@ -203,7 +204,7 @@ describe('Formulare vor der ersten Eingabe', () => {
             defaultYear={euerJahrVorgabe(JAHRE, UNITS[0]!.id, heute)}
           />
         </section>
-        <VatYearForm clientId={CLIENT} defaultYear={berlinerJahr(heute)} />
+        <VatYearForm clientId={CLIENT} defaultYear={berlinerJahr(heute)} jahre={[]} />
         <MasterDataSyncForm clientId={CLIENT} defaultYear={berlinerJahr(heute)} />
       </>,
     );

@@ -1,8 +1,7 @@
 'use client';
 
 // =============================================================================
-// Einstellungen der Buchhaltung: Betrieb anlegen, Umsatzsteuerjahr,
-// Kontenstamm (F6, ADR 0016)
+// Einstellungen der Buchhaltung: Betrieb anlegen, Kontenstamm (F6, ADR 0016)
 // Fachkatalog: FIBU-AKTEUR-001 (Konsole); im Dienst FIBU-UNIT-001,
 // FIBU-CHART-001, FIBU-TAX-KEY-001, FIBU-EXPORT-DATEV-001,
 // FIBU-POST-STEPUP-001 (ungeprüfte Entwürfe)
@@ -10,20 +9,16 @@
 // Quellstand (feat/fibu-modul @ 76ca3380, einstellungen/settings-forms.tsx).
 // Ein Betrieb hat eigenes Wirtschaftsjahr, eigene EÜR und eigenen
 // Journal-Nummernkreis; die Umsatzsteuer gilt je Kalenderjahr für alle
-// Betriebe. DATEV-Berater- und Mandantennummer verlangen die erneute
-// Anmeldung (FIBU_SETTINGS); der Dialog öffnet sich nur, wenn die Aktion sie
-// verlangt. Der Abgleich des Kontenstamms legt fehlende Konten,
+// Betriebe (`_components/vat-year-form.tsx`). DATEV-Berater- und Mandantennummer
+// verlangen die erneute Anmeldung (FIBU_SETTINGS); der Dialog öffnet sich nur, wenn
+// die Aktion sie verlangt. Der Abgleich des Kontenstamms legt fehlende Konten,
 // Steuerregeln, Steuerschlüssel und Buchungszwecke ab einem Jahr an
 // (idempotent, im Dienst). Vorbelegung der Jahre: Berliner Jahr der Seite.
 // =============================================================================
 
 import { useId, type FormEvent } from 'react';
 import { MONATE } from '@taxtronik/fibu-contract/anzeige';
-import {
-  betriebAnlegenAction,
-  kontenstammAbgleichenAction,
-  umsatzsteuerjahrSetzenAction,
-} from '../_aktionen/einrichtung';
+import { betriebAnlegenAction, kontenstammAbgleichenAction } from '../_aktionen/einrichtung';
 import { ActionFeedback } from '../_components/feedback';
 import { useFibuAction } from '../_components/use-fibu-action';
 
@@ -122,61 +117,6 @@ export function BusinessUnitForm({ clientId }: { clientId: string }) {
         <button type="submit" className="btn-primary" disabled={busy}>
           Betrieb anlegen
         </button>
-      </div>
-    </form>
-  );
-}
-
-export function VatYearForm({ clientId, defaultYear }: { clientId: string; defaultYear: number }) {
-  const id = useId();
-  const { run, busy, feedback } = useFibuAction();
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const filingMode = String(form.get('filingMode') ?? 'ANNUAL');
-    await run(
-      () =>
-        umsatzsteuerjahrSetzenAction(clientId, {
-          jahr: String(form.get('year') ?? ''),
-          angaben: { filingMode, durationExtension: form.get('durationExtension') === 'on' },
-        }),
-      { success: 'Umsatzsteuerjahr gespeichert.' },
-    );
-  }
-
-  return (
-    <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => void submit(event)}>
-      <label className="label" htmlFor={`${id}-year`}>
-        Kalenderjahr
-        <input
-          id={`${id}-year`}
-          name="year"
-          type="number"
-          min={2000}
-          max={2100}
-          required
-          className="input mt-1 w-28"
-          defaultValue={defaultYear}
-        />
-      </label>
-      <label className="label" htmlFor={`${id}-mode`}>
-        Voranmeldungszeitraum
-        <select id={`${id}-mode`} name="filingMode" className="input mt-1" defaultValue="ANNUAL">
-          <option value="ANNUAL">Nur Jahreserklärung</option>
-          <option value="QUARTERLY">Vierteljährlich</option>
-          <option value="MONTHLY">Monatlich</option>
-        </select>
-      </label>
-      <label className="flex items-center gap-2 text-sm text-secondary">
-        <input type="checkbox" name="durationExtension" />
-        Dauerfristverlängerung
-      </label>
-      <button type="submit" className="btn-secondary" disabled={busy}>
-        Speichern
-      </button>
-      <div className="w-full">
-        <ActionFeedback feedback={feedback} />
       </div>
     </form>
   );

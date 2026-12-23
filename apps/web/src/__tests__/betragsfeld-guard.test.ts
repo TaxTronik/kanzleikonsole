@@ -46,8 +46,9 @@ describe('Beträge laufen über das gemeinsame Feld und den gemeinsamen Parser',
       [`${CLIENT}/fibu/_components/fiscal-year-forms.tsx`]: 1, // Jahr
       [`${CLIENT}/fibu/_components/request-forms.tsx`]: 2, // Jahr
       [`${CLIENT}/fibu/_components/setup-form.tsx`]: 2, // Jahr, Länge der Kontonummern
+      [`${CLIENT}/fibu/_components/vat-year-form.tsx`]: 1, // Jahr
       [`${CLIENT}/fibu/anlagen/anlage-form.tsx`]: 1, // Nutzungsdauer in Monaten
-      [`${CLIENT}/fibu/einstellungen/settings-forms.tsx`]: 3, // Jahr, Länge der Kontonummern
+      [`${CLIENT}/fibu/einstellungen/settings-forms.tsx`]: 2, // Jahr, Länge der Kontonummern
       [`${CLIENT}/fibu/einstellungen/shop-forms.tsx`]: 1, // Bestellungen je Abruf
       [`${CLIENT}/fibu/steuern/page.tsx`]: 1, // Jahr
       [`${CLIENT}/gwg/add-beneficial-owner-role-form.tsx`]: 1, // Beteiligung in Prozent

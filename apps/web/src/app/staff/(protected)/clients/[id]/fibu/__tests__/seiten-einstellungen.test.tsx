@@ -21,6 +21,11 @@ vi.mock('@/server/fibu/seite', () => ({
     ok: true,
     daten: h.antworten.get(endpunkt),
   }),
+  fibuLesenOptional: async (
+    _seite: unknown,
+    endpunkt: unknown,
+    { query }: { query: { jahr: string } },
+  ) => ({ ok: true, daten: (h.antworten.get(endpunkt) as Record<string, unknown>)[query.jahr] }),
 }));
 vi.mock('../_components/fibu-frame', () => ({
   FibuFrame: ({ children }: { children: ReactNode }) => <main>{children}</main>,
@@ -32,7 +37,11 @@ vi.mock('../_components/fibu-frame', () => ({
 vi.mock('../einstellungen/settings-forms', () => ({
   BusinessUnitForm: () => null,
   MasterDataSyncForm: () => null,
-  VatYearForm: () => null,
+}));
+vi.mock('../_components/vat-year-form', () => ({
+  VatYearForm: ({ jahre }: { jahre: readonly unknown[] }) => (
+    <output data-testid="ust-formular">{JSON.stringify(jahre)}</output>
+  ),
 }));
 vi.mock('../einstellungen/shop-forms', () => ({
   ShopAbrufForm: () => null,
@@ -59,8 +68,12 @@ const OHNE_SHOP = { endpoint: null, cursor: null };
 
 afterEach(() => cleanup());
 
-async function zeige({ accounts = [] as unknown[], shop = OHNE_SHOP as unknown } = {}) {
-  h.antworten.set(ENDPUNKTE.uebersichtLesen, { ledger: {}, units: [], vatYears: [] });
+async function zeige({
+  accounts = [] as unknown[],
+  shop = OHNE_SHOP as unknown,
+  vatYears = [] as unknown[],
+} = {}) {
+  h.antworten.set(ENDPUNKTE.uebersichtLesen, { ledger: {}, units: [], vatYears });
   h.antworten.set(ENDPUNKTE.bankkontenLesen, { accounts });
   h.antworten.set(ENDPUNKTE.shopStandLesen, shop);
   render(await FibuSettingsPage({ params: Promise.resolve({ id: MANDANT }) }));
@@ -82,6 +95,41 @@ describe('Bankkonten', () => {
         .getByRole('link', { name: 'taxone-Einstellungen des Mandanten' })
         .getAttribute('href'),
     ).toBe(`/staff/clients/${MANDANT}/taxone#bankkonten`);
+  });
+});
+
+describe('Umsatzsteuerjahre', () => {
+  it('FP-A9-05, FP-A9-06: Liste und Formular kennen die erfasste Vorjahressumme', async () => {
+    h.antworten.set(ENDPUNKTE.voranmeldungenLesen, {
+      '2026': {
+        vatYear: {
+          filingMode: 'MONTHLY',
+          durationExtension: true,
+          specialPrepaymentBase: '11000.00',
+          specialPrepaymentBaseNote: 'Voranmeldungen 2025 aus dem Altsystem',
+        },
+      },
+    });
+    await zeige({
+      vatYears: [
+        { year: 2026, filingMode: 'MONTHLY', durationExtension: true },
+        { year: 2025, filingMode: 'QUARTERLY', durationExtension: false },
+      ],
+    });
+    const bereich = within(
+      screen.getByRole('region', { name: 'Umsatzsteuerjahre (alle Betriebe)' }),
+    );
+    expect(bereich.getAllByRole('listitem').map((zeile) => zeile.textContent)).toEqual([
+      expect.stringMatching(
+        /^2026: monatlich, mit Dauerfristverlängerung, Vorjahressumme 11\.000,00\s€$/,
+      ),
+      '2025: vierteljährlich',
+    ]);
+    const jahre = JSON.parse(screen.getByTestId('ust-formular').textContent ?? '') as unknown[];
+    expect(jahre).toMatchObject([
+      { year: 2026, specialPrepaymentBaseNote: 'Voranmeldungen 2025 aus dem Altsystem' },
+      { year: 2025, filingMode: 'QUARTERLY' },
+    ]);
   });
 });
 

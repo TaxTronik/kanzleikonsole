@@ -17,7 +17,13 @@ import { useId, useState, type FormEvent } from 'react';
 import { MONATE } from '@taxtronik/fibu-contract/anzeige';
 import { einrichtenAction } from '../_aktionen/einrichtung';
 import { ActionFeedback } from './feedback';
+import { fibuHref } from './pfade';
+import { mitSondervorauszahlung } from './umsatzsteuerjahr';
 import { useFibuAction } from './use-fibu-action';
+
+/** FIBU-USTVA-001: Beim Einrichten liegen die Voranmeldungen des Vorjahres noch nicht vor. */
+const VORJAHRESSUMME_FEHLT =
+  'Für die Sondervorauszahlung fehlen noch die Voranmeldungen des Vorjahres. Bitte erfassen Sie die Vorjahressumme mit Begründung.';
 
 function optionalText(value: FormDataEntryValue | null): string | undefined {
   const text = typeof value === 'string' ? value.trim() : '';
@@ -41,6 +47,10 @@ export function SetupForm({
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const endsOn = optionalText(form.get('firstFiscalYearEndsOn'));
+    const mitVorjahressumme = mitSondervorauszahlung({
+      filingMode: String(form.get('vatFilingMode')),
+      durationExtension: form.get('vatDurationExtension') === 'on',
+    });
     const input = {
       legalForm: optionalText(form.get('legalForm')),
       firstYear: Number(form.get('firstYear')),
@@ -61,8 +71,20 @@ export function SetupForm({
     };
     await run(() => einrichtenAction(clientId, input), {
       stepUp: 'FIBU_SETTINGS',
-      success: (result) =>
-        `Buchhaltung eingerichtet: ${'accountsCreated' in result ? String(result.accountsCreated) : 'alle'} Konten angelegt.`,
+      success: (result) => {
+        const eingerichtet = `Buchhaltung eingerichtet: ${'accountsCreated' in result ? String(result.accountsCreated) : 'alle'} Konten angelegt.`;
+        if (!mitVorjahressumme) return eingerichtet;
+        return {
+          tone: 'warning',
+          text: `${eingerichtet}\n${VORJAHRESSUMME_FEHLT}`,
+          links: [
+            {
+              label: 'Vorjahressumme erfassen',
+              href: fibuHref(clientId, 'einstellungen#umsatzsteuerjahre'),
+            },
+          ],
+        };
+      },
     });
   }
 

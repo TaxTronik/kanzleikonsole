@@ -99,12 +99,13 @@ export async function umsatzsteuerjahrSetzenAction(mandantId: string, input: unk
   return fibuKanzleiAktion({
     mandantId,
     parse: () => parseActionInput(UmsatzsteuerjahrEingabe, input),
-    aufruf: async (dienst, daten) => {
-      await dienst.rufe(ENDPUNKTE.umsatzsteuerjahrSetzen, {
-        params: { jahr: daten.jahr },
-        body: daten.angaben,
-      });
-    },
+    aufruf: async (dienst, daten) =>
+      (
+        await dienst.rufe(ENDPUNKTE.umsatzsteuerjahrSetzen, {
+          params: { jahr: daten.jahr },
+          body: daten.angaben,
+        })
+      ).daten,
   });
 }
 

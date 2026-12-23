@@ -197,6 +197,8 @@ code_refs:
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/anlagen/rueckmeldung.ts'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/anlagen/afa-plan.ts'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/anlagen/afa-buchen.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/_components/vat-year-form.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/_components/umsatzsteuerjahr.ts'
 test_refs:
   - apps/web/src/server/fibu/__tests__/zustand.test.ts
   - apps/web/src/server/fibu/__tests__/seite.test.ts
@@ -253,6 +255,7 @@ test_refs:
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/anlagen-afa.test.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/anlagen-berichtigung.test.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/werkbank-zuordnung.test.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/umsatzsteuerjahr-formular.test.tsx'
 feature_refs:
   - docs/adr/0016-fibu-als-eigener-dienst.md
 related_rules:
@@ -559,6 +562,13 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   erfasst, wählen Konto und Buchungszweck sie auf Privatkonten vor; die Wahl bleibt änderbar, und ob
   die Person am Buchungstag beteiligt war, prüft fibu (`werkbank-zuordnung.test.tsx`). Den Weg von
   Inhaber und Entnahme über Kauf, AfA, Abgang und Widerruf geht `25-fibu.spec.ts` im Browser.
+- **Umsatzsteuerjahr (FP-A9-05, FP-A9-06, 23. Dezember 2026).** Das Formular zeigt die gespeicherten Angaben
+  des gewählten Jahres, auch nach dem Wechsel des Jahres, und fragt vor einer Änderung mit altem und neuem
+  Stand nach; für ein neues Jahr ist der Voranmeldungszeitraum ausdrücklich zu wählen. Monatszahler mit
+  Dauerfristverlängerung erfassen dort die Vorjahressumme der Sondervorauszahlung mit Begründung (im Dienst
+  FIBU-USTVA-001). Entfällt die Voraussetzung, entfernt das Speichern die Summe. Nach der Einrichtung führt
+  die Rückmeldung solche Mandanten dorthin. Hinweise des Dienstes zu vorhandenen Entwürfen (`warnings`)
+  stehen in der Rückmeldung (`umsatzsteuerjahr-formular.test.tsx`).
 - **Zeitlimit je Endpunkt (FP-A4-02, 22. Dezember 2026).** Nennt das Register des Vertrags für einen
   Endpunkt ein eigenes Zeitlimit (60 Sekunden für Stapelvorgänge, die Gesamtprüfung und alles, was
   eine PDF druckt), wartet die Konsole so lange, sonst zehn Sekunden; Wiederholungen eines
