@@ -10,6 +10,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ohneSchutztrigger } from '@taxtronik/db/testing/admin-verbindung';
 import type { StaffSession } from '@/server/auth/staff';
 
 const audit = vi.hoisted(() => ({ record: vi.fn() }));
@@ -33,6 +34,7 @@ import {
   type NewIdentityDocumentSetInput,
 } from '../identity-document-sets';
 import { NO_IDENTITY_PDF_PAGE_COUNTS } from '../identity-source';
+import { storedPersonState } from './stored-person-state';
 import { saveLegalEntityDetailsTx } from '../legal-entity';
 import { addGwgPersonTx, updateGwgPersonGeneralTx } from '../persons';
 import { gwgProfessionalReviewSnapshotHash } from '../review-snapshot';
@@ -106,8 +108,7 @@ class Zurueckrollen extends Error {}
 
   /** Stellt einen Altbestand her, den die heutigen Trigger nicht mehr zulassen. */
   const ohneTrigger = <T>(run: (tx: TxClient) => Promise<T>): Promise<T> =>
-    owner.$transaction(async (tx) => {
-      await tx.$executeRaw`SET LOCAL session_replication_role = replica`;
+    ohneSchutztrigger(async (tx) => {
       return run(tx);
     });
 
@@ -246,7 +247,14 @@ class Zurueckrollen extends Error {}
     return inTx((tx) =>
       addIdentityDocumentSetTx(
         tx,
-        { ...check, replacementMode: 'none', replaceDocumentSetId: '', viewports: [], ...input },
+        {
+          ...check,
+          replacementMode: 'none',
+          replaceDocumentSetId: '',
+          shownIdentitySets: {},
+          viewports: [],
+          ...input,
+        },
         actor(),
         NO_IDENTITY_PDF_PAGE_COUNTS,
       ),
@@ -286,6 +294,7 @@ class Zurueckrollen extends Error {}
     const rows = await owner.gwgIdDocument.findMany({
       where: { gwgCheckId: check.checkId, documentId },
     });
+    const expectedPersonState = await storedPersonState(owner, check.checkId, subjectKey);
     await inTx((tx) =>
       updateIdentityDocumentSetTx(
         tx,
@@ -296,6 +305,7 @@ class Zurueckrollen extends Error {}
           documentSetId: rows[0]!.documentSetId,
           intent: 'confirm',
           expectedRevision: gwgIdentityDocumentSetRevision(rows),
+          expectedPersonState,
         },
         actor(),
         NO_IDENTITY_PDF_PAGE_COUNTS,

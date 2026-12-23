@@ -322,6 +322,7 @@ const FAELLE: Array<{ name: string; zeige: () => void; aktion: () => Promise<voi
           clientId="client-1"
           clientName="Max Beispiel GmbH"
           contacts={[]}
+          latestInviteId="invite-1"
           invites={[
             {
               id: 'invite-1',
@@ -393,6 +394,8 @@ describe('abgelehnte Aktionen', () => {
     zeige();
     await aktion();
     expect(await screen.findByText(new RegExp(ACTION_UNCONFIRMED))).toBeTruthy();
+    // Ohne Verbindung lüde Next die ganze Seite neu: Meldung und Eingaben wären weg.
+    expect(h.refresh).not.toHaveBeenCalled();
   });
 
   it('lässt den Telefonzettel im Dashboard nach einer Ablehnung stehen', async () => {

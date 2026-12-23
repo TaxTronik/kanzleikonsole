@@ -16,12 +16,11 @@ import { requireClientAccess, ForbiddenError, UnauthorizedError } from '@/server
 import { withTenantContext, type TenantContext } from '@taxtronik/db';
 import { readModules } from '@/server/settings/modules';
 import { darfSteuern } from '@/server/reminders/access';
-import { RESEARCH_MARKING_SELECT, submittableResearchTx } from '@/server/reminders/research';
+import { submittableResearchTx } from '@/server/reminders/research';
+import { loadRemindersBlockTx } from '@/app/staff/(protected)/clients/[id]/_data';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-
-const MAX_ROWS = 50;
 
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -47,25 +46,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   if (!modules.reminders) return NextResponse.json({ error: 'not found' }, { status: 404 });
 
   const items = await withTenantContext(ctx, async (tx) => {
-    const rows = await tx.clientReminder.findMany({
-      where: { clientId: id, archivedAt: null },
-      orderBy: [{ doneAt: { sort: 'desc', nulls: 'first' } }, { dueDate: 'asc' }],
-      take: MAX_ROWS,
-      select: {
-        id: true,
-        ticketNumber: true,
-        archivedAt: true,
-        dueDate: true,
-        subject: true,
-        notes: true,
-        priority: true,
-        doneAt: true,
-        doneByStaff: true,
-        createdByStaff: true,
-        assignees: { select: { staffId: true }, orderBy: { createdAt: 'asc' } },
-        riskMarkings: RESEARCH_MARKING_SELECT,
-      },
-    });
+    const rows = await loadRemindersBlockTx(tx, id);
 
     const staffIds = [
       ...new Set([

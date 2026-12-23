@@ -21,8 +21,11 @@ import {
 } from '@/server/export/zip';
 import { filenameWithExtension } from '@/server/storage/preview-mime';
 import { checkStaffExportLimit } from '@/server/rate-limit';
+import { DOCUMENT_CLASSIFICATION_LABELS, domainLabel } from '@/lib/domain-labels';
+import { staffNamesTx } from '@/server/staff/names';
 import { loadStructureTx, STRUKTUR_ANONYMISIERT } from './service';
 import { structurePdf, handoverPdf } from './pdf';
+import { handoverGroupLabel, withDeadlineLabels, withNoticeLabels } from './handover-scope';
 import {
   payrollHandoverAllowedTx,
   sensitiveHandoverDocument,
@@ -31,6 +34,11 @@ import {
 export { handoverPreparationHash } from './offboarding';
 
 export const MANDATE_GENERATOR = 'mandate-artifact/1';
+/** Druckfassung der Strukturausgabe; 2 nennt Bezeichnungen statt Codes. */
+const STRUCTURE_LAYOUT = 2;
+const StructureManifest = z.object({
+  version: z.union([z.literal(1), z.literal(STRUCTURE_LAYOUT)]),
+});
 const ArtifactDocument = z.object({
   versionId: z.uuid(),
   documentId: z.uuid(),
@@ -40,14 +48,18 @@ const ArtifactDocument = z.object({
   requiresPayrollAccess: z.boolean(),
   sha256: z.string(),
   sizeBytes: z.string(),
+  classificationLabel: z.string().optional(),
   approvedBy: z.uuid(),
+  approvedByName: z.string().optional(),
   approvedAt: z.string(),
   sensitiveApproved: z.boolean(),
 });
 export const HandoverArtifactSnapshot = z.object({
   // 2: Bescheide nennen alle offenen Fristen statt nur der Einspruchsfrist.
-  // Begonnene Ablagen der Fassung 1 behalten ihren Inhalt.
-  version: z.union([z.literal(1), z.literal(2)]),
+  // 3: Der Stand enthält zusätzlich die Namen der Freigebenden und die
+  // Bezeichnungen zu den Codes; das Protokoll druckt sie.
+  // Begonnene Ablagen früherer Fassungen behalten ihren Inhalt.
+  version: z.union([z.literal(1), z.literal(2), z.literal(3)]),
   clientId: z.uuid(),
   clientName: z.string(),
   recipient: z.string().min(10),
@@ -56,13 +68,22 @@ export const HandoverArtifactSnapshot = z.object({
   handoverNote: z.string(),
   retentionNote: z.string(),
   deadlines: z.array(
-    z.object({ kind: z.string(), period: z.string(), dueDate: z.string(), status: z.string() }),
+    z.object({
+      kind: z.string(),
+      period: z.string(),
+      dueDate: z.string(),
+      status: z.string(),
+      kindLabel: z.string().optional(),
+      statusLabel: z.string().optional(),
+    }),
   ),
   notices: z.array(
     z.object({
       kind: z.string(),
       period: z.string(),
       status: z.string(),
+      kindLabel: z.string().optional(),
+      statusLabel: z.string().optional(),
       fristen: z.array(z.object({ art: z.string(), datum: z.string().nullable() })).optional(),
       appealDeadline: z.string().nullable().optional(),
     }),
@@ -153,7 +174,7 @@ function checkedHandoverDocument(
     (version.document.classification === 'PERSONNEL' || version.document.requiresPayrollAccess) &&
     !payrollAllowed
   )
-    throw new ActionError('Für Personalunterlagen ist PAYROLL_MANAGE erforderlich.');
+    throw new ActionError('Für Personalunterlagen ist das Einzelrecht „Lohn“ erforderlich.');
   return {
     versionId: version.id,
     documentId: version.documentId,
@@ -175,6 +196,22 @@ function checkedHandoverDocuments(
   payrollAllowed: boolean,
 ): HandoverDocument[] {
   return run.documents.map((row) => checkedHandoverDocument(row, run, tenantId, payrollAllowed));
+}
+
+/** Name und Bezeichnung zum Zeitpunkt der Ablage; die Kennungen bleiben im Stand. */
+async function labelledDocumentsTx(
+  tx: TxClient,
+  documents: HandoverDocument[],
+): Promise<HandoverDocument[]> {
+  const names = await staffNamesTx(
+    tx,
+    documents.map((d) => d.approvedBy),
+  );
+  return documents.map((d) => ({
+    ...d,
+    classificationLabel: domainLabel(DOCUMENT_CLASSIFICATION_LABELS, d.classification),
+    approvedByName: names.get(d.approvedBy),
+  }));
 }
 
 export function handoverGroups(documents: HandoverDocument[]) {
@@ -292,7 +329,7 @@ async function persistArtifact(
         title:
           (artifact.kind === 'STRUCTURE' ? 'Mandatsstruktur' : 'Mandatsübergabe') +
           ' – ' +
-          artifact.groupKey +
+          (artifact.kind === 'STRUCTURE' ? 'PDF' : handoverGroupLabel(artifact.groupKey)) +
           ' – ' +
           artifact.sourceHash.slice(0, 10),
         classification: artifact.classification as DocumentClassification,
@@ -400,7 +437,7 @@ export async function archiveStructure(raw: unknown) {
           sourceHash: version.contentHash,
           generatorVersion: MANDATE_GENERATOR,
           manifest: {
-            version: 1,
+            version: STRUCTURE_LAYOUT,
             structureVersionId: version.id,
             revision: version.revision,
             sourceHash: version.contentHash,
@@ -414,12 +451,15 @@ export async function archiveStructure(raw: unknown) {
       });
     return { version, artifact };
   });
+  // Eine begonnene Ablage wird in ihrer eigenen Fassung fortgesetzt.
+  const { version: layout } = StructureManifest.parse(prepared.artifact.manifest);
   await persistArtifact(guard.ctx, guard.session, prepared.artifact, () =>
     structurePdf(
       prepared.version.input,
       prepared.version.revision,
       prepared.version.contentHash,
       new Date(prepared.version.createdAt),
+      layout,
     ),
   );
   return prepared.artifact.id;
@@ -442,7 +482,10 @@ export async function archiveOffboarding(raw: unknown) {
     if (handoverPreparationHash(run) !== input.expectedHash)
       throw new ActionError('Der freigegebene Übergabeumfang wurde geändert. Bitte neu laden.');
     const payroll = await payrollHandoverAllowedTx(tx, guard.session);
-    const documents = checkedHandoverDocuments(run, guard.tenantId, payroll);
+    const documents = await labelledDocumentsTx(
+      tx,
+      checkedHandoverDocuments(run, guard.tenantId, payroll),
+    );
     const source = z
       .object({
         clientName: z.string(),
@@ -451,10 +494,11 @@ export async function archiveOffboarding(raw: unknown) {
       })
       .parse(run.sourceSnapshot);
     const snapshot = HandoverArtifactSnapshot.parse({
-      // Ein vor der Umstellung vorbereiteter Prüfstand kennt keine Klagefristen.
-      version: source.notices.every((n) => n.fristen) ? 2 : 1,
+      version: 3,
       clientId: run.clientId,
-      ...source,
+      clientName: source.clientName,
+      deadlines: source.deadlines.map(withDeadlineLabels),
+      notices: source.notices.map(withNoticeLabels),
       recipient: run.recipient,
       endDate: run.endDate.toISOString().slice(0, 10),
       sourceHash: run.sourceHash,

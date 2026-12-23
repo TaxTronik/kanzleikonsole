@@ -3,13 +3,18 @@ import { z } from 'zod';
 import { withStaff, type ActionResult } from '@/server/actions/staff-action';
 import { formFlag, parseFormData } from '@/server/actions/form-data';
 import { revalidatePath } from 'next/cache';
+import { ShownClientKindSchema } from '@/server/gwg/shown-client-kind';
 import {
   BindGwgStructureInput,
   bindGwgStructureTx,
 } from '@/server/mandate-expansion/gwg-structure';
 
-/** Formularfassung: Revision als Zahl (wie bisher `Number(…)`), Bestätigung als Haken. */
+/**
+ * Formularfassung: Revision als Zahl (wie bisher `Number(…)`), Bestätigung als Haken. Die
+ * gezeigte Mandantenart ist hier Pflicht: Jede Übernahme geht von einer geladenen Seite aus.
+ */
 const BindGwgStructureForm = BindGwgStructureInput.extend({
+  shownClientKind: ShownClientKindSchema,
   expectedBindingRevision: z.preprocess(
     (value) => Number(value),
     BindGwgStructureInput.shape.expectedBindingRevision,

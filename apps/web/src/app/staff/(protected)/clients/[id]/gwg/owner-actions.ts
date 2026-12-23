@@ -6,6 +6,7 @@
 
 import { z } from 'zod';
 import { validateIdentityDates } from '@/server/gwg/identity-date-validation';
+import { personNameSchema } from '@/server/gwg/person-name';
 import {
   addGwgPersonTx,
   updateGwgPersonGeneralTx,
@@ -16,17 +17,19 @@ import {
   removeBeneficialOwnerTx,
   updateBeneficialOwnerTx,
 } from '@/server/gwg/beneficial-owners';
+import { ShownClientKindSchema } from '@/server/gwg/shown-client-kind';
 import { withStaff, parseFormData } from '@/server/actions/staff-action';
 import { formDefault, formEmpty } from '@/server/actions/form-data';
 
 import {
+  withSavedAt,
   type ActionResult,
-  type InvalidatedIdentitySet,
+  type IdentitySetChanges,
   type SavedBeneficialOwner,
 } from './_action-helpers';
 
 // Stabile Typ-Importpfade fuer die Form-Komponenten dieser Route.
-export type { ActionResult, InvalidatedIdentitySet, SavedBeneficialOwner } from './_action-helpers';
+export type { ActionResult, SavedBeneficialOwner } from './_action-helpers';
 export type { SavedGwgPersonGeneral } from '@/server/gwg/persons';
 
 const CheckboxSchema = z
@@ -42,7 +45,8 @@ const AddGwgPersonSchema = z
   .object({
     checkId: z.string().uuid(),
     clientId: z.string().uuid(),
-    fullName: z.string().trim().min(1).max(200),
+    shownClientKind: ShownClientKindSchema,
+    fullName: personNameSchema(200),
     isBeneficialOwner: CheckboxSchema,
     isRepresentative: CheckboxSchema,
     birthDate: z.string().date(),
@@ -99,7 +103,8 @@ const UpdateGwgPersonGeneralSchema = z
     representativeId: OptionalUuidSchema,
     checkId: z.string().uuid(),
     clientId: z.string().uuid(),
-    fullName: z.string().trim().min(1).max(200),
+    shownClientKind: ShownClientKindSchema,
+    fullName: personNameSchema(200),
     birthDate: z.string().date(),
     birthPlace: z.string().trim().min(1).max(200),
     residence: z.string().trim().min(1).max(500),
@@ -116,7 +121,9 @@ const UpdateGwgPersonGeneralSchema = z
     }
   });
 
-export type GwgPersonGeneralActionResult = ActionResult & GwgPersonGeneralMutationPayload;
+export type GwgPersonGeneralActionResult = ActionResult &
+  IdentitySetChanges &
+  GwgPersonGeneralMutationPayload;
 
 /**
  * Speichert allgemeine Angaben einmal auf Personenebene. Bei einer Doppelrolle
@@ -133,16 +140,19 @@ export async function updateGwgPersonGeneralAction(
   if (!parsed.ok) return parsed;
   const data = parsed.data;
 
-  const result = await withStaff((tx, staff) => updateGwgPersonGeneralTx(tx, data, staff));
+  const result = await withSavedAt(
+    withStaff((tx, staff) => updateGwgPersonGeneralTx(tx, data, staff)),
+  );
 
   if (result.conflict && result.latest && result.revision) {
     return {
       ok: false,
+      errorCode: 'CONFLICT',
       conflict: true,
       latest: result.latest,
       revision: result.revision,
       error:
-        'Die allgemeinen Angaben wurden zwischenzeitlich geändert. Der aktuelle Stand wurde automatisch nachgeladen; Ihre Eingabe bleibt erhalten.',
+        'Die allgemeinen Angaben wurden zwischenzeitlich geändert. Es wurde nichts gespeichert; der aktuelle Stand wird nachgeladen.',
     };
   }
   return result;
@@ -152,6 +162,7 @@ const AddBeneficialOwnerRoleSchema = z.object({
   representativeId: z.string().uuid(),
   checkId: z.string().uuid(),
   clientId: z.string().uuid(),
+  shownClientKind: ShownClientKindSchema,
   ownershipPct: OptionalPercentageSchema,
 });
 
@@ -162,14 +173,14 @@ const AddBeneficialOwnerRoleSchema = z.object({
 export async function addBeneficialOwnerRoleAction(
   _prev: ActionResult | null,
   formData: FormData,
-): Promise<ActionResult & { createdOwnerId?: string; reviewReset?: boolean }> {
+): Promise<ActionResult & IdentitySetChanges & { createdOwnerId?: string; reviewReset?: boolean }> {
   const parsed = parseFormData(AddBeneficialOwnerRoleSchema, formData, {
     errorMessage: 'Die Rolle konnte nicht zugeordnet werden.',
   });
   if (!parsed.ok) return parsed;
   const data = parsed.data;
 
-  return withStaff((tx, staff) => addBeneficialOwnerRoleTx(tx, data, staff));
+  return withSavedAt(withStaff((tx, staff) => addBeneficialOwnerRoleTx(tx, data, staff)));
 }
 
 const UpdateOwnerSchema = z
@@ -177,7 +188,8 @@ const UpdateOwnerSchema = z
     ownerId: z.string().uuid(),
     checkId: z.string().uuid(),
     clientId: z.string().uuid(),
-    fullName: z.string().trim().min(1).max(200),
+    shownClientKind: ShownClientKindSchema,
+    fullName: personNameSchema(200),
     birthDate: formDefault('', z.string().date()),
     birthPlace: formDefault('', z.string().trim().min(1).max(200)),
     residence: formDefault('', z.string().trim().min(1).max(500)),
@@ -201,12 +213,13 @@ export async function updateBeneficialOwnerAction(
   _prev: ActionResult | null,
   formData: FormData,
 ): Promise<
-  ActionResult & {
-    reviewReset?: boolean;
-    revision?: string;
-    saved?: SavedBeneficialOwner;
-    invalidatedIdentitySets?: InvalidatedIdentitySet[];
-  }
+  ActionResult &
+    IdentitySetChanges & {
+      reviewReset?: boolean;
+      riskInvalidated?: boolean;
+      revision?: string;
+      saved?: SavedBeneficialOwner;
+    }
 > {
   const parsed = parseFormData(UpdateOwnerSchema, formData, {
     absentAsNull: true,
@@ -215,33 +228,29 @@ export async function updateBeneficialOwnerAction(
   if (!parsed.ok) return parsed;
   const data = parsed.data;
 
-  return withStaff((tx, staff) => updateBeneficialOwnerTx(tx, data, staff));
+  return withSavedAt(withStaff((tx, staff) => updateBeneficialOwnerTx(tx, data, staff)));
 }
 
 const RemoveOwnerSchema = z.object({
   ownerId: z.string().uuid(),
   checkId: z.string().uuid(),
   clientId: z.string().uuid(),
+  shownClientKind: ShownClientKindSchema,
   expectedRevision: z.string().min(2).max(20_000),
 });
 
 /**
- * Entfernt eine nicht mehr wirtschaftlich berechtigte Person nur aus dem
- * aktuellen, bearbeitbaren Snapshot (server/gwg/beneficial-owners.ts).
+ * Entfernt eine nicht mehr wirtschaftlich berechtigte Person oder eine erfasste Angabe zu
+ * einer natürlichen Person als Mandant nur aus dem aktuellen, bearbeitbaren Snapshot
+ * (server/gwg/beneficial-owners.ts).
  */
 export async function removeBeneficialOwnerAction(
   _prev: ActionResult | null,
   formData: FormData,
-): Promise<
-  ActionResult & {
-    removedOwnerId?: string;
-    reviewReset?: boolean;
-    invalidatedIdentitySets?: InvalidatedIdentitySet[];
-  }
-> {
+): Promise<ActionResult & IdentitySetChanges & { removedOwnerId?: string; reviewReset?: boolean }> {
   const parsed = parseFormData(RemoveOwnerSchema, formData);
   if (!parsed.ok) return { ok: false, error: 'Ungültige Angaben zur Person.' };
   const data = parsed.data;
 
-  return withStaff((tx, staff) => removeBeneficialOwnerTx(tx, data, staff));
+  return withSavedAt(withStaff((tx, staff) => removeBeneficialOwnerTx(tx, data, staff)));
 }

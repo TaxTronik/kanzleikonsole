@@ -1,14 +1,17 @@
 ﻿'use client';
 
 import { useState, useTransition } from 'react';
+import { useRouter } from 'next/navigation';
 import { Copy, Check, X } from 'lucide-react';
 import { sendInviteAction, cancelInviteAction } from './invite-actions';
 import { fmtDateTimeShort } from '@/lib/fmt';
 import { GWG_INVITE_STATUS_LABELS } from '@/lib/domain-labels';
 import type { MailDeliverySummary } from '@/lib/mail-delivery-status';
 import { MailDeliveryStatus } from '@/components/mail-delivery-status';
+import { FieldError, fieldErrorProps, type FieldErrors } from '@/components/form-errors';
 import { confirmDialog } from '@/components/ui/modal';
 import { callAction } from '@/lib/call-action';
+import type { ActionResult } from '@/server/actions/types';
 
 interface Contact {
   fullName: string;
@@ -27,19 +30,17 @@ interface Invite {
   mailDelivery?: MailDeliverySummary[];
 }
 
-function CreatedInviteLink({
-  createdLink,
-  copied,
-  copyLink,
-  gwgCheckId,
-  clientId,
-}: {
-  createdLink: string;
-  copied: boolean;
-  copyLink: () => void;
-  gwgCheckId?: string;
-  clientId: string;
-}) {
+function CreatedInviteLink({ link, formId }: { link: string; formId: string }) {
+  const [copied, setCopied] = useState(false);
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // ignore
+    }
+  }
   return (
     <div className="rounded-md bg-green-50 p-3 space-y-2" role="status" aria-live="polite">
       <p className="text-sm text-green-800">
@@ -47,13 +48,13 @@ function CreatedInviteLink({
         auch manuell weiterleiten:
       </p>
       <div className="flex items-center gap-2">
-        <label className="sr-only" htmlFor={`gwg-invite-${gwgCheckId ?? clientId}-link`}>
+        <label className="sr-only" htmlFor={`${formId}-link`}>
           Einladungslink
         </label>
         <input
-          id={`gwg-invite-${gwgCheckId ?? clientId}-link`}
+          id={`${formId}-link`}
           readOnly
-          value={createdLink}
+          value={link}
           className="input text-xs font-mono bg-surface"
           onFocus={(e) => e.currentTarget.select()}
         />
@@ -64,6 +65,69 @@ function CreatedInviteLink({
       </div>
     </div>
   );
+}
+
+/** Name oder E-Mail der eingeladenen Person mit der Meldung des Servers am Feld. */
+function InviteeField({
+  formId,
+  name,
+  label,
+  type,
+  maxLength,
+  value,
+  onChange,
+  fieldErrors,
+}: {
+  formId: string;
+  name: 'inviteName' | 'inviteEmail';
+  label: string;
+  type: 'text' | 'email';
+  maxLength: number;
+  value: string;
+  onChange: (value: string) => void;
+  fieldErrors: FieldErrors | undefined;
+}) {
+  const id = `${formId}-${name}`;
+  return (
+    <div>
+      <label className="label" htmlFor={id}>
+        {label}
+      </label>
+      <input
+        id={id}
+        type={type}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="input"
+        maxLength={maxLength}
+        {...fieldErrorProps(name, fieldErrors, { prefix: formId })}
+      />
+      <FieldError name={name} errors={fieldErrors?.[name]} prefix={formId} />
+    </div>
+  );
+}
+
+/** Eben versendete Einladung; `listed`, sobald die Seite sie in ihrer Liste gezeigt hat. */
+interface CreatedInvite {
+  inviteId?: string;
+  link: string;
+  listed: boolean;
+}
+
+function isOpenInvite({ status }: Invite): boolean {
+  return status === 'PENDING' || status === 'STARTED';
+}
+
+/**
+ * Link der eben versendeten Einladung. Auch andere und das eigene Einreichen ziehen
+ * Einladungen zurück; ihr Link gilt dann nicht mehr.
+ */
+function useCreatedInvite(invites: Invite[]) {
+  const [created, setCreated] = useState<CreatedInvite | null>(null);
+  const listed = invites.find((invite) => invite.id === created?.inviteId);
+  if (created && listed && !created.listed) setCreated({ ...created, listed: true });
+  const valid = listed ? isOpenInvite(listed) : created?.listed === false;
+  return { validLink: created && valid ? created.link : null, setCreated };
 }
 
 function CancelError({ message }: { message: string | null }) {
@@ -80,6 +144,7 @@ export function InviteSection({
   gwgCheckId,
   disabledReason,
   contacts,
+  latestInviteId,
   invites,
 }: {
   clientId: string;
@@ -87,15 +152,18 @@ export function InviteSection({
   gwgCheckId?: string;
   disabledReason?: string;
   contacts: Contact[];
+  /** Zuletzt ausgestellte Einladung, auch wenn die Liste sie nicht mehr zeigt. */
+  latestInviteId: string | null;
   invites: Invite[];
 }) {
+  const router = useRouter();
+  const formId = `gwg-invite-${gwgCheckId ?? clientId}`;
   const [open, setOpen] = useState(false);
   const [name, setName] = useState(contacts[0]?.fullName ?? '');
   const [email, setEmail] = useState(contacts[0]?.email ?? '');
   const [isPending, start] = useTransition();
-  const [error, setError] = useState<string | null>(null);
-  const [createdLink, setCreatedLink] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [rejection, setRejection] = useState<ActionResult | null>(null);
+  const { validLink, setCreated } = useCreatedInvite(invites);
   const [cancelError, setCancelError] = useState<string | null>(null);
 
   function pickContact(c: Contact) {
@@ -103,13 +171,15 @@ export function InviteSection({
     setEmail(c.email);
   }
 
+  /** Nur die letzte Abweisung gilt, ob beim Senden oder beim Zurückziehen. */
+  function clearRejections() {
+    setRejection(null);
+    setCancelError(null);
+  }
+
   function send() {
-    setError(null);
-    setCreatedLink(null);
-    if (!name.trim() || !email.trim()) {
-      setError('Name und E-Mail sind erforderlich.');
-      return;
-    }
+    clearRejections();
+    setCreated(null);
     start(async () => {
       const r = await callAction(() =>
         sendInviteAction({
@@ -117,14 +187,15 @@ export function InviteSection({
           inviteName: name.trim(),
           inviteEmail: email.trim(),
           gwgCheckId,
-          expectedLatestInviteId: invites[0]?.id ?? null,
+          expectedLatestInviteId: latestInviteId,
         }),
       );
       if (!r.ok) {
-        setError(r.error ?? 'Fehler.');
+        setRejection(r);
+        if (r.errorCode === 'CONFLICT') router.refresh();
         return;
       }
-      setCreatedLink(r.link ?? null);
+      setCreated(r.link ? { inviteId: r.inviteId, link: r.link, listed: false } : null);
     });
   }
 
@@ -137,27 +208,19 @@ export function InviteSection({
       }))
     )
       return;
-    setCancelError(null);
+    clearRejections();
     start(async () => {
       const r = await callAction(() => cancelInviteAction({ id }));
-      // Der Link gilt sonst weiter: Eine Ablehnung darf nicht wie erledigt aussehen.
-      if (!r.ok) setCancelError(r.error ?? 'Die Einladung wurde nicht zurückgezogen.');
+      // Nur der zurückgezogene Link gilt nicht mehr; eine Ablehnung darf nicht wie erledigt
+      // aussehen.
+      if (r.ok) setCreated((shown) => (shown?.inviteId === id ? null : shown));
+      else setCancelError(r.error ?? 'Die Einladung wurde nicht zurückgezogen.');
+      if (r.errorCode === 'CONFLICT') router.refresh();
     });
   }
 
-  async function copyLink() {
-    if (!createdLink) return;
-    try {
-      await navigator.clipboard.writeText(createdLink);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // ignore
-    }
-  }
-
-  const activeInvites = invites.filter((i) => i.status === 'PENDING' || i.status === 'STARTED');
-  const otherInvites = invites.filter((i) => !(i.status === 'PENDING' || i.status === 'STARTED'));
+  const activeInvites = invites.filter(isOpenInvite);
+  const otherInvites = invites.filter((i) => !isOpenInvite(i));
 
   return (
     <div>
@@ -169,7 +232,7 @@ export function InviteSection({
           disabled={Boolean(disabledReason)}
           title={disabledReason}
           aria-expanded={open}
-          aria-controls={`gwg-invite-${gwgCheckId ?? clientId}-form`}
+          aria-controls={`${formId}-form`}
         >
           {open ? 'Schließen' : '+ Einladung senden'}
         </button>
@@ -179,7 +242,7 @@ export function InviteSection({
 
       {open && (
         <div
-          id={`gwg-invite-${gwgCheckId ?? clientId}-form`}
+          id={`${formId}-form`}
           className="mt-3 rounded-md border border-default bg-surface-raised p-4 space-y-3"
         >
           {contacts.length > 0 && (
@@ -200,49 +263,36 @@ export function InviteSection({
             </div>
           )}
           <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="label" htmlFor={`gwg-invite-${gwgCheckId ?? clientId}-name`}>
-                Name
-              </label>
-              <input
-                id={`gwg-invite-${gwgCheckId ?? clientId}-name`}
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                className="input"
-                maxLength={200}
-              />
-            </div>
-            <div>
-              <label className="label" htmlFor={`gwg-invite-${gwgCheckId ?? clientId}-email`}>
-                E-Mail
-              </label>
-              <input
-                id={`gwg-invite-${gwgCheckId ?? clientId}-email`}
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                type="email"
-                className="input"
-                maxLength={255}
-              />
-            </div>
+            <InviteeField
+              formId={formId}
+              name="inviteName"
+              label="Name"
+              type="text"
+              maxLength={200}
+              value={name}
+              onChange={setName}
+              fieldErrors={rejection?.fieldErrors}
+            />
+            <InviteeField
+              formId={formId}
+              name="inviteEmail"
+              label="E-Mail"
+              type="email"
+              maxLength={255}
+              value={email}
+              onChange={setEmail}
+              fieldErrors={rejection?.fieldErrors}
+            />
           </div>
           <p className="text-xs text-muted">
             Mandant: <strong>{clientName}</strong> · Einladung gilt 14 Tage.
           </p>
-          {error && (
+          {rejection && (
             <div className="alert-error-sm" role="alert">
-              {error}
+              {rejection.error ?? 'Fehler.'}
             </div>
           )}
-          {createdLink && (
-            <CreatedInviteLink
-              createdLink={createdLink}
-              copied={copied}
-              copyLink={copyLink}
-              gwgCheckId={gwgCheckId}
-              clientId={clientId}
-            />
-          )}
+          {validLink && <CreatedInviteLink link={validLink} formId={formId} />}
           <div className="flex justify-end">
             <button type="button" onClick={send} disabled={isPending} className="btn-primary">
               {isPending ? 'Sendet…' : 'Einladung versenden'}

@@ -20,6 +20,12 @@ function input(overrides: Partial<DsgvoStatusEvidence> = {}): DsgvoStatusEvidenc
 }
 
 describe('DSGVO-Statusnachweis', () => {
+  it('nennt bei einem unzulässigen Wechsel die Bezeichnungen der Status', () => {
+    expect(validateDsgvoStatusEvidence(input({ from: 'COMPLETED', to: 'IN_PROGRESS' }))).toBe(
+      'Statuswechsel „Erledigt“ → „In Bearbeitung“ ist nicht zulässig.',
+    );
+  });
+
   it('sperrt Auskunftsabschluss ohne Ergebnisartefakt', () => {
     expect(validateDsgvoStatusEvidence(input({ hasResultArtifact: false }))).toContain('Ergebnis');
   });

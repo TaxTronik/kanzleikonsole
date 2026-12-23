@@ -58,8 +58,11 @@ Einträge reicht der Client nach. Anlegen, Umbenennen, Verschieben und Löschen
 von Ordnern sowie das Verschieben von Dokumenten laufen je Kanzlei
 nacheinander (`server/documents/folder-lock.ts`, Advisory Lock als erste
 Anweisung der Transaktion); parallele Verschiebungen können dadurch weder einen
-Zyklus bilden noch in einen gerade gelöschten Ordner zielen. Nachweise:
-`folder-concurrency-db.test.ts`, `bulk-actions.test.ts`,
+Zyklus bilden noch in einen gerade gelöschten Ordner zielen. Die Dokumente eines
+gelöschten Ordners hängt der Trigger `document_folder_reparent_documents` um: Er
+erfasst auch Dokumente, die der Zeilenschutz der löschenden Person verbirgt
+(vertrauliche Subsumtion, Lohnunterlage, Mandatsartefakt), und meldet sie nicht.
+Nachweise: `folder-hidden-documents-db.test.ts`, `folder-concurrency-db.test.ts`, `bulk-actions.test.ts`,
 `bulk-actions-db.test.ts` (CI-db-Job), `document-bulk.test.ts` und
 `apps/e2e/tests/19-document-explorer-state.spec.ts`.
 

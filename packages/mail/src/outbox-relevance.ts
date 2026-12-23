@@ -198,9 +198,9 @@ const requestNotCancelled: Check = async (db, ref) => {
 const gwgActivationEffective: Check = async (db, ref) => {
   const check = await db.gwgCheck.findFirst({
     where: scope(ref),
-    select: { status: true, client: { select: { allowActive: true } } },
+    select: { status: true, destroyedAt: true, client: { select: { allowActive: true } } },
   });
-  if (!check) return obsolete('Die GwG-Prüfung existiert nicht mehr.');
+  if (!check || check.destroyedAt) return obsolete('Die GwG-Prüfung existiert nicht mehr.');
   if (check.status !== 'VERIFIED') return obsolete('Die GwG-Prüfung ist nicht mehr freigegeben.');
   if (!check.client.allowActive) return obsolete('Die Freischaltung wurde zurückgenommen.');
   return WANTED;

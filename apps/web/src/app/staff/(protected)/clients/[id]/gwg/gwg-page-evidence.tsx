@@ -5,7 +5,7 @@ import { DocumentPreviewButton } from '@/components/document-preview';
 import { AddIdDocumentForm } from './add-id-doc-form';
 import { RemoveEvidenceLinkButton } from './remove-evidence-link-button';
 import { EvidenceFormToggle } from './evidence-form-toggle';
-import type { IdentityReviewGroup } from './identity-document-review';
+import type { IdentityReviewGroup } from './identity-review-state';
 import { GWG_ID_DOCUMENT_TYPE_LABELS } from '@taxtronik/gwg/id-document-labels';
 import { domainLabel } from '@/lib/domain-labels';
 import { isPersonalIdType, ENTITY_TYPE_BLOCKS } from './gwg-page-labels';
@@ -78,7 +78,11 @@ export function GwgEntityEvidence({ model }: { model: GwgPageModel }) {
                         variant="entity"
                         defaultType={block.value}
                         lockType
-                        replacement={docs.length > 0 ? { mode: 'type' } : undefined}
+                        replacement={
+                          docs.length > 0
+                            ? { mode: 'type', documentIds: docs.map((entry) => entry.id) }
+                            : undefined
+                        }
                       />
                     </EvidenceFormToggle>
                   )}

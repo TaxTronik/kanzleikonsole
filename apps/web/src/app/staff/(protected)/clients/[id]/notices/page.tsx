@@ -14,6 +14,8 @@ import { withTenantContext } from '@taxtronik/db';
 import { FilingsSection } from './filings/filings-section';
 import { NoticeRow } from './notice-row';
 import { toNoticeRowVm } from './notice-row-vm';
+import { formRevision } from '@/server/actions/form-revision';
+import { taxFilingState } from '@/server/actions/record-states';
 import { PORTAL_ABRUF_SELECT, portalAbruf } from '@/server/documents/delivery-readiness';
 
 import { berlinTodayUtcMidnight } from '@/lib/fmt';
@@ -81,6 +83,7 @@ export default async function ClientNoticesPage({ params }: { params: Promise<{ 
         clientId={clientId}
         filings={filings.map((f) => ({
           id: f.id,
+          revision: formRevision(taxFilingState(f)),
           kind: f.kind,
           period: f.period,
           filingDate: f.filingDate,

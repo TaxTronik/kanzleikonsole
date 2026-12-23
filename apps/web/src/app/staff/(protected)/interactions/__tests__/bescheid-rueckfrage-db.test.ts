@@ -150,6 +150,7 @@ const formular = (werte: Record<string, string>) => {
 
     const [rueckfrage, ...weitere] = await rueckfragen(noticeId);
     expect(weitere).toEqual([]);
+    expect(rueckfrage!.snapshot).toMatchObject({ title: 'Einkommensteuer 2025' });
     const auftrag = await auftraege(rueckfrage!.requestId);
     expect(auftrag).toMatchObject([
       {

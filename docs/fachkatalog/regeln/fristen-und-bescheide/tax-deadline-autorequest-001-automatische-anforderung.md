@@ -69,6 +69,7 @@ code_refs:
   - packages/mail/src/send.ts
   - packages/mail/src/smtp-settings.ts
   - packages/mail/src/mail-fehler.ts
+  - apps/web/src/server/backup/restore-outgoing.ts
   - packages/db/prisma/schema.prisma
   - packages/db/prisma/migrations/20260823200100_tax_deadline_notification_kind/migration.sql
   - packages/db/prisma/migrations/20260823201000_tax_professional_control_model/migration.sql
@@ -94,6 +95,7 @@ test_refs:
   - apps/worker/src/jobs/__tests__/tax-deadline-notification.test.ts
   - apps/worker/src/jobs/__tests__/dsgvo-retention.test.ts
   - packages/db/src/__tests__/tax-deadline-request-consistency.test.ts
+  - apps/web/src/server/backup/__tests__/restore-outgoing-db.test.ts
 feature_refs:
   - FEATURES.md
   - docs/anwenderdoku/kalender-fristen-bescheide.md
@@ -169,6 +171,7 @@ konkreten Kanzlei eingesetzt werden darf.
 | nur ein Teil wird technisch angenommen                           | nicht blind erneut senden; als Teilfehler intern eskalieren                                     |
 | kein aktiver Kontakt mit Opt-in und gespeichertem Portal-Login   | nicht senden; fehlenden Empfänger intern eskalieren                                             |
 | Ausgang des Versuchs ist unklar                                  | `UNKNOWN`; wegen Doppelversandrisiko kein automatischer Neuversand                              |
+| Versand wartete, als die eingespielte Sicherung entstand         | `UNKNOWN` und interner Hinweis; ob danach gesendet wurde, ist unklar                            |
 | Request-Verknüpfung wird regulär entfernt                        | `ORPHANED`; keine weitere Verarbeitung, technische Historie erhalten                            |
 
 ### Persistierte getrennte Zustände
@@ -254,6 +257,11 @@ beweist tatsächlichen Zugang oder Kenntnisnahme.
   bezeichnet, blockiert die Datenbank sowohl den normalen Unlink als auch den
   DSGVO-Purge. Erst ein gespeicherter Versandabschluss oder die
   Timeout-Eskalation hebt dieses Fail-closed-Gate auf.
+- Eine Wiederherstellung aus einer Sicherung stellt wartende Benachrichtigungen
+  (`QUEUED`, `FAILED`) zu einer laufenden Anforderung auf `UNKNOWN` mit Eskalation.
+  Anforderungen, die erst nach der Sicherung entstanden, legt der nächste Lauf mit
+  neuer Benachrichtigung an, weil es die früheren nicht mehr gibt
+  (Nachtrag 22. Dezember 2026, ungeprüfter Entwurf).
 - Scheitert ein Termin, eine Benachrichtigung oder eine Kanzlei, bearbeitet der
   Lauf die übrigen trotzdem und endet danach als Fehler. Die automatische
   Wiederholung legt keine zweite Anforderung an und versendet nicht erneut:

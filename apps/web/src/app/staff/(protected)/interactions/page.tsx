@@ -1,10 +1,12 @@
 import Link from 'next/link';
 import { requireStaffPage } from '@/server/auth/staff-page';
-import { withTenantContext } from '@taxtronik/db';
+import type { Prisma } from '@prisma/client';
+import { withTenantContext, type TxClient } from '@taxtronik/db';
 import { requireModulePage } from '@/server/settings/module-page';
 import { accessibleClientsWhereFor } from '@/server/auth/rbac';
 import { clientAccessFilter } from '@/server/auth/client-access-filter';
 import { ActionForm } from '@/components/action-form';
+import { ListPageNav } from '@/components/offset-pagination';
 import {
   inviteNoticeDecisionAction,
   configureFeedbackAction,
@@ -12,50 +14,57 @@ import {
 } from './actions';
 import { SourceContactFields } from './source-contact-fields';
 import { fmtDateTimeShort } from '@/lib/fmt';
+import { loadOpenFirstPage, type ListParam } from '@/lib/list-page';
 import { feedbackMonthlyTrend, feedbackMonthWindow } from '@/server/workflows/dashboard-policy';
 
-export default async function InteractionsPage() {
+const PAGE_SIZE = 50;
+
+export default async function InteractionsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ page?: ListParam }>;
+}) {
   const session = await requireStaffPage();
   const { tenantId, staffId } = session.user;
   const ctx = { tenantId, actorId: staffId, actorType: 'STAFF' as const };
   const modules = await requireModulePage('staff', 'interactions');
+  const requestedPage = (await searchParams).page;
   const trendNow = new Date();
   const trendWindow = feedbackMonthWindow(trendNow);
-  const data = await withTenantContext(ctx, async (tx) => {
+  const loadData = async (tx: TxClient) => {
     const access = clientAccessFilter(await accessibleClientsWhereFor(tx, session));
-    const client = { select: { name: true } } as const;
-    const notices =
-      modules.noticeDecisions && modules.taxNotices
-        ? await tx.taxNotice.findMany({
-            where: { ...access, status: 'GEPRUEFT' },
-            select: { id: true, kind: true, period: true, client },
-            orderBy: { createdAt: 'desc' },
-            take: 200,
-          })
-        : [];
-    const workflows =
-      modules.feedbackSurveys && modules.workflows
-        ? await tx.workflowInstance.findMany({
-            where: { ...access, status: { in: ['ACTIVE', 'PAUSED', 'COMPLETED'] } },
-            select: { id: true, name: true, status: true, client, feedbackContactId: true },
-            orderBy: { startedAt: 'desc' },
-            take: 200,
-          })
-        : [];
-    const rows = await tx.clientInteraction.findMany({
-      where: {
-        ...access,
-        kind: {
-          in: [
-            ...(modules.noticeDecisions ? ['NOTICE'] : []),
-            ...(modules.feedbackSurveys ? ['FEEDBACK'] : []),
-          ],
-        },
+    const visible = {
+      ...access,
+      kind: {
+        in: [
+          ...(modules.noticeDecisions ? ['NOTICE'] : []),
+          ...(modules.feedbackSurveys ? ['FEEDBACK'] : []),
+        ],
       },
-      include: { client, contact: { select: { fullName: true, active: true } } },
-      orderBy: { createdAt: 'desc' },
-      take: 200,
-    });
+    };
+    // Antworten ohne Kanzleiprüfung zuerst, danach alle übrigen.
+    const unreviewed = { status: 'RESPONDED', reviewedAt: null };
+    const list = await loadOpenFirstPage(
+      requestedPage,
+      PAGE_SIZE,
+      {
+        open: { ...visible, ...unreviewed },
+        rest: { ...visible, NOT: unreviewed },
+      } satisfies Record<string, Prisma.ClientInteractionWhereInput>,
+      {
+        count: (where) => tx.clientInteraction.count({ where }),
+        load: (where, range) =>
+          tx.clientInteraction.findMany({
+            ...range,
+            where,
+            include: {
+              client: { select: { name: true } },
+              contact: { select: { fullName: true, active: true } },
+            },
+            orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+          }),
+      },
+    );
     const trendRows = modules.feedbackSurveys
       ? await tx.clientInteraction.findMany({
           where: {
@@ -68,8 +77,10 @@ export default async function InteractionsPage() {
           take: 5001,
         })
       : [];
-    return { notices, workflows, rows, trendRows };
-  });
+    return { list, trendRows };
+  };
+  // Zahlen und Seite aus demselben Datenstand.
+  const data = await withTenantContext(ctx, loadData, { isolationLevel: 'RepeatableRead' });
   const trend = feedbackMonthlyTrend(data.trendRows.slice(0, 5000), trendNow);
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-6xl space-y-6">
@@ -97,10 +108,6 @@ export default async function InteractionsPage() {
               name="noticeId"
               label="Geprüfter Bescheid"
               contactLabel="Antwortberechtigter Kontakt"
-              options={data.notices.map((n) => ({
-                id: n.id,
-                label: `${n.client.name}: ${n.kind} ${n.period}`,
-              }))}
             />
             <label className="block">
               Mandantensichtbare Abweichungsanalyse / Erläuterung
@@ -139,10 +146,6 @@ export default async function InteractionsPage() {
               name="instanceId"
               label="Workflow"
               contactLabel="Kontakt"
-              options={data.workflows.map((w) => ({
-                id: w.id,
-                label: `${w.client.name}: ${w.name} (${w.status}${w.feedbackContactId ? ', Feedback eingerichtet' : ''})`,
-              }))}
             />
           </ActionForm>
         </details>
@@ -213,7 +216,14 @@ export default async function InteractionsPage() {
         </section>
       )}
       <div className="space-y-3">
-        {data.rows.map((r) => (
+        {data.list.openCount > 0 && (
+          <p className="text-sm">
+            {data.list.openCount === 1
+              ? 'Eine Antwort wartet auf die Kanzleiprüfung; sie steht zuerst.'
+              : `${data.list.openCount} Antworten warten auf die Kanzleiprüfung; sie stehen zuerst.`}
+          </p>
+        )}
+        {data.list.rows.map((r) => (
           <article key={r.id} className="card p-5">
             <div className="flex justify-between gap-3">
               <h2 className="font-semibold">
@@ -274,6 +284,7 @@ export default async function InteractionsPage() {
             ) : null}
           </article>
         ))}
+        <ListPageNav card list={data.list} basePath="/staff/interactions" />
       </div>
     </div>
   );

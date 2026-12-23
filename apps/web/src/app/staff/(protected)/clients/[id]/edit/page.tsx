@@ -283,9 +283,9 @@ export default async function ClientEditPage({ params }: { params: Promise<{ id:
           <div>
             <h2 className="text-sm font-medium text-primary">GwG-relevante Stammdaten</h2>
             <p className="text-xs text-amber-700 mt-1">
-              Änderungen an Name, Adresse oder Rechtsform setzen den GwG-Status auf{' '}
-              <strong>IN_REVIEW</strong> — der Mandant muss erneut identifiziert werden (§§ 10 ff.
-              GwG).
+              Änderungen an Name, Adresse oder Rechtsform lassen eine Freigabe der GwG-Prüfung
+              verfallen und öffnen sie als Entwurf neu. Der Mandant ist bis zur erneuten Freigabe
+              inaktiv und muss erneut identifiziert werden (§§ 10 ff. GwG).
             </p>
           </div>
         </div>

@@ -33,6 +33,9 @@ code_refs:
   - apps/web/src/app/portal/(protected)/requests/page.tsx
   - apps/web/src/server/requests/client-response.ts
   - apps/web/src/server/requests/response-hints.ts
+  - apps/web/src/server/requests/close.ts
+  - apps/web/src/app/staff/(protected)/requests/bulk-actions.ts
+  - apps/web/src/app/staff/(protected)/interactions/actions.ts
   - apps/web/src/server/n8n/operations.ts
   - apps/web/src/app/portal/(protected)/requests/[id]/page.tsx
   - apps/web/src/app/portal/(protected)/requests/[id]/actions.ts
@@ -50,6 +53,8 @@ test_refs:
   - apps/web/src/app/portal/(protected)/requests/[id]/__tests__/page.test.tsx
   - apps/web/src/server/notifications/__tests__/portal-producers-db.test.ts
   - apps/web/src/server/requests/__tests__/form-hint-db.test.ts
+  - apps/web/src/server/requests/__tests__/close-db.test.ts
+  - apps/web/src/app/staff/(protected)/requests/__tests__/bulk-actions.test.ts
   - apps/web/src/server/n8n/__tests__/inbound-mail-db.test.ts
 feature_refs:
   - FEATURES.md
@@ -101,6 +106,7 @@ und entscheidet nicht, ob die erhaltene Antwort inhaltlich vollständig ist.
 | Formular wird bei OPEN/IN_PROGRESS abgegeben                   | Submission auf SUBMITTED und alle gebundenen Requests auf RESPONDED setzen | ein gemeinsamer Abschluss                     |
 | Portalaktion bei RESPONDED/CLOSED/CANCELLED                    | Schreiben verweigern                                                       | Mandantenkanal ist geschlossen                |
 | Mitarbeiter schließt OPEN/IN_PROGRESS/RESPONDED                | Status per exaktem CAS auf CLOSED setzen und auditieren                    | kontrollierter Abschluss                      |
+| Abschluss trifft auf CLOSED/CANCELLED                          | Status, Zeitpunkt und Person unverändert lassen, nichts auditieren         | der frühere Abschluss gilt                    |
 | Mitarbeiter öffnet RESPONDED oder CLOSED                       | Status per CAS auf OPEN setzen und Abschlussfelder leeren                  | dokumentierte Wiederaufnahme                  |
 | Status CANCELLED                                               | nicht wieder öffnen                                                        | terminaler Produktstatus                      |
 | aktiver GwG-Nachfolger zum selben Identitätsdokument existiert | Wiederöffnung verweigern                                                   | parallelen aktiven Nachweisvorgang verhindern |
@@ -119,6 +125,8 @@ und darf keine Antwortrechte anderer Kontakte eröffnen. Der Mailweg lehnt sie f
 jeden Absender ab. Eine geschlossene
 Anforderung sperrt auch diese persönliche Antwort; eine generische Wiederöffnung
 setzt eine bereits abgegebene oder widerrufene Interaktion nicht zurück.
+Sichtung und Widerruf wirken auch, wenn die Anforderung schon geschlossen oder
+abgebrochen ist; deren Stand bleibt dann unverändert.
 Sichtung beziehungsweise Widerruf schließen nur den Request, niemals eine
 Rechtsfrist. Umsetzung und Nachweise: `docs/development/module/workflow-expansion.md`,
 `packages/db/src/__tests__/workflow-expansion.test.ts`.
@@ -152,7 +160,13 @@ Ist das Modul Formulare ausgeschaltet, kann der Mandant das Formular nicht öffn
 Die Portalseite zeigt es dann nicht an, und die Nachricht beantwortet die
 Anforderung. Schließt die Kanzlei eine Anforderung, einzeln oder gesammelt, sind
 die Hinweise zur Antwort und zum abgegebenen Formular erledigt
-(`ACCESS-NOTIFICATION-RECIPIENT-001`).
+(`ACCESS-NOTIFICATION-RECIPIENT-001`). Das gilt auch, wenn die Sichtung einer
+Rückmeldung sie schließt.
+
+Sammelabschluss und Sichtung schließen über `closeRequestsTx` und lesen den Status
+erst unter der Zeilensperre (Nachtrag 22. Dezember 2026, ungeprüfter Entwurf).
+Zuvor überschrieben beide einen gleichzeitigen oder früheren Abschluss, und die
+Sichtung machte aus einer abgebrochenen Anforderung eine geschlossene.
 
 Die Kennzahl „Offene Anforderungen“ umfasst die sichtbaren Anforderungen in
 `OPEN` und `IN_PROGRESS`. Ihr Link öffnet die gemeinsame Statusauswahl „Offen

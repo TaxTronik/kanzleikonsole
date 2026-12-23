@@ -231,8 +231,8 @@ export default async function WorkflowStatsPage() {
       )}
 
       <p className="text-xs text-muted mt-4">
-        Durchlaufzeit zählt nur abgeschlossene Instanzen (Start → COMPLETED). Engpass-Analyse nur
-        erledigte Items pro Position über alle Instanzen einer Vorlage.
+        Durchlaufzeit zählt nur abgeschlossene Instanzen (vom Start bis zum Abschluss).
+        Engpass-Analyse nur erledigte Items pro Position über alle Instanzen einer Vorlage.
       </p>
     </div>
   );

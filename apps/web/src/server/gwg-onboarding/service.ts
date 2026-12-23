@@ -16,7 +16,7 @@
 import { randomBytes } from 'node:crypto';
 import { hashToken } from '@/server/auth/token-hash';
 import { fullIdentityViewport, identityViewports } from '@/lib/gwg/identity-viewport';
-import { type Client, type GwgIdDocumentType, type Tenant } from '@prisma/client';
+import { type Client, type Tenant } from '@prisma/client';
 import { prismaOwner } from '@/server/db/prisma-owner';
 import { log } from '@/server/logger';
 import { revalidateOpenGwgInviteRevisionTx } from './invite-lifecycle';
@@ -24,6 +24,15 @@ import {
   GWG_INVITE_DRAFT_INCLUDE,
   type GwgInviteDraftRevisionSource,
 } from './invite-draft-revision';
+import {
+  currentIdentityRows,
+  inviteIdentityProblem,
+  inviteIdentitySides,
+  inviteIdentitySubjects,
+  isPersonalIdentityType,
+  type InviteIdentityRow,
+  type InviteIdentitySubject,
+} from './invite-identity';
 import { ownershipShareText } from './ownership-share';
 import { splitResidence } from './residence';
 
@@ -127,19 +136,11 @@ function dateOnly(value: Date | null): string {
   return value?.toISOString().slice(0, 10) ?? '';
 }
 
-interface SubjectIdentityDocument {
-  id: string;
-  type: GwgIdDocumentType;
-  documentId: string | null;
-  documentSetId: string;
-  notes: string | null;
-  viewports?: unknown;
+interface SubjectIdentityDocument extends InviteIdentityRow {
   number: string | null;
   issuedBy: string | null;
   issueDate: Date | null;
   expiryDate: Date | null;
-  beneficialOwnerSubjectId: string | null;
-  representativeSubjectId: string | null;
   document: {
     id: string;
     title: string;
@@ -183,41 +184,14 @@ function loadedIdentityFile(
   };
 }
 
-function filesForSubject(
-  documents: SubjectIdentityDocument[],
-  subject: { ownerId?: string; representativeId?: string },
-) {
-  const assigned = documents
-    .filter(
-      (entry) =>
-        (subject.ownerId && entry.beneficialOwnerSubjectId === subject.ownerId) ||
-        (subject.representativeId && entry.representativeSubjectId === subject.representativeId),
-    )
-    .filter((entry) => entry.type === 'PERSONALAUSWEIS' || entry.type === 'REISEPASS')
-    .sort((left, right) => left.id.localeCompare(right.id));
-  const documentSetIds = new Set(assigned.map((entry) => entry.documentSetId));
-  if (documentSetIds.size > 1) {
-    throw new Error('GWG_BOUND_DRAFT_MULTIPLE_IDENTITY_SETS');
-  }
-  if (assigned.length > 2) {
-    throw new Error('GWG_BOUND_DRAFT_IDENTITY_SET_TOO_LARGE');
-  }
-  if (new Set(assigned.map((entry) => entry.type)).size > 1) {
-    throw new Error('GWG_BOUND_DRAFT_MIXED_IDENTITY_TYPES');
-  }
-  const explicitFront =
-    assigned.find((entry) =>
-      identityViewports(entry.viewports).some((view) => view.side === 'front'),
-    ) ?? assigned.find((entry) => entry.notes?.toLowerCase().includes('vorder'));
-  const explicitBack =
-    assigned.find((entry) =>
-      identityViewports(entry.viewports).some((view) => view.side === 'back'),
-    ) ?? assigned.find((entry) => entry.notes?.toLowerCase().includes('rück'));
-  const front = explicitFront ?? assigned.find((entry) => entry.id !== explicitBack?.id);
-  const back = explicitBack ?? assigned.find((entry) => entry.id !== front?.id);
+function filesForSubject(documents: SubjectIdentityDocument[], subject: InviteIdentitySubject) {
+  const assigned = currentIdentityRows(documents, subject);
+  const problem = inviteIdentityProblem(assigned);
+  if (problem) throw new Error(`GWG_BOUND_DRAFT_IDENTITY_${problem}`);
+  const { front, back } = inviteIdentitySides(assigned);
   const details = assigned[0];
   const idType: 'PERSONALAUSWEIS' | 'REISEPASS' =
-    assigned[0]?.type === 'REISEPASS' ? 'REISEPASS' : 'PERSONALAUSWEIS';
+    details?.type === 'REISEPASS' ? 'REISEPASS' : 'PERSONALAUSWEIS';
   return {
     idType,
     idNumber: details?.number ?? '',
@@ -234,30 +208,24 @@ function loadedDraft(draft: GwgInviteDraftRevisionSource): LoadedInviteDraft {
     (typeof draft.representatives)[number] & { linkedBeneficialOwnerId: string | null }
   >;
   const documents = draft.idDocuments as Parameters<typeof filesForSubject>[0];
+  const subjects = inviteIdentitySubjects(draft.client, draft);
   return {
     checkId: draft.id,
     noRegisterEntry: draft.noRegisterEntry,
-    owners: draft.beneficialOwners.map((owner) => {
-      const linkedRepresentative = representatives.find(
-        (representative) => representative.linkedBeneficialOwnerId === owner.id,
-      );
-      return {
-        id: owner.id,
-        fullName: owner.fullName,
-        birthDate: dateOnly(owner.birthDate),
-        birthPlace: owner.birthPlace ?? '',
-        nationality: owner.nationality ?? '',
-        ...splitResidence(owner.residence),
-        sharePercent: ownershipShareText(owner),
-        isPep: owner.isPep,
-        ...filesForSubject(
-          documents,
-          linkedRepresentative
-            ? { ownerId: owner.id, representativeId: linkedRepresentative.id }
-            : { ownerId: owner.id },
-        ),
-      };
-    }),
+    owners: draft.beneficialOwners.map((owner) => ({
+      id: owner.id,
+      fullName: owner.fullName,
+      birthDate: dateOnly(owner.birthDate),
+      birthPlace: owner.birthPlace ?? '',
+      nationality: owner.nationality ?? '',
+      ...splitResidence(owner.residence),
+      sharePercent: ownershipShareText(owner),
+      isPep: owner.isPep,
+      ...filesForSubject(
+        documents,
+        subjects.find((subject) => subject.ownerId === owner.id)!,
+      ),
+    })),
     representatives: representatives.map((representative) => ({
       id: representative.id,
       fullName: representative.fullName,
@@ -276,8 +244,8 @@ function loadedDraft(draft: GwgInviteDraftRevisionSource): LoadedInviteDraft {
     })),
     extraDocuments: documents.flatMap((entry) => {
       if (
-        entry.type === 'PERSONALAUSWEIS' ||
-        entry.type === 'REISEPASS' ||
+        entry.supersededAt ||
+        isPersonalIdentityType(entry.type) ||
         !entry.documentId ||
         !entry.document
       ) {

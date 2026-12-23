@@ -792,7 +792,7 @@ describe('n8n delivery reconciliation', () => {
         ],
       },
       select: { id: true, status: true },
-      take: 500,
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     });
     expect(queueAdds.map((queue) => queue.data)).toEqual([
       { deliveryId: 'd-pending' },
@@ -882,7 +882,7 @@ describe('n8n delivery reconciliation', () => {
         deliveries: { none: {} },
       },
       select: { id: true },
-      take: 500,
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     });
     expect(queueAdds).toEqual([
       expect.objectContaining({

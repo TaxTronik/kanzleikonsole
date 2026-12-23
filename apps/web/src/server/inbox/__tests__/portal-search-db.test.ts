@@ -13,6 +13,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '@taxtronik/db/prisma-adapter';
 import type { TxClient } from '@taxtronik/db';
+import { analysiere } from '@taxtronik/db/testing/admin-verbindung';
 import { createVerifiedLegalEntityGwgFixture } from '../../../../../../packages/db/src/__tests__/gwg-test-fixture';
 
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
@@ -119,7 +120,7 @@ const MAX_MS = 1_000;
     // als alle Threads des großen Mandanten.
     await threads(tenantId, klein, 60, '2027-01-01');
     await threads(foreignTenantId, fremd, 60, '2027-01-01');
-    await owner.$executeRawUnsafe('ANALYZE public.portal_inbox_thread');
+    await analysiere('public.portal_inbox_thread');
   }, 600_000);
 
   afterAll(async () => {

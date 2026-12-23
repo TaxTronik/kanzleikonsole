@@ -39,6 +39,7 @@ import {
   FULL_VERIFY_BUDGET_MS,
   FULL_VERIFY_INTERVAL_MS,
   acceptsPreviousTailRecovery,
+  auditBreakBody,
   checkpointedVerifyOptions,
   detectAnchorTailTruncation,
   detectTailTruncation,
@@ -54,6 +55,16 @@ import {
 function prevWith(lastAuditId: string | null) {
   return { lastAuditId } as unknown as Parameters<typeof detectTailTruncation>[0];
 }
+
+describe('auditBreakBody', () => {
+  it('nennt den ersten Bruch mit Audit-ID und Kanzleizeit', () => {
+    const bruch = { auditId: 42n, occurredAt: '2026-12-21T23:30:05.123Z' };
+    const ergebnis = { sealBreaks: [], anchorBreaks: [], policyBreaks: [] };
+    expect(auditBreakBody({ ...ergebnis, firstBreak: bruch } as never, null)).toBe(
+      'Erster Bruch bei Audit-ID 42 (22.12.2026, 00:30 Uhr)',
+    );
+  });
+});
 
 describe('detectTailTruncation', () => {
   it('schlaegt an, wenn die hoechste Audit-ID sinkt', () => {

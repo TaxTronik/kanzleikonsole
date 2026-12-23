@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { requireStaffPage } from '@/server/auth/staff-page';
 
 import { withTenantContext } from '@taxtronik/db';
+import { CLIENT_KIND_LABELS } from '@/lib/domain-labels';
 import { fmtDateShort } from '@/lib/fmt';
 import {
   findAnonymizedClientsWithResidues,
@@ -140,9 +141,10 @@ export default async function DsgvoRetentionPage() {
       <div className="mt-8 mb-3">
         <h2 className="text-lg font-semibold text-primary">PoA-Unterzeichner von Gesellschaften</h2>
         <p className="text-muted text-sm max-w-3xl">
-          Bei JURPERS und PERSGES bleibt der Mandant selbst erhalten. Personenbezogene Daten
-          natürlicher Vollmachts-Unterzeichner werden nach Ablauf derselben längsten
-          Aufbewahrungsfrist separat redigiert; der Vorgang wird revisionsfest protokolliert.
+          Bei juristischen Personen und Personengesellschaften bleibt der Mandant selbst erhalten.
+          Personenbezogene Daten natürlicher Vollmachts-Unterzeichner werden nach Ablauf derselben
+          längsten Aufbewahrungsfrist separat redigiert; der Vorgang wird revisionsfest
+          protokolliert.
         </p>
       </div>
       <div className="card overflow-hidden">
@@ -166,7 +168,7 @@ export default async function DsgvoRetentionPage() {
               {duePoaSigners.map((item) => (
                 <tr key={item.clientId} className="border-b last:border-0">
                   <td className="px-4 py-3">{item.clientName}</td>
-                  <td className="px-4 py-3">{item.clientKind}</td>
+                  <td className="px-4 py-3">{CLIENT_KIND_LABELS[item.clientKind]}</td>
                   <td className="px-4 py-3">{item.poas}</td>
                   <td className="px-4 py-3">{fmtDateShort(item.mandateEndedAt)}</td>
                   <td className="px-4 py-3">{fmtDateShort(item.anonymizationDeadline)}</td>

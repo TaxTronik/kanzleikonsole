@@ -42,10 +42,10 @@ export default async function EmployeePayrollPage() {
             <PayrollActionForm
               action={saveEmployeeAction}
               label="Auswahl speichern"
+              edits={{ revision: item.revision, saved: item.answers }}
               afterSuccess="keep"
             >
               <input type="hidden" name="id" value={item.id} />
-              <input type="hidden" name="revision" value={item.revision} />
               <PayrollFields fields={item.schema} answers={item.answers} />
               <p>
                 Steuer-ID wird auf Format geprüft, IBAN und Versicherungsnummer zusätzlich auf
@@ -56,7 +56,7 @@ export default async function EmployeePayrollPage() {
               <Fragment key={item.revision}>
                 <label className="block">
                   Aktion
-                  <select className="input" name="submit">
+                  <select className="input" name="submit" defaultValue="0">
                     <option value="0">Zwischenstand speichern</option>
                     <option value="1">Angaben an die Lohnbearbeitung abgeben</option>
                   </select>

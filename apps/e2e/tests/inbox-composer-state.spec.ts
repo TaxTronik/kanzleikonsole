@@ -46,7 +46,7 @@ createRoot(document.getElementById('root')).render(globalThis.__portal?<InboxCom
           builder.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({
             contents:
               path === 'next/navigation'
-                ? 'export const useRouter=()=>({refresh(){globalThis.__refreshes++;},push(){}});export const unstable_rethrow=()=>{};export const unstable_isUnrecognizedActionError=()=>false;'
+                ? 'export const useRouter=()=>({refresh(){globalThis.__refreshes++;},push(){}});export const unstable_rethrow=()=>{};export const unstable_isUnrecognizedActionError=()=>false;export const notFound=()=>{throw new Error("notFound")};'
                 : [
                     'assignInboxThreadAction',
                     'claimInboxThreadAction',

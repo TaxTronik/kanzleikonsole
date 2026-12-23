@@ -35,6 +35,7 @@ code_refs:
 test_refs:
   - apps/web/src/app/staff/(protected)/absences/calendar/__tests__/page.test.tsx
   - apps/web/src/app/staff/(protected)/absences/__tests__/abwesenheiten-db.test.tsx
+  - apps/web/src/app/staff/(protected)/__tests__/listen-umfang-db.test.tsx
 feature_refs:
   - FEATURES.md
 related_rules: []
@@ -92,6 +93,8 @@ beendet, war bis zum 21. Dezember abwesend.
 Die Staff-Seite ermittelt den Berliner Kalendertag einmal beim Laden. Daraus
 leitet sie Montag, Abfragezeitraum und Markierungsende offener Meldungen ab.
 Die Vertretungssicht und der Kanzleikalender verwenden bereits den Berliner Tag.
+Die Vertretungssicht zeigt je abwesender Person jede offene Anforderung, auf die Zugriff
+besteht; ab der neunten stehen sie aufklappbar darunter.
 
 Gezählt wird auf den gespeicherten UTC-Kalendertagen, nicht in Ortszeit. Was
 deaktivierten Personen noch zugewiesen ist, zeigt die Benutzerverwaltung

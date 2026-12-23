@@ -39,11 +39,13 @@ vi.mock('@/server/tcms/seite', () => ({
 import { DEMO, tcmsFixtures } from '@/__tests__/tcms-fixtures';
 import { renderServer } from '@/__tests__/render-helpers';
 import { erwarteIsoliert, markiert } from '@/__tests__/tcms-isolation';
-import { ENDPUNKTE } from '@taxtronik/tcms-contract';
+import { ENDPUNKTE, type KontextAntwort } from '@taxtronik/tcms-contract';
 import { formRevision } from '@/server/actions/form-revision';
 import { kontaktRollenStand } from '@/server/tcms/kontakt-rollen';
 import { UNBEKANNTE_PERSON, KEINE_PERSON } from '@/server/tcms/namen';
 import { TCMS_KEIN_RECHT } from '@/server/tcms/zustand';
+import { faelligeDurchfuehrungen } from '../durchfuehrungen/faellige';
+import { durchfuehrungenSeite, filterAus } from '../durchfuehrungen/liste';
 import TcmsCockpitPage from '../page';
 import TcmsKontaktePage from '../kontakte/page';
 import { OHNE_PORTALZUGANG } from '@/components/tcms/empfaenger';
@@ -105,6 +107,75 @@ describe('Cockpit', () => {
     expect(h.namen).toHaveBeenCalledOnce();
     const faellig = screen.getByRole('region', { name: 'Fällige Kontrollen' });
     expect(within(faellig).getAllByRole('row').length).toBeGreaterThan(1);
+  });
+
+  it('Fällige Kontrollen: gekürzte Karte führt zu den Durchführungen', async () => {
+    const ctx = tcmsFixtures.kontextTalwind();
+    const [vorlage] = ctx.durchfuehrungen;
+    ctx.durchfuehrungen = Array.from({ length: 10 }, (_, i) => ({
+      ...vorlage!,
+      id: `durchfuehrung-${i}`,
+      anzeige: 'UEBERFAELLIG' as const,
+    }));
+    h.lesenOptional.mockResolvedValue({ ok: true, daten: ctx, requestId: null });
+    await renderServer(TcmsCockpitPage({ params, searchParams: Promise.resolve({}) }));
+    const faellig = screen.getByRole('region', { name: 'Fällige Kontrollen' });
+    expect(within(faellig).getAllByRole('row')).toHaveLength(9);
+    const ziel = (name: RegExp) => within(faellig).getByRole('link', { name }).getAttribute('href');
+    expect(ziel(/^2 weitere$/)).toBe(`${BASIS}/durchfuehrungen?status=faellig`);
+    expect(ziel(/warten auf Gegenzeichnung/)).toBe(
+      `${BASIS}/durchfuehrungen?status=gegenzeichnung`,
+    );
+  });
+
+  // Vor der Korrektur führte „N weitere“ zu den offenen Durchführungen. Gerade die
+  // abgeschnittenen Zeilen warten aber auf die Gegenzeichnung und fehlten dort.
+  it('Fällige Kontrollen: das Ziel zeigt jede abgeschnittene Zeile und dieselbe Zahl', async () => {
+    const karte = async (ctx: KontextAntwort) => {
+      h.lesenOptional.mockResolvedValue({ ok: true, daten: ctx, requestId: null });
+      const { unmount } = await renderServer(
+        TcmsCockpitPage({ params, searchParams: Promise.resolve({}) }),
+      );
+      const bereich = within(screen.getByRole('region', { name: 'Fällige Kontrollen' }));
+      const verweis = (name: RegExp) => {
+        const link = bereich.getByRole('link', { name });
+        const query = Object.fromEntries(
+          new URL(link.getAttribute('href')!, 'http://x').searchParams,
+        );
+        return {
+          text: link.textContent,
+          seite: durchfuehrungenSeite(ctx, filterAus(query), undefined),
+        };
+      };
+      const ergebnis = {
+        weitere: bereich.queryByRole('link', { name: /weitere$/ }) ? verweis(/weitere$/) : null,
+        gegenzeichnung: verweis(/warte(t|n) auf Gegenzeichnung/),
+      };
+      unmount();
+      return ergebnis;
+    };
+
+    const ctx = tcmsFixtures.kontextTalwind();
+    const rest = faelligeDurchfuehrungen(ctx).slice(8);
+    expect(new Set(rest.map((d) => d.anzeige))).toEqual(new Set(['ZUR_GEGENZEICHNUNG']));
+    const { weitere } = await karte(ctx);
+    expect(weitere?.text).toBe(`${rest.length} weitere`);
+    // Dieselbe Auswahl in derselben Reihenfolge wie auf der Karte.
+    expect(weitere?.seite.rows.map((d) => d.id)).toEqual(
+      faelligeDurchfuehrungen(ctx).map((d) => d.id),
+    );
+
+    // Die Zählung des Dienstes gilt nur im Wirksamkeitszeitraum.
+    const eine = tcmsFixtures.kontextTalwind();
+    eine.durchfuehrungen = eine.durchfuehrungen
+      .filter((d) => d.anzeige === 'ZUR_GEGENZEICHNUNG')
+      .slice(0, 1);
+    for (const zeitraum of [null, { ...eine.zeitraum!, ohneGegenzeichnung: 0 }]) {
+      const { gegenzeichnung } = await karte({ ...eine, zeitraum });
+      expect(gegenzeichnung.text).toBe('1 Durchführung wartet auf Gegenzeichnung.');
+      expect(gegenzeichnung.seite.anzahl.gegenzeichnung).toBe(1);
+      expect(gegenzeichnung.seite.rows).toHaveLength(1);
+    }
   });
 
   it('gibt nur einen gültigen Stichtag an den Dienst weiter', async () => {

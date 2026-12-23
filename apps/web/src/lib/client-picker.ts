@@ -21,12 +21,16 @@ export const CLIENT_PICKER_QUERY_MAX_LENGTH = 100;
  *  - `notEnded`: kein Mandatsende gesetzt
  *  - `notAnonymized`: nicht anonymisiert
  *  - `activeWorkflow`: mindestens ein laufender Workflow
+ *  - `reviewedNotice`: mindestens ein geprüfter Bescheid
+ *  - `feedbackWorkflow`: mindestens ein Workflow, der nicht abgebrochen ist
  */
 export const CLIENT_PICKER_FILTERS = [
   'active',
   'notEnded',
   'notAnonymized',
   'activeWorkflow',
+  'reviewedNotice',
+  'feedbackWorkflow',
 ] as const;
 
 export type ClientPickerFilter = (typeof CLIENT_PICKER_FILTERS)[number];

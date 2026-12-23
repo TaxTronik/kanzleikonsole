@@ -536,7 +536,10 @@ const abgebrochen = () => Object.assign(new Error('Connection closed'), { code: 
     it('n8n: ohne Ausführung erledigt → zurückgesetzt → angestoßen öffnet den Handoff', async () => {
       const { id } = await f.schritt('N8N_TRIGGER', {}, { n8nEvent: 'test' });
       m.emit.mockResolvedValueOnce({ status: 'WRITE_FAILED' });
-      await anstossen(id);
+      await expect(anstossen(id)).resolves.toEqual({
+        ok: false,
+        error: 'Die Übergabe an n8n ist fehlgeschlagen. Der Schritt bleibt offen.',
+      });
       await f.owner.workflowN8nDispatch.update({
         where: { itemId: id },
         data: { settledStatus: 'SKIPPED', settledAt: new Date() },

@@ -144,7 +144,7 @@ export async function readN8nSetupStatus(ctx: TenantContext): Promise<N8nSetupSt
       },
     });
 
-    const [pending, delivered, failed, skipped, unrouted, recent, failedRows, unroutedRows] =
+    const [pending, delivered, failed, skipped, unroutedGroups, recent, failedRows, unroutedRows] =
       await Promise.all([
         tx.n8nDelivery.count({
           where: { tenantId: ctx.tenantId, status: { in: ['PENDING', 'PROCESSING'] } },
@@ -152,7 +152,11 @@ export async function readN8nSetupStatus(ctx: TenantContext): Promise<N8nSetupSt
         tx.n8nDelivery.count({ where: { tenantId: ctx.tenantId, status: 'DELIVERED' } }),
         tx.n8nDelivery.count({ where: { tenantId: ctx.tenantId, status: 'FAILED' } }),
         tx.n8nDelivery.count({ where: { tenantId: ctx.tenantId, status: 'SKIPPED' } }),
-        tx.n8nOutbox.count({ where: { tenantId: ctx.tenantId, status: 'UNROUTED' } }),
+        tx.n8nOutbox.groupBy({
+          by: ['event'],
+          where: { tenantId: ctx.tenantId, status: 'UNROUTED' },
+          _count: { _all: true },
+        }),
         tx.n8nDelivery.findMany({
           where: { tenantId: ctx.tenantId },
           orderBy: { createdAt: 'desc' },
@@ -167,16 +171,16 @@ export async function readN8nSetupStatus(ctx: TenantContext): Promise<N8nSetupSt
         }),
         tx.n8nOutbox.findMany({
           where: { tenantId: ctx.tenantId, status: 'UNROUTED' },
-          orderBy: { createdAt: 'desc' },
-          take: 500,
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          take: 20,
           select: { id: true, event: true, occurredAt: true, lastError: true },
         }),
       ]);
 
-    const unroutedMap = new Map<string, number>();
-    for (const row of unroutedRows) {
-      unroutedMap.set(row.event, (unroutedMap.get(row.event) ?? 0) + 1);
-    }
+    const unroutedEvents = unroutedGroups
+      .map(({ event, _count }) => ({ event, count: _count._all }))
+      .sort((a, b) => b.count - a.count || a.event.localeCompare(b.event));
+    const unrouted = unroutedEvents.reduce((sum, { count }) => sum + count, 0);
 
     const endpoints: N8nEndpointView[] =
       connection?.endpoints.map((endpoint) => ({
@@ -206,10 +210,8 @@ export async function readN8nSetupStatus(ctx: TenantContext): Promise<N8nSetupSt
       activeEndpointCount: endpoints.filter((endpoint) => endpoint.enabled).length,
       subscriptionCount: endpoints.reduce((sum, endpoint) => sum + endpoint.events.length, 0),
       deliveryCounts: { pending, delivered, failed, skipped, unrouted },
-      unroutedEvents: [...unroutedMap.entries()]
-        .map(([event, count]) => ({ event, count }))
-        .sort((a, b) => b.count - a.count || a.event.localeCompare(b.event)),
-      recentUnroutedEvents: unroutedRows.slice(0, 20).map((item) => ({
+      unroutedEvents,
+      recentUnroutedEvents: unroutedRows.map((item) => ({
         id: item.id,
         event: item.event,
         occurredAt: item.occurredAt.toISOString(),

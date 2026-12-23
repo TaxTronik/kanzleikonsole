@@ -46,6 +46,7 @@ code_refs:
   - apps/web/src/app/staff/(protected)/phone-notes/actions.ts
   - apps/web/src/app/staff/(protected)/phone-notes/page.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/phone-notes-list.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/cockpit-blocks.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/_data.ts
   - apps/web/src/server/risk/delegate.ts
   - apps/web/src/server/risk/markings.ts
@@ -87,6 +88,8 @@ test_refs:
   - apps/worker/src/jobs/__tests__/reminder-done-notify.test.ts
   - apps/web/src/app/api/staff/documents/commit/__tests__/route-toctou.test.ts
   - apps/web/src/app/api/staff/clients/[id]/reminders/__tests__/route.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/__tests__/cockpit-umfang-db.test.tsx
+  - apps/web/src/app/staff/(protected)/__tests__/listen-umfang-db.test.tsx
   - apps/web/src/app/staff/(protected)/reminders/__tests__/overview-page.test.tsx
   - apps/e2e/tests/22-reminder-tickets.spec.ts
   - apps/e2e/tests/23-reminder-ticket-flow.spec.ts
@@ -209,9 +212,12 @@ Mandant; sie sind darin nicht enthalten. Eine Markierung bleibt bewertbar, wenn 
 verantwortliche Person deaktiviert ist. Neu zuweisen lässt sie sich nur aktiven
 Personen mit Zugriff auf den Mandanten.
 
-Mandantenakte und Telefonzettel-Seite zeigen Offenes zuerst, danach das zuletzt
-Erledigte; die Mengengrenze trifft so zuerst die ältesten erledigten Einträge. Seite
-und Dashboard stellen ungelesene Telefonzettel vor gelesene.
+Die Mandantenakte zeigt alle offenen Wiedervorlagen und Telefonzettel, dazu die 50
+zuletzt erledigten Wiedervorlagen und die 20 zuletzt erledigten Telefonzettel; gibt es
+mehr, sagt sie das und verlinkt die Gesamtübersicht. Die Telefonzettel-Seite blättert
+durch den ganzen Bestand, Offenes zuerst. Aus der Akte und vom Ticket aus zeigt sie nur
+die Zettel dieses Mandanten; ohne Zugriff auf ihn gibt es keine Seite. Seite und Dashboard stellen ungelesene
+Telefonzettel vor gelesene. Die Ticketseite nennt sämtliche Folgetickets.
 
 Bei Anlage, Kopie und Übernahme einer Telefonnotiz prüft der Server die
 Fälligkeit als echten Kalendertag. Die frühere Musterprüfung ließ etwa

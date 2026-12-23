@@ -11,7 +11,7 @@ import { fmtDateShort, fmtDateTimeShort } from '@/lib/fmt';
 import { RssReaderManage } from '../rss-reader-manage';
 import { TaxNewsToggle } from '../tax-news-toggle';
 import { BookmarkButton } from '../bookmark-button';
-import type { RenderCtx } from './_shared';
+import { WIDGET_ROWS, type RenderCtx } from './_shared';
 
 function feedBadgeClass(color: string | null): string {
   switch (color) {
@@ -81,7 +81,7 @@ export async function TaxNews({ tx, staffId }: RenderCtx): Promise<ReactNode> {
       : await tx.taxNewsItem.findMany({
           where: { source: { in: activeUrls } },
           orderBy: [{ publishedAt: 'desc' }, { fetchedAt: 'desc' }],
-          take: 20,
+          take: WIDGET_ROWS,
         });
   const bookmarkedIds = new Set<string>(bookmarks.map((b: { resourceId: string }) => b.resourceId));
 
@@ -196,6 +196,11 @@ export async function TaxNews({ tx, staffId }: RenderCtx): Promise<ReactNode> {
             },
           )}
         </ul>
+      )}
+      {items.length === WIDGET_ROWS && (
+        <p className="px-5 py-2 border-t border-default text-xs text-muted shrink-0">
+          Angezeigt sind die {WIDGET_ROWS} neuesten Einträge.
+        </p>
       )}
     </div>
   );

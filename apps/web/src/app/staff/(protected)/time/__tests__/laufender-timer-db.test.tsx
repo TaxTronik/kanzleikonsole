@@ -271,7 +271,7 @@ const GESPERRT = 'Kein Zugriff auf diesen Mandanten.';
       const [zeile] = await owner.$queryRaw<Array<{ wartet: boolean }>>`
         SELECT EXISTS(
           SELECT 1 FROM pg_stat_activity
-           WHERE datname = current_database() AND wait_event_type = 'Lock'
+           WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0
         ) AS wartet`;
       if (zeile?.wartet) break;
       await new Promise((resolve) => setTimeout(resolve, 5));

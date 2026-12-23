@@ -37,7 +37,16 @@ const validatesKnowledgeStaffActionGuard = (source: string): boolean =>
     source,
   ) && /staffActionGuard\s*\(\s*\{\s*module:\s*['"]knowledge['"]\s*\}\s*\)/.test(source);
 
+/** Genau die Weitergabe von `/api/live`, sonst nichts. */
+const LIVENESS_ONLY: AlternativeAuth = {
+  reason: 'reine Prozess-Liveness ohne Daten; lib/reachable-refresh.ts fragt sie vor dem Nachladen',
+  validate: (source) =>
+    source.replace(/^\/\/.*$/gmu, '').trim() === "export { GET } from '@/app/api/live/route';",
+};
+
 const ALTERNATIVE_AUTH: Record<string, AlternativeAuth> = {
+  'api/staff/live/route.ts': LIVENESS_ONLY,
+  'api/portal/live/route.ts': LIVENESS_ONLY,
   'api/staff/mandate-expansion/export/route.ts': {
     reason:
       'staffActionGuard erzwingt Staff-Session, konkretes Struktur-/Offboardingmodul und ADMIN/PARTNER bei Herausgabepaketen; Exportdienst prüft zusätzlich Mandant und Versionen',

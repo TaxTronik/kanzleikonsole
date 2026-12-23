@@ -110,6 +110,8 @@ code_refs:
   - apps/web/src/server/fibu/taxone/rueckfragen.ts
   - packages/db/prisma/migrations/20261218120000_instanzname_mail_vorlagen/migration.sql
   - packages/mail/src/request-opened.ts
+  - apps/web/src/server/backup/restore-outgoing.ts
+  - apps/web/src/server/backup/restore.ts
 test_refs:
   - packages/mail/src/__tests__/outbox.test.ts
   - packages/mail/src/__tests__/outbox-relevance.test.ts
@@ -154,6 +156,8 @@ test_refs:
   - apps/web/src/app/staff/(protected)/interactions/__tests__/bescheid-rueckfrage-db.test.ts
   - apps/web/src/server/fibu/taxone/__tests__/benachrichtigung.test.ts
   - packages/mail/src/__tests__/dispatch-instanzname.test.ts
+  - apps/web/src/server/backup/__tests__/restore-outgoing-db.test.ts
+  - apps/web/src/server/backup/__tests__/restore-integrity.test.ts
 feature_refs:
   - docs/anwenderdoku/administration.md
   - docs/anwenderdoku/kalender-fristen-bescheide.md
@@ -226,6 +230,7 @@ n8n-Ereignisse ohne Mail und den Posteingang.
 | der Versanddienst nimmt alle Empfänger an                                                                                                                    | `PROVIDER_ACCEPTED`, Inhalt entfernt                                                                                                                              | nur technische Annahme                                                                         |
 | eindeutig gescheitert (Ablehnung, Auftrag nicht vorbereitbar, SMTP-Konfiguration, keine Verbindung zum Mailserver)                                           | erneuter Versuch mit wachsendem Abstand, nach sechs Versuchen `FAILED` und Kanzlei-Hinweis                                                                        | kein Doppelversand möglich                                                                     |
 | Ausgang unklar oder begonnener Versuch nach 30 Minuten nicht abgeschlossen                                                                                   | `UNKNOWN` und Kanzlei-Hinweis, kein automatischer Neuversand                                                                                                      | Doppelversandrisiko                                                                            |
+| Auftrag wartete zum Zeitpunkt einer wiederhergestellten Sicherung                                                                                            | `UNKNOWN` und Kanzlei-Hinweis, kein automatischer Neuversand                                                                                                      | nach der Sicherung ging die Mail womöglich hinaus                                              |
 | nur ein Teil der Kontakte angenommen                                                                                                                         | `PARTIAL_FAILURE` und Kanzlei-Hinweis, kein automatischer Neuversand                                                                                              | Doppelversandrisiko                                                                            |
 | Vorgang des Auftrags besteht nicht mehr, ein Kanzlei-Hinweis ist fällig                                                                                      | Endstatus setzen und den Hinweis am Mandanten anlegen                                                                                                             | ein fehlender Vorgang hält die Zustellung nicht auf                                            |
 | Kontaktmail ohne aktiven, per Portal-Login bestätigten Kontakt mit Benachrichtigungen                                                                        | `NO_RECIPIENT` ohne Kanzlei-Hinweis, am Vorgang sichtbar                                                                                                          | bisheriges Empfängerverhalten                                                                  |
@@ -274,6 +279,13 @@ Für „Erneut senden“ bleibt der Inhalt eines `FAILED`- oder `UNKNOWN`-Auftra
 30 Tage nach der Eskalation erhalten, bei anonymisiertem Mandanten nicht.
 Danach ist kein Neuversand mehr möglich. Die 30 Tage sind eine offene
 Betriebsentscheidung, keine Rechtsfrist.
+
+Nach einer Wiederherstellung aus einer Sicherung ist jeder Auftrag, der damals
+wartete, im Ausgang unklar. Der Restore stellt ihn auf `UNKNOWN`, bevor der Worker
+wieder läuft; der Inhalt bleibt für „Erneut senden“ erhalten, bei Mitteilungen
+des Tax-CMS nicht. Einen begonnenen Versuch (`SENDING`) meldet der Worker wie sonst.
+Vorgänge, die erst nach der Sicherung entstanden, kennt der Bestand nicht mehr.
+(Nachtrag 22. Dezember 2026, ungeprüfter Entwurf.)
 
 Bei Terminen ohne Terminanfrage gehen Änderungs- und Absagemails an jeden
 aktiven Kontakt mit Benachrichtigungen; anders als bei Kontaktmails wird kein
@@ -388,7 +400,8 @@ unerwartet, bearbeitet der Lauf die übrigen trotzdem und endet danach als
 Fehler; ein nicht beanspruchter Auftrag bleibt fällig, ein begonnener bleibt
 `SENDING` bis zur Eskalation und wird nicht erneut versendet. Im selben Lauf
 rückt ein gescheiterter Auftrag nicht wieder nach vorn, damit viele gescheiterte
-die fälligen dahinter nicht verdrängen. Mit dem Endstatus
+die fälligen dahinter nicht verdrängen; dasselbe gilt für hängende
+Versandversuche, deren Eskalation scheitert. Mit dem Endstatus
 werden Empfänger, Variablen, Anhangsverweise und geheime Variablen entfernt,
 außer bei `FAILED` und `UNKNOWN` innerhalb des Neuversandfensters. Status,
 Zähler, Zeitpunkte und Vorgangsverweis bleiben als Metadaten erhalten.
@@ -430,7 +443,10 @@ den Mailserver, die ein späterer Lauf aus dem Endstatus des Auftrags übernimmt
 CHECKs für Status, Grund, Abschluss und „Mail nur an Kontakte“) – bzw. die
 Unzustellbarkeit (404 und 409 gelten als erledigt). Den Grund eines verworfenen
 Auftrags liest er aus dessen Vermerk mit denselben festen Texten, die die
-Aktualitätsprüfung setzt (`TCMS_VERWORFEN_TEXTE`, `tcmsVerwerfGrund`). Der
+Aktualitätsprüfung setzt (`TCMS_VERWORFEN_TEXTE`, `tcmsVerwerfGrund`). Die
+Nachführung ohne Abruf bearbeitet je Lauf 50 offene Zeilen, am längsten nicht
+geprüfte zuerst, damit wartende und dauerhaft nicht meldbare Zeilen die übrigen
+nicht verdrängen. Der
 Code liegt nur Secret-Box-verschlüsselt im Auftrag; jeder Endstatus entfernt
 ihn (Datenbank-CHECK). Texte und Betreff des Tax-CMS werden nicht übernommen;
 es gelten die System-Vorlagen „Tax-CMS: …“ (für bestehende Kanzleien
@@ -579,7 +595,8 @@ Antwort.
 `mail-outbox-isolation-db.test.ts` belegt gegen PostgreSQL, dass ein Auftrag
 ohne bestehenden Vorgang seinen Endstatus samt Hinweis am Mandanten erhält und
 weder er noch ein gescheiterter Auftrag die folgenden aufhält oder doppelt
-versenden lässt.
+versenden lässt, auch wenn ein ganzer Stapel hängender Versuche nicht eskaliert
+werden kann.
 
 Die Vertragstests belegen, dass ein Auftrag exakt die bisherigen
 Versandoptionen ergibt und geheime Variablen nur verschlüsselt speichert. Die
@@ -606,7 +623,7 @@ gescheiterter Meldung trotz geänderter Kontaktdaten, 409 als erledigt mit
 inhaltsfreiem Log und keine erneute Meldung, „zugestellt“ erst nach
 `PROVIDER_ACCEPTED` (nie bei wartendem Auftrag), jeden anderen Endstatus und
 den fehlenden Auftrag als „unzustellbar“ mit festem Grund, die Nachführung ohne
-erneuten Abruf (kk-tcms-s11); `tcms-zustellung-e2e-db.test.ts` dasselbe Ende zu
+erneuten Abruf (kk-tcms-s11), auch hinter mehr als 50 nicht meldbaren Zeilen; `tcms-zustellung-e2e-db.test.ts` dasselbe Ende zu
 Ende mit echter Mail-Outbox und lokaler SMTP-Senke (Annahme, Ablehnung bis
 `FAILED`, Verwerfen vor dem Versand), `tcms-db-regeln.test.ts` die CHECKs der
 Zustandsmaschine einzeln,
@@ -620,7 +637,9 @@ Providerfehler mit Code und Empfängeradresse in keiner Tabelle und keinem Log
 landet und das Log nur Klasse, Code und Antwortcode nennt, sowie, dass eine
 Antwort mit mehr Mitteilungen als angefragt nichts einplant; `mail-fehler.test.ts`
 die Felder und den Vermerk, `execute-step.test.ts` den Vermerk in Fehlerspalte
-und Log des Workflow-Versands. Die Restore-Abnahme (`restore-security.ts`,
+und Log des Workflow-Versands. `restore-outgoing-db.test.ts` belegt den angehaltenen
+Versand nach einem Restore samt Hinweis, Wiederholung und „Erneut senden“,
+`restore-altstand.sh` denselben Ablauf mit einem echten Dump. Die Restore-Abnahme (`restore-security.ts`,
 CI-Selbsttest) weist einen wiederhergestellten Stand ab, in dem die App-Rolle
 ein Recht auf `tcms_systemakteur` oder `tcms_nachricht_zustellung` hat. Eine
 Zustellung beim Mandanten

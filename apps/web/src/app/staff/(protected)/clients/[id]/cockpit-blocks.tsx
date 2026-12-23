@@ -23,6 +23,7 @@ import { HandoversBlock } from './handovers/handovers-block';
 import { PhoneNotesList } from './phone-notes-list';
 import { QuickPhoneNote } from './quick-phone-note';
 import {
+  CLIENT_DONE_PHONE_NOTES_CAP,
   CLIENT_REQUESTS_CAP,
   type BindersBlockData,
   type HandoversBlockData,
@@ -171,6 +172,39 @@ export async function UpcomingCockpitBlock({
             <UpcomingRowItem key={`${r.kind}-${r.id}`} row={r} now={now} />
           ))}
         </ul>
+      )}
+      <MoreUpcomingLinks
+        taxHref={
+          showTax && data.moreTaxDeadlines
+            ? `/staff/tax-deadlines?view=list&q=${encodeURIComponent(client.name)}`
+            : null
+        }
+        calendarHref={showAppts && data.moreAppointments ? '/staff/calendar' : null}
+      />
+    </div>
+  );
+}
+
+/** Verweise auf die vollständigen Listen, wenn der Block nur die nächsten Termine zeigt. */
+function MoreUpcomingLinks({
+  taxHref,
+  calendarHref,
+}: {
+  taxHref: string | null;
+  calendarHref: string | null;
+}) {
+  if (!taxHref && !calendarHref) return null;
+  return (
+    <div className="card-footer flex-wrap justify-start gap-4">
+      {taxHref && (
+        <Link href={taxHref} className="text-brand-700 hover:underline">
+          Weitere Steuertermine
+        </Link>
+      )}
+      {calendarHref && (
+        <Link href={calendarHref} className="text-brand-700 hover:underline">
+          Weitere Termine
+        </Link>
       )}
     </div>
   );
@@ -447,6 +481,18 @@ export async function PhoneNotesCockpitBlock({
           })),
         }))}
       />
+      <div className="card-footer">
+        <span>
+          {phoneNotes.filter((note) => note.doneAt).length === CLIENT_DONE_PHONE_NOTES_CAP &&
+            `Die ${CLIENT_DONE_PHONE_NOTES_CAP} zuletzt erledigten sind aufgeführt.`}
+        </span>
+        <Link
+          href={`/staff/phone-notes?clientId=${clientId}`}
+          className="text-brand-700 hover:underline"
+        >
+          Alle Telefonzettel
+        </Link>
+      </div>
     </div>
   );
 }

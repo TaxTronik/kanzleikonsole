@@ -250,8 +250,8 @@ function submissionTx(findDocument: DocumentLookup = imageSource) {
     clientConsent: { create: vi.fn().mockResolvedValue({ id: 'consent-1' }) },
     gwgBeneficialOwner: {
       findMany: vi.fn().mockResolvedValue([
-        { id: OWNER_ONE, notes: 'Kanzleivermerk Owner 1' },
-        { id: OWNER_TWO, notes: 'Kanzleivermerk Owner 2' },
+        { id: OWNER_ONE, fullName: 'Erika Eins', notes: 'Kanzleivermerk Owner 1' },
+        { id: OWNER_TWO, fullName: 'Peter Zwei', notes: 'Kanzleivermerk Owner 2' },
       ]),
       deleteMany: vi.fn().mockResolvedValue({ count: 2 }),
       createMany: vi.fn().mockResolvedValue({ count: 2 }),

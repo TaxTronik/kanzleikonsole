@@ -93,7 +93,7 @@ Audit-Ereignis gespeichert. **Nachweis prüfen** validiert diesen gespeicherten
 Nachweis gegen den damals gebundenen Rahmen; es findet keine neue Ziehung statt.
 Die Liste der Ziehungen liest eine eigene, unveränderliche Tabelle, die beim
 Speichern des Audit-Ereignisses automatisch mitgeschrieben wird; geprüft wird
-weiterhin gegen das Audit-Ereignis.
+weiterhin gegen das Audit-Ereignis. Sie zeigt zehn Ziehungen je Seite.
 
 Der Nachweis belegt nicht:
 

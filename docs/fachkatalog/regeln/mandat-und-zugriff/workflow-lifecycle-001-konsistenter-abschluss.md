@@ -34,6 +34,7 @@ code_refs:
   - packages/db/prisma/migrations/20260906170251_workflow_lifecycle/migration.sql
   - apps/web/src/server/workflows/execute-step.ts
   - apps/web/src/server/workflows/n8n-dispatch.ts
+  - apps/web/src/server/backup/restore-outgoing.ts
   - packages/n8n-shared/src/outbox-enqueue.ts
   - packages/n8n-shared/src/deliveries.ts
   - apps/web/src/server/workflows/auto-resume.ts
@@ -63,6 +64,7 @@ test_refs:
   - apps/web/src/server/workflows/__tests__/auto-resume.test.ts
   - apps/web/src/server/workflows/__tests__/schritt-ausfuehrung-db.test.ts
   - apps/web/src/server/workflows/__tests__/n8n-schritt-db.test.ts
+  - apps/web/src/server/backup/__tests__/restore-outgoing-db.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/workflows/__tests__/schritt-abschluss-db.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/workflows/__tests__/item-row.test.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/workflows/__tests__/add-step-form.test.tsx
@@ -113,6 +115,7 @@ Aktueller Workflowstatus, sämtliche zugehörigen Schritte und deren Erledigungs
 - Jedes Abhaken und jedes Zurücksetzen wird auditiert. Ein Aufruf, der den bestehenden Stand nur wiederholt, schreibt nichts.
 - Ein im Schritt hinterlegtes n8n-Event geht je Schritt höchstens einmal hinaus: bei Aufgabe und Dokument mit dem Abhaken, bei allen anderen Schrittarten mit dem Anstoßen. Für den n8n-Schritt ist die Übergabe die Ausführung; für die anderen Schrittarten hängt der Abschluss nicht davon ab. „Ohne Ausführung erledigen“ sendet nichts.
 - Fand das n8n-Event keine zustellbare Route, gilt es nicht als versandt. Ein ausdrücklich erneutes Anstoßen oder Abhaken plant es mit den dann gültigen Routen neu; Abschluss und Protokoll nennen dann die Person, die erneut anstößt. Hat eine Zustellung schon einen Versuch hinter sich, kann n8n sie erhalten haben; sie wird auf diesem Weg nicht erneut geplant.
+- Nach einer Wiederherstellung aus einer Sicherung geht ein n8n-Event, das damals noch wartete, nicht von selbst hinaus. Es gilt als nicht zugeordnet; ein ausdrücklich erneutes Anstoßen plant es genau einmal (Nachtrag 22. Dezember 2026, ungeprüfter Entwurf).
 - Fehlt die im Schritt gewählte Vorlage oder ist sie deaktiviert, scheitert das Anstoßen vor jeder Wirkung mit einem Hinweis; Inline-Felder ersetzen sie nicht. Ohne Betreff oder Text geht keine E-Mail hinaus, ohne Titel entsteht keine Anforderung. Eine Vorlage, die Workflow-Vorlagen oder offene Schritte verwenden, lässt sich nur deaktivieren.
 - Anforderungs- und Formularschritte benachrichtigen den Mandanten mit demselben Versandauftrag wie manuell angelegte Anforderungen (MAIL-OUTBOX-001).
 - Bei einem E-Mail-Schritt mit unklarem Versandausgang wird die betroffene Adresse nicht automatisch erneut angeschrieben. Ein erneuter Versand verlangt eine ausdrückliche Entscheidung und wird auditiert. Eindeutig abgelehnte Adressen lassen sich ohne Rückfrage erneut anstoßen.

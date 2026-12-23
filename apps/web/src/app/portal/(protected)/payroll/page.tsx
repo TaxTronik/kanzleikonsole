@@ -73,10 +73,10 @@ async function EmployerPayrollPage({
                   <PayrollActionForm
                     action={saveEmployerAction}
                     label="Auswahl speichern"
+                    edits={{ revision: item.revision, saved: item.employerAnswers }}
                     afterSuccess="keep"
                   >
                     <input type="hidden" name="id" value={item.id} />
-                    <input type="hidden" name="revision" value={item.revision} />
                     <PayrollFields
                       fields={fields}
                       answers={item.employerAnswers as Record<string, string>}
@@ -85,7 +85,7 @@ async function EmployerPayrollPage({
                     <Fragment key={item.revision}>
                       <label className="block">
                         Aktion
-                        <select className="input" name="submit">
+                        <select className="input" name="submit" defaultValue="0">
                           <option value="0">Zwischenstand speichern</option>
                           <option value="1">Beschäftigung und Vergütung bestätigen</option>
                         </select>

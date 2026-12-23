@@ -278,16 +278,27 @@ async function changeStatusAndNotify(
 
 type TenantScope = { tenantId?: string };
 
+/** Im selben Lauf schon gescheiterte Aufträge stehen den übrigen nicht erneut im Weg. */
+function withoutFailed(failedIds: ReadonlySet<string>): Prisma.MailOutboxWhereInput {
+  return failedIds.size > 0 ? { id: { notIn: [...failedIds] } } : {};
+}
+
 async function escalateStrandedSending(
   deps: MailOutboxDeliveryDeps,
   run: TenantRun,
   now: Date,
   batchSize: number,
   scope: TenantScope,
+  failedIds: Set<string>,
 ): Promise<number> {
   const cutoff = new Date(now.getTime() - MAIL_OUTBOX_IN_FLIGHT_TIMEOUT_MS);
   const stranded = await deps.db.mailOutbox.findMany({
-    where: { ...scope, status: 'SENDING', lastAttemptAt: { lte: cutoff } },
+    where: {
+      ...scope,
+      status: 'SENDING',
+      lastAttemptAt: { lte: cutoff },
+      ...withoutFailed(failedIds),
+    },
     orderBy: [{ lastAttemptAt: 'asc' }, { id: 'asc' }],
     take: batchSize,
     select: {
@@ -326,7 +337,8 @@ async function escalateStrandedSending(
         }),
       'hängender Versandversuch nicht eskaliert',
     );
-    if (step.ok && step.value) escalated += 1;
+    if (!step.ok) failedIds.add(row.id);
+    else if (step.value) escalated += 1;
   }
   return escalated;
 }
@@ -669,14 +681,15 @@ async function deliver(
 /**
  * Ein Lauf: hängende Claims eskalieren, dann höchstens `batchSize` fällige
  * Aufträge zustellen oder als nicht mehr gewollt verwerfen (älteste zuerst).
- * Liefert die Zahl der bearbeiteten (`processed`) und verworfenen (`skipped`)
- * Aufträge, damit der Job bei vollem Batch weiterlaufen kann. Ohne `tenantId`
- * mandantenübergreifend (Regelbetrieb), sonst nur dieser Tenant.
+ * Liefert die Zahl der bearbeiteten (`processed`), verworfenen (`skipped`) und
+ * eskalierten (`escalated`) Aufträge, damit der Job bei vollem Batch weiterlaufen
+ * kann. Ohne `tenantId` mandantenübergreifend (Regelbetrieb), sonst nur dieser
+ * Tenant.
  *
  * Ein Fehler an einem Auftrag hält die übrigen nicht auf. Er landet in `run`,
  * das der Job am Ende als Fehler meldet; ohne `run` wirft der Lauf selbst.
  * `failedIds` sammelt diese Aufträge über die Batches eines Laufs: Sie bleiben
- * fällig und stünden sonst in jedem weiteren Batch wieder vorn.
+ * fällig (oder hängend) und stünden sonst in jedem weiteren Batch wieder vorn.
  */
 export async function processMailOutbox(
   deps: MailOutboxDeliveryDeps,
@@ -698,7 +711,7 @@ export async function processMailOutbox(
     providerAccepted: 0,
     retryPending: 0,
     noRecipient: 0,
-    escalated: await escalateStrandedSending(deps, run, now, batchSize, scope),
+    escalated: await escalateStrandedSending(deps, run, now, batchSize, scope, failedIds),
     skipped: 0,
     resendContentCleared: 0,
   };
@@ -714,7 +727,7 @@ export async function processMailOutbox(
       ...scope,
       status: { in: ['QUEUED', 'RETRY_PENDING'] },
       nextAttemptAt: { lte: now },
-      ...(failedIds.size > 0 ? { id: { notIn: [...failedIds] } } : {}),
+      ...withoutFailed(failedIds),
     },
     orderBy: [{ nextAttemptAt: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
     take: batchSize,

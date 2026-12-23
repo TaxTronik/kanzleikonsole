@@ -62,7 +62,9 @@ export function gwgScreeningContext(check: Source) {
       role: check.client.kind === 'NATPERS' ? 'Natürlicher Mandant' : 'Mandant / Gesellschaft',
       needsPep: check.client.kind === 'NATPERS',
     },
-    ...check.representatives.map((r) => ({
+    // Nach einem Wechsel der Mandantenart stehen im offenen Entwurf noch die Vertretungen des
+    // früheren Rechtsträgers; eine natürliche Person hat keine (GWG-REPRESENTATIVE-AUTHORITY-001).
+    ...(check.client.kind === 'NATPERS' ? [] : check.representatives).map((r) => ({
       key: `representative:${r.id}`,
       name: r.fullName,
       role: 'Gesetzliche Vertretung',
@@ -89,7 +91,7 @@ export async function latestScreeningContextTx(tx: TxClient, tenantId: string, c
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     include: SCREENING_GWG_INCLUDE,
   });
-  return check ? gwgScreeningContext(check) : null;
+  return check && !check.destroyedAt ? gwgScreeningContext(check) : null;
 }
 export async function bindScreeningSubjectTx(
   tx: TxClient,

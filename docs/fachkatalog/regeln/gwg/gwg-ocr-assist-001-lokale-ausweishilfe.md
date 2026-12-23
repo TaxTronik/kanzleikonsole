@@ -63,12 +63,17 @@ code_refs:
   - packages/db/prisma/schema.prisma
   - apps/web/src/server/gwg-onboarding/owner-submission.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/gwg-page-persons.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/person-general-form.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/natural-client-general.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/identity-subjects-context.tsx
 test_refs:
   - apps/web/src/app/gwg-onboarding/__tests__/identity-manual-entry.test.tsx
   - apps/e2e/tests/16-identity-local.spec.ts
   - apps/web/src/server/gwg-onboarding/__tests__/owner-submission.test.ts
   - apps/web/src/app/gwg-onboarding/__tests__/bound-draft-submit.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/page-render.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/add-id-doc-form.test.tsx
+  - apps/web/src/server/gwg/__tests__/services-db.test.ts
   - apps/web/src/app/gwg-onboarding/__tests__/identity-source.test.ts
   - apps/web/src/app/api/staff/gwg/identity-source/__tests__/route.test.ts
   - apps/web/src/server/gwg/__tests__/identity-source.test.ts
@@ -201,6 +206,11 @@ gespeichert. Höchstens zwei Originale gehören zu einem Satz; ein PDF-Original
 wird trotz zweier Seitenverweise nur einmal zugeordnet. Originalzugriff,
 Scanprüfung, Mandanten- und Tokenbindung werden serverseitig kontrolliert.
 
+In der Kanzlei gehen übernommene Personenangaben als Vorschlag an die gewählte Person
+und bleiben bei ihr, wenn sie eine Rolle erhält oder verliert. Bei einer natürlichen
+Person als Mandant dienen sie nur dem Abgleich mit der Selbstauskunft. Eine
+Prüfbestätigung entfällt nur, wenn sich gespeicherte Angaben tatsächlich ändern.
+
 ## Bekannte Abweichungen und Grenzen
 
 Es wird keine Erkennungsquote zugesagt. OCR ist nicht für die rechtliche
@@ -219,6 +229,7 @@ Nutzung sind Kanzleiablauf und Aufbewahrung fachlich zu beurteilen.
 
 `identity-manual-entry.test.tsx` hakt im echten Wizard einen ausgelesenen Namen an,
 tippt ihn gleichlautend ein und übernimmt danach die übrige Auswahl.
+`add-id-doc-form.test.tsx` übernimmt Angaben und wechselt danach die Rolle der Person.
 
 Tests prüfen Kalenderdaten, fehlende und widersprüchliche Werte, begrenzte
 Seitenverweise, eindeutige Zuordnung, eine PDF mit zwei Ansichten und die

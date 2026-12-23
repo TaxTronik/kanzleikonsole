@@ -225,6 +225,36 @@ describe('Geschäftsprofil', () => {
     );
   });
 
+  // Das Profil liegt im Zustand des Formulars und folgt keinem Neuaufbau. Mit dem neuen
+  // Stand gesendet, ersetzte es den Profilstand einer anderen Person ohne Konflikt.
+  it('„Profil ändern“ behält beim Neuaufbau den Stand, auf dem die Eingaben beruhen', async () => {
+    const { profil } = daten();
+    const seite = await rendern({ aendern: '1' });
+    const formular = () =>
+      screen.getByRole('region', { name: 'Profil ändern' }).querySelector('form')!;
+    const vorher = Object.fromEntries(new FormData(formular()));
+
+    const offen = profil.staende.find((s) => s.gueltigBis === null)!;
+    offen.gueltigBis = '2026-10-15';
+    profil.staende.push({
+      ...offen,
+      id: 'cmneuerstandderanderenperson',
+      gueltigAb: '2026-10-15',
+      gueltigBis: null,
+      antworten: { ...offen.antworten, rechtsform: 'AG' } as never,
+    });
+    seite.rerender(
+      await TcmsProfilPage({
+        params: Promise.resolve({ id: DEMO.talwind }),
+        searchParams: Promise.resolve({ aendern: '1' }),
+      }),
+    );
+    expect(screen.getByRole('region', { name: 'Profil ändern' }).textContent).toContain(
+      'Das Profil wurde inzwischen geändert.',
+    );
+    expect(Object.fromEntries(new FormData(formular()))).toEqual(vorher);
+  });
+
   it('Meldungen aus der Weiterleitung nur mit geprüften Werten', async () => {
     daten();
     const { container } = await rendern({

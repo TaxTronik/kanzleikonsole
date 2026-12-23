@@ -18,6 +18,12 @@ import { checkStaffSearchLimit } from '@/server/rate-limit';
 import { visibleSearchHitsTx } from '@/server/search/staff-candidates';
 import { withTenantContext } from '@taxtronik/db';
 import { containsIgnoringCase } from '@taxtronik/db/like-pattern';
+import {
+  DOCUMENT_CLASSIFICATION_LABELS,
+  domainLabel,
+  INVOICE_STATUS_LABELS,
+  REQUEST_STATUS_LABELS,
+} from '@/lib/domain-labels';
 import { searchTerm } from '@/lib/list-page';
 import { readModules } from '@/server/settings/modules';
 
@@ -188,7 +194,7 @@ export async function GET(req: NextRequest) {
         type: 'request',
         id: r.id,
         title: r.title,
-        subtitle: `Anforderung · ${r.client.name} · ${r.status}`,
+        subtitle: `Anforderung · ${r.client.name} · ${REQUEST_STATUS_LABELS[r.status]}`,
         href: `/staff/requests/${r.id}`,
       });
     }
@@ -197,7 +203,7 @@ export async function GET(req: NextRequest) {
         type: 'invoice',
         id: i.id,
         title: `${i.number} — ${i.subject}`,
-        subtitle: `Rechnung · ${i.client.name} · ${i.status}`,
+        subtitle: `Rechnung · ${i.client.name} · ${domainLabel(INVOICE_STATUS_LABELS, i.status)}`,
         href: `/staff/invoices/${i.id}`,
       });
     }
@@ -206,7 +212,7 @@ export async function GET(req: NextRequest) {
         type: 'document',
         id: d.id,
         title: d.title,
-        subtitle: `Dokument · ${d.client?.name ?? 'kein Mandant'} · ${d.classification}`,
+        subtitle: `Dokument · ${d.client?.name ?? 'kein Mandant'} · ${domainLabel(DOCUMENT_CLASSIFICATION_LABELS, d.classification)}`,
         // Deep-Link auf die Dokument-Detailseite statt der generischen Liste
         // (konsistent zu allen anderen Treffertypen).
         href: `/staff/documents/${d.id}`,

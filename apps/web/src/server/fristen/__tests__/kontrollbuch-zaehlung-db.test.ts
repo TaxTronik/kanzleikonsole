@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '@taxtronik/db/prisma-adapter';
 import type { TxClient } from '@taxtronik/db';
+import { analysiere } from '@taxtronik/db/testing/admin-verbindung';
 import type { StaffSession } from '@/server/auth/staff';
 import { loadKontrollbuch, loadKontrollbuchSeite } from '../kontrollbuch';
 import { createVerifiedLegalEntityGwgFixture } from '../../../../../../packages/db/src/__tests__/gwg-test-fixture';
@@ -256,7 +257,7 @@ interface Abfrage {
         doneByStaff: staffId,
       })),
     });
-    await owner.$executeRaw`ANALYZE tax_deadline, request, client_reminder`;
+    await analysiere('public.tax_deadline', 'public.request', 'public.client_reminder');
   }
 
   it('eine Zählung und die Seite lesen je Quelle den Teilindex der offenen Zeilen', async () => {

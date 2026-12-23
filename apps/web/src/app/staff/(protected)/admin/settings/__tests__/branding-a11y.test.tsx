@@ -43,7 +43,7 @@ describe('Barrierefreiheit der Branding-Einstellungen', () => {
       ]);
     }
     expect(hex.getAttribute('aria-invalid')).toBe('false');
-    expect(contrast.textContent).toMatch(/automatisch weiße Beschriftung/);
+    expect(contrast.textContent).toContain('automatisch weiße Beschriftung mit 5,17:1 Kontrast.');
 
     fireEvent.change(hex, { target: { value: '#ffd7' } });
     expect(hex.getAttribute('aria-invalid')).toBe('true');
@@ -55,6 +55,8 @@ describe('Barrierefreiheit der Branding-Einstellungen', () => {
     expect(hex.getAttribute('aria-invalid')).toBe('false');
     expect(contrast.textContent).toMatch(/automatisch schwarze Beschriftung/);
     expect(contrast.textContent).toContain('die Markenfarbe bleibt unverändert');
+    expect(contrast.textContent).toContain('Weiße Beschriftung hätte nur 1,4:1 Kontrast');
+    expect(contrast.textContent).not.toMatch(/\d\.\d/);
   });
 
   it('kündigt Dateifehler unmittelbar an', () => {

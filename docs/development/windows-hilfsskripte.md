@@ -12,8 +12,11 @@ ausdrücklich angeforderte Löschung der lokalen Daten und Konfiguration.
 `setup.ps1`, `scripts/win/Start-TaxTronik.ps1` und `scripts/win/Start-SignalDev.ps1`
 lesen und schreiben die `.env` wie `scripts/setup.sh` über `scripts/env-tool.mjs`:
 Werte werden wörtlich als UTF-8 ohne BOM geschrieben und nie über die
-Kommandozeile übergeben, Secrets sind base64url. Bekannte Dev-/CI-Defaults
-erkennt die Hilfe anhand derselben Liste wie das Prod-Gate von
+Kommandozeile übergeben, Secrets sind base64url. Eine fehlende `.env` entsteht aus
+`.env.example` ganz oder gar nicht und gleich mit `SECRET_BOX_KEY`; auf voller
+Platte endet das Setup mit einem Fehler. In einer vorhandenen `.env` erzeugen die
+Skripte diesen Schlüssel nie: Bereits verschlüsselte Werte wären danach unlesbar.
+Bekannte Dev-/CI-Defaults erkennt die Hilfe anhand derselben Liste wie das Prod-Gate von
 `@taxtronik/config` (`packages/config/src/dev-default-secrets.json`).
 `Start-TaxTronik.ps1` ersetzt sie für `AUTH_SECRET`, `N8N_HMAC_SECRET`,
 `N8N_ENCRYPTION_KEY` und `N8N_RUNNERS_AUTH_TOKEN`; für Datenbank-, S3- und n8n-DB-Zugänge, die bereits in

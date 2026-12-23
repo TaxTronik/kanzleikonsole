@@ -3,7 +3,7 @@
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { TAX_STATES, normalizeTaxNumber, type TaxMasterDraft } from '@/lib/tax-registration';
-import { useSavedMessage } from '@/components/saved-message';
+import { SavedMessageLine, useSavedMessage } from '@/components/saved-message';
 import { callAction } from '@/lib/call-action';
 
 export interface TaxMasterSaveInput {
@@ -249,9 +249,9 @@ export function TaxMasterDataForm({
         </p>
       )}
       {savedMessage && (
-        <p role="status" className="alert-success-sm">
+        <SavedMessageLine shown className="alert-success-sm">
           {savedMessage}
-        </p>
+        </SavedMessageLine>
       )}
       {disabled && (
         <p className="text-sm text-muted">Eine Stammdatenänderung wird bereits geprüft.</p>

@@ -6,7 +6,7 @@
 // Antwort macht: Plan und offene Punkte nur aus dem Dienst, Personen nur aus
 // der kanzleikonsole bzw. den Rollen des Mandanten, Schreibrecht laut Dienst.
 // Fachkatalog: TCMS-DIENST-001
-import { fireEvent, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
@@ -17,12 +17,17 @@ const h = vi.hoisted(() => ({
   tenantLesen: vi.fn(),
   zust: vi.fn(),
   portal: vi.fn(),
+  speichern: vi.fn(),
 }));
 
 vi.mock('server-only', () => ({}));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));
 vi.mock('@/server/logger', () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
+vi.mock('../actions', async (orig) => ({
+  ...(await orig<typeof import('../actions')>()),
+  einrichtungSpeichernAction: h.speichern,
+}));
 vi.mock('next/navigation', () => ({
   notFound: () => {
     throw new Error('NEXT_NOT_FOUND');
@@ -47,7 +52,7 @@ vi.mock('@/server/tcms/seite', () => ({
 
 import { DEMO, tcmsFixtures } from '@/__tests__/tcms-fixtures';
 import { tippe } from '@/components/ui/__tests__/tippen';
-import { renderServer } from '@/__tests__/render-helpers';
+import { renderServer, resolveServerTree } from '@/__tests__/render-helpers';
 import { erwarteIsoliert, markiert } from '@/__tests__/tcms-isolation';
 import { ENDPUNKTE } from '@taxtronik/tcms-contract';
 import { KEINE_PERSON, UNBEKANNTE_PERSON } from '@/server/tcms/namen';
@@ -95,14 +100,12 @@ function antwort(e = tcmsFixtures.einrichtungBergkamm()) {
   return e;
 }
 
-async function rendern(sp: Record<string, string> = {}) {
-  return renderServer(
-    TcmsEinrichtungPage({
-      params: Promise.resolve({ id: DEMO.bergkamm }),
-      searchParams: Promise.resolve(sp),
-    }),
-  );
-}
+const seite = (sp: Record<string, string>) =>
+  TcmsEinrichtungPage({
+    params: Promise.resolve({ id: DEMO.bergkamm }),
+    searchParams: Promise.resolve(sp),
+  });
+const rendern = (sp: Record<string, string> = {}) => renderServer(seite(sp));
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -424,6 +427,43 @@ describe('Einrichtungsassistent', () => {
     await rendern();
     expect(screen.getByRole('heading', { name: 'Tax-CMS derzeit nicht erreichbar' })).toBeTruthy();
     expect(screen.getByRole('status').textContent).toContain('req-7');
+  });
+});
+
+// Schlussprüfung 2026-12-22: Jeder gespeicherte Stand baut den Schritt neu auf; die
+// Meldung verschwand dabei, bevor sie jemand lesen konnte.
+describe('Einrichtungsassistent – Meldung nach dem Speichern', () => {
+  it('bleibt nach dem Neuaufbau stehen, übernimmt den Fokus und weicht einem Fehler', async () => {
+    const e = antwort();
+    const { rerender } = await rendern({ schritt: '3' });
+    const speichern = async () => {
+      const knopf = screen.getByRole('button', { name: 'Entwurf speichern' });
+      knopf.focus();
+      await act(async () => void fireEvent.click(knopf));
+    };
+    const neu = async () => rerender(<>{await resolveServerTree(seite({ schritt: '3' }))}</>);
+    h.speichern.mockResolvedValue({ ok: true, meldung: 'Entwurf gespeichert.' });
+    await speichern();
+    e.entwurf = { ...e.entwurf!, stand: (e.entwurf!.stand ?? 0) + 1 };
+    await neu();
+    expect(document.activeElement).toBe(screen.getByText('Entwurf gespeichert.'));
+
+    h.speichern.mockResolvedValue({ ok: false, error: 'Inzwischen geändert.' });
+    await speichern();
+    expect(screen.queryByText('Entwurf gespeichert.')).toBeNull();
+    expect(screen.getByRole('alert').textContent).toContain('Inzwischen geändert.');
+  });
+
+  it('gilt nur für den gespeicherten Schritt', async () => {
+    antwort();
+    const { rerender } = await rendern({ schritt: '3' });
+    h.speichern.mockResolvedValue({ ok: true, meldung: 'Entwurf gespeichert.' });
+    await act(
+      async () => void fireEvent.click(screen.getByRole('button', { name: 'Entwurf speichern' })),
+    );
+    expect(screen.getByText('Entwurf gespeichert.')).toBeTruthy();
+    rerender(<>{await resolveServerTree(seite({ schritt: '1' }))}</>);
+    expect(screen.queryByText('Entwurf gespeichert.')).toBeNull();
   });
 });
 

@@ -17,7 +17,8 @@ import { ENDPUNKTE, StandSchema } from '@taxtronik/tcms-contract';
 import { TcmsZustand } from '@/components/tcms/zustand';
 import { personIdsAus } from '@/server/tcms/namen';
 import { tcmsLesenOptional, tcmsMandantSeite, tcmsNamenLesen } from '@/server/tcms/seite';
-import { Cockpit, faelligeDurchfuehrungen, NichtAngelegt } from './cockpit';
+import { Cockpit, NichtAngelegt } from './cockpit';
+import { faelligeDurchfuehrungen } from './durchfuehrungen/faellige';
 
 export const metadata = { title: 'Tax-CMS – Cockpit' };
 

@@ -121,3 +121,6 @@ Nicht nachgewiesen und dem anschließenden CI-Lauf vorbehalten sind die
 vollständige Playwright-Suite und die datenbankgestützten Integrationsjobs. Die
 Live-Abnahme mit Microsoft 365 aus `MAIL-INBOX-001` bleibt offen. Ein Deployment
 wird aus diesem Prüfstand nicht behauptet.
+
+**Nachtrag vom 22. Dezember 2026:** Was von den offenen Punkten dieses Berichts inzwischen erledigt
+ist, steht im [Abgleich früherer Berichte](2026-12-21-vollpruefung-nachweise/fruehere-berichte.md).

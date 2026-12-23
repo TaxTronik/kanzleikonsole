@@ -6,12 +6,16 @@
 // seinem Mandat und keine Notizen (APPT-CLIENT-VISIBILITY-001). Formular: 1–3 Wunschtermine + Anliegen.
 // =============================================================================
 
+import type { Prisma } from '@prisma/client';
 import { redirect } from 'next/navigation';
 import { CalendarDays, Check, Clock } from 'lucide-react';
 import { loginPath } from '@/server/auth/login-path';
 import { portalAuth } from '@/server/auth/portal';
 import { requireModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
+import { loadOpenFirstPage, type ListParam } from '@/lib/list-page';
+import { PORTAL_LIST_PAGE_SIZE } from '@/server/portal/list-query';
+import { ListPageNav } from '@/components/offset-pagination';
 import { readPortalFeatures } from '@/server/settings/portal-features';
 import { portalBaseUrl } from '@taxtronik/config';
 import { AppointmentRequestForm } from './request-form';
@@ -34,7 +38,11 @@ const STATUS_LABELS: Record<PortalRequestBadge, string> = {
   CANCELLED: 'Abgesagt',
 };
 
-async function PortalAppointmentsPage() {
+async function PortalAppointmentsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ page?: ListParam }>;
+}) {
   const now = new Date();
   const session = await portalAuth();
   if (!session?.user) redirect(await loginPath('portal'));
@@ -47,6 +55,7 @@ async function PortalAppointmentsPage() {
     actorType: 'CLIENT_CONTACT',
   });
 
+  const { page } = await searchParams;
   const data = await withTenantContext(
     { tenantId, actorId: contactId, actorType: 'CLIENT_CONTACT' },
     async (tx) => {
@@ -69,17 +78,29 @@ async function PortalAppointmentsPage() {
             owner: { select: { fullName: true } },
           },
         }),
-        tx.appointmentRequest.findMany({
-          where: { clientId },
-          orderBy: { createdAt: 'desc' },
-          take: 30,
-          include: {
-            preferredStaff: { select: { fullName: true } },
-            decidedBy: { select: { fullName: true } },
-            // C1: Stand des daraus entstandenen Termins (verschoben/abgesagt).
-            acceptedAppointment: { select: { status: true, startsAt: true } },
+        loadOpenFirstPage(
+          page,
+          PORTAL_LIST_PAGE_SIZE,
+          {
+            open: { clientId, status: 'PENDING' },
+            rest: { clientId, status: { not: 'PENDING' } },
+          } satisfies Record<string, Prisma.AppointmentRequestWhereInput>,
+          {
+            count: (where) => tx.appointmentRequest.count({ where }),
+            load: (where, range) =>
+              tx.appointmentRequest.findMany({
+                ...range,
+                where,
+                orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+                include: {
+                  preferredStaff: { select: { fullName: true } },
+                  decidedBy: { select: { fullName: true } },
+                  // C1: Stand des daraus entstandenen Termins (verschoben/abgesagt).
+                  acceptedAppointment: { select: { status: true, startsAt: true } },
+                },
+              }),
           },
-        }),
+        ),
         readAppointmentStaffOptionsTx(tx, tenantId, clientId),
         // Eigener Kontakt: icalTokenVersion geht in den Feed-Token-HMAC ein
         // (Einzelwiderruf, Audit 2026-06 Befund 3).
@@ -90,6 +111,7 @@ async function PortalAppointmentsPage() {
       ]);
       return { appointments, requests, staffList, contact };
     },
+    { isolationLevel: 'RepeatableRead' },
   );
 
   return (
@@ -145,11 +167,11 @@ async function PortalAppointmentsPage() {
         <div className="px-6 py-4 border-b border-default">
           <h2 className="text-sm font-medium text-primary">Meine Anfragen</h2>
         </div>
-        {data.requests.length === 0 ? (
+        {data.requests.rows.length === 0 ? (
           <p className="px-6 py-8 text-sm text-disabled text-center">Noch keine Anfragen.</p>
         ) : (
           <ul className="divide-y divide-border-subtle">
-            {data.requests.map((r) => {
+            {data.requests.rows.map((r) => {
               const slots = (r.proposedSlots as Array<{ startsAt: string; endsAt: string }>) ?? [];
               const view = portalRequestView(r);
               return (
@@ -209,6 +231,7 @@ async function PortalAppointmentsPage() {
             })}
           </ul>
         )}
+        <ListPageNav list={data.requests} basePath="/portal/appointments" />
       </div>
     </div>
   );

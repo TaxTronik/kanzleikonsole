@@ -201,6 +201,7 @@ cmd_restore() {
   # widerspruechliche Argumente duerfen keinerlei Betriebszustand veraendern.
   validate_restore_args "$@"
   set -- "${RESTORE_ARGS[@]}"
+  [[ "$RESTORE_LIST_ONLY" == "1" ]] || dienstlauf_sperren
   load_env; preflight_common; assert_production_env
   unset TAXTRONIK_PRODUCTION_RESTORE_QUIESCED
 
@@ -222,7 +223,12 @@ cmd_restore() {
     export TAXTRONIK_PRODUCTION_RESTORE_QUIESCED=1
   fi
 
-  start_infra
+  # Ein Restore aus einer lokalen Datei braucht den Object Store nicht.
+  if restore_needs_s3 "$@"; then
+    start_infra || die "Infrastruktur konnte nicht vollstaendig gestartet werden (Meldung oben)."
+  else
+    start_infra_fuer_datenbank || true
+  fi
   wait_postgres_healthy
   if restore_needs_s3 "$@"; then
     wait_seaweedfs_healthy
@@ -238,8 +244,10 @@ cmd_restore() {
   }
   if [[ "$RESTORE_PRODUCTION_TARGET" == "1" ]]; then
     authorize_database_restore_release "$RESTORE_RELEASE_VERSION"
+    dienstlauf_freigeben
     warn "Produktions-Restore fertig. App, Worker und n8n bleiben absichtlich gestoppt; passenden Release-Vertrag pruefen und erst danach starten."
   else
+    dienstlauf_freigeben
     info "Restore in explizites Ziel fertig."
   fi
 }
@@ -304,24 +312,25 @@ validate_tcms_restore_args() {
 
 # Aufruf: <begonnen> <dump> <sicherung des bisherigen Stands>
 tcms_restore_merker_schreiben() {
-  local tmp
-  tmp="$(mktemp "$TCMS_RESTORE_STATE.tmp.XXXXXX")" || return 1
-  if printf 'format=1\nbegonnen=%s\nquelle=%s\nvorab=%s\n' "$1" "$2" "$3" >"$tmp" &&
-    chmod 0600 "$tmp" && mv -f -- "$tmp" "$TCMS_RESTORE_STATE"; then
-    # Der Merker muss einen Stromausfall vor der Datenbank ueberstehen.
-    sync -- "$TCMS_RESTORE_STATE" "$(dirname "$TCMS_RESTORE_STATE")" 2>/dev/null || true
-    return 0
-  fi
-  rm -f -- "$tmp"
-  return 1
+  local inhalt
+  printf -v inhalt 'format=1\nbegonnen=%s\nquelle=%s\nvorab=%s\n' "$1" "$2" "$3"
+  datei_ersetzen "$TCMS_RESTORE_STATE" "$inhalt" || return 1
+  # Der Merker muss einen Stromausfall vor der Datenbank ueberstehen.
+  sync -- "$TCMS_RESTORE_STATE" "$(dirname "$TCMS_RESTORE_STATE")" 2>/dev/null || true
 }
 
-# Die Abbruchfunktionen lesen phase und alt aus cmd_tcms_restore. phase:
-# vorbereiten -> einspielen (TCMS_RESTORE_DB kann bestehen) -> migrieren
-# (tcms-migrate kann laufen) -> tauschen (Ausgang offen) -> eingesetzt.
+# Die Abbruchfunktionen lesen _TCMS_RESTORE_PHASE und _TCMS_RESTORE_ALT (Name der
+# bisherigen Datenbank nach dem Tausch) aus cmd_tcms_restore; exportiert, weil
+# notfall_traps sie in einem eigenen Prozess ausfuehrt. Phasen: vorbereiten ->
+# einspielen (TCMS_RESTORE_DB kann bestehen) -> migrieren (tcms-migrate kann
+# laufen) -> tauschen (Ausgang offen) -> eingesetzt.
 
-# Wie die, mit eigenem Exit-Code.
-tcms_restore_ende() { ( die "$2" ) || exit "$1"; }
+# Wie die, mit eigenem Exit-Code. Hier ist alles aufgeraeumt oder nichts
+# aufzuraeumen; der EXIT-Trap gilt nur fuer ein unerwartetes Ende.
+tcms_restore_ende() {
+  trap - EXIT
+  ( die "$2" ) || exit "$1"
+}
 
 tcms_restore_neue_loeschen() {
   printf 'DROP DATABASE IF EXISTS %s WITH (FORCE);\n' "$TCMS_RESTORE_DB" | \
@@ -330,12 +339,12 @@ tcms_restore_neue_loeschen() {
 
 # Abbruch, solange die Datenbank tcms nicht getauscht ist. $2: Exit-Code.
 tcms_restore_abbrechen() {
-  case "$phase" in
+  case "$_TCMS_RESTORE_PHASE" in
     # tcms-migrate laeuft abgekoppelt weiter; doctor hielte den Lauf in der
     # verworfenen Datenbank sonst fuer den der Installation.
     migrieren|tauschen) docker rm -f "$TCMS_MIGRATE_CONTAINER" >/dev/null 2>&1 || true ;;
   esac
-  if [[ "$phase" != "vorbereiten" ]]; then
+  if [[ "$_TCMS_RESTORE_PHASE" != "vorbereiten" ]]; then
     tcms_restore_neue_loeschen || \
       warn "Unvollstaendige Datenbank $TCMS_RESTORE_DB nicht entfernt; der naechste Restore entfernt sie."
   fi
@@ -352,7 +361,7 @@ tcms_restore_abbrechen() {
 tcms_restore_tausch_klaeren() {
   local getauscht=""
   if tcms_restore_neue_loeschen; then
-    getauscht="$(tcms_db_query "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = '${alt:-tcms}')" postgres || true)"
+    getauscht="$(tcms_db_query "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = '${_TCMS_RESTORE_ALT:-tcms}')" postgres || true)"
   fi
   case "$getauscht" in
     t) return 0 ;;
@@ -364,23 +373,24 @@ tcms_restore_tausch_klaeren() {
 # Strg-C, kill, Verbindungsabbruch. Ohne trap liefe der Restore weiter: Die
 # docker-CLI beendet sich bei Strg-C mit gewoehnlichem Exit-Code, und bash
 # haelt das Signal dann fuer erledigt; pg_dump saehe nur wie gescheitert aus.
-# $1: Signal, $2: Exit-Code.
+# Weitere Signale unterbrechen das kurze Aufraeumen nicht (notfall_traps), ein
+# SIGTERM an diesen Prozess schon (sicher: Ohne Tausch bleibt der Merker).
+# EXIT: Der Lauf endete ohne tcms_restore_ende, etwa weil bash 5.2 den Trap eines
+# Signals nicht lesen konnte (selten, Exit 2) oder ein Schritt selbst abbrach.
+# $1: Exit-Code, $2: Signal ohne SIG oder EXIT.
 tcms_restore_unterbrochen() {
-  local text="TCMS-Restore abgebrochen ($1)."
-  # Ein geschlossenes Terminal sendet SIGHUP meist zweimal (Kernel und
-  # Login-Shell), Strg-C wird oft wiederholt: Beides unterbricht das kurze
-  # Aufraeumen nicht, SIGTERM schon (sicher: Ohne Tausch bleibt der Merker).
-  # Ohne Terminal scheitert jede Ausgabe, deshalb zuerst handeln, dann melden,
-  # und kein Ende durch set -e.
-  trap '' HUP INT PIPE
-  trap - TERM
-  set +e
-  case "$phase" in
-    vorbereiten|einspielen|migrieren) tcms_restore_abbrechen "$text" "$2" ;;
-    tauschen) tcms_restore_tausch_klaeren "$text" "$2" ;;
+  local code="$1" text="TCMS-Restore abgebrochen (SIG$2)."
+  shield_exit_cleanup
+  if [[ "$2" == "EXIT" ]]; then
+    (( code != 0 )) || code=1
+    text="TCMS-Restore unerwartet beendet (Exit $code)."
+  fi
+  case "$_TCMS_RESTORE_PHASE" in
+    vorbereiten|einspielen|migrieren) tcms_restore_abbrechen "$text" "$code" ;;
+    tauschen) tcms_restore_tausch_klaeren "$text" "$code" ;;
   esac
   rm -f -- "$TCMS_RESTORE_STATE"
-  tcms_restore_ende "$2" "$text Die TCMS-Datenbank ist wiederhergestellt und geprueft; ein weiterer Restore ist nicht noetig. Dienst starten: $TCMS_API_START"
+  tcms_restore_ende "$code" "$text Die TCMS-Datenbank ist wiederhergestellt und geprueft; ein weiterer Restore ist nicht noetig. Dienst starten: $TCMS_API_START"
 }
 
 # Vor jeder Wirkung. Auf einem neuen Host haelt deploy vor der leeren
@@ -464,29 +474,32 @@ tcms_restore_alte_loeschen() {
 }
 
 cmd_tcms_restore() {
-  local file container bestand="" zeit begonnen alt="" vorab="" ablage rc=0 inhalt tabelle sperre phase=vorbereiten
+  local file container bestand="" zeit begonnen vorab="" ablage rc=0 inhalt tabelle sperre
   validate_tcms_restore_args "$@"
   file="$TCMS_RESTORE_FILE"
+  # Vor der eigenen Sperre: Solange dieser Aufruf noch wartet, hielte der
+  # laufende sonst den Restore fuer aktiv und liesse tcms-api gestoppt.
+  dienstlauf_sperren
   load_env
   [[ "$(tcms_deployment_mode)" == "managed" ]] || die "TCMS-Restore gilt fuer TCMS_DEPLOYMENT=managed."
   require_env TCMS_DB_SUPERUSER_PASSWORD TCMS_DB_OWNER_PASSWORD TCMS_DB_APP_PASSWORD
   require_cmd flock
   tcms_assert_code_key_ready
   ablage="$(resolve_backup_host_dir)" || die "Sicherungsablage nicht erreichbar; nichts veraendert."
-  # Zwei Laeufe nutzten dieselbe neue Datenbank; deploy startete tcms-api auf
-  # dem Stand, den dieser Lauf gleich ersetzt (tcms_restore_laeuft).
+  # Fuer Compose-Befehle, die die gemeinsame Sperre nicht pruefen: tcms-api
+  # startete sonst auf dem Stand, den dieser Lauf gleich ersetzt
+  # (tcms_restore_laeuft).
   exec {sperre}>>"$TCMS_RESTORE_LOCK" || die "Sperrdatei $TCMS_RESTORE_LOCK nicht schreibbar; nichts veraendert."
   flock -w 3 "$sperre" || die "Ein TCMS-Restore laeuft bereits; nichts veraendert."
   local _TAXTRONIK_INTERNAL_TCMS_RESTORE=1
   tcms_restore_release_bereitstellen
   warn "TCMS-RESTORE: tcms-api wird gestoppt und die TCMS-Datenbank aus $file ersetzt."
-  trap 'tcms_restore_unterbrochen SIGHUP 129' HUP
-  trap 'tcms_restore_unterbrochen SIGINT 130' INT
-  trap 'tcms_restore_unterbrochen SIGTERM 143' TERM
+  export _TCMS_RESTORE_PHASE=vorbereiten _TCMS_RESTORE_ALT=""
+  notfall_traps tcms_restore_unterbrochen EXIT HUP INT TERM
   # tcms-migrate laeuft nur noch, wenn ein frueherer Restore hart abbrach.
   for container in "$TCMS_API_CONTAINER" "$TCMS_MIGRATE_CONTAINER"; do
     if docker inspect "$container" >/dev/null 2>&1; then
-      docker stop --time 30 "$container" >/dev/null || die "$container konnte nicht gestoppt werden; die TCMS-Datenbank ist unveraendert. Docker pruefen, dann den Restore wiederholen."
+      docker stop --time 30 "$container" >/dev/null || tcms_restore_ende 1 "$container konnte nicht gestoppt werden; die TCMS-Datenbank ist unveraendert. Docker pruefen, dann den Restore wiederholen."
     fi
   done
   compose --profile tcms up -d --no-deps tcms-db || tcms_restore_abbrechen "tcms-db konnte nicht gestartet werden."
@@ -495,7 +508,7 @@ cmd_tcms_restore() {
   inhalt="$(docker exec -i "$TCMS_DB_CONTAINER" pg_restore --list <"$file")" || \
     tcms_restore_abbrechen "Kein lesbares pg_dump-Archiv: $file."
   for tabelle in _prisma_migrations TcmsProgramm AuditEvent; do
-    grep -Eq "^[0-9]+; [0-9]+ [0-9]+ TABLE public $tabelle " <<<"$inhalt" || \
+    tcms_dump_nennt_tabelle "$inhalt" "public $tabelle" || \
       tcms_restore_abbrechen "Der Dump enthaelt keine TCMS-Datenbank (Tabelle $tabelle fehlt): $file."
   done
   bestand="$(tcms_db_bestand)" || tcms_restore_abbrechen "Datenbankserver tcms-db antwortet nicht auf Abfragen."
@@ -506,12 +519,12 @@ cmd_tcms_restore() {
     fehlt) info "Keine Datenbank tcms vorhanden; Sicherung des bisherigen Stands entfaellt." ;;
     leer)
       info "Datenbank tcms ist leer; Sicherung des bisherigen Stands entfaellt."
-      alt="tcms_vor_restore_$zeit"
+      _TCMS_RESTORE_ALT="tcms_vor_restore_$zeit"
       ;;
     *)
       if run_backup_tcms "$ablage/$TCMS_PRE_RESTORE_DIR"; then
         info "Bisheriger TCMS-Stand gesichert: $_TCMS_BACKUP_FILE"
-        alt="tcms_vor_restore_$zeit"
+        _TCMS_RESTORE_ALT="tcms_vor_restore_$zeit"
         vorab="$_TCMS_BACKUP_FILE"
         # Die Sonde war gescheitert, die Datenbank ist aber lesbar.
         [[ "$bestand" != "unlesbar" ]] || bestand="$(tcms_db_bestand)" || \
@@ -523,8 +536,8 @@ cmd_tcms_restore() {
             # Beschaedigt: kein Grund, die Wiederherstellung zu verweigern,
             # aber auch keiner, die Datenbank zu loeschen.
             bestand="unlesbar"
-            alt="tcms_ungesichert_$zeit"
-            warn "Bisherige TCMS-Datenbank ist beschaedigt und laesst sich nicht sichern. Sie wird nicht geloescht, sondern bleibt als $alt in tcms-db."
+            _TCMS_RESTORE_ALT="tcms_ungesichert_$zeit"
+            warn "Bisherige TCMS-Datenbank ist beschaedigt und laesst sich nicht sichern. Sie wird nicht geloescht, sondern bleibt als $_TCMS_RESTORE_ALT in tcms-db."
             ;;
           1) tcms_restore_abbrechen "Der bisherige TCMS-Stand ist lesbar, liess sich aber nicht nach $ablage/$TCMS_PRE_RESTORE_DIR sichern (freier Speicherplatz, Rechte)." ;;
           *) tcms_restore_abbrechen "Der bisherige TCMS-Stand liess sich nicht sichern, und der Datenbankserver antwortet nicht oder kann nicht schreiben (freier Speicherplatz im Volume von tcms-db)." ;;
@@ -540,31 +553,31 @@ cmd_tcms_restore() {
   fi
 
   sync_tcms_roles_from_env || tcms_restore_abbrechen "TCMS-Rollen konnten nicht angeglichen werden."
-  phase=einspielen
+  _TCMS_RESTORE_PHASE=einspielen
   tcms_restore_einspielen "$file"
   tcms_restore_pruefen "des Dumps"
-  phase=migrieren
+  _TCMS_RESTORE_PHASE=migrieren
   tcms_migrate_lauf "$TCMS_RESTORE_DB" || \
     tcms_restore_abbrechen "Migrationsschritt in der neuen Datenbank fehlgeschlagen (Exit ${_TCMS_MIGRATE_EXIT:-unbekannt, tcms-migrate startete nicht}; docs/operations/tcms-betrieb.md, Abschnitte 3 und 9)."
   tcms_restore_pruefen "nach dem Migrationsschritt"
-  phase=tauschen
-  tcms_restore_tauschen "$alt" || tcms_restore_tausch_klaeren "Datenbanken konnten nicht getauscht werden."
-  # shellcheck disable=SC2034 # liest tcms_restore_unterbrochen
-  phase=eingesetzt
-  rm -f -- "$TCMS_RESTORE_STATE" || die "Die TCMS-Datenbank ist wiederhergestellt, aber der Merker $TCMS_RESTORE_STATE laesst sich nicht entfernen. Von Hand entfernen, dann: $TCMS_API_START"
+  _TCMS_RESTORE_PHASE=tauschen
+  tcms_restore_tauschen "$_TCMS_RESTORE_ALT" || tcms_restore_tausch_klaeren "Datenbanken konnten nicht getauscht werden."
+  _TCMS_RESTORE_PHASE=eingesetzt
+  rm -f -- "$TCMS_RESTORE_STATE" || tcms_restore_ende 1 "Die TCMS-Datenbank ist wiederhergestellt, aber der Merker $TCMS_RESTORE_STATE laesst sich nicht entfernen. Von Hand entfernen, dann: $TCMS_API_START"
 
   # Der beendete Container bleibt stehen (doctor) und nennt noch den frueheren
-  # Namen der Datenbank: `compose --profile tcms start` liesse ihn scheitern und
-  # startete tcms-api dann nicht. Zu migrieren ist hier nichts mehr.
+  # Namen der Datenbank, den es nicht mehr gibt: `docker start` scheiterte daran.
+  # Zu migrieren ist hier nichts mehr.
   tcms_migrate_lauf tcms || \
     warn "tcms-migrate auf der eingesetzten Datenbank fehlgeschlagen (Exit ${_TCMS_MIGRATE_EXIT:-unbekannt}); ./taxtronik deploy wiederholt den Schritt."
 
   if ! tcms_restart_api; then
-    die "Die TCMS-Datenbank ist wiederhergestellt und geprueft, aber tcms-api ist nicht healthy (Diagnose oben, ohne Werte). Nach der Korrektur: $TCMS_API_START --force-recreate${alt:+. Die bisherige Datenbank bleibt bis zum naechsten gelungenen Restore als $alt in tcms-db}${vorab:+; zurueck zum bisherigen Stand: ./taxtronik tcms restore --file $vorab --confirm-overwrite $TCMS_RESTORE_CONFIRMATION}."
+    tcms_restore_ende 1 "Die TCMS-Datenbank ist wiederhergestellt und geprueft, aber tcms-api ist nicht healthy (Diagnose oben, ohne Werte). Nach der Korrektur: $TCMS_API_START --force-recreate${_TCMS_RESTORE_ALT:+. Die bisherige Datenbank bleibt bis zum naechsten gelungenen Restore als $_TCMS_RESTORE_ALT in tcms-db}${vorab:+; zurueck zum bisherigen Stand: ./taxtronik tcms restore --file $vorab --confirm-overwrite $TCMS_RESTORE_CONFIRMATION}."
   fi
   tcms_restore_alte_loeschen || warn "Bisherige Datenbank tcms_vor_restore_* nicht geloescht (doctor nennt sie)."
-  trap - HUP INT TERM
+  trap - EXIT HUP INT TERM
   exec {sperre}>&-
+  dienstlauf_freigeben
   info "TCMS-Restore fertig: Datenbank aus $file, Rollen aus .env, Migrationsschritt erfolgreich${vorab:+; bisheriger Stand: $vorab}."
 }
 

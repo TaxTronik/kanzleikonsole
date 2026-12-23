@@ -54,6 +54,7 @@ vi.mock('@taxtronik/db', async (importOriginal) => {
 });
 
 import { withTenantContext } from '@taxtronik/db';
+import { analysiere } from '@taxtronik/db/testing/admin-verbindung';
 import { resolveNotificationsTx } from '@taxtronik/db/notification';
 import { GET as readBell } from '@/app/api/staff/notifications/recent/route';
 import { LatestNotifications } from '@/app/staff/(protected)/dashboard/widgets/personal';
@@ -186,7 +187,10 @@ const KINDS = [
         createdAt: new Date(now - ((index + 1) * 360 * DAY) / OPEN_HINTS),
       })),
     });
-    await owner.$executeRaw`ANALYZE public.notification`;
+    await analysiere('public.notification');
+    const [stat] = await owner.$queryRaw<Array<{ zeilen: number }>>`
+      SELECT reltuples::integer AS zeilen FROM pg_class WHERE oid = 'public.notification'::regclass`;
+    expect(stat!.zeilen).toBeGreaterThanOrEqual(READ_HINTS + OPEN_HINTS);
   });
 
   beforeEach(() => {
@@ -327,7 +331,7 @@ const KINDS = [
     // Zugriffsprüfung liest den Mandanten; sie darf nur die Treffer erreichen.
     m.table = 'client';
     expect(await close(0)).toBe(2);
-    await owner.$executeRaw`ANALYZE public.notification`;
+    await analysiere('public.notification');
     m.table = 'notification';
     expect(await close(1)).toBe(2);
     expect(m.rowsRead).toEqual([

@@ -6,6 +6,8 @@
 // Fassungen anderer Seiten als verstecktes Feld mit in das umgebende Formular.
 import { Fragment, useEffect, useReducer, useRef, useState } from 'react';
 import Link from 'next/link';
+import { DOCUMENT_CLASSIFICATION_LABELS, domainLabel } from '@/lib/domain-labels';
+import { fmtDateShort } from '@/lib/fmt';
 import {
   HANDOVER_MAX_DOCUMENTS,
   HANDOVER_MAX_TOTAL_MIB,
@@ -144,10 +146,13 @@ export function DocumentSelection({
           >
             <legend className="px-1 text-sm font-medium">{d.title}</legend>
             <p className="text-xs">
-              {d.classification}
+              {domainLabel(DOCUMENT_CLASSIFICATION_LABELS, d.classification)}
               {d.requiresPayrollAccess ? ' · Personalzugriff erforderlich' : ''} ·{' '}
-              {Math.ceil(Number(d.sizeBytes) / 1024)} KiB · bestehende Retention{' '}
-              {d.retentionUntil?.slice(0, 10) ?? 'keine Produktfrist'} · Fassung {d.versionId}
+              {Math.ceil(Number(d.sizeBytes) / 1024)} KiB ·{' '}
+              {d.retentionUntil
+                ? `Aufbewahrung bis ${fmtDateShort(new Date(d.retentionUntil))}`
+                : 'Aufbewahrung ohne Produktfrist'}{' '}
+              · Fassung {d.versionId}
             </p>
             <label className="flex gap-2">
               <input

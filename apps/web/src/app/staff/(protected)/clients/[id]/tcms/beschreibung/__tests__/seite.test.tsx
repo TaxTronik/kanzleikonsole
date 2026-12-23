@@ -435,6 +435,23 @@ describe('CMS-Beschreibung', () => {
     expect(within(abschnitt()).queryByRole('link', { name: /Bearbeiten/ })).toBeNull();
   });
 
+  it('Freigabeverlauf: ältere Schritte bleiben hinter „Ältere Schritte“ erreichbar', async () => {
+    const { b } = daten();
+    b.zurueckweisungen = Array.from({ length: 12 }, (_, i) => ({
+      ...b.zurueckweisungen[0],
+      nummer: `0.${i + 1}`,
+      actorId: DEMO.anna,
+      begruendung: `Rückgabegrund ${i + 1}`,
+      at: new Date(Date.UTC(2020, 0, 1 + i)).toISOString(),
+    })) as typeof b.zurueckweisungen;
+    await rendern();
+    const karte = screen.getByRole('region', { name: 'Freigabeverlauf' });
+    for (let i = 1; i <= 12; i += 1) {
+      expect(karte.textContent).toContain(`„Rückgabegrund ${i}“`);
+    }
+    expect(within(karte).getByText(/^Ältere Schritte \(\d+\)$/)).toBeTruthy();
+  });
+
   it('ohne Versionen: erste Version anlegen', async () => {
     const { b } = daten();
     b.versionen = [];

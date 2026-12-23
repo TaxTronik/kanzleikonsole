@@ -25,6 +25,11 @@
 //     DB-Abschluss vorher nach dem Löschen der Bytes scheitern). Der Stichtag
 //     der Datenbank ist derselbe wie retentionUntilForYears(10, Anlage).
 //
+//   - Gegenprüfung 2026-12-23: Heißt eine natürliche Person als Mandant nach der
+//     Bestätigung ihres Ausweises anders oder ist sie keine mehr, werden Beleg und
+//     Prüfung trotzdem vernichtet. Vorher scheiterte der DB-Abschluss nach dem
+//     Löschen der Bytes, auch bei jeder Wiederholung.
+//
 // Die Aktion übersetzt eine Ablehnung des Claims in einen festen Text. Welchen
 // Datenbankfehler sie dabei übersetzt hat, hält der Spion an der Einordnung
 // (`isDatabaseError`) fest; geprüft wird er mit der gemeinsamen Prüfhilfe
@@ -105,7 +110,7 @@ import {
   tcmsNachweisSteuerfristText,
 } from '@/server/tcms/durchfuehrung/sperre';
 import { gobdRetentionYears, retentionUntilForYears } from '@taxtronik/storage';
-import { confirmGwgDeletionAction } from '../actions';
+import { confirmGwgCheckDeletionAction, confirmGwgDeletionAction } from '../actions';
 import { erwarteDbFehler } from '@taxtronik/db/testing/db-fehler';
 
 const enabled = process.env.GWG_RETENTION_DB_TEST === '1' || process.env.DB_TESTS === '1';
@@ -136,7 +141,7 @@ const DURCHF = 'cmvfgwgfix30000000001';
     }) as Promise<T>;
   }
 
-  async function aktiverMandant(name: string) {
+  async function aktiverMandant(name: string, dualRole = false) {
     const clientId = (
       await owner.client.create({ data: { tenantId, kind: 'JURPERS', name, allowActive: false } })
     ).id;
@@ -145,6 +150,7 @@ const DURCHF = 'cmvfgwgfix30000000001';
       clientId,
       verifiedBy: admin,
       registerNumber: `HRB-GWGFIX3-${randomUUID()}`,
+      dualRole,
     });
     await owner.client.update({ where: { id: clientId }, data: { allowActive: true } });
     return clientId;
@@ -314,6 +320,94 @@ const DURCHF = 'cmvfgwgfix30000000001';
     expect(nachher).toMatchObject({ title: 'VERNICHTET', gwgDestructionError: null });
     expect(await owner.documentVersion.count({ where: { documentId: beleg.id } })).toBe(0);
   });
+
+  it.each([
+    ['umbenannt wurde', { name: 'Anna Beispiel' }],
+    ['keine natürliche Person mehr ist', { kind: 'JURPERS' as const }],
+  ])('vernichtet Beleg und Prüfung eines Mandanten, der %s', async (_fall, spaeter) => {
+    const clientId = await aktiverMandant('Anna Muster');
+    await owner.client.update({ where: { id: clientId }, data: { kind: 'NATPERS' } });
+    const beleg = await gwgBeleg(clientId);
+    const bestaetigt = { identityAssignmentConfirmedAt: new Date(), verifiedAt: new Date() };
+    const { id: checkId } = await owner.gwgCheck.create({
+      data: {
+        tenantId,
+        clientId,
+        status: 'DRAFT',
+        idDocuments: {
+          create: {
+            type: 'PERSONALAUSWEIS',
+            ownerName: 'Anna Muster',
+            number: 'L01X00T47',
+            documentId: beleg.id,
+            naturalClientSubjectId: clientId,
+            identityAssignmentConfirmedBy: admin,
+            ...bestaetigt,
+          },
+        },
+      },
+    });
+    await owner.client.update({
+      where: { id: clientId },
+      data: { ...spaeter, mandateEndedAt: new Date('2019-06-30T00:00:00Z') },
+    });
+
+    expect(await confirmGwgDeletionAction({ documentId: beleg.id })).toEqual({ ok: true });
+    expect(await confirmGwgCheckDeletionAction({ checkId })).toEqual({ ok: true });
+    expect(await owner.document.findUniqueOrThrow({ where: { id: beleg.id } })).toMatchObject({
+      title: 'VERNICHTET',
+      gwgDestructionError: null,
+      gwgDestroyedAt: expect.any(Date),
+    });
+    expect(
+      await owner.gwgIdDocument.findFirstOrThrow({ where: { gwgCheckId: checkId } }),
+    ).toMatchObject({ ownerName: 'VERNICHTET', number: null, naturalClientSubjectId: null });
+  });
+
+  // Gegenprüfung 2026-12-23: Die Vernichtung löst die Verknüpfung der Doppelrolle; der
+  // Wächter der Vertretungen verlangte dafür einen Rechtsträger, und die fällige Löschung
+  // scheiterte dauerhaft mit einem Datenbankfehler.
+  it.each(['VERIFIED', 'REJECTED', 'EXPIRED'] as const)(
+    'GWG-RETENTION-DESTRUCTION-001: vernichtet eine Prüfung mit Doppelrolle und Status %s nach dem Wechsel zur natürlichen Person',
+    async (status) => {
+      const clientId = await aktiverMandant('Max Beispiel GmbH', true);
+      const { id: checkId, idDocuments } = await owner.gwgCheck.findFirstOrThrow({
+        where: { clientId },
+        include: { idDocuments: true },
+      });
+      await owner.document.update({
+        where: { id: idDocuments[0]!.documentId! },
+        data: { retentionUntil: new Date('2025-01-01T00:00:00Z') },
+      });
+      await owner.client.update({ where: { id: clientId }, data: { allowActive: false } });
+      if (status !== 'VERIFIED')
+        await owner.gwgCheck.update({ where: { id: checkId }, data: { status } });
+      await owner.client.update({
+        where: { id: clientId },
+        data: {
+          kind: 'NATPERS',
+          name: 'Anna Muster',
+          mandateEndedAt: new Date('2019-06-30T00:00:00Z'),
+        },
+      });
+
+      expect(await confirmGwgDeletionAction({ documentId: idDocuments[0]!.documentId! })).toEqual({
+        ok: true,
+      });
+      expect(await confirmGwgCheckDeletionAction({ checkId })).toEqual({ ok: true });
+      expect(m.eingeordnet, 'keine Ablehnung der Datenbank').toEqual([]);
+      expect(
+        await owner.gwgCheck.findUniqueOrThrow({
+          where: { id: checkId },
+          include: { representatives: true, beneficialOwners: true },
+        }),
+      ).toMatchObject({
+        destroyedAt: expect.any(Date),
+        representatives: [],
+        beneficialOwners: [],
+      });
+    },
+  );
 
   it('RT3B-K-02: vernichtet einen fälligen GwG-Beleg in der Reihenfolge Claim → Commit → Bytes → DB-Abschluss', async () => {
     const beleg = await gwgBeleg(altMandant);

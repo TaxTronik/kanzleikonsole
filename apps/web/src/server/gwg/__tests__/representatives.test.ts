@@ -28,12 +28,13 @@ function submitted(state: GwgRepresentativeState, isNew = false): SubmittedGwgRe
   return { ...state, isNew };
 }
 
-function makeTx(documents: Array<{ id: string; documentSetId: string }> = []) {
+function makeTx(invalidated = 0) {
   return {
     $executeRaw: vi.fn().mockResolvedValue(1),
     gwgIdDocument: {
-      findMany: vi.fn().mockResolvedValue(documents),
-      updateMany: vi.fn().mockResolvedValue({ count: documents.length }),
+      // Gezählt werden nur bestätigte Dateien; gelöst wird die Zuordnung aller.
+      count: vi.fn().mockResolvedValue(invalidated),
+      updateMany: vi.fn().mockResolvedValue({ count: invalidated + 1 }),
     },
     gwgRepresentative: {
       deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
@@ -45,10 +46,7 @@ function makeTx(documents: Array<{ id: string; documentSetId: string }> = []) {
 
 describe('syncGwgRepresentativesTx', () => {
   it('schreibt Positions- und Owner-Link-Swaps zweiphasig und invalidiert Identitaeten', async () => {
-    const tx = makeTx([
-      { id: 'document-a', documentSetId: 'set-a' },
-      { id: 'document-b', documentSetId: 'set-b' },
-    ]);
+    const tx = makeTx(2);
     const before = [
       current(REP_A, 'Anna Alt', 0, OWNER_A),
       current(REP_B, 'Berta Alt', 1, OWNER_B),
@@ -64,18 +62,10 @@ describe('syncGwgRepresentativesTx', () => {
       submittedRepresentatives: after,
     });
 
-    expect(tx.gwgIdDocument.findMany).toHaveBeenCalledWith({
-      where: {
-        gwgCheckId: CHECK_ID,
-        representativeSubjectId: { in: [REP_A, REP_B] },
-        supersededAt: null,
-      },
-      select: { id: true, documentSetId: true },
-    });
     expect(tx.gwgIdDocument.updateMany).toHaveBeenCalledWith({
       where: {
         gwgCheckId: CHECK_ID,
-        id: { in: ['document-a', 'document-b'] },
+        representativeSubjectId: { in: [REP_A, REP_B] },
         supersededAt: null,
       },
       data: {
@@ -103,10 +93,7 @@ describe('syncGwgRepresentativesTx', () => {
     expect(query.sql).toContain('UPDATE "gwg_representative" AS representative');
     expect(query.sql).toContain('representative."gwg_check_id" = ?::uuid');
     expect(query.values).toContain(CHECK_ID);
-    expect(result).toEqual({
-      invalidatedIdentityDocuments: 2,
-      invalidatedIdentityDocumentSetIds: ['set-a', 'set-b'],
-    });
+    expect(result).toBe(2);
   });
 
   it('loescht entfernte und erzeugt neue Vertreter ohne unnoetigen Positions-Shift', async () => {
@@ -150,15 +137,11 @@ describe('syncGwgRepresentativesTx', () => {
       submittedRepresentatives: [submitted(representative)],
     });
 
-    expect(tx.gwgIdDocument.findMany).not.toHaveBeenCalled();
     expect(tx.gwgIdDocument.updateMany).not.toHaveBeenCalled();
     expect(tx.gwgRepresentative.deleteMany).not.toHaveBeenCalled();
     expect(tx.gwgRepresentative.updateMany).not.toHaveBeenCalled();
     expect(tx.gwgRepresentative.createMany).not.toHaveBeenCalled();
     expect(tx.$executeRaw).not.toHaveBeenCalled();
-    expect(result).toEqual({
-      invalidatedIdentityDocuments: 0,
-      invalidatedIdentityDocumentSetIds: [],
-    });
+    expect(result).toBe(0);
   });
 });

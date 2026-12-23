@@ -13,12 +13,19 @@ import { loginPath } from '@/server/auth/login-path';
 import { portalAuth } from '@/server/auth/portal';
 import { requireModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
+import { firstListParam, loadListPage, type ListParam } from '@/lib/list-page';
+import { PORTAL_LIST_PAGE_SIZE } from '@/server/portal/list-query';
+import { ListPageNav } from '@/components/offset-pagination';
 import { readPortalFeatures } from '@/server/settings/portal-features';
 import { portalPage } from '@/components/portal-page';
 import { HANDOVER_STATUS_LABELS } from '@/lib/domain-labels';
 import { fmtDateShort } from '@/lib/fmt';
 
-async function PortalHandoversPage() {
+async function PortalHandoversPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ page?: ListParam; abgeholt?: ListParam }>;
+}) {
   const session = await portalAuth();
   if (!session?.user) redirect(await loginPath('portal'));
   await requireModulePage('portal', 'handovers');
@@ -31,19 +38,32 @@ async function PortalHandoversPage() {
   });
   if (!features.handoversView) redirect('/portal/dashboard');
 
-  const handovers = await withTenantContext(
+  const sp = await searchParams;
+  const { current, pickedUp } = await withTenantContext(
     { tenantId, actorId: contactId, actorType: 'CLIENT_CONTACT' },
-    (tx) =>
-      tx.clientHandover.findMany({
-        where: { clientId },
-        orderBy: [{ status: 'asc' }, { receivedAt: 'desc' }],
-        take: 100,
-      }),
+    async (tx) => {
+      const done = { clientId, status: 'PICKED_UP' as const };
+      return {
+        current: await tx.clientHandover.findMany({
+          where: { clientId, status: { not: 'PICKED_UP' } },
+          orderBy: [{ status: 'asc' }, { receivedAt: 'desc' }],
+        }),
+        pickedUp: await loadListPage(sp.page, PORTAL_LIST_PAGE_SIZE, {
+          count: () => tx.clientHandover.count({ where: done }),
+          load: (range) =>
+            tx.clientHandover.findMany({
+              ...range,
+              where: done,
+              orderBy: [{ receivedAt: 'desc' }, { id: 'asc' }],
+            }),
+        }),
+      };
+    },
+    { isolationLevel: 'RepeatableRead' },
   );
 
-  const ready = handovers.filter((h) => h.status === 'READY');
-  const inProgress = handovers.filter((h) => h.status === 'RECEIVED' || h.status === 'IN_PROGRESS');
-  const pickedUp = handovers.filter((h) => h.status === 'PICKED_UP');
+  const ready = current.filter((h) => h.status === 'READY');
+  const inProgress = current.filter((h) => h.status !== 'READY');
 
   return (
     <div className="p-8 max-w-3xl">
@@ -112,26 +132,27 @@ async function PortalHandoversPage() {
         </div>
       )}
 
-      {handovers.length === 0 && (
+      {current.length + pickedUp.totalCount === 0 && (
         <div className="card p-10 text-center">
           <Inbox className="h-10 w-10 text-disabled mx-auto mb-3" />
           <p className="text-sm text-disabled">Aktuell sind keine Unterlagen bei uns hinterlegt.</p>
         </div>
       )}
 
-      {pickedUp.length > 0 && (
-        <details className="card overflow-hidden">
+      {pickedUp.totalCount > 0 && (
+        <details className="card overflow-hidden" open={Boolean(firstListParam(sp.abgeholt))}>
           <summary className="px-6 py-3 text-sm text-muted cursor-pointer">
-            {pickedUp.length} bereits abgeholt
+            {pickedUp.totalCount} bereits abgeholt
           </summary>
           <ul className="divide-y divide-border-subtle">
-            {pickedUp.map((h) => (
+            {pickedUp.rows.map((h) => (
               <li key={h.id} className="px-6 py-2 text-sm text-muted flex justify-between">
                 <span className="truncate">{h.label}</span>
                 {h.pickedUpAt && <span className="text-xs">{fmtDateShort(h.pickedUpAt)}</span>}
               </li>
             ))}
           </ul>
+          <ListPageNav list={pickedUp} basePath="/portal/handovers" query={{ abgeholt: '1' }} />
         </details>
       )}
     </div>

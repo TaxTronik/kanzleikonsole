@@ -60,7 +60,7 @@ _traefik_app_routers() {
 
 render_traefik_dynamic_config() {
   [[ "$(deployment_method)" == "traefik" ]] || return 0
-  local staff_url portal_url staff_host portal_host n8n_host acme_email tmp
+  local staff_url portal_url staff_host portal_host n8n_host acme_email routen
   staff_url="${NEXTAUTH_URL:-$(get_env NEXTAUTH_URL)}"
   portal_url="${PORTAL_PUBLIC_URL:-$(get_env PORTAL_PUBLIC_URL)}"
   acme_email="${TRAEFIK_ACME_EMAIL:-$(get_env TRAEFIK_ACME_EMAIL)}"
@@ -81,10 +81,8 @@ render_traefik_dynamic_config() {
   valid_setup_email "$acme_email" || \
     die "TRAEFIK_ACME_EMAIL fehlt oder ist ungueltig."
 
-  tmp="$(mktemp "${TRAEFIK_DYNAMIC}.tmp.XXXXXX")" || \
-    die "Temp-Datei fuer Traefik-Routen konnte nicht erzeugt werden."
   # shellcheck disable=SC2016 # Backticks sind Traefik-Regelsyntax, keine Kommandosubstitution
-  {
+  routen="$(
     printf 'http:\n'
     printf '  middlewares:\n'
     printf '    taxtronik-app-body-limit:\n'
@@ -148,10 +146,9 @@ render_traefik_dynamic_config() {
     printf '  options:\n'
     printf '    default:\n'
     printf '      minVersion: VersionTLS12\n'
-  } >"$tmp"
-  chmod 0600 "$tmp" || { rm -f -- "$tmp"; die "Traefik-Routen konnten nicht gehaertet werden."; }
-  mv -f -- "$tmp" "$TRAEFIK_DYNAMIC"
-  chmod 0600 "$TRAEFIK_DYNAMIC" || die "Traefik-Routen konnten nicht auf 0600 gehaertet werden."
+  )"
+  datei_ersetzen "$TRAEFIK_DYNAMIC" "$routen"$'\n' || \
+    die "Traefik-Routen konnten nicht geschrieben werden; die bisherigen bleiben."
   export TRAEFIK_DYNAMIC_CONFIG_PATH="$TRAEFIK_DYNAMIC"
 }
 

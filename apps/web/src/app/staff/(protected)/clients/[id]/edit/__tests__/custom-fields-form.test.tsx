@@ -21,8 +21,15 @@ const DEFS = (['NUMBER', 'MONEY'] as const).map((type) => ({
   options: null,
 }));
 const feld = (type: string) => screen.getByLabelText<HTMLInputElement>(`Feld ${type}`);
+/** Während des Speicherns heißt der Knopf anders und ist gesperrt. */
 const speichern = () =>
-  fireEvent.click(screen.getByRole('button', { name: 'Custom-Felder speichern' }));
+  waitFor(() => {
+    const knopf = screen.getByRole<HTMLButtonElement>('button', {
+      name: 'Custom-Felder speichern',
+    });
+    expect(knopf.disabled).toBe(false);
+    fireEvent.click(knopf);
+  });
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -44,7 +51,7 @@ describe('Eigene Mandantenfelder: Zahlen', () => {
   ])('„%s“ kommt als %s an', async (text, wert) => {
     render(<CustomFieldsForm clientId="mandant" defs={DEFS} initialValues={{}} />);
     for (const { type } of DEFS) tippe(feld(type), text);
-    speichern();
+    await speichern();
     await waitFor(() => expect(m.speichern).toHaveBeenCalledTimes(1));
     const { values } = m.speichern.mock.calls[0]![0];
     expect(DEFS.map(({ id }) => betragOptional().parse(values[id]))).toEqual([wert, wert]);
@@ -62,7 +69,7 @@ describe('Eigene Mandantenfelder: Zahlen', () => {
   ])('zeigt %o lesbar an und sendet nur berührte Zahlen', async (werte, texte) => {
     zeige(werte);
     expect([feld('NUMBER').value, feld('MONEY').value]).toEqual(texte);
-    speichern();
+    await speichern();
     await waitFor(() => expect(m.speichern).toHaveBeenCalledTimes(1));
     expect(gesendet(0)).toEqual({});
   });
@@ -71,13 +78,7 @@ describe('Eigene Mandantenfelder: Zahlen', () => {
     zeige({ NUMBER: 7, MONEY: null });
     for (const [aufruf, text] of ['8', '7'].entries()) {
       tippe(feld('NUMBER'), text);
-      await waitFor(() =>
-        expect(
-          screen.getByRole<HTMLButtonElement>('button', { name: 'Custom-Felder speichern' })
-            .disabled,
-        ).toBe(false),
-      );
-      speichern();
+      await speichern();
       await waitFor(() => expect(m.speichern).toHaveBeenCalledTimes(aufruf + 1));
       expect(gesendet(aufruf)).toEqual({ NUMBER: text });
     }
@@ -87,9 +88,9 @@ describe('Eigene Mandantenfelder: Zahlen', () => {
     m.speichern.mockResolvedValueOnce({ ok: false, error: 'Feld MONEY: Bitte prüfen.' });
     zeige({ NUMBER: 7, MONEY: 12.5 });
     tippe(feld('MONEY'), '');
-    speichern();
+    await speichern();
     await screen.findByText('Feld MONEY: Bitte prüfen.');
-    speichern();
+    await speichern();
     await waitFor(() => expect(m.speichern).toHaveBeenCalledTimes(2));
     expect([gesendet(0), gesendet(1)]).toEqual([{ MONEY: '' }, { MONEY: '' }]);
   });

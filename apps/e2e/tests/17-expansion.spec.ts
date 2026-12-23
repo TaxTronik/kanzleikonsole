@@ -79,10 +79,12 @@ test.describe('isolated opt-in expansion browser integration', () => {
       .getByRole('link', { name: 'Persönlicher Arbeitnehmerlink (vertraulich weitergeben)' })
       .getAttribute('href');
     expect(link).toContain('#invite=');
+    // Der Link nennt die öffentliche Adresse mit https; der Prüfserver spricht nur http.
+    const { pathname, hash } = new URL(link!);
     const guest = await browser.newContext({ baseURL: new URL(page.url()).origin });
     try {
       const personal = await guest.newPage();
-      await personal.goto(link!);
+      await personal.goto(pathname + hash);
       await personal.getByRole('button', { name: 'Persönlichen Vorgang öffnen' }).click();
       await expect(personal.getByLabel('Vorname', { exact: false })).toBeVisible();
       await expect.poll(() => new URL(personal.url()).hash.length).toBe(0);

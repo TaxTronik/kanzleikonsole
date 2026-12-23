@@ -235,11 +235,16 @@ noch für bestehende Aufrufer da), `health` nur über `client.health()`.
   stehen als Eigenschaften bereit. Jeder Fehler trägt die `requestId` der
   Antwort: Der Dienst erzeugt sie selbst und übernimmt keine des Aufrufers,
   deshalb reicht der Client die Antwort-ID nach oben weiter.
-- **Wiederholung und Breaker.** Nur `GET` bei Transportfehler oder 503, mit
-  neuer Bestätigung; nie POST/PUT/PATCH/DELETE, nie 401, nie Zeitlimit. Der
-  Circuit-Breaker liegt gemeinsam mit dem Risk-Layer in
-  `@taxtronik/http-utils/resilience` und zählt nur Ausfälle, keine fachlichen
-  Antworten.
+- **Wiederholung und Schutzschalter.** Nur `GET` bei Transportfehler oder 503,
+  mit neuer Bestätigung; nie POST/PUT/PATCH/DELETE, nie 401, nie Zeitlimit. Der
+  Client gilt für alle Kanzleien des Prozesses, deshalb pausiert er in zwei
+  Stufen (`@taxtronik/http-utils/mandanten-schutzschalter`). Bleiben fünf
+  Aufrufe eines Mandanten nacheinander ohne Ergebnis (Transport, Zeitlimit,
+  502/503/504), pausiert nur er 30 Sekunden (`grund: 'BREAKER'`); danach geht
+  ein Versuch durch. Alle pausieren erst, wenn fünf verschiedene Mandanten
+  nacheinander gar keine Antwort bekamen (Transport, Zeitlimit, 502/504). Jede
+  Antwort des Dienstes, auch 500 oder ein Vertragsbruch, setzt diese Zählung
+  zurück. Aufrufe ohne Mandant zählen für ihre Kanzlei.
 - **401 und Verbindung.** Der Dienst schließt bei jedem 401 die Verbindung,
   bei ungültigem Token auch vor dem Lesen des Bodys; dann kann statt der 401
   ein Transportfehler ankommen. Beides wird nicht wiederholt.
@@ -468,7 +473,8 @@ Mitteilung verlängert):
    gelten als erledigt; jeder andere Fehler lässt die Zeile ungemeldet – jeder
    Lauf führt offene Zeilen nach und meldet nur, mit demselben Grund.
 4. Nachführen (kk-tcms-s11): Nach dem Abruf geht der Lauf die übrigen
-   Zeilen ohne Meldung durch (älteste zuerst, höchstens 50): Eine eingeplante
+   Zeilen ohne Meldung durch (höchstens 50, am längsten nicht geprüfte zuerst,
+   damit dauerhaft offene die übrigen nicht verdrängen): Eine eingeplante
    Mail übernimmt den Endstatus ihres Versandauftrags, eine abgeschlossene
    wird gemeldet. So erreicht die Meldung das Tax-CMS auch für Mitteilungen,
    die der Abruf nicht mehr liefert (im Tax-CMS inzwischen verworfen; nach

@@ -17,13 +17,15 @@ interface Props {
   staff: Array<{ id: string; fullName: string }>;
   currentStaffId: string;
   callers: Caller[];
+  /** Mandant der gefilterten Liste; bleibt nach dem Speichern vorgewählt. */
+  defaultClient?: ClientComboboxValue | null;
 }
 
-export function NewPhoneNoteForm({ staff, currentStaffId, callers }: Props) {
+export function NewPhoneNoteForm({ staff, currentStaffId, callers, defaultClient = null }: Props) {
   const datalistId = useId();
   const [callerName, setCallerName] = useState('');
   const [callerPhone, setCallerPhone] = useState('');
-  const [client, setClient] = useState<ClientComboboxValue | null>(null);
+  const [client, setClient] = useState<ClientComboboxValue | null>(defaultClient);
   const {
     state,
     pending: isPending,
@@ -32,7 +34,7 @@ export function NewPhoneNoteForm({ staff, currentStaffId, callers }: Props) {
     onSuccess: () => {
       setCallerName('');
       setCallerPhone('');
-      setClient(null);
+      setClient(defaultClient);
     },
   });
 

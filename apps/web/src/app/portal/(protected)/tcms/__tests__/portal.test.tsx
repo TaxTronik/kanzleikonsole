@@ -84,6 +84,37 @@ describe('Tax-CMS im Portal', () => {
     expect(screen.getByRole('region', { name: 'Letzte Meldungen' })).toBeTruthy();
   });
 
+  // Der Dienst liefert höchstens 20 Meldungen und keine Gesamtzahl.
+  it('nennt eine Auswahl der Meldungen als solche, aber keine Gesamtzahl', async () => {
+    const daten = tcmsFixtures.portalUebersichtJana();
+    const [vorlage] = daten.meldungen;
+    const zeige = async (anzahl: number) => {
+      daten.meldungen = Array.from({ length: anzahl }, (_, i) => ({
+        ...vorlage!,
+        id: `meldung-${i}`,
+        titel: `Meldung ${i}`,
+      }));
+      h.lesen.mockResolvedValue({ ok: true, daten, requestId: null });
+      const { unmount } = await renderServer(PortalTcmsPage());
+      const bereich = within(screen.getByRole('region', { name: 'Letzte Meldungen' }));
+      const ergebnis = {
+        zeilen: bereich.getAllByText(/^Meldung \d$/).length,
+        hinweis: bereich.queryByText(/neuesten/)?.textContent,
+        ziel: bereich.queryByRole('link', { name: 'Weitere Meldungen' })?.getAttribute('href'),
+      };
+      unmount();
+      return ergebnis;
+    };
+    expect(await zeige(6)).toEqual({ zeilen: 6, hinweis: undefined, ziel: undefined });
+    for (const anzahl of [7, 20]) {
+      expect(await zeige(anzahl)).toEqual({
+        zeilen: 6,
+        hinweis: 'Die 6 neuesten',
+        ziel: '/portal/tcms/ereignis',
+      });
+    }
+  });
+
   it('ohne Melderecht und ohne Übersicht: feste Hinweise, keine fremden Aufgaben', async () => {
     const daten = tcmsFixtures.portalUebersichtJana();
     daten.rechte = { portalLesen: false, gesetzlicherVertreter: false, melden: false };

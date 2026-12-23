@@ -35,6 +35,8 @@ test_refs:
   - packages/db/src/__tests__/workflow-lifecycle.test.ts
   - apps/web/src/server/mandate-expansion/__tests__/model.test.ts
   - packages/db/src/__tests__/workflow-dependencies.test.ts
+  - apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/dependencies-year.test.tsx
+  - apps/web/src/app/staff/(protected)/__tests__/listen-umfang-db.test.tsx
 feature_refs:
   - docs/development/module/mandate-expansion.md
 related_rules:
@@ -90,6 +92,12 @@ Der Arbeitsstand hat sich zwischen Anzeige und Bestätigung geändert oder ein e
 WORKFLOW-LIFECYCLE-001 vereinheitlicht die technische Schritterledigung. Parallele letzte Schritte und automatische Abschlüsse stimmen den Elternstatus atomar ab. Pausierte oder abgebrochene Vorgänger behalten ihre organisatorische Entscheidung auch bei einer verspäteten Quellantwort; die Bereitschaft wird dadurch nicht unbeabsichtigt positiv. Eine spätere ausdrückliche Wiederaufnahme bewertet den aktuellen Erledigungsstand erneut.
 
 Eine normalisierte Kante referenziert beide bestehenden WorkflowItem-Datensätze. Tenant-RLS, Scope- und Perioden-Trigger sowie ein serialisierter Zykluscheck schützen die Beziehungen. Jahresbestätigungen werden mit erwartetem Altstand auditiert. Die Übersicht verlinkt auf die vorhandenen Workflow-Akten. Ein nicht öffentlich aufrufbarer DB-Trigger erkennt ausschließlich den Übergang von erledigt zu offen und erstellt einen generischen, an den Nachfolgermandanten gebundenen Hinweis. Modulaktivierung und Empfängerzugriff werden vor dem Insert erneut geprüft.
+
+Die Übersicht zeigt alle Verbindungen, deren abhängigen Schritt die Person sieht, und
+bewertet die Bereitschaft aus sämtlichen Vorgängern. Je Auswahlfeld bietet sie die
+1.000 neuesten Schritte an und sagt das, wenn es mehr gibt; ältere erreicht die Suche
+nach Mandant, Vorgang, Schritt oder Veranlagungsjahr. Die Suche ändert die angezeigten
+Verbindungen und ihre Bewertung nicht.
 
 ## Bekannte Abweichungen und Grenzen
 

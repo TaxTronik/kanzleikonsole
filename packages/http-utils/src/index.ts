@@ -12,7 +12,8 @@
 // + Pin + fetch + Body-Stream-Lifecycle in einem.
 //
 // Circuit-Breaker und Retry der internen Dienst-Clients (Risk-Layer, TCMS)
-// liegen ohne undici-Import im Subpath `@taxtronik/http-utils/resilience`.
+// liegen ohne undici-Import in den Subpaths `@taxtronik/http-utils/resilience`
+// und `@taxtronik/http-utils/mandanten-schutzschalter`.
 // =============================================================================
 
 import { lookup } from 'node:dns/promises';

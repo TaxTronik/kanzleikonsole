@@ -71,10 +71,11 @@ const h = vi.hoisted(() => {
         state.auditRows.find((r) => r.id === args.where.id) ?? null,
     },
     riskLosZiehung: {
-      findMany: async (args: { orderBy: unknown; take: number }) =>
+      count: async () => state.losRows.length,
+      findMany: async (args: { orderBy: unknown; skip: number; take: number }) =>
         [...state.losRows]
           .sort((a, b) => (a.auditLogId < b.auditLogId ? 1 : -1))
-          .slice(0, args.take),
+          .slice(args.skip, args.skip + args.take),
     },
   };
   return { state, tx };
@@ -427,7 +428,7 @@ describe('zieheLosStichprobe — Rahmen-Typ audit (Betriebs-Nachschau)', () => {
     h.state.chainRows = chain.slice(0, 1); // nur #1 existiert (noch)
     const auditNachweis = { ...nachweis, stichprobe: ['1', '3'] };
     h.state.losRows = [{ auditLogId: 88n, nachweis: auditNachweis, zeitraum, rahmenTyp: 'audit' }];
-    const list = await listLosZiehungen(ctx);
+    const { rows: list } = await listLosZiehungen(ctx);
     expect(list).toHaveLength(1);
     expect(list[0]).toMatchObject({ auditId: '88', rahmenTyp: 'audit', stichprobe: [] });
     expect(list[0]!.nachschau).toMatchObject([
@@ -800,7 +801,7 @@ describe('pruefeLosNachweis / listLosZiehungen', () => {
   it('listLosZiehungen mappt Ziehungen auf Anzeige-DTOs (inkl. gelöschter Analysen)', async () => {
     h.state.losRows = [{ auditLogId: 77n, nachweis, zeitraum, rahmenTyp: 'subsumtion' }];
     h.state.analysen = [{ id: 'a1', clientId: 'cl-1', title: 'GmbH-Umwandlung' }]; // c3 gelöscht
-    const list = await listLosZiehungen(ctx);
+    const { rows: list } = await listLosZiehungen(ctx);
     expect(list).toHaveLength(1);
     expect(list[0]).toMatchObject({
       auditId: '77',
@@ -818,14 +819,14 @@ describe('pruefeLosNachweis / listLosZiehungen', () => {
   // Welle 15 (P-11): Die Liste liest risk_los_ziehung, nicht audit_log.
   it('listLosZiehungen liest nur risk_los_ziehung, neueste zuerst, ohne ungültige Nachweise', async () => {
     h.state.auditRows = [{ id: 99n, after: { nachweis, rahmen: ['a1', 'b2', 'c3'], zeitraum } }];
-    expect(await listLosZiehungen(ctx)).toEqual([]);
+    expect((await listLosZiehungen(ctx)).rows).toEqual([]);
 
     h.state.losRows = [
       { auditLogId: 70n, nachweis, zeitraum, rahmenTyp: 'subsumtion' },
       { auditLogId: 80n, nachweis: { kaputt: true }, zeitraum: null, rahmenTyp: 'subsumtion' },
       { auditLogId: 90n, nachweis, zeitraum: null, rahmenTyp: 'subsumtion' },
     ];
-    const list = await listLosZiehungen(ctx);
+    const { rows: list } = await listLosZiehungen(ctx);
     expect(list.map((z) => z.auditId)).toEqual(['90', '70']);
     expect(list[0]!.zeitraum).toBeNull();
   });

@@ -219,6 +219,18 @@ function GwgStatusDetails({ latest, now }: { latest: GwgCheck | undefined; now: 
       </p>
     );
   }
+  // GWG-RETENTION-DESTRUCTION-001: Sie behält ihren Status, gilt aber weder als offen noch als gültig.
+  if (latest.destroyedAt) {
+    return (
+      <div className="space-y-2">
+        <span className="badge-gray">Vernichtet</span>
+        <p className="text-xs text-muted">
+          Die letzte Prüfung wurde am {fmtDateShort(latest.destroyedAt)} vernichtet. Es liegt keine
+          gültige Prüfung vor.
+        </p>
+      </div>
+    );
+  }
   const isExpiring = gwgCheckExpiresSoon(latest.validUntil, now);
   return (
     <div className="space-y-2">

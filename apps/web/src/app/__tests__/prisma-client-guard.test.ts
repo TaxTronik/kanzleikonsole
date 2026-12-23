@@ -115,6 +115,9 @@ const ALLOWED_PRISMA_CLIENT_FILES = new Set<string>([
   // GWG-IDENTIFICATION-EVIDENCE-001 / GWG-RISK-REVIEW-001 (K-03): Owner-Fixtures in einem
   // frischen Tenant; die App-Rolle führt die GwG-Services unter RLS, Triggern und Lock aus.
   'apps/web/src/server/gwg/__tests__/services-db.test.ts',
+  // ACCESS-TENANT-RLS-001: Owner legt Zeilen eigener Kanzleien an und belegt, dass der
+  // Aufräumhelfer der Suiten nur diese löscht. Kein Request-Pfad.
+  'packages/db/src/__tests__/audit-aufraeumen.test.ts',
   // Fachkatalog: REMINDER-TICKET-001. Isolierte Owner-Fixtures und eine
   // separate App-Verbindung belegen Nummernvergabe, RLS, FK- und Archivrennen.
   'packages/db/src/__tests__/reminder-tickets.test.ts',
@@ -157,9 +160,10 @@ const ALLOWED_PRISMA_CLIENT_FILES = new Set<string>([
   // AUDIT-HASH-CHAIN-001: zweiter Schreiber und Kettenprüfung als Owner neben
   // der Transaktion mit festem Snapshot; Aufräumen über die Admin-Verbindung.
   'packages/evidence/src/__tests__/record-isolation-db.test.ts',
-  // AUDIT-VERIFY-ALERT-001: Admin-Verbindung der DB-Suiten; entfernt committete
-  // Audit-Fixtures in einer lokalen Wegwerf-Datenbank. Kein App-Request-Pfad.
-  'packages/db/src/testing/audit-aufraeumen.ts',
+  // AUDIT-VERIFY-ALERT-001: Admin-Verbindung der DB-Suiten; legt Altbestände an und
+  // entfernt committete Audit-Fixtures in einer lokalen Wegwerf-Datenbank. Kein
+  // App-Request-Pfad.
+  'packages/db/src/testing/admin-verbindung.ts',
   // AUDIT-VERIFY-ALERT-001: Owner legt Ketten und manipulierte Anker in frischen
   // Tenants an; die Prüfseite selbst liest als App-Rolle unter RLS.
   'apps/web/src/app/audit-verify/[token]/__tests__/page-db.test.tsx',
@@ -600,11 +604,26 @@ const ALLOWED_PRISMA_OWNER_IMPORTS = new Set<string>([
   // frischen Tenants an und liest Ergebnisse gegen; Routen und Actions laufen als App-Rolle.
   'apps/web/src/app/api/staff/clients/[id]/datev-belege-export/__tests__/route-db.test.ts <- @taxtronik/db',
   'apps/web/src/app/staff/(protected)/documents/__tests__/folder-concurrency-db.test.ts <- @taxtronik/db',
+  'apps/web/src/app/staff/(protected)/documents/__tests__/folder-hidden-documents-db.test.ts <- @taxtronik/db',
   'apps/web/src/app/staff/(protected)/mailbox/__tests__/import-db.test.ts <- @taxtronik/db',
+  'apps/web/src/app/staff/(protected)/mailbox/__tests__/page-db.test.tsx <- @taxtronik/db',
   'apps/web/src/server/documents/__tests__/version-mime-db.test.ts <- @taxtronik/db',
-  // Speichermeldungen über den Neuaufbau der Seite (Mandantenhilfe, GwG-Rechtsträger):
-  // Der Owner legt nur Fixtures an und liest gegen; Seiten und Actions laufen als App-Rolle.
+  // Speichermeldungen und offene Eingaben über den Neuaufbau der Seite (Mandantenhilfe, GwG,
+  // Mandatsorganisation, Einwilligungskatalog): Der Owner legt nur Fixtures an und liest
+  // gegen; Seiten und Actions laufen als App-Rolle.
   'apps/web/src/components/__tests__/speichermeldung-db.test.tsx <- @taxtronik/db',
+  'apps/web/src/app/staff/(protected)/admin/privacy/__tests__/consent-options-db.test.tsx <- @taxtronik/db',
+  'apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx <- @taxtronik/db',
+  // GWG-BENEFICIAL-OWNERS-001 (Gegenprüfung 2026-12-23): Owner legt Kanzlei, Mandant und
+  // Prüfungen an und liest sie; GwG-Seite und Actions laufen mit der App-Rolle.
+  'apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/mandantenart-db.test.tsx <- @taxtronik/db',
+  // GWG-SELF-ONBOARDING-001 (Gegenprüfung 2026-12-23): Owner legt Kanzlei, Mandant und
+  // Prüfungen an; die Seite der Mandatsanlage und ihre Actions laufen mit der App-Rolle.
+  'apps/web/src/app/staff/(protected)/clients/onboarding/__tests__/gwg-einladung-db.test.tsx <- @taxtronik/db',
+  // GWG-RETENTION-DESTRUCTION-001 (Gegenprüfung 2026-12-23): Owner stellt vernichtete
+  // Prüfungen her; die App-Rolle beginnt unter RLS und Triggern eine neue.
+  'apps/web/src/server/gwg/__tests__/vernichtete-pruefung-db.test.ts <- @taxtronik/db',
+  'apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/erfolgsmeldung-db.test.tsx <- @taxtronik/db',
   // Installationsbindung der Lizenz: Slug des aeltesten Tenants, sonst nichts.
   'apps/web/src/server/license/state.ts <- @/server/db/prisma-owner',
   // Externe n8n-Callbacks haben vor der Credential-Pruefung noch keinen

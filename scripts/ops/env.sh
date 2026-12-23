@@ -77,43 +77,115 @@ rand_b64() {
   fi
 }
 
+# datei_ersetzen <ziel> <inhalt> [<modus>]: ganz oder gar nicht. rc 1: Das Ziel
+# ist unveraendert, keine Teilkopie bleibt; der Aufrufer meldet den Fehler.
+# Eine Gruppe { printf ...; printf ...; } >datei meldet nur ihren letzten Befehl,
+# und set -e gilt darin nicht, sobald ein Aufrufer sie mit if, && oder || prueft:
+# Auf voller Platte trat so eine leere Datei an die Stelle der .env. Kontingente
+# und Netzlaufwerke melden einen Fehler oft erst beim Wegschreiben (fsync). Der
+# Inhalt steht nie in einer Kommandozeile. Gleicher Inhalt wird nicht neu
+# geschrieben: Jeder Compose-Aufruf erzeugt die Traefik-Routen, auch `stop` auf
+# voller Platte.
+datei_ersetzen() {
+  local ziel="$1" inhalt="$2" modus="${3:-0600}"
+  # Scheitert chmod (Datei eines anderen Eigentuemers), wird sie doch ersetzt.
+  if [[ ! -L "$ziel" ]] && _datei_hat_inhalt "$ziel" "$inhalt" && chmod "$modus" -- "$ziel" 2>/dev/null; then
+    return 0
+  fi
+  # Eigener Prozess, weil seine Traps die des Aufrufers nicht beruehren duerfen.
+  (
+    _datei_entwurf="$(mktemp "$ziel.tmp.XXXXXX")" || exit 1
+    entwurf_loeschen_bei_ende _datei_entwurf
+    { printf '%s' "$inhalt" >"$_datei_entwurf" && datei_wegschreiben "$_datei_entwurf" && \
+      _datei_hat_inhalt "$_datei_entwurf" "$inhalt" && chmod "$modus" -- "$_datei_entwurf" && \
+      mv -f -- "$_datei_entwurf" "$ziel"; } || exit 1
+  )
+}
+
+# entwurf_loeschen_bei_ende <variable>: Die Subshell loescht die Datei, die
+# <variable> nennt, auch nach Strg-C, SIGTERM oder geschlossenem Terminal; oft
+# enthaelt sie Geheimnisse. Der EXIT-Trap allein reicht nicht: Ein geschlossenes
+# Terminal sendet SIGHUP meist zweimal (Kernel und Login-Shell), und das zweite
+# beendete das Aufraeumen. Danach endet die Subshell an demselben Signal, sonst
+# liefe der Aufrufer nach Strg-C weiter.
+entwurf_loeschen_bei_ende() {
+  local signal loeschen="rm -f -- \"\$$1\""
+  # shellcheck disable=SC2064 # Name der Variablen und Signal jetzt einsetzen, ihr Wert gilt beim Ende
+  trap "$loeschen" EXIT
+  for signal in HUP INT TERM; do
+    # shellcheck disable=SC2064 # wie oben
+    trap "trap '' HUP INT TERM; $loeschen; trap - EXIT $signal; kill -$signal \"\$BASHPID\"" "$signal"
+  done
+}
+
+# fsync mit Schreibfehlern als rc; `sync <datei>` verweigert Git Bash unter Windows.
+datei_wegschreiben() { dd if=/dev/null of="$1" conv=notrunc,fsync status=none; }
+
+_datei_hat_inhalt() { cmp -s -- "$1" <(printf '%s' "$2" 2>/dev/null); }
+
+# env_neu_anlegen [<funktion>]: Neue .env neben ihrem Platz aufbauen, <funktion>
+# ergaenzt sie; erst fertig kommt sie an ihren Platz. Nach einem Fehler dazwischen
+# gaelte sonst die blosse Vorlage beim naechsten Aufruf als Konfiguration, und die
+# Antworten aus dem Initialsetup waeren verloren. SECRET_BOX_KEY entsteht nur hier:
+# In einer vorhandenen .env machte ein neuer Wert die Daten unlesbar, die mit
+# AUTH_SECRET verschluesselt sind; dort ist zuerst ein Re-Wrap noetig.
+# shellcheck disable=SC2120 # Funktion optional: provision.sh uebergibt sie, ohne Assistent bleibt die Vorlage
+env_neu_anlegen() {
+  local vorlage
+  [[ -f "$ROOT/.env.example" ]] || die ".env.example fehlt."
+  # Links von `||` gilt set -e nicht: Jeder Schritt beendet den Block selbst.
+  # set_env und die Funktion schreiben in die Datei, die ENVFILE nennt. Endet eine
+  # Funktion mit die, sieht der EXIT-Trap noch deren lokale Variablen: Der Name des
+  # Entwurfs darf dort nicht vorkommen (set_env hat ein eigenes `neu`).
+  (
+    _env_entwurf="$(mktemp "$ENVFILE.tmp.XXXXXX")" || exit 1
+    entwurf_loeschen_bei_ende _env_entwurf
+    # Der Punkt bewahrt abschliessende Zeilenumbrueche vor der Befehlsersetzung.
+    vorlage="$(cat -- "$ROOT/.env.example" && printf '.')" || exit 1
+    datei_ersetzen "$_env_entwurf" "${vorlage%.}" || die ".env.example konnte nicht kopiert werden."
+    ENVFILE="$_env_entwurf" ensure_secret SECRET_BOX_KEY 32
+    (( $# == 0 )) || ENVFILE="$_env_entwurf" "$@"
+    mv -f -- "$_env_entwurf" "$ENVFILE"
+  ) || die "$ENVFILE wurde nicht angelegt (Meldung oben; freier Speicherplatz, Rechte). Nach der Korrektur denselben Befehl wiederholen."
+}
+
 # Schreibt KEY=value woertlich: ersetzt jede Zeile KEY=..., haengt sonst an
 # (Paritaet mit scripts/env-tool.mjs, Test in scripts/tests/env-tool.test.mjs).
 # Der Wert erreicht kein externes Programm. Frueher stand er als sed-Ausdruck
 # in dessen Kommandozeile und war damit waehrend des Aufrufs fuer jeden
 # lokalen Benutzer in der Prozessliste lesbar (TCMS Stufe 2: Tokens und
 # private Schluessel werden ueber set_env geschrieben). Jetzt bleibt er in der
-# Shell; cat sieht nur den Pfad, geschrieben wird atomar ueber eine 0600-Datei
-# im selben Verzeichnis.
+# Shell; cat sieht nur den Pfad, geschrieben wird mit datei_ersetzen.
+# LC_ALL=C, weil die .env als ANSI gespeichert sein kann: In einer UTF-8-Locale
+# verschluckt read den Umbruch nach einem Umlaut, und `${content%.}` ergibt in
+# bash 5.2 nach `\<Umlaut>\` Speicherreste statt der uebrigen Zeilen. In einer
+# Subshell: Beim Zuruecksetzen warnt bash, wenn die Locale auf dem Host fehlt.
 set_env() {
-  local key="$1" value="$2" content line tmp found=0 rc=0
+  local key="$1" value="$2" content line neu="" found=0 rc=0
   [[ "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || die "Ungueltiger .env-Schluessel: $key"
   [[ "$value" != *$'\n'* && "$value" != *$'\r'* ]] || \
     die "$key: Wert darf keinen Zeilenumbruch enthalten; .env bleibt unveraendert."
-  # Ein Lesefehler ist nicht "Schluessel fehlt": Anhaengen ergaebe ein Duplikat,
-  # dessen neuer Wert beim Laden gewinnt, waehrend get_env den alten liest.
-  # Der Punkt bewahrt abschliessende Zeilenumbrueche vor der Befehlsersetzung.
-  content="$(cat -- "$ENVFILE" && printf '.')" || rc=$?
-  (( rc == 0 )) || die "$ENVFILE konnte nicht gelesen werden (cat-Exit $rc); $key wird nicht geschrieben."
-  content="${content%.}"
-  tmp="$(mktemp "${ENVFILE}.tmp.XXXXXX")" || \
-    die "Temporaere Datei fuer $ENVFILE konnte nicht angelegt werden; $key wird nicht geschrieben."
-  {
+  (
+    LC_ALL=C
+    # Ein Lesefehler ist nicht "Schluessel fehlt": Anhaengen ergaebe ein Duplikat,
+    # dessen neuer Wert beim Laden gewinnt, waehrend get_env den alten liest.
+    # Der Punkt bewahrt abschliessende Zeilenumbrueche vor der Befehlsersetzung.
+    content="$(cat -- "$ENVFILE" && printf '.')" || rc=$?
+    (( rc == 0 )) || die "$ENVFILE konnte nicht gelesen werden (cat-Exit $rc); $key wird nicht geschrieben."
+    content="${content%.}"
     if [[ -n "$content" ]]; then
+      # Bash legt den Text dafuer notfalls in TMPDIR ab; auch das kann scheitern.
       while IFS= read -r line; do
         if [[ "$line" == "${key}="* ]]; then
-          printf '%s=%s\n' "$key" "$value"
+          line="${key}=${value}"
           found=1
-        else
-          printf '%s\n' "$line"
         fi
-      done <<<"${content%$'\n'}"
+        neu+="$line"$'\n'
+      done <<<"${content%$'\n'}" || die "$ENVFILE konnte nicht verarbeitet werden; $key bleibt unveraendert."
     fi
-    if (( found == 0 )); then printf '%s=%s\n' "$key" "$value"; fi
-  } >"$tmp" || { rm -f -- "$tmp"; die "$ENVFILE konnte nicht geschrieben werden; $key bleibt unveraendert."; }
-  chmod 0600 "$tmp" || { rm -f -- "$tmp"; die "Dateirechte fuer $ENVFILE konnten nicht auf 0600 gesetzt werden."; }
-  mv -f -- "$tmp" "$ENVFILE" || { rm -f -- "$tmp"; die "$ENVFILE konnte nicht ersetzt werden; $key bleibt unveraendert."; }
-  chmod 0600 "$ENVFILE" || die "Dateirechte fuer $ENVFILE konnten nicht auf 0600 gesetzt werden."
+    (( found == 1 )) || neu+="${key}=${value}"$'\n'
+    datei_ersetzen "$ENVFILE" "$neu" || die "$ENVFILE konnte nicht geschrieben werden; $key bleibt unveraendert."
+  ) || exit 1
 }
 
 # Fuellt nur leere Secrets. Bekannte Dev-/CI-Defaults (dieselbe Liste wie das
@@ -298,15 +370,14 @@ bake_db_urls_into_env() {
 
 # Interaktive .env-Vorbereitung fuer deploy/update.
 prepare_env_interactive() {
-  local env_created="${_TAXTRONIK_ENV_CREATED_THIS_RUN:-0}" deploy_channel=""
+  local deploy_channel=""
   # Das doctor-Gate prueft hier nur die Konfiguration. Den Live-Zustand der
   # DB-Rollen und Container (S-01) stellt der Ablauf erst danach her.
   local _TAXTRONIK_INTERNAL_DOCTOR_CONFIG_ONLY=1
   if [[ ! -f "$ENVFILE" ]]; then
     info ".env fehlt — aus Vorlage anlegen"
-    [[ -f "$ROOT/.env.example" ]] || die ".env.example fehlt."
-    cp "$ROOT/.env.example" "$ENVFILE"
-    env_created=1
+    # shellcheck disable=SC2119 # ohne Funktion: Vorlage samt SECRET_BOX_KEY
+    env_neu_anlegen
   fi
   chmod 0600 "$ENVFILE" || die "Dateirechte fuer $ENVFILE konnten nicht auf 0600 gesetzt werden."
   deploy_channel="$(deployment_channel 2>/dev/null || true)"
@@ -324,10 +395,6 @@ prepare_env_interactive() {
   fi
   # Prod-Default (NODE_ENV, TAXTRONIK_VERSION) + fehlende Secrets generieren.
   doctor --fix >/dev/null || true
-  # Nur bei einer soeben neu angelegten Installation automatisch trennen.
-  # Bei Legacy-Daten würde ein neuer Box-Key bestehende Ciphertexte unlesbar
-  # machen; dort ist zuerst ein kontrollierter Re-Wrap erforderlich.
-  [[ $env_created -eq 1 ]] && ensure_secret SECRET_BOX_KEY 32
   bake_db_urls_into_env
 
   # Nur veröffentlichte Releases brauchen eine manuell gewählte SemVer. Source

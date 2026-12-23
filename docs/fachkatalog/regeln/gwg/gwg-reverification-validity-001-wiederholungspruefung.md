@@ -55,6 +55,7 @@ code_refs:
   - apps/worker/src/jobs/gwg-expiry-check.ts
   - apps/web/src/server/gwg/check-cycle.ts
   - apps/web/src/server/gwg/check-decisions.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/start-check-cycle-form.tsx
   - packages/gwg/src/check-lifecycle.ts
   - packages/gwg/src/expiry.ts
   - apps/web/src/app/staff/(protected)/dashboard/widgets/list-widgets.tsx
@@ -70,6 +71,8 @@ test_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/page-render.test.tsx
   - apps/web/src/components/__tests__/gwg-submission-summary.test.tsx
   - apps/web/src/server/gwg/__tests__/reverification.test.ts
+  - apps/web/src/server/gwg/__tests__/vernichtete-pruefung-db.test.ts
+  - apps/web/src/server/gwg/__tests__/services-db.test.ts
   - apps/web/src/server/gwg/__tests__/review-snapshot.test.ts
   - apps/web/src/server/gwg/__tests__/snapshot-copy.test.ts
   - apps/web/src/server/gwg/__tests__/freigabe-gleichstand-db.test.ts
@@ -94,6 +97,7 @@ related_rules:
   - GWG-ACTIVATION-GATE-001
   - GWG-IDENTIFICATION-EVIDENCE-001
   - GWG-RISK-REVIEW-001
+  - GWG-RETENTION-DESTRUCTION-001
   - TAX-MASTER-DATA-001
 tags:
   - wiederholungspruefung
@@ -149,20 +153,21 @@ stattfinden, werden nicht automatisch erkannt.
 
 ## Entscheidungslogik
 
-| Wenn                                        | Dann                                                                                   | Begründung                                      |
-| ------------------------------------------- | -------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| Risikostufe ist `HIGH`                      | Produktgültigkeit 365 Tage                                                             | Interne Produktpolicy                           |
-| Risikostufe ist `LOW` oder `MEDIUM`         | Produktgültigkeit 1095 Tage                                                            | Interne Produktpolicy                           |
-| Höchstens 90 Tage verbleiben                | Stufe-1-Warnung an Hauptbearbeiter, sonst Admin/Partner                                | Frühwarnung                                     |
-| Höchstens 30 Tage verbleiben                | Stufe-2-Warnung an Hauptbearbeiter und Berufsträger, sonst Fallback                    | Eskalation                                      |
-| `validUntil` ist erreicht                   | Check auf `EXPIRED`; ohne neueren gültigen Check Mandant deaktivieren                  | Freigabe nicht über Ablauf hinaus verwenden     |
-| Neuerer gültiger `VERIFIED`-Check existiert | Nur alten Check terminalisieren; Mandant aktiv lassen                                  | Aktuelle Freigabe trägt weiter                  |
-| Definiertes GwG-Stammdatum ändert sich      | Gültige Checks entwerten, Mandant deaktivieren und bearbeitbaren Entwurf bereitstellen | Grundlage hat sich geändert                     |
-| Nur Leerraum oder Schreibweise weicht ab    | Keine Änderung; Prüfung und Freigabe bleiben                                           | Die identifizierte Angabe ist dieselbe          |
-| Nur steuerliche Stammdaten ändern sich      | Steuerdaten separat auditieren; GwG-Status und Freigabe unverändert lassen             | Eigener Steuerdatenbereich                      |
-| Alter Snapshot wird kopiert                 | Nur Arbeitsdaten übernehmen; Risiko und Identitätsbestätigungen nicht übernehmen       | Neue Prüfung muss eigenständig bestätigt werden |
-| Ausweis läuft innerhalb von 60 Tagen ab     | Staff warnen; bei aktivem Mandanten idempotente Anforderung vorbereiten                | Dokumentaktualisierung                          |
-| Mandat ist beendet oder anonymisiert        | Check bei Ablauf auf `EXPIRED`; keine Warnungen, Hinweise oder Anforderungen           | Keine Wiederholungsprüfung ohne Mandat          |
+| Wenn                                        | Dann                                                                                   | Begründung                                                               |
+| ------------------------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| Risikostufe ist `HIGH`                      | Produktgültigkeit 365 Tage                                                             | Interne Produktpolicy                                                    |
+| Risikostufe ist `LOW` oder `MEDIUM`         | Produktgültigkeit 1095 Tage                                                            | Interne Produktpolicy                                                    |
+| Höchstens 90 Tage verbleiben                | Stufe-1-Warnung an Hauptbearbeiter, sonst Admin/Partner                                | Frühwarnung                                                              |
+| Höchstens 30 Tage verbleiben                | Stufe-2-Warnung an Hauptbearbeiter und Berufsträger, sonst Fallback                    | Eskalation                                                               |
+| `validUntil` ist erreicht                   | Check auf `EXPIRED`; ohne neueren gültigen Check Mandant deaktivieren                  | Freigabe nicht über Ablauf hinaus verwenden                              |
+| Neuerer gültiger `VERIFIED`-Check existiert | Nur alten Check terminalisieren; Mandant aktiv lassen                                  | Aktuelle Freigabe trägt weiter                                           |
+| Definiertes GwG-Stammdatum ändert sich      | Gültige Checks entwerten, Mandant deaktivieren und bearbeitbaren Entwurf bereitstellen | Grundlage hat sich geändert                                              |
+| Nur Leerraum oder Schreibweise weicht ab    | Keine Änderung; Prüfung und Freigabe bleiben                                           | Die identifizierte Angabe ist dieselbe                                   |
+| Nur steuerliche Stammdaten ändern sich      | Steuerdaten separat auditieren; GwG-Status und Freigabe unverändert lassen             | Eigener Steuerdatenbereich                                               |
+| Alter Snapshot wird kopiert                 | Nur Arbeitsdaten übernehmen; Risiko und Identitätsbestätigungen nicht übernehmen       | Neue Prüfung muss eigenständig bestätigt werden                          |
+| Ausweis läuft innerhalb von 60 Tagen ab     | Staff warnen; bei aktivem Mandanten idempotente Anforderung vorbereiten                | Dokumentaktualisierung                                                   |
+| Mandat ist beendet oder anonymisiert        | Check bei Ablauf auf `EXPIRED`; keine Warnungen, Hinweise oder Anforderungen           | Keine Wiederholungsprüfung ohne Mandat                                   |
+| Letzte Prüfung ist vernichtet               | Neuer Zyklus ohne übernommene Angaben; der Status der vernichteten zählt nicht         | Vernichtete Aufzeichnungen tragen nichts (GWG-RETENTION-DESTRUCTION-001) |
 
 ## Ausnahmen und Grenzfälle
 
@@ -188,7 +193,9 @@ stattfinden, werden nicht automatisch erkannt.
   der Eintrag in der Dashboard-Kachel und die Lieferung an n8n („ablaufende
   GwG-Prüfungen“) entfallen. Nach einer Wiederaufnahme gelten sie wieder.
 - Zu den kopierten Personendaten gehören auch Geburtsdaten, Wohnsitz,
-  Staatsangehörigkeit und PEP-Angabe einer Vertretung.
+  Staatsangehörigkeit und PEP-Angabe einer Vertretung. Ist der Mandant inzwischen eine
+  natürliche Person, werden Vertretungen nicht übernommen
+  (GWG-REPRESENTATIVE-AUTHORITY-001).
 - Ein neuer Zyklus kopiert Struktur- und Personendaten als Arbeitshilfe, aber
   keine Risikobewertung oder bestätigte Identitätszuordnung.
 - Ein verworfener oder paralleler Prüfzyklus wird durch mandantenbezogene

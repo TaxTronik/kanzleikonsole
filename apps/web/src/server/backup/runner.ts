@@ -20,6 +20,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { S3Client, DeleteObjectCommand } from '@aws-sdk/client-s3';
 import { Upload } from '@aws-sdk/lib-storage';
+import { S3_BACKUP_TIMEOUTS } from '@taxtronik/storage/s3-timeouts';
 import { env } from '@taxtronik/config';
 import {
   localCopyBackupSink,
@@ -79,6 +80,7 @@ export async function runBackup(options: { singleTenantId?: string } = {}): Prom
     region: env.S3_REGION,
     credentials: { accessKeyId: env.S3_ACCESS_KEY, secretAccessKey: env.S3_SECRET_KEY },
     forcePathStyle: true,
+    requestHandler: S3_BACKUP_TIMEOUTS,
   });
 
   // Singleton: kein $disconnect.

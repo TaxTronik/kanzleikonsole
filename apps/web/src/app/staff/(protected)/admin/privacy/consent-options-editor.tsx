@@ -9,6 +9,8 @@ import type {
 } from '@/server/privacy/consent';
 import { saveConsentOptionsAction } from './actions';
 import { useActionForm } from '@/components/action-form';
+import { FormRevision } from '@/components/form-revision';
+import { fmtIsoDate } from '@/lib/fmt';
 
 const SECTION_LABELS: Record<ConsentOptionSection, string> = {
   COMMUNICATION: 'Kontaktwege',
@@ -27,11 +29,11 @@ interface ProviderOption {
 
 function providerAvvLabel(provider: ProviderOption): string {
   if (!provider.hasDataAccess) return 'kein Datenzugriff';
-  if (provider.contractFromDate && provider.contractToDate) {
-    return `AVV/Vertrag ${provider.contractFromDate} bis ${provider.contractToDate}`;
-  }
-  if (provider.contractFromDate) return `AVV/Vertrag ab ${provider.contractFromDate}`;
-  if (provider.contractToDate) return `AVV/Vertrag bis ${provider.contractToDate}`;
+  const from = fmtIsoDate(provider.contractFromDate);
+  const to = fmtIsoDate(provider.contractToDate);
+  if (from && to) return `AVV/Vertrag ${from} bis ${to}`;
+  if (from) return `AVV/Vertrag ab ${from}`;
+  if (to) return `AVV/Vertrag bis ${to}`;
   return 'Datenzugriff · AVV/Vertragszeitraum fehlt';
 }
 
@@ -93,9 +95,9 @@ export function ConsentOptionsEditor({
   }
 
   return (
-    <form {...formProps} className="card p-6 space-y-5 mt-8">
+    <form {...formProps} className="card p-6 space-y-5 mt-8" autoComplete="off">
       <input type="hidden" name="catalogJson" value={JSON.stringify({ version: 2, options })} />
-      <input type="hidden" name="expectedRevision" value={revision} />
+      <FormRevision revision={revision} result={state} ownState />
 
       <div>
         <h2 className="text-base font-semibold text-primary">Datenschutzoptionen</h2>

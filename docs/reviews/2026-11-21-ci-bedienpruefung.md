@@ -141,3 +141,6 @@ und 36 in der Browsermatrix aus. Beide Läufe hatten null übersprungene und
 null nach einem Fehlversuch wiederholte Fälle.
 [Vollständiger Browserlauf](https://git.hirschmann-koxha.de/TaxTronik/kanzleikonsole/actions/runs/1289/jobs/5/attempt/1) ·
 [Browsermatrix](https://git.hirschmann-koxha.de/TaxTronik/kanzleikonsole/actions/runs/1289/jobs/1/attempt/1)
+
+**Nachtrag vom 22. Dezember 2026:** Was von den offenen Punkten dieses Berichts inzwischen erledigt
+ist, steht im [Abgleich früherer Berichte](2026-12-21-vollpruefung-nachweise/fruehere-berichte.md).

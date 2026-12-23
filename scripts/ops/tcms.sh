@@ -543,8 +543,9 @@ tcms_valid_external_url() {
 tcms_print_public_key_entry() {
   local public
   public="$(tcms_public_key_for_private "$(tcms_effective_env TCMS_ACTOR_PRIVATE_KEY)")" || return 0
-  printf '\nOeffentlicher Akteursschluessel fuer das externe Tax-CMS (an TCMS_ACTOR_PUBLIC_KEYS anhaengen):\n'
-  printf '  %s=%s\n\n' "$(tcms_effective_env TCMS_ACTOR_KEY_ID)" "$public"
+  # Wie info: Nicht schreibbar (volle Platte) bricht die schon wirksame Einrichtung nicht ab.
+  printf '\nOeffentlicher Akteursschluessel fuer das externe Tax-CMS (an TCMS_ACTOR_PUBLIC_KEYS anhaengen):\n' || true
+  printf '  %s=%s\n\n' "$(tcms_effective_env TCMS_ACTOR_KEY_ID)" "$public" || true
 }
 
 # Neues Paar nur aus ausdruecklicher Einrichtung (`tcms setup external`,
@@ -661,12 +662,20 @@ tcms_db_bestand() {
   esac
 }
 
+# rc 0: Das Inhaltsverzeichnis $1 (pg_restore --list) nennt eine Tabelle, mit $2
+# ("<Schema> <Name>") genau diese. Geprueft wird in der Shell: Fuer `grep <<<`
+# legt bash laengere Texte in TMPDIR ab; war das voll, galt ein guter Dump als leer.
+tcms_dump_nennt_tabelle() {
+  local muster='[0-9]+; [0-9]+ [0-9]+ TABLE '
+  [[ $'\n'"$1" =~ $'\n'$muster"${2:+$2 }" ]]
+}
+
 # rc 0: Der Dump ist lesbar und enthaelt keine einzige Tabelle. Frueher
 # sicherte der Zeitplan auch die leere Datenbank vor dem ersten Start.
 tcms_dump_ist_leer() {
   local inhalt
   inhalt="$(docker exec -i "$TCMS_DB_CONTAINER" pg_restore --list <"$1" 2>/dev/null)" || return 1
-  [[ "$inhalt" == *"; Archive created at "* ]] && ! grep -Eq '^[0-9]+; [0-9]+ [0-9]+ TABLE ' <<<"$inhalt"
+  [[ "$inhalt" == *"; Archive created at "* ]] && ! tcms_dump_nennt_tabelle "$inhalt"
 }
 
 # Beleg, dass es schon TCMS-Daten gab: ein Dump in den Ablagen der CLI oder
@@ -1076,9 +1085,8 @@ tcms_read_rotation_state() {
 }
 
 tcms_write_rotation_state() {
-  local tmp
-  tmp="$(mktemp "${TCMS_ROTATION_STATE}.tmp.XXXXXX")" || die "Rotationszustand konnte nicht angelegt werden."
-  {
+  local inhalt
+  inhalt="$(
     printf 'format=1\n'
     printf 'kind=%s\n' "$_TCMS_ROT_KIND"
     printf 'phase=%s\n' "$_TCMS_ROT_PHASE"
@@ -1086,9 +1094,9 @@ tcms_write_rotation_state() {
     printf 'new_id=%s\n' "$_TCMS_ROT_NEW"
     printf 'created_at_epoch=%s\n' "$_TCMS_ROT_CREATED"
     printf 'switched_at_epoch=%s\n' "$_TCMS_ROT_SWITCHED"
-  } >"$tmp"
-  chmod 0600 "$tmp" || { rm -f -- "$tmp"; die "Rotationszustand konnte nicht auf 0600 gehaertet werden."; }
-  mv -f -- "$tmp" "$TCMS_ROTATION_STATE"
+  )"
+  datei_ersetzen "$TCMS_ROTATION_STATE" "$inhalt"$'\n' || \
+    die "Rotationszustand konnte nicht geschrieben werden; der bisherige Stand bleibt."
 }
 
 tcms_rotation_next_id() {
@@ -1219,16 +1227,44 @@ tcms_wait_until() {
   done
 }
 
-# Phase switched: nach der Wartezeit alten Eintrag entfernen, tcms-api neu.
-tcms_rotation_retire() {
-  local min_wait list entry kept="" current_id
-  local -a entries
-  tcms_rotation_clear_next
+tcms_rotation_assert_current() {
+  local current_id
   current_id="$(tcms_rotation_current_id)"
   [[ "$current_id" == "$_TCMS_ROT_NEW" && "$_TCMS_ROT_OLD" != "$current_id" ]] || \
     die "Aktueller Wert ist nicht der neue ($current_id); alter Eintrag wird nicht entfernt."
+}
+
+# Wartet ohne die gemeinsame Sperre: Eine Sicherung oder ein deploy muss nicht
+# fuenf Minuten stehen. Danach gilt nur noch, was in .env und Zustandsdatei
+# steht. rc 1: Ein zweiter Aufruf hat die Rotation inzwischen abgeschlossen.
+tcms_rotation_wait() {
+  local deadline="$1" old="$_TCMS_ROT_OLD" new="$_TCMS_ROT_NEW"
+  (( $(tcms_now) < deadline )) || return 0
+  dienstlauf_freigeben
+  tcms_wait_until "$deadline"
+  dienstlauf_sperren 3600
+  load_env
+  [[ -e "$TCMS_ROTATION_STATE" ]] || return 1
+  tcms_read_rotation_state
+  [[ "$_TCMS_ROT_PHASE $_TCMS_ROT_OLD $_TCMS_ROT_NEW" == "switched $old $new" ]] || \
+    die "Waehrend der Wartezeit hat eine andere Rotation begonnen; hier wurde nichts entfernt (./taxtronik tcms status)."
+  [[ "$(tcms_deployment_mode)" == "managed" ]] || \
+    die "Das Tax-CMS wird inzwischen nicht mehr verwaltet; nichts entfernt."
+  tcms_assert_start_erlaubt "Der alte Eintrag bleibt vorerst gueltig."
+  tcms_rotation_assert_current
+}
+
+# Phase switched: nach der Wartezeit alten Eintrag entfernen, tcms-api neu.
+tcms_rotation_retire() {
+  local min_wait list entry kept=""
+  local -a entries
+  tcms_rotation_clear_next
+  tcms_rotation_assert_current
   if [[ "$_TCMS_ROT_KIND" == "key" ]]; then min_wait="$TCMS_KEY_ROTATION_MIN_WAIT"; else min_wait="$TCMS_TOKEN_ROTATION_MIN_WAIT"; fi
-  tcms_wait_until $(( _TCMS_ROT_SWITCHED + min_wait ))
+  if ! tcms_rotation_wait $(( _TCMS_ROT_SWITCHED + min_wait )); then
+    info "Rotation ist bereits abgeschlossen: ${_TCMS_ROT_NEW} aktiv."
+    return 0
+  fi
   if [[ "$_TCMS_ROT_KIND" == "token" ]]; then
     list="${TCMS_SERVICE_TOKENS:-}"
     IFS=',' read -r -a entries <<<"$list"
@@ -1253,6 +1289,7 @@ tcms_rotation_retire() {
 
 cmd_tcms_rotate() {
   local kind="$1"
+  dienstlauf_sperren
   load_env
   [[ "$(tcms_deployment_mode)" == "managed" ]] || \
     die "rotate-$kind gilt fuer TCMS_DEPLOYMENT=managed. Externes Tax-CMS: docs/operations/secret-rotation.md (Abschnitt Tax-CMS)."
@@ -1268,6 +1305,7 @@ cmd_tcms_rotate() {
   [[ "$_TCMS_ROT_PHASE" != "prepared" ]] || tcms_rotation_publish
   [[ "$_TCMS_ROT_PHASE" != "published" ]] || tcms_rotation_switch
   tcms_rotation_retire
+  dienstlauf_freigeben
 }
 
 # ---------------------------------------------------------------------------
@@ -1344,19 +1382,17 @@ tcms_read_code_key_rotation_state() {
 }
 
 tcms_write_code_key_rotation_state() {
-  local tmp
-  tmp="$(mktemp "${TCMS_CODE_KEY_ROTATION_STATE}.tmp.XXXXXX")" || \
-    die "Rotationszustand des Code-Schluessels konnte nicht angelegt werden."
-  {
+  local inhalt
+  inhalt="$(
     printf 'format=1\nkind=code-key\n'
     printf 'phase=%s\n' "$_TCMS_CKR_PHASE"
     printf 'old_id=%s\n' "$_TCMS_CKR_OLD"
     printf 'new_id=%s\n' "$_TCMS_CKR_NEW"
     printf 'created_at_epoch=%s\n' "$_TCMS_CKR_CREATED"
     printf 'published_at_epoch=%s\n' "$_TCMS_CKR_PUBLISHED"
-  } >"$tmp"
-  chmod 0600 "$tmp" || { rm -f -- "$tmp"; die "Rotationszustand des Code-Schluessels konnte nicht auf 0600 gehaertet werden."; }
-  mv -f -- "$tmp" "$TCMS_CODE_KEY_ROTATION_STATE"
+  )"
+  datei_ersetzen "$TCMS_CODE_KEY_ROTATION_STATE" "$inhalt"$'\n' || \
+    die "Rotationszustand des Code-Schluessels konnte nicht geschrieben werden; der bisherige Stand bleibt."
 }
 
 # Frühester Abschluss einer veroeffentlichten Rotation (Epoch).
@@ -1506,6 +1542,7 @@ cmd_tcms_rotate_code_key() {
   elif [[ -n "$confirm" ]]; then
     die "--confirm-expiry gilt nur zusammen mit --finish --force."
   fi
+  dienstlauf_sperren
   load_env
   [[ "$(tcms_deployment_mode)" == "managed" ]] || \
     die "rotate-code-key gilt fuer TCMS_DEPLOYMENT=managed; ein externes Tax-CMS rotiert sein Betreiber."
@@ -1514,33 +1551,45 @@ cmd_tcms_rotate_code_key() {
     start) tcms_code_key_rotation_start ;;
     finish) tcms_code_key_rotation_finish "$force" ;;
   esac
+  dienstlauf_freigeben
 }
 
 # ---------------------------------------------------------------------------
 # Kommandos
 # ---------------------------------------------------------------------------
+# Menue ohne Angabe eines Modus; Ergebnis in _TCMS_SETUP_MODE.
+tcms_setup_menu() {
+  local current choice=""
+  [[ -t 0 ]] || die "Nutzung: ./taxtronik tcms setup managed|external|disabled [--no-start]"
+  load_env
+  current="$(tcms_deployment_mode)" || die "TCMS_DEPLOYMENT in .env ist ungueltig."
+  printf '\nTax-CMS einrichten (aktuell: %s)\n' "$current"
+  printf '  1) Mit TaxTronik verwalten (eigene Datenbank, interne Netze)\n'
+  printf '  2) Externes Tax-CMS anbinden (HTTPS)\n'
+  printf '  3) Deaktivieren\n'
+  read -rp 'Auswahl: ' choice || true
+  case "$choice" in
+    1|managed) _TCMS_SETUP_MODE=managed ;;
+    2|external) _TCMS_SETUP_MODE=external ;;
+    3|disabled) _TCMS_SETUP_MODE=disabled ;;
+    *) die "Ungueltige Auswahl: $choice" ;;
+  esac
+}
+
 cmd_tcms_setup() {
-  local requested="${1:-}" start=1 current mode choice=""
+  local requested="${1:-}" start=1 current mode _TCMS_SETUP_MODE=""
   [[ "${2:-}" == "--no-start" || "${1:-}" == "--no-start" ]] && start=0
   [[ "$requested" == "--no-start" ]] && requested="${2:-}"
+  mode="$requested"
+  # Vor der Sperre: Ein offenes Menue haelt sonst die naechtliche Sicherung auf.
+  if [[ -z "$mode" ]]; then
+    tcms_setup_menu
+    mode="$_TCMS_SETUP_MODE"
+  fi
+  dienstlauf_sperren
   load_env
   [[ ! -e "$TCMS_ROTATION_STATE" ]] || die "Eine TCMS-Rotation ist nicht abgeschlossen; zuerst fortsetzen (./taxtronik tcms status)."
   current="$(tcms_deployment_mode)" || die "TCMS_DEPLOYMENT in .env ist ungueltig."
-  mode="$requested"
-  if [[ -z "$mode" ]]; then
-    [[ -t 0 ]] || die "Nutzung: ./taxtronik tcms setup managed|external|disabled [--no-start]"
-    printf '\nTax-CMS einrichten (aktuell: %s)\n' "$current"
-    printf '  1) Mit TaxTronik verwalten (eigene Datenbank, interne Netze)\n'
-    printf '  2) Externes Tax-CMS anbinden (HTTPS)\n'
-    printf '  3) Deaktivieren\n'
-    read -rp 'Auswahl: ' choice || true
-    case "$choice" in
-      1|managed) mode=managed ;;
-      2|external) mode=external ;;
-      3|disabled) mode=disabled ;;
-      *) die "Ungueltige Auswahl: $choice" ;;
-    esac
-  fi
   case "$mode" in
     managed)
       if [[ "$current" == "external" ]]; then
@@ -1568,11 +1617,13 @@ cmd_tcms_setup() {
     disabled) cmd_tcms_disable ;;
     *) die "Nutzung: ./taxtronik tcms setup managed|external|disabled [--no-start]" ;;
   esac
+  dienstlauf_freigeben
 }
 
-# Erwartet geladene .env (Dispatcher bzw. cmd_tcms_setup).
 cmd_tcms_disable() {
   local key
+  dienstlauf_sperren
+  load_env
   [[ ! -e "$TCMS_ROTATION_STATE" ]] || die "Eine TCMS-Rotation ist nicht abgeschlossen; zuerst fortsetzen oder den Zustand pruefen."
   tcms_set TCMS_DEPLOYMENT disabled
   for key in TCMS_URL TCMS_SERVICE_TOKEN TCMS_ACTOR_PRIVATE_KEY TCMS_ACTOR_KEY_ID \
@@ -1590,6 +1641,7 @@ cmd_tcms_disable() {
   tcms_remove_containers
   # Ohne verwalteten Dienst gibt es nichts mehr zu sichern (vorhandene Dumps bleiben).
   tcms_backup_schedule_remove || true
+  dienstlauf_freigeben
   info "Tax-CMS deaktiviert. Das Volume tcms-db-data und TCMS_DB_* bleiben erhalten (Daten, Rollen); Loeschen nur bewusst von Hand."
 }
 
@@ -1682,7 +1734,7 @@ cmd_tcms() {
     rotate-token) cmd_tcms_rotate token ;;
     rotate-key) cmd_tcms_rotate key ;;
     rotate-code-key) cmd_tcms_rotate_code_key "$@" ;;
-    disable) load_env; cmd_tcms_disable ;;
+    disable) cmd_tcms_disable ;;
     backup) cmd_tcms_backup "$@" ;;
     backup-schedule) cmd_tcms_backup_schedule "$@" ;;
     restore) cmd_tcms_restore "$@" ;;

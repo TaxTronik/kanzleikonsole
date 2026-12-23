@@ -10,7 +10,7 @@ vi.mock('@/server/auth/staff-page', () => ({
 }));
 vi.mock('@taxtronik/db', () => ({
   withTenantContext: (_ctx: unknown, run: (tx: unknown) => unknown) =>
-    run({ dsgvoRequest: { findMany: h.findMany } }),
+    run({ dsgvoRequest: { findMany: h.findMany, count: async () => 1 } }),
 }));
 
 import DsgvoPage from '../page';
@@ -39,7 +39,7 @@ describe('Frist in der Liste der DSGVO-Anfragen', () => {
         dueDate: new Date(`${faellig}T00:00:00.000Z`),
       },
     ]);
-    render(await DsgvoPage());
+    render(await DsgvoPage({ searchParams: Promise.resolve({}) }));
     const [, , , frist] = screen.getAllByRole('cell');
     expect(frist!.className.includes('text-red-700')).toBe(erwartet);
   });

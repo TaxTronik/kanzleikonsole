@@ -166,7 +166,7 @@ export function ReminderDetailView({
           staffOptions={staffOptions}
           assignees={detail.assignees}
           onError={setError}
-          onDone={(id) => {
+          onSaved={(id) => {
             if (!mounted.current) return;
             setForm(null);
             if (id) router.push(`/staff/reminders/${id}`);
@@ -180,7 +180,7 @@ export function ReminderDetailView({
           staffOptions={staffOptions}
           assignees={detail.assignees}
           onError={setError}
-          onDone={() => {
+          onSaved={() => {
             if (!mounted.current) return;
             setForm(null);
             router.refresh();

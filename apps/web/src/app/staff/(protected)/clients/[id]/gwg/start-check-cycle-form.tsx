@@ -7,9 +7,17 @@ import { startNewCheckCycleAction, type ActionResult } from './actions';
 import { sendInviteAction } from './invite-actions';
 import { callAction } from '@/lib/call-action';
 import { confirmDialog } from '@/components/ui/modal';
-import { useActionForm } from '@/components/action-form';
+import { useGwgActionForm } from './conflict-notice';
 
-type TerminalStatus = 'VERIFIED' | 'REJECTED' | 'EXPIRED';
+/** Status der abgeschlossenen Prüfung; eine vernichtete zählt unabhängig von ihrem Status. */
+type TerminalStatus = 'VERIFIED' | 'REJECTED' | 'EXPIRED' | 'DESTROYED';
+
+const LABELS: Record<TerminalStatus, string> = {
+  VERIFIED: 'Änderung erfassen und Prüfung neu starten',
+  REJECTED: 'Korrekturprüfung starten',
+  EXPIRED: 'Wiederholungsprüfung starten',
+  DESTROYED: 'Neue Prüfung beginnen',
+};
 
 export function StartCheckCycleForm({
   clientId,
@@ -49,7 +57,7 @@ export function StartCheckCycleForm({
     state,
     pending: isPending,
     formProps,
-  } = useActionForm<CycleResult>(action, {
+  } = useGwgActionForm<CycleResult>(action, {
     beforeSubmit: () =>
       status !== 'VERIFIED' ||
       confirmDialog(
@@ -63,14 +71,7 @@ export function StartCheckCycleForm({
     onSuccess: () => router.refresh(),
   });
 
-  const label =
-    status === null
-      ? 'Prüfung manuell starten'
-      : status === 'REJECTED'
-        ? 'Korrekturprüfung starten'
-        : status === 'VERIFIED'
-          ? 'Änderung erfassen und Prüfung neu starten'
-          : 'Wiederholungsprüfung starten';
+  const label = status === null ? 'Prüfung manuell starten' : LABELS[status];
   const Icon = status === null ? ShieldCheck : RefreshCw;
 
   return (

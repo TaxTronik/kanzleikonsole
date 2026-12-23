@@ -216,6 +216,10 @@ describe('GWG-REVERIFICATION-VALIDITY-001 / GWG-RETENTION-DESTRUCTION-001: curre
     'renders a destroyed %s skeleton without persons, evidence or decision controls',
     async (status) => {
       const html = await renderPage(check({ status, destroyedAt: now }));
+      // GWG-RETENTION-DESTRUCTION-001: Ohne neuen Zyklus käme der Mandant nie wieder zu einer Prüfung.
+      expect(html).toContain('Neue Prüfung beginnen');
+      expect(html).toContain('Aus der vernichteten Prüfung wird nichts übernommen.');
+      expect(html).not.toContain('Noch aufbewahrte Identifizierungsangaben');
       expect(html).not.toContain('Mandant ist verifiziert.');
       expect(html).not.toContain('?step=poa');
       expect(html).toContain('Prüfaufzeichnung wurde vernichtet.');
@@ -333,6 +337,17 @@ describe('GWG-RISK-REVIEW-001 / GWG-SELF-ONBOARDING-001: page workflow and revie
     await expect(renderPage()).rejects.toThrow('redirect:/staff/clients?denied=1');
     expect(mocks.context).not.toHaveBeenCalled();
   });
+  // Die Seite gilt nur gegenüber Änderungen, die vor ihrem Laden gespeichert waren.
+  it('merkt sich als Ladezeitpunkt den Beginn, nicht das Ende der Abfragen', async () => {
+    mocks.client.mockImplementation(async () => {
+      vi.setSystemTime(now.getTime() + 5_000);
+      return { id: clientId, tenantId, name: 'Testmandant', kind: 'NATPERS' };
+    });
+    mocks.check.mockResolvedValue(check());
+    const data = await loadGwgPageData({ tenantId, clientId, staffId });
+    expect(Date.now()).toBe(now.getTime() + 5_000);
+    expect(data!.loadedAt).toBe(now.getTime());
+  });
   it('stops loading when the client does not exist', async () => {
     mocks.client.mockResolvedValue(null);
     await expect(renderPage()).rejects.toThrow('not-found');
@@ -391,6 +406,26 @@ describe('GWG-RISK-REVIEW-001 / GWG-SELF-ONBOARDING-001: page workflow and revie
     );
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>\+ Einladung senden/);
   });
+  // Gegenprüfung 2026-12-23: Der Zyklus entstand, erst danach wies der Server die Einladung ab.
+  it.each([
+    ['laufendes Mandat', {}, true],
+    ['beendetes Mandat', { mandateEndedAt: now }, false],
+    ['anonymisierter Mandant', { anonymizedAt: now }, false],
+  ])('%s: neuer Zyklus mit passender Einladungswahl', async (_label, state, offered) => {
+    mocks.client.mockResolvedValue({
+      id: clientId,
+      tenantId,
+      name: 'Testmandant',
+      kind: 'NATPERS',
+      ...state,
+    });
+    mocks.contacts.mockResolvedValue([
+      { id: 'contact-1', fullName: 'Anna Muster', email: 'anna@example.test', role: null },
+    ]);
+    const html = await renderPage();
+    expect(html).toContain('Änderung erfassen und Prüfung neu starten');
+    expect(html.includes('direkt beim Mandanten anfordern')).toBe(offered);
+  });
   // Fachkatalog: GWG-SELF-ONBOARDING-001, GWG-BENEFICIAL-OWNERS-001
   it('zeigt der Kanzlei eine Anteilsangabe im Wortlaut, wenn sie keine Prozentangabe ist', async () => {
     mocks.client.mockResolvedValue({ id: clientId, tenantId, name: 'Test GmbH', kind: 'JURPERS' });
@@ -405,6 +440,57 @@ describe('GWG-RISK-REVIEW-001 / GWG-SELF-ONBOARDING-001: page workflow and revie
     expect(await renderPage(check({ ...draft, beneficialOwners: [owner()] }))).not.toContain(
       'laut Selbstauskunft',
     );
+  });
+  // Fachkatalog: GWG-IDENTIFICATION-EVIDENCE-001, GWG-SELF-ONBOARDING-001
+  it('zeigt bei natürlichen Mandanten die erfassten Angaben statt einer nicht speicherbaren Maske', async () => {
+    const draft = { status: 'DRAFT', reviewSubmittedAt: null };
+    const ohne = await renderPage(check(draft));
+    expect(ohne).toContain('bisher liegen keine vor');
+    expect(ohne).not.toContain('Nicht erfasst');
+
+    const auskunft = {
+      ...owner(),
+      fullName: 'Anna Muster',
+      birthPlace: 'Berlin',
+      residence: 'Marktplatz 1, 10115 Berlin',
+      isPep: true,
+      identityAssistedFields: ['birthPlace'],
+    };
+    const zweite = {
+      ...owner(),
+      id: 'owner-2',
+      fullName: 'Max Beispiel',
+      ownershipPct: null,
+      notes: 'Anteil: ein Viertel',
+    };
+    const mitAuskunft = check({ ...draft, beneficialOwners: [auskunft, zweite] });
+    const html = await renderPage(mitAuskunft);
+    const auszug = html.slice(html.indexOf('Erfasste Personenangaben'));
+    for (const angabe of ['Anna Muster', '1990-01-01', 'Berlin', 'Marktplatz 1', '75 %'])
+      expect(auszug).toContain(angabe);
+    expect(html).toContain('<span class="badge badge-red">PEP</span>');
+    // Der Herkunftshinweis steht bei der Person, deren Angaben übernommen wurden.
+    expect(html.split('Aus dem Ausweis übernommen')).toHaveLength(2);
+    expect(auszug.indexOf('Aus dem Ausweis übernommen')).toBeGreaterThan(
+      auszug.indexOf('Anna Muster'),
+    );
+    expect(auszug.indexOf('Aus dem Ausweis übernommen')).toBeLessThan(
+      auszug.indexOf('Max Beispiel'),
+    );
+    // Ohne eigenen Personendatensatz wies der Server jedes Speichern ab.
+    const allgemein = html.slice(html.indexOf('Allgemeine Angaben'), html.indexOf('Rolle(n)'));
+    expect(allgemein).not.toContain('Allgemeine Angaben speichern');
+    expect(allgemein.slice(0, allgemein.indexOf('Selbstauskunft'))).not.toContain('Bearbeiten');
+
+    // Auch die Kanzlei kann eine Person erfasst haben, trotz eingereichter Einladung: Aus der
+    // Selbstauskunft stammt nachweislich nur ein Anteil im Wortlaut.
+    const einladung = { id: 'invite-1', status: 'SUBMITTED', createdAt: now, expiresAt: now };
+    mocks.invites.mockResolvedValue([{ ...einladung, gwgCheckId: mitAuskunft.id }]);
+    const eingereicht = await renderPage(mitAuskunft);
+    expect(eingereicht).toContain('Anteil: 75 %');
+    expect(eingereicht).toContain('Anteil laut Selbstauskunft: ein Viertel');
+    expect(eingereicht.split('laut Selbstauskunft')).toHaveLength(2);
+    expect(eingereicht).not.toContain('Angaben aus der Selbstauskunft');
   });
   it('F-08: zeigt den Zustellstatus der Einladungsmail statt eines pauschalen Versands', async () => {
     mocks.invites.mockResolvedValue([
@@ -521,6 +607,21 @@ describe('GWG-IDENTIFICATION-EVIDENCE-001 / GWG-BENEFICIAL-OWNERS-001 / GWG-REPR
     expect(model.persons[0]!.groups).toHaveLength(1);
     expect(model.persons[0]!.groups[0]!.revision).toBe(gwgIdentityDocumentSetRevision([doc]));
   });
+  // GwG-Schwelle „mehr als 25 Prozent“: Ein gerundeter Anteil stünde auf der falschen Seite.
+  it.each([
+    ['24.90', '24,9'],
+    ['25.10', '25,1'],
+    ['33.33', '33,33'],
+  ])('nennt den Anteil %s ungerundet mit Dezimalkomma', async (ownershipPct, text) => {
+    mocks.client.mockResolvedValue({ id: clientId, tenantId, name: 'Test GmbH', kind: 'JURPERS' });
+    const html = await renderPage(
+      check({
+        representatives: [representative()],
+        beneficialOwners: [{ ...owner(), ownershipPct }],
+      }),
+    );
+    expect(html).toContain(`WB ${text} %`);
+  });
   it('keeps superseded sets out of current identity status and renders them as history', async () => {
     const html = await renderPage(
       check({
@@ -553,6 +654,27 @@ describe('GWG-IDENTIFICATION-EVIDENCE-001 / GWG-BENEFICIAL-OWNERS-001 / GWG-REPR
     expect(html).not.toContain('/api/documents/file-1');
     expect(html).toContain('DOC123');
   });
+  // Fachkatalog: GWG-RETENTION-DESTRUCTION-001
+  it.each([
+    ['DRAFT', 'Entwurf'],
+    ['IN_REVIEW', 'In Prüfung'],
+    ['VERIFIED', 'Verifiziert'],
+    ['REJECTED', 'Abgelehnt'],
+    ['EXPIRED', 'Abgelaufen'],
+  ])(
+    'zeigt eine vernichtete Prüfung (%s) im Verlauf nicht als offen oder gültig',
+    async (status, label) => {
+      const destroyed = check({ status, destroyedAt: now });
+      mocks.history.mockResolvedValue([destroyed]);
+      const html = await renderPage(destroyed);
+      const verlauf = html.slice(html.indexOf('Prüfverlauf (1)'), html.indexOf('</details>'));
+      expect(verlauf.match(/<span class="badge[^"]*">[^<]*<\/span>/g)).toEqual([
+        '<span class="badge badge-gray">Vernichtet</span>',
+      ]);
+      expect(verlauf).toContain(`Status bis dahin: ${label}`);
+      expect(verlauf).not.toContain('· aktuell');
+    },
+  );
   it('does not render retained person/document details for a destroyed legal-entity check', async () => {
     mocks.client.mockResolvedValue({ id: clientId, tenantId, name: 'Test GmbH', kind: 'JURPERS' });
     const html = await renderPage(
@@ -567,6 +689,6 @@ describe('GWG-IDENTIFICATION-EVIDENCE-001 / GWG-BENEFICIAL-OWNERS-001 / GWG-REPR
     expect(html).not.toContain('Synthetischer Ausweis');
     expect(html).not.toContain('Stammdaten bearbeiten');
     expect(html).not.toContain('Nachweis hinzufügen');
-    expect(html).toContain('Änderung erfassen und Prüfung neu starten');
+    expect(html).toContain('Neue Prüfung beginnen');
   });
 });

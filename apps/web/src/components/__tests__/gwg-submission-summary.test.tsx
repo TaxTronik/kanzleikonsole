@@ -3,6 +3,37 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GwgSubmissionSummary } from '../gwg-submission-summary';
 
+const beteiligung = (ownershipPct: string | null) =>
+  renderToStaticMarkup(
+    <GwgSubmissionSummary
+      data={{
+        client: {
+          name: 'Max Beispiel GmbH',
+          street: null,
+          postalCode: null,
+          city: null,
+          countryIso: null,
+        },
+        invite: null,
+        owners: [
+          {
+            id: 'person-1',
+            fullName: 'Anna Muster',
+            birthDate: null,
+            birthPlace: null,
+            nationality: null,
+            residence: null,
+            ownershipPct,
+            isPep: false,
+            notes: null,
+          },
+        ],
+        idDocuments: [],
+        uploadedDocuments: [],
+      }}
+    />,
+  );
+
 const ausweis = (expiryDate: string | null) =>
   renderToStaticMarkup(
     <GwgSubmissionSummary
@@ -36,6 +67,16 @@ const ausweis = (expiryDate: string | null) =>
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+describe('Anteil in der GwG-Einreichung', () => {
+  it.each([
+    ['33.33', '33,33 %'],
+    ['25.1', '25,1 %'],
+    ['0', '0 %'],
+  ])('zeigt %s mit Dezimalkomma', (gespeichert, text) => {
+    expect(beteiligung(gespeichert)).toContain(`>${text}<`);
+  });
 });
 
 describe('Ausweis in der GwG-Einreichung', () => {

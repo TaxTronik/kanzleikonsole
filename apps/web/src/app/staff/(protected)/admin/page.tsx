@@ -49,6 +49,7 @@ import {
 import { LicenseCard } from './license-card';
 import { BackupRunButton } from './backup-run-button';
 import { CountUp } from '@/components/count-up';
+import { BACKUP_STATUS_LABELS } from '@/lib/domain-labels';
 import { fmtBytes, fmtDateTimeShort } from '@/lib/fmt';
 import { dismissSetupChecklistAction, restoreSetupChecklistAction } from './setup-actions';
 import { ActionForm } from '@/components/action-form';
@@ -518,7 +519,7 @@ function BackupStatusCard({
           {lastBackup ? (
             <>
               <StatusLine tone={lastBackup.status === 'SUCCESS' ? 'green' : 'red'}>
-                {fmtDateTimeShort(lastBackup.startedAt)} — {lastBackup.status}
+                {fmtDateTimeShort(lastBackup.startedAt)} — {BACKUP_STATUS_LABELS[lastBackup.status]}
               </StatusLine>
               {lastBackup.sizeBytes && (
                 <StatusLine tone="gray">

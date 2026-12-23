@@ -109,3 +109,6 @@ Nachtrag vom 9. Dezember: Node 24.24.0 ist als Sicherheitsausnahme für CI und H
 die Docker-Basis wartet auf das offizielle Image, das nur noch für Alpine 3.24 und 3.25 erscheint.
 Veröffentlicht wurde 24.24.0 am 9. Dezember, nicht am 7.; die Reife wäre am 16. Dezember erreicht.
 [Bericht zu Node 24.24.0](2026-12-09-node-24-24-0-sicherheitsausnahme.md)
+
+**Nachtrag vom 22. Dezember 2026:** Was von den offenen Punkten dieses Berichts inzwischen erledigt
+ist, steht im [Abgleich früherer Berichte](2026-12-21-vollpruefung-nachweise/fruehere-berichte.md).

@@ -52,6 +52,7 @@ import {
 } from '@/components/tcms/programm/profil-formular';
 import { profilFeldBezeichnung } from '@/components/tcms/programm/profil-fehler';
 import { useTcmsFormular } from '@/components/tcms/formular';
+import { SavedMessageLine, useSavedMessage, withSavedMessage } from '@/components/saved-message';
 import { BetragsfeldZahl } from '@/components/ui/betragsfeld';
 import { einrichtungSpeichernAction } from './actions';
 import { TCMS_TEXT_ISOLIERT, TcmsText } from '@/components/tcms/text';
@@ -180,21 +181,24 @@ function SchrittKnoepfe({
 
 function SchrittMeldung({
   ergebnis,
+  gespeichert,
   labels,
   fieldIds,
 }: {
   ergebnis: TcmsAktionsErgebnis | null;
+  /** Meldung nach dem Speichern; sie übersteht den Neuaufbau des Schritts. */
+  gespeichert: string | null;
   labels: ReadonlyArray<Beschriftung>;
   fieldIds: Record<string, string> | undefined;
 }) {
-  if (!ergebnis) return null;
-  if (ergebnis.ok) {
+  if (gespeichert !== null) {
     return (
-      <p className="alert-success-sm mx-6 mt-4" role="status">
-        {ergebnis.meldung ?? 'Entwurf gespeichert.'}
-      </p>
+      <SavedMessageLine shown className="alert-success-sm mx-6 mt-4">
+        {gespeichert}
+      </SavedMessageLine>
     );
   }
+  if (!ergebnis || ergebnis.ok) return null;
   const fieldErrors = beschriftet(ergebnis.fieldErrors, [...labels, ...PERSONEN_LABELS]);
   return (
     <div className="px-6 pt-4">
@@ -230,10 +234,16 @@ function SchrittFormular({
   fieldIds?: Record<string, string>;
   children: (fieldErrors: Record<string, string[]> | undefined) => ReactNode;
 }) {
+  const [gespeichert, setGespeichert] = useSavedMessage();
   const { ergebnis, laeuft, formular } = useTcmsFormular(
-    einrichtungSpeichernAction.bind(null, mandantId),
+    withSavedMessage(
+      einrichtungSpeichernAction.bind(null, mandantId),
+      setGespeichert,
+      (r) => r.meldung ?? 'Entwurf gespeichert.',
+    ),
     {
       zuruecksetzen: false,
+      nachLesen: () => setGespeichert(null),
       bestaetigung: (submitter) =>
         submitter instanceof HTMLButtonElement && submitter.value === 'anlegen'
           ? {
@@ -251,7 +261,12 @@ function SchrittFormular({
       <input type="hidden" name="gesehen" value={gesehen} />
       <input type="hidden" name="schritt" value={schritt} />
       <input type="hidden" name="daten" value={JSON.stringify(daten)} />
-      <SchrittMeldung ergebnis={ergebnis} labels={labels} fieldIds={fieldIds} />
+      <SchrittMeldung
+        ergebnis={ergebnis}
+        gespeichert={gespeichert}
+        labels={labels}
+        fieldIds={fieldIds}
+      />
       <fieldset disabled={!darf} className="min-w-0 border-0 p-0 m-0">
         <legend className="sr-only">Angaben zu Schritt {schritt}</legend>
         {children(fieldErrors)}

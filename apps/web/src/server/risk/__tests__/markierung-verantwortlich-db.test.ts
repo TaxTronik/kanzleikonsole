@@ -1,4 +1,4 @@
-// Fachkatalog: ACCESS-CLIENT-MODE-001, RISK-AI-SUGGESTION-001
+// Fachkatalog: RISK-AI-SUGGESTION-001, ACCESS-CLIENT-MODE-001
 //
 // Bewertung einer Markierung gegen PostgreSQL mit der App-Rolle, deren
 // verantwortliche Person inzwischen deaktiviert ist: Die Bewertung bleibt

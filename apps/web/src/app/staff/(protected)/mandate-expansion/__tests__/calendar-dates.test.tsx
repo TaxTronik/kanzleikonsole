@@ -2,6 +2,7 @@
 // Fachkatalog: CLIENT-OFFBOARDING-001, CLIENT-MANDATE-LIFECYCLE-001, VDB-PREPARATION-001
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { STAFF_PERMISSIONS } from '@/lib/staff-permissions';
 import { prepareOffboardingAction } from '../actions';
 import OffboardingPage from '../offboarding/page';
 import VdbPage from '../vdb/page';
@@ -16,7 +17,7 @@ vi.mock('@taxtronik/db', () => ({
   withTenantContext: (_ctx: unknown, run: (tx: unknown) => unknown) =>
     run({
       mandateOffboarding: { findMany: runs },
-      powerOfAttorney: { findMany: poas },
+      powerOfAttorney: { findMany: poas, count: async () => 1 },
       documentVersion: { findMany: async () => [] },
     }),
 }));
@@ -98,13 +99,30 @@ it('preserves a prepared end date and shows the preparation on the Berlin day it
   const field = screen.getByLabelText<HTMLInputElement>('Tatsächliches Mandatsende');
   expect(field.value).toBe('2026-06-15');
   expect(field.max).toBe('2026-07-01');
-  expect(screen.getByRole('heading', { name: /2026-07-01 · Vorbereitet/ })).toBeTruthy();
+  expect(screen.getByRole('heading', { name: /^1\.7\.2026 · Vorbereitet/ })).toBeTruthy();
+});
+
+it('nennt Vollmachtsstatus und Einzelrecht mit ihren Bezeichnungen', async () => {
+  poas.mockResolvedValue([
+    { id: 'vollmacht', subject: 'Testvollmacht', status: 'SENT', vdbRecords: [] },
+  ]);
+  const vdb = render(await VdbPage(params));
+  expect(vdb.container.textContent).toContain(
+    'Technischer Vollmachtsstatus: Wartet auf Unterschrift · Externer Nachweis: Noch nicht vorbereitet',
+  );
+  vdb.unmount();
+  const uebergabe = render(await OffboardingPage(params));
+  const recht = STAFF_PERMISSIONS.find((p) => p.key === 'PAYROLL_MANAGE')!.short;
+  expect(uebergabe.container.textContent).toContain(
+    `Personalunterlagen außerdem das Einzelrecht „${recht}“.`,
+  );
+  expect(uebergabe.container.textContent).not.toMatch(/[A-Z]{3,}_[A-Z]+/);
 });
 
 it('shows the Berlin end day for an already ended mandate', async () => {
   source.mockResolvedValue({ snapshot, client: { mandateEndedAt: new Date(midnight) } });
   render(await OffboardingPage(params));
-  expect(screen.getByText(/Mandat beendet seit 2026-07-01/)).toBeTruthy();
+  expect(screen.getByText(/Mandat beendet seit 1\.7\.2026/)).toBeTruthy();
   expect(screen.queryByLabelText('Tatsächliches Mandatsende')).toBeNull();
 });
 

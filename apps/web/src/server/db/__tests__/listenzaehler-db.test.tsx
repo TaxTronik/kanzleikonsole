@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { ohneSchutztrigger } from '@taxtronik/db/testing/admin-verbindung';
 import type { StaffSession } from '@/server/auth/staff';
 
 const h = vi.hoisted(() => ({ staff: vi.fn(), portal: vi.fn() }));
@@ -114,8 +115,7 @@ function zelle(document: Document, name: string, index: number): string | undefi
     }
 
     // Nur die Zählung ist Gegenstand: Bestand ohne den GwG-Aktivierungsweg anlegen.
-    await owner.$transaction(async (tx) => {
-      await tx.$executeRaw`SET LOCAL session_replication_role = replica`;
+    await ohneSchutztrigger(async (tx) => {
       const beleg = (title: string, over: { reminderId?: string; deletedAt?: Date } = {}) =>
         tx.document.create({
           data: {
@@ -160,8 +160,7 @@ function zelle(document: Document, name: string, index: number): string | undefi
 
   afterAll(async () => {
     if (tenantId) {
-      await db.prismaOwner.$transaction(async (tx) => {
-        await tx.$executeRaw`SET LOCAL session_replication_role = replica`;
+      await ohneSchutztrigger(async (tx) => {
         await tx.document.deleteMany({ where: { tenantId } });
       });
       await db.prismaOwner.tenant.delete({ where: { id: tenantId } });

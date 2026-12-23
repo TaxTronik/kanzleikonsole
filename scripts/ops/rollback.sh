@@ -10,13 +10,20 @@
 # domaenenlokale Konstanten; beim Laden hat die Datei keine Seitenwirkung.
 # =============================================================================
 
-# Wird nur als EXIT-Recovery waehrend der Aktivierung eines Rollbacks gesetzt.
-# .env und STATE sind zu diesem Zeitpunkt noch Last-Good; wir stellen zusaetzlich
-# dessen Checkout und Container best-effort wieder her.
+# Raeumt nach einer abgebrochenen oder gescheiterten Aktivierung auf
+# (notfall_traps, $1: Exit-Code). .env und STATE sind zu diesem Zeitpunkt noch
+# Last-Good; wir stellen zusaetzlich dessen Checkout und Container best-effort
+# wieder her.
 rollback_failure_recover() {
   local rc="${1:-1}" restore_commit="${_TAXTRONIK_ROLLBACK_LAST_GOOD_COMMIT:-}" restored=0
   shield_exit_cleanup
-  [[ "${_TAXTRONIK_ROLLBACK_CHECKOUT_CHANGED:-0}" == "1" ]] || exit "$rc"
+  case "${_TAXTRONIK_ROLLBACK_CHECKOUT_CHANGED:-0}" in
+    1) ;;
+    # Der Wechsel lief noch oder scheiterte: Steht der Checkout auf dem
+    # bisherigen Stand, ist nichts zurueckzunehmen.
+    wechselt) ! rollback_checkout_unveraendert || exit "$rc" ;;
+    *) exit "$rc" ;;
+  esac
   warn "Rollback-Aktivierung fehlgeschlagen; Last-Good-Checkout und -Container werden wiederhergestellt."
   if [[ -z "$restore_commit" ]]; then restore_commit="${_TAXTRONIK_ROLLBACK_SOURCE_COMMIT:-}"; fi
   # Git-Fehler bleiben sichtbar (frueher 2>/dev/null): Ohne zurueckgesetzten
@@ -67,6 +74,11 @@ rollback_failure_recover() {
     ( fibu_rollback_recover ) || warn "Last-Good-fibu konnte nicht wiederhergestellt werden; ./taxtronik fibu status pruefen."
   fi
   exit "$rc"
+}
+
+rollback_checkout_unveraendert() {
+  [[ "$(git -C "$ROOT" rev-parse HEAD)" == "${_TAXTRONIK_ROLLBACK_SOURCE_COMMIT:-}" && \
+     "$(git -C "$ROOT" branch --show-current)" == "${_TAXTRONIK_ROLLBACK_SOURCE_BRANCH:-}" ]]
 }
 
 assert_rollback_database_compatible() {
@@ -130,6 +142,7 @@ assert_database_restore_rollback_request() {
 # Argument wird dann bewusst state.current (Last-Good) statt N-1 aktiviert.
 cmd_rollback() {
   require_cmd docker; require_cmd node; require_cmd curl; require_cmd git
+  dienstlauf_sperren
   load_env; preflight_common; assert_production_env
   local requested="${1:-}" target="" state_target="" state_web="" state_worker="" state_commit=""
   local current current_web current_worker current_commit current_restore_requirement
@@ -245,10 +258,11 @@ cmd_rollback() {
   _TAXTRONIK_ROLLBACK_SOURCE_COMMIT="$(git -C "$ROOT" rev-parse HEAD)"
   # Sonde: leer (abgetrennter HEAD oder Fehler) stellt per --detach den Commit her.
   _TAXTRONIK_ROLLBACK_SOURCE_BRANCH="$(git -C "$ROOT" branch --show-current 2>/dev/null || true)"
-  trap 'rollback_failure_recover $?' EXIT
-  trap 'exit 129' HUP
-  trap 'exit 130' INT TERM
-  (umask 022; git -C "$ROOT" switch --detach "$state_commit")
+  notfall_traps rollback_failure_recover EXIT HUP INT TERM
+  # Vor dem Wechsel gesetzt: Ein Signal wirkt nach dem Ende von git, aber vor der
+  # naechsten Zeile. Eigene Sitzung, damit Strg-C den Wechsel nicht halb ausfuehrt.
+  export _TAXTRONIK_ROLLBACK_CHECKOUT_CHANGED=wechselt
+  (umask 022; trap '' HUP INT; exec setsid --wait git -C "$ROOT" switch --detach "$state_commit")
   export _TAXTRONIK_ROLLBACK_CHECKOUT_CHANGED=1
   ensure_host_tool_deps
 
@@ -268,5 +282,6 @@ cmd_rollback() {
   finalize_release_contract
   unset TAXTRONIK_ROLLBACK_REQUIRES_DB_RESTORE
   unset _TAXTRONIK_ROLLBACK_CHECKOUT_CHANGED _TAXTRONIK_ROLLBACK_WRITERS_STARTED
+  dienstlauf_freigeben
   info "Rollback fertig. Version: $target"
 }

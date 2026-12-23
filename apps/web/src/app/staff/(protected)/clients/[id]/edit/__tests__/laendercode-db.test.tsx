@@ -260,12 +260,14 @@ if (!enabled && process.env['CI'] === 'true') {
 
   it('zeigt im Portal ein fehlendes Land leer und beantragt keine bloße Schreibweise', async () => {
     await mandant({ countryIso: null });
-    const { unmount } = render(await underPortalLayout(PortalStammdatenPage()));
+    const { unmount } = render(
+      await underPortalLayout(PortalStammdatenPage({ searchParams: Promise.resolve({}) })),
+    );
     expect(screen.getByLabelText<HTMLInputElement>(/^Land/).value).toBe('');
     unmount();
 
     await mandant({ countryIso: 'DE' });
-    render(await underPortalLayout(PortalStammdatenPage()));
+    render(await underPortalLayout(PortalStammdatenPage({ searchParams: Promise.resolve({}) })));
     fireEvent.change(screen.getByLabelText(/^Land/), { target: { value: 'de' } });
     fireEvent.click(screen.getAllByRole('button', { name: /^Änderung einreichen/ })[0]!);
     await waitFor(() => expect(screen.getByText('Keine Änderungen vorgenommen.')).toBeTruthy());

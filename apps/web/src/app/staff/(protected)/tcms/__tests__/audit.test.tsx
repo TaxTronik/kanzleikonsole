@@ -125,6 +125,43 @@ describe('Audit-Seite', () => {
   });
 });
 
+describe('Audit-Seite – Mandant', () => {
+  it('sucht im ganzen Bestand und liest nur die Namen der gezeigten Einträge', async () => {
+    const daten = tcmsFixtures.auditAnna();
+    await seite();
+    // Keine vorgeladene, gekürzte Auswahl: Die Suche läuft auf dem Server.
+    const feld = screen.getByRole('combobox', { name: 'Mandant' });
+    expect(feld.tagName).toBe('INPUT');
+    expect(screen.queryByRole('option', { name: 'Kleinwerk Manufaktur GmbH' })).toBeNull();
+    const gezeigt = [...new Set(daten.eintraege.flatMap((e) => e.mandantId ?? []))];
+    expect(h.mandanten).toHaveBeenCalledWith({
+      where: { tenantId: DEMO.tenant, id: { in: gezeigt } },
+      select: { id: true, name: true },
+    });
+  });
+
+  it('behält den gewählten Mandanten auch ohne Eintrag auf der Seite', async () => {
+    const daten = tcmsFixtures.auditAnna();
+    h.lesen.mockResolvedValue({
+      ok: true,
+      daten: { ...daten, eintraege: [], weiter: null },
+      requestId: null,
+    });
+    const { container } = await seite({ mandant: DEMO.kleinwerk });
+    expect(screen.getByRole<HTMLInputElement>('combobox', { name: 'Mandant' }).value).toBe(
+      'Kleinwerk Manufaktur GmbH',
+    );
+    expect(container.querySelector<HTMLInputElement>('input[name="mandant"]')!.value).toBe(
+      DEMO.kleinwerk,
+    );
+    // Ein unbekannter Mandant bleibt als Filter erkennbar und wird nicht zu „Alle“.
+    const unbekannt = await seite({ mandant: DEMO.anna });
+    expect(
+      unbekannt.container.querySelector<HTMLInputElement>('input[name="mandant"]')!.value,
+    ).toBe(DEMO.anna);
+  });
+});
+
 describe('Audit-Seite – vertrauliche Feststellungen (TCMS s11)', () => {
   const vertraulich = () => tcmsFixtures.auditAnnaVertraulich();
 

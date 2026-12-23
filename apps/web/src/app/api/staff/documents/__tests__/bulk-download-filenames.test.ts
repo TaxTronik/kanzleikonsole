@@ -271,3 +271,37 @@ describe('Sammeldownload: Name des Archivs', () => {
     );
   });
 });
+
+describe('Sammeldownload: vollständige Auswahl', () => {
+  it('nimmt jeden gewählten Ordner auf, auch über 200', async () => {
+    const id = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`;
+    const folderIds = Array.from({ length: 201 }, (_, i) => id(i + 1000));
+    mocks.tx.documentFolder.findMany.mockResolvedValue(
+      folderIds.map((folderId, i) => ({ id: folderId, name: `Ordner ${i}`, parentId: null })),
+    );
+    mocks.tx.document.findMany.mockImplementation(
+      async ({ where }: { where: { folderId: { in: string[] } } }) =>
+        where.folderId.in.map((folderId, i) => ({
+          id: id(i),
+          title: 'Beleg.pdf',
+          mimeType: 'application/pdf',
+          folderId,
+          versions: [
+            {
+              storageBucket: 'synthetic',
+              storageKey: `document-${i}`,
+              sizeBytes: 32n,
+              scanStatus: 'CLEAN',
+              scanCompletedAt: new Date(),
+            },
+          ],
+        })),
+    );
+    const query = new URLSearchParams({ folders: folderIds.join(',') });
+    const response = await GET(
+      new NextRequest(`https://local.test/api/staff/documents/download?${query}`),
+    );
+    const zip = unzipSync(new Uint8Array(await response.arrayBuffer()));
+    expect(Object.keys(zip)).toHaveLength(201);
+  });
+});

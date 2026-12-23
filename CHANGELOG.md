@@ -1752,8 +1752,9 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 - **[Scope]** TOTP-Codes werden mit 30 Sekunden Toleranz angenommen. Ein bereits verwendeter Code
   bleibt für seine gesamte Gültigkeit gesperrt.
-- **[Scope]** Nach einer widerrufenen Sitzung führt die Anmeldung zur aufgerufenen Seite zurück, in
-  der Kanzlei und im Portal.
+- **[Scope]** Nach der Anmeldung führt der Rücksprung auf die aufgerufene Seite samt Filter und
+  Suche zurück, in der Kanzlei und im Portal, auch wenn die Sitzung an einem anderen Gerät beendet
+  wurde.
 - **[Scope]** Zeiterfassung: Ein laufender eigener Timer lässt sich beenden, auch wenn der Mandant
   inzwischen gesperrt ist. Der Mandantenname wird dabei nicht angezeigt.
 - Abwesenheiten: Werktage über die Zeitumstellung stimmen, das Beenden kurz nach Mitternacht
@@ -1876,8 +1877,6 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
   den Zeitraum. Auf schmalen Bildschirmen lässt sich die Liste seitlich verschieben.
 - Anforderungen gelten für n8n und in den Auswertungen erst am Tag nach der Fälligkeit als
   überfällig.
-- Nach der Anmeldung führt der Rücksprung wieder auf die aufgerufene Seite samt Filter und Suche,
-  auch wenn die Sitzung durch Abmelden an einem anderen Gerät beendet wurde.
 - Steuertermine: „Erledigt“ schließt einen Termin auch dann, wenn ihn der Tageslauf oder eine
   geänderte Dauerfrist gerade bearbeitet. Bisher blieb er offen, obwohl Erfolg gemeldet wurde (Regel
   `TAX-CONTROL-STATUS-001`).
@@ -1983,8 +1982,8 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
   Verknüpfungen (KNOWLEDGE-CONTEXT-001).
 - Workflow-Vorlagen mit Leitfäden lassen sich auch speichern, wenn das Kontextwissen abgeschaltet
   ist (KNOWLEDGE-CONTEXT-001).
-- Wissensartikel mit gleichem Titel lassen sich anlegen, und „Standard wiederherstellen“ ergänzt
-  fehlende RSS-Feeds auch neben vorhandenen.
+- Wissensartikel mit gleichem Titel lassen sich anlegen, und „Standardfeeds laden“ ergänzt fehlende
+  RSS-Feeds auch neben vorhandenen.
 - Gleichzeitig bearbeitete Wissensartikel überschreiben sich nicht mehr unbemerkt, und das Lesen
   ändert das Bearbeitungsdatum nicht.
 - Quantenlos: Ziehungen mit Mandantentreffer legen die Review-Aufgabe wieder an. Aufträge, die
@@ -2000,8 +1999,8 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
   Katalogs wie die erste Analyse.
 - Word-Import der Subsumtion: Zeichenreferenzen bleiben wie geschrieben; ungültige Referenzen und
   NUL-Zeichen verhindern die Übernahme nicht mehr.
-- Rechercheergebnisse nimmt die Konsole nur noch von Zuständigen oder Personen mit Schreibrecht an.
-  Erledigte Aufträge und archivierte Subsumtionen werden mit Hinweis abgelehnt
+- **[Scope]** Rechercheergebnisse nimmt die Konsole nur noch von Zuständigen oder Personen mit
+  Schreibrecht an. Erledigte Aufträge und archivierte Subsumtionen werden mit Hinweis abgelehnt
   (`RISK-ARCHIVE-SNAPSHOT-001`).
 - Wiedervorlagen aus Subsumtion und Quantenlos sowie Exportdateinamen tragen kurz nach Mitternacht
   den Berliner Kalendertag statt des Vortags.
@@ -2049,7 +2048,8 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
   ohne Text beantwortet keine Anforderung.
 - Postfachabruf (Regel `MAIL-INBOX-001`): Eine unlesbare, beschädigte oder nicht ausgelieferte
   Nachricht hält den Abruf nicht mehr an, eine abreißende Verbindung beendet nicht mehr den Worker.
-  Rückstände werden in einem Lauf abgebaut statt zehn Mails je fünf Minuten.
+  Rückstände werden in Stapeln innerhalb eines Zeitbudgets abgebaut statt zehn Mails je fünf
+  Minuten.
 - Eingangskorb zeigt reine HTML-Mails als Text und kennzeichnet gekürzte oder nicht darstellbare
   Inhalte (Regel `MAIL-INBOX-001`; Migration `20261222108000_inbound_message_body_truncated`).
 - Eine abgelehnte Postfachanmeldung pausiert den Abruf nach einem Versuch, statt alle fünf Minuten
@@ -2218,9 +2218,9 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
   TCMS-Datenbank, bevor es Dienste stoppt. Das Archiv enthält den Sicherungsstempel des Tax-CMS und
   den Stand einer laufenden Token- oder Schlüsselrotation; damit beginnt `deploy` auf einem neuen
   Host nicht mit einer leeren Datenbank, und die Rotation lässt sich fortsetzen.
-- Verwaltetes Tax-CMS: Nach `./taxtronik compose --profile tcms restart` läuft der Migrationsschritt
-  erst, wenn die Datenbank bereit ist. `doctor` nennt zu einem gescheiterten Migrationsschritt den
-  nächsten Befehl.
+- Verwaltetes Tax-CMS: Den Migrationsschritt startet nur noch die Betriebs-CLI (`deploy`, `update`,
+  `tcms setup`, `tcms restore`). Nach einem Datenverlust legte sonst schon ein Neustart von Hand ein
+  leeres Tax-CMS an. `doctor` nennt zu einem gescheiterten Migrationsschritt den nächsten Befehl.
 - Gescheiterter Rollback: Tax-CMS und fibu kehren unabhängig voneinander auf den letzten guten Stand
   zurück, auch nach getrennter Verbindung oder wiederholtem Strg-C; der ursprüngliche Exit-Code
   bleibt erhalten.
@@ -2276,6 +2276,267 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 - **[Scope]** ZIP-Exporte (Sammel-Download, DATEV-Belegexport, Lohnexport, Übergabepakete) tragen in
   den Einträgen die Berliner Zeit. Bisher galt die Zone des Servers, am späten Abend erschien der
   Vortag. Die Dateiinhalte bleiben unverändert (DOC-VERSION-IMMUTABILITY-001).
+- Portal, Seite „Steuer“: Eine Erstattung laut Bescheid steht als Erstattung in Grün statt als
+  negative Nachzahlung in Rot. Beträge von 0,00 € sind farblich neutral, auch in der
+  Erklärungsübersicht der Kanzlei.
+- **[Scope]** Die Meldung zu überfälligen Rechnungen nennt den Bruttobetrag in deutscher
+  Schreibweise (Regel `INV-DUE-OVERDUE-001`).
+- GwG-Anteile, Auswertungen, Kontrastangabe und die PDF der Mandantenassistenz und Lohnerfassung
+  zeigen Zahlen mit Dezimalkomma, die Bruttovergütung als Betrag mit zwei Nachkommastellen. Die
+  Kurzangabe zum wirtschaftlich Berechtigten rundet den Anteil nicht mehr auf ganze Prozent (Regel
+  `GWG-BENEFICIAL-OWNERS-001`).
+- **[Scope]** Gebührenrechner: Ausgeblendete Angaben eines früheren Tatbestands sperren die
+  Berechnung nicht mehr. Halbe Cent werden aufgerundet (ungeprüfte Produktannahme); gespeicherte
+  Kalkulationen bleiben unverändert (Regel `STBVV-CALCULATION-001`).
+- Steuererklärungen: Ein länger geöffnetes Formular überschreibt keine neueren Beträge und Notizen
+  mehr. Das Speichern wird abgelehnt, wenn die Erklärung inzwischen geändert wurde.
+- **[Scope]** Übergabeprotokoll und Struktur-PDF nennen Personen, Schutzklassen und Status in
+  Leseform und Zeiten in Kanzleizeit. Begonnene Ablagen behalten ihren Inhalt (Regeln
+  `CLIENT-OFFBOARDING-001`, `MANDATE-STRUCTURE-001`).
+- Suche, Sanktionsabgleich, Gebührenkalkulationen, Bescheide, VDB-Vorbereitung, DSGVO-Anonymisierung
+  und Meldungen zu unzulässigen Statuswechseln nennen Bezeichnungen und Namen statt interner Codes
+  und Kennungen.
+- Hinweise zu Urlaub, Abwesenheit, Bescheidfristen und Wiedervorlagen, Vertragszeiträume in den
+  Einwilligungsoptionen und der Zeitraum einer Quantenlos-Ziehung nennen Daten in deutscher
+  Schreibweise.
+- **[Scope]** Die Meldung zu einem Bruch der Audit-Kette und der Test des Zeitstempeldienstes nennen
+  den Zeitpunkt in Kanzleizeit statt in UTC (Regel `AUDIT-VERIFY-ALERT-001`).
+- Interner Posteingang, Rückfragen zu Bescheiden und der Einwilligungsstand eines Mandanten zeigen
+  Bezeichnungen, Dateigrößen und Daten in Leseform statt interner Codes (Regeln `MAIL-INBOX-001`,
+  `TAX-NOTICE-DECISION-001`).
+- Die Strukturseite nennt eine abgebrochene PDF-Ablage „noch unvollständig“ statt mit internem Code
+  (MANDATE-STRUCTURE-001).
+- Kommt beim Melden oder Nachreichen im Tax-CMS nur ein Teil der Anlagen an, bleiben die Dateien für
+  den zweiten Versuch ausgewählt. Bisher standen die Namen noch da, gesendet wurde nichts. Auch
+  „Entwurf speichern“ an einer Kontrolle verwirft gewählte Dateien nicht mehr.
+- **[Scope]** Der Einwilligungskatalog und die Lohn-, Onboarding-, Profil- und Jahresformulare
+  überschreiben keine Änderung einer anderen Person mehr, wenn sich die Seite bei offenen Eingaben
+  neu lädt (DSGVO-CONSENT-SNAPSHOT-001, PAYROLL-INTAKE-001, WORKFLOW-DEPENDENCY-001).
+- „Gespeichert.“ bleibt nach der ersten Übergabevorbereitung, bei VDB-Nachweisen, der GwG-Struktur,
+  der Einrichtung des Tax-CMS und dem Signal-Zeitplan stehen und erhält den Tastaturfokus.
+- **[Scope]** Lassen sich beim Mandatsabschluss einzelne Portal-Sitzungen nicht bestätigt
+  widerrufen, bleibt der Hinweis darauf auf der Seite stehen. Bisher verschwand er mit dem Formular
+  (CLIENT-OFFBOARDING-001).
+- Der Rollenbereich einer wirtschaftlich berechtigten Person lässt sich nach einer Änderung ihrer
+  allgemeinen Angaben ohne Neuladen speichern (GWG-BENEFICIAL-OWNERS-001).
+- Struktur und Mandatsübergabe: „Gespeichert.“ nach dem Ablegen steht nicht mehr neben einer neuen,
+  noch nicht abgelegten Fassung (Regeln `MANDATE-STRUCTURE-001`, `CLIENT-OFFBOARDING-001`).
+- GwG-Prüfung: Eine Namensänderung bei einer Vertretung verwirft keine offenen Eingaben mehr in den
+  Rollenbereichen und den Rechtsträger-Angaben. Rollen lassen sich auch direkt nach dem Speichern
+  der Rechtsträger-Angaben ändern (GWG-BENEFICIAL-OWNERS-001).
+- **[Scope]** GwG-Prüfung: Speichern ohne Änderung nimmt weder die Einreichung noch die
+  Risikobewertung zurück, auch bei älteren mehrzeiligen Texten. Bisher ließ sich die Risikobewertung
+  danach bis zum Neuladen nicht speichern (GWG-RISK-REVIEW-001, GWG-BENEFICIAL-OWNERS-001).
+- GwG-Prüfung: Ein Rollenwechsel verwirft keine offenen Angaben derselben Person mehr.
+  Abgeschlossene Prüfungen zeigen nur gespeicherte Werte (GWG-BENEFICIAL-OWNERS-001).
+- **[Scope]** GwG-Prüfung: Unverändertes Speichern der Risikobewertung oder der Ausweisangaben nimmt
+  weder die Einreichung noch die Prüfbestätigung zurück (GWG-RISK-REVIEW-001, GWG-OCR-ASSIST-001).
+- **[Scope]** GwG-Prüfung: Erhält oder verliert eine Person die Vertretung, bleiben Ausweis,
+  gewählte Person und übernommene Vorschläge bei ihr. Der Ausweis lässt sich danach ohne erneutes
+  Speichern bestätigen (GWG-REPRESENTATIVE-AUTHORITY-001, GWG-IDENTIFICATION-EVIDENCE-001).
+- GwG-Prüfung: Nimmt jemand eine Änderung zurück, bleiben Risikoformular und Ausweiskarte nicht mehr
+  gesperrt. Eine Abweisung im Rollenbereich bleibt sichtbar, auch wenn er sich schließt
+  (GWG-RISK-REVIEW-001, GWG-BENEFICIAL-OWNERS-001).
+- GwG-Prüfung: Die allgemeinen Angaben einer nur mit Namen erfassten Vertretung lassen sich beim
+  ersten Versuch speichern (GWG-REPRESENTATIVE-AUTHORITY-001).
+- **[Scope]** GwG-Prüfung: Bei natürlichen Personen als Mandant zeigt die Personenkarte die
+  Selbstauskunft. Bisher stand dort „Nicht erfasst“ (GWG-IDENTIFICATION-EVIDENCE-001).
+- **[Scope]** GwG-Prüfung: Ein Ausweis lässt sich nur noch gegen die angezeigten Personenangaben
+  bestätigen. Hat sie inzwischen jemand geändert, lädt die Seite den aktuellen Stand nach
+  (GWG-IDENTIFICATION-EVIDENCE-001).
+- **[Scope]** GwG-Prüfung: Der Ausweis einer Person mit Doppelrolle lässt sich ersetzen und als
+  aktuell festlegen; ein vor der Vertretung erfasster bleibt ihr nach deren Ende erhalten
+  (GWG-REPRESENTATIVE-AUTHORITY-001).
+- **[Scope]** GwG-Prüfung: Wird eine Person entfernt, springt ihr Ausweis nicht mehr auf die einzige
+  verbleibende (GWG-IDENTIFICATION-EVIDENCE-001).
+- GwG-Prüfung: Scheitert ein Speichern an einer Änderung anderer, lädt die Seite nach und nennt den
+  Grund auch dann, wenn die Person inzwischen entfernt ist (GWG-BENEFICIAL-OWNERS-001).
+- `./taxtronik backup` schreibt die lokalen Dumps auch bei gestörtem Object Store und endet dann mit
+  Fehler. Der Restore aus einer lokalen Datei läuft ohne Object Store.
+- Die Sicherung erkennt ein zurückgespieltes Tax-CMS-Volume auch ohne Compose-Labels. Bisher meldete
+  sie „noch keine TCMS-Daten“.
+- **[Scope]** GwG-Prüfung: Eine Neuerfassung löst keinen inzwischen anderswo erfassten Nachweis mehr
+  ab. Ersetzt wird nur der gezeigte Nachweis derselben Person (GWG-IDENTIFICATION-EVIDENCE-001).
+- **[Scope]** GwG-Prüfung: Allgemeine Angaben werden nur gespeichert, wenn die Seite alle Rollen der
+  Person zeigt. Bisher konnte sich nur eine von zwei Rollen ändern (GWG-BENEFICIAL-OWNERS-001).
+- GwG-Prüfung: Der Ausweis einer Person mit kopiertem Namen (geschütztes Leerzeichen, zerlegter
+  Umlaut) lässt sich bestätigen (GWG-IDENTIFICATION-EVIDENCE-001).
+- GwG-Einladung: Wird sie wegen eines neueren Stands nicht versendet, nennt die Meldung den Grund
+  und die Seite lädt nach, auch in der Mandatsanlage (GWG-SELF-ONBOARDING-001).
+- Sicherung, Restore und Gesundheitsprüfung brechen ab, wenn der Object Store Verbindungen annimmt
+  und nicht antwortet. Bisher blieb das Backup vor dem ersten Dump stehen.
+- **[Scope]** GwG-Prüfung: Ergänzen, Lösen, Ersetzen und Festlegen eines Ausweises gelten nur noch
+  für den gezeigten Stand. Hat ihn inzwischen jemand geändert oder bestätigt, lädt die Seite nach
+  (GWG-IDENTIFICATION-EVIDENCE-001).
+- **[Scope]** Mandatsanlage: „Selbst erfassen“ löst eine inzwischen freigegebene GwG-Prüfung nicht
+  mehr ab. Bisher wurde der Mandant dadurch inaktiv (GWG-SELF-ONBOARDING-001).
+- GwG-Prüfung: Das Audit-Protokoll zählt bei Personen- und Rollenänderungen nur Ausweise, die vorher
+  bestätigt waren (GWG-REPRESENTATIVE-AUTHORITY-001).
+- Downloads großer Dokumente überstehen Pausen des Empfängers bis zehn Minuten. Bisher brachen sie
+  nach 30 Sekunden ab.
+- Der Health-Smoke nach Deploy, Update und Rollback endet auch dann, wenn die Anwendung Verbindungen
+  annimmt und nicht antwortet.
+- **[Scope]** Tax-CMS: Eine Störung bei einem Mandanten pausiert nur ihn. Alle pausieren erst, wenn
+  fünf Mandanten nacheinander keine Antwort bekommen (TCMS-DIENST-001).
+- nginx-Vorlage: `proxy_read_timeout` steht auf 300 Sekunden, weil einzelne Aktionen selbst bis zu
+  60 Sekunden auf einen Dienst warten. Bestehende Konfigurationen von Hand anpassen.
+- **[Scope]** GwG-Prüfung: Nach einer vernichteten Prüfung lässt sich eine neue beginnen. Bisher
+  blockierte sie den Mandanten, wenn sie nie abgeschlossen oder zuletzt freigegeben war
+  (GWG-RETENTION-DESTRUCTION-001, GWG-REVERIFICATION-VALIDITY-001).
+- GwG-Prüfung: Ergänzen oder Lösen einer Ausweisdatei verwirft keine offenen Ausweisangaben mehr
+  (GWG-IDENTIFICATION-EVIDENCE-001).
+- GwG-Einladung: Fehlerhafte Angaben stehen am Feld, und beide Formulare nennen, dass nichts
+  versendet wurde (GWG-SELF-ONBOARDING-001).
+- **[Scope]** GwG-Vernichtung: Prüfungen lassen sich auch vernichten, wenn der Ausweis einer
+  wirtschaftlich berechtigten Person aus Vorder- und Rückseite besteht. Bisher wies die Datenbank
+  das ab, die Aufzeichnungen blieben gespeichert (GWG-RETENTION-DESTRUCTION-001).
+- **[Scope]** GwG-Selbstauskunft: Ein Mandant kann sie mit den schon hochgeladenen Ausweisdateien
+  erneut absenden. Bei Vorder- und Rückseite schlug das bisher fehl (GWG-SELF-ONBOARDING-001).
+- **[Scope]** Mandatsanlage: Das Einladungsformular erscheint nur noch, wenn die Einladung möglich
+  ist. Sonst nennt die Seite den Stand der GwG-Prüfung und den nächsten Schritt
+  (GWG-SELF-ONBOARDING-001).
+- **[Scope]** Mandantenakte: Die GwG-Karte zeigt eine vernichtete Prüfung als „Vernichtet“ statt mit
+  ihrem früheren Status (GWG-RETENTION-DESTRUCTION-001).
+- **[Scope]** GwG-Selbstauskunft: Der Mandant kann bei einer erneuten Selbstauskunft auch nur eine
+  Ausweisseite austauschen. Der neue Ausweis löst den bisherigen derselben Person ab
+  (GWG-SELF-ONBOARDING-001, GWG-IDENTIFICATION-EVIDENCE-001).
+- **[Scope]** GwG-Einladung: Der Link funktioniert auch, nachdem die Kanzlei einen Ausweis ersetzt
+  hat. Hat eine Person mehrere aktuelle Ausweise, nennt die Seite das, statt eine unbrauchbare
+  Einladung zu senden (GWG-SELF-ONBOARDING-001).
+- **[Scope]** GwG-Prüfung: Nach dem Ende des Mandats bietet der Neustart einer Prüfung keine
+  Einladung mehr an. Der Prüfverlauf zeigt vernichtete Prüfungen als „Vernichtet“
+  (GWG-SELF-ONBOARDING-001, GWG-RETENTION-DESTRUCTION-001).
+- **[Scope]** GwG-Selbstauskunft: Heißt bei einer natürlichen Person als Mandant genau eine erfasste
+  Person wie sie, ist ihr Ausweis dort vorbelegt, und ein neuer löst ihn ab. Alte Ausweise behalten
+  bei weiteren Selbstauskünften ihre Person, solange Kennung und Name gleich bleiben
+  (GWG-IDENTIFICATION-EVIDENCE-001, GWG-SELF-ONBOARDING-001).
+- **[Scope]** GwG-Einladung: Hat ein Ausweis mehr als zwei Dateien, nennt die Sperre den richtigen
+  Ausweg (GWG-SELF-ONBOARDING-001).
+- **[Scope]** GwG-Prüfung: Ein offenes Personenformular zeigt Änderungen von anderer Seite, bevor
+  sich der Ausweis dagegen bestätigen lässt (GWG-IDENTIFICATION-EVIDENCE-001).
+- **[Scope]** GwG-Vernichtung: Wurde ein Mandant nach der Bestätigung seines Ausweises umbenannt,
+  lassen sich Beleg und Prüfung trotzdem vernichten. Bisher scheiterte der Abschluss, nachdem die
+  Dateien gelöscht waren (GWG-RETENTION-DESTRUCTION-001).
+- **[Scope]** GwG-Prüfung: Bei natürlichen Personen als Mandant lässt sich der Ausweis nur gegen die
+  gezeigten Personenangaben bestätigen (GWG-IDENTIFICATION-EVIDENCE-001).
+- **[Scope]** GwG-Prüfung: Ein geprüfter Rechtsträger lässt sich auf „natürliche Person“ umstellen.
+  Bisher endete das Speichern mit „Datenbankfehler.“; Vertretungen bleiben jetzt in der bisherigen
+  Prüfung (GWG-REPRESENTATIVE-AUTHORITY-001, GWG-REVERIFICATION-VALIDITY-001).
+- GwG-Prüfung: Der Bereich einer Person klappt nach dem Bestätigen ihres Ausweises nicht mehr von
+  selbst zu (GWG-IDENTIFICATION-EVIDENCE-001).
+- **[Scope]** GwG-Prüfung: Nach dem Wechsel vom Rechtsträger zur natürlichen Person lässt sich die
+  Selbstauskunft absenden und die bisherige Prüfung fristgerecht vernichten. Die Kanzlei kann
+  übernommene Personen aus der offenen Prüfung entfernen (GWG-REPRESENTATIVE-AUTHORITY-001,
+  GWG-RETENTION-DESTRUCTION-001, GWG-IDENTIFICATION-EVIDENCE-001).
+- **[Scope]** Sanktions- und PEP-Prüfung: Vertretungen aus der Zeit als Rechtsträger zählen bei
+  einer natürlichen Person nicht mehr (GWG-SCREENING-001, GWG-RISK-REVIEW-001).
+- **[Scope]** Vollsicherung, Rollback und Tax-CMS-Restore: Ein zweites Strg-C verhindert den
+  Wiederanlauf der Dienste nicht mehr. Ein Abbruch beim Checkout-Wechsel des Rollbacks stellt den
+  bisherigen Stand wieder her.
+- Betriebs-CLI: Bei offener Migration oder offenem Restore sperrt `./taxtronik compose` auch
+  `scale`, `run` und die übrigen Startbefehle für App, Worker und n8n.
+- **[Scope]** GwG-Prüfung: Eine Seite von vor dem Wechsel der Mandantenart speichert, reicht ein und
+  entscheidet nichts mehr. Sie lädt nach der Abweisung den neuen Stand, auch zwischen juristischer
+  Person und Personengesellschaft. Bisher galt eine Bewertung für den früheren Mandanten weiter,
+  oder es erschien „Datenbankfehler.“ (GWG-REPRESENTATIVE-AUTHORITY-001, GWG-RISK-REVIEW-001).
+- GwG-Prüfung: Nach einer abgewiesenen Einreichung zeigt die Seite den Stand, auf den sich die
+  genannten Mängel beziehen. „Als aktuell festlegen“ lädt neu, wenn die Person des Ausweises
+  entfernt ist (GWG-RISK-REVIEW-001, GWG-IDENTIFICATION-EVIDENCE-001).
+- GwG-Prüfung: Im Rollen- und im Einladungsbereich steht kein alter Abweisungsgrund mehr neben einer
+  Erfolgsmeldung. Der Link einer zurückgezogenen Einladung verschwindet (GWG-BENEFICIAL-OWNERS-001,
+  GWG-SELF-ONBOARDING-001).
+- **[Scope]** Vollsicherung, Rollback und Tax-CMS-Restore: Auch ein zweites SIGTERM, etwa von
+  `timeout`, verhindert den Wiederanlauf der Dienste nicht mehr. Nötig ist `env` aus coreutils ab
+  8.31.
+- **[Scope]** GwG-Prüfung: Auch die Übernahme einer Strukturversion verlangt die gezeigte
+  Mandantenart und lädt nach einer Abweisung den neuen Stand (MANDATE-STRUCTURE-001,
+  GWG-REPRESENTATIVE-AUTHORITY-001).
+- **[Scope]** GwG-Prüfung: Ersetzt der Stand einer anderen Person eigene, noch nicht gespeicherte
+  Eingaben zu Ausweis, Rechtsträger oder Anteil, nennt die Seite sie mit Feld und Wert
+  (GWG-IDENTIFICATION-EVIDENCE-001, GWG-BENEFICIAL-OWNERS-001).
+- Bricht die Verbindung ab, bleibt die Seite mit Meldung und Eingaben stehen. Bisher lud sie sich
+  nach manchen Klicks und beim zeitgesteuerten Nachladen neu. Nach einem Update lädt eine offene
+  Seite einmal vollständig neu, aber nicht, solange jemand tippt.
+- Der Backup-Status meldet ohne Antwort des Servers keinen Abschluss mehr.
+- **[Scope]** GwG-Prüfung: Eine Strukturversion lässt sich auch übernehmen, wenn eine frühere
+  Übernahme für die angemeldete Person nicht einsehbar ist (MANDATE-STRUCTURE-001).
+- Personalfragebogen: Der Arbeitnehmerlink der Kanzlei führt immer zum Mandantenportal. Bisher
+  zeigte er auf die Kanzlei-Domain, die von außen gesperrt sein kann (PAYROLL-INTAKE-001).
+- **[Scope]** GwG-Prüfung: Wird ein Ausweis ersetzt oder gelöst, nennt die Seite die dort noch nicht
+  gespeicherten Eingaben, bis ein aktueller Ausweis derselben Person oder mit derselben
+  Ausweisnummer sie zeigt (GWG-IDENTIFICATION-EVIDENCE-001).
+- Betriebsdoku: Die Pfadlisten für getrennte Domains nennen auch Personalfragebogen, Audit-Prüfung,
+  Ausweiserkennung und weitere öffentliche Pfade. Bestehende Proxy-Konfigurationen sind von Hand zu
+  ergänzen.
+- **[Scope]** Der Prüfer-Link zum Audit-Protokoll führt zum Mandantenportal. Bei getrennten Domains
+  muss der Proxy dort `/audit-verify/*` durchlassen.
+- **[Scope]** Betriebs-CLI: `deploy`, `update`, `rollback`, Sicherungen, Restores sowie Einrichtung,
+  Abschalten und Rotationen des Tax-CMS laufen auf einem Host nie gleichzeitig, auch nicht neben dem
+  Aufräumen eines abgebrochenen Laufs. `backup` und `backup-files` warten dafür bis zu einer Stunde;
+  `tcms backup` ist ausgenommen.
+- Betriebs-CLI: Reicht der Speicherplatz nicht, bleiben `.env`, Release-Stand und Rotationszustand
+  unverändert, und der Befehl endet mit einem Fehler. Bisher konnten sie leer oder unvollständig
+  sein.
+- Betriebs-CLI: Eine Tax-CMS-Sicherung gilt auch bei vollem temporären Verzeichnis nicht als leer.
+- Betriebs-CLI: Bricht die Ersteinrichtung ab, etwa auf voller Platte, bleibt keine halbe `.env`
+  zurück, und der Assistent beginnt neu. Bisher galt sie als fertig, und `SECRET_BOX_KEY` fehlte auf
+  Dauer.
+- **[Scope]** Betriebs-CLI: Scheitert ein wiederholter Offsite-Upload, bleibt der Beleg des vorigen
+  erhalten.
+- Der tägliche Tax-CMS-Sicherungslauf löscht alte Sicherungen auch dann, wenn die Platte ganz voll
+  ist.
+- Der interne Posteingang blättert durch alle Nachrichten statt nur die letzten 100 zu zeigen. Er
+  nennt Nachrichten mit einem Anhang, der noch keinem Mandanten zugeordnet ist, und zeigt sie auf
+  Wunsch allein (MAIL-INBOX-001).
+- Rückmeldungen: Bescheid und Workflow werden nach dem Mandanten gewählt, auch ältere sind
+  erreichbar; die Auswahl nennt Steuerart, Zeitraum und Bescheiddatum. Antworten ohne Kanzleiprüfung
+  stehen zuerst, die Liste blättert (TAX-NOTICE-DECISION-001, CLIENT-FEEDBACK-001).
+- **[Scope]** Beim Löschen eines Ordners ziehen auch Dokumente in den übergeordneten Ordner um, die
+  die löschende Person nicht sehen darf. Bisher verloren sie ihren Ordner
+  (RISK-CONFIDENTIAL-ANALYSIS-001).
+- **[Scope]** Ein Ordner mit einem vernichteten GwG-Beleg lässt sich wieder löschen. Der
+  Vernichtungsnachweis bleibt im Übrigen unveränderlich (GWG-RETENTION-DESTRUCTION-001).
+- Mandantenportal: Terminanfragen, hinterlegte Unterlagen, Rückmeldungen und Stammdaten-Änderungen
+  sind vollständig erreichbar, Offenes steht zuerst.
+- Abwesenheiten, DSGVO-Anfragen, Stammdaten-Änderungen, Einwilligungen, Sanktions- und
+  PEP-Prüfläufe, Gebührenkalkulationen, Telefonzettel, Vollmachten und Wissensdatenbank blättern mit
+  Gesamtzahl. Bisher fehlten ältere Einträge ohne Hinweis. Die Vertretungssicht zeigt jede offene
+  Anforderung (ABSENCE-CALENDAR-001).
+- Mandantenakte: Offene Wiedervorlagen, Telefonzettel, Terminanfragen und Pendelordner sind
+  vollständig, das Workflow-Archiv blättert. Bei gekürzten Listen führt ein Link zum Rest, bei
+  Telefonzetteln nur zu denen des Mandanten (REMINDER-TICKET-001).
+- Kalender, Dashboard, Subsumtion, Ticketverlauf und Dokumentauswahlen lassen keine Einträge mehr
+  ohne Hinweis weg.
+- Workflow-Abhängigkeiten: Die Bereitschaft berücksichtigt auch Schritte jenseits der 1.000
+  neuesten, eine Suche macht ältere wählbar. VDB-, Struktur- und Übergabeseite zeigen ihren gesamten
+  Verlauf (WORKFLOW-DEPENDENCY-001, VDB-PREPARATION-001).
+- Quantenlos: Die Liste blättert durch alle Ziehungen. Bisher waren Treffer und Nachweisprüfung nur
+  für die zehn neuesten erreichbar (TCMS-SAMPLE-PROOF-001).
+- Tax-CMS: Die Durchführungen eines Mandanten blättern und haben den Filter „Fällig in 14 Tagen“, zu
+  dem das Cockpit bei gekürzter Karte führt. Als Quelle einer Feststellung ist jede passende
+  Durchführung wählbar, ältere Freigabeschritte lassen sich aufklappen. Das Audit-Protokoll sucht
+  den Mandanten im ganzen Bestand, das Mandantenportal sagt, wenn es nicht alle Meldungen zeigt
+  (TCMS-DIENST-001).
+- ZIP-Download: Dokumente ab dem 501. und Ordner ab dem 201. der Auswahl fehlen nicht mehr ohne
+  Hinweis im Archiv (DOC-VERSION-IMMUTABILITY-001).
+- Tax-CMS-Cockpit: Die Zahl der Durchführungen, die auf Gegenzeichnung warten, stimmt auch außerhalb
+  des Wirksamkeitszeitraums (TCMS-DIENST-001).
+- **[Scope]** Nach einem Restore sendet TaxTronik Mails, automatische Anforderungen und
+  n8n-Ereignisse nicht erneut, die zum Sicherungszeitpunkt noch warteten. Der Restore hält sie an
+  und meldet die Anzahl; die Kanzlei gibt sie einzeln frei (Regeln `MAIL-OUTBOX-001`,
+  `TAX-DEADLINE-AUTOREQUEST-001`, `WORKFLOW-LIFECYCLE-001`).
+- n8n: Verlorene Zustellungen werden auch dann wieder eingereiht, wenn mehr als 500 andere warten.
+  Die Übersicht zählt alle nicht zugeordneten Ereignisse.
+- **[Scope]** Dauerhaft scheiternde Aufträge halten andere nicht mehr auf: Zustellmeldungen an das
+  Tax-CMS und der Hinweis auf hängende Mailversuche erreichen auch die Einträge dahinter (Regel
+  `MAIL-OUTBOX-001`).
+- Die Sichtung einer Rückmeldung und der Sammelabschluss überschreiben keine Anforderung mehr, die
+  schon zurückgezogen oder geschlossen ist. Eine zweite Sichtung derselben Antwort wird abgewiesen
+  (Regeln `REQ-LIFECYCLE-001`, `CLIENT-FEEDBACK-001`).
+- Das Update sperrt den Eingangskorb auch bei sehr vielen gespeicherten Nachrichten nur kurz
+  (Migration `20261222108000_inbound_message_body_truncated`).
+- `./taxtronik restore --list` nennt jede Sicherung. Bisher fehlten ab der 51. alle älteren, obwohl
+  die Zahl darüber sie mitzählte.
 - CI: „Unit Tests (ohne DB)“ hat 25 statt 15 und „Upgrade-Pfad“ 35 statt 20 Minuten. Grün
   brauchten sie am 19. Dezember 2026 schon 13,2 bis 14,9 bzw. 18,9 bis 20,0 Minuten (Läufe 2336,
   2339, 2342); Lauf 2342 brach in den Unit-Tests am Limit ab.
@@ -3388,6 +3649,9 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
   `N8N_SSRF_ALLOWED_IP_RANGES`.
 - Die CI-Prüfung auf gepinnte Actions und Images erkennt alle Schreibweisen und nennt die Anzahl.
   Ein weiterer Guard meldet Testdateien und Shell-Skripte, die kein CI-Job aufruft.
+- `domutils` (über `mailparser`) auf 4.1.2 angehoben. Ältere Fassungen erschöpft tief
+  verschachteltes HTML (u. a. GHSA-42h4-gpjh-8xhf). TaxTronik ruft die betroffenen Funktionen nicht
+  auf.
 - CI: Die Prüfung der Paketquellen (`scripts/ci/apt.sh`) erkennt fremde Server in
   `*.sources`-Dateien jetzt in jeder Schreibweise, die apt liest, auch auf Fortsetzungszeilen.
 - n8n und der Task-Runner laufen in Produktion, Entwicklung und im CI-Smoke mit 3.7.4 statt

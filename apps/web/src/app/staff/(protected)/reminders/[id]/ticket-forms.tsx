@@ -16,7 +16,7 @@ type FormProps = {
   reminderId: string;
   staffOptions: Array<{ id: string; fullName: string }>;
   assignees: ReadonlyArray<{ staffId: string; fullName: string }>;
-  onDone: (id?: string) => void;
+  onSaved: (id?: string) => void;
   onError: (error: string) => void;
 };
 
@@ -66,7 +66,7 @@ export function LinkedTicketForm(props: FormProps) {
               notes: text.trim() || null,
               assigneeStaffIds: staffIds,
             });
-            if (result.ok) props.onDone(result.id);
+            if (result.ok) props.onSaved(result.id);
             else props.onError(result.error ?? 'Ticket konnte nicht angelegt werden.');
           } catch {
             props.onError('Ticket konnte nicht angelegt werden. Bitte erneut versuchen.');
@@ -147,7 +147,7 @@ export function AssigneeForm(props: FormProps) {
               staffIds,
               loadedStaffIds,
             });
-            if (result.ok) props.onDone();
+            if (result.ok) props.onSaved();
             else props.onError(result.error ?? 'Zuweisung fehlgeschlagen.');
           } catch {
             props.onError('Zuweisung fehlgeschlagen. Bitte erneut versuchen.');

@@ -26,7 +26,14 @@ bleibt organisatorische Pflicht der Kanzlei.
   Audit-Trail mit IP + User-Agent. Sie setzt ein laufendes Mandat voraus; das
   Mandatsende widerruft offene Einladungen. Einen Anteil, der keine
   Prozentangabe ist („1/3“), speichert TaxTronik im Wortlaut als „Anteil laut
-  Selbstauskunft“; den Prozentwert trägt die Kanzlei ein.
+  Selbstauskunft“; den Prozentwert trägt die Kanzlei ein. Reicht der Mandant
+  später andere Ausweisdateien ein, löst der neue Ausweis den bisherigen
+  derselben Person ab; der alte bleibt sichtbar. Für den Ausweis einer
+  natürlichen Person als Mandant gilt das, wenn genau eine erfasste Person
+  wie der Mandant heißt (GWG-IDENTIFICATION-EVIDENCE-001). Nach jeder Selbstauskunft
+  bestätigt die Kanzlei den aktuellen Ausweis erneut. Hat eine Person mehrere
+  aktuelle Ausweise oder ein Ausweis mehr als zwei Dateien, wird keine
+  Einladung ausgestellt (GWG-SELF-ONBOARDING-001).
 - **PEP-Angabe einer Vertretung**: Steht der PEP-Faktor der Risikobewertung
   auf „Keine PEP“, weist TaxTronik vor der Freigabe darauf hin. Risikostufe und
   Freigabe ändern sich dadurch nicht; die fachliche Einordnung ist als
@@ -35,8 +42,9 @@ bleibt organisatorische Pflicht der Kanzlei.
   Worker-Eskalation bei Ablauf (90/30 Tage, Deaktivierung bei Expiry). Für
   beendete und anonymisierte Mandate läuft die Prüfung ohne Warnungen,
   Hinweise und Ausweisanforderungen aus.
-- GwG-relevante Stammdaten-Änderungen setzen einen VERIFIED-Check
-  automatisch auf IN_REVIEW zurück (Re-Verifikation).
+- GwG-relevante Stammdaten-Änderungen entwerten eine gültige Freigabe
+  (EXPIRED), setzen den Mandanten auf inaktiv und stellen einen neuen
+  Entwurf bereit (GWG-REVERIFICATION-VALIDITY-001).
 
 ## 2. Aufzeichnungs- und Aufbewahrungspflicht (§ 8 Abs. 1–3 GwG)
 

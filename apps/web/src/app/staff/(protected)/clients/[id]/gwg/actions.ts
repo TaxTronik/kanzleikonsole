@@ -11,16 +11,18 @@ import { withTenantContext } from '@taxtronik/db';
 import { kickMailOutboxDelivery } from '@/server/mail/outbox';
 import { emitN8nEvent } from '@/server/n8n/emit';
 import { DEFAULT_FACTORS } from '@/server/gwg/risk-score';
+import { personNameSchema } from '@/server/gwg/person-name';
 import { saveRiskAnswersTx, startGwgCheckCycleTx } from '@/server/gwg/check-cycle';
 import { rejectCheckTx, submitCheckForReviewTx, verifyCheckTx } from '@/server/gwg/check-decisions';
 import { saveLegalEntityDetailsTx } from '@/server/gwg/legal-entity';
+import { ShownClientKindSchema, type GwgClientKind } from '@/server/gwg/shown-client-kind';
 import { staffAction, withStaff, parseFormData } from '@/server/actions/staff-action';
 import { formDefault, formFlag } from '@/server/actions/form-data';
 
-import { type ActionResult, type InvalidatedIdentitySet } from './_action-helpers';
+import { withSavedAt, type ActionResult, type IdentitySetChanges } from './_action-helpers';
 
 // Stabile Typ-Importpfade fuer die Form-Komponenten dieser Route.
-export type { ActionResult, InvalidatedIdentitySet, SavedBeneficialOwner } from './_action-helpers';
+export type { ActionResult, SavedBeneficialOwner } from './_action-helpers';
 
 const OpenSchema = z.object({
   clientId: z.string().uuid(),
@@ -64,6 +66,7 @@ const AnswersSchema = z
   .object({
     checkId: z.string().uuid(),
     clientId: z.string().uuid(),
+    shownClientKind: ShownClientKindSchema,
     answers: z.record(z.string(), z.coerce.number().int().min(0).max(3)),
     expectedRevision: z.string().min(2).max(20_000),
   })
@@ -99,6 +102,7 @@ const AnswersSchema = z
 export async function saveRiskAnswersAction(input: {
   checkId: string;
   clientId: string;
+  shownClientKind: GwgClientKind;
   answers: Record<string, number>;
   expectedRevision: string;
 }) {
@@ -117,6 +121,7 @@ const LegalEntityDetailsSchema = z
   .object({
     checkId: z.string().uuid(),
     clientId: z.string().uuid(),
+    shownClientKind: ShownClientKindSchema,
     legalForm: z.string().trim().min(1).max(100),
     registerNumber: z.string().trim().max(100).optional().or(z.literal('')),
     registerAuthority: z.string().trim().max(200).optional().or(z.literal('')),
@@ -125,7 +130,7 @@ const LegalEntityDetailsSchema = z
       .array(
         z.object({
           id: z.string().uuid().nullable().optional(),
-          fullName: z.string().trim().min(1).max(200),
+          fullName: personNameSchema(200),
           isNew: z.boolean().optional(),
           linkedBeneficialOwnerId: z.string().uuid().nullable().optional(),
         }),
@@ -202,6 +207,7 @@ const LegalEntityDetailsForm = z
     representativesJson: z.preprocess(parseRepresentativesJson, z.unknown()),
     checkId: z.unknown(),
     clientId: z.unknown(),
+    shownClientKind: z.unknown(),
     legalForm: z.unknown(),
     registerNumber: formDefault('', z.unknown()),
     registerAuthority: formDefault('', z.unknown()),
@@ -220,26 +226,27 @@ export async function saveLegalEntityDetailsAction(
   _prev: ActionResult | null,
   formData: FormData,
 ): Promise<
-  ActionResult & {
-    reviewReset?: boolean;
-    representativesChanged?: boolean;
-    representatives?: Array<{
-      id: string;
-      fullName: string;
-      position: number;
-      linkedBeneficialOwnerId: string | null;
-    }>;
-    details?: {
-      legalForm: string;
-      registerNumber: string | null;
-      registerAuthority: string | null;
-      noRegisterEntry: boolean;
-      representativeNames: string[];
-      ownershipStructureNotes: string;
-    };
-    invalidatedIdentitySets?: InvalidatedIdentitySet[];
-    revision?: string;
-  }
+  ActionResult &
+    IdentitySetChanges & {
+      reviewReset?: boolean;
+      riskInvalidated?: boolean;
+      representativesChanged?: boolean;
+      representatives?: Array<{
+        id: string;
+        fullName: string;
+        position: number;
+        linkedBeneficialOwnerId: string | null;
+      }>;
+      details?: {
+        legalForm: string;
+        registerNumber: string | null;
+        registerAuthority: string | null;
+        noRegisterEntry: boolean;
+        representativeNames: string[];
+        ownershipStructureNotes: string;
+      };
+      revision?: string;
+    }
 > {
   const parsed = parseFormData(LegalEntityDetailsForm, formData, {
     absentAsNull: true,
@@ -248,12 +255,13 @@ export async function saveLegalEntityDetailsAction(
   if (!parsed.ok) return parsed;
   const data = parsed.data;
 
-  return withStaff((tx, staff) => saveLegalEntityDetailsTx(tx, data, staff));
+  return withSavedAt(withStaff((tx, staff) => saveLegalEntityDetailsTx(tx, data, staff)));
 }
 
 const CheckDecisionSchema = z.object({
   checkId: z.string().uuid(),
   clientId: z.string().uuid(),
+  shownClientKind: ShownClientKindSchema,
 });
 
 const VerifyDecisionSchema = CheckDecisionSchema.extend({
@@ -275,9 +283,9 @@ export async function submitCheckForReviewAction(
       const { ctx } = g;
       const parsed = parseFormData(CheckDecisionSchema, formData);
       if (!parsed.ok) return { ok: false, error: 'Validierungsfehler — ungültige IDs.' };
-      const { checkId, clientId } = parsed.data;
+      const { clientId } = parsed.data;
 
-      await withTenantContext(ctx, (tx) => submitCheckForReviewTx(tx, { checkId, clientId }, g));
+      await withTenantContext(ctx, (tx) => submitCheckForReviewTx(tx, parsed.data, g));
 
       // Bewusst KEIN revalidatePath der aktuellen GwG-Route: das löste den
       // In-POST-Re-Render + die hängende Form-Transition aus (UI erst nach
@@ -306,6 +314,7 @@ export async function verifyCheckAction(
       if (!parsed.ok && parsed.fieldErrors.reviewSnapshotVersion) {
         return {
           ok: false,
+          errorCode: 'CONFLICT' as const,
           error:
             'Der Prüfsnapshot verwendet eine ältere Fassung. Bitte Seite neu laden und alle Angaben erneut prüfen.',
         };
@@ -317,11 +326,9 @@ export async function verifyCheckAction(
             'Die ausdrückliche Berufsträger-Bestätigung des vollständig angezeigten Prüfsnapshots fehlt.',
         };
       }
-      const { checkId, clientId, reviewSnapshotHash } = parsed.data;
+      const { checkId, clientId } = parsed.data;
 
-      const verified = await withTenantContext(ctx, (tx) =>
-        verifyCheckTx(tx, { checkId, clientId, reviewSnapshotHash }, g),
-      );
+      const verified = await withTenantContext(ctx, (tx) => verifyCheckTx(tx, parsed.data, g));
 
       if (verified.sendActivationWelcome) kickMailOutboxDelivery();
       // Awaited (Guardrail: Outbox-Write muss dauerhaft sein, bevor die Action
@@ -339,9 +346,7 @@ export async function verifyCheckAction(
   });
 }
 
-const RejectSchema = z.object({
-  checkId: z.string().uuid(),
-  clientId: z.string().uuid(),
+const RejectSchema = CheckDecisionSchema.extend({
   reason: z.string().min(1).max(2000),
 });
 

@@ -1,6 +1,7 @@
 import { S3Client } from '@aws-sdk/client-s3';
 import { NodeHttpHandler } from '@smithy/node-http-handler';
 import { storageConfig } from './config';
+import { S3_TIMEOUTS } from './s3-timeouts';
 import type { ProtectionTier } from './tiers';
 
 // Reine Schutzstufen-Regeln liegen ENV-frei in ./tiers (auch für Client-Bundles).
@@ -51,11 +52,8 @@ export function getS3Client(): S3Client {
     // blockieren, bis das OS-Connect-Timeout (Linux ~21 s) × SDK-Retries
     // zuschlägt — in Summe deutlich >45 s ("ZUGFeRD lädt ewig"). Damit werden
     // Object-Store-Probleme schnell und diagnosable, statt den Request endlos
-    // offen zu halten. connectionTimeout = TCP-Aufbau, socketTimeout = Inaktivität.
-    requestHandler: new NodeHttpHandler({
-      connectionTimeout: 5_000,
-      socketTimeout: 30_000,
-    }),
+    // offen zu halten.
+    requestHandler: new NodeHttpHandler(S3_TIMEOUTS),
   });
   return client;
 }

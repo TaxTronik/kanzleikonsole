@@ -218,6 +218,46 @@ describe('streamVerifiedObject', () => {
     await vi.waitFor(() => expect(destroy).toHaveBeenCalled());
   });
 
+  it('zählt eine Pause des Empfängers nicht als Stille des Object Store', async () => {
+    vi.useFakeTimers();
+    try {
+      const socket = { timeout: 30_000, setTimeout: vi.fn() };
+      // Der Object Store liefert acht Stücke und danach nichts mehr.
+      const body = Object.assign(new Readable({ read: () => undefined }), { socket });
+      const stueck = Buffer.alloc(64 * 1024);
+      for (let nummer = 0; nummer < 8; nummer += 1) body.push(stueck);
+      h.send.mockResolvedValueOnce({ Body: body });
+      const object = await streamVerifiedObject(REF);
+
+      // Niemand hat je gelesen (HEAD, getrennter Browser): Die Frist läuft ab.
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(socket.setTimeout).not.toHaveBeenCalled();
+
+      // Der Empfänger pausiert nach dem ersten Stück: Sie beginnt vor ihrem Ablauf neu.
+      const reader = object.body.getReader();
+      await reader.read();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(socket.setTimeout.mock.calls.length).toBeGreaterThanOrEqual(5);
+      expect(new Set(socket.setTimeout.mock.calls.flat())).toEqual(new Set([30_000]));
+
+      // Der Empfänger wartet auf den Object Store: Jetzt läuft sie ab.
+      // Das letzte Stück bleibt bis zur Prüfung zurück.
+      for (let nummer = 1; nummer < 7; nummer += 1) await reader.read();
+      const gelesen = reader.read().catch(() => null);
+      await vi.advanceTimersByTimeAsync(0);
+      socket.setTimeout.mockClear();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(socket.setTimeout).not.toHaveBeenCalled();
+
+      body.destroy();
+      await gelesen;
+      await vi.advanceTimersByTimeAsync(0);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('prüft Erwartung und Limit vor dem ersten Byte', async () => {
     storedObject([CONTENT], { contentLength: CONTENT.length + 1 });
     await expect(streamVerifiedObject(REF, { sizeBytes: CONTENT.length })).rejects.toEqual(

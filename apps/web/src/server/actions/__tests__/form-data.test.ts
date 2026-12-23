@@ -8,10 +8,10 @@ import {
   formOptional,
   formText,
   germanFieldError,
-  normalizeNewlines,
   parseActionInput,
   parseFormData,
 } from '../form-data';
+import { normalizeNewlines } from '@/lib/newlines';
 
 describe('parseFormData', () => {
   it('preserves empty fields and leaves missing fields undefined', () => {

@@ -872,6 +872,49 @@ describeWithDatabase('GwG-Identitaetszuordnung – DB-Invarianten', () => {
     ).resolves.toMatchObject({ allowActive: true });
   });
 
+  // Zusatz zur Vollpruefung 2026-12-21: Jede Aenderung an der Zeile pruefte den heutigen Namen
+  // und die heutige Mandantenart. Der Ausweis liess sich dann nicht mehr vernichten.
+  it.each([
+    ['umbenannt', { name: 'Anna Beispiel' }, /owner_name passt nicht/],
+    ['zur Gesellschaft geworden', { kind: 'JURPERS' as const }, /nicht als natuerliche Person/],
+  ])(
+    'laesst den bestaetigten Ausweis stehen, wenn der Mandant %s ist, bestaetigt ihn aber nicht neu',
+    async (_fall, spaeter, meldung) => {
+      const client = await owner.client.create({
+        data: { tenantId, kind: 'NATPERS', name: 'Anna Muster' },
+      });
+      const check = await owner.gwgCheck.create({ data: { tenantId, clientId: client.id } });
+      const confirmation = {
+        identityAssignmentConfirmedAt: new Date(),
+        identityAssignmentConfirmedBy: staffId,
+      };
+      const { id } = await owner.gwgIdDocument.create({
+        data: {
+          gwgCheckId: check.id,
+          type: 'PERSONALAUSWEIS',
+          ownerName: 'Anna Muster',
+          documentId: await createEvidenceDocument(client.id, 'Ausweis'),
+          naturalClientSubjectId: client.id,
+          ...confirmation,
+        },
+      });
+      await owner.client.update({ where: { id: client.id }, data: spaeter });
+      const update = (
+        data: NonNullable<Parameters<typeof owner.gwgIdDocument.updateMany>[0]>['data'],
+      ) => owner.gwgIdDocument.update({ where: { id }, data });
+
+      await expect(update({ notes: 'Vermerk' })).resolves.toMatchObject(confirmation);
+      await dbAbgewiesen(update({ identityAssignmentConfirmedAt: new Date(0) }), meldung);
+      await update({ identityAssignmentConfirmedAt: null, identityAssignmentConfirmedBy: null });
+      await dbAbgewiesen(update(confirmation), meldung);
+      // Geloest und neu zugeordnet wird nur eine heute natuerliche Person.
+      await update({ naturalClientSubjectId: null });
+      const again = update({ naturalClientSubjectId: client.id });
+      if ('kind' in spaeter) await dbAbgewiesen(again, meldung);
+      else await expect(again).resolves.toMatchObject({ naturalClientSubjectId: client.id });
+    },
+  );
+
   it('blockiert VERIFIED fuer eine reine Dokumenthuelle ohne gescannte Version', async () => {
     const { checkId } = await createConfirmedNaturalIdentityCheck('Keine Dateiversion', []);
     await dbAbgewiesen(
@@ -1292,6 +1335,51 @@ describeWithDatabase('GwG-Identitaetszuordnung – DB-Invarianten', () => {
     await expectInvalidatedDocumentSet(documentSetId);
   });
 
+  // GWG-REPRESENTATIVE-AUTHORITY-001: Nach dem Wechsel zur natuerlichen Person darf die
+  // Datenbank Verweise loesen, aber niemanden als Vertretung erfassen oder aendern.
+  it('erlaubt bei natuerlichen Personen nur das Loesen von Verweisen einer Vertretung', async () => {
+    const client = await owner.client.create({
+      data: { tenantId, kind: 'JURPERS', name: 'Wechsel GmbH' },
+    });
+    const check = await owner.gwgCheck.create({ data: { tenantId, clientId: client.id } });
+    const [linked, other] = await Promise.all(
+      ['Rita Rolle', 'Beate Beispiel'].map((fullName) =>
+        owner.gwgBeneficialOwner.create({ data: { gwgCheckId: check.id, fullName } }),
+      ),
+    );
+    const representative = await owner.gwgRepresentative.create({
+      data: {
+        gwgCheckId: check.id,
+        fullName: 'Rita Rolle',
+        position: 0,
+        linkedBeneficialOwnerId: linked!.id,
+      },
+    });
+    await owner.client.update({ where: { id: client.id }, data: { kind: 'NATPERS' } });
+
+    const onlyLegalEntities = {
+      sqlState: '23514',
+      meldung:
+        'Vertreter-Subjects sind nur fuer juristische Personen und Personengesellschaften zulaessig.',
+    };
+    const change = (data: Parameters<typeof owner.gwgRepresentative.update>[0]['data']) =>
+      owner.gwgRepresentative.update({ where: { id: representative.id }, data });
+    await dbAbgewiesen(
+      owner.gwgRepresentative.create({
+        data: { gwgCheckId: check.id, fullName: 'Beate Beispiel', position: 1 },
+      }),
+      onlyLegalEntities,
+    );
+    await dbAbgewiesen(change({ fullName: 'Rita Beispiel' }), onlyLegalEntities);
+    await dbAbgewiesen(change({ linkedBeneficialOwnerId: other!.id }), onlyLegalEntities);
+    await dbAbgewiesen(change({ linkedBeneficialOwnerId: null, position: 1 }), onlyLegalEntities);
+
+    await owner.gwgBeneficialOwner.delete({ where: { id: linked!.id } });
+    expect(
+      await owner.gwgRepresentative.findUniqueOrThrow({ where: { id: representative.id } }),
+    ).toMatchObject({ fullName: 'Rita Rolle', position: 0, linkedBeneficialOwnerId: null });
+  });
+
   it('haelt homonyme Vertreter getrennt und ein Vorder-/Rueckseiten-Set konsistent', async () => {
     const client = await owner.client.create({
       data: { tenantId, kind: 'PERSGES', name: 'Homonym GbR' },
@@ -1371,6 +1459,19 @@ describeWithDatabase('GwG-Identitaetszuordnung – DB-Invarianten', () => {
           'duplicate key value violates unique constraint "gwg_id_document_gwg_check_id_document_id_key"',
       },
     );
+
+    // Bewertet wird der Endstand der Transaktion, auch wenn eine Datei zweimal geändert wurde.
+    const inTwoSteps = (last: string) =>
+      owner.$transaction(async (tx) => {
+        await tx.gwgIdDocument.updateMany({ where: { documentSetId }, data: { number: 'ZW-1' } });
+        await tx.gwgIdDocument.updateMany({ where: { documentSetId }, data: { number: 'HOM-1' } });
+        await tx.gwgIdDocument.update({ where: { id: front.id }, data: { number: last } });
+      });
+    await inTwoSteps('HOM-1');
+    await anwendungAbgewiesen(inTwoSteps('ANDERE-NUMMER'), /Ausweisdaten einheitlich abbilden/);
+    expect(
+      await owner.gwgIdDocument.findMany({ where: { documentSetId }, select: { number: true } }),
+    ).toEqual([{ number: 'HOM-1' }, { number: 'HOM-1' }]);
 
     await owner.gwgRepresentative.delete({ where: { id: representativeA.id } });
     const unassigned = await owner.gwgIdDocument.findUniqueOrThrow({ where: { id: front.id } });

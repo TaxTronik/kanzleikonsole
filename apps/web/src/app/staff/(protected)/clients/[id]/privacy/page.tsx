@@ -7,13 +7,14 @@
 // Dienstleistern) und als Snapshot je Einwilligung eingefroren.
 // =============================================================================
 
+import type { Prisma } from '@prisma/client';
 import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft, ShieldCheck, Settings } from 'lucide-react';
 import { requireClientPageAccess } from '@/server/auth/client-page-access';
 import { isStaffAdmin } from '@/server/auth/rbac';
 import { withTenantContext } from '@taxtronik/db';
-import { fmtDateTimeShort } from '@/lib/fmt';
+import { fmtDateTimeShort, fmtIsoDate } from '@/lib/fmt';
 import {
   parseConsent,
   countGranted,
@@ -28,6 +29,8 @@ import { renderNoticeForTenantTx } from '@/server/privacy/service';
 import { readPrivacyConfigTx, isPrivacyConfigComplete } from '@/server/privacy/notice';
 import { readResolvedConsentOptionsTx } from '@/server/privacy/consent-catalog';
 import { NoticeView } from '@/components/notice-view';
+import { ListPageNav } from '@/components/offset-pagination';
+import { loadListPage, type ListParam } from '@/lib/list-page';
 import { ConsentEditor } from './consent-editor';
 import { revokeAllConsentAction } from './actions';
 import { ActionForm } from '@/components/action-form';
@@ -40,10 +43,12 @@ function providerSnapshotLabel(provider: ConsentServiceProviderSnapshot | null):
       : provider.hasDataAccess
         ? 'Datenzugriff: ja'
         : 'Datenzugriff: nein';
-  const contract = provider.contractFromDate
-    ? `Vertrag ab ${provider.contractFromDate}${provider.contractToDate ? ` bis ${provider.contractToDate}` : ''}`
-    : provider.contractToDate
-      ? `Vertrag bis ${provider.contractToDate}`
+  const from = fmtIsoDate(provider.contractFromDate);
+  const to = fmtIsoDate(provider.contractToDate);
+  const contract = from
+    ? `Vertrag ab ${from}${to ? ` bis ${to}` : ''}`
+    : to
+      ? `Vertrag bis ${to}`
       : 'AVV-/Vertragszeitraum nicht dokumentiert';
   return `${provider.name} · ${access} · ${contract}`;
 }
@@ -84,8 +89,17 @@ function grantedConsentLabels(consent: ConsentSelections): string[] {
   ];
 }
 
-export default async function ClientPrivacyPage({ params }: { params: Promise<{ id: string }> }) {
+const HISTORY_PAGE_SIZE = 25;
+
+export default async function ClientPrivacyPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ page?: ListParam }>;
+}) {
   const { id: clientId } = await params;
+  const { page } = await searchParams;
   const session = await requireClientPageAccess(clientId);
   const { tenantId, staffId } = session.user;
   const admin = isStaffAdmin(session);
@@ -98,11 +112,16 @@ export default async function ClientPrivacyPage({ params }: { params: Promise<{ 
         select: { id: true, name: true },
       });
       if (!client) return null;
-      const [history, contacts, notice, cfg, consentOptions] = await Promise.all([
-        tx.clientConsent.findMany({
-          where: { clientId },
-          orderBy: { createdAt: 'desc' },
-          take: 20,
+      const latestFirst: Prisma.ClientConsentOrderByWithRelationInput[] = [
+        { createdAt: 'desc' },
+        { id: 'asc' },
+      ];
+      const [current, history, contacts, notice, cfg, consentOptions] = await Promise.all([
+        tx.clientConsent.findFirst({ where: { clientId }, orderBy: latestFirst }),
+        loadListPage(page, HISTORY_PAGE_SIZE, {
+          count: () => tx.clientConsent.count({ where: { clientId } }),
+          load: (range) =>
+            tx.clientConsent.findMany({ ...range, where: { clientId }, orderBy: latestFirst }),
         }),
         tx.clientContact.findMany({
           where: { clientId, active: true },
@@ -115,6 +134,7 @@ export default async function ClientPrivacyPage({ params }: { params: Promise<{ 
       ]);
       return {
         client,
+        current,
         history,
         contacts,
         notice,
@@ -122,10 +142,10 @@ export default async function ClientPrivacyPage({ params }: { params: Promise<{ 
         configComplete: isPrivacyConfigComplete(cfg),
       };
     },
+    { isolationLevel: 'RepeatableRead' },
   );
   if (!data) notFound();
-  const { client, history, contacts, notice, consentOptions, configComplete } = data;
-  const current = history[0] ?? null;
+  const { client, current, history, contacts, notice, consentOptions, configComplete } = data;
   const currentConsent = current ? parseConsent(current.consents) : null;
   const revocableConsentCount = currentConsent ? countRevocableGranted(currentConsent) : 0;
   const currentSnapshots = new Map(
@@ -285,7 +305,7 @@ export default async function ClientPrivacyPage({ params }: { params: Promise<{ 
       )}
 
       {/* Historie */}
-      {history.length > 1 && (
+      {history.totalCount > 1 && (
         <>
           <h2 className="text-sm font-semibold text-primary mt-8 mb-2">Historie</h2>
           <div className="card overflow-hidden">
@@ -310,7 +330,7 @@ export default async function ClientPrivacyPage({ params }: { params: Promise<{ 
                 </tr>
               </thead>
               <tbody className="divide-y divide-border-subtle">
-                {history.map((h) => {
+                {history.rows.map((h) => {
                   const consent = parseConsent(h.consents);
                   const labels = grantedConsentLabels(consent);
                   return (
@@ -348,6 +368,7 @@ export default async function ClientPrivacyPage({ params }: { params: Promise<{ 
                 })}
               </tbody>
             </table>
+            <ListPageNav list={history} basePath={`/staff/clients/${clientId}/privacy`} />
           </div>
         </>
       )}

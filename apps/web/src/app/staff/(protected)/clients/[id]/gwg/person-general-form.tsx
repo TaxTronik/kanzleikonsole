@@ -18,27 +18,41 @@ import { useGwgEditState } from './edit-state-context';
 import {
   gwgPersonGeneralStateReducer,
   initialGwgPersonGeneralState,
+  pepStatusLabel,
+  personGeneralNotice,
 } from './person-general-conflict';
-import { useActionForm } from '@/components/action-form';
+import { useGwgActionForm } from './conflict-notice';
+import { GwgCheckFields } from './shown-check';
+import { selectableSubjectKey, type IdentitySubjectOption } from '@/server/gwg/identity-subject';
 
+/** Kennung der Person im Browser; er kennt eine Rollenänderung vor dem Stand der Seite. */
 function personSuggestionKey(
   ownerId: string | null,
   representativeId: string | null,
   clientId: string,
+  subjects: IdentitySubjectOption[],
 ): string {
-  if (representativeId) return `representative:${representativeId}`;
-  return ownerId ? `owner:${ownerId}` : `client:${clientId}`;
+  const roles = [
+    ...(representativeId ? [`representative:${representativeId}`] : []),
+    ...(ownerId ? [`owner:${ownerId}`] : []),
+  ];
+  for (const role of roles) {
+    const key = selectableSubjectKey(role, subjects);
+    if (key) return key;
+  }
+  return roles[0] ?? `client:${clientId}`;
 }
 
-function PersonSuggestions({
+export function PersonSuggestions({
   suggestions,
-  pending,
+  pending = false,
   onApply,
   onDiscard,
 }: {
   suggestions: IdentitySuggestions | undefined;
-  pending: boolean;
-  onApply: (patch: Partial<SavedGwgPersonGeneral>) => void;
+  pending?: boolean;
+  /** Fehlt, wo es keine änderbaren Angaben gibt; die Werte dienen dann nur dem Abgleich. */
+  onApply?: (patch: Partial<SavedGwgPersonGeneral>) => void;
   onDiscard: () => void;
 }) {
   if (!suggestions) return null;
@@ -49,30 +63,34 @@ function PersonSuggestions({
   return (
     <div className="rounded border border-blue-200 p-3 space-y-2">
       <p className="text-xs font-medium">
-        Aus der Ausweishilfe ausgewählte Personenangaben (noch nicht gespeichert):
+        {onApply
+          ? 'Aus der Ausweishilfe ausgewählte Personenangaben (noch nicht gespeichert):'
+          : 'Aus der Ausweishilfe ausgewählte Personenangaben, nur zum Abgleich (sie werden hier nicht gespeichert):'}
       </p>
       {entries.map(([key, value]) => (
         <p className="text-xs" key={key}>
           {IDENTITY_FIELD_LABELS[key as IdentityField]}: {value}
         </p>
       ))}
-      <button
-        type="button"
-        className="btn-secondary text-xs"
-        disabled={pending}
-        onClick={() => {
-          const patch: Partial<SavedGwgPersonGeneral> = {};
-          for (const key of ['fullName', 'birthDate', 'birthPlace', 'nationality'] as const) {
-            if (suggestions[key] !== undefined) patch[key] = suggestions[key];
-          }
-          if (completeAddress)
-            patch.residence = `${suggestions.street}, ${suggestions.postalCode} ${suggestions.city}`;
-          onApply(patch);
-        }}
-      >
-        In allgemeine Angaben übernehmen und prüfen
-      </button>
-      {hasAddress && !completeAddress && (
+      {onApply && (
+        <button
+          type="button"
+          className="btn-secondary text-xs"
+          disabled={pending}
+          onClick={() => {
+            const patch: Partial<SavedGwgPersonGeneral> = {};
+            for (const key of ['fullName', 'birthDate', 'birthPlace', 'nationality'] as const) {
+              if (suggestions[key] !== undefined) patch[key] = suggestions[key];
+            }
+            if (completeAddress)
+              patch.residence = `${suggestions.street}, ${suggestions.postalCode} ${suggestions.city}`;
+            onApply(patch);
+          }}
+        >
+          In allgemeine Angaben übernehmen und prüfen
+        </button>
+      )}
+      {onApply && hasAddress && !completeAddress && (
         <p className="text-xs text-amber-700">
           Die Anschrift ist unvollständig. Bitte die angezeigten Angaben manuell in den vorhandenen
           Wohnsitz einarbeiten; dieser wird nicht ersetzt.
@@ -82,6 +100,37 @@ function PersonSuggestions({
         Verwerfen
       </button>
     </div>
+  );
+}
+
+export function GeneralSummary({ value }: { value: SavedGwgPersonGeneral }) {
+  return (
+    <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      <div>
+        <dt className="text-xs text-muted">Name</dt>
+        <dd className="text-sm font-medium text-primary">{value.fullName}</dd>
+      </div>
+      <div>
+        <dt className="text-xs text-muted">Geburtsdatum</dt>
+        <dd className="text-sm text-primary">{value.birthDate || 'Nicht erfasst'}</dd>
+      </div>
+      <div>
+        <dt className="text-xs text-muted">Geburtsort</dt>
+        <dd className="text-sm text-primary">{value.birthPlace || 'Nicht erfasst'}</dd>
+      </div>
+      <div>
+        <dt className="text-xs text-muted">Staatsangehörigkeit</dt>
+        <dd className="text-sm text-primary">{value.nationality || 'Nicht erfasst'}</dd>
+      </div>
+      <div>
+        <dt className="text-xs text-muted">Wohnsitz</dt>
+        <dd className="text-sm text-primary">{value.residence || 'Nicht erfasst'}</dd>
+      </div>
+      <div>
+        <dt className="text-xs text-muted">PEP-Status</dt>
+        <dd className="text-sm text-primary">{pepStatusLabel(value.isPep)}</dd>
+      </div>
+    </dl>
   );
 }
 
@@ -103,43 +152,53 @@ export function PersonGeneralForm({
   disabled: boolean;
 }) {
   const router = useRouter();
-  const { registerIdentityInvalidations, personSuggestions, clearPersonSuggestions } =
-    useGwgIdentitySubjects();
-  const suggestionKey = personSuggestionKey(ownerId, representativeId, clientId);
+  const {
+    identitySetsChanged,
+    updatePerson,
+    personSuggestions,
+    clearPersonSuggestions,
+    subjectOptions,
+    pageLoadedAt,
+  } = useGwgIdentitySubjects();
+  const suggestionKey = personSuggestionKey(ownerId, representativeId, clientId, subjectOptions);
   const suggestions = personSuggestions[suggestionKey];
   const { markDraft, markRiskInvalidated } = useGwgEditState();
   const [local, dispatchLocal] = useReducer(
     gwgPersonGeneralStateReducer,
     initialGwgPersonGeneralState(value, revision),
   );
-  const { editing, displayValue, draftValue, conflictNotice } = local;
-  const { state, pending, formProps } = useActionForm<GwgPersonGeneralActionResult>(
+  const { editing, displayValue, draftValue } = local;
+  const conflictNotice = personGeneralNotice(local);
+  const { state, pending, formProps } = useGwgActionForm<GwgPersonGeneralActionResult>(
     updateGwgPersonGeneralAction,
-    { afterSuccess: 'keep' },
+    {
+      afterSuccess: 'keep',
+      active: !disabled,
+      onSuccess: (result) => {
+        const { saved, revision, savedAt } = result;
+        if (!saved) return;
+        dispatchLocal({ type: 'save-succeeded', saved, revision, savedAt });
+        updatePerson({ ownerId, representativeId, ...saved }, savedAt);
+        identitySetsChanged(result);
+        if (result.reviewReset) markDraft();
+        if (result.riskInvalidated) markRiskInvalidated();
+        router.refresh();
+      },
+    },
   );
   const fieldId = (field: string) => `person-general-${ownerId ?? representativeId}-${field}`;
 
   useEffect(() => {
-    if (!state?.ok || !state.saved) return;
-    dispatchLocal({ type: 'save-succeeded', saved: state.saved, revision: state.revision });
-    registerIdentityInvalidations(state.invalidatedIdentitySets ?? []);
-    if (state.reviewReset) markDraft();
-    markRiskInvalidated();
-    router.refresh();
-  }, [markDraft, markRiskInvalidated, registerIdentityInvalidations, router, state]);
-
-  useEffect(() => {
     if (!state?.conflict || !state.latest || !state.revision) return;
     dispatchLocal({ type: 'conflict', latest: state.latest, revision: state.revision });
-    router.refresh();
-  }, [router, state]);
+  }, [state]);
 
-  // Ein RSC-Refresh darf einen offenen Entwurf nicht überschreiben. Außerhalb
-  // des Bearbeitungsmodus wird ein neuer Serverstand hingegen sofort lokal
-  // übernommen, sodass gar keine veraltete Revision abgesendet wird.
+  // Ein neuer Serverstand gilt sofort, sodass keine veraltete Revision abgesendet wird;
+  // offene Eingaben überschreibt er nicht. Ein vor dem eigenen Speichern geladener Stand
+  // gilt nicht mehr.
   useEffect(() => {
-    dispatchLocal({ type: 'server-state', value, revision });
-  }, [revision, value]);
+    dispatchLocal({ type: 'server-state', value, revision, loadedAt: pageLoadedAt });
+  }, [pageLoadedAt, revision, value]);
 
   return (
     <details className="details-box">
@@ -163,48 +222,10 @@ export function PersonGeneralForm({
             onDiscard={() => clearPersonSuggestions(suggestionKey)}
           />
         )}
-        {!editing ? (
+        {/* Eine abgeschlossene Prüfung zeigt nur Gespeichertes. */}
+        {disabled || !editing ? (
           <>
-            <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              <div>
-                <dt className="text-xs text-muted">Name</dt>
-                <dd className="text-sm font-medium text-primary">{displayValue.fullName}</dd>
-              </div>
-              <div>
-                <dt className="text-xs text-muted">Geburtsdatum</dt>
-                <dd className="text-sm text-primary">
-                  {displayValue.birthDate || 'Nicht erfasst'}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs text-muted">Geburtsort</dt>
-                <dd className="text-sm text-primary">
-                  {displayValue.birthPlace || 'Nicht erfasst'}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs text-muted">Staatsangehörigkeit</dt>
-                <dd className="text-sm text-primary">
-                  {displayValue.nationality || 'Nicht erfasst'}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs text-muted">Wohnsitz</dt>
-                <dd className="text-sm text-primary">
-                  {displayValue.residence || 'Nicht erfasst'}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs text-muted">PEP-Status</dt>
-                <dd className="text-sm text-primary">
-                  {displayValue.isPep === null
-                    ? 'Nicht erfasst'
-                    : displayValue.isPep
-                      ? 'PEP / enges Familienmitglied'
-                      : 'Keine PEP'}
-                </dd>
-              </div>
-            </dl>
+            <GeneralSummary value={displayValue} />
             {!disabled && (
               <button
                 type="button"
@@ -219,8 +240,7 @@ export function PersonGeneralForm({
           <form {...formProps} className="space-y-4">
             <input type="hidden" name="ownerId" value={ownerId ?? ''} />
             <input type="hidden" name="representativeId" value={representativeId ?? ''} />
-            <input type="hidden" name="checkId" value={checkId} />
-            <input type="hidden" name="clientId" value={clientId} />
+            <GwgCheckFields checkId={checkId} clientId={clientId} />
             <input type="hidden" name="expectedRevision" value={local.revision} />
             <div className="flex items-start justify-between gap-3">
               <p className="text-xs text-muted">
@@ -230,6 +250,7 @@ export function PersonGeneralForm({
                 type="button"
                 className="modal-close"
                 onClick={() => dispatchLocal({ type: 'cancel-editing' })}
+                disabled={pending}
                 aria-label="Bearbeitung der allgemeinen Angaben schließen"
               >
                 <X className="h-4 w-4" />

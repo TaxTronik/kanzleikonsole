@@ -247,8 +247,8 @@ export function GwgFieldsForm({ clientId, revision, children }: RevisionFormProp
       />
       {state?.ok && (
         <p className="alert-success-sm mt-4">
-          GwG-Stammdaten gespeichert. Wenn relevante Felder geändert wurden, ist die GwG-Prüfung auf{' '}
-          <strong>IN_REVIEW</strong> zurückgesetzt.
+          GwG-Stammdaten gespeichert. Wurden Name, Adresse oder Rechtsform geändert, ist die
+          GwG-Prüfung jetzt ein Entwurf und braucht eine erneute Freigabe.
         </p>
       )}
       <div className="flex justify-end mt-4">

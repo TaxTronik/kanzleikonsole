@@ -15,7 +15,7 @@ import { RotateCw } from 'lucide-react';
 import { confirmDialog } from '@/components/ui/modal';
 import { MAIL_RESEND_UNCERTAIN_HINT, type MailResendTarget } from '@/lib/mail-delivery-status';
 import { resendMailOutboxAction } from '@/server/mail/resend-actions';
-import { callAction } from '@/lib/call-action';
+import { callAction, refreshAfterAnswer } from '@/lib/call-action';
 
 export function MailResendButton({ target }: { target: MailResendTarget }) {
   const router = useRouter();
@@ -47,7 +47,7 @@ export function MailResendButton({ target }: { target: MailResendTarget }) {
           ? 'Zum erneuten Versand vorgemerkt.'
           : (result.error ?? 'Die Mail konnte nicht erneut vorgemerkt werden.'),
       );
-      router.refresh();
+      refreshAfterAnswer(router, result);
     });
   }
 

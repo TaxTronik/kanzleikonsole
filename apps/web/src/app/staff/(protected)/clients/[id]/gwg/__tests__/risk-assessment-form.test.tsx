@@ -3,7 +3,7 @@
 // Antworten und erwartete Revision der Risikobewertung gehören zusammen: Ein
 // neuer Prüfzyklus beginnt leer, eine fremde Bewertung wird übernommen oder als
 // Konflikt gezeigt, aber nie mit den alten Antworten überschrieben.
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({ save: vi.fn() }));
@@ -24,6 +24,7 @@ import { gwgRiskRevision } from '@/server/gwg/revisions';
 import { GwgAssessment } from '../gwg-page-assessment';
 import type { GwgPageModel } from '../gwg-page-model';
 import { GwgEditStateProvider, useGwgEditState } from '../edit-state-context';
+import { renderGwg as render } from './gwg-seite';
 
 type Antworten = Record<string, number>;
 const ALLE_NULL: Antworten = Object.fromEntries(DEFAULT_FACTORS.map((factor) => [factor.key, 0]));
@@ -32,7 +33,7 @@ const BARGELD = 'Bargeld-Intensität';
 
 interface Stand {
   id?: string;
-  status?: 'DRAFT' | 'IN_REVIEW';
+  status?: 'DRAFT' | 'IN_REVIEW' | 'VERIFIED';
   riskAnswers: Antworten | null;
   riskScore?: number | null;
   representatives?: Array<{ fullName: string; isPep: boolean | null }>;
@@ -194,6 +195,91 @@ describe('Risikobewertung bei fremder Änderung', () => {
         expectedRevision: revision({ riskAnswers: null }),
       }),
     );
+  });
+
+  it('meldet keine Rücknahme, wenn noch keine Bewertung gespeichert war', () => {
+    render(seite({ riskAnswers: null }));
+    fireEvent.click(screen.getByRole('button', { name: 'Person ändern' }));
+    expect(screen.queryByText(/Risikobewertung zurückgesetzt/)).toBeNull();
+  });
+
+  const leer = (): Stand => ({ riskAnswers: null });
+  const alleWaehlen = () => {
+    for (const factor of DEFAULT_FACTORS) waehle(factor.label, 0);
+  };
+
+  it.each([
+    ['nach einer eigenen Personenänderung', true],
+    ['nach der Rücknahme in einer anderen Sitzung', false],
+  ])(
+    'löst den Konflikt mit einer zurückgesetzten fremden Bewertung (%s)',
+    async (_fall, eigene) => {
+      const { rerender } = render(seite(leer()));
+      alleWaehlen();
+      waehle(BARGELD, 2);
+      rerender(seite(fremd));
+      expect(screen.getByRole('alert').textContent).toContain('wurde inzwischen geändert');
+
+      if (eigene) fireEvent.click(screen.getByRole('button', { name: 'Person ändern' }));
+      rerender(seite(leer()));
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(feld(BARGELD).value).toBe('2');
+      await klickSpeichern();
+      expect(h.save.mock.calls[0]![0]).toMatchObject({
+        answers: { ...ALLE_NULL, cash_intensity: 2 },
+        expectedRevision: revision(leer()),
+      });
+    },
+  );
+
+  it('zeigt die Rücknahme der eigenen Bewertung statt der Erfolgsmeldung', async () => {
+    h.save.mockResolvedValue({ ok: true, revision: revision(alt), reviewReset: false });
+    const { rerender } = render(seite(leer()));
+    alleWaehlen();
+    await klickSpeichern();
+    expect(screen.getByText('Risikobewertung gespeichert.')).toBeTruthy();
+    // Ein vor dem Speichern angeforderter Stand kann noch eintreffen; danach gilt der neue.
+    expect(router.refresh).toHaveBeenCalledTimes(1);
+
+    rerender(seite(leer()));
+    expect(screen.queryByText('Risikobewertung gespeichert.')).toBeNull();
+    expect(screen.getByText(/Risikobewertung zurückgesetzt/)).toBeTruthy();
+    await klickSpeichern();
+    expect(h.save.mock.calls[1]![0]).toMatchObject({ expectedRevision: revision(leer()) });
+
+    rerender(seite({ riskAnswers: { ...ALLE_NULL } }));
+    expect(screen.queryByText(/Risikobewertung zurückgesetzt/)).toBeNull();
+    expect(screen.getByText('Risikobewertung gespeichert.')).toBeTruthy();
+    waehle(BARGELD, 1);
+    expect(screen.queryByText('Risikobewertung gespeichert.')).toBeNull();
+  });
+
+  it('lädt nach einer Abweisung den fremden Stand nach und lässt ihn übernehmen', async () => {
+    h.save.mockResolvedValue({
+      ok: false,
+      error: 'Zwischenzeitlich geändert.',
+      errorCode: 'CONFLICT',
+    });
+    const { rerender } = render(seite(alt));
+    waehle(BARGELD, 2);
+    await klickSpeichern();
+    expect(screen.getByText('Zwischenzeitlich geändert.')).toBeTruthy();
+    expect(router.refresh).toHaveBeenCalledTimes(1);
+    rerender(seite(fremd));
+    fireEvent.click(screen.getByRole('button', { name: 'Gespeicherten Stand übernehmen' }));
+    expect(feld(PEP).value).toBe('3');
+    expect(screen.queryByText('Zwischenzeitlich geändert.')).toBeNull();
+  });
+
+  it('zeigt nach dem Abschluss der Prüfung nur die gespeicherte Bewertung', () => {
+    const { rerender } = render(seite(alt));
+    waehle(BARGELD, 2);
+    rerender(seite({ ...fremd, status: 'VERIFIED' }));
+    expect([feld(BARGELD).value, feld(PEP).value]).toEqual(['0', '3']);
+    expect(feld(PEP).disabled).toBe(true);
+    expect(screen.getByText('Score:').textContent).toContain('15');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Bewertung/ })).toBeNull();
   });
 });
 

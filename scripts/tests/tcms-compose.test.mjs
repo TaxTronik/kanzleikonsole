@@ -186,9 +186,9 @@ function envFile(values) {
   return file;
 }
 
-function composeConfig(files, values, { profile = true } = {}) {
+function composeConfig(files, values, { profiles = ['tcms', 'tcms-migrate'] } = {}) {
   const args = ['compose', ...files.flatMap((file) => ['-f', file]), '--env-file', envFile(values)];
-  if (profile) args.push('--profile', 'tcms');
+  for (const profile of profiles) args.push('--profile', profile);
   args.push('config', '--format', 'json');
   // Hermetisch: keine geerbten TCMS-/Compose-Werte aus der Shell des Testlaufs.
   const env = Object.fromEntries(
@@ -199,8 +199,8 @@ function composeConfig(files, values, { profile = true } = {}) {
   return spawnSync('docker', args, { encoding: 'utf8', env });
 }
 
-function managedModel(values = { ...BASE_ENV, ...TCMS_ENV }) {
-  const result = composeConfig([BASE, APP, TCMS], values);
+function managedModel(values = { ...BASE_ENV, ...TCMS_ENV }, options = {}) {
+  const result = composeConfig([BASE, APP, TCMS], values, options);
   assert.equal(result.status, 0, result.stderr);
   return JSON.parse(result.stdout);
 }
@@ -216,7 +216,7 @@ test(
   'ohne TCMS-Datei: keine TCMS-Dienste, App nur in den Netzen der Konsole, keine Pflichtwerte',
   dynamic,
   () => {
-    const result = composeConfig([BASE, APP], BASE_ENV, { profile: false });
+    const result = composeConfig([BASE, APP], BASE_ENV, { profiles: [] });
     assert.equal(result.status, 0, result.stderr);
     const model = JSON.parse(result.stdout);
     for (const name of TCMS_SERVICES) assert.equal(model.services[name], undefined, name);
@@ -261,7 +261,7 @@ test('verwaltet: Haertung, Nicht-root, Healthchecks und Startreihenfolge', dynam
   const model = managedModel();
   for (const name of TCMS_SERVICES) {
     const service = model.services[name];
-    assert.deepEqual(service.profiles, ['tcms'], name);
+    assert.deepEqual(service.profiles, [name === 'tcms-migrate' ? 'tcms-migrate' : 'tcms'], name);
     assert.equal(service.read_only, true, `${name} read_only`);
     assert.deepEqual(service.cap_drop, ['ALL'], `${name} cap_drop`);
     assert.equal(service.cap_add, undefined, `${name} ohne cap_add`);
@@ -299,10 +299,6 @@ test('verwaltet: Haertung, Nicht-root, Healthchecks und Startreihenfolge', dynam
   assert.equal(model.services['tcms-migrate'].restart, 'no');
   assert.equal(model.services['tcms-migrate'].depends_on['tcms-db'].condition, 'service_healthy');
   assert.equal(model.services['tcms-api'].depends_on['tcms-db'].condition, 'service_healthy');
-  assert.equal(
-    model.services['tcms-api'].depends_on['tcms-migrate'].condition,
-    'service_completed_successfully',
-  );
   for (const name of ['tcms-migrate', 'tcms-api']) {
     assert.equal(model.services[name].pull_policy, 'never', `${name} wird nie implizit gezogen`);
   }
@@ -320,15 +316,18 @@ test('verwaltet: Haertung, Nicht-root, Healthchecks und Startreihenfolge', dynam
   assert.match(command, /log_error_verbosity=terse/);
 });
 
-// `compose restart` startet alle Dienste zugleich, ausser die Abhaengigkeit
-// traegt `restart: true`: Dann laeuft tcms-migrate erst wieder, wenn tcms-db
-// gesund ist, statt mit Exit 2 zu enden. tcms-api verbindet sich selbst neu und
-// soll weder auf einen Neustart noch auf ein Neuerzeugen von tcms-db folgen.
-test('verwaltet: ein Neustart wiederholt tcms-migrate erst nach gesunder tcms-db', dynamic, () => {
-  const { services } = managedModel();
-  assert.equal(services['tcms-migrate'].depends_on['tcms-db'].restart, true);
-  for (const name of ['tcms-db', 'tcms-migrate']) {
-    assert.notEqual(services['tcms-api'].depends_on[name].restart, true, name);
+// Nach einem Datenverlust lehnt deploy die leere Datenbank ab. Liefe tcms-migrate
+// bei `up`, `start` oder `restart` von Hand mit, legte er trotzdem ein leeres
+// Schema an, und die Rotation verdraengte die guten Dumps. Er steht deshalb in
+// einem eigenen Profil, und kein Dienst haengt von ihm ab.
+test('verwaltet: kein Aufruf mit dem Profil tcms startet tcms-migrate mit', dynamic, () => {
+  const { services } = managedModel(undefined, { profiles: ['tcms'] });
+  assert.ok(services['tcms-db'] && services['tcms-api']);
+  assert.equal(services['tcms-migrate'], undefined);
+  for (const [name, service] of Object.entries(managedModel().services)) {
+    assert.ok(!Object.hasOwn(service.depends_on ?? {}, 'tcms-migrate'), name);
+    // tcms-api verbindet sich nach einem Neustart von tcms-db selbst neu.
+    if (name.startsWith('tcms-')) assert.notEqual(service.depends_on?.['tcms-db']?.restart, true);
   }
 });
 
@@ -434,7 +433,7 @@ test('Pflichtwerte brechen nur ab, wenn die TCMS-Datei geladen ist', dynamic, ()
     const managed = composeConfig([BASE, APP, TCMS], values);
     assert.notEqual(managed.status, 0, `${key} fehlt, Compose muss abbrechen`);
     assert.match(managed.stderr, new RegExp(`${key} fehlt - \\./taxtronik tcms`), key);
-    const off = composeConfig([BASE, APP], values, { profile: false });
+    const off = composeConfig([BASE, APP], values, { profiles: [] });
     assert.equal(off.status, 0, `${key}: ohne TCMS-Datei kein Abbruch\n${off.stderr}`);
   }
 });

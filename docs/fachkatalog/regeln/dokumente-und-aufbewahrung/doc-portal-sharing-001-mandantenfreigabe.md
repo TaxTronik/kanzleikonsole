@@ -151,6 +151,12 @@ Die Freigabe einer Steuererklärung oder eines Bescheids ist nicht die Freigabe
 des verknüpften PDF. Die Portalseite **Steuer** verlinkt ein PDF nur, wenn sein
 Abruf nach diesen Regeln gelingt. Beim Freigeben einer Erklärung nennt die
 Kanzleiansicht den Grund, falls das PDF im Portal nicht abrufbar ist.
+Das Speichern einer bestehenden Erklärung bezieht sich auf den angezeigten Stand.
+Hat eine andere Person sie inzwischen geändert, lehnt der Server das Speichern ab;
+zuvor setzte ein länger geöffnetes Formular neuere Beträge und die Notiz für den
+Mandanten ohne Meldung zurück. Geprüfte Bescheide zeigt die Portalseite nach
+dem Vorzeichen des erfassten Betrags als Nachzahlung oder Erstattung; zuvor stand
+eine Erstattung dort als negative Nachzahlung.
 
 Bei akzeptierten Inbox-Anlagen gilt dieselbe Abschlussprüfung für die neueste
 Version des verknüpften Archivdokuments. Der frühere saubere Staging-Status

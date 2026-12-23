@@ -7,6 +7,7 @@ import { withTenantContext } from '@taxtronik/db';
 import { enqueueDirectMailTx, kickMailOutboxDelivery } from '@/server/mail/outbox';
 import { emitN8nEvent } from '@/server/n8n/emit';
 import { generateInviteToken, INVITE_TTL_DAYS } from '@/server/gwg-onboarding/service';
+import { INVITEE_FIELDS, inviteInputError } from '@/server/gwg-onboarding/invitee';
 import { prepareGwgInviteIssueTx } from '@/server/gwg-onboarding/invite-lifecycle';
 import { prepareGwgInviteBindingTx } from '@/server/gwg-onboarding/invite-binding';
 import { lockGwgCheckLifecycleTx } from '@/server/gwg/reverification';
@@ -14,17 +15,17 @@ import { assertClientInTenant } from '@/server/db/assert-tenant';
 import { assertClientAccessTx } from '@/server/auth/rbac';
 import { staffAction, withStaff, ActionError } from '@/server/actions/staff-action';
 import { audit } from '@/server/actions/audit';
+import { parseActionInput } from '@/server/actions/form-data';
+import type { ActionResult } from '@/server/actions/types';
 
-export interface InviteResult {
-  ok: boolean;
-  error?: string;
+export interface InviteResult extends ActionResult {
   link?: string;
+  inviteId?: string;
 }
 
 const SendSchema = z.object({
   clientId: z.string().uuid(),
-  inviteName: z.string().min(2).max(200),
-  inviteEmail: z.string().email().max(255),
+  ...INVITEE_FIELDS,
   gwgCheckId: z.string().uuid().optional(),
   expectedLatestInviteId: z.string().uuid().nullable().optional(),
 });
@@ -39,8 +40,8 @@ export async function sendInviteAction(input: {
   return staffAction({
     run: async (g) => {
       const { tenantId, staffId, ctx, session } = g;
-      const parsed = SendSchema.safeParse(input);
-      if (!parsed.success) return { ok: false, error: 'Validierungsfehler.' };
+      const parsed = parseActionInput(SendSchema, input, inviteInputError);
+      if (!parsed.ok) return parsed;
       const { clientId, inviteName, inviteEmail, gwgCheckId, expectedLatestInviteId } = parsed.data;
 
       const { raw, hash } = generateInviteToken();
@@ -61,7 +62,8 @@ export async function sendInviteAction(input: {
           });
           if ((latestInvite?.id ?? null) !== expectedLatestInviteId) {
             throw new ActionError(
-              'Die Einladung wurde bereits geändert oder versendet. Bitte laden Sie die Seite neu.',
+              'Die Einladung wurde inzwischen geändert oder versendet. Es wurde keine weitere Einladung versendet; der aktuelle Stand wird nachgeladen.',
+              'CONFLICT',
             );
           }
         }
@@ -71,7 +73,7 @@ export async function sendInviteAction(input: {
           requestedCheckId: gwgCheckId,
           bindLatestDraft: false,
         });
-        if (!binding.ok) throw new ActionError(binding.error);
+        if (!binding.ok) throw new ActionError(binding.error, binding.errorCode);
         const issue = await prepareGwgInviteIssueTx(tx, {
           tenantId,
           clientId,
@@ -145,7 +147,7 @@ export async function sendInviteAction(input: {
       );
 
       revalidatePath(`/staff/clients/${clientId}/gwg`);
-      return { link };
+      return { link, inviteId: issuedInvite.id };
     },
   });
 }
@@ -162,7 +164,7 @@ export async function cancelInviteAction(input: { id: string }): Promise<InviteR
     const current = await tx.gwgOnboardingInvite.findUnique({ where: { id: parsed.data.id } });
     if (!current) return { clientId: inv.clientId };
     if (current.status === 'SUBMITTED')
-      throw new ActionError('Bereits abgeschickt — kann nicht zurückgezogen werden.');
+      throw new ActionError('Bereits abgeschickt — kann nicht zurückgezogen werden.', 'CONFLICT');
     if (current.status !== 'PENDING' && current.status !== 'STARTED') {
       return { clientId: inv.clientId };
     }
@@ -180,7 +182,10 @@ export async function cancelInviteAction(input: { id: string }): Promise<InviteR
       },
     });
     if (cancelled.count === 0) {
-      throw new ActionError('Einladungsstatus wurde parallel geändert — bitte Seite neu laden.');
+      throw new ActionError(
+        'Einladungsstatus wurde parallel geändert — bitte Seite neu laden.',
+        'CONFLICT',
+      );
     }
     await audit(tx, ctx, {
       action: 'gwg.onboarding.cancel',

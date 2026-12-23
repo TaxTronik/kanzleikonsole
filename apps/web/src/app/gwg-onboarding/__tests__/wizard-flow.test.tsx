@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Fachkatalog: GWG-SELF-ONBOARDING-001
+// Fachkatalog: GWG-SELF-ONBOARDING-001, GWG-REPRESENTATIVE-AUTHORITY-001
 // GwG-Onboarding-Wizard als Verhaltenstest (B-08, Welle 15) statt
 // Quelltextprüfung: Schrittfolge, explizite Doppelrollen-Entscheidung,
 // Übermittlung mit stabilen lokalen IDs, generische Ausweis-Uploads für beide
@@ -7,10 +7,12 @@
 // wizard-representatives.test.ts und die Verhaltensteile von
 // wizard-steps-structure.test.ts (dort bleibt nur der Architektur-Guard). Der
 // Personenschritt zeigt eine Übersicht; bearbeitet wird eine Person nach der anderen.
+import type { ComponentProps } from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ACTION_UNCONFIRMED } from '@/lib/call-action';
 import { fullIdentityViewport } from '@/lib/gwg/identity-viewport';
+import type { LoadedOnboardingDraft } from '@/server/gwg-onboarding/draft';
 import type { ResolvedConsentOption } from '@/server/privacy/consent';
 import type {
   LoadedInviteDraft,
@@ -116,13 +118,18 @@ function renderWizard(
   initialDraft: LoadedInviteDraft | null,
   consentOptions: ResolvedConsentOption[] = [],
   reactStrictMode = false,
+  mandate: {
+    client?: ComponentProps<typeof OnboardingWizard>['client'];
+    savedDraft?: LoadedOnboardingDraft;
+  } = {},
 ) {
   return render(
     <OnboardingWizard
       token="token-1"
       inviteName="Max Muster"
-      client={CLIENT}
+      client={mandate.client ?? CLIENT}
       initialDraft={initialDraft}
+      savedDraft={mandate.savedDraft}
       noticeBody="Datenschutzhinweise der Kanzlei"
       noticeVersion={1}
       consentOptions={consentOptions}
@@ -257,6 +264,62 @@ describe('GwG-Onboarding – Schrittfolge', () => {
     expect(stepHeading('Zusammenfassung')).toBeTruthy();
     expect(current()).toEqual(['Übermitteln']);
     expect(screen.queryByRole('button', { name: 'Weiter' })).toBeNull();
+  });
+});
+
+// Gegenprüfung 2026-12-23: Im offenen Entwurf stehen nach dem Wechsel der Mandantenart noch
+// die Vertretungen des Rechtsträgers. Das Formular zeigte sie nicht, verlangte aber „Keine
+// Vertretung erwartet.“ und ließ sich nicht absenden.
+describe('GwG-Onboarding – Mandant inzwischen eine natürliche Person', () => {
+  const client = { ...CLIENT, name: 'Max Muster', kind: 'NATPERS' as const };
+  const leftover = representative({
+    fullName: 'Erika Beispiel',
+    idNumber: 'T22000129',
+    idIssuedBy: 'Stadt Gießen',
+    idIssueDate: '2021-03-01',
+    idExpiryDate: '2031-02-28',
+    idFront: idFile(3, 'front'),
+    idBack: idFile(4, 'back'),
+  });
+  const { street, postalCode, city, countryIso } = CLIENT;
+  const saved: LoadedOnboardingDraft = {
+    revision: 3,
+    updatedAt: '2026-10-22T08:15:00.000Z',
+    payload: {
+      version: 1,
+      step: 0,
+      reached: 0,
+      master: { companyName: 'Max Muster', street, postalCode, city, countryIso },
+      owners: [OWNER],
+      representatives: [leftover],
+      extraDocuments: [],
+      noRegisterEntry: false,
+    } as LoadedOnboardingDraft['payload'],
+  };
+
+  it.each([
+    ['Prüfentwurf der Kanzlei', draft({ representatives: [leftover] }), undefined],
+    ['gespeicherter Zwischenstand', null, saved],
+  ])('lässt sich ohne die früheren Vertretungen absenden (%s)', async (_from, initial, stored) => {
+    renderWizard(initial, [], false, { client, savedDraft: stored });
+    next();
+    expect(screen.queryByText('Erika Beispiel')).toBeNull();
+    next();
+    expect(stepHeading('Weitere Nachweise (optional)')).toBeTruthy();
+    next();
+    fireEvent.click(
+      screen.getByRole('checkbox', {
+        name: 'Ich habe die Datenschutzhinweise zur Kenntnis genommen.',
+      }),
+    );
+    next();
+    fireEvent.click(screen.getByRole('button', { name: 'Jetzt übermitteln' }));
+    await waitFor(() => expect(h.submit).toHaveBeenCalledOnce());
+    expect(h.submit.mock.calls[0]![0]).toMatchObject({
+      legalEntity: null,
+      owners: [{ localId: OWNER.id }],
+      representatives: [],
+    });
   });
 });
 

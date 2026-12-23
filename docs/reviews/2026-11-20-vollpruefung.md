@@ -462,3 +462,6 @@ aus. [Katalog und Status je Regel](../fachkatalog/INDEX.md).
   Eingaben und Nachweise müssen dafür vorliegen? Bis zur Entscheidung
   bleiben individuelle Termine in der organisatorischen Fristenkontrolle
   und Teiljahre außerhalb der BWA-Steuerschätzung. [§ 4a EStG](https://www.gesetze-im-internet.de/estg/__4a.html), [§ 7 KStG](https://www.gesetze-im-internet.de/kstg_1977/__7.html), [§ 149 AO](https://www.gesetze-im-internet.de/ao_1977/__149.html).
+
+**Nachtrag vom 22. Dezember 2026:** Was von den offenen Punkten dieses Berichts inzwischen erledigt
+ist, steht im [Abgleich früherer Berichte](2026-12-21-vollpruefung-nachweise/fruehere-berichte.md).

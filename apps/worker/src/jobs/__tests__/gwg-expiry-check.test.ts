@@ -283,6 +283,7 @@ describe('Stufenlogik an den Tagesgrenzen', () => {
         where: {
           tenantId: TENANT,
           status: 'VERIFIED',
+          destroyedAt: null,
           validUntil: { not: null, lte: new Date(FIXED_NOW.getTime() + 90 * DAY) },
         },
       }),
@@ -454,7 +455,7 @@ describe('STAGE3 — Ablauf (RF-8: Statuswechsel + Audit in EINER Tx)', () => {
 
     // Statuswechsel guarded (nur aus VERIFIED) — Race-sicher
     expect(h.tx.gwgCheck.updateMany).toHaveBeenCalledWith({
-      where: { id: 'gwg-1', status: 'VERIFIED' },
+      where: { id: 'gwg-1', status: 'VERIFIED', destroyedAt: null },
       data: { status: 'EXPIRED' },
     });
     expect(h.tx.client.updateMany).toHaveBeenCalledWith({
@@ -563,7 +564,7 @@ describe('STAGE3 — Ablauf (RF-8: Statuswechsel + Audit in EINER Tx)', () => {
 
     // Alt-Check wird als Housekeeping auf EXPIRED gesetzt + auditiert …
     expect(h.tx.gwgCheck.updateMany).toHaveBeenCalledWith({
-      where: { id: 'gwg-1', status: 'VERIFIED' },
+      where: { id: 'gwg-1', status: 'VERIFIED', destroyedAt: null },
       data: { status: 'EXPIRED' },
     });
     // … aber der Mandant wird NICHT deaktiviert.

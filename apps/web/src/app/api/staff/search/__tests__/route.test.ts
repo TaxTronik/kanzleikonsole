@@ -136,6 +136,30 @@ describe('GET /api/staff/search — Modul- und Mandanten-Gates', () => {
     expect(m.document.mock.calls[0]![0].where).not.toHaveProperty('OR');
   });
 
+  it('beschreibt Status und Klassifizierung mit den Bezeichnungen der Oberfläche', async () => {
+    m.readModules.mockResolvedValue({ invoiceMode: 'IN_APP', knowledge: false });
+    const client = { name: 'Max Beispiel GmbH' };
+    m.request.mockResolvedValue([{ id: 'a', title: 'Belege', status: 'IN_PROGRESS', client }]);
+    m.invoice.mockResolvedValue([
+      { id: 'r', number: 'RE-2026-0001', subject: 'Beratung', status: 'OVERDUE', client },
+    ]);
+    m.document.mockResolvedValue([
+      { id: 'd', title: 'Vertrag', classification: 'GOBD_CONTRACT', client },
+      { id: 'e', title: 'Vorlage', classification: 'GENERAL', client: null },
+    ]);
+
+    const { results } = (await (await GET(request())).json()) as {
+      results: Array<{ subtitle: string }>;
+    };
+
+    expect(results.map((r) => r.subtitle)).toEqual([
+      'Anforderung · Max Beispiel GmbH · In Bearbeitung',
+      'Rechnung · Max Beispiel GmbH · Überfällig',
+      'Dokument · Max Beispiel GmbH · GoBD Vertrag',
+      'Dokument · kein Mandant · Allgemein',
+    ]);
+  });
+
   it('fragt ohne Kandidaten keine Detaildaten ab', async () => {
     m.readModules.mockResolvedValue({ invoiceMode: 'EXTERNAL', knowledge: false });
     m.queryRaw.mockResolvedValue([]);

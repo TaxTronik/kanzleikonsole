@@ -38,6 +38,8 @@ code_refs:
   - apps/web/src/lib/betrag.ts
   - packages/tax/src/stbvv/catalog.ts
   - packages/tax/src/stbvv/calculator.ts
+  - packages/tax/src/rounding.ts
+  - apps/web/src/lib/stbvv-trace.ts
   - packages/tax/src/stbvv/tables.json
   - packages/tax/scripts/import-stbvv-tables.py
   - apps/web/src/server/stbvv/service.ts
@@ -148,6 +150,16 @@ Ein höheres Papieräquivalent für Scans erfordert eine Angabe in ganzen Cent.
 Die jeweiligen Voraussetzungen und die Abgrenzung der Arbeitsgänge bleiben
 fachlich zu bestätigen.
 
+Einzelbeträge rundet der Rechner auf ganze Cent, einen halben Cent aufwärts.
+10,75 Kilometer zu 0,42 Euro ergaben zuvor 4,51 statt 4,52 Euro, weil der halbe
+Cent als Gleitkommazahl knapp darunter lag. Diese Rundung ist eine
+ungeprüfte Produktannahme. Gespeicherte Kalkulationen werden nicht neu gerechnet.
+
+Zeitgebühren und manuelle Fremdbeträge kennen keine Anzahl. Wechselt eine Position
+von einer Gebühr mit Anzahl dorthin, setzt das Formular die Anzahl auf 1. Zuvor
+rechnete die ausgeblendete Anzahl weiter mit oder sperrte die Berechnung ohne
+sichtbares Feld.
+
 Reine Rechenfunktionen im Tax-Paket, vollständiger UI-Katalog, serverseitige
 Validierung, append-only Quotes, expliziter JSON-Nachweis und idempotente
 DRAFT-Übernahme. Aus Tabellen-HTML importierte Zahlen enthalten Quellenhashes.
@@ -199,6 +211,7 @@ Aktivierung zu regeln; der bestehende automatische Löschlauf wurde nicht erweit
 ## Fachliche Prüffragen
 
 Sind alle Eingabehinweise und Rundungsregeln fachlich freigabefähig?
+Ist ein halber Cent bei Einzelgebühren und Auslagen aufzurunden?
 Sind Abgeltung, Anrechnung, Teilwerte und Sonderfälle ausreichend dokumentiert?
 Welche Rechtsstände und RVG-Verfahren sollen später selbst berechnet werden?
 Welche organisatorischen Prüfungen müssen vor Rechnungsversand nachgewiesen sein?

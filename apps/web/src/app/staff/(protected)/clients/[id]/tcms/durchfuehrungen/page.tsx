@@ -10,7 +10,7 @@ import { ENDPUNKTE, StandSchema } from '@taxtronik/tcms-contract';
 import { TcmsZustand } from '@/components/tcms/zustand';
 import { personIdsAus } from '@/server/tcms/namen';
 import { tcmsLesenOptional, tcmsMandantSeite, tcmsNamenLesen } from '@/server/tcms/seite';
-import { DurchfuehrungenListe, durchfuehrungenGefiltert, filterAus, OhneProgramm } from './liste';
+import { DurchfuehrungenListe, durchfuehrungenSeite, filterAus, OhneProgramm } from './liste';
 
 export const metadata = { title: 'Tax-CMS – Durchführungen' };
 
@@ -37,7 +37,8 @@ export default async function TcmsDurchfuehrungenPage({
 
   const ctx = kontext.daten;
   const filter = filterAus(suche);
-  const { zeilen } = durchfuehrungenGefiltert(ctx, filter);
+  const auswahl = durchfuehrungenSeite(ctx, filter, suche.page);
+  const zeilen = auswahl.rows;
   const namen = await tcmsNamenLesen(
     seite,
     personIdsAus(
@@ -47,5 +48,7 @@ export default async function TcmsDurchfuehrungenPage({
       zeilen.map((d) => d.durchgefuehrtVon),
     ),
   );
-  return <DurchfuehrungenListe seite={seite} ctx={ctx} filter={filter} namen={namen} />;
+  return (
+    <DurchfuehrungenListe seite={seite} ctx={ctx} filter={filter} auswahl={auswahl} namen={namen} />
+  );
 }

@@ -53,6 +53,8 @@ code_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/gwg-page-persons.tsx
   - apps/web/src/server/mandate-expansion/gwg-structure.ts
   - apps/web/src/components/mandate-expansion/gwg-structure-panel.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/discarded-input.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/discarded-input-notice.tsx
   - apps/web/src/server/gwg/verification.ts
   - apps/web/src/server/gwg/identity-subject.ts
   - apps/web/src/server/gwg/revisions.ts
@@ -66,6 +68,9 @@ code_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/new-gwg-person-form.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/person-general-form.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/person-roles-panel.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/person-cards.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/conflict-notice.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/legal-entity-details-form.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/page.tsx
   - packages/db/prisma/schema.prisma
   - packages/db/prisma/migrations/20260826010000_gwg_representative_general_person_data/migration.sql
@@ -84,6 +89,10 @@ test_refs:
   - apps/web/src/server/gwg-onboarding/__tests__/ownership-share.test.ts
   - apps/web/src/server/gwg/__tests__/freigabe-gleichstand-db.test.ts
   - apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/mandantenart-db.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/conflict-notice.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/person-cards.test.ts
 feature_refs:
   - FEATURES.md
   - docs/compliance/gwg.md
@@ -199,7 +208,9 @@ Kerndaten und eine Beschreibung der Eigentumsstruktur.
 Gibt der Mandant den Anteil als Bruch, Betrag oder Umschreibung an, bleibt der
 Prozentwert leer. Die Rollenansicht zeigt dann „nicht beziffert“ und den Wortlaut
 als „Anteil laut Selbstauskunft“; die Kanzlei trägt den ermittelten Wert selbst
-ein.
+ein. Ein gespeicherter Prozentwert steht überall ungerundet mit Dezimalkomma.
+Die Kurzangabe an der Person rundete ihn zuvor auf ganze Prozent, sodass 24,9
+und 25,1 Prozent gleich aussahen.
 
 Bei einem registrierten Rechtsträger muss vor der finalen Freigabe ein
 verfügbarer `TRANSPARENZREGISTER_AUSZUG` vorliegen. Der Mandant muss ihn im
@@ -225,6 +236,29 @@ sowohl beim Herstellen der Verknüpfung als auch bei späteren Korrekturen. Für
 ältere, noch unvollständige Vertretersnapshots verwendet das Gate bei
 ausdrücklich verknüpfter Doppelrolle die allgemeinen Owner-Angaben; ein auf der
 Owner-ID gespeicherter Ausweis erscheint unter derselben sichtbaren Person.
+
+Der geöffnete Rollenbereich übernimmt geänderte allgemeine Angaben; ein schon
+eingegebener Anteil bleibt stehen. Wurde der Anteil inzwischen anderswo geändert,
+zeigt der Bereich den fremden Anteil und der Server weist die offene Eingabe einmal ab;
+erst erneutes Speichern ersetzt ihn. Haben andere die Berechtigung mit einem anderen Anteil
+schon angelegt, sie entfernt oder die Rechtsträger-Angaben geändert, gilt deren Stand. Der Bereich
+öffnet sich und nennt jede eigene, noch nicht gespeicherte Eingabe, die dabei entfallen ist. Nach jeder Abweisung wegen einer fremden Änderung,
+auch einer entfernten Person oder Rolle, lädt die Seite den aktuellen Stand nach. Die
+Begründung bleibt sichtbar. Verschwindet der Bereich mit dem neuen Stand oder ist er
+zugeklappt, steht sie samt Namen der Person über der Seite, bis jemand sie schließt oder dasselbe
+Formular erneut sendet.
+
+Erhält oder verliert eine Person eine Rolle, bleiben ihre übrigen offenen Angaben
+stehen. Speichern ohne Änderung nimmt weder die Einreichung noch die Risikobewertung
+zurück. Eine abgeschlossene Prüfung zeigt nur gespeicherte Werte.
+
+Allgemeine Angaben speichert der Server nur, wenn die Person genau die Rollen hat, die die
+Seite zeigt. Kam eine Rolle hinzu oder fiel eine weg, weist er ab. Sind die Angaben beider
+Rollen einer Person auseinandergelaufen, gleicht das nächste Speichern sie an.
+
+Wechselt der Mandant zur natürlichen Person, übernimmt auch eine neue Prüfung die erfassten
+wirtschaftlich Berechtigten. Rollen gibt es dann nicht mehr; die Seite führt sie als erfasste
+Personen und bietet an, sie aus der Prüfung zu entfernen (GWG-IDENTIFICATION-EVIDENCE-001).
 
 ## Bekannte Abweichungen und Grenzen
 
@@ -270,7 +304,11 @@ bleibt, während Namensgleichheit allein nicht genügt.
 Weitere Tests prüfen fehlende Personendaten, ungültige Beteiligungsangaben,
 Zeitplausibilität, fehlende Struktur- und Registerbelege.
 `ownership-share.test.ts` belegt, dass „1/3“, „2 von 3“ und Euro-Beträge keinen
-Prozentwert ergeben. Sie belegen nicht die
+Prozentwert ergeben. `rollenbereich-db.test.tsx` belegt gegen PostgreSQL das Speichern
+und Entfernen im Rollenbereich nach geänderten allgemeinen Angaben. Wird der Name einer
+Vertretung geändert, bleiben offene Eingaben in den Rollenbereichen und in den
+Rechtsträger-Angaben stehen und lassen sich speichern. Ersetzt ein fremder Stand offene
+Angaben oder den Anteil einer Doppelrolle oder entfernt er deren Berechtigung, nennt der Bereich sie. Die Tests belegen nicht die
 rechtliche Ermittlung der wirtschaftlich Berechtigten.
 
 ### Ergänzung: gebundene Strukturversion als zusätzliche Arbeitsgrundlage

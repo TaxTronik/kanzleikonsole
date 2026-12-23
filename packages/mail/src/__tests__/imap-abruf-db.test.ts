@@ -86,6 +86,7 @@ vi.mock('@azure/msal-node', () => ({
 }));
 
 import { prismaOwner as owner } from '@taxtronik/db';
+import { mitAdminVerbindung } from '@taxtronik/db/testing/admin-verbindung';
 import { encryptSecret, SECRET_SLOTS, secretSlotContext } from '@taxtronik/crypto';
 import { pollMailbox } from '../imap';
 import { starteImapAttrappe, type ImapAttrappe } from './imap-attrappe';
@@ -270,18 +271,22 @@ describeDb('Postfachabruf gegen IMAP-Attrappe und PostgreSQL (MAIL-INBOX-001)', 
       // die Datenbank lehnt genau diesen Text bei jedem Lauf ab.
       const kennung = `ablehnen-${randomUUID()}`;
       const name = `imap_test_${randomUUID().replaceAll('-', '')}`;
-      await owner.$executeRawUnsafe(
-        `CREATE FUNCTION public.${name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
-           IF NEW.body_text = '${kennung}' THEN
-             RAISE EXCEPTION 'Testdatenfehler' USING ERRCODE = '22021';
-           END IF;
-           RETURN NEW; END $$`,
-      );
-      try {
-        await owner.$executeRawUnsafe(
+      // Anlegen und Entfernen als Migrationsnutzer: Die Owner-Rolle darf im Schema
+      // public nichts anlegen.
+      await mitAdminVerbindung(async (admin) => {
+        await admin.$executeRawUnsafe(
+          `CREATE FUNCTION public.${name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+             IF NEW.body_text = '${kennung}' THEN
+               RAISE EXCEPTION 'Testdatenfehler' USING ERRCODE = '22021';
+             END IF;
+             RETURN NEW; END $$`,
+        );
+        await admin.$executeRawUnsafe(
           `CREATE TRIGGER ${name} BEFORE UPDATE ON inbound_message
              FOR EACH ROW EXECUTE FUNCTION public.${name}()`,
         );
+      });
+      try {
         server.mails = [mail(1), mail(2, { text: kennung }), mail(3)];
         const id = await postfach();
         await pollMailbox(tenantId, id);
@@ -294,8 +299,10 @@ describeDb('Postfachabruf gegen IMAP-Attrappe und PostgreSQL (MAIL-INBOX-001)', 
         expect(nachrichten.map((m) => m.status)).toEqual(['COMPLETE', 'BLOCKED', 'COMPLETE']);
         expect(nachrichten[1]!.bodyText).toMatch(/nicht gespeichert werden/);
       } finally {
-        await owner.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${name} ON inbound_message`);
-        await owner.$executeRawUnsafe(`DROP FUNCTION public.${name}()`);
+        await mitAdminVerbindung(async (admin) => {
+          await admin.$executeRawUnsafe(`DROP TRIGGER ${name} ON inbound_message`);
+          await admin.$executeRawUnsafe(`DROP FUNCTION public.${name}()`);
+        });
       }
     });
 

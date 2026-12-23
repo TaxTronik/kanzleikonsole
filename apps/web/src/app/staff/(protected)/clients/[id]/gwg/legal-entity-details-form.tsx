@@ -1,11 +1,18 @@
 'use client';
 
 import { useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { saveLegalEntityDetailsAction, type ActionResult } from './actions';
-import type { EditableRepresentative } from './identity-subjects-context';
+import type { IdentitySetChanges } from './_action-helpers';
+import { useGwgIdentitySubjects, type EditableRepresentative } from './identity-subjects-context';
+import { pageMissesSave } from './own-identity-sets';
 import { useGwgEditState } from './edit-state-context';
-import { useActionForm } from '@/components/action-form';
-import { useSavedMessage } from '@/components/saved-message';
+import { useGwgActionForm } from './conflict-notice';
+import { GwgCheckFields } from './shown-check';
+import { discardedEntries, discardedInput } from './discarded-input';
+import { DiscardedInputNotice } from './discarded-input-notice';
+import { SavedMessageLine, useSavedMessage } from '@/components/saved-message';
+import { normalizeNewlines } from '@/lib/newlines';
 
 interface Props {
   checkId: string;
@@ -22,13 +29,83 @@ interface Props {
   disabled: boolean;
 }
 
-function editableLegalDetails(current: Props['current']) {
+function editableLegalDetails(current: Omit<Props['current'], 'representatives'>) {
   return {
     legalForm: current.legalForm ?? '',
     registerNumber: current.registerNumber ?? '',
     registerAuthority: current.registerAuthority ?? '',
     noRegisterEntry: current.noRegisterEntry,
-    ownershipStructureNotes: current.ownershipStructureNotes ?? '',
+    // Der Server vergleicht und speichert mit LF; ältere Texte enthalten CRLF.
+    ownershipStructureNotes: normalizeNewlines(current.ownershipStructureNotes ?? ''),
+  };
+}
+
+type LegalDetails = ReturnType<typeof editableLegalDetails>;
+
+const LEGAL_DETAILS_LABELS: Record<keyof LegalDetails, string> = {
+  legalForm: 'Rechtsform',
+  registerNumber: 'Registernummer',
+  registerAuthority: 'Register / Registergericht',
+  noRegisterEntry: 'Kein Registereintrag',
+  ownershipStructureNotes: 'Eigentums- und Kontrollstruktur',
+};
+
+function legalDetailText(value: string | boolean): string {
+  if (typeof value === 'string') return value;
+  return value ? 'angekreuzt' : 'nicht angekreuzt';
+}
+
+/**
+ * Eingaben samt Revision. Hat sich nur eine Vertretung geändert, bleiben offene Eingaben
+ * und gelten für den neuen Stand. Weichen die eigenen Angaben der Seite vom zuletzt
+ * geladenen oder gespeicherten Stand ab, hat sie jemand anderes geändert: Dann gelten sie,
+ * und `discarded` nennt die ersetzten Eingaben.
+ * Eine vor dem eigenen Speichern geladene Seite gilt nicht mehr.
+ * `current` ist je Seitenstand ein neues Objekt; die Revision allein erkennt eine Rücknahme
+ * auf den Stand vor dem eigenen Speichern nicht.
+ */
+function useLegalDetails(current: Props['current'], currentRevision: string, pageLoadedAt: number) {
+  const [details, setDetails] = useState(() => editableLegalDetails(current));
+  const [stored, setStored] = useState(details);
+  const [savedRevision, setSavedRevision] = useState(currentRevision);
+  const [savedAt, setSavedAt] = useState<number | null>(null);
+  // Die Erfolgsmeldung gilt nur für selbst gespeicherte Angaben.
+  const [replaced, setReplaced] = useState(false);
+  const [discarded, setDiscarded] = useState<Partial<LegalDetails>>({});
+  const [adopted, setAdopted] = useState(current);
+  if (adopted !== current) {
+    setAdopted(current);
+    const incoming = editableLegalDetails(current);
+    if (!pageMissesSave({ loadedAt: pageLoadedAt }, savedAt)) {
+      setSavedRevision(currentRevision);
+      if (JSON.stringify(incoming) !== JSON.stringify(stored)) {
+        setStored(incoming);
+        setDetails(incoming);
+        setReplaced(true);
+        setDiscarded((known) => discardedInput(known, { open: details, stored, next: incoming }));
+      }
+    }
+  }
+  const applySaved = (
+    saved: LegalDetails,
+    { revision, savedAt: time }: { revision?: string; savedAt?: number },
+  ) => {
+    setStored(saved);
+    setDetails(saved);
+    setReplaced(false);
+    setDiscarded({});
+    if (revision) setSavedRevision(revision);
+    setSavedAt(time ?? null);
+  };
+  const dismissDiscarded = () => setDiscarded({});
+  return {
+    details,
+    setDetails,
+    savedRevision,
+    replaced,
+    discarded,
+    dismissDiscarded,
+    applySaved,
   };
 }
 
@@ -40,39 +117,46 @@ export function LegalEntityDetailsForm({
   disabled,
 }: Props) {
   const { markDraft, markRiskInvalidated } = useGwgEditState();
-  const [details, setDetails] = useState(() => editableLegalDetails(current));
-  const [savedRevision, setSavedRevision] = useState(currentRevision);
+  const router = useRouter();
+  const { identitySetsChanged, pageLoadedAt } = useGwgIdentitySubjects();
+  const {
+    details: input,
+    setDetails,
+    savedRevision,
+    replaced,
+    discarded,
+    dismissDiscarded,
+    applySaved,
+  } = useLegalDetails(current, currentRevision, pageLoadedAt);
+  // Eine abgeschlossene Prüfung zeigt nur Gespeichertes.
+  const details = disabled ? editableLegalDetails(current) : input;
   const [savedMessage, setSavedMessage] = useSavedMessage();
-  const { state, pending, formProps } = useActionForm<
-    ActionResult & {
-      reviewReset?: boolean;
-      details?: {
-        legalForm: string;
-        registerNumber: string | null;
-        registerAuthority: string | null;
-        noRegisterEntry: boolean;
-        representativeNames: string[];
-        ownershipStructureNotes: string;
-      };
-      revision?: string;
-    }
+  const { state, pending, formProps } = useGwgActionForm<
+    ActionResult &
+      IdentitySetChanges & {
+        reviewReset?: boolean;
+        riskInvalidated?: boolean;
+        details?: {
+          legalForm: string;
+          registerNumber: string | null;
+          registerAuthority: string | null;
+          noRegisterEntry: boolean;
+          representativeNames: string[];
+          ownershipStructureNotes: string;
+        };
+        revision?: string;
+      }
   >(
     async (previous, data) => {
       const result = await saveLegalEntityDetailsAction(previous, data);
       if (!result?.ok) return result;
-      if (result.details) {
-        setDetails({
-          legalForm: result.details.legalForm,
-          registerNumber: result.details.registerNumber ?? '',
-          registerAuthority: result.details.registerAuthority ?? '',
-          noRegisterEntry: result.details.noRegisterEntry,
-          ownershipStructureNotes: result.details.ownershipStructureNotes,
-        });
-      }
-      if (result.revision) setSavedRevision(result.revision);
-      // Die Server-Action nullt die Risikofelder beim Speichern — das
-      // Risiko-Formular muss seine CAS-Revision sofort nachziehen.
-      markRiskInvalidated();
+      if (result.details) applySaved(editableLegalDetails(result.details), result);
+      // Der Server gleicht den Namen einer Vertretung an die verknüpfte Person an; das kann
+      // auch deren Ausweise ändern.
+      identitySetsChanged(result);
+      // Setzt der Server die Risikobewertung zurück, muss das Risiko-Formular
+      // seine CAS-Revision sofort nachziehen.
+      if (result.riskInvalidated) markRiskInvalidated();
       if (result.reviewReset) markDraft();
       setSavedMessage(
         `Rechtsträger-Angaben gespeichert.${
@@ -81,15 +165,16 @@ export function LegalEntityDetailsForm({
             : ''
         }`,
       );
+      // Die Rollenbereiche senden diese Angaben mit und brauchen den neuen Stand.
+      router.refresh();
       return result;
     },
-    { afterSuccess: 'keep', onSend: () => setSavedMessage(null) },
+    { afterSuccess: 'keep', active: !disabled, onSend: () => setSavedMessage(null) },
   );
 
   return (
     <form {...formProps} className="space-y-4">
-      <input type="hidden" name="checkId" value={checkId} />
-      <input type="hidden" name="clientId" value={clientId} />
+      <GwgCheckFields checkId={checkId} clientId={clientId} />
       <input type="hidden" name="expectedRevision" value={savedRevision} />
       <input
         type="hidden"
@@ -204,11 +289,18 @@ export function LegalEntityDetailsForm({
         />
       </div>
 
-      {state?.error && <div className="alert-error-sm">{state.error}</div>}
-      {savedMessage && (
-        <div role="status" className="alert-success-sm">
+      {!disabled && state?.error && <div className="alert-error-sm">{state.error}</div>}
+      {!disabled && (
+        <DiscardedInputNotice
+          occasion={discarded}
+          entries={discardedEntries(LEGAL_DETAILS_LABELS, discarded, details, legalDetailText)}
+          onDismiss={dismissDiscarded}
+        />
+      )}
+      {!disabled && savedMessage && !replaced && (
+        <SavedMessageLine shown className="alert-success-sm">
           {savedMessage}
-        </div>
+        </SavedMessageLine>
       )}
 
       {!disabled && (

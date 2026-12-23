@@ -8,6 +8,9 @@
 // bekannter Dev-/CI-Defaults kommt aus packages/config/src/dev-default-secrets.json
 // (dieselbe Quelle wie das Prod-Gate in @taxtronik/config).
 //
+//   create <datei> <vorlage> [<KEY> <bytes>]
+//          fehlende Datei aus der Vorlage anlegen, ganz oder gar nicht, auf
+//          Wunsch gleich mit einem Secret; created | exists
 //   get    <datei> <KEY>                   Wert der ersten Zeile KEY=... (ohne ")
 //   set    <datei> <KEY>                   Wert aus ENV_TOOL_VALUE woertlich setzen
 //   unset  <datei> <KEY>                   alle Zeilen KEY=... entfernen
@@ -25,7 +28,15 @@
 // =============================================================================
 
 import { randomBytes } from 'node:crypto';
-import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  linkSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -50,11 +61,49 @@ function readLines(file) {
   return { lines, eol };
 }
 
-function writeLines(file, lines, eol) {
+function replaceFile(file, content) {
   const temp = join(dirname(file), `${basename(file)}.${process.pid}.tmp`);
-  writeFileSync(temp, lines.length > 0 ? lines.join(eol) + eol : '', { mode: 0o600 });
-  renameSync(temp, file);
+  try {
+    // flush: Kontingente und Netzlaufwerke melden einen Fehler oft erst beim Wegschreiben.
+    writeFileSync(temp, content, { mode: 0o600, flush: true });
+    renameSync(temp, file);
+  } catch (error) {
+    rmSync(temp, { force: true }); // enthaelt sonst einen Teil der Geheimnisse
+    throw error;
+  }
   if (process.platform !== 'win32') chmodSync(file, 0o600);
+}
+
+function writeLines(file, lines, eol) {
+  replaceFile(file, lines.length > 0 ? lines.join(eol) + eol : '');
+}
+
+/**
+ * Erst fertig an ihren Platz: Eine halbe .env gaelte beim naechsten Start als
+ * vorhanden. `key` ist fuer SECRET_BOX_KEY: In einer vorhandenen .env darf er
+ * nicht neu entstehen, ein spaeterer Lauf holte ihn also nicht nach.
+ */
+export function createFile(file, template, key, bytes) {
+  if (existsSync(file)) return false;
+  const draft = join(dirname(file), `${basename(file)}.neu.${process.pid}.tmp`);
+  try {
+    replaceFile(draft, readFileSync(template));
+    if (key !== undefined) ensureSecret(draft, key, bytes);
+    return publishFile(draft, file);
+  } finally {
+    rmSync(draft, { force: true });
+  }
+}
+
+/** link statt rename: Ein gleichzeitiges Setup hat die .env vielleicht schon angelegt und gefuellt. */
+function publishFile(draft, file) {
+  try {
+    linkSync(draft, file);
+  } catch {
+    if (existsSync(file)) return false;
+    renameSync(draft, file); // Dateisystem ohne harte Links oder .env als Link ins Leere
+  }
+  return true;
 }
 
 function requireKey(key) {
@@ -134,6 +183,8 @@ export function ensureSecret(file, key, bytes, { replaceWeak = false } = {}) {
 export function run(argv, env = process.env) {
   const [command, ...args] = argv;
   switch (command) {
+    case 'create':
+      return createFile(...args) ? 'created' : 'exists';
     case 'get':
       return getValue(args[0], args[1]);
     case 'set':

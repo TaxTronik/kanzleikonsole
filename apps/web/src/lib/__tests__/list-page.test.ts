@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { clampListPage, listPageCount, parseListPage, searchTerm } from '../list-page';
+import {
+  clampListPage,
+  listPageCount,
+  loadListPage,
+  loadOpenFirstPage,
+  parseListPage,
+  searchTerm,
+} from '../list-page';
 
 describe('parseListPage / clampListPage', () => {
   it.each([
@@ -40,6 +47,51 @@ describe('parseListPage / clampListPage', () => {
     expect(listPageCount(100, 100)).toBe(1);
     expect(listPageCount(101, 100)).toBe(2);
     expect(listPageCount(101, 0)).toBe(1);
+  });
+});
+
+describe('loadListPage / loadOpenFirstPage', () => {
+  const teil =
+    (inhalt: string[]) =>
+    ({ skip, take }: { skip: number; take: number }) =>
+      inhalt.slice(skip, skip + take);
+
+  it('lädt die angefragte Seite und hinter dem Ende die letzte', async () => {
+    const alle = ['a', 'b', 'c', 'd', 'e'];
+    const quelle = {
+      count: async () => alle.length,
+      load: async (range: { skip: number; take: number }) => teil(alle)(range),
+    };
+    expect(await loadListPage('2', 2, quelle)).toEqual({
+      rows: ['c', 'd'],
+      page: 2,
+      pageSize: 2,
+      totalCount: 5,
+    });
+    expect((await loadListPage('99', 2, quelle)).rows).toEqual(['e']);
+  });
+
+  it('stellt Offenes vor Erledigtes und zeigt jeden Eintrag genau einmal', async () => {
+    const bestand = { offen: ['o1', 'o2', 'o3'], erledigt: ['e1', 'e2'] };
+    const seite = (page: string) =>
+      loadOpenFirstPage(page, 2, { open: 'offen', rest: 'erledigt' } as const, {
+        count: async (wo) => bestand[wo].length,
+        load: async (wo, range) => teil(bestand[wo])(range),
+      });
+    const seiten = await Promise.all(['1', '2', '3'].map(seite));
+    expect(seiten.map((s) => s.rows)).toEqual([['o1', 'o2'], ['o3', 'e1'], ['e2']]);
+    expect(seiten[0]).toMatchObject({ openCount: 3, totalCount: 5, page: 1 });
+  });
+
+  it('kommt mit einer leeren Liste zurecht', async () => {
+    const leer = { count: async () => 0, load: async () => [] };
+    expect(await loadOpenFirstPage('3', 25, { open: 1, rest: 2 }, leer)).toEqual({
+      rows: [],
+      page: 1,
+      pageSize: 25,
+      totalCount: 0,
+      openCount: 0,
+    });
   });
 });
 

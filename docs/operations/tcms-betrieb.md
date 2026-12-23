@@ -49,6 +49,14 @@ Ports. App und Worker erreichen die TCMS-Datenbank nie; `tcms-api` erreicht
 weder die Hauptdatenbank noch Redis, SeaweedFS oder n8n. Reihenfolge:
 `tcms-db` gesund → `tcms-migrate` erfolgreich beendet → `tcms-api`.
 
+Diese Reihenfolge hält die Operator-CLI ein, nicht Compose: `tcms-migrate` hat
+ein eigenes Profil, und kein Dienst hängt von ihm ab. Nur `deploy`, `update`,
+`tcms setup` und `tcms restore` starten ihn, nachdem sie den Bestand gesichert
+oder den ersten Start erkannt haben. `./taxtronik compose … up`, `start` und
+`restart` lassen ihn aus oder lehnen ab. Nach einem Datenverlust entsteht so
+kein leeres Schema, das wie ein gesundes Tax-CMS aussieht (Abschnitt 7, Erster
+Start).
+
 Härtung wie bei den übrigen Diensten: `read_only`, `no-new-privileges`,
 `cap_drop: ALL` ohne `cap_add`, `tmpfs` für `/tmp`, Log-Rotation, `mem_limit`.
 `tcms-db` läuft als UID/GID 70 (postgres-Benutzer des Images), `tcms-api` als 10001. `tcms-db` schreibt Statements auch bei Fehlern nie ins Log
@@ -270,6 +278,15 @@ scheitert, Strg-C während der Wartezeit), setzt derselbe Befehl an der
 richtigen Stelle fort, ohne neue Geheimnisse zu erzeugen und ohne die
 Wartezeit zu verkürzen. Eine zweite Rotation startet erst nach Abschluss der
 laufenden. Vor dem Start muss jede Liste genau den aktuellen Eintrag enthalten.
+
+Beide Befehle starten Dienste neu und laufen deshalb nie neben `deploy`,
+`update`, `rollback`, einem Restore oder einer Sicherung
+([Tag-2-Betrieb](day-2-operations.md)). Nur in der Wartezeit von `rotate-key`
+darf ein anderer Lauf starten; danach liest die Rotation `.env` und Zustand neu
+und entfernt erst dann den alten Schlüssel. Ist inzwischen ein `tcms restore`
+gescheitert, bleibt er gültig, bis die Wiederherstellung gelungen ist und
+derselbe Befehl erneut läuft.
+
 Datenbankpasswörter und das externe Tax-CMS: siehe
 [Secret-Rotation](secret-rotation.md#tax-cms-tcms).
 
@@ -494,6 +511,7 @@ gewollt.
 | `Registry-Compose verweigert: … verankert kein TCMS-Release`                                                        | Der installierte Release gibt keine TCMS-Images frei. Auf einen Release mit TCMS aktualisieren oder `tcms disable`.                                                                                                                                                                                |
 | `Registry-Compose verweigert: TCMS-Images … weichen … ab`                                                           | `.env` oder Prozessumgebung nennt andere Digests als der signierte Stand. Nicht von Hand ändern; deploy/update/rollback nutzen.                                                                                                                                                                    |
 | `TCMS-Compose-Datei fehlt im Checkout`                                                                              | `managed` in einem Checkout ohne TCMS-Unterstützung (älterer Release): vorher `./taxtronik tcms disable`.                                                                                                                                                                                          |
+| `Ein anderer Betriebslauf (…) ist noch nicht beendet`                                                               | Deploy, Update, Rollback, Sicherung, Restore oder ein anderer `tcms`-Befehl läuft noch, auch das Aufräumen eines abgebrochenen. Dessen Ende abwarten, dann wiederholen; es wurde nichts geändert.                                                                                                  |
 | `Eine Rotation (…) ist nicht abgeschlossen`                                                                         | Denselben `rotate-…`-Befehl erneut ausführen; er setzt an der gespeicherten Phase fort.                                                                                                                                                                                                            |
 | `Code-Schluessel-Rotation: Abschluss fruehestens …`                                                                 | Die 7 Tage seit dem Neustart mit `NEU,ALT` sind nicht um. Zum genannten Zeitpunkt `rotate-code-key --finish` wiederholen; nur bewusst vorzeitig mit `--force --confirm-expiry OFFENE_CODES_LAUFEN_AB` (offene Codes laufen ab).                                                                    |
 | `Code-Schluessel-Rotation laeuft seit …`                                                                            | Ein Start ist schon veröffentlicht; erst `--finish`, dann neu starten.                                                                                                                                                                                                                             |
@@ -511,7 +529,8 @@ gewollt.
 | `TCMS-Wiederherstellung nicht abgeschlossen (Merker …)`                                                             | Es gibt keinen gültigen TCMS-Stand. `./taxtronik tcms restore` wiederholen, gegebenenfalls mit einem anderen Dump (Abschnitt 7).                                                                                                                                                                   |
 | `Die TCMS-Datenbank ist leer oder fehlt, aber es gab schon Daten` bzw. `Datenbank tcms fehlt in tcms-db`            | Kein erster Start: Volume verloren oder Datenbank gelöscht. Letzten Dump mit `./taxtronik tcms restore` einspielen; bewusster Neubeginn: Abschnitt 7, Erster Start.                                                                                                                                |
 | `Datenbank tcms ist nicht lesbar`                                                                                   | Zuerst Speicherplatz im Volume von `tcms-db` und `docker logs taxtronik-tcms-db` prüfen: Auf voller Platte lehnt der Server auch eine gesunde Datenbank ab. Nur eine beschädigte Datenbank mit `./taxtronik tcms restore` ersetzen (Abschnitt 7).                                                  |
-| doctor: `FEHLT TCMS_MIGRATE nicht erfolgreich (exited 2)`                                                           | `tcms-api` läuft weiter, migriert wurde nichts. Meist war `tcms-db` nach einem Neustart noch nicht bereit: `./taxtronik compose --profile tcms restart tcms-migrate`. Hilft das nicht (und bei anderen Codes) die Ursache aus `… logs tcms-migrate` beheben, dann `./taxtronik deploy` (sichert).  |
+| doctor: `FEHLT TCMS_MIGRATE nicht erfolgreich`                                                                      | `tcms-api` läuft auf dem bisherigen Stand weiter. Ursache aus `./taxtronik compose --profile tcms logs tcms-migrate` beheben, dann `./taxtronik deploy` (sichert vorher).                                                                                                                          |
+| `tcms-migrate startet nur ueber ./taxtronik deploy, tcms setup oder tcms restore`                                   | Der Schritt läuft nicht von Hand (Abschnitt 2). `./taxtronik deploy` sichert den Bestand und wiederholt ihn.                                                                                                                                                                                       |
 | `Nach dem Full-Backup laeuft nicht alles wieder`                                                                    | Die Sicherung ist versiegelt und gültig. Je fehlendem Dienst die Ursache beheben und den genannten Befehl ausführen.                                                                                                                                                                               |
 | `Ein TCMS-Restore laeuft bereits` bzw. `laeuft gerade`                                                              | Das Ende des laufenden Restores abwarten, dann erneut ausführen.                                                                                                                                                                                                                                   |
 | `TCMS_ACTOR_PRIVATE_KEY fehlt oder ist ungueltig` bzw. `TCMS_ACTOR_KEY_ID fehlt oder ist ungueltig` (deploy/update) | Das Schlüsselpaar wird nie still ersetzt. Wert aus der Sicherung der `.env` zurücklegen; ist er verloren, den in der Meldung genannten `tcms setup` ausführen (Abschnitt 4).                                                                                                                       |

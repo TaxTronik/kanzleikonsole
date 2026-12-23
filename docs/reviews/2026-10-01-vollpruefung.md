@@ -181,3 +181,6 @@ Ein Discovery-Check allein wird nicht als Browserlauf gezählt.
   Engine und beweisen die lokalen Zustandsübergänge.
 - Der Restore-Drill prüft PostgreSQL und Auditdaten. Er ersetzt keinen
   vollständigen Wiederanlauf aller Objektspeicher, Schlüssel und Fremddienste.
+
+**Nachtrag vom 22. Dezember 2026:** Was von den offenen Punkten dieses Berichts inzwischen erledigt
+ist, steht im [Abgleich früherer Berichte](2026-12-21-vollpruefung-nachweise/fruehere-berichte.md).

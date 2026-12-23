@@ -24,17 +24,21 @@ import {
   identitySubjectSourceOf,
   identityValidationFailure,
   isPersonalIdType,
-  SUBJECT_NO_LONGER_PART_OF_CHECK,
+  subjectNoLongerPartOfCheck,
 } from './identity-document-validation';
 import { validateIdentityViewportsTx, type IdentityPdfPageCounts } from './identity-source';
 import {
+  cleanName,
   identityAssignmentForSubject,
   resolveIdentitySubject,
+  subjectKeyForAssignment,
   type IdentitySubjectOption,
+  type PersistedIdentityAssignment,
 } from './identity-subject';
 import { gwgIdentityDocumentSetRevision, type IdentityDocumentRevisionSource } from './revisions';
+import type { ShownClientKind } from './shown-client-kind';
 
-export interface IdentityDocumentSetUpdateInput {
+export interface IdentityDocumentSetUpdateInput extends ShownClientKind {
   intent: 'save' | 'confirm';
   checkId: string;
   clientId: string;
@@ -46,11 +50,15 @@ export interface IdentityDocumentSetUpdateInput {
   issueDate: string;
   expiryDate: string;
   expectedRevision: string;
+  /** Beim Bestätigen: angezeigter Stand der Person (`identityPersonState`). */
+  expectedPersonState?: string;
 }
 
 export interface SavedIdentityDocumentSet {
   type: 'PERSONALAUSWEIS' | 'REISEPASS';
   subjectKey: string;
+  /** Gespeicherte Zuordnung; bei einer Doppelrolle kann sie die Owner-ID nennen. */
+  assignedKey: string | null;
   ownerName: string;
   number: string;
   issuedBy: string;
@@ -60,6 +68,8 @@ export interface SavedIdentityDocumentSet {
 
 export type IdentityDocumentSetUpdateResult = {
   verified: boolean;
+  /** Es gab nichts zu speichern; eine vorhandene Bestätigung gilt weiter. */
+  unchanged?: boolean;
   reviewReset: boolean;
   saved: SavedIdentityDocumentSet;
   revision: string;
@@ -69,6 +79,13 @@ function isDateOnOrAfterToday(value: string, now: Date = new Date()): boolean {
   const date = new Date(`${value}T00:00:00.000Z`);
   return date.getTime() >= berlinCalendarDate(now).getTime();
 }
+
+const IDENTITY_PERSON_SELECT = {
+  birthDate: true,
+  birthPlace: true,
+  residence: true,
+  nationality: true,
+} as const;
 
 const IDENTITY_SET_SELECT = {
   id: true,
@@ -144,14 +161,19 @@ function assertIdentitySetUpdatable(
   data: IdentityDocumentSetUpdateInput,
   tenantId: string,
 ): void {
-  if (documents.length === 0 || documents.some((document) => !isPersonalIdType(document.type))) {
+  if (documents.length === 0) {
     throw new ActionError(
-      'Der Ausweissatz ist unvollständig oder gehört nicht zu dieser GwG-Prüfung.',
+      'Der Ausweissatz ist in dieser GwG-Prüfung nicht mehr aktiv. Es wurde nichts gespeichert; der aktuelle Stand wird nachgeladen.',
+      'CONFLICT',
     );
+  }
+  if (documents.some((document) => !isPersonalIdType(document.type))) {
+    throw new ActionError('Der Nachweis ist kein Personalausweis oder Reisepass.');
   }
   if (gwgIdentityDocumentSetRevision(documents) !== data.expectedRevision) {
     throw new ActionError(
-      'Der Ausweissatz wurde zwischenzeitlich geändert. Bitte Seite neu laden; Ihre Eingabe wurde nicht überschrieben.',
+      'Der Ausweissatz wurde zwischenzeitlich geändert. Es wurde nichts gespeichert; der aktuelle Stand wird nachgeladen.',
+      'CONFLICT',
     );
   }
   if (
@@ -168,30 +190,87 @@ function assertIdentitySetUpdatable(
   }
 }
 
-/** Bestätigt wird nur der gespeicherte Stand: abweichende Eingaben erst speichern. */
+/**
+ * GWG-REPRESENTATIVE-AUTHORITY-001: Wird eine wirtschaftlich berechtigte Person auch
+ * Vertretung, bleibt ihr Ausweis auf der Owner-ID gespeichert. Über die ausdrückliche
+ * Verknüpfung ist das dieselbe Person, wie im Freigabegate.
+ */
+function isAssignedTo(entry: IdentitySetDocument, subject: IdentitySubjectOption): boolean {
+  const storedKey = subjectKeyForAssignment(entry);
+  return (
+    storedKey === subject.key ||
+    (subject.linkedBeneficialOwnerId !== undefined &&
+      storedKey === `owner:${subject.linkedBeneficialOwnerId}`)
+  );
+}
+
+/** Ältere Neuerfassungen haben Leerzeichen am Rand mitgespeichert; sie sind keine Änderung. */
+function sameText(stored: string | null, submitted: string): boolean {
+  return stored !== null && stored.trim() === submitted;
+}
+
+/** Übermittelt ist genau der gespeicherte Satz, für dieselbe Person. */
+function isSavedIdentitySet(
+  documents: IdentitySetDocument[],
+  data: IdentityDocumentSetUpdateInput,
+  subject: IdentitySubjectOption,
+): boolean {
+  return documents.every(
+    (entry) =>
+      entry.type === data.type &&
+      sameText(entry.number, data.number) &&
+      sameText(entry.issuedBy, data.issuedBy) &&
+      entry.issueDate?.toISOString().slice(0, 10) === data.issueDate &&
+      entry.expiryDate?.toISOString().slice(0, 10) === data.expiryDate &&
+      isAssignedTo(entry, subject),
+  );
+}
+
+/**
+ * Bestätigt wird nur der gespeicherte Stand: abweichende Eingaben erst speichern. Dazu
+ * gehört die Person, mit der die Kanzlei den Ausweis verglichen hat. Eine fremde Änderung
+ * ihrer Angaben steht nicht in der Revision eines noch unbestätigten Satzes.
+ */
 function assertConfirmingSavedValues(
   documents: IdentitySetDocument[],
   data: IdentityDocumentSetUpdateInput,
   subject: IdentitySubjectOption,
 ): void {
-  const currentAssignment = identityAssignmentForSubject(subject);
-  if (
-    documents.some(
-      (entry) =>
-        entry.type !== data.type ||
-        entry.number !== data.number ||
-        entry.issuedBy !== data.issuedBy ||
-        entry.issueDate?.toISOString().slice(0, 10) !== data.issueDate ||
-        entry.expiryDate?.toISOString().slice(0, 10) !== data.expiryDate ||
-        Object.entries(currentAssignment).some(
-          ([key, value]) => entry[key as keyof typeof entry] !== value,
-        ),
-    )
-  ) {
+  if (data.expectedPersonState !== subject.personState) {
+    throw new ActionError(
+      'Die Angaben der zugeordneten Person wurden zwischenzeitlich geändert. Es wurde nichts bestätigt; der aktuelle Stand wird nachgeladen. Bitte den Ausweis mit den aktuellen Angaben vergleichen und erneut bestätigen.',
+      'CONFLICT',
+    );
+  }
+  if (!isSavedIdentitySet(documents, data, subject)) {
     throw new ActionError(
       'Bitte geänderte Angaben zuerst speichern und anschließend den gespeicherten Ausweis prüfen.',
     );
   }
+}
+
+/**
+ * Bezeichnet die gespeicherte Zuordnung schon die gewählte Person, bleibt sie stehen: Der
+ * Ausweis einer Doppelrolle auf der Owner-ID überdauert so das Ende der Vertretung.
+ */
+function identityAssignmentFor(
+  documents: IdentitySetDocument[],
+  subject: IdentitySubjectOption,
+): PersistedIdentityAssignment {
+  const stored = documents[0];
+  const storedKey = stored ? subjectKeyForAssignment(stored) : null;
+  if (
+    !stored ||
+    !isAssignedTo(stored, subject) ||
+    documents.some((entry) => subjectKeyForAssignment(entry) !== storedKey)
+  ) {
+    return identityAssignmentForSubject(subject);
+  }
+  return {
+    naturalClientSubjectId: stored.naturalClientSubjectId,
+    beneficialOwnerSubjectId: stored.beneficialOwnerSubjectId,
+    representativeSubjectId: stored.representativeSubjectId,
+  };
 }
 
 /** Gespeicherte Ausschnitte müssen weiterhin exakt zur Quelle passen. */
@@ -226,10 +305,12 @@ async function revalidateSavedIdentityViewsTx(
 function savedIdentityDocumentSet(
   data: IdentityDocumentSetUpdateInput,
   ownerName: string,
+  assignment: PersistedIdentityAssignment,
 ): SavedIdentityDocumentSet {
   return {
     type: data.type,
     subjectKey: data.subjectKey,
+    assignedKey: subjectKeyForAssignment(assignment),
     ownerName,
     number: data.number,
     issuedBy: data.issuedBy,
@@ -256,15 +337,22 @@ export async function updateIdentityDocumentSetTx(
     {
       clientId: data.clientId,
       checkId: data.checkId,
+      shownClientKind: data.shownClientKind,
       select: {
         status: true,
         client: { select: { id: true, name: true, kind: true } },
         representatives: {
-          select: { id: true, fullName: true, position: true, linkedBeneficialOwnerId: true },
+          select: {
+            id: true,
+            fullName: true,
+            position: true,
+            linkedBeneficialOwnerId: true,
+            ...IDENTITY_PERSON_SELECT,
+          },
           orderBy: [{ position: 'asc' }, { id: 'asc' }],
         },
         beneficialOwners: {
-          select: { id: true, fullName: true, birthDate: true },
+          select: { id: true, fullName: true, ...IDENTITY_PERSON_SELECT },
           orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
         },
         idDocuments: {
@@ -278,8 +366,26 @@ export async function updateIdentityDocumentSetTx(
 
       const subjectSource = identitySubjectSourceOf(check);
       const subject = resolveIdentitySubject(subjectSource, data.subjectKey);
-      if (!subject) throw new ActionError(SUBJECT_NO_LONGER_PART_OF_CHECK);
+      if (!subject) throw subjectNoLongerPartOfCheck();
       assertIdentityDatesForSubject(subjectSource, subject, data.issueDate, data.expiryDate);
+
+      const assignment = identityAssignmentFor(check.idDocuments, subject);
+
+      // Speichern ohne Änderung entwertet weder Bestätigung noch Einreichung.
+      if (
+        data.intent === 'save' &&
+        isSavedIdentitySet(check.idDocuments, data, subject) &&
+        check.idDocuments.every((entry) => cleanName(entry.ownerName) === subject.name)
+      ) {
+        await mutation.confirmUnchanged();
+        return {
+          verified: false,
+          unchanged: true,
+          reviewReset: false,
+          saved: savedIdentityDocumentSet(data, subject.name, assignment),
+          revision: data.expectedRevision,
+        };
+      }
 
       await mutation.claim();
       if (
@@ -303,7 +409,6 @@ export async function updateIdentityDocumentSetTx(
         );
       }
       const verifiedAt = data.intent === 'confirm' ? new Date() : null;
-      const assignment = identityAssignmentForSubject(subject);
       const update = await tx.gwgIdDocument.updateMany({
         where: {
           documentSetId: data.documentSetId,
@@ -326,6 +431,7 @@ export async function updateIdentityDocumentSetTx(
       if (update.count !== check.idDocuments.length) {
         throw new ActionError(
           'Der Ausweissatz wurde parallel geändert. Bitte Seite neu laden und erneut prüfen.',
+          'CONFLICT',
         );
       }
       await organizeGwgDocumentsTx(tx, {
@@ -370,7 +476,7 @@ export async function updateIdentityDocumentSetTx(
       return {
         verified: verifiedAt !== null,
         reviewReset: check.status === 'IN_REVIEW',
-        saved: savedIdentityDocumentSet(data, subject.name),
+        saved: savedIdentityDocumentSet(data, subject.name, assignment),
         revision: gwgIdentityDocumentSetRevision(
           check.idDocuments.map((document) => ({
             ...document,

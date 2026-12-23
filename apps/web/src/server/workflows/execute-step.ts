@@ -887,7 +887,7 @@ export async function executeWorkflowStep(opts: ExecuteOpts): Promise<ExecuteRes
         ok: false,
         error:
           failedHandoff.error ??
-          `n8n-Handoff endete mit ${failedHandoff.status}. Der Schritt bleibt offen.`,
+          'Die Übergabe an n8n ist fehlgeschlagen. Der Schritt bleibt offen.',
       };
     }
 

@@ -160,6 +160,18 @@ test('jeder location-Block hat einen Beispielpfad', () => {
   assert.deepEqual([...blocks].sort(), Object.keys(SAMPLES).sort());
 });
 
+test('Seiten und Formularaktionen dürfen länger warten als die App auf ihre Dienste', () => {
+  const client = readFileSync(
+    new URL('../../packages/risk-layer/src/client.ts', import.meta.url),
+    'utf8',
+  );
+  const longest = Number(client.match(/LOS_TIMEOUT_MS = (\d+)_000/)?.[1]);
+  assert.ok(longest >= 60);
+  const root = mainVhost.slice(mainVhost.indexOf('\n    location / {'));
+  const limit = Number(root.match(/proxy_read_timeout (\d+)s;/)?.[1]);
+  assert.ok(limit >= 2 * longest, `proxy_read_timeout ${limit}s`);
+});
+
 for (const [block, path] of Object.entries(SAMPLES)) {
   test(`location ${block}: Host und X-Forwarded-Werte kommen vom Proxy`, { skip }, async () => {
     const { response, body } = await call(path, {

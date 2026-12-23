@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto';
 import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { ohneSchutztrigger } from '@taxtronik/db/testing/admin-verbindung';
 import type { TxClient } from '@taxtronik/db';
 import type { StaffSession } from '@/server/auth/staff';
 
@@ -103,8 +104,7 @@ async function namen(element: Promise<ReactElement>): Promise<string[]> {
     h.staff.mockResolvedValue({ user: { tenantId, staffId, roles: ['ADMIN'], permissions: [] } });
 
     // Gegenstand ist die Suche: Bestand ohne den GwG-Aktivierungsweg anlegen.
-    await owner.$transaction(async (tx) => {
-      await tx.$executeRaw`SET LOCAL session_replication_role = replica`;
+    await ohneSchutztrigger(async (tx) => {
       const mandant = async (name: string) =>
         (await tx.client.create({ data: { tenantId, kind: 'JURPERS', name, allowActive: true } }))
           .id;
@@ -160,8 +160,7 @@ async function namen(element: Promise<ReactElement>): Promise<string[]> {
 
   afterAll(async () => {
     if (tenantId) {
-      await db.prismaOwner.$transaction(async (tx) => {
-        await tx.$executeRaw`SET LOCAL session_replication_role = replica`;
+      await ohneSchutztrigger(async (tx) => {
         await tx.portalInboxThread.deleteMany({ where: { tenantId } });
         await tx.document.deleteMany({ where: { tenantId } });
       });

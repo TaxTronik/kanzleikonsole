@@ -122,3 +122,6 @@ Chromium und Firefox. Die Gegenproben mit dem früheren Quellstand und die
 zugehörigen Prüffälle stehen in der [CI-Nachprüfung](2026-11-21-ci-bedienpruefung.md).
 
 **Nachtrag vom 21. November 2026 zur BWA.** Die Berliner Jahreswechseltests für Dashboard und neue Planung wurden nach Zusammenlegung der Berechnungen erneut ausgeführt. [Nachprüfung von Imagepflege und Codeabbau](2026-11-21-nachpruefung-imagepflege-und-codeabbau.md#codeabbau-und-vertragswechsel)
+
+**Nachtrag vom 22. Dezember 2026:** Was von den offenen Punkten dieses Berichts inzwischen erledigt
+ist, steht im [Abgleich früherer Berichte](2026-12-21-vollpruefung-nachweise/fruehere-berichte.md).

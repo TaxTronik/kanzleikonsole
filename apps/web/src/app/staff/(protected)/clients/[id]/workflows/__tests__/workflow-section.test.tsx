@@ -38,6 +38,8 @@ function render(pausedUntil: Date | null) {
     <WorkflowSection
       clientId="client-1"
       instances={[instance(pausedUntil)] as never}
+      archive={{ rows: [], page: 1, pageSize: 20, totalCount: 0 }}
+      archiveNav={{ basePath: '/staff/clients/client-1/workflows', query: {} }}
       staffList={[]}
       formTemplates={[]}
       requestTemplates={[]}

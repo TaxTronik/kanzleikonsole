@@ -11,6 +11,7 @@ import type {
   RequestTemplate,
   StaffSkill,
   StaffUser,
+  TaxFiling,
   TaxScheduleConfig,
   WorkflowStep,
   WorkflowTemplate,
@@ -80,6 +81,29 @@ export const skillState = (s: Pick<StaffSkill, 'label' | 'color'>) => ({
 export const professionalProfileState = (
   u: Pick<StaffUser, 'isProfessional' | 'datevAdvisorNumber'>,
 ) => ({ isProfessional: u.isProfessional, datevAdvisorNumber: u.datevAdvisorNumber });
+
+export const taxFilingState = (
+  f: Pick<
+    TaxFiling,
+    | 'filingDate'
+    | 'expectedAssessed'
+    | 'expectedPrepaid'
+    | 'expectedRefund'
+    | 'expectedPay'
+    | 'clientNote'
+    | 'internalNote'
+    | 'documentId'
+  >,
+) => ({
+  filingDate: f.filingDate,
+  expectedAssessed: f.expectedAssessed?.toFixed(2),
+  expectedPrepaid: f.expectedPrepaid?.toFixed(2),
+  expectedRefund: f.expectedRefund?.toFixed(2),
+  expectedPay: f.expectedPay?.toFixed(2),
+  clientNote: f.clientNote,
+  internalNote: f.internalNote,
+  documentId: f.documentId,
+});
 
 /** Zugeordnete Kennungen ohne Reihenfolge: Rollen, Rechte, Personen, Tätigkeitsbereiche. */
 export const idSetState = (ids: readonly string[]) => [...ids].sort();

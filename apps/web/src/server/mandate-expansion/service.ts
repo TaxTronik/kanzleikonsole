@@ -1,5 +1,6 @@
 import type { ClientKind, Prisma } from '@prisma/client';
 import type { TxClient } from '@taxtronik/db';
+import { containsIgnoringCase } from '@taxtronik/db/like-pattern';
 import type { StaffSession } from '@/server/auth/staff';
 import { ActionError, assertClientAccessTx } from '@/server/auth/rbac';
 import { clientPickerWhereTx, loadClientPickerOptionTx } from '@/server/clients/picker';
@@ -11,7 +12,7 @@ import {
   wouldCreateDependencyCycle,
 } from './model';
 
-/** Neueste Workflow-Schritte, die die Abhängigkeitsübersicht zur Auswahl lädt. */
+/** So viele Schritte bietet die Abhängigkeitsübersicht je Auswahlfeld an. */
 export const DEPENDENCY_ITEM_LIMIT = 1000;
 
 /**
@@ -295,58 +296,118 @@ export async function changeDependencyTx(
     after: { predecessorItemId: from, successorItemId: to },
   });
 }
-export async function loadDependenciesTx(tx: TxClient, session: StaffSession) {
-  // Mengenbasiert statt über eine Mandanten-ID-Liste: Schritte aller sichtbaren
-  // Mandanten, unabhängig von deren Anzahl; geladen werden nur die Schritte und
-  // die Namen ihrer Mandanten.
-  const rows = await tx.workflowItem.findMany({
-    where: {
-      instance: {
-        tenantId: session.user.tenantId,
-        client: await visibleMandatesWhereTx(tx, session),
-      },
+const DEPENDENCY_STEP_SELECT = {
+  id: true,
+  title: true,
+  doneAt: true,
+  createdAt: true,
+  instanceId: true,
+  instance: {
+    select: {
+      clientId: true,
+      name: true,
+      status: true,
+      assessmentYear: true,
+      client: { select: { name: true } },
     },
-    include: {
-      instance: {
-        select: {
-          clientId: true,
-          name: true,
-          status: true,
-          assessmentYear: true,
-          client: { select: { name: true } },
-        },
-      },
+  },
+} satisfies Prisma.WorkflowItemSelect;
+
+/** Jedes Wort der Suche muss Mandant, Vorgang, Schritt oder Veranlagungsjahr treffen. */
+function dependencyStepSearch(search: string): Prisma.WorkflowItemWhereInput[] {
+  return search
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 8)
+    .map((word) => {
+      const text = containsIgnoringCase(word);
+      return {
+        OR: [
+          { title: text },
+          { instance: { name: text } },
+          { instance: { client: { name: text } } },
+          ...(/^\d{4}$/.test(word) ? [{ instance: { assessmentYear: Number(word) } }] : []),
+        ],
+      };
+    });
+}
+
+/**
+ * WORKFLOW-DEPENDENCY-001: alle Verbindungen, deren abhängigen Schritt die Person
+ * sieht, dazu je Auswahlfeld die neuesten Schritte, die zu seiner Suche passen.
+ */
+export async function loadDependenciesTx(
+  tx: TxClient,
+  session: StaffSession,
+  search: { from?: string; to?: string } = {},
+) {
+  // Mengenbasiert statt über eine Mandanten-ID-Liste: Schritte aller sichtbaren
+  // Mandanten, unabhängig von deren Anzahl.
+  const visible = {
+    instance: {
+      tenantId: session.user.tenantId,
+      client: await visibleMandatesWhereTx(tx, session),
+    },
+  } satisfies Prisma.WorkflowItemWhereInput;
+  const loadOptions = async (term = '') => {
+    const rows = await tx.workflowItem.findMany({
+      where: { AND: [visible, ...dependencyStepSearch(term)] },
+      select: DEPENDENCY_STEP_SELECT,
+      orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+      take: DEPENDENCY_ITEM_LIMIT + 1,
+    });
+    return {
+      rows: rows.slice(0, DEPENDENCY_ITEM_LIMIT),
+      truncated: rows.length > DEPENDENCY_ITEM_LIMIT,
+    };
+  };
+  const from = await loadOptions(search.from);
+  const to = search.to === search.from ? from : await loadOptions(search.to);
+
+  const connections = await tx.workflowDependency.findMany({
+    where: { tenantId: session.user.tenantId, successor: visible },
+    select: {
+      id: true,
+      predecessorItemId: true,
+      successorItemId: true,
+      successor: { select: DEPENDENCY_STEP_SELECT },
     },
     orderBy: { createdAt: 'desc' },
-    take: DEPENDENCY_ITEM_LIMIT,
   });
+  const predecessors = await tx.workflowItem.findMany({
+    where: { AND: [visible, { id: { in: connections.map((c) => c.predecessorItemId) } }] },
+    select: DEPENDENCY_STEP_SELECT,
+  });
+  const visiblePredecessors = new Map(predecessors.map((step) => [step.id, step]));
+
+  const steps = new Map(
+    [...from.rows, ...to.rows, ...connections.map((c) => c.successor), ...predecessors].map(
+      (step) => [step.id, step],
+    ),
+  );
   // Namensverzeichnis der Mandanten dieser Schritte (höchstens so viele wie Schritte).
   const names = new Map<string, string>();
-  const items = rows.map(({ instance: { client, ...instance }, ...item }) => {
-    names.set(instance.clientId, client.name);
-    return { ...item, instance };
-  });
-  const clients = [...names].map(([id, name]) => ({ id, name }));
-  const visibleIds = new Set(items.map((i) => i.id));
-  // Never infer readiness by silently dropping a hidden prerequisite.
-  const dependencies = await tx.workflowDependency.findMany({
-    where: { tenantId: session.user.tenantId, successorItemId: { in: [...visibleIds] } },
-    include: {
-      predecessor: {
-        include: {
-          instance: { select: { clientId: true, status: true, name: true, assessmentYear: true } },
-        },
-      },
-    },
-  });
+  const items = [...steps.values()]
+    .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+    .map(({ instance: { client, ...instance }, ...item }) => {
+      names.set(instance.clientId, client.name);
+      return { ...item, instance };
+    });
   return {
-    clients,
+    clients: [...names].map(([id, name]) => ({ id, name })),
     items,
-    dependencies: dependencies.filter((d) => visibleIds.has(d.predecessorItemId)),
+    predecessorOptions: from.rows.map((step) => step.id),
+    successorOptions: to.rows.map((step) => step.id),
+    truncated: from.truncated || to.truncated,
+    dependencies: connections.flatMap(({ id, predecessorItemId, successorItemId }) => {
+      const predecessor = visiblePredecessors.get(predecessorItemId);
+      return predecessor ? [{ id, predecessorItemId, successorItemId, predecessor }] : [];
+    }),
+    // Never infer readiness by silently dropping a hidden prerequisite.
     blockedTargets: new Set(
-      dependencies
-        .filter((d) => !visibleIds.has(d.predecessorItemId))
-        .map((d) => d.successorItemId),
+      connections
+        .filter((c) => !visiblePredecessors.has(c.predecessorItemId))
+        .map((c) => c.successorItemId),
     ),
   };
 }

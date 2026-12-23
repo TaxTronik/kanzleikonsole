@@ -92,7 +92,7 @@ describe('Bescheid-Statusautomat', () => {
 
     expect(result).toEqual({
       ok: false,
-      error: 'Statuswechsel BESTANDSKRAEFTIG → NEU ist nicht zulässig.',
+      error: 'Statuswechsel „Bestandskräftig“ → „Neu“ ist nicht zulässig.',
     });
   });
 

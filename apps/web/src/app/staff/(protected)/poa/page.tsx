@@ -4,16 +4,20 @@ import { ArrowLeft, ScrollText, Plus } from 'lucide-react';
 import { requireStaffPage } from '@/server/auth/staff-page';
 import { requireModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
+import { ListPageNav } from '@/components/offset-pagination';
+import { loadListPage, type ListParam } from '@/lib/list-page';
 import { accessibleClientsWhereFor, isStaffAdmin } from '@/server/auth/rbac';
 import { clientAccessFilter } from '@/server/auth/client-access-filter';
 import { POA_STATUS_LABELS } from '@/lib/domain-labels';
 import { fmtDateShort } from '@/lib/fmt';
 import { isUuid } from '@/lib/uuid';
 
+const PAGE_SIZE = 50;
+
 export default async function PoaListPage({
   searchParams,
 }: {
-  searchParams: Promise<{ clientId?: string }>;
+  searchParams: Promise<{ clientId?: string; page?: ListParam }>;
 }) {
   const session = await requireStaffPage();
   await requireModulePage('staff', 'poa');
@@ -39,16 +43,20 @@ export default async function PoaListPage({
         : null;
       if (clientId && !filteredClient) return null;
 
-      const poas = await tx.powerOfAttorney.findMany({
-        where: clientId ? { clientId } : clientAccessFilter(clientAccess),
-        orderBy: [{ status: 'asc' }, { createdAt: 'desc' }],
-        include: { client: { select: { id: true, name: true } } },
-        // Die globale Übersicht bleibt gecappt; im Mandantenkontext werden
-        // dagegen wirklich alle zum Mandat gehörenden Vollmachten gezeigt.
-        take: clientId ? undefined : 200,
+      const where = clientId ? { clientId } : clientAccessFilter(clientAccess);
+      const poas = await loadListPage(query.page, PAGE_SIZE, {
+        count: () => tx.powerOfAttorney.count({ where }),
+        load: (range) =>
+          tx.powerOfAttorney.findMany({
+            ...range,
+            where,
+            orderBy: [{ status: 'asc' }, { createdAt: 'desc' }, { id: 'asc' }],
+            include: { client: { select: { id: true, name: true } } },
+          }),
       });
       return { poas, filteredClient };
     },
+    { isolationLevel: 'RepeatableRead' },
   );
   if (!result) notFound();
   const { poas, filteredClient } = result;
@@ -89,7 +97,7 @@ export default async function PoaListPage({
       </div>
 
       <div className="card overflow-hidden">
-        {poas.length === 0 ? (
+        {poas.totalCount === 0 ? (
           <div className="px-6 py-16 text-center">
             <ScrollText className="h-12 w-12 text-disabled mx-auto mb-3" />
             <p className="text-sm text-disabled">Noch keine Vollmachten.</p>
@@ -106,7 +114,7 @@ export default async function PoaListPage({
               </tr>
             </thead>
             <tbody className="divide-y divide-border-subtle">
-              {poas.map((p) => (
+              {poas.rows.map((p) => (
                 <tr key={p.id} className="hover:bg-gray-50">
                   <td className="px-6 py-4 font-medium text-primary">
                     <Link href={`/staff/poa/${p.id}`} className="hover:underline">
@@ -144,6 +152,7 @@ export default async function PoaListPage({
             </tbody>
           </table>
         )}
+        <ListPageNav list={poas} basePath="/staff/poa" query={{ clientId }} />
       </div>
     </div>
   );

@@ -7,42 +7,72 @@ import { fmtDateTimeMedium, fmtEUR } from '@/lib/fmt';
 import { requireClientPageAccess } from '@/server/auth/client-page-access';
 import { assertClientAccessTx, hasStaffPermission } from '@/server/auth/rbac';
 import { requireModulePage } from '@/server/settings/module-page';
+import { staffNamesTx } from '@/server/staff/names';
+import { ListPageNav } from '@/components/offset-pagination';
+import { firstListParam, loadListPage, type ListParam } from '@/lib/list-page';
+import { isUuid } from '@/lib/uuid';
 import { FeeCalculatorForm, FeeDraftForm } from '../../../stbvv/calculator-form';
+
+const PAGE_SIZE = 25;
+
 export default async function ClientStbvvPage({
   params,
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ kopie?: string | string[] }>;
+  searchParams: Promise<{ kopie?: ListParam; page?: ListParam }>;
 }) {
   const { id } = await params,
     session = await requireClientPageAccess(id);
-  const { kopie } = await searchParams;
+  const query = await searchParams;
+  const copyId = firstListParam(query.kopie);
   const ctx: TenantContext = {
     tenantId: session.user.tenantId,
     actorId: session.user.staffId,
     actorType: 'STAFF',
   };
   const modules = await requireModulePage('staff', 'feeCalculator');
-  const data = await withTenantContext(ctx, async (tx) => {
-    await assertClientAccessTx(tx, session, id);
-    return {
-      client: await tx.client.findUnique({ where: { id }, select: { id: true, name: true } }),
-      quotes: await tx.stbvvQuote.findMany({
-        where: { tenantId: ctx.tenantId, clientId: id },
-        orderBy: { createdAt: 'desc' },
-        take: 50,
-        include: {
-          invoiceExport: { include: { invoice: { select: { number: true, status: true } } } },
-        },
-      }),
-    };
-  });
+  const data = await withTenantContext(
+    ctx,
+    async (tx) => {
+      await assertClientAccessTx(tx, session, id);
+      const own = { tenantId: ctx.tenantId, clientId: id };
+      const quotes = await loadListPage(query.page, PAGE_SIZE, {
+        count: () => tx.stbvvQuote.count({ where: own }),
+        load: (range) =>
+          tx.stbvvQuote.findMany({
+            ...range,
+            where: own,
+            orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+            include: {
+              invoiceExport: { include: { invoice: { select: { number: true, status: true } } } },
+            },
+          }),
+      });
+      return {
+        client: await tx.client.findUnique({ where: { id }, select: { id: true, name: true } }),
+        quotes,
+        // Gesondert geladen: Die Vorlage kann auf einer anderen Seite stehen.
+        copied:
+          copyId && isUuid(copyId)
+            ? await tx.stbvvQuote.findFirst({
+                where: { ...own, id: copyId },
+                select: { id: true, title: true, inputs: true },
+              })
+            : null,
+        staffNames: await staffNamesTx(
+          tx,
+          quotes.rows.map((q) => q.createdBy),
+        ),
+      };
+    },
+    { isolationLevel: 'RepeatableRead' },
+  );
   if (!data.client) notFound();
   const canSave = hasStaffPermission(session, 'INVOICE_MANAGE');
   // STBVV-CALCULATION-001: Eine Kalkulation wird einmal übernommen. Nach einem Storno
   // führt der Weg zur Neuausstellung über eine Kopie ihrer Eingaben.
-  const template = canSave ? data.quotes.find((q) => q.id === kopie) : undefined;
+  const template = canSave ? data.copied : null;
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-6xl space-y-6">
       <Link className="back-link" href={`/staff/clients/${id}`}>
@@ -68,14 +98,16 @@ export default async function ClientStbvvPage({
           fixedClient={data.client}
           canSave={canSave}
           template={
-            template && {
-              title: template.title,
-              input: template.inputs as unknown as FeeCalculationInput,
-            }
+            template
+              ? {
+                  title: template.title,
+                  input: template.inputs as unknown as FeeCalculationInput,
+                }
+              : undefined
           }
         />
       </details>
-      {data.quotes.map((q) => {
+      {data.quotes.rows.map((q) => {
         const r = q.result as unknown as FeeCalculation;
         return (
           <article key={q.id} className="card p-5 space-y-3">
@@ -83,7 +115,8 @@ export default async function ClientStbvvPage({
               {q.title} · {fmtEUR(r.grossCents / 100)}
             </h2>
             <p className="text-sm">
-              {fmtDateTimeMedium(q.createdAt)} · {q.lawVersion} · Bearbeiter {q.createdBy}
+              {fmtDateTimeMedium(q.createdAt)} · {q.lawVersion} · Bearbeitung:{' '}
+              {data.staffNames.get(q.createdBy) ?? 'unbekannte Person'}
             </p>
             <details>
               <summary>Vollständiger Berechnungsnachweis</summary>
@@ -114,12 +147,14 @@ export default async function ClientStbvvPage({
               <FeeDraftForm clientId={id} quoteId={q.id} />
             ) : (
               <p className="text-sm">
-                Rechnungsübernahme benötigt IN_APP und das Einzelrecht INVOICE_MANAGE.
+                Die Übernahme in eine Rechnung erfordert den Rechnungsmodus „In-App“ und das
+                Einzelrecht „Re. anlegen“.
               </p>
             )}
           </article>
         );
       })}
+      <ListPageNav card list={data.quotes} basePath={`/staff/clients/${id}/stbvv`} />
     </div>
   );
 }

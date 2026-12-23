@@ -77,6 +77,29 @@ it('verlangt die Arbeitgeberbestätigung je gespeichertem Stand neu', async () =
   expect(field(/^Ich bestätige die Beschäftigungs/).checked).toBe(false);
 });
 
+// Die Kanzlei bearbeitet denselben Entwurf. Der Stand darf bei offenen Eingaben nur
+// steigen, wenn sich die Arbeitgeberangaben selbst nicht geändert haben.
+it('hebt den Stand bei offenen Eingaben nur ohne fremde Änderung derselben Angaben', async () => {
+  h.save.mockReset().mockResolvedValue({ ok: false, error: 'Zwischenzeitlich geändert.' });
+  h.rows = [row('a', 1, { jobTitle: 'Empfang' })];
+  const view = render(await page());
+  const job = () => screen.getByLabelText<HTMLInputElement>(/^Tätigkeit/);
+  const send = async () => {
+    await act(async () => void fireEvent.submit(job().form!));
+    const data = h.save.mock.calls.at(-1)![0] as FormData;
+    return [data.get('revision'), data.get('jobTitle')];
+  };
+  fireEvent.change(job(), { target: { value: 'Buchhaltung' } });
+  // Die arbeitnehmende Person hat gespeichert.
+  h.rows = [row('a', 2, { jobTitle: 'Empfang' })];
+  view.rerender(await page());
+  expect(await send()).toEqual(['2', 'Buchhaltung']);
+  // Die Kanzlei hat die Arbeitgeberangaben geändert.
+  h.rows = [row('a', 3, { jobTitle: 'Lohnbüro' })];
+  view.rerender(await page());
+  expect(await send()).toEqual(['2', 'Buchhaltung']);
+});
+
 it('bietet den Arbeitnehmerlink nur vor der ersten Speicherung der Person an', async () => {
   h.rows = [row('offen'), row('begonnen')];
   h.started = new Set(['begonnen']);

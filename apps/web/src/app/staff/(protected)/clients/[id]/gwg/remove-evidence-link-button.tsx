@@ -2,10 +2,11 @@
 
 import { useRouter } from 'next/navigation';
 import { Loader2, X } from 'lucide-react';
-import { removeGwgEvidenceLinkAction } from './id-document-actions';
-import type { ActionResult } from './actions';
+import { removeGwgEvidenceLinkAction, type IdentitySetFilesResult } from './id-document-actions';
 import { confirmDialog } from '@/components/ui/modal';
-import { useActionForm } from '@/components/action-form';
+import { useGwgActionForm } from './conflict-notice';
+import { ShownIdentitySetsField, useGwgIdentitySubjects } from './identity-subjects-context';
+import { GwgCheckFields } from './shown-check';
 
 export function RemoveEvidenceLinkButton({
   checkId,
@@ -17,7 +18,8 @@ export function RemoveEvidenceLinkButton({
   gwgIdDocumentId: string;
 }) {
   const router = useRouter();
-  const { state, pending, formProps } = useActionForm<ActionResult & { reviewReset?: boolean }>(
+  const { identitySetsChanged } = useGwgIdentitySubjects();
+  const { state, pending, formProps } = useGwgActionForm<IdentitySetFilesResult>(
     removeGwgEvidenceLinkAction,
     {
       beforeSubmit: () =>
@@ -29,15 +31,20 @@ export function RemoveEvidenceLinkButton({
             danger: true,
           },
         ),
-      onSuccess: () => router.refresh(),
+      onResult: (result) => {
+        if (!result?.ok) return;
+        identitySetsChanged(result);
+        // Auch wenn „Abbrechen“ den Knopf inzwischen entfernt hat: Gelöst ist die Datei.
+        router.refresh();
+      },
     },
   );
 
   return (
     <form {...formProps} className="ml-auto">
-      <input type="hidden" name="checkId" value={checkId} />
-      <input type="hidden" name="clientId" value={clientId} />
+      <GwgCheckFields checkId={checkId} clientId={clientId} />
       <input type="hidden" name="gwgIdDocumentId" value={gwgIdDocumentId} />
+      <ShownIdentitySetsField />
       <button
         type="submit"
         disabled={pending}

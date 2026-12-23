@@ -22,7 +22,8 @@ const h = vi.hoisted(() => ({
 vi.mock('@taxtronik/db', () => ({
   withTenantContext: async () => ({
     client: { id: 'client-1', name: 'Anna Muster' },
-    history: h.history,
+    current: h.history[0] ?? null,
+    history: { rows: h.history, page: 1, pageSize: 25, totalCount: h.history.length },
     contacts: [],
     notice: { version: 4, body: 'Datenschutzhinweise', complete: true },
     consentOptions: defaultConsentOptionsCatalog().options.map((option) => ({
@@ -45,7 +46,11 @@ vi.mock('../actions', () => ({
 
 import ClientPrivacyPage from '../page';
 
-const page = () => ClientPrivacyPage({ params: Promise.resolve({ id: 'client-1' }) });
+const page = () =>
+  ClientPrivacyPage({
+    params: Promise.resolve({ id: 'client-1' }),
+    searchParams: Promise.resolve({}),
+  });
 const phone = () => screen.getByRole<HTMLInputElement>('checkbox', { name: /^Telefon(?!ische)/ });
 const nameField = () =>
   screen.getByLabelText<HTMLInputElement>('Unterschrift / Name der erklärenden Person *');

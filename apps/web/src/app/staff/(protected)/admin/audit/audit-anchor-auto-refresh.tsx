@@ -2,6 +2,8 @@
 
 import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
+import { createReachableRefresh } from '@/lib/reachable-refresh';
+import { isUserTyping } from '@/lib/user-typing';
 
 const REFRESH_WINDOW_MS = 60_000;
 
@@ -11,14 +13,17 @@ export function AuditAnchorAutoRefresh({ active }: { active: boolean }) {
   useEffect(() => {
     if (!active) return;
     const startedAt = Date.now();
+    const reachable = createReachableRefresh(() => router.refresh());
     const timer = setInterval(() => {
-      if (Date.now() - startedAt >= REFRESH_WINDOW_MS) {
-        clearInterval(timer);
-        return;
-      }
-      if (document.visibilityState === 'visible') router.refresh();
+      // Wer tippt oder den Tab verborgen hat, sieht den neuen Stand danach.
+      if (document.visibilityState !== 'visible' || isUserTyping()) return;
+      reachable.tick();
+      if (Date.now() - startedAt >= REFRESH_WINDOW_MS) clearInterval(timer);
     }, 2_000);
-    return () => clearInterval(timer);
+    return () => {
+      clearInterval(timer);
+      reachable.stop();
+    };
   }, [active, router]);
   return null;
 }

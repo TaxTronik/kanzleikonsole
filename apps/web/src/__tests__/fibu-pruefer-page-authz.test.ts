@@ -179,6 +179,12 @@ describe('F6: Staff-Oberfläche bleibt Prüferkonten verschlossen', () => {
         /fibuAuditorAuth|readStaffSurfaceSession|staffSessionFactory\.read\(/,
       );
       if (name === 'force-logout/route.ts') continue; // Abmelden: nur das eigene Cookie.
+      if (name === 'live/route.ts') {
+        // Erreichbarkeit: Die Antwort nennt nur, dass der Prozess läuft.
+        const code = source.replace(/^\s*\/\/.*$/gm, '').trim();
+        expect(code).toBe("export { GET } from '@/app/api/live/route';");
+        continue;
+      }
       const geprueft =
         /await staffAuth\(\)/.test(source) ||
         Object.keys(EINSTIEGE).some((einstieg) => new RegExp(`await ${einstieg}\\(`).test(source));

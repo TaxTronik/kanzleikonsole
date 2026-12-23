@@ -12,6 +12,7 @@ import {
   sourceDocRevision,
 } from '@/server/risk';
 import type { SubsumtionRights } from '@/server/risk/rights';
+import type { ListParam } from '@/lib/list-page';
 import { loadClientWorkflows } from '@/server/workflows/queries';
 import { SubsumtionWorkspace } from '../subsumtion-workspace';
 import { EditableAnalysisTitle } from '../editable-title';
@@ -88,10 +89,13 @@ function analysisView(
 
 export default async function AnalysisPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string; analysisId: string }>;
+  searchParams: Promise<{ archiv?: ListParam; page?: ListParam }>;
 }) {
   const { id, analysisId } = await params;
+  const { archiv, page: archivePage } = await searchParams;
   const { ctx, staffId, staffOptions, engineConfigured, floatingToolbarDefault, canWrite, rights } =
     await guardSubsumtionPage(id, analysisId);
 
@@ -125,7 +129,7 @@ export default async function AnalysisPage({
     loadResearchResults(ctx, analysisId),
     loadArchivedResearchResults(ctx, analysisId),
     loadResearchRequests(ctx, analysisId),
-    loadClientWorkflows(ctx, { clientId: id, analysisId }),
+    loadClientWorkflows(ctx, { clientId: id, analysisId, archivePage }),
     verdeckt ? [] : loadAnalysisDocuments(ctx, analysisId),
     withTenantContext(ctx, (tx) =>
       tx.client.findUnique({ where: { id }, select: { allowActive: true, name: true } }),
@@ -190,6 +194,11 @@ export default async function AnalysisPage({
       <WorkflowSection
         clientId={id}
         instances={wf.instances}
+        archive={wf.archive}
+        archiveNav={{
+          basePath: `/staff/clients/${id}/subsumtion/${analysisId}`,
+          query: { view: 'aufgaben', archiv },
+        }}
         staffList={wf.staffList}
         formTemplates={wf.formTemplates}
         requestTemplates={wf.requestTemplates}

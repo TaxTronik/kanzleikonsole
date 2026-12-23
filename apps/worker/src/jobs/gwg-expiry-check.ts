@@ -288,6 +288,8 @@ async function loadTenantCandidates(tenantId: string, now: Date) {
       where: {
         tenantId,
         status: 'VERIFIED',
+        // Vernichtete Prüfungen behalten ihren Status und sind unveränderlich.
+        destroyedAt: null,
         validUntil: { not: null, lte: stage1Cutoff },
       },
       include: {
@@ -384,7 +386,7 @@ async function expireCheck(
       select: { allowActive: true, mandateEndedAt: true, anonymizedAt: true },
     });
     const checkRes = await tx.gwgCheck.updateMany({
-      where: { id: check.id, status: 'VERIFIED' },
+      where: { id: check.id, status: 'VERIFIED', destroyedAt: null },
       data: { status: 'EXPIRED' },
     });
     // Ein anderer Vorgang hat den Status bereits fortgeschrieben.
@@ -407,7 +409,12 @@ async function expireCheck(
     // Handlungsbedarf. Der eben auf EXPIRED gesetzte Check ist hier bereits
     // ausgeschlossen (status = VERIFIED).
     const stillValid = await tx.gwgCheck.findFirst({
-      where: { clientId: check.clientId, status: 'VERIFIED', validUntil: { gt: now } },
+      where: {
+        clientId: check.clientId,
+        status: 'VERIFIED',
+        destroyedAt: null,
+        validUntil: { gt: now },
+      },
       select: { id: true },
     });
     if (stillValid) {

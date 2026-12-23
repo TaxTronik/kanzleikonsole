@@ -1,5 +1,6 @@
 import type { TxClient } from '@taxtronik/db';
 import { lockGwgCheckLifecycleTx } from '@/server/gwg/reverification';
+import { gwgInviteBlocker, type GwgInviteBlocker } from './invite-availability';
 import {
   gwgInviteClientBaselineHash,
   gwgInviteDraftRevisionHash,
@@ -15,7 +16,24 @@ export type GwgInviteBindingResult =
       boundCheckRevision: string | null;
       boundClientRevision: string | null;
     }
-  | { ok: false; error: string };
+  | { ok: false; error: string; errorCode: 'CONFLICT' };
+
+/** Die Seite bietet Einladungen nur an, wo sie möglich sind: Jede Abweisung ist ein alter Stand. */
+function outdated(error: string): GwgInviteBindingResult {
+  return { ok: false, error, errorCode: 'CONFLICT' };
+}
+
+const INVITE_NOT_SENT = 'Es wurde keine Einladung versendet; der aktuelle Stand wird nachgeladen.';
+
+const NO_DRAFT = `Es gibt keinen aktuellen bearbeitbaren GwG-Entwurf. ${INVITE_NOT_SENT} Bitte zuerst einen neuen Prüfzyklus starten.`;
+const BLOCKED: Record<GwgInviteBlocker, string> = {
+  MANDATE_ENDED: `Das Mandat ist beendet. Eine GwG-Einladung setzt ein laufendes Mandat voraus. ${INVITE_NOT_SENT}`,
+  DESTROYED: `Die letzte GwG-Prüfung wurde vernichtet. ${INVITE_NOT_SENT} Bitte zuerst eine neue Prüfung beginnen.`,
+  IN_REVIEW: `Die GwG-Prüfung wurde inzwischen zur Freigabe eingereicht. ${INVITE_NOT_SENT} Änderungen müssen sie zuerst wieder in den Entwurf zurücksetzen.`,
+  CLOSED: NO_DRAFT,
+  AMBIGUOUS_IDENTITY: `Für mindestens eine Person sind mehrere aktuelle Ausweise hinterlegt. ${INVITE_NOT_SENT} Bitte zuerst nicht zugeordnete Ausweise ihrer Person zuordnen und je Person einen Ausweis als aktuell festlegen.`,
+  TOO_MANY_IDENTITY_FILES: `Mindestens ein aktueller Ausweis hat mehr als zwei Dateien. ${INVITE_NOT_SENT} Bitte zuerst die Zuordnung der überzähligen Datei entfernen.`,
+};
 
 /**
  * Gemeinsamer Ausstellvertrag für direkte und Onboarding-Wizard-Einladungen.
@@ -32,20 +50,12 @@ export async function prepareGwgInviteBindingTx(
   },
 ): Promise<GwgInviteBindingResult> {
   await lockGwgCheckLifecycleTx(tx, input);
-  if (!(await hasRunningMandateTx(tx, input))) {
-    return {
-      ok: false,
-      error: 'Das Mandat ist beendet. Eine GwG-Einladung setzt ein laufendes Mandat voraus.',
-    };
-  }
+  if (!(await hasRunningMandateTx(tx, input))) return outdated(BLOCKED.MANDATE_ENDED);
   const latestCheck = await loadLatestGwgInviteDraftTx(tx, input);
 
   if (!latestCheck) {
     if (input.requestedCheckId) {
-      return {
-        ok: false,
-        error: 'Der vorbereitete GwG-Entwurf existiert nicht mehr. Bitte Seite neu laden.',
-      };
+      return outdated(`Der vorbereitete GwG-Entwurf existiert nicht mehr. ${INVITE_NOT_SENT}`);
     }
     const client = await loadGwgInviteClientBaselineTx(tx, input);
     return client
@@ -55,27 +65,16 @@ export async function prepareGwgInviteBindingTx(
           boundCheckRevision: null,
           boundClientRevision: gwgInviteClientBaselineHash(client),
         }
-      : { ok: false, error: 'Mandant nicht gefunden. Bitte Seite neu laden.' };
+      : outdated(`Mandant nicht gefunden. ${INVITE_NOT_SENT}`);
   }
 
   if (!input.requestedCheckId && !input.bindLatestDraft) {
-    return {
-      ok: false,
-      error:
-        'Eine ungebundene Einladung ist nur vor der ersten GwG-Prüfung zulässig. Bitte zuerst einen neuen Prüfzyklus starten.',
-    };
+    return outdated(`Für diesen Mandanten gibt es inzwischen eine GwG-Prüfung. ${INVITE_NOT_SENT}`);
   }
-  if (
-    (input.requestedCheckId && latestCheck.id !== input.requestedCheckId) ||
-    latestCheck.status !== 'DRAFT' ||
-    latestCheck.verifiedAt !== null ||
-    latestCheck.destroyedAt !== null
-  ) {
-    return {
-      ok: false,
-      error:
-        'Es gibt keinen aktuellen bearbeitbaren GwG-Entwurf. Bitte zuerst einen neuen Prüfzyklus starten.',
-    };
+  const blocker = gwgInviteBlocker(true, latestCheck.client, latestCheck);
+  if (blocker) return outdated(BLOCKED[blocker]);
+  if (input.requestedCheckId && latestCheck.id !== input.requestedCheckId) {
+    return outdated(NO_DRAFT);
   }
 
   return {

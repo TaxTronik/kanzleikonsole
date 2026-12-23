@@ -51,6 +51,17 @@ describe('createStbvvDraftAction – Fälligkeit', () => {
     m.createFeeInvoice.mockResolvedValue({ invoiceId: 'invoice-1', existing: false });
   });
 
+  it('nennt den erforderlichen Rechnungsmodus in Worten', async () => {
+    m.readModulesTx.mockResolvedValue({ invoiceMode: 'EXTERNAL' });
+    await expect(
+      createStbvvDraftAction(CLIENT, QUOTE, '2026-10-05', '2026-10-19'),
+    ).resolves.toEqual({
+      ok: false,
+      error: 'Die Übernahme ist nur im Rechnungsmodus „In-App“ verfügbar.',
+    });
+    expect(m.createFeeInvoice).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['vor dem Rechnungsdatum', '2026-10-05', '2026-10-04'],
     ['ohne gültiges Datum', '2026-10-05', '05.10.2026'],

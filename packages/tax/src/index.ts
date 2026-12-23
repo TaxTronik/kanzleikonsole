@@ -11,6 +11,8 @@
 export * from './stbvv/catalog';
 export * from './stbvv/calculator';
 export * from './screening/core';
+export { roundHalfUp } from './rounding';
+export { TAX_NOTICE_KIND_LABELS } from './notice-labels';
 
 export {
   generateDeadlines,

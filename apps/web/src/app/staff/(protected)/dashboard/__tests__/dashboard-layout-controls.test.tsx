@@ -178,6 +178,22 @@ describe('Dashboard: Speicherweg der Alternative', () => {
     expect(screen.getByRole('status').textContent).toBe('');
   });
 
+  it('rät nach einem Verbindungsabbruch, die Änderung erneut zu übernehmen', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    h.save.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    render(grid());
+    await openEditor();
+    applyHeight(4);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600);
+    });
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Layout konnte nicht gespeichert werden. Bitte die Änderung erneut übernehmen.',
+    );
+    expect(screen.getByRole('status').textContent).toBe('');
+    log.mockRestore();
+  });
+
   it('führt den Fokus nach dem Entfernen auf den Bearbeiten-Schalter zurück', async () => {
     render(grid());
     await openEditor();

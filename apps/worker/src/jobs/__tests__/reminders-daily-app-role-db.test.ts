@@ -51,7 +51,7 @@ vi.mock('@taxtronik/db', async (importOriginal) => {
 
 import { prisma, withSystemContext } from '@taxtronik/db';
 import { processors } from './mocks/bullmq';
-import { berlinTodayUtcMidnight } from '../../date-util';
+import { berlinTodayUtcMidnight, formatBerlinDate } from '../../date-util';
 import '../reminders-daily';
 
 const describeDb = enabled ? describe : describe.skip;
@@ -259,7 +259,7 @@ describeDb('S-01 reminders-daily via the app role', () => {
         }),
       ];
       expect(await run()).toMatchObject({ appeal: 2 });
-      const datum = (tage: number) => tag(tage).toISOString().slice(0, 10);
+      const datum = (tage: number) => formatBerlinDate(tag(tage));
       expect(await hinweise(ids)).toEqual([
         expect.objectContaining({
           resourceId: 0,
@@ -379,6 +379,19 @@ describeDb('S-01 reminders-daily via the app role', () => {
           'Einspruchsfrist in 7 Tagen',
           'Einspruchsfrist heute',
         ]);
+      });
+
+      it('erkennt eine Erinnerung mit der früheren Datumsschreibweise wieder', async () => {
+        const id = await mitFrist(150);
+        await laufAm(136);
+        expect(await titel(id)).toEqual(['Einspruchsfrist in 14 Tagen']);
+        const frist = tag(150).toISOString().slice(0, 10);
+        await owner.notification.updateMany({
+          where: { tenantId: a.tenant, resourceId: id },
+          data: { body: `ESt-Bescheid 2025 — Frist ${frist}` },
+        });
+        await laufAm(137);
+        expect(await titel(id)).toEqual(['Einspruchsfrist in 14 Tagen']);
       });
 
       it('erinnert nach mehreren verpassten Stufen nur an die jüngste', async () => {

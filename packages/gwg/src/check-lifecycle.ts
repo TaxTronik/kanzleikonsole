@@ -30,6 +30,8 @@ export class GwgCheckRuleError extends Error {
 export const GWG_CHECK_NOT_FOUND_MESSAGE = 'GwG-Check nicht gefunden.';
 export const GWG_CHECK_NOT_EDITABLE_MESSAGE =
   'Diese GwG-Prüfung ist bereits abgeschlossen (verifiziert/abgelehnt/abgelaufen) und darf nicht mehr geändert werden (§ 8 GwG). Für eine Aktualisierung bitte eine neue Prüfung anlegen.';
+export const GWG_CHECK_DESTROYED_MESSAGE =
+  'Diese Prüfaufzeichnung wurde vernichtet und lässt sich nicht mehr ändern oder entscheiden. Für neue Angaben bitte eine neue Prüfung beginnen.';
 export const GWG_CHECK_STATUS_CHANGED_MESSAGE =
   'Der Prüfstatus wurde parallel geändert. Ihre Eingabe wurde nicht gespeichert; bitte Seite neu laden.';
 
@@ -91,6 +93,14 @@ export function assertGwgEditable(status: string): asserts status is EditableGwg
 }
 
 /**
+ * GWG-RETENTION-DESTRUCTION-001: Eine vernichtete Prüfung behält ihren Status, auch `DRAFT`,
+ * ist aber unveränderlich. Sie ist weder offen noch gültig.
+ */
+export function assertGwgCheckNotDestroyed(check: { destroyedAt?: Date | null }): void {
+  if (check.destroyedAt) throw new GwgCheckRuleError('NOT_EDITABLE', GWG_CHECK_DESTROYED_MESSAGE);
+}
+
+/**
  * Status-CAS vor der ersten Fachänderung: setzt eine laufende Freigabe auf
  * DRAFT zurück (optional samt Risikobewertung) und scheitert, wenn sich der
  * Status seit dem Laden geändert hat.
@@ -109,6 +119,7 @@ export async function claimCheckMutation(
       id: input.checkId,
       clientId: input.clientId,
       status: input.expectedStatus,
+      destroyedAt: null,
     },
     data: {
       status: 'DRAFT',
@@ -135,7 +146,12 @@ export async function confirmUnchangedCheck(
   input: { checkId: string; clientId: string; expectedStatus: EditableGwgStatus },
 ): Promise<void> {
   const current = await tx.gwgCheck.findFirst({
-    where: { id: input.checkId, clientId: input.clientId, status: input.expectedStatus },
+    where: {
+      id: input.checkId,
+      clientId: input.clientId,
+      status: input.expectedStatus,
+      destroyedAt: null,
+    },
     select: { id: true },
   });
   if (!current) {
@@ -189,9 +205,10 @@ export async function withLockedEditableGwgCheckTx<S extends GwgCheckSelectWithS
   await lockGwgCheckLifecycleTx(tx, { tenantId: input.tenantId, clientId: input.clientId });
   const check = (await tx.gwgCheck.findFirst({
     where: { id: input.checkId, clientId: input.clientId },
-    select: input.select,
-  })) as LoadedGwgCheck<S> | null;
+    select: { ...input.select, destroyedAt: true },
+  })) as (LoadedGwgCheck<S> & { destroyedAt: Date | null }) | null;
   if (!check) throw new GwgCheckRuleError('NOT_FOUND', GWG_CHECK_NOT_FOUND_MESSAGE);
+  assertGwgCheckNotDestroyed(check);
   input.beforeEditable?.(check);
   assertGwgEditable(check.status);
   const scope = {

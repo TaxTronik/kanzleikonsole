@@ -1,27 +1,34 @@
 import { Stage } from '@/components/stage';
 import { fmtDateTimeShort } from '@/lib/fmt';
 import { effectiveGwgInviteStatus } from '@/lib/domain-labels';
+import {
+  gwgInviteBlocker,
+  isRunningMandate,
+  type GwgInviteBlocker,
+} from '@/server/gwg-onboarding/invite-availability';
 import { InviteSection } from './invite-section';
 import type { GwgPageModel } from './gwg-page-model';
 import type { GwgPageData } from './gwg-page-data';
 
-/** Warum gerade keine Einladung möglich ist; der Server prüft dieselben Bedingungen. */
-function inviteDisabledReason(
-  client: GwgPageModel['client'],
-  check: GwgPageModel['check'],
-): string | undefined {
-  if (client.mandateEndedAt) {
-    return 'Das Mandat ist beendet. Einladungen setzen ein laufendes Mandat voraus.';
-  }
-  if (!check || check.status === 'DRAFT') return undefined;
-  return check.status === 'IN_REVIEW'
-    ? 'Die Prüfung ist bereits eingereicht. Änderungen müssen sie zuerst wieder in den Entwurf zurücksetzen.'
-    : 'Starten Sie zuerst unten einen neuen Änderungs- oder Wiederholungszyklus; die Einladung wird anschließend exakt an dessen Entwurf gebunden.';
-}
+const NEW_CYCLE_FIRST =
+  'Starten Sie zuerst unten einen neuen Änderungs- oder Wiederholungszyklus; die Einladung wird anschließend exakt an dessen Entwurf gebunden.';
+/** Warum gerade keine Einladung möglich ist. */
+const DISABLED_REASONS: Record<GwgInviteBlocker, string> = {
+  MANDATE_ENDED: 'Das Mandat ist beendet. Einladungen setzen ein laufendes Mandat voraus.',
+  DESTROYED: NEW_CYCLE_FIRST,
+  IN_REVIEW:
+    'Die Prüfung ist bereits eingereicht. Änderungen müssen sie zuerst wieder in den Entwurf zurücksetzen.',
+  CLOSED: NEW_CYCLE_FIRST,
+  AMBIGUOUS_IDENTITY:
+    'Für mindestens eine Person sind mehrere aktuelle Ausweise hinterlegt. Ordnen Sie unten zuerst nicht zugeordnete Ausweise ihrer Person zu und legen Sie je Person einen Ausweis als aktuell fest.',
+  TOO_MANY_IDENTITY_FILES:
+    'Mindestens ein aktueller Ausweis hat mehr als zwei Dateien. Wählen Sie unten bei diesem Ausweis zuerst „Bearbeiten“ und entfernen Sie die Zuordnung der überzähligen Datei; sie bleibt in der Mandantenakte.',
+};
 
 export function GwgInvitation({ model, data }: { model: GwgPageModel; data: GwgPageData }) {
   const { client, check, gwgSteps, eingereicht, openInvites, latestInvite } = model;
-  const { contacts, invites, inviteMail } = data;
+  const { contacts, invites, latestInviteId, inviteMail } = data;
+  const blocker = gwgInviteBlocker(isRunningMandate(client), client, check);
   const now = new Date();
   const latestExpired =
     latestInvite &&
@@ -73,9 +80,10 @@ export function GwgInvitation({ model, data }: { model: GwgPageModel; data: GwgP
         <InviteSection
           clientId={client.id}
           clientName={client.name}
-          gwgCheckId={check?.status === 'DRAFT' ? check.id : undefined}
-          disabledReason={inviteDisabledReason(client, check)}
+          gwgCheckId={blocker ? undefined : check?.id}
+          disabledReason={blocker ? DISABLED_REASONS[blocker] : undefined}
           contacts={contacts}
+          latestInviteId={latestInviteId}
           invites={invites.map((i) => ({
             id: i.id,
             inviteName: i.inviteName,

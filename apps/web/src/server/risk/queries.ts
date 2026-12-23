@@ -11,7 +11,6 @@ export async function listAnalyses(ctx: TenantContext, clientId: string) {
     const analyses = await tx.riskAnalysis.findMany({
       where: { clientId },
       orderBy: { createdAt: 'desc' },
-      take: 100,
       select: {
         id: true,
         title: true,
@@ -39,7 +38,7 @@ const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingm
 /**
  * Aus dem Object-Store extrahierbare Mandanten-Dokumente (PDF/DOCX/Text). Es
  * zählt der Typ der neuesten Fassung, ohne eigene Angabe der des Dokuments
- * (documentVersionMime); so bleibt die Begrenzung auf 100 Treffer exakt.
+ * (documentVersionMime). Ohne Grenze: Die Auswahl hat keine Suche.
  */
 export async function listExtractableDocuments(ctx: TenantContext, clientId: string) {
   return withTenantContext(
@@ -61,7 +60,6 @@ export async function listExtractableDocuments(ctx: TenantContext, clientId: str
            AND d.deleted_at IS NULL
            AND (typ.mime IN ('application/pdf', ${DOCX_MIME}) OR starts_with(typ.mime, 'text/'))
          ORDER BY d.created_at DESC
-         LIMIT 100
       `,
   );
 }
@@ -75,7 +73,6 @@ export async function loadResearchResults(ctx: TenantContext, analysisId: string
         OR: [{ request: { analysisId } }, { marking: { analysisId } }],
       },
       orderBy: { receivedAt: 'desc' },
-      take: 100,
       select: {
         id: true,
         title: true,
@@ -102,7 +99,6 @@ export async function loadArchivedResearchResults(ctx: TenantContext, analysisId
         OR: [{ request: { analysisId } }, { marking: { analysisId } }],
       },
       orderBy: { archivedAt: 'desc' },
-      take: 100,
       select: {
         id: true,
         title: true,
@@ -127,7 +123,6 @@ export async function loadResearchRequests(ctx: TenantContext, analysisId: strin
     const requests = await tx.riskResearchRequest.findMany({
       where: { analysisId },
       orderBy: { createdAt: 'desc' },
-      take: 100,
       select: {
         id: true,
         markingId: true,

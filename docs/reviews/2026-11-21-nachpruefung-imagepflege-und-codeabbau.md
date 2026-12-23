@@ -99,3 +99,6 @@ Am 21. November 2026 lief der Job `service-images` nach dem Push von `bfcd659617
 ### Nachtrag zum Forgejo-Nachweis am 21. November
 
 - [x] **Freigaberegel auf dem Runner bestätigt.** Für Commit `032540630a68a5fb8a9046e6a9a5dcdb77f221fe` bestand der Produktionsimage-Job 5525. Das heruntergeladene ZIP bestand die Integritätsprüfung. Alle sieben Rohberichte stimmten mit dem Compose-Inventar, den Summen und dem Runner-Protokoll überein. CVE-2025-68121 blieb im PostgreSQL-Rohbericht sichtbar. Die Bewertung meldete den nachgewiesenen Binär-Hash und null sperrende Treffer. ClamAV 1.5.5 bestand die Engine-Prüfung. Die 47 HIGH-Paketbefunde mit Fix bleiben zur Nachverfolgung sichtbar, davon 26 in PostgreSQL, 20 in n8n und einer in ClamAV. Artefakt 7742 hat den SHA-256 `9908a2041c9b56da9db0afffe25acea341bb87fb1fbbb37ab7621c3f66a35a02`. [Forgejo-Job](https://git.hirschmann-koxha.de/TaxTronik/kanzleikonsole/actions/runs/1299/jobs/0/attempt/1) · [Scan-Artefakt](https://git.hirschmann-koxha.de/api/v1/repos/TaxTronik/kanzleikonsole/actions/artifacts/7742/zip)
+
+**Nachtrag vom 22. Dezember 2026:** Was von den offenen Punkten dieses Berichts inzwischen erledigt
+ist, steht im [Abgleich früherer Berichte](2026-12-21-vollpruefung-nachweise/fruehere-berichte.md).

@@ -27,6 +27,9 @@ sources:
     primary: true
 code_refs:
   - packages/db/prisma/migrations/20260831101000_gwg_person_links/migration.sql
+  - packages/db/prisma/migrations/20261222136000_gwg_client_kind_change/migration.sql
+  - packages/db/prisma/sql/functions/app.ensure_gwg_natural_person_anchor().sql
+  - packages/db/prisma/sql/triggers/client.client_natural_person_anchor.sql
   - apps/web/src/server/gwg/person-links.ts
   - apps/web/src/server/gwg/control-list-model.ts
   - apps/web/src/server/gwg/control-list.ts
@@ -114,7 +117,11 @@ Gruppen und verrät weder B noch die verborgenen Verbindungswege.
 Zwei Tenant-Tabellen speichern lokale Anker und kanonisch geordnete Paare mit
 RLS und zusätzlichen Scope-Triggern. Neue Rollen erhalten Anker automatisch;
 explizite Doppelrollen verwenden den Owner-Anker. Ergänzt die Kanzlei einem
-Vertreter die Owner-Rolle, wird sein bestehender Anker beibehalten. Kopie und
+Vertreter die Owner-Rolle, wird sein bestehender Anker beibehalten. Eine natürliche
+Person als Mandant erhält ihren Anker mit der ersten Prüfung oder, wenn schon eine besteht, beim
+Wechsel ihrer Mandantenart. Bis zur Migration `20261222136000` fehlte er nach einem Wechsel im
+offenen Entwurf, und die Kontrollliste bot die Person nicht zur Verknüpfung an; die Migration
+ergänzt ihn. Kopie und
 gebundener Re-Onboarding-Submit bewahren Anker anhand bestehender Rollen-IDs.
 Die Gruppenbildung erfolgt erst nach dem Mandantenzugriffsfilter. Änderungen
 an Verbindungen ändern weder Fachsnapshot noch Freigabe.
@@ -136,5 +143,5 @@ aufzubewahrende lokale Fachsnapshots werden dadurch nicht verändert.
 
 Tests prüfen beide Zugriffsgrenzen, identische Namen ohne Verbindung, verborgene
 Zwischenknoten, Zyklen, getrennte Mandatsdaten und das Fortführen tatsächlicher
-Kopien. Datenbanktests prüfen lokale Scope-Grenzen, Doppelrollen und Trennung
-bei Anonymisierung. Sie belegen keine materielle Personenidentität.
+Kopien. Datenbanktests prüfen lokale Scope-Grenzen, Doppelrollen, den Anker nach einem
+Wechsel der Mandantenart und Trennung bei Anonymisierung. Sie belegen keine materielle Personenidentität.

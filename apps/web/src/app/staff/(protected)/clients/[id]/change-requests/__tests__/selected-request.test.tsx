@@ -4,7 +4,11 @@ import { beforeEach, expect, it, vi } from 'vitest';
 
 const clientId = '11111111-1111-4111-8111-111111111111';
 const requestId = '22222222-2222-4222-8222-222222222222';
-const { findMany, assertAccess } = vi.hoisted(() => ({ findMany: vi.fn(), assertAccess: vi.fn() }));
+const { findMany, count, assertAccess } = vi.hoisted(() => ({
+  findMany: vi.fn(),
+  count: vi.fn(),
+  assertAccess: vi.fn(),
+}));
 vi.mock('@/server/auth/client-page-access', () => ({
   requireClientPageAccess: async () => ({ user: { tenantId: 'tenant', staffId: 'staff' } }),
 }));
@@ -15,7 +19,7 @@ vi.mock('@taxtronik/db', () => ({
   withTenantContext: (_ctx: unknown, run: (tx: unknown) => unknown) =>
     run({
       client: { findUnique: async () => ({ id: clientId, name: 'Beispiel GmbH' }) },
-      clientMasterChangeRequest: { findMany },
+      clientMasterChangeRequest: { findMany, count },
     }),
 }));
 import ClientChangeRequestsPage from '../page';
@@ -26,10 +30,15 @@ function detail() {
     searchParams: Promise.resolve({ request: requestId }),
   });
 }
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.resetAllMocks();
+  findMany.mockResolvedValue([]);
+  count.mockResolvedValue(0);
+});
 
 it('bindet den Direktlink an den aktuellen Mandantenzugriff und beide Objektkennungen', async () => {
-  findMany.mockResolvedValue([
+  count.mockResolvedValueOnce(1);
+  findMany.mockResolvedValueOnce([
     {
       id: requestId,
       status: 'PENDING',
@@ -40,13 +49,12 @@ it('bindet den Direktlink an den aktuellen Mandantenzugriff und beide Objektkenn
   ]);
   const html = renderToStaticMarkup(await detail());
   expect(assertAccess).toHaveBeenCalledWith(expect.anything(), expect.anything(), clientId);
-  expect(findMany).toHaveBeenCalledWith(
-    expect.objectContaining({ where: { clientId, id: requestId } }),
-  );
+  for (const query of [findMany, count])
+    for (const [{ where }] of query.mock.calls)
+      expect(where).toMatchObject({ clientId, id: requestId });
   expect(html).toContain('Prüfstraße 32');
 });
 
 it('liefert für einen hier fehlenden Einzelantrag eine 404-Antwort', async () => {
-  findMany.mockResolvedValue([]);
   await expect(detail()).rejects.toThrow('404');
 });

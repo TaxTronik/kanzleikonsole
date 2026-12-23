@@ -28,7 +28,10 @@ vi.mock('next/navigation', () => ({
 }));
 vi.mock('@taxtronik/db', () => ({ withTenantContext: mocks.withTenantContext }));
 vi.mock('@taxtronik/db/tenant-settings', () => ({ readTenantSettingValue: mocks.readSetting }));
-vi.mock('@taxtronik/config', () => ({ env: { NEXTAUTH_URL: 'https://audit.example.test' } }));
+vi.mock('@taxtronik/config', () => ({
+  env: { NEXTAUTH_URL: 'https://kanzlei.example.test' },
+  portalBaseUrl: 'https://portal.example.test',
+}));
 vi.mock('@/server/audit-access/token', () => ({
   signAuditToken: mocks.signAuditToken,
   AUDIT_TOKEN_TTL_DAYS: 7,
@@ -101,6 +104,13 @@ beforeEach(() => {
       $queryRaw: mocks.queryRaw,
     }),
   );
+});
+
+// Prüfende arbeiten außerhalb der Kanzlei; deren Domain ist oft nur intern erreichbar.
+it('nennt im Prüfer-Link die Portaladresse', async () => {
+  const html = await renderPage();
+  expect(html).toContain('https://portal.example.test/audit-verify/test-read-only-token');
+  expect(html).not.toContain('kanzlei.example.test');
 });
 
 describe('AUDIT-HASH-CHAIN-001 / ACCESS-TENANT-RLS-001: audit page isolation', () => {

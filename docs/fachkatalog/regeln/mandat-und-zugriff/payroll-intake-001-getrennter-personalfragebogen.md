@@ -119,6 +119,10 @@ Ein ausgewählter Arbeitgeberkontakt bestätigt Arbeitsbeginn und Vergütung. Ei
 
 ## Umsetzung in TaxTronik
 
+Der Arbeitnehmerlink beginnt immer mit der Adresse des Mandantenportals, auch wenn die
+Kanzlei ihn ausstellt. Ihre eigene Domain kann auf das Kanzleinetz begrenzt sein. Bis zur
+Behebung vom 23.12.2026 zeigten Links der Kanzlei dorthin.
+
 Die Sperre für Ersatzlinks liegt in der Datenbank
 (`payroll_employee_invite_guard`) und zusätzlich in der Fachfunktion; das Portal
 nennt statt des Knopfs die Lohnbearbeitung. Jede Ausstellung schreibt
@@ -130,6 +134,11 @@ Formulare gehören zum geöffneten Vorgang: Beim Wechsel der Person verfallen
 Entwürfe, Bestätigungen, Nachweistexte und angezeigte Links. Die Bestätigung
 „Mit dem Zielbestand abgeglichen“ gilt nur für den damit gespeicherten Stand.
 Der Gastzugang nimmt nur Formulare des Vorgangs an, zu dem die Sitzung gehört.
+
+Fragebogen, DATEV-Nummern und Nachweis zur Sofortmeldung senden die Revision mit,
+aus der ihre Eingaben stammen. Hat inzwischen jemand anderes dieselben Angaben
+geändert, weist der Server das Speichern ab, auch wenn die Seite zwischendurch neu
+geladen wurde. Andere Änderungen am Vorgang halten eine offene Eingabe nicht auf.
 
 Vorgänge beendeter oder gesperrter Mandate bleiben in der Kanzleiliste. Ihr
 Detail zeigt neben der Liste den Hinweis „Mandat nicht aktiv.“. Die Listen
@@ -186,4 +195,4 @@ zum 20. November 2026. Ab Berliner Mitternacht werden der jeweils neue Tag
 akzeptiert und der Folgetag als zukünftig abgewiesen. Am Abend des 1. Juli
 ist der 2. Juli bis zum Tageswechsel noch eine zukünftige Eingabe.
 
-Die referenzierten Tests prüfen Plausibilitätsgrenzen, Revisionsbindung, Arbeitgebertrennung, Gastisolation, einmalige Einlösung, Widerruf und das gesperrte DATEV-Gate. `payroll-part-guards.test.ts` und `payroll-flow-db.test.tsx` belegen als App-Rolle die Ersatzlinksperre, offene, abgeschlossene und verworfene Uploads, Anlagen ohne Objektversion auf allen drei Wegen, die Übersicht bei beendetem Mandat und das Blättern. Datenbanktests benötigen getrennte Owner-/App-Verbindungen einer isolierten Testdatenbank; ein übersprungener Test ist kein erfolgreicher Nachweis. Storage- und Bedienabnahme sowie fachliche Freigabe sind davon getrennt zu dokumentieren.
+Die referenzierten Tests prüfen Plausibilitätsgrenzen, Revisionsbindung, Arbeitgebertrennung, Gastisolation, einmalige Einlösung, Widerruf und das gesperrte DATEV-Gate. `payroll-part-guards.test.ts` und `payroll-flow-db.test.tsx` belegen als App-Rolle die Ersatzlinksperre, die Portaladresse im Link der Kanzlei, offene, abgeschlossene und verworfene Uploads, Anlagen ohne Objektversion auf allen drei Wegen, die Übersicht bei beendetem Mandat und das Blättern. Die Seitentests `page-switch.test.tsx` und `page-forms.test.tsx` belegen die mitgesendete Revision bei offenen Eingaben. Datenbanktests benötigen getrennte Owner-/App-Verbindungen einer isolierten Testdatenbank; ein übersprungener Test ist kein erfolgreicher Nachweis. Storage- und Bedienabnahme sowie fachliche Freigabe sind davon getrennt zu dokumentieren.

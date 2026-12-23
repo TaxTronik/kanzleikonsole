@@ -46,6 +46,7 @@ import { writeFile } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import type { Readable } from 'node:stream';
 import { GetObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { S3_BACKUP_TIMEOUTS } from '@taxtronik/storage/s3-timeouts';
 import { createWorker } from '../worker-factory';
 import { JOB_QUEUES } from '@taxtronik/config/job-queues';
 import { resolveNotificationsTx } from '@taxtronik/db/notification';
@@ -81,6 +82,7 @@ const s3 = new S3Client({
   region: env.S3_REGION,
   credentials: { accessKeyId: env.S3_ACCESS_KEY, secretAccessKey: env.S3_SECRET_KEY },
   forcePathStyle: true,
+  requestHandler: S3_BACKUP_TIMEOUTS,
 });
 
 // Der Restore-Drill muss dieselbe externe TSA-Policy wie der tägliche

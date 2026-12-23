@@ -4,7 +4,7 @@
 // absenden, abweisen. Danach zeigt das Formular dasselbe wie zuvor, und ein
 // zweiter Klick überträgt dieselben Werte. Ebenso ohne Antwort des Servers.
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import type { ReactElement } from 'react';
+import { useState, type ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({ call: vi.fn() }));
@@ -52,6 +52,7 @@ import { BindersBlock } from '../clients/[id]/binders/binders-block';
 import { KontoabfrageForm } from '../clients/[id]/elster/kontoabfrage-form';
 import { AddBeneficialOwnerRoleForm } from '../clients/[id]/gwg/add-beneficial-owner-role-form';
 import { GwgEditStateProvider } from '../clients/[id]/gwg/edit-state-context';
+import { GwgShownClientKind } from '../clients/[id]/gwg/shown-check';
 import { LegalEntityDetailsForm } from '../clients/[id]/gwg/legal-entity-details-form';
 import { HandoversBlock } from '../clients/[id]/handovers/handovers-block';
 import { QuickPhoneNote } from '../clients/[id]/quick-phone-note';
@@ -77,8 +78,29 @@ const STAFF = [
 ];
 const KATEGORIEN = [{ id: 'kategorie-1', name: 'Umsatzsteuer' }];
 const gwg = (formular: ReactElement) => (
-  <GwgEditStateProvider initialStatus="DRAFT">{formular}</GwgEditStateProvider>
+  <GwgShownClientKind kind="JURPERS">
+    <GwgEditStateProvider initialStatus="DRAFT">{formular}</GwgEditStateProvider>
+  </GwgShownClientKind>
 );
+/** Den Grund einer Abweisung führt der Rollenbereich für seine Formulare. */
+function Doppelrolle() {
+  const [grund, setGrund] = useState<string>();
+  const [anteil, setAnteil] = useState('');
+  return (
+    <AddBeneficialOwnerRoleForm
+      checkId="check-1"
+      clientId="client-1"
+      representativeId="person-1"
+      personName="Anna Muster"
+      share={anteil}
+      onShareChange={setAnteil}
+      onSaved={() => undefined}
+      error={grund}
+      onSend={() => setGrund(undefined)}
+      onResult={(result) => setGrund(result.error)}
+    />
+  );
+}
 
 const FAELLE: Array<{ name: string; formular: ReactElement; oeffnen?: string }> = [
   {
@@ -102,14 +124,7 @@ const FAELLE: Array<{ name: string; formular: ReactElement; oeffnen?: string }> 
   },
   {
     name: 'Rolle als wirtschaftlich Berechtigte',
-    formular: gwg(
-      <AddBeneficialOwnerRoleForm
-        checkId="check-1"
-        clientId="client-1"
-        representativeId="person-1"
-        personName="Anna Muster"
-      />,
-    ),
+    formular: gwg(<Doppelrolle />),
   },
   {
     name: 'Rechtsträger ohne Registereintrag',

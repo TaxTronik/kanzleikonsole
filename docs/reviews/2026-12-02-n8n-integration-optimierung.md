@@ -111,3 +111,6 @@ externem Task-Runner in isolierten Compose-Projekten.
 - [ ] **Veraltete Vorlagen** werden nur angezeigt, nicht aktualisiert. Ein Update ersetzt
       kanzleieigene Änderungen nicht automatisch; der Weg steht in der Anwenderdoku.
 - [ ] **Forgejo-Lauf** mit Unit-, E2E- und Security-Jobs steht aus; nichts ist committet.
+
+**Nachtrag vom 22. Dezember 2026:** Was von den offenen Punkten dieses Berichts inzwischen erledigt
+ist, steht im [Abgleich früherer Berichte](2026-12-21-vollpruefung-nachweise/fruehere-berichte.md).

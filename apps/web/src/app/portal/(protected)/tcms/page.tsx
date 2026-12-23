@@ -32,6 +32,12 @@ export const metadata = { title: 'Tax-CMS' };
 
 type Aufgabe = PortalUebersichtAntwort['aufgaben'][number];
 
+/**
+ * Neueste Meldungen auf der Übersicht, weitere unter „Ereignis melden“. Der Dienst
+ * liefert nicht alle und keine Gesamtzahl, deshalb nennt die Seite auch keine.
+ */
+const LETZTE_MELDUNGEN = 6;
+
 async function PortalTcmsPage() {
   const seite = await tcmsPortalSeite();
   if (!seite.ok) {
@@ -180,7 +186,7 @@ async function PortalTcmsPage() {
         </div>
         {u.meldungen.length ? (
           <ul>
-            {u.meldungen.slice(0, 6).map((m) => {
+            {u.meldungen.slice(0, LETZTE_MELDUNGEN).map((m) => {
               const typ = ereignistyp(m.typ);
               return (
                 <li
@@ -208,6 +214,14 @@ async function PortalTcmsPage() {
         ) : (
           <TcmsLeer icon={Inbox} text="Noch keine Meldungen über das Portal." />
         )}
+        {u.meldungen.length > LETZTE_MELDUNGEN ? (
+          <div className="card-footer">
+            <span>Die {LETZTE_MELDUNGEN} neuesten</span>
+            <Link href="/portal/tcms/ereignis" className="text-brand-700 hover:underline">
+              Weitere Meldungen
+            </Link>
+          </div>
+        ) : null}
       </section>
 
       <p className="alert-info-sm mt-4">

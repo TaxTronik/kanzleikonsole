@@ -9,7 +9,6 @@ const mocks = vi.hoisted(() => ({
   record: vi.fn(),
 }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: mocks.record } }));
-vi.mock('@/server/auth/rbac', () => ({ ActionError: class ActionError extends Error {} }));
 vi.mock('@/server/gwg/reverification', () => ({
   lockGwgCheckLifecycleTx: mocks.lock,
   startFreshGwgReviewTx: mocks.fresh,
@@ -17,6 +16,8 @@ vi.mock('@/server/gwg/reverification', () => ({
   GWG_SNAPSHOT_COPY_INCLUDE: { beneficialOwners: true },
 }));
 vi.mock('../invite-lifecycle', () => ({ cancelOpenGwgInvitesTx: mocks.cancel }));
+import { anwendungAbgewiesen } from '@taxtronik/db/testing/db-fehler';
+import { toActionError } from '@/server/actions/to-action-error';
 import { startManualGwgCaptureTx } from '../manual-capture';
 
 const input = { tenantId: 'tenant', clientId: 'client', staffId: 'staff' };
@@ -110,6 +111,27 @@ describe('GWG-SELF-ONBOARDING-001 / GWG-ACTIVATION-GATE-001: staff capture alter
       );
     },
   );
+  it('löst eine inzwischen freigegebene Prüfung nicht ab', async () => {
+    const tx = transaction('VERIFIED');
+    tx.gwgCheck.findFirst.mockResolvedValue({
+      id: 'existing',
+      status: 'VERIFIED',
+      destroyedAt: null,
+      verifiedAt: new Date('2026-12-01T09:00:00Z'),
+      verifiedBy: 'berufstraeger',
+      reviewSubmittedAt: new Date('2026-12-01T08:00:00Z'),
+      reviewSubmittedBy: 'staff',
+      validUntil: null,
+    });
+    const fehler = await anwendungAbgewiesen(
+      startManualGwgCaptureTx(tx as unknown as TxClient, input),
+      /inzwischen freigegeben\. Es wurde keine neue Prüfung begonnen/,
+    );
+    expect(toActionError(fehler)).toMatchObject({ errorCode: 'CONFLICT' });
+    expect(mocks.fresh).not.toHaveBeenCalled();
+    expect(mocks.cancel).not.toHaveBeenCalled();
+    expect(mocks.record).not.toHaveBeenCalled();
+  });
   it('does not mutate if the client is absent in the tenant scope', async () => {
     const tx = transaction(null);
     tx.client.findFirst.mockResolvedValueOnce(null);

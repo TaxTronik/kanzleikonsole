@@ -13,7 +13,8 @@
 //   4. Antwort mit Größenlimit, nur JSON, Umschlag + zod-Schema (antwort.ts).
 // Wiederholt wird nur GET bei Transportfehler oder 503, mit neuer Bestätigung
 // je Versuch (der Dienst weist ein wiederverwendetes jti ab); POST/PUT/PATCH/
-// DELETE nie. Ein Circuit-Breaker (@taxtronik/http-utils) zählt nur Ausfälle.
+// DELETE nie. Ein Schutzschalter (@taxtronik/http-utils) pausiert Aufrufe eines
+// Mandanten, auf die der Dienst nicht antwortet, und bei einem Ausfall alle.
 //
 // Verbindungsverhalten bei 401: Der Dienst antwortet bei jedem
 // Authentifizierungsfehler mit `Connection: close`, bei ungültigem Token auch,
@@ -36,11 +37,10 @@
 import { randomBytes, KeyObject } from 'node:crypto';
 import type { TcmsConfig } from '@taxtronik/config/env-schema';
 import {
-  CircuitBreaker,
-  CircuitOpenError,
-  executeResilient,
-  type RetryOptions,
-} from '@taxtronik/http-utils/resilience';
+  MandantenSchutzschalter,
+  type MandantenSchutzschalterOptionen,
+} from '@taxtronik/http-utils/mandanten-schutzschalter';
+import { CircuitOpenError, withRetry, type RetryOptions } from '@taxtronik/http-utils/resilience';
 import {
   AKTEUR_ARTEN,
   AKTEUR_AUDIENCE,
@@ -107,7 +107,7 @@ export interface TcmsClientOptionen {
   fetchImpl?: FetchImpl;
   /** Zeitquelle für iat/exp (Tests). */
   uhr?: () => Date;
-  breaker?: CircuitBreaker;
+  schutzschalter?: MandantenSchutzschalter;
   /** Wiederholung nur für GET bei Transportfehler/503. */
   wiederholung?: RetryOptions;
   /** Standard-Zeitlimit je Versuch. */
@@ -135,11 +135,6 @@ const MAX_ZEITLIMIT_MS = 120_000;
 const STANDARD_LEBENSDAUER_S = 30;
 const MAX_LEBENSDAUER_S = 60;
 const STANDARD_WIEDERHOLUNG: RetryOptions = { retries: 2, baseDelayMs: 200 };
-const BREAKER_STANDARD = {
-  failureThreshold: 5,
-  resetTimeoutMs: 30_000,
-  openMessage: 'TCMS-Circuit ist offen — Dienst gilt als nicht erreichbar.',
-};
 const SYSTEM_CODE = /^[A-Z][A-Z0-9_]{1,39}$/;
 
 function ganzzahlIn(wert: number, min: number, max: number): boolean {
@@ -197,9 +192,32 @@ function wiederholbar(methode: TcmsMethode) {
     (error.grund === 'TRANSPORT' || (error.grund === 'STATUS' && error.status === 503));
 }
 
-/** Als Ausfall zählen Transport, Zeitlimit, 5xx und Vertragsbrüche; fachliche Antworten nicht. */
-function istAusfall(error: unknown): boolean {
-  return error instanceof TcmsNichtVerfuegbar || error instanceof TcmsProtokollFehler;
+/**
+ * Keine Antwort des Dienstes oder seine Absage nach dem Warten (502, 503, 504). Ein 500
+ * oder ein Vertragsbruch hält niemanden auf: Der Dienst hat geantwortet.
+ */
+function haeltAuf(error: unknown): boolean {
+  return error instanceof TcmsNichtVerfuegbar && error.grund !== 'INTERN';
+}
+
+/** Transport, Zeitlimit oder ein Proxy ohne Dienst dahinter (502, 504); 503 sagt er selbst. */
+function ohneAntwort(error: unknown): boolean {
+  return haeltAuf(error) && (error as TcmsNichtVerfuegbar).status !== 503;
+}
+
+/**
+ * Schutzschalter mit den Fehlerarten dieses Clients. Je Mandant und gemeinsam nach
+ * fünf Fehlern 30 Sekunden Pause; Tests übergeben eigene Werte.
+ */
+export function tcmsSchutzschalter(
+  opts: Pick<MandantenSchutzschalterOptionen, 'schwelle' | 'pauseMs' | 'jetzt'> = {},
+): MandantenSchutzschalter {
+  return new MandantenSchutzschalter({
+    haeltAuf,
+    ohneAntwort,
+    meldung: 'TCMS-Circuit ist offen — Dienst gilt als nicht erreichbar.',
+    ...opts,
+  });
 }
 
 interface Senden<S extends z.ZodType> {
@@ -220,7 +238,7 @@ export class TcmsClient {
   readonly #schluessel: KeyObject;
   readonly #fetch: FetchImpl;
   readonly #uhr: () => Date;
-  readonly #breaker: CircuitBreaker;
+  readonly #schutzschalter: MandantenSchutzschalter;
   readonly #wiederholung: RetryOptions;
   readonly #zeitlimitMs: number;
   readonly #lebensdauerS: number;
@@ -268,7 +286,7 @@ export class TcmsClient {
     this.#schluessel = schluessel;
     this.#fetch = opts.fetchImpl ?? ((url, init) => fetch(url, init));
     this.#uhr = opts.uhr ?? (() => new Date());
-    this.#breaker = opts.breaker ?? new CircuitBreaker(BREAKER_STANDARD);
+    this.#schutzschalter = opts.schutzschalter ?? tcmsSchutzschalter();
     this.#wiederholung = opts.wiederholung ?? STANDARD_WIEDERHOLUNG;
     this.#zeitlimitMs = zeitlimitMs;
     this.#lebensdauerS = lebensdauerS;
@@ -313,21 +331,23 @@ export class TcmsClient {
       maxBytes: this.#maxBytes(a.maxAntwortBytes),
     };
     try {
-      return await executeResilient(
-        this.#breaker,
-        this.#wiederholung,
-        // Nur GET bei Transportfehler/503; POST/PUT/PATCH/DELETE nie.
-        wiederholbar(methode),
-        // Je Versuch eine neue Bestätigung (neues jti, neues iat).
+      return await this.#schutzschalter.ausfuehren(
+        ziel.mandantId ?? a.akteur.cli?.id ?? a.akteur.tnt,
         () =>
-          this.#sende({
-            ...senden,
-            bestaetigung: signiereAkteur(this.#claims(a.akteur, methode, ziel.target, hash), {
-              kid: this.#kid,
-              privateKey: this.#schluessel,
-            }),
-          }),
-        istAusfall,
+          withRetry(
+            // Je Versuch eine neue Bestätigung (neues jti, neues iat).
+            () =>
+              this.#sende({
+                ...senden,
+                bestaetigung: signiereAkteur(this.#claims(a.akteur, methode, ziel.target, hash), {
+                  kid: this.#kid,
+                  privateKey: this.#schluessel,
+                }),
+              }),
+            this.#wiederholung,
+            // Nur GET bei Transportfehler/503; POST/PUT/PATCH/DELETE nie.
+            wiederholbar(methode),
+          ),
       );
     } catch (error) {
       if (error instanceof CircuitOpenError) throw new TcmsNichtVerfuegbar('BREAKER');
@@ -335,7 +355,7 @@ export class TcmsClient {
     }
   }
 
-  /** `GET /v1/health` mit Dienst-Token, ohne Akteur, ohne Wiederholung und ohne Breaker. */
+  /** `GET /v1/health` mit Dienst-Token, ohne Akteur, ohne Wiederholung und ohne Schutzschalter. */
   async health(opts: { zeitlimitMs?: number } = {}): Promise<TcmsErgebnis<TcmsHealth>> {
     return this.#sende({
       methode: 'GET',

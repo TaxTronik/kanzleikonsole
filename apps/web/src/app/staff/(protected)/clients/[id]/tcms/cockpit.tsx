@@ -33,12 +33,7 @@ import {
 import { AnzeigeBadge } from '@/components/tcms/badges';
 import { TcmsPflichthinweis } from '@/components/tcms/disclaimer';
 import { FeststellungBezeichnung, VERTRAULICH_HINWEIS } from '@/components/tcms/feststellung';
-import {
-  alsDatum,
-  isoDatumKurzText,
-  isoDatumText,
-  isoTageZwischen,
-} from '@/components/tcms/format';
+import { isoDatumKurzText, isoDatumText, isoTageZwischen } from '@/components/tcms/format';
 import { RisikoHeatmap } from '@/components/tcms/heatmap';
 import { KatalogIcon } from '@/components/tcms/icon';
 import { KartenKopf } from '@/components/tcms/karten-kopf';
@@ -68,31 +63,6 @@ const GRUNDELEMENT_ZIEL: Readonly<Record<string, string>> = {
   programm: '/kontrollen',
   ueberwachung: '/feststellungen',
 };
-
-const OFFEN_ANZEIGE = new Set(['FAELLIG', 'IN_DURCHFUEHRUNG', 'ZURUECKGEWIESEN', 'GEPLANT']);
-
-/**
- * Anzeige-Auswahl „Fällige Kontrollen“: überfällig oder zur Gegenzeichnung
- * immer, sonst offene Durchführungen der nächsten 14 Tage. Den Status jeder
- * Durchführung (`anzeige`) berechnet der Dienst; hier wird nur gefiltert und
- * sortiert.
- */
-export function faelligeDurchfuehrungen(ctx: KontextAntwort): Durchfuehrung[] {
-  const prio = (d: Durchfuehrung) =>
-    d.anzeige === 'UEBERFAELLIG' ? 0 : d.anzeige === 'ZUR_GEGENZEICHNUNG' ? 2 : 1;
-  return ctx.durchfuehrungen
-    .filter(
-      (d) =>
-        d.anzeige === 'UEBERFAELLIG' ||
-        d.anzeige === 'ZUR_GEGENZEICHNUNG' ||
-        (OFFEN_ANZEIGE.has(d.anzeige) && (isoTageZwischen(ctx.stand, d.faelligAm) ?? 99) <= 14),
-    )
-    .sort(
-      (a, b) =>
-        prio(a) - prio(b) ||
-        (alsDatum(a.faelligAm)?.getTime() ?? 0) - (alsDatum(b.faelligAm)?.getTime() ?? 0),
-    );
-}
 
 /** Mandant noch nicht im Tax-CMS angelegt (kontextLesen → 404). */
 export function NichtAngelegt({ seite }: { seite: TcmsMandantSeite }) {
@@ -455,6 +425,11 @@ function FaelligKarte({
   faellige: Durchfuehrung[];
   namen: TcmsNamen;
 }) {
+  // Wie in der Liste, zu der der Verweis führt; die Zählung in `zeitraum` gilt nur
+  // für Fälligkeiten im Wirksamkeitszeitraum.
+  const gegenzeichnung = k.ctx.durchfuehrungen.filter(
+    (d) => d.anzeige === 'ZUR_GEGENZEICHNUNG',
+  ).length;
   return (
     <section className="card xl:col-span-2" aria-labelledby="tcms-faellig">
       <KartenKopf id="tcms-faellig" titel="Fällige Kontrollen">
@@ -486,10 +461,22 @@ function FaelligKarte({
         </div>
       )}
       <div className="card-footer">
-        <span>
-          {k.ctx.zeitraum?.ohneGegenzeichnung ?? 0} Durchführungen warten auf Gegenzeichnung.
-        </span>
-        <span>{faellige.length > 8 ? `${faellige.length - 8} weitere` : ''}</span>
+        <Link
+          className="underline"
+          href={k.mitStand(`${k.basis}/durchfuehrungen?status=gegenzeichnung`)}
+        >
+          {gegenzeichnung === 1
+            ? '1 Durchführung wartet auf Gegenzeichnung.'
+            : `${gegenzeichnung} Durchführungen warten auf Gegenzeichnung.`}
+        </Link>
+        {faellige.length > 8 ? (
+          <Link
+            className="underline"
+            href={k.mitStand(`${k.basis}/durchfuehrungen?status=faellig`)}
+          >
+            {faellige.length - 8} weitere
+          </Link>
+        ) : null}
       </div>
     </section>
   );

@@ -62,7 +62,7 @@ import {
 } from './n8n-form-state';
 import type { BundledWorkflowSummary, N8nBrowserConfig, RouteDraft } from './n8n-form-types';
 import { useConfirmedAction } from './use-confirmed-action';
-import { callAction } from '@/lib/call-action';
+import { callAction, refreshAfterAnswer } from '@/lib/call-action';
 
 /** Gemeinsame Laufzeit aller Bereiche: eine Transition, ein Router. */
 export interface N8nFormRuntime {
@@ -175,7 +175,7 @@ export function useN8nWorkflowSetup(
       onImported(result);
       const list = await callAction(() => listWorkflowsAction());
       dispatch({ type: 'workflows-refreshed', result: list });
-      router.refresh();
+      refreshAfterAnswer(router, list);
     });
   }
 
@@ -246,7 +246,7 @@ export function useN8nRoutes(
       dispatch({ type: 'saved', result });
       syncConnectionActivation(dispatchConnection, result);
       // Auch nach einer Ablehnung: Die Liste zeigt dann den fremden, neueren Stand.
-      router.refresh();
+      refreshAfterAnswer(router, result);
     });
   }
 
@@ -263,7 +263,7 @@ export function useN8nRoutes(
       const result = await callAction(() => switchN8nEndpointAction(endpoint.id, change));
       dispatch({ type: 'toggled', endpointId: endpoint.id, result });
       syncConnectionActivation(dispatchConnection, result);
-      router.refresh();
+      refreshAfterAnswer(router, result);
     });
   }
 
@@ -273,7 +273,7 @@ export function useN8nRoutes(
     action: (endpointId: string) => deleteN8nEndpointAction(endpointId),
     onResult: (result) => {
       dispatch({ type: 'deleted', result });
-      router.refresh();
+      refreshAfterAnswer(router, result);
     },
   });
 
@@ -285,7 +285,7 @@ export function useN8nRoutes(
         testN8nEndpointAction(endpointId, useTestUrl, eventName),
       );
       dispatch({ type: 'tested', key, result });
-      router.refresh();
+      refreshAfterAnswer(router, result);
     });
   }
 
@@ -323,7 +323,7 @@ export function useN8nDeliveryOperations(
     onPending: (deliveryId) => dispatch({ type: 'retry-pending', deliveryId }),
     onResult: (result, deliveryId) => {
       dispatch({ type: 'retried', deliveryId, result });
-      router.refresh();
+      refreshAfterAnswer(router, result);
     },
   });
 
@@ -334,7 +334,7 @@ export function useN8nDeliveryOperations(
     onPending: () => dispatch({ type: 'acknowledge-pending' }),
     onResult: (result) => {
       dispatch({ type: 'acknowledged', result });
-      router.refresh();
+      refreshAfterAnswer(router, result);
     },
   });
 
@@ -357,7 +357,7 @@ export function useN8nDeliveryOperations(
     onPending: (eventId) => dispatch({ type: 'replay-pending', eventId }),
     onResult: (result, eventId) => {
       dispatch({ type: 'replayed', eventId, result });
-      router.refresh();
+      refreshAfterAnswer(router, result);
     },
   });
 
@@ -368,7 +368,7 @@ export function useN8nDeliveryOperations(
     onPending: (eventId) => dispatch({ type: 'skip-pending', eventId }),
     onResult: (result, eventId) => {
       dispatch({ type: 'replayed', eventId, result });
-      router.refresh();
+      refreshAfterAnswer(router, result);
     },
   });
 

@@ -47,8 +47,9 @@ function source(overrides: Partial<GwgSnapshotCopySource> = {}): GwgSnapshotCopy
   };
 }
 
-function makeTx() {
+function makeTx(kind: 'NATPERS' | 'JURPERS' | 'PERSGES' = 'JURPERS') {
   return {
+    client: { findUniqueOrThrow: vi.fn().mockResolvedValue({ kind }) },
     gwgCheck: { update: vi.fn().mockResolvedValue({ id: TARGET_CHECK_ID }) },
     gwgBeneficialOwner: { createMany: vi.fn().mockResolvedValue({ count: 1 }) },
     gwgRepresentative: { createMany: vi.fn().mockResolvedValue({ count: 1 }) },
@@ -76,6 +77,28 @@ describe('copyGwgSnapshotTx', () => {
     expect(representative.linkedBeneficialOwnerId).toBe(owner.id);
     expect(owner).not.toHaveProperty('verifiedAt');
   });
+
+  // Vollprüfung 2026-12-21 (Zusatz): Die Datenbank nimmt Vertretungen nur bei Rechtsträgern an.
+  it.each([
+    ['NATPERS', 0],
+    ['JURPERS', 1],
+    ['PERSGES', 1],
+  ] as const)(
+    'GWG-REPRESENTATIVE-AUTHORITY-001: %s erhält %i Vertretungen',
+    async (kind, count) => {
+      const tx = makeTx(kind);
+      const result = await copyGwgSnapshotTx(tx as unknown as TxClient, {
+        tenantId: TENANT_ID,
+        clientId: CLIENT_ID,
+        targetCheckId: TARGET_CHECK_ID,
+        source: source(),
+      });
+      expect(tx.gwgRepresentative.createMany).toHaveBeenCalledTimes(count);
+      expect(tx.gwgCheck.update.mock.calls[0]![0].data.representativeNames).toHaveLength(count);
+      expect(result.copiedOwnerCount).toBe(1);
+    },
+  );
+
   it('kopiert nur die Identifizierungsgrundlage mit neuen Owner- und Dokumentset-IDs', async () => {
     const tx = makeTx();
     const front = {

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { IdentityViewportSchema, distinctIdentityViews } from '@/lib/gwg/identity-viewport';
 import { validateIdentityDates } from '@/server/gwg/identity-date-validation';
+import { personNameSchema } from '@/server/gwg/person-name';
 import { IDENTITY_FIELD_LABELS, type IdentityField } from '@/lib/gwg/identity-ocr';
 import { GWG_ONBOARDING_PERSON_LIMITS as LIMITS } from '@/lib/text-limits';
 import { parseOwnershipShare } from './ownership-share';
@@ -24,7 +25,7 @@ export const IdentityAssistedFieldsSchema = z
  */
 export const GwgOnboardingOwnerSchema = z
   .object({
-    fullName: z.string().trim().min(1).max(LIMITS.fullName),
+    fullName: personNameSchema(LIMITS.fullName),
     birthDate: z.string().date(),
     birthPlace: z.string().trim().min(1, 'Geburtsort ist Pflicht.').max(LIMITS.birthPlace),
     nationality: z
@@ -90,7 +91,7 @@ export type GwgOnboardingOwnerInput = z.infer<typeof GwgOnboardingOwnerSchema>;
 /** Kanonische Felder fuer den gespeicherten Berechtigten-Snapshot. */
 export function toBeneficialOwnerSnapshot(owner: GwgOnboardingOwnerInput) {
   return {
-    fullName: owner.fullName.trim(),
+    fullName: owner.fullName,
     birthDate: new Date(`${owner.birthDate}T00:00:00.000Z`),
     birthPlace: owner.birthPlace.trim(),
     nationality: owner.nationality.trim(),

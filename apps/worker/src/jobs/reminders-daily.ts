@@ -43,11 +43,12 @@ import { withSystemContext } from '@taxtronik/db';
 import { Prisma } from '@taxtronik/db/prisma-client';
 import { filterStaffAccessClientsTx, NUR_PERSONAL } from '@taxtronik/db/staff-client-access';
 import type { TxClient } from '@taxtronik/db/tenant-context';
+import { TAX_NOTICE_KIND_LABELS } from '@taxtronik/tax';
 import { connection, type ChecksJob } from '../queues';
 import { log } from '../logger';
 import { prismaOwner } from '../prisma-owner';
 import { notify } from '../notify';
-import { berlinTodayUtcMidnight, wholeDaysBetween } from '../date-util';
+import { berlinTodayUtcMidnight, formatBerlinDate, wholeDaysBetween } from '../date-util';
 import { readWorkerTenantModules } from '../module-gate';
 import { TenantRun } from '../tenant-run';
 
@@ -158,7 +159,9 @@ function noticeDeadline(
 function noticeDeadlineMark(kind: NoticeDeadline['kind'], tag: Date) {
   return {
     title: kind === 'KLAGE' ? 'Klagefrist' : 'Einspruchsfrist',
-    body: `Frist ${tag.toISOString().slice(0, 10)}`,
+    body: `Frist ${formatBerlinDate(tag)}`,
+    // So schrieben Läufe vor der deutschen Datumsangabe das Fristende.
+    formerBody: `Frist ${tag.toISOString().slice(0, 10)}`,
   };
 }
 
@@ -215,7 +218,7 @@ async function noticesRemindedInStageTx(
       ?.some(
         (row) =>
           row.title.startsWith(`${mark.title} `) &&
-          row.body?.endsWith(mark.body) &&
+          [mark.body, mark.formerBody].some((text) => row.body?.endsWith(text)) &&
           noticeReminderStage(wholeDaysBetween(berlinTodayUtcMidnight(row.createdAt), tag)) ===
             stage,
       );
@@ -960,7 +963,7 @@ async function runTenantReminders(tenantId: string, now: Date, today: Date): Pro
       resourceType: 'tax_notice',
       resourceId: n.id,
       title: `${text.title}: ${n.client.name}`,
-      body: `${n.kind} ${n.period} — ${text.body}`,
+      body: `${TAX_NOTICE_KIND_LABELS[n.kind]} ${n.period} — ${text.body}`,
       href: `/staff/clients/${n.client.id}/notices`,
       clientId: n.client.id,
       recipientPolicy: 'TAX_NOTICE_DEADLINE',
@@ -983,7 +986,7 @@ async function runTenantReminders(tenantId: string, now: Date, today: Date): Pro
       resourceType: 'client_reminder',
       resourceId: reminder.id,
       title: `Wiedervorlage fällig: ${reminder.subject}`,
-      body: `${wo} · ${reminder.dueDate.toISOString().slice(0, 10)}`,
+      body: `${wo} · ${formatBerlinDate(reminder.dueDate)}`,
       href: reminder.client ? `/staff/clients/${reminder.client.id}` : '/staff/reminders',
       clientId: reminder.client?.id ?? null,
       recipientPolicy: 'CLIENT_REMINDER_DUE' as const,

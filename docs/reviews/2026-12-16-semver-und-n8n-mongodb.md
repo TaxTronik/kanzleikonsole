@@ -203,3 +203,6 @@ auf `9742e138`):
 > CI auf 9742e138 (Zeitgrenze der repo-weiten Scans): Lauf 2042 in allen 12 Jobs grün,
 > build-images 2041 grün, security 2043 nur im n8n-Image rot (bekannt, n8n 3.4.5,
 > CVE-2026-126837 im gebündelten mongodb).
+
+**Nachtrag vom 22. Dezember 2026:** Was von den offenen Punkten dieses Berichts inzwischen erledigt
+ist, steht im [Abgleich früherer Berichte](2026-12-21-vollpruefung-nachweise/fruehere-berichte.md).

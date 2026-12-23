@@ -94,7 +94,7 @@ beforeEach(() => {
     { ...article, id: 'article-2', title: 'Altbestand', authorId: 'staff-gone' },
   ]);
   h.tx.kbArticle.findUnique.mockResolvedValue(article);
-  h.tx.kbArticle.count.mockResolvedValue(0);
+  h.tx.kbArticle.count.mockResolvedValue(2);
   h.tx.kbArticle.groupBy.mockResolvedValue([{ categoryId: 'cat-1', _count: { _all: 1 } }]);
   h.tx.staffUser.findMany.mockResolvedValue([{ id: 'staff-2', fullName: 'Erika Muster' }]);
   h.tx.staffUser.findFirst.mockResolvedValue({ fullName: 'Erika Muster' });
@@ -147,7 +147,7 @@ describe('Wissensdatenbank UI', () => {
   });
 
   it('zeigt Verfasser und Erstellungsdatum in den Suchtreffern', async () => {
-    h.searchArticles.mockResolvedValueOnce([
+    const treffer = [
       {
         id: '00000000-0000-4000-8000-000000000001',
         title: 'Reisekosten',
@@ -162,9 +162,15 @@ describe('Wissensdatenbank UI', () => {
         createdAt: new Date('2026-03-02T10:00:00.000Z'),
         published: true,
       },
-    ]);
+    ];
+    h.searchArticles.mockResolvedValueOnce({
+      rows: treffer,
+      page: 1,
+      pageSize: 30,
+      totalCount: 1,
+    });
     await renderServer(KnowledgePage({ searchParams: Promise.resolve({ q: 'Pauschale' }) }));
-    expect(h.searchArticles).toHaveBeenCalledWith('Pauschale');
+    expect(h.searchArticles).toHaveBeenCalledWith('Pauschale', undefined);
     const hit = screen.getByText('Reisekosten').closest('li')!;
     expect(within(hit).getByText('Erika Muster')).toBeTruthy();
     expect(within(hit).getByText(CREATED)).toBeTruthy();

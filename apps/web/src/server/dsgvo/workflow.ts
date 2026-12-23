@@ -1,3 +1,5 @@
+import { DSGVO_REQUEST_STATUS_LABELS, statusChangeError } from '@/lib/domain-labels';
+
 export type DsgvoWorkflowStatus = 'RECEIVED' | 'IN_PROGRESS' | 'COMPLETED' | 'REJECTED';
 export type DsgvoWorkflowType =
   'ACCESS' | 'RECTIFICATION' | 'ERASURE' | 'RESTRICTION' | 'PORTABILITY' | 'OBJECTION';
@@ -26,7 +28,7 @@ export interface DsgvoStatusEvidence {
 /** Liefert die fachliche Fehlermeldung oder null, wenn der Wechsel belastbar ist. */
 export function validateDsgvoStatusEvidence(input: DsgvoStatusEvidence): string | null {
   if (!TRANSITIONS[input.from].includes(input.to)) {
-    return `Statuswechsel ${input.from} → ${input.to} ist nicht zulässig.`;
+    return statusChangeError(DSGVO_REQUEST_STATUS_LABELS, input.from, input.to);
   }
 
   if (input.to === 'COMPLETED') {

@@ -210,7 +210,7 @@ describe('Admin-Übersicht: Status-Karten nur aus bereits geladenen Daten', () =
     };
     await renderServer(AdminPage());
     const box = card('Letztes Backup');
-    expect(within(box).getByText(/— FAILED$/)).toBeTruthy();
+    expect(within(box).getByText(/— fehlgeschlagen$/)).toBeTruthy();
     expect(within(box).getByText('Upload abgebrochen')).toBeTruthy();
     expect(within(box).getByText(/fehlgeschlagen — Prüfsumme weicht ab/)).toBeTruthy();
     expect(screen.getByText('Letztes Backup fehlgeschlagen')).toBeTruthy();

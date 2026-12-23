@@ -81,6 +81,7 @@ export interface ProfessionalGwgReviewState {
   reviewSubmittedAt: Date | null;
   reviewSubmittedBy: string | null;
   validUntil: Date | null;
+  destroyedAt: Date | null;
 }
 
 /** Einheitliches fail-closed Gate für UI und serverseitigen Onboarding-Abschluss. */
@@ -90,6 +91,7 @@ export function isGwgProfessionallyReviewed(
 ): boolean {
   return Boolean(
     check?.status === 'VERIFIED' &&
+    !check.destroyedAt &&
     check.verifiedAt &&
     check.verifiedBy &&
     check.reviewSubmittedAt &&

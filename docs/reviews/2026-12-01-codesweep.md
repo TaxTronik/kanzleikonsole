@@ -296,3 +296,6 @@ Die übrigen Jobs des Wiederholungslaufs wurden nicht ausgewertet.
       `capacity: 4` (Start am 26. November). Host: 12 Kerne, 24 GB, davon rund 17 GB frei. Die
       Absenkung auf 2 je Runner ist vorbereitet, aber nicht als wirksam nachgewiesen.
 - [ ] **Image-Job** unverändert rot, allein wegen `n8nio/n8n:2.48.7`.
+
+**Nachtrag vom 22. Dezember 2026:** Was von den offenen Punkten dieses Berichts inzwischen erledigt
+ist, steht im [Abgleich früherer Berichte](2026-12-21-vollpruefung-nachweise/fruehere-berichte.md).

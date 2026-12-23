@@ -14,7 +14,7 @@ vi.mock('@/server/auth/staff-page', () => ({
 }));
 vi.mock('@taxtronik/db', () => ({
   withTenantContext: async (_context: unknown, run: (tx: unknown) => unknown) =>
-    run({ dsgvoRequest: { findMany: h.findMany } }),
+    run({ dsgvoRequest: { findMany: h.findMany, count: async () => 1 } }),
 }));
 
 import DsgvoPage from '../page';
@@ -40,7 +40,7 @@ it('zeigt unter „Eingegangen“ den Eingangstag einer nacherfassten Anfrage', 
     },
   ]);
 
-  const html = renderToStaticMarkup(await DsgvoPage());
+  const html = renderToStaticMarkup(await DsgvoPage({ searchParams: Promise.resolve({}) }));
   const cells = [...html.matchAll(/<td[^>]*>(.*?)<\/td>/gs)].map((cell) =>
     cell[1]!.replace(/<[^>]*>/g, '').trim(),
   );

@@ -40,6 +40,23 @@ export interface RenderCtx {
 
 export { NOTICE_KIND_LABELS } from '@/lib/domain-labels';
 
+/** So viele Zeilen zeigt ein Widget, wenn eine eigene Seite die vollständige Liste führt. */
+export const WIDGET_ROWS = 20;
+
+/** Geladen wird eine Zeile mehr als gezeigt; `more` sagt, ob es weitere gibt. */
+export function widgetRows<T>(rows: readonly T[], limit = WIDGET_ROWS) {
+  return { items: rows.slice(0, limit), more: rows.length > limit };
+}
+
+/** Fußzeile: Weg zu den Einträgen, die das Widget nicht zeigt. */
+export function MoreLink({ href, children }: { href: string; children: ReactNode }) {
+  return (
+    <Link href={href} className="text-brand-700 hover:underline">
+      {children}
+    </Link>
+  );
+}
+
 /**
  * List-Widget-Skelett: Header (optional Icon + Title), Body als ul mit
  * Dividers, optional Footer. Body scrollt; Header/Footer bleiben sichtbar.

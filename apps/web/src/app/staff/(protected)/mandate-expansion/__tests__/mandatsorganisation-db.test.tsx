@@ -11,7 +11,8 @@
 // und über 1.000 Anforderungen lässt sich seitenweise durchsehen, auswählen,
 // vorbereiten und abschließen; nur die Auswahl ist auf 200 begrenzt.
 // Struktur: Ein anonymisierter Mandant erscheint als neutraler Knoten, seine
-// frühere Bezeichnung nirgends; die Struktur bleibt bearbeitbar.
+// frühere Bezeichnung nirgends; die Struktur bleibt bearbeitbar. Eine Übernahme, deren
+// Struktur der angemeldeten Person verborgen ist, zählt für die nächste mit.
 import { randomUUID } from 'node:crypto';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import PDFDocument from 'pdfkit';
@@ -77,6 +78,7 @@ import {
   prepareOffboardingAction,
   saveStructureAction,
 } from '../actions';
+import { fmtRecordStamp } from '@/lib/fmt';
 import OffboardingPage from '../offboarding/page';
 import { bindGwgStructureAction } from '../structure/gwg-actions';
 import StructurePage from '../structure/page';
@@ -303,12 +305,12 @@ const tag = (ymd: string) => new Date(`${ymd}T00:00:00.000Z`);
       ],
     });
     const erwartet = [
-      'EST 2019: laufendes Verfahren, keine offene Frist (KLAGE)',
-      'EST 2020: laufendes Verfahren, keine offene Frist (EINSPRUCH)',
-      'EST 2021: Fristlage ungeklärt, bitte prüfen (NEU)',
-      'EST 2022: Einspruchsfrist 2026-07-06 (NEU)',
-      'EST 2023: Klagefrist 2027-01-11 (TEILEINSPRUCHSENTSCHEIDUNG)',
-      'EST 2024: Klagefrist 2027-01-11 (ZURUECKGEWIESEN)',
+      'Einkommensteuer 2019: laufendes Verfahren, keine offene Frist (Klage beim Finanzgericht)',
+      'Einkommensteuer 2020: laufendes Verfahren, keine offene Frist (Einspruch eingelegt)',
+      'Einkommensteuer 2021: Fristlage ungeklärt, bitte prüfen (Neu)',
+      'Einkommensteuer 2022: Einspruchsfrist 06.07.2026 (Neu)',
+      'Einkommensteuer 2023: Klagefrist 11.01.2027 (Teil-Einspruchsentscheidung)',
+      'Einkommensteuer 2024: Klagefrist 11.01.2027 (Einspruch zurückgewiesen)',
     ];
 
     render(await seite(clientId));
@@ -327,7 +329,84 @@ const tag = (ymd: string) => new Date(`${ymd}T00:00:00.000Z`);
       ok: true,
     });
     const zeilen = text.mock.calls.map(([zeile]) => String(zeile));
-    expect(zeilen.filter((zeile) => zeile.startsWith('EST ')).sort()).toEqual(erwartet);
+    expect(zeilen.filter((zeile) => zeile.startsWith('Einkommensteuer ')).sort()).toEqual(erwartet);
+  });
+
+  // Schlussprüfung 2026-12-22: Seite und Protokoll nannten Codes, die Kennung der
+  // Freigebenden und UTC-Zeiten.
+  it('nennt auf Seite, im Stand und im Protokoll Personen, Bezeichnungen und Berliner Daten', async () => {
+    const clientId = await mandant('Max Beispiel Klartext GmbH');
+    await dokumente(clientId, ['Jahresabschluss']);
+    await owner.taxDeadline.create({
+      data: {
+        tenantId,
+        clientId,
+        kind: 'USTA_MONATLICH',
+        period: '2026-08',
+        dueDate: tag('2026-09-10'),
+      },
+    });
+    await owner.request.create({
+      data: {
+        tenantId,
+        clientId,
+        title: 'Kontoauszüge',
+        description: 'Bitte einreichen.',
+        createdByStaff: staffId,
+      },
+    });
+    render(await seite(clientId));
+    const vorgaenge = screen.getAllByRole('listitem').map((z) => z.textContent ?? '');
+    const termin = 'USt-Voranmeldung (monatlich) 2026-08: 10.09.2026 (Geplant)';
+    expect(vorgaenge).toContain(`Steuertermin ${termin}`);
+    expect(vorgaenge).toContain('Anforderung: Kontoauszüge (Offen)');
+    const beleg = within(formular()).getByRole('group', { name: 'Jahresabschluss' });
+    expect(beleg.textContent).toContain('GoBD Steuer');
+    fireEvent.click(within(beleg).getByRole('checkbox', { name: /^Diese Fassung für den oben/ }));
+    vermerke();
+    const daten = new FormData(formular());
+    daten.set('endDate', '2026-08-31');
+    // 00:30 Uhr in Berlin, am Vortag in UTC.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-08-31T22:30:00.000Z') });
+    try {
+      expect(await prepareOffboardingAction(null, daten)).toEqual({ ok: true });
+    } finally {
+      vi.useRealTimers();
+    }
+
+    const text = vi.spyOn(PDFDocument.prototype, 'text');
+    expect(await archiveOffboardingAction(null, await gespeicherterStand(clientId))).toEqual({
+      ok: true,
+    });
+    const zeilen = text.mock.calls.map(([zeile]) => String(zeile));
+    expect(zeilen).toContain(termin);
+    const freigabe = zeilen.find((zeile) => zeile.startsWith('Jahresabschluss'))!.split('\n');
+    expect([freigabe[0], freigabe[3]]).toEqual([
+      'Jahresabschluss (GoBD Steuer)',
+      'Freigabe: Anna Muster · 01.09.2026, 00:30 Uhr',
+    ]);
+    expect(zeilen.join('\n')).not.toContain(staffId);
+
+    const ablagen = await owner.mandateArtifact.findMany({
+      where: { tenantId, clientId },
+      include: { document: { select: { title: true } } },
+      orderBy: { groupKey: 'asc' },
+    });
+    for (const { manifest } of ablagen)
+      expect(manifest).toMatchObject({
+        snapshot: {
+          version: 3,
+          documents: [{ approvedBy: staffId, approvedByName: 'Anna Muster' }],
+        },
+      });
+    expect(ablagen.map((a) => a.document?.title.split(' – ')[1])).toEqual([
+      'GoBD Steuer, Teil 1',
+      'Prüfprotokoll',
+    ]);
+    cleanup();
+    render(await seite(clientId));
+    expect(screen.getByText(/^GoBD Steuer, Teil 1 · mandate-artifact/)).toBeTruthy();
+    expect(screen.getByText(/^Prüfprotokoll · mandate-artifact/)).toBeTruthy();
   });
 
   // Vollprüfung 2026-12-21 (M55): Ab 201 Dokumenten brach jede Übergabe ab.
@@ -461,10 +540,16 @@ const tag = (ymd: string) => new Date(`${ymd}T00:00:00.000Z`);
       daten.set('versionId', versionId);
       return archiveStructureAction(null, daten);
     };
-    const binden = (versionId: string, bisher: number) => {
+    const binden = (
+      versionId: string,
+      bisher: number,
+      mandantenart = 'JURPERS',
+      pruefung = gwgCheckId,
+    ) => {
       const daten = new FormData();
       daten.set('clientId', clientId);
-      daten.set('checkId', gwgCheckId);
+      daten.set('shownClientKind', mandantenart);
+      daten.set('checkId', pruefung);
       daten.set('versionId', versionId);
       daten.set('expectedBindingRevision', String(bisher));
       daten.set('note', 'Arbeitsgrundlage laut Gesellschafterliste');
@@ -507,7 +592,13 @@ const tag = (ymd: string) => new Date(`${ymd}T00:00:00.000Z`);
           },
         ],
         edges: [
-          { from: verknuepft, to: ausgang, kind: 'CAPITAL', percentage: 60, note: 'Notar Muster' },
+          {
+            from: verknuepft,
+            to: ausgang,
+            kind: 'CAPITAL',
+            percentage: 60.5,
+            note: 'Notar Muster',
+          },
         ],
       }),
     ).toEqual({ ok: true });
@@ -517,7 +608,21 @@ const tag = (ymd: string) => new Date(`${ymd}T00:00:00.000Z`);
     const pdf = await owner.mandateArtifact.findFirstOrThrow({
       where: { structureVersionId: erste.id, status: 'READY' },
     });
-    expect((await seiteOeffnen()).innerHTML).toContain(FRUEHER);
+    const vorher = await seiteOeffnen();
+    expect(vorher.innerHTML).toContain(FRUEHER);
+    // Schlussprüfung 2026-12-22: Codes, Mitarbeiter-ID und UTC-Zeit standen im Klartext.
+    const verlauf = within(vorher)
+      .getByText(/Übernahme 1 · Strukturversion 1/)
+      .closest('details')!;
+    const gebunden = await owner.gwgStructureBinding.findFirstOrThrow({ where: { clientId } });
+    expect(verlauf.textContent).toContain(
+      `Gebunden ${fmtRecordStamp(gebunden.createdAt)} · Anna Muster · SHA-256`,
+    );
+    expect(verlauf.textContent).toContain('(Entwurf)');
+    expect(verlauf.textContent).toContain('Kapitalanteil · 60,5 %');
+    expect(verlauf.textContent).not.toMatch(/CLIENT|CAPITAL|DRAFT|60\.5/);
+    expect(vorher.querySelector('svg')!.textContent).toContain('60,5 %');
+    expect(vorher.querySelector('svg')!.textContent).not.toContain('CLIENT');
 
     await owner.client.update({
       where: { id: linkedClientId },
@@ -533,7 +638,7 @@ const tag = (ymd: string) => new Date(`${ymd}T00:00:00.000Z`);
       expect.objectContaining({ key: verknuepft, label: NEUTRAL, linkedClientId: null }),
     );
     expect(anzeige.edges).toEqual([
-      { from: verknuepft, to: ausgang, kind: 'CAPITAL', percentage: 60, note: '' },
+      { from: verknuepft, to: ausgang, kind: 'CAPITAL', percentage: 60.5, note: '' },
     ]);
     expect(anzeige.note).toBe(`Stand laut Gesellschafterliste der ${NEUTRAL}`);
     // Die gebundene GwG-Arbeitsgrundlage bleibt als Verlauf sichtbar.
@@ -578,6 +683,22 @@ const tag = (ymd: string) => new Date(`${ymd}T00:00:00.000Z`);
     const zeilen = text.mock.calls.map(([zeile]) => String(zeile)).join('\n');
     expect(zeilen).toContain(NEUTRAL);
     expect(zeilen).not.toContain(FRUEHER);
+    // Ein Formular mit überholtem Stand lädt nach und überschreibt nichts.
+    for (const abgelehnt of [
+      await binden(zweite.id, 0),
+      await binden(zweite.id, 1, 'PERSGES'),
+      await binden(zweite.id, 1, 'NATPERS'),
+      await binden(zweite.id, 1, 'JURPERS', randomUUID()),
+    ]) {
+      expect(abgelehnt).toMatchObject({
+        ok: false,
+        errorCode: 'CONFLICT',
+        error: expect.stringContaining('Es wurde nichts gespeichert'),
+      });
+    }
+    // Ohne Angabe der gezeigten Mandantenart nimmt der Server nichts an.
+    expect(await binden(zweite.id, 1, '')).toMatchObject({ ok: false });
+    expect(await owner.gwgStructureBinding.count({ where: { clientId } })).toBe(1);
     expect(await binden(zweite.id, 1)).toEqual({ ok: true });
 
     // Ebenso lässt sich der Knoten entfernen.
@@ -593,6 +714,116 @@ const tag = (ymd: string) => new Date(`${ymd}T00:00:00.000Z`);
   });
 
   // Zusatz zur Vollprüfung 2026-12-21: Der Editor baut sich mit der neuen Version neu auf.
+  it('zählt auch Übernahmen, deren Struktur der angemeldeten Person verborgen ist', async () => {
+    const { GwgStructurePanel } = await vi.importActual<
+      typeof import('@/components/mandate-expansion/gwg-structure-panel')
+    >('@/components/mandate-expansion/gwg-structure-panel');
+    const { dbAbgewiesen } = await import('@taxtronik/db/testing/db-fehler');
+    const clientId = await mandant('Max Beispiel Verbund GmbH');
+    const pruefung = await owner.gwgCheck.create({ data: { tenantId, clientId } });
+    const vertraulich = await owner.client.create({
+      data: { tenantId, kind: 'JURPERS', name: 'Max Muster Vertraulich KG', vertraulich: true },
+    });
+    const mitarbeit = await owner.staffUser.create({
+      data: {
+        tenantId,
+        email: `${randomUUID()}@example.test`,
+        fullName: 'Erika Beispiel',
+        passwordHash: 'unused',
+        roles: { create: { role: 'EMPLOYEE' } },
+      },
+    });
+    const speichern = async (expectedRevision: number, verknuepft: string[]) => {
+      const daten = new FormData();
+      const nodes = verknuepft.map((linkedClientId, i) => ({
+        key: randomUUID(),
+        kind: 'CLIENT',
+        label: 'x',
+        linkedClientId,
+        x: i * 200,
+        y: 0,
+      }));
+      daten.set(
+        'structure',
+        JSON.stringify({ clientId, expectedRevision, note: '', nodes, edges: [] }),
+      );
+      expect(await saveStructureAction(null, daten)).toEqual({ ok: true });
+    };
+    const bereich = async () => {
+      cleanup();
+      return render(
+        await GwgStructurePanel({
+          session: m.session as Parameters<typeof GwgStructurePanel>[0]['session'],
+          clientId,
+          bindAction: vi.fn(),
+        }),
+      ).container;
+    };
+    // Sendet das gezeigte Formular mit seinem Stand.
+    const binden = async () => {
+      const daten = new FormData((await bereich()).querySelector('form')!);
+      daten.set('note', 'Arbeitsgrundlage laut Gesellschafterliste');
+      daten.set('confirmed', 'on');
+      return bindGwgStructureAction(null, daten);
+    };
+    const nummern = async () =>
+      (
+        await owner.gwgStructureBinding.findMany({
+          where: { gwgCheckId: pruefung.id },
+          orderBy: { revision: 'asc' },
+        })
+      ).map((zeile) => [zeile.revision, zeile.createdBy]);
+
+    await speichern(0, [clientId, vertraulich.id]);
+    expect(await binden()).toEqual({ ok: true });
+    await speichern(1, [clientId]);
+    const kanzleileitung = m.session;
+    m.session = {
+      user: { tenantId, staffId: mitarbeit.id, roles: ['EMPLOYEE'], permissions: [] },
+    };
+    try {
+      const verborgen = await bereich();
+      expect(verborgen.textContent).toContain('mit Ihren Zugriffsrechten nicht einsehbar');
+      expect(verborgen.textContent).toContain('Keine zugängliche gebundene Strukturversion');
+      expect(verborgen.textContent).not.toContain('Vertraulich KG');
+      expect(await binden()).toEqual({ ok: true });
+      expect(await nummern()).toEqual([
+        [1, staffId],
+        [2, mitarbeit.id],
+      ]);
+      const danach = await bereich();
+      expect(danach.textContent).toContain('Übernahme 2 · Strukturversion 2');
+      expect(danach.textContent).not.toContain('nicht einsehbar');
+      // Derselbe Stand mit demselben Vermerk entsteht nicht doppelt.
+      expect(await binden()).toMatchObject({
+        ok: false,
+        error: expect.stringContaining('bereits gebunden'),
+      });
+      // Auch der Datenbankwächter zählt die verborgene Übernahme.
+      const struktur = await owner.mandateStructureVersion.findUniqueOrThrow({
+        where: { tenantId_clientId_revision: { tenantId, clientId, revision: 2 } },
+      });
+      await dbAbgewiesen(
+        db.withTenantContext({ tenantId, actorId: mitarbeit.id, actorType: 'STAFF' }, async (tx) =>
+          tx.gwgStructureBinding.create({
+            data: {
+              tenantId,
+              clientId,
+              gwgCheckId: pruefung.id,
+              structureVersionId: struktur.id,
+              structureHash: struktur.contentHash,
+              revision: 2,
+              note: 'Arbeitsgrundlage laut Gesellschafterliste',
+              createdBy: mitarbeit.id,
+            },
+          }),
+        ),
+        { sqlState: 'P0001', meldung: 'stale structure binding revision' },
+      );
+    } finally {
+      m.session = kanzleileitung;
+    }
+  });
   it('zeigt die Speichermeldung der Struktur auch nach dem Neuladen der Seite', async () => {
     const clientId = await mandant('Max Beispiel Struktur GmbH');
     const strukturSeite = () => StructurePage({ searchParams: Promise.resolve({ clientId }) });
@@ -609,6 +840,104 @@ const tag = (ymd: string) => new Date(`${ymd}T00:00:00.000Z`);
     rerender(await StructurePage({ searchParams: Promise.resolve({ clientId: anderer }) }));
     expect(screen.queryByText('Gespeichert.')).toBeNull();
   });
+
+  // Schlussprüfung 2026-12-22: Die Strukturseite zeigte hier RESERVED oder PENDING.
+  it.each([
+    { status: 'RESERVED', abbruch: 'vor dem Speichern der Datei' },
+    { status: 'PENDING', abbruch: 'nach dem Speichern der Datei' },
+  ])('nennt eine Ablage im Stand $status unvollständig (Abbruch $abbruch)', async ({ status }) => {
+    const clientId = await mandant(`Max Beispiel Abbruch ${status} GmbH`);
+    const struktur = new FormData();
+    const nodes = [
+      { key: randomUUID(), kind: 'CLIENT', label: 'x', linkedClientId: clientId, x: 10, y: 10 },
+    ];
+    struktur.set(
+      'structure',
+      JSON.stringify({ clientId, expectedRevision: 0, note: 'Stand', nodes, edges: [] }),
+    );
+    expect(await saveStructureAction(null, struktur)).toEqual({ ok: true });
+    const version = await owner.mandateStructureVersion.findFirstOrThrow({ where: { clientId } });
+
+    const ablegen = m.ablegen;
+    m.ablegen = async (options) =>
+      ablegen({
+        ...options,
+        recordPendingTx: async (tx, pending) => {
+          if (status === 'RESERVED') throw new Error('Speicher nicht erreichbar');
+          await options.recordPendingTx?.(tx, pending);
+        },
+        recordCompleteTx: undefined,
+      });
+    try {
+      const daten = new FormData();
+      daten.set('clientId', clientId);
+      daten.set('versionId', version.id);
+      const ergebnis = await archiveStructureAction(null, daten);
+      if (status === 'RESERVED') expect(ergebnis).toMatchObject({ ok: false });
+    } finally {
+      m.ablegen = ablegen;
+    }
+    const ablage = await owner.mandateArtifact.findFirstOrThrow({
+      where: { structureVersionId: version.id },
+    });
+    expect(ablage.status).toBe(status);
+
+    render(await StructurePage({ searchParams: Promise.resolve({ clientId }) }));
+    const zeile = screen.getByText(/^Version 1 · /, { selector: 'p' }).textContent;
+    expect(zeile).toContain('Ablage noch unvollständig');
+    expect(zeile).not.toMatch(/RESERVED|PENDING/);
+  });
+
+  // Schlussprüfung 2026-12-22: „Gespeichert.“ stand auch neben einer neuen, noch nicht
+  // abgelegten Fassung.
+  it('nimmt die Meldung einer Ablage zurück, sobald eine neue Fassung vorliegt', async () => {
+    const clientId = await mandant('Max Beispiel Archiv GmbH');
+    const knoten = randomUUID();
+    const strukturSpeichern = async (expectedRevision: number, note: string) => {
+      const daten = new FormData();
+      const nodes = [
+        { key: knoten, kind: 'CLIENT', label: 'x', linkedClientId: clientId, x: 10, y: 10 },
+      ];
+      daten.set(
+        'structure',
+        JSON.stringify({ clientId, expectedRevision, note, nodes, edges: [] }),
+      );
+      expect(await saveStructureAction(null, daten)).toEqual({ ok: true });
+    };
+    const vorbereiten = async (empfaenger: string) => {
+      vermerke();
+      const daten = new FormData(formular());
+      daten.set('recipient', empfaenger);
+      expect(await prepareOffboardingAction(null, daten)).toEqual({ ok: true });
+    };
+    render(await seite(clientId));
+    await vorbereiten('Beispiel KG, Marktplatz 1');
+    await strukturSpeichern(0, 'erste Fassung');
+    cleanup();
+
+    for (const { oeffnen, knopf, neueFassung } of [
+      {
+        oeffnen: () => StructurePage({ searchParams: Promise.resolve({ clientId }) }),
+        knopf: 'PDF dieser Version ablegen / fortsetzen',
+        neueFassung: () => strukturSpeichern(1, 'zweite Fassung'),
+      },
+      {
+        oeffnen: () => seite(clientId),
+        knopf: 'PDF-Protokoll und ZIP-Teile archivieren',
+        neueFassung: () => vorbereiten('Beispiel KG, Marktplatz 2'),
+      },
+    ]) {
+      const { rerender } = render(await oeffnen());
+      fireEvent.click(screen.getByRole('button', { name: knopf }));
+      await screen.findByText('Gespeichert.');
+      rerender(await oeffnen());
+      expect(screen.getByText('Gespeichert.')).toBeTruthy();
+      await neueFassung();
+      rerender(await oeffnen());
+      expect(screen.queryByText('Gespeichert.')).toBeNull();
+      cleanup();
+    }
+  }, 30_000);
 
   it('gibt eine Struktur mit fehlendem Zugriff auch nach der Anonymisierung nicht aus', async () => {
     const { loadStructureTx } = await import('@/server/mandate-expansion/service');

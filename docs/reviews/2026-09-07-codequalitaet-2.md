@@ -179,3 +179,6 @@ die Gesamtsuite der Unit-Tests und gezielte Browser-/PostgreSQL-Nachweise für
 die betroffenen Ansichten. Es gibt keinen VPS- oder Live-Prod-Test. Die
 verbleibenden Komplexitätswarnungen und die dokumentierten fachlichen Grenzen
 des BWA-Mappings sind weiterhin offene Verbesserungsmöglichkeiten.
+
+**Nachtrag vom 22. Dezember 2026:** Was von den offenen Punkten dieses Berichts inzwischen erledigt
+ist, steht im [Abgleich früherer Berichte](2026-12-21-vollpruefung-nachweise/fruehere-berichte.md).

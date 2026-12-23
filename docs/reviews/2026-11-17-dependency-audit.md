@@ -118,3 +118,6 @@ behauptet.
 Renovate-Dashboard enthält die beiden Lockfile-Audits und die gesondert
 gemessenen Paket- und Engine-Befunde für das ClamAV-Image.
 [Nachprüfung von Renovate und Container-Images](2026-11-21-tcms-integration-und-imagepflege.md#renovate-und-container)
+
+**Nachtrag vom 22. Dezember 2026:** Was von den offenen Punkten dieses Berichts inzwischen erledigt
+ist, steht im [Abgleich früherer Berichte](2026-12-21-vollpruefung-nachweise/fruehere-berichte.md).

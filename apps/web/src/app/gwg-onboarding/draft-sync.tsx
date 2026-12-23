@@ -38,7 +38,12 @@ export interface WizardMasterData {
   countryIso: string;
 }
 
-/** Ausgangsstand: gespeicherter Zwischenstand vor dem Prüfentwurf der Kanzlei. */
+/**
+ * Ausgangsstand: gespeicherter Zwischenstand vor dem Prüfentwurf der Kanzlei. Wurde der
+ * Mandant inzwischen zur natürlichen Person, enthält der Entwurf noch die Vertretungen des
+ * Rechtsträgers. Das Formular zeigt sie nicht und nimmt sie nicht an; sie bleiben draußen
+ * (GWG-REPRESENTATIVE-AUTHORITY-001).
+ */
 export function initialWizardState(input: {
   savedDraft: LoadedOnboardingDraft | null | undefined;
   initialDraft: LoadedInviteDraft | null;
@@ -52,6 +57,7 @@ export function initialWizardState(input: {
   };
   inviteName: string;
 }) {
+  const natural = input.client.kind === 'NATPERS';
   const saved = input.savedDraft?.payload;
   if (saved) {
     reservePersonIds([...saved.owners, ...saved.representatives].map((person) => person.id));
@@ -62,7 +68,7 @@ export function initialWizardState(input: {
       owners: (saved.owners.length
         ? saved.owners
         : [emptyOwner(input.inviteName)]) as BeneficialOwner[],
-      representatives: saved.representatives as Representative[],
+      representatives: natural ? [] : (saved.representatives as Representative[]),
       extraDocs: saved.extraDocuments as EntityEvidenceDocument[],
       noRegisterEntry: saved.noRegisterEntry,
     };
@@ -81,12 +87,12 @@ export function initialWizardState(input: {
     owners: initialDraft?.owners.length
       ? initialDraft.owners.map((owner) => ({ ...owner }) as BeneficialOwner)
       : [emptyOwner(inviteName)],
-    representatives: initialDraft
-      ? initialDraft.representatives.map(
-          (representative) => ({ ...representative }) as Representative,
-        )
-      : client.kind === 'NATPERS'
-        ? []
+    representatives: natural
+      ? []
+      : initialDraft
+        ? initialDraft.representatives.map(
+            (representative) => ({ ...representative }) as Representative,
+          )
         : [emptyRepresentative(inviteName)],
     extraDocs: initialDraft?.extraDocuments.map((document) => ({ ...document })) ?? [],
     noRegisterEntry: initialDraft?.noRegisterEntry ?? null,

@@ -123,8 +123,8 @@ export async function loadAbsenceCoverage(
       dueAt: true,
       client: { select: { name: true } },
     },
+    // Ohne Grenze: Die Anzeige nennt die Zahl der offenen Anforderungen je Person.
     orderBy: [{ dueAt: { sort: 'asc', nulls: 'last' } }, { createdAt: 'desc' }],
-    take: 200,
   });
 
   for (const req of requests) {
