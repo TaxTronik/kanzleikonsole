@@ -3,8 +3,10 @@
 //
 // - 3xx: Fehler (fetch läuft mit `redirect: 'error'`; ein Mock ohne Redirect-
 //   Logik landet hier).
-// - 502/503/504: Dienst nicht verfügbar, Körper wird verworfen. 503 ist im
-//   Vertrag auch das Zeitlimit der Datenbank (`ZEITLIMIT`, nichts geändert).
+// - 502/503/504: Dienst nicht verfügbar, Körper wird verworfen. Nur bei 503 wird er
+//   vorher gelesen (höchstens `MAX_AUSFALL_BYTES`): Der Umschlag mit `ZEITLIMIT` kommt
+//   von fibu selbst und sagt, dass nichts geändert ist; dann trägt der Fehler diesen
+//   Code. Ein 503 eines Proxys oder ein anderer Inhalt bleibt ohne Code.
 // - Erfolg nur mit dem Status, den der Endpunkt im Register nennt
 //   (`erfolgStatus`); jeder andere 2xx ist ein Protokollfehler.
 // - JSON-Antworten: nur `application/json` (optional `; charset=utf-8`),
@@ -54,6 +56,8 @@ const BASE64URL = /^[A-Za-z0-9_-]+$/;
 const MAX_PFADE = 10;
 /** Obergrenze des Datei-Headers in Zeichen (Metadaten sind klein). */
 const MAX_DATEI_KOPF_ZEICHEN = 4096;
+/** Obergrenze des Fehlerumschlags eines 503 in Bytes (Code und kurze Meldung). */
+const MAX_AUSFALL_BYTES = 16_384;
 
 const ErfolgUmschlag = z.object({ ok: z.literal(true), daten: z.unknown() }).strict();
 const FehlerUmschlag = z.object({ ok: z.literal(false), fehler: FehlerSchema }).strict();
@@ -187,18 +191,6 @@ function fehlerAusUmschlag(fehler: Fehler, details: FibuFehlerDetails): FibuFehl
   }
 }
 
-/** Redirect und Ausfallstatus vor jeder Auswertung; wirft oder kehrt zurück. */
-async function pruefeStatusklasse(res: Response, details: FibuFehlerDetails): Promise<void> {
-  if (res.status >= 300 && res.status < 400) {
-    await verwerfe(res);
-    throw new FibuProtokollFehler('REDIRECT', details);
-  }
-  if (res.status === 502 || res.status === 503 || res.status === 504) {
-    await verwerfe(res);
-    throw new FibuNichtVerfuegbar('STATUS', details);
-  }
-}
-
 /** Liest einen JSON-Körper nach Content-Type, Größe und strengem JSON. */
 async function leseJson(
   res: Response,
@@ -213,6 +205,41 @@ async function leseJson(
   const json = parseJsonStrikt(await leseKoerper(res, opts, details));
   if (!json.ok) throw new FibuProtokollFehler('JSON', details);
   return json.wert;
+}
+
+/** Ist dieses 503 das Zeitlimit des Dienstes? Jeder Zweifel heißt nein. */
+async function istZeitlimitDesDienstes(
+  res: Response,
+  opts: AntwortOptionen<z.ZodType>,
+  details: FibuFehlerDetails,
+): Promise<boolean> {
+  try {
+    const umschlag = FehlerUmschlag.safeParse(
+      await leseJson(res, { ...opts, maxBytes: MAX_AUSFALL_BYTES }, details),
+    );
+    return umschlag.success && umschlag.data.fehler.code === 'ZEITLIMIT';
+  } catch {
+    return false;
+  }
+}
+
+/** Redirect und Ausfallstatus vor jeder Auswertung; wirft oder kehrt zurück. */
+async function pruefeStatusklasse(
+  res: Response,
+  opts: AntwortOptionen<z.ZodType>,
+  details: FibuFehlerDetails,
+): Promise<void> {
+  if (res.status >= 300 && res.status < 400) {
+    await verwerfe(res);
+    throw new FibuProtokollFehler('REDIRECT', details);
+  }
+  if (res.status === 503 && (await istZeitlimitDesDienstes(res, opts, details))) {
+    throw new FibuNichtVerfuegbar('STATUS', { ...details, code: 'ZEITLIMIT' });
+  }
+  if (res.status === 502 || res.status === 503 || res.status === 504) {
+    await verwerfe(res);
+    throw new FibuNichtVerfuegbar('STATUS', details);
+  }
 }
 
 /** Fehlerantwort (alles außer Erfolg): Umschlag, Status, Schema des Endpunkts. */
@@ -254,7 +281,7 @@ export async function verarbeiteAntwort<S extends z.ZodType>(
   opts: AntwortOptionen<S>,
 ): Promise<FibuErgebnis<z.output<S>>> {
   const d = details(res);
-  await pruefeStatusklasse(res, d);
+  await pruefeStatusklasse(res, opts, d);
   if (res.status !== opts.erfolgStatus) return wirfFehlerAntwort(res, opts, d);
   const umschlag = ErfolgUmschlag.safeParse(await leseJson(res, opts, d));
   if (!umschlag.success) throw new FibuProtokollFehler('UMSCHLAG', d);
@@ -294,7 +321,7 @@ export async function verarbeiteDateiAntwort(
   opts: AntwortOptionen<z.ZodType>,
 ): Promise<FibuErgebnis<FibuDatei>> {
   const d = details(res);
-  await pruefeStatusklasse(res, d);
+  await pruefeStatusklasse(res, opts, d);
   if (res.status !== opts.erfolgStatus) return wirfFehlerAntwort(res, opts, d);
   let kopf: DateiKopf;
   try {

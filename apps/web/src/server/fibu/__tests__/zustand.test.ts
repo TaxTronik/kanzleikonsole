@@ -219,6 +219,26 @@ describe('aktionsFehlerAus', () => {
     });
   });
 
+  it('FP-A5-01: 503 ZEITLIMIT heißt „nichts geändert, gleich noch einmal“', () => {
+    const ausgelastet = new FibuNichtVerfuegbar('STATUS', {
+      status: 503,
+      code: 'ZEITLIMIT',
+      meldung: DIENST_TEXT,
+    });
+    for (const schreibend of [true, false]) {
+      expect(aktionsFehlerAus(ausgelastet, { schreibend })).toEqual({
+        ok: false,
+        error: FIBU_AKTION_TEXTE.ausgelastet,
+        errorCode: 'INTERNAL_ERROR',
+      });
+    }
+    expect(FIBU_AKTION_TEXTE.ausgelastet).toContain('gleich noch einmal');
+    // Ohne den Code des Dienstes (Proxy, Pause) bleibt es bei „nicht erreichbar“.
+    expect(abbilden(new FibuNichtVerfuegbar('STATUS', { status: 503 }))).toMatchObject({
+      error: FIBU_AKTION_TEXTE.nichtErreichbar,
+    });
+  });
+
   it('lässt fremde Fehler dem zentralen Mapping (z. B. STEP_UP_REQUIRED)', () => {
     expect(abbilden(new StepUpRequiredError('FIBU_EXPORT'))).toBeUndefined();
     expect(abbilden(new Error('x'))).toBeUndefined();

@@ -881,6 +881,41 @@ describe('Wiederholung, Zeitlimit, Schutzschalter', () => {
     }
   });
 
+  it('FP-A5-01: 503 ZEITLIMIT des Dienstes trägt seinen Code, jedes andere 503 nicht', async () => {
+    const srv = await mitServer(() => undefined);
+    const client = new FibuClient(
+      clientOptionen(srv.url, neueSchluessel(), { schutzschalter: ohnePause() }),
+    );
+    const zeitlimit = { ok: false, fehler: { code: 'ZEITLIMIT', meldung: 'Text des Dienstes' } };
+    const faelle: Array<[string, (res: ServerResponse) => void, string | null]> = [
+      ['Umschlag des Vertrags', (res) => json(res, 503, zeitlimit), 'ZEITLIMIT'],
+      ['anderer Code', (res) => json(res, 503, { ok: false, fehler: { code: 'INTERN' } }), null],
+      ['kein Umschlag', (res) => json(res, 503, { fehler: 'ZEITLIMIT' }), null],
+      [
+        'Seite eines Proxys',
+        (res) => {
+          res.writeHead(503, { 'content-type': 'text/html' });
+          res.end('<h1>503</h1>');
+        },
+        null,
+      ],
+      [
+        'zu großer Körper',
+        (res) => json(res, 503, { ...zeitlimit, mehr: 'x'.repeat(200_000) }),
+        null,
+      ],
+      ['502 mit dem Umschlag', (res) => json(res, 502, zeitlimit), null],
+    ];
+    for (const [name, antwort, code] of faelle) {
+      srv.empfangen.length = 0;
+      srv.setze((_a, res) => antwort(res));
+      const f = await fehlerVon(festschreiben(client));
+      expect(f, name).toMatchObject({ name: 'FibuNichtVerfuegbar', grund: 'STATUS', code });
+      expect(srv.empfangen, name).toHaveLength(1);
+      expect((f as Error).message).not.toContain('Text des Dienstes');
+    }
+  });
+
   it('bricht nach dem Zeitlimit je Aufruf ab', async () => {
     const srv = await mitServer(() => undefined);
     const client = new FibuClient(clientOptionen(srv.url, neueSchluessel()));

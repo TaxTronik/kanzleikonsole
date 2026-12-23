@@ -169,6 +169,9 @@ export const FIBU_AKTION_TEXTE = {
     'Die Angaben wurden nicht angenommen. Bitte prüfen Sie sie und versuchen Sie es erneut.',
   nichtErreichbar:
     'Die Finanzbuchführung ist derzeit nicht erreichbar. Bitte versuchen Sie es in einigen Minuten erneut.',
+  /** 503 `ZEITLIMIT` des Dienstes: Er hat den Schritt abgebrochen und nichts geändert. */
+  ausgelastet:
+    'Die Finanzbuchführung ist gerade ausgelastet und hat diesen Schritt nicht ausgeführt. Bitte versuchen Sie es gleich noch einmal.',
   /** Schreibender Aufruf ohne verlässliche Antwort: Ausgang unbekannt. */
   unklar:
     'Die Finanzbuchführung hat nicht rechtzeitig oder nicht lesbar geantwortet. Bitte laden Sie die Seite neu und prüfen Sie, ob die Änderung übernommen wurde.',
@@ -364,17 +367,20 @@ function ungueltigErgebnis(fehler: FibuUngueltig, abbildung: FibuAktionsAbbildun
   };
 }
 
-function ausfallErgebnis(fehler: FibuFehler, schreibend: boolean): ActionFailure {
+function ausfallText(fehler: FibuFehler, schreibend: boolean): string {
+  if (fehler instanceof FibuNichtVerfuegbar && fehler.code === 'ZEITLIMIT') {
+    return FIBU_AKTION_TEXTE.ausgelastet;
+  }
   const ausgangOffen =
     schreibend &&
     (fehler instanceof FibuProtokollFehler ||
       (fehler instanceof FibuNichtVerfuegbar &&
         (fehler.grund === 'ZEITLIMIT' || fehler.grund === 'TRANSPORT')));
-  return {
-    ok: false,
-    error: ausgangOffen ? FIBU_AKTION_TEXTE.unklar : FIBU_AKTION_TEXTE.nichtErreichbar,
-    errorCode: 'INTERNAL_ERROR',
-  };
+  return ausgangOffen ? FIBU_AKTION_TEXTE.unklar : FIBU_AKTION_TEXTE.nichtErreichbar;
+}
+
+function ausfallErgebnis(fehler: FibuFehler, schreibend: boolean): ActionFailure {
+  return { ok: false, error: ausfallText(fehler, schreibend), errorCode: 'INTERNAL_ERROR' };
 }
 
 /**
@@ -383,8 +389,9 @@ function ausfallErgebnis(fehler: FibuFehler, schreibend: boolean): ActionFailure
  * STEP_UP_REQUIRED aus requireStepUp). Ein 403 mit `ERNEUTE_ANMELDUNG` (fibu
  * nimmt `stp` nicht an: zu alt, schon verwendet) wird ebenfalls
  * STEP_UP_REQUIRED, damit die Oberfläche neu bestätigen lässt.
- * `schreibend`: Bei Zeitlimit, Transportabbruch oder unlesbarer Antwort ist
- * der Ausgang offen (keine Wiederholung bei POST/PUT/PATCH/DELETE).
+ * `schreibend`: Bei Zeitlimit des Clients, Transportabbruch oder unlesbarer Antwort
+ * ist der Ausgang offen (keine Wiederholung bei POST/PUT/PATCH/DELETE). Nennt der Dienst
+ * selbst sein Zeitlimit (503 `ZEITLIMIT`), ist nichts geändert: gleich noch einmal.
  */
 export function aktionsFehlerAus(
   fehler: unknown,

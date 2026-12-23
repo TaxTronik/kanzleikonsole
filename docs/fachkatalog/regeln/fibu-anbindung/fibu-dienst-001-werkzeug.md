@@ -87,6 +87,9 @@ implementation:
     aus, endet der Lauf nach wenigen Anfragen, und der nächste prüft denselben
     Abschnitt. Lehnt fibu den Zeitstempel eines Siegels ab, stempelt der Lauf
     die übrigen weiter (FP-A9-12); erst fünf Ablehnungen in Folge beenden ihn.
+    Stand 23. Dezember 2026 (FP-A5-01, ungeprüfter Entwurf) – Bricht fibu einen
+    Schritt an seinem Zeitlimit ab (503 ZEITLIMIT), sagt die Oberfläche, dass
+    nichts geändert ist und der Schritt sofort wiederholt werden kann.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidungen 1, 2 und 6
@@ -422,6 +425,12 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   prüfen, ob die Änderung übernommen wurde“. Bricht die Verbindung des Browsers ab, sagt die
   Buchungsoberfläche ebenfalls, dass die Bestätigung fehlt, und fordert keinen zweiten Versuch
   (`client.test.ts` in `packages/fibu-client`, `aktion.test.ts` und `route.test.ts`).
+- **Zeitlimit im Dienst (FP-A5-01, 23. Dezember 2026).** Endet eine Anfrage in fibu an einem Zeitlimit
+  der Datenbank, antwortet fibu 503 mit `ZEITLIMIT` und hat nichts geändert. Der Client erkennt diesen
+  Umschlag, und die Oberfläche sagt, dass der Schritt nicht ausgeführt ist und sofort wiederholt werden
+  kann. Von selbst wiederholt die Konsole Schreibendes nicht. Läuft dagegen das Zeitlimit der Konsole
+  ab, bleibt der Ausgang offen; ein 503 ohne diesen Umschlag heißt weiter „nicht erreichbar“
+  (`client.test.ts`, `zustand.test.ts`).
 - **Ausfall und Fehler eines Mandanten (FP-A5-06, 22. Dezember 2026).** Antwortet fibu nicht,
   wartet nicht jeder Aufruf bis zum Zeitlimit: Nach fünf solchen Aufrufen eines Mandanten in Folge
   sendet die Konsole für ihn 30 Sekunden nichts. Für alle Mandanten und Kanzleien gilt die Pause

@@ -131,8 +131,8 @@ await client.health(); // GET /v1/health, nur Dienst-Token
   `FibuNichtAuthentifiziert` (401), `FibuNichtBerechtigt` (403, `grund` aus
   `VERWEIGERUNG_GRUENDE`), `FibuNichtGefunden` (404), `FibuKonflikt` (409,
   `konflikt` aus `KONFLIKT_GRUENDE`), `FibuNichtVerfuegbar` (Transport mit
-  `systemCode`, Zeitlimit, 500/502/503/504 – 503 auch für das Zeitlimit der
-  Datenbank –, Pause des Schutzschalters), `FibuProtokollFehler` (alles Unerwartete).
+  `systemCode`, Zeitlimit, 500/502/503/504 – ein 503 mit dem Umschlag
+  `ZEITLIMIT` trägt diesen `code`: abgebrochen, nichts geändert –, Pause des Schutzschalters), `FibuProtokollFehler` (alles Unerwartete).
   Jede Fehlerantwort wird mit `fehlerSchemaFuer(endpunkt)` geprüft: Ein 403
   oder 409 ohne Grund oder mit einem Grund, den der Eintrag nicht nennt, ist
   ein Protokollfehler. Abweichend vom TCMS-Client heißen die Gründe wie im

@@ -130,9 +130,9 @@ export type FibuAusfallGrund = 'TRANSPORT' | 'ZEITLIMIT' | 'STATUS' | 'INTERN' |
 
 /**
  * Dienst nicht erreichbar oder gestört: Transport (`systemCode` z. B.
- * ECONNREFUSED), Zeitlimit des Clients, 502/503/504 (503 auch für das
- * Zeitlimit der Datenbank, `ZEITLIMIT` im Vertrag: nichts geändert), 500 und
- * Pause des Schutzschalters. Bei schreibenden Aufrufen ist der Ausgang nach Transport
+ * ECONNREFUSED), Zeitlimit des Clients, 502/503/504, 500 und Pause des
+ * Schutzschalters. Endete die Anfrage am Zeitlimit der Datenbank, ist der Status 503
+ * und `code` `ZEITLIMIT`: Nichts ist geändert, ein neuer Versuch ist unbedenklich. Bei schreibenden Aufrufen ist der Ausgang nach Transport
  * oder Zeitlimit offen.
  */
 export class FibuNichtVerfuegbar extends FibuFehler {
