@@ -14,10 +14,13 @@ import 'server-only';
 //
 // Empfänger („Betreuung“): die Zuständigen des Mandanten (client_responsibility,
 // alle Rollen), nur aktive Personen der Kanzlei (NUR_PERSONAL, keine
-// Prüferkonten) mit aktuellem Zugriff auf den Mandanten
-// (filterStaffAccessClientTx). Bleibt davon niemand mit zustellbarer Adresse,
-// gehen die Hinweise an die aktiven, berechtigten ADMIN/PARTNER – wie bei den
-// Warnhinweisen der Worker-Jobs (resolveClientWarningRecipientsTx).
+// Prüferkonten) mit aktuellem Zugriff auf den Mandanten und dem Recht
+// „Mandantenpost“, das Lesen und Antworten verlangen. Die Auswahl ist dieselbe wie
+// für den Hinweis in der Glocke (eligibleInboxStaffIdsTx, server/inbox/access.ts).
+// Kann davon niemand antworten oder hat niemand eine zustellbare Adresse, geht der
+// Hinweis wie dort an die aktiven ADMIN/PARTNER mit Zugriff, die das Recht immer
+// haben. Die Zuständigen bekommen ihn dann auch ohne das Recht, damit sie von der
+// Frage wissen; sie stehen nicht in der Glocke, deren Link das Recht verlangt.
 //
 // Datensparsam: Die Mail nennt weder den Fragetext noch den Mandantennamen
 // (auch keinen Namenszusatz im Betreff), nur einen neutralen Hinweis und den
@@ -30,6 +33,7 @@ import { env } from '@taxtronik/config';
 import type { TxClient } from '@taxtronik/db';
 import { PORTAL_EMAIL_FORM } from '@taxtronik/db/portal-zugang';
 import { filterStaffAccessClientTx, NUR_PERSONAL } from '@taxtronik/db/staff-client-access';
+import { eligibleInboxStaffIdsTx } from '@/server/inbox/access';
 import { log } from '@/server/logger';
 import { enqueueDirectMailTx } from '@/server/mail/outbox';
 import { taxoneKanzleiBasis } from './pfade';
@@ -85,21 +89,6 @@ async function erreichbareTx(
   return ergebnis;
 }
 
-/** Erreichbare Personen aus `kandidaten`, die den Mandanten aktuell sehen dürfen. */
-async function mitZugriffTx(
-  tx: TxClient,
-  tenantId: string,
-  clientId: string,
-  kandidaten: readonly string[],
-): Promise<Empfaenger[]> {
-  const erlaubt = await filterStaffAccessClientTx(tx, tenantId, kandidaten, clientId);
-  return erreichbareTx(
-    tx,
-    tenantId,
-    kandidaten.filter((id) => erlaubt.has(id)),
-  );
-}
-
 /**
  * Legt für die Betreuung des Mandanten je Empfänger einen Versandauftrag zur
  * neuen Rückfrage an (siehe Kopf). `tx`: Tenant-Transaktion mit SYSTEM-Akteur
@@ -118,7 +107,12 @@ export async function benachrichtigeBetreuungTx(
     select: { staffId: true },
   });
   const betreuung = [...new Set(zustaendigkeiten.map((z) => z.staffId))];
-  let empfaenger = await mitZugriffTx(tx, tenantId, clientId, betreuung);
+  const berechtigt = await eligibleInboxStaffIdsTx(tx, tenantId, clientId, betreuung);
+  let empfaenger = await erreichbareTx(
+    tx,
+    tenantId,
+    betreuung.filter((id) => berechtigt.has(id)),
+  );
 
   if (empfaenger.length === 0) {
     const leitung = await tx.staffUser.findMany({
@@ -131,11 +125,12 @@ export async function benachrichtigeBetreuungTx(
       select: { id: true },
       orderBy: { id: 'asc' },
     });
-    empfaenger = await mitZugriffTx(
+    const kandidaten = [...new Set([...betreuung, ...leitung.map((person) => person.id)])];
+    const zugriff = await filterStaffAccessClientTx(tx, tenantId, kandidaten, clientId);
+    empfaenger = await erreichbareTx(
       tx,
       tenantId,
-      clientId,
-      leitung.map((person) => person.id),
+      kandidaten.filter((id) => zugriff.has(id)),
     );
   }
 

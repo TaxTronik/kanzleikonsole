@@ -31,7 +31,8 @@ implementation:
     persönliche Benachrichtigungsmodus und die Hinweise zu gescheiterten
     Login-Links schließen sie aus (NUR_PERSONAL). Seit E3 geht zu einer neuen
     Rückfrage der Mandantin in taxone eine E-Mail an die Betreuung, mit
-    denselben Filtern bei der Auswahl und vor jedem Versand.
+    denselben Filtern bei der Auswahl und vor jedem Versand. Kann niemand
+    aus der Betreuung antworten, geht sie auch an ADMIN/PARTNER.
 sources:
   - kind: product_documentation
     citation: Fachkatalog-Inventur, Notification-Empfänger und Zugriffshärtung
@@ -145,6 +146,7 @@ test_refs:
   - apps/web/src/__tests__/personenlisten-nur-personal.test.ts
   - apps/web/src/server/db/__tests__/nur-personal-db.test.ts
   - apps/web/src/server/fibu/taxone/__tests__/benachrichtigung.test.ts
+  - apps/web/src/server/fibu/taxone/__tests__/rueckfragen-db.test.ts
   - packages/mail/src/__tests__/outbox-relevance.test.ts
 feature_refs:
   - FEATURES.md
@@ -428,12 +430,18 @@ Rückgabe zur Ergänzung oder wenn die Kanzlei die Anforderung schließt.
 Ungeprüfter Entwurf (Freigabe E3.1, Befund K-T01; `MAIL-OUTBOX-001`). Empfänger sind die Personen
 mit einer Zuständigkeit (`ClientResponsibility`, alle Rollen) für den Mandanten, aktiv, nur
 Personen der Kanzlei (`NUR_PERSONAL`) und gefiltert mit `filterStaffAccessClientTx` (aktueller
-Zugriff). Bleibt niemand übrig oder hat niemand eine Adresse, gehen sie an aktive ADMIN/PARTNER mit
-Zugriff. Der Systemkontext liest dafür Personen und Zuständigkeiten, der Inhalt ist neutral (Name
+Zugriff). Der Systemkontext liest dafür Personen und Zuständigkeiten, der Inhalt ist neutral (Name
 der Person und Link). Vor jedem Versand prüft die Aktualitätsprüfung Person, Kontoart, Adresse und
-Zugriff erneut. Grenze: Wer zuständig ist, aber kein Recht für Mandantenpost hat, erhält den Hinweis,
-sieht den Text der Frage aber nicht (das Postfach verlangt das Recht, wie im Posteingang); ob die
-Auswahl zusätzlich danach filtern soll, ist offen (Prüfbericht E3).
+Zugriff erneut.
+
+Stand 23. Dezember 2026 (O3, ungeprüfter Entwurf): Ohne das Recht für Mandantenpost lässt sich die
+Frage nicht lesen und nicht beantworten. Hat es mindestens eine zuständige Person mit Adresse, geht
+der Hinweis nur an die Zuständigen mit diesem Recht. Hat es keine, geht er an die Zuständigen und
+zusätzlich an aktive ADMIN/PARTNER mit Zugriff; ohne Zuständige wie bisher nur an diese. Vorher
+erfuhr die Leitung nichts, wenn die Zuständigen nicht antworten konnten. Das Recht prüft dieselbe
+Funktion wie der Hinweis in der Glocke (`eligibleInboxStaffIdsTx`). Dort geht er an den
+Hauptbearbeiter mit dem Recht, sonst an ADMIN/PARTNER; wer das Recht nicht hat, bekommt keinen, weil
+sein Link in das Postfach führt (`benachrichtigung.test.ts`, `rueckfragen-db.test.ts`).
 
 ## Bekannte Abweichungen und Grenzen
 

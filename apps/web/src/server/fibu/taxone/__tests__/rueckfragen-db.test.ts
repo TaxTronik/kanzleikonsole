@@ -162,6 +162,31 @@ const FRAGE = 'Gehört das Futter zum Betrieb?';
     expect(h.anstoss).toHaveBeenCalledTimes(1);
   });
 
+  it('O3: ohne Recht „Mandantenpost“ in der Betreuung erfährt die Leitung per Glocke und E-Mail davon', async () => {
+    const recht = {
+      staffUserId_permission: {
+        staffUserId: f.caseworkerId,
+        permission: 'PORTAL_INBOX_MANAGE' as const,
+      },
+    };
+    await owner.staffPermission.delete({ where: recht });
+    try {
+      const threadId = await gestellt();
+      const glocke = await owner.notification.findMany({
+        where: { tenantId: f.tenantId, resourceId: threadId, kind: 'PORTAL_INBOX_ACTIVITY' },
+        select: { staffId: true },
+      });
+      expect(glocke).toEqual([{ staffId: f.adminId }]);
+      const auftraege = await owner.mailOutbox.findMany({ where: { resourceId: threadId } });
+      const empfaenger = auftraege.map(
+        (auftrag) => (auftrag.payload as { relevance: { staffId: string } }).relevance.staffId,
+      );
+      expect(empfaenger.sort()).toEqual([f.adminId, f.caseworkerId].sort());
+    } finally {
+      await owner.staffPermission.create({ data: recht.staffUserId_permission });
+    }
+  });
+
   it('Antwort der Kanzlei: Nachricht unter der ID aus fibu, Hinweis an den Kontakt ohne Text', async () => {
     const threadId = await gestellt();
     const { ctx, session } = kanzlei();

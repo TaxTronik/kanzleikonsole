@@ -2,8 +2,8 @@
 // F6 (ADR 0016): Hinweis per E-Mail an die Betreuung, wenn die Mandantin im
 // taxone-Bereich des Portals eine Rückfrage stellt. Empfänger: Zuständige des
 // Mandanten (alle Rollen), nur aktive Personen der Kanzlei (keine
-// Prüferkonten) mit aktuellem Zugriff; sonst ADMIN/PARTNER mit Zugriff. Je
-// Empfänger ein Auftrag der Mail-Outbox (Anlass taxone-rueckfrage) ohne
+// Prüferkonten) mit aktuellem Zugriff und dem Recht „Mandantenpost“; hat es keine
+// davon, dazu ADMIN/PARTNER mit Zugriff. Je Empfänger ein Auftrag der Mail-Outbox (Anlass taxone-rueckfrage) ohne
 // Fragetext und Mandantennamen.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -14,6 +14,7 @@ const m = vi.hoisted(() => ({
 
 vi.mock('server-only', () => ({}));
 vi.mock('@/server/logger', () => ({ log: m.log }));
+vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
 vi.mock('@taxtronik/config', () => ({ env: { NEXTAUTH_URL: 'https://kanzlei.example.test/' } }));
 // Echter Enqueue-Pfad (Payload-Form, Prüfungen), ohne die BullMQ-Anbindung der Web-App.
 vi.mock('@/server/mail/outbox', async () => {
@@ -53,6 +54,7 @@ interface Person {
   email: string;
   fullName: string;
   roles: string[];
+  permissions: string[];
 }
 
 function person(id: string, fullName: string, overrides: Partial<Person> = {}): Person {
@@ -65,6 +67,7 @@ function person(id: string, fullName: string, overrides: Partial<Person> = {}): 
     email: `${lokal}@kanzlei.example.test`,
     fullName,
     roles: ['EMPLOYEE'],
+    permissions: ['PORTAL_INBOX_MANAGE'],
     ...overrides,
   };
 }
@@ -75,6 +78,8 @@ interface StaffWhere {
   active?: boolean;
   accountKind?: string;
   roles?: { some: { role: { in: string[] } } };
+  permissions?: { some: { permission: string } };
+  OR?: StaffWhere[];
 }
 
 function passt(p: Person, where: StaffWhere): boolean {
@@ -85,7 +90,8 @@ function passt(p: Person, where: StaffWhere): boolean {
   if (where.roles && !p.roles.some((role) => where.roles!.some.role.in.includes(role))) {
     return false;
   }
-  return true;
+  if (where.permissions && !p.permissions.includes(where.permissions.some.permission)) return false;
+  return !where.OR || where.OR.some((alternative) => passt(p, alternative));
 }
 
 /**
@@ -167,8 +173,8 @@ describe('benachrichtigeBetreuungTx', () => {
       [BERUFSTRAEGERIN, BEARBEITER, VERTRETUNG],
       MANDANT,
     );
-    // Kein Rückfall auf die Leitung.
-    expect(h.staffFindMany).toHaveBeenCalledOnce();
+    // Kein Rückfall auf die Leitung: gefragt sind nur Personen der Betreuung.
+    for (const [args] of h.staffFindMany.mock.calls) expect(args.where.id).toBeDefined();
 
     const daten = auftraege(h.create);
     expect(daten.map((d) => (d['payload'] as { to: string }).to)).toEqual([
@@ -261,13 +267,65 @@ describe('benachrichtigeBetreuungTx', () => {
       select: { id: true },
       orderBy: { id: 'asc' },
     });
-    expect(m.zugriff).toHaveBeenLastCalledWith(h.tx, TENANT, [ADMIN, PARTNER], MANDANT);
+    expect(m.zugriff).toHaveBeenLastCalledWith(h.tx, TENANT, [VERTRETUNG, ADMIN, PARTNER], MANDANT);
     const daten = auftraege(h.create);
     expect(daten).toHaveLength(1);
     expect(daten[0]!['payload']).toMatchObject({
       to: 'anna.muster@kanzlei.example.test',
       vars: { staff: { fullName: 'Anna Muster' } },
       relevance: { staffId: ADMIN },
+    });
+  });
+
+  // Wer das Recht nicht hat, sieht die Frage nicht und kann nicht antworten.
+  describe('O3: Recht „Mandantenpost“', () => {
+    const an = (h: ReturnType<typeof transaktion>) =>
+      auftraege(h.create).map(
+        (d) => (d['payload'] as { relevance: { staffId: string } }).relevance.staffId,
+      );
+    const zustaendig = [
+      { staffId: BERUFSTRAEGERIN, role: 'BERUFSTRAEGER' },
+      { staffId: BEARBEITER, role: 'HAUPTBEARBEITER' },
+    ];
+    const leitung = person(PARTNER, 'Paul Beispiel', { roles: ['PARTNER'], permissions: [] });
+
+    it('hat es eine zuständige Person, bekommt nur sie den Hinweis', async () => {
+      const h = transaktion(
+        [
+          person(BERUFSTRAEGERIN, 'Anna Muster', { permissions: [] }),
+          person(BEARBEITER, 'Max Mustermann'),
+          leitung,
+        ],
+        zustaendig,
+      );
+      await benachrichtigeBetreuungTx(h.tx, ANGABEN);
+      expect(an(h)).toEqual([BEARBEITER]);
+    });
+
+    it('hat es keine, erfährt es auch die Leitung', async () => {
+      const h = transaktion(
+        [
+          person(BERUFSTRAEGERIN, 'Anna Muster', { permissions: [] }),
+          person(BEARBEITER, 'Max Mustermann', { permissions: ['INVOICE_MANAGE'] }),
+          leitung,
+        ],
+        zustaendig,
+      );
+      await benachrichtigeBetreuungTx(h.tx, ANGABEN);
+      expect(an(h)).toEqual([BERUFSTRAEGERIN, BEARBEITER, PARTNER]);
+    });
+
+    it('hat die berechtigte Person keine Adresse, erfährt es auch die Leitung', async () => {
+      const h = transaktion(
+        [
+          person(BERUFSTRAEGERIN, 'Anna Muster', { permissions: [] }),
+          person(BEARBEITER, 'Max Mustermann', { email: '' }),
+          leitung,
+        ],
+        zustaendig,
+      );
+      await benachrichtigeBetreuungTx(h.tx, ANGABEN);
+      expect(an(h)).toEqual([BERUFSTRAEGERIN, PARTNER]);
     });
   });
 
