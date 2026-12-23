@@ -85,6 +85,10 @@ implementation:
     erneut, auch wenn sie mitten im Bestand fehlen. Führt fibu einen Beleg mit
     anderer Prüfsumme, überschreibt er nichts; der Beleg steht mit Grund in der
     Liste der Kanzlei.
+    Stand 23. Dezember 2026 (Nachtrag zu FP-A7-16, ungeprüfter Entwurf) – Lädt
+    die Mandantin einen Kontoauszug, den fibu schon übernommen hat, noch einmal
+    hoch und passt das Bankkonto inzwischen nicht mehr, entsteht kein Eintrag
+    „andere IBAN“. Voraussetzung ist, dass fibu den früheren Auszug noch führt.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidung 4 (Dateien)
@@ -258,6 +262,7 @@ zurückgestellt (siehe Bekannte Abweichungen).
 | Beleg soll an fibu (F6)                                                | Prüfen (Version, Scan, SHA-256, Größe, Mandant), binden, dann als Systemakteur übergeben   | Die Sperre gilt, bevor fibu auf das Dokument verweist        |
 | fibu lehnt den Beleg endgültig ab (400, 403, 404, 409)                 | Bindung freigeben (`NICHT_ANGENOMMEN`), Prüfeintrag; täglich noch bis zu sechs Versuche    | Kein Verweis, also keine Sperre; die Ursache kann entfallen  |
 | Kontoauszug ohne eingerichtetes oder mit abweichendem Bankkonto (409)  | Freigeben wie eine Ablehnung, eigener Grund; nach der Einrichtung erneut übergeben         | fibu hat nichts gespeichert und nimmt dieselbe Version an    |
+| Dasselbe, aber fibu führt dieselbe Datei schon als Kontoauszug         | Freigeben und als erledigt vermerken; kein Eintrag für Kanzlei und Mandantin               | Die Buchungen sind da, es fehlt kein Beleg                   |
 | fibu nimmt an, übernimmt den Kontoauszug aber nicht (`abgewiesen`)     | Ergebnis an der Bindung, sichtbar für Kanzlei und Mandantin; nötig ist eine neue Datei     | Es liegt an der Datei; erneutes Senden ändert nichts         |
 | fibu gibt zu einer angenommenen Datei einen Hinweis                    | An der Bindung festhalten; bei Kontoauszügen auch der Kanzlei zeigen (FP-A7-17)            | Zum Beispiel ein Konto ohne lesbare IBAN                     |
 | Übergabe scheitert an der Konsole (Mandant ruht, Titel, Datei)         | Trotzdem binden, Grund vermerken, fibu nicht fragen (FP-A9-10)                             | Sonst sähe niemand den Beleg                                 |
@@ -397,6 +402,12 @@ Einrichtung an.
 - **Kanzlei.** Beide Gründe stehen in „Nicht übergebene Belege“ mit eigenem Text, Mandant und einem
   Link zu den Bankkonten des Mandanten. Es gelten die Regeln einer Ablehnung: Das Dokument ist frei,
   der Job wiederholt täglich und höchstens siebenmal, „Erneut übergeben“ sendet sofort.
+- **Schon übernommen.** Lehnt fibu aus einem dieser Gründe ab, sucht der Worker denselben Inhalt
+  (SHA-256) unter den angenommenen, nicht abgewiesenen Kontoauszügen desselben Mandanten und fragt
+  fibu, ob es diesen Auszug noch führt (`belegeAbgleichen`). Wenn ja, fehlt nichts: Die Bindung wird
+  frei und ist zugleich erledigt (Systemakteur, Prüfeintrag mit der übernommenen Version). Hat fibu den
+  früheren Auszug nicht mehr, hat es ihn damals abgewiesen oder antwortet es nicht, bleibt der
+  Eintrag stehen. Der Worker erfährt nicht, in welches Bankkonto der frühere Auszug eingelesen ist.
 - **Mandantin.** Im Portal nennen „Start“ und „Belege“ die Dateien, die eine Kontaktperson dieses
   Mandanten hochgeladen hat und die fibu nicht übernommen hat (`server/fibu/taxone/belegstand.ts`,
   dieselbe Auswahl wie die Arbeitsliste). Feste Texte sagen, dass die Kanzlei das Bankkonto
@@ -542,7 +553,8 @@ Auswege und die Bindung beim Upload als Mandantenkontakt; `actions.test.ts` Zugr
 `arbeitsliste.test.tsx` die Anzeige und `eingang.test.ts` die Bindung mit der Ablage.
 
 Seit dem 23. Dezember 2026 (FP-A7-16): `fibu-belege-db.test.ts` prüft beide Gründe zum Bankkonto bis
-zur Annahme derselben Version, `uebergabe-db.test.ts` ihre Texte für die Kanzlei und, als
+zur Annahme derselben Version und den schon übernommenen Auszug (samt der Fälle, in denen der Eintrag
+bleibt), `uebergabe-db.test.ts` ihre Texte für die Kanzlei und, als
 Mandantenkontakt, die Auswahl für die Mandantin, `arbeitsliste.test.tsx` den Weg zu den Bankkonten
 und `seiten.test.tsx` die Hinweise auf beiden Portalseiten, auch zum fehlenden Bankkonto;
 `eingang.test.ts` und `eingang-route.test.ts` dasselbe in der Antwort auf das Hochladen,

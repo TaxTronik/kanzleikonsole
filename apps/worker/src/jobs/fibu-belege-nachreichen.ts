@@ -198,7 +198,8 @@ function lies(
   );
 }
 
-type Ausgang = 'neu' | 'vorhanden' | 'nicht' | 'abbruch';
+/** `erledigt`: nicht angenommen, aber dieselbe Datei ist schon übernommen (./fibu-belege.ts). */
+type Ausgang = 'neu' | 'vorhanden' | 'erledigt' | 'nicht' | 'abbruch';
 
 /** Woran vermerkeUebergabe die Bindung erkennt. */
 const kennung = (tenantId: string, b: Bindung) => ({
@@ -249,6 +250,7 @@ async function uebergib(l: TenantLauf, b: Bindung, erneut: boolean): Promise<Aus
   if (antwort.ergebnis === 'UEBERSPRUNGEN') return 'abbruch';
   l.inFolge = 0;
   await entferneAuftrag(l, fibuBelegJobId(job.versionId, job.zweck));
+  if (antwort.ergebnis === 'SCHON_UEBERNOMMEN') return 'erledigt';
   return antwort.ergebnis === 'UEBERGEBEN' && antwort.neu ? 'neu' : 'vorhanden';
 }
 
@@ -277,7 +279,7 @@ async function reicheOffeneNach(l: TenantLauf): Promise<'fertig' | 'abbruch'> {
   for (const b of bindungen) {
     const ausgang = await uebergib(l, b, false);
     if (ausgang === 'abbruch') return 'abbruch';
-    if (ausgang !== 'nicht') l.ergebnis.nachgereicht += 1;
+    if (ausgang === 'neu' || ausgang === 'vorhanden') l.ergebnis.nachgereicht += 1;
   }
   return 'fertig';
 }

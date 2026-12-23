@@ -342,9 +342,10 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
       classification: 'GENERAL' | 'GWG_EVIDENCE';
       scanStatus: string;
       createdById: string;
+      bytes: Buffer;
     }> = {},
   ): Promise<Dokument> {
-    const bytes = randomBytes(96);
+    const bytes = ueber.bytes ?? randomBytes(96);
     const t = ueber.tenant ?? tenantId;
     const d = await prismaOwner.document.create({
       data: {
@@ -872,8 +873,11 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
     const stundeSpaeter = (ueber: Partial<FibuNachreichenDeps> = {}) =>
       nachreichen(75 * MINUTE, ueber);
 
-    const hochgeladen = (wer: { mandantId: string; kontaktId: string } = k) =>
-      dokument({ tenant: k.tenantId, clientId: wer.mandantId, createdById: wer.kontaktId });
+    const hochgeladen = (
+      wer: { mandantId: string; kontaktId: string } = k,
+      bytes: Buffer = randomBytes(96),
+    ) =>
+      dokument({ tenant: k.tenantId, clientId: wer.mandantId, createdById: wer.kontaktId, bytes });
     const auftragVon = (d: Dokument, wer: { mandantId: string; kontaktId: string } = k) =>
       auftrag(d, { tenantId: k.tenantId, mandantId: wer.mandantId, vonId: wer.kontaktId });
     async function uebergeben(wer?: { mandantId: string; kontaktId: string }): Promise<Dokument> {
@@ -1006,6 +1010,84 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
         expect(JSON.stringify(log.error.mock.calls)).not.toContain('Talwind');
       },
     );
+
+    describe('derselbe Kontoauszug noch einmal, das Bankkonto passt nicht mehr (D2)', () => {
+      /** Reicht einen Auszug ein, den fibu wie angegeben beantwortet. */
+      async function eingereicht(verhalten: Verhalten, wer: typeof k = k, bytes?: Buffer) {
+        const d = await hochgeladen(wer, bytes);
+        fibu.verhalten = [verhalten];
+        return { d, ausgang: await reicheBelegEin(deps(), auftragVon(d, wer)).catch((f) => f) };
+      }
+
+      it.each(['BANKKONTO_ABWEICHEND', 'BANKKONTO_FEHLT'] as const)(
+        'schon übernommen: 409 %s hinterlässt keinen Eintrag, die Datei ist frei',
+        async (grund) => {
+          const erste = (await eingereicht('KONTOAUSZUG')).d;
+          const { d, ausgang } = await eingereicht(grund, k, erste.bytes);
+          expect(ausgang).toEqual({ ergebnis: 'SCHON_UEBERNOMMEN' });
+          // Maßgeblich ist, was fibu jetzt hat, nicht der Vermerk der Konsole.
+          expect(fibu.abgleiche.map((a) => a.versionen)).toEqual([
+            [{ versionId: erste.versionId, sha256: sha(erste.bytes) }],
+          ]);
+          const ref = await bindung(d);
+          expect(ref).toMatchObject({
+            releaseReason: 'NICHT_ANGENOMMEN',
+            uebergabeGrund: grund,
+            fibuAngenommenAm: null,
+          });
+          expect(ref.erledigtAm).not.toBeNull();
+          expect(ref.erledigtVon).toBe(ref.releasedBy);
+          const freigabe = await prismaOwner.auditLog.findFirstOrThrow({
+            where: { tenantId: k.tenantId, action: 'fibu.beleg.freigeben', resourceId: ref.id },
+          });
+          expect(freigabe.after).toMatchObject({ grund, uebernommenMit: erste.versionId });
+          gesendet();
+          expect(await tagSpaeter()).toMatchObject({ nichtUebergeben: 0, rueckstand: 0 });
+          expect(gesendet()).toEqual([]);
+          expect(await bindung(erste)).toMatchObject({ releasedAt: null, uebergabeGrund: null });
+        },
+      );
+
+      it('fibu hat den früheren nach einer Wiederherstellung nicht mehr: Der Eintrag bleibt', async () => {
+        const erste = (await eingereicht('KONTOAUSZUG')).d;
+        fibu.belege.clear();
+        const { d, ausgang } = await eingereicht('BANKKONTO_ABWEICHEND', k, erste.bytes);
+        expect(ausgang).toMatchObject({ grund: 'BANKKONTO_ABWEICHEND' });
+        expect(await bindung(d)).toMatchObject({ erledigtAm: null, uebergabeVersuche: 1 });
+        expect(await nachreichen(0)).toMatchObject({ rueckstand: 1 });
+      });
+
+      it('fibu hat den früheren nicht übernommen, oder er gehört einem anderen Mandanten: Der Eintrag bleibt', async () => {
+        const abgewiesen = (await eingereicht('MEHRERE_KONTEN')).d;
+        const zweite = await eingereicht('BANKKONTO_ABWEICHEND', k, abgewiesen.bytes);
+        const anderer = { ...k, ...(await mandantMitKontakt(k.tenantId, k.staffId)) };
+        const fremd = (await eingereicht('KONTOAUSZUG', anderer)).d;
+        const dritte = await eingereicht('BANKKONTO_ABWEICHEND', k, fremd.bytes);
+        const andereDatei = await eingereicht('BANKKONTO_ABWEICHEND');
+        for (const { d, ausgang } of [zweite, dritte, andereDatei]) {
+          expect(ausgang).toMatchObject({ grund: 'BANKKONTO_ABWEICHEND' });
+          expect((await bindung(d)).erledigtAm).toBeNull();
+        }
+        expect(fibu.abgleiche).toEqual([]);
+      });
+
+      it('Abgleich gestört: Der Eintrag bleibt; der nächste Versuch schließt ihn, ohne ihn als nachgereicht zu zählen', async () => {
+        const erste = (await eingereicht('KONTOAUSZUG')).d;
+        fibu.abgleichGestoert = true;
+        const { d, ausgang } = await eingereicht('BANKKONTO_ABWEICHEND', k, erste.bytes);
+        expect(ausgang).toMatchObject({ grund: 'BANKKONTO_ABWEICHEND' });
+        expect((await bindung(d)).erledigtAm).toBeNull();
+        fibu.abgleichGestoert = false;
+        fibu.dauerhaft = 'BANKKONTO_ABWEICHEND';
+        expect(await tagSpaeter()).toMatchObject({
+          nachgereicht: 0,
+          nichtUebergeben: 0,
+          rueckstand: 0,
+        });
+        expect((await bindung(d)).erledigtAm).not.toBeNull();
+        expect(entfernt).toEqual([`fibu-beleg-${d.versionId}-TAXONE_EINGANG`]);
+      });
+    });
 
     it('FP-A7-17: Abweisung und Hinweis von fibu stehen an der Bindung, auch nach der Bestätigung', async () => {
       const d = await hochgeladen();

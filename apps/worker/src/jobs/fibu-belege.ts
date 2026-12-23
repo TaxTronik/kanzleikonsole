@@ -43,7 +43,10 @@
 //        `fibu.beleg.freigeben`). Der Grund bleibt an ihr stehen; Kanzlei und
 //        Mandantin sehen den Beleg, bis er übergeben oder erledigt ist
 //        (FIBU_BELEG_ABGELEHNT). Nach der Einrichtung des Bankkontos nimmt fibu
-//        dieselbe Version an (FP-A7-16).
+//        dieselbe Version an (FP-A7-16). Hat fibu dieselbe Datei aus einem
+//        früheren Hochladen schon als Kontoauszug übernommen und passt nur das
+//        Bankkonto nicht mehr, fehlt nichts: Die Bindung ist dann zugleich
+//        erledigt, niemand sieht einen Eintrag (uebernommenerAuszug).
 //        Protokollfehler → endgültig, die Bindung bleibt (Ausgang offen).
 //        Ausfall (Transport, Zeitlimit, 5xx, 401) → wiederholbar über den
 //        Backoff von BullMQ; die Bindung bleibt, eine Wiederholung sendet
@@ -80,6 +83,7 @@ import { documentVersionMime } from '@taxtronik/db/document-version-mime';
 import {
   FIBU_BELEG_ABGELEHNT,
   FIBU_BELEG_ABLEHNUNGEN,
+  FIBU_BELEG_BANKKONTO,
   istFibuAusgeschlossen,
   type FibuBelegAblehnung,
   type FibuBelegAusfall,
@@ -87,6 +91,7 @@ import {
   type FibuUebergabeGrund,
 } from '@taxtronik/db/fibu-bindung';
 import {
+  FibuFehler,
   FibuKonflikt,
   FibuNichtBerechtigt,
   FibuNichtGefunden,
@@ -94,7 +99,7 @@ import {
   FibuUngueltig,
   type FibuAkteurAngaben,
 } from '@taxtronik/fibu-client';
-import { BelegQuerySchema } from '@taxtronik/fibu-contract';
+import { BELEG_ABGLEICH_MAX, BelegQuerySchema } from '@taxtronik/fibu-contract';
 import { MAX_UPLOAD_BYTES, StoredObjectError } from '@taxtronik/storage';
 import { mandantMangel, type AbholAudit } from '../fibu/ablage';
 import type { BelegAntwort, BelegQuery, FibuBelegdienst } from '../fibu/dienst';
@@ -172,6 +177,8 @@ export interface FibuBelegDeps {
 export type FibuBelegErgebnis =
   | { ergebnis: 'UEBERSPRUNGEN'; grund: 'NICHT_KONFIGURIERT' | 'MODUL_AUS' }
   | { ergebnis: 'BEREITS_ANGENOMMEN' }
+  /** Nicht angenommen, aber dieselbe Datei steht schon als Kontoauszug in fibu. */
+  | { ergebnis: 'SCHON_UEBERNOMMEN' }
   | ({ ergebnis: 'UEBERGEBEN'; zweck: FibuBelegJob['zweck'] } & Zaehler);
 
 type Zaehler = { neu: boolean } & Record<string, string | number | boolean>;
@@ -455,19 +462,25 @@ function abgelehntGrund(fehler: unknown): FibuBelegAblehnung | null {
   return null;
 }
 
-/** Bindung freigeben (fibu hat nicht angenommen), mit Prüfeintrag. */
+/**
+ * Bindung freigeben (fibu hat nicht angenommen), mit Prüfeintrag. Mit
+ * `uebernommenMit` (Version des schon übernommenen Kontoauszugs) ist sie zugleich
+ * erledigt.
+ */
 async function gibFrei(
   deps: FibuBelegDeps,
-  job: FibuBelegJob,
-  akteurId: string,
-  referenzId: string,
+  { job, akteurId, referenzId }: Uebergabe,
   grund: BelegGrund,
+  uebernommenMit: string | null,
 ): Promise<void> {
+  const erledigt = uebernommenMit !== null;
   await deps.runAtomic(job.tenantId, async (tx) => {
     const geaendert = await tx.$executeRaw`
       UPDATE fibu_document_reference
          SET released_at = clock_timestamp(), released_by = ${akteurId}::uuid,
-             release_reason = 'NICHT_ANGENOMMEN'
+             release_reason = 'NICHT_ANGENOMMEN',
+             erledigt_am = CASE WHEN ${erledigt} THEN clock_timestamp() END,
+             erledigt_von = CASE WHEN ${erledigt} THEN ${akteurId}::uuid END
        WHERE id = ${referenzId}::uuid AND released_at IS NULL AND fibu_angenommen_am IS NULL`;
     if (geaendert !== 1) return;
     await deps.audit(tx, {
@@ -483,6 +496,7 @@ async function gibFrei(
         zweck: job.zweck,
         releaseReason: 'NICHT_ANGENOMMEN',
         grund,
+        ...(erledigt ? { uebernommenMit } : {}),
       },
     });
   });
@@ -568,6 +582,83 @@ export async function vermerkeUebergabe(
   }
 }
 
+/**
+ * Version, mit der fibu dieselbe Datei dieses Mandanten schon als Kontoauszug
+ * übernommen hat; `null`, wenn es keine gibt. Maßgeblich ist, was fibu jetzt hat:
+ * Nach einer Wiederherstellung kann der frühere Auszug fehlen, dann bleibt dieser
+ * Beleg offen, ebenso ohne Antwort.
+ */
+async function uebernommenerAuszug(
+  deps: FibuBelegDeps,
+  dienst: FibuBelegdienst,
+  { job, akteur }: Uebergabe,
+): Promise<string | null> {
+  const gleiche = await deps.runAtomic(job.tenantId, (tx) =>
+    tx.fibuDocumentReference.findMany({
+      where: {
+        tenantId: job.tenantId,
+        clientId: job.mandantId,
+        sha256: new Uint8Array(Buffer.from(job.sha256, 'hex')),
+        documentVersionId: { not: job.versionId },
+        fibuSubject: 'BELEG',
+        uebergabeZweck: 'KONTOAUSZUG',
+        uebergabeAbgewiesen: null,
+        fibuAngenommenAm: { not: null },
+        releasedAt: null,
+      },
+      orderBy: { fibuAngenommenAm: 'desc' },
+      take: BELEG_ABGLEICH_MAX,
+      select: { documentVersionId: true },
+    }),
+  );
+  const versionen = [...new Set(gleiche.map((b) => b.documentVersionId))];
+  if (versionen.length === 0) return null;
+  try {
+    const { fehlend, abweichend } = await dienst.abgleichen(akteur, {
+      mandantId: job.mandantId,
+      versionen: versionen.map((versionId) => ({ versionId, sha256: job.sha256 })),
+    });
+    const ohne = new Set([...fehlend, ...abweichend]);
+    return versionen.find((id) => !ohne.has(id)) ?? null;
+  } catch (fehler) {
+    if (!(fehler instanceof FibuFehler)) throw fehler;
+    deps.log.warn(
+      { tenantId: job.tenantId, zweck: job.zweck, ...fehlerFelder(fehler) },
+      'fibu-belege: Abgleich mit einem früheren Kontoauszug gescheitert; der Beleg bleibt offen',
+    );
+    return null;
+  }
+}
+
+const amBankkonto = (grund: FibuBelegAblehnung): boolean =>
+  (FIBU_BELEG_BANKKONTO as readonly string[]).includes(grund);
+
+/** fibu hat einen nie angenommenen Beleg abgelehnt: Bindung freigeben. */
+async function weiseAb(
+  deps: FibuBelegDeps,
+  dienst: FibuBelegdienst,
+  u: Uebergabe,
+  grund: FibuBelegAblehnung,
+  fehler: unknown,
+): Promise<FibuBelegErgebnis> {
+  const { job } = u;
+  const felder = { tenantId: job.tenantId, zweck: job.zweck, ablehnung: grund };
+  const uebernommenMit = amBankkonto(grund) ? await uebernommenerAuszug(deps, dienst, u) : null;
+  if (uebernommenMit === null) {
+    await gibFrei(deps, u, grund, null);
+    // Eigener Schlüssel `ablehnung`: `grund` belegen die Fehlerfelder des Clients (403).
+    deps.log.error(
+      { ...felder, ...fehlerFelder(fehler) },
+      'fibu-belege: von fibu abgewiesen; Bindung freigegeben',
+    );
+    throw new BelegEndgueltig(grund);
+  }
+  await vermerkeUebergabe(deps, job, grund);
+  await gibFrei(deps, u, grund, uebernommenMit);
+  deps.log.info(felder, 'fibu-belege: Kontoauszug schon übernommen; Bindung erledigt');
+  return { ergebnis: 'SCHON_UEBERNOMMEN' };
+}
+
 /** Schritt 6: senden und den Ausgang an der Bindung festhalten. */
 async function sende(
   deps: FibuBelegDeps,
@@ -581,14 +672,11 @@ async function sende(
     antwort = await dienst.einreichen(u.akteur, u.query, u.bytes);
   } catch (fehler) {
     const grund = abgelehntGrund(fehler);
+    if (grund && !u.erneut) return weiseAb(deps, dienst, u, grund, fehler);
     if (grund) {
-      if (!u.erneut) await gibFrei(deps, job, u.akteurId, u.referenzId, grund);
-      // Eigener Schlüssel: `grund` belegen die Fehlerfelder des Clients (403).
       deps.log.error(
         { ...felder, ...fehlerFelder(fehler), ablehnung: grund },
-        u.erneut
-          ? 'fibu-belege: angenommener Beleg bei erneuter Übergabe abgewiesen; Bindung bleibt, Klärung nötig'
-          : 'fibu-belege: von fibu abgewiesen; Bindung freigegeben',
+        'fibu-belege: angenommener Beleg bei erneuter Übergabe abgewiesen; Bindung bleibt, Klärung nötig',
       );
       throw new BelegEndgueltig(grund);
     }
