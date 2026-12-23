@@ -26,8 +26,8 @@ implementation:
     verwalten folgen aus FIBU_BOOK, FIBU_POST und FIBU_ADMIN (ADMIN und
     PARTNER erhalten alle drei). Prüferkonten (Kontoart FIBU_AUDITOR,
     unveränderlich, ohne Rollen und Rechte) erhalten eine Bestätigung nur
-    bei aktivem Konto, eingeschaltetem Modul und nicht anonymisiertem
-    Mandanten; ob eine Prüferfreigabe gilt, entscheidet fibu. Sieben
+    bei aktivem Konto und eingeschaltetem Modul; ob eine Prüferfreigabe
+    gilt, entscheidet fibu. Sieben
     kritische Aktionen aus dem Vertrag verlangen eine erneute Anmeldung: Die
     kanzleikonsole löst die Bestätigung (an Person, Sitzung und Aktion
     gebunden, höchstens fünf Minuten alt, genau einmal) in derselben
@@ -74,6 +74,13 @@ implementation:
     nach der seitenweisen Liste (FP-A3-08). Belege, Kontoblatt und Exporte der
     Prüferansicht nennen Gesamtzahl und Seite und lassen sich durchblättern
     (FP-A9-08).
+    Stand 23. Dezember 2026 (FP-A9-14, ungeprüfter Entwurf) – Eine Seite der
+    Prüferansicht liest in fibu nur die Freigabe ihrer Adresse, nicht mehr die
+    Liste aller Freigaben des Kontos. In der Prüfkette eines Mandanten steht
+    ein Zugriff damit nur, wenn er diesen Mandanten betrifft. Die Bestätigung
+    nennt die Freigabe, bevor deren Mandant bekannt ist; ob sie dem Konto
+    gehört und gilt, entscheidet fibu. Danach prüft die kanzleikonsole, dass
+    der Mandant zur Kanzlei gehört und nicht anonymisiert ist.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidung 3 (Anbindung)
@@ -176,6 +183,7 @@ test_refs:
   - apps/web/src/app/api/portal/taxone/__tests__/eingang-route.test.ts
   - apps/web/src/server/fibu/__tests__/aktion.test.ts
   - apps/web/src/server/fibu/__tests__/route.test.ts
+  - apps/web/src/server/fibu/__tests__/seite.test.ts
   - apps/e2e/tests/25-fibu.spec.ts
   - apps/web/src/server/fibu/__tests__/prueferkonto-verwaltung.test.ts
   - apps/web/src/server/fibu/__tests__/prueferkonto-verwaltung-db.test.ts
@@ -238,7 +246,8 @@ Kanzleipersonen, Prüferkonten und Portal-Kontakte. Nicht für den Systemakteur 
 | Portalseite zeigt anderen Mandanten als die Sitzung oder keinen      | Keine Bestätigung, kein Aufruf (feste Absage, Route: HTTP 409)   | Die Portal-Sitzung gilt für alle Tabs                    |
 | Seite für einen anderen Mandanten gerendert als das Portal-Layout    | Hinweis zum Neuladen statt Angaben und Formular                  | Angaben des einen nie unter dem Namen des anderen        |
 | Kanzleiperson mit FIBU_BOOK, FIBU_POST oder FIBU_ADMIN               | `rechte` genau aus diesen Rechten (ADMIN und PARTNER: alle drei) | Abbildung laut Vertrag                                   |
-| Prüferkonto inaktiv, falsche Kontoart, Modul aus oder Mandant anonym | Keine Bestätigung                                                | Prüferzugang nur unter allen Bedingungen                 |
+| Prüferkonto inaktiv, falsche Kontoart oder Modul aus                 | Keine Bestätigung                                                | Prüferzugang nur unter allen Bedingungen                 |
+| Mandant der Freigabe unbekannt oder anonymisiert                     | Keine Seite, kein Download (HTTP 404)                            | Prüferzugang nur unter allen Bedingungen                 |
 | Freigabe für eine Adresse ohne Prüferkonto, ohne FIBU_AUDITOR_MANAGE | Abbruch vor fibu, kein Konto (E18)                               | Anmeldekonten legt nur die Leitung oder Beauftragte an   |
 | Prüferkonto sperren, entsperren, Zugang neu ohne FIBU_AUDITOR_MANAGE | Abweisen (Aktion; Trigger als zweite Schranke)                   | Anmeldekonten verwaltet nur die Leitung oder Beauftragte |
 | Kritische Aktion ohne frische, offene Bestätigung dieser Aktion      | Kein Aufruf (`STEP_UP_REQUIRED`)                                 | Erneute Anmeldung vor kritischen Aktionen                |
@@ -299,7 +308,10 @@ Einzelrechte erhalten.
   erhält ein Passwort. Den Hash rechnet der Thread-Pool der Anmeldung schon vor der Freigabe: Ist er
   ausgelastet, bricht die Aktion ab, ohne dass eine Freigabe ohne Konto zurückbleibt (P14, 22. Dezember 2026).
 - **Prüferansicht.** Das Staff-Layout leitet ein Prüferkonto mit gültiger Sitzung auf
-  `/staff/pruefer`; `staffAuth()` weist es überall sonst ab, auch unter `/api/staff/**`. Downloads
+  `/staff/pruefer`; `staffAuth()` weist es überall sonst ab, auch unter `/api/staff/**`. Jede Seite
+  mit Freigabe liest zuerst genau diese (`prueferFreigabeLesen`); die Liste liest nur die Seite der
+  Freigaben, denn fibu vermerkt ihren Abruf bei jedem Mandanten, für den das Konto eine Freigabe hat
+  (FP-A9-14, `seite.test.ts`). Downloads
   (`pruefer/_lib/datei.ts`) prüfen zuerst die Freigabe, dann, ob fibu das Dokument für diese
   Freigabe nennt, ob es dem Mandanten der Freigabe gehört, offen an fibu gebunden ist und Fassung
   und SHA-256 passen. Gefragt wird fibu nach dem einen Beleg (`prueferBelegLesen`) oder Export

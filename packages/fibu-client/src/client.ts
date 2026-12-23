@@ -18,8 +18,9 @@
 //      Lebensdauer ≤ 60 s, req = Methode, Target, Body-Hash) im Header
 //      `x-fibu-akteur`, Dienst-Token als `Authorization: Bearer`.
 //   4. fetch mit `redirect: 'error'`, Zeitlimit (Aufruf vor Registereintrag vor
-//      Vorgabe des Clients, FP-A4-02); geprüft wird, dass
-//      `pathname + search` der gesendeten URL dem signierten Target entspricht.
+//      Vorgabe des Clients, FP-A4-02; es gilt für alle Versuche zusammen);
+//      geprüft wird, dass `pathname + search` der gesendeten URL dem signierten
+//      Target entspricht.
 //   5. Antwort mit Größenlimit gegen den Vertrag (antwort.ts).
 // Wiederholt wird nur GET bei Transportfehler oder 503, mit neuer Bestätigung
 // je Versuch (der Dienst nimmt jedes jti nur einmal an); POST/PUT/PATCH/DELETE
@@ -89,7 +90,7 @@ export interface FibuEingabe<E extends Endpunkt = Endpunkt> {
   /** Rohe Bytes (`bodyArt: 'datei'`), gesendet als `application/octet-stream`. */
   datei?: Uint8Array;
   akteur: FibuAkteurAngaben;
-  /** Vor dem Zeitlimit des Endpunkts im Register und der Vorgabe des Clients. */
+  /** Vor dem Zeitlimit des Endpunkts im Register und der Vorgabe des Clients; für alle Versuche. */
   zeitlimitMs?: number;
   maxAntwortBytes?: number;
 }
@@ -107,7 +108,7 @@ export interface FibuClientOptionen {
   schutzschalter?: Schutzschalter;
   /** Wiederholung nur für GET bei Transportfehler/503. */
   wiederholung?: RetryOptions;
-  /** Zeitlimit je Versuch für Endpunkte ohne eigenes im Register (Standard 10 s). */
+  /** Zeitlimit eines Aufrufs für Endpunkte ohne eigenes im Register (Standard 10 s). */
   zeitlimitMs?: number;
   /** Lebensdauer einer Bestätigung in Sekunden (1–60; der Vertrag erlaubt bis 120). */
   lebensdauerS?: number;
@@ -137,6 +138,8 @@ const MAX_ZEITLIMIT_MS = 120_000;
 const STANDARD_LEBENSDAUER_S = 30;
 const MAX_LEBENSDAUER_S = 60;
 const STANDARD_WIEDERHOLUNG: RetryOptions = { retries: 2, baseDelayMs: 200 };
+/** Bleibt weniger, lohnt keine Wiederholung: Die Pause davor dauert schon bis 400 ms. */
+const MINDESTREST_MS = 500;
 const SYSTEM_CODE = /^[A-Z][A-Z0-9_]{1,39}$/;
 const LEER = new Uint8Array(0);
 
@@ -526,6 +529,10 @@ export class FibuClient {
     verarbeite: (res: Response, lesen: Lesen) => Promise<T>,
   ): Promise<T> {
     const methode = v.endpunkt.methode;
+    // Alle Versuche teilen sich das Zeitlimit. Sonst wartete eine Seite nach einem späten
+    // 503 noch zweimal so lange, und nginx bräche sie ab.
+    const ende = performance.now() + v.zeitlimitMs;
+    const rest = () => ende - performance.now();
     return this.#schutzschalter.ausfuehren(v.kennung, () =>
       withRetry(
         // Je Versuch eine neue Bestätigung (neues jti, neues iat).
@@ -538,12 +545,12 @@ export class FibuClient {
               kid: this.#kid,
               privateKey: this.#schluessel,
             }),
-            zeitlimitMs: v.zeitlimitMs,
+            zeitlimitMs: Math.max(1, Math.ceil(rest())),
             verarbeite,
           }),
         this.#wiederholung,
         // Nur GET bei Transportfehler/503; POST/PUT/PATCH/DELETE nie.
-        wiederholbar(methode),
+        (fehler) => rest() > MINDESTREST_MS && wiederholbar(methode)(fehler),
       ),
     );
   }

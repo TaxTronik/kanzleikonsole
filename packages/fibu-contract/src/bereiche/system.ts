@@ -11,6 +11,8 @@
 //             (E-Rechnung, Kontoauszug, taxone-Eingang) und speichert nur
 //             Referenz und ausgelesene Daten. Dieselbe Dokumentversion mit
 //             demselben Hash ist idempotent, mit anderem Hash ein Konflikt.
+//             Welche ihrer angenommenen Belege fibu wirklich hat, erfährt die
+//             Konsole mit `belegeAbgleichen` (etwa nach einer Wiederherstellung).
 //   Abholung  Dateien, die in fibu entstehen (Exporte, PDFs und XML von
 //             Rechnungen, Fahrtabrechnungen, BillBee- und Shop-Belege), und
 //             Nachrichten an das Portal-Postfach liegen in einer Abholtabelle.
@@ -128,6 +130,39 @@ export const BelegAntwortSchema = z.discriminatedUnion('zweck', [
     })
     .strict(),
 ]);
+
+/**
+ * Versionen je Aufruf von `belegeAbgleichen`. Tausend Einträge brauchen rund 130 KB und
+ * bleiben unter `MAX_BODY_BYTES`.
+ */
+export const BELEG_ABGLEICH_MAX = 1000;
+
+/** Belege, die die Konsole als angenommen führt, mit der Prüfsumme ihrer Fassung. */
+export const BelegeAbgleichenBodySchema = z
+  .object({
+    mandantId: UuidSchema,
+    versionen: z
+      .array(z.object({ versionId: UuidSchema, sha256: Sha256HexSchema }).strict())
+      .min(1)
+      .max(BELEG_ABGLEICH_MAX)
+      .refine(
+        (v) => new Set(v.map((e) => e.versionId.toLowerCase())).size === v.length,
+        'Jede Version nur einmal',
+      ),
+  })
+  .strict();
+
+export const BelegeAbgleichenAntwortSchema = z
+  .object({
+    /**
+     * Hat fibu für diesen Mandanten nicht. Das gilt auch für Versionen und Mandanten, die
+     * jemand anderem gehören: Die Antwort verrät nicht, dass es sie gibt.
+     */
+    fehlend: z.array(UuidSchema).max(BELEG_ABGLEICH_MAX),
+    /** Hat fibu, aber mit einer anderen Prüfsumme. */
+    abweichend: z.array(UuidSchema).max(BELEG_ABGLEICH_MAX),
+  })
+  .strict();
 
 // ------------------------------------------------------------------- Abholung
 

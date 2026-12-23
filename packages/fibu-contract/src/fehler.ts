@@ -91,14 +91,16 @@ export type VerweigerungGrund = (typeof VERWEIGERUNG_GRUENDE)[number];
  *                               (FIBU-SHOP-FEED-001)
  *   TAXONE_ABGELEHNT            fachliche Ablehnung im taxone-Kern; `meldung`
  *                               ist der Text für die Mandantin
- *   BANKKONTO_FEHLT             Kontoauszug ohne Ziel: kein Bankkonto eingerichtet oder
- *                               mehrere ohne Standardkonto (FIBU-BANK-001)
- *   BANKKONTO_ABWEICHEND        Kontoauszug eines anderen Kontos als des Zielkontos oder
- *                               mehrerer Konten (FIBU-BANK-001)
+ *   BANKKONTO_FEHLT             Kontoauszug ohne Zielkonto: kein Bankkonto eingerichtet
+ *                               oder mehrere ohne Standardkonto (FIBU-BANK-001)
+ *   BANKKONTO_ABWEICHEND        Kontoauszug mit der IBAN eines anderen Kontos als des
+ *                               Zielkontos (FIBU-BANK-001)
  *
- * Bei den beiden BANKKONTO-Gründen liegt es an der Einrichtung, nicht an der Datei: Der
- * Dienst hat nichts vermerkt, und dieselbe Dokumentversion lässt sich nach der
- * Einrichtung unverändert noch einmal einreichen (FP-A5-04, FP-A7-06).
+ * Die beiden BANKKONTO-Gründe nennt nur `belegEinreichen`. Es liegt dann an der Einrichtung,
+ * nicht an der Datei: Der Dienst hat nichts vermerkt, und dieselbe Dokumentversion lässt
+ * sich nach der Einrichtung unverändert noch einmal einreichen (FP-A5-04, FP-A7-06). Liegt
+ * es an der Datei, etwa bei Buchungen mehrerer Konten, ist die Antwort 200 mit
+ * `abgewiesen` (`AUSZUG_ABWEISUNGEN`); die Fassung ist dann erledigt.
  */
 export const KONFLIKT_GRUENDE = [
   'ZWISCHENZEITLICH_GEAENDERT',

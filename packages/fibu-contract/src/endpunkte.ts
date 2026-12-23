@@ -144,6 +144,7 @@ import {
   GesellschafterSichtSchema,
 } from './bereiche/gesellschafter';
 import {
+  EigeneFreigabeAntwortSchema,
   EigeneFreigabenAntwortSchema,
   FreigabeAuswahlAntwortSchema,
   FreigabeErteilenAntwortSchema,
@@ -186,6 +187,8 @@ import {
   AbholungPfadSchema,
   AbholungQuerySchema,
   BelegAntwortSchema,
+  BelegeAbgleichenAntwortSchema,
+  BelegeAbgleichenBodySchema,
   BelegQuerySchema,
   DateinameSchema,
   MimeSchema,
@@ -348,15 +351,21 @@ interface Definition {
 }
 
 /**
- * Vorgänge über einen ganzen Stapel (bis 2 000 Umsätze, 10 000 Zeilen): Sie
- * dauern länger als eine einzelne Buchung. Der Dienst wiederholt einen Abbruch
- * durch einen gleichzeitigen Schreiber; der letzte Versuch beginnt spätestens nach
- * 10 s, wartet höchstens 10 s auf eine Verbindung und läuft höchstens 38 s, den Rest
- * dieses Zeitlimits ohne Reserve für die Antwort (`transaktionFuer` in apps/api/src/app.ts).
- * Dasselbe gilt für zehn Belege des Monatslaufs mit ihren PDF-Dateien (FP-A8-01)
- * und für einen Kontoauszug mit 5 000 Zeilen (FP-A5-03).
+ * Zeitlimit aller Endpunkte, die länger dauern können als die 10 s der Vorgabe:
+ *
+ *   ganze Stapel (bis 2 000 Umsätze, 10 000 Zeilen), das Einreichen eines Belegs
+ *     (Kontoauszug mit 5 000 Zeilen, FP-A5-03), Monatslauf mit zehn Belegen (FP-A8-01)
+ *   jeder Druck einer PDF, auch das Speichern der Gestaltung (Probedruck): je Beleg
+ *     bis zu 35 s (`DRUCK_START_ZEITLIMIT_MS`, `DRUCK_ZEITLIMIT_MS` in @fibu/service)
+ *   die Gesamtprüfung der Mandantin, die als einzige Sicht den ganzen Bestand liest
+ *
+ * Der Dienst wiederholt einen Abbruch durch einen gleichzeitigen Schreiber; der letzte
+ * Versuch beginnt spätestens nach 10 s, wartet höchstens 10 s auf eine Verbindung und läuft
+ * höchstens 38 s, den Rest dieses Zeitlimits ohne Reserve für die Antwort (`transaktionFuer`
+ * in apps/api/src/app.ts). Alle übrigen Sichten lesen einen Ausschnitt oder zählen;
+ * Exporte, Abgaben und Prüfungen der Kanzlei rechnet der Worker.
  */
-export const STAPEL_ZEITLIMIT_MS = 60_000;
+export const LANGES_ZEITLIMIT_MS = 60_000;
 /** Mehr nimmt der Client der Konsole nicht an. */
 const MAX_ZEITLIMIT_MS = 120_000;
 
@@ -939,7 +948,7 @@ export const ENDPUNKTE = register({
     antwort: StapelAnlegenAntwortSchema,
     status: 201,
     konflikte: ['ZEITRAUM_GESPERRT', 'BEREITS_VORHANDEN', 'STATUS_UNPASSEND'],
-    zeitlimitMs: STAPEL_ZEITLIMIT_MS,
+    zeitlimitMs: LANGES_ZEITLIMIT_MS,
   },
   stapelListeLesen: {
     methode: 'GET',
@@ -964,7 +973,7 @@ export const ENDPUNKTE = register({
     body: StapelBefuellenBodySchema,
     antwort: StapelBefuellenAntwortSchema,
     konflikte: ['ZWISCHENZEITLICH_GEAENDERT', 'STATUS_UNPASSEND', 'ZEITRAUM_GESPERRT'],
-    zeitlimitMs: STAPEL_ZEITLIMIT_MS,
+    zeitlimitMs: LANGES_ZEITLIMIT_MS,
   },
   stapelLoeschen: {
     methode: 'POST',
@@ -974,7 +983,7 @@ export const ENDPUNKTE = register({
     body: StapelVersionBodySchema,
     antwort: LeerSchema,
     konflikte: ['ZWISCHENZEITLICH_GEAENDERT', 'STATUS_UNPASSEND'],
-    zeitlimitMs: STAPEL_ZEITLIMIT_MS,
+    zeitlimitMs: LANGES_ZEITLIMIT_MS,
   },
   vorgangBuchen: {
     methode: 'POST',
@@ -1026,7 +1035,7 @@ export const ENDPUNKTE = register({
     body: StapelVersionBodySchema,
     antwort: StapelZustandAntwortSchema,
     konflikte: ['ZWISCHENZEITLICH_GEAENDERT', 'STATUS_UNPASSEND', 'NICHT_AUSGEGLICHEN'],
-    zeitlimitMs: STAPEL_ZEITLIMIT_MS,
+    zeitlimitMs: LANGES_ZEITLIMIT_MS,
   },
   stapelZurueckgeben: {
     methode: 'POST',
@@ -1036,7 +1045,7 @@ export const ENDPUNKTE = register({
     body: StapelVersionBodySchema,
     antwort: StapelZustandAntwortSchema,
     konflikte: ['ZWISCHENZEITLICH_GEAENDERT', 'STATUS_UNPASSEND'],
-    zeitlimitMs: STAPEL_ZEITLIMIT_MS,
+    zeitlimitMs: LANGES_ZEITLIMIT_MS,
   },
   stapelFestschreiben: {
     methode: 'POST',
@@ -1054,7 +1063,7 @@ export const ENDPUNKTE = register({
       'ZEITRAUM_GESPERRT',
       'BERICHTIGUNG_NOETIG',
     ],
-    zeitlimitMs: STAPEL_ZEITLIMIT_MS,
+    zeitlimitMs: LANGES_ZEITLIMIT_MS,
   },
   berichtigungBestaetigen: {
     methode: 'POST',
@@ -1560,6 +1569,14 @@ export const ENDPUNKTE = register({
     params: KeineParamsSchema,
     antwort: EigeneFreigabenAntwortSchema,
   },
+  // Für jede Prüferseite der Konsole: Mandant und Gültigkeit der Freigabe aus dem Pfad. Die
+  // Liste darüber ist ein Lesezugriff auf jeden Mandanten mit einer Freigabe (FP-A9-14).
+  prueferFreigabeLesen: {
+    methode: 'GET',
+    pfad: `${PR}/zugriff`,
+    params: PrueferFreigabePfadSchema,
+    antwort: EigeneFreigabeAntwortSchema,
+  },
   prueferUebersichtLesen: {
     methode: 'GET',
     pfad: PR,
@@ -1628,7 +1645,15 @@ export const ENDPUNKTE = register({
       'BANKKONTO_FEHLT',
       'BANKKONTO_ABWEICHEND',
     ],
-    zeitlimitMs: STAPEL_ZEITLIMIT_MS,
+    zeitlimitMs: LANGES_ZEITLIMIT_MS,
+  },
+  // Nur lesend; POST, weil die Liste nicht in eine Query passt (FIBU-SOURCE-IMPORT-001).
+  belegeAbgleichen: {
+    methode: 'POST',
+    pfad: '/v1/system/belege/abgleich',
+    params: KeineParamsSchema,
+    body: BelegeAbgleichenBodySchema,
+    antwort: BelegeAbgleichenAntwortSchema,
   },
   abholungLesen: {
     methode: 'GET',
@@ -1767,6 +1792,7 @@ export const ENDPUNKTE = register({
     pfad: `${PB}/leistungsnachweis`,
     params: BelegPfadSchema,
     antwortDatei: true,
+    zeitlimitMs: LANGES_ZEITLIMIT_MS,
   },
   portalXRechnungLesen: {
     methode: 'GET',
@@ -1792,12 +1818,14 @@ export const ENDPUNKTE = register({
     pfad: `${P}/design/vorschau`,
     params: MandantPfadSchema,
     antwortDatei: true,
+    zeitlimitMs: LANGES_ZEITLIMIT_MS,
   },
   portalPruefungLesen: {
     methode: 'GET',
     pfad: `${P}/pruefung`,
     params: MandantPfadSchema,
     antwort: TaxoneSichtSchema,
+    zeitlimitMs: LANGES_ZEITLIMIT_MS,
   },
   portalTagesfrageLesen: {
     methode: 'GET',
@@ -1947,6 +1975,7 @@ export const ENDPUNKTE = register({
     params: BelegPfadSchema,
     antwort: BelegNummerAntwortSchema,
     konflikte: TAXONE,
+    zeitlimitMs: LANGES_ZEITLIMIT_MS,
   },
   portalEntwurfLoeschen: {
     methode: 'POST',
@@ -1977,6 +2006,7 @@ export const ENDPUNKTE = register({
     body: StornoGrundBodySchema,
     antwort: IdAntwortSchema,
     konflikte: TAXONE,
+    zeitlimitMs: LANGES_ZEITLIMIT_MS,
   },
   portalAngebotsstatusSetzen: {
     methode: 'PUT',
@@ -2045,7 +2075,7 @@ export const ENDPUNKTE = register({
     body: MonatBodySchema,
     antwort: TaxoneSichtSchema,
     konflikte: TAXONE,
-    zeitlimitMs: STAPEL_ZEITLIMIT_MS,
+    zeitlimitMs: LANGES_ZEITLIMIT_MS,
   },
   portalEntwuerfeAusstellen: {
     methode: 'POST',
@@ -2054,7 +2084,7 @@ export const ENDPUNKTE = register({
     body: IdsBodySchema,
     antwort: TaxoneSichtSchema,
     konflikte: TAXONE,
-    zeitlimitMs: STAPEL_ZEITLIMIT_MS,
+    zeitlimitMs: LANGES_ZEITLIMIT_MS,
   },
 
   // ---- taxone im Portal: Stammdaten, Einstellungen, Design -------------------
@@ -2097,6 +2127,7 @@ export const ENDPUNKTE = register({
     body: TaxoneDatenSchema,
     antwort: LeerSchema,
     konflikte: TAXONE,
+    zeitlimitMs: LANGES_ZEITLIMIT_MS,
   },
   portalLogoSpeichern: {
     methode: 'PUT',
@@ -2106,6 +2137,7 @@ export const ENDPUNKTE = register({
     bodyDatei: { maxBytes: MAX_LOGO_BYTES },
     antwort: LeerSchema,
     konflikte: TAXONE,
+    zeitlimitMs: LANGES_ZEITLIMIT_MS,
   },
   portalLogoEntfernen: {
     methode: 'DELETE',
@@ -2211,6 +2243,7 @@ export const ENDPUNKTE = register({
     body: TaxoneDatenSchema,
     antwort: BelegNummerAntwortSchema,
     konflikte: TAXONE,
+    zeitlimitMs: LANGES_ZEITLIMIT_MS,
   },
 
   // ---- taxone im Portal: Konten und Eingang ------------------------------------

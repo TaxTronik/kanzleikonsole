@@ -21,7 +21,8 @@
 import type { TxClient } from '@taxtronik/db';
 import type { TenantContext } from '@taxtronik/db/tenant-context';
 import { getFibuConfig, type FibuConfig } from '@taxtronik/config/env-schema';
-import { FibuClient, PERSONEN_AKTEURE } from '@taxtronik/fibu-client';
+import { FibuClient, PERSONEN_AKTEURE, STANDARD_ZEITLIMIT_MS } from '@taxtronik/fibu-client';
+import type { Endpunkt } from '@taxtronik/fibu-contract';
 import { ActionError } from '@/server/actions/action-error';
 import { readModules, readModulesTx } from '@/server/settings/modules';
 
@@ -60,6 +61,21 @@ export function fibuDienstZuruecksetzen(): void {
 /** Client des Prozesses oder `null` bei FIBU_DEPLOYMENT=disabled. */
 export function fibuClient(): FibuClient | null {
   return laden().client;
+}
+
+/**
+ * Zeitlimit eines Aufrufs, der in `restMs` beantwortet sein muss (FP-A4-02). Wie lange ein
+ * Aufruf dauern darf, sagt das Register des Vertrags (`zeitlimitMs`), sonst die Vorgabe des
+ * Clients; leer, wenn das ohnehin früher endet. Eine Seite und eine Server-Action antworten
+ * erst am Ende, und nginx beendet eine Anfrage außerhalb von /api/ nach 60 s ohne Antwort
+ * (infra/nginx/taxtronik.conf.example). Routen unter /api/ brauchen keine Grenze.
+ */
+export function hoechstensMs(
+  endpunkt: Pick<Endpunkt, 'zeitlimitMs'>,
+  restMs: number,
+): { zeitlimitMs?: number } {
+  const soll = endpunkt.zeitlimitMs ?? STANDARD_ZEITLIMIT_MS;
+  return soll > restMs ? { zeitlimitMs: restMs } : {};
 }
 
 /**

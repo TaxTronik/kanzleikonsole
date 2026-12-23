@@ -245,14 +245,14 @@ describe('fibuRouteLesen und fibuRouteDatei', () => {
   });
 
   it.each(['portalLeistungsnachweisLesen', 'portalDesignvorschauLesen'] as const)(
-    'FP-A4-02: %s wartet auf den Druck bis zu 60 Sekunden, eine fertige Datei nicht',
+    'FP-A4-02: %s wartet so lange wie im Vertrag angegeben',
     async (name) => {
       const portal = (await fibuPortalRoute(MANDANT)) as FibuRoute;
       m.holeDatei.mockResolvedValue({ daten: {}, requestId: null, status: 200 });
       await fibuRouteDatei(portal, ENDPUNKTE[name] as never);
-      await fibuRouteDatei(portal, ENDPUNKTE.portalBelegdateiLesen as never);
-      expect(m.holeDatei.mock.calls[0]![1]).toMatchObject({ zeitlimitMs: 60_000 });
-      expect(m.holeDatei.mock.calls[1]![1]).not.toHaveProperty('zeitlimitMs');
+      // 60 s aus dem Register; unter /api/ kürzt die Konsole sie nicht (nginx: 300 s).
+      expect(m.holeDatei.mock.calls[0]![0]).toHaveProperty('zeitlimitMs', 60_000);
+      expect(m.holeDatei.mock.calls[0]![1]).not.toHaveProperty('zeitlimitMs');
     },
   );
 

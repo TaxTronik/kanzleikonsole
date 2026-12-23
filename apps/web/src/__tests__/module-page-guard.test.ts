@@ -461,8 +461,8 @@ describe('Prüflogik des Guardrails (Gegenproben)', () => {
       'prueferAkteurTx: ruft fibuAktivTx nicht',
     ]);
     const spaet = ohneAktiv.replace(
-      'if (opts.freigabe === undefined) return angaben;',
-      'if (opts.freigabe === undefined) return angaben;\n  await fibuAktivTx(tx, daten.tenantId);',
+      'if (opts.freigabeId === undefined) return angaben;',
+      'if (opts.freigabeId === undefined) return angaben;\n  await fibuAktivTx(tx, daten.tenantId);',
     );
     expect(prueferModulVerstoesse({ ...echt, akteur: spaet })).toEqual([
       'prueferAkteurTx: Akteur vor fibuAktivTx',

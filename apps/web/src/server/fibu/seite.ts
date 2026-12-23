@@ -18,15 +18,18 @@ import 'server-only';
 //     Mandant kommt nur aus der Sitzung.
 //   /staff/pruefer/**            fibuPrueferSeite(freigabeId?)
 //     requireFibuAuditorPage → Akteur PRUEFER (Konto, Kontoart, Modul,
-//     Dienst); mit Freigabe zusätzlich: eigene Freigaben aus fibu lesen, die
-//     Freigabe muss darunter sein, ihr Mandant im Tenant und nicht
-//     anonymisiert – erst dann entsteht der Akteur mit `pfg`. Das Modul prüft
-//     prueferAkteurTx selbst: requireModulePage kennt nur Staff- und
-//     Portal-Sitzungen.
+//     Dienst), mit Freigabe samt `pfg`. fibu nennt dazu genau diese Freigabe
+//     (`prueferFreigabeLesen`) oder lehnt ab; ihr Mandant muss im Tenant und
+//     nicht anonymisiert sein, erst dann entsteht die Seite. Die Liste aller
+//     Freigaben liest nur die Seite der Freigaben: Der Abruf steht in der
+//     Prüfkette jedes Mandanten, für den das Konto eine hat (FP-A9-14). Das
+//     Modul prüft prueferAkteurTx selbst: requireModulePage kennt nur Staff-
+//     und Portal-Sitzungen.
 //
 // Danach liest die Seite über `fibuLesen(seite, ENDPUNKTE.x, …)`: Akteur,
 // Mandanten-ID, Freigabe-ID und (Arbeitsliste) die Mandantenliste setzt der
-// Helfer selbst; der Aufruf läuft außerhalb jeder Transaktion.
+// Helfer selbst; der Aufruf läuft außerhalb jeder Transaktion. Alle Aufrufe einer
+// Seite enden nach SEITE_WARTEZEIT_MS, vor dem Zeitlimit von nginx.
 //
 // Ergebnisse sind unterscheidbare Unions (`if (!x.ok) …`): TypeScript erzwingt,
 // dass eine Seite den Fehlerfall behandelt. Redirect (keine Sitzung, kein
@@ -46,7 +49,12 @@ import {
   type FibuAkteurAngaben,
   type FibuQuery,
 } from '@taxtronik/fibu-client';
-import { ENDPUNKTE, EigeneFreigabenAntwortSchema, type Endpunkt } from '@taxtronik/fibu-contract';
+import {
+  EigeneFreigabeAntwortSchema,
+  EigeneFreigabenAntwortSchema,
+  ENDPUNKTE,
+  type Endpunkt,
+} from '@taxtronik/fibu-contract';
 import type { z } from 'zod';
 import { requireClientPageAccess } from '@/server/auth/client-page-access';
 import { requireFibuAuditorPage } from '@/server/auth/fibu-auditor-page';
@@ -62,10 +70,25 @@ import {
   kanzleiMandantenListeTx,
   portalAkteurTx,
   prueferAkteurTx,
-  type PrueferFreigabe,
 } from './akteur';
-import { assertFibuAktivTx, fibuClient, fibuKonfiguriert, FibuInaktivError } from './dienst';
+import {
+  assertFibuAktivTx,
+  fibuClient,
+  fibuKonfiguriert,
+  FibuInaktivError,
+  hoechstensMs,
+} from './dienst';
 import { protokolliereFibuFehler, seitenZustandAus, type FibuSeitenZustand } from './zustand';
+
+/**
+ * So lange wartet eine Seite insgesamt auf fibu, auch wenn ein Endpunkt laut Vertrag länger
+ * dauern darf (Gesamtprüfung in taxone: 60 s). nginx bricht nach 60 s ab; davor steht noch
+ * der Hinweis „nicht erreichbar“ auf der Seite.
+ */
+export const SEITE_WARTEZEIT_MS = 50_000;
+
+/** Ende der Wartezeit je Seite, gerechnet ab ihrem Einstieg. */
+const FRISTEN = new WeakMap<FibuSeite, number>();
 
 /** Mandant aus den Daten der Konsole (Anzeige; Quelle der Namen ist nie fibu). */
 export interface FibuMandantInfo {
@@ -105,6 +128,12 @@ export interface FibuPortalSeite extends SeiteBasis {
   mandant: FibuMandantInfo;
 }
 
+/** Prüferfreigabe einer Seite und ihr Mandant (aus der Antwort von fibu). */
+interface PrueferFreigabe {
+  id: string;
+  mandantId: string;
+}
+
 /** Prüferansicht (`/staff/pruefer/**`): mit oder ohne Freigabe. */
 export interface FibuPrueferSeite extends SeiteBasis {
   art: 'PRUEFER';
@@ -134,8 +163,11 @@ async function mitZustand<S extends FibuSeite>(
   laden: () => Promise<S>,
 ): Promise<FibuSeitenErgebnis<S>> {
   if (!fibuKonfiguriert()) return { ok: false, zustand: { art: 'NICHT_KONFIGURIERT' } };
+  const frist = Date.now() + SEITE_WARTEZEIT_MS;
   try {
-    return await laden();
+    const seite = await laden();
+    FRISTEN.set(seite, frist);
+    return seite;
   } catch (fehler) {
     const zustand = seitenZustandAus(fehler);
     if (zustand === null) throw fehler;
@@ -221,11 +253,28 @@ export const fibuPortalSeite = cache(async function fibuPortalSeite(): Promise<
   );
 });
 
+/** Welche Mandanten ein Prüfer sehen darf: im Tenant vorhanden und nicht anonymisiert. */
+async function sichtbareMandanten(
+  session: StaffSession,
+  mandantIds: readonly string[],
+): Promise<ReadonlySet<string>> {
+  const zeilen = await withTenantContext(staffKontext(session), (tx) =>
+    tx.client.findMany({
+      where: {
+        tenantId: session.user.tenantId,
+        id: { in: [...new Set(mandantIds)] },
+        anonymizedAt: null,
+      },
+      select: { id: true },
+    }),
+  );
+  return new Set(zeilen.map((z) => z.id));
+}
+
 /**
  * Eigene, für die Konsole nutzbare Freigaben des Prüfers: was fibu als eigene
- * Freigaben liefert, eingeschränkt auf Mandanten, die im Tenant existieren und
- * nicht anonymisiert sind (dieselbe Bedingung wie für `pfg` in
- * prueferAkteurTx). Ein Fehler des Dienstes wirft (`FibuFehler`).
+ * Freigaben liefert, eingeschränkt auf sichtbare Mandanten. Ein Fehler des
+ * Dienstes wirft (`FibuFehler`).
  */
 async function nutzbareFreigaben(
   session: StaffSession,
@@ -236,21 +285,51 @@ async function nutzbareFreigaben(
   const { daten } = await client.rufe(ENDPUNKTE.prueferFreigabenLesen, { params: {}, akteur });
   const { grants } = EigeneFreigabenAntwortSchema.parse(daten);
   if (grants.length === 0) return [];
-  const mandantIds = [...new Set(grants.map((g) => g.mandantId.toLowerCase()))];
-  const erlaubt = await withTenantContext(staffKontext(session), async (tx) => {
-    const zeilen = await tx.client.findMany({
-      where: { tenantId: session.user.tenantId, id: { in: mandantIds }, anonymizedAt: null },
-      select: { id: true },
-    });
-    return new Set(zeilen.map((z) => z.id));
-  });
+  const erlaubt = await sichtbareMandanten(
+    session,
+    grants.map((g) => g.mandantId.toLowerCase()),
+  );
   return grants.filter((g) => erlaubt.has(g.mandantId.toLowerCase()));
+}
+
+/**
+ * Eine Freigabe, die fibu nicht (mehr) gelten lässt (widerrufen, abgelaufen, fremd),
+ * ist für den Prüfer nicht da: 404, keine Sperrseite mit 200 (E3, Prüfbericht K-R04).
+ */
+function istFreigabeUngueltig(fehler: unknown): boolean {
+  return fehler instanceof FibuNichtBerechtigt && fehler.grund === 'FREIGABE_NICHT_GUELTIG';
+}
+
+/**
+ * Freigabe der Seite aus fibu, gebunden über `pfg` des Akteurs. Erst die Antwort nennt
+ * den Mandanten; ohne sichtbaren Mandanten gibt es die Seite nicht.
+ */
+async function freigabeDerSeite(
+  session: StaffSession,
+  akteur: FibuAkteurAngaben,
+  freigabeId: string,
+): Promise<PrueferFreigabe> {
+  const params = { freigabeId };
+  if (!kennungMoeglich(ENDPUNKTE.prueferFreigabeLesen, params, undefined)) notFound();
+  const client = fibuClient();
+  if (!client) throw new FibuInaktivError();
+  const { daten } = await client
+    .rufe(ENDPUNKTE.prueferFreigabeLesen, { params, akteur })
+    .catch((fehler: unknown) => {
+      if (istFreigabeUngueltig(fehler)) notFound();
+      throw fehler;
+    });
+  const { grant } = EigeneFreigabeAntwortSchema.parse(daten);
+  const mandantId = grant.mandantId.toLowerCase();
+  if (grant.id.toLowerCase() !== freigabeId) notFound();
+  if (!(await sichtbareMandanten(session, [mandantId])).has(mandantId)) notFound();
+  return { id: freigabeId, mandantId };
 }
 
 /**
  * Einstieg für `/staff/pruefer/**`. Ohne `freigabeId`: Akteur ohne `pfg`
  * (Liste der eigenen Freigaben, `fibuPrueferFreigaben`). Mit `freigabeId`:
- * Akteur mit `pfg` nur für eine eigene, nutzbare Freigabe; sonst 404.
+ * nur eine eigene, gültige Freigabe eines sichtbaren Mandanten; sonst 404.
  */
 export const fibuPrueferSeite = cache(async function fibuPrueferSeite(
   freigabeId?: string,
@@ -258,26 +337,11 @@ export const fibuPrueferSeite = cache(async function fibuPrueferSeite(
   const session = await requireFibuAuditorPage();
   if (freigabeId !== undefined) notFoundUnlessUuid(freigabeId);
   return mitZustand(async () => {
-    const kontext = staffKontext(session);
-    const listenAkteur = await withTenantContext(kontext, (tx) =>
-      prueferAkteurTx(tx, session),
+    const id = freigabeId?.toLowerCase();
+    const akteur = await withTenantContext(staffKontext(session), (tx) =>
+      prueferAkteurTx(tx, session, id === undefined ? {} : { freigabeId: id }),
     ).catch(nichtGefundenOhneModul);
-    if (freigabeId === undefined) {
-      return {
-        ok: true as const,
-        art: 'PRUEFER' as const,
-        session,
-        akteur: listenAkteur,
-        freigabe: null,
-      };
-    }
-    const id = freigabeId.toLowerCase();
-    const eigene = (await nutzbareFreigaben(session, listenAkteur)).find((g) => g.id === id);
-    if (!eigene) notFound();
-    const freigabe: PrueferFreigabe = { id, mandantId: eigene.mandantId.toLowerCase() };
-    const akteur = await withTenantContext(kontext, (tx) =>
-      prueferAkteurTx(tx, session, { freigabe }),
-    ).catch(nichtGefundenOhneModul);
+    const freigabe = id === undefined ? null : await freigabeDerSeite(session, akteur, id);
     return { ok: true as const, art: 'PRUEFER' as const, session, akteur, freigabe };
   });
 });
@@ -437,9 +501,14 @@ async function lesen<E extends Endpunkt>(
   }
   const client = fibuClient();
   if (!client) return { ok: false, zustand: { art: 'NICHT_KONFIGURIERT' } };
+  const restMs = (FRISTEN.get(seite) ?? Date.now() + SEITE_WARTEZEIT_MS) - Date.now();
+  if (restMs <= 0) return { ok: false, zustand: { art: 'NICHT_ERREICHBAR', requestId: null } };
   try {
     // Außerhalb jeder Transaktion: keine DB-Verbindung wartet auf HTTP.
-    const { daten, requestId } = await client.rufe(endpunkt, aufruf as never);
+    const { daten, requestId } = await client.rufe(endpunkt, {
+      ...aufruf,
+      ...hoechstensMs(endpunkt, restMs),
+    } as never);
     return { ok: true, daten: daten as z.output<E['antwortSchema']>, requestId };
   } catch (fehler) {
     if (!(fehler instanceof FibuFehler)) throw fehler;
@@ -448,16 +517,8 @@ async function lesen<E extends Endpunkt>(
         return { ok: true, daten: null, requestId: fehler.requestId };
       notFound();
     }
-    // Prüferansicht: Eine Freigabe, die fibu nicht mehr gelten lässt (widerrufen,
-    // abgelaufen), ist für den Prüfer nicht mehr da: 404 wie eine fremde Freigabe
-    // (E3, Prüfbericht K-R04), keine Sperrseite mit 200.
-    if (
-      seite.art === 'PRUEFER' &&
-      fehler instanceof FibuNichtBerechtigt &&
-      fehler.grund === 'FREIGABE_NICHT_GUELTIG'
-    ) {
-      notFound();
-    }
+    // Widerrufen oder abgelaufen, während die Seite schon offen war.
+    if (seite.art === 'PRUEFER' && istFreigabeUngueltig(fehler)) notFound();
     const zustand = seitenZustandAus(fehler);
     if (zustand === null || zustand === 'NICHT_GEFUNDEN') throw fehler;
     protokolliereFibuFehler({ komponente: 'fibu-seite', endpunkt: endpunkt.name }, fehler);

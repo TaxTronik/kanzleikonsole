@@ -110,8 +110,12 @@ import { ENDPUNKTE } from '@taxtronik/fibu-contract';
 import { UNEXPECTED_ACTION_ERROR } from '@/server/actions/to-action-error';
 import { StepUpRequiredError } from '@/server/auth/step-up-grant';
 import { FibuAkteurVerweigert } from '../akteur';
-import { fibuKanzleiAktion, fibuPortalAktion, FibuAktionsFehler } from '../aktion';
-import { AKTION_WARTEZEIT_MS } from '../zeitlimits';
+import {
+  AKTION_WARTEZEIT_MS,
+  fibuKanzleiAktion,
+  fibuPortalAktion,
+  FibuAktionsFehler,
+} from '../aktion';
 import { FIBU_AKTION_TEXTE, FIBU_KEIN_RECHT, FIBU_KONFLIKT_TEXTE } from '../zustand';
 
 const TENANT = '11111111-1111-4111-8111-111111111111';

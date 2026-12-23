@@ -126,7 +126,6 @@ code_refs:
   - apps/web/src/server/fibu/aktion.ts
   - apps/web/src/server/fibu/seite.ts
   - apps/web/src/server/fibu/route.ts
-  - apps/web/src/server/fibu/zeitlimits.ts
   - packages/config/src/env-schema.ts
   - packages/db/src/tenant-modules.ts
   - apps/web/src/lib/module-registry.ts
@@ -560,17 +559,17 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   die Person am Buchungstag beteiligt war, prüft fibu (`werkbank-zuordnung.test.tsx`). Den Weg von
   Inhaber und Entnahme über Kauf, AfA, Abgang und Widerruf geht `25-fibu.spec.ts` im Browser.
 - **Zeitlimit je Endpunkt (FP-A4-02, 22. Dezember 2026).** Nennt das Register des Vertrags für einen
-  Endpunkt ein eigenes Zeitlimit (Stapelvorgänge: 60 Sekunden), wartet die Konsole so lange, sonst
-  zehn Sekunden. Druckt fibu dabei eine PDF (Rechnung ausstellen oder stornieren, Monatslauf,
-  Fahrtabrechnung, Leistungsnachweis, Gestaltung und Logo), wartet sie auch ohne Angabe im Register
-  60 Sekunden (`server/fibu/zeitlimits.ts`; für den Monatslauf steht die Zeit seit dem Vertrag
-  `fd8688c` im Register). Bräche sie früher ab, als der Dienst fertig sein kann,
-  wüsste die Person nicht, ob der Stapel festgeschrieben oder die Rechnung ausgestellt ist. Eine
-  Server-Action wartet insgesamt höchstens 45 Sekunden auf solche Aufrufe: nginx beendet eine
-  Anfrage außerhalb von `/api/` nach 60 Sekunden, und die Person sähe „fehlgeschlagen“ statt „bitte
-  prüfen, ob die Änderung übernommen wurde“. Bricht die Verbindung des Browsers ab, sagt die
-  Buchungsoberfläche ebenfalls, dass die Bestätigung fehlt, und fordert keinen zweiten Versuch
-  (`client.test.ts` in `packages/fibu-client`, `aktion.test.ts` und `route.test.ts`).
+  Endpunkt ein eigenes Zeitlimit (60 Sekunden für Stapelvorgänge, die Gesamtprüfung und alles, was
+  eine PDF druckt), wartet die Konsole so lange, sonst zehn Sekunden; Wiederholungen eines
+  Lesezugriffs zählen mit. Bräche sie früher ab, als der Dienst fertig sein kann, wüsste die Person
+  nicht, ob der Stapel festgeschrieben oder die Rechnung ausgestellt ist. Außerhalb von `/api/`
+  beendet nginx eine Anfrage nach 60 Sekunden. Eine Server-Action wartet deshalb insgesamt höchstens
+  45 Sekunden auf solche Aufrufe (`server/fibu/aktion.ts`): Die Person sähe sonst „fehlgeschlagen“
+  statt „bitte prüfen, ob die Änderung übernommen wurde“. Eine Seite wartet insgesamt höchstens
+  50 Sekunden und zeigt dann „nicht erreichbar“ (`server/fibu/seite.ts`, 23. Dezember 2026). Bricht
+  die Verbindung des Browsers ab, sagt die Buchungsoberfläche ebenfalls, dass die Bestätigung fehlt,
+  und fordert keinen zweiten Versuch (`client.test.ts` in `packages/fibu-client`, `aktion.test.ts`,
+  `seite.test.ts` und `route.test.ts`).
 - **Rückstand der Shop-Belege (FP-A6-02, 23. Dezember 2026).** Die Einstellungen der Buchhaltung nennen
   bei der Shop-Anbindung, zu wie vielen Rechnungen Belege fehlen, seit wann die älteste wartet, wie
   viele beim nächsten Abruf an der Reihe sind und wie viele der Shop mit abweichender Prüfsumme,

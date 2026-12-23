@@ -25,6 +25,11 @@ import 'server-only';
 //   5. Revalidierung nur des fibu-Bereichs: `/staff/clients/<id>/fibu`
 //      (Layout) und `/staff/fibu` bzw. `/portal/taxone` (Layout).
 //
+// Eine Aktion antwortet erst am Ende. Damit ihre Meldung vor dem Zeitlimit von nginx
+// (60 s) ankommt, teilen sich alle langen Aufrufe einer Aktion AKTION_WARTEZEIT_MS;
+// sonst sähe die Person „fehlgeschlagen, bitte erneut versuchen“, obwohl der Ausgang
+// offen ist (FP-A4-02).
+//
 // Sucht oder blättert die Oberfläche über eine Aktion, setzt diese
 // `nurLesen`: Der Helfer ruft dann nur lesende Endpunkte, lädt die Seite nicht
 // neu und meldet einen Ausfall als „nicht erreichbar“ statt als offenen Ausgang.
@@ -38,7 +43,12 @@ import 'server-only';
 import { revalidatePath } from 'next/cache';
 import { withTenantContext } from '@taxtronik/db/tenant-context';
 import type { TxClient } from '@taxtronik/db';
-import type { FibuAkteurAngaben, FibuErgebnis, FibuQuery } from '@taxtronik/fibu-client';
+import {
+  STANDARD_ZEITLIMIT_MS,
+  type FibuAkteurAngaben,
+  type FibuErgebnis,
+  type FibuQuery,
+} from '@taxtronik/fibu-client';
 import { verlangtStp, type Endpunkt, type StpAktion } from '@taxtronik/fibu-contract';
 import type { z } from 'zod';
 import type {
@@ -50,9 +60,14 @@ import { portalAction, type PortalCtx } from '@/server/actions/portal-action';
 import { staffAction, type StaffCtx } from '@/server/actions/staff-action';
 import { log } from '@/server/logger';
 import { erneuteAnmeldungTx, kanzleiAkteurTx, portalAkteurTx } from './akteur';
-import { assertFibuAktivTx, fibuClient, FibuInaktivError } from './dienst';
-import { AKTION_WARTEZEIT_MS, wartezeitFuer } from './zeitlimits';
+import { assertFibuAktivTx, fibuClient, FibuInaktivError, hoechstensMs } from './dienst';
 import { aktionsFehlerAus, protokolliereFibuFehler, type FibuAktionsAbbildung } from './zustand';
+
+/**
+ * So lange wartet eine Aktion insgesamt auf fibu. Die Vorgabe des Clients (10 s) bekommt
+ * jeder Aufruf; so bleibt auch nach einem abgelaufenen Zeit, den Stand nachzulesen.
+ */
+export const AKTION_WARTEZEIT_MS = 45_000;
 
 /** Eingabe eines Dienstaufrufs in einer Aktion; `mandantId` setzt der Helfer. */
 export interface FibuAktionsEingabe<E extends Endpunkt> {
@@ -92,7 +107,7 @@ interface Bindung {
   portal: boolean;
   /** Name des zuletzt gerufenen Endpunkts (Protokoll). */
   zuletzt: { name: string | null };
-  /** Bis dahin wartet die Aktion auf fibu (./zeitlimits.ts). */
+  /** Bis dahin wartet die Aktion auf fibu (AKTION_WARTEZEIT_MS). */
   frist: number;
   /** Die Aktion ändert nichts: nur GET-Endpunkte. */
   nurLesen?: boolean;
@@ -165,7 +180,7 @@ function dienstFuer(bindung: Bindung): FibuDienst {
         ...(eingabe?.query === undefined ? {} : { query: eingabe.query }),
         ...(eingabe?.body === undefined ? {} : { body: eingabe.body }),
         ...(eingabe?.datei === undefined ? {} : { datei: eingabe.datei }),
-        ...wartezeitFuer(endpunkt, bindung.frist - Date.now()),
+        ...hoechstensMs(endpunkt, Math.max(bindung.frist - Date.now(), STANDARD_ZEITLIMIT_MS)),
         akteur,
       } as never) as Promise<FibuErgebnis<z.output<(typeof endpunkt)['antwortSchema']>>>;
     },

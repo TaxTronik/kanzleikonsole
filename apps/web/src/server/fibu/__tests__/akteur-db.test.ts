@@ -309,8 +309,8 @@ interface Konto {
   const kanzlei = (s: StaffSession, mandantId?: string) =>
     alsStaff(s, (tx) => kanzleiAkteurTx(tx, s, mandantId === undefined ? {} : { mandantId }));
 
-  const pruefer = (s: StaffSession, freigabe?: { id: string; mandantId: string }) =>
-    alsStaff(s, (tx) => prueferAkteurTx(tx, s, freigabe ? { freigabe } : {}));
+  const pruefer = (s: StaffSession, freigabeId?: string) =>
+    alsStaff(s, (tx) => prueferAkteurTx(tx, s, freigabeId === undefined ? {} : { freigabeId }));
 
   const portal = (s: PortalSession) =>
     imTenant(tenantId, { id: s.user.contactId, type: 'CLIENT_CONTACT' }, (tx) =>
@@ -578,9 +578,9 @@ interface Konto {
   });
 
   describe('Prüferkonto (knd PRUEFER)', () => {
-    const freigabe = (mandantId: string) => ({ id: randomUUID(), mandantId });
-
-    it('bestätigt ein aktives Prüferkonto ohne Rechte, mit pfg nur für einen gültigen Mandanten', async () => {
+    // Den Mandanten einer Freigabe nennt erst fibu auf diese Bestätigung hin; dass er im
+    // Tenant und nicht anonymisiert ist, prüft die Seite (seite.test.ts, FP-A9-14).
+    it('bestätigt ein aktives Prüferkonto ohne Rechte, mit pfg für die Freigabe der Seite', async () => {
       const ohne = await pruefer(sitzung('pruefer'));
       expect(ohne).toEqual({
         tnt: tenantId,
@@ -589,26 +589,15 @@ interface Konto {
         nam: 'Person pruefer',
       });
       expect(vertragsgemaess(ohne)).toBe(true);
-      const f = freigabe(mandant.offen!);
-      const mit = await pruefer(sitzung('pruefer'), f);
-      expect(mit).toEqual({ ...ohne, pfg: f.id });
+      const freigabeId = randomUUID();
+      const mit = await pruefer(sitzung('pruefer'), freigabeId.toUpperCase());
+      expect(mit).toEqual({ ...ohne, pfg: freigabeId });
       expect(vertragsgemaess(mit)).toBe(true);
       expect(mit.cli).toBeUndefined();
     });
 
-    it('Red Team: anonymisierter, fremder und unbekannter Mandant', async () => {
-      expect(await grund(pruefer(sitzung('pruefer'), freigabe(mandant.anonymisiert!)))).toBe(
-        'MANDANT_ANONYMISIERT',
-      );
-      expect(await grund(pruefer(sitzung('pruefer'), freigabe(mandant.fremd!)))).toBe(
-        'KEIN_MANDANTENZUGRIFF',
-      );
-      expect(await grund(pruefer(sitzung('pruefer'), freigabe(randomUUID())))).toBe(
-        'KEIN_MANDANTENZUGRIFF',
-      );
-      expect(
-        await grund(pruefer(sitzung('pruefer'), { id: 'kein-uuid', mandantId: mandant.offen! })),
-      ).toBe('KEIN_MANDANTENZUGRIFF');
+    it('Red Team: keine Freigabe-ID', async () => {
+      expect(await grund(pruefer(sitzung('pruefer'), 'kein-uuid'))).toBe('KEIN_MANDANTENZUGRIFF');
     });
 
     it('Red Team: deaktiviertes Konto, falsche Kontoart, Sitzung mit Rollen', async () => {
@@ -632,9 +621,7 @@ interface Konto {
       await setzeModule(tenantId, false);
       try {
         expect(await grund(pruefer(sitzung('pruefer')))).toBe('NICHT_AKTIV');
-        expect(await grund(pruefer(sitzung('pruefer'), freigabe(mandant.offen!)))).toBe(
-          'NICHT_AKTIV',
-        );
+        expect(await grund(pruefer(sitzung('pruefer'), randomUUID()))).toBe('NICHT_AKTIV');
       } finally {
         await setzeModule(tenantId, true);
       }

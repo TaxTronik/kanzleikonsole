@@ -897,6 +897,33 @@ describe('Wiederholung, Zeitlimit, Schutzschalter', () => {
     }
   });
 
+  it('FP-A4-02: alle Versuche teilen sich das Zeitlimit', async () => {
+    const spaetes503 = (ms: number) =>
+      mitServer((_a, res) => {
+        setTimeout(() => json(res, 503, {}), ms);
+      });
+    const lies = async (origin: string) => {
+      const client = new FibuClient(
+        clientOptionen(origin, neueSchluessel(), { schutzschalter: ohnePause() }),
+      );
+      const beginn = performance.now();
+      const fehler = await fehlerVon(
+        client.rufe(ENDPUNKTE.ich, { params: {}, akteur: KANZLEI, zeitlimitMs: 1_500 }),
+      );
+      return { fehler, dauerMs: performance.now() - beginn };
+    };
+    // Der zweite Versuch bekommt nur noch, was der erste übrig ließ.
+    const zweimal = await spaetes503(800);
+    const { fehler, dauerMs } = await lies(zweimal.url);
+    expect(fehler).toMatchObject({ name: 'FibuNichtVerfuegbar', grund: 'ZEITLIMIT' });
+    expect(zweimal.empfangen).toHaveLength(2);
+    expect(dauerMs).toBeLessThan(2_000);
+    // Kurz vor dem Ende lohnt keine Wiederholung: Die Antwort des Dienstes gilt.
+    const einmal = await spaetes503(1_200);
+    expect((await lies(einmal.url)).fehler).toMatchObject({ grund: 'STATUS', status: 503 });
+    expect(einmal.empfangen).toHaveLength(1);
+  });
+
   it('FP-A5-01: 503 ZEITLIMIT des Dienstes trägt seinen Code, jedes andere 503 nicht', async () => {
     const srv = await mitServer(() => undefined);
     const client = new FibuClient(

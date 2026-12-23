@@ -116,11 +116,13 @@ await client.health(); // GET /v1/health, nur Dienst-Token
 - **Header.** `Authorization: Bearer <Dienst-Token>`, Bestätigung in
   `x-fibu-akteur` (`AKTEUR_HEADER`), frisches `jti`, Lebensdauer 30 s
   (höchstens 60 s; der Vertrag erlaubt 120 s), neue Bestätigung je Versuch.
-- **Antworten.** `redirect: 'error'`, Zeitlimit je Aufruf (Standard 10 s,
-  Health 3 s; nennt das Register beim Endpunkt ein eigenes `zeitlimitMs`, gilt
-  dieses, etwa 60 s für Stapelvorgänge, FP-A4-02; für Endpunkte mit
-  PDF-Druck ohne eigenen Wert gibt `apps/web/src/server/fibu/zeitlimits.ts`
-  ebenfalls 60 s mit), Erfolg nur mit dem
+- **Antworten.** `redirect: 'error'`, Zeitlimit je Aufruf samt
+  Wiederholungen (Standard 10 s, Health 3 s; nennt das Register beim Endpunkt
+  ein eigenes `zeitlimitMs`, gilt dieses, etwa 60 s für Stapelvorgänge und
+  PDF-Druck, FP-A4-02). Außerhalb von `/api/` bricht nginx nach 60 s ab;
+  deshalb wartet eine Server-Action insgesamt höchstens 45 s
+  (`AKTION_WARTEZEIT_MS`) und eine Seite höchstens 50 s
+  (`SEITE_WARTEZEIT_MS`). Erfolg nur mit dem
   `erfolgStatus` des Eintrags. JSON nur als
   `application/json`, Größe hart begrenzt (Standard 8 MiB), strenges JSON,
   Umschlag und Daten mit dem Schema des Eintrags. Datei-Antworten: Metadaten
@@ -202,11 +204,11 @@ Quelle ist allein die geprüfte Sitzung und der aktuelle Datenbestand; Personen
 werden je Bestätigung frisch geladen, Rollen und Einzelrechte der Sitzung müssen
 dem Stand der Datenbank entsprechen.
 
-| Akteur           | Claims                                                                                                                               | Bedingungen                                                                                                                                                                                                             |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Kanzleiperson    | `knd KANZLEI`, `sub`, `nam`, `rechte` (aus `RECHT_AUS_BERECHTIGUNG`), `ltg` (ADMIN/PARTNER), `cli` nur nach `canStaffAccessClientTx` | aktives Konto der Art `STAFF` im Tenant, Sitzung nicht abgelaufen                                                                                                                                                       |
-| Prüferkonto      | `knd PRUEFER`, `sub`, `nam`, `pfg` nur für eine Freigabe                                                                             | aktives Konto der Art `FIBU_AUDITOR` ohne Rollen und Rechte, Modul `fibu` an und Dienst konfiguriert; mit `pfg` zusätzlich: Freigabe unter den eigenen Freigaben aus fibu, ihr Mandant im Tenant und nicht anonymisiert |
-| Mandantenkontakt | `knd MANDANT`, `sub` Kontakt, `nam`, `cli` = Mandant der Portal-Sitzung                                                              | aktiver Kontakt mit Portalzugang (`findPortalProfilesForContactTx`); ob taxone freigeschaltet ist, entscheidet fibu                                                                                                     |
+| Akteur           | Claims                                                                                                                               | Bedingungen                                                                                                                                                                                                                                                                                   |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Kanzleiperson    | `knd KANZLEI`, `sub`, `nam`, `rechte` (aus `RECHT_AUS_BERECHTIGUNG`), `ltg` (ADMIN/PARTNER), `cli` nur nach `canStaffAccessClientTx` | aktives Konto der Art `STAFF` im Tenant, Sitzung nicht abgelaufen                                                                                                                                                                                                                             |
+| Prüferkonto      | `knd PRUEFER`, `sub`, `nam`, `pfg` nur für eine Freigabe                                                                             | aktives Konto der Art `FIBU_AUDITOR` ohne Rollen und Rechte, Modul `fibu` an und Dienst konfiguriert; `pfg` ist die Freigabe der Adresse. Ob sie dem Konto gehört und gilt, sagt fibu (`prueferFreigabeLesen`); danach prüft die Seite, dass ihr Mandant im Tenant und nicht anonymisiert ist |
+| Mandantenkontakt | `knd MANDANT`, `sub` Kontakt, `nam`, `cli` = Mandant der Portal-Sitzung                                                              | aktiver Kontakt mit Portalzugang (`findPortalProfilesForContactTx`); ob taxone freigeschaltet ist, entscheidet fibu                                                                                                                                                                           |
 
 Den Systemakteur bildet allein der Worker (Guard
 `apps/worker/src/__tests__/fibu-systemakteur-guard.test.ts`). Die Kontoart

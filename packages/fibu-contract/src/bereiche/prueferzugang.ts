@@ -160,24 +160,23 @@ export const PrueferJournalQuerySchema = z
 
 export const PrueferExporteQuerySchema = z.object({ seite }).strict();
 
-/** Eigene, nutzbare Freigaben des Prüfers; den Mandantennamen ergänzt die Konsole. */
-export const EigeneFreigabenAntwortSchema = z
+const EigeneFreigabeSchema = z
   .object({
-    grants: z
-      .array(
-        z
-          .object({
-            id: UuidSchema,
-            mandantId: UuidSchema,
-            validFrom: IsoDatumSchema,
-            validUntil: IsoDatumSchema,
-            taxScopes: z.array(z.enum(PRUEFER_STEUERBEREICHE)).max(PRUEFER_STEUERBEREICHE.length),
-          })
-          .strict(),
-      )
-      .max(1000),
+    id: UuidSchema,
+    mandantId: UuidSchema,
+    validFrom: IsoDatumSchema,
+    validUntil: IsoDatumSchema,
+    taxScopes: z.array(z.enum(PRUEFER_STEUERBEREICHE)).max(PRUEFER_STEUERBEREICHE.length),
   })
   .strict();
+
+/** Eigene, nutzbare Freigaben des Prüfers; den Mandantennamen ergänzt die Konsole. */
+export const EigeneFreigabenAntwortSchema = z
+  .object({ grants: z.array(EigeneFreigabeSchema).max(1000) })
+  .strict();
+
+/** Die Freigabe der Bestätigung, z. B. für den Rahmen einer Prüferseite (FP-A9-14). */
+export const EigeneFreigabeAntwortSchema = z.object({ grant: EigeneFreigabeSchema }).strict();
 
 export const PrueferUebersichtAntwortSchema = z
   .object({

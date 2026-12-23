@@ -2,9 +2,9 @@
 // Fachkatalog: FIBU-DIENST-001
 // F5 (ADR 0016): Seiten-Helfer (server/fibu/seite.ts). Prüfkette und
 // Reihenfolge der Einstiege, Bindung von Mandant, Freigabe, Akteur und
-// Mandantenliste an die Seite, Abbildung der Fehler. Prüferansicht: `pfg` nur
-// für eine eigene Freigabe aus der Liste von fibu, deren Mandant die Konsole
-// kennt und der nicht anonymisiert ist (Vertragsregel FIBU-AUDITOR-ACCESS-001).
+// Mandantenliste an die Seite, Abbildung der Fehler. Prüferansicht: Eine Seite
+// liest in fibu nur ihre Freigabe und entsteht nur, wenn die Konsole deren
+// Mandanten kennt und er nicht anonymisiert ist (FIBU-AUDITOR-ACCESS-001).
 // Die Akteursabbildung selbst prüft akteur-db.test.ts gegen PostgreSQL.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -115,7 +115,14 @@ vi.mock('../akteur', async (original) => ({
   },
 }));
 
-import { FibuNichtBerechtigt, FibuNichtGefunden } from '@taxtronik/fibu-client';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import {
+  FibuNichtBerechtigt,
+  FibuNichtGefunden,
+  FibuNichtVerfuegbar,
+  STANDARD_ZEITLIMIT_MS,
+} from '@taxtronik/fibu-client';
 import { ENDPUNKTE } from '@taxtronik/fibu-contract';
 import { portalAuth } from '@/server/auth/portal';
 import { FibuAkteurVerweigert } from '../akteur';
@@ -128,6 +135,7 @@ import {
   fibuPortalSeite,
   fibuPrueferFreigaben,
   fibuPrueferSeite,
+  SEITE_WARTEZEIT_MS,
   type FibuMandantSeite,
   type FibuPortalSeite,
   type FibuPrueferSeite,
@@ -174,6 +182,18 @@ const EIGENE = {
   ],
 };
 
+/** fibu nennt eine der eigenen Freigaben; jede andere lehnt es ab. */
+const fibuMitFreigaben = async (
+  endpunkt: { name: string },
+  aufruf: { params: { freigabeId?: string } },
+) => {
+  if (endpunkt.name === 'prueferFreigabenLesen') return { daten: EIGENE, requestId: 'r' };
+  if (endpunkt.name !== 'prueferFreigabeLesen') return { daten: { ok: true }, requestId: 'r-1' };
+  const grant = EIGENE.grants.find((g) => g.id === aufruf.params.freigabeId);
+  if (!grant) throw new FibuNichtBerechtigt({ status: 403, grund: 'FREIGABE_NICHT_GUELTIG' });
+  return { daten: { grant }, requestId: 'r' };
+};
+
 async function fehlerVon(p: Promise<unknown>): Promise<string> {
   return p.then(
     () => 'kein Fehler',
@@ -200,8 +220,8 @@ beforeEach(() => {
     sub: KONTAKT,
     cli: { id: MANDANT },
   });
-  m.prueferAkteurTx.mockImplementation(async (_tx, _s, opts: { freigabe?: { id: string } } = {}) =>
-    opts.freigabe ? { ...PRUEFER_AKTEUR, pfg: opts.freigabe.id } : PRUEFER_AKTEUR,
+  m.prueferAkteurTx.mockImplementation(async (_tx, _s, opts: { freigabeId?: string } = {}) =>
+    opts.freigabeId ? { ...PRUEFER_AKTEUR, pfg: opts.freigabeId } : PRUEFER_AKTEUR,
   );
   m.rufe.mockResolvedValue({ daten: { ok: true }, requestId: 'r-1', status: 200 });
 });
@@ -289,9 +309,11 @@ describe('fibuPrueferSeite', () => {
     expect(m.rufe).not.toHaveBeenCalled();
   });
 
-  it('mit eigener Freigabe: Mandant aus der Liste von fibu, dann Akteur mit pfg', async () => {
-    m.rufe.mockResolvedValue({ daten: EIGENE, requestId: 'r', status: 200 });
-    const seite = (await fibuPrueferSeite(FREIGABE)) as FibuPrueferSeite;
+  // Der Abruf der Liste steht in der Prüfkette jedes Mandanten, für den das Konto eine
+  // Freigabe hat. Eine Seite zu einem Mandanten hinterließ dort überall einen Eintrag.
+  it('FP-A9-14: mit Freigabe liest die Seite nur diese, nie die Liste', async () => {
+    m.rufe.mockImplementation(fibuMitFreigaben);
+    const seite = (await fibuPrueferSeite(FREIGABE.toUpperCase())) as FibuPrueferSeite;
     expect(seite.freigabe).toEqual({ id: FREIGABE, mandantId: MANDANT });
     expect(seite.akteur).toEqual({ ...PRUEFER_AKTEUR, pfg: FREIGABE });
     expect(m.reihenfolge).toEqual([
@@ -299,15 +321,16 @@ describe('fibuPrueferSeite', () => {
       'tx:start',
       'prueferAkteurTx',
       'tx:ende',
-      'rufe:prueferFreigabenLesen',
+      'rufe:prueferFreigabeLesen',
       'tx:start',
-      'tx:ende',
-      'tx:start',
-      'prueferAkteurTx',
       'tx:ende',
     ]);
-    expect(m.prueferAkteurTx.mock.calls[1]![2]).toEqual({
-      freigabe: { id: FREIGABE, mandantId: MANDANT },
+    expect(m.rufe.mock.calls[0]![1]).toEqual({
+      params: { freigabeId: FREIGABE },
+      akteur: { ...PRUEFER_AKTEUR, pfg: FREIGABE },
+    });
+    expect(m.tx.client.findMany.mock.calls[0]![0]).toMatchObject({
+      where: { tenantId: TENANT, id: { in: [MANDANT] }, anonymizedAt: null },
     });
     // Lesen bindet die Freigabe der Seite, nie eine aus der Eingabe.
     await fibuLesen(seite, ENDPUNKTE.prueferJournalLesen, { query: { seite: '1' } });
@@ -318,15 +341,33 @@ describe('fibuPrueferSeite', () => {
     });
   });
 
-  it('Red Team: fremde Freigabe, anonymisierter Mandant, keine UUID → 404 ohne pfg', async () => {
-    m.rufe.mockResolvedValue({ daten: EIGENE, requestId: 'r', status: 200 });
+  it('Red Team: fremde Freigabe, anonymisierter oder unbekannter Mandant, keine UUID → 404', async () => {
+    m.rufe.mockImplementation(fibuMitFreigaben);
     for (const id of ['99999999-9999-4999-8999-999999999999', FREIGABE_ANONYM, 'kein-uuid']) {
-      m.prueferAkteurTx.mockClear();
       expect(await fehlerVon(fibuPrueferSeite(id)), id).toBe('NEXT_NOT_FOUND');
-      expect(
-        m.prueferAkteurTx.mock.calls.some((c) => (c[2] as { freigabe?: unknown })?.freigabe),
-      ).toBe(false);
     }
+    // Version 0 schreibt sich wie eine UUID, der Vertrag kennt sie nicht: keine Anfrage.
+    m.rufe.mockClear();
+    expect(await fehlerVon(fibuPrueferSeite('99999999-9999-0999-8999-999999999999'))).toBe(
+      'NEXT_NOT_FOUND',
+    );
+    expect(m.rufe).not.toHaveBeenCalled();
+  });
+
+  it('Red Team: nennt fibu eine andere Freigabe als die der Seite, gibt es die Seite nicht', async () => {
+    m.rufe.mockResolvedValue({
+      daten: { grant: { ...EIGENE.grants[0], id: FREIGABE_ANONYM } },
+      requestId: 'r',
+    });
+    expect(await fehlerVon(fibuPrueferSeite(FREIGABE))).toBe('NEXT_NOT_FOUND');
+  });
+
+  it('fibu nicht erreichbar: fester Hinweis statt 404', async () => {
+    m.rufe.mockRejectedValue(new FibuNichtVerfuegbar('TRANSPORT'));
+    expect(await fibuPrueferSeite(FREIGABE)).toEqual({
+      ok: false,
+      zustand: { art: 'NICHT_ERREICHBAR', requestId: null },
+    });
   });
 
   it('Liste der eigenen Freigaben ohne anonymisierte oder unbekannte Mandanten', async () => {
@@ -353,7 +394,7 @@ describe('fibuPrueferSeite', () => {
   });
 
   it('Freigabe in fibu widerrufen (403 FREIGABE_NICHT_GUELTIG beim Lesen): 404 (E3, K-R04)', async () => {
-    m.rufe.mockResolvedValue({ daten: EIGENE, requestId: 'r', status: 200 });
+    m.rufe.mockImplementation(fibuMitFreigaben);
     const seite = (await fibuPrueferSeite(FREIGABE)) as FibuPrueferSeite;
     m.rufe.mockRejectedValue(
       new FibuNichtBerechtigt({ status: 403, grund: 'FREIGABE_NICHT_GUELTIG' }),
@@ -375,6 +416,44 @@ describe('fibuLesen', () => {
   async function mandantSeite() {
     return (await fibuMandantSeite(MANDANT)) as FibuMandantSeite;
   }
+
+  // Seiten liegen außerhalb von /api/. Laut Vertrag darf die Gesamtprüfung 60 s dauern;
+  // nginx bräche die Seite dann ab, statt dass sie „nicht erreichbar“ zeigt.
+  describe('FP-A4-02: Wartezeit einer Seite', () => {
+    const wartezeit = (nr: number) =>
+      (m.rufe.mock.calls[nr]![1] as { zeitlimitMs?: number }).zeitlimitMs;
+
+    it('endet vor dem Zeitlimit von nginx', () => {
+      const vorlage = readFileSync(
+        path.resolve(import.meta.dirname, '../../../../../../infra/nginx/taxtronik.conf.example'),
+        'utf8',
+      );
+      const grenze = /^ {4}location \/ \{[^}]*?proxy_read_timeout (\d+)s;/m.exec(vorlage);
+      expect(SEITE_WARTEZEIT_MS).toBeLessThan(Number(grenze![1]) * 1000);
+    });
+
+    it('gilt für alle Aufrufe der Seite zusammen', async () => {
+      vi.useFakeTimers({ toFake: ['Date'], now: 1_000_000 });
+      try {
+        const seite = (await fibuPortalSeite()) as FibuPortalSeite;
+        expect(ENDPUNKTE.portalPruefungLesen.zeitlimitMs).toBe(60_000);
+        await fibuLesen(seite, ENDPUNKTE.portalPruefungLesen);
+        await fibuLesen(seite, ENDPUNKTE.portalUebersichtLesen);
+        expect([0, 1].map(wartezeit)).toEqual([SEITE_WARTEZEIT_MS, undefined]);
+        vi.setSystemTime(Date.now() + SEITE_WARTEZEIT_MS - STANDARD_ZEITLIMIT_MS / 2);
+        await fibuLesen(seite, ENDPUNKTE.portalUebersichtLesen);
+        expect(wartezeit(2)).toBe(STANDARD_ZEITLIMIT_MS / 2);
+        vi.setSystemTime(Date.now() + STANDARD_ZEITLIMIT_MS);
+        expect(await fibuLesen(seite, ENDPUNKTE.portalUebersichtLesen)).toEqual({
+          ok: false,
+          zustand: { art: 'NICHT_ERREICHBAR', requestId: null },
+        });
+        expect(m.rufe).toHaveBeenCalledTimes(3);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
 
   it('setzt Mandant und Akteur aus der Seite', async () => {
     const seite = await mandantSeite();

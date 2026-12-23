@@ -29,11 +29,12 @@
 //   Kanzleiperson   → knd KANZLEI, sub StaffUser-ID, nam, rechte, ltg,
 //                     cli nur mit Mandantenzugriff; stp setzt aktion.ts nach
 //                     dem Einlösen der erneuten Anmeldung (erneuteAnmeldungTx).
-//   Prüferkonto     → knd PRUEFER, sub StaffUser-ID, nam, pfg nur für eine
-//                     Freigabe, deren Mandant im Tenant existiert und nicht
-//                     anonymisiert ist; Konto aktiv, Kontoart FIBU_AUDITOR,
+//   Prüferkonto     → knd PRUEFER, sub StaffUser-ID, nam, pfg = Freigabe der
+//                     aufgerufenen Seite; Konto aktiv, Kontoart FIBU_AUDITOR,
 //                     Modul `fibu` an und Dienst konfiguriert. Ob die Freigabe
-//                     gilt und was sie umfasst, entscheidet allein fibu.
+//                     diesem Konto gehört, gilt und was sie umfasst, entscheidet
+//                     allein fibu; ihren Mandanten nennt fibu erst auf diese
+//                     Bestätigung hin (server/fibu/seite.ts prüft ihn dann).
 //   Mandantenkontakt → knd MANDANT, sub Kontakt-ID, cli = Mandant der
 //                     Portal-Sitzung, nur aktive Kontakte mit Portalzugang.
 //   SYSTEM bildet allein der Worker (Abholung, Belege), nie die Web-App.
@@ -71,7 +72,6 @@ export type FibuVerweigerungsGrund =
   | 'KONTOART'
   | 'NAME_UNGUELTIG'
   | 'KEIN_MANDANTENZUGRIFF'
-  | 'MANDANT_ANONYMISIERT'
   | 'ZU_VIELE_MANDANTEN'
   | 'KEIN_PORTALZUGANG'
   | 'NICHT_AKTIV'
@@ -347,25 +347,17 @@ export async function erneuteAnmeldungTx(
 // Prüfer
 // ---------------------------------------------------------------------------
 
-/** Prüferfreigabe einer Anfrage und ihr Mandant (aus der eigenen Liste in fibu). */
-export interface PrueferFreigabe {
-  id: string;
-  mandantId: string;
-}
-
 /**
  * Akteur eines Prüferkontos (Vertragsregel FIBU-AUDITOR-ACCESS-001). Nur für
  * ein aktives Konto der Art FIBU_AUDITOR ohne Rollen und Rechte, mit Modul
- * `fibu` an und konfiguriertem Dienst. Mit `freigabe` zusätzlich `pfg`, aber
- * nur, wenn ihr Mandant im Tenant existiert und nicht anonymisiert ist. Den
- * Mandanten der Freigabe kennt die Konsole nur aus der eigenen Freigabeliste
- * des Prüfers in fibu (server/fibu/seite.ts); ob die Freigabe dem Prüfer
- * gehört, gilt und den Zugriff deckt, prüft fibu.
+ * `fibu` an und konfiguriertem Dienst. Mit `freigabeId` zusätzlich `pfg`: Die
+ * Bestätigung behauptet nur, unter welcher Freigabe das Konto liest. Ob sie ihm
+ * gehört, gilt und den Zugriff deckt, prüft fibu bei jedem Aufruf (FP-A9-14).
  */
 export async function prueferAkteurTx(
   tx: TxClient,
   session: StaffSession,
-  opts: AbbildungsOptionen & { freigabe?: PrueferFreigabe } = {},
+  opts: AbbildungsOptionen & { freigabeId?: string } = {},
 ): Promise<FibuAkteurAngaben> {
   const daten = sitzungsDaten(session, opts.jetzt ?? new Date());
   if (daten.accountKind !== 'FIBU_AUDITOR') throw verweigert('KONTOART');
@@ -381,16 +373,9 @@ export async function prueferAkteurTx(
     knd: 'PRUEFER',
     nam: anzeigename(konto.fullName),
   };
-  if (opts.freigabe === undefined) return angaben;
-  const { id, mandantId } = opts.freigabe;
-  if (!istUuid(id) || !istUuid(mandantId)) throw verweigert('KEIN_MANDANTENZUGRIFF');
-  const mandant = await tx.client.findFirst({
-    where: { id: mandantId.toLowerCase(), tenantId: daten.tenantId },
-    select: { anonymizedAt: true },
-  });
-  if (!mandant) throw verweigert('KEIN_MANDANTENZUGRIFF');
-  if (mandant.anonymizedAt !== null) throw verweigert('MANDANT_ANONYMISIERT');
-  return { ...angaben, pfg: id.toLowerCase() };
+  if (opts.freigabeId === undefined) return angaben;
+  if (!istUuid(opts.freigabeId)) throw verweigert('KEIN_MANDANTENZUGRIFF');
+  return { ...angaben, pfg: opts.freigabeId.toLowerCase() };
 }
 
 // ---------------------------------------------------------------------------
@@ -476,10 +461,10 @@ export async function portalAkteur(): Promise<FibuAkteurAngaben> {
  * Akteur des angemeldeten Prüferkontos. Die Transaktion läuft im Kontext
  * `STAFF` mit der ID des Prüferkontos: Die Konsole kennt keinen eigenen
  * Prüferkontext mehr (die Daten liegen in fibu); gelesen werden nur das
- * eigene Konto, der Modulschalter und der Mandant der Freigabe.
+ * eigene Konto und der Modulschalter.
  */
 export async function prueferAkteur(
-  opts: { freigabe?: PrueferFreigabe } = {},
+  opts: { freigabeId?: string } = {},
 ): Promise<FibuAkteurAngaben> {
   const session = await fibuAuditorAuth();
   if (!session?.user) throw new UnauthorizedError();
