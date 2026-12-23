@@ -277,6 +277,25 @@ describe('POST /api/portal/taxone/[mandantId]/eingang', () => {
     expect(m.annehmen).not.toHaveBeenCalled();
   });
 
+  it('endlose Sendung ohne Längenangabe: 413, und der Rest wird nicht mehr gelesen', async () => {
+    const abgebrochen = vi.fn();
+    const stueck = new Uint8Array(4 * 1024 * 1024);
+    const strom = new ReadableStream<Uint8Array>({
+      pull: (steuerung) => steuerung.enqueue(stueck),
+      cancel: abgebrochen,
+    });
+    const anfrage = new NextRequest(`${ORIGIN}/api/portal/taxone/${MANDANT}/eingang`, {
+      method: 'POST',
+      body: strom,
+      duplex: 'half',
+      headers: { 'content-type': 'multipart/form-data; boundary=x', origin: ORIGIN },
+    });
+    const { status } = await antwort(await senden(Promise.resolve(anfrage)));
+    expect(status).toBe(413);
+    expect(abgebrochen).toHaveBeenCalledOnce();
+    expect(m.annehmen).not.toHaveBeenCalled();
+  });
+
   // Next kürzt den Inhalt einer Anfrage auf `experimental.proxyClientMaxBodySize`, wenn
   // sie durch proxy.ts läuft; die gesendete Länge steht weiter im Kopf.
   it('unterwegs gekürzte Sendung: 413 mit einem Rat, der hilft, nichts gespeichert', async () => {
