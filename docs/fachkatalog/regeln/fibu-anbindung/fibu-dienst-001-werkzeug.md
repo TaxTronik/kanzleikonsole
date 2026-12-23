@@ -211,6 +211,7 @@ code_refs:
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/konten/filter.ts'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/pruefung/pruefungsfall.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/_components/bezeichnungen.ts'
+  - apps/web/src/server/fibu/taxone/pfade.ts
 test_refs:
   - apps/web/src/server/fibu/__tests__/zustand.test.ts
   - apps/web/src/server/fibu/__tests__/seite.test.ts
