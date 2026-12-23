@@ -11,6 +11,11 @@
 // Bank (bietet die Konsole nicht an). Quellstand: 76ca3380,
 // portal/(protected)/taxone/actions.ts, Abschnitte „Konten“, „Eingang“,
 // „Tagesfrage, Termine, Kontoauszug“.
+//
+// Kontoauszug und Belegstapel stellen ihre Fragen eine nach der anderen; Antworten,
+// Rücknahmen und die Schritte an einem Beleg haben deshalb ein eigenes Limit
+// (checkPortalAnswerLimit). Freie Eingaben (Beleg speichern, Konto anlegen) zählen zum
+// Schreiblimit des Portals.
 // =============================================================================
 
 import type {
@@ -32,6 +37,7 @@ import {
 import { z } from 'zod';
 import { jsonWert, taxoneEingabe, TAXONE_TEXTE } from '@/server/fibu/taxone/aktion';
 import { alsAntwort } from '@/server/fibu/taxone/sichten';
+import { checkPortalAnswerLimit } from '@/server/rate-limit';
 import { eingabe, taxone, taxoneAbsage, taxoneSuche } from './rahmen';
 
 const EingangParams = z.object({ eingangId: UuidSchema }).strict();
@@ -59,6 +65,7 @@ export async function assignInboundAccount(
 ) {
   return taxone({
     shownClientId,
+    limit: checkPortalAnswerLimit,
     parse: () =>
       eingabe(EingangMit(EingangKontoBodySchema), {
         params: { eingangId: inboundId },
@@ -105,6 +112,7 @@ export async function saveInbound(shownClientId: string, input: InboundInput) {
 export async function checkInbound(shownClientId: string, inboundId: string) {
   return taxone({
     shownClientId,
+    limit: checkPortalAnswerLimit,
     parse: () => eingabe(Eingang, { params: { eingangId: inboundId } }),
     aufruf: async (dienst, e) => {
       await dienst.rufe(ENDPUNKTE.portalEingangPruefen, e);
@@ -115,6 +123,7 @@ export async function checkInbound(shownClientId: string, inboundId: string) {
 export async function uncheckInbound(shownClientId: string, inboundId: string) {
   return taxone({
     shownClientId,
+    limit: checkPortalAnswerLimit,
     parse: () => eingabe(Eingang, { params: { eingangId: inboundId } }),
     aufruf: async (dienst, e) => {
       await dienst.rufe(ENDPUNKTE.portalEingangPruefungZuruecknehmen, e);
@@ -125,6 +134,7 @@ export async function uncheckInbound(shownClientId: string, inboundId: string) {
 export async function markInboundPaid(shownClientId: string, inboundId: string, paidAt?: string) {
   return taxone({
     shownClientId,
+    limit: checkPortalAnswerLimit,
     parse: () =>
       eingabe(EingangMit(ENDPUNKTE.portalEingangBezahlt.bodySchema), {
         params: { eingangId: inboundId },
@@ -139,6 +149,7 @@ export async function markInboundPaid(shownClientId: string, inboundId: string, 
 export async function unmarkInboundPaid(shownClientId: string, inboundId: string) {
   return taxone({
     shownClientId,
+    limit: checkPortalAnswerLimit,
     parse: () => eingabe(Eingang, { params: { eingangId: inboundId } }),
     aufruf: async (dienst, e) => {
       await dienst.rufe(ENDPUNKTE.portalEingangUnbezahlt, e);
@@ -154,6 +165,7 @@ export async function setInboundDirectDebit(
 ) {
   return taxone({
     shownClientId,
+    limit: checkPortalAnswerLimit,
     parse: () =>
       eingabe(EingangMit(LastschriftBodySchema), {
         params: { eingangId: inboundId },
@@ -172,6 +184,7 @@ export async function setInboundEuroAmount(
 ) {
   return taxone({
     shownClientId,
+    limit: checkPortalAnswerLimit,
     parse: () =>
       eingabe(EingangMit(EurobetragBodySchema), {
         params: { eingangId: inboundId },
@@ -186,6 +199,7 @@ export async function setInboundEuroAmount(
 export async function rejectInbound(shownClientId: string, inboundId: string) {
   return taxone({
     shownClientId,
+    limit: checkPortalAnswerLimit,
     parse: () => eingabe(Eingang, { params: { eingangId: inboundId } }),
     aufruf: async (dienst, e) => {
       await dienst.rufe(ENDPUNKTE.portalEingangAussortieren, e);
@@ -196,6 +210,7 @@ export async function rejectInbound(shownClientId: string, inboundId: string) {
 export async function restoreInbound(shownClientId: string, inboundId: string) {
   return taxone({
     shownClientId,
+    limit: checkPortalAnswerLimit,
     parse: () => eingabe(Eingang, { params: { eingangId: inboundId } }),
     aufruf: async (dienst, e) => {
       await dienst.rufe(ENDPUNKTE.portalEingangWiederherstellen, e);
@@ -210,6 +225,7 @@ export async function fillInboundBasics(
 ) {
   return taxone({
     shownClientId,
+    limit: checkPortalAnswerLimit,
     parse: () =>
       eingabe(EingangMit(TaxoneDatenSchema), {
         params: { eingangId: inboundId },
@@ -228,6 +244,7 @@ export async function assignInboundUnit(
 ) {
   return taxone({
     shownClientId,
+    limit: checkPortalAnswerLimit,
     parse: () =>
       eingabe(EingangMit(BetriebZuordnungBodySchema), {
         params: { eingangId: inboundId },
@@ -242,6 +259,7 @@ export async function assignInboundUnit(
 export async function handOverInbound(shownClientId: string, inboundId: string) {
   return taxone({
     shownClientId,
+    limit: checkPortalAnswerLimit,
     parse: () => eingabe(Eingang, { params: { eingangId: inboundId } }),
     aufruf: async (dienst, e) => {
       await dienst.rufe(ENDPUNKTE.portalEingangUebergeben, e);
@@ -252,6 +270,7 @@ export async function handOverInbound(shownClientId: string, inboundId: string) 
 export async function takeBackInbound(shownClientId: string, inboundId: string) {
   return taxone({
     shownClientId,
+    limit: checkPortalAnswerLimit,
     parse: () => eingabe(Eingang, { params: { eingangId: inboundId } }),
     aufruf: async (dienst, e) => {
       await dienst.rufe(ENDPUNKTE.portalEingangZuruecknehmen, e);
@@ -274,6 +293,7 @@ export async function fetchInboundMail(shownClientId: string) {
 export async function answerBank(shownClientId: string, transactionId: string, answer: BankAnswer) {
   return taxone({
     shownClientId,
+    limit: checkPortalAnswerLimit,
     parse: () =>
       eingabe(z.object({ params: Buchung, body: TaxoneDatenSchema }).strict(), {
         params: { buchungId: transactionId },
@@ -289,6 +309,7 @@ export async function answerBank(shownClientId: string, transactionId: string, a
 export async function undoBank(shownClientId: string, transactionId: string) {
   return taxone({
     shownClientId,
+    limit: checkPortalAnswerLimit,
     parse: () =>
       eingabe(z.object({ params: Buchung }).strict(), {
         params: { buchungId: transactionId },

@@ -35,6 +35,7 @@ vi.mock('@taxtronik/db/tenant-context', () => ({ withTenantContext: h.withTenant
 vi.mock('@/server/rate-limit', () => ({
   checkPortalWriteLimit: h.limit,
   checkPortalRunLimit: h.limit,
+  checkPortalAnswerLimit: h.limit,
   checkPortalReadLimit: h.limit,
 }));
 vi.mock('@/server/settings/modules', async (original) => ({

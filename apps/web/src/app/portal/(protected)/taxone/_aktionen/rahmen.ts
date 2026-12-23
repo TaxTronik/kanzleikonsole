@@ -14,7 +14,8 @@ import 'server-only';
 //   - die Meldung einer fachlichen Ablehnung des Kerns (TAXONE_ABGELEHNT,
 //     Entscheidung F6 in server/fibu/taxone/aktion.ts).
 // Der Monatslauf ruft seine Aktionen in Blöcken auf und hat dafür ein eigenes
-// Limit (checkPortalRunLimit).
+// Limit (checkPortalRunLimit); Antworten auf Fragen zu Kontoauszug und Stapel
+// ebenso (checkPortalAnswerLimit, ./eingang.ts).
 //
 // `taxoneSuche(…)`: Suche und weitere Ausschnitte einer Liste (TX1-LST-001). Der
 // Suchtext geht als Argument der Aktion, damit kein Name in der Adresse und im

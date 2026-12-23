@@ -218,6 +218,7 @@ test_refs:
   - apps/web/src/server/fibu/taxone/__tests__/rueckfragen.test.ts
   - apps/web/src/server/fibu/taxone/__tests__/benachrichtigung.test.ts
   - 'apps/web/src/app/portal/(protected)/taxone/__tests__/aktionen.test.ts'
+  - apps/web/src/server/rate-limit/__tests__/portal-kontingente.test.ts
   - 'apps/web/src/app/portal/(protected)/taxone/__tests__/seiten.test.tsx'
   - 'apps/web/src/app/portal/(protected)/taxone/__tests__/kontofragen.test.tsx'
   - apps/web/src/server/fibu/taxone/__tests__/sichten.test.ts
@@ -680,6 +681,11 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   offenen Ausgang. Wie viele Einträge es gibt und welche Seite gilt, sagt fibu. Der Monatslauf läuft
   in Blöcken bis zu Ende; dafür gilt ein eigenes Limit je Kontakt. Die Gesamtprüfung der Startseite
   lädt getrennt; scheitert sie, sagt das nur ihre Karte, nie „alles in Ordnung“.
+- **Fragen am Stück beantworten (23. Dezember 2026).** Kontofragen und Belegstapel kommen eine nach der
+  anderen, jede Antwort ist ein eigener Aufruf. Dafür gelten je Kontakt 300 Vorgänge in zehn Minuten,
+  gezählt neben dem allgemeinen Schreiblimit des Portals von 60; ein langer Auszug sperrt damit weder die
+  Antworten noch das Schreiben von Rechnungen (`portal-kontingente.test.ts`, `aktionen.test.ts` des
+  Portals).
 - **Exportaufträge (D-83).** Eine Exportzeile nennt statt Freitext den Fehlercode aus
   `AUFTRAG_FEHLERCODES`; der Jahresabschluss zeigt dazu einen festen Text.
 - **Statuscodes (K-T14, K-R04).** Unter `/portal` und `/staff/pruefer` gibt es kein

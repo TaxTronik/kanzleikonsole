@@ -42,6 +42,7 @@ vi.mock('@/server/rate-limit', () => {
   return {
     checkPortalWriteLimit: pruefung('schreiben'),
     checkPortalRunLimit: pruefung('lauf'),
+    checkPortalAnswerLimit: pruefung('antworten'),
     checkPortalReadLimit: pruefung('lesen'),
   };
 });
@@ -656,6 +657,36 @@ describe('Monatslauf in Blöcken', () => {
 });
 
 describe('Kontofragen und Eingang', () => {
+  // Paket D1, offen: Mehr als 60 Kontofragen am Stück verbrauchten das Schreiblimit des
+  // Portals; danach ging weder eine Antwort noch eine Rechnung.
+  const ANTWORTEN: Array<[string, () => Promise<unknown>]> = [
+    ['answerBank', () => eingang.answerBank(MANDANT, ID, { type: 'private' })],
+    ['undoBank', () => eingang.undoBank(MANDANT, ID)],
+    ['checkInbound', () => eingang.checkInbound(MANDANT, ID)],
+    ['uncheckInbound', () => eingang.uncheckInbound(MANDANT, ID)],
+    ['markInboundPaid', () => eingang.markInboundPaid(MANDANT, ID)],
+    ['unmarkInboundPaid', () => eingang.unmarkInboundPaid(MANDANT, ID)],
+    ['setInboundDirectDebit', () => eingang.setInboundDirectDebit(MANDANT, ID)],
+    ['setInboundEuroAmount', () => eingang.setInboundEuroAmount(MANDANT, ID, 100)],
+    ['rejectInbound', () => eingang.rejectInbound(MANDANT, ID)],
+    ['restoreInbound', () => eingang.restoreInbound(MANDANT, ID)],
+    ['fillInboundBasics', () => eingang.fillInboundBasics(MANDANT, ID, {} as never)],
+    ['assignInboundUnit', () => eingang.assignInboundUnit(MANDANT, ID, ID2)],
+    ['assignInboundAccount', () => eingang.assignInboundAccount(MANDANT, ID, ID2)],
+    ['handOverInbound', () => eingang.handOverInbound(MANDANT, ID)],
+    ['takeBackInbound', () => eingang.takeBackInbound(MANDANT, ID)],
+  ];
+
+  it.each(ANTWORTEN)('%s zählt zum Antwortlimit, nicht zum Schreiblimit', async (_n, rufe) => {
+    m.gesperrt.add('schreiben');
+    expect(await rufe()).toMatchObject({ ok: true });
+    expect(m.rufe).toHaveBeenCalledTimes(1);
+    m.gesperrt.clear();
+    m.gesperrt.add('antworten');
+    expect(await rufe()).toMatchObject({ ok: false, errorCode: 'RATE_LIMITED' });
+    expect(m.rufe).toHaveBeenCalledTimes(1);
+  });
+
   // f8-6, FP-A7: „mit Skonto bezahlt“ ist eine eigene Antwort (Endung `:skonto`).
   it('refId mit `:skonto` geht unverändert an fibu', async () => {
     const antwort = { type: 'link', refId: `${ID2}:skonto` } as const;

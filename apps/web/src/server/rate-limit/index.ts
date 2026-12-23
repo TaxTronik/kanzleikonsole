@@ -90,6 +90,17 @@ export async function checkPortalRunLimit(contactId: string): Promise<RateLimitR
   return checkRateLimit(`portal-run:${contactId}`, { max: 300, windowSec: 600 });
 }
 
+/**
+ * Fragen von taxone, die eine nach der anderen kommen (Kontoauszug, Belegstapel):
+ * Jede Antwort ist ein eigener Aufruf, und ein Auszug bringt schnell mehr als 60
+ * Fragen mit. 300 in zehn Minuten sind eine Antwort alle zwei Sekunden, so schnell
+ * antwortet niemand über längere Zeit. Wer Fragen beantwortet hat, kann danach noch
+ * Rechnungen schreiben: Der Zähler ist getrennt von den übrigen Schreibpfaden.
+ */
+export async function checkPortalAnswerLimit(contactId: string): Promise<RateLimitResult> {
+  return checkRateLimit(`portal-answer:${contactId}`, { max: 300, windowSec: 600 });
+}
+
 /** Eigenes enges Kontingent fuer neue Mandantenpost-Verlaeufe. */
 export async function checkPortalInboxThreadLimit(contactId: string): Promise<RateLimitResult> {
   return checkRateLimit(`portal-inbox-thread:${contactId}`, { max: 5, windowSec: 60 * 60 });
