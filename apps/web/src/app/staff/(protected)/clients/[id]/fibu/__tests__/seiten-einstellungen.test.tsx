@@ -125,6 +125,22 @@ describe('Betriebe', () => {
     expect(bereich.getByRole('listitem').textContent).toContain('Betrieb Laden');
   });
 
+  it('FP-G1-N01: nennt die in der Betreuung gewählte Art in Worten, eigene Angaben unverändert', async () => {
+    await zeige({
+      units: [
+        { ...LADEN, kind: 'OTHER' },
+        { ...LADEN, id: 'u-2', name: 'Hof', kind: 'LUF' },
+        { ...LADEN, id: 'u-3', name: 'Imkerei', kind: 'Honigverkauf' },
+      ],
+    });
+    const bereich = within(screen.getByRole('region', { name: 'Betriebe' }));
+    expect(bereich.getAllByRole('listitem').map((zeile) => zeile.textContent)).toEqual([
+      expect.stringContaining('Laden · Sonstiger Betrieb'),
+      expect.stringContaining('Hof · Land- und Forstwirtschaft'),
+      expect.stringContaining('Imkerei · Honigverkauf'),
+    ]);
+  });
+
   it('FP-G1-N01: führt zur Änderung des Beginnmonats in die Betreuung', async () => {
     await zeige({ units: [LADEN] });
     const bereich = within(screen.getByRole('region', { name: 'Betriebe' }));

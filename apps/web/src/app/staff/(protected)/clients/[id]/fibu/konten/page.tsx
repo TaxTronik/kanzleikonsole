@@ -24,12 +24,13 @@ import {
   type KontenAntwortSchema,
   type KontoblattAntwortSchema,
 } from '@taxtronik/fibu-contract';
-import { berlinerKalendertag, betrag, kalendertag } from '@taxtronik/fibu-contract/anzeige';
+import { berlinerKalendertag, betrag, kalendertag, text } from '@taxtronik/fibu-contract/anzeige';
 import type { z } from 'zod';
 import { FilterForm } from '@/components/filter-form';
 import { listenAusschnitt, listenSeite, vorhandeneSeiteLesen } from '@/server/fibu/blaettern';
 import { fibuLesen, fibuLesenOptional, fibuMandantSeite } from '@/server/fibu/seite';
 import type { FibuSeitenZustand } from '@/server/fibu/zustand';
+import { KONTO_ART } from '../_components/bezeichnungen';
 import {
   FibuFrame,
   FibuMandantZustand,
@@ -205,7 +206,7 @@ function Kontenliste({
                   </Link>
                 </td>
                 <td className="px-3 py-1">{account.name}</td>
-                <td className="px-3 py-1 text-xs text-muted">{account.kind}</td>
+                <td className="px-3 py-1 text-xs text-muted">{text(KONTO_ART, account.kind)}</td>
                 <td className="px-3 py-1 text-right tabular-nums">{betrag(account.postedDebit)}</td>
                 <td className="px-3 py-1 text-right tabular-nums">
                   {betrag(account.postedCredit)}

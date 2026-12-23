@@ -420,7 +420,7 @@ describe('Kontenliste (FP-A2-14, FP-A9-09)', () => {
   }));
 
   /** fibu nennt in der Antwort Jahr und Betrieb der Summen. */
-  function kontenDienst(stamm: typeof UEBERSICHT) {
+  function kontenDienst(stamm: typeof UEBERSICHT, liste = konten) {
     h.lesen.mockImplementation(
       async (_seite, endpunkt: { name: string }, eingabe?: { query?: Record<string, string> }) => {
         const gewaehlt = stamm.fiscalYears.find(
@@ -444,7 +444,7 @@ describe('Kontenliste (FP-A2-14, FP-A9-09)', () => {
                         endsOn: gewaehlt.endsOn,
                       }
                     : null,
-                  accounts: konten,
+                  accounts: liste,
                 },
         };
       },
@@ -452,6 +452,30 @@ describe('Kontenliste (FP-A2-14, FP-A9-09)', () => {
   }
 
   afterEach(() => vi.useRealTimers());
+
+  /** Arten, die der Kontenrahmen von fibu vergibt (FIBU-CHART-001). */
+  const ARTEN = [
+    ['ASSET', 'Aktiv'],
+    ['LIABILITY', 'Passiv'],
+    ['EQUITY', 'Eigenkapital'],
+    ['REVENUE', 'Ertrag'],
+    ['EXPENSE', 'Aufwand'],
+    ['CLEARING', 'Verrechnung'],
+    ['PRIVATE', 'Privat'],
+    ['STATISTICAL', 'Statistisch'],
+  ] as const;
+
+  it('FP-A2-14: nennt die Kontoart in Worten, nicht als Code', async () => {
+    kontenDienst(
+      ZWEI,
+      ARTEN.map(([kind], i) => ({ ...konten[i]!, kind })),
+    );
+    await zeige(FibuAccountsPage, {});
+    const zeilen = screen.getAllByRole('row').slice(1);
+    expect(zeilen.map((zeile) => within(zeile).getAllByRole('cell')[2]!.textContent)).toEqual(
+      ARTEN.map(([, wort]) => wort),
+    );
+  });
 
   it('liest das gewählte Wirtschaftsjahr und nennt es mit seinem Betrieb', async () => {
     kontenDienst(ZWEI);
