@@ -59,8 +59,8 @@ implementation:
     Wiederherstellung der fibu-Datenbank ersetzt die bisherige erst nach
     Einspielen und Prüfung der Siegelschlüssel. Ohne gültigen Stand sperrt ein
     Merker Start, Migration, Rotation und Sicherung von fibu. Eine leere Datenbank gilt
-    nur dann als erster Start, wenn weder Sicherungsstempel noch Dump
-    vorhanden ist (nachweislich leere Dumps zählen nicht); es entstehen keine
+    nur dann als erster Start, wenn weder Sicherungsstempel noch Dump noch ein
+    Full-Backup mit fibu-Dump belegt ist (nachweislich leere Dumps zählen nicht); es entstehen keine
     neuen Bücher neben gesicherten, auch nicht durch einen Neustart von Hand. Vorhandene Daten erkennt der Betrieb auch in
     einem von Hand angelegten Volume; liegen sie unter anderem Namen, endet
     jeder Lauf mit Fehler statt ohne Sicherung oder mit neuem Siegelschlüssel. Wiederherstellung, deploy, Rotation und
@@ -447,8 +447,10 @@ Technische Absicherung im Betrieb, keine neue fachliche Aussage. Befunde:
   gestartet, stoppt ihn das Ende mit offenem Merker: In die ungeprüfte Datenbank bucht niemand.
   Jedes Ende, das die CLI noch bemerkt, nennt den geltenden Stand. `fibu-api` startet erst nach dem
   Entfernen des Merkers; ein verlangter zweiter Restore verwirft deshalb keine Buchungen.
-- **Keine leeren Bücher.** Eine Datenbank ohne Schema gilt nur ohne Sicherungsstempel und ohne Dump
-  in den Ablagen der CLI als erster Start und wird nie als Sicherung abgelegt. Lesbare Dumps ohne
+- **Keine leeren Bücher.** Eine Datenbank ohne Schema gilt nur ohne Sicherungsstempel, ohne Dump
+  in den Ablagen der CLI und ohne Full-Backup mit fibu-Dump als erster Start und wird nie als
+  Sicherung abgelegt. Letzteres hält der Host seit dem 23. Dezember 2026 in einem eigenen Beleg fest:
+  Hatte er nur Full-Backups, begannen nach einem Volumeverlust leere Bücher. Lesbare Dumps ohne
   jede Tabelle und ein Stempel, der einen solchen nennt, sind kein Beleg für frühere Bücher. Migriert
   wird nur, nachdem die CLI das geklärt hat: Compose startet `fibu-migrate` bei keinem Neustart mit,
   auch nicht nach `restart fibu-db`, und außerhalb des Migrationsschritts findet er keine
@@ -492,7 +494,7 @@ Technische Absicherung im Betrieb, keine neue fachliche Aussage. Befunde:
 - **Nachweise.** `fibu-restore-postgres.test.sh` (echtes PostgreSQL 18, harter Abbruch und Signale
   an jeder Stelle, Absturz des Servers, verweigerte Verbindung, volle Ablage, leere Altsicherung; im
   CI-Job `restore`), `ops-fibu.test.sh` (neuer Host mit signiertem Release-Vertrag, Stempel im
-  Full-Backup, Full-Backup bei offenem Merker, Entzug der Verbindung, Verbindung für `fibu-migrate`
+  Full-Backup, Full-Backup als einziger Beleg, Full-Backup bei offenem Merker, Entzug der Verbindung, Verbindung für `fibu-migrate`
   nur im Migrationsschritt, Rotation, Sicherung ohne Object Store, Schreibfehler, Ablauf der beiden
   Disaster-Recovery-Anleitungen), `fibu-compose.test.mjs` (`fibu-migrate` nie als Folge eines anderen
   Aufrufs, CI-Schritt, Disaster-Recovery-Anleitung).

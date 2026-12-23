@@ -773,7 +773,8 @@ encrypt_full_backup_payload() {
   # Beleg frueherer fibu-Daten (FP-L1-N02): Mit ihm haelt ein neuer Host die
   # noch leere fibu-Datenbank nicht fuer den ersten Start (fibu_sicherungsbeleg).
   # Lief hier nie eine fibu-Sicherung, belegt der Dump der Nutzlast dasselbe; der
-  # Stempel entsteht dann nur im Archiv, am Host warnt doctor weiter.
+  # Stempel entsteht dann nur im Archiv, am Host warnt doctor weiter. Dort haelt
+  # fibu_full_backup_belegen fest, dass es Daten gab.
   if [[ ! -f "$FIBU_BACKUP_STAMP" ]]; then
     local dump
     for dump in "$payload"/database/fibu-db-*.dump; do
@@ -789,6 +790,7 @@ encrypt_full_backup_payload() {
   tar -cf - -C "$payload" . -C "$ROOT" "${root_files[@]}" | \
     age --recipient "$recipient" --output "$dest/full-backup.tar.age"
   chmod 0600 "$dest/full-backup.tar.age" 2>/dev/null || true
+  fibu_full_backup_belegen "$payload" "$dest"
 }
 
 remove_full_backup_staging() {

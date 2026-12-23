@@ -470,8 +470,10 @@ stoppt es `fibu-worker` und `fibu-api` mit App, Worker und n8n, legt den fibu-Du
 `.taxtronik/fibu-geheim/` (Ring, Zugänge), den Sicherungsstempel
 `.taxtronik.fibu-backup-stamp` sowie einen laufenden Rotationszustand mit. Gibt es
 noch keinen Stempel, weil nie eine fibu-Sicherung lief, schreibt es ihn nur ins
-Archiv; doctor warnt auf diesem Host weiter. Vor dem ersten Start von fibu läuft es
-ohne fibu-Dump durch; fibu bleibt dann gestoppt.
+Archiv; doctor warnt auf diesem Host weiter. Dass ein fibu-Dump im Archiv steckt, hält
+der Host in `.taxtronik/fibu-geheim/full-backup-beleg` fest (Pfad des Full-Backups,
+kein Geheimnis). Vor dem ersten Start von fibu läuft es ohne fibu-Dump durch; fibu
+bleibt dann gestoppt.
 Seit die fibu-Geheimnisse nicht mehr in der `.env` stehen, enthält die Ablage
 auch Datenbankpasswörter, Tokens und Schlüssel: ohne sie ist ein wiederhergestelltes fibu nicht startbar. Die Laufzeitdateien
 (`.taxtronik/fibu-laufzeit/`, root) sind abgeleitet und gehören nicht ins
@@ -586,9 +588,12 @@ startet die Dienste.
 Datenbank ohne Schema nur dann für den ersten Start, wenn es weder den
 Sicherungsstempel `.taxtronik.fibu-backup-stamp` noch einen Dump
 `fibu-db-*.dump` in `backups/`, `backups/fibu-zeitplan/` oder
-`backups/fibu-pre-restore/` gibt. Sonst brechen sie ab, statt leere Bücher zu
-beginnen; auch ein Neustart von Hand beginnt keine (Abschnitt 2). Nicht als Beleg
-zählen lesbare Dumps ohne jede Tabelle (früher sicherte der Zeitplan auch die leere
+`backups/fibu-pre-restore/` noch den Beleg eines Full-Backups mit fibu-Dump
+(`.taxtronik/fibu-geheim/full-backup-beleg`) gibt. Sonst brechen sie ab, statt leere
+Bücher zu beginnen; auch ein Neustart von Hand beginnt keine (Abschnitt 2). Nennt die
+Meldung nur das Full-Backup, den Dump mit seiner `.sha256` daraus holen
+(`./taxtronik backup-decrypt <Full-Backup> <leeres Ziel>`, Verzeichnis `database/`)
+und einspielen. Nicht als Beleg zählen lesbare Dumps ohne jede Tabelle (früher sicherte der Zeitplan auch die leere
 Datenbank vor dem ersten Start) und ein Stempel, der einen solchen Dump nennt; die
 CLI führt sie als Warnung auf. Ist die Datenbank dabei
 noch leer, nimmt `backup-full` diesen Stempel nicht ins Archiv. Auf einem neuen Host
@@ -597,9 +602,9 @@ an der leeren fibu-Datenbank an, `fibu restore` spielt den Dump ein, und das
 nächste `deploy` läuft durch.
 
 Für einen bewussten Neubeginn ohne frühere Bücher an einen anderen Ort legen
-(nicht löschen): den Stempel, alle `fibu-db-*.dump` samt `.sha256` aus den drei
-Verzeichnissen und, falls ein Restore begonnen wurde, den Merker
-`.taxtronik/fibu-geheim/restore-offen`. Danach `./taxtronik deploy`.
+(nicht löschen): den Stempel, `.taxtronik/fibu-geheim/full-backup-beleg`, alle
+`fibu-db-*.dump` samt `.sha256` aus den drei Verzeichnissen und, falls ein Restore
+begonnen wurde, den Merker `.taxtronik/fibu-geheim/restore-offen`. Danach `./taxtronik deploy`.
 
 **Volume unter anderem Namen.** Compose nennt das Volume
 `<Projekt>_fibu-db-data`, ohne `COMPOSE_PROJECT_NAME` also `compose_fibu-db-data`;

@@ -2145,10 +2145,21 @@ fibu_dump_ist_leer() {
   [[ "$inhalt" == *"; Archive created at "* ]] && ! grep -Eq '^[0-9]+; [0-9]+ [0-9]+ TABLE ' <<<"$inhalt"
 }
 
-# Beleg, dass es schon fibu-Daten gab: ein Dump in den Ablagen der CLI oder
-# der Sicherungsstempel. Nachweislich leere Dumps zaehlen nicht, ebenso wenig
-# der Stempel, der einen solchen nennt. Gibt den ersten Fund aus; rc 1:
-# keiner, rc 2: Ablage nicht lesbar (nie als "keiner" werten). fibu-db laeuft.
+# Beleg fuer einen Host mit nur Full-Backups: Er hat weder Stempel noch lesbaren
+# Dump, die Buecher stecken im verschluesselten Archiv. Kein Stempel, denn der
+# behauptet eine frische Sicherung. Ein Dump entsteht nur aus einer Datenbank mit
+# Schema (fibu_prepare_db_for_backup). $1: Nutzlast, $2: Full-Backup.
+fibu_full_backup_belegen() {
+  compgen -G "$1/database/fibu-db-*.dump" >/dev/null || return 0
+  datei_ersetzen "$FIBU_SECRETS_DIR/full-backup-beleg" "$2"$'\n' || \
+    warn "Beleg fuer den fibu-Dump im Full-Backup nicht festgehalten ($FIBU_SECRETS_DIR/full-backup-beleg)."
+}
+
+# Beleg, dass es schon fibu-Daten gab: ein Dump in den Ablagen der CLI, der
+# Sicherungsstempel oder ein Full-Backup mit fibu-Dump. Nachweislich leere Dumps
+# zaehlen nicht, ebenso wenig der Stempel, der einen solchen nennt. Gibt den
+# ersten Fund aus; rc 1: keiner, rc 2: Ablage nicht lesbar (nie als "keiner"
+# werten). fibu-db laeuft.
 fibu_sicherungsbeleg() {
   local ablage dir datei stempel="" leere=""
   if [[ -e "$FIBU_BACKUP_STAMP" || -L "$FIBU_BACKUP_STAMP" ]]; then
@@ -2173,12 +2184,17 @@ fibu_sicherungsbeleg() {
     printf '%s' "$FIBU_BACKUP_STAMP"
     return 0
   fi
+  datei="$FIBU_SECRETS_DIR/full-backup-beleg"
+  if [[ -e "$datei" || -L "$datei" ]]; then
+    printf 'fibu-Dump im Full-Backup %s, Beleg %s' "$(head -n1 -- "$datei" 2>/dev/null || true)" "$datei"
+    return 0
+  fi
   [[ -z "$leere" ]] || warn "Sicherungen ohne Tabellen gelten nicht als fruehere fibu-Daten: $leere" >&2
   return 1
 }
 
 # Eine Datenbank ohne Schema ist nur ohne jeden Beleg frueherer Daten (Volume
-# unter anderem Namen, Dump, Stempel) der erste Start; sonst fehlen die Buecher
+# unter anderem Namen, Dump, Stempel, Full-Backup) der erste Start; sonst fehlen die Buecher
 # und gehoeren aus der Sicherung zurueck, statt neu begonnen zu werden.
 fibu_assert_erster_start() {
   local beleg rc=0
@@ -2187,7 +2203,7 @@ fibu_assert_erster_start() {
   beleg="$(fibu_sicherungsbeleg)" || rc=$?
   case "$rc" in
     1) return 0 ;;
-    0) die "Die fibu-Datenbank ist leer oder fehlt, aber es gab schon Daten ($beleg): kein erster Start. $FIBU_RESTORE_HINWEIS Nur fuer einen bewussten Neubeginn den Sicherungsstempel und die fibu-Dumps aus der Sicherungsablage wegraeumen (Abschnitt 7, Erster Start)." ;;
+    0) die "Die fibu-Datenbank ist leer oder fehlt, aber es gab schon Daten ($beleg): kein erster Start. $FIBU_RESTORE_HINWEIS Nur fuer einen bewussten Neubeginn Sicherungsstempel, Full-Backup-Beleg und die fibu-Dumps aus der Sicherungsablage wegraeumen (Abschnitt 7, Erster Start)." ;;
     *) die "Sicherungsablage nicht lesbar; ob dies der erste fibu-Start ist, laesst sich nicht feststellen." ;;
   esac
 }

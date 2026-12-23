@@ -2785,6 +2785,49 @@ test_full_backup_carries_the_backup_stamp_to_a_new_host() {
   pass "FP-L1-N02: the full backup carries the fibu backup stamp, and a restored host refuses a first start without its dump"
 }
 
+# FP-L1-N02: Ein Host mit nur Full-Backups (kein Zeitplan, kein zweites deploy) hat
+# weder Stempel noch lesbaren Dump. Nach einem Volumeverlust meldete der Zeitplan
+# "Noch keine fibu-Daten", und deploy begann leere Buecher neben dem Archiv.
+test_full_backup_alone_proves_earlier_books() {
+  local dir="$TMP_DIR/nur-voll" out="$TMP_DIR/nur-voll.out" beleg sichern rc
+  export SECRETS_DIR="$dir/geheim" CALLS="$dir/calls" BACKUP_HOST_DIR="$dir/ablage" BACKUP_STAMP="$dir/stempel"
+  beleg="$SECRETS_DIR/full-backup-beleg"
+  mkdir -p "$dir/payload/database" "$BACKUP_HOST_DIR/full/frueher" "$BACKUP_HOST_DIR/full/mit-fibu"
+  managed_env "$dir/.env"
+  # shellcheck disable=SC2016 # Expansion erst in fibu_run
+  sichern='set -e; load_env; ROOT="$1"; TCMS_CODE_KEY_ROTATION_STATE="$ROOT/none"; BACKUP_AGE_RECIPIENT=age1wegwerf
+    require_cmd() { :; }
+    age() { cat >"${!#}"; [[ "${AGE:-}" != kaputt ]]; }
+    encrypt_full_backup_payload "$ROOT/payload" "$2"'
+  verloren() { fibu_run "$dir/.env" "$(backup_docker_stub)"'; load_env; '"$1" >"$out" 2>&1; }
+  # Full-Backup vor dem ersten Start von fibu: kein Dump, kein Beleg.
+  fibu_run "$dir/.env" "$sichern" "$dir" "$BACKUP_HOST_DIR/full/frueher" >"$out" 2>&1 || { cat "$out" >&2; test_fail "full backup without fibu data failed"; }
+  verloren fibu_assert_erster_start || { cat "$out" >&2; test_fail "a full backup without fibu data blocks the first start"; }
+  printf 'PGDMPwegwerf' >"$dir/payload/database/fibu-db-20260102-030000-ab12c.dump"
+  # Scheitert die Verschluesselung, gibt es kein solches Archiv.
+  set +e
+  AGE=kaputt fibu_run "$dir/.env" "$sichern" "$dir" "$BACKUP_HOST_DIR/full/kaputt" >"$out" 2>&1
+  rc=$?
+  set -e
+  (( rc != 0 )) && [[ ! -e "$beleg" ]] || test_fail "a failed encryption leaves evidence of an archive"
+  fibu_run "$dir/.env" "$sichern" "$dir" "$BACKUP_HOST_DIR/full/mit-fibu" >"$out" 2>&1 || { cat "$out" >&2; test_fail "full backup failed"; }
+  [[ ! -e "$BACKUP_STAMP" ]] || test_fail "the full backup claims a fresh fibu backup on the source host"
+  ! verloren fibu_assert_erster_start || test_fail "empty books begin although a full backup holds the fibu dump"
+  assert_contains "$out" "kein erster Start"
+  assert_contains "$out" "fibu-Dump im Full-Backup $BACKUP_HOST_DIR/full/mit-fibu, Beleg $beleg"
+  # Volume weg: Auch der taegliche Lauf meldet den Verlust.
+  ! verloren 'cmd_fibu_backup --zeitplan' || test_fail "the schedule reports success although the volume is gone"
+  assert_not_contains "$out" "Noch keine fibu-Daten"
+  assert_contains "$out" "$BACKUP_HOST_DIR/full/mit-fibu"
+  # doctor warnt weiter, dass keine taegliche Sicherung lief.
+  doctor_rows "$dir/.env" "$out" "$(live_docker_stub)"
+  assert_contains "$out" "keine erfolgreiche fibu-Sicherung erfasst"
+  # Bewusster Neubeginn: der in der Meldung genannte Beleg ist weggeraeumt.
+  mv "$beleg" "$dir/beleg"
+  verloren fibu_assert_erster_start || { cat "$out" >&2; test_fail "a deliberate new start is impossible"; }
+  pass "FP-L1-N02: a full backup with a fibu dump proves earlier books on a host without any other backup"
+}
+
 # FP-L1-N02: Auf dem Quellhost ist ein Stempel, der einen Dump ohne jede Tabelle
 # nennt, kein Beleg fuer fruehere Buecher; der Dump liegt daneben. Das
 # Full-Backup enthaelt diesen Dump nicht, also darf es auch den Stempel nicht
@@ -3356,6 +3399,7 @@ run_test test_disable_leaves_no_runtime_files_beside_a_running_call
 run_test test_backup_schedule_coexists_with_the_tcms_block
 run_test test_full_backup_payload_includes_the_secrets_dir
 run_test test_full_backup_carries_the_backup_stamp_to_a_new_host
+run_test test_full_backup_alone_proves_earlier_books
 run_test test_full_backup_omits_the_stamp_of_a_proven_empty_dump
 run_test test_worker_restart_checks_the_run_state_instead_of_a_healthcheck
 run_test test_managed_without_api_image_fails_closed_everywhere
