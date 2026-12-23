@@ -458,10 +458,10 @@ jedem `fibu-migrate` mit vorhandenem Schema, `./taxtronik fibu backup` und
 Block `taxtronik fibu-backup` in der crontab, `FIBU_BACKUP_SCHEDULE=off` für
 eigene Planung, `FIBU_BACKUP_KEEP` lokale Läufe in `backups/fibu-zeitplan/`).
 Der fibu-Dump entsteht zuerst lokal. Scheitert danach der Upload, endet der
-Lauf mit Fehler und ohne neuen Sicherungsstempel; der Dump bleibt. `backup`,
-`update` und `deploy` prüfen den Object Store schon vor der Sicherung der Konsole
-und kommen ohne ihn nicht bis zum fibu-Dump: dann `fibu backup`. Der Zeitplan
-räumt überzählige Dumps und Reste abgebrochener Läufe weg, bevor er die Datenbank
+Lauf mit Fehler und ohne neuen Sicherungsstempel; der Dump bleibt. Das gilt auch
+für `./taxtronik backup`: Ohne Object Store legt es alle Dumps lokal ab. `update`
+und `deploy` brechen ohne ihn vor dem fibu-Dump ab: dann `fibu backup`. Der
+Zeitplan räumt überzählige Dumps und Reste abgebrochener Läufe weg, bevor er die Datenbank
 braucht (auf einer gemeinsamen vollen Platte antwortet PostgreSQL erst, wenn wieder
 Platz ist), und nach dem neuen Dump noch einmal. Die `FIBU_BACKUP_KEEP`
 neuesten mit Prüfsumme bleiben immer, auch wenn der neue Dump scheitert: Ist die

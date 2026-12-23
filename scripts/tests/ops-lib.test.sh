@@ -3520,7 +3520,7 @@ test_backup_keeps_local_dumps_when_the_object_store_is_down() {
       # Wie runner.ts: erst die lokale Datei, danach der Upload.
       pnpm() { echo dump >"$BACKUP_LOCAL_DIR/taxtronik.dump"; echo hauptdump >>"$steps"; [[ "$fall" == gesund ]]; }
       backup_tcms_with_upload() { echo tcms >>"$steps"; [[ "$fall" == gesund ]] || die "TCMS-Sicherung beendet."; }
-      backup_fibu_with_upload() { echo fibu >>"$steps"; }
+      backup_fibu_with_upload() { echo fibu >>"$steps"; [[ "$fall" == gesund ]] || die "fibu-Sicherung beendet."; }
       cmd_backup
     ) >"$out" 2>&1
   }
@@ -3530,7 +3530,7 @@ test_backup_keeps_local_dumps_when_the_object_store_is_down() {
     [[ -s "$root/dumps/taxtronik.dump" ]] || { cat "$out" >&2; test_fail "no local dump without object store ($fall)"; }
     assert_before "$steps" hauptdump tcms
     assert_before "$steps" tcms fibu
-    assert_contains "$out" "TaxTronik-Backup fehlgeschlagen. TCMS-Backup fehlgeschlagen. Bereits geschriebene Dumps liegen lokal unter $root/dumps"
+    assert_contains "$out" "TaxTronik-Backup fehlgeschlagen. TCMS-Backup fehlgeschlagen. fibu-Backup fehlgeschlagen. Bereits geschriebene Dumps liegen lokal unter $root/dumps"
     assert_not_contains "$out" "Backup fertig"
   done
   # Compose bricht am Object Store ab: Die Datenbank startet dann einzeln.

@@ -496,8 +496,8 @@ Technische Absicherung im Betrieb, keine neue fachliche Aussage. Befunde:
 - **Kein Zugriff ist kein Schaden.** Antwortet der Server, die Datenbank fibu aber nicht (voller
   Datenträger, Verbindungsgrenze, gesperrt), brechen deploy, Sicherung und doctor mit der Meldung des
   Servers ab und raten nicht zur Wiederherstellung.
-- **Sicherung ohne Object Store.** `fibu backup` und der Zeitplan legen den Dump zuerst lokal ab und
-  enden ohne Upload mit Fehler und ohne Stempel. Die Rotation schafft Platz, bevor der
+- **Sicherung ohne Object Store.** `./taxtronik backup`, `fibu backup` und der Zeitplan legen den Dump
+  zuerst lokal ab und enden ohne Upload mit Fehler und ohne Stempel. Die Rotation schafft Platz, bevor der
   Lauf die Datenbank braucht (auf einer vollen gemeinsamen Platte antwortet sie sonst nie wieder); die
   `FIBU_BACKUP_KEEP` neuesten Dumps mit Prüfsumme und der des laufenden Laufs bleiben (FP-L1-N10).
 - **Schreibfehler.** Passt eine Datei nicht oder nur teilweise auf die Platte, endet der Befehl mit
