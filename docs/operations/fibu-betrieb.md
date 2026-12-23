@@ -337,8 +337,10 @@ schreibgeschützten Diensten; die Umgebung eines Containers nennt nur Pfade
   einen Aufruf); er plant dann keinen Abruf. Fehlte eine Datei ganz, legte
   Docker an ihrer Stelle ein Verzeichnis an.
 - `fibu-migrate.superuser-url` und `.owner-url` sind nur gefüllt, solange die CLI
-  den Migrationsschritt startet. Von Hand gestartet endet `fibu-migrate` mit
-  `…_DATEI: Datei ist leer` und ändert nichts.
+  den Migrationsschritt startet. Sie leert sie auch nach einem Fehlstart (z. B. Image
+  fehlt), Strg-C oder `kill`; nach `kill -9` oder Stromausfall erst der nächste
+  Compose-Aufruf der CLI (doctor: `FIBU_LAUFZEIT … ist veraltet`). Von Hand gestartet
+  endet `fibu-migrate` mit `…_DATEI: Datei ist leer` und ändert nichts.
 
 | Laufzeitdatei                                                                                         | liest                       | UID/GID |
 | ----------------------------------------------------------------------------------------------------- | --------------------------- | ------- |

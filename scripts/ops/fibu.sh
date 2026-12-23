@@ -1386,6 +1386,16 @@ fibu_wait_db_healthy() {
   done
 }
 
+# EXIT-Trap in run_fibu_migrate. Strg-C und ein geschlossenes Terminal
+# unterbrechen das Leeren nicht (wie fibu_restore_beenden). Nach einem Signal
+# laeuft er noch im Aufruf von compose; dessen Merker gilt dann weiter.
+fibu_migrate_verbindung_leeren() {
+  trap '' HUP INT PIPE
+  trap - TERM
+  ( _TAXTRONIK_INTERNAL_FIBU_MIGRATE=0 fibu_laufzeit_bereitstellen managed >/dev/null ) || \
+    warn "Verbindungsdateien von fibu-migrate moeglicherweise nicht geleert; der naechste gelungene Compose-Aufruf der CLI holt es nach (./taxtronik doctor: FIBU_LAUFZEIT)."
+}
+
 # Migrationsschritt ausdruecklich und mit ausgewertetem Exit-Code; der
 # beendete Container bleibt fuer doctor/status sichtbar.
 run_fibu_migrate() {
@@ -1394,11 +1404,13 @@ run_fibu_migrate() {
   docker rm -f "$FIBU_MIGRATE_CONTAINER" >/dev/null 2>&1 || true
   # Nur dieser Aufruf fuellt die Verbindungsdateien (fibu_laufzeit_inhalt), jeder
   # andere leert sie: Sperre, bis der Container sie eingebunden hat. Danach liest
-  # er sie auch noch, wenn sie auf dem Host schon wieder leer sind.
+  # er sie auch noch, wenn sie auf dem Host schon wieder leer sind. Leer sind sie
+  # auch nach einem Fehlstart (Image fehlt) oder Signal.
   (
     fibu_laufzeit_sperren
-    _TAXTRONIK_INTERNAL_FIBU_MIGRATE=1 compose --profile fibu up -d --no-deps fibu-migrate || exit 1
-    ( fibu_laufzeit_bereitstellen managed >/dev/null ) || true
+    trap fibu_migrate_verbindung_leeren EXIT
+    trap 'exit 1' HUP INT TERM
+    _TAXTRONIK_INTERNAL_FIBU_MIGRATE=1 compose --profile fibu up -d --no-deps fibu-migrate
   ) || die "fibu-migrate konnte nicht gestartet werden."
   code="$(docker wait "$FIBU_MIGRATE_CONTAINER" 2>/dev/null || echo 1)"
   if [[ "$code" != "0" ]]; then

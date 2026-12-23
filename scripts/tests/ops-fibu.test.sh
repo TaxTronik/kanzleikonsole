@@ -1393,6 +1393,44 @@ test_only_the_migration_step_gets_its_connection() {
   pass "FP-L1-N02: only the migration step of the CLI hands fibu-migrate its connection, no compose call by hand starts empty books"
 }
 
+# FP-L1-N02, FIBU-DIENST-001: Scheiterte der Start von fibu-migrate (Image fehlt)
+# oder brach ihn Strg-C ab, blieben die Verbindungsdateien bis zum naechsten
+# Compose-Aufruf der CLI gefuellt; `docker start` von Hand haette sie gefunden.
+test_failed_migration_start_leaves_no_connection_behind() {
+  local env_file="$TMP_DIR/fehlstart.env" out="$TMP_DIR/fehlstart.out" lz="$TMP_DIR/fehlstart.geheim.betrieb/fibu-laufzeit" marke="$TMP_DIR/fehlstart.gefuellt" fall rc
+  export SECRETS_DIR="$TMP_DIR/fehlstart.geheim"
+  managed_env "$env_file"
+  for fall in image HUP INT TERM; do
+    rm -f -- "$marke"
+    # Eigene Prozessgruppe: Das Signal trifft wie im Terminal alle Prozesse.
+    set -m
+    # shellcheck disable=SC2016 # Expansion erst in fibu_run
+    FALL="$fall" LZ="$lz" MARKE="$marke" fibu_run "$env_file" '
+      S3_GENERATED="$TMP_DIR/fehlstart.s3"
+      docker() {
+        case "$*" in
+          "wait "*) printf 0 ;;
+          *" up "*fibu-migrate)
+            [[ -s "$LZ/fibu-migrate.superuser-url" && -s "$LZ/fibu-migrate.owner-url" ]] && : >"$MARKE"
+            [[ "$FALL" != image ]] || { echo "No such image" >&2; return 1; }
+            kill -s "$FALL" 0; sleep 10 ;;
+        esac
+      }
+      load_env; run_fibu_migrate' >"$out" 2>&1 &
+    set +m
+    rc=0
+    { wait "$!" || rc=$?; } 2>/dev/null # ohne "Hangup" der Test-Shell
+    (( rc != 0 )) || { cat "$out" >&2; test_fail "$fall: the migration step reports success"; }
+    [[ -e "$marke" ]] || { cat "$out" >&2; test_fail "Testaufbau $fall: fibu-migrate was started without its connection"; }
+    # HUP und TERM beenden den Befehl sofort; geleert wird kurz danach.
+    for _ in $(seq 100); do [[ -s "$lz/fibu-migrate.superuser-url" || -s "$lz/fibu-migrate.owner-url" ]] || break; sleep 0.1; done
+    [[ ! -s "$lz/fibu-migrate.superuser-url" && ! -s "$lz/fibu-migrate.owner-url" ]] || \
+      { cat "$out" >&2; test_fail "$fall: the connection of fibu-migrate stays behind after a failed start"; }
+    [[ -s "$lz/fibu-api.db-url" && -f "$lz/fibu-migrate.superuser-url" ]] || test_fail "$fall: runtime files are incomplete"
+  done
+  pass "FP-L1-N02: a failed or interrupted start of fibu-migrate leaves no database connection behind"
+}
+
 test_deploy_start_order_and_fallback_to_previous_images() {
   local env_file="$TMP_DIR/deploy.env" calls="$TMP_DIR/deploy.calls" out="$TMP_DIR/deploy.out"
   export SECRETS_DIR="$TMP_DIR/deploy.geheim"
@@ -3377,6 +3415,7 @@ run_test test_material_is_validated_and_stored_privately
 run_test test_lesedienst_is_on_only_with_complete_configuration
 run_test test_runtime_files_have_reader_uid_mode_0400_and_exact_content
 run_test test_only_the_migration_step_gets_its_connection
+run_test test_failed_migration_start_leaves_no_connection_behind
 run_test test_external_setup_needs_https_origin_and_prints_public_key_only
 run_test test_setup_and_rotation_never_expose_secrets
 run_test test_token_rotation_overlaps_and_retires_the_old_token

@@ -454,7 +454,7 @@ Technische Absicherung im Betrieb, keine neue fachliche Aussage. Befunde:
   jede Tabelle und ein Stempel, der einen solchen nennt, sind kein Beleg für frühere Bücher. Migriert
   wird nur, nachdem die CLI das geklärt hat: Compose startet `fibu-migrate` bei keinem Neustart mit,
   auch nicht nach `restart fibu-db`, und außerhalb des Migrationsschritts findet er keine
-  Datenbankverbindung vor. Sonst begännen nach einem Datenverlust leere Bücher, und deren Sicherungen
+  Datenbankverbindung vor, auch nicht nach einem gescheiterten oder abgebrochenen Start. Sonst begännen nach einem Datenverlust leere Bücher, und deren Sicherungen
   verdrängten die guten.
 - **Vorhandene Daten sind nie „noch keine Daten“.** Die CLI erkennt sie am Container und am Namen des
   Volumes, das Compose verwendet, auch wenn es von Hand angelegt wurde. Liegen sie unter einem anderen
