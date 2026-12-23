@@ -252,6 +252,7 @@ test_refs:
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/anlagen.test.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/anlagen-afa.test.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/anlagen-berichtigung.test.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/werkbank-zuordnung.test.tsx'
 feature_refs:
   - docs/adr/0016-fibu-als-eigener-dienst.md
 related_rules:
@@ -551,6 +552,12 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   einer Begründung und wiederholt ihn mit erneuter Anmeldung (`FIBU_PERIOD_CORRECTION`). Das gilt für
   Anlegen, Ändern, Löschen, Abgang und Widerruf. Andere Personen erhalten nur den Hinweis auf die
   Leitung. Nach dem Speichern verfällt die Begründung (`anlagen-berichtigung.test.tsx`).
+- **Wege aus der Werkbank (Nachtrag C5, 23. Dezember 2026).** Fehlt beim Buchen die Person, führt das
+  Auswahlfeld in einem neuen Tab zum Erfassen; ohne das Recht zu verwalten nennt es, wer das kann. Am
+  Anlagegut steht der Weg zum Anlegen immer, weil jeder Kauf ein eigenes braucht; er nennt den Betrieb
+  des Stapels. „Liste neu laden“ holt das Angelegte, ohne Eingaben zu verwerfen. Ist nur eine Person
+  erfasst, wählen Konto und Buchungszweck sie auf Privatkonten vor; die Wahl bleibt änderbar, und ob
+  die Person am Buchungstag beteiligt war, prüft fibu (`werkbank-zuordnung.test.tsx`).
 - **Zeitlimit je Endpunkt (FP-A4-02, 22. Dezember 2026).** Nennt das Register des Vertrags für einen
   Endpunkt ein eigenes Zeitlimit (Stapelvorgänge: 60 Sekunden), wartet die Konsole so lange, sonst
   zehn Sekunden. Druckt fibu dabei eine PDF (Rechnung ausstellen oder stornieren, Monatslauf,

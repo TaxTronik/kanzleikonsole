@@ -714,6 +714,32 @@ describe('Werkbank: Gesellschafter und Anlagegüter (FP-A4-03)', () => {
     expect(namen('Anlagegut')).toEqual(['bitte wählen', 'INV-1 Schreibtisch']);
   });
 
+  it('führt je nach Recht zum Anlegen im Betrieb des Stapels (C5)', async () => {
+    const wege = async () => {
+      dienstAntwortet({
+        stapelLesen: offen(),
+        buchungskatalogLesen: rahmen,
+        gesellschafterLesen: { shareholders: [] },
+        anlagenLesen: { assets: [] },
+      });
+      const ansicht = await werkbank();
+      const ziele = ['1800', '0420'].map((konto) => {
+        fireEvent.change(screen.getByLabelText(/^Gegenkonto/), { target: { value: konto } });
+        return screen.queryByRole('link', { name: /neuer Tab/ })?.getAttribute('href') ?? null;
+      });
+      ansicht.unmount();
+      return ziele;
+    };
+    const basis = `/staff/clients/${MANDANT}/fibu`;
+    h.rechte = ['buchen', 'verwalten'];
+    expect(await wege()).toEqual([
+      `${basis}/gesellschafter`,
+      `${basis}/anlagen/neu?betrieb=${BETRIEB}`,
+    ]);
+    h.rechte = ['buchen'];
+    expect((await wege())[0]).toBeNull();
+  });
+
   it('lädt die Listen nur bei Bedarf; ein Ausfall sperrt die Werkbank nicht', async () => {
     dienstAntwortet({ stapelLesen: offen(), buchungskatalogLesen: KATALOG });
     const ohne = await werkbank();

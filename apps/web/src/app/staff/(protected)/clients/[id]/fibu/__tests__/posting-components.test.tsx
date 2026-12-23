@@ -8,13 +8,15 @@
 // unsichtbar mitgehen.
 import { fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   leereKomponente,
   vorgangsbuchungBody,
   type Buchungsmodus,
   type Komponentenentwurf,
 } from '@taxtronik/fibu-contract/anzeige';
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
+
 import { PostingComponents } from '../buchungen/[batchId]/_workbench/posting-components';
 import type { Buchungskatalog, Zuordnungen } from '../buchungen/[batchId]/_workbench/typen';
 
@@ -81,6 +83,7 @@ const ZUORDNUNGEN: Zuordnungen = {
     { id: WEITERER, name: '02 Max Mustermann' },
   ],
   anlagen: [{ id: ANLAGEGUT, name: 'INV-1 Schreibtisch' }],
+  wege: { gesellschafter: null, anlagen: null },
 };
 
 function aufbauen(
@@ -235,7 +238,7 @@ describe('Komponenten einer Buchung: Felder der abhängigen Angaben', () => {
   });
 
   it('FP-A4-03: nicht geladene und leere Listen nennen den Grund, die Zuordnung bleibt', () => {
-    const stand = aufbauen({ gesellschafter: null, anlagen: [] });
+    const stand = aufbauen({ ...ZUORDNUNGEN, gesellschafter: null, anlagen: [] });
     const person = screen.getByLabelText(/^Gesellschafter bzw. Inhaber/) as HTMLSelectElement;
     expect(person.value).toBe(GESELLSCHAFTER);
     expect(person.selectedOptions[0]?.textContent).toBe('bisherige Zuordnung');

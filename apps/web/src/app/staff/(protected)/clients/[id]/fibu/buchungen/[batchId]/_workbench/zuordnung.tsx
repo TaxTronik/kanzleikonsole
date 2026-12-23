@@ -8,10 +8,14 @@
 // Anlagekonto ohne Anlagegut ab. Welches Konto was braucht, sagt
 // `noetigeZuordnung` aus @taxtronik/fibu-contract/anzeige (Merkmale im
 // Buchungskatalog); auf anderen Konten gibt es kein Feld. Die Listen lädt die
-// Seite; ob Person und Anlagegut am Buchungstag gelten, prüft fibu.
+// Seite; ob Person und Anlagegut am Buchungstag gelten, prüft fibu. Fehlt etwas,
+// führt das Feld zum Anlegen (C5).
 // =============================================================================
 
 import { noetigeZuordnung } from '@taxtronik/fibu-contract/anzeige';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useTransition } from 'react';
 import type { Buchungskatalog, Zuordnungen } from './typen';
 
 interface Zeile {
@@ -28,9 +32,30 @@ function mitZuordnung<Z extends Zeile>(zeile: Z, feld: 'shareholderId' | 'assetI
   return next;
 }
 
+/**
+ * Ist nur eine Person angelegt, etwa der Inhaber eines Einzelunternehmens, steht sie
+ * auf Privatkonten schon in der Zeile (C5). Eine getroffene Wahl bleibt.
+ */
+export function mitEinzigerPerson<Z extends Zeile>(
+  zeile: Z,
+  catalog: Buchungskatalog,
+  { gesellschafter }: Zuordnungen,
+): Z {
+  if (zeile.shareholderId || gesellschafter?.length !== 1) return zeile;
+  return noetigeZuordnung(catalog, zeile.accountCode) === 'GESELLSCHAFTER'
+    ? mitZuordnung(zeile, 'shareholderId', gesellschafter[0]!.id)
+    : zeile;
+}
+
 /** Anderes Konto: Die Zuordnung galt nur für das bisherige. */
-export function mitKonto<Z extends Zeile>(zeile: Z, accountCode: string): Z {
-  return mitZuordnung(mitZuordnung({ ...zeile, accountCode }, 'shareholderId', ''), 'assetId', '');
+export function mitKonto<Z extends Zeile>(
+  zeile: Z,
+  accountCode: string,
+  catalog: Buchungskatalog,
+  zuordnungen: Zuordnungen,
+): Z {
+  const ohne = mitZuordnung({ ...zeile, accountCode }, 'shareholderId', '');
+  return mitEinzigerPerson(mitZuordnung(ohne, 'assetId', ''), catalog, zuordnungen);
 }
 
 const FELDER = {
@@ -38,17 +63,66 @@ const FELDER = {
     feld: 'shareholderId',
     liste: 'gesellschafter',
     label: 'Gesellschafter bzw. Inhaber',
-    leer: 'Für diesen Mandanten ist noch kein Gesellschafter bzw. Inhaber angelegt.',
+    leer: 'Für diesen Mandanten ist noch kein Gesellschafter bzw. Inhaber erfasst.',
+    ohneRecht: 'Erfassen kann ihn, wer die Buchhaltung verwalten darf.',
+    anlegen: 'Gesellschafter bzw. Inhaber erfassen',
+    // Eine Person wird einmal erfasst; der Weg steht nur an der leeren Liste.
+    immer: false,
   },
   ANLAGEGUT: {
     feld: 'assetId',
     liste: 'anlagen',
     label: 'Anlagegut',
     leer: 'Für diesen Betrieb ist noch kein Anlagegut angelegt.',
+    ohneRecht: 'Anlegen kann es, wer buchen darf.',
+    anlegen: 'Anlagegut anlegen',
+    // Jeder Kauf braucht sein eigenes Anlagegut.
+    immer: true,
   },
 } as const;
 
-const NICHT_GELADEN = 'Die Liste konnte nicht geladen werden. Bitte laden Sie die Seite neu.';
+/**
+ * Was neben der Auswahl steht: warum sie leer ist, der Weg zum Anlegen und das
+ * Nachladen. Der Link öffnet einen neuen Tab, damit die Eingaben der Buchung stehen
+ * bleiben; „Liste neu laden“ holt das Angelegte, ohne sie zu verwerfen (FP-L1-N06).
+ */
+function ZuordnungHilfe({
+  id,
+  noetig,
+  zuordnungen,
+}: {
+  id: string;
+  noetig: keyof typeof FELDER;
+  zuordnungen: Zuordnungen;
+}) {
+  const router = useRouter();
+  const [laedt, startTransition] = useTransition();
+  const { liste, leer, ohneRecht, anlegen, immer } = FELDER[noetig];
+  const auswahl = zuordnungen[liste];
+  const weg = zuordnungen.wege[liste];
+  if (auswahl !== null && auswahl.length > 0 && !(immer && weg)) return null;
+  return (
+    <div id={id} className="mt-1 space-y-1 text-xs text-muted">
+      {auswahl === null ? <p>Die Liste konnte nicht geladen werden.</p> : null}
+      {auswahl?.length === 0 ? <p>{weg ? leer : `${leer} ${ohneRecht}`}</p> : null}
+      <p className="flex flex-wrap gap-x-3 gap-y-1">
+        {auswahl !== null && weg ? (
+          <Link className="underline" href={weg} target="_blank">
+            {anlegen} (neuer Tab)
+          </Link>
+        ) : null}
+        <button
+          type="button"
+          className="underline"
+          disabled={laedt}
+          onClick={() => startTransition(() => router.refresh())}
+        >
+          {laedt ? 'Liste wird geladen …' : 'Liste neu laden'}
+        </button>
+      </p>
+    </div>
+  );
+}
 
 export function ZuordnungFeld<Z extends Zeile>({
   id,
@@ -70,33 +144,37 @@ export function ZuordnungFeld<Z extends Zeile>({
 }) {
   const noetig = noetigeZuordnung(catalog, zeile.accountCode);
   if (noetig === null) return null;
-  const { feld, liste, label, leer } = FELDER[noetig];
+  const { feld, liste, label } = FELDER[noetig];
   const auswahl = zuordnungen[liste];
   const wert = zeile[feld] ?? '';
-  const hinweis = auswahl === null ? NICHT_GELADEN : auswahl.length === 0 ? leer : null;
   return (
-    <label className="label-sm" htmlFor={id}>
-      {label}
-      {zusatz}
-      <select
-        id={id}
-        className="input mt-1"
-        required
-        disabled={disabled}
-        value={wert}
-        onChange={(event) => onChange(mitZuordnung(zeile, feld, event.target.value))}
-      >
-        <option value="">bitte wählen</option>
-        {wert !== '' && !auswahl?.some((eintrag) => eintrag.id === wert) ? (
-          <option value={wert}>bisherige Zuordnung</option>
-        ) : null}
-        {auswahl?.map((eintrag) => (
-          <option key={eintrag.id} value={eintrag.id}>
-            {eintrag.name}
-          </option>
-        ))}
-      </select>
-      {hinweis ? <span className="mt-1 block text-xs text-muted">{hinweis}</span> : null}
-    </label>
+    <div className="min-w-0">
+      <label className="label-sm" htmlFor={id}>
+        {label}
+        {zusatz}
+        <select
+          id={id}
+          className="input mt-1"
+          required
+          disabled={disabled}
+          aria-describedby={disabled ? undefined : `${id}-hilfe`}
+          value={wert}
+          onChange={(event) => onChange(mitZuordnung(zeile, feld, event.target.value))}
+        >
+          <option value="">bitte wählen</option>
+          {wert !== '' && !auswahl?.some((eintrag) => eintrag.id === wert) ? (
+            <option value={wert}>bisherige Zuordnung</option>
+          ) : null}
+          {auswahl?.map((eintrag) => (
+            <option key={eintrag.id} value={eintrag.id}>
+              {eintrag.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      {disabled ? null : (
+        <ZuordnungHilfe id={`${id}-hilfe`} noetig={noetig} zuordnungen={zuordnungen} />
+      )}
+    </div>
   );
 }

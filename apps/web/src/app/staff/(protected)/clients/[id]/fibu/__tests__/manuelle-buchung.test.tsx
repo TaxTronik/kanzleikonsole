@@ -35,6 +35,7 @@ import {
   stapel,
   STAPEL,
   storno,
+  KEINE_ZUORDNUNGEN,
 } from './werkbank-daten';
 
 const MANDANT = '11111111-1111-4111-8111-111111111111';
@@ -71,7 +72,7 @@ function dialog(prefill: ManualPrefill = { header: {} }) {
       titel={{ [DOK_TITEL]: 'Rechnung Beispiel GmbH', [DOK_FREI]: 'Quittung Max Mustermann' }}
       defaultDate="2026-12-20"
       catalog={KATALOG}
-      zuordnungen={{ gesellschafter: [], anlagen: [] }}
+      zuordnungen={KEINE_ZUORDNUNGEN}
       prefill={prefill}
       onClose={h.schliessen}
     />,

@@ -1,6 +1,10 @@
 // Daten für Prüfungen der Buchungswerkbank: Stapel, Transaktionen, Belege und
 // Buchungen, wie `stapelLesen` sie liefert. Nur Platzhalternamen.
-import type { Buchungskatalog, StapelDetail } from '../buchungen/[batchId]/_workbench/typen';
+import type {
+  Buchungskatalog,
+  StapelDetail,
+  Zuordnungen,
+} from '../buchungen/[batchId]/_workbench/typen';
 
 export const STAPEL = '22222222-2222-4222-8222-222222222222';
 export const BETRIEB = '55555555-5555-4555-8555-555555555555';
@@ -11,6 +15,12 @@ export const DOK_OHNE = '66666666-6666-4666-8666-666666666662';
 export const DOK_FREI = '66666666-6666-4666-8666-666666666663';
 export const SHA = 'a'.repeat(64);
 export const PERSON = { id: '77777777-7777-4777-8777-777777777777', name: 'Anna Muster' };
+
+export const KEINE_ZUORDNUNGEN: Zuordnungen = {
+  gesellschafter: [],
+  anlagen: [],
+  wege: { gesellschafter: null, anlagen: null },
+};
 
 export const KATALOG: Buchungskatalog = {
   year: 2026,

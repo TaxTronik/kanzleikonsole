@@ -659,13 +659,18 @@ interface Formularangaben {
 /** Neues Anlagegut; nach dem Speichern steht ein leeres Formular für das nächste bereit. */
 export function AnlageAnlegenForm({
   betriebe,
+  betrieb,
   ...angaben
-}: Formularangaben & { betriebe: readonly Betriebswahl[] }) {
+}: Formularangaben & {
+  betriebe: readonly Betriebswahl[];
+  /** Vorgewählter Betrieb; leer: Die Person wählt. */
+  betrieb: string;
+}) {
   const [nummer, setNummer] = useState(0);
   const { clientId } = angaben;
   const vorhaben: Vorhaben = {
     vorgang: 'anlegen',
-    start: leereAnlage(betriebe.length === 1 ? betriebe[0]!.id : ''),
+    start: leereAnlage(betrieb),
     slot: 'fibu-anlage-neu',
     betriebe,
     knopf: 'Anlagegut anlegen',

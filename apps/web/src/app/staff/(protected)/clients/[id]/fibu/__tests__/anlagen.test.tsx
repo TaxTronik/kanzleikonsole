@@ -121,8 +121,13 @@ const verzeichnis = async (adresse: Record<string, string> = {}) =>
       searchParams: Promise.resolve(adresse),
     }),
   );
-const neu = async () =>
-  render(await FibuNewAssetPage({ params: Promise.resolve({ id: MANDANT }) }));
+const neu = async (adresse: Record<string, string> = {}) =>
+  render(
+    await FibuNewAssetPage({
+      params: Promise.resolve({ id: MANDANT }),
+      searchParams: Promise.resolve(adresse),
+    }),
+  );
 const einAnlagegut = async () =>
   render(await FibuAssetPage({ params: Promise.resolve({ id: MANDANT, anlageId: ANLAGE }) }));
 const aendern = async () =>
@@ -266,6 +271,13 @@ describe('Anlegen', () => {
     await neu();
     expect(feld('Betrieb').value).toBe('');
     expect(within(feld('Betrieb')).queryByText('Ruhend Muster')).toBeNull();
+    cleanup();
+    // Die Werkbank nennt den Betrieb ihres Stapels; ein ruhender zählt nicht.
+    await neu({ betrieb: 'b2' });
+    expect(feld('Betrieb').value).toBe('b2');
+    cleanup();
+    await neu({ betrieb: 'b3' });
+    expect(feld('Betrieb').value).toBe('');
   });
 
   it('sendet die Angaben, führt zum AfA-Plan und stellt ein leeres Formular bereit', async () => {

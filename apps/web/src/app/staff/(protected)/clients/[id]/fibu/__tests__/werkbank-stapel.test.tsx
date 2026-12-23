@@ -51,6 +51,7 @@ import {
   stapel,
   STAPEL,
   storno,
+  KEINE_ZUORDNUNGEN,
 } from './werkbank-daten';
 
 const MANDANT = '11111111-1111-4111-8111-111111111111';
@@ -67,7 +68,7 @@ function ansicht(detail: StapelDetail, rechte = RECHTE) {
         detail={detail}
         catalog={KATALOG}
         titel={{}}
-        zuordnungen={{ gesellschafter: [], anlagen: [] }}
+        zuordnungen={KEINE_ZUORDNUNGEN}
         rechte={rechte}
         statusBadge={null}
         today="2026-12-20"

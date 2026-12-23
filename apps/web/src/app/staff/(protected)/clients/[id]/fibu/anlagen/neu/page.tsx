@@ -4,8 +4,9 @@
 // (ungeprüfte Entwürfe)
 //
 // Die Werkbank verweist hierher, wenn für eine Zeile auf einem Anlagekonto das
-// Anlagegut fehlt. Vorbelegt ist nur, was feststeht: der einzige aktive Betrieb und
-// die betriebliche Nutzung von 100 Prozent, die auch der Vertrag annimmt.
+// Anlagegut fehlt, und nennt den Betrieb des Stapels. Vorbelegt ist nur, was
+// feststeht: dieser oder der einzige aktive Betrieb und die betriebliche Nutzung von
+// 100 Prozent, die auch der Vertrag annimmt.
 // =============================================================================
 
 import { ENDPUNKTE } from '@taxtronik/fibu-contract';
@@ -22,12 +23,24 @@ import {
   fibuHref,
   fibuRechte,
 } from '../../_components/fibu-frame';
-import { AnlageAnlegenForm } from '../anlage-form';
+import { AnlageAnlegenForm, type Betriebswahl } from '../anlage-form';
 import { belegvorratLesen } from '../belegvorrat';
 
 const TITEL = 'Anlagegut anlegen';
 
-export default async function FibuNewAssetPage({ params }: { params: Promise<{ id: string }> }) {
+/** Der Betrieb aus der Werkbank, sonst der einzige; bei mehreren wählt die Person. */
+function vorgewaehlt(betriebe: readonly Betriebswahl[], gewuenscht: unknown): string {
+  const treffer = betriebe.find((betrieb) => betrieb.id === gewuenscht);
+  return (treffer ?? (betriebe.length === 1 ? betriebe[0] : undefined))?.id ?? '';
+}
+
+export default async function FibuNewAssetPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const { id } = await params;
   const seite = await fibuMandantSeite(id);
   if (!seite.ok) {
@@ -73,13 +86,15 @@ export default async function FibuNewAssetPage({ params }: { params: Promise<{ i
     );
   }
   if (uebersicht.daten.ledger === null) return rahmen(<FibuNotSetUp clientId={id} />);
+  const betriebe = uebersicht.daten.units
+    .filter((betrieb) => betrieb.active)
+    .map((betrieb) => ({ id: betrieb.id, name: betrieb.name }));
   return rahmen(
     <>
       <AnlageAnlegenForm
         clientId={id}
-        betriebe={uebersicht.daten.units
-          .filter((betrieb) => betrieb.active)
-          .map((betrieb) => ({ id: betrieb.id, name: betrieb.name }))}
+        betriebe={betriebe}
+        betrieb={vorgewaehlt(betriebe, (await searchParams)['betrieb'])}
         belege={belege}
         heute={berlinerKalendertag()}
         leitung={rechte.lead}

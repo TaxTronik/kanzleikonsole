@@ -141,7 +141,7 @@ function LineRow({
           className="input font-mono"
           list={ACCOUNT_LIST_ID}
           value={line.accountCode}
-          onChange={(event) => onChange(mitKonto(line, event.target.value))}
+          onChange={(event) => onChange(mitKonto(line, event.target.value, catalog, zuordnungen))}
         />
         <ZuordnungFeld
           id={`fibu-ml${index}-assignment`}

@@ -46,6 +46,8 @@ export interface Zuordnungswahl {
 export interface Zuordnungen {
   readonly gesellschafter: readonly Zuordnungswahl[] | null;
   readonly anlagen: readonly Zuordnungswahl[] | null;
+  /** Seiten zum Anlegen; `null`: Dieser Person fehlt das Recht dazu. */
+  readonly wege: { readonly gesellschafter: string | null; readonly anlagen: string | null };
 }
 
 /** Dokument-ID (klein geschrieben) → Titel aus der Konsole; fehlt: nicht verfügbar. */

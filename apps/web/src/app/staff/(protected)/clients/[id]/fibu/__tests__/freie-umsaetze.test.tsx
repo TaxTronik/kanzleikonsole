@@ -62,7 +62,7 @@ vi.mock('../_aktionen/einrichtung', () => ({ betriebAnlegenAction: vi.fn() }));
 import FibuBatchesPage from '../buchungen/page';
 import FibuOverviewPage from '../page';
 import { Workbench } from '../buchungen/[batchId]/_workbench/workbench';
-import { BETRIEB, KATALOG, STAPEL, stapel } from './werkbank-daten';
+import { BETRIEB, KATALOG, KEINE_ZUORDNUNGEN, STAPEL, stapel } from './werkbank-daten';
 
 const MANDANT = '11111111-1111-4111-8111-111111111111';
 const ZWEITER_BETRIEB = '55555555-5555-4555-8555-555555555556';
@@ -153,7 +153,7 @@ function werkbank(detail: StapelDetail, book = true) {
       detail={detail}
       catalog={KATALOG}
       titel={{}}
-      zuordnungen={{ gesellschafter: [], anlagen: [] }}
+      zuordnungen={KEINE_ZUORDNUNGEN}
       rechte={{ book, post: true, admin: false, lead: true, any: true }}
       statusBadge={null}
       today="2027-01-01"

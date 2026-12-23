@@ -36,6 +36,7 @@ import {
   fibuHref,
   fibuRechte,
 } from '../../_components/fibu-frame';
+import type { FibuRechte } from '../../_components/pfade';
 import { belegtitelLesen } from './belegtitel';
 import { Workbench } from './_workbench/workbench';
 import type { Buchungskatalog, StapelDetail, Zuordnungen } from './_workbench/typen';
@@ -60,15 +61,16 @@ function belegReferenzen(detail: StapelDetail) {
  * Gesellschafter und Anlagegüter für Zeilen auf Privat- und Anlagekonten
  * (FP-A4-03): nur, wenn im Stapel gebucht wird und der Kontenrahmen solche Konten
  * hat, oder wenn eine Buchung schon eine Zuordnung zeigt. Scheitert eine Liste,
- * bleibt die Werkbank nutzbar; das Feld nennt den Grund.
+ * bleibt die Werkbank nutzbar; das Feld nennt den Grund. `wege` führt zum Anlegen
+ * dessen, was noch fehlt (C5).
  */
 async function zuordnungenLesen(
   seite: FibuMandantSeite,
   detail: StapelDetail,
   katalog: Buchungskatalog,
-  buchbar: boolean,
+  rechte: FibuRechte,
 ): Promise<Zuordnungen> {
-  const offen = buchbar && detail.batch.status !== 'POSTED';
+  const offen = rechte.book && detail.batch.status !== 'POSTED';
   const komponenten = detail.entries.flatMap((buchung) => buchung.components);
   const noetig = (merkmal: string, feld: 'shareholderId' | 'assetId') =>
     (offen && katalog.accounts.some((konto) => konto.tags.includes(merkmal))) ||
@@ -95,6 +97,12 @@ async function zuordnungenLesen(
           )
           .map((anlage) => ({ id: anlage.id, name: `${anlage.inventoryNumber} ${anlage.name}` }))
       : null,
+    wege: {
+      gesellschafter: rechte.admin ? fibuHref(seite.mandantId, 'gesellschafter') : null,
+      anlagen: rechte.book
+        ? `${fibuHref(seite.mandantId, 'anlagen/neu')}?betrieb=${encodeURIComponent(detail.batch.businessUnitId)}`
+        : null,
+    },
   };
 }
 
@@ -154,7 +162,7 @@ export default async function FibuBatchPage({
     );
   }
 
-  const zuordnungen = await zuordnungenLesen(seite, detail, katalog.daten, rechte.book);
+  const zuordnungen = await zuordnungenLesen(seite, detail, katalog.daten, rechte);
 
   return (
     <FibuFrame

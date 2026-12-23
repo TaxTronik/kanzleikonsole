@@ -30,7 +30,7 @@ import {
   type Komponentenentwurf,
 } from '@taxtronik/fibu-contract/anzeige';
 import type { Buchungskatalog, Zuordnungen } from './typen';
-import { mitKonto, ZuordnungFeld } from './zuordnung';
+import { mitEinzigerPerson, mitKonto, ZuordnungFeld } from './zuordnung';
 
 export const ACCOUNT_LIST_ID = 'fibu-account-codes';
 
@@ -133,7 +133,8 @@ function TaxSelectors({ index, component, catalog, disabled, onChange }: RowProp
   );
 }
 
-function PurposeSelector({ index, component, catalog, disabled, onChange }: RowProps) {
+function PurposeSelector(props: RowProps) {
+  const { index, component, catalog, zuordnungen, disabled, onChange } = props;
   return (
     <label className="label-sm" htmlFor={`fibu-c${index}-purpose`}>
       Buchungszweck
@@ -144,9 +145,13 @@ function PurposeSelector({ index, component, catalog, disabled, onChange }: RowP
         disabled={disabled}
         onChange={(event) =>
           onChange(
-            zweckAnwenden(
-              component,
-              catalog.purposes.find((purpose) => purpose.code === event.target.value),
+            mitEinzigerPerson(
+              zweckAnwenden(
+                component,
+                catalog.purposes.find((purpose) => purpose.code === event.target.value),
+              ),
+              catalog,
+              zuordnungen,
             ),
           )
         }
@@ -179,7 +184,9 @@ function ComponentRow(props: RowProps) {
           value={component.accountCode}
           disabled={disabled}
           required
-          onChange={(event) => onChange(mitKonto(component, event.target.value))}
+          onChange={(event) =>
+            onChange(mitKonto(component, event.target.value, catalog, zuordnungen))
+          }
         />
         <span className="mt-1 block text-xs text-muted">{name ?? 'Konto unbekannt'}</span>
       </label>

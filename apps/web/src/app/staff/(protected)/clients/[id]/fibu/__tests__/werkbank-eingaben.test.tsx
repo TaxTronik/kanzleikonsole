@@ -45,6 +45,7 @@ import {
   komponente,
   POSTEN,
   stapel,
+  KEINE_ZUORDNUNGEN,
 } from './werkbank-daten';
 
 const ZWEITER = '44444444-4444-4444-8444-444444444445';
@@ -68,7 +69,7 @@ function ansicht(detail: StapelDetail) {
       detail={detail}
       catalog={KATALOG}
       titel={{}}
-      zuordnungen={{ gesellschafter: [], anlagen: [] }}
+      zuordnungen={KEINE_ZUORDNUNGEN}
       rechte={{ book: true, post: true, admin: false, lead: true, any: true }}
       statusBadge={null}
       today="2026-12-20"

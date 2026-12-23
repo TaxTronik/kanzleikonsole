@@ -70,6 +70,7 @@ const SCHRITTE = [
         <AnlageAnlegenForm
           {...formular(leitung)}
           betriebe={[{ id: BETRIEB, name: 'Praxis Muster' }]}
+          betrieb={BETRIEB}
         />,
       );
       setze('Inventarnummer', 'INV-1');
