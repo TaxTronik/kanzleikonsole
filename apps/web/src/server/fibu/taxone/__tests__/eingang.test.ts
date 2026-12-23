@@ -7,7 +7,8 @@
 // Die Ablage bindet den Beleg in derselben Transaktion (FP-A9-10,
 // FIBU-NACHWEIS-001): Ohne Auftrag reicht der Worker ihn später nach.
 // Grenzen vor jedem Scan; Schadsoftware und Ausfälle ohne Auftrag; ehrliche
-// Antwort ohne vorgetäuschte Eingangs-IDs.
+// Antwort ohne vorgetäuschte Eingangs-IDs. FP-A7-17: Ein erkannter Kontoauszug, den der
+// Kern nicht liest, kommt gar nicht erst in den Speicher und nennt den Grund des Kerns.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const m = vi.hoisted(() => ({
@@ -44,6 +45,7 @@ vi.mock('@/server/fibu/belege', () => ({
   },
 }));
 
+import { bankRefusalText, MAX_STATEMENT_BYTES, MAX_STATEMENT_LINES } from '@taxone/core';
 import { UploadRejectedError } from '@taxtronik/storage/errors';
 import {
   EINGANG_GRUENDE,
@@ -191,6 +193,33 @@ describe('taxoneEingangAnnehmen', () => {
     expect(zuViele.abgewiesen).toEqual([
       { fileName: 'b20.pdf, b21.pdf', reason: EINGANG_GRUENDE.zuViele, count: 2 },
     ]);
+  });
+
+  it('FP-A7-17: Kontoauszug zu lang, zu groß, kaputt oder unbekannt aufgebaut: Grund genannt, nichts gespeichert', async () => {
+    const kopf = 'Buchungstag;Verwendungszweck;Auftraggeber;Betrag;Währung\n';
+    const zeile = '01.12.2026;Miete Dezember;Beispiel GmbH;-1,00;EUR\n';
+    const lang = new File([kopf, zeile.repeat(MAX_STATEMENT_LINES + 1)], 'lang.csv');
+    const gross = new File(
+      [kopf, zeile.repeat(Math.ceil(MAX_STATEMENT_BYTES / zeile.length))],
+      'gross.csv',
+    );
+    const camt = '<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.08"><BkToCstmrStmt>';
+    const kaputt = new File([`<?xml version="1.0" encoding="UTF-8"?>${camt}<Stmt>`], 'kaputt.xml');
+    const fremd = new File(
+      ['Kontoumsätze;;;\nDatum;Text;Soll;Haben\n01.12.2026;Miete;800,00;\n'],
+      'fremd.csv',
+    );
+    const ergebnis = await taxoneEingangAnnehmen(K, [lang, gross, kaputt, fremd]);
+    expect(ergebnis.abgewiesen).toEqual([
+      { fileName: 'lang.csv', reason: bankRefusalText('lines') },
+      { fileName: 'gross.csv', reason: bankRefusalText('bytes') },
+      { fileName: 'kaputt.xml', reason: bankRefusalText('unreadable') },
+      { fileName: 'fremd.csv', reason: bankRefusalText('format') },
+    ]);
+    expect(m.runJournaledUpload).not.toHaveBeenCalled();
+    // Ein lesbarer Kontoauszug geht seinen Weg.
+    const gut = await taxoneEingangAnnehmen(K, [new File([kopf, zeile], 'gut.csv')]);
+    expect(gut.angenommen).toEqual(['gut.csv']);
   });
 
   it('Schadsoftware und Scan-Ausfall: nichts beauftragt, Grund genannt', async () => {

@@ -413,7 +413,8 @@ des fibu-Vertrags außerhalb der bekannten Stellen des Workers, auch den Einstie
   wird als Fehler protokolliert (weiter mit „Belege nachreichen“). Bestimmt fibu den Zweck am Inhalt anders, behält die Bindung den
   Zweck der Übergabe.
 - **taxone-Eingang.** `server/fibu/taxone/eingang.ts` weist leere, zu große, zu viele und nicht
-  lesbare Dateien vor jedem Scan ab (Grenzen des vendorten taxone-Kerns), legt jede übrige Datei
+  lesbare Dateien vor jedem Scan ab (Grenzen des vendorten taxone-Kerns; zu einem erkannten
+  Kontoauszug, den der Kern nicht übernimmt, mit dessen Grund, FP-A7-17), legt jede übrige Datei
   über den Upload-Weg der Konsole als Dokument des Mandanten ab (Stufe GOBD, Klassifikation
   `GOBD_INVOICE`, im Portal sichtbar; wie im Quellstand `76ca3380`), bindet sie in derselben
   Transaktion an fibu und beauftragt danach die Übergabe (Zweck `TAXONE_EINGANG`). Die Route
@@ -510,7 +511,8 @@ zur Annahme derselben Version, `uebergabe-db.test.ts` ihre Texte für die Kanzle
 Mandantenkontakt, die Auswahl für die Mandantin, `arbeitsliste.test.tsx` den Weg zu den Bankkonten
 und `seiten.test.tsx` die Hinweise auf beiden Portalseiten. Zu FP-A7-17 prüfen dieselben Tests
 Abweisung und Hinweis von der Antwort des Dienstes bis zu beiden Anzeigen und dem Vermerk
-„erledigt“, `fibu-document-reference.test.ts` die Regeln der Datenbank dazu.
+„erledigt“, `fibu-document-reference.test.ts` die Regeln der Datenbank dazu und `eingang.test.ts` die
+Abweisung mit Grund vor der Ablage.
 
 Seit F6: `fibu-belege-db.test.ts` prüft den Job gegen PostgreSQL und einen nachgebildeten Dienst
 (Übergabe als Systemakteur mit vorheriger Bindung, Idempotenz und gleichzeitige Aufträge, Ausfall

@@ -10,9 +10,13 @@ import 'server-only';
 //      Kerns je Datei (`MAX_INBOUND_FILE_BYTES`, 15 MB), mehr Dateien als der
 //      Kern auf einmal annimmt (`MAX_INBOUND_FILES`), Format, das der Kern
 //      weder als Beleg (`sniffInboundFile`) noch als Kontoauszug
-//      (`readBankStatement`) liest. Die Funktionen sind die des vendorten
-//      Kerns, keine eigene Regel; sie verhindern nur, dass eine Datei, die
-//      fibu sicher ablehnt, acht Jahre gesperrt im GoBD-Speicher liegt.
+//      (`inspectBankStatement`) liest. Einen erkannten Kontoauszug, den der Kern
+//      nicht übernimmt (zu viele Buchungen, zu groß, unlesbar, unbekannter
+//      Aufbau), nennt er mit seinem Grund (`bankRefusalText`, FP-A7-17). Die
+//      Funktionen sind die des vendorten Kerns, keine eigene Regel; sie
+//      verhindern nur, dass eine Datei, die fibu sicher ablehnt, acht Jahre
+//      gesperrt im GoBD-Speicher liegt. Mehrere Konten in einer Datei erkennt
+//      erst fibu; das steht danach am Beleg (./auszugsergebnis.ts).
 //   2. Ablage über die Upload-Pipeline der Konsole (`runJournaledUpload`:
 //      Journal, Virenscan, SHA-256, Object Lock) als Dokument des Mandanten:
 //      Stufe GOBD, Klassifikation GOBD_INVOICE (Buchungsbeleg, acht Jahre;
@@ -35,7 +39,7 @@ import 'server-only';
 // `portal.taxone`); die fachliche Prüfkette führt fibu.
 // =============================================================================
 
-import { readBankStatement } from '@taxone/core';
+import { bankRefusalText, inspectBankStatement } from '@taxone/core';
 import {
   inboundSkippedText,
   MAX_INBOUND_FILE_BYTES,
@@ -130,10 +134,9 @@ function grundAus(fehler: unknown): string {
 function vorpruefung(bytes: Uint8Array): string | null {
   if (bytes.byteLength === 0) return EINGANG_GRUENDE.leer;
   if (bytes.byteLength > MAX_INBOUND_FILE_BYTES) return EINGANG_GRUENDE.zuGross;
-  if (sniffInboundFile(bytes) === null && readBankStatement(bytes) === null) {
-    return EINGANG_GRUENDE.format;
-  }
-  return null;
+  const auszug = inspectBankStatement(bytes);
+  if (auszug === null) return sniffInboundFile(bytes) === null ? EINGANG_GRUENDE.format : null;
+  return 'refused' in auszug ? bankRefusalText(auszug.refused) : null;
 }
 
 /** Mandant während der Ablage nicht mehr im Tenant (Vor- oder Nachprüfung). */
