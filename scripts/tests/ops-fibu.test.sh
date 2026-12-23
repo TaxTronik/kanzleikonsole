@@ -1208,6 +1208,20 @@ EOF
   pass "a write error never replaces .env, store, seal ring or rotation state of fibu"
 }
 
+# Nachpruefung FP-L1-N02: Wie bei set_env verlor eine als ANSI gespeicherte .env
+# nach `\<Umlaut>\` alle folgenden Zeilen, wenn der Umzug eine Zeile entfernte.
+test_moving_a_secret_keeps_every_line_of_a_latin1_env() {
+  local env_file="$TMP_DIR/latin1.env" loc
+  export SECRETS_DIR="$TMP_DIR/latin1.geheim"
+  for loc in C C.UTF-8; do
+    printf 'ERSTE=1\nFIBU_SERVICE_TOKEN=altstand\nPFAD=C:\\\334\\Ablage\nLETZTE=ja\n' >"$env_file"
+    ( export LC_ALL="$loc"; fibu_isolated "$env_file" eval 'fibu_env_zeile_entfernen FIBU_SERVICE_TOKEN' )
+    cmp -s "$env_file" <(printf 'ERSTE=1\nPFAD=C:\\\334\\Ablage\nLETZTE=ja\n') || \
+      { od -c "$env_file" >&2; test_fail "$loc: moving a secret damages a Latin-1 .env"; }
+  done
+  pass "moving a secret out of .env keeps every line of a Latin-1 .env"
+}
+
 doctor_rows() {
   local env_file="$1" out="$2"
   shift 2
@@ -3516,6 +3530,7 @@ run_test test_token_rotation_overlaps_and_retires_the_old_token
 run_test test_key_rotation_waits_five_minutes_and_resumes
 run_test test_disable_keeps_volume_ring_and_passwords_and_restarts_writers_first
 run_test test_write_errors_never_replace_fibu_files
+run_test test_moving_a_secret_keeps_every_line_of_a_latin1_env
 run_test test_doctor_checks_modes_material_and_never_prints_values
 run_test test_doctor_live_checks_networks_and_seal_keys
 run_test test_doctor_live_reports_missing_or_empty_database

@@ -638,13 +638,15 @@ fibu_ist_geheimnis() { fibu_geheimnis_datei "${1:-}" >/dev/null; }
 fibu_geheimnis_pfad() { printf '%s/%s' "$FIBU_SECRETS_DIR" "$(fibu_geheimnis_datei "$1")"; }
 
 # Entfernt die Zeile KEY= aus der .env (datei_ersetzen). Werte laufen nur durch
-# awk (Datei als Eingabe), nie durch eine Kommandozeile.
+# awk (Datei als Eingabe), nie durch eine Kommandozeile. LC_ALL=C in einer
+# Subshell: siehe set_env.
 fibu_env_zeile_entfernen() {
   local key="$1" inhalt
   [[ -f "$ENVFILE" ]] && grep -q -- "^${key}=" "$ENVFILE" || return 0
   # Der Punkt bewahrt abschliessende Zeilenumbrueche vor der Befehlsersetzung.
-  if ! inhalt="$(awk -v k="${key}=" 'index($0, k) != 1' "$ENVFILE" && printf '.')" || \
-     ! datei_ersetzen "$ENVFILE" "${inhalt%.}"; then
+  if ! ( LC_ALL=C
+         inhalt="$(awk -v k="${key}=" 'index($0, k) != 1' "$ENVFILE" && printf '.')" && \
+         datei_ersetzen "$ENVFILE" "${inhalt%.}" ); then
     die "$key konnte nicht aus $ENVFILE entfernt werden; die Datei ist unveraendert."
   fi
 }

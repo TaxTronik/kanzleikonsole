@@ -5836,13 +5836,22 @@ test_set_env_never_loses_values_to_a_write_error() {
 # Eine als ANSI (Latin-1) gespeicherte .env: Endet eine Zeile auf einen Umlaut,
 # verschluckte read in einer UTF-8-Locale den Umbruch. set_env verwarf so die
 # letzte Zeile und haengte den Schluessel nach einer solchen Zeile doppelt an.
-test_set_env_keeps_lines_ending_in_a_latin1_umlaut() {
-  local env_file="$TMP_DIR/latin1.env" loc
-  for loc in C C.UTF-8; do
-    printf 'ERSTE=1\nABSENDER=B\374\nNACH=alt\nLETZTE=Stra\337e S\374\n' >"$env_file"
-    ( export LC_ALL="$loc"; ENVFILE="$env_file"; set_env NACH neu; set_env ERSTE 2 )
-    cmp -s "$env_file" <(printf 'ERSTE=2\nABSENDER=B\374\nNACH=neu\nLETZTE=Stra\337e S\374\n') || \
-      { od -c "$env_file" >&2; test_fail "$loc: set_env loses or repeats lines of a Latin-1 .env"; }
+# Steht der einzige Umlaut in `\<Umlaut>\` (Windows-Pfad), schrieb bash 5.2
+# Speicherreste statt aller folgenden Zeilen (FIBU-DIENST-001, FP-L1-N02).
+test_set_env_keeps_every_line_of_a_latin1_env() {
+  local env_file="$TMP_DIR/latin1.env" out="$TMP_DIR/latin1.out" loc rest
+  for loc in C C.UTF-8 zz_ZZ.UTF-8; do
+    for rest in 'ABSENDER=B\374\nNACH=%s\nLETZTE=Stra\337e S\374\n' 'PFAD=C:\\\334\\Ablage\nNACH=%s\nLETZTE=ja\n'; do
+      # shellcheck disable=SC2059 # Formatstring mit Oktalwerten
+      printf "ERSTE=1\n$rest" alt >"$env_file"
+      # Fehlt die Locale auf dem Host (LC_ALL per SSH uebernommen), warnte bash je
+      # Zeile der .env; Rueckfragen und Fehler gingen darin unter.
+      ( export LC_ALL="$loc"; ENVFILE="$env_file"; { set_env NACH neu; set_env ERSTE 2; } >"$out" 2>&1 ) 2>/dev/null
+      # shellcheck disable=SC2059 # wie oben
+      cmp -s "$env_file" <(printf "ERSTE=2\n$rest" neu) || \
+        { od -c "$env_file" >&2; test_fail "$loc: set_env loses or repeats lines of a Latin-1 .env"; }
+      [[ ! -s "$out" ]] || { head -n 5 "$out" >&2; test_fail "$loc: set_env prints $(grep -c '' "$out") lines"; }
+    done
   done
   pass "set_env keeps every line of a Latin-1 .env"
 }
@@ -6104,7 +6113,7 @@ run_test test_min_previous_without_state_fails_for_existing_installation
 run_test test_secret_files_are_mode_0600
 run_test test_set_env_keeps_values_out_of_process_arguments
 run_test test_set_env_never_loses_values_to_a_write_error
-run_test test_set_env_keeps_lines_ending_in_a_latin1_umlaut
+run_test test_set_env_keeps_every_line_of_a_latin1_env
 run_test test_new_env_is_complete_or_absent
 run_test test_state_files_survive_write_errors
 run_test test_ensure_secret_reports_known_dev_defaults

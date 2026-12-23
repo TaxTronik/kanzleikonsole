@@ -123,31 +123,36 @@ env_aus_vorlage() {
 # lokalen Benutzer in der Prozessliste lesbar (TCMS Stufe 2: Tokens und
 # private Schluessel werden ueber set_env geschrieben). Jetzt bleibt er in der
 # Shell; cat sieht nur den Pfad, geschrieben wird mit datei_ersetzen.
+# LC_ALL=C, weil die .env als ANSI gespeichert sein kann: In einer UTF-8-Locale
+# verschluckt read den Umbruch nach einem Umlaut, und `${content%.}` ergibt in
+# bash 5.2 nach `\<Umlaut>\` Speicherreste statt der uebrigen Zeilen. In einer
+# Subshell: Beim Zuruecksetzen warnt bash, wenn die Locale auf dem Host fehlt.
 set_env() {
   local key="$1" value="$2" content line neu="" found=0 rc=0
   [[ "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || die "Ungueltiger .env-Schluessel: $key"
   [[ "$value" != *$'\n'* && "$value" != *$'\r'* ]] || \
     die "$key: Wert darf keinen Zeilenumbruch enthalten; .env bleibt unveraendert."
-  # Ein Lesefehler ist nicht "Schluessel fehlt": Anhaengen ergaebe ein Duplikat,
-  # dessen neuer Wert beim Laden gewinnt, waehrend get_env den alten liest.
-  # Der Punkt bewahrt abschliessende Zeilenumbrueche vor der Befehlsersetzung.
-  content="$(cat -- "$ENVFILE" && printf '.')" || rc=$?
-  (( rc == 0 )) || die "$ENVFILE konnte nicht gelesen werden (cat-Exit $rc); $key wird nicht geschrieben."
-  content="${content%.}"
-  if [[ -n "$content" ]]; then
-    # Bash legt den Text dafuer notfalls in TMPDIR ab; auch das kann scheitern.
-    # LC_ALL=C: Endet eine Latin-1-Zeile auf einen Umlaut, verschluckt read in
-    # einer UTF-8-Locale sonst den Umbruch.
-    while IFS= LC_ALL=C read -r line; do
-      if [[ "$line" == "${key}="* ]]; then
-        line="${key}=${value}"
-        found=1
-      fi
-      neu+="$line"$'\n'
-    done <<<"${content%$'\n'}" || die "$ENVFILE konnte nicht verarbeitet werden; $key bleibt unveraendert."
-  fi
-  (( found == 1 )) || neu+="${key}=${value}"$'\n'
-  datei_ersetzen "$ENVFILE" "$neu" || die "$ENVFILE konnte nicht geschrieben werden; $key bleibt unveraendert."
+  (
+    LC_ALL=C
+    # Ein Lesefehler ist nicht "Schluessel fehlt": Anhaengen ergaebe ein Duplikat,
+    # dessen neuer Wert beim Laden gewinnt, waehrend get_env den alten liest.
+    # Der Punkt bewahrt abschliessende Zeilenumbrueche vor der Befehlsersetzung.
+    content="$(cat -- "$ENVFILE" && printf '.')" || rc=$?
+    (( rc == 0 )) || die "$ENVFILE konnte nicht gelesen werden (cat-Exit $rc); $key wird nicht geschrieben."
+    content="${content%.}"
+    if [[ -n "$content" ]]; then
+      # Bash legt den Text dafuer notfalls in TMPDIR ab; auch das kann scheitern.
+      while IFS= read -r line; do
+        if [[ "$line" == "${key}="* ]]; then
+          line="${key}=${value}"
+          found=1
+        fi
+        neu+="$line"$'\n'
+      done <<<"${content%$'\n'}" || die "$ENVFILE konnte nicht verarbeitet werden; $key bleibt unveraendert."
+    fi
+    (( found == 1 )) || neu+="${key}=${value}"$'\n'
+    datei_ersetzen "$ENVFILE" "$neu" || die "$ENVFILE konnte nicht geschrieben werden; $key bleibt unveraendert."
+  ) || exit 1
 }
 
 # Fuellt nur leere Secrets. Bekannte Dev-/CI-Defaults (dieselbe Liste wie das
