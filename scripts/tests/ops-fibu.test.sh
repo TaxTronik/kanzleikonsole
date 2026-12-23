@@ -2680,8 +2680,8 @@ test_repeated_signal_ends_the_restore_like_any_other_abort() {
 # FP-L1-N02, FIBU-DIENST-001: Bricht ein Signal `compose up` beim Neuerzeugen ab,
 # bleibt der neue Container als <12 Hex>_<Name> zurueck. Das naechste `up` nahm ihn
 # statt des laufenden, startete ihn aber nicht und endete trotzdem mit rc 0; nach
-# `start` und `restart` liefen beide, auch zwei fibu-db (Compose 5.7.1). Jeder Aufruf der CLI,
-# der startet, raeumt ihn vorher auf; auf einen noch laufenden wartet er.
+# `start` und `restart` liefen beide, auch zwei fibu-db (Compose 5.7.1). Jeder
+# startende Aufruf der CLI raeumt ihn vorher auf; auf einen laufenden wartet er.
 test_leftover_of_an_interrupted_recreate_never_replaces_a_service() {
   local env_file="$TMP_DIR/rest.env" out="$TMP_DIR/rest.out" m="$TMP_DIR/rest-lauf" h=0123456789ab stub fall dienst vorher erster zweiter
   local fremd="$h"_taxtronik-app$'\n'0123456789_taxtronik-fibu-api$'\n'"$h"_taxtronik-fibu-api-alt
@@ -2698,7 +2698,8 @@ test_leftover_of_an_interrupted_recreate_never_replaces_a_service() {
         ps) cat -- "$LISTE" ;;
         rename) ! grep -qxF -- "$3" "$LISTE" || return 1; sed -i "s/^$2\$/$3/" "$LISTE" ;;
         rm) sed -i "/^${!#}\$/d" "$LISTE" ;;
-        compose) cp -- "$LISTE" "$MARKE.gesehen"; [[ -z "${HALT:-}" ]] || halt ;;
+        # Mit HALT ersetzt es den Container erst, wenn der Test weiterschaltet.
+        compose) cp -- "$LISTE" "$MARKE.gesehen"; [[ -z "${HALT:-}" ]] || { halt; echo taxtronik-fibu-worker >"$LISTE"; } ;;
       esac
     }
     load_env; eval "$1"'
@@ -2724,8 +2725,7 @@ test_leftover_of_an_interrupted_recreate_never_replaces_a_service() {
   # Im ersten Terminal erzeugt compose gerade fibu-worker neu: Der Aufruf im zweiten
   # laesst ihm den Zwischencontainer und wartet; endet der erste nicht, scheitert er.
   : >"$LISTE"
-  # shellcheck disable=SC2016 # Expansion erst in fibu_run
-  HALT=1 fibu_run "$env_file" "$stub"'; printf "%s\n" taxtronik-fibu-worker >"$LISTE"' 'compose --profile fibu up -d --force-recreate fibu-worker' >"$m.1" 2>&1 &
+  HALT=1 fibu_run "$env_file" "$stub" 'compose --profile fibu up -d --force-recreate fibu-worker' >"$m.1" 2>&1 &
   erster=$!
   until [[ -e "$m.da" ]]; do kill -0 "$erster" 2>/dev/null || { cat "$m.1" >&2; test_fail "Testaufbau: erster Lauf endete vor der Haltestelle"; }; sleep 0.05; done
   printf '%s\n' taxtronik-fibu-worker "${h}_taxtronik-fibu-worker" | tee "$m.vorher" >"$LISTE"
