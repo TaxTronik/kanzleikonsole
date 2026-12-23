@@ -12,6 +12,7 @@
 import Link from 'next/link';
 import { voranmeldungszeitraum } from '@taxtronik/fibu-contract/anzeige';
 import { fmtNumber } from '@/lib/fmt';
+import { bankkontenHref } from '@/server/fibu/taxone/pfade';
 import type { StapelDetail } from '../buchungen/[batchId]/_workbench/typen';
 import { fibuHref } from './pfade';
 
@@ -46,9 +47,9 @@ function Einschraenkungen({ clientId, daten }: { clientId: string; daten: FreieU
     <ul className="list-disc space-y-1 pl-5">
       {withoutMoneyAccount > 0 ? (
         <li>
-          {withoutMoneyAccount} davon {withoutMoneyAccount === 1 ? 'hat' : 'haben'} noch kein
-          Geldkonto und {withoutMoneyAccount === 1 ? 'lässt' : 'lassen'} sich erst danach buchen:{' '}
-          <Link className="underline" href={fibuHref(clientId, 'einstellungen')}>
+          {withoutMoneyAccount} davon {withoutMoneyAccount === 1 ? 'lässt' : 'lassen'} sich erst
+          buchen, wenn das Bankkonto einem Geldkonto zugeordnet ist:{' '}
+          <Link className="underline" href={bankkontenHref(clientId)}>
             Bankkonto zuordnen
           </Link>
         </li>

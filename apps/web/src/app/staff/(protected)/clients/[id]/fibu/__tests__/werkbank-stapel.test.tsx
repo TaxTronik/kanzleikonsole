@@ -236,6 +236,22 @@ describe('A2: Storno mit Neubuchung löschen', () => {
   });
 });
 
+it('nennt im Journal die Steuerregel mit ihrem Namen statt mit dem Code (FP-G2-N04)', () => {
+  const mitRegel = mitZeile(buchung(BUCHUNG, 'RE-1'));
+  const regel = KATALOG.taxRules[0]!;
+  render(
+    ansicht(
+      stapel(
+        { entryCount: 1 },
+        { entries: [{ ...mitRegel, lines: [{ ...mitRegel.lines[0]!, taxCode: regel.code }] }] },
+      ),
+    ),
+  );
+  const journal = screen.getByRole('region', { name: 'Journal des Stapels' });
+  expect(journal.textContent).toContain(`Steuer: ${regel.label}`);
+  expect(journal.textContent).not.toContain(regel.code);
+});
+
 describe('A2: weitere Neubuchung', () => {
   const ausfuellen = async () => {
     render(ansicht(entwurf({}, { entries: [mitZeile(storno())] })));

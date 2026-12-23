@@ -224,29 +224,50 @@ describe('A1: Neubuchung nach Storno', () => {
     ]);
   });
 
+  const komponente = (accountCode: string, taxRuleCode: string) => ({
+    position: 0,
+    accountCode,
+    side: 'DEBIT' as const,
+    mode: 'CLASSIC',
+    grossAmount: '122.00',
+    netAmount: '100.00',
+    taxAmount: '22.00',
+    taxRuleCode,
+    taxKeyCode: null,
+    purposeCode: null,
+    description: null,
+    shareholderId: null,
+    assetId: null,
+    invoiceFields: {} as Record<string, string>,
+    taxRate: null as string | null,
+  });
+
+  it('übernimmt die Rechnungsangaben des Originals und behält schon Eingetragenes', async () => {
+    const original = {
+      ...storno(),
+      reference: 'ST-RE-7',
+      lines: [zeile(0, '4925', '0.00', '100.00', 'RC'), zeile(1, '1200', '100.00', '0.00', null)],
+      components: [
+        { ...komponente('4925', 'RC'), invoiceFields: { supplierVatId: 'ATU99999999' } },
+      ],
+    };
+    dialog(correctionPrefill(original, KATALOG));
+    // Genannt wird das Original, nicht die Belegnummer des Stornos.
+    expect(screen.getByText(/Neubuchung zum stornierten Original RE-7\./)).toBeTruthy();
+    const uebernehmen = () =>
+      fireEvent.click(screen.getByRole('button', { name: 'Zeilen des Originals übernehmen' }));
+    uebernehmen();
+    expect(wert(/^USt-IdNr/)).toBe('ATU99999999');
+    eingeben(/^USt-IdNr/, 'ATU88888888');
+    uebernehmen();
+    expect((await absenden()).invoiceFields).toEqual({ supplierVatId: 'ATU88888888' });
+  });
+
   it('bringt den Satz des Bestimmungslands aus der Komponente mit', () => {
     const original = {
       ...storno(),
       lines: [zeile(0, '8400', '100.00', '0.00', 'OSS')],
-      components: [
-        {
-          position: 0,
-          accountCode: '8400',
-          side: 'DEBIT' as const,
-          mode: 'CLASSIC',
-          grossAmount: '122.00',
-          netAmount: '100.00',
-          taxAmount: '22.00',
-          taxRuleCode: 'OSS',
-          taxKeyCode: null,
-          purposeCode: null,
-          description: null,
-          shareholderId: null,
-          assetId: null,
-          invoiceFields: {},
-          taxRate: '0.22',
-        },
-      ],
+      components: [{ ...komponente('8400', 'OSS'), taxRate: '0.22' }],
     };
     dialog(correctionPrefill(original, KATALOG));
     fireEvent.click(screen.getByRole('button', { name: 'Zeilen des Originals übernehmen' }));

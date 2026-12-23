@@ -189,7 +189,11 @@ describe('A3: Übersicht und Stapelliste', () => {
       expect(screen.getByRole('link', { name: 'Dezember 2026: 12' }).getAttribute('href')).toBe(
         `${BASIS}/buchungen?monat=2026-12#neuer-stapel`,
       );
-      expect(screen.getByText(/2 davon haben noch kein Geldkonto/)).toBeTruthy();
+      expect(screen.getByText(/2 davon lassen sich erst buchen, wenn das Bankkonto/)).toBeTruthy();
+      // Bankkonten pflegt die Kanzlei im taxone-Bereich, nicht in den Einstellungen.
+      expect(screen.getByRole('link', { name: 'Bankkonto zuordnen' }).getAttribute('href')).toBe(
+        `${BASIS.replace(/fibu$/, 'taxone')}#bankkonten`,
+      );
       cleanup();
     }
   });
@@ -250,6 +254,20 @@ describe('A3: Anlage eines Nachtragsstapels', () => {
     // Unbekannter Monat: wie ohne Angabe.
     await liste({ monat: '1999-13' });
     expect([wert('Wirtschaftsjahr'), wert('Zeitraum')]).toEqual(['2027', '2027-01']);
+  });
+
+  it('sagt, wenn der Monat des Links in keinem offenen Wirtschaftsjahr liegt', async () => {
+    dienst({ frei: FREI });
+    await liste({ monat: '2024-10' });
+    expect(
+      screen.getByText(/Oktober 2024 liegt in keinem offenen Wirtschaftsjahr dieses Betriebs/),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole('link', { name: 'Wirtschaftsjahre ansehen' }).getAttribute('href'),
+    ).toBe(`${BASIS}/jahresabschluss`);
+    cleanup();
+    await liste({ monat: '2026-12' });
+    expect(screen.queryByRole('link', { name: 'Wirtschaftsjahre ansehen' })).toBeNull();
   });
 
   it('schlägt nach dem Festschreiben des Zeitraums die Bezeichnung „Nachtrag“ vor', async () => {

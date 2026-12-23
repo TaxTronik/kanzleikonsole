@@ -31,7 +31,7 @@ export function InvoiceFields({
 }) {
   if (fields.length === 0) return null;
   return (
-    <fieldset className="grid gap-3 rounded border border-default p-3 sm:grid-cols-3">
+    <fieldset className="grid min-w-0 grid-cols-1 gap-3 rounded border border-default p-3 sm:grid-cols-3">
       <legend className="px-1 text-sm font-semibold text-primary">
         Pflichtangaben der Rechnung
       </legend>

@@ -23,10 +23,13 @@ import {
   text,
   type BuchungSicht,
 } from '@taxtronik/fibu-contract/anzeige';
+import type { Buchungskatalog } from './typen';
 
-/** DATEV-Steuerschlüssel (Ziffern) als „BU“, sonst der Code der Steuerregel (Quellstand). */
-function taxCodeLabel(code: string): string {
-  return /^\d+$/.test(code) ? `BU ${code}` : code;
+/** DATEV-Steuerschlüssel (Ziffern) als „BU“, sonst die Bezeichnung der Steuerregel. */
+function TaxCode({ code, taxRules }: { code: string; taxRules: Buchungskatalog['taxRules'] }) {
+  if (/^\d+$/.test(code)) return <span className="badge-gray ml-1">BU {code}</span>;
+  const label = taxRules.find((rule) => rule.code === code)?.label ?? code;
+  return <span className="block text-xs text-muted">Steuer: {label}</span>;
 }
 
 /** Betrag einer Journalzeile; null bleibt leer (Soll oder Haben). */
@@ -76,14 +79,18 @@ function EntryButtons({
       {posted && actions.canReverse && !entry.reversedById && !entry.reversalOfId ? (
         <button
           type="button"
-          className="btn-danger-outline"
+          className="btn-danger-outline whitespace-nowrap"
           onClick={() => actions.onReverse(entry)}
         >
           Stornieren …
         </button>
       ) : null}
       {!posted && actions.canEdit && entry.reversalOfId ? (
-        <button type="button" className="btn-secondary" onClick={() => actions.onCorrect(entry)}>
+        <button
+          type="button"
+          className="btn-secondary whitespace-nowrap"
+          onClick={() => actions.onCorrect(entry)}
+        >
           Neubuchung erfassen
         </button>
       ) : null}
@@ -94,15 +101,17 @@ function EntryButtons({
 export function EntriesTable({
   entries,
   posted,
+  taxRules,
   actions,
 }: {
   entries: readonly BuchungSicht[];
   posted: boolean;
+  taxRules: Buchungskatalog['taxRules'];
   actions: EntryActions;
 }) {
   if (entries.length === 0) return null;
   return (
-    <section className="card overflow-x-auto" aria-labelledby="fibu-journal-title">
+    <section className="card relative overflow-x-auto" aria-labelledby="fibu-journal-title">
       <h3 id="fibu-journal-title" className="px-4 pt-4 text-base font-semibold text-primary">
         Journal des Stapels
       </h3>
@@ -150,9 +159,7 @@ export function EntriesTable({
                 <td className="px-3 py-1">
                   <span className="font-mono">{line.accountCode}</span>{' '}
                   <span className="text-xs text-muted">{line.accountName}</span>
-                  {line.taxCode ? (
-                    <span className="badge-gray ml-1">{taxCodeLabel(line.taxCode)}</span>
-                  ) : null}
+                  {line.taxCode ? <TaxCode code={line.taxCode} taxRules={taxRules} /> : null}
                 </td>
                 <td className="px-3 py-1 text-right tabular-nums">{zeilenbetrag(line.debit)}</td>
                 <td className="px-3 py-1 text-right tabular-nums">{zeilenbetrag(line.credit)}</td>

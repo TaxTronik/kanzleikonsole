@@ -318,7 +318,7 @@ export function Workbench({
         }}
       />
       {workItems.length > 0 ? (
-        <div className="grid gap-4 lg:grid-cols-[22rem_minmax(0,1fr)]">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[22rem_minmax(0,1fr)]">
           <WorkItemList
             items={workItems}
             selectedId={selected?.id ?? null}
@@ -351,6 +351,7 @@ export function Workbench({
       <EntriesTable
         entries={entries}
         posted={batch.status === 'POSTED'}
+        taxRules={catalog.taxRules}
         actions={{
           canEdit: rechte.book,
           canReverse: rechte.book,

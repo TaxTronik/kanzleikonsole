@@ -211,6 +211,29 @@ describe('A4: Suche in allen Belegen', () => {
     expect(zugeordnet()).toEqual([expect.stringContaining('Alte Rechnung 2')]);
   });
 
+  it('zeigt Treffer, die schon in der Liste stehen, nicht doppelt', async () => {
+    const geladen = {
+      dokumentId: DOK_FREI,
+      titel: 'Quittung Max Mustermann',
+      referenz: null,
+      aufteilungen: 0,
+    };
+    const suchen = async (belege: readonly object[]) => {
+      h.suchen.mockResolvedValue({ ok: true, belege, seite: 1, seiten: 1 });
+      await act(async () => {
+        fireEvent.click(knopf('In allen Belegen suchen'));
+      });
+    };
+    render(<Maske gemeldet={vi.fn()} gekuerzt />);
+    await suchen([geladen, ...treffer(1).belege]);
+    expect(
+      screen.getAllByRole('button', { name: 'Beleg Quittung Max Mustermann zuordnen' }),
+    ).toHaveLength(1);
+    expect(knopf('Beleg Alte Rechnung 1 zuordnen')).toBeTruthy();
+    await suchen([geladen]);
+    expect(screen.getByText(/stehen schon in der Liste oben/)).toBeTruthy();
+  });
+
   it('nennt den Fehler am Platz und behält die Eingaben', async () => {
     h.suchen.mockResolvedValue({
       ok: false,

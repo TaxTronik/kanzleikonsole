@@ -167,7 +167,7 @@ function ComponentRow(props: RowProps) {
   const { onChange, onRemove } = props;
   const name = accountName(catalog, component.accountCode);
   return (
-    <fieldset className="grid gap-3 rounded border border-default p-3 sm:grid-cols-2 2xl:grid-cols-3">
+    <fieldset className="grid min-w-0 grid-cols-1 gap-3 rounded border border-default p-3 sm:grid-cols-2 2xl:grid-cols-3">
       <legend className="px-1 text-xs font-semibold text-secondary">Komponente {index + 1}</legend>
       {mode === 'GUIDED' ? <PurposeSelector {...props} /> : <TaxSelectors {...props} />}
       <label className="label-sm" htmlFor={`fibu-c${index}-account`}>

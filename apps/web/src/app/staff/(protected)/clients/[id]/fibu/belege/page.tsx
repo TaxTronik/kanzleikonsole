@@ -38,6 +38,7 @@ import {
 } from '../_components/fibu-frame';
 import { Kuerzungshinweis, ListenSeiten } from '../_components/listen-seiten';
 import {
+  belegartText,
   belegeNachTitelTx,
   dokumentDownloadHref,
   dokumentHref,
@@ -129,7 +130,7 @@ function DocumentsTable({
                   <span className="text-muted">Nicht in der Ablage gefunden</span>
                 )}
               </td>
-              <td className="px-3 py-2 text-secondary">{document.documentType}</td>
+              <td className="px-3 py-2 text-secondary">{belegartText(document.documentType)}</td>
               <td className="px-3 py-2 font-mono text-xs">{document.logicalReference ?? '–'}</td>
               <td className="px-3 py-2 text-xs text-muted">
                 {zeitpunktBerlin(document.receivedAt)}

@@ -176,6 +176,9 @@ export function DocumentSearch({
   const free = (beleg: Belegtreffer) => !excluded.includes(beleg.dokumentId);
   const matching = localMatches(loaded, query).filter(free);
   const visible = matching.slice(0, query.trim() === '' ? OHNE_SUCHE : MIT_SUCHE);
+  // Treffer, die schon in der Liste darüber stehen, kommen nicht doppelt.
+  const shown = new Set(visible.map((beleg) => beleg.dokumentId));
+  const found = (page?.belege ?? []).filter((beleg) => free(beleg) && !shown.has(beleg.dokumentId));
   const searchAll = (seite: number) => void search({ suche: query, von, bis }, seite);
   const onEnter = (all: boolean) => (event: KeyboardEvent) => {
     if (event.key !== 'Enter') return;
@@ -258,7 +261,7 @@ export function DocumentSearch({
           <>
             <DocumentChoices
               label="Gefundene Belege"
-              documents={page.belege.filter(free)}
+              documents={found}
               suggested={suggested}
               onAssign={onAssign}
             />
@@ -266,6 +269,11 @@ export function DocumentSearch({
               <p className="text-xs text-muted" role="status">
                 Keine Belege gefunden. Suchen Sie nach einem Teil des Titels oder einem größeren
                 Zeitraum.
+              </p>
+            ) : null}
+            {page.belege.length > 0 && found.length === 0 ? (
+              <p className="text-xs text-muted" role="status">
+                Die gefundenen Belege stehen schon in der Liste oben oder sind zugeordnet.
               </p>
             ) : null}
             <SearchPages page={page} busy={busy} onPage={searchAll} />

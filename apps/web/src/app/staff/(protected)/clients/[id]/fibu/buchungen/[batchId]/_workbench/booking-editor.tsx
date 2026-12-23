@@ -115,8 +115,8 @@ function HeaderFields({
   onChange: (patch: Partial<Vorgangsentwurf>) => void;
 }) {
   return (
-    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-      <label className="label-sm" htmlFor="fibu-entry-posting-date">
+    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+      <label className="label-sm lg:col-span-2" htmlFor="fibu-entry-posting-date">
         Buchungsdatum
         <input
           id="fibu-entry-posting-date"
@@ -130,7 +130,7 @@ function HeaderFields({
           onChange={(event) => onChange({ postingDate: event.target.value })}
         />
       </label>
-      <label className="label-sm" htmlFor="fibu-entry-document-date">
+      <label className="label-sm lg:col-span-2" htmlFor="fibu-entry-document-date">
         Belegdatum
         <input
           id="fibu-entry-document-date"
@@ -141,7 +141,7 @@ function HeaderFields({
           onChange={(event) => onChange({ documentDate: event.target.value })}
         />
       </label>
-      <label className="label-sm" htmlFor="fibu-entry-service-date">
+      <label className="label-sm lg:col-span-2" htmlFor="fibu-entry-service-date">
         {serviceRequired ? 'Leistungsdatum (steuerlich nötig)' : 'Leistungsdatum'}
         <input
           id="fibu-entry-service-date"
@@ -154,13 +154,14 @@ function HeaderFields({
       </label>
       <ReferenceField
         id="fibu-entry-reference"
+        className="lg:col-span-3"
         label="Belegnummer (Belegfeld 1)"
         value={draft.reference}
         disabled={disabled}
         missingHint={fromBank ? BANK_OHNE_BELEGNUMMER : undefined}
         onChange={(reference) => onChange({ reference })}
       />
-      <label className="label-sm" htmlFor="fibu-entry-description">
+      <label className="label-sm lg:col-span-3" htmlFor="fibu-entry-description">
         Buchungstext
         <input
           id="fibu-entry-description"
@@ -183,7 +184,7 @@ function SourceSummary({ item }: { item: Arbeitsposten }) {
       <span className="min-w-0">
         <span className="text-xs text-muted">
           {kalendertag(item.source.bookingDate)} · {text(QUELLSYSTEM, item.source.sourceSystem)} ·{' '}
-          {item.source.externalId}
+          <span className="break-all">{item.source.externalId}</span>
         </span>
         <span className="block font-medium text-primary">{item.source.text}</span>
       </span>

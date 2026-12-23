@@ -24,8 +24,12 @@ export interface ManualPrefill {
   readonly header: Partial<Buchungskopf>;
   /** Storno, dessen Original neu gebucht wird. */
   readonly correctionOf?: BuchungSicht;
+  /** Belegnummer des Originals (das Storno trägt `ST-<Belegnummer>`). */
+  readonly originalReference?: string;
   /** Zeilen des Originals (aus dem Storno mit getauschten Seiten). */
   readonly originalLines?: readonly Buchungszeile[];
+  /** Rechnungsangaben des Originals; sie gehören zur Steuer der Zeilen. */
+  readonly originalInvoiceFields?: Readonly<Record<string, string>>;
 }
 
 const eingabe = (betrag: string) => (centAus(betrag) === 0 ? '' : betrag.replace('.', ','));
@@ -60,6 +64,11 @@ export function correctionPrefill(storno: BuchungSicht, catalog: Buchungskatalog
       ...(neu.paymentDate ? { euerRule: 'PAYMENT' as const, paymentDate: neu.paymentDate } : {}),
     },
     correctionOf: storno,
+    originalReference: storno.reference.replace(/^ST-/, ''),
+    originalInvoiceFields: Object.assign(
+      {},
+      ...storno.components.map((komponente) => komponente.invoiceFields),
+    ) as Record<string, string>,
     originalLines: storno.lines.map((zeile) => ({
       ...leereZeile(),
       accountCode: zeile.accountCode,

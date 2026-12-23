@@ -164,6 +164,9 @@ function inputText(header: Buchungskopf, lines: readonly Buchungszeile[]): strin
   return JSON.stringify([header, lines.map((line) => ({ ...line, key: '' }))]);
 }
 
+const ausgefuellt = (felder: Readonly<Record<string, string>>) =>
+  Object.fromEntries(Object.entries(felder).filter(([, wert]) => wert.trim() !== ''));
+
 function documentHint(prefill: ManualPrefill, titel: Belegtitel): string {
   if (!prefill.correctionOf) return 'Die Belege werden mit der Buchung gespeichert und bestätigt.';
   const names = prefill.correctionOf.documents.flatMap(
@@ -210,6 +213,15 @@ export function ManualEntryDialog({
     serviceDateRequired: leistungsdatumNoetig(catalog, ruleCodes),
     serviceDate: header.serviceDate,
   });
+
+  /** Zeilen samt Rechnungsangaben des Originals; schon Eingetragenes bleibt. */
+  function adoptOriginal() {
+    setLines(prefill.originalLines ?? []);
+    setHeader((current) => ({
+      ...current,
+      invoiceFields: { ...prefill.originalInvoiceFields, ...ausgefuellt(current.invoiceFields) },
+    }));
+  }
 
   /** Eine weitere Neubuchung zum selben Original verlangt eine Bestätigung (FP-A2-11). */
   async function record() {
@@ -258,14 +270,14 @@ export function ManualEntryDialog({
         <h2 className="text-lg font-semibold text-primary">{title}</h2>
         {prefill.correctionOf ? (
           <p className="alert-info-sm">
-            Neubuchung zum stornierten Original {prefill.correctionOf.reference}. Die Buchung
-            verweist auf das Original und bleibt bis zur Prüfung änderbar.
+            Neubuchung zum stornierten Original {prefill.originalReference}. Die Buchung verweist
+            auf das Original und bleibt bis zur Prüfung änderbar.
           </p>
         ) : null}
         <OriginalLines
           lines={prefill.originalLines ?? []}
           catalog={catalog}
-          onAdopt={() => setLines(prefill.originalLines ?? [])}
+          onAdopt={adoptOriginal}
         />
         <HeaderFields
           header={header}

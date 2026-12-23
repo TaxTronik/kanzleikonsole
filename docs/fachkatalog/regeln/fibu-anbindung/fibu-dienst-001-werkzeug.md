@@ -470,7 +470,8 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   (`taxRate`); wechselt die Steuer, fällt der Satz weg. Belege lassen sich zuordnen (`documentIds`); eine
   Neubuchung ohne Auswahl übernimmt den Beleg des Originals. „ohne“ bleibt vorbelegt, weil Umbuchungen
   keine Steuer brauchen; auf Erlös- und Aufwandskonten nennt die Maske die Zeile vor dem Speichern. Bei
-  einer Neubuchung stehen die Zeilen des Originals daneben und lassen sich samt Steuer übernehmen.
+  einer Neubuchung stehen die Zeilen des Originals daneben und lassen sich samt Steuer
+  und Rechnungsangaben übernehmen.
 - **Zurückstellen, Löschen, Konflikte (Nachtrag A2, 23. Dezember 2026).** Die Werkbank stellt eine
   offene Transaktion in einen eigenen Stapel zurück (`arbeitspositionAuslagern`) und löscht einen Entwurf,
   der höchstens Systembuchungen eines Geldtransits enthält (`stapelLoeschen`). Eine weitere Neubuchung

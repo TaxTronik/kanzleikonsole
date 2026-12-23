@@ -243,7 +243,8 @@ describe('Belege', () => {
         ? [
             {
               beleg: { dokumentId: DOK, versionId: DOK, sha256: 'a'.repeat(64) },
-              documentType: 'INVOICE',
+              // So nennt fibu ein Dokument mit der Endung .pdf.
+              documentType: 'PDF_OR_ZUGFERD',
               logicalReference: null,
               receivedAt: '2026-03-01T08:00:00.000Z',
               allocations: 0,
@@ -267,6 +268,7 @@ describe('Belege', () => {
     await zeige(FibuDocumentsPage, { von: '2026-01-01', bis: '2026-06-30', seite: '2' });
     expect(abfragen('belegeLesen')).toEqual([{ von: '2026-01-01', bis: '2026-06-30', seite: '2' }]);
     expect(screen.getByRole('link', { name: 'Rechnung' })).toBeTruthy();
+    expect(screen.getByRole('cell', { name: 'PDF' })).toBeTruthy();
     expect(screen.getByText(/501 bis 501 von 501 Belegen/)).toBeTruthy();
     expect(within(blaettern()).getByRole('link', { name: 'Zurück' }).getAttribute('href')).toBe(
       `${BASIS}/belege?von=2026-01-01&bis=2026-06-30`,

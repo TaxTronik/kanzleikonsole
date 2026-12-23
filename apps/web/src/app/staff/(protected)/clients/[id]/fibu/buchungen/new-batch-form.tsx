@@ -17,16 +17,19 @@
 // Meldung stehen (`befuellung.ts`). fibu prüft Zeitraum und Sperren selbst.
 // =============================================================================
 
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useId, useState, type FormEvent } from 'react';
 import {
   buchungszeitraeume,
   kalendertag,
+  voranmeldungszeitraum,
   vorgewaehltesWirtschaftsjahr,
 } from '@taxtronik/fibu-contract/anzeige';
 import { stapelAnlegenAction } from '../_aktionen/buchen';
 import { ActionFeedback } from '../_components/feedback';
 import { NEUER_STAPEL, transaktionen } from '../_components/free-transactions';
+import { fibuHref } from '../_components/pfade';
 import { useFibuAction } from '../_components/use-fibu-action';
 import { anlageFehlerText, befuellungsMeldung, nichtAllesUebernommen } from './befuellung';
 
@@ -100,6 +103,32 @@ function useBatchSelection(
     },
     setPeriodKey,
   };
+}
+
+/** Kein passendes offenes Wirtschaftsjahr: was fehlt und wo es sich anlegen lässt. */
+function MissingYearNote({
+  clientId,
+  openYears,
+  month,
+}: {
+  clientId: string;
+  openYears: NewBatchUnit['fiscalYears'];
+  month: string | undefined;
+}) {
+  const covered = openYears.some(
+    ({ startsOn, endsOn }) => month === undefined || beruehrt(startsOn, endsOn, month),
+  );
+  if (covered) return null;
+  return (
+    <p className="alert-warning" role="status">
+      {month === undefined
+        ? 'Für diesen Betrieb ist kein offenes Wirtschaftsjahr angelegt.'
+        : `${voranmeldungszeitraum(month)} liegt in keinem offenen Wirtschaftsjahr dieses Betriebs.`}{' '}
+      <Link className="underline" href={fibuHref(clientId, 'jahresabschluss')}>
+        Wirtschaftsjahre ansehen
+      </Link>
+    </p>
+  );
 }
 
 export function NewBatchForm({
@@ -272,11 +301,7 @@ export function NewBatchForm({
           Nachtragsstapel und übernimmt nur, was seither dazugekommen ist.
         </p>
       ) : null}
-      {openYears.length === 0 ? (
-        <p className="alert-warning" role="status">
-          Für diesen Betrieb ist kein offenes Wirtschaftsjahr angelegt.
-        </p>
-      ) : null}
+      <MissingYearNote clientId={clientId} openYears={openYears} month={month} />
       <ActionFeedback feedback={feedback} />
       <div className="form-actions">
         <button type="submit" className="btn-primary" disabled={busy || !period}>

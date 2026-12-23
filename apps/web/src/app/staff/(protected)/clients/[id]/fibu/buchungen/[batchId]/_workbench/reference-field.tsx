@@ -12,6 +12,7 @@
 export function ReferenceField({
   id,
   label,
+  className,
   value,
   disabled = false,
   missingHint,
@@ -19,6 +20,7 @@ export function ReferenceField({
 }: {
   id: string;
   label: string;
+  className?: string;
   value: string;
   disabled?: boolean;
   /** Hinweis, solange die Angabe fehlt. */
@@ -27,7 +29,7 @@ export function ReferenceField({
 }) {
   const hint = disabled || value.trim() !== '' ? undefined : missingHint;
   return (
-    <div>
+    <div className={className}>
       <label className="label-sm" htmlFor={id}>
         {label}
         <input

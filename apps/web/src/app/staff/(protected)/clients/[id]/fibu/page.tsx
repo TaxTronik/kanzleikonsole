@@ -137,7 +137,7 @@ export default async function FibuOverviewPage({ params }: { params: Promise<{ i
             ) : null}
           </section>
 
-          <section className="grid gap-6 lg:grid-cols-2">
+          <section className="grid grid-cols-1 gap-6 lg:grid-cols-2">
             <div className="card p-5">
               <h2 className="mb-3 text-base font-semibold text-primary">Betriebe</h2>
               <ul className="divide-y divide-border-subtle text-sm">
@@ -184,27 +184,29 @@ export default async function FibuOverviewPage({ params }: { params: Promise<{ i
               {overview.deadlines.length === 0 ? (
                 <p className="text-sm text-muted">Keine Fristen im Zeitraum.</p>
               ) : (
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="border-b border-default">
-                      <th className="th">Frist</th>
-                      <th className="th">Zeitraum</th>
-                      <th className="th">Fällig</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border-subtle">
-                    {overview.deadlines.map((deadline) => (
-                      <tr key={deadline.id}>
-                        <td className="px-3 py-2 text-primary">{deadline.label}</td>
-                        <td className="px-3 py-2 text-secondary">{deadline.period}</td>
-                        <td className="px-3 py-2 tabular-nums">
-                          {kalendertag(deadline.dueDate)}{' '}
-                          <TonBadge zustand={zustand(FAELLIGKEIT, deadline.timing)} />
-                        </td>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="border-b border-default">
+                        <th className="th">Frist</th>
+                        <th className="th">Zeitraum</th>
+                        <th className="th">Fällig</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody className="divide-y divide-border-subtle">
+                      {overview.deadlines.map((deadline) => (
+                        <tr key={deadline.id}>
+                          <td className="px-3 py-2 text-primary">{deadline.label}</td>
+                          <td className="px-3 py-2 text-secondary">{deadline.period}</td>
+                          <td className="px-3 py-2 tabular-nums">
+                            {kalendertag(deadline.dueDate)}{' '}
+                            <TonBadge zustand={zustand(FAELLIGKEIT, deadline.timing)} />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               )}
               <p className="mt-3 text-xs text-muted">
                 Nur Kalenderdaten; die eigene organisatorische Fristenkontrolle bleibt maßgeblich.

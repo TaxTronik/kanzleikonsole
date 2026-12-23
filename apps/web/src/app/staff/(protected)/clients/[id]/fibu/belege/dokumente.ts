@@ -140,6 +140,20 @@ export async function belegeNachTitelTx(
   };
 }
 
+/** Belegart in Kanzleisprache; der Dienst nennt den Dokumenttyp nur als Code. */
+const BELEGARTEN: Readonly<Record<string, string>> = {
+  PDF_OR_ZUGFERD: 'PDF',
+  E_INVOICE_XML: 'E-Rechnung (XML)',
+  IMAGE_OR_OTHER: 'Bild oder andere Datei',
+  BANK_STATEMENT: 'Kontoauszug',
+  TAXONE_INBOUND: 'Eingangsrechnung',
+  TAXONE_ISSUED: 'Ausgangsrechnung',
+};
+
+export function belegartText(documentType: string): string {
+  return BELEGARTEN[documentType] ?? 'Sonstiger Beleg';
+}
+
 /** Download über die Dokumentauslieferung der Konsole. */
 export function dokumentDownloadHref(dokument: KonsoleDokument): string {
   return `/api/staff/documents/${encodeURIComponent(dokument.id)}/download`;
