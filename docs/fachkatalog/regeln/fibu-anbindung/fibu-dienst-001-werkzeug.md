@@ -177,6 +177,7 @@ code_refs:
   - apps/web/src/server/fibu/blaettern.ts
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/_components/listen-seiten.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/belege/titelsuche.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/buchungen/[batchId]/_workbench/reference-field.tsx'
 test_refs:
   - apps/web/src/server/fibu/__tests__/zustand.test.ts
   - apps/web/src/server/fibu/__tests__/seite.test.ts
@@ -492,6 +493,9 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   Kontoblatt nennt ab der zweiten Seite den Übertrag; Summen und Endsaldo gelten für das ganze
   Wirtschaftsjahr. Belege lassen sich nach Eingangstag eingrenzen; nach dem Titel sucht die Konsole
   selbst (`belegeNachTitelTx`).
+- **Belegnummer eines Bankumsatzes (Nachtrag A5, 23. Dezember 2026).** Die Kennung eines Bankumsatzes ist
+  keine Belegnummer. Ohne Rechnung aus dem Kontoabgleich bleibt das Feld leer, ist Pflicht und nennt, was
+  einzutragen ist; Leerzeichen allein nimmt keine Maske an (`reference-field.tsx`).
 - **Zeitlimit je Endpunkt (FP-A4-02, 22. Dezember 2026).** Nennt das Register des Vertrags für einen
   Endpunkt ein eigenes Zeitlimit (Stapelvorgänge: 60 Sekunden), wartet die Konsole so lange, sonst
   zehn Sekunden. Druckt fibu dabei eine PDF (Rechnung ausstellen oder stornieren, Monatslauf,

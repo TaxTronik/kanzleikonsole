@@ -37,6 +37,7 @@ import type { ManualPrefill } from './correction-prefill';
 import { DocumentPicker } from './document-picker';
 import { InvoiceFields, MissingHints, missingPostingHints } from './invoice-fields';
 import { LinesTable, linesWithoutTax, MissingTaxNote, OriginalLines } from './manual-lines';
+import { ReferenceField } from './reference-field';
 import { gebuchtMeldung } from './rueckmeldung';
 import {
   titelVon,
@@ -76,17 +77,12 @@ function HeaderFields({
 }) {
   return (
     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-      <label className="label-sm" htmlFor="fibu-manual-reference">
-        Belegnummer
-        <input
-          id="fibu-manual-reference"
-          className="input mt-1 font-mono"
-          required
-          maxLength={100}
-          value={header.reference}
-          onChange={(event) => onChange({ ...header, reference: event.target.value })}
-        />
-      </label>
+      <ReferenceField
+        id="fibu-manual-reference"
+        label="Belegnummer"
+        value={header.reference}
+        onChange={(reference) => onChange({ ...header, reference })}
+      />
       <label className="label-sm" htmlFor="fibu-manual-date">
         Buchungsdatum
         <input

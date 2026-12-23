@@ -55,6 +55,7 @@ import { DocumentPicker } from './document-picker';
 import { useEntwurfsstand } from './entwurfsstand';
 import { InvoiceFields, MissingHints, missingPostingHints } from './invoice-fields';
 import { PostingComponents } from './posting-components';
+import { ReferenceField } from './reference-field';
 import { auslagernFehlerText, gebuchtMeldung } from './rueckmeldung';
 import type { Belegtitel, Buchungskatalog, StapelDetail, StapelKopf, Zuordnungen } from './typen';
 
@@ -94,17 +95,23 @@ function BalanceLine({
   );
 }
 
+const BANK_OHNE_BELEGNUMMER =
+  'Der Bankumsatz nennt keine Belegnummer. Bitte die Nummer der Rechnung oder des Belegs eintragen.';
+
 function HeaderFields({
   draft,
   batch,
   disabled,
   serviceRequired,
+  fromBank,
   onChange,
 }: {
   draft: Vorgangsentwurf;
   batch: StapelKopf;
   disabled: boolean;
   serviceRequired: boolean;
+  /** Bankumsatz: Seine Kennung ist keine Belegnummer. */
+  fromBank: boolean;
   onChange: (patch: Partial<Vorgangsentwurf>) => void;
 }) {
   return (
@@ -145,18 +152,14 @@ function HeaderFields({
           onChange={(event) => onChange({ serviceDate: event.target.value })}
         />
       </label>
-      <label className="label-sm" htmlFor="fibu-entry-reference">
-        Belegnummer (Belegfeld 1)
-        <input
-          id="fibu-entry-reference"
-          className="input mt-1 font-mono"
-          required
-          maxLength={100}
-          disabled={disabled}
-          value={draft.reference}
-          onChange={(event) => onChange({ reference: event.target.value })}
-        />
-      </label>
+      <ReferenceField
+        id="fibu-entry-reference"
+        label="Belegnummer (Belegfeld 1)"
+        value={draft.reference}
+        disabled={disabled}
+        missingHint={fromBank ? BANK_OHNE_BELEGNUMMER : undefined}
+        onChange={(reference) => onChange({ reference })}
+      />
       <label className="label-sm" htmlFor="fibu-entry-description">
         Buchungstext
         <input
@@ -413,6 +416,7 @@ export function BookingEditor({
         batch={batch}
         disabled={!editable}
         serviceRequired={serviceRequired}
+        fromBank={item.source.sourceSystem === 'BANK'}
         onChange={patch}
       />
       <PostingComponents

@@ -157,6 +157,57 @@ describe('FP-L1-N06: Wechsel der Transaktion', () => {
   });
 });
 
+describe('A5: Belegnummer eines Bankumsatzes', () => {
+  const nummer = () =>
+    within(editor()).getByLabelText<HTMLInputElement>('Belegnummer (Belegfeld 1)');
+  const bank = (mehr: Partial<StapelDetail['workItems'][number]> = {}) => {
+    const vorlage = posten(POSTEN, 'Überweisung', { documentMatches: [], ...mehr });
+    const source = { ...vorlage.source, sourceSystem: 'BANK', externalId: 'f'.repeat(64) };
+    return offen(3, { workItems: [{ ...vorlage, source }] });
+  };
+  const hinweis = () =>
+    document.getElementById(nummer().getAttribute('aria-describedby') ?? '')?.textContent;
+
+  it('bleibt leer, ist Pflicht und sagt, was einzutragen ist', () => {
+    render(ansicht(bank()));
+    expect(nummer().value).toBe('');
+    expect(nummer().required).toBe(true);
+    expect(nummer().validity.valueMissing).toBe(true);
+    expect(hinweis()).toMatch(/Der Bankumsatz nennt keine Belegnummer/);
+    // Der Hinweis gilt nur, solange die Angabe fehlt.
+    fireEvent.change(nummer(), { target: { value: 'RE-7' } });
+    expect(nummer().checkValidity()).toBe(true);
+    expect(nummer().getAttribute('aria-describedby')).toBeNull();
+  });
+
+  it('nimmt keine Eingabe aus Leerzeichen an', () => {
+    render(ansicht(bank()));
+    fireEvent.change(nummer(), { target: { value: '   ' } });
+    expect(nummer().checkValidity()).toBe(false);
+    expect(hinweis()).toMatch(/Der Bankumsatz nennt keine Belegnummer/);
+  });
+
+  it('übernimmt die Nummer der ausgeglichenen Rechnung; andere Quellen behalten ihre', () => {
+    const ausgeglichen = bank({
+      documentMatches: [
+        {
+          dokumentId: ZWEITER,
+          disposition: 'AUTO_CONFIRMED',
+          confidence: '1',
+          origin: 'SETTLEMENT',
+          invoiceNumber: 'RE-2026-7',
+        },
+      ],
+    });
+    const { unmount } = render(ansicht(ausgeglichen));
+    expect(nummer().value).toBe('RE-2026-7');
+    unmount();
+    render(ansicht(offen()));
+    expect(nummer().value).toBe('qonto-1');
+    expect(nummer().getAttribute('aria-describedby')).toBeNull();
+  });
+});
+
 describe('FP-L1-N06: neue Stapelversion', () => {
   it('behält die Eingaben und speichert mit der neuen Version', async () => {
     h.aktionen.vorgangBuchenAction.mockResolvedValue({ ok: false, error: 'x' });
