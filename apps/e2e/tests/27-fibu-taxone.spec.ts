@@ -413,9 +413,9 @@ test.describe('taxone im Portal gegen den fibu-Dienst (F6)', () => {
     await question.getByRole('button', { name: /^Gehört nicht zum Betrieb/ }).click();
     await expect.poll(left).toBe(before - 1);
 
-    // „Ihre Kanzlei fragen“ (K-T01): fibu legt die Frage an, die Konsole Text und E-Mail.
+    // „Ihre Betreuung fragen“ (K-T01): fibu legt die Frage an, die Konsole Text und E-Mail.
     const shown = await question.innerText();
-    await question.getByRole('button', { name: /^Ihre Kanzlei fragen/ }).click();
+    await question.getByRole('button', { name: /^Ihre \S+ fragen/ }).click();
     await expect.poll(left, { timeout: 30_000 }).toBe(before - 2);
     const [threadId, body] = psql(
       `SELECT thread_id || '|' || body FROM portal_inbox_message
