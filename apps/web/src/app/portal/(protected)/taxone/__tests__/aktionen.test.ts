@@ -23,6 +23,8 @@ const m = vi.hoisted(() => ({
   threadAnlegen: vi.fn(),
   nachricht: vi.fn(),
   threadFinden: vi.fn(),
+  /** Verläufe zu den gefragten IDs. */
+  threadsFinden: vi.fn(),
   betreuung: vi.fn(),
   kick: vi.fn(),
   kontexte: [] as unknown[],
@@ -65,7 +67,10 @@ vi.mock('@/server/actions/portal-action', async () => {
 vi.mock('@taxtronik/db/tenant-context', () => ({
   withTenantContext: async (ctx: unknown, fn: (tx: unknown) => unknown) => {
     m.kontexte.push(ctx);
-    return fn({ portalInboxThread: { findFirst: m.threadFinden } });
+    return fn({
+      $queryRaw: async () => [{ gefunden: true }],
+      portalInboxThread: { findFirst: m.threadFinden, findMany: m.threadsFinden },
+    });
   },
 }));
 vi.mock('@/server/inbox/access', () => ({
@@ -128,6 +133,7 @@ beforeEach(() => {
   m.threadAnlegen.mockResolvedValue({ threadId: ID, messageId: ID2, idempotent: false });
   m.nachricht.mockResolvedValue({ threadId: ID, messageId: ID2, idempotent: false });
   m.threadFinden.mockResolvedValue({ id: ID });
+  m.threadsFinden.mockResolvedValue([]);
   m.betreuung.mockResolvedValue({ empfaenger: 2 });
 });
 
@@ -426,12 +432,6 @@ const FAELLE: Fall[] = [
     { params: { buchungId: ID }, body: { type: 'private' } },
   ],
   [
-    'undoBank',
-    () => eingang.undoBank(MANDANT, ID),
-    ENDPUNKTE.portalKontobuchungZuruecknehmen,
-    { params: { buchungId: ID } },
-  ],
-  [
     'answerDaily',
     () => fragen.answerDaily(MANDANT, { date: '2027-01-01' } as never),
     ENDPUNKTE.portalTagesfrageBeantworten,
@@ -661,7 +661,6 @@ describe('Kontofragen und Eingang', () => {
   // Portals; danach ging weder eine Antwort noch eine Rechnung.
   const ANTWORTEN: Array<[string, () => Promise<unknown>]> = [
     ['answerBank', () => eingang.answerBank(MANDANT, ID, { type: 'private' })],
-    ['undoBank', () => eingang.undoBank(MANDANT, ID)],
     ['checkInbound', () => eingang.checkInbound(MANDANT, ID)],
     ['uncheckInbound', () => eingang.uncheckInbound(MANDANT, ID)],
     ['markInboundPaid', () => eingang.markInboundPaid(MANDANT, ID)],
@@ -954,13 +953,23 @@ describe('Logo', () => {
 
 describe('Rückfragen über das Postfach der Konsole (E3, K-T01)', () => {
   const kontakt = { tenantId: TENANT, clientId: MANDANT, contactId: KONTAKT };
+  /** fibu ohne das Lesen des Fragenstands (hier leer), das jeder neuen Frage vorausgeht. */
+  const fibu = vi.fn();
+  beforeEach(() => {
+    fibu.mockReset().mockResolvedValue({ daten: {}, requestId: 'r', status: 200 });
+    m.rufe.mockImplementation(async (endpunkt: Endpunkt, eingabe: unknown) =>
+      endpunkt === ENDPUNKTE.portalFragenLesen
+        ? { daten: { items: [] }, requestId: 'r', status: 200 }
+        : fibu(endpunkt, eingabe),
+    );
+  });
 
   it('Frage: fibu erhält keinen Text, der Thread entsteht unter der ID aus fibu, die Betreuung wird benachrichtigt', async () => {
-    m.rufe.mockResolvedValue({ daten: { threadId: ID }, requestId: 'r', status: 200 });
+    fibu.mockResolvedValue({ daten: { threadId: ID }, requestId: 'r', status: 200 });
     expect(await fragen.askAdvisor(MANDANT, { text: '  Wie geht das?  ' })).toEqual({ ok: true });
     expect(m.vorpruefen).toHaveBeenCalledWith(expect.anything(), kontakt);
-    expect(m.rufe).toHaveBeenCalledTimes(1);
-    const [endpunkt, aufruf] = m.rufe.mock.calls[0]!;
+    expect(fibu).toHaveBeenCalledTimes(1);
+    const [endpunkt, aufruf] = fibu.mock.calls[0]!;
     expect(endpunkt).toBe(ENDPUNKTE.portalFrageStellen);
     expect((aufruf as { body: unknown }).body).toEqual({});
     expect(JSON.stringify(aufruf)).not.toContain('Wie geht das');
@@ -982,21 +991,21 @@ describe('Rückfragen über das Postfach der Konsole (E3, K-T01)', () => {
   });
 
   it('Frage zu einem Beleg: nur der Belegbezug geht an fibu, Thema „Dokumente“', async () => {
-    m.rufe.mockResolvedValue({ daten: { threadId: ID }, requestId: 'r', status: 200 });
+    fibu.mockResolvedValue({ daten: { threadId: ID }, requestId: 'r', status: 200 });
     await fragen.askAdvisor(MANDANT, { text: 'Gehört das dazu?', refId: ID2 });
-    expect((m.rufe.mock.calls[0]![1] as { body: unknown }).body).toEqual({ refId: ID2 });
+    expect((fibu.mock.calls[0]![1] as { body: unknown }).body).toEqual({ refId: ID2 });
     expect(m.threadAnlegen.mock.calls[0]![2]).toMatchObject({ topic: 'DOCUMENTS' });
   });
 
   it('Thread scheitert: Frage in fibu zurückgenommen, fester Text', async () => {
-    m.rufe.mockResolvedValueOnce({ daten: { threadId: ID }, requestId: 'r', status: 200 });
+    fibu.mockResolvedValueOnce({ daten: { threadId: ID }, requestId: 'r', status: 200 });
     m.threadAnlegen.mockRejectedValue(new Error('db'));
     expect(await fragen.askAdvisor(MANDANT, { text: 'Wie geht das?' })).toEqual({
       ok: false,
       error: RUECKFRAGE_TEXTE.nichtGespeichert,
       errorCode: 'INTERNAL_ERROR',
     });
-    expect(m.rufe.mock.calls[1]).toEqual([
+    expect(fibu.mock.calls[1]).toEqual([
       ENDPUNKTE.portalFrageZuruecknehmen,
       expect.objectContaining({ params: { mandantId: MANDANT, frageId: ID } }),
     ]);
@@ -1004,7 +1013,7 @@ describe('Rückfragen über das Postfach der Konsole (E3, K-T01)', () => {
   });
 
   it('K-N03: Thread und Rücknahme scheitern → die offene Frage ohne Text steht im Log', async () => {
-    m.rufe
+    fibu
       .mockResolvedValueOnce({ daten: { threadId: ID }, requestId: 'r', status: 200 })
       .mockRejectedValueOnce(new FibuNichtVerfuegbar('TRANSPORT', {}));
     m.threadAnlegen.mockRejectedValue(new Error('db'));
@@ -1025,7 +1034,7 @@ describe('Rückfragen über das Postfach der Konsole (E3, K-T01)', () => {
   });
 
   it('E-Mail an die Betreuung scheitert: die Frage bleibt gestellt', async () => {
-    m.rufe.mockResolvedValue({ daten: { threadId: ID }, requestId: 'r', status: 200 });
+    fibu.mockResolvedValue({ daten: { threadId: ID }, requestId: 'r', status: 200 });
     m.betreuung.mockRejectedValue(new Error('smtp'));
     expect(await fragen.askAdvisor(MANDANT, { text: 'Wie geht das?' })).toEqual({ ok: true });
   });
@@ -1051,7 +1060,7 @@ describe('Rückfragen über das Postfach der Konsole (E3, K-T01)', () => {
   });
 
   it('TAXONE_ABGELEHNT (zu viele offene Fragen): Meldung des Kerns, kein Thread', async () => {
-    m.rufe.mockRejectedValue(
+    fibu.mockRejectedValue(
       new FibuKonflikt({
         status: 409,
         konflikt: 'TAXONE_ABGELEHNT',
@@ -1077,5 +1086,289 @@ describe('Rückfragen über das Postfach der Konsole (E3, K-T01)', () => {
     m.threadFinden.mockResolvedValue(null);
     expect(await fragen.withdrawQuestion(MANDANT, ID)).toEqual({ ok: true });
     expect(m.nachricht).not.toHaveBeenCalled();
+  });
+});
+
+// fibu legt bei „Ihre Kanzlei fragen“ zu einer Kontobuchung selbst eine Frage an und nennt
+// sie in der Antwort nicht. Ohne Verlauf im Postfach stünde sie ohne Text da, und die
+// Kanzlei erführe nichts davon.
+describe('Fragen, die fibu ohne Nennung ihrer ID anlegt (K-T01)', () => {
+  const kontakt = { tenantId: TENANT, clientId: MANDANT, contactId: KONTAKT };
+  const FRAGE = '88888888-8888-4888-8888-888888888888';
+  const ALT = '99999999-9999-4999-8999-999999999999';
+  const FREMDE = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const TEXT =
+    'Vom Kontoauszug: Abbuchung am 24.10.2026 über 74,13 €, Beispielfirma 059. Verwendungszweck: Vorgang 1059. Wozu gehört das?';
+  const buchung = {
+    id: ID,
+    bookingDate: '2026-10-24',
+    amountCents: -7413,
+    counterparty: 'Beispielfirma 059',
+    purpose: 'Vorgang 1059',
+    kind: 'missing',
+    candidates: [],
+  };
+  type Frage = { id: string; askedAt: string; text: string; ref?: { id: string }; answer?: object };
+  const frage = (id: string, weiter: Partial<Frage> = {}): Frage => ({
+    id,
+    askedAt: '2026-12-23T10:00:00.000Z',
+    text: '',
+    ...weiter,
+  });
+
+  /** fibu mit einer offenen Kontobuchung auf Seite 2 und der Fragenliste. */
+  function fibu(fragenliste: Frage[] = [frage(ALT)]) {
+    const stand = {
+      fragen: fragenliste,
+      gefragt: false,
+      /** Die Frage, die fibu anlegt. */
+      neu: frage(FRAGE),
+      /** Kommt zugleich aus einem anderen Tab dazu. */
+      nebenbei: [] as Frage[],
+      /** Fehler je Endpunkt, nachdem fibu den Schritt ausgeführt hat. */
+      danach: {} as Record<string, unknown>,
+      /** Fehler je Endpunkt, ohne dass fibu etwas getan hat. */
+      statt: {} as Record<string, unknown>,
+      aufrufe: [] as string[],
+    };
+    const auszug = (seite: number) => ({
+      questions: seite === 2 && !stand.gefragt ? [buchung] : [],
+      questionPage: { page: seite, pages: 2, total: 101 },
+      done: stand.gefragt ? [{ id: ID, kind: 'advisor' }] : [],
+    });
+    const schritte: Record<string, (eingabe: { query?: { seite?: string } }) => unknown> = {
+      portalKontoauszugLesen: (e) => auszug(Number(e.query?.seite ?? '1')),
+      portalFragenLesen: () => ({ items: [...stand.fragen] }),
+      portalKontobuchungBeantworten: () => {
+        stand.gefragt = true;
+        stand.fragen.push(stand.neu, ...stand.nebenbei);
+        return auszug(1);
+      },
+      portalKontobuchungZuruecknehmen: () => {
+        stand.gefragt = false;
+        stand.fragen = stand.fragen.filter((f) => f.id !== FRAGE || f.answer);
+        return auszug(1);
+      },
+      portalFrageStellen: () => {
+        stand.fragen.push(stand.neu, ...stand.nebenbei);
+        return { threadId: FRAGE };
+      },
+      portalFrageZuruecknehmen: () => ({}),
+    };
+    m.rufe.mockImplementation(async (endpunkt: Endpunkt, eingabe: object) => {
+      stand.aufrufe.push(endpunkt.name);
+      if (stand.statt[endpunkt.name]) throw stand.statt[endpunkt.name];
+      const daten = schritte[endpunkt.name]!(eingabe);
+      if (stand.danach[endpunkt.name]) throw stand.danach[endpunkt.name];
+      return { daten, requestId: 'r', status: 200 };
+    });
+    return stand;
+  }
+  const fragen_ = () => eingang.answerBank(MANDANT, ID, { type: 'advisor' });
+  const verloren = () => new FibuNichtVerfuegbar('TRANSPORT', {});
+
+  it('Kontobuchung: Verlauf unter der ID der neuen Frage mit der Buchung als Text, Betreuung benachrichtigt', async () => {
+    fibu();
+    expect(await fragen_()).toMatchObject({ ok: true, data: { done: [{ id: ID }] } });
+    expect(m.vorpruefen).toHaveBeenCalledWith(expect.anything(), kontakt);
+    expect(m.threadAnlegen).toHaveBeenCalledTimes(1);
+    expect(m.threadAnlegen).toHaveBeenCalledWith(expect.anything(), kontakt, {
+      threadId: FRAGE,
+      clientMutationId: FRAGE,
+      subject: expect.stringMatching(/^Frage: Vom Kontoauszug: Abbuchung am 24\.10\.2026/),
+      topic: 'GENERAL',
+      body: TEXT.replace(' €', '\u00a0€'),
+    });
+    expect(m.betreuung).toHaveBeenCalledWith(expect.anything(), {
+      tenantId: TENANT,
+      clientId: MANDANT,
+      threadId: FRAGE,
+    });
+    expect(m.revalidate).toHaveBeenCalled();
+  });
+
+  it('Postfach aus oder Kontakt inaktiv: Text der Konsole, kein Aufruf von fibu', async () => {
+    const { ActionError } = await import('@/server/actions/action-error');
+    fibu();
+    m.vorpruefen.mockRejectedValue(new ActionError('Das Nachrichtenfach ist nicht aktiviert.'));
+    expect(await fragen_()).toMatchObject({
+      ok: false,
+      error: 'Das Nachrichtenfach ist nicht aktiviert.',
+    });
+    expect(m.rufe).not.toHaveBeenCalled();
+  });
+
+  it('die Buchung ist nicht mehr offen: fester Text, keine Frage', async () => {
+    const stand = fibu();
+    stand.gefragt = true;
+    expect(await fragen_()).toEqual({
+      ok: false,
+      error: RUECKFRAGE_TEXTE.buchungGeaendert,
+      errorCode: 'CONFLICT',
+    });
+    expect(stand.aufrufe).not.toContain('portalKontobuchungBeantworten');
+  });
+
+  it('Verlauf scheitert: Buchung in fibu gelöst, damit keine Frage ohne Text offen bleibt', async () => {
+    const stand = fibu();
+    m.threadAnlegen.mockRejectedValue(new Error('db'));
+    expect(await fragen_()).toEqual({
+      ok: false,
+      error: RUECKFRAGE_TEXTE.nichtGespeichert,
+      errorCode: 'INTERNAL_ERROR',
+    });
+    expect(stand.fragen.map((f) => f.id)).toEqual([ALT]);
+    expect(stand.gefragt).toBe(false);
+    expect(m.betreuung).not.toHaveBeenCalled();
+  });
+
+  it('gelingt auch das Lösen nicht, steht es ohne Inhalte im Log', async () => {
+    const stand = fibu();
+    stand.statt['portalKontobuchungZuruecknehmen'] = verloren();
+    m.threadAnlegen.mockRejectedValue(new Error('db'));
+    expect(await fragen_()).toMatchObject({ error: RUECKFRAGE_TEXTE.nichtGespeichert });
+    expect(m.log.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ komponente: 'taxone-rueckfrage', grund: 'TRANSPORT' }),
+      'Rückfrage: Frage zur Kontobuchung in fibu nicht zurückgenommen',
+    );
+    expect(JSON.stringify(m.log.warn.mock.calls)).not.toContain('Beispielfirma');
+  });
+
+  it('zugleich eine Frage aus einem anderen Tab: mit Verlauf stört sie nicht, ohne Verlauf wird nichts verwechselt', async () => {
+    let stand = fibu();
+    stand.nebenbei = [frage(FREMDE)];
+    m.threadsFinden.mockResolvedValue([{ id: FREMDE }]);
+    expect(await fragen_()).toMatchObject({ ok: true });
+    expect(m.threadAnlegen.mock.calls[0]![2]).toMatchObject({ threadId: FRAGE });
+
+    m.threadAnlegen.mockClear();
+    m.threadsFinden.mockResolvedValue([]);
+    stand = fibu();
+    stand.nebenbei = [frage(FREMDE)];
+    expect(await fragen_()).toMatchObject({ error: RUECKFRAGE_TEXTE.nichtGespeichert });
+    expect(m.threadAnlegen).not.toHaveBeenCalled();
+    expect(stand.fragen.map((f) => f.id)).toEqual([ALT, FREMDE]);
+  });
+
+  it('Antwort von fibu verloren, Frage aber angelegt: der Verlauf entsteht trotzdem', async () => {
+    const stand = fibu();
+    stand.danach['portalKontobuchungBeantworten'] = verloren();
+    expect(await fragen_()).toMatchObject({ ok: true, data: { done: [{ id: ID }] } });
+    expect(m.threadAnlegen.mock.calls[0]![2]).toMatchObject({ threadId: FRAGE });
+  });
+
+  it('Antwort verloren und keine Frage angelegt: offener Ausgang, kein Verlauf', async () => {
+    const stand = fibu();
+    stand.statt['portalKontobuchungBeantworten'] = verloren();
+    expect(await fragen_()).toMatchObject({ ok: false, error: FIBU_AKTION_TEXTE.unklar });
+    expect(m.threadAnlegen).not.toHaveBeenCalled();
+    expect(stand.aufrufe).not.toContain('portalKontobuchungZuruecknehmen');
+  });
+
+  it('zu viele offene Fragen: Meldung des Kerns, kein Verlauf; Limit für Antworten', async () => {
+    const stand = fibu();
+    stand.statt['portalKontobuchungBeantworten'] = new FibuKonflikt({
+      status: 409,
+      konflikt: 'TAXONE_ABGELEHNT',
+      meldung: 'Es warten schon 50 Fragen.',
+    });
+    expect(await fragen_()).toMatchObject({ ok: false, error: 'Es warten schon 50 Fragen.' });
+    expect(m.threadAnlegen).not.toHaveBeenCalled();
+    m.rufe.mockClear();
+    m.gesperrt.add('schreiben');
+    expect(await fragen_()).not.toMatchObject({ errorCode: 'RATE_LIMITED' });
+    m.rufe.mockClear();
+    m.gesperrt.add('antworten');
+    expect(await fragen_()).toMatchObject({ ok: false, errorCode: 'RATE_LIMITED' });
+    expect(m.rufe).not.toHaveBeenCalled();
+  });
+
+  it('„Lösen“ nimmt die Frage der Buchung zurück: Vermerk im Verlauf wie bei „Zurücknehmen“', async () => {
+    const stand = fibu([frage(ALT), frage(FRAGE)]);
+    stand.gefragt = true;
+    m.gesperrt.add('schreiben');
+    expect(await eingang.undoBank(MANDANT, ID)).toMatchObject({ ok: true, data: { done: [] } });
+    expect(m.rufe).toHaveBeenCalledWith(
+      ENDPUNKTE.portalKontobuchungZuruecknehmen,
+      expect.objectContaining({ params: { mandantId: MANDANT, buchungId: ID } }),
+    );
+    expect(m.nachricht).toHaveBeenCalledTimes(1);
+    expect(m.nachricht).toHaveBeenCalledWith(
+      expect.anything(),
+      kontakt,
+      expect.objectContaining({ threadId: FRAGE, body: RUECKFRAGE_TEXTE.zurueckgenommen }),
+    );
+  });
+
+  it('„Lösen“ ohne Rücknahme einer Frage: kein Vermerk, auch nicht zu einer eben beantworteten', async () => {
+    let stand = fibu([frage(ALT), frage(FRAGE, { answer: { text: '', at: '' } })]);
+    stand.gefragt = true;
+    expect(await eingang.undoBank(MANDANT, ID)).toMatchObject({ ok: true });
+    stand = fibu([]);
+    expect(await eingang.undoBank(MANDANT, ID)).toMatchObject({ ok: true });
+    expect(stand.aufrufe).toEqual(['portalFragenLesen', 'portalKontobuchungZuruecknehmen']);
+    expect(m.nachricht).not.toHaveBeenCalled();
+    m.gesperrt.add('antworten');
+    expect(await eingang.undoBank(MANDANT, ID)).toMatchObject({ errorCode: 'RATE_LIMITED' });
+    expect(stand.aufrufe).toHaveLength(2);
+  });
+
+  it('„Lösen“ bleibt erfolgreich, wenn der Vermerk scheitert; der Fehler steht im Log', async () => {
+    const stand = fibu([frage(FRAGE)]);
+    stand.gefragt = true;
+    m.nachricht.mockRejectedValue(new Error('db'));
+    expect(await eingang.undoBank(MANDANT, ID)).toMatchObject({ ok: true });
+    expect(m.log.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ komponente: 'taxone-rueckfrage' }),
+      'Rückfrage: Rücknahme beim Lösen einer Kontobuchung nicht vermerkt',
+    );
+  });
+
+  it('neue Frage, Antwort von fibu verloren: der Verlauf entsteht unter der einen neuen Frage', async () => {
+    const stand = fibu();
+    stand.danach['portalFrageStellen'] = verloren();
+    expect(await fragen.askAdvisor(MANDANT, { text: 'Wie geht das?' })).toEqual({ ok: true });
+    expect(m.threadAnlegen.mock.calls[0]![2]).toMatchObject({
+      threadId: FRAGE,
+      body: 'Wie geht das?',
+    });
+  });
+
+  it('neue Frage, Antwort verloren und nichts oder nicht eindeutig angelegt: offener Ausgang', async () => {
+    for (const einrichten of [
+      (stand: ReturnType<typeof fibu>) => {
+        stand.statt['portalFrageStellen'] = verloren();
+      },
+      (stand: ReturnType<typeof fibu>) => {
+        stand.danach['portalFrageStellen'] = verloren();
+        stand.nebenbei = [frage(FREMDE)];
+      },
+      // Die einzige neue Frage gehört zu einem Beleg, die gestellte nicht.
+      (stand: ReturnType<typeof fibu>) => {
+        stand.danach['portalFrageStellen'] = verloren();
+        stand.neu = frage(FREMDE, { ref: { id: ID2 } });
+      },
+    ]) {
+      einrichten(fibu());
+      expect(await fragen.askAdvisor(MANDANT, { text: 'Wie geht das?' })).toMatchObject({
+        ok: false,
+        error: FIBU_AKTION_TEXTE.unklar,
+      });
+    }
+    expect(m.threadAnlegen).not.toHaveBeenCalled();
+  });
+
+  it('eine klare Ablehnung liest nichts nach', async () => {
+    const stand = fibu();
+    stand.statt['portalFrageStellen'] = new FibuNichtBerechtigt({
+      status: 403,
+      grund: 'PORTAL_GESPERRT',
+      meldung: 'Dienst',
+    });
+    expect(await fragen.askAdvisor(MANDANT, { text: 'Wie geht das?' })).toMatchObject({
+      ok: false,
+      error: FIBU_KEIN_RECHT.PORTAL_GESPERRT,
+    });
+    expect(stand.aufrufe).toEqual(['portalFragenLesen', 'portalFrageStellen']);
   });
 });

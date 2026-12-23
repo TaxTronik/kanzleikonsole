@@ -36,6 +36,8 @@ import {
 } from '@taxtronik/fibu-contract';
 import { z } from 'zod';
 import { jsonWert, taxoneEingabe, TAXONE_TEXTE } from '@/server/fibu/taxone/aktion';
+import { kontobuchungLoesen, kontofrageStellen } from '@/server/fibu/taxone/kontofrage';
+import { rueckfrageVorpruefenTx } from '@/server/fibu/taxone/rueckfragen';
 import { alsAntwort } from '@/server/fibu/taxone/sichten';
 import { checkPortalAnswerLimit } from '@/server/rate-limit';
 import { eingabe, taxone, taxoneAbsage, taxoneSuche } from './rahmen';
@@ -290,7 +292,9 @@ export async function fetchInboundMail(shownClientId: string) {
 
 // ----- Kontoauszug ------------------------------------------------------------------
 
+/** `advisor` legt in fibu eine Frage an; ihr Verlauf entsteht hier (kontofrage.ts, K-T01). */
 export async function answerBank(shownClientId: string, transactionId: string, answer: BankAnswer) {
+  const anKanzlei = answer?.type === 'advisor';
   return taxone({
     shownClientId,
     limit: checkPortalAnswerLimit,
@@ -299,7 +303,9 @@ export async function answerBank(shownClientId: string, transactionId: string, a
         params: { buchungId: transactionId },
         body: jsonWert(answer ?? {}),
       }),
-    aufruf: async (dienst, e) => {
+    ...(anKanzlei ? { vorpruefen: rueckfrageVorpruefenTx } : {}),
+    aufruf: async (dienst, e, person) => {
+      if (anKanzlei) return kontofrageStellen(dienst, person, e.params.buchungId, e.body);
       const { daten } = await dienst.rufe(ENDPUNKTE.portalKontobuchungBeantworten, e);
       return { data: alsAntwort('portalKontobuchungBeantworten', daten) };
     },
@@ -314,10 +320,9 @@ export async function undoBank(shownClientId: string, transactionId: string) {
       eingabe(z.object({ params: Buchung }).strict(), {
         params: { buchungId: transactionId },
       }),
-    aufruf: async (dienst, e) => {
-      const { daten } = await dienst.rufe(ENDPUNKTE.portalKontobuchungZuruecknehmen, e);
-      return { data: alsAntwort('portalKontobuchungZuruecknehmen', daten) };
-    },
+    aufruf: async (dienst, e, person) => ({
+      data: await kontobuchungLoesen(dienst, person, e.params.buchungId),
+    }),
   });
 }
 

@@ -18,6 +18,9 @@ import 'server-only';
 //            → E-Mail an die Betreuung ohne Text (`benachrichtigeBetreuungTx`,
 //            Systemkontext). Scheitert der Thread, nimmt die Konsole die Frage in
 //            fibu sofort zurück, damit keine Frage ohne Text offen bleibt.
+//            Geht die Antwort von fibu verloren, sucht die Konsole die Frage in der
+//            Fragenliste (./fragenstand.ts) und legt den Thread dann an.
+//   Kontofrage „Ihre Kanzlei fragen“ zu einer Kontobuchung: ./kontofrage.ts.
 //   Rücknahme fibu `portalFrageZuruecknehmen` → fester Vermerk der Mandantin im
 //            Thread (Thread fehlt: nur fibu).
 //   Antwort  Vorprüfung im Kanzlei-Kontext (Recht „Mandantenpost“, Thread des
@@ -52,6 +55,8 @@ import { benachrichtigeBetreuungTx } from './benachrichtigung';
 export const RUECKFRAGE_TEXTE = {
   nichtGespeichert:
     'Ihre Frage konnte nicht gespeichert werden. Bitte versuchen Sie es in einigen Minuten erneut.',
+  buchungGeaendert:
+    'Diese Buchung wartet nicht mehr auf eine Antwort. Bitte laden Sie die Seite neu.',
   ohneVerlauf: 'Zu dieser Frage gibt es keinen Verlauf im Postfach.',
   verlaufErledigt:
     'Der Verlauf dieser Frage ist im Postfach erledigt. Öffnen Sie ihn dort zuerst wieder.',
@@ -134,6 +139,12 @@ export async function rueckfrageAnlegen(
     );
   }
   return true;
+}
+
+/** Angemeldete Person: Kontext ihrer Transaktionen und Verfasserin im Postfach. */
+export interface Mandantin {
+  readonly ctx: TenantContext;
+  readonly actor: PortalInboxActor;
 }
 
 /** Vermerk der Mandantin im Thread nach der Rücknahme in fibu; ohne Thread nichts. */

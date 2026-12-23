@@ -43,11 +43,14 @@ import type {
   ActionRunResult,
 } from '@/server/actions/action-runner';
 import { ENDPUNKTE } from '@taxtronik/fibu-contract';
+import type { TxClient } from '@taxtronik/db';
 import { parseActionInput } from '@/server/actions/form-data';
 import { portalAction } from '@/server/actions/portal-action';
 import { fibuPortalAktion, type FibuDienst } from '@/server/fibu/aktion';
 import { taxoneAbgelehnt, taxoneFehlschlag, TAXONE_TEXTE } from '@/server/fibu/taxone/aktion';
+import type { Mandantin } from '@/server/fibu/taxone/rueckfragen';
 import { alsSicht, type TaxoneSichten } from '@/server/fibu/taxone/sichten';
+import type { PortalInboxActor } from '@/server/inbox/portal-mutations';
 import {
   checkPortalReadLimit,
   checkPortalWriteLimit,
@@ -60,7 +63,9 @@ export interface TaxonePortalSpec<TData, TRun> {
   /** Angezeigter Mandant (Kopf); nur zum Vergleich mit der Sitzung. */
   shownClientId: string;
   parse?: () => ActionParseResult<TData>;
-  aufruf: (dienst: FibuDienst, daten: TData) => Promise<TRun>;
+  /** Prüfung der Konsole vor dem Aufruf, in der Tenant-Transaktion der Person. */
+  vorpruefen?: (tx: TxClient, actor: PortalInboxActor) => Promise<void>;
+  aufruf: (dienst: FibuDienst, daten: TData, person: Mandantin) => Promise<TRun>;
   /** Vorgabe: das Schreiblimit des Portals. */
   limit?: Limit;
   /** Ändert nichts (`taxoneSuche`). */
@@ -72,17 +77,21 @@ export function taxone<TData = undefined, TRun extends ActionRunResult = void>(
   spec: TaxonePortalSpec<TData, TRun>,
 ) {
   const { limit = checkPortalWriteLimit } = spec;
-  return fibuPortalAktion<TData, string, TRun | ActionFailure>({
+  return fibuPortalAktion<TData, Mandantin, TRun | ActionFailure>({
     shownClientId: spec.shownClientId,
     nurLesen: spec.nurLesen === true,
     ...(spec.parse ? { parse: spec.parse } : {}),
-    vorbereiten: async (_tx, k) => k.g.contactId,
-    aufruf: async (dienst, daten, kontaktId) => {
-      if (!(await limit(kontaktId)).ok) {
+    vorbereiten: async (tx, k) => {
+      const actor = { tenantId: k.g.tenantId, clientId: k.mandantId, contactId: k.g.contactId };
+      await spec.vorpruefen?.(tx, actor);
+      return { ctx: k.g.ctx, actor };
+    },
+    aufruf: async (dienst, daten, person) => {
+      if (!(await limit(person.actor.contactId)).ok) {
         return taxoneFehlschlag(TAXONE_TEXTE.gedrosselt, 'RATE_LIMITED');
       }
       try {
-        return await spec.aufruf(dienst, daten);
+        return await spec.aufruf(dienst, daten, person);
       } catch (fehler) {
         const abgelehnt = taxoneAbgelehnt(fehler);
         if (abgelehnt) return abgelehnt;

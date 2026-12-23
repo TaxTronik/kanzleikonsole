@@ -119,6 +119,8 @@ code_refs:
   - apps/web/src/server/fibu/zustand.ts
   - apps/web/src/server/fibu/ungueltig-texte.ts
   - apps/web/src/server/fibu/taxone/rueckfragen.ts
+  - apps/web/src/server/fibu/taxone/fragenstand.ts
+  - apps/web/src/server/fibu/taxone/kontofrage.ts
   - apps/web/src/server/fibu/taxone/benachrichtigung.ts
   - 'apps/web/src/app/portal/(protected)/taxone/_aktionen/fragen.ts'
   - 'apps/web/src/app/portal/(protected)/taxone/_aktionen/rahmen.ts'
@@ -730,6 +732,17 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   (`/staff/inbox`) setzen den Vermerk in fibu nicht. Gelingt die Rücknahme in fibu nicht oder
   scheitert nach einer gespeicherten Antwort der Hinweis an die Kontakte, steht das mit den IDs und
   der Fehlerklasse im Log, ohne Text und Adressen (K-N03); die Antwort bleibt gesendet.
+- **Frage zu einer Kontobuchung und verlorene Antwort (K-T01, 23. Dezember 2026, ungeprüfter Entwurf).**
+  „Ihre Kanzlei fragen“ zu einer Buchung vom Kontoauszug ist eine Frage wie jede andere: Sie steht mit
+  Buchungstag, Betrag, Gegenseite und Verwendungszweck im Postfach, und die Betreuung bekommt die
+  E-Mail. fibu legt diese Frage selbst an und nennt ihre ID nicht. Die Konsole liest die Fragenliste
+  davor und danach und legt den Thread unter der einen neuen Frage an, die noch keinen hat. Ist sie
+  nicht eindeutig oder scheitert der Thread, löst die Konsole die Buchung in fibu wieder; damit ist
+  auch die Frage zurückgenommen, und die Mandantin sieht, dass nichts gespeichert ist. Geht die
+  Antwort von fibu auf eine Frage verloren, sucht die Konsole ebenso nach der neuen Frage; findet sie
+  keine eindeutige, bleibt der Ausgang offen. Löst die Mandantin die Buchung später, endet der Thread
+  mit dem Vermerk der Rücknahme (`kontofrage.ts`, `fragenstand.ts`, `aktionen.test.ts` des Portals,
+  E2E `27-fibu-taxone.spec.ts`).
 - **Lebenszeichen (fibu D-64).** `/staff/admin/jobs` zeigt den Stand der Konsole-Worker (Redis)
   und des fibu-Workers (`GET /v1/health`, Feld `worker`) mit festen Texten.
 - **Störungen des fibu-Workers (22. Dezember 2026).** Einstellungen → Integrationen zeigt fibu wie das

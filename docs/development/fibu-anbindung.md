@@ -361,7 +361,10 @@ Akteursbestätigung (`rechte`, `ltg`), maßgeblich bleibt fibu.
   (`portal.features.clientInbox`) kann die Mandantin keine Frage stellen; die
   Kanzlei antwortet nur mit dem Recht für Mandantenpost. Eine neue Frage
   benachrichtigt die Betreuung des Mandanten per E-Mail über die Mail-Outbox
-  (Anlass `taxone-rueckfrage`, ohne Fragetext und Mandantennamen).
+  (Anlass `taxone-rueckfrage`, ohne Fragetext und Mandantennamen). Zu einer
+  Kontobuchung legt fibu die Frage selbst an, ohne ihre ID zu nennen; die
+  Konsole findet sie im Vergleich der Fragenliste davor und danach
+  (`kontofrage.ts`, `fragenstand.ts`), ebenso nach einer verlorenen Antwort.
 - **Statuscodes (E3).** Unter `/portal` und `/staff/pruefer` gibt es kein
   `loading.tsx`: `notFound()` ergibt dort HTTP 404
   (`src/__tests__/seiten-statuscodes.test.ts`, `28-statuscodes.spec.ts`). Die

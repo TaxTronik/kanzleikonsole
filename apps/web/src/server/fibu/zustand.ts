@@ -424,24 +424,29 @@ const OHNE_ANTWORT_DES_DIENSTES: ReadonlySet<FibuAusfallGrund> = new Set([
   'STATUS',
 ]);
 
+/** Nur dann nennt der Dienst bei `INTERN` eine Meldung (Vertrag, fehler.ts). */
+function beimSpeichernAbgerissen(fehler: unknown): boolean {
+  return (
+    fehler instanceof FibuNichtVerfuegbar && fehler.grund === 'INTERN' && fehler.meldung !== null
+  );
+}
+
+/** Kann fibu einen schreibenden Aufruf ausgeführt haben, obwohl er mit diesem Fehler endete? */
+export function ausgangOffen(fehler: unknown): boolean {
+  if (fehler instanceof FibuProtokollFehler || beimSpeichernAbgerissen(fehler)) return true;
+  return (
+    fehler instanceof FibuNichtVerfuegbar &&
+    fehler.code !== 'ZEITLIMIT' &&
+    OHNE_ANTWORT_DES_DIENSTES.has(fehler.grund)
+  );
+}
+
 function ausfallText(fehler: FibuFehler, schreibend: boolean): string {
   if (fehler instanceof FibuNichtVerfuegbar && fehler.code === 'ZEITLIMIT') {
     return FIBU_AKTION_TEXTE.ausgelastet;
   }
-  // Nur dann nennt der Dienst bei `INTERN` eine Meldung (Vertrag, fehler.ts).
-  if (
-    schreibend &&
-    fehler instanceof FibuNichtVerfuegbar &&
-    fehler.grund === 'INTERN' &&
-    fehler.meldung !== null
-  ) {
-    return FIBU_AKTION_TEXTE.ungewiss;
-  }
-  const ausgangOffen =
-    schreibend &&
-    (fehler instanceof FibuProtokollFehler ||
-      (fehler instanceof FibuNichtVerfuegbar && OHNE_ANTWORT_DES_DIENSTES.has(fehler.grund)));
-  return ausgangOffen ? FIBU_AKTION_TEXTE.unklar : FIBU_AKTION_TEXTE.nichtErreichbar;
+  if (!schreibend || !ausgangOffen(fehler)) return FIBU_AKTION_TEXTE.nichtErreichbar;
+  return beimSpeichernAbgerissen(fehler) ? FIBU_AKTION_TEXTE.ungewiss : FIBU_AKTION_TEXTE.unklar;
 }
 
 function ausfallErgebnis(fehler: FibuFehler, schreibend: boolean): ActionFailure {

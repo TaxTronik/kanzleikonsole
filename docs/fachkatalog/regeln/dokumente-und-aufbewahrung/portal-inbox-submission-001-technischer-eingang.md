@@ -359,6 +359,10 @@ Rücknahme endet mit einem festen Vermerk der Mandantin im Thread. Ohne eingesch
 Nachrichtenfach gibt es keine Fragen. Eine Antwort direkt im Posteingang setzt den Vermerk in fibu
 nicht.
 
+Nachtrag 23. Dezember 2026 (K-T01, ungeprüfter Entwurf): Auch „Ihre Kanzlei fragen“ zu einer Buchung
+vom Kontoauszug legt einen solchen Thread an, Thema Allgemein, mit den Angaben der Buchung als
+Nachricht der Mandantin. Entsteht kein Thread, bleibt in fibu keine Frage offen.
+
 ## Bekannte Abweichungen und Grenzen
 
 Die Datenbankgrenzen und RLS-Fälle sind implementiert und getestet. Der

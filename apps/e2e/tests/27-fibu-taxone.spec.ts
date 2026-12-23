@@ -20,8 +20,9 @@
 //      übergibt den Beleg jedes Mal erneut, bis fibu ihn annimmt (FP-A7-16).
 //   7. Eigener Test: Sie lädt eine Umsatzliste mit mehr Buchungen hoch, als eine
 //      Seite Kontofragen fasst (Vertrag, TX1-LST-001: 100), blättert über die
-//      Adresse, beantwortet auf der zweiten Seite und öffnet Adressen, die es
-//      nicht (mehr) gibt.
+//      Adresse, beantwortet auf der zweiten Seite, gibt eine Buchung an die Kanzlei
+//      (Text im Postfach, E-Mail, lesbar in der Mandantenakte, K-T01) und öffnet
+//      Adressen, die es nicht (mehr) gibt.
 //   8. Eigener Test: Sie trägt mehr Fahrten ein, als eine Seite fasst (50), und
 //      blättert über die Adresse (FIBU-TRAVEL-001, TX1-LST-001).
 // Voraussetzung: Dev-Seed (Mustermann GmbH mit Portal-Kontakt, Nachrichtenfach
@@ -409,6 +410,33 @@ test.describe('taxone im Portal gegen den fibu-Dienst (F6)', () => {
     expect(before).toBeGreaterThan(100);
     await question.getByRole('button', { name: /^Gehört nicht zum Betrieb/ }).click();
     await expect.poll(left).toBe(before - 1);
+
+    // „Ihre Kanzlei fragen“ (K-T01): fibu legt die Frage an, die Konsole Text und E-Mail.
+    const shown = await question.innerText();
+    await question.getByRole('button', { name: /^Ihre Kanzlei fragen/ }).click();
+    await expect.poll(left, { timeout: 30_000 }).toBe(before - 2);
+    const [threadId, body] = psql(
+      `SELECT thread_id || '|' || body FROM portal_inbox_message
+        WHERE client_id = '${portalClientId()}' AND author_type = 'CLIENT_CONTACT'
+        ORDER BY created_at DESC LIMIT 1`,
+    ).split('|');
+    const purpose = /^Vom Kontoauszug: Abbuchung am .+ Verwendungszweck: (.+)\. Wozu/.exec(body!);
+    expect(purpose, `Text der Frage: ${body}`).not.toBeNull();
+    expect(shown).toContain(purpose![1]);
+    expect(
+      Number(
+        psql(
+          `SELECT count(*) FROM mail_outbox WHERE purpose = 'taxone-rueckfrage'
+            AND resource_id = '${threadId}' AND payload::text NOT LIKE '%Beispielfirma%'`,
+        ),
+      ),
+      'E-Mail an die Betreuung eingeplant, ohne Angaben der Buchung',
+    ).toBeGreaterThan(0);
+    const advisor = await loginAs(browser, ADMIN_EMAIL);
+    await advisor.goto(`/staff/clients/${portalClientId()}/taxone/fragen`);
+    const asked = advisor.getByRole('listitem').filter({ hasText: body! });
+    await expect(asked.getByRole('textbox', { name: 'Antwort' })).toBeVisible();
+    await advisor.context().close();
 
     // Hinter der letzten Seite steht die letzte; Unlesbares fällt auf die Vorgabe.
     await page.goto(`${eingang}?konto=999&stapel=zwei&beleg=neu`);

@@ -30,6 +30,7 @@ import {
   taxoneFehlschlag,
   TAXONE_TEXTE,
 } from '@/server/fibu/taxone/aktion';
+import { fragenstandLesen, neueFrageOhneVerlauf } from '@/server/fibu/taxone/fragenstand';
 import {
   rueckfrageAnlegen,
   rueckfrageVorpruefenTx,
@@ -37,7 +38,7 @@ import {
   RUECKFRAGE_TEXTE,
 } from '@/server/fibu/taxone/rueckfragen';
 import { alsAntwort } from '@/server/fibu/taxone/sichten';
-import { fibuLogFelder } from '@/server/fibu/zustand';
+import { ausgangOffen, fibuLogFelder } from '@/server/fibu/zustand';
 import { log } from '@/server/logger';
 import { checkPortalWriteLimit } from '@/server/rate-limit';
 import { eingabe, taxone, taxoneAbsage, taxoneSuche } from './rahmen';
@@ -111,6 +112,8 @@ export async function askAdvisor(shownClientId: string, input: QuestionInput) {
       if (!(await checkPortalWriteLimit(v.actor.contactId)).ok) {
         return taxoneFehlschlag(TAXONE_TEXTE.gedrosselt, 'RATE_LIMITED');
       }
+      const belegId = daten.refId ?? null;
+      const vorher = await fragenstandLesen(dienst);
       let threadId: string;
       try {
         const { daten: gestellt } = await dienst.rufe(ENDPUNKTE.portalFrageStellen, {
@@ -120,7 +123,12 @@ export async function askAdvisor(shownClientId: string, input: QuestionInput) {
       } catch (fehler) {
         const abgelehnt = taxoneAbgelehnt(fehler);
         if (abgelehnt) return abgelehnt;
-        throw fehler;
+        // Die Antwort ging verloren: fibu kann die Frage trotzdem angelegt haben.
+        const angelegt = ausgangOffen(fehler)
+          ? await neueFrageOhneVerlauf(dienst, v, vorher, belegId).catch(() => null)
+          : null;
+        if (angelegt === null) throw fehler;
+        threadId = angelegt;
       }
       const angelegt = await rueckfrageAnlegen(v.ctx, v.actor, {
         threadId,
