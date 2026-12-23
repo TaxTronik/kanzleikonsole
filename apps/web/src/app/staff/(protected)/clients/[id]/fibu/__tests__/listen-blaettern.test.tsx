@@ -388,7 +388,7 @@ describe('Kontenliste (FP-A2-14, FP-A9-09)', () => {
     startsOn: string,
     endsOn: string,
   ) => ({
-    ...UEBERSICHT.fiscalYears[0],
+    ...UEBERSICHT.fiscalYears[0]!,
     id,
     businessUnitId,
     year,

@@ -216,7 +216,7 @@ const entwurf = (teil: object = {}) => ({
 });
 const stand = (teil: object) => ({
   id: ENTWURF,
-  returnType: 'VAT_ANNUAL',
+  returnType: 'VAT_ANNUAL' as const,
   period: '2026',
   revision: 1,
   status: 'DRAFT',
