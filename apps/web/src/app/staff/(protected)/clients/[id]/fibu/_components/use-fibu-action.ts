@@ -27,6 +27,7 @@ import type { StepUpAction } from '@/lib/step-up-catalog';
 import type { ActionResult } from '@/server/actions/types';
 import { useFibuFeedbackScope, useFibuFeedbackScopeValue } from './feedback-scope';
 import type { FibuFeedback } from './feedback-store';
+import { feldname } from './feldnamen';
 
 export type { FibuFeedback } from './feedback-store';
 
@@ -47,13 +48,25 @@ export interface FibuActionOptions {
   readonly slot?: string;
 }
 
-/** Fehlertext einer Action inklusive Feldfehlern. */
+/** Sammelmeldung der Eingabeprüfung; hier markiert die Maske keine Felder, der Text nennt sie. */
+const MARKIERTE_ANGABEN = 'Bitte prüfen Sie die markierten Angaben.';
+
+/** Fehlertext einer Action; Feldfehler mit der Beschriftung der Maske (`feldnamen.ts`). */
 export function actionErrorText(result: ActionResult): string {
-  const fields = Object.entries(result.fieldErrors ?? {})
-    .flatMap(([field, messages]) => (messages ?? []).map((message) => `${field}: ${message}`))
-    .join('; ');
   const base = result.error ?? 'Die Aktion ist fehlgeschlagen.';
-  return fields ? `${base} (${fields})` : base;
+  const fields = Object.entries(result.fieldErrors ?? {}).flatMap(([field, messages]) => {
+    const name = feldname(field);
+    return (messages ?? []).map((message) => ({
+      message,
+      line: name === null ? message : `${name}: ${message}`,
+    }));
+  });
+  const lines = [...new Set(fields.map(({ line }) => line))];
+  if (lines.length === 0) return base;
+  if (fields.every(({ message }) => message === base)) return lines.join('\n');
+  return [base === MARKIERTE_ANGABEN ? 'Bitte prüfen Sie diese Angaben:' : base, ...lines].join(
+    '\n',
+  );
 }
 
 function failureFeedback(
