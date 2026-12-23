@@ -6,6 +6,7 @@
 // mit ihren Eingaben stehen und nennt den offenen Ausgang. FP-A7-16: Die Kanzlei
 // behebt hier, warum fibu einen Kontoauszug nicht annimmt (IBAN berichtigen,
 // Standardkonto festlegen); FP-A2-20: eine ungültige IBAN steht am Konto und am Feld.
+// FP-A2-13: Bei mehreren Betrieben nennt das Bankkonto den, dem seine Umsätze gehören.
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ACTION_UNCONFIRMED } from '@/lib/call-action';
@@ -33,14 +34,19 @@ const GESCHAEFT = {
   archived: false,
   moneyAccountKey: 'bank',
 };
+const LADEN = { id: 'u-1', name: 'Laden', active: true };
+const HOF = { id: 'u-2', name: 'Hof', active: true };
 const SPAR = { ...GESCHAEFT, id: 'b', label: 'Sparkonto', iban: null, ibanValid: true };
 
-function zeige(accounts: (typeof GESCHAEFT | typeof SPAR)[], darfVerwalten = true) {
+type Konto = (typeof GESCHAEFT | typeof SPAR) & { businessUnitId?: string | null };
+
+function zeige(accounts: Konto[], darfVerwalten = true, betriebe: (typeof LADEN)[] = [LADEN]) {
   return render(
     <PortalSettings
       portalEnabled
       changedAt={null}
       accounts={accounts}
+      betriebe={betriebe}
       moneyAccountKeys={['bank']}
       darfVerwalten={darfVerwalten}
       actions={actions}
@@ -61,6 +67,7 @@ describe('Freischaltung von taxone im Portal', () => {
         portalEnabled={false}
         changedAt={null}
         accounts={[]}
+        betriebe={[]}
         moneyAccountKeys={[]}
         darfVerwalten
         actions={actions}
@@ -154,6 +161,69 @@ describe('Bankkonten für Kontoauszüge', () => {
     await klicke('Bankkonto speichern');
     expect(screen.getByText('Bitte noch einmal.')).toBeTruthy();
     expect(screen.queryByText(/Das Bankkonto ist gespeichert/)).toBeNull();
+  });
+
+  it('FP-A2-13: ordnet das Bankkonto einem Betrieb zu und nimmt die Zuordnung zurück', async () => {
+    actions.saveBankAccount.mockResolvedValue({ ok: true });
+    zeige([GESCHAEFT], true, [LADEN, HOF, { id: 'u-3', name: 'Alt', active: false }]);
+    const wahl = screen.getByLabelText('Betrieb für Geschäftskonto') as HTMLSelectElement;
+    expect(wahl.value).toBe('');
+    // Nur aktive Betriebe; andere lehnt fibu ab.
+    expect([...wahl.options].map((option) => option.text)).toEqual([
+      'Ohne Betrieb',
+      'Laden',
+      'Hof',
+    ]);
+    expect(screen.getByText(/in wessen Stapel seine Transaktionen kommen/)).toBeTruthy();
+    await act(async () => {
+      fireEvent.change(wahl, { target: { value: 'u-2' } });
+    });
+    // `bankkontoSpeichern` ersetzt das Konto: Die übrigen Angaben gehen mit.
+    expect(actions.saveBankAccount).toHaveBeenLastCalledWith({
+      id: 'a',
+      label: 'Geschäftskonto',
+      iban: GESCHAEFT.iban,
+      bic: 'BYLADEM1001',
+      bankName: 'Beispielbank',
+      isDefault: false,
+      businessUnitId: 'u-2',
+    });
+    cleanup();
+    zeige([{ ...GESCHAEFT, businessUnitId: 'u-3' }], true, [
+      LADEN,
+      { id: 'u-3', name: 'Alt', active: false },
+    ]);
+    const alt = screen.getByLabelText('Betrieb für Geschäftskonto') as HTMLSelectElement;
+    expect(alt.selectedOptions[0]?.text).toBe('Alt (inaktiv)');
+    await act(async () => {
+      fireEvent.change(alt, { target: { value: '' } });
+    });
+    expect(actions.saveBankAccount.mock.lastCall?.[0]).toMatchObject({ businessUnitId: null });
+  });
+
+  it('FP-A2-13: nennt einen inzwischen stillgelegten Betrieb; andere Änderungen lassen ihn stehen', async () => {
+    actions.saveBankAccount.mockResolvedValue({
+      ok: false,
+      error: 'Allgemeiner Text.',
+      konflikt: 'STATUS_UNPASSEND',
+    });
+    zeige([{ ...GESCHAEFT, businessUnitId: 'u-1' }, SPAR], true, [LADEN, HOF]);
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Betrieb für Geschäftskonto'), {
+        target: { value: 'u-2' },
+      });
+    });
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Dieser Betrieb ist nicht mehr aktiv. Bitte laden Sie die Seite neu.',
+    );
+    await klicke('Geschäftskonto als Standardkonto verwenden');
+    expect(actions.saveBankAccount.mock.lastCall?.[0]).not.toHaveProperty('businessUnitId');
+  });
+
+  it('FP-A2-13: ohne Auswahl, solange es nur einen Betrieb gibt', () => {
+    zeige([GESCHAEFT]);
+    expect(screen.queryByLabelText('Betrieb für Geschäftskonto')).toBeNull();
+    expect(screen.queryByText(/in wessen Stapel/)).toBeNull();
   });
 
   it('Anlegen: das erste Konto wird Standardkonto; ohne „Verwalten“ gesperrt', async () => {

@@ -15,12 +15,19 @@
 
 import { useState, useTransition } from 'react';
 import { callAction } from '@/lib/call-action';
-import { Bankkonten, type BankkontenAktionen, type Bankkonto, type Ergebnis } from './bankkonten';
+import {
+  Bankkonten,
+  type BankkontenAktionen,
+  type Bankkonto,
+  type BetriebOption,
+  type Ergebnis,
+} from './bankkonten';
 
 export function PortalSettings({
   portalEnabled,
   changedAt,
   accounts,
+  betriebe,
   moneyAccountKeys,
   darfVerwalten,
   actions,
@@ -29,6 +36,8 @@ export function PortalSettings({
   /** Letzte Freischaltung oder Sperre, schon als Berliner Zeitpunkt formatiert. */
   changedAt: string | null;
   accounts: Bankkonto[];
+  /** Betriebe des Mandanten, auch inaktive (bestehende Zuordnungen). */
+  betriebe: readonly BetriebOption[];
   moneyAccountKeys: readonly string[];
   darfVerwalten: boolean;
   actions: BankkontenAktionen & {
@@ -78,6 +87,7 @@ export function PortalSettings({
 
       <Bankkonten
         accounts={accounts}
+        betriebe={betriebe}
         moneyAccountKeys={moneyAccountKeys}
         darfVerwalten={darfVerwalten}
         actions={actions}

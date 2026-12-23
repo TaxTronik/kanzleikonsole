@@ -96,7 +96,12 @@ function seite(rechte: string[]) {
 type Modul = { default: (props: never) => Promise<unknown> };
 
 const SEITEN: Array<[string, () => Promise<Modul>, Record<string, string>, string[]]> = [
-  ['Freischaltung', () => import('../page'), {}, ['taxonePortalLesen', 'bankkontenLesen']],
+  [
+    'Freischaltung',
+    () => import('../page'),
+    {},
+    ['taxonePortalLesen', 'bankkontenLesen', 'uebersichtLesen'],
+  ],
   [
     'leistungen',
     () => import('../leistungen/page'),
@@ -191,17 +196,21 @@ describe('Inhalte nach Rechten', () => {
           { id: 'b', label: 'Alt', archived: true },
         ],
       },
+      uebersichtLesen: { units: [{ id: 'u', name: 'Laden', active: true, kind: null }] },
     });
     await zeige(() => import('../page'));
     expect(h.optional.mock.calls.map((c) => c[1])).toEqual([
       ENDPUNKTE.taxonePortalLesen,
       ENDPUNKTE.bankkontenLesen,
+      // FP-A2-13: Betriebe zur Zuordnung eines Bankkontos.
+      ENDPUNKTE.uebersichtLesen,
     ]);
     // 23:30 UTC am 31.12. ist in Berlin schon der 1.1.
     expect(h.props['PortalSettings']).toMatchObject({
       portalEnabled: true,
       changedAt: expect.stringContaining('01.01.2027'),
       accounts: [{ id: 'a', label: 'Geschäftskonto', archived: false }],
+      betriebe: [{ id: 'u', name: 'Laden', active: true }],
       darfVerwalten: true,
     });
     h.seite = seite(['buchen']);

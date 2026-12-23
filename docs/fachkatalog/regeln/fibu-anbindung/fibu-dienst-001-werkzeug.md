@@ -206,6 +206,7 @@ code_refs:
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/jahresabschluss/pruefungsbestaende.ts'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/_components/beginnmonat.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/taxone/betreuung/page.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/taxone/_components/bankkonten.tsx'
 test_refs:
   - apps/web/src/server/fibu/__tests__/zustand.test.ts
   - apps/web/src/server/fibu/__tests__/seite.test.ts
@@ -266,6 +267,7 @@ test_refs:
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/uebersicht.test.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/steuern-seite.test.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/jahresabschluss-seite.test.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/taxone/__tests__/portal-settings.test.tsx'
 feature_refs:
   - docs/adr/0016-fibu-als-eigener-dienst.md
 related_rules:
@@ -610,6 +612,11 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   Wirtschaftsjahre dann mitziehen; eine Ablehnung zeigt die Begründung des Dienstes. Beginnt ein
   Wirtschaftsjahr in einem anderen Monat als sein Betrieb, nennt der Jahresabschluss vor der Sperre Jahr,
   Beginn und den einzustellenden Monat (`jahresabschluss-seite.test.tsx`, im Dienst FIBU-UNIT-001).
+- **Betrieb am Bankkonto (FP-A2-13, 23. Dezember 2026).** Hat der Mandant mehrere aktive Betriebe, lässt
+  sich je Bankkonto der Betrieb wählen, dem seine Umsätze gehören, und die Zuordnung zurücknehmen; andere
+  Änderungen am Bankkonto lassen sie stehen. Einen inzwischen stillgelegten Betrieb nennt die Seite mit
+  eigenem Text. Die Regel dazu steht im Dienst unter FIBU-BANK-001 und FIBU-UNIT-001
+  (`portal-settings.test.tsx`).
 - **Zeitlimit je Endpunkt (FP-A4-02, 22. Dezember 2026).** Nennt das Register des Vertrags für einen
   Endpunkt ein eigenes Zeitlimit (60 Sekunden für Stapelvorgänge, die Gesamtprüfung und alles, was
   eine PDF druckt), wartet die Konsole so lange, sonst zehn Sekunden; Wiederholungen eines

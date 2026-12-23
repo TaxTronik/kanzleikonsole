@@ -3,7 +3,8 @@
 // Fachkatalog: FIBU-PORTAL-001, FIBU-AKTEUR-001; im Dienst FIBU-BANK-001
 //
 // Stand der Freischaltung (`taxonePortalLesen`) und Bankkonten der Bankquelle
-// (`bankkontenLesen`) aus fibu. Ohne eingerichtete Buchhaltung (404) der
+// (`bankkontenLesen`) aus fibu, dazu die Betriebe für die Zuordnung eines Bankkontos
+// (`uebersichtLesen`). Ohne eingerichtete Buchhaltung (404) der
 // Hinweis auf die Einrichtung. Kontobuchungen eines Bankkontos werden erst mit
 // Geldkonto buchbar (FIBU-BANK-001). Quellstand: 76ca3380, taxone/page.tsx.
 // =============================================================================
@@ -29,18 +30,25 @@ export default async function TaxoneKanzleiPage({ params }: { params: Promise<{ 
       </TaxoneKanzleiHinweis>
     );
   }
-  const [stand, konten] = await Promise.all([
+  const [stand, konten, uebersicht] = await Promise.all([
     fibuLesenOptional(seite, ENDPUNKTE.taxonePortalLesen),
     fibuLesenOptional(seite, ENDPUNKTE.bankkontenLesen),
+    fibuLesenOptional(seite, ENDPUNKTE.uebersichtLesen),
   ]);
-  const hinweis = kanzleiHinweis(seite.mandantId, stand, konten);
-  if (hinweis || !stand.ok || !konten.ok || !stand.daten || !konten.daten) return hinweis;
+  const hinweis = kanzleiHinweis(seite.mandantId, stand, konten, uebersicht);
+  if (hinweis || !stand.ok || !konten.ok || !uebersicht.ok) return hinweis;
+  if (!stand.daten || !konten.daten || !uebersicht.daten) return hinweis;
   const mandantId = seite.mandantId;
   return (
     <PortalSettings
       portalEnabled={stand.daten.enabled}
       changedAt={stand.daten.changedAt ? zeitpunktBerlin(stand.daten.changedAt) : null}
       accounts={konten.daten.accounts.filter((konto) => !konto.archived)}
+      betriebe={uebersicht.daten.units.map(({ id: betriebId, name, active }) => ({
+        id: betriebId,
+        name,
+        active,
+      }))}
       moneyAccountKeys={BANK_GELDKONTEN}
       darfVerwalten={rechte.admin}
       actions={{

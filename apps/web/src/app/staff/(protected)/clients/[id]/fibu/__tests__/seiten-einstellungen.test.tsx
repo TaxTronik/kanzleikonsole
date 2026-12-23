@@ -74,9 +74,10 @@ async function zeige({
   accounts = [] as unknown[],
   shop = OHNE_SHOP as unknown,
   vatYears = [] as unknown[],
+  units = [] as unknown[],
   suche = {} as Record<string, string>,
 } = {}) {
-  h.antworten.set(ENDPUNKTE.uebersichtLesen, { ledger: {}, units: [], vatYears });
+  h.antworten.set(ENDPUNKTE.uebersichtLesen, { ledger: {}, units, vatYears });
   h.antworten.set(ENDPUNKTE.bankkontenLesen, { accounts });
   h.antworten.set(ENDPUNKTE.shopStandLesen, shop);
   render(
@@ -103,6 +104,33 @@ describe('Bankkonten', () => {
         .getByRole('link', { name: 'taxone-Einstellungen des Mandanten' })
         .getAttribute('href'),
     ).toBe(`/staff/clients/${MANDANT}/taxone#bankkonten`);
+  });
+});
+
+describe('Betriebe', () => {
+  const LADEN = {
+    id: 'u-1',
+    name: 'Laden',
+    kind: null,
+    active: true,
+    fiscalYearStartMonth: 1,
+    datevConsultantNumber: null,
+    datevClientNumber: null,
+    datevAccountLength: 4,
+  };
+
+  it('FP-A2-13: nennt am Bankkonto den Betrieb seiner Umsätze', async () => {
+    await zeige({ units: [LADEN], accounts: [{ ...KONTO, businessUnitId: 'u-1' }] });
+    const bereich = within(screen.getByRole('region', { name: 'Bankkonten' }));
+    expect(bereich.getByRole('listitem').textContent).toContain('Betrieb Laden');
+  });
+
+  it('FP-G1-N01: führt zur Änderung des Beginnmonats in die Betreuung', async () => {
+    await zeige({ units: [LADEN] });
+    const bereich = within(screen.getByRole('region', { name: 'Betriebe' }));
+    expect(bereich.getByRole('link', { name: 'Betreuung' }).getAttribute('href')).toBe(
+      `/staff/clients/${MANDANT}/taxone/betreuung`,
+    );
   });
 });
 

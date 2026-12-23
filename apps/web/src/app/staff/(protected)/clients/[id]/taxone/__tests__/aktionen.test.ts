@@ -251,6 +251,18 @@ describe('Vorgänge der Kanzlei', () => {
     });
   });
 
+  it('FP-A2-13: nennt der Oberfläche den Grund, wenn der Betrieb am Bankkonto nicht passt', async () => {
+    m.rufe.mockRejectedValue(
+      new FibuKonflikt({ status: 409, konflikt: 'STATUS_UNPASSEND', meldung: 'Betrieb inaktiv.' }),
+    );
+    const eingabe = { id: ID, label: 'Geschäftskonto', isDefault: true, businessUnitId: ID };
+    expect(await aktionen.saveBankAccount(MANDANT, eingabe)).toMatchObject({
+      ok: false,
+      konflikt: 'STATUS_UNPASSEND',
+    });
+    expect(m.rufe.mock.lastCall?.[1]).toMatchObject({ body: { businessUnitId: ID } });
+  });
+
   it('Absagen: Fragen stellen und zurücknehmen nur die Mandantin', async () => {
     expect(await aktionen.askAdvisor(MANDANT, {})).toMatchObject({
       ok: false,

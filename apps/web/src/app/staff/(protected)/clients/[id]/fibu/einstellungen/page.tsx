@@ -243,6 +243,7 @@ export default async function FibuSettingsPage({
   if (!bank.ok) return zustandSeite(bank.zustand);
   const stamm = uebersicht.daten;
   if (stamm.ledger === null) return rahmen(<FibuNotSetUp clientId={id} />);
+  const betriebName = new Map(stamm.units.map((unit) => [unit.id, unit.name]));
   const jahr = berlinerJahr(berlinerKalendertag());
   // Hinweise führen mit `?ustjahr=` zum fehlenden Umsatzsteuerjahr.
   const ustJahr = steuerjahr((await searchParams)['ustjahr'], new Date());
@@ -331,6 +332,9 @@ export default async function FibuSettingsPage({
                   {konto.bankName ? ` · ${konto.bankName}` : ''}
                   {konto.moneyAccountKey
                     ? ` · Geldkonto ${text(GELDKONTO, konto.moneyAccountKey)}`
+                    : ''}
+                  {konto.businessUnitId
+                    ? ` · Betrieb ${betriebName.get(konto.businessUnitId) ?? '–'}`
                     : ''}
                 </span>
                 {konto.ibanValid === false ? (

@@ -12,6 +12,9 @@
 // schicken deshalb auch die Angaben mit, die diese Seite nicht zeigt (BIC, Bankname).
 // Eine ungültige IBAN aus dem Bestand meldet fibu als `ibanValid: false`; gespeichert
 // bleibt sie, bis jemand sie ändert. Geprüft wird die IBAN nur im Dienst.
+//
+// Hat der Mandant mehrere Betriebe, nennt das Bankkonto den, dem seine Umsätze gehören
+// (FP-A2-13). Zur Wahl stehen aktive Betriebe; andere lehnt fibu ab.
 // =============================================================================
 
 import Link from 'next/link';
@@ -21,7 +24,13 @@ import { FieldError, fieldErrorProps, type FieldErrors } from '@/components/form
 import { callAction } from '@/lib/call-action';
 import { BANKKONTEN_ANKER } from '@/server/fibu/taxone/pfade';
 
-export type Ergebnis = { ok: boolean; error?: string; fieldErrors?: FieldErrors };
+export type Ergebnis = {
+  ok: boolean;
+  error?: string;
+  fieldErrors?: FieldErrors;
+  /** Konfliktgrund eines 409 aus fibu. */
+  konflikt?: string;
+};
 
 export interface Bankkonto {
   id: string;
@@ -33,6 +42,14 @@ export interface Bankkonto {
   bankName: string | null;
   isDefault: boolean;
   moneyAccountKey: string | null;
+  /** Betrieb der Umsätze; `null` ohne Zuordnung. */
+  businessUnitId?: string | null;
+}
+
+export interface BetriebOption {
+  readonly id: string;
+  readonly name: string;
+  readonly active: boolean;
 }
 
 export interface BankkontoEingabe {
@@ -42,6 +59,8 @@ export interface BankkontoEingabe {
   bic?: string | null;
   bankName?: string | null;
   isDefault: boolean;
+  /** Ohne Angabe bleibt die Zuordnung, `null` nimmt sie zurück. */
+  businessUnitId?: string | null;
 }
 
 export interface BankkontenAktionen {
@@ -158,8 +177,56 @@ function BankkontoFormular({
   );
 }
 
+/** Zuordnung zum Betrieb; ohne Auswahl, solange es nur einen gibt. */
+function BetriebWahl({
+  konto,
+  betriebe,
+  gesperrt,
+  onWahl,
+}: {
+  konto: Bankkonto;
+  betriebe: readonly BetriebOption[];
+  gesperrt: boolean;
+  onWahl: (businessUnitId: string | null) => void;
+}) {
+  const zugeordnet = konto.businessUnitId ?? null;
+  const wahl = betriebe.filter((betrieb) => betrieb.active || betrieb.id === zugeordnet);
+  if (wahl.length < 2 && zugeordnet === null) return null;
+  return (
+    <label className="max-w-full text-sm">
+      <span className="sr-only">Betrieb für {konto.label}</span>
+      <select
+        className="input max-w-full"
+        value={zugeordnet ?? ''}
+        disabled={gesperrt}
+        onChange={(event) => onWahl(event.target.value || null)}
+      >
+        <option value="">Ohne Betrieb</option>
+        {wahl.map((betrieb) => (
+          <option key={betrieb.id} value={betrieb.id} disabled={!betrieb.active}>
+            {betrieb.name}
+            {betrieb.active ? '' : ' (inaktiv)'}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+/** Fester Text, wenn fibu den Betrieb ablehnt: Er wurde inzwischen stillgelegt. */
+async function betriebAntwort(antwort: Promise<Ergebnis>): Promise<Ergebnis> {
+  const ergebnis = await antwort;
+  return ergebnis.konflikt === 'STATUS_UNPASSEND'
+    ? {
+        ...ergebnis,
+        error: 'Dieser Betrieb ist nicht mehr aktiv. Bitte laden Sie die Seite neu.',
+      }
+    : ergebnis;
+}
+
 function Kontozeile({
   konto,
+  betriebe,
   mehrere,
   moneyAccountKeys,
   gesperrt,
@@ -168,6 +235,7 @@ function Kontozeile({
   onGespeichert,
 }: {
   konto: Bankkonto;
+  betriebe: readonly BetriebOption[];
   mehrere: boolean;
   moneyAccountKeys: readonly string[];
   gesperrt: boolean;
@@ -204,6 +272,16 @@ function Kontozeile({
             ))}
           </select>
         </label>
+        <BetriebWahl
+          konto={konto}
+          betriebe={betriebe}
+          gesperrt={gesperrt}
+          onWahl={(businessUnitId) =>
+            run(() =>
+              betriebAntwort(actions.saveBankAccount({ ...alsEingabe(konto), businessUnitId })),
+            )
+          }
+        />
         {mehrere && !konto.isDefault ? (
           <button
             type="button"
@@ -284,11 +362,13 @@ function Kontenstand({ accounts }: { accounts: readonly Bankkonto[] }) {
 
 export function Bankkonten({
   accounts,
+  betriebe,
   moneyAccountKeys,
   darfVerwalten,
   actions,
 }: {
   accounts: Bankkonto[];
+  betriebe: readonly BetriebOption[];
   moneyAccountKeys: readonly string[];
   darfVerwalten: boolean;
   actions: BankkontenAktionen;
@@ -337,12 +417,19 @@ export function Bankkonten({
         ) : null}
       </div>
       <Kontenstand accounts={accounts} />
+      {accounts.length > 0 && betriebe.filter((betrieb) => betrieb.active).length > 1 ? (
+        <p className="text-sm text-muted">
+          Der Betrieb am Bankkonto bestimmt, in wessen Stapel seine Transaktionen kommen. Ohne
+          Betrieb übernehmen Sie sie beim Anlegen eines Stapels oder im geöffneten Stapel.
+        </p>
+      ) : null}
       {accounts.length > 0 ? (
         <ul className="space-y-4">
           {accounts.map((konto) => (
             <Kontozeile
               key={konto.id}
               konto={konto}
+              betriebe={betriebe}
               mehrere={accounts.length > 1}
               moneyAccountKeys={moneyAccountKeys}
               gesperrt={gesperrt}
