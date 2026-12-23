@@ -102,6 +102,8 @@ export function DocumentPicker({
   selected,
   disabled,
   hint,
+  legend = 'Belege',
+  limit = BELEGE_HOECHSTENS,
   onChange,
 }: {
   clientId: string;
@@ -114,6 +116,9 @@ export function DocumentPicker({
   selected: readonly string[];
   disabled: boolean;
   hint: string;
+  legend?: string;
+  /** Höchstzahl zugeordneter Belege; Vorgabe ist die Grenze einer Buchung. */
+  limit?: number;
   onChange: (next: readonly string[]) => void;
 }) {
   // Belege aus der Suche, die nicht zu den geladenen gehören: für ihren Titel.
@@ -138,8 +143,15 @@ export function DocumentPicker({
       ];
     })
     .sort((a, b) => Number(offen(b.dokumentId)) - Number(offen(a.dokumentId)));
-  const known = new Map([...found, ...loaded].map((beleg) => [beleg.dokumentId, beleg]));
-  const full = selected.length >= BELEGE_HOECHSTENS;
+  // Ein zugeordneter Beleg kann älter sein als die geladenen; seinen Titel kennt die Seite.
+  const zugeordnet = selected.flatMap((dokumentId): Belegtreffer[] => {
+    const name = titelVon(titel, dokumentId);
+    return name === null ? [] : [{ dokumentId, titel: name, referenz: null, aufteilungen: 0 }];
+  });
+  const known = new Map(
+    [...zugeordnet, ...found, ...loaded].map((beleg) => [beleg.dokumentId, beleg]),
+  );
+  const full = selected.length >= limit;
 
   function assign(beleg: Belegtreffer) {
     if (selected.includes(beleg.dokumentId)) return;
@@ -154,7 +166,7 @@ export function DocumentPicker({
       tabIndex={-1}
       className="min-w-0 space-y-2 rounded border border-default p-3"
     >
-      <legend className="px-1 text-sm font-semibold text-primary">Belege</legend>
+      <legend className="px-1 text-sm font-semibold text-primary">{legend}</legend>
       <AssignedDocuments
         selected={selected}
         known={known}
@@ -166,7 +178,7 @@ export function DocumentPicker({
           onChange(selected.filter((entry) => entry !== dokumentId));
         }}
       />
-      {!disabled && full ? (
+      {!disabled && full && limit === BELEGE_HOECHSTENS ? (
         <p className="text-xs text-secondary">
           Eine Buchung nimmt höchstens {BELEGE_HOECHSTENS} Belege auf.
         </p>

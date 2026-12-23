@@ -1,7 +1,7 @@
 // Fachkatalog: FIBU-AKTEUR-001
 // Fachkatalog: FIBU-DIENST-001
 //
-// Server-Actions der Gesellschafter (C1): je Action der Endpunkt des Vertrags, die
+// Server-Actions der Gesellschafter und Anlagegüter (C1, C2, C4): je Action der Endpunkt des Vertrags, die
 // Kennung im Pfad, der Body nach dessen Schema und die erneute Anmeldung genau dort,
 // wo der Vertrag sie verlangt. Gate, Akteur, Mandantenbezug und Fehlerabbildung prüft
 // server/fibu/__tests__/aktion.test.ts; hier ersetzt ein Doppel `fibuKanzleiAktion`.
@@ -42,6 +42,13 @@ vi.mock('@/server/fibu/aktion', () => ({
 }));
 
 import {
+  anlageAbgangErfassenAction,
+  anlageAbgangWiderrufenAction,
+  anlageAendernAction,
+  anlageAnlegenAction,
+  anlageLoeschenAction,
+} from '../_aktionen/anlagen';
+import {
   gesellschafterAendernAction,
   gesellschafterAnlegenAction,
   gesellschafterAustragenAction,
@@ -49,6 +56,9 @@ import {
 
 const MANDANT = '11111111-1111-4111-8111-111111111111';
 const PERSON = '22222222-2222-4222-8222-222222222222';
+const BETRIEB = '33333333-3333-4333-8333-333333333333';
+const ANLAGE = '44444444-4444-4444-8444-444444444444';
+const GRUND = 'Berichtigung nach geprüfter EÜR 2026.';
 
 /** Einziger Dienstaufruf der Action, gegen den Vertrag geprüft. */
 function einzigerAufruf() {
@@ -122,6 +132,75 @@ describe('C1: Gesellschafter und Inhaber', () => {
         body: { validTo: '2026-06-30' },
       }),
     ).toMatchObject({ ok: false });
+    expect(h.aufrufe).toHaveLength(0);
+  });
+});
+
+describe('C2, C4: Anlagegüter', () => {
+  const ANGABEN = {
+    inventoryNumber: 'INV-1',
+    name: 'Schreibtisch Muster',
+    acquisitionDate: '2026-03-10',
+    acquisitionCost: '1190.00',
+    businessUsePercent: '100',
+    usefulLifeMonths: 156,
+    movable: true,
+    independentlyUsable: true,
+    evidence: 'AfA-Tabelle, Büromöbel',
+    depreciation: { method: 'LINEAR' as const },
+  };
+
+  it('legt ein Anlagegut an und nennt es für den Weg zum AfA-Plan', async () => {
+    h.antwort = { id: ANLAGE, lines: [] };
+    const body = { businessUnitId: BETRIEB, ...ANGABEN };
+    expect(await anlageAnlegenAction(MANDANT, body)).toEqual({ ok: true, anlageId: ANLAGE });
+    expect(einzigerAufruf()).toEqual({ endpunkt: 'anlageAnlegen', params: {}, body });
+  });
+
+  const SCHRITTE = [
+    ['anlageAendern', anlageAendernAction, ANGABEN],
+    ['anlageLoeschen', anlageLoeschenAction, { reason: 'Doppelt erfasst.' }],
+    [
+      'anlageAbgangErfassen',
+      anlageAbgangErfassenAction,
+      { disposedOn: '2026-11-30', kind: 'SALE', proceeds: '500.00', evidence: 'Kaufvertrag' },
+    ],
+    ['anlageAbgangWiderrufen', anlageAbgangWiderrufenAction, { reason: 'Falsches Anlagegut.' }],
+  ] as const;
+
+  it.each(SCHRITTE)('%s nennt das Anlagegut im Pfad', async (endpunkt, action, body) => {
+    expect(await action(MANDANT, { anlageId: ANLAGE, body })).toEqual({ ok: true });
+    expect(einzigerAufruf()).toEqual({ endpunkt, params: { anlageId: ANLAGE }, body });
+  });
+
+  it.each(SCHRITTE)(
+    '%s verlangt mit Begründung die erneute Anmeldung',
+    async (endpunkt, action, angaben) => {
+      const body = { ...angaben, correctionReason: GRUND };
+      await action(MANDANT, { anlageId: ANLAGE, body });
+      expect(einzigerAufruf()).toEqual({ endpunkt, params: { anlageId: ANLAGE }, body });
+      expect(h.erneuteAnmeldung).toEqual(['FIBU_PERIOD_CORRECTION']);
+    },
+  );
+
+  it('verlangt sie auch beim Anlegen und nur mit Begründung', async () => {
+    h.antwort = { id: ANLAGE, lines: [] };
+    const body = { businessUnitId: BETRIEB, ...ANGABEN };
+    await anlageAnlegenAction(MANDANT, body);
+    await anlageAnlegenAction(MANDANT, { ...body, correctionReason: GRUND });
+    expect(h.erneuteAnmeldung).toEqual([null, 'FIBU_PERIOD_CORRECTION']);
+  });
+
+  it('weist fehlenden Nachweis und zu kurze Begründung ab, ohne fibu zu fragen', async () => {
+    expect(
+      await anlageAnlegenAction(MANDANT, { businessUnitId: BETRIEB, ...ANGABEN, evidence: ' ' }),
+    ).toMatchObject({ ok: false, fieldErrors: { evidence: expect.any(Array) } });
+    expect(
+      await anlageLoeschenAction(MANDANT, {
+        anlageId: ANLAGE,
+        body: { reason: 'Doppelt erfasst.', correctionReason: 'zu kurz' },
+      }),
+    ).toMatchObject({ ok: false, fieldErrors: { 'body.correctionReason': expect.any(Array) } });
     expect(h.aufrufe).toHaveLength(0);
   });
 });

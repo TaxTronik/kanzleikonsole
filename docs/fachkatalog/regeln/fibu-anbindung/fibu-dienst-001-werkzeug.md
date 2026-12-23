@@ -184,6 +184,20 @@ code_refs:
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/gesellschafter/page.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/gesellschafter/personen-formulare.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/gesellschafter/personen.ts'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/_aktionen/anlagen.ts'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/anlagen/page.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/anlagen/bestand.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/anlagen/neu/page.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/anlagen/[anlageId]/page.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/anlagen/[anlageId]/angaben.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/anlagen/[anlageId]/aendern/page.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/anlagen/anlage-form.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/anlagen/anlage-angaben.ts'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/anlagen/anlage-dialoge.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/anlagen/berichtigung.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/anlagen/rueckmeldung.ts'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/anlagen/afa-plan.ts'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/anlagen/afa-buchen.tsx'
 test_refs:
   - apps/web/src/server/fibu/__tests__/zustand.test.ts
   - apps/web/src/server/fibu/__tests__/seite.test.ts
@@ -235,6 +249,9 @@ test_refs:
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/listen-blaettern.test.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/gesellschafter.test.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/gesellschafter-anlagen-aktionen.test.ts'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/anlagen.test.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/anlagen-afa.test.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/anlagen-berichtigung.test.tsx'
 feature_refs:
   - docs/adr/0016-fibu-als-eigener-dienst.md
 related_rules:
@@ -516,6 +533,24 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   schlägt nur das nächste freie Kürzel vor. Auch bei einem Einzelunternehmen steht eine Person hier.
   Fehler stehen am Feld (`feld.tsx`), ein 409 nennt den Grund für diesen Schritt
   (`gesellschafter.test.tsx`).
+- **Anlagegüter (Nachtrag C2, 23. Dezember 2026).** Das Verzeichnis filtert und blättert über die Adresse
+  und führt zum Anlegen und zu jedem Anlagegut mit seinem AfA-Plan. Beweglichkeit, selbständige
+  Nutzbarkeit und Methode haben keine Vorgabe; „noch nicht geklärt“ ist eine eigene Antwort und macht
+  das Anlagegut prüfpflichtig. `anlageAendern` ersetzt alle Angaben, deshalb gehen Ursprungsbeleg,
+  Inbetriebnahme und AfA früherer Jahre beim Ändern wieder mit. Nicht abgezogene AfA früherer Jahre
+  (`omitted`) steht als Hinweis am Anlagegut: Der Plan holt sie nicht nach, ob und wie das geschieht,
+  entscheidet der Berufsträger. Abgang, Widerruf und Löschen bietet die Seite nur im passenden Stand
+  an; der Tag des Abgangs hat keine Vorgabe (`anlagen.test.tsx`).
+- **AfA buchen (Nachtrag C3, 23. Dezember 2026).** Am Anlagegut bucht die Kanzlei offene Zeilen des Plans
+  bis zu einem gewählten Monat: unbar, genau auf ihre Summe und mit ihren Kennungen
+  (`depreciationLineIds`). Vorbelegt sind das älteste offene Wirtschaftsjahr und der letzte offene
+  Monat bis heute (Berliner Tag). AfA-Konto und Anlagekonto wählt die Person; fibu nennt sie nicht, und
+  die Seite rät keines. Die EÜR nimmt die AfA aus dem Plan, auch ohne Buchung (`anlagen-afa.test.tsx`).
+- **Berichtigung an Anlagegütern (Nachtrag C4, 23. Dezember 2026).** Berührt ein Schritt am Anlagegut eine
+  geprüfte oder abgegebene EÜR (409 `BERICHTIGUNG_NOETIG`), fragt derselbe Dialog die Leitung nach
+  einer Begründung und wiederholt ihn mit erneuter Anmeldung (`FIBU_PERIOD_CORRECTION`). Das gilt für
+  Anlegen, Ändern, Löschen, Abgang und Widerruf. Andere Personen erhalten nur den Hinweis auf die
+  Leitung. Nach dem Speichern verfällt die Begründung (`anlagen-berichtigung.test.tsx`).
 - **Zeitlimit je Endpunkt (FP-A4-02, 22. Dezember 2026).** Nennt das Register des Vertrags für einen
   Endpunkt ein eigenes Zeitlimit (Stapelvorgänge: 60 Sekunden), wartet die Konsole so lange, sonst
   zehn Sekunden. Druckt fibu dabei eine PDF (Rechnung ausstellen oder stornieren, Monatslauf,

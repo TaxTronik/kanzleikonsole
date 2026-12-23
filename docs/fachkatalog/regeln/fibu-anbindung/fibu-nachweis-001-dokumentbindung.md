@@ -157,6 +157,7 @@ code_refs:
   - apps/web/src/app/staff/pruefer/_lib/datei.ts
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/belege/dokumente.ts'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/buchungen/[batchId]/belegtitel.ts'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/anlagen/belegvorrat.ts'
 test_refs:
   - packages/db/src/__tests__/fibu-document-reference.test.ts
   - packages/db/src/__tests__/document-origin.test.ts
@@ -191,6 +192,7 @@ test_refs:
   - apps/web/src/app/api/portal/taxone/__tests__/dateien-routen.test.ts
   - apps/web/src/app/staff/pruefer/__tests__/datei.test.ts
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/buchungen-belegtitel.test.ts'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/anlagen-belegvorrat.test.ts'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/seiten-dokumente-freigaben.test.tsx'
   - apps/web/src/server/fibu/taxone/__tests__/rueckfragen-db.test.ts
   - apps/e2e/tests/27-fibu-taxone.spec.ts
@@ -551,7 +553,9 @@ Ablage vor dem Auftrag, 202), `dateien-routen.test.ts`, `datei.test.ts` (Prüfer
 `buchungen-belegtitel.test.ts` und `seiten-dokumente-freigaben.test.tsx` Downloads und Titel nur
 über die Bindung. Ausgangsrechnungen stellt fibu selbst aus und nennt für sie eine eigene
 Dokument-ID; die Konsole findet Titel und Datei über die Abhol-ID, die fibu als Version nennt
-(Nachtrag A5, 23. Dezember 2026). `fibu-abholung-db.test.ts` prüft zusätzlich die Vorprüfung von Nachrichten
+(Nachtrag A5, 23. Dezember 2026). Den Ursprungsbeleg eines Anlageguts nennt fibu nur mit der
+Dokument-ID; Titel und Link gibt es auch dann nur für ein Dokument, das für diesen Mandanten gebunden
+und nicht gelöscht ist (`anlagen-belegvorrat.test.ts`, Nachtrag C2). `fibu-abholung-db.test.ts` prüft zusätzlich die Vorprüfung von Nachrichten
 (Thread eines anderen Mandanten), `rueckfragen-db.test.ts` Fragen der Mandantin und Antworten der
 Kanzlei gegen die Datenbank. `27-fibu-taxone.spec.ts` lädt im Browser einen Beleg hoch
 (Annahme 202) und einen Kontoauszug, bevor das passende Bankkonto steht: Portal und Arbeitsliste

@@ -46,3 +46,17 @@ export async function vorhandeneSeiteLesen<E extends Leseergebnis>(
   const vorhanden = clampListPage(gewuenscht, total, pageSize);
   return vorhanden === gewuenscht ? ergebnis : lesen(vorhanden);
 }
+
+/** Seite einer Liste, die fibu ganz liefert; hinter dem Ende die letzte. */
+export function listenAusschnitt<T>(
+  eintraege: readonly T[],
+  gewuenscht: number,
+  pageSize: number,
+): { readonly umfang: Listenumfang; readonly eintraege: readonly T[] } {
+  const total = eintraege.length;
+  const page = clampListPage(gewuenscht, total, pageSize);
+  return {
+    umfang: { page, pageSize, total },
+    eintraege: eintraege.slice((page - 1) * pageSize, page * pageSize),
+  };
+}

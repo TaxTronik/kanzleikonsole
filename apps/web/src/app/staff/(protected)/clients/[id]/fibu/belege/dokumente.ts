@@ -90,6 +90,28 @@ export async function dokumenteZuReferenzenTx(
   return ergebnis;
 }
 
+/**
+ * Dokument zu einer Kennung, die fibu ohne Version nennt (Ursprungsbeleg eines
+ * Anlageguts); `null` ohne Bindung an diesen Mandanten oder nach dem Löschen.
+ */
+export async function dokumentZurIdTx(
+  tx: TxClient,
+  bezug: { readonly tenantId: string; readonly mandantId: string },
+  dokumentId: string,
+): Promise<KonsoleDokument | null> {
+  if (!UUID.test(dokumentId)) return null;
+  const bindung = await tx.fibuDocumentReference.findFirst({
+    where: {
+      tenantId: bezug.tenantId,
+      clientId: bezug.mandantId,
+      documentId: dokumentId,
+      document: { deletedAt: null },
+    },
+    select: { document: { select: { id: true, title: true } } },
+  });
+  return bindung === null ? null : { id: bindung.document.id, titel: bindung.document.title };
+}
+
 /** Belege je Seite der Titelsuche; so viele nennt fibu je Seite von `belegeLesen`. */
 const TITELSUCHE_JE_SEITE = 500;
 
