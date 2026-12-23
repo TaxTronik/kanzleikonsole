@@ -1793,6 +1793,45 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
       expect(await nachreichen(0)).toMatchObject({ fehler: 0, wiederhergestellt: 1 });
     });
 
+    /** Zwei Mandanten mit je einem angenommenen Beleg, in der Reihenfolge des Abgleichs. */
+    async function zweiMitBeleg() {
+      const mandanten = [await mandantMitKontakt(k.tenantId, k.staffId), k].sort((a, b) =>
+        a.mandantId < b.mandantId ? -1 : 1,
+      );
+      const belege = [];
+      for (const m of mandanten) belege.push(await uebergeben(m));
+      gesendet();
+      return { mandanten, belege };
+    }
+
+    it('Ausfälle beim Nachreichen zählen beim Abgleich nicht mit', async () => {
+      const { mandanten, belege } = await zweiMitBeleg();
+      const offen = await hochgeladen();
+      fibu.verhalten = ['503', '503', '503'];
+      for (const d of [offen, await hochgeladen()]) {
+        await anwendungAbgewiesen(reicheBelegEin(deps(), auftragVon(d)), {
+          klasse: BelegWiederholbar,
+        });
+      }
+      fibu.verhalten = ['503', '503'];
+      fibu.belege.delete(belege[1]!.versionId);
+      // Der dritte Ausfall des Laufs, aber der erste des Abgleichs: Er endet daran nicht.
+      fibu.scheitertAn.set(mandanten[0]!.mandantId, '503');
+      expect(await stundeSpaeter()).toMatchObject({ fehler: 3, wiederhergestellt: 1 });
+    });
+
+    it('Ein Mandant, zu dem fibu wieder antwortet, gilt nicht mehr als gestört', async () => {
+      const { mandanten, belege } = await zweiMitBeleg();
+      fibu.scheitertAn.set(mandanten[0]!.mandantId, '503');
+      expect(await nachreichen(0)).toMatchObject({ fehler: 1 });
+      fibu.scheitertAn.clear();
+      expect(await nachreichen(0)).toMatchObject({ fehler: 0 });
+      // Jetzt fällt der zweite aus. Stünde der erste noch hinter ihm, käme er nicht an die Reihe.
+      fibu.scheitertAn.set(mandanten[1]!.mandantId, 'TRANSPORT');
+      fibu.belege.delete(belege[0]!.versionId);
+      expect(await nachreichen(0)).toMatchObject({ fehler: 1, wiederhergestellt: 1 });
+    });
+
     it('Modul während des Laufs ausgeschaltet: kein Abgleich mehr', async () => {
       await uebergeben();
       fibu.abgleiche = [];

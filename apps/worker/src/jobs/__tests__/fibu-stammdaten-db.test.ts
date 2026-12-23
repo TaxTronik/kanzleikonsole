@@ -796,6 +796,42 @@ describeDb('fibu-stammdaten gegen PostgreSQL und einen Fake-fibu-Server', () => 
     },
   );
 
+  it('FP-G2-N03: unter mehreren gestörten Mandanten kommt der zuletzt gescheiterte zuletzt', async () => {
+    const { tenantId, staff } = await neuerTenant('reihenfolge');
+    const ids = [
+      await createActiveClientFixture(prismaOwner, tenantId, staff, 'Muster 1 GmbH'),
+      await createActiveClientFixture(prismaOwner, tenantId, staff, 'Muster 2 GmbH'),
+    ].sort();
+    for (const id of ids) fibu.stumm.add(id);
+    // Jeder Lauf endet am ersten, der nicht antwortet: Nach zweien sind beide gescheitert.
+    await lauf(tenantId);
+    await lauf(tenantId);
+    fibu.stumm.delete(ids[1]!);
+    // Der erste bleibt stumm; er darf den zweiten, der wieder antwortet, nur einmal aufhalten.
+    await lauf(tenantId);
+    await lauf(tenantId);
+    expect([...fibu.stammdaten.keys()]).toEqual([ids[1]]);
+  });
+
+  it('FP-G2-N03: ein Mandant, den fibu wieder angenommen hat, gilt nicht mehr als gestört', async () => {
+    const { tenantId, staff } = await neuerTenant('erholt');
+    const ids: string[] = [];
+    for (let i = 1; i <= 3; i += 1) {
+      ids.push(await createActiveClientFixture(prismaOwner, tenantId, staff, `Muster ${i} GmbH`));
+    }
+    const [erholt, gestoert] = ids.sort();
+    fibu.stoerung.add(erholt!);
+    expect(await lauf(tenantId)).toMatchObject({ gesendet: 2, fehler: 1 });
+    expect(await lauf(tenantId)).toMatchObject({ gesendet: 1, fehler: 0 });
+    for (const id of [erholt!, gestoert!]) {
+      await prismaOwner.client.update({ where: { id }, data: { name: 'Muster AG' } });
+    }
+    // Der Lauf endet am zweiten. Stünde der erste noch hinter ihm, bliebe er liegen.
+    fibu.stumm.add(gestoert!);
+    expect(await lauf(tenantId)).toMatchObject({ gesendet: 1, fehler: 1 });
+    expect(fibu.stammdaten.get(erholt!)).toMatchObject({ name: 'Muster AG' });
+  });
+
   // Bis zum 23.12.2026 blieb die Fortsetzung nach jedem einzelnen Ausfall stehen, und jeder
   // Lauf begann mit denselben Mandanten: Hinter der Grenze kam nie einer an die Reihe.
   it.each([
