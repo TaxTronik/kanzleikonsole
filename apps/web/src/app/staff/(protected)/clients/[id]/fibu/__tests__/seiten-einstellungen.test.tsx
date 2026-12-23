@@ -39,8 +39,10 @@ vi.mock('../einstellungen/settings-forms', () => ({
   MasterDataSyncForm: () => null,
 }));
 vi.mock('../_components/vat-year-form', () => ({
-  VatYearForm: ({ jahre }: { jahre: readonly unknown[] }) => (
-    <output data-testid="ust-formular">{JSON.stringify(jahre)}</output>
+  VatYearForm: ({ jahre, defaultYear }: { jahre: readonly unknown[]; defaultYear: number }) => (
+    <output data-testid="ust-formular" data-jahr={defaultYear}>
+      {JSON.stringify(jahre)}
+    </output>
   ),
 }));
 vi.mock('../einstellungen/shop-forms', () => ({
@@ -72,11 +74,17 @@ async function zeige({
   accounts = [] as unknown[],
   shop = OHNE_SHOP as unknown,
   vatYears = [] as unknown[],
+  suche = {} as Record<string, string>,
 } = {}) {
   h.antworten.set(ENDPUNKTE.uebersichtLesen, { ledger: {}, units: [], vatYears });
   h.antworten.set(ENDPUNKTE.bankkontenLesen, { accounts });
   h.antworten.set(ENDPUNKTE.shopStandLesen, shop);
-  render(await FibuSettingsPage({ params: Promise.resolve({ id: MANDANT }) }));
+  render(
+    await FibuSettingsPage({
+      params: Promise.resolve({ id: MANDANT }),
+      searchParams: Promise.resolve(suche),
+    }),
+  );
 }
 
 describe('Bankkonten', () => {
@@ -130,6 +138,20 @@ describe('Umsatzsteuerjahre', () => {
       { year: 2026, specialPrepaymentBaseNote: 'Voranmeldungen 2025 aus dem Altsystem' },
       { year: 2025, filingMode: 'QUARTERLY' },
     ]);
+  });
+});
+
+describe('FP-A2-09: Jahr des Umsatzsteuerjahr-Formulars', () => {
+  afterEach(() => vi.useRealTimers());
+  it('kommt aus der Adresse, sonst vom Berliner Kalendertag', async () => {
+    // In UTC noch 2026, in Berlin schon 2027.
+    vi.useFakeTimers({ now: new Date('2026-12-31T23:30:00Z'), toFake: ['Date'] });
+    const jahr = () => screen.getByTestId('ust-formular').dataset['jahr'];
+    await zeige();
+    expect(jahr()).toBe('2027');
+    cleanup();
+    await zeige({ suche: { ustjahr: '2026' } });
+    expect(jahr()).toBe('2026');
   });
 });
 

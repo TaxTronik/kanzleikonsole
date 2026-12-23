@@ -140,12 +140,15 @@ export function VatYearForm({
   clientId,
   defaultYear,
   jahre,
+  festesJahr = false,
   onGespeichert,
 }: {
   clientId: string;
   defaultYear: number;
   /** Vorhandene Umsatzsteuerjahre; bei Monatszahlern mit Dauerfrist samt Vorjahressumme. */
   jahre: readonly Umsatzsteuerjahr[];
+  /** Das Jahr steht fest, etwa nach dem Anlegen seines Wirtschaftsjahres. */
+  festesJahr?: boolean;
   onGespeichert?: (jahr: number) => void;
 }) {
   const id = useId();
@@ -203,6 +206,7 @@ export function VatYearForm({
           min={2000}
           max={2100}
           required
+          readOnly={festesJahr}
           className="input mt-1 w-28"
           value={jahr}
           onChange={(event) => {

@@ -7,7 +7,12 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const h = vi.hoisted(() => ({ setzen: vi.fn(), nachfrage: vi.fn(), einrichten: vi.fn() }));
+const h = vi.hoisted(() => ({
+  setzen: vi.fn(),
+  nachfrage: vi.fn(),
+  einrichten: vi.fn(),
+  jahrAnlegen: vi.fn(),
+}));
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock('@/components/step-up-dialog', () => ({
@@ -17,9 +22,12 @@ vi.mock('@/components/ui/modal', () => ({ confirmDialog: h.nachfrage }));
 vi.mock('../_aktionen/einrichtung', () => ({
   umsatzsteuerjahrSetzenAction: h.setzen,
   einrichtenAction: h.einrichten,
+  wirtschaftsjahrAnlegenAction: h.jahrAnlegen,
+  wirtschaftsjahrSperrenAction: vi.fn(),
 }));
 
 import { FibuFeedbackScope } from '../_components/feedback-scope';
+import { CreateFiscalYearForm } from '../_components/fiscal-year-forms';
 import { SetupForm } from '../_components/setup-form';
 import { VatYearForm } from '../_components/vat-year-form';
 
@@ -58,6 +66,7 @@ beforeEach(() => {
   h.setzen.mockReset().mockResolvedValue({ ok: true });
   h.nachfrage.mockReset().mockResolvedValue(true);
   h.einrichten.mockReset();
+  h.jahrAnlegen.mockReset();
 });
 afterEach(() => cleanup());
 
@@ -189,6 +198,51 @@ describe('FP-A9-05: Vorjahressumme der Sondervorauszahlung', () => {
     expect(screen.getByRole('link', { name: 'Vorjahressumme erfassen' }).getAttribute('href')).toBe(
       `/staff/clients/${CLIENT}/fibu/einstellungen#umsatzsteuerjahre`,
     );
+  });
+});
+
+describe('FP-A2-09: nach dem Anlegen eines Wirtschaftsjahres', () => {
+  const bereich = () => screen.queryByRole('region', { name: 'Umsatzsteuerjahr anlegen' });
+  async function wirtschaftsjahrAnlegen(antwort: object) {
+    h.jahrAnlegen.mockResolvedValue({ ok: true, fiscalYearId: 'fy-1', ...antwort });
+    render(
+      <FibuFeedbackScope>
+        <CreateFiscalYearForm
+          clientId={CLIENT}
+          units={[{ id: 'b-1', name: 'Beispiel GmbH' }]}
+          defaultYear={2027}
+        />
+      </FibuFeedbackScope>,
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Wirtschaftsjahr anlegen' }));
+    });
+  }
+
+  it('fragt jedes fehlende Umsatzsteuerjahr nacheinander ab', async () => {
+    await wirtschaftsjahrAnlegen({ vatYearsMissing: [2027, 2028] });
+    expect(screen.getByText('Wirtschaftsjahr angelegt.')).toBeTruthy();
+    expect(bereich()?.textContent).toContain('Für 2027 und 2028 fehlt noch das Umsatzsteuerjahr.');
+    expect(feld('Kalenderjahr').value).toBe('2027');
+    expect(feld('Kalenderjahr').readOnly).toBe(true);
+    expect(feld('Voranmeldungszeitraum').value).toBe('');
+    fireEvent.change(feld('Voranmeldungszeitraum'), { target: { value: 'QUARTERLY' } });
+    await speichern();
+    expect(h.setzen).toHaveBeenCalledWith(CLIENT, {
+      jahr: '2027',
+      angaben: { filingMode: 'QUARTERLY', durationExtension: false },
+    });
+    expect(bereich()?.textContent).toContain('Für 2028 fehlt noch das Umsatzsteuerjahr.');
+    expect(feld('Kalenderjahr').value).toBe('2028');
+    expect(screen.getByText('Umsatzsteuerjahr 2027 gespeichert.')).toBeTruthy();
+    fireEvent.change(feld('Voranmeldungszeitraum'), { target: { value: 'ANNUAL' } });
+    await speichern();
+    expect(bereich()).toBeNull();
+  });
+
+  it('fragt nichts ab, wenn keines fehlt', async () => {
+    await wirtschaftsjahrAnlegen({ vatYearsMissing: [] });
+    expect(bereich()).toBeNull();
   });
 });
 

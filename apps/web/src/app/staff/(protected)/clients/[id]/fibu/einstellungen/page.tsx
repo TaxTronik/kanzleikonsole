@@ -49,6 +49,7 @@ import {
 } from '../_components/umsatzsteuerjahr';
 import { VatYearForm } from '../_components/vat-year-form';
 import { berlinerJahr } from '../jahresabschluss/vorgaben';
+import { steuerjahr } from '../steuern/_components/vorgaben';
 import { BusinessUnitForm, MasterDataSyncForm } from './settings-forms';
 import { ShopAbrufForm, ShopAnbindungForm, ShopEntsperrenForm } from './shop-forms';
 
@@ -196,7 +197,13 @@ async function umsatzsteuerjahreLesen(seite: Seite, jahre: readonly Umsatzsteuer
   };
 }
 
-export default async function FibuSettingsPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function FibuSettingsPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const { id } = await params;
   const seite = await fibuMandantSeite(id);
   if (!seite.ok) {
@@ -237,6 +244,8 @@ export default async function FibuSettingsPage({ params }: { params: Promise<{ i
   const stamm = uebersicht.daten;
   if (stamm.ledger === null) return rahmen(<FibuNotSetUp clientId={id} />);
   const jahr = berlinerJahr(berlinerKalendertag());
+  // Hinweise führen mit `?ustjahr=` zum fehlenden Umsatzsteuerjahr.
+  const ustJahr = steuerjahr((await searchParams)['ustjahr'], new Date());
   const ustJahre = await umsatzsteuerjahreLesen(seite, stamm.vatYears);
   if (!ustJahre.ok) return zustandSeite(ustJahre.zustand);
 
@@ -278,7 +287,7 @@ export default async function FibuSettingsPage({ params }: { params: Promise<{ i
           ))}
         </ul>
         {rechte.admin ? (
-          <VatYearForm clientId={id} defaultYear={jahr} jahre={ustJahre.jahre} />
+          <VatYearForm key={ustJahr} clientId={id} defaultYear={ustJahr} jahre={ustJahre.jahre} />
         ) : null}
       </section>
       <section className="card space-y-3 p-4" aria-labelledby="fibu-master-title">

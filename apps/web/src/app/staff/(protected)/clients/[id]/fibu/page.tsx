@@ -6,7 +6,9 @@
 // Einstieg `fibuMandantSeite(id)`: Mandantenzugriff, Modul `fibu`, Dienst
 // eingerichtet, Akteur mit `cli`. Daten aus `uebersichtLesen` (fibu); ohne
 // Buchhaltung (`ledger: null`) zeigt die Seite die Einrichtung für Personen
-// mit dem Recht „Verwalten“. Quellstand: feat/fibu-modul @ 76ca3380.
+// mit dem Recht „Verwalten“. Kalenderjahre ohne Umsatzsteuerjahr und eine gestörte
+// Prüfkette nennt sie mit dem nächsten Schritt (`uebersicht-hinweise.tsx`).
+// Quellstand: feat/fibu-modul @ 76ca3380.
 // =============================================================================
 
 import Link from 'next/link';
@@ -30,6 +32,11 @@ import {
 } from './_components/fibu-frame';
 import { FreeTransactionsNotice } from './_components/free-transactions';
 import { SetupForm } from './_components/setup-form';
+import {
+  FehlendeUmsatzsteuerjahre,
+  PruefketteGestoert,
+  PruefketteStand,
+} from './_components/uebersicht-hinweise';
 
 function Kpi({ label, value, href }: { label: string; value: number; href: string }) {
   return (
@@ -89,6 +96,7 @@ export default async function FibuOverviewPage({ params }: { params: Promise<{ i
         )
       ) : (
         <>
+          <PruefketteGestoert clientId={id} stand={overview.auditTrail} />
           <section aria-labelledby="fibu-kpis" className="space-y-3">
             <h2 id="fibu-kpis" className="sr-only">
               Kennzahlen
@@ -181,6 +189,11 @@ export default async function FibuOverviewPage({ params }: { params: Promise<{ i
             <div className="card p-5">
               <h2 className="mb-1 text-base font-semibold text-primary">Nächste Fristen</h2>
               <p className="mb-3 text-xs text-muted">{overview.holidayNote}</p>
+              <FehlendeUmsatzsteuerjahre
+                clientId={id}
+                jahre={overview.vatYearsMissing}
+                darfVerwalten={rechte.admin}
+              />
               {overview.deadlines.length === 0 ? (
                 <p className="text-sm text-muted">Keine Fristen im Zeitraum.</p>
               ) : (
@@ -213,6 +226,7 @@ export default async function FibuOverviewPage({ params }: { params: Promise<{ i
               </p>
             </div>
           </section>
+          <PruefketteStand stand={overview.auditTrail} />
           <FibuDraftNotice />
         </>
       )}

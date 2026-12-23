@@ -199,6 +199,7 @@ code_refs:
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/anlagen/afa-buchen.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/_components/vat-year-form.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/_components/umsatzsteuerjahr.ts'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/_components/uebersicht-hinweise.tsx'
 test_refs:
   - apps/web/src/server/fibu/__tests__/zustand.test.ts
   - apps/web/src/server/fibu/__tests__/seite.test.ts
@@ -256,6 +257,7 @@ test_refs:
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/anlagen-berichtigung.test.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/werkbank-zuordnung.test.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/umsatzsteuerjahr-formular.test.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/uebersicht.test.tsx'
 feature_refs:
   - docs/adr/0016-fibu-als-eigener-dienst.md
 related_rules:
@@ -569,6 +571,12 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   FIBU-USTVA-001). Entfällt die Voraussetzung, entfernt das Speichern die Summe. Nach der Einrichtung führt
   die Rückmeldung solche Mandanten dorthin. Hinweise des Dienstes zu vorhandenen Entwürfen (`warnings`)
   stehen in der Rückmeldung (`umsatzsteuerjahr-formular.test.tsx`).
+- **Fehlende Umsatzsteuerjahre und Stand der Prüfkette (FP-A2-09, FP-A4-06, 23. Dezember 2026).** Nennt der
+  Dienst Kalenderjahre ohne Umsatzsteuerjahr, stehen sie in der Übersicht bei den Fristen, mit einem Link
+  zur Anlage. Nach dem Anlegen eines Wirtschaftsjahres fragt die Oberfläche jedes fehlende Umsatzsteuerjahr
+  gleich ab. Eine ungültige oder nicht prüfbare Prüfkette steht mit dem Satz des Dienstes oben in der
+  Übersicht; gesperrt wird dadurch nichts (im Dienst FIBU-AUDIT-TRAIL-001). Sonst nennt die Übersicht den
+  Zeitpunkt der letzten Prüfung (`uebersicht.test.tsx`, `umsatzsteuerjahr-formular.test.tsx`).
 - **Zeitlimit je Endpunkt (FP-A4-02, 22. Dezember 2026).** Nennt das Register des Vertrags für einen
   Endpunkt ein eigenes Zeitlimit (60 Sekunden für Stapelvorgänge, die Gesamtprüfung und alles, was
   eine PDF druckt), wartet die Konsole so lange, sonst zehn Sekunden; Wiederholungen eines
