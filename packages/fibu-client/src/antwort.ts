@@ -182,7 +182,11 @@ function fehlerAusUmschlag(fehler: Fehler, details: FibuFehlerDetails): FibuFehl
     case 'NICHT_GEFUNDEN':
       return new FibuNichtGefunden(mit);
     case 'KONFLIKT':
-      return new FibuKonflikt({ ...mit, konflikt: fehler.konflikt ?? null });
+      return new FibuKonflikt({
+        ...mit,
+        konflikt: fehler.konflikt ?? null,
+        felder: fehler.felder,
+      });
     case 'INTERN':
       return new FibuNichtVerfuegbar('INTERN', mit);
     default:

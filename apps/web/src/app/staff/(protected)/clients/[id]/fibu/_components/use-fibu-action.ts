@@ -12,6 +12,10 @@
 // kann die Buchung trotzdem gespeichert sein: `callAction` sagt dann, dass die
 // Bestätigung fehlt, statt zu einem zweiten Versuch aufzufordern.
 //
+// Passt die erwartete Version nicht mehr (409 ZWISCHENZEITLICH_GEAENDERT), lädt der
+// Haken den aktuellen Stand selbst; sonst scheiterte jeder weitere Versuch, bis die
+// Person die Seite neu lädt und dabei ihre Eingaben verliert.
+//
 // Nach Erfolg lädt `router.refresh()` die Serverdaten der Seite neu. Die
 // Rückmeldung liegt deshalb nicht im Zustand der Komponente, sondern im
 // Rahmen der Seite (`feedback-scope.tsx`): Sie übersteht das Neuladen auch,
@@ -25,6 +29,7 @@ import { withStepUp } from '@/components/step-up-dialog';
 import { callAction } from '@/lib/call-action';
 import type { StepUpAction } from '@/lib/step-up-catalog';
 import type { ActionResult } from '@/server/actions/types';
+import type { FibuFehlschlag } from '@/server/fibu/zustand';
 import { useFibuFeedbackScope, useFibuFeedbackScopeValue } from './feedback-scope';
 import type { FibuFeedback } from './feedback-store';
 import { feldname } from './feldnamen';
@@ -39,6 +44,8 @@ export interface RunOptions<R> {
   /** Fehlertext statt `actionErrorText`, etwa mit den betroffenen Buchungen. */
   readonly failure?: (result: ActionResult) => string;
   readonly onSuccess?: (result: R) => void;
+  /** Nächster Schritt nach einer Ablehnung, etwa eine Bestätigung öffnen. */
+  readonly onFailure?: (result: FibuFehlschlag) => void;
   /** Standard: Serverdaten nach Erfolg neu laden. */
   readonly refresh?: boolean;
 }
@@ -51,8 +58,17 @@ export interface FibuActionOptions {
 /** Sammelmeldung der Eingabeprüfung; hier markiert die Maske keine Felder, der Text nennt sie. */
 const MARKIERTE_ANGABEN = 'Bitte prüfen Sie die markierten Angaben.';
 
+/** Der Haken lädt den aktuellen Stand selbst, deshalb ohne „bitte neu laden“. */
+export const STAND_WIRD_GELADEN =
+  'Wurde zwischenzeitlich geändert, oder eine andere Änderung läuft noch. Der aktuelle Stand wird geladen; bitte prüfen Sie ihn und versuchen Sie es in einem Moment erneut.';
+
+function istUeberholt(result: ActionResult): boolean {
+  return (result as FibuFehlschlag).konflikt === 'ZWISCHENZEITLICH_GEAENDERT';
+}
+
 /** Fehlertext einer Action; Feldfehler mit der Beschriftung der Maske (`feldnamen.ts`). */
 export function actionErrorText(result: ActionResult): string {
+  if (istUeberholt(result)) return STAND_WIRD_GELADEN;
   const base = result.error ?? 'Die Aktion ist fehlgeschlagen.';
   const fields = Object.entries(result.fieldErrors ?? {}).flatMap(([field, messages]) => {
     const name = feldname(field);
@@ -88,7 +104,7 @@ export function useFibuAction(options: FibuActionOptions = {}) {
   // Ohne umgebenden Rahmen (nur außerhalb von `FibuFrame`) ein eigener.
   const fallback = useFibuFeedbackScopeValue();
   const scope = useFibuFeedbackScope() ?? fallback;
-  const { store, refreshAfterSuccess } = scope;
+  const { store, reload } = scope;
   const [busy, setBusy] = useState(false);
 
   useEffect(() => store.mount(slot), [store, slot]);
@@ -117,6 +133,8 @@ export function useFibuAction(options: FibuActionOptions = {}) {
           : await callAction(execute);
         if (!result.ok) {
           store.show(slot, failureFeedback(result, runOptions.failure));
+          runOptions.onFailure?.(result as FibuFehlschlag);
+          if (istUeberholt(result)) reload(slot);
           return null;
         }
         const success = result as R;
@@ -129,13 +147,13 @@ export function useFibuAction(options: FibuActionOptions = {}) {
           typeof meldung === 'string' ? { tone: 'success', text: meldung } : meldung,
         );
         runOptions.onSuccess?.(success);
-        if (runOptions.refresh !== false) refreshAfterSuccess(slot);
+        if (runOptions.refresh !== false) reload(slot);
         return success;
       } finally {
         setBusy(false);
       }
     },
-    [refreshAfterSuccess, slot, store],
+    [reload, slot, store],
   );
 
   return { run, busy: busy || (carried && scope.refreshing), feedback };

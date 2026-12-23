@@ -22,6 +22,13 @@
 export interface FibuFeedback {
   readonly tone: 'success' | 'warning' | 'error' | 'info';
   readonly text: string;
+  /** Wege zum nächsten Schritt, unter dem Text. */
+  readonly links?: readonly FibuFeedbackLink[];
+}
+
+export interface FibuFeedbackLink {
+  readonly label: string;
+  readonly href: string;
 }
 
 type Listener = () => void;

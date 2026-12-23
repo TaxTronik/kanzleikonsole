@@ -160,7 +160,9 @@ export const FIBU_AKTION_TEXTE = {
   neuAnmelden: `Kein Zugriff auf die Finanzbuchführung. ${FIBU_NEU_ANMELDEN}`,
   nichtAktiv: 'Die Finanzbuchführung ist nicht aktiv.',
   keinRecht: 'Dieser Schritt ist zuständigen Personen vorbehalten.',
-  konflikt: 'Wurde zwischenzeitlich geändert – bitte neu laden.',
+  /** Deckt auch die laufende Änderung einer anderen Person ab (409 nach Wartezeit). */
+  konflikt:
+    'Wurde zwischenzeitlich geändert, oder eine andere Änderung läuft noch. Bitte laden Sie die Seite neu und versuchen Sie es in einem Moment erneut.',
   nichtGefunden:
     'Der Eintrag wurde in der Finanzbuchführung nicht gefunden. Bitte laden Sie die Seite neu.',
   ungueltig: 'Bitte prüfen Sie die markierten Angaben.',
@@ -272,13 +274,28 @@ export interface FibuAktionsAbbildung {
 }
 
 /**
- * Fehlschlag einer fibu-Aktion. `buchungen`: Buchungen des Stapels, an denen
- * Einreichen oder Festschreiben scheitert, mit festen Texten je Buchungs-ID
- * (klein geschrieben; FP-V2-N01).
+ * Fehlschlag einer fibu-Aktion. Gründe und Schlüssel sind Werte der festen Listen
+ * des Vertrags, damit die Oberfläche den nächsten Schritt anbieten kann; Texte des
+ * Dienstes stehen nicht darin.
  */
 export type FibuFehlschlag = ActionFailure & {
+  /**
+   * Buchungen des Stapels, an denen Einreichen oder Festschreiben scheitert, mit
+   * festen Texten je Buchungs-ID (klein geschrieben; FP-V2-N01).
+   */
   readonly buchungen?: Readonly<Record<string, readonly string[]>>;
+  /** Konfliktgrund eines 409. */
+  readonly konflikt?: KonfliktGrund;
+  /** Prüfcodes eines 400, etwa WEITERE_NEUBUCHUNG_BESTAETIGEN. */
+  readonly gruende?: readonly UngueltigGrund[];
+  /** Zeiträume einer nötigen Berichtigung (409 BERICHTIGUNG_NOETIG), Form geprüft. */
+  readonly conflictKeys?: readonly string[];
 };
+
+/** Schlüssel, die `berichtigungBestaetigen` annimmt (`periodConflicts` in fibu). */
+const KONFLIKTSCHLUESSEL =
+  /^(?:(?:LOCKED_TAX_YEAR|EUER|VAT_ANNUAL):\d{4}|(?:OSS|ZM|VOEC):\d{4}-Q[1-4])$/;
+const MAX_KONFLIKTSCHLUESSEL = 50;
 
 const FELD_PFAD = /^[A-Za-z0-9_.[\]-]{1,120}$/;
 const MAX_FELDER = 20;
@@ -289,16 +306,20 @@ const MAX_FELDER = 20;
 const BUCHUNG_PFAD = /^buchungen\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 const KEIN_FELD: ReadonlySet<string> = new Set(['', '_', 'buchungen', '__proto__', 'constructor']);
 
-/** Zeilennummer aus einem Feldpfad wie `lines.2.taxKey` (1-basiert), sonst null. */
-function zeileAus(pfad: string): number | null {
-  const treffer = /^[A-Za-z_]+\.(\d{1,4})(?:\.|$)/.exec(pfad);
-  return treffer ? Number(treffer[1]) + 1 : null;
+/**
+ * Zeile aus einem Feldpfad wie `lines.2.taxKey` (1-basiert), sonst null. Zeilen der
+ * Buchungsmaske heißen dort „Komponente“.
+ */
+function zeileAus(pfad: string): string | null {
+  const treffer = /^([A-Za-z_]+)\.(\d{1,4})(?:\.|$)/.exec(pfad);
+  if (!treffer) return null;
+  return `${treffer[1] === 'components' ? 'Komponente' : 'Zeile'} ${Number(treffer[2]) + 1}`;
 }
 
 /** Feste Texte zu den Prüfcodes eines Feldes (E3); fremde Werte werden der Standard. */
-function texteZu(codes: readonly string[], zeile: number | null): string[] {
+function texteZu(codes: readonly string[], zeile: string | null): string[] {
   const texte = [...new Set(codes.map((code) => ungueltigText(code)))];
-  return zeile === null ? texte : texte.map((text) => `Zeile ${zeile}: ${text}`);
+  return zeile === null ? texte : texte.map((text) => `${zeile}: ${text}`);
 }
 
 function feldFehler(
@@ -354,16 +375,38 @@ function betroffeneBuchungen(
   );
 }
 
+/** Prüfcodes der Ablehnung, die der Vertrag kennt. */
+function pruefcodes(felder: Readonly<Record<string, readonly string[]>>): UngueltigGrund[] {
+  return [...new Set(Object.values(felder).flat())].filter((code): code is UngueltigGrund =>
+    Object.hasOwn(UNGUELTIG_JE_GRUND, code),
+  );
+}
+
 function ungueltigErgebnis(fehler: FibuUngueltig, abbildung: FibuAktionsAbbildung): FibuFehlschlag {
   const fieldErrors = feldFehler(fehler.felder, abbildung.felder);
   const mitFeld = Object.keys(fieldErrors).length > 0;
   const buchungen = betroffeneBuchungen(fehler.felder);
+  const gruende = pruefcodes(fehler.felder);
   return {
     ok: false,
     error: ungueltigMeldung(fehler.felder, mitFeld),
     errorCode: 'VALIDATION_ERROR',
     ...(mitFeld ? { fieldErrors } : {}),
     ...(Object.keys(buchungen).length > 0 ? { buchungen } : {}),
+    ...(gruende.length > 0 ? { gruende } : {}),
+  };
+}
+
+function konfliktErgebnis(fehler: FibuKonflikt): FibuFehlschlag {
+  const schluessel = (fehler.felder.conflictKeys ?? [])
+    .filter((wert) => KONFLIKTSCHLUESSEL.test(wert))
+    .slice(0, MAX_KONFLIKTSCHLUESSEL);
+  return {
+    ok: false,
+    error: konfliktText(fehler.konflikt),
+    errorCode: 'CONFLICT',
+    ...(fehler.konflikt === null ? {} : { konflikt: fehler.konflikt }),
+    ...(schluessel.length > 0 ? { conflictKeys: schluessel } : {}),
   };
 }
 
@@ -396,7 +439,7 @@ function ausfallErgebnis(fehler: FibuFehler, schreibend: boolean): ActionFailure
 export function aktionsFehlerAus(
   fehler: unknown,
   abbildung: FibuAktionsAbbildung & { schreibend: boolean },
-): ActionFailure | undefined {
+): FibuFehlschlag | undefined {
   if (fehler instanceof FibuInaktivError) {
     return { ok: false, error: FIBU_AKTION_TEXTE.nichtAktiv, errorCode: 'FORBIDDEN' };
   }
@@ -410,9 +453,7 @@ export function aktionsFehlerAus(
   }
   if (!(fehler instanceof FibuFehler)) return undefined;
   if (fehler instanceof FibuUngueltig) return ungueltigErgebnis(fehler, abbildung);
-  if (fehler instanceof FibuKonflikt) {
-    return { ok: false, error: konfliktText(fehler.konflikt), errorCode: 'CONFLICT' };
-  }
+  if (fehler instanceof FibuKonflikt) return konfliktErgebnis(fehler);
   if (fehler instanceof FibuNichtBerechtigt) {
     return {
       ok: false,

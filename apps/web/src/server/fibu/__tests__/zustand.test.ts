@@ -113,6 +113,7 @@ describe('aktionsFehlerAus', () => {
         name: [UNGUELTIG_JE_GRUND.PFLICHTANGABE_FEHLT],
         von: [UNGUELTIG_JE_GRUND.FORMAT_UNGUELTIG],
       },
+      gruende: ['PFLICHTANGABE_FEHLT', 'FORMAT_UNGUELTIG'],
     });
     expect(abbilden(fehler, { name: 'bezeichnung' })).toMatchObject({
       fieldErrors: { bezeichnung: [UNGUELTIG_JE_GRUND.PFLICHTANGABE_FEHLT] },
@@ -146,6 +147,7 @@ describe('aktionsFehlerAus', () => {
           FIBU_AKTION_TEXTE.feld,
         ],
       },
+      gruende: ['PFLICHTANGABE_FEHLT', 'KONTO_UNBEKANNT'],
     });
   });
 
@@ -158,12 +160,14 @@ describe('aktionsFehlerAus', () => {
       error: `Zeile 3: ${UNGUELTIG_JE_GRUND.KONTO_UNBEKANNT}`,
       errorCode: 'VALIDATION_ERROR',
       fieldErrors: { lines: [`Zeile 3: ${UNGUELTIG_JE_GRUND.KONTO_UNBEKANNT}`] },
+      gruende: ['KONTO_UNBEKANNT'],
     });
     // Ganze Anfrage (`_`): nur die Meldung, kein Feldfehler.
     expect(abbilden(new FibuUngueltig({ _: ['WIRTSCHAFTSJAHR_FEHLT'] }, { status: 400 }))).toEqual({
       ok: false,
       error: UNGUELTIG_JE_GRUND.WIRTSCHAFTSJAHR_FEHLT,
       errorCode: 'VALIDATION_ERROR',
+      gruende: ['WIRTSCHAFTSJAHR_FEHLT'],
     });
     // Unbekannter Wert (älterer Dienst, Freitext): nie der Text, sondern der Standard.
     expect(
@@ -180,6 +184,41 @@ describe('aktionsFehlerAus', () => {
       expect(text.length).toBeGreaterThan(5);
       expect(text).not.toMatch(/[{}$]/);
     }
+  });
+
+  it('A2: nennt Grund, Prüfcodes und geprüfte Konfliktschlüssel für den nächsten Schritt', () => {
+    expect(
+      abbilden(
+        new FibuKonflikt({
+          status: 409,
+          konflikt: 'BERICHTIGUNG_NOETIG',
+          meldung: DIENST_TEXT,
+          felder: { conflictKeys: ['VAT_ANNUAL:2025', 'OSS:2025-Q4', DIENST_TEXT], x: ['y'] },
+        }),
+      ),
+    ).toEqual({
+      ok: false,
+      error: FIBU_KONFLIKT_TEXTE.BERICHTIGUNG_NOETIG,
+      errorCode: 'CONFLICT',
+      konflikt: 'BERICHTIGUNG_NOETIG',
+      conflictKeys: ['VAT_ANNUAL:2025', 'OSS:2025-Q4'],
+    });
+    expect(
+      abbilden(
+        new FibuUngueltig({
+          correctionOfEntryId: ['WEITERE_NEUBUCHUNG_BESTAETIGEN', DIENST_TEXT],
+        }),
+      ),
+    ).toMatchObject({ gruende: ['WEITERE_NEUBUCHUNG_BESTAETIGEN'] });
+    // „Zwischenzeitlich geändert“ kann auch eine laufende Änderung sein.
+    expect(FIBU_KONFLIKT_TEXTE.ZWISCHENZEITLICH_GEAENDERT).toMatch(/läuft noch.*erneut/);
+  });
+
+  it('A2: Fehler der Buchungsmaske nennen die Komponente, Fehler der Zeilen die Zeile', () => {
+    const texte = (pfad: string) =>
+      (abbilden(new FibuUngueltig({ [pfad]: ['KONTO_UNBEKANNT'] })) as { error: string }).error;
+    expect(texte('components.1.accountCode')).toMatch(/^Komponente 2: /);
+    expect(texte('lines.1.accountCode')).toMatch(/^Zeile 2: /);
   });
 
   it('E3 (D-83): fester Text je Fehlercode eines Auftrags, unbekannte Codes INTERNAL', () => {

@@ -82,9 +82,17 @@ export class FibuNichtBerechtigt extends FibuFehler {
  */
 export class FibuKonflikt extends FibuFehler {
   readonly konflikt: KonfliktGrund | null;
-  constructor(details: FibuFehlerDetails & { konflikt?: KonfliktGrund | null } = {}) {
+  /** Angaben zum Konflikt, etwa `conflictKeys` bei BERICHTIGUNG_NOETIG; sonst leer. */
+  readonly felder: Readonly<Record<string, readonly string[]>>;
+  constructor(
+    details: FibuFehlerDetails & {
+      konflikt?: KonfliktGrund | null;
+      felder?: Readonly<Record<string, readonly string[]>> | undefined;
+    } = {},
+  ) {
     super('FibuKonflikt', mitStatus('fibu: Konflikt', details), details);
     this.konflikt = details.konflikt ?? null;
+    this.felder = details.felder ?? {};
   }
 }
 

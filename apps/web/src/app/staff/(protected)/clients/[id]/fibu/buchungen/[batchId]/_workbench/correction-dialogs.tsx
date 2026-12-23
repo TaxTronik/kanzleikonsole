@@ -23,6 +23,7 @@ import { Modal } from '@/components/ui/modal';
 import { berichtigungBestaetigenAction, buchungStornierenAction } from '../../../_aktionen/buchen';
 import { ActionFeedback } from '../../../_components/feedback';
 import { useFibuAction } from '../../../_components/use-fibu-action';
+import { berichtigungszeitraum } from './rueckmeldung';
 
 export function ReversalDialog({
   clientId,
@@ -191,7 +192,7 @@ export function PeriodCorrectionDialog({
                   )
                 }
               />
-              <span className="font-mono">{candidate}</span>
+              <span>{berichtigungszeitraum(candidate)}</span>
             </label>
           ))}
         </fieldset>

@@ -14,7 +14,8 @@
 // der gewählten Steuerregeln (`pflichtangaben`, `leistungsdatumNoetig`) werden
 // mitgespeichert, fehlende machen den Stapel prüfpflichtig und sperren die
 // Freigabe. Den Body baut `vorgangsbuchungBody`. Eingaben überstehen eine neue
-// Stapelversion (`entwurfsstand.ts`). Nach dem Festschreiben ist nur noch das
+// Stapelversion (`entwurfsstand.ts`). Ein offener Umsatz lässt sich in einen eigenen
+// Stapel zurückstellen, damit er das Einreichen der übrigen nicht aufhält. Nach dem Festschreiben ist nur noch das
 // Storno möglich. Hinweise des Dienstes zur gespeicherten Buchung
 // stehen in der Rückmeldung (`gebuchtMeldung`). Alle Rechenwege kommen aus
 // `@taxtronik/fibu-contract/anzeige`.
@@ -42,7 +43,11 @@ import {
   type Vorgangsentwurf,
 } from '@taxtronik/fibu-contract/anzeige';
 import { confirmDialog } from '@/components/ui/modal';
-import { buchungLoeschenAction, vorgangBuchenAction } from '../../../_aktionen/buchen';
+import {
+  arbeitspositionAuslagernAction,
+  buchungLoeschenAction,
+  vorgangBuchenAction,
+} from '../../../_aktionen/buchen';
 import type { FibuRechte } from '../../../_components/fibu-frame';
 import { ActionFeedback } from '../../../_components/feedback';
 import { useFibuAction } from '../../../_components/use-fibu-action';
@@ -50,7 +55,7 @@ import { DocumentPicker } from './document-picker';
 import { useEntwurfsstand } from './entwurfsstand';
 import { InvoiceFields, MissingHints, missingPostingHints } from './invoice-fields';
 import { PostingComponents } from './posting-components';
-import { gebuchtMeldung } from './rueckmeldung';
+import { auslagernFehlerText, gebuchtMeldung } from './rueckmeldung';
 import type { Belegtitel, Buchungskatalog, StapelDetail, StapelKopf, Zuordnungen } from './typen';
 
 /** Fester Hinweis statt des Textes des Dienstes (`bookingAmountIssue`). */
@@ -203,6 +208,7 @@ function EditorFooter({
   canReverse,
   busy,
   blocked,
+  onDefer,
   onDelete,
   onReverse,
 }: {
@@ -213,6 +219,7 @@ function EditorFooter({
   busy: boolean;
   /** Buchungssatz nicht ausgeglichen oder gespeicherter Stand überholt. */
   blocked: boolean;
+  onDefer: () => void;
   onDelete: () => void;
   onReverse: (entry: BuchungSicht) => void;
 }) {
@@ -224,6 +231,11 @@ function EditorFooter({
         {entry && editable ? (
           <button type="button" className="btn-danger-outline" disabled={busy} onClick={onDelete}>
             Buchung löschen
+          </button>
+        ) : null}
+        {!entry && editable ? (
+          <button type="button" className="btn-secondary" disabled={busy} onClick={onDefer}>
+            Zurückstellen …
           </button>
         ) : null}
         {reversible ? (
@@ -271,6 +283,7 @@ export function BookingEditor({
   zuordnungen,
   mode,
   rechte,
+  buchungenHref,
   onReverse,
   onUnsavedChange,
 }: {
@@ -283,6 +296,7 @@ export function BookingEditor({
   zuordnungen: Zuordnungen;
   mode: Buchungsmodus;
   rechte: FibuRechte;
+  buchungenHref: string;
   onReverse: (entry: BuchungSicht) => void;
   /** Meldet der Werkbank, ob Eingaben noch nicht gespeichert sind. */
   onUnsavedChange: (unsaved: boolean) => void;
@@ -331,6 +345,42 @@ export function BookingEditor({
         ),
       onSuccess: stand.gesichert,
     });
+  }
+
+  async function defer() {
+    const confirmed = await confirmDialog(
+      [
+        'Den Umsatz in einen eigenen Stapel zurückstellen? Dort bleibt er offen, bis er gebucht ist; dieser Stapel lässt sich ohne ihn abschließen.',
+        ...(batch.status === 'REVIEW' ? ['Der Stapel geht dabei zurück in den Entwurf.'] : []),
+        ...(unsaved ? ['Ihre Eingaben zu diesem Umsatz gehen verloren.'] : []),
+      ].join(' '),
+      { title: 'Umsatz zurückstellen', confirmLabel: 'Zurückstellen' },
+    );
+    if (!confirmed) return;
+    await run(
+      () =>
+        arbeitspositionAuslagernAction(clientId, {
+          batchId: batch.id,
+          workItemId: item.id,
+          body: { expectedVersion: batch.version },
+        }),
+      {
+        success: (result) => ({
+          tone: 'success',
+          text: `Umsatz „${item.source.text}“ zurückgestellt. Er wartet in einem eigenen Stapel.`,
+          links: result.ok
+            ? [
+                {
+                  label: 'Zurückgestellten Umsatz öffnen',
+                  href: `${buchungenHref}/${encodeURIComponent(result.targetBatchId)}`,
+                },
+              ]
+            : [],
+        }),
+        failure: auslagernFehlerText,
+        onSuccess: stand.gesichert,
+      },
+    );
   }
 
   async function remove() {
@@ -411,6 +461,7 @@ export function BookingEditor({
         canReverse={rechte.book}
         busy={busy}
         blocked={!balanced || stand.ueberholt}
+        onDefer={() => void defer()}
         onDelete={() => void remove()}
         onReverse={onReverse}
       />

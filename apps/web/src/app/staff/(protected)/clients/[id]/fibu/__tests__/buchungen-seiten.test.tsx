@@ -244,6 +244,12 @@ describe('Stapelliste: neuer Periodenstapel (FIBU-UNIT-001)', () => {
     expect(feld('Zeitraum').value).toBe('2027-01');
   });
 
+  it('bestätigt nach dem Löschen eines Entwurfs, dass seine Umsätze frei sind', async () => {
+    dienstAntwortet({ uebersichtLesen: uebersicht([]), stapelListeLesen: { batches: [] } });
+    await listenseite({ geloescht: '1' });
+    expect(screen.getByText(/Der Stapel ist gelöscht/)).toBeTruthy();
+  });
+
   it('bietet gesperrte Wirtschaftsjahre nicht an und fällt auf den ersten Zeitraum zurück', async () => {
     dienstAntwortet({
       uebersichtLesen: uebersicht([

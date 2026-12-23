@@ -19,11 +19,14 @@
 // `@taxtronik/fibu-contract/anzeige` (`entwurf.ts`, im fibu-Repo getestet).
 // Alle Schreibwege laufen über `_aktionen/buchen.ts`; nach jeder Änderung lädt
 // die Seite ihre Serverdaten neu; ungespeicherte Eingaben der Maske bleiben
-// dabei stehen, und wer sie verlässt, wird gefragt (FP-L1-N06). Nicht übernommen (wie im Quellstand):
+// dabei stehen, und wer sie verlässt, wird gefragt (FP-L1-N06). Scheitert das
+// Festschreiben an einer nötigen Berichtigung, öffnet sich deren Bestätigung mit den
+// Zeiträumen der Ablehnung (FP-A2-04). Nicht übernommen (wie im Quellstand):
 // Massenbestätigung von Belegvorschlägen, Beleg-Upload und -Vorschau,
-// Fremdwährungs- und PayPal-Hinweise, Stapel löschen.
+// Fremdwährungs- und PayPal-Hinweise.
 // =============================================================================
 
+import { useRouter } from 'next/navigation';
 import { useCallback, useRef, useState, type ReactNode } from 'react';
 import {
   tagImZeitraum,
@@ -37,6 +40,7 @@ import {
   stapelBefuellenAction,
   stapelEinreichenAction,
   stapelFestschreibenAction,
+  stapelLoeschenAction,
   stapelZurueckgebenAction,
 } from '../../../_aktionen/buchen';
 import type { FibuRechte } from '../../../_components/fibu-frame';
@@ -49,7 +53,12 @@ import { correctionPrefill, type ManualPrefill } from './correction-prefill';
 import { EntriesTable } from './entries-table';
 import { ManualEntryDialog } from './manual-entry-dialog';
 import { AccountDatalist } from './posting-components';
-import { stapelFehlerText } from './rueckmeldung';
+import {
+  festschreibFehlerText,
+  loeschFehlerText,
+  stapelFehlerText,
+  stapelLoeschFehlerText,
+} from './rueckmeldung';
 import type { Belegtitel, Buchungskatalog, StapelDetail, Zuordnungen } from './typen';
 import { WorkItemList } from './work-item-list';
 
@@ -129,22 +138,27 @@ export function Workbench({
   const [mode, setMode] = useState<Buchungsmodus>('GUIDED');
   const [manual, setManual] = useState<ManualPrefill | null>(null);
   const [reversal, setReversal] = useState<BuchungSicht | null>(null);
-  const [correction, setCorrection] = useState(false);
+  /** Zeiträume, deren Berichtigung gerade bestätigt wird. */
+  const [correction, setCorrection] = useState<readonly string[] | null>(null);
+  const router = useRouter();
   const { run, busy, feedback } = useFibuAction();
   const unsaved = useRef(false);
   const onUnsavedChange = useCallback((value: boolean) => {
     unsaved.current = value;
   }, []);
-  const selected = workItems.find((item) => item.id === selectedId) ?? null;
+  // Ein zurückgestellter Umsatz ist nach dem Neuladen weg: weiter mit dem nächsten.
+  const selected =
+    workItems.find((item) => item.id === selectedId) ??
+    workItems.find((item) => item.status === 'OPEN') ??
+    workItems[0] ??
+    null;
   const selectedEntry = selected?.entryId
     ? entries.find((entry) => entry.id === selected.entryId)
     : undefined;
   const ref = { batchId: batch.id, body: { expectedVersion: batch.version } };
-  // Einreichen und Festschreiben nennen die Buchungen, an denen es liegt (FP-V2-N01).
-  const failure = (result: ActionResult) => stapelFehlerText(result, entries);
 
   async function select(id: string) {
-    if (id === selectedId || !(await discardAllowed(unsaved.current))) return;
+    if (id === selected?.id || !(await discardAllowed(unsaved.current))) return;
     setSelectedId(id);
   }
 
@@ -152,7 +166,8 @@ export function Workbench({
     if (!(await discardAllowed(unsaved.current))) return;
     await run(() => stapelEinreichenAction(clientId, ref), {
       success: 'Der Stapel ist jetzt in Prüfung.',
-      failure,
+      // Einreichen und Festschreiben nennen die Buchungen, an denen es liegt (FP-V2-N01).
+      failure: (result: ActionResult) => stapelFehlerText(result, entries),
     });
   }
 
@@ -166,7 +181,10 @@ export function Workbench({
     await run(() => stapelFestschreibenAction(clientId, ref), {
       stepUp: 'FIBU_BATCH_POST',
       success: (result) => (result.ok ? postedMessage(result) : ''),
-      failure,
+      failure: (result: ActionResult) => festschreibFehlerText(result, entries),
+      onFailure: ({ conflictKeys = [] }) => {
+        if (conflictKeys.length > 0 && rechte.lead) setCorrection(conflictKeys);
+      },
     });
   }
 
@@ -179,6 +197,35 @@ export function Workbench({
     if (!confirmed) return;
     await run(() => buchungLoeschenAction(clientId, { ...ref, entryId: entry.id }), {
       success: `Buchung ${entry.reference} gelöscht.`,
+      failure: (result: ActionResult) => loeschFehlerText(result, entry, entries),
+    });
+  }
+
+  async function removeBatch() {
+    const transit = entries.length > 0;
+    const confirmed = await confirmDialog(
+      [
+        `Den Entwurf „${batch.label}“ löschen?`,
+        ...(workItems.length > 0
+          ? [
+              'Seine Umsätze sind danach wieder frei und lassen sich in einen neuen Stapel übernehmen.',
+            ]
+          : []),
+        ...(transit
+          ? [
+              'Die Systembuchungen seiner Geldtransits fallen mit weg, auch das Gegenstück in anderen Entwürfen.',
+            ]
+          : []),
+      ].join(' '),
+      { title: 'Stapel löschen', confirmLabel: 'Stapel löschen', danger: true },
+    );
+    if (!confirmed) return;
+    await run(() => stapelLoeschenAction(clientId, ref), {
+      success: 'Stapel gelöscht.',
+      failure: stapelLoeschFehlerText,
+      onSuccess: () => router.replace(`${buchungenHref}?geloescht=1`),
+      // Die Seite des gelöschten Stapels gibt es nicht mehr.
+      refresh: false,
     });
   }
 
@@ -203,7 +250,8 @@ export function Workbench({
                 `${result.ok ? String(result.assignedWorkItems) : '0'} weitere Transaktionen übernommen.`,
             }),
           onManual: () => setManual({ header: {} }),
-          onCorrection: () => setCorrection(true),
+          onCorrection: () => setCorrection(detail.periodCorrectionCandidates),
+          onDelete: () => void removeBatch(),
         }}
       />
       <ActionFeedback feedback={feedback} />
@@ -211,7 +259,7 @@ export function Workbench({
         <div className="grid gap-4 lg:grid-cols-[22rem_minmax(0,1fr)]">
           <WorkItemList
             items={workItems}
-            selectedId={selectedId}
+            selectedId={selected?.id ?? null}
             onSelect={(id) => void select(id)}
           />
           <div className="space-y-3">
@@ -228,6 +276,7 @@ export function Workbench({
                 zuordnungen={zuordnungen}
                 mode={mode}
                 rechte={rechte}
+                buchungenHref={buchungenHref}
                 onReverse={setReversal}
                 onUnsavedChange={onUnsavedChange}
               />
@@ -274,8 +323,8 @@ export function Workbench({
           clientId={clientId}
           batchId={batch.id}
           batchVersion={batch.version}
-          candidates={detail.periodCorrectionCandidates}
-          onClose={() => setCorrection(false)}
+          candidates={correction}
+          onClose={() => setCorrection(null)}
         />
       ) : null}
     </div>

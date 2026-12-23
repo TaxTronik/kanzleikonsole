@@ -27,6 +27,7 @@ import {
   zeitraum,
 } from '@taxtronik/fibu-contract/anzeige';
 import type { FibuRechte } from '../../../_components/fibu-frame';
+import { berichtigungszeitraum } from './rueckmeldung';
 import type { StapelDetail, StapelKopf } from './typen';
 
 export interface HeaderHandlers {
@@ -36,6 +37,7 @@ export interface HeaderHandlers {
   readonly onPopulate: () => void;
   readonly onManual: () => void;
   readonly onCorrection: () => void;
+  readonly onDelete: () => void;
 }
 
 /** Fester Text der Vier-Augen-Sperre (FIBU-POST-FOUREYES-001, Text aus fibu). */
@@ -70,15 +72,24 @@ function peopleText(batch: StapelKopf): string {
     .join(' · ');
 }
 
+/**
+ * Nur Entwürfe ohne eigene Buchungen lassen sich löschen. Systembuchungen eines
+ * Geldtransits zählen nicht: Sie sind einzeln nicht löschbar und fallen mit weg.
+ */
+export function deletable({ batch, entries }: Pick<StapelDetail, 'batch' | 'entries'>): boolean {
+  return batch.status === 'DRAFT' && entries.every((entry) => entry.systemTransit);
+}
+
 function BookingButtons({
-  batch,
+  detail,
   busy,
   handlers,
 }: {
-  batch: StapelKopf;
+  detail: StapelDetail;
   busy: boolean;
   handlers: HeaderHandlers;
 }) {
+  const { batch } = detail;
   const submitBlocked = batch.openWorkItems > 0 || batch.entryCount === 0;
   return (
     <>
@@ -109,6 +120,16 @@ function BookingButtons({
       {batch.status === 'REVIEW' ? (
         <button type="button" className="btn-secondary" disabled={busy} onClick={handlers.onReturn}>
           Zurück auf Entwurf
+        </button>
+      ) : null}
+      {deletable(detail) ? (
+        <button
+          type="button"
+          className="btn-danger-outline"
+          disabled={busy}
+          onClick={handlers.onDelete}
+        >
+          Stapel löschen
         </button>
       ) : null}
     </>
@@ -149,8 +170,9 @@ function HeaderNotices({
           role="note"
         >
           <span>
-            Der Stapel berührt geprüfte oder abgegebene Zeiträume ({candidates.join(', ')}). Vor dem
-            Festschreiben bestätigt die Leitung die Berichtigung.
+            Der Stapel berührt geprüfte oder abgegebene Zeiträume (
+            {candidates.map(berichtigungszeitraum).join(', ')}). Vor dem Festschreiben bestätigt die
+            Leitung die Berichtigung.
           </span>
           {canConfirm ? (
             <button type="button" className="btn-secondary" disabled={busy} onClick={onCorrection}>
@@ -193,7 +215,9 @@ export function BatchHeader({
         </div>
         {open ? (
           <div className="flex flex-wrap gap-2">
-            {rechte.book ? <BookingButtons batch={batch} busy={busy} handlers={handlers} /> : null}
+            {rechte.book ? (
+              <BookingButtons detail={detail} busy={busy} handlers={handlers} />
+            ) : null}
             {rechte.post ? (
               <button
                 type="button"

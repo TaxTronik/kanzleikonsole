@@ -217,6 +217,7 @@ test_refs:
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/belege-suchen.test.ts'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/werkbank-belege.test.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/manuelle-buchung.test.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/werkbank-stapel.test.tsx'
 feature_refs:
   - docs/adr/0016-fibu-als-eigener-dienst.md
 related_rules:
@@ -461,6 +462,14 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   Neubuchung ohne Auswahl übernimmt den Beleg des Originals. „ohne“ bleibt vorbelegt, weil Umbuchungen
   keine Steuer brauchen; auf Erlös- und Aufwandskonten nennt die Maske die Zeile vor dem Speichern. Bei
   einer Neubuchung stehen die Zeilen des Originals daneben und lassen sich samt Steuer übernehmen.
+- **Zurückstellen, Löschen, Konflikte (Nachtrag A2, 23. Dezember 2026).** Die Werkbank stellt einen
+  offenen Umsatz in einen eigenen Stapel zurück (`arbeitspositionAuslagern`) und löscht einen Entwurf,
+  der höchstens Systembuchungen eines Geldtransits enthält (`stapelLoeschen`). Eine weitere Neubuchung
+  zum selben Original sendet `confirmAdditionalCorrection` erst nach einer Rückfrage. Ein 409 trägt
+  seinen Grund bis in die Oberfläche (`FibuFehlschlag.konflikt`, `conflictKeys`): Scheitert das
+  Festschreiben an einer nötigen Berichtigung, öffnet die Leitung deren Bestätigung mit den Zeiträumen
+  der Ablehnung. Passt die erwartete Version nicht mehr, lädt die Ansicht den aktuellen Stand, ohne
+  Eingaben zu verwerfen. Angezeigt werden weiter nur feste Texte der Konsole.
 - **Zeitlimit je Endpunkt (FP-A4-02, 22. Dezember 2026).** Nennt das Register des Vertrags für einen
   Endpunkt ein eigenes Zeitlimit (Stapelvorgänge: 60 Sekunden), wartet die Konsole so lange, sonst
   zehn Sekunden. Druckt fibu dabei eine PDF (Rechnung ausstellen oder stornieren, Monatslauf,

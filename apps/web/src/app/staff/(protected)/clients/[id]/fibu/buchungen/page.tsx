@@ -99,7 +99,8 @@ export default async function FibuBatchesPage({
       </FibuFrame>
     );
   }
-  const status = statusFilter((await searchParams)['status']);
+  const anfrage = await searchParams;
+  const status = statusFilter(anfrage['status']);
   // Ohne eingerichtete Buchhaltung ist die Stapelliste leer; beide Abrufe zugleich
   // sparen in allen übrigen Fällen eine Wartezeit (FP-A9-14).
   const [uebersicht, liste] = await Promise.all([
@@ -161,6 +162,11 @@ export default async function FibuBatchesPage({
       title={TITEL}
       lead={LEAD}
     >
+      {anfrage['geloescht'] === '1' ? (
+        <p className="alert-success-sm" role="status">
+          Der Stapel ist gelöscht. Seine Umsätze sind wieder frei.
+        </p>
+      ) : null}
       {rechte.book ? (
         <NewBatchForm
           clientId={id}

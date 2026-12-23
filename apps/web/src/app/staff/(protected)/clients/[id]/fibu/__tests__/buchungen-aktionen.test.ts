@@ -54,6 +54,7 @@ vi.mock('@/server/fibu/aktion', () => ({
 }));
 
 import {
+  arbeitspositionAuslagernAction,
   berichtigungBestaetigenAction,
   buchungErfassenAction,
   buchungLoeschenAction,
@@ -62,6 +63,7 @@ import {
   stapelBefuellenAction,
   stapelEinreichenAction,
   stapelFestschreibenAction,
+  stapelLoeschenAction,
   stapelZurueckgebenAction,
   vorgangBuchenAction,
 } from '../_aktionen/buchen';
@@ -133,6 +135,38 @@ describe('Stapel anlegen und befüllen (FIBU-UNIT-001)', () => {
       params: { stapelId: STAPEL },
       body: { expectedVersion: 3 },
     });
+  });
+
+  it('übernimmt Umsätze ohne Betrieb nur auf ausdrücklichen Wunsch', async () => {
+    h.antwort = { version: 4, assignedWorkItems: 2 };
+    const body = { expectedVersion: 3, includeUnassigned: true };
+    await stapelBefuellenAction(MANDANT, { batchId: STAPEL, body });
+    expect(einzigerAufruf()).toMatchObject({ endpunkt: 'stapelBefuellen', body });
+  });
+
+  it('löscht den Entwurf und stellt eine Transaktion zurück, je mit erwarteter Version', async () => {
+    const body = { expectedVersion: 3 };
+    await stapelLoeschenAction(MANDANT, { batchId: STAPEL, body });
+    expect(einzigerAufruf()).toEqual({
+      endpunkt: 'stapelLoeschen',
+      params: { stapelId: STAPEL },
+      body,
+    });
+    h.aufrufe.length = 0;
+    h.erneuteAnmeldung.length = 0;
+    h.mandanten.length = 0;
+    await arbeitspositionAuslagernAction(MANDANT, { batchId: STAPEL, workItemId: POSTEN, body });
+    expect(einzigerAufruf()).toEqual({
+      endpunkt: 'arbeitspositionAuslagern',
+      params: { stapelId: STAPEL, arbeitspositionId: POSTEN },
+      body,
+    });
+    const ohneUuid = await arbeitspositionAuslagernAction(MANDANT, {
+      batchId: STAPEL,
+      workItemId: 'x',
+      body,
+    });
+    expect(ohneUuid).toMatchObject({ ok: false, errorCode: 'VALIDATION_ERROR' });
   });
 
   it('weist eine Stapel-ID ohne UUID-Form und fremde Felder ab, ohne fibu zu rufen', async () => {

@@ -29,6 +29,7 @@ import {
   type Buchungszeile,
 } from '@taxtronik/fibu-contract/anzeige';
 import { confirmDialog, Modal } from '@/components/ui/modal';
+import type { FibuFehlschlag } from '@/server/fibu/zustand';
 import { buchungErfassenAction } from '../../../_aktionen/buchen';
 import { ActionFeedback } from '../../../_components/feedback';
 import { useFibuAction } from '../../../_components/use-fibu-action';
@@ -214,20 +215,28 @@ export function ManualEntryDialog({
     serviceDate: header.serviceDate,
   });
 
+  /** Eine weitere Neubuchung zum selben Original verlangt eine Bestätigung (FP-A2-11). */
+  async function record() {
+    const body = manuelleBuchungBody(batch.businessUnitId, batch.id, header, lines);
+    const result = await buchungErfassenAction(clientId, body);
+    const reasons = (result as Partial<FibuFehlschlag>).gruende ?? [];
+    if (result.ok || !reasons.includes('WEITERE_NEUBUCHUNG_BESTAETIGEN')) return result;
+    const confirmed = await confirmDialog(
+      'Zu diesem Original gibt es schon eine Neubuchung. Eine weitere bucht den Vorgang zusätzlich, etwa wenn er auf mehrere Buchungen aufgeteilt wird. Weitere Neubuchung erfassen?',
+      { title: 'Weitere Neubuchung', confirmLabel: 'Weitere Neubuchung erfassen' },
+    );
+    return confirmed
+      ? buchungErfassenAction(clientId, { ...body, confirmAdditionalCorrection: true })
+      : result;
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    await run(
-      () =>
-        buchungErfassenAction(
-          clientId,
-          manuelleBuchungBody(batch.businessUnitId, batch.id, header, lines),
-        ),
-      {
-        success: (result) =>
-          gebuchtMeldung(`Buchung ${header.reference.trim()} erfasst.`, result.ok ? result : {}),
-        onSuccess: onClose,
-      },
-    );
+    await run(record, {
+      success: (result) =>
+        gebuchtMeldung(`Buchung ${header.reference.trim()} erfasst.`, result.ok ? result : {}),
+      onSuccess: onClose,
+    });
   }
 
   async function close() {

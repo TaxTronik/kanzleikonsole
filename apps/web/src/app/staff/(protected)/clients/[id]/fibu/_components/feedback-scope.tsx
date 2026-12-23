@@ -29,8 +29,8 @@ export interface FibuFeedbackScopeValue {
   readonly store: FibuFeedbackStore;
   /** Läuft ein vom Rahmen gestartetes Neuladen? */
   readonly refreshing: boolean;
-  /** Erfolgsmeldung des Platzes tragen und die Serverdaten neu laden. */
-  readonly refreshAfterSuccess: (slot: string) => void;
+  /** Meldung des Platzes tragen und die Serverdaten neu laden. */
+  readonly reload: (slot: string) => void;
 }
 
 const FibuFeedbackContext = createContext<FibuFeedbackScopeValue | null>(null);
@@ -45,7 +45,7 @@ export function useFibuFeedbackScopeValue(): FibuFeedbackScopeValue {
     if (!refreshing) store.settle();
   }, [refreshing, store]);
 
-  const refreshAfterSuccess = useCallback(
+  const reload = useCallback(
     (slot: string) => {
       store.carry(slot);
       startTransition(() => router.refresh());
@@ -53,7 +53,7 @@ export function useFibuFeedbackScopeValue(): FibuFeedbackScopeValue {
     [router, store],
   );
 
-  return { store, refreshing, refreshAfterSuccess };
+  return { store, refreshing, reload };
 }
 
 /** Rahmen des umgebenden `FibuFrame`, sonst `null`. */

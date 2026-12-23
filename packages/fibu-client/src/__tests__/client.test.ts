@@ -747,6 +747,22 @@ describe('Fehlerabbildung', () => {
     const konflikt = (await fehlerVon(festschreiben(client))) as FibuKonflikt;
     expect(konflikt).toBeInstanceOf(FibuKonflikt);
     expect(konflikt.konflikt).toBe('ZEITRAUM_GESPERRT');
+    expect(konflikt.felder).toEqual({});
+    // Angaben zum Konflikt kommen mit: Schlüssel für `berichtigungBestaetigen`.
+    srv.setze((_a, res) =>
+      json(res, 409, {
+        ok: false,
+        fehler: {
+          code: 'KONFLIKT',
+          konflikt: 'BERICHTIGUNG_NOETIG',
+          felder: { conflictKeys: ['VAT_ANNUAL:2025'] },
+        },
+      }),
+    );
+    expect(await fehlerVon(festschreiben(client))).toMatchObject({
+      konflikt: 'BERICHTIGUNG_NOETIG',
+      felder: { conflictKeys: ['VAT_ANNUAL:2025'] },
+    });
     for (const fehler of [
       { code: 'KONFLIKT' },
       { code: 'KONFLIKT', konflikt: 'SHOP_GESPERRT' },

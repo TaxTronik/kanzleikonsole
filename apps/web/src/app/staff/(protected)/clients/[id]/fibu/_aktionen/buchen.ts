@@ -33,6 +33,7 @@ import {
   ENDPUNKTE,
   ManuelleBuchungBodySchema,
   StapelAnlegenBodySchema,
+  StapelBefuellenBodySchema,
   StapelVersionBodySchema,
   StornoBodySchema,
   VorgangsbuchungBodySchema,
@@ -51,7 +52,14 @@ function buchungEingabe<B extends z.ZodType>(body: B) {
   return z.object({ batchId: z.uuid(), entryId: z.uuid(), body }).strict();
 }
 
+/** Stapel und Transaktion im Pfad, Body nach dem Schema des Vertrags. */
+function postenEingabe<B extends z.ZodType>(body: B) {
+  return z.object({ batchId: z.uuid(), workItemId: z.uuid(), body }).strict();
+}
+
 const StapelVersionEingabe = stapelEingabe(StapelVersionBodySchema);
+const BefuellenEingabe = stapelEingabe(StapelBefuellenBodySchema);
+const AuslagernEingabe = postenEingabe(StapelVersionBodySchema);
 const VorgangEingabe = stapelEingabe(VorgangsbuchungBodySchema);
 const BerichtigungEingabe = stapelEingabe(BerichtigungBodySchema);
 const LoeschEingabe = buchungEingabe(StapelVersionBodySchema);
@@ -73,11 +81,41 @@ export async function stapelAnlegenAction(mandantId: string, input: unknown) {
 export async function stapelBefuellenAction(mandantId: string, input: unknown) {
   return fibuKanzleiAktion({
     mandantId,
-    parse: () => parseActionInput(StapelVersionEingabe, input),
+    parse: () => parseActionInput(BefuellenEingabe, input),
     aufruf: async (dienst, daten) =>
       (
         await dienst.rufe(ENDPUNKTE.stapelBefuellen, {
           params: { stapelId: daten.batchId },
+          body: daten.body,
+        })
+      ).daten,
+  });
+}
+
+/** Entwurf ohne eigene Buchungen löschen; seine Umsätze werden wieder frei. */
+export async function stapelLoeschenAction(mandantId: string, input: unknown) {
+  return fibuKanzleiAktion({
+    mandantId,
+    parse: () => parseActionInput(StapelVersionEingabe, input),
+    aufruf: async (dienst, daten) =>
+      (
+        await dienst.rufe(ENDPUNKTE.stapelLoeschen, {
+          params: { stapelId: daten.batchId },
+          body: daten.body,
+        })
+      ).daten,
+  });
+}
+
+/** Offene Transaktion in einen eigenen Stapel zurückstellen. */
+export async function arbeitspositionAuslagernAction(mandantId: string, input: unknown) {
+  return fibuKanzleiAktion({
+    mandantId,
+    parse: () => parseActionInput(AuslagernEingabe, input),
+    aufruf: async (dienst, daten) =>
+      (
+        await dienst.rufe(ENDPUNKTE.arbeitspositionAuslagern, {
+          params: { stapelId: daten.batchId, arbeitspositionId: daten.workItemId },
           body: daten.body,
         })
       ).daten,

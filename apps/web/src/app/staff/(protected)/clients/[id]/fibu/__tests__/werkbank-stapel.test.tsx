@@ -1,0 +1,348 @@
+// @vitest-environment jsdom
+// Fachkatalog: FIBU-DIENST-001
+// Fachkatalog: FIBU-PERIOD-LOCK-001
+// Fachkatalog: FIBU-POST-IMMUTABLE-001
+//
+// A2: Umsatz zurückstellen, Entwurf löschen, weitere Neubuchung bestätigen und eine
+// Berichtigung aus der Ablehnung des Festschreibens heraus bestätigen. Texte zu
+// Konflikten nennen den nächsten Schritt; Texte des Dienstes erscheinen nicht.
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { useState } from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { StapelDetail } from '../buchungen/[batchId]/_workbench/typen';
+
+const h = vi.hoisted(() => ({
+  router: { refresh: vi.fn(), push: vi.fn(), replace: vi.fn() },
+  bestaetigen: vi.fn(),
+  aktionen: {
+    arbeitspositionAuslagernAction: vi.fn(),
+    stapelBefuellenAction: vi.fn(),
+    stapelLoeschenAction: vi.fn(),
+    vorgangBuchenAction: vi.fn(),
+    buchungErfassenAction: vi.fn(),
+    buchungLoeschenAction: vi.fn(),
+    stapelEinreichenAction: vi.fn(),
+    stapelZurueckgebenAction: vi.fn(),
+    stapelFestschreibenAction: vi.fn(),
+    berichtigungBestaetigenAction: vi.fn(),
+    buchungStornierenAction: vi.fn(),
+  },
+}));
+
+vi.mock('next/navigation', () => ({ useRouter: () => h.router }));
+vi.mock('@/components/step-up-dialog', () => ({
+  withStepUp: (_action: string, run: () => Promise<unknown>) => run(),
+}));
+vi.mock('@/components/ui/modal', async (original) => ({
+  ...(await original<typeof import('@/components/ui/modal')>()),
+  confirmDialog: h.bestaetigen,
+}));
+vi.mock('../_aktionen/buchen', () => h.aktionen);
+vi.mock('../_aktionen/belege', () => ({ belegeSuchenAction: vi.fn() }));
+
+import { Workbench } from '../buchungen/[batchId]/_workbench/workbench';
+import { FibuFeedbackScope } from '../_components/feedback-scope';
+import {
+  arbeitsposten,
+  buchung,
+  BUCHUNG,
+  KATALOG,
+  POSTEN,
+  stapel,
+  STAPEL,
+  storno,
+} from './werkbank-daten';
+
+const MANDANT = '11111111-1111-4111-8111-111111111111';
+const ZIEL = '88888888-8888-4888-8888-888888888888';
+const ZWEITER = '44444444-4444-4444-8444-444444444445';
+
+const RECHTE = { book: true, post: true, admin: false, lead: true, any: true };
+
+function ansicht(detail: StapelDetail, rechte = RECHTE) {
+  return (
+    <FibuFeedbackScope>
+      <Workbench
+        clientId={MANDANT}
+        detail={detail}
+        catalog={KATALOG}
+        titel={{}}
+        zuordnungen={{ gesellschafter: [], anlagen: [] }}
+        rechte={rechte}
+        statusBadge={null}
+        today="2026-12-20"
+        buchungenHref="/buchungen"
+      />
+    </FibuFeedbackScope>
+  );
+}
+
+/** Seite, die beim Neuladen neue Serverdaten bekommt (im selben Übergang wie Next.js). */
+function Seite({ vorher, nachher }: { vorher: StapelDetail; nachher: StapelDetail }) {
+  const [detail, setDetail] = useState(vorher);
+  h.router.refresh.mockImplementation(() => setDetail(nachher));
+  return ansicht(detail);
+}
+
+/** Buchung mit einer Journalzeile; ohne Zeilen zeigt das Journal sie nicht. */
+function mitZeile(entry: StapelDetail['entries'][number]): StapelDetail['entries'][number] {
+  return {
+    ...entry,
+    lines: [
+      {
+        id: entry.id.replace(/^3/, '9'),
+        position: 0,
+        accountCode: '4925',
+        accountName: 'Internet',
+        description: null,
+        debit: '10.00',
+        credit: '0.00',
+        taxCode: null,
+        shareholderId: null,
+        assetId: null,
+      },
+    ],
+  };
+}
+
+const knopf = (name: string | RegExp) => screen.getByRole('button', { name });
+const klick = async (name: string | RegExp) =>
+  act(async () => {
+    fireEvent.click(knopf(name));
+  });
+
+function entwurf(
+  batch: Partial<StapelDetail['batch']> = {},
+  rest: Partial<Omit<StapelDetail, 'batch'>> = {},
+) {
+  return stapel({ status: 'DRAFT', ...batch }, rest);
+}
+
+const mitUmsatz = (status: 'DRAFT' | 'REVIEW' = 'DRAFT') => {
+  const vorlage = arbeitsposten('2026-12-10');
+  return stapel(
+    { status, workItems: 2, openWorkItems: 2 },
+    {
+      workItems: [
+        vorlage,
+        { ...vorlage, id: ZWEITER, source: { ...vorlage.source, text: 'Telefon' } },
+      ],
+    },
+  );
+};
+
+beforeEach(() => {
+  h.bestaetigen.mockReset().mockResolvedValue(true);
+  for (const aktion of Object.values(h.aktionen)) aktion.mockReset();
+  for (const weg of Object.values(h.router)) weg.mockReset();
+});
+
+describe('A2: Umsatz zurückstellen', () => {
+  it('legt den offenen Umsatz in einen eigenen Stapel und verweist dorthin', async () => {
+    h.aktionen.arbeitspositionAuslagernAction.mockResolvedValue({
+      ok: true,
+      batchId: STAPEL,
+      status: 'DRAFT',
+      version: 4,
+      targetBatchId: ZIEL,
+    });
+    const vorher = mitUmsatz();
+    render(<Seite vorher={vorher} nachher={{ ...vorher, workItems: vorher.workItems.slice(1) }} />);
+    await klick('Zurückstellen …');
+    expect(h.aktionen.arbeitspositionAuslagernAction).toHaveBeenCalledWith(MANDANT, {
+      batchId: STAPEL,
+      workItemId: POSTEN,
+      body: { expectedVersion: 3 },
+    });
+    // Der nächste offene Umsatz steht in der Maske, die Meldung bleibt.
+    expect(screen.getByLabelText<HTMLInputElement>('Buchungstext').value).toBe('Telefon');
+    expect(screen.getByRole('link', { name: 'Zurückgestellten Umsatz öffnen' })).toHaveProperty(
+      'pathname',
+      `/buchungen/${ZIEL}`,
+    );
+  });
+
+  it('sagt vorher, dass ein Stapel in Prüfung zurück in den Entwurf geht', async () => {
+    h.bestaetigen.mockResolvedValue(false);
+    render(ansicht(mitUmsatz('REVIEW')));
+    await klick('Zurückstellen …');
+    expect(h.bestaetigen.mock.lastCall?.[0]).toContain('zurück in den Entwurf');
+    expect(h.aktionen.arbeitspositionAuslagernAction).not.toHaveBeenCalled();
+  });
+
+  it('nennt den Geldtransit als möglichen Grund einer Ablehnung', async () => {
+    h.aktionen.arbeitspositionAuslagernAction.mockResolvedValue({
+      ok: false,
+      error: 'x',
+      errorCode: 'CONFLICT',
+      konflikt: 'STATUS_UNPASSEND',
+    });
+    render(ansicht(mitUmsatz()));
+    await klick('Zurückstellen …');
+    expect(screen.getByRole('alert').textContent).toContain('Geldtransit');
+  });
+});
+
+describe('A2: Entwurf löschen', () => {
+  it('bietet das Löschen für Entwürfe ohne eigene Buchungen an, auch mit Systembuchungen', async () => {
+    h.aktionen.stapelLoeschenAction.mockResolvedValue({ ok: true });
+    const system = { ...buchung(BUCHUNG, 'TR-1'), systemTransit: true };
+    render(ansicht(entwurf({ entryCount: 1 }, { entries: [system] })));
+    await klick('Stapel löschen');
+    expect(h.bestaetigen.mock.lastCall?.[0]).toContain('Geldtransit');
+    expect(h.aktionen.stapelLoeschenAction).toHaveBeenCalledWith(MANDANT, {
+      batchId: STAPEL,
+      body: { expectedVersion: 3 },
+    });
+    expect(h.router.replace).toHaveBeenCalledWith('/buchungen?geloescht=1');
+    // Die Seite des gelöschten Stapels wird nicht neu geladen (404).
+    expect(h.router.refresh).not.toHaveBeenCalled();
+  });
+
+  it('nicht mit eigenen Buchungen, in Prüfung, festgeschrieben oder ohne Buchungsrecht', () => {
+    const faelle = [
+      ansicht(entwurf({}, { entries: [buchung(BUCHUNG, 'RE-1')] })),
+      ansicht(stapel({ status: 'REVIEW' })),
+      ansicht(stapel({ status: 'POSTED' })),
+      ansicht(entwurf(), { ...RECHTE, book: false }),
+    ];
+    for (const fall of faelle) {
+      const { unmount } = render(fall);
+      expect(screen.queryByRole('button', { name: 'Stapel löschen' })).toBeNull();
+      unmount();
+    }
+  });
+});
+
+describe('A2: Storno mit Neubuchung löschen', () => {
+  it('nennt die Neubuchung, die zuerst weg muss', async () => {
+    h.aktionen.buchungLoeschenAction.mockResolvedValue({
+      ok: false,
+      error: 'Der Eintrag steht nicht mehr im passenden Bearbeitungsstand.',
+      errorCode: 'CONFLICT',
+      konflikt: 'STATUS_UNPASSEND',
+    });
+    const neubuchung = {
+      ...buchung('33333333-3333-4333-8333-333333333334', 'RE-7'),
+      correctionOfId: storno().reversalOfId,
+    };
+    render(ansicht(entwurf({ entryCount: 2 }, { entries: [storno(), neubuchung].map(mitZeile) })));
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole('button', { name: 'Löschen' })[0]!);
+    });
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Zu diesem Storno gibt es die Neubuchung RE-7. Löschen Sie zuerst die Neubuchung, danach das Storno.',
+    );
+  });
+});
+
+describe('A2: weitere Neubuchung', () => {
+  const ausfuellen = async () => {
+    render(ansicht(entwurf({}, { entries: [mitZeile(storno())] })));
+    await klick('Neubuchung erfassen');
+    const dialog = screen.getByRole('dialog');
+    const eingeben = (label: string, value: string) =>
+      fireEvent.change(within(dialog).getByLabelText(label), { target: { value } });
+    eingeben('Konto Zeile 1', '4925');
+    eingeben('Soll Zeile 1', '10,00');
+    eingeben('Konto Zeile 2', '1200');
+    eingeben('Haben Zeile 2', '10,00');
+    await act(async () => {
+      fireEvent.submit(dialog.querySelector('form')!);
+    });
+  };
+  const schonVorhanden = {
+    ok: false,
+    error: 'Zu dieser Buchung gibt es schon eine Neubuchung.',
+    errorCode: 'VALIDATION_ERROR',
+    gruende: ['WEITERE_NEUBUCHUNG_BESTAETIGEN'],
+  };
+
+  it('fragt nach und sendet die Bestätigung erst dann mit', async () => {
+    h.aktionen.buchungErfassenAction
+      .mockResolvedValueOnce(schonVorhanden)
+      .mockResolvedValueOnce({ ok: true });
+    await ausfuellen();
+    expect(h.bestaetigen).toHaveBeenCalledOnce();
+    const [erste, zweite] = h.aktionen.buchungErfassenAction.mock.calls.map(([, body]) => body);
+    expect(erste).not.toHaveProperty('confirmAdditionalCorrection');
+    expect(zweite).toEqual({ ...erste, confirmAdditionalCorrection: true });
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('bucht ohne Bestätigung nichts und lässt die Eingaben stehen', async () => {
+    h.bestaetigen.mockResolvedValue(false);
+    h.aktionen.buchungErfassenAction.mockResolvedValue(schonVorhanden);
+    await ausfuellen();
+    expect(h.aktionen.buchungErfassenAction).toHaveBeenCalledOnce();
+    expect(screen.getByLabelText<HTMLInputElement>('Soll Zeile 1').value).toBe('10,00');
+  });
+});
+
+describe('A2: Berichtigung aus der Ablehnung heraus', () => {
+  const abgelehnt = {
+    ok: false,
+    error: 'Eine geprüfte oder abgegebene Erklärung ist betroffen.',
+    errorCode: 'CONFLICT',
+    konflikt: 'BERICHTIGUNG_NOETIG',
+    conflictKeys: ['VAT_ANNUAL:2025', 'OSS:2025-Q4'],
+  };
+
+  it('öffnet die Bestätigung mit den Zeiträumen der Ablehnung', async () => {
+    h.aktionen.stapelFestschreibenAction.mockResolvedValue(abgelehnt);
+    h.aktionen.berichtigungBestaetigenAction.mockResolvedValue({ ok: true });
+    // Die geladene Ansicht kennt den Konflikt noch nicht.
+    render(ansicht(entwurf({ entryCount: 1 }, { entries: [buchung(BUCHUNG, 'RE-1')] })));
+    await klick('Festschreiben');
+    const dialog = screen.getByRole('dialog', { name: 'Berichtigung bestätigen' });
+    expect(within(dialog).getByLabelText('Umsatzsteuer-Jahreserklärung 2025')).toHaveProperty(
+      'checked',
+      true,
+    );
+    expect(within(dialog).getByLabelText(/OSS-Meldung .*2025/)).toBeTruthy();
+    fireEvent.change(within(dialog).getByLabelText('Begründung'), {
+      target: { value: 'Nachgereichte Rechnung aus dem Vorjahr' },
+    });
+    await act(async () => {
+      fireEvent.submit(dialog.querySelector('form')!);
+    });
+    expect(h.aktionen.berichtigungBestaetigenAction.mock.lastCall?.[1]).toEqual({
+      batchId: STAPEL,
+      body: {
+        batchVersion: 3,
+        conflictKeys: ['VAT_ANNUAL:2025', 'OSS:2025-Q4'],
+        reason: 'Nachgereichte Rechnung aus dem Vorjahr',
+      },
+    });
+  });
+
+  it('nennt ohne Leitungsrecht die Zeiträume und wer bestätigt', async () => {
+    h.aktionen.stapelFestschreibenAction.mockResolvedValue(abgelehnt);
+    render(
+      ansicht(stapel({ entryCount: 1 }, { entries: [buchung(BUCHUNG, 'RE-1')] }), {
+        ...RECHTE,
+        lead: false,
+      }),
+    );
+    await klick('Festschreiben');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    const meldung = screen.getByRole('alert').textContent;
+    expect(meldung).toContain('Umsatzsteuer-Jahreserklärung 2025');
+    expect(meldung).toContain('Leitung');
+  });
+});
+
+describe('A2: gleichzeitige Änderung', () => {
+  it('lädt den aktuellen Stand und lässt die Meldung stehen', async () => {
+    h.aktionen.stapelFestschreibenAction.mockResolvedValue({
+      ok: false,
+      error: 'x',
+      errorCode: 'CONFLICT',
+      konflikt: 'ZWISCHENZEITLICH_GEAENDERT',
+    });
+    render(ansicht(entwurf({ entryCount: 1 }, { entries: [buchung(BUCHUNG, 'RE-1')] })));
+    await klick('Festschreiben');
+    expect(h.router.refresh).toHaveBeenCalledOnce();
+    expect(screen.getByRole('alert').textContent).toMatch(/andere Änderung läuft noch/);
+  });
+});

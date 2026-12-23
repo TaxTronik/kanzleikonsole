@@ -7,13 +7,17 @@
 // `taxWarnings` sind Hinweise einer erfolgreichen Antwort und zur Anzeige
 // bestimmt (FP-S2-N05), anders als `meldung` eines Fehlers. Fehler zeigen nur
 // feste Texte: `buchungen` liefert server/fibu/zustand.ts je Buchungs-ID
-// (FP-V2-N01); hier kommen Belegnummer und Datum aus dem Stapel dazu.
+// (FP-V2-N01); hier kommen Belegnummer und Datum aus dem Stapel dazu. Ein Konflikt
+// (409) nennt nur seinen Grund; was er im jeweiligen Schritt heißt und was zu tun
+// ist, sagen die Texte unten.
 // =============================================================================
 
 import {
+  ABGABE_ART,
   kalendertag,
   RECHNUNGSANGABE,
   text,
+  voranmeldungszeitraum,
   type BuchungSicht,
 } from '@taxtronik/fibu-contract/anzeige';
 import type { ActionResult } from '@/server/actions/types';
@@ -73,4 +77,58 @@ export function stapelFehlerText(
     ...zeilen,
     ...(weitere > 0 ? [`und ${String(weitere)} weitere`] : []),
   ].join('\n');
+}
+
+/** Zeitraum einer Berichtigung als Text, etwa „OSS-Meldung 4. Quartal 2025“. */
+export function berichtigungszeitraum(schluessel: string): string {
+  const [art = '', zeitraum = ''] = schluessel.split(':');
+  const name = art === 'LOCKED_TAX_YEAR' ? 'Gesperrtes Jahr' : text(ABGABE_ART, art);
+  return `${name} ${voranmeldungszeitraum(zeitraum)}`;
+}
+
+const NICHT_FESTSCHREIBBAR =
+  'Der Stapel lässt sich so nicht festschreiben. Entweder ist er inzwischen festgeschrieben, ein Storno zu einer enthaltenen Neubuchung ist es noch nicht, oder der Beginn des Wirtschaftsjahres passt nicht zu dem des Betriebs. Laden Sie die Seite neu, und prüfen Sie Stornostapel und Einstellungen des Betriebs.';
+const NICHT_ZURUECKSTELLBAR =
+  'Der Umsatz lässt sich nicht zurückstellen: Er ist inzwischen gebucht oder gehört zu einem bestätigten Geldtransit. Bitte laden Sie die Seite neu.';
+const STAPEL_NICHT_LOESCHBAR =
+  'Der Stapel lässt sich nicht löschen: Er ist kein Entwurf mehr, enthält inzwischen Buchungen, oder das Gegenstück eines Geldtransits ist schon festgeschrieben. Bitte laden Sie die Seite neu.';
+
+const konfliktVon = (ergebnis: ActionResult) => (ergebnis as FibuFehlschlag).konflikt;
+
+/** Ablehnung des Festschreibens; eine nötige Berichtigung nennt ihre Zeiträume. */
+export function festschreibFehlerText(
+  ergebnis: ActionResult,
+  buchungen: readonly Pick<BuchungSicht, 'id' | 'reference' | 'postingDate'>[],
+): string {
+  if (konfliktVon(ergebnis) === 'STATUS_UNPASSEND') return NICHT_FESTSCHREIBBAR;
+  const zeitraeume = (ergebnis as FibuFehlschlag).conflictKeys ?? [];
+  if (zeitraeume.length === 0) return stapelFehlerText(ergebnis, buchungen);
+  return `Geprüfte oder abgegebene Zeiträume sind betroffen: ${zeitraeume.map(berichtigungszeitraum).join(', ')}. Vor dem Festschreiben bestätigt die Leitung die Berichtigung.`;
+}
+
+export function auslagernFehlerText(ergebnis: ActionResult): string {
+  return konfliktVon(ergebnis) === 'STATUS_UNPASSEND'
+    ? NICHT_ZURUECKSTELLBAR
+    : actionErrorText(ergebnis);
+}
+
+export function stapelLoeschFehlerText(ergebnis: ActionResult): string {
+  return konfliktVon(ergebnis) === 'STATUS_UNPASSEND'
+    ? STAPEL_NICHT_LOESCHBAR
+    : actionErrorText(ergebnis);
+}
+
+/** Ein Stornoentwurf bleibt, solange eine Neubuchung auf ihn baut. */
+export function loeschFehlerText(
+  ergebnis: ActionResult,
+  buchung: Pick<BuchungSicht, 'reversalOfId'>,
+  buchungen: readonly Pick<BuchungSicht, 'reference' | 'correctionOfId'>[],
+): string {
+  if (konfliktVon(ergebnis) !== 'STATUS_UNPASSEND' || buchung.reversalOfId === null) {
+    return actionErrorText(ergebnis);
+  }
+  const neubuchung = buchungen.find((eintrag) => eintrag.correctionOfId === buchung.reversalOfId);
+  return neubuchung
+    ? `Zu diesem Storno gibt es die Neubuchung ${neubuchung.reference}. Löschen Sie zuerst die Neubuchung, danach das Storno.`
+    : 'Zu diesem Storno gibt es schon eine Neubuchung in einem anderen Stapel, oder der Stapel wurde inzwischen festgeschrieben. Löschen Sie zuerst die Neubuchung, danach das Storno.';
 }

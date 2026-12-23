@@ -348,7 +348,11 @@ describe('fibuKanzleiAktion', () => {
       ],
       [
         new FibuKonflikt({ status: 409, konflikt: 'NICHT_AUSGEGLICHEN', meldung: 'Text' }),
-        { error: FIBU_KONFLIKT_TEXTE.NICHT_AUSGEGLICHEN, errorCode: 'CONFLICT' },
+        {
+          error: FIBU_KONFLIKT_TEXTE.NICHT_AUSGEGLICHEN,
+          errorCode: 'CONFLICT',
+          konflikt: 'NICHT_AUSGEGLICHEN',
+        },
       ],
       [
         new FibuNichtVerfuegbar('ZEITLIMIT'),
