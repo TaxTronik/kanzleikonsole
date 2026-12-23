@@ -42,9 +42,12 @@
 //    erneut hinaus: Erst die Antwort nennt Zweck, Abweisung und Hinweis (FP-A7-17).
 //
 // Belege ruhender und anonymisierter Mandanten bleiben liegen; nach der Zulassung
-// nimmt sie der nächste Lauf mit. Ein Ausfall beendet den Lauf des Tenants
-// (fibu/ausfall.ts). Kein Lease: Jede Übergabe ist je Version und Zweck
-// idempotent (Kopf von ./fibu-belege.ts).
+// nimmt sie der nächste Lauf mit. Ein Ausfall von fibu beendet den Lauf des Tenants
+// (fibu/ausfall.ts). Antwortet der Object Store dreimal in Folge nicht, übergibt der
+// Lauf nichts mehr, vergleicht aber noch (Schritt 2 braucht keine Dateien). Eine
+// fehlende Datei ist ein Hindernis dieses Belegs und hält nichts auf.
+// Kein Lease: Jede Übergabe ist je Version und Zweck idempotent (Kopf von
+// ./fibu-belege.ts).
 //
 // Rückstand: Belege, die nach dem Lauf als nicht übergeben gelten
 // (nichtUebergebeneBelege); dieselbe Liste zeigt /staff/fibu der Kanzlei mit
@@ -145,9 +148,14 @@ interface TenantLauf {
   jetzt: number;
   limit: number;
   jeAbgleich: number;
-  /** Ausfälle in Folge. */
+  /** Ausfälle in Folge (fibu oder Datenbank). */
   inFolge: number;
+  /** Ausfälle des Object Store in Folge; sie sagen nichts über fibu. */
+  speicherInFolge: number;
 }
+
+/** Ohne Speicher übergibt der Lauf nichts mehr; der Abgleich mit fibu braucht keinen. */
+const speicherFort = (l: TenantLauf): boolean => l.speicherInFolge >= FIBU_AUSFAELLE_IN_FOLGE;
 
 const ZUGELASSEN = { allowActive: true, anonymizedAt: null } satisfies Prisma.ClientWhereInput;
 
@@ -231,17 +239,24 @@ async function uebergib(l: TenantLauf, b: Bindung, erneut: boolean): Promise<Aus
   } catch (fehler) {
     if (fehler instanceof BelegEndgueltig) {
       l.inFolge = 0;
+      l.speicherInFolge = 0;
       ergebnis.nichtUebergeben += 1;
       return 'nicht';
     }
     if (!(fehler instanceof BelegWiederholbar)) throw fehler;
     ergebnis.fehler += 1;
+    if (fehler.grund === 'SPEICHER') {
+      l.speicherInFolge += 1;
+      return 'nicht';
+    }
+    l.speicherInFolge = 0;
     l.inFolge += 1;
     return fehler.dienstFort || l.inFolge >= FIBU_AUSFAELLE_IN_FOLGE ? 'abbruch' : 'nicht';
   }
   // Modul während des Laufs ausgeschaltet: nichts gesendet, Lauf beenden.
   if (antwort.ergebnis === 'UEBERSPRUNGEN') return 'abbruch';
   l.inFolge = 0;
+  l.speicherInFolge = 0;
   await entferneAuftrag(l, fibuBelegJobId(job.versionId, job.zweck));
   if (antwort.ergebnis === 'SCHON_UEBERNOMMEN') return 'erledigt';
   return antwort.ergebnis === 'UEBERGEBEN' && antwort.neu ? 'neu' : 'vorhanden';
@@ -259,7 +274,10 @@ async function entferneAuftrag(l: TenantLauf, jobId: string): Promise<void> {
   }
 }
 
-/** Schritt 1: Belege, die fibu nie angenommen hat (offen oder abgelehnt). */
+/**
+ * Schritt 1: Belege, die fibu nie angenommen hat (offen oder abgelehnt). `abbruch` nach
+ * einem Ausfall von fibu: Dann hat auch der Abgleich keinen Sinn.
+ */
 async function reicheOffeneNach(l: TenantLauf): Promise<'fertig' | 'abbruch'> {
   const bindungen = await lies(
     l,
@@ -270,6 +288,7 @@ async function reicheOffeneNach(l: TenantLauf): Promise<'fertig' | 'abbruch'> {
     [{ uebergabeVersuchtAm: { sort: 'asc', nulls: 'first' } }, { createdAt: 'asc' }],
   );
   for (const b of bindungen) {
+    if (speicherFort(l)) break;
     const ausgang = await uebergib(l, b, false);
     if (ausgang === 'abbruch') return 'abbruch';
     if (ausgang === 'neu' || ausgang === 'vorhanden') l.ergebnis.nachgereicht += 1;
@@ -422,7 +441,7 @@ async function vergleicheBestand(l: TenantLauf): Promise<Bestand | null> {
 
 /**
  * Übergibt angenommene Belege erneut, soweit fällig und höchstens `hoechstens`; liefert,
- * wie viele der Lauf danach noch übergeben darf (0 nach einem Ausfall).
+ * wie viele der Lauf danach noch übergeben darf (0 nach einem Ausfall von fibu oder Speicher).
  */
 async function uebergibErneut(
   l: TenantLauf,
@@ -442,6 +461,7 @@ async function uebergibErneut(
       rest,
     );
     for (const b of belege) {
+      if (speicherFort(l)) return 0;
       const ausgang = await uebergib(l, b, true);
       if (ausgang === 'vorhanden') l.ergebnis.bestaetigt += 1;
       if (ausgang === 'neu') l.ergebnis.wiederhergestellt += 1;
@@ -482,6 +502,7 @@ async function reicheTenantNach(
     limit: deps.jeLauf ?? FIBU_NACHREICHEN_JE_LAUF,
     jeAbgleich: deps.jeAbgleich ?? BELEG_ABGLEICH_MAX,
     inFolge: 0,
+    speicherInFolge: 0,
   };
   if ((await reicheOffeneNach(l)) === 'fertig') await gleicheAngenommeneAb(l);
   ergebnis.rueckstand += await deps.runAtomic(tenantId, (tx) =>

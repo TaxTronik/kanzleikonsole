@@ -354,13 +354,19 @@ async function pruefe(tx: Db, job: FibuBelegJob, erneut: boolean): Promise<Vorab
   };
 }
 
-/** Schritt 4: Bytes der gebundenen Fassung; Abweichung endgültig, Ausfall wiederholbar. */
+/** So meldet der Object Store, dass es genau dieses Objekt nicht (mehr) gibt (404). */
+const OBJEKT_FEHLT: ReadonlySet<string> = new Set(['NoSuchKey', 'NoSuchVersion', 'NotFound']);
+
+/** Schritt 4: Bytes der gebundenen Fassung; fehlend oder abweichend endgültig, Ausfall wiederholbar. */
 async function leseGeprueft(deps: FibuBelegDeps, job: FibuBelegJob, p: Pruefstand) {
   try {
     return await deps.leseBytes(p.ref, p.erwartet);
   } catch (fehler) {
     if (fehler instanceof StoredObjectError) {
       throw new BelegEndgueltig(fehler.integrityViolation ? 'DATEI_ABWEICHUNG' : 'DATEI_FEHLT');
+    }
+    if (fehler instanceof Error && OBJEKT_FEHLT.has(fehler.name)) {
+      throw new BelegEndgueltig('DATEI_FEHLT');
     }
     deps.log.warn(
       { tenantId: job.tenantId, zweck: job.zweck, ...fehlerFelder(fehler) },

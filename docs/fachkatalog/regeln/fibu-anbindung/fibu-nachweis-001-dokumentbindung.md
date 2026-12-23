@@ -95,7 +95,9 @@ implementation:
     Stand 23. Dezember 2026 (Nachtrag zu FP-A9-10, ungeprüfter Entwurf) – Laufen
     zwei Übergaben desselben Belegs zugleich und nimmt fibu nur eine an, zählt
     die Annahme: Das Dokument bleibt gebunden und gesperrt, auch wenn die andere
-    die Bindung schon freigegeben hatte.
+    die Bindung schon freigegeben hatte. Belege, deren Datei im Speicher der
+    Konsole fehlt, und ein Ausfall dieses Speichers halten den Abgleich mit fibu
+    nicht auf.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidung 4 (Dateien)
@@ -363,7 +365,9 @@ offenen und abgelehnten, die niemand erledigt hat. Er nutzt denselben Ablauf wie
 - **Nie angenommen.** Nach einem Ausfall geht der Beleg 70 Minuten nach dem letzten Versuch erneut
   hinaus, bis die Übergabe gelingt. Ein Hindernis in der Konsole (etwa eine fehlende Datei) prüft
   der Job täglich, ohne fibu zu fragen; ruhte der Mandant, geht der Beleg nach der Zulassung
-  hinaus. Eine Ablehnung durch fibu wiederholt er täglich und höchstens siebenmal in Folge mit
+  hinaus. Als fehlend gilt eine Datei auch, wenn der Speicher sie nicht kennt (404); vorher zählte
+  das als Ausfall. Antwortet der Speicher dreimal in Folge nicht, übergibt der Lauf nichts mehr,
+  vergleicht aber die angenommenen Belege noch mit fibu (23. Dezember 2026). Eine Ablehnung durch fibu wiederholt er täglich und höchstens siebenmal in Folge mit
   demselben Grund, damit ein Beleg ankommt, dessen Buchhaltung erst danach eingerichtet wird.
 - **Abgelehnt.** Eine fachliche Ablehnung gibt die Bindung frei: Das Dokument lässt sich löschen
   oder ersetzen. Der Grund bleibt an der freigegebenen Bindung, und der Beleg bleibt in der Liste,
@@ -567,8 +571,8 @@ nachgebildeten Dienst das Nachreichen nach langem Ausfall, Ablehnungen (sichtbar
 wiederholt, auf Anforderung gesendet, nach Behebung der Ursache angenommen), Hindernisse vor der
 Bindung, die Wiederherstellung einer älteren Sicherung mit danach eingereichten Belegen, mit
 Lücken mitten im Bestand, mit unterbrochenem Lauf und mit ruhendem Mandanten, eine abweichende
-Prüfsumme, den Ausfall beim Abgleich und zwei gleichzeitige Übergaben, über die fibu verschieden
-entscheidet; `fibu-belege-nachreichen.test.ts` die Verdrahtung
+Prüfsumme, den Ausfall beim Abgleich, fehlende Dateien und den Ausfall des Speichers sowie zwei gleichzeitige
+Übergaben, über die fibu verschieden entscheidet; `fibu-belege-nachreichen.test.ts` die Verdrahtung
 und das Wiedereinreihen; `fibu-document-reference.test.ts` Urheber, Stand der Übergabe und Vermerke
 an der Bindung; `uebergabe-db.test.ts` gegen PostgreSQL, welche Belege die Kanzlei sieht, die beiden
 Auswege und die Bindung beim Upload als Mandantenkontakt; `actions.test.ts` Zugriff und Recht, den

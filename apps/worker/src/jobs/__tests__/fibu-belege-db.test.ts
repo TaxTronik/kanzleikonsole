@@ -81,6 +81,12 @@ import {
 
 const describeDb = enabled ? describe : describe.skip;
 
+/** Fehler des Objektspeichers, wie das AWS-SDK ihn wirft (404). */
+const s3Fehler = (name: string) =>
+  Object.assign(new Error('The specified key does not exist.'), {
+    name,
+    $metadata: { httpStatusCode: 404 },
+  });
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 const HINWEIS = 'Hinweis für die Mandantin Talwind';
 const TITEL = 'Rechnung Beispiel GmbH Talwind.pdf';
@@ -306,6 +312,8 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
   /** Bytes je Objektschlüssel (Attrappe des Object Store). */
   const objekte = new Map<string, Buffer>();
   let speicherFehler: Error | null = null;
+  /** Lesezugriffe auf den Object Store. */
+  let gelesen = 0;
 
   function deps(dienst: FibuBelegdienst | null = belegdienstUeber(fibu.client())): FibuBelegDeps {
     return {
@@ -314,9 +322,10 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
       istAktiv: async () => istAktiv,
       belegdienst: () => dienst,
       leseBytes: async (ref, erwartet) => {
+        gelesen += 1;
         if (speicherFehler) throw speicherFehler;
         const bytes = objekte.get(ref.key);
-        if (!bytes) throw new StoredObjectError('MISSING_BODY', 'fehlt');
+        if (!bytes) throw s3Fehler('NoSuchKey');
         if (BigInt(bytes.byteLength) !== erwartet.sizeBytes) {
           throw new StoredObjectError('SIZE_MISMATCH', 'Größe');
         }
@@ -451,6 +460,7 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
     fibu.anfragen = [];
     istAktiv = true;
     speicherFehler = null;
+    gelesen = 0;
     log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
   });
 
@@ -773,6 +783,29 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
     ]);
     expect(fibu.anfragen).toEqual([]);
     expect(JSON.stringify(log.warn.mock.calls)).not.toContain('tenants/geheim');
+  });
+
+  it('Speicher kennt das Objekt nicht (404): Hindernis der Datei, kein Ausfall', async () => {
+    const fehlt = [
+      s3Fehler('NoSuchKey'),
+      s3Fehler('NoSuchVersion'),
+      new StoredObjectError('MISSING_BODY', 'leer'),
+    ];
+    for (const fehler of fehlt) {
+      const d = await dokument();
+      speicherFehler = fehler;
+      await endgueltig(reicheBelegEin(deps(), auftrag(d)), 'DATEI_FEHLT');
+      expect(await bindungen(d.versionId)).toMatchObject([
+        { releasedAt: null, uebergabeGrund: 'DATEI_FEHLT' },
+      ]);
+    }
+    // Fehlt der ganze Bucket, liegt es nicht an der einen Datei.
+    speicherFehler = s3Fehler('NoSuchBucket');
+    await anwendungAbgewiesen(reicheBelegEin(deps(), auftrag(await dokument())), {
+      klasse: BelegWiederholbar,
+      meldung: '(SPEICHER)',
+    });
+    expect(fibu.anfragen).toEqual([]);
   });
 
   it('anonymisierter Mandant: keine neue Bindung', async () => {
@@ -1427,6 +1460,54 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
       expect(gesendet()).toEqual([]);
       objekte.set(d.key, d.bytes);
       expect(await nachreichen(TAG + MINUTE)).toMatchObject({ nachgereicht: 1, rueckstand: 0 });
+    });
+
+    it('Belege ohne Datei im Speicher halten den Abgleich mit fibu nicht auf', async () => {
+      const verloren = await uebergeben();
+      for (let i = 0; i < 5; i += 1) {
+        const d = await hochgeladen();
+        objekte.delete(d.key);
+        await reicheBelegEin(deps(), auftragVon(d)).catch(() => undefined);
+      }
+      fibu.belege.clear();
+      gesendet();
+      expect(await stundeSpaeter()).toMatchObject({ wiederhergestellt: 1, fehler: 0 });
+      expect(gesendet()).toEqual(versionen(verloren));
+      // Sie bleiben sichtbar; der Job sucht die Dateien einmal am Tag.
+      gelesen = 0;
+      expect(await stundeSpaeter()).toMatchObject({ nichtUebergeben: 0, rueckstand: 5 });
+      expect(gelesen).toBe(0);
+      expect(await tagSpaeter()).toMatchObject({ nichtUebergeben: 5, fehler: 0, rueckstand: 5 });
+      expect(gesendet()).toEqual([]);
+    });
+
+    it('Speicher fort: Der Lauf übergibt nach drei Fehlern nichts mehr, vergleicht aber mit fibu', async () => {
+      const [bekannt, verloren] = [await uebergeben(), await uebergeben()];
+      fibu.belege.delete(verloren.versionId);
+      const offen = [];
+      speicherFehler = new Error('S3 nicht erreichbar');
+      for (let i = 0; i < 5; i += 1) {
+        const d = await hochgeladen();
+        await anwendungAbgewiesen(reicheBelegEin(deps(), auftragVon(d)), {
+          klasse: BelegWiederholbar,
+        });
+        offen.push(d);
+      }
+      gesendet();
+      gelesen = 0;
+      expect(await stundeSpaeter()).toMatchObject({ fehler: 3, bestaetigt: 1, rueckstand: 5 });
+      expect(gelesen).toBe(3);
+      expect((await bindung(bekannt)).fibuGeprueftAm).not.toBeNull();
+      expect(gesendet()).toEqual([]);
+      // Der Speicher ist zurück: Nichts fehlt mehr.
+      speicherFehler = null;
+      expect(await stundeSpaeter()).toMatchObject({
+        nachgereicht: 5,
+        wiederhergestellt: 1,
+        fehler: 0,
+        rueckstand: 0,
+      });
+      expect(new Set(gesendet())).toEqual(new Set(versionen(verloren, ...offen)));
     });
 
     it('Restore von fibu: genau die fehlenden Belege gehen erneut hinaus, auch wenn danach neue ankamen', async () => {
