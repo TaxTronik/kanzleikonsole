@@ -5757,7 +5757,7 @@ test_set_env_keeps_values_out_of_process_arguments() {
   local secret="wegwerf-Geheimnis|mit&Sonderzeichen/und\\Backslash-0123456789"
   printf 'A=1\nTOKEN=alt\r\nB=2\n' >"$env_file"
   : >"$log"
-  install_argv_spies "$spies" "$log" sed grep awk cat mv chmod mktemp tr head cut rm sync cmp
+  install_argv_spies "$spies" "$log" sed grep awk cat mv chmod mktemp tr head cut rm dd cmp
   (
     PATH="$spies:$PATH"
     ENVFILE="$env_file"
@@ -5813,7 +5813,7 @@ test_set_env_never_loses_values_to_a_write_error() {
     done
   done
   # Kontingent und Netzlaufwerk melden den Fehler oft erst beim Wegschreiben.
-  if ( ENVFILE="$env_file"; sync() { return 1; }; set_env ERSTE "$wert" ) >"$out" 2>&1; then
+  if ( ENVFILE="$env_file"; dd() { return 1; }; set_env ERSTE "$wert" ) >"$out" 2>&1; then
     test_fail "set_env ignored a failed fsync"
   fi
   cmp -s "$env_file" "$env_file.before" || test_fail "a failed fsync changed .env"

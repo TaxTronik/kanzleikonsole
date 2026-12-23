@@ -82,7 +82,7 @@ rand_b64() {
 # Eine Gruppe { printf ...; printf ...; } >datei meldet nur ihren letzten Befehl,
 # und set -e gilt darin nicht, sobald ein Aufrufer sie mit if, && oder || prueft:
 # Auf voller Platte trat so eine leere Datei an die Stelle der .env. Kontingente
-# und Netzlaufwerke melden einen Fehler oft erst beim Wegschreiben (sync). Der
+# und Netzlaufwerke melden einen Fehler oft erst beim Wegschreiben (fsync). Der
 # Inhalt steht nie in einer Kommandozeile. Gleicher Inhalt wird nicht neu
 # geschrieben: Jeder Compose-Aufruf erzeugt die Traefik-Routen, auch `stop` auf
 # voller Platte.
@@ -93,13 +93,16 @@ datei_ersetzen() {
     return
   fi
   tmp="$(mktemp "$ziel.tmp.XXXXXX")" || return 1
-  if printf '%s' "$inhalt" >"$tmp" && sync -- "$tmp" && _datei_hat_inhalt "$tmp" "$inhalt" && \
+  if printf '%s' "$inhalt" >"$tmp" && datei_wegschreiben "$tmp" && _datei_hat_inhalt "$tmp" "$inhalt" && \
      chmod "$modus" -- "$tmp" && mv -f -- "$tmp" "$ziel"; then
     return 0
   fi
   rm -f -- "$tmp"
   return 1
 }
+
+# fsync mit Schreibfehlern als rc; `sync <datei>` verweigert Git Bash unter Windows.
+datei_wegschreiben() { dd if=/dev/null of="$1" conv=notrunc,fsync status=none; }
 
 _datei_hat_inhalt() { cmp -s -- "$1" <(printf '%s' "$2" 2>/dev/null); }
 

@@ -578,7 +578,7 @@ fibu_material_speichern() {
   ziel="$(fibu_material_pfad "$name")"
   [[ ! -L "$ziel" ]] || die "fibu-Material $name ist ein Symlink; nichts gespeichert."
   tmp="$(mktemp "$ziel.tmp.XXXXXX")" || die "Temporaere Datei fuer fibu-Material $name nicht anlegbar."
-  if ! cat -- "$quelle" >"$tmp" || ! sync -- "$tmp" || ! cmp -s -- "$quelle" "$tmp" || \
+  if ! cat -- "$quelle" >"$tmp" || ! datei_wegschreiben "$tmp" || ! cmp -s -- "$quelle" "$tmp" || \
      ! chmod 0600 -- "$tmp" || ! mv -f -- "$tmp" "$ziel"; then
     rm -f -- "$tmp"
     die "fibu-Material $name konnte nicht gespeichert werden."
@@ -609,7 +609,7 @@ fibu_siegel_ring_schreiben() {
   [[ "$modus" == "neu" ]] || quelle="$ziel"
   tmp="$(mktemp "$ziel.tmp.XXXXXX")" || die "Temporaere Datei fuer den Siegel-Schluesselring nicht anlegbar."
   if ! fibu_node "$FIBU_NODE_RING" "$modus" <"$quelle" >"$tmp" || ! chmod 0600 -- "$tmp" || \
-     ! sync -- "$tmp" || ! fibu_node "$FIBU_NODE_RING" pruefen <"$tmp" >/dev/null || ! mv -f -- "$tmp" "$ziel"; then
+     ! datei_wegschreiben "$tmp" || ! fibu_node "$FIBU_NODE_RING" pruefen <"$tmp" >/dev/null || ! mv -f -- "$tmp" "$ziel"; then
     rm -f -- "$tmp"
     die "Siegel-Schluesselring konnte nicht geschrieben werden; der bisherige Stand bleibt."
   fi
