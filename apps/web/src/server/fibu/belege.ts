@@ -20,8 +20,9 @@
 //   reiht nichts zusätzlich ein, solange der Job besteht (fertig 24 h).
 // - „Erneut übergeben“ (`fibuBelegErneutEinreichenLassen`) ersetzt den fertigen,
 //   gescheiterten oder wartenden Auftrag derselben Version und startet sofort.
-//   Läuft er gerade, bleibt es bei dem einen. Ohne Redis geschieht nichts weiter:
-//   Der Vermerk an der Bindung steht, der nächste Lauf des Workers sendet.
+//   Läuft er gerade oder fehlt Redis, geschieht nichts weiter: Der Vermerk an der
+//   Bindung steht, bis fibu den Beleg annimmt oder ein danach begonnener Versuch
+//   ihn verbraucht; spätestens der nächste Lauf des Workers sendet.
 // - S-06: In Redis liegen nur IDs, der SHA-256 und feste Codes. Dateiname und
 //   MIME-Typ prüft die Funktion gegen den Vertrag, schreibt sie aber nicht in
 //   den Job; der Worker sendet Titel und MIME-Typ der Dokumentzeile. Beide
@@ -145,7 +146,8 @@ export async function fibuBelegErneutEinreichenLassen(job: FibuBelegJob): Promis
   try {
     const queue = getWebQueue(JOB_QUEUES.fibuBelege.name);
     // Ein bestehender Auftrag mit dieser ID ließe `add` ins Leere laufen. Einen
-    // laufenden entfernt BullMQ nicht; er übergibt den Beleg ohnehin gerade.
+    // laufenden entfernt BullMQ nicht. Er hat vielleicht schon gesendet, bevor die
+    // Ursache behoben war; scheitert er, bleibt die Anforderung für den nächsten Lauf.
     await withTimeout(queue.remove(fibuBelegJobId(job.versionId, job.zweck)), WEB_QUEUE_TIMEOUT_MS);
     await reiheEin(job);
   } catch (fehler) {

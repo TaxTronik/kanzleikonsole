@@ -90,7 +90,8 @@ implementation:
     hoch und passt das Bankkonto inzwischen nicht mehr, entsteht kein Eintrag
     „andere IBAN“. Voraussetzung ist, dass fibu den früheren Auszug noch führt.
     „Erneut übergeben“ stellt den Auftrag sofort in die Warteschlange, statt auf
-    den nächsten Lauf zu warten.
+    den nächsten Lauf zu warten. Läuft gerade eine Übergabe dieses Belegs und
+    scheitert sie, bleibt die Anforderung bestehen, und der nächste Lauf sendet.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidung 4 (Dateien)
@@ -391,9 +392,12 @@ offenen und abgelehnten, die niemand erledigt hat. Er nutzt denselben Ablauf wie
 - **Auswege der Kanzlei.** „Erneut übergeben“ sendet den Beleg einmal, auch nach der Grenze der
   Versuche. Die Aktion vermerkt die Anforderung an der Bindung und stellt danach den Auftrag dieser
   Version neu in die Queue `fibu-belege` (ein fertiger, gescheiterter oder wartender mit derselben
-  Job-ID wird ersetzt, ein laufender bleibt). Kommt der Auftrag nicht zustande, etwa ohne Redis,
-  gelingt die Aktion trotzdem, und der nächste Lauf sendet. Treffen Auftrag und Lauf zusammen, prüft
-  jeder vor dem Senden die Bindung, und fibu nimmt dieselbe Version nur einmal an. „Erledigt“ gibt es nur nach einer Ablehnung; eine offene Bindung
+  Job-ID wird ersetzt). Ein laufender bleibt; er hat vielleicht gesendet, bevor die Ursache behoben
+  war. Ein gescheiterter Versuch verbraucht deshalb nur die Anforderung, die bei seinem Beginn vorlag;
+  eine spätere bleibt stehen, und der nächste Lauf sendet nach höchstens 15 Minuten (23. Dezember
+  2026). Dasselbe gilt, wenn der Auftrag nicht zustande kommt, etwa ohne Redis; die Aktion gelingt
+  trotzdem. Treffen Auftrag und Lauf zusammen, prüft jeder vor dem Senden die Bindung, und fibu nimmt
+  dieselbe Version nur einmal an. „Erledigt“ gibt es nur nach einer Ablehnung; eine offene Bindung
   bleibt gesperrt, weil fibu den Beleg haben könnte. Beides verlangt Zugriff auf den Mandanten und
   ein Recht der Finanzbuchführung und schreibt einen Prüfeintrag (`fibu.beleg.anfordern`,
   `fibu.beleg.erledigen`).
@@ -560,8 +564,8 @@ sofortigen Auftrag nach „Erneut übergeben“ und die Aktion ohne Redis,
 `arbeitsliste.test.tsx` die Anzeige und `eingang.test.ts` die Bindung mit der Ablage.
 
 Seit dem 23. Dezember 2026 (FP-A7-16): `fibu-belege-db.test.ts` prüft beide Gründe zum Bankkonto bis
-zur Annahme derselben Version und den schon übernommenen Auszug (samt der Fälle, in denen der Eintrag
-bleibt), `uebergabe-db.test.ts` ihre Texte für die Kanzlei und, als
+zur Annahme derselben Version, den schon übernommenen Auszug (samt der Fälle, in denen der Eintrag
+bleibt) und eine Anforderung während eines laufenden Versuchs, `uebergabe-db.test.ts` ihre Texte für die Kanzlei und, als
 Mandantenkontakt, die Auswahl für die Mandantin, `arbeitsliste.test.tsx` den Weg zu den Bankkonten
 und `seiten.test.tsx` die Hinweise auf beiden Portalseiten, auch zum fehlenden Bankkonto;
 `eingang.test.ts` und `eingang-route.test.ts` dasselbe in der Antwort auf das Hochladen,

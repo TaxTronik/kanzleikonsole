@@ -116,6 +116,8 @@ class FakeFibu {
   /** Feste Antwort von `belegeAbgleichen` statt des Vergleichs. */
   abgleichAntwort: { fehlend: string[]; abweichend: string[] } | null = null;
   verhalten: Verhalten[] = [];
+  /** Läuft, während der nächste Beleg bei fibu liegt, vor der Antwort; je Anfrage einer. */
+  waehrend: Array<() => Promise<unknown>> = [];
   /** Zustand für jede Anfrage, solange gesetzt (nach `verhalten`). */
   dauerhaft: Verhalten | null = null;
   anfragen: Array<{
@@ -193,7 +195,9 @@ class FakeFibu {
       this.json(res, 404, { ok: false, fehler: { code: 'NICHT_GEFUNDEN' } });
       return;
     }
-    this.beleg(res, query, body);
+    const vorher = this.waehrend.shift();
+    if (vorher) void vorher().then(() => this.beleg(res, query, body));
+    else this.beleg(res, query, body);
   }
 
   /** Wie belegabgleich.ts in fibu: fremde und unbekannte Versionen fehlen. */
@@ -438,6 +442,7 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
   beforeEach(() => {
     fibu.belege.clear();
     fibu.verhalten = [];
+    fibu.waehrend = [];
     fibu.dauerhaft = null;
     fibu.abgleiche = [];
     fibu.abgleichGestoert = false;
@@ -893,6 +898,12 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
       });
     const bindungenVon = (d: Dokument) =>
       prismaOwner.fibuDocumentReference.findMany({ where: { documentVersionId: d.versionId } });
+    /** „Erneut übergeben“ der Kanzlei an der jüngsten Bindung (uebergabeAnfordernTx). */
+    const fordereAn = async (d: Dokument) =>
+      prismaOwner.fibuDocumentReference.update({
+        where: { id: (await bindung(d)).id },
+        data: { uebergabeAngefordertAm: new Date() },
+      });
     const setzeZulassung = (mandant: string, allowActive: boolean) =>
       prismaOwner.client.update({ where: { id: mandant }, data: { allowActive } });
     /** Täglicher Lauf (alle Abstände eines Tages sind verstrichen). */
@@ -1123,6 +1134,45 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
       const offen = (await bindungenVon(zweiter.d)).filter((b) => b.releasedAt === null);
       expect(offen).toHaveLength(1);
       expect(offen[0]).toMatchObject({ uebergabeGrund: null, uebergabeAngefordertAm: null });
+    });
+
+    it('„Erneut übergeben“, während fibu noch über den Beleg entscheidet: der nächste Lauf sendet', async () => {
+      const d = await hochgeladen();
+      fibu.waehrend = [() => fordereAn(d)];
+      fibu.verhalten = ['BANKKONTO_FEHLT'];
+      await endgueltig(reicheBelegEin(deps(), auftragVon(d)), 'BANKKONTO_FEHLT');
+      const abgelehnt = await bindung(d);
+      expect(abgelehnt).toMatchObject({
+        releaseReason: 'NICHT_ANGENOMMEN',
+        uebergabeGrund: 'BANKKONTO_FEHLT',
+      });
+      expect(abgelehnt.uebergabeAngefordertAm).not.toBeNull();
+      gesendet();
+      // Das Bankkonto ist inzwischen eingerichtet.
+      expect(await nachreichen(0)).toMatchObject({ nachgereicht: 1, rueckstand: 0 });
+      expect(gesendet()).toEqual(versionen(d));
+      expect(await bindung(d)).toMatchObject({ releasedAt: null, uebergabeAngefordertAm: null });
+    });
+
+    it('„Erneut übergeben“, während ein Versuch eine frühere Ablehnung ablöst: Die Anforderung geht mit', async () => {
+      const d = await hochgeladen();
+      fibu.verhalten = ['BANKKONTO_FEHLT', '503'];
+      await endgueltig(reicheBelegEin(deps(), auftragVon(d)), 'BANKKONTO_FEHLT');
+      const basis = deps();
+      const beimLesen: FibuBelegDeps = {
+        ...basis,
+        leseBytes: async (ref, erwartet) => {
+          await fordereAn(d);
+          return basis.leseBytes(ref, erwartet);
+        },
+      };
+      await anwendungAbgewiesen(reicheBelegEin(beimLesen, auftragVon(d)), {
+        klasse: BelegWiederholbar,
+      });
+      expect((await bindung(d)).uebergabeAngefordertAm).not.toBeNull();
+      gesendet();
+      expect(await nachreichen(0)).toMatchObject({ nachgereicht: 1, rueckstand: 0 });
+      expect(gesendet()).toEqual(versionen(d));
     });
 
     it('FP-A7-17: Abweisung und Hinweis von fibu stehen an der Bindung, auch nach der Bestätigung', async () => {

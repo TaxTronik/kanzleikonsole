@@ -367,8 +367,11 @@ async function leseGeprueft(deps: FibuBelegDeps, job: FibuBelegJob, p: Pruefstan
   }
 }
 
+/** Bezug eines Belegs auf seine Bindungen. */
+type BelegKennung = Pick<FibuBelegJob, 'tenantId' | 'versionId' | 'zweck'>;
+
 /** Abgelehnte Bindungen dieser Version und dieses Zwecks, die noch niemand erledigt hat. */
-const abgelehnteBindungen = (job: FibuBelegJob) =>
+const abgelehnteBindungen = (job: BelegKennung) =>
   ({
     ...FIBU_BELEG_ABGELEHNT,
     tenantId: job.tenantId,
@@ -379,7 +382,8 @@ const abgelehnteBindungen = (job: FibuBelegJob) =>
 /**
  * Schritt 5: Bindung anlegen oder die offene übernehmen (eine je Version und
  * Zweck). Eine frühere Ablehnung löst die neue Bindung ab und gibt ihr den Stand
- * der Versuche mit, damit die Zählung und ihre Grenze weiterlaufen.
+ * der Versuche mit, damit die Zählung und ihre Grenze weiterlaufen, dazu eine
+ * angeforderte Übergabe.
  */
 async function binde(deps: FibuBelegDeps, job: FibuBelegJob, akteurId: string): Promise<string> {
   try {
@@ -391,7 +395,12 @@ async function binde(deps: FibuBelegDeps, job: FibuBelegJob, akteurId: string): 
       const stand = await tx.fibuDocumentReference.findFirst({
         where: abgelehnteBindungen(job),
         orderBy: { releasedAt: 'desc' },
-        select: { uebergabeGrund: true, uebergabeVersuche: true, uebergabeVersuchtAm: true },
+        select: {
+          uebergabeGrund: true,
+          uebergabeVersuche: true,
+          uebergabeVersuchtAm: true,
+          uebergabeAngefordertAm: true,
+        },
       });
       await tx.fibuDocumentReference.updateMany({
         where: abgelehnteBindungen(job),
@@ -544,19 +553,40 @@ interface Uebergabe {
   bytes: Uint8Array;
   letzterVersuch: boolean;
   erneut: boolean;
+  /** Stand von `angefordertAm` beim Beginn des Versuchs. */
+  anforderung: Date | null;
+}
+
+/** Wann eine Person die Übergabe zuletzt angefordert hat; `null` ohne offene Anforderung. */
+async function angefordertAm(deps: FibuBelegDeps, job: FibuBelegJob): Promise<Date | null> {
+  const bindung = await deps.runAtomic(job.tenantId, (tx) =>
+    tx.fibuDocumentReference.findFirst({
+      where: {
+        tenantId: job.tenantId,
+        documentVersionId: job.versionId,
+        fibuBelegZweck: job.zweck,
+        uebergabeAngefordertAm: { not: null },
+        OR: [{ releasedAt: null }, abgelehnteBindungen(job)],
+      },
+      orderBy: { uebergabeAngefordertAm: 'desc' },
+      select: { uebergabeAngefordertAm: true },
+    }),
+  );
+  return bindung?.uebergabeAngefordertAm ?? null;
 }
 
 /**
  * Hält an der offenen oder abgelehnten Bindung fest, warum die Übergabe
- * scheiterte: Grund, Zeitpunkt und Versuche in Folge mit diesem Grund; eine
- * angeforderte Übergabe ist damit erledigt. Ohne solche Bindung geschieht
- * nichts. Ein Datenbankfehler hier verdeckt den eigentlichen Grund nicht; er
- * steht im Log.
+ * scheiterte: Grund, Zeitpunkt und Versuche in Folge mit diesem Grund. Erledigt
+ * ist damit nur `anforderung`, die beim Beginn des Versuchs vorlag; eine spätere
+ * bleibt für den nächsten Lauf stehen. Ohne solche Bindung geschieht nichts. Ein
+ * Datenbankfehler hier verdeckt den eigentlichen Grund nicht; er steht im Log.
  */
 export async function vermerkeUebergabe(
   deps: Pick<FibuBelegDeps, 'runAtomic' | 'log'>,
-  job: Pick<FibuBelegJob, 'tenantId' | 'versionId' | 'zweck'>,
+  job: BelegKennung,
   grund: FibuUebergabeGrund,
+  anforderung: Date | null,
 ): Promise<void> {
   try {
     await deps.runAtomic(
@@ -567,7 +597,10 @@ export async function vermerkeUebergabe(
                  CASE WHEN uebergabe_grund = ${grund} THEN uebergabe_versuche + 1 ELSE 1 END,
                uebergabe_grund = ${grund},
                uebergabe_versucht_am = clock_timestamp(),
-               uebergabe_angefordert_am = NULL
+               uebergabe_angefordert_am =
+                 CASE WHEN date_trunc('milliseconds', uebergabe_angefordert_am)
+                           IS DISTINCT FROM ${anforderung}::timestamptz
+                      THEN uebergabe_angefordert_am END
          WHERE tenant_id = ${job.tenantId}::uuid
            AND document_version_id = ${job.versionId}::uuid
            AND fibu_subject = 'BELEG' AND fibu_beleg_zweck = ${job.zweck}
@@ -653,7 +686,7 @@ async function weiseAb(
     );
     throw new BelegEndgueltig(grund);
   }
-  await vermerkeUebergabe(deps, job, grund);
+  await vermerkeUebergabe(deps, job, grund, u.anforderung);
   await gibFrei(deps, u, grund, uebernommenMit);
   deps.log.info(felder, 'fibu-belege: Kontoauszug schon übernommen; Bindung erledigt');
   return { ergebnis: 'SCHON_UEBERNOMMEN' };
@@ -744,11 +777,13 @@ export async function reicheBelegEin(
   { letzterVersuch, erneut = false }: UebergabeOptionen = { letzterVersuch: true },
 ): Promise<FibuBelegErgebnis> {
   const job = auftrag(daten);
+  let anforderung: Date | null = null;
   try {
-    return await uebergib(deps, job, letzterVersuch, erneut);
+    anforderung = await angefordertAm(deps, job);
+    return await uebergib(deps, job, { letzterVersuch, erneut, anforderung });
   } catch (fehler) {
     const gemeldet = belegFehler(deps, fehler);
-    await vermerkeUebergabe(deps, job, gemeldet.grund);
+    await vermerkeUebergabe(deps, job, gemeldet.grund, anforderung);
     throw gemeldet;
   }
 }
@@ -768,8 +803,11 @@ function belegFehler(deps: FibuBelegDeps, fehler: unknown): BelegEndgueltig | Be
 async function uebergib(
   deps: FibuBelegDeps,
   job: FibuBelegJob,
-  letzterVersuch: boolean,
-  erneut: boolean,
+  {
+    letzterVersuch,
+    erneut,
+    anforderung,
+  }: Pick<Uebergabe, 'letzterVersuch' | 'erneut' | 'anforderung'>,
 ): Promise<FibuBelegErgebnis> {
   const felder = { tenantId: job.tenantId, zweck: job.zweck };
   const uebersprungen = (grund: 'NICHT_KONFIGURIERT' | 'MODUL_AUS'): FibuBelegErgebnis => {
@@ -804,5 +842,6 @@ async function uebergib(
     bytes,
     letzterVersuch,
     erneut: vorab.erneut,
+    anforderung,
   });
 }

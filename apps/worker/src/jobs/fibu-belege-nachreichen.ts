@@ -16,7 +16,8 @@
 //    (@taxtronik/db/fibu-bindung):
 //      von einer Person         sofort, ein Versuch (uebergabe_angefordert_am);
 //      angefordert              sonst übernimmt das der Auftrag der Web-App, hier
-//                               nur, was er nicht erledigt hat (Redis fort)
+//                               nur, was er nicht erledigt hat (Redis fort oder
+//                               angefordert, während ein Auftrag schon lief)
 //      Ausfall oder kein Grund  nach 70 Minuten ohne Versuch (die Warteschlange
 //                               wartet höchstens 64), ohne Grenze
 //      Mandant ruhte            ebenso, sobald er zugelassen ist
@@ -215,7 +216,12 @@ async function uebergib(l: TenantLauf, b: Bindung, erneut: boolean): Promise<Aus
   const { deps, tenantId, ergebnis } = l;
   const job = fibuBelegAuftrag(b);
   if (!job) {
-    await vermerkeUebergabe(deps, kennung(tenantId, b), 'URHEBER_UNBEKANNT');
+    await vermerkeUebergabe(
+      deps,
+      kennung(tenantId, b),
+      'URHEBER_UNBEKANNT',
+      b.uebergabeAngefordertAm,
+    );
     ergebnis.nichtUebergeben += 1;
     return 'nicht';
   }
@@ -352,7 +358,9 @@ async function vermerkeBestand(
 async function meldeAbweichende(l: TenantLauf, belege: readonly Bindung[]): Promise<void> {
   const grund = 'IDEMPOTENZ_ABWEICHUNG';
   const neu = belege.filter((b) => b.uebergabeGrund !== grund || b.uebergabeAngefordertAm);
-  for (const b of neu) await vermerkeUebergabe(l.deps, kennung(l.tenantId, b), grund);
+  for (const b of neu) {
+    await vermerkeUebergabe(l.deps, kennung(l.tenantId, b), grund, b.uebergabeAngefordertAm);
+  }
   if (neu.length === 0) return;
   l.ergebnis.nichtUebergeben += neu.length;
   l.deps.log.error(
