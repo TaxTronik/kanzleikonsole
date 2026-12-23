@@ -20,9 +20,27 @@
 // Anlegen über die Freigabe in fibu prüfen Unit- und DB-Suiten. Das Recht der
 // Erfasserin wird vorher und nachher per SQL entfernt (Wiederholungsläufe,
 // spätere Specs mit derselben Person).
+//
+// FP-A9-14, FP-A9-08: Die Prüferansicht zeigt nur, was die Freigabe umfasst. Der
+// zweite Fall geht den ganzen Weg gegen den echten fibu-Dienst: Freigabe mit
+// neuem Prüferkonto, Anmeldung mit dem ersten Passwort, Lesen nur der
+// Umsatzsteuer, Widerruf bei offener Sitzung. Er bucht beim Mandanten „Beispiel
+// Einrichtung GmbH“ (den 25-fibu.spec.ts vorher einrichtet), weil jeder Fall
+// einen freien Monat des laufenden Jahres braucht und es im Januar nur einen gibt.
 import { expect, test, type Page } from '@playwright/test';
 import { ADMIN_EMAIL } from './helpers/auth';
-import { BOOKER_EMAIL, loginAs, snapshot, sqlText } from './helpers/fibu';
+import {
+  BOOKER_EMAIL,
+  berlinToday,
+  confirmStepUp,
+  ensureLedger,
+  FIXTURE_CLIENTS,
+  fixtureClientId,
+  freeMonth,
+  loginAs,
+  snapshot,
+  sqlText,
+} from './helpers/fibu';
 import { psql } from './helpers/postgres';
 
 const RECHT = 'FIBU_AUDITOR_MANAGE';
@@ -159,5 +177,156 @@ test.describe('Prüferkonten nur mit dem Recht „Prüferkonten“ (E18)', () =>
     } finally {
       rechtEntfernen(erfasserin);
     }
+  });
+});
+
+interface Zeile {
+  konto: string;
+  soll?: string;
+  haben?: string;
+  schluessel?: string;
+}
+
+/** Erfasst eine zum Zahlungstag bezahlte Buchung im offenen Stapel. */
+async function erfasse(
+  page: Page,
+  beleg: string,
+  tag: string,
+  text: string,
+  zeilen: readonly Zeile[],
+): Promise<void> {
+  await page.getByRole('button', { name: 'Manuelle Buchung' }).click();
+  const dialog = page.getByRole('dialog').filter({ hasText: 'Manuelle Buchung' });
+  await dialog.getByLabel('Belegnummer').fill(beleg);
+  for (const feld of ['Buchungsdatum', 'Belegdatum', 'Leistungsdatum']) {
+    await dialog.getByLabel(feld).fill(tag);
+  }
+  await dialog.getByRole('combobox', { name: /^EÜR-Wirkung/ }).selectOption('PAYMENT');
+  await dialog.getByRole('textbox', { name: 'Zahlungstag' }).fill(tag);
+  await dialog.getByLabel('Buchungstext').fill(text);
+  for (const [index, zeile] of zeilen.entries()) {
+    const nummer = index + 1;
+    if (nummer > 2) await dialog.getByRole('button', { name: 'Zeile hinzufügen' }).click();
+    await dialog.getByLabel(`Konto Zeile ${nummer}`).fill(zeile.konto);
+    if (zeile.soll) await dialog.getByLabel(`Soll Zeile ${nummer}`).fill(zeile.soll);
+    if (zeile.haben) await dialog.getByLabel(`Haben Zeile ${nummer}`).fill(zeile.haben);
+    if (zeile.schluessel) {
+      await dialog.getByLabel(`Steuerschlüssel Zeile ${nummer}`).selectOption(zeile.schluessel);
+    }
+  }
+  await dialog.getByRole('button', { name: 'Buchung erfassen' }).click();
+  await expect(page.getByText(`Buchung ${beleg} erfasst.`)).toBeVisible();
+}
+
+/** Erlös mit Umsatzsteuer und Versicherung ohne, in einem festgeschriebenen Stapel. */
+async function bucheUndSchreibeFest(page: Page, basis: string, monat: string): Promise<void> {
+  const tag = `${monat}-01`;
+  await page.goto(`${basis}/buchungen`);
+  await page.getByRole('combobox', { name: /^Zeitraum/ }).selectOption(monat);
+  await Promise.all([
+    page.waitForURL(new RegExp(`${basis}/buchungen/[0-9a-f-]{36}$`)),
+    page.getByRole('button', { name: 'Stapel anlegen' }).click(),
+  ]);
+  await erfasse(page, `PR-${monat}-USt`, tag, 'Beratungsleistung Beispiel GmbH', [
+    { konto: '1200', soll: '1190,00' },
+    { konto: '8400', haben: '1000,00', schluessel: '3' },
+    { konto: '1776', haben: '190,00' },
+  ]);
+  await erfasse(page, `PR-${monat}-VS`, tag, 'Betriebshaftpflicht', [
+    { konto: '4360', soll: '300,00' },
+    { konto: '1200', haben: '300,00' },
+  ]);
+  await page.getByRole('button', { name: 'Zur Prüfung geben' }).click();
+  await expect(page.getByText('Der Stapel ist jetzt in Prüfung.')).toBeVisible();
+  await page.getByRole('button', { name: 'Festschreiben' }).click();
+  await page
+    .getByRole('dialog')
+    .filter({ hasText: 'endgültig festschreiben' })
+    .getByRole('button', { name: 'Festschreiben' })
+    .click();
+  await confirmStepUp(page);
+  await expect(page.getByText(/Der Stapel ist festgeschrieben: 2 Journalnummer/)).toBeVisible();
+}
+
+test.describe('Prüferansicht gegen den fibu-Dienst (FP-A9-14, FP-A9-08)', () => {
+  test.setTimeout(300_000);
+
+  test('Freigabe nur für die Umsatzsteuer: nichts anderes sichtbar, nach dem Widerruf gar nichts', async ({
+    browser,
+  }, testInfo) => {
+    const { name: mandant } = FIXTURE_CLIENTS.einrichtung;
+    const clientId = fixtureClientId('einrichtung');
+    const basis = `/staff/clients/${clientId}/fibu`;
+    const lauf = `${Date.now()}`;
+    const email = `pruefung-${lauf}@finanzamt.example`;
+
+    const leitung = await loginAs(browser, ADMIN_EMAIL);
+    await ensureLedger(leitung, clientId);
+    const monat = await freeMonth(leitung, clientId);
+    await bucheUndSchreibeFest(leitung, basis, monat);
+
+    // 1. Freigabe über einen Tag des Monats, nur Umsatzsteuer; das Prüferkonto entsteht dabei.
+    await leitung.goto(`${basis}/pruefung`);
+    await leitung.getByLabel('E-Mail-Adresse des Prüfers').fill(email);
+    await leitung.getByLabel('Name des Prüfers').fill(`Anna Muster ${lauf}`);
+    await leitung.getByLabel('Prüfungszeitraum von').fill(`${monat}-01`);
+    await leitung.getByLabel('bis', { exact: true }).fill(`${monat}-01`);
+    await leitung.getByLabel('Umsatzsteuer-Voranmeldung', { exact: true }).check();
+    await leitung.getByLabel('Gültig bis einschließlich').fill(berlinToday().iso);
+    await leitung.getByLabel('Grund und Prüfungsanordnung').fill(`Prüfungsanordnung ${lauf}`);
+    await leitung.getByRole('button', { name: 'Prüferzugang erteilen' }).click();
+    await confirmStepUp(leitung);
+    const hinweis = leitung.getByRole('status').filter({ hasText: `Erstes Passwort für ${email}` });
+    const passwort = (await hinweis.locator('code').innerText()).trim();
+
+    // 2. Der Prüfer sieht seine Freigabe und darin nur die Buchung mit Umsatzsteuer.
+    const pruefer = await loginAs(browser, email, { passwort, ziel: '/staff/pruefer' });
+    await pruefer.getByRole('link', { name: mandant, exact: true }).click();
+    await expect(pruefer.getByRole('heading', { name: `${mandant}: Übersicht` })).toBeVisible();
+    const freigabe = new URL(pruefer.url()).pathname;
+    const inhalt = pruefer.locator('#main-content');
+    await expect(
+      inhalt.getByRole('link', { name: 'Festgeschriebene Buchungen 1', exact: true }),
+    ).toBeVisible();
+    await pruefer.goto(`${freigabe}/journal`);
+    await expect(inhalt).toContainText('1 Buchungen · Seite 1 von 1');
+    await expect(inhalt).toContainText(`PR-${monat}-USt`);
+    await expect(inhalt).not.toContainText(`PR-${monat}-VS`);
+    await snapshot(pruefer, testInfo, '3-prueferansicht-journal');
+    await pruefer.goto(`${freigabe}/konten`);
+    await expect(inhalt.getByRole('link', { name: '8400', exact: true })).toBeVisible();
+    await expect(inhalt).not.toContainText('4360');
+    // Das Bankkonto zählt nur die sichtbare Buchung, nicht die Versicherung.
+    await inhalt.getByRole('link', { name: '1200', exact: true }).click();
+    await expect(inhalt).toContainText('1 Buchungszeilen · Seite 1 von 1');
+    await expect(inhalt).not.toContainText('Betriebshaftpflicht');
+    await expect(inhalt).not.toContainText('300,00');
+    await snapshot(pruefer, testInfo, '4-prueferansicht-kontoblatt');
+    for (const [bereich, anzahl] of [
+      ['belege', '0 Belege · Seite 1 von 1'],
+      ['exporte', '0 Exporte · Seite 1 von 1'],
+    ] as const) {
+      await pruefer.goto(`${freigabe}/${bereich}`);
+      await expect(inhalt.getByText(anzahl, { exact: true })).toBeVisible();
+      await expect(inhalt.getByRole('table')).toHaveCount(0);
+    }
+
+    // 3. Widerruf bei offener Sitzung: Seite und Liste zeigen sofort nichts mehr.
+    await leitung.reload();
+    const eintrag = leitung.getByRole('listitem').filter({ hasText: email });
+    await eintrag.getByLabel('Grund des Widerrufs').fill('Prüfung abgeschlossen');
+    await eintrag.getByRole('button', { name: 'Widerrufen' }).click();
+    await confirmStepUp(leitung);
+    await expect(eintrag.getByText(/^Widerrufen am /)).toBeVisible();
+    for (const bereich of ['', '/journal', '/konten', '/belege', '/exporte']) {
+      const antwort = await pruefer.goto(`${freigabe}${bereich}`);
+      expect(antwort?.status(), bereich || 'Übersicht').toBe(404);
+      await expect(inhalt.getByRole('heading', { name: 'Kein Zugang' })).toBeVisible();
+      await expect(inhalt).not.toContainText(mandant);
+    }
+    await pruefer.goto('/staff/pruefer');
+    await expect(inhalt).toContainText('Zurzeit gilt keine Freigabe für Ihr Konto.');
+    await pruefer.context().close();
+    await leitung.context().close();
   });
 });

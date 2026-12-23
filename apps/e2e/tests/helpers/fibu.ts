@@ -30,15 +30,20 @@ export function berlinToday(): { year: number; month: number; day: number; iso: 
   return { year, month, day, iso };
 }
 
-export async function loginAs(browser: Browser, email: string): Promise<Page> {
+/** Anmeldung an der Staff-Oberfläche; Prüferkonten landen auf `/staff/pruefer`. */
+export async function loginAs(
+  browser: Browser,
+  email: string,
+  { passwort = ADMIN_PASSWORD, ziel = '/staff/dashboard' } = {},
+): Promise<Page> {
   const context = await browser.newContext();
   const page = await context.newPage();
   expect(process.env['DEV_SKIP_TOTP'], 'Die fibu-Specs brauchen DEV_SKIP_TOTP=true').toBe('true');
   await openStaffLogin(page);
   await page.getByLabel('E-Mail').fill(email);
-  await page.getByLabel('Passwort').fill(ADMIN_PASSWORD);
+  await page.getByLabel('Passwort').fill(passwort);
   await Promise.all([
-    page.waitForURL((url) => url.pathname === '/staff/dashboard', { waitUntil: 'commit' }),
+    page.waitForURL((url) => url.pathname === ziel, { waitUntil: 'commit' }),
     page.getByRole('button', { name: /^Weiter$/ }).click(),
   ]);
   await expect(page.locator('#main-content')).toBeVisible();
