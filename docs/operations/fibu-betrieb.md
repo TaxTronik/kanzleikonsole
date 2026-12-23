@@ -468,8 +468,8 @@ neuesten mit Prüfsumme bleiben immer, auch wenn der neue Dump scheitert: Ist di
 Ablage schon mit ihnen voll, Platz schaffen oder `FIBU_BACKUP_KEEP` senken. Eine
 Datenbank ohne Schema wird nie gesichert: vor dem ersten Start entfällt der Lauf,
 sonst ist er ein Fehler. Dasselbe gilt für ein fehlendes Volume: Gibt es einen
-Sicherungsstempel oder einen Dump, sind die Bücher verloren gegangen, und der Lauf
-endet mit Fehler (unten, „Erster Start“).
+Sicherungsstempel, einen Dump oder den Beleg eines Full-Backups mit fibu-Dump, sind
+die Bücher verloren gegangen, und der Lauf endet mit Fehler (unten, „Erster Start“).
 `./taxtronik backup-full` prüft zuerst die fibu-Datenbank: Antwortet sie nicht oder
 fehlt sie trotz früherer Sicherungen, endet es, bevor ein Dienst stoppt. Danach
 stoppt es `fibu-worker` und `fibu-api` mit App, Worker und n8n, legt den fibu-Dump in das verschlüsselte Archiv und nimmt
@@ -629,7 +629,7 @@ daneben ein eigenes Volume und läuft `fibu-db` nicht, meldet doctor den Fund al
 - Nur das fibu-Volume heißt falsch: den Inhalt in ein Volume mit dem richtigen
   Namen kopieren, dann `./taxtronik deploy`:
   `docker run --rm -v <alt>:/alt:ro -v <neu>:/neu <Image von fibu-db> cp -a /alt/. /neu/`
-  Gibt es `<neu>` schon und meldet doctor die Datenbank ohne Tabellen, beide vorher
+  Gibt es `<neu>` schon und meldet doctor die Datenbank fehlend oder ohne Tabellen, beide vorher
   entfernen (`docker rm -f taxtronik-fibu-db`, `docker volume rm <neu>`): In ein
   vorhandenes Datenbankverzeichnis darf nichts kopiert werden.
 - Das Volume gehört nicht zu dieser Installation: sichern und entfernen.

@@ -2045,7 +2045,11 @@ fibu_schema_pruefen() {
   case "$(fibu_db_bestand || true)" in
     schema) return 0 ;;
     leer|fremd) return 1 ;;
-    fehlt) die "$1 Die Datenbank fibu fehlt. $FIBU_RESTORE_HINWEIS" ;;
+    fehlt)
+      # Der Restore ersetzte neuere Daten unter anderem Namen durch einen Dump.
+      fibu_database_volume_exists || true
+      die "$1 Die Datenbank fibu fehlt. ${_FIBU_DATEN_UNKLAR:-$FIBU_RESTORE_HINWEIS}"
+      ;;
     kein-zugriff) die "$1 $FIBU_KEIN_ZUGRIFF" ;;
     *) die "$1 Datenbankserver fibu-db nicht abfragbar (Ursache oben)." ;;
   esac

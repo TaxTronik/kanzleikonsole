@@ -2113,7 +2113,7 @@ test_only_one_fibu_operation_at_a_time() {
 # vorhandenen Bestand entstand ein neuer Siegel-Ring.
 # VOLUMES: <name>:<projekt>:<kennzeichen> je Volume; CONTAINER=1: fibu-db
 # existiert und laeuft, STEHT=1: ist aber gestoppt; DOCKER_WEG=1: keine Antwort;
-# LEER=1: Datenbank ohne Tabelle.
+# LEER=1: Datenbank ohne Tabelle, FEHLT=1: keine Datenbank fibu.
 datenorte_docker_stub() {
   backup_docker_stub
   cat <<'STUB'
@@ -2135,6 +2135,7 @@ docker() {
         if [[ "$*" == *--format* ]]; then printf '%s %s\n' "$name" "$kennzeichen"; else printf '%s\n' "$name"; fi
       done ;;
     *_prisma_migrations*|*pg_class*) if [[ "${LEER:-}" == 1 ]]; then printf f; else docker_basis "$@"; fi ;;
+    *pg_database*) if [[ "${FEHLT:-}" == 1 ]]; then printf f; else docker_basis "$@"; fi ;;
     *) docker_basis "$@" ;;
   esac
 }
@@ -2208,6 +2209,16 @@ test_existing_fibu_data_never_counts_as_none() {
     LEER=1 lauf "$fall"
     [[ "$rc" != 0 ]] || { cat "$out" >&2; test_fail "$fall began empty books beside existing data"; }
     assert_contains "$out" "Die fibu-Datenbank ist leer oder fehlt. fibu-Daten liegen im Volume kanzlei_fibu-db-data"
+    assert_not_contains "$CALLS" "fibu-migrate"
+    # Fehlt im eigenen Volume die Datenbank ganz, riet die CLI zum Restore: Der
+    # aeltere Dump haette die Buecher im anderen Volume ersetzt.
+    FEHLT=1 lauf "$fall"
+    [[ "$rc" != 0 ]] || { cat "$out" >&2; test_fail "$fall goes on without the database fibu"; }
+    assert_contains "$out" "Die Datenbank fibu fehlt. fibu-Daten liegen im Volume kanzlei_fibu-db-data, Compose verwendet aber compose_fibu-db-data"
+    assert_not_contains "$out" "taxtronik fibu restore"
+    FEHLT=1 VOLUMES="${VOLUMES%% *}" lauf "$fall"
+    [[ "$rc" != 0 ]] || { cat "$out" >&2; test_fail "$fall goes on without the database fibu"; }
+    assert_contains "$out" "Die Datenbank fibu fehlt. Wiederherstellen: ./taxtronik fibu restore"
     assert_not_contains "$CALLS" "fibu-migrate"
   done
   rm -rf -- "$BACKUP_HOST_DIR"; mv -- "$BACKUP_STAMP.weg" "$BACKUP_STAMP"; mv -- "$BACKUP_HOST_DIR.weg" "$BACKUP_HOST_DIR"
