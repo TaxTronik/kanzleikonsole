@@ -758,6 +758,95 @@ describeDb('fibu-stammdaten gegen PostgreSQL und einen Fake-fibu-Server', () => 
     expect(fibu.stammdaten.get(wechselnd)).toMatchObject({ name: 'Muster B AG' });
   });
 
+  // W12: Bis zum 23.12.2026 fragte jeder Lauf zuerst den zuletzt geänderten Mandanten und endete
+  // an ihm, wenn fibu zu ihm nicht antwortete. Die ganze Kanzlei wartete bis zu einen Tag.
+  describe('FP-A9-11: fibu antwortet zum zuletzt geänderten Mandanten nicht', () => {
+    let tenantId: string;
+    let staff: string;
+    beforeEach(async () => {
+      ({ tenantId, staff } = await neuerTenant('probe-stumm'));
+    });
+    const anlegen = async (name: string) => {
+      const id = await createActiveClientFixture(prismaOwner, tenantId, staff, name);
+      await lauf(tenantId);
+      return id;
+    };
+    const benenneUm = (id: string, name: string) =>
+      prismaOwner.client.update({ where: { id }, data: { name } });
+
+    it('der nächste Lauf fragt einen anderen und versorgt die übrigen', async () => {
+      const geaendert = await anlegen('Muster A KG');
+      await anlegen('Muster B GmbH');
+      const stumm = await anlegen('Muster C AG');
+      fibu.stumm.add(stumm);
+      await benenneUm(geaendert, 'Muster A OHG');
+      expect(await lauf(tenantId)).toMatchObject({ gesendet: 0, fehler: 1 });
+      expect(await lauf(tenantId)).toMatchObject({ gesendet: 1, fehler: 1, rueckstand: 1 });
+      expect(fibu.stammdaten.get(geaendert)).toMatchObject({ name: 'Muster A OHG' });
+    });
+
+    it('eine Wiederherstellung von fibu bleibt dabei nicht verborgen', async () => {
+      const geaendert = await anlegen('Muster A KG');
+      const probe = await anlegen('Muster B GmbH');
+      const stumm = await anlegen('Muster C AG');
+      const benenneAlleUm = async (form: string) => {
+        for (const id of [probe, stumm]) {
+          await benenneUm(id, `Muster ${form}`);
+          await lauf(tenantId);
+        }
+      };
+      let spieleEin = fibu.sichere();
+      const faelltAusUndKommtZurueck = async (name: string) => {
+        fibu.stumm.add(stumm);
+        await benenneUm(geaendert, name);
+        await lauf(tenantId);
+        spieleEin();
+        fibu.stumm.clear();
+        return lauf(tenantId);
+      };
+      // Verloren sind Änderungen beider: Der andere zeigt es.
+      await benenneAlleUm('OHG');
+      expect(await faelltAusUndKommtZurueck('Muster A OHG')).toMatchObject({
+        bestandVerloren: 1,
+        rueckstand: 0,
+      });
+      for (const id of [probe, stumm]) {
+        expect(fibu.stammdaten.get(id)).toMatchObject({ name: 'Muster OHG' });
+      }
+      // Verloren ist nur seine: Sein Stand gilt nach dem Ausfall als offen und geht erneut hinaus.
+      await benenneUm(probe, 'Muster B UG');
+      await lauf(tenantId);
+      spieleEin = fibu.sichere();
+      await benenneUm(stumm, 'Muster C UG');
+      await lauf(tenantId);
+      expect(await faelltAusUndKommtZurueck('Muster A UG')).toMatchObject({ rueckstand: 0 });
+      expect(fibu.stammdaten.get(stumm)).toMatchObject({ name: 'Muster C UG' });
+      expect(fibu.stammdaten.get(geaendert)).toMatchObject({ name: 'Muster A UG' });
+    });
+  });
+
+  it('FP-A9-11: Sind die zuletzt geänderten alle wieder zu senden, prüft der Lauf den nächsten', async () => {
+    const { tenantId, staff } = await neuerTenant('probe-viele');
+    const ids: string[] = [];
+    for (let i = 1; i <= 7; i += 1) {
+      ids.push(await createActiveClientFixture(prismaOwner, tenantId, staff, `Muster ${i} GmbH`));
+    }
+    await lauf(tenantId);
+    const spieleEin = fibu.sichere();
+    const benenneUm = (id: string, name: string) =>
+      prismaOwner.client.update({ where: { id }, data: { name } });
+    const [verloren, ...uebrige] = ids;
+    await benenneUm(verloren!, 'Muster 1 AG');
+    await lauf(tenantId);
+    for (const form of ['OHG', 'KG']) {
+      for (const id of uebrige) await benenneUm(id, `Muster ${form}`);
+      if (form === 'OHG') await lauf(tenantId);
+    }
+    spieleEin();
+    expect(await lauf(tenantId)).toMatchObject({ bestandVerloren: 1, rueckstand: 0 });
+    expect(fibu.stammdaten.get(verloren!)).toMatchObject({ name: 'Muster 1 AG' });
+  });
+
   it('FP-A9-11: verlorener Merker und abgelaufener Merker kosten nur Anfragen', async () => {
     await lauf(mitEinstellung);
     const zeitpunkte = new Map(fibu.geaendertAm);

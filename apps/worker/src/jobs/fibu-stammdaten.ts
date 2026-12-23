@@ -50,9 +50,13 @@
 // Job verwirft die Merker des Tenants und sendet alle Mandanten. Gefragt wird
 // vor dem Senden, weil eine neue Änderung sonst selbst die jüngste wäre und den
 // Verlust verdeckte. Scheitert die Abfrage, fragt der Lauf den Mandanten mit der
-// nächstjüngeren Änderung; antwortet fibu zu keinem, sendet er nichts, und der
-// nächste Lauf fragt erneut. Zusätzlich gilt ein Merker höchstens
-// FIBU_STAMMDATEN_GUELTIG_MS; länger hält auch ein gestörter Mandant nichts auf.
+// nächstjüngeren Änderung; antwortet fibu gar nicht oder zu keinem, sendet er
+// nichts. Der nächste Lauf fragt zuerst die Mandanten, zu denen fibu zuletzt
+// geantwortet hat. Bestätigt einer den Bestand, gilt der Stand der gestörten als
+// offen, und sie gehen erneut hinaus: Ihre Änderungen können jünger und verloren
+// sein. Eignet sich nur ein gestörter zur Abfrage, wartet der Tenant, bis fibu zu
+// ihm antwortet oder sein Merker abläuft; ein Merker gilt höchstens
+// FIBU_STAMMDATEN_GUELTIG_MS.
 //
 // Eine Ablehnung (400, 409) betrifft einen Mandanten und hält die übrigen nicht
 // auf; der nächste Lauf versucht ihn erneut (etwa 409 STATUS_UNPASSEND, wenn
@@ -101,7 +105,7 @@ export const FIBU_STAMMDATEN_JE_LAUF = 500;
 export const FIBU_STAMMDATEN_PROBE_MS = 10 * 60_000;
 /** Danach sendet der Job einen unveränderten Mandanten erneut. */
 export const FIBU_STAMMDATEN_GUELTIG_MS = 24 * 60 * 60_000;
-/** So viele der jüngsten Änderungen prüft die Abfrage auf einen unveränderten Mandanten. */
+/** So viele der jüngsten Änderungen liest die Abfrage auf einmal, um unveränderte zu finden. */
 const PROBE_KANDIDATEN = 5;
 
 /** Zustand eines Mandanten, wie die Konsole ihn an fibu meldet. */
@@ -136,7 +140,7 @@ export interface FibuStammdatenDeps {
    * je Lauf erreicht hat; fehlt der Eintrag, beginnt der Lauf vorn.
    */
   fortsetzung: Map<string, string>;
-  /** Mandanten, an deren Übertragung fibu zuletzt gescheitert ist (keine Ablehnungen). */
+  /** Mandanten, an deren Übertragung oder Abfrage fibu zuletzt gescheitert ist (keine Ablehnungen). */
   gescheitert: Gescheiterte;
   /** Mandanten je Tenant und Lauf; Vorgabe FIBU_STAMMDATEN_JE_LAUF (Tests kleiner). */
   jeLauf?: number;
@@ -379,25 +383,34 @@ async function sendeMandant(a: Abgleich, eintrag: MandantStand): Promise<Ausgang
   return 'weiter';
 }
 
-/** Mandanten zur Abfrage des Bestands, jüngste Änderung zuerst: in der Konsole seither gleich. */
+/**
+ * Mandanten zur Abfrage des Bestands, in der Konsole seither gleich: jüngste Änderung
+ * zuerst, die zuletzt gescheiterten am Ende.
+ */
 async function probenAus(
   a: Abgleich,
 ): Promise<{ merker: StammdatenMerker; stand: MandantStand }[]> {
-  const kandidaten = [...(a.deps.gesendet.get(a.tenantId) ?? [])]
+  const nachAlter = [...(a.deps.gesendet.get(a.tenantId) ?? [])]
     .filter(([, m]) => m.geaendertAm !== null)
-    .sort(([, x], [, y]) => Date.parse(y.geaendertAm!) - Date.parse(x.geaendertAm!))
-    .slice(0, PROBE_KANDIDATEN);
-  if (kandidaten.length === 0) return [];
-  const staende = await a.deps.runAtomic(a.tenantId, (tx) =>
-    leseMandantenStand(tx, a.tenantId, { ids: kandidaten.map(([id]) => id) }),
-  );
-  const jeId = new Map(staende.map((s) => [s.mandantId, s]));
-  return kandidaten.flatMap(([id, merker]) => {
-    const stand = jeId.get(id);
-    return stand?.stammdaten && hashVon(stand.stammdaten) === merker.hash
-      ? [{ merker, stand }]
-      : [];
-  });
+    .sort(([, x], [, y]) => Date.parse(y.geaendertAm!) - Date.parse(x.geaendertAm!));
+  const kandidaten = a.deps.gescheitert.ordne(a.tenantId, nachAlter, ([id]) => id);
+  for (let i = 0; i < kandidaten.length; i += PROBE_KANDIDATEN) {
+    const teil = kandidaten.slice(i, i + PROBE_KANDIDATEN);
+    const staende = await a.deps.runAtomic(a.tenantId, (tx) =>
+      leseMandantenStand(tx, a.tenantId, { ids: teil.map(([id]) => id) }),
+    );
+    const jeId = new Map(staende.map((s) => [s.mandantId, s]));
+    const proben = teil.flatMap(([id, merker]) => {
+      const stand = jeId.get(id);
+      return stand?.stammdaten && hashVon(stand.stammdaten) === merker.hash
+        ? [{ merker, stand }]
+        : [];
+    });
+    // Sonst sind sie alle seither geändert (etwa viele auf einmal): Der nächste Teil prüft
+    // die älteren Änderungen.
+    if (proben.length > 0) return proben;
+  }
+  return [];
 }
 
 /** fibu hat den angenommenen Stand nicht mehr: Merker und Fortsetzung verwerfen. */
@@ -418,13 +431,14 @@ function verwirfBestand(
 /**
  * Hat fibu den zuletzt angenommenen Stand noch (Kopf, FP-A9-11)? Fragt den
  * Mandanten mit der jüngsten Änderung, dessen Stand in der Konsole seither
- * gleich ist, und bei einem Fehler den nächsten. `verloren`: Merker und
- * Fortsetzung des Tenants sind verworfen. `ausfall`: Niemand hat geantwortet; die
- * Merker bleiben, und der Lauf sendet nichts, weil jede neue Änderung selbst die
- * jüngste wäre und einen Verlust verdeckte.
+ * gleich ist, und bei einem Fehler den nächsten; zuletzt gescheiterte erst nach
+ * den übrigen. `verloren`: Merker und Fortsetzung des Tenants sind verworfen.
+ * `ausfall`: Niemand hat geantwortet; die Merker bleiben, und der Lauf sendet
+ * nichts, weil jede neue Änderung selbst die jüngste wäre und einen Verlust
+ * verdeckte.
  */
 async function pruefeBestand(a: Abgleich): Promise<Ausgang | 'verloren'> {
-  const ohneAntwort: string[] = [];
+  const { gescheitert } = a.deps;
   let ausfall = false;
   for (const { merker, stand } of await probenAus(a)) {
     const { mandantId, zustand, stammdaten } = stand;
@@ -435,29 +449,29 @@ async function pruefeBestand(a: Abgleich): Promise<Ausgang | 'verloren'> {
     } catch (fehler) {
       // 404 auf eine Meldung, die nie anlegt: fibu führt den Mandanten nicht mehr.
       if (!(fehler instanceof FibuNichtGefunden)) {
+        gescheitert.vermerke(a.tenantId, mandantId, istAusfall(fehler));
         // Abgelehnt oder abgelaufen: Der Merker gilt nicht mehr und hält nichts auf.
         if (istAusfall(fehler) && !istAbgelaufen(a, merker)) ausfall = true;
         else a.deps.gesendet.get(a.tenantId)?.delete(mandantId);
-        ohneAntwort.push(mandantId);
         const ausgang = vermerkeFehler(a, fehler);
         if (ausgang !== 'weiter') return ausgang;
         continue;
       }
     }
     a.ausfaelleInFolge = 0;
+    gescheitert.vermerke(a.tenantId, mandantId, false);
     if (!antwort || antwort.neu || antwort.geaendertAm !== merker.geaendertAm) {
       const geaendertAm = antwort?.geaendertAm ?? null;
       verwirfBestand(a, mandantId, { hash: merker.hash, zustand, geaendertAm, am: a.jetzt() });
       return 'verloren';
     }
     merke(a, mandantId, merker);
-    ausfall = false;
-    break;
+    // Der Stand der gescheiterten bleibt offen, auch wenn sie nicht gefragt wurden:
+    // Ihre Änderung kann jünger sein. Der Lauf sendet sie erneut.
+    for (const id of gescheitert.ids(a.tenantId)) a.deps.gesendet.get(a.tenantId)?.delete(id);
+    return 'weiter';
   }
-  if (ausfall) return 'ausfall';
-  // Ihr Stand ist offen: Der Lauf sendet sie erneut.
-  for (const id of ohneAntwort) a.deps.gesendet.get(a.tenantId)?.delete(id);
-  return 'weiter';
+  return ausfall ? 'ausfall' : 'weiter';
 }
 
 /** Frühestens nach FIBU_STAMMDATEN_PROBE_MS ohne Antwort von fibu erneut fragen. */

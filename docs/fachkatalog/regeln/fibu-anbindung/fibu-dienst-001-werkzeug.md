@@ -96,7 +96,8 @@ implementation:
     gilt für jedes 500 von fibu selbst.
     Stand 23. Dezember 2026 (Nachtrag zu FP-A9-11, ungeprüfter Entwurf) –
     Scheitert die Abfrage, ob fibu den zuletzt angenommenen Stand noch hat,
-    sendet der Worker nichts und fragt im nächsten Lauf erneut.
+    sendet der Worker nichts und fragt im nächsten Lauf erneut, zuerst
+    Mandanten, zu denen fibu zuletzt geantwortet hat.
     Stand 23. Dezember 2026 (Nachtrag zu FP-G2-N03 und FP-A9-12, ungeprüfter
     Entwurf) – Ein Mandant, an dem fibu immer scheitert, hält die Stammdaten der
     übrigen nicht mehr auf; der nächste Lauf versucht ihn zuletzt. Dasselbe
@@ -443,10 +444,15 @@ Ungeprüfter Entwurf. Befunde: `docs/reviews/2026-12-21-fibu-anbindung-pruefung.
   Nennt fibu einen anderen Änderungszeitpunkt oder kennt es den Mandanten nicht mehr, sendet der
   Worker alle Mandanten erneut, auch die Anonymisierungen. Scheitert die Abfrage an einer
   Störung, fragt er den Mandanten mit der nächstjüngeren Änderung, höchstens fünf (23. Dezember
-  2026). Bestätigt keiner den Stand, sendet er in diesem Lauf nichts, denn jede neue Änderung würde
-  einen Verlust verdecken; der nächste Lauf fragt erneut. Unabhängig davon sendet er jeden
-  Mandanten spätestens nach 24 Stunden erneut; länger hält auch ein einzelner gestörter Mandant die
-  übrigen nicht auf.
+  2026). Antwortet fibu gar nicht oder bestätigt keiner den Stand, sendet er in diesem Lauf nichts, denn
+  jede neue Änderung würde einen Verlust verdecken. Der nächste Lauf fragt zuerst Mandanten, zu denen
+  fibu zuletzt geantwortet hat (W12; vorher fragte jeder Lauf denselben, und fiel fibu nur zu ihm aus,
+  wartete die Kanzlei bis zu 24 Stunden). Bestätigt einer den Stand, sendet der Lauf auch die
+  gestörten erneut, denn ihre Änderungen können jünger sein als die geprüfte. Sind die zuletzt
+  geänderten Mandanten in der Konsole alle schon wieder geändert, prüft er den nächsten; vorher sendete
+  er dann ohne Prüfung und verdeckte einen Verlust älterer Änderungen. Eignet sich nur ein gestörter
+  Mandant zur Abfrage, wartet die Kanzlei, bis fibu zu ihm antwortet, höchstens 24 Stunden: Danach
+  sendet der Worker jeden Mandanten ohnehin erneut.
 - **Ausfall (FP-G2-N03).** Antwortet fibu nicht, endet der Lauf des Tenants beim ersten Fehler,
   bei 5xx-Antworten nach drei in Folge. Der nächste Lauf prüft denselben Abschnitt erneut, die
   zuletzt gescheiterten Mandanten am Ende. Endet er an einem davon, sind die übrigen versorgt, und
