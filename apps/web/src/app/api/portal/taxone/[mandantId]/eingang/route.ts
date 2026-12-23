@@ -14,7 +14,10 @@
 //      PORTAL_GESPERRT), bevor eine Datei gespeichert wird;
 //   4. Sendung begrenzt lesen (MAX_TAXONE_SENDUNG_BYTES, 25 MiB);
 //   5. je Datei Ablage in der Konsole und Auftrag an den Worker
-//      (server/fibu/taxone/eingang.ts).
+//      (server/fibu/taxone/eingang.ts);
+//   6. ist ein Kontoauszug dabei, der Stand des Bankkontos dafür
+//      (`portalAuszugskontoLesen`), damit die Antwort sagt, wenn es noch fehlt
+//      (FP-A7-16). Scheitert dieses Lesen, bleibt es bei der übrigen Antwort.
 // Antworten immer im Format von @taxone/ui (`{ ok: false, error }` mit festem
 // Text; die Auswertung kommt asynchron, siehe eingang.ts).
 // =============================================================================
@@ -101,6 +104,9 @@ export async function POST(
     },
     dateien,
   );
-  const { status, body } = eingangAntwort(ergebnis);
+  const konto = ergebnis.kontoauszug
+    ? await fibuRouteLesen(route, ENDPUNKTE.portalAuszugskontoLesen)
+    : null;
+  const { status, body } = eingangAntwort(ergebnis, konto?.ok ? konto.daten.stand : null);
   return NextResponse.json(body, { status, headers: KOPF });
 }

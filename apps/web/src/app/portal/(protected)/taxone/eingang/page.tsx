@@ -4,8 +4,9 @@
 // asynchron in fibu). Vom Stapel kommen die obersten 50, mit `?stapel=` mehr, dazu der
 // Beleg aus `?beleg=`; von den Kontofragen eine Seite (`?konto=`, TX1-LST-001).
 // Weitere Belege eines Reiters holt `findInbound`. Ohne Postfach und ohne Abruf bei der Bank (in der Konsole nicht
-// angeboten). Darüber steht, welche hochgeladenen Dateien fibu nicht übernommen hat
-// (FP-A7-16, _components/eingangshinweise.tsx). Quellstand 76ca3380, eingang/page.tsx.
+// angeboten). Darüber steht, ob das Bankkonto für Kontoauszüge fehlt und welche
+// hochgeladenen Dateien fibu nicht übernommen hat (FP-A7-16,
+// _components/eingangshinweise.tsx). Quellstand 76ca3380, eingang/page.tsx.
 import type { Metadata } from 'next';
 import { InboundView, readBankPage, readPile } from '@taxone/ui';
 import { SeiteQuerySchema, ZuordnungenQuerySchema } from '@taxtronik/fibu-contract';

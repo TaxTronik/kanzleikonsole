@@ -99,7 +99,12 @@ beforeEach(() => {
 describe('taxoneEingangAnnehmen', () => {
   it('legt zuerst in der Konsole ab und beauftragt danach die Einreichung', async () => {
     const ergebnis = await taxoneEingangAnnehmen(K, [pdf()]);
-    expect(ergebnis).toEqual({ angenommen: ['rechnung.pdf'], abgewiesen: [], nichtBeauftragt: [] });
+    expect(ergebnis).toEqual({
+      angenommen: ['rechnung.pdf'],
+      abgewiesen: [],
+      nichtBeauftragt: [],
+      kontoauszug: false,
+    });
     expect(m.reihenfolge).toEqual(['ablegen', 'binden', 'einreichen']);
     expect(m.binden).toHaveBeenCalledWith(
       expect.objectContaining({ client: expect.anything() }),
@@ -219,7 +224,7 @@ describe('taxoneEingangAnnehmen', () => {
     expect(m.runJournaledUpload).not.toHaveBeenCalled();
     // Ein lesbarer Kontoauszug geht seinen Weg.
     const gut = await taxoneEingangAnnehmen(K, [new File([kopf, zeile], 'gut.csv')]);
-    expect(gut.angenommen).toEqual(['gut.csv']);
+    expect(gut).toMatchObject({ angenommen: ['gut.csv'], kontoauszug: true });
   });
 
   it('Schadsoftware und Scan-Ausfall: nichts beauftragt, Grund genannt', async () => {
@@ -241,7 +246,12 @@ describe('taxoneEingangAnnehmen', () => {
   it('FP-A9-10: scheitert der Auftrag, bleibt die Datei gespeichert und gebunden', async () => {
     m.einreichen.mockRejectedValueOnce(new Error('Redis weg'));
     const ergebnis = await taxoneEingangAnnehmen(K, [pdf()]);
-    expect(ergebnis).toEqual({ angenommen: [], abgewiesen: [], nichtBeauftragt: ['rechnung.pdf'] });
+    expect(ergebnis).toEqual({
+      angenommen: [],
+      abgewiesen: [],
+      nichtBeauftragt: ['rechnung.pdf'],
+      kontoauszug: false,
+    });
     expect(m.binden).toHaveBeenCalledTimes(1);
     expect(m.log.error).toHaveBeenCalledTimes(1);
   });
@@ -261,8 +271,27 @@ describe('taxoneEingangAnnehmen', () => {
 });
 
 describe('eingangAntwort', () => {
+  const LEER = { angenommen: [], abgewiesen: [], nichtBeauftragt: [], kontoauszug: false };
+
+  it('FP-A7-16: sagt zu einem Kontoauszug, dass die Kanzlei erst das Bankkonto einrichtet', () => {
+    const auszug = { ...LEER, angenommen: ['auszug.csv'], kontoauszug: true };
+    const zusatz = 'Den Kontoauszug übernimmt Ihre Kanzlei, sobald sie das Bankkonto';
+    for (const stand of ['FEHLT', 'MEHRDEUTIG'] as const) {
+      const { status, body } = eingangAntwort(auszug, stand);
+      expect(status).toBe(202);
+      expect(body.error).toContain('„auszug.csv“ ist angekommen.');
+      expect(body.error).toContain(zusatz);
+      expect(eingangAntwort({ ...auszug, kontoauszug: false }, stand).body.error).not.toContain(
+        zusatz,
+      );
+    }
+    for (const stand of ['VORHANDEN', null] as const) {
+      expect(eingangAntwort(auszug, stand).body.error).not.toContain('Bankkonto');
+    }
+  });
+
   it('angenommen: 202, ok:false mit ehrlichem Text, keine erfundenen IDs', () => {
-    const antwort = eingangAntwort({ angenommen: ['a.pdf'], abgewiesen: [], nichtBeauftragt: [] });
+    const antwort = eingangAntwort({ ...LEER, angenommen: ['a.pdf'] });
     expect(antwort.status).toBe(202);
     expect(antwort.body).toEqual({
       ok: false,
@@ -274,26 +303,24 @@ describe('eingangAntwort', () => {
   it('nennt Abgewiesenes und Nicht-Beauftragtes, Status nach dem Schwersten', () => {
     expect(
       eingangAntwort({
+        ...LEER,
         angenommen: ['a.pdf', 'b.pdf'],
         abgewiesen: [{ fileName: 'x.txt', reason: EINGANG_GRUENDE.format }],
-        nichtBeauftragt: [],
       }).body.error,
     ).toMatch(/^2 Dateien sind angekommen\..*Eine Datei ist nicht angekommen\./);
     expect(
       eingangAntwort({
-        angenommen: [],
+        ...LEER,
         abgewiesen: [{ fileName: 'g.pdf', reason: EINGANG_GRUENDE.zuGross }],
-        nichtBeauftragt: [],
       }).status,
     ).toBe(413);
     expect(
       eingangAntwort({
-        angenommen: [],
+        ...LEER,
         abgewiesen: [{ fileName: 'v.pdf', reason: EINGANG_GRUENDE.schadsoftware }],
-        nichtBeauftragt: [],
       }).status,
     ).toBe(422);
-    const offen = eingangAntwort({ angenommen: [], abgewiesen: [], nichtBeauftragt: ['a.pdf'] });
+    const offen = eingangAntwort({ ...LEER, nichtBeauftragt: ['a.pdf'] });
     // Angekommen und gebunden: Der Worker reicht nach, nochmals hochladen wäre doppelt.
     expect(offen.status).toBe(202);
     expect(offen.body.error).toBe(

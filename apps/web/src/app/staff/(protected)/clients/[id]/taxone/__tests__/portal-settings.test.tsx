@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 // Fachkatalog: FIBU-PORTAL-001
+// Fachkatalog: FIBU-NACHWEIS-001
 //
 // Bricht die Verbindung beim Freischalten oder Speichern ab, bleibt die Seite
-// mit ihren Eingaben stehen und nennt den offenen Ausgang.
-import { act, fireEvent, render, screen } from '@testing-library/react';
+// mit ihren Eingaben stehen und nennt den offenen Ausgang. FP-A7-16: Die Kanzlei
+// behebt hier, warum fibu einen Kontoauszug nicht annimmt (IBAN berichtigen,
+// Standardkonto festlegen); FP-A2-20: eine ungültige IBAN steht am Konto und am Feld.
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ACTION_UNCONFIRMED } from '@/lib/call-action';
 import { PortalSettings } from '../_components/portal-settings';
@@ -14,7 +17,41 @@ const actions = {
   assignMoneyAccount: vi.fn(),
 };
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+const GESCHAEFT = {
+  id: 'a',
+  label: 'Geschäftskonto',
+  iban: 'DE00120300000000202051',
+  ibanValid: false,
+  bic: 'BYLADEM1001',
+  bankName: 'Beispielbank',
+  isDefault: false,
+  archived: false,
+  moneyAccountKey: 'bank',
+};
+const SPAR = { ...GESCHAEFT, id: 'b', label: 'Sparkonto', iban: null, ibanValid: true };
+
+function zeige(accounts: (typeof GESCHAEFT | typeof SPAR)[], darfVerwalten = true) {
+  return render(
+    <PortalSettings
+      portalEnabled
+      changedAt={null}
+      accounts={accounts}
+      moneyAccountKeys={['bank']}
+      darfVerwalten={darfVerwalten}
+      actions={actions}
+    />,
+  );
+}
+
+const klicke = (name: string) =>
+  act(async () => {
+    fireEvent.click(screen.getByRole('button', { name }));
+  });
 
 describe('Freischaltung von taxone im Portal', () => {
   it('meldet Abbruch der Verbindung und Ablehnung neben der Schaltfläche', async () => {
@@ -45,5 +82,88 @@ describe('Freischaltung von taxone im Portal', () => {
     actions.setTaxonePortal.mockResolvedValue({ ok: true });
     await klick();
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
+describe('Bankkonten für Kontoauszüge', () => {
+  it('FP-A7-16: mehrere Konten ohne Standardkonto: Hinweis und Festlegung mit allen Angaben', async () => {
+    actions.saveBankAccount.mockResolvedValue({ ok: true });
+    zeige([GESCHAEFT, SPAR]);
+    expect(screen.getByText(/Kein Konto ist das Standardkonto/)).toBeTruthy();
+    await klicke('Geschäftskonto als Standardkonto verwenden');
+    // `bankkontoSpeichern` ersetzt das Konto: BIC und Bankname gehen mit.
+    expect(actions.saveBankAccount).toHaveBeenCalledWith({
+      id: 'a',
+      label: 'Geschäftskonto',
+      iban: GESCHAEFT.iban,
+      bic: 'BYLADEM1001',
+      bankName: 'Beispielbank',
+      isDefault: true,
+    });
+    const status = screen.getByRole('status');
+    expect(status.textContent).toContain('„Geschäftskonto“ ist jetzt das Standardkonto.');
+    expect(within(status).getByRole('link', { name: 'Arbeitsliste' })).toHaveProperty(
+      'pathname',
+      '/staff/fibu',
+    );
+    cleanup();
+    zeige([{ ...GESCHAEFT, isDefault: true }, SPAR]);
+    expect(screen.queryByText(/Kein Konto ist das Standardkonto/)).toBeNull();
+    expect(screen.queryByRole('button', { name: /Geschäftskonto als Standard/ })).toBeNull();
+  });
+
+  it('FP-A7-16, FP-A2-20: IBAN berichtigen; ungültige IBAN am Konto und am Feld', async () => {
+    zeige([{ ...GESCHAEFT, isDefault: true }]);
+    expect(screen.getByText(/Prüfziffer oder Länge dieser IBAN stimmt nicht/)).toBeTruthy();
+    await klicke('Geschäftskonto bearbeiten');
+    const formular = within(screen.getByRole('form', { name: 'Geschäftskonto bearbeiten' }));
+    const iban = formular.getByLabelText('IBAN');
+    expect(iban).toHaveProperty('value', GESCHAEFT.iban);
+    const speichern = async (wert: string) => {
+      fireEvent.change(iban, { target: { value: wert } });
+      await klicke('Bankkonto speichern');
+    };
+    const text = 'Prüfziffer oder Länge der IBAN stimmt nicht. Bitte vergleichen Sie die Eingabe.';
+    actions.saveBankAccount.mockResolvedValue({
+      ok: false,
+      error: text,
+      fieldErrors: { iban: [text] },
+    });
+    await speichern('DE03 1203 0000 0000 2020 51');
+    expect(formular.getAllByText(text)).toHaveLength(1);
+    expect(iban.getAttribute('aria-invalid')).toBe('true');
+    expect(document.getElementById(iban.getAttribute('aria-describedby') ?? '')?.textContent).toBe(
+      text,
+    );
+    expect(iban).toHaveProperty('value', 'DE03 1203 0000 0000 2020 51');
+    actions.saveBankAccount.mockResolvedValue({ ok: true });
+    await speichern(' DE02 1203 0000 0000 2020 51 ');
+    expect(actions.saveBankAccount).toHaveBeenLastCalledWith({
+      id: 'a',
+      label: 'Geschäftskonto',
+      iban: 'DE02 1203 0000 0000 2020 51',
+      bic: 'BYLADEM1001',
+      bankName: 'Beispielbank',
+      isDefault: true,
+    });
+    expect(screen.queryByRole('form', { name: 'Geschäftskonto bearbeiten' })).toBeNull();
+  });
+
+  it('Anlegen: das erste Konto wird Standardkonto; ohne „Verwalten“ gesperrt', async () => {
+    actions.saveBankAccount.mockResolvedValue({ ok: true });
+    zeige([]);
+    fireEvent.change(screen.getByLabelText('Bezeichnung'), { target: { value: 'Hauptkonto' } });
+    await klicke('Bankkonto anlegen');
+    expect(actions.saveBankAccount).toHaveBeenLastCalledWith({
+      label: 'Hauptkonto',
+      iban: null,
+      isDefault: true,
+    });
+    expect(screen.getByLabelText('Bezeichnung')).toHaveProperty('value', '');
+    cleanup();
+    zeige([GESCHAEFT, SPAR], false);
+    for (const knopf of screen.getAllByRole('button')) {
+      expect(knopf).toHaveProperty('disabled', true);
+    }
   });
 });

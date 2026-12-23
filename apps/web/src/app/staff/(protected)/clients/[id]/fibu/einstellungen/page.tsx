@@ -9,7 +9,7 @@
 // (`uebersichtLesen`). Neu: Stand und Bedienung der Shop-Anbindung
 // (`shopStandLesen`; der Quellstand hatte dafür nur Actions) und die
 // Bankkonten des Mandanten zur Ansicht (`bankkontenLesen`; gepflegt in den
-// taxone-Einstellungen des Mandanten). Nicht mehr: die Gesellschafter – der
+// taxone-Einstellungen des Mandanten, eine ungültige IBAN ist gekennzeichnet). Nicht mehr: die Gesellschafter – der
 // Vertrag bietet dafür keinen Lesepfad (Bericht F6). Das Ändern der
 // DATEV-Kopfdaten eines bestehenden Betriebs hatte schon der Quellstand nicht.
 // =============================================================================
@@ -23,9 +23,11 @@ import {
   VORANMELDUNG_TURNUS,
   zeitpunktBerlin,
 } from '@taxtronik/fibu-contract/anzeige';
+import Link from 'next/link';
 import type { ReactNode } from 'react';
 import type { z } from 'zod';
 import { fibuLesen, fibuMandantSeite } from '@/server/fibu/seite';
+import { bankkontenHref } from '@/server/fibu/taxone/pfade';
 import type { FibuSeitenZustand } from '@/server/fibu/zustand';
 import {
   FibuFrame,
@@ -233,12 +235,21 @@ export default async function FibuSettingsPage({ params }: { params: Promise<{ i
                     ? ` · Geldkonto ${text(GELDKONTO, konto.moneyAccountKey)}`
                     : ''}
                 </span>
+                {konto.ibanValid === false ? (
+                  <span className="badge-red mt-1">
+                    IBAN ungültig: Prüfziffer oder Länge stimmt nicht
+                  </span>
+                ) : null}
               </li>
             ))}
           </ul>
         )}
         <p className="text-xs text-muted">
-          Gepflegt werden Bankkonten in den taxone-Einstellungen des Mandanten.
+          Gepflegt werden Bankkonten in den{' '}
+          <Link href={bankkontenHref(id)} className="underline">
+            taxone-Einstellungen des Mandanten
+          </Link>
+          .
         </p>
       </section>
     </>,

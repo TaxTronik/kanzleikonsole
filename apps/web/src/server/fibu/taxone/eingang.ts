@@ -54,6 +54,7 @@ import { runJournaledUpload, uploadFailureCause } from '@/server/documents/journ
 import { createDocumentWithVersion } from '@/server/documents/upload-helpers';
 import { fibuBelegBindenTx, fibuBelegEinreichenLassen } from '@/server/fibu/belege';
 import { log } from '@/server/logger';
+import { auszugskontoZusatz, type Auszugskontostand } from './auszugskonto';
 
 /**
  * Obergrenze einer ganzen Sendung: die Grenze eines Uploads der Konsole
@@ -100,6 +101,8 @@ export interface EingangErgebnis {
   abgewiesen: EingangAbgewiesen[];
   /** Gespeichert und gebunden, aber ohne Auftrag: Der Worker reicht später nach. */
   nichtBeauftragt: string[];
+  /** Unter den gespeicherten Dateien ist ein Kontoauszug (Bankkonto nötig, FP-A7-16). */
+  kontoauszug: boolean;
 }
 
 /** Anzeigename der Datei; ist er für den Vertrag ungültig, ein neutraler Name. */
@@ -130,13 +133,21 @@ function grundAus(fehler: unknown): string {
   return EINGANG_GRUENDE.nichtGespeichert;
 }
 
-/** Was der Kern sicher nicht annimmt (Schritt 1 im Kopf); `null`: weiter. */
-function vorpruefung(bytes: Uint8Array): string | null {
-  if (bytes.byteLength === 0) return EINGANG_GRUENDE.leer;
-  if (bytes.byteLength > MAX_INBOUND_FILE_BYTES) return EINGANG_GRUENDE.zuGross;
+type Vorpruefung = { grund: string } | { grund: null; kontoauszug: boolean };
+
+/** Was der Kern sicher nicht annimmt (Schritt 1 im Kopf); `grund: null`: weiter. */
+function vorpruefung(bytes: Uint8Array): Vorpruefung {
+  if (bytes.byteLength === 0) return { grund: EINGANG_GRUENDE.leer };
+  if (bytes.byteLength > MAX_INBOUND_FILE_BYTES) return { grund: EINGANG_GRUENDE.zuGross };
   const auszug = inspectBankStatement(bytes);
-  if (auszug === null) return sniffInboundFile(bytes) === null ? EINGANG_GRUENDE.format : null;
-  return 'refused' in auszug ? bankRefusalText(auszug.refused) : null;
+  if (auszug !== null) {
+    return 'refused' in auszug
+      ? { grund: bankRefusalText(auszug.refused) }
+      : { grund: null, kontoauszug: true };
+  }
+  return sniffInboundFile(bytes) === null
+    ? { grund: EINGANG_GRUENDE.format }
+    : { grund: null, kontoauszug: false };
 }
 
 /** Mandant während der Ablage nicht mehr im Tenant (Vor- oder Nachprüfung). */
@@ -269,9 +280,9 @@ async function eineDatei(k: EingangKontext, datei: File, e: EingangErgebnis): Pr
   }
   // Nur einmal einlesen; Vorprüfung und Ablage sehen dieselben Bytes (FP-A9-14).
   const inhalt = await datei.arrayBuffer();
-  const grund = vorpruefung(new Uint8Array(inhalt));
-  if (grund) {
-    e.abgewiesen.push({ fileName: dateiname, reason: grund });
+  const geprueft = vorpruefung(new Uint8Array(inhalt));
+  if (geprueft.grund !== null) {
+    e.abgewiesen.push({ fileName: dateiname, reason: geprueft.grund });
     return;
   }
   let abgelegt: Abgelegt;
@@ -292,6 +303,7 @@ async function eineDatei(k: EingangKontext, datei: File, e: EingangErgebnis): Pr
     e.abgewiesen.push({ fileName: dateiname, reason });
     return;
   }
+  e.kontoauszug ||= geprueft.kontoauszug;
   if (await beauftragen(k, dateiname, abgelegt)) e.angenommen.push(dateiname);
   else e.nichtBeauftragt.push(dateiname);
 }
@@ -304,7 +316,12 @@ export async function taxoneEingangAnnehmen(
   k: EingangKontext,
   dateien: readonly File[],
 ): Promise<EingangErgebnis> {
-  const ergebnis: EingangErgebnis = { angenommen: [], abgewiesen: [], nichtBeauftragt: [] };
+  const ergebnis: EingangErgebnis = {
+    angenommen: [],
+    abgewiesen: [],
+    nichtBeauftragt: [],
+    kontoauszug: false,
+  };
   const zuViele = dateien.slice(MAX_INBOUND_FILES);
   if (zuViele.length > 0) {
     const namen = zuViele.map((datei) => eingangDateiname(datei.name));
@@ -348,8 +365,14 @@ function liste(namen: readonly string[]): string {
   return namen.length === 1 ? `„${namen[0]}“` : `${namen.length} Dateien`;
 }
 
-/** Text und Status zu einer Sendung (siehe oben). */
-export function eingangAntwort(e: EingangErgebnis): EingangAntwort {
+/**
+ * Text und Status zu einer Sendung (siehe oben). `auszugskonto`: Stand des Bankkontos,
+ * wenn ein Kontoauszug dabei ist und der Stand zu lesen war.
+ */
+export function eingangAntwort(
+  e: EingangErgebnis,
+  auszugskonto: Auszugskontostand | null = null,
+): EingangAntwort {
   const teile: string[] = [];
   if (e.angenommen.length > 0) {
     teile.push(
@@ -361,6 +384,8 @@ export function eingangAntwort(e: EingangErgebnis): EingangAntwort {
       `${liste(e.nichtBeauftragt)} ${e.nichtBeauftragt.length === 1 ? 'ist' : 'sind'} angekommen. Die Auswertung verzögert sich gerade und startet später von selbst. Bitte laden Sie die Datei nicht noch einmal hoch.`,
     );
   }
+  const zusatz = e.kontoauszug ? auszugskontoZusatz(auszugskonto) : null;
+  if (zusatz) teile.push(zusatz);
   const abgewiesen = inboundSkippedText(e.abgewiesen, 2);
   if (abgewiesen) teile.push(abgewiesen);
   const text = teile.join(' ') || EINGANG_GRUENDE.nichtGespeichert;

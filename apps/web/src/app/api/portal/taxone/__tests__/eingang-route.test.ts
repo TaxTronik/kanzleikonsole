@@ -77,7 +77,7 @@ vi.mock('@/server/fibu/taxone/eingang', async (original) => ({
   },
 }));
 
-import { FibuNichtBerechtigt } from '@taxtronik/fibu-client';
+import { FibuNichtBerechtigt, FibuNichtVerfuegbar } from '@taxtronik/fibu-client';
 import { ENDPUNKTE } from '@taxtronik/fibu-contract';
 import { PROFILE_SWITCHED } from '@/lib/shown-client';
 import { POST } from '../[mandantId]/eingang/route';
@@ -137,6 +137,7 @@ beforeEach(() => {
     angenommen: ['rechnung.pdf'],
     abgewiesen: [],
     nichtBeauftragt: [],
+    kontoauszug: false,
   });
 });
 
@@ -160,6 +161,39 @@ describe('POST /api/portal/taxone/[mandantId]/eingang', () => {
       ok: false,
       error: expect.stringContaining('ist angekommen. Die Auswertung läuft noch'),
     });
+  });
+
+  it('FP-A7-16: Zu einem Kontoauszug liest die Route das Bankkonto und nennt, dass es fehlt', async () => {
+    const auszug = {
+      angenommen: ['a.csv'],
+      abgewiesen: [],
+      nichtBeauftragt: [],
+      kontoauszug: true,
+    };
+    m.annehmen.mockResolvedValue(auszug);
+    m.rufe.mockImplementation(async (endpunkt: unknown) => ({
+      daten:
+        endpunkt === ENDPUNKTE.portalAuszugskontoLesen
+          ? { stand: 'FEHLT', konto: null }
+          : { advisorLabel: 'Ihre Betreuung' },
+      requestId: 'r',
+      status: 200,
+    }));
+    const ohneKonto = await antwort(await senden(hochladen([pdf()])));
+    expect(m.rufe.mock.calls.map((c) => c[0])).toEqual([
+      ENDPUNKTE.portalEinstellungenLesen,
+      ENDPUNKTE.portalAuszugskontoLesen,
+    ]);
+    expect(ohneKonto.status).toBe(202);
+    expect(String(ohneKonto.body.error)).toContain('sobald sie das Bankkonto eingerichtet hat');
+    // Lässt sich der Stand nicht lesen, bleibt die Datei angekommen.
+    m.rufe.mockImplementation(async (endpunkt: unknown) => {
+      if (endpunkt === ENDPUNKTE.portalAuszugskontoLesen) throw new FibuNichtVerfuegbar('STATUS');
+      return { daten: {}, requestId: 'r', status: 200 };
+    });
+    const gestoert = await antwort(await senden(hochladen([pdf()])));
+    expect(gestoert.status).toBe(202);
+    expect(String(gestoert.body.error)).not.toContain('Bankkonto');
   });
 
   it('fremde Herkunft: abgewiesen, bevor Sitzung oder Daten gelesen werden', async () => {

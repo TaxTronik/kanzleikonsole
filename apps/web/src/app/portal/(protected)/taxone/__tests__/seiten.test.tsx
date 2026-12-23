@@ -21,6 +21,7 @@ const h = vi.hoisted(() => ({
   seite: { ok: true } as Record<string, unknown>,
   lesen: vi.fn(),
   belegmeldungen: vi.fn(),
+  auszugskonto: vi.fn(),
   fragen: vi.fn(),
   props: {} as Record<string, Record<string, unknown>>,
   aktion: vi.fn(),
@@ -64,6 +65,7 @@ vi.mock('@/components/fibu/zustand', () => ({
 vi.mock('@/server/fibu/seite', () => ({
   fibuPortalSeite: async () => h.seite,
   fibuTenantLesen: (_seite: unknown, fn: (tx: unknown) => unknown) => fn({}),
+  fibuLesenOptional: h.auszugskonto,
 }));
 vi.mock('@/server/fibu/taxone/belegstand', () => ({ belegmeldungenTx: h.belegmeldungen }));
 vi.mock('@/server/fibu/taxone/sichten', () => ({
@@ -132,6 +134,7 @@ vi.mock('../_aktionen/fragen', (original) => aufgezeichnet(original));
 vi.mock('../_aktionen/stammdaten', (original) => aufgezeichnet(original));
 
 import { notFound } from 'next/navigation';
+import { ENDPUNKTE } from '@taxtronik/fibu-contract';
 import { ShownClientProvider } from '@/components/shown-client';
 
 /** Aktionen eines Moduls, die nur Name und Argumente festhalten. */
@@ -285,6 +288,7 @@ beforeEach(() => {
   h.props = {};
   h.lesen.mockResolvedValue({ ok: false, zustand: { art: 'NICHT_ERREICHBAR', requestId: null } });
   h.belegmeldungen.mockResolvedValue({ meldungen: [], gesamt: 0 });
+  h.auszugskonto.mockResolvedValue({ ok: true, daten: { stand: 'VORHANDEN' }, requestId: null });
 });
 
 describe('alle Seiten', () => {
@@ -755,6 +759,24 @@ describe('Hinweise zu hochgeladenen Dateien', () => {
     expect(html).toContain('Angezeigt sind die neuesten 2.');
     expect(html).toContain('data-ansicht');
   });
+
+  it.each(MIT_UPLOAD)(
+    '%s: Fehlt das Bankkonto, steht das vor dem Hochladen; ein nicht lesbarer Stand stört nicht',
+    async (_n, modul) => {
+      lese({});
+      const stand = (daten: unknown) =>
+        h.auszugskonto.mockResolvedValue({ ok: true, daten, requestId: null });
+      stand({ stand: 'FEHLT', konto: null });
+      expect(await zeige(modul)).toContain('Ihre Kanzlei muss erst das Bankkonto einrichten.');
+      expect(h.auszugskonto).toHaveBeenCalledWith(SEITE, ENDPUNKTE.portalAuszugskontoLesen);
+      stand({ stand: 'MEHRDEUTIG', konto: null });
+      expect(await zeige(modul)).toContain('in welches Bankkonto Ihre Kontoauszüge kommen');
+      h.auszugskonto.mockResolvedValue({ ok: false, zustand: { art: 'NICHT_ERREICHBAR' } });
+      const html = await zeige(modul);
+      expect(html).not.toContain('Bankkonto');
+      expect(html).toContain('data-ansicht');
+    },
+  );
 
   it.each(MIT_UPLOAD)(
     '%s: ohne Meldungen kein Hinweis, bei Störung nur deren Text',

@@ -2,8 +2,9 @@
 // Übersicht und Stand der Einrichtung aus fibu (`portalUebersichtLesen`,
 // `portalEinrichtungsstandLesen`). Die Gesamtprüfung (`portalPruefungLesen`) rechnet
 // den ganzen Bestand nach und kommt deshalb nach der Seite (TX1-LST-001); scheitert
-// sie, sagt das nur ihre Karte. Darüber steht, welche hochgeladenen Dateien fibu nicht
-// übernommen hat (FP-A7-16, _components/eingangshinweise.tsx).
+// sie, sagt das nur ihre Karte. Darüber steht, ob das Bankkonto für Kontoauszüge fehlt
+// und welche hochgeladenen Dateien fibu nicht übernommen hat (FP-A7-16,
+// _components/eingangshinweise.tsx).
 import { Suspense } from 'react';
 import { hourInGermany } from '@taxone/core/client';
 import { HealthCard, HomeView } from '@taxone/ui';

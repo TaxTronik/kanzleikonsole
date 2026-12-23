@@ -70,7 +70,10 @@ implementation:
     Kontoauszug das Bankkonto oder nennt er eine andere IBAN, zeigt die
     Arbeitsliste das als eigenen Grund mit dem Weg zu den Bankkonten; nach der
     Einrichtung nimmt fibu dieselbe Version auf Anforderung an. Die Mandantin
-    sieht im Portal, welche ihrer Dateien noch nicht übernommen sind.
+    sieht im Portal schon vor dem Hochladen, dass das Bankkonto fehlt, und
+    danach, welche ihrer Dateien noch nicht übernommen sind. Die Kanzlei ändert
+    Bezeichnung, IBAN und Standardkonto in der Mandantenakte; eine ungültige
+    IBAN ist dort gekennzeichnet.
     Stand 23. Dezember 2026 (FP-A7-17, ungeprüfter Entwurf) – Weist fibu einen
     angenommenen Kontoauszug ab, weil es an der Datei liegt, oder gibt es einen
     Hinweis, hält die Bindung das fest; Mandantin und Kanzlei sehen es, bis die
@@ -143,6 +146,10 @@ code_refs:
   - apps/web/src/server/fibu/taxone/eingang.ts
   - apps/web/src/server/fibu/taxone/belegstand.ts
   - apps/web/src/server/fibu/taxone/auszugsergebnis.ts
+  - apps/web/src/server/fibu/taxone/auszugskonto.ts
+  - 'apps/web/src/app/api/portal/taxone/[mandantId]/eingang/route.ts'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/taxone/_components/bankkonten.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/einstellungen/page.tsx'
   - 'apps/web/src/app/portal/(protected)/taxone/_components/eingangshinweise.tsx'
   - apps/web/src/server/fibu/taxone/dateien.ts
   - apps/web/src/app/staff/pruefer/_lib/datei.ts
@@ -165,6 +172,8 @@ test_refs:
   - 'apps/web/src/app/staff/(protected)/fibu/__tests__/actions.test.ts'
   - 'apps/web/src/app/staff/(protected)/fibu/__tests__/arbeitsliste.test.tsx'
   - 'apps/web/src/app/portal/(protected)/taxone/__tests__/seiten.test.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/taxone/__tests__/portal-settings.test.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/seiten-einstellungen.test.tsx'
   - apps/worker/src/jobs/__tests__/fibu-belege-db.test.ts
   - apps/worker/src/jobs/__tests__/fibu-belege-einreichen.test.ts
   - apps/worker/src/jobs/__tests__/fibu-belege-nachreichen.test.ts
@@ -373,6 +382,14 @@ Einrichtung an.
   dieselbe Auswahl wie die Arbeitsliste). Feste Texte sagen, dass die Kanzlei das Bankkonto
   einrichten muss, den Grund prüft oder die Auswertung von selbst folgt. Dateien der Kanzlei und
   Dokumente ohne Freigabe im Portal erscheinen nicht.
+- **Vor dem Hochladen.** Fehlt das Bankkonto oder ist es nicht eindeutig (`portalAuszugskontoLesen`),
+  steht das auf „Start“ und „Belege“ und in der Antwort auf einen hochgeladenen Kontoauszug. Die
+  Konsole nimmt die Datei trotzdem an. Lässt sich der Stand nicht lesen, entfällt nur der Hinweis.
+- **Bankkonten der Kanzlei.** In der Mandantenakte (taxone) ändert das Recht „Verwalten“ Bezeichnung
+  und IBAN und legt das Standardkonto fest; dabei gehen auch BIC und Bankname unverändert mit, weil
+  fibu das ganze Konto ersetzt. Fehlt bei mehreren Konten das Standardkonto oder ist eine IBAN aus dem
+  Bestand ungültig (`ibanValid: false`), steht das dort; auch die Einstellungen der Buchhaltung
+  kennzeichnen sie. Prüfziffer und Länge prüft nur fibu, der Fehler steht am Feld.
 - **Abweisung und Hinweis (FP-A7-17).** Mit 200 kann fibu einen Kontoauszug abweisen, weil es an der
   Datei liegt (zu groß, zu viele Buchungen, unlesbar, unbekannter Aufbau, mehrere Konten), oder einen
   Hinweis geben, etwa zu einem Konto ohne lesbare IBAN. Der Worker hält Zweck, Code und Hinweis an der
@@ -509,7 +526,9 @@ Auswege und die Bindung beim Upload als Mandantenkontakt; `actions.test.ts` Zugr
 Seit dem 23. Dezember 2026 (FP-A7-16): `fibu-belege-db.test.ts` prüft beide Gründe zum Bankkonto bis
 zur Annahme derselben Version, `uebergabe-db.test.ts` ihre Texte für die Kanzlei und, als
 Mandantenkontakt, die Auswahl für die Mandantin, `arbeitsliste.test.tsx` den Weg zu den Bankkonten
-und `seiten.test.tsx` die Hinweise auf beiden Portalseiten. Zu FP-A7-17 prüfen dieselben Tests
+und `seiten.test.tsx` die Hinweise auf beiden Portalseiten, auch zum fehlenden Bankkonto;
+`eingang.test.ts` und `eingang-route.test.ts` dasselbe in der Antwort auf das Hochladen,
+`portal-settings.test.tsx` und `seiten-einstellungen.test.tsx` die Bankkonten. Zu FP-A7-17 prüfen dieselben Tests
 Abweisung und Hinweis von der Antwort des Dienstes bis zu beiden Anzeigen und dem Vermerk
 „erledigt“, `fibu-document-reference.test.ts` die Regeln der Datenbank dazu und `eingang.test.ts` die
 Abweisung mit Grund vor der Ablage.
