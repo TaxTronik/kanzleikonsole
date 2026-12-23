@@ -20,6 +20,9 @@ trap 'rm -rf "$TMP_DIR"' EXIT
 
 # shellcheck source=../ops-lib.sh
 source "$REPO_ROOT/scripts/ops-lib.sh"
+# Das Aufraeumen nach einem Abbruch laeuft in einer frischen bash: Die Attrappen
+# der Tests stehen nur im Speicher.
+notfall_funktionen() { declare -f; }
 
 TESTS_RUN=0
 TESTS_FAILED=0
@@ -1390,7 +1393,8 @@ test_only_the_migration_step_gets_its_connection() {
     }
     load_env; eval "$1"'
   for fall in 'compose restart fibu-db' 'compose --profile fibu restart' 'compose --profile fibu up -d' 'COMPOSE_PROFILES="*" compose up -d' \
-    'compose restart fibu-migrate' 'compose --profile fibu up -d --no-deps fibu-migrate'; do
+    'compose restart fibu-migrate' 'compose --profile fibu up -d --no-deps fibu-migrate' 'compose --profile fibu-migrate up -dt 5' \
+    'compose run --rm fibu-migrate' 'compose run -t fibu-migrate' 'compose --profile fibu run --rm -it --user 0 fibu-migrate sh'; do
     # Wie nach einem Migrationsschritt, der die Dateien gefuellt zurueckliess.
     fibu_run "$env_file" 'load_env; fibu_geheimnisse_laden; _TAXTRONIK_INTERNAL_FIBU_MIGRATE=1 fibu_laufzeit_bereitstellen managed' >"$out" 2>&1
     rm -rf -- "$gesehen"; mkdir -- "$gesehen"
