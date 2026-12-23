@@ -178,6 +178,7 @@ code_refs:
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/_components/listen-seiten.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/belege/titelsuche.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/buchungen/[batchId]/_workbench/reference-field.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/pruefung/page.tsx'
 test_refs:
   - apps/web/src/server/fibu/__tests__/zustand.test.ts
   - apps/web/src/server/fibu/__tests__/seite.test.ts
