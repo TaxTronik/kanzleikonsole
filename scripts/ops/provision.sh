@@ -331,9 +331,7 @@ confirm_initial_setup_plan() {
 
 apply_initial_setup_plan() {
   [[ ! -e "$ENVFILE" ]] || die "Initialplan darf eine vorhandene .env nicht ueberschreiben."
-  [[ -f "$ROOT/.env.example" ]] || die ".env.example fehlt."
-  cp "$ROOT/.env.example" "$ENVFILE"
-  chmod 0600 "$ENVFILE" || die "Dateirechte fuer $ENVFILE konnten nicht auf 0600 gesetzt werden."
+  env_aus_vorlage
   _TAXTRONIK_ENV_CREATED_THIS_RUN=1
 
   set_env DEPLOYMENT_METHOD "$_SETUP_METHOD"

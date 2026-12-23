@@ -5820,10 +5820,53 @@ test_set_env_never_loses_values_to_a_write_error() {
   # Ein unveraenderter Wert braucht keinen Platz; danach geht es normal weiter.
   ( ENVFILE="$env_file"; mit_dateigrenze 0 set_env LETZTE ja ) || test_fail "an unchanged value needs disk space"
   cmp -s "$env_file" "$env_file.before" || test_fail "an unchanged value changed .env"
+  # Lesbare .env eines anderen Eigentuemers: chmod darauf scheitert, Ersetzen geht.
+  chmod 0644 "$env_file"
+  # shellcheck disable=SC2317 # Attrappe, ruft datei_ersetzen auf
+  ( ENVFILE="$env_file"; chmod() { [[ "${!#}" != "$env_file" ]] && command chmod "$@"; }; set_env LETZTE ja ) >"$out" 2>&1 || \
+    { cat "$out" >&2; test_fail "an unchanged value fails when .env belongs to another user"; }
+  cmp -s "$env_file" "$env_file.before" || test_fail "replacing the .env of another user changed it"
+  [[ "$(file_mode "$env_file")" == 600 ]] || test_fail "the .env of another user stays readable"
   ( ENVFILE="$env_file"; set_env LETZTE "$wert" )
   assert_key_equals "$env_file" LETZTE "$wert"
   [[ "$(grep -c '' "$env_file")" == "$(grep -c '' "$env_file.before")" ]] || test_fail "set_env lost lines"
   pass "a write error leaves .env unchanged and fails"
+}
+
+# Eine als ANSI (Latin-1) gespeicherte .env: Endet eine Zeile auf einen Umlaut,
+# verschluckte read in einer UTF-8-Locale den Umbruch. set_env verwarf so die
+# letzte Zeile und haengte den Schluessel nach einer solchen Zeile doppelt an.
+test_set_env_keeps_lines_ending_in_a_latin1_umlaut() {
+  local env_file="$TMP_DIR/latin1.env" loc
+  for loc in C C.UTF-8; do
+    printf 'ERSTE=1\nABSENDER=B\374\nNACH=alt\nLETZTE=Stra\337e S\374\n' >"$env_file"
+    ( export LC_ALL="$loc"; ENVFILE="$env_file"; set_env NACH neu; set_env ERSTE 2 )
+    cmp -s "$env_file" <(printf 'ERSTE=2\nABSENDER=B\374\nNACH=neu\nLETZTE=Stra\337e S\374\n') || \
+      { od -c "$env_file" >&2; test_fail "$loc: set_env loses or repeats lines of a Latin-1 .env"; }
+  done
+  pass "set_env keeps every line of a Latin-1 .env"
+}
+
+# Eine halb kopierte Vorlage gaelte beim naechsten Aufruf als vorhandene .env:
+# Der Initialplan verweigerte sie dann, deploy arbeitete ohne die fehlenden Werte.
+test_new_env_is_complete_or_absent() {
+  local root="$TMP_DIR/neue-env" out="$TMP_DIR/neue-env.out" weg rc
+  mkdir -p "$root"
+  for weg in prepare_env_interactive apply_initial_setup_plan; do
+    cp "$REPO_ROOT/.env.example" "$root/.env.example"
+    rm -f "$root/.env"
+    rc=0
+    ( ROOT="$root"; ENVFILE="$root/.env"; trap '' XFSZ; ulimit -f 4; set -e; "$weg" ) 2>&1 </dev/null | cat >"$out" || rc=$?
+    [[ ! -e "$root/.env" ]] || test_fail "$weg leaves an incomplete .env behind ($(wc -c <"$root/.env") bytes)"
+    (( rc != 0 )) || test_fail "$weg goes on without .env"
+    assert_contains "$out" "$root/.env konnte nicht aus .env.example angelegt werden"
+    ! compgen -G "$root/.env.tmp.*" >/dev/null || test_fail "$weg leaves a partial copy behind"
+  done
+  # Gegenprobe: Mit Platz entsteht die ganze Vorlage, nur fuer den Betreiber lesbar.
+  ( ROOT="$root"; ENVFILE="$root/.env"; env_aus_vorlage )
+  cmp -s "$root/.env" "$root/.env.example" || test_fail "the new .env differs from .env.example"
+  [[ "$(file_mode "$root/.env")" == 600 ]] || test_fail "the new .env is not 0600"
+  pass "a new .env is complete or absent"
 }
 
 # Dieselbe Ursache in den Zustands- und Markerdateien: Ein leerer Stand verliert
@@ -6061,6 +6104,8 @@ run_test test_min_previous_without_state_fails_for_existing_installation
 run_test test_secret_files_are_mode_0600
 run_test test_set_env_keeps_values_out_of_process_arguments
 run_test test_set_env_never_loses_values_to_a_write_error
+run_test test_set_env_keeps_lines_ending_in_a_latin1_umlaut
+run_test test_new_env_is_complete_or_absent
 run_test test_state_files_survive_write_errors
 run_test test_ensure_secret_reports_known_dev_defaults
 

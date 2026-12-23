@@ -88,9 +88,9 @@ rand_b64() {
 # voller Platte.
 datei_ersetzen() {
   local ziel="$1" inhalt="$2" modus="${3:-0600}" tmp
-  if [[ ! -L "$ziel" ]] && _datei_hat_inhalt "$ziel" "$inhalt"; then
-    chmod "$modus" -- "$ziel"
-    return
+  # Scheitert chmod (Datei eines anderen Eigentuemers), wird sie doch ersetzt.
+  if [[ ! -L "$ziel" ]] && _datei_hat_inhalt "$ziel" "$inhalt" && chmod "$modus" -- "$ziel" 2>/dev/null; then
+    return 0
   fi
   tmp="$(mktemp "$ziel.tmp.XXXXXX")" || return 1
   if printf '%s' "$inhalt" >"$tmp" && datei_wegschreiben "$tmp" && _datei_hat_inhalt "$tmp" "$inhalt" && \
@@ -105,6 +105,16 @@ datei_ersetzen() {
 datei_wegschreiben() { dd if=/dev/null of="$1" conv=notrunc,fsync status=none; }
 
 _datei_hat_inhalt() { cmp -s -- "$1" <(printf '%s' "$2" 2>/dev/null); }
+
+# Eine halb kopierte .env gaelte beim naechsten Aufruf als vorhanden.
+env_aus_vorlage() {
+  local vorlage
+  [[ -f "$ROOT/.env.example" ]] || die ".env.example fehlt."
+  # Der Punkt bewahrt abschliessende Zeilenumbrueche vor der Befehlsersetzung.
+  if ! vorlage="$(cat -- "$ROOT/.env.example" && printf '.')" || ! datei_ersetzen "$ENVFILE" "${vorlage%.}"; then
+    die "$ENVFILE konnte nicht aus .env.example angelegt werden."
+  fi
+}
 
 # Schreibt KEY=value woertlich: ersetzt jede Zeile KEY=..., haengt sonst an
 # (Paritaet mit scripts/env-tool.mjs, Test in scripts/tests/env-tool.test.mjs).
@@ -126,7 +136,9 @@ set_env() {
   content="${content%.}"
   if [[ -n "$content" ]]; then
     # Bash legt den Text dafuer notfalls in TMPDIR ab; auch das kann scheitern.
-    while IFS= read -r line; do
+    # LC_ALL=C: Endet eine Latin-1-Zeile auf einen Umlaut, verschluckt read in
+    # einer UTF-8-Locale sonst den Umbruch.
+    while IFS= LC_ALL=C read -r line; do
       if [[ "$line" == "${key}="* ]]; then
         line="${key}=${value}"
         found=1
@@ -326,8 +338,7 @@ prepare_env_interactive() {
   local _TAXTRONIK_INTERNAL_DOCTOR_CONFIG_ONLY=1
   if [[ ! -f "$ENVFILE" ]]; then
     info ".env fehlt — aus Vorlage anlegen"
-    [[ -f "$ROOT/.env.example" ]] || die ".env.example fehlt."
-    cp "$ROOT/.env.example" "$ENVFILE"
+    env_aus_vorlage
     env_created=1
   fi
   chmod 0600 "$ENVFILE" || die "Dateirechte fuer $ENVFILE konnten nicht auf 0600 gesetzt werden."
