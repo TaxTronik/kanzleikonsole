@@ -253,7 +253,6 @@ test_refs:
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/anlagen-afa.test.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/anlagen-berichtigung.test.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/werkbank-zuordnung.test.tsx'
-  - 'apps/e2e/tests/25-fibu.spec.ts'
 feature_refs:
   - docs/adr/0016-fibu-als-eigener-dienst.md
 related_rules:
