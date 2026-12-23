@@ -161,8 +161,12 @@ export function EntriesTable({
                   <span className="text-xs text-muted">{line.accountName}</span>
                   {line.taxCode ? <TaxCode code={line.taxCode} taxRules={taxRules} /> : null}
                 </td>
-                <td className="px-3 py-1 text-right tabular-nums">{zeilenbetrag(line.debit)}</td>
-                <td className="px-3 py-1 text-right tabular-nums">{zeilenbetrag(line.credit)}</td>
+                <td className="whitespace-nowrap px-3 py-1 text-right tabular-nums">
+                  {zeilenbetrag(line.debit)}
+                </td>
+                <td className="whitespace-nowrap px-3 py-1 text-right tabular-nums">
+                  {zeilenbetrag(line.credit)}
+                </td>
                 <td className="px-3 py-1">
                   {index === 0 ? (
                     <EntryButtons entry={entry} posted={posted} actions={actions} />

@@ -310,6 +310,8 @@ describe('Belege', () => {
       where: {
         clientId: MANDANT,
         releasedAt: null,
+        // Auch Ausgangsrechnungen, die fibu ausgestellt und die Konsole abgeholt hat.
+        OR: [{ fibuSubject: 'BELEG' }, { fibuSubject: 'ABHOLUNG', fibuBezugArt: 'BELEG' }],
         document: { deletedAt: null, title: { contains: 'Tank', mode: 'insensitive' } },
       },
       skip: 0,

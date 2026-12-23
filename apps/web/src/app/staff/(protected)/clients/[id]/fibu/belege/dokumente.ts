@@ -10,7 +10,9 @@ import 'server-only';
 // Download-Link deshalb nur für Dokumente, die die Konsole selbst an fibu
 // gebunden hat: eine Zeile in `fibu_document_reference` desselben Tenants und
 // Mandanten mit genau dieser Dokument- und Versions-ID, das Dokument nicht
-// gelöscht. Eine Referenz ohne solche Bindung zeigt die Seite als „nicht in
+// gelöscht. Dateien, die fibu selbst ausstellt (Ausgangsrechnungen), liegen nach
+// der Abholung unter einer Dokument-ID der Konsole; fibu nennt für sie eine eigene
+// Dokument-ID und als Version die Abhol-ID (`fibuAbholungId`). Eine Referenz ohne solche Bindung zeigt die Seite als „nicht in
 // der Ablage“ – auch wenn die ID zu einem anderen Dokument des Mandanten
 // gehört. Ausgeliefert wird über die bestehende Route
 // `/api/staff/documents/<id>/download` (Mandantenzugriff, Audit).
@@ -53,27 +55,37 @@ export async function dokumenteZuReferenzenTx(
       .filter((r) => UUID.test(r.dokumentId) && UUID.test(r.versionId))
       .map(referenzSchluessel),
   );
-  const dokumentIds = [...new Set([...gesucht].map((s) => s.split(':')[0]!))].slice(
-    0,
-    MAX_REFERENZEN,
-  );
-  if (dokumentIds.length === 0) return new Map();
+  if (gesucht.size === 0) return new Map();
+  const teile = [...gesucht].slice(0, MAX_REFERENZEN).map((s) => s.split(':') as [string, string]);
+  const nachAbholung = new Map(teile.map(([dokumentId, versionId]) => [versionId, dokumentId]));
   const bindungen = await tx.fibuDocumentReference.findMany({
-    where: { tenantId: bezug.tenantId, clientId: bezug.mandantId, documentId: { in: dokumentIds } },
+    where: {
+      tenantId: bezug.tenantId,
+      clientId: bezug.mandantId,
+      OR: [
+        { documentId: { in: [...new Set(teile.map(([dokumentId]) => dokumentId))] } },
+        { fibuAbholungId: { in: [...nachAbholung.keys()] } },
+      ],
+    },
     select: {
       documentId: true,
       documentVersionId: true,
+      fibuAbholungId: true,
       document: { select: { id: true, title: true, deletedAt: true } },
     },
   });
   const ergebnis = new Map<string, KonsoleDokument>();
   for (const bindung of bindungen) {
-    const schluessel = referenzSchluessel({
-      dokumentId: bindung.documentId,
-      versionId: bindung.documentVersionId,
-    });
-    if (!gesucht.has(schluessel) || bindung.document.deletedAt !== null) continue;
-    ergebnis.set(schluessel, { id: bindung.document.id, titel: bindung.document.title });
+    if (bindung.document.deletedAt !== null) continue;
+    const abholung = bindung.fibuAbholungId?.toLowerCase();
+    const kandidaten = [
+      { dokumentId: bindung.documentId, versionId: bindung.documentVersionId },
+      ...(abholung ? [{ dokumentId: nachAbholung.get(abholung) ?? '', versionId: abholung }] : []),
+    ];
+    for (const schluessel of kandidaten.map(referenzSchluessel)) {
+      if (!gesucht.has(schluessel)) continue;
+      ergebnis.set(schluessel, { id: bindung.document.id, titel: bindung.document.title });
+    }
   }
   return ergebnis;
 }
@@ -87,6 +99,11 @@ export interface Titelsuche {
   readonly von?: string | undefined;
   readonly bis?: string | undefined;
   readonly seite: number;
+  /**
+   * Auch abgeholte Ausgangsrechnungen. Zum Zuordnen taugen sie so nicht: Die
+   * Konsole kennt die Dokument-ID nicht, unter der fibu sie führt.
+   */
+  readonly mitAusgangsrechnungen?: boolean;
 }
 
 export interface Titeltreffer {
@@ -108,11 +125,16 @@ export async function belegeNachTitelTx(
 ): Promise<Titeltreffer> {
   const von = filter.von === undefined ? null : berlinDayStartUtc(filter.von);
   const bis = filter.bis === undefined ? null : berlinDayEndUtc(filter.bis);
+  const eingereicht = {
+    fibuSubject: 'BELEG',
+    fibuBelegZweck: { in: ['FIBU_BELEG', 'TAXONE_EINGANG'] },
+  };
   const where = {
     tenantId: bezug.tenantId,
     clientId: bezug.mandantId,
-    fibuSubject: 'BELEG',
-    fibuBelegZweck: { in: ['FIBU_BELEG', 'TAXONE_EINGANG'] },
+    ...(filter.mitAusgangsrechnungen
+      ? { OR: [eingereicht, { fibuSubject: 'ABHOLUNG', fibuBezugArt: 'BELEG' }] }
+      : eingereicht),
     fibuAngenommenAm: { not: null, ...(von ? { gte: von } : {}), ...(bis ? { lte: bis } : {}) },
     releasedAt: null,
     document: {

@@ -549,7 +549,9 @@ neue Version und die 409 der Versions-Route (auch als Rückfall auf den Datenban
 `eingang.test.ts` und `eingang-route.test.ts` prüfen den taxone-Eingang (Grenzen vor dem Scan,
 Ablage vor dem Auftrag, 202), `dateien-routen.test.ts`, `datei.test.ts` (Prüferansicht),
 `buchungen-belegtitel.test.ts` und `seiten-dokumente-freigaben.test.tsx` Downloads und Titel nur
-über die Bindung. `fibu-abholung-db.test.ts` prüft zusätzlich die Vorprüfung von Nachrichten
+über die Bindung. Ausgangsrechnungen stellt fibu selbst aus und nennt für sie eine eigene
+Dokument-ID; die Konsole findet Titel und Datei über die Abhol-ID, die fibu als Version nennt
+(Nachtrag A5, 23. Dezember 2026). `fibu-abholung-db.test.ts` prüft zusätzlich die Vorprüfung von Nachrichten
 (Thread eines anderen Mandanten), `rueckfragen-db.test.ts` Fragen der Mandantin und Antworten der
 Kanzlei gegen die Datenbank. `27-fibu-taxone.spec.ts` lädt im Browser einen Beleg hoch
 (Annahme 202) und einen Kontoauszug, bevor das passende Bankkonto steht: Portal und Arbeitsliste

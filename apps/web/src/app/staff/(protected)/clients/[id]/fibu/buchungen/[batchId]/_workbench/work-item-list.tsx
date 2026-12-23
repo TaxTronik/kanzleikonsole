@@ -54,7 +54,7 @@ function Row({
       >
         <span className="flex items-baseline justify-between gap-2">
           <span className="truncate font-medium text-primary">{item.source.text}</span>
-          <span className="tabular-nums text-primary">
+          <span className="shrink-0 whitespace-nowrap tabular-nums text-primary">
             {betrag(item.source.bookingAmount ?? item.source.amount)}
           </span>
         </span>

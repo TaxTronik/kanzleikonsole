@@ -83,11 +83,15 @@ describe('dokumenteZuReferenzenTx (belege/dokumente.ts)', () => {
       where: {
         tenantId: TENANT,
         clientId: MANDANT,
-        documentId: { in: [DOK, DOK_ALT, DOK_GELOESCHT, DOK_OHNE] },
+        OR: [
+          { documentId: { in: [DOK, DOK_ALT, DOK_GELOESCHT, DOK_OHNE] } },
+          { fibuAbholungId: { in: [V1] } },
+        ],
       },
       select: {
         documentId: true,
         documentVersionId: true,
+        fibuAbholungId: true,
         document: { select: { id: true, title: true, deletedAt: true } },
       },
     });
@@ -96,6 +100,28 @@ describe('dokumenteZuReferenzenTx (belege/dokumente.ts)', () => {
     expect(dokument).toEqual({ id: DOK, titel: 'EXTF_Buchungsstapel_2027.zip' });
     expect(dokumentDownloadHref(dokument)).toBe(`/api/staff/documents/${DOK}/download`);
     expect(dokumentHref(dokument)).toBe(`/staff/documents/${DOK}`);
+  });
+
+  it('findet Ausgangsrechnungen, die fibu ausstellt, über ihre Abhol-ID', async () => {
+    // fibu nennt eine eigene Dokument-ID und als Version die Abhol-ID.
+    const referenz = { dokumentId: DOK_OHNE, versionId: V2 };
+    const zeile = (abholung: string, title: string) => ({
+      documentId: DOK,
+      documentVersionId: V1,
+      fibuAbholungId: abholung,
+      document: { id: DOK, title, deletedAt: null },
+    });
+    const findMany = vi
+      .fn()
+      .mockResolvedValue([zeile(V2, 'RE-2026-0001.pdf'), zeile(DOK_ALT, 'fremd.pdf')]);
+    const ablage = await dokumenteZuReferenzenTx(
+      { fibuDocumentReference: { findMany } } as never,
+      { tenantId: TENANT, mandantId: MANDANT },
+      [referenz],
+    );
+    expect([...ablage]).toEqual([
+      [referenzSchluessel(referenz), { id: DOK, titel: 'RE-2026-0001.pdf' }],
+    ]);
   });
 
   it('fragt ohne gültige Referenz nicht nach', async () => {

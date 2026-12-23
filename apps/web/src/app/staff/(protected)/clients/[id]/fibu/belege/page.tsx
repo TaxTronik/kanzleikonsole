@@ -76,7 +76,7 @@ async function belegeLaden(
     const { daten } = await vorhandeneSeiteLesen(wunsch, async (nr) => ({
       ok: true as const,
       daten: await fibuTenantLesen(seite, (tx) =>
-        belegeNachTitelTx(tx, bezug, { suche, von, bis, seite: nr }),
+        belegeNachTitelTx(tx, bezug, { suche, von, bis, seite: nr, mitAusgangsrechnungen: true }),
       ),
     }));
     return { ok: true, umfang: daten, treffer: daten.treffer };
