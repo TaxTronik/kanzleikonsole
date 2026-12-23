@@ -240,7 +240,9 @@ describe('FP-V4-N02: Prüfungsbestand für das Dossier', () => {
     waehle('Export', 'AUDIT_DOSSIER');
     expect(auswahl('Prüfungsbestand')).toEqual([
       'Vollprüfungen im Zeitraum',
-      expect.stringContaining('Bestand, abgelegt am 01.01.2027'),
+      // Eine Abholung legt oft mehrere in derselben Minute ab; der Anfang der Kennung steht
+      // auch im Dateinamen in der Ablage (`bp-snapshot-….json`).
+      expect.stringContaining(`Bestand ${BESTAND.slice(0, 8)}, abgelegt am 01.01.2027`),
     ]);
     expect(h.findMany.mock.calls[0]?.[0]).toMatchObject({
       where: {

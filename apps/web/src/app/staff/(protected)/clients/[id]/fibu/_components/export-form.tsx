@@ -119,7 +119,7 @@ function BestandFeld({
         <option value="">Vollprüfungen im Zeitraum</option>
         {bestaende.map((bestand) => (
           <option key={bestand.id} value={bestand.id}>
-            Bestand, abgelegt am {zeitpunktBerlin(bestand.abgelegtAm)}
+            Bestand {bestand.id.slice(0, 8)}, abgelegt am {zeitpunktBerlin(bestand.abgelegtAm)}
           </option>
         ))}
       </select>
@@ -246,7 +246,8 @@ export function ExportRequestForm({
         {dossier ? (
           <p id={`${id}-bestand-hinweis`} className="text-xs text-secondary">
             Ohne Auswahl enthält das Dossier die Bestände der Vollprüfungen im Zeitraum. Ein
-            gewählter Bestand muss ganz im Zeitraum liegen.
+            gewählter Bestand muss ganz im Zeitraum liegen. Seine Kennung steht in der Ablage des
+            Mandanten im Dateinamen (bp-snapshot-…).
           </p>
         ) : null}
         <ActionFeedback feedback={feedback} />
