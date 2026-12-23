@@ -489,7 +489,8 @@ Technische Absicherung im Betrieb, keine neue fachliche Aussage. Befunde:
 - **Schreibfehler.** Passt eine Datei nicht oder nur teilweise auf die Platte, endet der Befehl mit
   Fehler; `.env`, Ablage, Siegel-Schlüsselring und Rotationszustand bleiben unverändert (23. Dezember
   2026). Zuvor leerte etwa `fibu disable` auf voller Platte die `.env` mit allen Geheimnissen der
-  Konsole und meldete Erfolg.
+  Konsole und meldete Erfolg. Lassen sich die Laufzeitdateien nicht schreiben, startet die CLI nichts;
+  Dienste ansehen und von Hand stoppen (`ps`, `logs`, `stop`) geht weiter.
 - **Ohne Ring des Sicherungszeitpunkts** verlangt der Restore die Bestätigung
   `--confirm-siegel-unpruefbar`; die betroffenen Siegel bleiben unprüfbar und gemeldet.
 - **Nachweise.** `fibu-restore-postgres.test.sh` (echtes PostgreSQL 18, harter Abbruch und Signale

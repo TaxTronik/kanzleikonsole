@@ -2584,6 +2584,41 @@ test_second_terminal_does_not_disturb_the_runtime_files() {
   pass "FP-G2-N02: a second terminal (logs, ps) neither breaks a running restore or deploy nor is blocked by an open logs -f"
 }
 
+# FIBU-DIENST-001, Nachpruefung FP-L1-N02: Auf voller Platte scheiterte jeder
+# Compose-Aufruf an den Laufzeitdateien, auch `ps`, `logs` und `stop`. Echter
+# Schreibfehler des Kernels wie in test_write_errors_never_replace_fibu_files.
+test_full_disk_still_shows_and_stops_services() {
+  local env_file="$TMP_DIR/voll-ps.env" out="$TMP_DIR/voll-ps.out" lz="$TMP_DIR/voll-ps.geheim.betrieb/fibu-laufzeit" fall rc vorher
+  export SECRETS_DIR="$TMP_DIR/voll-ps.geheim"
+  managed_env "$env_file"
+  vorher="$(cd "$lz" && sha256sum -- *)"
+  voll() {
+    rc=0
+    { fibu_run "$env_file" "$(sed -n '/^compose_passthrough() {$/,/^}$/p' "$REPO_ROOT/taxtronik")"'
+        S3_GENERATED="$TMP_DIR/voll-ps.s3"
+        assert_writer_start_authorized() { :; }; reconcile_n8n_encryption_key_from_volume() { :; }
+        docker() { printf "docker %s\n" "$*"; }
+        trap "" XFSZ; ulimit -f 0; '"$1" 2>&1 || exit; } | cat >"$out" || rc=$?
+  }
+  for fall in 'ps' 'logs --tail 1 fibu-api' 'top' 'stop' '--profile fibu stop fibu-worker fibu-api' 'kill fibu-api'; do
+    voll "compose_passthrough $fall"
+    [[ "$rc" == 0 ]] || { cat "$out" >&2; test_fail "full disk: $fall fails"; }
+    grep -E '^docker compose ' "$out" | grep -Fq -- " $fall" || { cat "$out" >&2; test_fail "full disk: $fall does not reach docker"; }
+    assert_contains "$out" "dieser Aufruf startet nichts und laeuft trotzdem"
+  done
+  # Alles, was startet, und ein Stopp vor einem Neustart (backup-full).
+  for fall in 'compose_passthrough up -d' 'compose_passthrough restart fibu-api' 'compose_passthrough start' \
+    'compose_passthrough --profile fibu run --rm fibu-migrate' 'compose stop app worker n8n' 'load_env; fibu_geheimnisse_laden; fibu_laufzeit_bereitstellen managed'; do
+    voll "$fall"
+    [[ "$rc" != 0 ]] || { cat "$out" >&2; test_fail "full disk: $fall goes on without runtime files"; }
+    ! grep -Eq '^docker compose ' "$out" || { cat "$out" >&2; test_fail "full disk: $fall reaches docker"; }
+    assert_contains "$out" "Compose wird nicht aufgerufen"
+  done
+  [[ "$(cd "$lz" && sha256sum -- *)" == "$vorher" ]] || test_fail "a write error changed the runtime files"
+  [[ -z "$(find "${lz%/*}" -maxdepth 1 -name '.fibu-laufzeit*')" ]] || test_fail "staging dir left behind"
+  pass "FIBU-DIENST-001: on a full disk ps, logs and stop still work, nothing starts without fresh runtime files"
+}
+
 # FP-G2-N02 (R4): `fibu disable` entfernte die Laufzeitdateien ohne deren Sperre.
 # Ein vorher begonnenes `ps` legte sie danach wieder an, mit Datenbankpasswoertern
 # und Tokens, obwohl fibu abgeschaltet ist: mitten im Bereitstellen oder, wenn es
@@ -3448,6 +3483,7 @@ run_test test_waiting_backup_uses_the_settings_of_the_time_it_runs
 run_test test_aborted_restore_withdraws_the_database_connection_at_once
 run_test test_second_terminal_does_not_disturb_the_runtime_files
 run_test test_disable_leaves_no_runtime_files_beside_a_running_call
+run_test test_full_disk_still_shows_and_stops_services
 run_test test_backup_schedule_coexists_with_the_tcms_block
 run_test test_full_backup_payload_includes_the_secrets_dir
 run_test test_full_backup_carries_the_backup_stamp_to_a_new_host

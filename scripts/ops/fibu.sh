@@ -949,15 +949,22 @@ fibu_laufzeit_sperren() {
 }
 
 # Erst mit der Sperre lesen: Wer gewartet hat, truege sonst Werte von vor einer
-# Rotation oder von vor dem Merker ein.
+# Rotation oder von vor dem Merker ein. $2: siehe fibu_laufzeit_gescheitert.
 fibu_laufzeit_bereitstellen() {
   (
     fibu_laufzeit_sperren
     # Der Aufruf kennt noch den Modus von vor dem Warten.
     [[ "$(get_env FIBU_DEPLOYMENT)" != "disabled" ]] || die "fibu wurde inzwischen abgeschaltet; Befehl wiederholen."
     fibu_geheimnisse_laden
-    fibu_laufzeit_erneuern "$1"
+    fibu_laufzeit_erneuern "$1" "${2:-}"
   ) || exit 1
+}
+
+# Volle Platte: Nur ein Aufruf, der die Dateien nicht braucht ($1 = entbehrlich,
+# fibu_compose_vorbereiten), laeuft mit Warnung weiter. $2: Meldung.
+fibu_laufzeit_gescheitert() {
+  [[ "$1" == entbehrlich ]] || die "$2; Compose wird nicht aufgerufen."
+  warn "$2; dieser Aufruf startet nichts und laeuft trotzdem." >&2
 }
 
 # Stellt die Laufzeitdateien fuer den Modus bereit (managed: alle Dienste,
@@ -969,11 +976,14 @@ fibu_laufzeit_bereitstellen() {
 # stdin an das Schreibskript. Nur mit fibu_laufzeit_sperren: Was dann noch als
 # Zwischenverzeichnis daliegt, stammt von einem hart abgebrochenen Aufruf.
 fibu_laufzeit_erneuern() {
-  local mode="$1" basis stage stand alt
+  local mode="$1" bedarf="$2" basis stage stand alt
   fibu_laufzeit_pruefen "$mode"
   basis="$(dirname -- "$FIBU_LAUFZEIT_DIR")"
   rm -rf -- "$basis"/.fibu-laufzeit.bereit.*
-  stage="$(mktemp -d "$basis/.fibu-laufzeit.bereit.XXXXXX")" || die "Zwischenverzeichnis fuer fibu-Laufzeitdateien nicht anlegbar."
+  if ! stage="$(mktemp -d "$basis/.fibu-laufzeit.bereit.XXXXXX")"; then
+    fibu_laufzeit_gescheitert "$bedarf" "Zwischenverzeichnis fuer fibu-Laufzeitdateien nicht anlegbar"
+    return 0
+  fi
   if ! (
     umask 077
     while read -r datei uid quelle; do
@@ -982,7 +992,8 @@ fibu_laufzeit_erneuern() {
     done < <(fibu_laufzeit_eintraege "$mode")
   ); then
     rm -rf -- "$stage"
-    die "fibu-Laufzeitdateien konnten nicht vorbereitet werden."
+    fibu_laufzeit_gescheitert "$bedarf" "fibu-Laufzeitdateien konnten nicht vorbereitet werden"
+    return 0
   fi
   stand="$(cd -- "$stage" && LC_ALL=C sha256sum -- .manifest ./* | sha256sum | cut -c1-64)"
   alt="$(cat -- "$FIBU_LAUFZEIT_STAND" 2>/dev/null || true)"
@@ -993,7 +1004,8 @@ fibu_laufzeit_erneuern() {
   rm -f -- "$FIBU_LAUFZEIT_STAND"
   if ! tar -C "$stage" -cf - . | fibu_laufzeit_ausfuehren "$FIBU_LAUFZEIT_SKRIPT" schreiben; then
     rm -rf -- "$stage"
-    die "fibu-Laufzeitdateien konnten nicht bereitgestellt werden ($FIBU_LAUFZEIT_DIR); Compose wird nicht aufgerufen."
+    fibu_laufzeit_gescheitert "$bedarf" "fibu-Laufzeitdateien konnten nicht bereitgestellt werden ($FIBU_LAUFZEIT_DIR)"
+    return 0
   fi
   rm -rf -- "$stage"
   if ! { printf '%s %s\n' "$stand" "$(fibu_laufzeit_kennung)" >"$FIBU_LAUFZEIT_STAND.tmp" && \
@@ -1086,14 +1098,18 @@ fibu_lesedienst_setzen() {
 # Laufzeitdateien bereit (sonst legte Docker Verzeichnisse an ihrer Stelle an),
 # Merker fuer optionales Material.
 fibu_compose_vorbereiten() {
-  local mode="$1" key
+  local mode="$1" key bedarf=""
   fibu_assert_env_ohne_geheimnisse
   fibu_geheimnisse_laden
   while IFS= read -r key; do unset "$key"; done < <(compgen -e | grep -E '^FIBU_(MATERIAL|COMPOSE|MIT)_' || true)
   if [[ "$mode" == "managed" && "${_TAXTRONIK_INTERNAL_FIBU_MIGRATE:-0}" != "1" ]] && fibu_restore_offen; then
     warn "fibu-Wiederherstellung nicht abgeschlossen: fibu-migrate, fibu-api und fibu-worker erhalten keine Datenbankverbindung und starten nicht. $FIBU_RESTORE_HINWEIS" >&2
   fi
-  fibu_laufzeit_bereitstellen "$mode"
+  # `./taxtronik ps`, `logs` und `stop` muessen auch auf voller Platte gehen; sie
+  # lesen die Dateien nicht (`subcommand` setzt compose). Nicht so ein Stopp in
+  # einem Ablauf der CLI: backup-full koennte die Dienste danach nicht starten.
+  if [[ "${FUNCNAME[2]:-}" == compose_passthrough && "${subcommand:-}" =~ ^(ps|logs|top|stop|kill)$ ]]; then bedarf=entbehrlich; fi
+  fibu_laufzeit_bereitstellen "$mode" "$bedarf"
   [[ "$mode" != "managed" ]] || fibu_lesedienst_setzen
   if [[ "$mode" == "managed" ]]; then fibu_mit_merker_setzen; fi
 }
