@@ -209,6 +209,7 @@ code_refs:
   - 'apps/web/src/app/staff/(protected)/clients/[id]/taxone/_components/bankkonten.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/konten/page.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/konten/filter.ts'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/pruefung/pruefungsfall.tsx'
 test_refs:
   - apps/web/src/server/fibu/__tests__/zustand.test.ts
   - apps/web/src/server/fibu/__tests__/seite.test.ts
@@ -270,6 +271,7 @@ test_refs:
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/steuern-seite.test.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/jahresabschluss-seite.test.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/taxone/__tests__/portal-settings.test.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/pruefungsfall.test.tsx'
 feature_refs:
   - docs/adr/0016-fibu-als-eigener-dienst.md
 related_rules:
@@ -625,6 +627,12 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   `wirtschaftsjahrId`. Statt nach 400 Konten abzuschneiden, blättert die Liste zu 200 Konten; `kontenLesen`
   liefert den Kontenrahmen ganz, ohne Kennzeichen für eine Kürzung (`listen-blaettern.test.tsx`, im Dienst
   FIBU-CHART-001).
+- **Prüfungsfälle (FP-V4-N01, FP-A3-06, FP-A4-06, 23. Dezember 2026).** Erledigte Hinweise stehen zugeklappt
+  unter den offenen; die Zahl gewechselter oder nicht aufgeführter Hinweise steht als Angabe zum Fall, nicht
+  als Hinweis. Eine ungültige Prüfkette steht voran. Bei einer Schnellprüfung sagt der Fall, dass Belege,
+  Steuerdaten, Meldungen und Anlagen nicht gelesen wurden; ohne vermerkte Art sagt er auch das. Die Zahlen
+  je Bestand (`sourceCoverage`) nennt `pruefungenLesen` nicht. Eine laufende oder gescheiterte Prüfung heißt
+  nicht mehr „Keine Befunde“ (`pruefungsfall.test.tsx`, im Dienst FIBU-BP-SIM-001).
 - **Zeitlimit je Endpunkt (FP-A4-02, 22. Dezember 2026).** Nennt das Register des Vertrags für einen
   Endpunkt ein eigenes Zeitlimit (60 Sekunden für Stapelvorgänge, die Gesamtprüfung und alles, was
   eine PDF druckt), wartet die Konsole so lange, sonst zehn Sekunden; Wiederholungen eines

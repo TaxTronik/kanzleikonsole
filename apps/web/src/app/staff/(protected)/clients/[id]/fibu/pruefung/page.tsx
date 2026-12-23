@@ -5,8 +5,8 @@
 //
 // Quellstand (feat/fibu-modul @ 76ca3380, pruefung/page.tsx). Fester,
 // transparenter Regelkatalog über festgeschriebene Daten (`pruefungenLesen`);
-// Befunde sind Prüfhinweise, keine Feststellungen. Die Bearbeitung der
-// Befunde bietet der Vertrag nicht an (offener Punkt wie im Quellstand).
+// Befunde sind Prüfhinweise, keine Feststellungen (./pruefungsfall.tsx). Ihre
+// Bearbeitung bietet der Vertrag nicht an (offener Punkt wie im Quellstand).
 //
 // Prüferzugang: Personen mit dem Recht „Verwalten“ sehen die Freigaben des
 // Mandanten (`prueferfreigabenLesen`, ergänzt um die Prüferkonten der Konsole)
@@ -22,21 +22,11 @@ import {
   ENDPUNKTE,
   PRUEFER_STEUERBEREICHE,
   type FreigabeAuswahlAntwortSchema,
-  type PruefungenAntwortSchema,
   type UebersichtAntwortSchema,
 } from '@taxtronik/fibu-contract';
-import {
-  BEFUND_STATUS,
-  berlinerKalendertag,
-  betrag,
-  kalendertag,
-  PRUEFUNG_STATUS,
-  text,
-  zustand,
-} from '@taxtronik/fibu-contract/anzeige';
+import { berlinerKalendertag, kalendertag } from '@taxtronik/fibu-contract/anzeige';
 import type { ReactNode } from 'react';
 import type { z } from 'zod';
-import { TonBadge } from '@/components/fibu/ton';
 import { hasStaffPermission } from '@/server/auth/rbac';
 import {
   PRUEFERKONTO_RECHT,
@@ -65,52 +55,15 @@ import {
 import { Kuerzungshinweis, ListenSeiten } from '../_components/listen-seiten';
 import { AuditRequestForm } from '../_components/request-forms';
 import { AuditorGrantList, type Freigabe } from './freigaben';
+import { Pruefungsfall } from './pruefungsfall';
 import { pruefungZeitraumVorgabe } from './vorgaben';
 
-type Pruefungsfall = z.output<typeof PruefungenAntwortSchema>['cases'][number];
 type Uebersicht = z.output<typeof UebersichtAntwortSchema>;
 type Auswahl = z.output<typeof FreigabeAuswahlAntwortSchema>;
 
 const TITEL = 'Simulierte Betriebsprüfung';
 const LEAD =
   'Prüfhinweise aus einem festen Regelkatalog über festgeschriebene Daten; keine Feststellungen.';
-
-function AuditCase({ auditCase }: { auditCase: Pruefungsfall }) {
-  return (
-    <article className="card space-y-3 p-4">
-      <h3 className="text-base font-semibold text-primary">
-        {auditCase.label} <TonBadge zustand={zustand(PRUEFUNG_STATUS, auditCase.status)} />
-      </h3>
-      <p className="text-xs text-muted">
-        {kalendertag(auditCase.periodFrom)}–{kalendertag(auditCase.periodTo)} ·{' '}
-        {auditCase.snapshots} Bestand/Bestände · mögliche Steuerwirkung{' '}
-        {betrag(auditCase.potentialTaxTotal)}
-      </p>
-      {auditCase.findings.length === 0 ? (
-        <p className="text-sm text-muted">Keine Befunde.</p>
-      ) : (
-        <ul className="divide-y divide-border-subtle text-sm">
-          {auditCase.findings.map((finding) => (
-            <li key={finding.id} className="py-2">
-              <p className="font-medium text-primary">
-                {finding.title}{' '}
-                <span className="badge-gray">{text(BEFUND_STATUS, finding.status)}</span>{' '}
-                <span className="badge-yellow">Risiko {finding.ruleRisk}</span>
-              </p>
-              <p className="text-secondary">{finding.explanation}</p>
-              <p className="text-xs text-muted">
-                Regel {finding.testId} · Reichweite {finding.reach}
-                {finding.potentialTaxAmount
-                  ? ` · Steuerwirkung ${betrag(finding.potentialTaxAmount)}`
-                  : ''}
-              </p>
-            </li>
-          ))}
-        </ul>
-      )}
-    </article>
-  );
-}
 
 /** Auswahl für das Formular; Wirtschaftsjahre mit Zeitraum aus der Übersicht. */
 function auswahlOptionen(auswahl: Auswahl, stamm: Uebersicht): AuditorScopeOptions {
@@ -212,7 +165,7 @@ export default async function FibuAuditPage({
       {cases.length === 0 ? (
         <p className="card p-6 text-sm text-muted">Noch keine Prüfung gelaufen.</p>
       ) : (
-        cases.map((auditCase) => <AuditCase key={auditCase.id} auditCase={auditCase} />)
+        cases.map((fall) => <Pruefungsfall key={fall.id} fall={fall} />)
       )}
       <ListenSeiten umfang={pruefungen.daten} basis={fibuHref(id, 'pruefung')} />
       {zugang?.ok ? (
