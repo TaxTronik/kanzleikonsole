@@ -2677,6 +2677,80 @@ test_repeated_signal_ends_the_restore_like_any_other_abort() {
   pass "FP-L1-N02: a repeated signal ends the restore like any other abort, at every step"
 }
 
+# FP-L1-N02, FIBU-DIENST-001: Bricht ein Signal `compose up` beim Neuerzeugen ab,
+# bleibt der neue Container als <12 Hex>_<Name> zurueck. Das naechste `up` nahm ihn
+# statt des laufenden, startete ihn aber nicht und endete trotzdem mit rc 0; nach
+# `start` und `restart` liefen beide, auch zwei fibu-db (Compose 5.7.1). Jeder Aufruf der CLI,
+# der startet, raeumt ihn vorher auf; auf einen noch laufenden wartet er.
+test_leftover_of_an_interrupted_recreate_never_replaces_a_service() {
+  local env_file="$TMP_DIR/rest.env" out="$TMP_DIR/rest.out" m="$TMP_DIR/rest-lauf" h=0123456789ab stub fall dienst vorher erster zweiter
+  local fremd="$h"_taxtronik-app$'\n'0123456789_taxtronik-fibu-api$'\n'"$h"_taxtronik-fibu-api-alt
+  export SECRETS_DIR="$TMP_DIR/rest.geheim" LISTE="$TMP_DIR/rest.liste" MARKE="$m"
+  managed_env "$env_file"
+  # Containernamen je Zeile in $LISTE; docker compose haelt fest, was es vorfindet.
+  # shellcheck disable=SC2016 # Expansion erst in fibu_run
+  stub='
+    S3_GENERATED="$TMP_DIR/rest.s3"
+    assert_writer_start_authorized() { :; }; reconcile_n8n_encryption_key_from_volume() { :; }
+    halt() { : >"$MARKE.da"; local i; for i in $(seq 200); do [[ ! -e "$MARKE.weiter" ]] || return 0; sleep 0.1; done; }
+    docker() {
+      case "$1" in
+        ps) cat -- "$LISTE" ;;
+        rename) ! grep -qxF -- "$3" "$LISTE" || return 1; sed -i "s/^$2\$/$3/" "$LISTE" ;;
+        rm) sed -i "/^${!#}\$/d" "$LISTE" ;;
+        compose) cp -- "$LISTE" "$MARKE.gesehen"; [[ -z "${HALT:-}" ]] || halt ;;
+      esac
+    }
+    load_env; eval "$1"'
+  for fall in 'db compose up -d' 'migrate compose --profile fibu up -d --no-deps fibu-migrate' \
+    'api compose --profile fibu up -d --force-recreate fibu-api fibu-worker' 'api fibu_restart_api' 'worker fibu_restart_worker' \
+    'worker compose create' 'worker compose --profile fibu start fibu-worker' 'worker compose restart fibu-worker' 'worker compose scale fibu-worker=1'; do
+    dienst="taxtronik-fibu-${fall%% *}"
+    # Der bisherige Container ist noch da, dann gilt er; sonst der neue, mit dem
+    # Namen, den Compose ihm noch geben wollte.
+    for vorher in "$dienst"$'\n'"${h}_$dienst" "${h}_$dienst"; do
+      printf '%s\n' "$fremd" "$vorher" >"$LISTE"
+      fibu_run "$env_file" "$stub" "${fall#* }" >"$out" 2>&1 || { cat "$out" >&2; test_fail "$fall failed"; }
+      cmp -s "$m.gesehen" <(printf '%s\n' "$fremd" "$dienst") || \
+        { cat "$m.gesehen" >&2; test_fail "$fall: compose finds the leftover of an interrupted recreate"; }
+      assert_contains "$out" "Rest eines abgebrochenen Starts aufgeraeumt: Container ${h}_$dienst."
+    done
+  done
+  # Wer nur ansieht oder stoppt, veraendert nichts.
+  for fall in 'compose ps' 'compose --profile fibu logs fibu-api' 'compose --profile fibu stop fibu-api'; do
+    fibu_run "$env_file" 'printf "%s\n" "$2" >"$LISTE"; '"$stub" "$fall" "${h}_taxtronik-fibu-api" >"$out" 2>&1 || { cat "$out" >&2; test_fail "$fall failed"; }
+    [[ "$(<"$m.gesehen")" == "${h}_taxtronik-fibu-api" ]] || test_fail "$fall changes containers"
+  done
+  # Im ersten Terminal erzeugt compose gerade fibu-worker neu: Der Aufruf im zweiten
+  # laesst ihm den Zwischencontainer und wartet; endet der erste nicht, scheitert er.
+  : >"$LISTE"
+  # shellcheck disable=SC2016 # Expansion erst in fibu_run
+  HALT=1 fibu_run "$env_file" "$stub"'; printf "%s\n" taxtronik-fibu-worker >"$LISTE"' 'compose --profile fibu up -d --force-recreate fibu-worker' >"$m.1" 2>&1 &
+  erster=$!
+  until [[ -e "$m.da" ]]; do kill -0 "$erster" 2>/dev/null || { cat "$m.1" >&2; test_fail "Testaufbau: erster Lauf endete vor der Haltestelle"; }; sleep 0.05; done
+  printf '%s\n' taxtronik-fibu-worker "${h}_taxtronik-fibu-worker" | tee "$m.vorher" >"$LISTE"
+  rm -f -- "$m.gesehen"
+  # shellcheck disable=SC2016 # Expansion erst in fibu_run
+  if fibu_run "$env_file" 'UHR=0; tcms_now() { printf "%s" "$UHR"; }; tcms_sleep() { UHR=$((UHR + 30)); }; '"$stub" 'compose --profile fibu restart' >"$out" 2>&1; then
+    : >"$m.weiter"; test_fail "compose restart starts the new container of a running compose up"
+  fi
+  assert_contains "$out" "sein Ende abwarten, dann wiederholen."
+  fibu_run "$env_file" "$stub" 'compose up -d app' >"$m.2" 2>&1 &
+  zweiter=$!
+  sleep 1
+  [[ ! -e "$m.gesehen" ]] && cmp -s "$LISTE" "$m.vorher" || { : >"$m.weiter"; test_fail "a second terminal interferes with a running compose up"; }
+  : >"$m.weiter"
+  wait "$erster" || { cat "$m.1" >&2; test_fail "compose up failed"; }
+  wait "$zweiter" || { cat "$m.2" >&2; test_fail "compose up in a second terminal failed"; }
+  [[ "$(<"$m.gesehen")" == taxtronik-fibu-worker ]] || { cat "$m.gesehen" >&2; test_fail "the second terminal does not wait for the first"; }
+  assert_not_contains "$m.2" "aufgeraeumt"
+  # Auch fibu disable laesst keinen Rest zurueck.
+  printf '%s\n' "${h}_taxtronik-fibu-db" >>"$LISTE"
+  fibu_run "$env_file" "$stub" fibu_remove_containers >"$out" 2>&1 || { cat "$out" >&2; test_fail "removing the containers failed"; }
+  [[ ! -s "$LISTE" ]] || { cat "$LISTE" >&2; test_fail "fibu disable leaves containers behind"; }
+  pass "FP-L1-N02: the leftover of an interrupted compose up neither replaces nor doubles a fibu service"
+}
+
 # FP-G2-N02: Jeder Compose-Aufruf der CLI stellt die Laufzeitdateien bereit,
 # auch `logs` oder `ps` aus einem zweiten Terminal. Frueher loeschte er dabei das
 # Zwischenverzeichnis eines laufenden Restores oder deploy, und er leerte die
@@ -3702,6 +3776,7 @@ run_test test_waiting_backup_uses_the_settings_of_the_time_it_runs
 run_test test_aborted_restore_withdraws_the_database_connection_at_once
 run_test test_repeated_signal_leaves_no_plain_dump_behind
 run_test test_repeated_signal_ends_the_restore_like_any_other_abort
+run_test test_leftover_of_an_interrupted_recreate_never_replaces_a_service
 run_test test_second_terminal_does_not_disturb_the_runtime_files
 run_test test_disable_leaves_no_runtime_files_beside_a_running_call
 run_test test_full_disk_still_shows_and_stops_services

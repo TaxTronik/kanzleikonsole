@@ -1095,10 +1095,47 @@ fibu_lesedienst_setzen() {
   fi
 }
 
+# Endet `compose up` vorzeitig (Strg-C, abgerissene Verbindung), waehrend es einen
+# Container ersetzt, bleibt der neue ungestartet als <12 Hex>_<Name> zurueck. Das
+# naechste `up` naehme ihn statt des laufenden, startete ihn nicht und meldete
+# Erfolg; nach `start` und `restart` liefen beide, bei fibu-db zwei Server auf
+# denselben Daten.
+fibu_compose_reste() {
+  docker ps -a --format '{{.Names}}' | grep -E '^[0-9a-f]{12}_taxtronik-fibu-(db|migrate|api|worker)$'
+}
+
+# Vor jedem Start: Der Rest bekommt den Namen, den Compose ihm geben wollte, oder
+# faellt weg, wenn es den Container noch gibt (die Daten liegen im Volume). Gehoert
+# er einem noch laufenden Aufruf, wartet dieser hier. Nur in einer Subshell aufrufen:
+# Sie haelt die Sperre, bis docker compose endet.
+fibu_compose_reste_aufraeumen() {
+  local sperre rest frist
+  exec {sperre}<"$FIBU_SECRETS_DIR" || return 0
+  frist=$(( $(tcms_now) + 120 ))
+  while fibu_compose_reste >/dev/null; do
+    if ! flock -n "$sperre"; then
+      (( $(tcms_now) < frist )) || \
+        die "Ein anderer Compose-Aufruf erzeugt seit 2 min einen fibu-Container neu; sein Ende abwarten, dann wiederholen."
+      tcms_sleep 1
+      continue
+    fi
+    while IFS= read -r rest; do
+      if docker rename "$rest" "${rest#*_}" 2>/dev/null || \
+        { docker stop --time 60 "$rest" && docker rm "$rest"; } >/dev/null; then
+        info "Rest eines abgebrochenen Starts aufgeraeumt: Container $rest."
+      else
+        die "Rest eines abgebrochenen Starts von Hand entfernen, dann wiederholen: docker rm -f $rest"
+      fi
+    done < <(fibu_compose_reste)
+    break
+  done
+  flock -s "$sperre"
+}
+
 # Vor jedem docker-compose-Aufruf mit fibu-Dateien (managed und external; in
 # der Subshell des Wrappers): kein Geheimnis in .env oder Prozessumgebung,
 # Laufzeitdateien bereit (sonst legte Docker Verzeichnisse an ihrer Stelle an),
-# Merker fuer optionales Material.
+# Merker fuer optionales Material, kein Rest eines abgebrochenen Starts.
 fibu_compose_vorbereiten() {
   local mode="$1" key bedarf=""
   fibu_assert_env_ohne_geheimnisse
@@ -1112,8 +1149,10 @@ fibu_compose_vorbereiten() {
   # Ablauf der CLI: backup-full koennte die Dienste danach nicht starten.
   if [[ "${FUNCNAME[2]:-}" == compose_passthrough && "${subcommand:-}" =~ ^(ps|logs|top|images|port|stats|stop|kill)$ ]]; then bedarf=entbehrlich; fi
   fibu_laufzeit_bereitstellen "$mode" "$bedarf"
-  [[ "$mode" != "managed" ]] || fibu_lesedienst_setzen
-  if [[ "$mode" == "managed" ]]; then fibu_mit_merker_setzen; fi
+  [[ "$mode" == "managed" ]] || return 0
+  fibu_lesedienst_setzen
+  fibu_mit_merker_setzen
+  if [[ "${subcommand:-}" =~ ^(up|create|start|restart|scale)$ ]]; then fibu_compose_reste_aufraeumen; fi
 }
 
 # ---------------------------------------------------------------------------
@@ -1573,6 +1612,7 @@ fibu_activate() {
 # das Material unter FIBU_SECRETS_DIR bleiben immer erhalten.
 fibu_remove_containers() {
   local container network
+  ( fibu_compose_reste_aufraeumen ) || true
   for container in "$FIBU_WORKER_CONTAINER" "$FIBU_API_CONTAINER" "$FIBU_MIGRATE_CONTAINER" "$FIBU_DB_CONTAINER"; do
     docker inspect "$container" >/dev/null 2>&1 || continue
     info "Container $container stoppen und entfernen"

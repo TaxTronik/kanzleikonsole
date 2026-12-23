@@ -440,14 +440,23 @@ Technische Absicherung im Betrieb, keine neue fachliche Aussage. Befunde:
   Jeder Compose-Aufruf der CLI, auch `logs` und `ps`, stellt die Laufzeitdateien bereit; das tut immer
   nur einer zugleich, damit ein zweites Terminal weder Restore noch deploy abbricht. `fibu disable`
   löscht sie unter derselben Sperre; ein Aufruf von vorher legt keine Zugangsdaten wieder an.
+- **Abgebrochener Start.** Endet ein Start vorzeitig (Strg-C, abgerissene Verbindung), während Compose
+  einen Container ersetzt, bleibt der neue ungestartet unter vorläufigem Namen zurück. Der
+  nächste startende Aufruf der CLI räumt ihn seit dem 23. Dezember 2026 auf. Zuvor hielt er den laufenden
+  Dienst an, startete keinen und meldete Erfolg, auch der Befehl, den ein abgebrochener Restore nennt.
+  Nach `start` oder `restart` liefen zwei `fibu-worker` oder zwei Datenbankserver auf denselben
+  Dateien, was die Bücher beschädigen kann. Erzeugt ein Aufruf in einem zweiten Terminal den Container
+  gerade erst, wartet die CLI höchstens zwei Minuten auf dessen Ende und endet sonst mit Fehler.
 - **Kein stiller Halbzustand.** Gibt es keinen gültigen Stand, sperrt der Merker `restore-offen` in
   der Ablage deploy, update, Rollback, Rotation und Sicherung, und die fibu-Dienste erhalten keine
   Datenbankverbindung, auch nicht über Dateien aus dem abgebrochenen Lauf; doctor meldet `FEHLT`. Vom
   Merker bis zum Abschluss bekommt sie nur `fibu-migrate`. Hat jemand inzwischen einen Dienst von Hand
   gestartet, stoppt ihn das Ende mit offenem Merker: In die ungeprüfte Datenbank bucht niemand.
-  Jedes Ende, das die CLI noch bemerkt, nennt den geltenden Stand. Auch ein Signal, das zweimal kurz
-  nacheinander eintrifft (abgerissene Verbindung), lässt das Aufräumen seit dem 23. Dezember 2026 nicht
-  mehr aus, ebenso bei Sicherung und Migrationsschritt. `fibu-api` startet erst nach dem
+  Jedes Ende, das die CLI noch bemerkt, nennt den geltenden Stand. Auch wenn SIGHUP (abgerissene
+  Verbindung) oder Strg-C zweimal kurz nacheinander eintrifft, entfällt das Aufräumen nicht mehr
+  (seit dem 23. Dezember 2026), ebenso bei Sicherung und Migrationsschritt. Ein zweites SIGTERM beendet
+  das Aufräumen von Restore und Migrationsschritt mit Absicht: Merker und Bücher stimmen, die Meldung
+  kann fehlen. `fibu-api` startet erst nach dem
   Entfernen des Merkers; ein verlangter zweiter Restore verwirft deshalb keine Buchungen.
 - **Keine leeren Bücher.** Eine Datenbank ohne Schema gilt nur ohne Sicherungsstempel, ohne Dump
   in den Ablagen der CLI und ohne Full-Backup mit fibu-Dump als erster Start und wird nie als
@@ -505,7 +514,7 @@ Technische Absicherung im Betrieb, keine neue fachliche Aussage. Befunde:
   an jeder Stelle, Absturz des Servers, verweigerte Verbindung, volle Ablage, leere Altsicherung; im
   CI-Job `restore`), `ops-fibu.test.sh` (neuer Host mit signiertem Release-Vertrag, Stempel im
   Full-Backup, Full-Backup als einziger Beleg, volles temporäres Verzeichnis, Full-Backup bei offenem Merker, Entzug der Verbindung, Verbindung für `fibu-migrate`
-  nur im Migrationsschritt, wiederholtes Signal, Rotation, Sicherung ohne Object Store, Schreibfehler, Ablauf der beiden
+  nur im Migrationsschritt, wiederholtes Signal, abgebrochenes Neuerzeugen, Rotation, Sicherung ohne Object Store, Schreibfehler, Ablauf der beiden
   Disaster-Recovery-Anleitungen), `fibu-compose.test.mjs` (`fibu-migrate` nie als Folge eines anderen
   Aufrufs, CI-Schritt, Disaster-Recovery-Anleitung).
 

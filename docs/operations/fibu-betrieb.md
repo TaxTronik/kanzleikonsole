@@ -584,12 +584,21 @@ beschädigten Dump mit einem anderen oder mit der Sicherung aus
 In seltenen Fällen verliert bash ein Signal: Läuft der Restore nach Strg-C
 weiter, Strg-C wiederholen; hilft das nicht, `kill -9` mit der PID aus der
 Datei `sperre`. Fehlt am Ende die Meldung zum geltenden Stand (abgerissene
-Verbindung, `kill -9`, Stromausfall), `./taxtronik fibu status` aufrufen: Nennt es eine nicht
+Verbindung, zweites SIGTERM, `kill -9`, Stromausfall), `./taxtronik fibu status` aufrufen: Nennt es eine nicht
 abgeschlossene Wiederherstellung, den Restore wiederholen und fibu bis dahin nicht
 mit `docker start` starten; die Verbindungsdateien von `fibu-migrate` können noch
 gefüllt sein (doctor: `FEHLT FIBU_LAUFZEIT`), und ein von Hand gestarteter Dienst
 läuft weiter (`docker stop taxtronik-fibu-api taxtronik-fibu-worker`). Sonst gilt die Datenbank `fibu`; `./taxtronik compose --profile fibu up -d --no-deps fibu-api fibu-worker`
 startet die Dienste.
+
+Trifft ein Abbruch `compose up`, während es einen Container ersetzt (auch in
+`deploy`), bleibt der neue als `<12 Hex>_taxtronik-fibu-…` im Zustand `Created`
+zurück. Der nächste startende Aufruf der CLI (`deploy`, `fibu restore`,
+`./taxtronik compose … up`, `start`, `restart`) räumt ihn auf. Nicht selbst mit
+`docker start` oder einem `docker compose` ohne die CLI weitermachen: Der Dienst
+liefe doppelt oder gar nicht, und zwei `fibu-db` auf demselben Volume beschädigen
+die Bücher. Ersetzt gerade ein anderes Terminal einen fibu-Container, wartet die
+CLI höchstens zwei Minuten darauf.
 
 **Erster Start.** `deploy`, `update` und `fibu setup managed` halten eine
 Datenbank ohne Schema nur dann für den ersten Start, wenn es weder den
