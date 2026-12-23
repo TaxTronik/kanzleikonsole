@@ -64,14 +64,16 @@ export interface NichtUebergebeneBelege {
 const AUSFALL = 'Die Finanzbuchführung war nicht erreichbar. Die Konsole versucht es weiter.';
 const VERTRAG =
   'Die Antwort der Finanzbuchführung passte nicht zur Anfrage. Bitte Administrator informieren.';
-const DATEI = 'Die Datei fehlt im Speicher oder ist verändert. Bitte Administrator informieren.';
+const DATEI =
+  'Die Datei fehlt im Dokumentenspeicher oder ist verändert und ist aus der Sicherung zu holen. Bitte Administrator informieren.';
 const NICHT_LESBAR = 'Die Finanzbuchführung nimmt diesen Beleg nicht an. Bitte Inhalt prüfen.';
 
 export const UEBERGABE_TEXTE: Readonly<Record<FibuUebergabeGrund, string>> = {
   DIENST: AUSFALL,
   SPEICHER:
-    'Die Datei ließ sich nicht aus dem Dokumentenspeicher lesen. Die Konsole versucht es weiter. Bleibt es dabei, bitte Administrator informieren.',
-  INTERN: 'Bei der Übergabe trat ein Fehler auf. Die Konsole versucht es weiter.',
+    'Die Datei ließ sich nicht aus dem Dokumentenspeicher lesen. Die Konsole versucht es weiter. Bleibt es dabei, bitte Administrator informieren: Die Datei ist dann aus der Sicherung zu holen.',
+  INTERN:
+    'Bei der Übergabe trat ein Fehler auf. Die Konsole versucht es weiter. Bleibt es dabei, bitte Administrator informieren.',
 
   BANKKONTO_FEHLT:
     'Für den Kontoauszug fehlt ein Bankkonto oder bei mehreren das Standardkonto. Bitte zuerst einrichten, dann erneut übergeben.',
@@ -92,7 +94,8 @@ export const UEBERGABE_TEXTE: Readonly<Record<FibuUebergabeGrund, string>> = {
   DOKUMENT_GELOESCHT: 'Das Dokument ist gelöscht.',
   DOKUMENT_AUSGESCHLOSSEN: 'Dokumente dieser Klassifikation gehen nicht an die Finanzbuchführung.',
   NICHT_SAUBER: 'Die Virenprüfung der Datei ist nicht abgeschlossen oder hat einen Fund gemeldet.',
-  HASH_ABWEICHUNG: DATEI,
+  HASH_ABWEICHUNG:
+    'Die Prüfsumme der Übergabe passt nicht zum Dokument. Bitte Administrator informieren.',
   ZU_GROSS: 'Die Datei ist zu groß.',
   NICHT_NEUESTE_VERSION: 'Es gibt eine neuere Version des Dokuments.',
   URHEBER_UNBEKANNT: 'Es ist nicht mehr erkennbar, wer den Beleg eingereicht hat.',

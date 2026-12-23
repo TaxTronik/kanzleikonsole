@@ -104,6 +104,11 @@ implementation:
     am längsten nicht versucht wurde. Fehlt ein angenommener Beleg in fibu und
     scheitert die erneute Übergabe an einem Ausfall, steht er in den Listen der
     Kanzlei und der Mandantin.
+    Stand 23. Dezember 2026 (zweiter Nachtrag zu FP-A7-16, ungeprüfter Entwurf)
+    – Scheitert die Übergabe einer hochgeladenen Datei seit einem Tag, liest die
+    Mandantin nicht mehr, die Auswertung folge von selbst. Ist die Datei im
+    Speicher nicht lesbar, soll sie ihr Original aufbewahren; die Kanzlei
+    erfährt, dass die Datei aus der Sicherung zu holen ist.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidung 4 (Dateien)
@@ -456,6 +461,13 @@ Einrichtung an.
   dieselbe Auswahl wie die Arbeitsliste). Feste Texte sagen, dass die Kanzlei das Bankkonto
   einrichten muss, den Grund prüft oder die Auswertung von selbst folgt. Dateien der Kanzlei und
   Dokumente ohne Freigabe im Portal erscheinen nicht.
+- **Ausfall seit einem Tag (23. Dezember 2026).** „Folgt von selbst“ gilt nur für einen Ausfall, der
+  noch keinen Tag dauert. Ist die Datei einen Tag alt und sind acht Versuche in Folge gescheitert,
+  kann es an ihr liegen: Dann steht dort, dass die Kanzlei es klärt. Kann der Speicher die Datei nicht
+  lesen, fehlt sie dort oder ist sie verändert, bittet der Text außerdem, das Original aufzubewahren
+  und nur auf Bitte der Kanzlei erneut hochzuladen; bei einer fehlenden oder veränderten Datei steht
+  das sofort. Die Arbeitsliste nennt der Kanzlei dazu, dass die Datei aus der Sicherung zu holen ist.
+  Vorher hieß es bei einer nicht lesbaren Datei auf Dauer, die Auswertung folge von selbst.
 - **Vor dem Hochladen.** Fehlt das Bankkonto oder ist es nicht eindeutig (`portalAuszugskontoLesen`),
   steht das auf „Start“ und „Belege“ und in der Antwort auf einen hochgeladenen Kontoauszug. Die
   Konsole nimmt die Datei trotzdem an. Lässt sich der Stand nicht lesen, entfällt nur der Hinweis.

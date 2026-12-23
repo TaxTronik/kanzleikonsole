@@ -501,6 +501,53 @@ type Stand = Prisma.FibuDocumentReferenceUncheckedUpdateInput;
     expect([viele.gesamt, viele.meldungen.length]).toEqual([13, BELEGMELDUNGEN_ANZEIGE]);
   });
 
+  it('FP-A7-16: Scheitert die Übergabe seit einem Tag, heißt es nicht mehr „folgt von selbst“', async () => {
+    const m = await mandant('Muster L GmbH');
+    const kontakt = await kontaktVon(m);
+    const texte = async (stunden: number) => {
+      const jetzt = new Date(Date.now() + stunden * 60 * 60_000);
+      const { meldungen } = await alsKontakt(kontakt, (tx) =>
+        belegmeldungenTx(tx, { tenantId, mandantId: m }, jetzt),
+      );
+      return Object.fromEntries(meldungen.map((z) => [z.titel, z.text]));
+    };
+    const { verzoegert, inKlaerung, nichtLesbar } = BELEGMELDUNG_TEXTE;
+    const portal = { clientId: m, kontakt };
+    await bindung('speicher.pdf', { ...portal, stand: gescheitert('SPEICHER', 8) });
+    await bindung('intern.pdf', { ...portal, stand: gescheitert('INTERN', 8) });
+    // Ein kurzer Ausfall bei einer älteren Datei (etwa nach einer Wiederherstellung von fibu).
+    await bindung('kurz.pdf', { ...portal, stand: gescheitert('SPEICHER', 7) });
+    await bindung('steht-aus.pdf', portal);
+    // Die Datei fehlt oder ist verändert: Das klärt sich nie von selbst.
+    await bindung('fehlt.pdf', { ...portal, stand: gescheitert('DATEI_FEHLT') });
+    await bindung('anders.pdf', { ...portal, stand: gescheitert('DATEI_ABWEICHUNG') });
+    const sofort = { 'fehlt.pdf': nichtLesbar, 'anders.pdf': nichtLesbar };
+    expect(await texte(23)).toEqual({
+      ...sofort,
+      'speicher.pdf': verzoegert,
+      'intern.pdf': verzoegert,
+      'kurz.pdf': verzoegert,
+      'steht-aus.pdf': verzoegert,
+    });
+    expect(await texte(25)).toEqual({
+      ...sofort,
+      'speicher.pdf': nichtLesbar,
+      'intern.pdf': inKlaerung,
+      'kurz.pdf': verzoegert,
+      'steht-aus.pdf': verzoegert,
+    });
+    expect(nichtLesbar).toContain('Bitte bewahren Sie Ihr Original auf');
+    // Die Kanzlei erfährt, woher die Datei kommt.
+    const gruende = new Map(
+      (await lies([m], SPAETER())).belege.map((b) => [b.dokument.titel, b.grund]),
+    );
+    for (const titel of ['speicher.pdf', 'fehlt.pdf', 'anders.pdf']) {
+      expect(gruende.get(titel), titel).toMatch(
+        /aus der Sicherung.*Administrator|Administrator.*aus der Sicherung/,
+      );
+    }
+  });
+
   it('FP-A7-17: Abweisung und Hinweis zu Kontoauszügen sehen Kanzlei und Mandantin, bis die Kanzlei erledigt', async () => {
     const m = await mandant('Muster I GmbH');
     const kontakt = await kontaktVon(m);

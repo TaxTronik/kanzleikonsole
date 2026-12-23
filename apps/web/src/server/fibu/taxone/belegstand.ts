@@ -17,7 +17,9 @@ import 'server-only';
 // erledigt vermerkt.
 //
 // Die Texte sagen, was die Mandantin tun muss (meist nichts); die Gründe im
-// Einzelnen sieht die Kanzlei (server/fibu/uebergabe.ts).
+// Einzelnen sieht die Kanzlei (server/fibu/uebergabe.ts). „Folgt von selbst“ steht nur
+// bei einem Ausfall, der noch keinen Tag dauert: Danach kann es an der einzelnen Datei
+// liegen, etwa weil der Speicher sie nicht mehr lesen kann.
 // =============================================================================
 
 import type { Prisma } from '@prisma/client';
@@ -33,6 +35,13 @@ import { auszugsergebnisText } from './auszugsergebnis';
 export const BELEGMELDUNGEN_ANZEIGE = 10;
 /** So lange stehen Abweisung und Hinweis zu einer angenommenen Datei. */
 export const BELEGERGEBNIS_TAGE = 14;
+
+const TAG_MS = 24 * 60 * 60_000;
+/**
+ * Ein Ausfall gilt als dauerhaft, wenn die Datei einen Tag alt ist und so viele Versuche in
+ * Folge gescheitert sind (alle der Warteschlange, zusammen gut zwei Stunden).
+ */
+const DAUERHAFT_AB_VERSUCHEN = 8;
 
 export interface Belegmeldung {
   readonly id: string;
@@ -55,18 +64,25 @@ export const BELEGMELDUNG_TEXTE = {
     'Die Auswertung verzögert sich und folgt von selbst. Bitte laden Sie die Datei nicht noch einmal hoch.',
   inKlaerung:
     'Die Datei ist noch nicht in der Buchhaltung angekommen. Ihre Kanzlei sieht das und klärt es.',
+  nichtLesbar:
+    'Die Datei lässt sich in der Ablage nicht mehr lesen. Ihre Kanzlei sieht das und klärt es. Bitte bewahren Sie Ihr Original auf und laden Sie die Datei nur noch einmal hoch, wenn Ihre Kanzlei Sie darum bittet.',
 } as const;
 
 const JE_GRUND: Partial<Record<FibuUebergabeGrund, string>> = {
   BANKKONTO_FEHLT: BELEGMELDUNG_TEXTE.bankkontoFehlt,
   BANKKONTO_ABWEICHEND: BELEGMELDUNG_TEXTE.bankkontoAbweichend,
+  DATEI_FEHLT: BELEGMELDUNG_TEXTE.nichtLesbar,
+  DATEI_ABWEICHUNG: BELEGMELDUNG_TEXTE.nichtLesbar,
   ...Object.fromEntries(FIBU_BELEG_AUSFAELLE.map((g) => [g, BELEGMELDUNG_TEXTE.verzoegert])),
 };
 
 /** Text der Mandantin zu einem nicht übergebenen Beleg; ohne Grund steht die Übergabe aus. */
-export function belegmeldungText(grund: string | null, abgelehnt: boolean): string {
+function belegmeldungText(grund: string | null, abgelehnt: boolean, dauerhaft: boolean): string {
   if (grund === null) {
     return abgelehnt ? BELEGMELDUNG_TEXTE.inKlaerung : BELEGMELDUNG_TEXTE.verzoegert;
+  }
+  if (dauerhaft && (FIBU_BELEG_AUSFAELLE as readonly string[]).includes(grund)) {
+    return grund === 'SPEICHER' ? BELEGMELDUNG_TEXTE.nichtLesbar : BELEGMELDUNG_TEXTE.inKlaerung;
   }
   return Object.hasOwn(JE_GRUND, grund)
     ? JE_GRUND[grund as FibuUebergabeGrund]!
@@ -75,18 +91,25 @@ export function belegmeldungText(grund: string | null, abgelehnt: boolean): stri
 
 interface Belegstand {
   readonly uebergabeGrund: string | null;
+  readonly uebergabeVersuche: number;
   readonly releasedAt: Date | null;
   readonly uebergabeAbgewiesen: string | null;
   readonly uebergabeHinweis: string | null;
+  readonly document: { readonly createdAt: Date };
 }
 
 /** Eine ausstehende Übergabe geht vor; sonst gilt, was fibu zur Datei gesagt hat. */
-function textZu(z: Belegstand): string {
+function textZu(z: Belegstand, jetzt: Date): string {
   const ergebnis =
     z.uebergabeGrund === null
       ? auszugsergebnisText(z.uebergabeAbgewiesen, z.uebergabeHinweis)
       : null;
-  if (ergebnis === null) return belegmeldungText(z.uebergabeGrund, z.releasedAt !== null);
+  if (ergebnis === null) {
+    const dauerhaft =
+      z.uebergabeVersuche >= DAUERHAFT_AB_VERSUCHEN &&
+      jetzt.getTime() - z.document.createdAt.getTime() >= TAG_MS;
+    return belegmeldungText(z.uebergabeGrund, z.releasedAt !== null, dauerhaft);
+  }
   return z.uebergabeAbgewiesen === null ? ergebnis : `Nicht übernommen: ${ergebnis}`;
 }
 
@@ -96,7 +119,7 @@ export async function belegmeldungenTx(
   bezug: { readonly tenantId: string; readonly mandantId: string },
   jetzt: Date = new Date(),
 ): Promise<Belegmeldungen> {
-  const seit = new Date(jetzt.getTime() - BELEGERGEBNIS_TAGE * 24 * 60 * 60_000);
+  const seit = new Date(jetzt.getTime() - BELEGERGEBNIS_TAGE * TAG_MS);
   const where = {
     tenantId: bezug.tenantId,
     clientId: bezug.mandantId,
@@ -122,6 +145,7 @@ export async function belegmeldungenTx(
     select: {
       id: true,
       uebergabeGrund: true,
+      uebergabeVersuche: true,
       uebergabeAbgewiesen: true,
       uebergabeHinweis: true,
       releasedAt: true,
@@ -135,7 +159,7 @@ export async function belegmeldungenTx(
       titel: z.document.title,
       // Jede Wiederholung bindet neu; hochgeladen wurde das Dokument.
       hochgeladenAm: z.document.createdAt,
-      text: textZu(z),
+      text: textZu(z, jetzt),
     })),
   };
 }
