@@ -20,6 +20,7 @@ import 'server-only';
 import type { TxClient } from '@taxtronik/db';
 import {
   FIBU_BELEG_ABGELEHNT,
+  FIBU_BELEG_BANKKONTO,
   nichtUebergebeneBelege,
   type FibuUebergabeGrund,
 } from '@taxtronik/db/fibu-bindung';
@@ -39,6 +40,8 @@ export interface NichtUebergebenerBeleg {
   readonly versuche: number;
   /** fibu hat abgelehnt: Das Dokument ist frei, die Kanzlei kann den Eintrag erledigen. */
   readonly abgelehnt: boolean;
+  /** Es liegt am Bankkonto des Mandanten: Erst einrichten, dann erneut übergeben. */
+  readonly bankkonto: boolean;
   /** `angefordert`: geht mit dem nächsten Lauf hinaus; `null`: Mandant ruht. */
   readonly erneut: 'moeglich' | 'angefordert' | null;
 }
@@ -59,6 +62,10 @@ export const UEBERGABE_TEXTE: Readonly<Record<FibuUebergabeGrund, string>> = {
   SPEICHER: 'Der Dokumentenspeicher war nicht erreichbar. Die Konsole versucht es weiter.',
   INTERN: 'Bei der Übergabe trat ein Fehler auf. Die Konsole versucht es weiter.',
 
+  BANKKONTO_FEHLT:
+    'Für den Kontoauszug fehlt ein Bankkonto oder bei mehreren das Standardkonto. Bitte zuerst einrichten, dann erneut übergeben.',
+  BANKKONTO_ABWEICHEND:
+    'Der Kontoauszug nennt eine andere IBAN als das Bankkonto, in das eingelesen wird. Bitte zuerst das Bankkonto prüfen, dann erneut übergeben.',
   IDEMPOTENZ_ABWEICHUNG:
     'Die Finanzbuchführung führt den Beleg mit anderem Inhalt. Bitte Administrator informieren.',
   TAXONE_ABGELEHNT: NICHT_LESBAR,
@@ -103,6 +110,9 @@ export function uebergabeText(
     : UNBEKANNT;
 }
 
+const amBankkonto = (grund: string | null): boolean =>
+  (FIBU_BELEG_BANKKONTO as readonly (string | null)[]).includes(grund);
+
 /** Nicht übergebene Belege der Mandanten, älteste zuerst. */
 export async function nichtUebergebeneBelegeTx(
   tx: TxClient,
@@ -145,6 +155,7 @@ export async function nichtUebergebeneBelegeTx(
         grund: uebergabeText(z.uebergabeGrund, zugelassen, abgelehnt),
         versuche: z.uebergabeVersuche,
         abgelehnt,
+        bankkonto: amBankkonto(z.uebergabeGrund),
         erneut: z.uebergabeAngefordertAm ? 'angefordert' : zugelassen ? 'moeglich' : null,
       };
     }),

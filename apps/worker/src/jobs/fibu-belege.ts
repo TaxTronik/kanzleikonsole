@@ -34,10 +34,12 @@
 //   6. `POST /v1/system/belege` als Systemakteur (Bytes und Query):
 //        2xx → Bindung „von fibu angenommen“, Ergebnis nur als Zähler im Log.
 //        409 (IDEMPOTENZ_ABWEICHUNG: andere Bytes für dieselbe Version,
-//        TAXONE_ABGELEHNT), 400, 403, 404 → endgültig: Bindung freigegeben
-//        (NICHT_ANGENOMMEN, Prüfeintrag `fibu.beleg.freigeben`). Der Grund
-//        bleibt an ihr stehen; die Kanzlei sieht den Beleg, bis er übergeben
-//        oder erledigt ist (FIBU_BELEG_ABGELEHNT).
+//        BANKKONTO_FEHLT, BANKKONTO_ABWEICHEND, TAXONE_ABGELEHNT), 400, 403,
+//        404 → endgültig: Bindung freigegeben (NICHT_ANGENOMMEN, Prüfeintrag
+//        `fibu.beleg.freigeben`). Der Grund bleibt an ihr stehen; Kanzlei und
+//        Mandantin sehen den Beleg, bis er übergeben oder erledigt ist
+//        (FIBU_BELEG_ABGELEHNT). Nach der Einrichtung des Bankkontos nimmt fibu
+//        dieselbe Version an (FP-A7-16).
 //        Protokollfehler → endgültig, die Bindung bleibt (Ausgang offen).
 //        Ausfall (Transport, Zeitlimit, 5xx, 401) → wiederholbar über den
 //        Backoff von BullMQ; die Bindung bleibt, eine Wiederholung sendet

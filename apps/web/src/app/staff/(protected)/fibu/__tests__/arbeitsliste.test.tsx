@@ -187,6 +187,31 @@ describe('Arbeitsliste /staff/fibu', () => {
     expect(h.nichtUebergeben).not.toHaveBeenCalled();
   });
 
+  it('FP-A7-16: Fehlt das Bankkonto, führt der Grund zu dessen Einrichtung, neben „Erneut übergeben“', async () => {
+    const zeileMit = (id: string, bankkonto: boolean) => ({
+      id,
+      mandant: { id: M1, name: 'Muster A GmbH' },
+      dokument: { id: `d-${id}`, titel: `auszug-${id}.csv` },
+      eingereichtAm: new Date('2026-12-01T10:00:00.000Z'),
+      grund: 'Für den Kontoauszug fehlt ein Bankkonto.',
+      versuche: 1,
+      abgelehnt: true,
+      bankkonto,
+      erneut: 'moeglich',
+    });
+    h.nichtUebergeben.mockResolvedValue({
+      gesamt: 2,
+      belege: [zeileMit('b1', true), zeileMit('b2', false)],
+    });
+    h.lesen.mockResolvedValue({ ok: false, zustand: { art: 'NICHT_ERREICHBAR', requestId: null } });
+    render(await FibuWorklistPage());
+    const links = screen.getAllByRole('link', { name: 'Bankkonten von Muster A GmbH öffnen' });
+    expect(links.map((a) => a.getAttribute('href'))).toEqual([
+      `/staff/clients/${M1}/taxone#bankkonten`,
+    ]);
+    expect(screen.getByRole('button', { name: 'Erneut übergeben: auszug-b1.csv' })).toBeTruthy();
+  });
+
   it('FP-A9-10: erneut übergeben und erledigt senden Mandant und Bindung; Knöpfe je nach Stand', async () => {
     const beleg = (id: string, titel: string, teil: Record<string, unknown>) => ({
       id,

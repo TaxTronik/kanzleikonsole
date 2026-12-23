@@ -20,6 +20,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const h = vi.hoisted(() => ({
   seite: { ok: true } as Record<string, unknown>,
   lesen: vi.fn(),
+  belegmeldungen: vi.fn(),
   fragen: vi.fn(),
   props: {} as Record<string, Record<string, unknown>>,
   aktion: vi.fn(),
@@ -60,7 +61,11 @@ vi.mock('@/components/fibu/zustand', () => ({
     <p data-fibu-zustand={zustand.art}>Hinweis</p>
   ),
 }));
-vi.mock('@/server/fibu/seite', () => ({ fibuPortalSeite: async () => h.seite }));
+vi.mock('@/server/fibu/seite', () => ({
+  fibuPortalSeite: async () => h.seite,
+  fibuTenantLesen: (_seite: unknown, fn: (tx: unknown) => unknown) => fn({}),
+}));
+vi.mock('@/server/fibu/taxone/belegstand', () => ({ belegmeldungenTx: h.belegmeldungen }));
 vi.mock('@/server/fibu/taxone/sichten', () => ({
   taxoneLesen: (...args: unknown[]) => h.lesen(...args),
   taxoneLesenOptional: (...args: unknown[]) => h.lesen(...args),
@@ -279,6 +284,7 @@ beforeEach(() => {
   h.seite = SEITE;
   h.props = {};
   h.lesen.mockResolvedValue({ ok: false, zustand: { art: 'NICHT_ERREICHBAR', requestId: null } });
+  h.belegmeldungen.mockResolvedValue({ meldungen: [], gesamt: 0 });
 });
 
 describe('alle Seiten', () => {
@@ -718,4 +724,48 @@ describe('Layout', () => {
     hints.dismiss('start');
     expect(h.aktion).toHaveBeenCalledWith('dismissHint', angezeigt, 'start');
   });
+});
+
+// FP-A7-16: Übernimmt fibu eine hochgeladene Datei nicht, steht das über den Seiten mit
+// Upload, nur für den Mandanten der Sitzung und nur bei freigeschaltetem taxone.
+describe('Hinweise zu hochgeladenen Dateien', () => {
+  const MIT_UPLOAD = [
+    ['Start', () => import('../page')],
+    ['Belege', () => import('../eingang/page')],
+  ] as const;
+  const meldung = (id: string) => ({
+    id,
+    titel: `auszug-${id}.csv`,
+    hochgeladenAm: new Date('2026-12-31T23:30:00.000Z'),
+    text: 'Ihre Kanzlei muss erst das Bankkonto einrichten.',
+  });
+
+  it.each(MIT_UPLOAD)('%s: Datei, Berliner Tag und was zu tun ist', async (_n, modul) => {
+    lese({});
+    h.belegmeldungen.mockResolvedValue({ meldungen: [meldung('1'), meldung('2')], gesamt: 12 });
+    const html = await zeige(modul);
+    expect(h.belegmeldungen).toHaveBeenCalledWith(expect.anything(), {
+      tenantId: SEITE.session.user.tenantId,
+      mandantId: SEITE.mandantId,
+    });
+    expect(html).toContain('Zu 12 Dateien von Ihnen');
+    expect(html).toContain('auszug-1.csv');
+    expect(html).toContain('01.01.2027');
+    expect(html).toContain('Ihre Kanzlei muss erst das Bankkonto einrichten.');
+    expect(html).toContain('Angezeigt sind die neuesten 2.');
+    expect(html).toContain('data-ansicht');
+  });
+
+  it.each(MIT_UPLOAD)(
+    '%s: ohne Meldungen kein Hinweis, bei Störung nur deren Text',
+    async (_n, modul) => {
+      lese({});
+      expect(await zeige(modul)).not.toContain('taxone-belegmeldungen');
+      h.belegmeldungen.mockResolvedValue({ meldungen: [meldung('1')], gesamt: 1 });
+      h.lesen.mockResolvedValue({ ok: false, zustand: { art: 'KEIN_ZUGRIFF' } });
+      const html = await zeige(modul);
+      expect(html).toContain('data-fibu-zustand="KEIN_ZUGRIFF"');
+      expect(html).not.toContain('auszug-1.csv');
+    },
+  );
 });

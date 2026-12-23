@@ -66,6 +66,11 @@ implementation:
     der Finanzbuchführung nennt der Kanzlei Mandant, Beleg und Grund, bis der
     Beleg übergeben ist oder sie eine Ablehnung als erledigt vermerkt; dort
     kann sie die Übergabe erneut anfordern.
+    Stand 23. Dezember 2026 (FP-A7-16, ungeprüfter Entwurf) – Fehlt für einen
+    Kontoauszug das Bankkonto oder nennt er eine andere IBAN, zeigt die
+    Arbeitsliste das als eigenen Grund mit dem Weg zu den Bankkonten; nach der
+    Einrichtung nimmt fibu dieselbe Version auf Anforderung an. Die Mandantin
+    sieht im Portal, welche ihrer Dateien noch nicht übernommen sind.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidung 4 (Dateien)
@@ -129,6 +134,8 @@ code_refs:
   - apps/web/src/server/documents/retag.ts
   - 'apps/web/src/app/api/staff/documents/[id]/new-version/commit/route.ts'
   - apps/web/src/server/fibu/taxone/eingang.ts
+  - apps/web/src/server/fibu/taxone/belegstand.ts
+  - 'apps/web/src/app/portal/(protected)/taxone/_components/eingangshinweise.tsx'
   - apps/web/src/server/fibu/taxone/dateien.ts
   - apps/web/src/app/staff/pruefer/_lib/datei.ts
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/belege/dokumente.ts'
@@ -149,6 +156,7 @@ test_refs:
   - apps/web/src/server/fibu/__tests__/uebergabe-db.test.ts
   - 'apps/web/src/app/staff/(protected)/fibu/__tests__/actions.test.ts'
   - 'apps/web/src/app/staff/(protected)/fibu/__tests__/arbeitsliste.test.tsx'
+  - 'apps/web/src/app/portal/(protected)/taxone/__tests__/seiten.test.tsx'
   - apps/worker/src/jobs/__tests__/fibu-belege-db.test.ts
   - apps/worker/src/jobs/__tests__/fibu-belege-einreichen.test.ts
   - apps/worker/src/jobs/__tests__/fibu-belege-nachreichen.test.ts
@@ -220,6 +228,7 @@ zurückgestellt (siehe Bekannte Abweichungen).
 | Dieselben Schritte in der Web-App (F6)                                 | Vorab feste Meldung je Dokument; Versions-Route 409 `locked_by_fibu`                       | Verständliche Ablehnung statt Datenbankfehler                |
 | Beleg soll an fibu (F6)                                                | Prüfen (Version, Scan, SHA-256, Größe, Mandant), binden, dann als Systemakteur übergeben   | Die Sperre gilt, bevor fibu auf das Dokument verweist        |
 | fibu lehnt den Beleg endgültig ab (400, 403, 404, 409)                 | Bindung freigeben (`NICHT_ANGENOMMEN`), Prüfeintrag; täglich noch bis zu sechs Versuche    | Kein Verweis, also keine Sperre; die Ursache kann entfallen  |
+| Kontoauszug ohne eingerichtetes oder mit abweichendem Bankkonto (409)  | Freigeben wie eine Ablehnung, eigener Grund; nach der Einrichtung erneut übergeben         | fibu hat nichts gespeichert und nimmt dieselbe Version an    |
 | Übergabe scheitert an der Konsole (Mandant ruht, Titel, Datei)         | Trotzdem binden, Grund vermerken, fibu nicht fragen (FP-A9-10)                             | Sonst sähe niemand den Beleg                                 |
 | Ein abgelehnter Beleg soll nicht mehr übergeben werden                 | Eine Person der Kanzlei vermerkt ihn als erledigt (Prüfeintrag)                            | Bis dahin bleibt er sichtbar                                 |
 | Ausfall bei der Übergabe                                               | Wiederholen, nach der Queue durch `fibu-belege-nachreichen`; die Bindung bleibt offen      | Lieber gesperrt als ungesperrt referenziert                  |
@@ -339,6 +348,22 @@ offenen und abgelehnten, die niemand erledigt hat. Er nutzt denselben Ablauf wie
   ein Recht der Finanzbuchführung und schreibt einen Prüfeintrag (`fibu.beleg.anfordern`,
   `fibu.beleg.erledigen`).
 
+### Kontoauszüge und Bankkonto (Nachtrag 23. Dezember 2026)
+
+Ungeprüfter Entwurf. Befund FP-A7-16. fibu liest einen Kontoauszug in das eingerichtete Bankkonto
+ein. Fehlt es, ist bei mehreren keines das Standardkonto (`BANKKONTO_FEHLT`) oder nennt der Auszug
+eine andere IBAN (`BANKKONTO_ABWEICHEND`), speichert fibu nichts und nimmt dieselbe Version nach der
+Einrichtung an.
+
+- **Kanzlei.** Beide Gründe stehen in „Nicht übergebene Belege“ mit eigenem Text, Mandant und einem
+  Link zu den Bankkonten des Mandanten. Es gelten die Regeln einer Ablehnung: Das Dokument ist frei,
+  der Job wiederholt täglich und höchstens siebenmal, „Erneut übergeben“ sendet sofort.
+- **Mandantin.** Im Portal nennen „Start“ und „Belege“ die Dateien, die eine Kontaktperson dieses
+  Mandanten hochgeladen hat und die fibu nicht übernommen hat (`server/fibu/taxone/belegstand.ts`,
+  dieselbe Auswahl wie die Arbeitsliste). Feste Texte sagen, dass die Kanzlei das Bankkonto
+  einrichten muss, den Grund prüft oder die Auswertung von selbst folgt. Dateien der Kanzlei und
+  Dokumente ohne Freigabe im Portal erscheinen nicht.
+
 ### Übernahme von Altbeständen entfällt (Nachtrag 18. Dezember 2026)
 
 Die Operator-Funktion, mit der der Worker die Dateien eines Übernahmepakets von fibu ablegte (F7),
@@ -456,6 +481,11 @@ und das Wiedereinreihen; `fibu-document-reference.test.ts` Urheber, Stand der Ü
 an der Bindung; `uebergabe-db.test.ts` gegen PostgreSQL, welche Belege die Kanzlei sieht, die beiden
 Auswege und die Bindung beim Upload als Mandantenkontakt; `actions.test.ts` Zugriff und Recht,
 `arbeitsliste.test.tsx` die Anzeige und `eingang.test.ts` die Bindung mit der Ablage.
+
+Seit dem 23. Dezember 2026 (FP-A7-16): `fibu-belege-db.test.ts` prüft beide Gründe zum Bankkonto bis
+zur Annahme derselben Version, `uebergabe-db.test.ts` ihre Texte für die Kanzlei und, als
+Mandantenkontakt, die Auswahl für die Mandantin, `arbeitsliste.test.tsx` den Weg zu den Bankkonten
+und `seiten.test.tsx` die Hinweise auf beiden Portalseiten.
 
 Seit F6: `fibu-belege-db.test.ts` prüft den Job gegen PostgreSQL und einen nachgebildeten Dienst
 (Übergabe als Systemakteur mit vorheriger Bindung, Idempotenz und gleichzeitige Aufträge, Ausfall

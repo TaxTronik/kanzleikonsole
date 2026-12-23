@@ -76,7 +76,16 @@ const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 const HINWEIS = 'Hinweis für die Mandantin Talwind';
 const TITEL = 'Rechnung Beispiel GmbH Talwind.pdf';
 
-type Verhalten = 'OK' | '503' | '404' | '409I' | '409T' | 'REFERENZ' | 'KONTOAUSZUG';
+type Verhalten =
+  | 'OK'
+  | '503'
+  | '404'
+  | '409I'
+  | '409T'
+  | 'BANKKONTO_FEHLT'
+  | 'BANKKONTO_ABWEICHEND'
+  | 'REFERENZ'
+  | 'KONTOAUSZUG';
 
 /** Lokaler fibu-Dienst: nimmt Belege an, idempotent je Version wie belegEinreichen in fibu. */
 class FakeFibu {
@@ -178,6 +187,9 @@ class FakeFibu {
     if (verhalten === '404')
       return this.json(res, 404, { ok: false, fehler: { code: 'NICHT_GEFUNDEN' } });
     if (verhalten === '409T') return this.konflikt(res, 'TAXONE_ABGELEHNT');
+    if (verhalten === 'BANKKONTO_FEHLT' || verhalten === 'BANKKONTO_ABWEICHEND') {
+      return this.konflikt(res, verhalten);
+    }
     if (sha(body) !== q['sha256']) {
       return this.json(res, 400, { ok: false, fehler: { code: 'UNGUELTIG', felder: {} } });
     }
@@ -894,6 +906,37 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
         [false, false],
       ]);
     });
+
+    it.each(['BANKKONTO_FEHLT', 'BANKKONTO_ABWEICHEND'] as const)(
+      'FP-A7-16: Kontoauszug mit 409 %s: eigener Grund, Dokument frei, nach der Einrichtung auf Anforderung angenommen',
+      async (grund) => {
+        const d = await hochgeladen();
+        fibu.verhalten = [grund];
+        await endgueltig(reicheBelegEin(deps(), auftragVon(d)), grund);
+        const erste = await bindung(d);
+        expect(erste).toMatchObject({
+          clientId: k.mandantId,
+          releaseReason: 'NICHT_ANGENOMMEN',
+          erledigtAm: null,
+          uebergabeGrund: grund,
+          uebergabeVersuche: 1,
+        });
+        expect(await nachreichen(0)).toMatchObject({ nachgereicht: 0, rueckstand: 1 });
+        gesendet();
+        // Das Bankkonto ist eingerichtet, die Kanzlei übergibt dieselbe Version erneut.
+        await prismaOwner.fibuDocumentReference.update({
+          where: { id: erste.id },
+          data: { uebergabeAngefordertAm: new Date() },
+        });
+        fibu.verhalten = ['KONTOAUSZUG'];
+        expect(await nachreichen(0)).toMatchObject({ nachgereicht: 1, rueckstand: 0 });
+        expect(gesendet()).toEqual(versionen(d));
+        const neue = await bindung(d);
+        expect(neue).toMatchObject({ releasedAt: null, uebergabeGrund: null });
+        expect(neue.fibuAngenommenAm).not.toBeNull();
+        expect(JSON.stringify(log.error.mock.calls)).not.toContain('Talwind');
+      },
+    );
 
     it('Ablehnung wird nie endlos wiederholt: höchstens siebenmal, danach nur auf Anforderung', async () => {
       const abgelehnt = await hochgeladen();

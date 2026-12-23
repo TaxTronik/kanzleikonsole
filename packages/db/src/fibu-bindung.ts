@@ -33,8 +33,16 @@ export function istFibuAusgeschlossen(klassifikation: string): boolean {
   return (FIBU_BINDUNG_AUSGESCHLOSSEN as readonly string[]).includes(klassifikation);
 }
 
+/**
+ * fibu nimmt den Kontoauszug an, sobald die Kanzlei das Bankkonto eingerichtet
+ * oder berichtigt hat (FP-A7-16). Bis dahin ist nichts gespeichert, und dieselbe
+ * Version lässt sich erneut übergeben.
+ */
+export const FIBU_BELEG_BANKKONTO = ['BANKKONTO_FEHLT', 'BANKKONTO_ABWEICHEND'] as const;
+
 /** fibu hat abgelehnt oder nicht auswertbar geantwortet: begrenzt wiederholen. */
 export const FIBU_BELEG_ABLEHNUNGEN = [
+  ...FIBU_BELEG_BANKKONTO,
   'IDEMPOTENZ_ABWEICHUNG',
   'TAXONE_ABGELEHNT',
   'KONFLIKT',

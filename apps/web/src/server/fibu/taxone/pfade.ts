@@ -21,3 +21,11 @@ export function taxonePortalApi(angezeigterMandant: string): string {
 export function taxoneKanzleiBasis(mandantId: string): string {
   return `/staff/clients/${encodeURIComponent(mandantId)}/taxone`;
 }
+
+/** Abschnitt „Bankkonten“ auf der ersten Seite dieses Bereichs. */
+export const BANKKONTEN_ANKER = 'bankkonten';
+
+/** Dort richtet die Kanzlei das Bankkonto für Kontoauszüge ein (FIBU-BANK-001). */
+export function bankkontenHref(mandantId: string): string {
+  return `${taxoneKanzleiBasis(mandantId)}#${BANKKONTEN_ANKER}`;
+}

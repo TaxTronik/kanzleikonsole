@@ -2,7 +2,8 @@
 // Belege, die fibu nicht übernommen hat (FP-A9-10; Fachkatalog:
 // FIBU-NACHWEIS-001, ungeprüfter Entwurf): Liste der Arbeitsliste
 // /staff/fibu mit Mandant, Beleg, Grund und den beiden Auswegen (erneut
-// übergeben, nach einer Ablehnung auch erledigt). Ohne solche Belege nichts.
+// übergeben, nach einer Ablehnung auch erledigt). Liegt es am Bankkonto, führt
+// ein Link zu dessen Einrichtung (FP-A7-16). Ohne solche Belege nichts.
 // Auswahl und Texte: server/fibu/uebergabe.ts.
 // =============================================================================
 
@@ -10,6 +11,7 @@ import Link from 'next/link';
 import { berlinerKalendertag, kalendertag } from '@taxtronik/fibu-contract/anzeige';
 import { belegErledigenAction, belegErneutUebergebenAction } from '../actions';
 import { ActionForm, type FormAction } from '@/components/action-form';
+import { bankkontenHref } from '@/server/fibu/taxone/pfade';
 import type { NichtUebergebenerBeleg, NichtUebergebeneBelege } from '@/server/fibu/uebergabe';
 
 function BelegAktion({
@@ -107,7 +109,18 @@ export function NichtUebergebeneBelegeListe({ daten }: { daten: NichtUebergebene
               <td className="px-3 py-2 whitespace-nowrap">
                 {kalendertag(berlinerKalendertag(b.eingereichtAm))}
               </td>
-              <td className="px-3 py-2">{b.grund}</td>
+              <td className="px-3 py-2">
+                {b.grund}
+                {b.bankkonto ? (
+                  <Link
+                    className="mt-1 block font-medium text-primary underline"
+                    href={bankkontenHref(b.mandant.id)}
+                    aria-label={`Bankkonten von ${b.mandant.name} öffnen`}
+                  >
+                    Bankkonten öffnen
+                  </Link>
+                ) : null}
+              </td>
               <td className="px-3 py-2 text-right">{b.versuche === 0 ? '–' : b.versuche}</td>
               <td className="px-3 py-2">
                 <Auswege beleg={b} />

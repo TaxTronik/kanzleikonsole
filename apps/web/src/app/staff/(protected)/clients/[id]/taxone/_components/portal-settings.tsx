@@ -16,6 +16,7 @@
 import { useState, useTransition } from 'react';
 import { GELDKONTO, text } from '@taxtronik/fibu-contract/anzeige';
 import { callAction } from '@/lib/call-action';
+import { BANKKONTEN_ANKER } from '@/server/fibu/taxone/pfade';
 
 type Ergebnis = { ok: boolean; error?: string };
 
@@ -94,7 +95,7 @@ export function PortalSettings({
         </button>
       </section>
 
-      <section className="card space-y-4 p-5">
+      <section id={BANKKONTEN_ANKER} className="card scroll-mt-20 space-y-4 p-5">
         <h2 className="text-lg font-semibold">Bankkonten</h2>
         {accounts.length === 0 ? (
           <p className="text-sm text-muted">

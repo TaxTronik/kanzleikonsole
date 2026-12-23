@@ -7,6 +7,8 @@
 // Rückstand (nichtUebergebeneBelege, fibu-belege-db.test.ts). Dazu die beiden
 // Auswege (erneut übergeben, erledigt) und die Bindung eines Uploads im Portal
 // (fibuBelegBindenTx) als Mandantenkontakt.
+// FP-A7-16: Liegt es am Bankkonto, nennt die Kanzleiliste den eigenen Grund; die
+// Mandantin sieht dieselben Belege, aber nur ihre eigenen Dateien (belegstand.ts).
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { PrismaClient } from '@taxtronik/db/prisma-client';
@@ -29,6 +31,7 @@ import {
   uebergabeAnfordernTx,
   uebergabeText,
 } from '../uebergabe';
+import { BELEGMELDUNGEN_ANZEIGE, BELEGMELDUNG_TEXTE, belegmeldungenTx } from '../taxone/belegstand';
 
 // Quality hat Platzhalter-URLs, aber keine Datenbank: im db-CI-Job DB_TESTS=1.
 const enabled = process.env.DB_TESTS === '1';
@@ -49,6 +52,12 @@ type Stand = Prisma.FibuDocumentReferenceUncheckedUpdateInput;
   });
   let tenantId: string, staffId: string, mandantA: string, mandantB: string;
 
+  const alsKontakt = <T>(kontakt: string, fn: (tx: Prisma.TransactionClient) => Promise<T>) =>
+    app.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT set_config('app.current_tenant_id',${tenantId},true), set_config('app.current_actor_id',${kontakt},true), set_config('app.current_actor_type','CLIENT_CONTACT',true)`;
+      return fn(tx);
+    });
+
   const imTenant = <T>(fn: (tx: Prisma.TransactionClient) => Promise<T>, tenant = tenantId) =>
     app.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT set_config('app.current_tenant_id',${tenant},true), set_config('app.current_actor_id',${staffId},true), set_config('app.current_actor_type','STAFF',true)`;
@@ -67,7 +76,19 @@ type Stand = Prisma.FibuDocumentReferenceUncheckedUpdateInput;
     return id;
   }
 
-  async function dokument(titel: string, clientId: string) {
+  const kontaktVon = async (clientId: string) =>
+    (
+      await owner.clientContact.create({
+        data: {
+          tenantId,
+          clientId,
+          email: `anna-${randomUUID()}@example.test`,
+          fullName: 'Anna Muster',
+        },
+      })
+    ).id;
+
+  async function dokument(titel: string, clientId: string, geteilt = false) {
     const angelegt = await owner.document.create({
       data: {
         tenantId,
@@ -75,6 +96,7 @@ type Stand = Prisma.FibuDocumentReferenceUncheckedUpdateInput;
         title: titel,
         classification: 'GOBD_INVOICE',
         mimeType: 'application/pdf',
+        ...(geteilt ? { sharedWithClientAt: new Date() } : {}),
       },
     });
     const version = await owner.documentVersion.create({
@@ -98,10 +120,22 @@ type Stand = Prisma.FibuDocumentReferenceUncheckedUpdateInput;
   /** Gebundener Beleg (oder Abholung) mit dem Stand seiner Übergabe. */
   async function bindung(
     titel: string,
-    opts: { clientId?: string; abholung?: boolean; stand?: Stand } = {},
+    opts: {
+      clientId?: string;
+      abholung?: boolean;
+      /** Von dieser Kontaktperson im Portal hochgeladen. */
+      kontakt?: string;
+      /** Vorgabe: ein Upload im Portal ist im Portal sichtbar, sonst nicht. */
+      geteilt?: boolean;
+      stand?: Stand;
+    } = {},
   ): Promise<string> {
     const clientId = opts.clientId ?? mandantA;
-    const { document: documentId, version: documentVersionId } = await dokument(titel, clientId);
+    const { document: documentId, version: documentVersionId } = await dokument(
+      titel,
+      clientId,
+      opts.geteilt ?? opts.kontakt !== undefined,
+    );
     const bezug = opts.abholung
       ? {
           fibuSubject: 'ABHOLUNG',
@@ -114,8 +148,8 @@ type Stand = Prisma.FibuDocumentReferenceUncheckedUpdateInput;
       : {
           fibuSubject: 'BELEG',
           fibuBelegZweck: 'TAXONE_EINGANG',
-          vonArt: 'KANZLEI',
-          vonId: staffId,
+          vonArt: opts.kontakt ? 'MANDANT' : 'KANZLEI',
+          vonId: opts.kontakt ?? staffId,
         };
     await imTenant(async (tx) => {
       const { id } = await tx.fibuDocumentReference.create({
@@ -208,7 +242,7 @@ type Stand = Prisma.FibuDocumentReferenceUncheckedUpdateInput;
     ]);
     const spaeter = await lies([mandantA, mandantB], SPAETER());
     expect(spaeter.gesamt).toBe(5);
-    const offen = { abgelehnt: false, erneut: 'moeglich' };
+    const offen = { abgelehnt: false, bankkonto: false, erneut: 'moeglich' };
     expect(spaeter.belege.map(({ id: _id, eingereichtAm: _am, ...b }) => b)).toEqual([
       {
         mandant: { id: mandantA, name: 'Muster A GmbH' },
@@ -230,6 +264,7 @@ type Stand = Prisma.FibuDocumentReferenceUncheckedUpdateInput;
         grund: UEBERGABE_TEXTE.TAXONE_ABGELEHNT,
         versuche: 1,
         abgelehnt: true,
+        bankkonto: false,
         erneut: 'moeglich',
       },
       {
@@ -238,6 +273,7 @@ type Stand = Prisma.FibuDocumentReferenceUncheckedUpdateInput;
         grund: 'Die Finanzbuchführung hat diesen Beleg abgelehnt.',
         versuche: 0,
         abgelehnt: true,
+        bankkonto: false,
         erneut: 'moeglich',
       },
       {
@@ -290,19 +326,11 @@ type Stand = Prisma.FibuDocumentReferenceUncheckedUpdateInput;
   });
 
   it('Upload im Portal: bindet den Beleg als Mandantenkontakt, bevor ein Auftrag entsteht', async () => {
-    const kontakt = await owner.clientContact.create({
-      data: {
-        tenantId,
-        clientId: mandantA,
-        email: `anna-${randomUUID()}@example.test`,
-        fullName: 'Anna Muster',
-      },
-    });
-    const wer = { tenantId, actorId: kontakt.id, actorType: 'CLIENT_CONTACT' } as const;
+    const kontakt = await kontaktVon(mandantA);
+    const wer = { tenantId, actorId: kontakt, actorType: 'CLIENT_CONTACT' } as const;
     const { document: d, version: v } = await dokument('Aus dem Portal', mandantA);
-    await app.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT set_config('app.current_tenant_id',${tenantId},true), set_config('app.current_actor_id',${kontakt.id},true), set_config('app.current_actor_type','CLIENT_CONTACT',true)`;
-      await fibuBelegBindenTx(tx, wer, {
+    await alsKontakt(kontakt, (tx) =>
+      fibuBelegBindenTx(tx, wer, {
         tenantId,
         mandantId: mandantA,
         dokumentId: d,
@@ -310,27 +338,95 @@ type Stand = Prisma.FibuDocumentReferenceUncheckedUpdateInput;
         sha256: SHA.toString('hex'),
         zweck: 'TAXONE_EINGANG',
         vonArt: 'MANDANT',
-        vonId: kontakt.id,
-      });
-    });
+        vonId: kontakt,
+      }),
+    );
     const [ref] = await owner.fibuDocumentReference.findMany({ where: { documentId: d } });
     expect(ref).toMatchObject({
       clientId: mandantA,
       documentVersionId: v,
       fibuBelegZweck: 'TAXONE_EINGANG',
       vonArt: 'MANDANT',
-      vonId: kontakt.id,
-      createdBy: kontakt.id,
+      vonId: kontakt,
+      createdBy: kontakt,
       fibuAngenommenAm: null,
       releasedAt: null,
     });
     const eintrag = await owner.auditLog.findFirst({
       where: { tenantId, action: 'fibu.beleg.einreichen', resourceId: d },
     });
-    expect(eintrag).toMatchObject({ actorType: 'CLIENT_CONTACT', actorId: kontakt.id });
+    expect(eintrag).toMatchObject({ actorType: 'CLIENT_CONTACT', actorId: kontakt });
     // Ohne Auftrag erscheint der Beleg nach der Frist in der Liste.
     expect((await lies([mandantA])).belege.map((b) => b.dokument.id)).not.toContain(d);
     expect((await lies([mandantA], SPAETER())).belege.map((b) => b.dokument.id)).toContain(d);
+  });
+
+  it('FP-A7-16: ohne passendes Bankkonto nennt die Liste den eigenen Grund; erneut übergeben und erledigt möglich', async () => {
+    const m = await mandant('Muster F GmbH');
+    for (const grund of ['BANKKONTO_FEHLT', 'BANKKONTO_ABWEICHEND']) {
+      await bindung(grund, { clientId: m, stand: { ...gescheitert(grund), ...FREI() } });
+    }
+    const liste = (await lies([m])).belege;
+    expect(liste.map((b) => [b.grund, b.bankkonto, b.abgelehnt, b.erneut])).toEqual([
+      [expect.stringContaining('zuerst einrichten, dann erneut übergeben'), true, true, 'moeglich'],
+      [expect.stringContaining('andere IBAN'), true, true, 'moeglich'],
+    ]);
+  });
+
+  it('FP-A7-16: Die Mandantin sieht ihre eigenen nicht übernommenen Dateien, bis sie übergeben oder erledigt sind', async () => {
+    const m = await mandant('Muster G GmbH');
+    const anderer = await mandant('Muster H GmbH');
+    const kontakt = await kontaktVon(m);
+    const portal = { clientId: m, kontakt };
+    const abgelehnt = (grund: string): Stand => ({ ...gescheitert(grund), ...FREI() });
+    await bindung('auszug-oktober.csv', { ...portal, stand: abgelehnt('BANKKONTO_FEHLT') });
+    await bindung('auszug-fremd.csv', { ...portal, stand: abgelehnt('BANKKONTO_ABWEICHEND') });
+    await bindung('bon.pdf', { ...portal, stand: abgelehnt('TAXONE_ABGELEHNT') });
+    await bindung('spaet.pdf', { ...portal, stand: gescheitert('DIENST', 8) });
+    // Nicht zu sehen: übergeben, erledigt, nicht (mehr) freigegeben, von der Kanzlei, anderer Mandant.
+    await bindung('fertig.pdf', { ...portal, stand: { fibuAngenommenAm: new Date() } });
+    await bindung('erledigt.csv', {
+      ...portal,
+      stand: { ...abgelehnt('BANKKONTO_FEHLT'), erledigtAm: new Date(), erledigtVon: staffId },
+    });
+    await bindung('intern.csv', {
+      ...portal,
+      geteilt: false,
+      stand: abgelehnt('BANKKONTO_FEHLT'),
+    });
+    await bindung('kanzlei.csv', {
+      clientId: m,
+      geteilt: true,
+      stand: abgelehnt('BANKKONTO_FEHLT'),
+    });
+    await bindung('beim-anderen.csv', {
+      clientId: anderer,
+      kontakt: await kontaktVon(anderer),
+      stand: abgelehnt('BANKKONTO_FEHLT'),
+    });
+
+    const sicht = (jetzt?: Date) =>
+      alsKontakt(kontakt, (tx) => belegmeldungenTx(tx, { tenantId, mandantId: m }, jetzt));
+    // Ein kurzer Ausfall erscheint erst nach der Frist, wie bei der Kanzlei.
+    expect((await sicht()).meldungen.map((z) => [z.titel, z.text])).toEqual([
+      ['bon.pdf', BELEGMELDUNG_TEXTE.inKlaerung],
+      ['auszug-fremd.csv', BELEGMELDUNG_TEXTE.bankkontoAbweichend],
+      ['auszug-oktober.csv', BELEGMELDUNG_TEXTE.bankkontoFehlt],
+    ]);
+    expect(BELEGMELDUNG_TEXTE.bankkontoFehlt).toContain(
+      'Ihre Kanzlei muss erst das Bankkonto einrichten',
+    );
+    const spaeter = await sicht(SPAETER());
+    expect(spaeter.gesamt).toBe(4);
+    expect(spaeter.meldungen[0]).toMatchObject({
+      titel: 'spaet.pdf',
+      text: BELEGMELDUNG_TEXTE.verzoegert,
+    });
+    for (let i = 0; i < BELEGMELDUNGEN_ANZEIGE; i += 1) {
+      await bindung(`weitere-${i}.csv`, { ...portal, stand: abgelehnt('BANKKONTO_FEHLT') });
+    }
+    const viele = await sicht();
+    expect([viele.gesamt, viele.meldungen.length]).toEqual([13, BELEGMELDUNGEN_ANZEIGE]);
   });
 
   it('nur Mandanten der Liste und nur der eigene Tenant', async () => {

@@ -4,7 +4,8 @@
 // asynchron in fibu). Vom Stapel kommen die obersten 50, mit `?stapel=` mehr, dazu der
 // Beleg aus `?beleg=`; von den Kontofragen eine Seite (`?konto=`, TX1-LST-001).
 // Weitere Belege eines Reiters holt `findInbound`. Ohne Postfach und ohne Abruf bei der Bank (in der Konsole nicht
-// angeboten). Quellstand 76ca3380, eingang/page.tsx.
+// angeboten). Darüber steht, welche hochgeladenen Dateien fibu nicht übernommen hat
+// (FP-A7-16, _components/eingangshinweise.tsx). Quellstand 76ca3380, eingang/page.tsx.
 import type { Metadata } from 'next';
 import { InboundView, readBankPage, readPile } from '@taxone/ui';
 import { SeiteQuerySchema, ZuordnungenQuerySchema } from '@taxtronik/fibu-contract';
@@ -35,6 +36,7 @@ import {
 } from '../_aktionen/eingang';
 import { einzeln, queryAus, stoerung, type Suchparameter } from '../_components/seite';
 import { TaxoneAnsicht } from '../_components/ansicht';
+import { Eingangshinweise, eingangshinweiseLesen } from '../_components/eingangshinweise';
 import { TaxoneZustand } from '../_components/zustand';
 
 export const metadata: Metadata = { title: 'Belege' };
@@ -44,7 +46,7 @@ async function TaxoneInboundPage({ searchParams }: { searchParams: Promise<Suchp
   if (!seite.ok) return <TaxoneZustand zustand={seite.zustand} />;
   const params = await searchParams;
   const { limit, topId } = readPile(params);
-  const [overview, assignment, bank] = await Promise.all([
+  const [overview, assignment, bank, hinweise] = await Promise.all([
     taxoneLesen(seite, 'portalEingaengeLesen'),
     taxoneLesen(seite, 'portalZuordnungenLesen', {
       query: queryAus(ZuordnungenQuerySchema, { limit, belegId: topId }),
@@ -52,43 +54,47 @@ async function TaxoneInboundPage({ searchParams }: { searchParams: Promise<Suchp
     taxoneLesen(seite, 'portalKontoauszugLesen', {
       query: queryAus(SeiteQuerySchema, { seite: readBankPage(params).page }),
     }),
+    eingangshinweiseLesen(seite),
   ]);
   if (!overview.ok || !assignment.ok || !bank.ok) {
     return <TaxoneZustand zustand={stoerung(overview, assignment, bank)} />;
   }
   const beleg = einzeln(params.beleg);
   return (
-    <TaxoneAnsicht
-      ansicht={InboundView}
-      overview={overview.daten}
-      assignment={assignment.daten}
-      bank={bank.daten}
-      bankConnections={[]}
-      initialId={beleg !== null && isUuid(beleg) ? beleg : null}
-      mailbox={null}
-      actions={{
-        answerBank,
-        undoBank,
-        startBankFetch,
-        continueBankFetch,
-        cancelBankFetch,
-        fetchInboundMail,
-        assignInboundAccount,
-        assignInboundUnit,
-        checkInbound,
-        fillInboundBasics,
-        findInbound,
-        handOverInbound,
-        markInboundPaid,
-        rejectInbound,
-        restoreInbound,
-        saveAccount,
-        setInboundDirectDebit,
-        setInboundEuroAmount,
-        takeBackInbound,
-      }}
-      showHandedOver={einzeln(params.ansicht) === 'abgegeben'}
-    />
+    <>
+      <Eingangshinweise daten={hinweise} />
+      <TaxoneAnsicht
+        ansicht={InboundView}
+        overview={overview.daten}
+        assignment={assignment.daten}
+        bank={bank.daten}
+        bankConnections={[]}
+        initialId={beleg !== null && isUuid(beleg) ? beleg : null}
+        mailbox={null}
+        actions={{
+          answerBank,
+          undoBank,
+          startBankFetch,
+          continueBankFetch,
+          cancelBankFetch,
+          fetchInboundMail,
+          assignInboundAccount,
+          assignInboundUnit,
+          checkInbound,
+          fillInboundBasics,
+          findInbound,
+          handOverInbound,
+          markInboundPaid,
+          rejectInbound,
+          restoreInbound,
+          saveAccount,
+          setInboundDirectDebit,
+          setInboundEuroAmount,
+          takeBackInbound,
+        }}
+        showHandedOver={einzeln(params.ansicht) === 'abgegeben'}
+      />
+    </>
   );
 }
 
