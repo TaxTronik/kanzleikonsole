@@ -297,7 +297,7 @@ async function reicheOffeneNach(l: TenantLauf): Promise<'fertig' | 'abbruch'> {
 }
 
 /** Angenommene Belege ab `nach`, nach Mandant geordnet. */
-function liesAngenommene(l: TenantLauf, nach: string | null): Promise<Bindung[]> {
+function liesAngenommene(l: TenantLauf, nach: Bindung | null): Promise<Bindung[]> {
   return l.deps.runAtomic(l.tenantId, (tx) =>
     tx.fibuDocumentReference.findMany({
       where: {
@@ -305,10 +305,16 @@ function liesAngenommene(l: TenantLauf, nach: string | null): Promise<Bindung[]>
         client: ZUGELASSEN,
         ...OFFEN,
         fibuAngenommenAm: { not: null },
+        // Kein `cursor`: Fiele dessen Zeile inzwischen aus dem Filter, ginge die nächste verloren.
+        ...(nach && {
+          OR: [
+            { clientId: { gt: nach.clientId } },
+            { clientId: nach.clientId, id: { gt: nach.id } },
+          ],
+        }),
       },
       orderBy: [{ clientId: 'asc' }, { id: 'asc' }],
       take: l.jeAbgleich,
-      ...(nach === null ? {} : { cursor: { id: nach }, skip: 1 }),
       select: FELDER,
     }),
   );
@@ -427,7 +433,7 @@ async function vergleicheBlock(
 /** Vergleicht alle angenommenen Belege mit fibu; `null` nach einem Ausfall. */
 async function vergleicheBestand(l: TenantLauf): Promise<Bestand | null> {
   const bestand: Bestand = { fehlend: [], ohneErgebnis: [] };
-  let nach: string | null = null;
+  let nach: Bindung | null = null;
   for (;;) {
     const seite: Bindung[] = await liesAngenommene(l, nach);
     for (const mandantId of new Set(seite.map((b) => b.clientId))) {
@@ -435,7 +441,7 @@ async function vergleicheBestand(l: TenantLauf): Promise<Bestand | null> {
       if (!(await vergleicheBlock(l, mandantId, belege, bestand))) return null;
     }
     if (seite.length < l.jeAbgleich) return bestand;
-    nach = seite.at(-1)!.id;
+    nach = seite.at(-1)!;
   }
 }
 

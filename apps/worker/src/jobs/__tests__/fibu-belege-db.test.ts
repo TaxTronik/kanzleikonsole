@@ -125,6 +125,8 @@ class FakeFibu {
   verhalten: Verhalten[] = [];
   /** Läuft, während der nächste Beleg bei fibu liegt, vor der Antwort; je Anfrage einer. */
   waehrend: Array<() => Promise<unknown>> = [];
+  /** Läuft vor der Antwort auf den nächsten Abgleich, mit dessen Mandanten. */
+  waehrendAbgleich: ((mandantId: string) => Promise<unknown>) | null = null;
   /** Zustand für jede Anfrage, solange gesetzt (nach `verhalten`). */
   dauerhaft: Verhalten | null = null;
   anfragen: Array<{
@@ -193,7 +195,7 @@ class FakeFibu {
     }
     const url = new URL(target, 'http://x');
     if (req.method === 'POST' && url.pathname === ENDPUNKTE.belegeAbgleichen.pfad) {
-      this.gleicheAb(res, BelegeAbgleichenBodySchema.parse(JSON.parse(body.toString('utf8'))));
+      void this.gleicheAb(res, BelegeAbgleichenBodySchema.parse(JSON.parse(body.toString('utf8'))));
       return;
     }
     const query = Object.fromEntries(url.searchParams.entries());
@@ -208,11 +210,14 @@ class FakeFibu {
   }
 
   /** Wie belegabgleich.ts in fibu: fremde und unbekannte Versionen fehlen. */
-  private gleicheAb(
+  private async gleicheAb(
     res: ServerResponse,
     frage: ReturnType<typeof BelegeAbgleichenBodySchema.parse>,
   ) {
     this.abgleiche.push(frage);
+    const vorher = this.waehrendAbgleich;
+    this.waehrendAbgleich = null;
+    await vorher?.(frage.mandantId);
     if (this.abgleichGestoert) {
       return this.json(res, 503, { ok: false, fehler: { code: 'ZEITLIMIT' } });
     }
@@ -453,6 +458,7 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
     fibu.belege.clear();
     fibu.verhalten = [];
     fibu.waehrend = [];
+    fibu.waehrendAbgleich = null;
     fibu.dauerhaft = null;
     fibu.abgleiche = [];
     fibu.abgleichGestoert = false;
@@ -1614,6 +1620,18 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
       gesendet();
       expect(await nachreichen(0, { jeAbgleich: 2 })).toMatchObject({ wiederhergestellt: 1 });
       expect(gesendet()).toEqual(versionen(andere[1]!));
+    });
+
+    it('Endet ein Mandat während des Abgleichs, überspringt der Lauf keinen anderen Beleg', async () => {
+      const zweiter = await mandantMitKontakt(k.tenantId, k.staffId);
+      await uebergeben();
+      await uebergeben(zweiter);
+      fibu.waehrendAbgleich = (id) =>
+        prismaOwner.client.update({ where: { id }, data: { allowActive: false } });
+      await nachreichen(0, { jeAbgleich: 1 });
+      expect(new Set(fibu.abgleiche.map((x) => x.mandantId))).toEqual(
+        new Set([k.mandantId, zweiter.mandantId]),
+      );
     });
 
     it('Ausfall beim Abgleich: nichts gilt als fehlend, der nächste Lauf vergleicht erneut', async () => {
