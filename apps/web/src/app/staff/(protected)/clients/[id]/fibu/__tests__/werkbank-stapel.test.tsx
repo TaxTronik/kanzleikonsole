@@ -3,7 +3,7 @@
 // Fachkatalog: FIBU-PERIOD-LOCK-001
 // Fachkatalog: FIBU-POST-IMMUTABLE-001
 //
-// A2: Umsatz zurückstellen, Entwurf löschen, weitere Neubuchung bestätigen und eine
+// A2: Transaktion zurückstellen, Entwurf löschen, weitere Neubuchung bestätigen und eine
 // Berichtigung aus der Ablehnung des Festschreibens heraus bestätigen. Texte zu
 // Konflikten nennen den nächsten Schritt; Texte des Dienstes erscheinen nicht.
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
@@ -137,8 +137,8 @@ beforeEach(() => {
   for (const weg of Object.values(h.router)) weg.mockReset();
 });
 
-describe('A2: Umsatz zurückstellen', () => {
-  it('legt den offenen Umsatz in einen eigenen Stapel und verweist dorthin', async () => {
+describe('A2: Transaktion zurückstellen', () => {
+  it('legt die offene Transaktion in einen eigenen Stapel und verweist dorthin', async () => {
     h.aktionen.arbeitspositionAuslagernAction.mockResolvedValue({
       ok: true,
       batchId: STAPEL,
@@ -154,9 +154,9 @@ describe('A2: Umsatz zurückstellen', () => {
       workItemId: POSTEN,
       body: { expectedVersion: 3 },
     });
-    // Der nächste offene Umsatz steht in der Maske, die Meldung bleibt.
+    // Die nächste offene Transaktion steht in der Maske, die Meldung bleibt.
     expect(screen.getByLabelText<HTMLInputElement>('Buchungstext').value).toBe('Telefon');
-    expect(screen.getByRole('link', { name: 'Zurückgestellten Umsatz öffnen' })).toHaveProperty(
+    expect(screen.getByRole('link', { name: 'Zurückgestellte Transaktion öffnen' })).toHaveProperty(
       'pathname',
       `/buchungen/${ZIEL}`,
     );

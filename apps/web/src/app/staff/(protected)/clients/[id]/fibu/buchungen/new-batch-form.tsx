@@ -10,8 +10,11 @@
 // Wirtschaftsjahres des Betriebs (`buchungszeitraeume` aus
 // `@taxtronik/fibu-contract/anzeige`); vorgewählt sind das Wirtschaftsjahr und
 // der Zeitraum, die den Berliner Kalendertag des Servers enthalten
-// (`today`, nicht die UTC-Uhr des Browsers), sonst das erste. Nach dem Anlegen
-// öffnet sich die Werkbank des Stapels. fibu prüft Zeitraum und Sperren selbst.
+// (`today`, nicht die UTC-Uhr des Browsers), sonst das erste. Ein Link aus
+// „Transaktionen ohne Stapel“ gibt stattdessen seinen Monat vor (`month`); ist der
+// Zeitraum schon festgeschrieben, entsteht ein Nachtragsstapel. Nach dem Anlegen
+// öffnet sich die Werkbank des Stapels; blieb etwas zurück, bleibt die Seite mit der
+// Meldung stehen (`befuellung.ts`). fibu prüft Zeitraum und Sperren selbst.
 // =============================================================================
 
 import { useRouter } from 'next/navigation';
@@ -23,7 +26,9 @@ import {
 } from '@taxtronik/fibu-contract/anzeige';
 import { stapelAnlegenAction } from '../_aktionen/buchen';
 import { ActionFeedback } from '../_components/feedback';
+import { NEUER_STAPEL, transaktionen } from '../_components/free-transactions';
 import { useFibuAction } from '../_components/use-fibu-action';
+import { anlageFehlerText, befuellungsMeldung, nichtAllesUebernommen } from './befuellung';
 
 export interface NewBatchUnit {
   readonly id: string;
@@ -37,14 +42,31 @@ export interface NewBatchUnit {
   }[];
 }
 
+/** Zeitraum eines festgeschriebenen Stapels der Liste. */
+export interface PostedPeriod {
+  readonly unitName: string;
+  readonly from: string | null;
+  readonly to: string | null;
+}
+
+const beruehrt = (von: string, bis: string, monat: string) =>
+  von.slice(0, 7) <= monat && bis.slice(0, 7) >= monat;
+
 /** Auswahl Betrieb → offenes Wirtschaftsjahr → Zeitraum (FIBU-UNIT-001). */
-function useBatchSelection(units: readonly NewBatchUnit[], today: string) {
+function useBatchSelection(
+  units: readonly NewBatchUnit[],
+  today: string,
+  month: string | undefined,
+) {
   const [unitId, setUnitId] = useState(units[0]?.id ?? '');
   const unit = units.find((candidate) => candidate.id === unitId);
   const openYears = (unit?.fiscalYears ?? []).filter((fiscalYear) => !fiscalYear.locked);
   const [year, setYear] = useState<number | null>(null);
   const fiscalYear =
     openYears.find((candidate) => candidate.year === year) ??
+    openYears.find(
+      ({ startsOn, endsOn }) => month !== undefined && beruehrt(startsOn, endsOn, month),
+    ) ??
     vorgewaehltesWirtschaftsjahr(openYears, today);
   const options = fiscalYear
     ? buchungszeitraeume(
@@ -57,6 +79,7 @@ function useBatchSelection(units: readonly NewBatchUnit[], today: string) {
   // Vorschlag: Zeitraum mit dem heutigen Berliner Tag, sonst der erste des Wirtschaftsjahres.
   const period =
     options.find((option) => option.schluessel === periodKey) ??
+    options.find(({ von, bis }) => month !== undefined && beruehrt(von, bis, month)) ??
     options.find((option) => option.von <= today && option.bis >= today) ??
     options[0];
   return {
@@ -83,12 +106,21 @@ export function NewBatchForm({
   clientId,
   units,
   today,
+  month,
+  unassigned = 0,
+  posted = [],
   buchungenHref,
 }: {
   clientId: string;
   units: readonly NewBatchUnit[];
   /** Berliner Kalendertag vom Server (`berlinerKalendertag()`), nicht die UTC-Uhr des Browsers. */
   today: string;
+  /** Vorgewählter Monat (`JJJJ-MM`) aus „Transaktionen ohne Stapel“. */
+  month?: string | undefined;
+  /** Freie Transaktionen ohne Betrieb; nur bei mehreren Betrieben von Belang. */
+  unassigned?: number;
+  /** Festgeschriebene Stapel: Ein weiterer desselben Zeitraums ist ein Nachtrag. */
+  posted?: readonly PostedPeriod[];
   /** Pfad der Stapelliste (`fibuHref(id, 'buchungen')`); die Werkbank liegt darunter. */
   buchungenHref: string;
 }) {
@@ -105,29 +137,53 @@ export function NewBatchForm({
     selectUnit,
     selectYear,
     setPeriodKey,
-  } = useBatchSelection(units, today);
+  } = useBatchSelection(units, today, month);
   const [label, setLabel] = useState('');
+  const supplement = posted.some(
+    ({ unitName, from, to }) =>
+      unitName === unit?.name && from === period?.von && to === period?.bis,
+  );
+  const defaultLabel = supplement
+    ? (period?.text ?? '').replace('Buchungen', 'Nachtrag')
+    : (period?.text ?? '');
+
+  const stapelHref = (batchId: string) => `${buchungenHref}/${encodeURIComponent(batchId)}`;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!unit || !fiscalYear || !period) return;
-    const autoPopulate = new FormData(event.currentTarget).get('autoPopulate') === 'on';
+    const eingaben = new FormData(event.currentTarget);
+    const autoPopulate = eingaben.get('autoPopulate') === 'on';
+    const includeUnassigned = autoPopulate && eingaben.get('includeUnassigned') === 'on';
     await run(
       () =>
         stapelAnlegenAction(clientId, {
           businessUnitId: unit.id,
           fiscalYear: fiscalYear.year,
-          label: label.trim() || period.text,
+          label: label.trim() || defaultLabel,
           periodFrom: period.von,
           periodTo: period.bis,
           autoPopulate,
+          ...(includeUnassigned ? { includeUnassigned } : {}),
         }),
       {
-        success: (result) =>
-          `Stapel angelegt; ${result.ok ? String(result.assignedWorkItems) : '0'} Transaktionen übernommen.`,
+        success: (result) => {
+          if (!result.ok) return '';
+          const meldung = befuellungsMeldung(
+            `Stapel angelegt; ${transaktionen(result.assignedWorkItems)} übernommen.`,
+            result,
+          );
+          return {
+            ...meldung,
+            links: [{ label: 'Stapel öffnen', href: stapelHref(result.batchId) }],
+          };
+        },
+        failure: anlageFehlerText,
         refresh: false,
         onSuccess: (result) => {
-          if (result.ok) router.push(`${buchungenHref}/${encodeURIComponent(result.batchId)}`);
+          if (!result.ok) return;
+          if (nichtAllesUebernommen(result)) router.refresh();
+          else router.push(stapelHref(result.batchId));
         },
       },
     );
@@ -135,7 +191,11 @@ export function NewBatchForm({
 
   if (units.length === 0) return null;
   return (
-    <form className="card space-y-4 p-5" onSubmit={(event) => void submit(event)}>
+    <form
+      id={NEUER_STAPEL}
+      className="card scroll-mt-4 space-y-4 p-5"
+      onSubmit={(event) => void submit(event)}
+    >
       <h2 className="text-base font-semibold text-primary">Neuer Buchungsstapel</h2>
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <label className="label" htmlFor={`${id}-unit`}>
@@ -190,7 +250,7 @@ export function NewBatchForm({
             id={`${id}-label`}
             className="input mt-1"
             value={label}
-            placeholder={period?.text ?? ''}
+            placeholder={defaultLabel}
             maxLength={160}
             onChange={(event) => setLabel(event.target.value)}
           />
@@ -200,6 +260,18 @@ export function NewBatchForm({
         <input type="checkbox" name="autoPopulate" defaultChecked />
         Freie Transaktionen des Zeitraums aus dem Datenstapel übernehmen
       </label>
+      {units.length > 1 && unassigned > 0 ? (
+        <label className="flex items-center gap-2 text-sm text-secondary">
+          <input type="checkbox" name="includeUnassigned" />
+          Auch Transaktionen ohne Betrieb übernehmen; sie gehören dann zu „{unit?.name}“
+        </label>
+      ) : null}
+      {supplement ? (
+        <p className="alert-info-sm" role="note">
+          Für diesen Zeitraum ist schon ein Stapel festgeschrieben. Der neue Stapel wird ein
+          Nachtragsstapel und übernimmt nur, was seither dazugekommen ist.
+        </p>
+      ) : null}
       {openYears.length === 0 ? (
         <p className="alert-warning" role="status">
           Für diesen Betrieb ist kein offenes Wirtschaftsjahr angelegt.

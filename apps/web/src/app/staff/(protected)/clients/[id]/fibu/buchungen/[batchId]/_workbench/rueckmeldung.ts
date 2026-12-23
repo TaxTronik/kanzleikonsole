@@ -89,7 +89,7 @@ export function berichtigungszeitraum(schluessel: string): string {
 const NICHT_FESTSCHREIBBAR =
   'Der Stapel lässt sich so nicht festschreiben. Entweder ist er inzwischen festgeschrieben, ein Storno zu einer enthaltenen Neubuchung ist es noch nicht, oder der Beginn des Wirtschaftsjahres passt nicht zu dem des Betriebs. Laden Sie die Seite neu, und prüfen Sie Stornostapel und Einstellungen des Betriebs.';
 const NICHT_ZURUECKSTELLBAR =
-  'Der Umsatz lässt sich nicht zurückstellen: Er ist inzwischen gebucht oder gehört zu einem bestätigten Geldtransit. Bitte laden Sie die Seite neu.';
+  'Die Transaktion lässt sich nicht zurückstellen: Sie ist inzwischen gebucht oder gehört zu einem bestätigten Geldtransit. Bitte laden Sie die Seite neu.';
 const STAPEL_NICHT_LOESCHBAR =
   'Der Stapel lässt sich nicht löschen: Er ist kein Entwurf mehr, enthält inzwischen Buchungen, oder das Gegenstück eines Geldtransits ist schon festgeschrieben. Bitte laden Sie die Seite neu.';
 

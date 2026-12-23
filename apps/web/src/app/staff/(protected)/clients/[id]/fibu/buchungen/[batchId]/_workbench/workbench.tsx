@@ -8,6 +8,7 @@
 //
 // Quellstand (feat/fibu-modul @ 76ca3380, `_workbench/workbench.tsx`), zerlegt:
 //   batch-header        Status, Fortschritt, Statuswechsel, Vier-Augen-Hinweis
+//   free-in-period      Transaktionen ohne Stapel, Nachtragsstapel
 //   work-item-list      Transaktionen mit Filter
 //   booking-editor      Erfassung einer Transaktion (geführt/klassisch)
 //   posting-components  Kontierungszeilen, Kontoauswahl
@@ -37,6 +38,7 @@ import { confirmDialog } from '@/components/ui/modal';
 import type { ActionResult } from '@/server/actions/types';
 import {
   buchungLoeschenAction,
+  stapelAnlegenAction,
   stapelBefuellenAction,
   stapelEinreichenAction,
   stapelFestschreibenAction,
@@ -45,12 +47,15 @@ import {
 } from '../../../_aktionen/buchen';
 import type { FibuRechte } from '../../../_components/fibu-frame';
 import { ActionFeedback } from '../../../_components/feedback';
+import { transaktionen } from '../../../_components/free-transactions';
 import { useFibuAction } from '../../../_components/use-fibu-action';
+import { anlageFehlerText, befuellungsMeldung, nichtAllesUebernommen } from '../../befuellung';
 import { BatchHeader } from './batch-header';
 import { BookingEditor } from './booking-editor';
 import { PeriodCorrectionDialog, ReversalDialog } from './correction-dialogs';
 import { correctionPrefill, type ManualPrefill } from './correction-prefill';
 import { EntriesTable } from './entries-table';
+import { FreeInPeriod } from './free-in-period';
 import { ManualEntryDialog } from './manual-entry-dialog';
 import { AccountDatalist } from './posting-components';
 import {
@@ -146,7 +151,7 @@ export function Workbench({
   const onUnsavedChange = useCallback((value: boolean) => {
     unsaved.current = value;
   }, []);
-  // Ein zurückgestellter Umsatz ist nach dem Neuladen weg: weiter mit dem nächsten.
+  // Eine zurückgestellte Transaktion ist nach dem Neuladen weg: weiter mit der nächsten.
   const selected =
     workItems.find((item) => item.id === selectedId) ??
     workItems.find((item) => item.status === 'OPEN') ??
@@ -208,7 +213,7 @@ export function Workbench({
         `Den Entwurf „${batch.label}“ löschen?`,
         ...(workItems.length > 0
           ? [
-              'Seine Umsätze sind danach wieder frei und lassen sich in einen neuen Stapel übernehmen.',
+              'Seine Transaktionen sind danach wieder frei und lassen sich in einen neuen Stapel übernehmen.',
             ]
           : []),
         ...(transit
@@ -229,6 +234,66 @@ export function Workbench({
     });
   }
 
+  async function populate(includeUnassigned = false) {
+    const body = { ...ref.body, ...(includeUnassigned ? { includeUnassigned } : {}) };
+    await run(() => stapelBefuellenAction(clientId, { batchId: batch.id, body }), {
+      success: (result) => {
+        if (!result.ok) return '';
+        const { assignedWorkItems: count } = result;
+        return befuellungsMeldung(
+          count === 1
+            ? '1 weitere Transaktion übernommen.'
+            : `${count === 0 ? 'Keine weiteren' : `${String(count)} weitere`} Transaktionen übernommen.`,
+          result,
+        );
+      },
+    });
+  }
+
+  async function populateUnassigned() {
+    const count = detail.freeTransactions?.withoutBusinessUnit ?? 0;
+    const confirmed = await confirmDialog(
+      `${transaktionen(count)} ${count === 1 ? 'nennt' : 'nennen'} keinen Betrieb. ${count === 1 ? 'Sie gehört' : 'Sie gehören'} danach zu „${batch.businessUnitName}“. Übernehmen?`,
+      { title: 'Transaktionen ohne Betrieb', confirmLabel: 'Übernehmen' },
+    );
+    if (confirmed) await populate(true);
+  }
+
+  /** Nachtragsstapel desselben Betriebs und Zeitraums (FP-S2-N02). */
+  async function supplement() {
+    const target = (batchId: string) => `${buchungenHref}/${encodeURIComponent(batchId)}`;
+    await run(
+      () =>
+        stapelAnlegenAction(clientId, {
+          businessUnitId: batch.businessUnitId,
+          fiscalYear: batch.fiscalYear,
+          label: `Nachtrag: ${batch.label}`.slice(0, 160),
+          periodFrom: batch.periodFrom,
+          periodTo: batch.periodTo,
+          autoPopulate: true,
+        }),
+      {
+        success: (result) =>
+          result.ok
+            ? {
+                ...befuellungsMeldung(
+                  `Nachtragsstapel angelegt; ${transaktionen(result.assignedWorkItems)} übernommen.`,
+                  result,
+                ),
+                links: [{ label: 'Nachtragsstapel öffnen', href: target(result.batchId) }],
+              }
+            : '',
+        failure: anlageFehlerText,
+        refresh: false,
+        onSuccess: (result) => {
+          if (!result.ok) return;
+          if (nichtAllesUebernommen(result)) router.refresh();
+          else router.push(target(result.batchId));
+        },
+      },
+    );
+  }
+
   return (
     <div className="space-y-4">
       <AccountDatalist catalog={catalog} />
@@ -244,17 +309,22 @@ export function Workbench({
               success: 'Der Stapel ist wieder im Entwurf.',
             }),
           onPost: () => void post(),
-          onPopulate: () =>
-            void run(() => stapelBefuellenAction(clientId, ref), {
-              success: (result) =>
-                `${result.ok ? String(result.assignedWorkItems) : '0'} weitere Transaktionen übernommen.`,
-            }),
+          onPopulate: () => void populate(),
           onManual: () => setManual({ header: {} }),
           onCorrection: () => setCorrection(detail.periodCorrectionCandidates),
           onDelete: () => void removeBatch(),
         }}
       />
       <ActionFeedback feedback={feedback} />
+      <FreeInPeriod
+        detail={detail}
+        canBook={rechte.book}
+        busy={busy}
+        handlers={{
+          onSupplement: () => void supplement(),
+          onUnassigned: () => void populateUnassigned(),
+        }}
+      />
       {workItems.length > 0 ? (
         <div className="grid gap-4 lg:grid-cols-[22rem_minmax(0,1fr)]">
           <WorkItemList

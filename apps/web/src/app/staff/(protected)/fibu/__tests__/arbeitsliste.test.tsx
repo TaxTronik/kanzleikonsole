@@ -128,6 +128,19 @@ describe('Arbeitsliste /staff/fibu', () => {
     );
   });
 
+  it('A3: zeigt Umsätze, die in keinem Stapel stehen, mit Weg zu den Buchungen', async () => {
+    h.lesen.mockResolvedValue({
+      ok: true,
+      requestId: 'r',
+      daten: { rows: [zeile(M1, { freeTransactions: 7 }), zeile(M2)] },
+    });
+    render(await FibuWorklistPage());
+    expect(screen.getByRole('columnheader', { name: 'Ohne Stapel' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: '7' }).getAttribute('href')).toBe(
+      `/staff/clients/${M1}/fibu/buchungen`,
+    );
+  });
+
   it('ohne fibu-Recht kein Aufruf; Zustände des Einstiegs und des Lesens als Hinweis', async () => {
     h.seite.mockResolvedValue({ ...SEITE, akteur: { rechte: [] } });
     render(await FibuWorklistPage());

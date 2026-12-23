@@ -8,7 +8,7 @@
 // ohne Mandant und die Liste der Mandanten, auf die die Person nach den Regeln
 // der Konsole zugreifen darf (`accessibleClientsWhereFor`). fibu zählt je
 // Mandant mit Buchhaltung, was zu tun ist (`arbeitslisteLesen`, Body = diese
-// Liste): offene Transaktionen, Stapel im Entwurf und in Prüfung, Stapel, die
+// Liste): offene Transaktionen, Transaktionen ohne Stapel, Stapel im Entwurf und in Prüfung, Stapel, die
 // die Person nach dem Vier-Augen-Prinzip freigeben dürfte, fehlgeschlagene
 // Exporte, abgewiesene Dateien der Abholung (neu) und offene Prüfbefunde.
 // Namen der Mandanten ergänzt die Konsole. Darüber stehen Belege, die fibu
@@ -123,7 +123,7 @@ export default async function FibuWorklistPage() {
         </p>
       ) : (
         <div className="card overflow-x-auto">
-          <table className="w-full min-w-[60rem] text-sm">
+          <table className="w-full min-w-[66rem] text-sm">
             <thead>
               <tr className="border-b border-default bg-gray-50">
                 <th className="th">Mandant</th>
@@ -131,6 +131,7 @@ export default async function FibuWorklistPage() {
                 <th className="th text-right">In Prüfung</th>
                 <th className="th text-right">Entwürfe</th>
                 <th className="th text-right">Offene Transaktionen</th>
+                <th className="th text-right">Ohne Stapel</th>
                 <th className="th text-right">Fehlgeschlagene Exporte</th>
                 <th className="th text-right">Abgewiesene Dateien</th>
                 <th className="th text-right">Offene Befunde</th>
@@ -167,6 +168,14 @@ export default async function FibuWorklistPage() {
                     <Count value={row.openWorkItems} tone="yellow" />
                   </td>
                   <td className="px-3 py-2 text-right">
+                    <Link
+                      className="hover:underline"
+                      href={mandantHref(row.mandantId, '/buchungen')}
+                    >
+                      <Count value={row.freeTransactions ?? 0} tone="yellow" />
+                    </Link>
+                  </td>
+                  <td className="px-3 py-2 text-right">
                     <Count value={row.failedExports} tone="red" />
                   </td>
                   <td className="px-3 py-2 text-right">
@@ -189,7 +198,9 @@ export default async function FibuWorklistPage() {
       )}
       <p className="text-xs text-muted">
         „Zur Freigabe“: Stapel in Prüfung, die Sie weder erstellt noch zur Prüfung gegeben haben
-        (Vier-Augen-Prinzip). Die Regeln der Finanzbuchführung sind ungeprüfte fachliche Entwürfe.
+        (Vier-Augen-Prinzip). „Ohne Stapel“: eingelesene Transaktionen, die noch kein Stapel
+        übernommen hat; sie fehlen in Büchern und Meldungen. Die Regeln der Finanzbuchführung sind
+        ungeprüfte fachliche Entwürfe.
       </p>
     </Rahmen>
   );

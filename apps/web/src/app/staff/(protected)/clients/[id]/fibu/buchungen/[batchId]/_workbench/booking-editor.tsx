@@ -14,8 +14,8 @@
 // der gewählten Steuerregeln (`pflichtangaben`, `leistungsdatumNoetig`) werden
 // mitgespeichert, fehlende machen den Stapel prüfpflichtig und sperren die
 // Freigabe. Den Body baut `vorgangsbuchungBody`. Eingaben überstehen eine neue
-// Stapelversion (`entwurfsstand.ts`). Ein offener Umsatz lässt sich in einen eigenen
-// Stapel zurückstellen, damit er das Einreichen der übrigen nicht aufhält. Nach dem Festschreiben ist nur noch das
+// Stapelversion (`entwurfsstand.ts`). Eine offene Transaktion lässt sich in einen eigenen
+// Stapel zurückstellen, damit sie das Einreichen der übrigen nicht aufhält. Nach dem Festschreiben ist nur noch das
 // Storno möglich. Hinweise des Dienstes zur gespeicherten Buchung
 // stehen in der Rückmeldung (`gebuchtMeldung`). Alle Rechenwege kommen aus
 // `@taxtronik/fibu-contract/anzeige`.
@@ -350,11 +350,11 @@ export function BookingEditor({
   async function defer() {
     const confirmed = await confirmDialog(
       [
-        'Den Umsatz in einen eigenen Stapel zurückstellen? Dort bleibt er offen, bis er gebucht ist; dieser Stapel lässt sich ohne ihn abschließen.',
+        'Die Transaktion in einen eigenen Stapel zurückstellen? Dort bleibt sie offen, bis sie gebucht ist; dieser Stapel lässt sich ohne sie abschließen.',
         ...(batch.status === 'REVIEW' ? ['Der Stapel geht dabei zurück in den Entwurf.'] : []),
-        ...(unsaved ? ['Ihre Eingaben zu diesem Umsatz gehen verloren.'] : []),
+        ...(unsaved ? ['Ihre Eingaben zu dieser Transaktion gehen verloren.'] : []),
       ].join(' '),
-      { title: 'Umsatz zurückstellen', confirmLabel: 'Zurückstellen' },
+      { title: 'Transaktion zurückstellen', confirmLabel: 'Zurückstellen' },
     );
     if (!confirmed) return;
     await run(
@@ -367,11 +367,11 @@ export function BookingEditor({
       {
         success: (result) => ({
           tone: 'success',
-          text: `Umsatz „${item.source.text}“ zurückgestellt. Er wartet in einem eigenen Stapel.`,
+          text: `Transaktion „${item.source.text}“ zurückgestellt. Sie wartet in einem eigenen Stapel.`,
           links: result.ok
             ? [
                 {
-                  label: 'Zurückgestellten Umsatz öffnen',
+                  label: 'Zurückgestellte Transaktion öffnen',
                   href: `${buchungenHref}/${encodeURIComponent(result.targetBatchId)}`,
                 },
               ]

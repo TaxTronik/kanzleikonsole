@@ -32,6 +32,7 @@ import {
   fibuHref,
   fibuRechte,
 } from '../_components/fibu-frame';
+import { FreeTransactionsNotice } from '../_components/free-transactions';
 import { NewBatchForm, type NewBatchUnit } from './new-batch-form';
 
 const STATUSES = ['DRAFT', 'REVIEW', 'POSTED'] as const;
@@ -44,6 +45,11 @@ function statusFilter(value: string | string[] | undefined): Stapelstatus | unde
   return typeof value === 'string' && (STATUSES as readonly string[]).includes(value)
     ? (value as Stapelstatus)
     : undefined;
+}
+
+/** Monat eines Links aus „Transaktionen ohne Stapel“ (`JJJJ-MM`). */
+function monatAus(value: string | string[] | undefined): string | undefined {
+  return typeof value === 'string' && /^\d{4}-(?:0[1-9]|1[0-2])$/.test(value) ? value : undefined;
 }
 
 function StatusFilter({
@@ -101,6 +107,7 @@ export default async function FibuBatchesPage({
   }
   const anfrage = await searchParams;
   const status = statusFilter(anfrage['status']);
+  const monat = monatAus(anfrage['monat']);
   // Ohne eingerichtete Buchhaltung ist die Stapelliste leer; beide Abrufe zugleich
   // sparen in allen übrigen Fällen eine Wartezeit (FP-A9-14).
   const [uebersicht, liste] = await Promise.all([
@@ -164,14 +171,25 @@ export default async function FibuBatchesPage({
     >
       {anfrage['geloescht'] === '1' ? (
         <p className="alert-success-sm" role="status">
-          Der Stapel ist gelöscht. Seine Umsätze sind wieder frei.
+          Der Stapel ist gelöscht. Seine Transaktionen sind wieder frei.
         </p>
       ) : null}
+      <FreeTransactionsNotice clientId={id} daten={liste.daten.freeTransactions} />
       {rechte.book ? (
         <NewBatchForm
+          key={monat ?? ''}
           clientId={id}
           units={betriebe}
           today={berlinerKalendertag()}
+          month={monat}
+          unassigned={liste.daten.freeTransactions?.withoutBusinessUnit ?? 0}
+          posted={batches
+            .filter((batch) => batch.status === 'POSTED')
+            .map((batch) => ({
+              unitName: batch.businessUnitName,
+              from: batch.periodFrom,
+              to: batch.periodTo,
+            }))}
           buchungenHref={fibuHref(id, 'buchungen')}
         />
       ) : null}

@@ -28,6 +28,7 @@ import {
   fibuHref,
   fibuRechte,
 } from './_components/fibu-frame';
+import { FreeTransactionsNotice } from './_components/free-transactions';
 import { SetupForm } from './_components/setup-form';
 
 function Kpi({ label, value, href }: { label: string; value: number; href: string }) {
@@ -92,7 +93,7 @@ export default async function FibuOverviewPage({ params }: { params: Promise<{ i
             <h2 id="fibu-kpis" className="sr-only">
               Kennzahlen
             </h2>
-            <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
+            <div className="grid gap-3 sm:grid-cols-3 xl:grid-cols-7">
               <Kpi
                 label="Stapel im Entwurf"
                 value={overview.batches.DRAFT}
@@ -113,6 +114,11 @@ export default async function FibuOverviewPage({ params }: { params: Promise<{ i
                 value={overview.openWorkItems}
                 href={fibuHref(id, 'buchungen')}
               />
+              <Kpi
+                label="Ohne Stapel"
+                value={overview.freeTransactions?.count ?? 0}
+                href={fibuHref(id, 'buchungen')}
+              />
               <Kpi label="Belege" value={overview.documents} href={fibuHref(id, 'belege')} />
               <Kpi
                 label="Offene Prüfbefunde"
@@ -120,6 +126,7 @@ export default async function FibuOverviewPage({ params }: { params: Promise<{ i
                 href={fibuHref(id, 'pruefung')}
               />
             </div>
+            <FreeTransactionsNotice clientId={id} daten={overview.freeTransactions} />
             {overview.failedJobs > 0 ? (
               <p className="alert-error-sm" role="alert">
                 {overview.failedJobs} Export(e) fehlgeschlagen.{' '}

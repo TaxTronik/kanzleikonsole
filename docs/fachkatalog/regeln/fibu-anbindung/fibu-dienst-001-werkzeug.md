@@ -171,6 +171,9 @@ code_refs:
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/buchungen/[batchId]/_workbench/correction-prefill.ts'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/buchungen/[batchId]/_workbench/manual-entry-dialog.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/buchungen/[batchId]/_workbench/manual-lines.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/_components/free-transactions.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/buchungen/befuellung.ts'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/buchungen/[batchId]/_workbench/free-in-period.tsx'
 test_refs:
   - apps/web/src/server/fibu/__tests__/zustand.test.ts
   - apps/web/src/server/fibu/__tests__/seite.test.ts
@@ -218,6 +221,7 @@ test_refs:
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/werkbank-belege.test.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/manuelle-buchung.test.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/werkbank-stapel.test.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/freie-umsaetze.test.tsx'
 feature_refs:
   - docs/adr/0016-fibu-als-eigener-dienst.md
 related_rules:
@@ -462,14 +466,21 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   Neubuchung ohne Auswahl übernimmt den Beleg des Originals. „ohne“ bleibt vorbelegt, weil Umbuchungen
   keine Steuer brauchen; auf Erlös- und Aufwandskonten nennt die Maske die Zeile vor dem Speichern. Bei
   einer Neubuchung stehen die Zeilen des Originals daneben und lassen sich samt Steuer übernehmen.
-- **Zurückstellen, Löschen, Konflikte (Nachtrag A2, 23. Dezember 2026).** Die Werkbank stellt einen
-  offenen Umsatz in einen eigenen Stapel zurück (`arbeitspositionAuslagern`) und löscht einen Entwurf,
+- **Zurückstellen, Löschen, Konflikte (Nachtrag A2, 23. Dezember 2026).** Die Werkbank stellt eine
+  offene Transaktion in einen eigenen Stapel zurück (`arbeitspositionAuslagern`) und löscht einen Entwurf,
   der höchstens Systembuchungen eines Geldtransits enthält (`stapelLoeschen`). Eine weitere Neubuchung
   zum selben Original sendet `confirmAdditionalCorrection` erst nach einer Rückfrage. Ein 409 trägt
   seinen Grund bis in die Oberfläche (`FibuFehlschlag.konflikt`, `conflictKeys`): Scheitert das
   Festschreiben an einer nötigen Berichtigung, öffnet die Leitung deren Bestätigung mit den Zeiträumen
   der Ablehnung. Passt die erwartete Version nicht mehr, lädt die Ansicht den aktuellen Stand, ohne
   Eingaben zu verwerfen. Angezeigt werden weiter nur feste Texte der Konsole.
+- **Transaktionen ohne Stapel (Nachtrag A3, 23. Dezember 2026).** `freeTransactions` steht in Übersicht,
+  Arbeitsliste, Stapelliste und Werkbank. Der Monatslink wählt im Formular Wirtschaftsjahr und Zeitraum
+  vor; nach dem Festschreiben entsteht ein Nachtragsstapel desselben Betriebs und Zeitraums. Was eine
+  Befüllung nicht übernommen hat (`skippedUnassigned`, `remaining`, `transfersWithPostedLeg`), nennt die
+  Rückmeldung mit dem nächsten Schritt. `includeUnassigned` wird nur auf ausdrücklichen Wunsch gesendet.
+  Vielleicht doppelt eingelesene Transaktionen (`possibleDuplicates`) stehen gesondert: Die Mandantin
+  muss im Portal antworten, vorher bucht sie niemand.
 - **Zeitlimit je Endpunkt (FP-A4-02, 22. Dezember 2026).** Nennt das Register des Vertrags für einen
   Endpunkt ein eigenes Zeitlimit (Stapelvorgänge: 60 Sekunden), wartet die Konsole so lange, sonst
   zehn Sekunden. Druckt fibu dabei eine PDF (Rechnung ausstellen oder stornieren, Monatslauf,
