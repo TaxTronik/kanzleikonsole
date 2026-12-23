@@ -13,6 +13,7 @@ export const FIBU_SECTIONS = [
   { slug: 'konten', label: 'Konten' },
   { slug: 'belege', label: 'Belege' },
   { slug: 'anlagen', label: 'Anlagen' },
+  { slug: 'gesellschafter', label: 'Gesellschafter/Inhaber' },
   { slug: 'steuern', label: 'Steuern' },
   { slug: 'jahresabschluss', label: 'Jahresabschluss' },
   { slug: 'pruefung', label: 'Prüfung' },

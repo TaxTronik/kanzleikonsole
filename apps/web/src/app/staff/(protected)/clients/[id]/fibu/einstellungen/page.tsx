@@ -9,8 +9,8 @@
 // (`uebersichtLesen`). Neu: Stand und Bedienung der Shop-Anbindung
 // (`shopStandLesen`; der Quellstand hatte dafür nur Actions) und die
 // Bankkonten des Mandanten zur Ansicht (`bankkontenLesen`; gepflegt in den
-// taxone-Einstellungen des Mandanten, eine ungültige IBAN ist gekennzeichnet). Nicht mehr: die Gesellschafter – der
-// Vertrag bietet dafür keinen Lesepfad (Bericht F6). Das Ändern der
+// taxone-Einstellungen des Mandanten, eine ungültige IBAN ist
+// gekennzeichnet). Die Gesellschafter haben eine eigene Seite. Das Ändern der
 // DATEV-Kopfdaten eines bestehenden Betriebs hatte schon der Quellstand nicht.
 // Seit dem Vertrag `fd8688c` nennt der Stand der Shop-Anbindung auch den Rückstand
 // beim Abruf der Rechnungsbelege (FP-A6-02).

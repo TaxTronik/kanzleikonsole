@@ -66,12 +66,18 @@ function istUeberholt(result: ActionResult): boolean {
   return (result as FibuFehlschlag).konflikt === 'ZWISCHENZEITLICH_GEAENDERT';
 }
 
-/** Fehlertext einer Action; Feldfehler mit der Beschriftung der Maske (`feldnamen.ts`). */
-export function actionErrorText(result: ActionResult): string {
+/**
+ * Fehlertext einer Action; Feldfehler mit der Beschriftung der Maske (`feldnamen.ts`).
+ * `beschriftung` geht vor, wo ein Formular ein Feld anders nennt.
+ */
+export function actionErrorText(
+  result: ActionResult,
+  beschriftung: Readonly<Record<string, string>> = {},
+): string {
   if (istUeberholt(result)) return STAND_WIRD_GELADEN;
   const base = result.error ?? 'Die Aktion ist fehlgeschlagen.';
   const fields = Object.entries(result.fieldErrors ?? {}).flatMap(([field, messages]) => {
-    const name = feldname(field);
+    const name = beschriftung[field.replace(/^body\./, '')] ?? feldname(field);
     return (messages ?? []).map((message) => ({
       message,
       line: name === null ? message : `${name}: ${message}`,

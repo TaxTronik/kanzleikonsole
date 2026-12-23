@@ -74,6 +74,10 @@ export const FELDNAMEN: Readonly<Record<string, string>> = {
   year: 'Jahr',
   endsOn: 'Ende des Wirtschaftsjahres',
   validFromYear: 'Gültig ab Jahr',
+  // ---- Gesellschafter und Inhaber
+  code: 'Kürzel',
+  displayName: 'Name',
+  validTo: 'Letzter Tag der Beteiligung',
   // ---- Prüferzugang
   pruefer: 'Prüfer',
   scopeKind: 'Zeitlicher Umfang',

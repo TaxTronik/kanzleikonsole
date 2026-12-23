@@ -179,6 +179,11 @@ code_refs:
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/belege/titelsuche.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/buchungen/[batchId]/_workbench/reference-field.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/pruefung/page.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/_components/feld.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/_aktionen/gesellschafter.ts'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/gesellschafter/page.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/gesellschafter/personen-formulare.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/gesellschafter/personen.ts'
 test_refs:
   - apps/web/src/server/fibu/__tests__/zustand.test.ts
   - apps/web/src/server/fibu/__tests__/seite.test.ts
@@ -228,6 +233,8 @@ test_refs:
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/werkbank-stapel.test.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/freie-umsaetze.test.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/listen-blaettern.test.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/gesellschafter.test.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/gesellschafter-anlagen-aktionen.test.ts'
 feature_refs:
   - docs/adr/0016-fibu-als-eigener-dienst.md
 related_rules:
@@ -502,6 +509,13 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   einer geprüften oder abgegebenen Voranmeldung (`outdatedReturns`), nennt die Rückmeldung sie mit
   Zeitraum und Stand und führt zu ihrer Neuberechnung. Eine Sperre ist das nicht: Die Voranmeldung
   sperrt ihren Zeitraum nicht (im Dienst FIBU-USTVA-001).
+- **Gesellschafter und Inhaber (Nachtrag C1, 23. Dezember 2026).** Der Bereich „Gesellschafter/Inhaber“
+  zeigt die Personen, denen Zeilen auf Privatkonten zuzurechnen sind (`gesellschafterLesen`). Wer
+  verwalten darf, erfasst sie, berichtigt sie bis zur ersten Buchung und trägt den Austritt ein; dieser
+  gilt einmalig und wird deshalb mit dem Datum zurückgefragt. Den Beginn gibt die Kanzlei an, die Seite
+  schlägt nur das nächste freie Kürzel vor. Auch bei einem Einzelunternehmen steht eine Person hier.
+  Fehler stehen am Feld (`feld.tsx`), ein 409 nennt den Grund für diesen Schritt
+  (`gesellschafter.test.tsx`).
 - **Zeitlimit je Endpunkt (FP-A4-02, 22. Dezember 2026).** Nennt das Register des Vertrags für einen
   Endpunkt ein eigenes Zeitlimit (Stapelvorgänge: 60 Sekunden), wartet die Konsole so lange, sonst
   zehn Sekunden. Druckt fibu dabei eine PDF (Rechnung ausstellen oder stornieren, Monatslauf,
