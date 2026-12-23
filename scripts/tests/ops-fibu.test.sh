@@ -1410,12 +1410,13 @@ test_only_the_migration_step_gets_its_connection() {
 # FP-L1-N02, FIBU-DIENST-001: Scheiterte der Start von fibu-migrate (Image fehlt)
 # oder brach ihn Strg-C ab, blieben die Verbindungsdateien bis zum naechsten
 # Compose-Aufruf der CLI gefuellt; `docker start` von Hand haette sie gefunden.
+# Auch waehrend des Leerens nach einem gelungenen Start bricht Strg-C ab.
 test_failed_migration_start_leaves_no_connection_behind() {
   local env_file="$TMP_DIR/fehlstart.env" out="$TMP_DIR/fehlstart.out" lz="$TMP_DIR/fehlstart.geheim.betrieb/fibu-laufzeit" marke="$TMP_DIR/fehlstart.gefuellt" fall rc
   export SECRETS_DIR="$TMP_DIR/fehlstart.geheim"
   managed_env "$env_file"
-  for fall in image HUP INT TERM; do
-    rm -f -- "$marke"
+  for fall in image HUP INT TERM INT-beim-Leeren; do
+    rm -f -- "$marke" "$marke.leeren" "$marke.weiter"
     # Eigene Prozessgruppe: Das Signal trifft wie im Terminal alle Prozesse.
     set -m
     # shellcheck disable=SC2016 # Expansion erst in fibu_run
@@ -1423,19 +1424,22 @@ test_failed_migration_start_leaves_no_connection_behind() {
       S3_GENERATED="$TMP_DIR/fehlstart.s3"
       docker() {
         case "$*" in
-          "wait "*) printf 0 ;;
+          "wait "*) : >"$MARKE.weiter"; printf 0 ;;
           *" up "*fibu-migrate)
             [[ -s "$LZ/fibu-migrate.superuser-url" && -s "$LZ/fibu-migrate.owner-url" ]] && : >"$MARKE"
+            [[ "$FALL" != INT-beim-Leeren ]] || { : >"$MARKE.leeren"; return 0; }
             [[ "$FALL" != image ]] || { echo "No such image" >&2; return 1; }
             kill -s "$FALL" 0; sleep 10 ;;
         esac
       }
+      tar() { if [[ -e "$MARKE.leeren" ]]; then rm -f "$MARKE.leeren"; kill -s INT 0; fi; command tar "$@"; }
       load_env; run_fibu_migrate' >"$out" 2>&1 &
     set +m
     rc=0
     { wait "$!" || rc=$?; } 2>/dev/null # ohne "Hangup" der Test-Shell
     (( rc != 0 )) || { cat "$out" >&2; test_fail "$fall: the migration step reports success"; }
-    [[ -e "$marke" ]] || { cat "$out" >&2; test_fail "Testaufbau $fall: fibu-migrate was started without its connection"; }
+    [[ -e "$marke" && ! -e "$marke.leeren" ]] || { cat "$out" >&2; test_fail "Testaufbau $fall: fibu-migrate was started without its connection"; }
+    [[ ! -e "$marke.weiter" ]] || test_fail "$fall: the CLI goes on after the interrupt"
     # HUP und TERM beenden den Befehl sofort; geleert wird kurz danach.
     for _ in $(seq 100); do [[ -s "$lz/fibu-migrate.superuser-url" || -s "$lz/fibu-migrate.owner-url" ]] || break; sleep 0.1; done
     [[ ! -s "$lz/fibu-migrate.superuser-url" && ! -s "$lz/fibu-migrate.owner-url" ]] || \

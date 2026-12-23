@@ -478,7 +478,8 @@ stoppt es `fibu-worker` und `fibu-api` mit App, Worker und n8n, legt den fibu-Du
 noch keinen Stempel, weil nie eine fibu-Sicherung lief, schreibt es ihn nur ins
 Archiv; doctor warnt auf diesem Host weiter. Dass ein fibu-Dump im Archiv steckt, hält
 der Host in `.taxtronik/fibu-geheim/full-backup-beleg` fest (Pfad des Full-Backups,
-kein Geheimnis). Vor dem ersten Start von fibu läuft es ohne fibu-Dump durch; fibu
+kein Geheimnis). Full-Backups einer früheren Version hinterließen ihn nicht; er entsteht mit
+dem nächsten. Vor dem ersten Start von fibu läuft es ohne fibu-Dump durch; fibu
 bleibt dann gestoppt.
 Seit die fibu-Geheimnisse nicht mehr in der `.env` stehen, enthält die Ablage
 auch Datenbankpasswörter, Tokens und Schlüssel: ohne sie ist ein wiederhergestelltes fibu nicht startbar. Die Laufzeitdateien

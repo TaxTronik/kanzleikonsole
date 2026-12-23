@@ -1428,7 +1428,9 @@ run_fibu_migrate() {
     fibu_laufzeit_sperren
     trap fibu_migrate_verbindung_leeren EXIT
     trap 'exit 1' HUP INT TERM
-    _TAXTRONIK_INTERNAL_FIBU_MIGRATE=1 compose --profile fibu up -d --no-deps fibu-migrate
+    _TAXTRONIK_INTERNAL_FIBU_MIGRATE=1 compose --profile fibu up -d --no-deps fibu-migrate || exit 1
+    # Hier wirkt Strg-C noch, im EXIT-Trap nicht mehr: deploy liefe weiter.
+    if ( fibu_laufzeit_bereitstellen managed >/dev/null 2>&1 ); then trap - EXIT; fi
   ) || die "fibu-migrate konnte nicht gestartet werden."
   code="$(docker wait "$FIBU_MIGRATE_CONTAINER" 2>/dev/null || echo 1)"
   if [[ "$code" != "0" ]]; then
