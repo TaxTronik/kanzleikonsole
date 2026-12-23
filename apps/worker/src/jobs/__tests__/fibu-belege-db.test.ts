@@ -1597,13 +1597,15 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
     it('Unlesbare verlorene Belege halten früher angenommene ohne Ergebnis nicht auf', async () => {
       for (let i = 0; i < 3; i += 1) unlesbar.add((await uebergeben()).key);
       fibu.belege.clear();
-      const frueher = await uebergeben();
+      const [auchUnlesbar, frueher] = [await uebergeben(), await uebergeben()];
+      unlesbar.add(auchUnlesbar.key);
       await prismaOwner.fibuDocumentReference.updateMany({
-        where: { documentVersionId: frueher.versionId },
+        where: { documentVersionId: { in: versionen(auchUnlesbar, frueher) } },
         data: { uebergabeZweck: null, uebergabeHinweis: null },
       });
       gesendet();
-      expect(await stundeSpaeter()).toMatchObject({ fehler: 3, bestaetigt: 1 });
+      // Der Schritt zählt seine Ausfälle selbst: Der vierte beendet ihn nicht.
+      expect(await stundeSpaeter()).toMatchObject({ fehler: 4, bestaetigt: 1 });
       expect(gesendet()).toEqual(versionen(frueher));
     });
 
@@ -1791,6 +1793,15 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
       expect(await nachreichen(0)).toMatchObject({ fehler: 0, wiederhergestellt: 1 });
     });
 
+    it('Modul während des Laufs ausgeschaltet: kein Abgleich mehr', async () => {
+      await uebergeben();
+      fibu.abgleiche = [];
+      let gefragt = 0;
+      const lauf = await nachreichen(0, { istAktiv: async () => (gefragt += 1) === 1 });
+      expect(lauf).toMatchObject({ tenants: 1, bestaetigt: 0, fehler: 0 });
+      expect(fibu.abgleiche).toEqual([]);
+    });
+
     it('nennt fibu eine nicht gefragte Version, zählt die Antwort nicht', async () => {
       const a = await uebergeben();
       gesendet();
@@ -1807,9 +1818,10 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
       });
       gesendet();
       fibu.verhalten = ['503'];
-      // fibu hat den Beleg; der gescheiterte Versuch macht ihn nicht zum Rückstand.
-      expect(await nachreichen(0)).toMatchObject({ fehler: 1, rueckstand: 0 });
+      expect(await nachreichen(0)).toMatchObject({ fehler: 1 });
       expect(await nachreichen(0)).toMatchObject({ fehler: 0, bestaetigt: 0 });
+      // fibu hat den Beleg; der gescheiterte Versuch macht ihn nicht zum Rückstand.
+      expect(await nachreichen(20 * MINUTE)).toMatchObject({ fehler: 0, rueckstand: 0 });
       expect(gesendet()).toHaveLength(1);
       expect(await stundeSpaeter()).toMatchObject({ bestaetigt: 1, wiederhergestellt: 0 });
       expect(gesendet()).toEqual(versionen(d));
