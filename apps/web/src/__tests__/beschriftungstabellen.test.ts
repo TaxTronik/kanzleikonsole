@@ -18,7 +18,7 @@ const SOURCES = [
 ];
 
 /** Übernommene Pakete mit eigenem Stand; Tabellen nur dort sind hier nicht zu ändern. */
-const VENDORED = /^packages\/(?:fibu-|taxone-|tcms-(?:contract|domain)\/)/;
+const VENDORED = /^packages\/(?:(?:fibu|tcms)-contract|tcms-domain|taxone-(?:core|ui))\//;
 
 function isEnumKey(name: ts.PropertyName): name is ts.Identifier | ts.StringLiteral {
   return (ts.isIdentifier(name) || ts.isStringLiteral(name)) && /^[A-Z][A-Z0-9_]+$/.test(name.text);
