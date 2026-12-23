@@ -86,6 +86,8 @@ class FakeFibu {
   private uhr = Date.UTC(2026, 11, 1);
   /** Mandanten, für die der nächste PUT mit 503 scheitert. */
   stoerung = new Set<string>();
+  /** Mandanten, für die jeder PUT mit 503 scheitert. */
+  dauerstoerung = new Set<string>();
   /** Jeder PUT scheitert: 503 bzw. Verbindung ohne Antwort beendet. */
   ausfall: '503' | 'TRANSPORT' | null = null;
   anfragen: Array<{ methode: string; pfad: string; claims: Record<string, unknown> }> = [];
@@ -174,7 +176,8 @@ class FakeFibu {
       req.socket.destroy();
       return;
     }
-    if (this.ausfall === '503' || this.stoerung.delete(mandantId)) {
+    const gestoert = this.stoerung.delete(mandantId) || this.dauerstoerung.has(mandantId);
+    if (this.ausfall === '503' || gestoert) {
       this.json(res, 503, { ok: false, fehler: { code: 'ZEITLIMIT' } });
       return;
     }
@@ -338,6 +341,7 @@ describeDb('fibu-stammdaten gegen PostgreSQL und einen Fake-fibu-Server', () => 
     fibu.anonymisiert.clear();
     fibu.geaendertAm.clear();
     fibu.stoerung.clear();
+    fibu.dauerstoerung.clear();
     fibu.ausfall = null;
     fibu.anfragen = [];
     gesendet = new Map();
@@ -666,6 +670,84 @@ describeDb('fibu-stammdaten gegen PostgreSQL und einen Fake-fibu-Server', () => 
     expect(fibu.stammdaten.get(alt)).toMatchObject({ name: 'Muster A AG' });
     expect(nachher).toMatchObject({ bestandVerloren: 1, fehler: 0 });
     expect(fibu.stammdaten.get(spaeter)).toMatchObject({ name: 'Muster B AG' });
+  });
+
+  it('FP-A9-11: scheitert die Abfrage des Bestands mit 503, verdeckt das den Verlust nicht', async () => {
+    const { tenantId, staff } = await neuerTenant('restore-503');
+    const umbenannt = await createActiveClientFixture(prismaOwner, tenantId, staff, 'Muster A KG');
+    const ruhend = await createActiveClientFixture(prismaOwner, tenantId, staff, 'Muster B GmbH');
+    await lauf(tenantId);
+    const spieleEin = fibu.sichere();
+    await prismaOwner.client.update({ where: { id: umbenannt }, data: { name: 'Muster A OHG' } });
+    await lauf(tenantId);
+    await prismaOwner.client.update({ where: { id: ruhend }, data: { allowActive: false } });
+    await lauf(tenantId);
+
+    spieleEin();
+    // Gefragt wird zuerst der zuletzt geänderte Mandant; gerade seine Anfrage scheitert.
+    fibu.stoerung.add(ruhend);
+    jetzt += VIERTELSTUNDE;
+    expect(await lauf(tenantId)).toMatchObject({ bestandVerloren: 1, fehler: 1, rueckstand: 0 });
+    expect(fibu.stammdaten.get(umbenannt)).toMatchObject({ name: 'Muster A OHG' });
+    expect(fibu.stammdaten.get(ruhend)).toMatchObject({ zustand: 'ruht' });
+  });
+
+  it('FP-A9-11: Ohne Antwort auf die Abfrage sendet der Lauf nichts, der nächste fragt erneut', async () => {
+    const { tenantId, staff } = await neuerTenant('restore-warten');
+    const geaendert = await createActiveClientFixture(prismaOwner, tenantId, staff, 'Muster A KG');
+    const probe = await createActiveClientFixture(prismaOwner, tenantId, staff, 'Muster B GmbH');
+    await lauf(tenantId);
+    const spieleEin = fibu.sichere();
+    for (const [id, name] of [
+      [geaendert, 'Muster A OHG'],
+      [probe, 'Muster B AG'],
+    ] as const) {
+      await prismaOwner.client.update({ where: { id }, data: { name } });
+      await lauf(tenantId);
+    }
+    spieleEin();
+    // Nur der andere Mandant eignet sich noch zur Abfrage; ihr Ausfall ließe den Verlust offen.
+    await prismaOwner.client.update({ where: { id: geaendert }, data: { name: 'Muster A UG' } });
+    fibu.stoerung.add(probe);
+    const anfragen = fibu.anfragen.length;
+    expect(await lauf(tenantId)).toMatchObject({ gesendet: 0, fehler: 1, rueckstand: 1 });
+    expect(fibu.anfragen).toHaveLength(anfragen + 1);
+    expect(await lauf(tenantId)).toMatchObject({ bestandVerloren: 1, fehler: 0, rueckstand: 0 });
+    expect(fibu.stammdaten.get(geaendert)).toMatchObject({ name: 'Muster A UG' });
+    expect(fibu.stammdaten.get(probe)).toMatchObject({ name: 'Muster B AG' });
+  });
+
+  it('FP-A9-11: ein dauerhaft gestörter Mandant hält die übrigen höchstens einen Tag auf', async () => {
+    const { tenantId, staff } = await neuerTenant('probe-gestoert');
+    const ruhig = await createActiveClientFixture(prismaOwner, tenantId, staff, 'Muster A KG');
+    const wechselnd = await createActiveClientFixture(
+      prismaOwner,
+      tenantId,
+      staff,
+      'Muster B GmbH',
+    );
+    await lauf(tenantId);
+    const gestoert = await createActiveClientFixture(prismaOwner, tenantId, staff, 'Muster C AG');
+    await lauf(tenantId);
+    fibu.dauerstoerung.add(gestoert);
+    const benenneUm = (id: string, name: string) =>
+      prismaOwner.client.update({ where: { id }, data: { name } });
+    // Der Bestand lässt sich an einem anderen Mandanten bestätigen.
+    await benenneUm(wechselnd, 'Muster B OHG');
+    expect(await lauf(tenantId)).toMatchObject({ gesendet: 1, bestandVerloren: 0 });
+    expect(fibu.stammdaten.get(wechselnd)).toMatchObject({ name: 'Muster B OHG' });
+
+    // Kein anderer eignet sich: Nach Ablauf der Merker sendet der Lauf ohne Abfrage.
+    fibu.dauerstoerung.clear();
+    await lauf(tenantId);
+    fibu.dauerstoerung.add(gestoert);
+    await benenneUm(ruhig, 'Muster A OHG');
+    await benenneUm(wechselnd, 'Muster B AG');
+    expect(await lauf(tenantId)).toMatchObject({ gesendet: 0, rueckstand: 2 });
+    jetzt += FIBU_STAMMDATEN_GUELTIG_MS;
+    expect(await lauf(tenantId)).toMatchObject({ gesendet: 2, rueckstand: 1 });
+    expect(fibu.stammdaten.get(ruhig)).toMatchObject({ name: 'Muster A OHG' });
+    expect(fibu.stammdaten.get(wechselnd)).toMatchObject({ name: 'Muster B AG' });
   });
 
   it('FP-A9-11: verlorener Merker und abgelaufener Merker kosten nur Anfragen', async () => {

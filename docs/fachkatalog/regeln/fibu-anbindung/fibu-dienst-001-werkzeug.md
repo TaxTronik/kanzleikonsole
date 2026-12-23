@@ -93,6 +93,9 @@ implementation:
     Stand 23. Dezember 2026 (FP-A4-02, ungeprüfter Entwurf) – Antwortet beim
     Speichern ein Proxy statt fibu mit 502, 503 oder 504, sagt die Oberfläche,
     dass der Ausgang offen ist und zuerst der Stand zu prüfen ist.
+    Stand 23. Dezember 2026 (Nachtrag zu FP-A9-11, ungeprüfter Entwurf) –
+    Scheitert die Abfrage, ob fibu den zuletzt angenommenen Stand noch hat,
+    sendet der Worker nichts und fragt im nächsten Lauf erneut.
     Stand 23. Dezember 2026 (FP-A9-04, ungeprüfter Entwurf) – „Keine Steuer“
     im klassischen Modus geht ausdrücklich an fibu und bucht nicht mehr die
     Steuer des vorher gewählten Zwecks.
@@ -429,8 +432,12 @@ Ungeprüfter Entwurf. Befunde: `docs/reviews/2026-12-21-fibu-anbindung-pruefung.
   noch hat. Bevor ein Lauf etwas sendet, und sonst bei jedem Lauf nach zehn Minuten, fragt er den
   Mandanten mit der jüngsten Änderung ab (derselbe PUT, der bei gleichem Stand nichts schreibt).
   Nennt fibu einen anderen Änderungszeitpunkt oder kennt es den Mandanten nicht mehr, sendet der
-  Worker alle Mandanten erneut, auch die Anonymisierungen. Unabhängig davon sendet er jeden
-  Mandanten spätestens nach 24 Stunden erneut.
+  Worker alle Mandanten erneut, auch die Anonymisierungen. Scheitert die Abfrage an einer
+  Störung, fragt er den Mandanten mit der nächstjüngeren Änderung, höchstens fünf (23. Dezember
+  2026). Bestätigt keiner den Stand, sendet er in diesem Lauf nichts, denn jede neue Änderung würde
+  einen Verlust verdecken; der nächste Lauf fragt erneut. Unabhängig davon sendet er jeden
+  Mandanten spätestens nach 24 Stunden erneut; länger hält auch ein einzelner gestörter Mandant die
+  übrigen nicht auf.
 - **Ausfall (FP-G2-N03).** Antwortet fibu nicht, endet der Lauf des Tenants beim ersten Fehler,
   bei 5xx-Antworten nach drei in Folge. Der nächste Lauf prüft denselben Abschnitt erneut. Eine
   Ablehnung (400, 409) betrifft nur den einen Mandanten. Nicht übertragene Mandanten zählt der Lauf
