@@ -149,6 +149,8 @@ code_refs:
   - apps/web/src/server/fibu/taxone/auszugskonto.ts
   - 'apps/web/src/app/api/portal/taxone/[mandantId]/eingang/route.ts'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/taxone/_components/bankkonten.tsx'
+  - apps/web/src/server/fibu/taxone/meldung.ts
+  - apps/web/src/server/fibu/taxone/pfade.ts
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/einstellungen/page.tsx'
   - 'apps/web/src/app/portal/(protected)/taxone/_components/eingangshinweise.tsx'
   - apps/web/src/server/fibu/taxone/dateien.ts
@@ -190,6 +192,7 @@ test_refs:
   - apps/web/src/app/staff/pruefer/__tests__/datei.test.ts
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/buchungen-belegtitel.test.ts'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/seiten-dokumente-freigaben.test.tsx'
+  - apps/web/src/server/fibu/taxone/__tests__/rueckfragen-db.test.ts
   - apps/e2e/tests/27-fibu-taxone.spec.ts
 feature_refs:
   - docs/adr/0016-fibu-als-eigener-dienst.md
@@ -547,6 +550,7 @@ neue Version und die 409 der Versions-Route (auch als Rückfall auf den Datenban
 Ablage vor dem Auftrag, 202), `dateien-routen.test.ts`, `datei.test.ts` (Prüferansicht),
 `buchungen-belegtitel.test.ts` und `seiten-dokumente-freigaben.test.tsx` Downloads und Titel nur
 über die Bindung. `fibu-abholung-db.test.ts` prüft zusätzlich die Vorprüfung von Nachrichten
-(Thread eines anderen Mandanten). `27-fibu-taxone.spec.ts` lädt im Browser einen Beleg hoch
+(Thread eines anderen Mandanten), `rueckfragen-db.test.ts` Fragen der Mandantin und Antworten der
+Kanzlei gegen die Datenbank. `27-fibu-taxone.spec.ts` lädt im Browser einen Beleg hoch
 (Annahme 202) und einen Kontoauszug, bevor das passende Bankkonto steht: Portal und Arbeitsliste
 nennen den Grund, die Kanzlei berichtigt das Konto und übergibt erneut, fibu nimmt an (FP-A7-16).
