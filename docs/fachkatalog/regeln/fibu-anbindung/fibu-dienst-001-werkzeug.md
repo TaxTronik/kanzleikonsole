@@ -624,8 +624,10 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
 - **Störungen des fibu-Workers (22. Dezember 2026).** Einstellungen → Integrationen zeigt fibu wie das
   Tax-CMS. Meldet der Dienst unter `worker.stoerungen` einen anhaltend scheiternden Bereich (Planung
   oder Ausführung von Aufträgen), steht dort statt „Erreichbar“ der Hinweis „Worker gestört“ mit
-  Beginn, Fehlversuchen in Folge, Zahl betroffener Kanzleien und Fehlercode. Welche Kanzlei betroffen
-  ist, nennt nur das Protokoll des Dienstes. Die Bereitschaft in `/api/health` ändert sich nicht.
+  Beginn, Fehlversuchen in Folge, Zahl betroffener Kanzleien und Fehlercode, bei
+  `DATENBANK_GESTOERT` und `ZEITLIMIT` auch mit der Ursache in Worten (23. Dezember 2026). Welche
+  Kanzlei betroffen ist, nennt nur das Protokoll des Dienstes. Die Bereitschaft in `/api/health`
+  ändert sich nicht.
 
 ### Nachtrag E13 (18. Dezember 2026): Zeitstempel der Tagessiegel
 

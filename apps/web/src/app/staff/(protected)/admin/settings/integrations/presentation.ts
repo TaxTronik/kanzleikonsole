@@ -66,6 +66,12 @@ const FIBU_BEREICH: Record<FibuWorkerStoerung['bereich'], string> = {
   LAEUFER: 'Ausführung von Aufträgen',
 };
 
+/** Codes, bei denen der Betreiber sofort weiß, wo er suchen muss; sonst steht der Code allein. */
+const FIBU_STOERUNG_TEXTE: Readonly<Record<string, string>> = {
+  DATENBANK_GESTOERT: 'Datenbank nicht erreichbar oder ausgelastet',
+  ZEITLIMIT: 'Zeitlimit überschritten',
+};
+
 function stoerungstext(s: FibuWorkerStoerung): string {
   const versuche = s.versuche === 1 ? '1 Fehlversuch' : `${s.versuche} Fehlversuche`;
   // 0 heißt im Vertrag: der ganze Bereich ist gestört, nicht nur einzelne Kanzleien.
@@ -75,9 +81,12 @@ function stoerungstext(s: FibuWorkerStoerung): string {
       : s.kanzleien === 1
         ? '1 Kanzlei'
         : `${s.kanzleien} Kanzleien`;
+  const ursache = Object.hasOwn(FIBU_STOERUNG_TEXTE, s.code)
+    ? `${FIBU_STOERUNG_TEXTE[s.code]}, `
+    : '';
   return (
     `${FIBU_BEREICH[s.bereich]} gestört seit ${fmtDateTimeShort(new Date(s.seit))} ` +
-    `(${versuche} in Folge, ${kanzleien} betroffen, Code ${s.code}).`
+    `(${versuche} in Folge, ${kanzleien} betroffen, ${ursache}Code ${s.code}).`
   );
 }
 

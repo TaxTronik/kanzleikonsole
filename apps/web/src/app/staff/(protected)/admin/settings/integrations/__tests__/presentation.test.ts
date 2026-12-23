@@ -70,6 +70,21 @@ describe('presentFibuHealth', () => {
     });
   });
 
+  it('FP-A5-01: nennt bei gestörter Datenbank und Zeitlimit die Ursache', () => {
+    const grund = (code: string) => {
+      const { status } = presentFibuHealth({
+        status: { ok: true, latencyMs: 4 },
+        stoerungen: [{ ...stoerung, code }],
+      });
+      return 'reason' in status ? status.reason : null;
+    };
+    expect(grund('DATENBANK_GESTOERT')).toContain(
+      '(1 Fehlversuch in Folge, 1 Kanzlei betroffen, Datenbank nicht erreichbar oder ausgelastet, Code DATENBANK_GESTOERT).',
+    );
+    expect(grund('ZEITLIMIT')).toContain('Zeitlimit überschritten, Code ZEITLIMIT');
+    expect(grund('constructor')).toContain('1 Kanzlei betroffen, Code constructor');
+  });
+
   it('P18: ein nicht erreichbarer Dienst bleibt ein Fehler', () => {
     const status = { ok: false, error: 'fibu nicht erreichbar.' };
     expect(presentFibuHealth({ status, stoerungen: [] }).status).toBe(status);

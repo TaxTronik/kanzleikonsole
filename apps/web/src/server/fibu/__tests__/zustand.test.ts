@@ -82,6 +82,9 @@ describe('aktionsFehlerAus', () => {
   it('hat für jeden Grund des Vertrags einen festen Text', () => {
     for (const grund of VERWEIGERUNG_GRUENDE) expect(FIBU_KEIN_RECHT[grund]).toMatch(/\S/);
     for (const konflikt of KONFLIKT_GRUENDE) expect(FIBU_KONFLIKT_TEXTE[konflikt]).toMatch(/\S/);
+    // Eine Datei mit mehreren Konten weist fibu mit 200 ab (MEHRERE_KONTEN); ein anderes
+    // Bankkonto einzurichten hülfe dort nicht (FP-A7-06).
+    expect(FIBU_KONFLIKT_TEXTE.BANKKONTO_ABWEICHEND).not.toMatch(/mehrere/);
   });
 
   it('zeigt nie den Text des Dienstes, auch nicht bei TAXONE_ABGELEHNT', () => {
