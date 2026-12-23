@@ -38,16 +38,17 @@ function Personenliste({
   verwalten: boolean;
 }) {
   return (
-    <div className="card overflow-x-auto">
+    // `relative`: Sonst verbreitert die unsichtbare Überschrift der Aktionen die Seite.
+    <div className="card relative overflow-x-auto">
       <table className="w-full min-w-[40rem] text-sm">
         <thead>
           <tr className="border-b border-default bg-gray-50">
-            <th className="th">Kürzel</th>
-            <th className="th">Name</th>
-            <th className="th">Beteiligt ab</th>
-            <th className="th">Bis</th>
+            <th className="th px-3 py-2">Kürzel</th>
+            <th className="th px-3 py-2">Name</th>
+            <th className="th px-3 py-2">Beteiligt ab</th>
+            <th className="th px-3 py-2">Bis</th>
             {verwalten ? (
-              <th className="th">
+              <th className="th px-3 py-2">
                 <span className="sr-only">Aktionen</span>
               </th>
             ) : null}

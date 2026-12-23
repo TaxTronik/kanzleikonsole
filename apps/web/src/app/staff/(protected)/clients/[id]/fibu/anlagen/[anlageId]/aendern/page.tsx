@@ -92,7 +92,7 @@ export default async function FibuEditAssetPage({
     <>
       <p className="alert-info-sm">
         Beim Speichern wird der AfA-Plan neu berechnet. Ist AfA schon gebucht, die sich dadurch
-        ändern würde, stornieren Sie zuerst diese Buchung.
+        ändern würde, löschen Sie zuerst den Entwurf oder stornieren Sie die Buchung.
       </p>
       <AnlageAendernForm
         clientId={id}

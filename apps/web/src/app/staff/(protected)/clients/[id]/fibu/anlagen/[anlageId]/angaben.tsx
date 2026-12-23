@@ -150,7 +150,9 @@ export function Angaben({
           </>
         ) : null}
         <Abgang anlage={anlage} />
-        <Angabe name="Restbuchwert nach gebuchter AfA">{betrag(anlage.bookValue)}</Angabe>
+        {anlage.disposal === null ? (
+          <Angabe name="Restbuchwert nach gebuchter AfA">{betrag(anlage.bookValue)}</Angabe>
+        ) : null}
       </dl>
     </section>
   );
@@ -182,10 +184,10 @@ export function AfaPlan({ plan }: { plan: readonly Planjahr[] }) {
       <table className="w-full min-w-[36rem] text-sm">
         <thead>
           <tr className="border-b border-default bg-gray-50">
-            <th className="th">Wirtschaftsjahr</th>
-            <th className="th text-right">AfA</th>
-            <th className="th text-right">davon gebucht</th>
-            <th className="th">Stand</th>
+            <th className="th px-3 py-2">Wirtschaftsjahr</th>
+            <th className="th px-3 py-2 text-right">AfA</th>
+            <th className="th px-3 py-2 text-right">davon gebucht</th>
+            <th className="th px-3 py-2">Stand</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-border-subtle">
@@ -221,8 +223,12 @@ export function AfaPlan({ plan }: { plan: readonly Planjahr[] }) {
                   </details>
                 )}
               </td>
-              <td className="px-3 py-2 text-right tabular-nums">{betrag(eintrag.summe)}</td>
-              <td className="px-3 py-2 text-right tabular-nums">{betrag(eintrag.gebucht)}</td>
+              <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
+                {betrag(eintrag.summe)}
+              </td>
+              <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
+                {betrag(eintrag.gebucht)}
+              </td>
               <td className="px-3 py-2 text-secondary">{jahresstand(eintrag)}</td>
             </tr>
           ))}

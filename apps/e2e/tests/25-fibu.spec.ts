@@ -1,6 +1,6 @@
 // Fachkatalog: FIBU-AKTEUR-001, FIBU-POST-FOUREYES-001, FIBU-POST-STEPUP-001,
 // FIBU-POST-BALANCE-001, FIBU-POST-IMMUTABLE-001, FIBU-EUER-001,
-// FIBU-EXPORT-DATEV-001.
+// FIBU-EXPORT-DATEV-001, FIBU-DIENST-001; im Dienst FIBU-AFA-001.
 //
 // Finanzbuchführung der Kanzlei gegen den echten fibu-Dienst (F6, ADR 0016).
 // Quelle: Spec 24-fibu des Modulstands 76ca3380 (ADR 0015, M4), umgestellt auf
@@ -17,6 +17,9 @@
 //   3. Neubuchung im Korrekturstapel: Zeilen des Originals übernehmen, Steuerregel
 //      je Zeile wählen; ein Storno mit Neubuchung lässt sich nicht löschen, ein
 //      leerer Entwurf schon. Eine Seite hinter dem Ende zeigt die letzte (FIBU-DIENST-001).
+//   4. Inhaber erfassen, Privatentnahme buchen (einzige Person vorgewählt), beim Kauf
+//      eines Anlageguts aus der Buchungsmaske anlegen, AfA buchen, Abgang erfassen
+//      und widerrufen (FIBU-DIENST-001).
 // Quelldaten und Belegzuordnung des Modulstands entfallen: Quellimport und
 // Belege laufen in F6 über fibu-Aufträge und den Konsole-Worker, der im Job
 // e2e-paranoid nicht läuft (Prüfbericht docs/reviews/2026-12-17-fibu-oberflaeche.md).
@@ -211,6 +214,128 @@ test.describe('Finanzbuchführung gegen den fibu-Dienst (F6)', () => {
     // Eindeutig über das Ziel: Namen sind in der Kanzlei nicht eindeutig.
     const eintrag = lead.locator(`a[href="${base}"]`).filter({ hasText: name });
     await expect(eintrag).toBeVisible();
+    await lead.context().close();
+  });
+
+  test('Inhaber und Anlagegut: Entnahme, Kauf, AfA, Abgang und Widerruf', async ({
+    browser,
+  }, testInfo) => {
+    const clientId = fixtureClientId('buchung');
+    const base = `/staff/clients/${clientId}/fibu`;
+    const today = berlinToday();
+    const lead = await loginAs(browser, ADMIN_EMAIL);
+    await ensureLedger(lead, clientId);
+    const monthKey = await freeMonth(lead, clientId);
+    const day = `${monthKey}-01`;
+    const inventory = `INV-${monthKey}`;
+    const asset = `${inventory} Schreibtisch Muster`;
+
+    // Inhaber: einmal erfassen; ein Wiederholungslauf findet ihn vor.
+    await lead.goto(`${base}/gesellschafter`);
+    await expect(lead.getByRole('heading', { name: 'Gesellschafter und Inhaber' })).toBeVisible();
+    if (await lead.getByText('Noch keine Person erfasst.', { exact: false }).isVisible()) {
+      await expect(lead.getByLabel('Kürzel')).toHaveValue('01');
+      await lead.getByLabel('Name', { exact: true }).fill('Anna Muster');
+      await lead.getByLabel('Beteiligt ab').fill(`${today.year}-01-01`);
+      await lead.getByRole('button', { name: 'Person erfassen' }).click();
+      await expect(lead.getByText(/^Anna Muster ist erfasst/)).toBeVisible();
+    }
+    await expect(lead.getByRole('row').filter({ hasText: 'Anna Muster' })).toBeVisible();
+
+    // Privatentnahme: Die einzige Person steht nach der Wahl des Kontos in der Zeile.
+    await lead.goto(`${base}/buchungen`);
+    await lead.getByRole('combobox', { name: /^Wirtschaftsjahr/ }).selectOption(String(today.year));
+    await lead.getByRole('combobox', { name: /^Zeitraum/ }).selectOption(monthKey);
+    await Promise.all([
+      lead.waitForURL(new RegExp(`${base}/buchungen/[0-9a-f-]{36}$`)),
+      lead.getByRole('button', { name: 'Stapel anlegen' }).click(),
+    ]);
+    const manual = lead.getByRole('dialog').filter({ hasText: 'Manuelle Buchung' });
+    const bankPayment = async (reference: string, text: string, account: string, eur: string) => {
+      await lead.getByRole('button', { name: 'Manuelle Buchung' }).click();
+      await manual.getByLabel('Belegnummer').fill(reference);
+      await manual.getByLabel('Buchungsdatum').fill(day);
+      await manual.getByLabel('Belegdatum').fill(day);
+      await manual.getByRole('combobox', { name: /^EÜR-Wirkung/ }).selectOption('PAYMENT');
+      await manual.getByRole('textbox', { name: 'Zahlungstag' }).fill(day);
+      await manual.getByLabel('Buchungstext').fill(text);
+      await manual.getByLabel('Konto Zeile 1').fill(account);
+      await manual.getByLabel('Soll Zeile 1').fill(eur);
+      await manual.getByLabel('Konto Zeile 2').fill('1200');
+      await manual.getByLabel('Haben Zeile 2').fill(eur);
+    };
+    await bankPayment(`PE-${monthKey}`, 'Privatentnahme', '1800', '500,00');
+    await expect(
+      manual.getByLabel('Gesellschafter bzw. Inhaber Zeile 1').locator('option:checked'),
+    ).toHaveText('01 Anna Muster');
+    await manual.getByRole('button', { name: 'Buchung erfassen' }).click();
+    await expect(lead.getByText(`Buchung PE-${monthKey} erfasst.`)).toBeVisible();
+
+    // Kauf: Das fehlende Anlagegut entsteht in einem neuen Tab, die Eingaben bleiben stehen.
+    await bankPayment(`ER-${monthKey}`, 'Kauf Schreibtisch', '0410', '1.200,00');
+    const [form] = await Promise.all([
+      lead.context().waitForEvent('page'),
+      manual.getByRole('link', { name: 'Anlagegut anlegen (neuer Tab)' }).click(),
+    ]);
+    await form.getByLabel('Inventarnummer').fill(inventory);
+    await form.getByLabel('Bezeichnung').fill('Schreibtisch Muster');
+    await form.getByLabel('Anschaffung am').fill(day);
+    await form.getByLabel('Anschaffungskosten (EUR)').fill('1.200,00');
+    await form.getByLabel('Beweglich?').selectOption('JA');
+    await form.getByLabel('Selbständig nutzbar?').selectOption('JA');
+    await form.getByLabel('Abschreibungsmethode').selectOption('LINEAR');
+    await form.getByLabel('Nutzungsdauer in Monaten').fill('24');
+    await form.getByLabel('Nachweis', { exact: true }).fill('Beispielwert für den Test');
+    await form.getByRole('button', { name: 'Anlagegut anlegen' }).click();
+    await expect(form.getByText(`${asset} ist angelegt`, { exact: false })).toBeVisible();
+    await snapshot(form, testInfo, '5-anlagegut-angelegt');
+    await form.getByRole('link', { name: 'AfA-Plan ansehen' }).click();
+    await expect(form.getByRole('heading', { name: asset })).toBeVisible();
+
+    await manual.getByRole('button', { name: 'Liste neu laden' }).click();
+    await manual.getByLabel('Anlagegut Zeile 1').selectOption({ label: asset });
+    await expect(manual.getByLabel('Buchungstext')).toHaveValue('Kauf Schreibtisch');
+    await manual.getByRole('button', { name: 'Buchung erfassen' }).click();
+    await expect(lead.getByText(`Buchung ER-${monthKey} erfasst.`)).toBeVisible();
+
+    // AfA des Anschaffungsmonats: unbar, genau die Zeile des Plans.
+    const depreciation = form.getByRole('region', { name: 'AfA buchen' });
+    await depreciation.getByLabel('Offene AfA bis einschließlich').selectOption({ index: 0 });
+    await expect(depreciation.getByText(/^Eine AfA-Zeile .* zusammen 50,00\s€$/)).toBeVisible();
+    await depreciation.getByLabel('AfA-Konto (Soll)').selectOption('4830');
+    await depreciation.getByLabel('Anlagekonto (Haben)').selectOption('0410');
+    await depreciation.getByRole('button', { name: 'AfA buchen' }).click();
+    await expect(form.getByText(/^Die AfA ist als Entwurf gebucht\./)).toBeVisible();
+    const plan = form.getByRole('region', { name: 'AfA-Plan' });
+    await expect(plan.getByRole('row').nth(1)).toContainText(/50,00\s€/);
+
+    // Abgang und Widerruf; danach gilt der Plan wieder ganz.
+    const years = await plan.getByRole('row').count();
+    await form.getByRole('button', { name: 'Abgang erfassen' }).click();
+    const disposal = form.getByRole('dialog').filter({ hasText: 'Abgang erfassen' });
+    await disposal.getByLabel('Tag des Abgangs').fill(day);
+    await disposal.getByLabel('Art des Abgangs').selectOption('SALE');
+    await disposal.getByLabel('Nachweis').fill('Kaufvertrag');
+    await disposal.getByRole('button', { name: 'Abgang erfassen' }).click();
+    await expect(form.getByText(`Der Abgang von ${asset} ist erfasst.`)).toBeVisible();
+    await expect(form.getByText('Restbuchwert beim Abgang (Betriebsausgabe)')).toBeVisible();
+    await expect(plan.getByRole('row')).toHaveCount(2);
+    await snapshot(form, testInfo, '5-abgang');
+    await form.getByRole('button', { name: 'Abgang widerrufen' }).click();
+    const revocation = form.getByRole('dialog').filter({ hasText: 'Abgang widerrufen' });
+    await revocation.getByLabel('Begründung').fill('Falsches Anlagegut gewählt');
+    await revocation.getByRole('button', { name: 'Abgang widerrufen' }).click();
+    await expect(
+      form.getByText(`Der Abgang von ${asset} ist widerrufen.`, { exact: false }),
+    ).toBeVisible();
+    await expect(plan.getByRole('row')).toHaveCount(years);
+
+    // Mit Buchungen lässt sich das Anlagegut nicht löschen; der Grund steht im Dialog.
+    await form.getByRole('button', { name: 'Löschen', exact: true }).click();
+    const removal = form.getByRole('dialog').filter({ hasText: 'Anlagegut löschen' });
+    await removal.getByLabel('Begründung').fill('Doppelt erfasst');
+    await removal.getByRole('button', { name: 'Anlagegut löschen' }).click();
+    await expect(removal.getByRole('alert')).toContainText('Buchungen nennen das Anlagegut.');
     await lead.context().close();
   });
 });

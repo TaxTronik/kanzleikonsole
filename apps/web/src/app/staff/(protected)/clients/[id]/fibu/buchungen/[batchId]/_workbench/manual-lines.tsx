@@ -132,7 +132,7 @@ function LineRow({
   const { line, index, catalog, onChange } = props;
   return (
     <tr className="align-top">
-      <td className="px-1 py-1">
+      <td className="space-y-2 px-1 py-1">
         <label className="sr-only" htmlFor={`fibu-ml${index}-account`}>
           Konto Zeile {index + 1}
         </label>

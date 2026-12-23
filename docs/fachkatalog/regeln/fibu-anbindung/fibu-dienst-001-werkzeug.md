@@ -253,6 +253,7 @@ test_refs:
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/anlagen-afa.test.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/anlagen-berichtigung.test.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/werkbank-zuordnung.test.tsx'
+  - 'apps/e2e/tests/25-fibu.spec.ts'
 feature_refs:
   - docs/adr/0016-fibu-als-eigener-dienst.md
 related_rules:
@@ -557,7 +558,8 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   Anlagegut steht der Weg zum Anlegen immer, weil jeder Kauf ein eigenes braucht; er nennt den Betrieb
   des Stapels. „Liste neu laden“ holt das Angelegte, ohne Eingaben zu verwerfen. Ist nur eine Person
   erfasst, wählen Konto und Buchungszweck sie auf Privatkonten vor; die Wahl bleibt änderbar, und ob
-  die Person am Buchungstag beteiligt war, prüft fibu (`werkbank-zuordnung.test.tsx`).
+  die Person am Buchungstag beteiligt war, prüft fibu (`werkbank-zuordnung.test.tsx`). Den Weg von
+  Inhaber und Entnahme über Kauf, AfA, Abgang und Widerruf geht `25-fibu.spec.ts` im Browser.
 - **Zeitlimit je Endpunkt (FP-A4-02, 22. Dezember 2026).** Nennt das Register des Vertrags für einen
   Endpunkt ein eigenes Zeitlimit (Stapelvorgänge: 60 Sekunden), wartet die Konsole so lange, sonst
   zehn Sekunden. Druckt fibu dabei eine PDF (Rechnung ausstellen oder stornieren, Monatslauf,

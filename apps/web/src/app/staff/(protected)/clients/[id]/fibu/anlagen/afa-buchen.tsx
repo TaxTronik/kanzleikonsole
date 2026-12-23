@@ -193,7 +193,13 @@ function BuchungForm({
       </p>
       <Kontowahl prefix={prefix} auswahl={auswahl} fehler={fehler} />
       <div className="grid gap-3 sm:grid-cols-3">
-        <Feld prefix={prefix} name="postingDate" label="Buchungsdatum" fehler={fehler}>
+        <Feld
+          prefix={prefix}
+          name="postingDate"
+          label="Buchungsdatum"
+          hinweis={`Vom ${kalendertag(jahr.startsOn)} bis ${kalendertag(jahr.endsOn)}.`}
+          fehler={fehler}
+        >
           {(bezug) => (
             <input
               {...bezug}
@@ -330,10 +336,6 @@ export function AfaBuchen({
         auswahl={auswahl}
         bis={bis}
       />
-      <p className="text-xs text-muted">
-        Wirtschaftsjahr {auswahl.jahr.titel}: {kalendertag(auswahl.jahr.jahr.startsOn)} bis{' '}
-        {kalendertag(auswahl.jahr.jahr.endsOn)}
-      </p>
     </section>
   );
 }

@@ -578,6 +578,9 @@ describe('Ein Anlagegut', () => {
       disposal: { kind: 'SALE', proceeds: '500.00', residualBookValue: '900.00' },
     });
     await einAnlagegut();
+    // Der Restbuchwert steht nur einmal da, als Betriebsausgabe des Abgangs.
+    expect(screen.getByText('Restbuchwert beim Abgang (Betriebsausgabe)')).toBeTruthy();
+    expect(screen.queryByText('Restbuchwert nach gebuchter AfA')).toBeNull();
     klick('Abgang widerrufen');
     const dialog = within(screen.getByRole('dialog', { name: 'Abgang widerrufen' }));
     expect(dialog.getByRole('note').textContent).toContain('stornieren Sie diese Buchung');

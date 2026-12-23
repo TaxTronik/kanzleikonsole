@@ -119,17 +119,16 @@ export function AnlagenTabelle({
   anlagen: readonly Anlagegut[];
 }) {
   return (
-    <table className="w-full min-w-[60rem] text-sm">
+    <table className="w-full min-w-[48rem] text-sm">
       <thead>
         <tr className="border-b border-default bg-gray-50">
-          <th className="th">Inventar</th>
-          <th className="th">Bezeichnung</th>
-          <th className="th">Methode</th>
-          <th className="th">Anschaffung am</th>
-          <th className="th text-right">Kosten</th>
-          <th className="th text-right">AfA berechnet</th>
-          <th className="th text-right">AfA gebucht</th>
-          <th className="th text-right">Restbuchwert</th>
+          <th className="th px-3 py-2">Inventar</th>
+          <th className="th px-3 py-2">Bezeichnung</th>
+          <th className="th px-3 py-2">Anschaffung</th>
+          <th className="th px-3 py-2 text-right">Kosten</th>
+          <th className="th px-3 py-2 text-right">AfA berechnet</th>
+          <th className="th px-3 py-2 text-right">AfA gebucht</th>
+          <th className="th px-3 py-2 text-right">Restbuchwert</th>
         </tr>
       </thead>
       <tbody className="divide-y divide-border-subtle">
@@ -143,21 +142,25 @@ export function AnlagenTabelle({
               >
                 {anlage.name}
               </Link>
-              <span className="block text-xs text-muted">{anlage.businessUnitName}</span>
+              <span className="block text-xs text-muted">
+                {methodeText(anlage.method)} · {anlage.usefulLifeMonths} Monate ·{' '}
+                {anlage.businessUnitName}
+              </span>
               <Kennzeichen anlage={anlage} />
             </td>
-            <td className="px-3 py-2 text-secondary">
-              <span>{methodeText(anlage.method)}</span> · {anlage.usefulLifeMonths} Monate
-            </td>
             <td className="px-3 py-2 tabular-nums">{kalendertag(anlage.acquisitionDate)}</td>
-            <td className="px-3 py-2 text-right tabular-nums">{betrag(anlage.acquisitionCost)}</td>
-            <td className="px-3 py-2 text-right tabular-nums">
+            <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
+              {betrag(anlage.acquisitionCost)}
+            </td>
+            <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
               {betrag(anlage.depreciationTotal)}
             </td>
-            <td className="px-3 py-2 text-right tabular-nums">
+            <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
               {betrag(anlage.bookedDepreciation)}
             </td>
-            <td className="px-3 py-2 text-right tabular-nums">{betrag(anlage.bookValue)}</td>
+            <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
+              {betrag(anlage.bookValue)}
+            </td>
           </tr>
         ))}
       </tbody>
