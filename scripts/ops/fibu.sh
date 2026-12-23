@@ -1105,10 +1105,10 @@ fibu_compose_vorbereiten() {
   if [[ "$mode" == "managed" && "${_TAXTRONIK_INTERNAL_FIBU_MIGRATE:-0}" != "1" ]] && fibu_restore_offen; then
     warn "fibu-Wiederherstellung nicht abgeschlossen: fibu-migrate, fibu-api und fibu-worker erhalten keine Datenbankverbindung und starten nicht. $FIBU_RESTORE_HINWEIS" >&2
   fi
-  # `./taxtronik ps`, `logs` und `stop` muessen auch auf voller Platte gehen; sie
-  # lesen die Dateien nicht (`subcommand` setzt compose). Nicht so ein Stopp in
-  # einem Ablauf der CLI: backup-full koennte die Dienste danach nicht starten.
-  if [[ "${FUNCNAME[2]:-}" == compose_passthrough && "${subcommand:-}" =~ ^(ps|logs|top|stop|kill)$ ]]; then bedarf=entbehrlich; fi
+  # Was nur ansieht oder stoppt, muss auch auf voller Platte gehen; es liest die
+  # Dateien nicht (`subcommand` setzt compose). Nicht so ein Stopp in einem
+  # Ablauf der CLI: backup-full koennte die Dienste danach nicht starten.
+  if [[ "${FUNCNAME[2]:-}" == compose_passthrough && "${subcommand:-}" =~ ^(ps|logs|top|images|port|stats|stop|kill)$ ]]; then bedarf=entbehrlich; fi
   fibu_laufzeit_bereitstellen "$mode" "$bedarf"
   [[ "$mode" != "managed" ]] || fibu_lesedienst_setzen
   if [[ "$mode" == "managed" ]]; then fibu_mit_merker_setzen; fi
@@ -3060,6 +3060,15 @@ _doctor_fibu_datenbank() {
   return 1
 }
 
+# Laeuft fibu-db nicht, ist offen, ob das eigene Volume leer ist: Daten unter
+# anderem Projektnamen sind neben ihm nur ein Hinweis, ohne es ein Fehler.
+_doctor_fibu_volume() {
+  local status=WARN rc=0
+  fibu_database_volume_exists || rc=$?
+  (( rc < 2 )) || status=FEHLT
+  [[ -z "$_FIBU_DATEN_UNKLAR" ]] || _doctor_fibu_row "$status" "FIBU_VOLUME" "$_FIBU_DATEN_UNKLAR"
+}
+
 _doctor_fibu_live() {
   local status code net networks container expect rc=0
   [[ "${_TAXTRONIK_INTERNAL_DOCTOR_CONFIG_ONLY:-0}" == "1" ]] && return 0
@@ -3067,8 +3076,7 @@ _doctor_fibu_live() {
   status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$FIBU_DB_CONTAINER" 2>/dev/null || true)"
   if [[ -z "$status" ]]; then
     _doctor_fibu_row "WARN" "FIBU_CONTAINER" "nicht gestartet (./taxtronik fibu setup managed bzw. deploy)"
-    fibu_database_volume_exists || rc=$?
-    (( rc < 2 )) || _doctor_fibu_row "FEHLT" "FIBU_VOLUME" "$_FIBU_DATEN_UNKLAR"
+    _doctor_fibu_volume
     return 0
   fi
   if [[ "$status" == "healthy" ]]; then _doctor_fibu_row "OK" "FIBU_DB" "healthy"
@@ -3131,7 +3139,10 @@ _doctor_fibu_live() {
       _doctor_fibu_row "OK" "FIBU_NETZ_${container#taxtronik-}" "nur Frontend-Netz"
     fi
   done
-  [[ "$(docker inspect --format '{{.State.Running}}' "$FIBU_DB_CONTAINER" 2>/dev/null || true)" == "true" ]] || return 0
+  if [[ "$(docker inspect --format '{{.State.Running}}' "$FIBU_DB_CONTAINER" 2>/dev/null || true)" != "true" ]]; then
+    _doctor_fibu_volume
+    return 0
+  fi
   _doctor_fibu_datenbank || return 0
   fibu_siegel_lage || rc=$?
   if (( rc == 2 )); then

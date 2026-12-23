@@ -364,9 +364,9 @@ ein zweiter, auch `logs` oder `ps`, wartet kurz, höchstens zwei Minuten.
 vorher begann, legt sie nicht wieder an, sondern endet mit `fibu wurde inzwischen
 abgeschaltet`.
 Lassen sie sich nicht schreiben (Platte voll), endet jeder Aufruf, der etwas startet,
-bevor Compose läuft. `./taxtronik ps`, `logs`, `top` und `stop` sowie `compose kill`
-warnen nur und laufen weiter; sie brauchen die Dateien nicht. So lässt sich auch dann
-nachsehen und stoppen; gestartet wird erst wieder, wenn Platz ist.
+bevor Compose läuft. `./taxtronik ps`, `logs`, `top`, `images`, `port`, `stats` und `stop`
+sowie `compose kill` warnen nur und laufen weiter; sie brauchen die Dateien nicht. So
+lässt sich auch dann nachsehen und stoppen; gestartet wird erst wieder, wenn Platz ist.
 Läuft die CLI als root, schreibt sie direkt. Läuft sie als Betreiber ohne
 root (Mitglied der Gruppe `docker`), schreibt ein kurzlebiger Hilfscontainer:
 das digest-gepinnte PostgreSQL-Image der Konsole aus `docker-compose.yml` (auf
@@ -616,8 +616,9 @@ begonnen wurde, den Merker `.taxtronik/fibu-geheim/restore-offen`. Danach `./tax
 `<Projekt>_fibu-db-data`, ohne `COMPOSE_PROJECT_NAME` also `compose_fibu-db-data`;
 unter diesem Namen verwendet es auch ein von Hand angelegtes. Findet die CLI
 fibu-Daten nur unter einem anderen Namen, sichert, startet und erzeugt sie nichts,
-sondern endet mit Fehler; nur ein noch laufendes `fibu-db` sichert sie weiter. Je
-nach Ursache:
+sondern endet mit Fehler; nur ein noch laufendes `fibu-db` sichert sie weiter. Gibt es
+daneben ein eigenes Volume und läuft `fibu-db` nicht, meldet doctor den Fund als
+`WARN FIBU_VOLUME`: Ob das eigene leer ist, zeigt sich erst beim Start. Je nach Ursache:
 
 - Die ganze Installation läuft unter dem anderen Namen, er steht aber nur in der
   Anmelde-Umgebung (cron kennt sie nicht): `COMPOSE_PROJECT_NAME=<Projekt>` in die

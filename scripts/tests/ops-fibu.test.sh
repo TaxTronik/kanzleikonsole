@@ -2179,6 +2179,22 @@ test_existing_fibu_data_never_counts_as_none() {
     eval "docker_orte() $(declare -f docker | tail -n +2)"
     docker() { [[ "$1" != inspect ]] || return 1; docker_orte "$@"; }'
   grep -E 'FEHLT +FIBU_VOLUME' "$out" | grep -Fq kanzlei_fibu-db-data || { cat "$out" >&2; test_fail "doctor hides data under another project name"; }
+  # Ohne laufendes fibu-db (kein Container, gestoppt) ist offen, ob das eigene
+  # Volume leer ist: Hinweis statt Fehler, aber nie Schweigen.
+  rm -f -- "$CALLS.gestartet"
+  for fall in weg gestoppt; do
+    for lage in "compose_fibu-db-data:compose:fibu-db-data $fremd" "compose_fibu-db-data:compose:fibu-db-data"; do
+      # shellcheck disable=SC2016 # Expansion erst in doctor_rows
+      FALL="$fall" STEHT=1 VOLUMES="$lage" doctor_rows "$env_file" "$out" "$(datenorte_docker_stub | sed '$d')"'
+        eval "docker_orte() $(declare -f docker | tail -n +2)"
+        docker() { [[ "$1 $FALL" != "inspect weg" ]] || return 1; docker_orte "$@"; }'
+      if [[ "$lage" == *kanzlei* ]]; then
+        grep -E 'WARN +FIBU_VOLUME' "$out" | grep -Fq kanzlei_fibu-db-data || { cat "$out" >&2; test_fail "$fall: doctor hides data beside the own volume"; }
+      else
+        assert_not_contains "$out" "FIBU_VOLUME"
+      fi
+    done
+  done
   # Mit dem Namen in der .env sind es die eigenen Daten.
   printf 'COMPOSE_PROJECT_NAME=kanzlei\n' >>"$env_file"
   lauf 'cmd_fibu_backup --zeitplan'
@@ -2600,7 +2616,7 @@ test_full_disk_still_shows_and_stops_services() {
         docker() { printf "docker %s\n" "$*"; }
         trap "" XFSZ; ulimit -f 0; '"$1" 2>&1 || exit; } | cat >"$out" || rc=$?
   }
-  for fall in 'ps' 'logs --tail 1 fibu-api' 'top' 'stop' '--profile fibu stop fibu-worker fibu-api' 'kill fibu-api'; do
+  for fall in 'ps' 'logs --tail 1 fibu-api' 'top' 'images' 'port fibu-api 8080' 'stats --no-stream' 'stop' '--profile fibu stop fibu-worker fibu-api' 'kill fibu-api'; do
     voll "compose_passthrough $fall"
     [[ "$rc" == 0 ]] || { cat "$out" >&2; test_fail "full disk: $fall fails"; }
     grep -E '^docker compose ' "$out" | grep -Fq -- " $fall" || { cat "$out" >&2; test_fail "full disk: $fall does not reach docker"; }
