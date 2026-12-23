@@ -20,6 +20,9 @@ import type * as huelle from '../_components/ansicht';
 
 vi.mock('next/navigation', () => ({
   notFound: vi.fn(),
+  unstable_rethrow: (fehler: unknown) => {
+    if (fehler instanceof Error && fehler.message === 'NEXT_REDIRECT') throw fehler;
+  },
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn(), replace: vi.fn() }),
   usePathname: () => '/portal/taxone/rechnungen/neu',
 }));
@@ -158,6 +161,44 @@ describe('Aktionen und Adressen', () => {
     expect(notiz().value).toBe('Vielen Dank');
   });
 
+  // Ohne Sitzungs-Cookie leitet der Proxy den Aufruf zur Anmeldung um; Next lehnt ihn dann ab
+  // wie bei einer abgebrochenen Verbindung.
+  it('abgelaufene Anmeldung: der Editor nennt sie statt einer abgebrochenen Verbindung', async () => {
+    saveDraft.mockRejectedValue(new Error('An unexpected response was received from the server.'));
+    const seite = window.location.href;
+    const antworten: Array<() => Promise<unknown>> = [
+      async () => ({ redirected: true, url: new URL('/portal/login?returnTo=x', seite).href }),
+      async () => ({ redirected: false, url: seite }),
+      async () => ({ redirected: true, url: new URL('/portal/dashboard', seite).href }),
+      () => Promise.reject(new TypeError('Failed to fetch')),
+    ];
+    const fetchen = vi.fn(() => antworten.shift()!());
+    vi.stubGlobal('fetch', fetchen);
+    neueRechnung('mandant-a');
+    schreibe('Vielen Dank');
+    const speichere = async () => {
+      const knopf = screen.getAllByRole<HTMLButtonElement>('button', {
+        name: /Entwurf speichern/,
+      })[0]!;
+      await waitFor(() => expect(knopf.disabled).toBe(false));
+      fireEvent.click(knopf);
+    };
+    await speichere();
+    const meldung = await screen.findByText(/Ihre Anmeldung ist abgelaufen/);
+    expect(meldung.textContent).toContain('in einem anderen Tab');
+    expect(screen.queryByText(/Verbindung ist abgebrochen/)).toBeNull();
+    expect(notiz().value).toBe('Vielen Dank');
+    expect(fetchen).toHaveBeenCalledWith(seite, { method: 'HEAD', cache: 'no-store' });
+    // Gegenproben: angemeldet, anderswohin umgeleitet, Netz wirklich fort.
+    while (antworten.length > 0) {
+      const offen = antworten.length;
+      await speichere();
+      await waitFor(() => expect(antworten).toHaveLength(offen - 1));
+      expect(await screen.findByText(/Verbindung ist abgebrochen/)).toBeTruthy();
+      expect(screen.queryByText(/Ihre Anmeldung ist abgelaufen/)).toBeNull();
+    }
+  });
+
   it('Hochladen und Dateien laufen über den Pfad des angezeigten Mandanten', async () => {
     const fetchen = vi.fn(async () =>
       Response.json({ ok: false, error: PROFILE_SWITCHED }, { status: 409 }),
@@ -281,6 +322,21 @@ describe('Angefangene Stände des Beleg-Editors', () => {
     schreibe('Neu für A');
     alt.rerender(uebersicht('mandant-a'));
     expect(staende()).toHaveLength(1);
+  });
+
+  // Die Meldung steht im Editor bis zum nächsten Speichern, also auch nach dem Rückwechsel.
+  it('die Absage bleibt nach dem Rückwechsel richtig und widerspricht dem Hinweis nicht', async () => {
+    saveDraft.mockResolvedValue({ ok: false, error: PROFILE_SWITCHED });
+    neueRechnung('mandant-a');
+    await geladen();
+    andererTab('mandant-b');
+    fireEvent.click(screen.getAllByRole('button', { name: /Entwurf speichern/ })[0]!);
+    const absage = await screen.findByText(/Es wurde nichts gespeichert/);
+    andererTab('mandant-a');
+    expect(ohneAblage()?.textContent).toContain('ist wieder angemeldet');
+    expect(absage.textContent).toContain('Beim Speichern war');
+    expect(absage.textContent).toContain('sobald das Profil dieses Belegs wieder angemeldet ist');
+    expect(absage.textContent).not.toMatch(/wurde inzwischen gewechselt/);
   });
 
   it('gesperrter Speicher: die Ansicht erscheint trotzdem', () => {

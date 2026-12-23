@@ -377,6 +377,9 @@ zeigt danach weiter den früheren Mandanten, seine Aufrufe liefen aber für den 
   nicht mehr ab. Solange das andere Profil gilt, lehnt der Server das Speichern ab; `TaxoneEditor`
   rät deshalb, erst im anderen Tab zurückzuwechseln oder sich neu anzumelden und die Seite nicht neu
   zu laden, und nach dem Rückwechsel zum Speichern (Stand 23. Dezember 2026, ungeprüfter Entwurf).
+  Die Absage selbst bleibt bis zum nächsten Speichern stehen; sie sagt deshalb, was beim Speichern
+  galt. Ist die Anmeldung abgelaufen, leitet der Proxy eine Aktion zur Anmeldeseite um. Die Ansichten
+  nennen dann die abgelaufene Anmeldung statt einer abgebrochenen Verbindung.
 - **Kanzleiseite.** In der Mandantenakte kommt der Mandant aus der Adresse der Seite und ist an die
   Aktionen gebunden; ein Profil gibt es dort nicht.
 

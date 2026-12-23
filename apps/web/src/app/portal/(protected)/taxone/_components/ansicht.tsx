@@ -24,6 +24,10 @@
 // Eingaben, legt sie aber nicht mehr ab, auch nicht nach dem Rückwechsel. Speichern
 // lehnt der Server ab, solange das andere Profil gilt; nach dem Rückwechsel geht es
 // wieder. `TaxoneEditor` nennt der Person den Weg, der gerade hilft.
+//
+// Ist die Anmeldung abgelaufen, leitet der Proxy die Aktion zur Anmeldeseite um, und
+// Next lehnt den Aufruf ab. @taxone/ui hält das für eine abgebrochene Verbindung;
+// `binde` fragt deshalb nach und nennt die abgelaufene Anmeldung.
 // =============================================================================
 
 import {
@@ -34,6 +38,7 @@ import {
   type ComponentType,
   type ReactNode,
 } from 'react';
+import { unstable_rethrow } from 'next/navigation';
 import { DocumentEditor, TaxoneProvider, type TaxoneHints } from '@taxone/ui';
 import {
   ProfileSwitchedNotice,
@@ -55,9 +60,33 @@ type AnsichtProps<P> = {
   [K in keyof P]: K extends 'actions' | 'setupActions' ? Aktionen<P[K]> : MitMandant<P[K]>;
 };
 
+const ABGEMELDET =
+  'Ihre Anmeldung ist abgelaufen. Melden Sie sich in einem anderen Tab neu an, und versuchen Sie es hier dann noch einmal.';
+
+/** Leitet das Portal diese Seite zur Anmeldung um? Ohne Antwort offen, also nein. */
+async function abgemeldet(): Promise<boolean> {
+  try {
+    const { redirected, url } = await fetch(window.location.href, {
+      method: 'HEAD',
+      cache: 'no-store',
+    });
+    return redirected && new URL(url).pathname === '/portal/login';
+  } catch {
+    return false;
+  }
+}
+
 function binde(wert: unknown, shownClientId: string): unknown {
   if (typeof wert !== 'function') return wert;
-  return (...argumente: unknown[]) => wert(shownClientId, ...argumente) as unknown;
+  return async (...argumente: unknown[]) => {
+    try {
+      return (await wert(shownClientId, ...argumente)) as unknown;
+    } catch (fehler) {
+      unstable_rethrow(fehler);
+      if (await abgemeldet()) return { ok: false, error: ABGEMELDET };
+      throw fehler;
+    }
+  };
 }
 
 function bindeAlle(werte: object, shownClientId: string): Record<string, unknown> {
@@ -92,9 +121,12 @@ export function TaxoneAnsicht<P extends object>(eingang: TaxoneAnsichtProps<P>):
   return <Ansicht {...props} />;
 }
 
-/** Statt PROFILE_SWITCHED: Beim Neuladen gingen die Eingaben des Editors verloren. */
+/**
+ * Statt PROFILE_SWITCHED: Beim Neuladen gingen die Eingaben des Editors verloren. Die Meldung
+ * bleibt bis zum nächsten Speichern stehen und muss auch nach dem Rückwechsel stimmen.
+ */
 const NICHT_GESPEICHERT =
-  'Das Mandantenprofil wurde inzwischen gewechselt. Es wurde nichts gespeichert. Wechseln Sie im anderen Tab zurück, und speichern Sie dann noch einmal.';
+  'Beim Speichern war ein anderes Mandantenprofil angemeldet. Es wurde nichts gespeichert. Speichern Sie noch einmal, sobald das Profil dieses Belegs wieder angemeldet ist; dazu wechseln Sie im anderen Tab zurück.';
 
 function mitEditorabsage<T extends object>(aktionen: T): T {
   return Object.fromEntries(
