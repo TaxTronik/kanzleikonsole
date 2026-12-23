@@ -1323,7 +1323,7 @@ test_doctor_live_checks_networks_and_seal_keys() {
 # FP-L1-N02: Eine fehlende oder leere Datenbank und fehlende Siegeltabellen
 # sind Fehler, nie "FIBU_SIEGEL OK"; Reste einer Wiederherstellung nennt doctor.
 test_doctor_live_reports_missing_or_empty_database() {
-  local env_file="$TMP_DIR/live-db.env" out="$TMP_DIR/live-db.out"
+  local env_file="$TMP_DIR/live-db.env" out="$TMP_DIR/live-db.out" lage
   export SECRETS_DIR="$TMP_DIR/live-db.geheim"
   managed_env "$env_file"
   doctor_rows "$env_file" "$out" "$(live_docker_stub); DB_SCHEMA=f; DB_SIEGELTABELLEN=f"
@@ -1336,7 +1336,20 @@ test_doctor_live_reports_missing_or_empty_database() {
   doctor_rows "$env_file" "$out" "$(live_docker_stub); DB_RESTE='fibu_ungesichert_20260101t000000'"
   grep -Eq 'WARN +FIBU_DATENBANK_REST .*fibu_ungesichert_20260101t000000' "$out" || { cat "$out" >&2; test_fail "leftover database is not reported"; }
   assert_contains "$out" "ERRS=0"
-  pass "FP-L1-N02: doctor reports a missing or empty fibu database, missing seal tables and leftover databases"
+  # Daten unter anderem Projektnamen neben dem eigenen, leeren Volume: doctor riet
+  # zu deploy oder Restore und nannte das Volume mit den Buechern nicht.
+  for lage in DB_VORHANDEN=f DB_SCHEMA=f; do
+    # shellcheck disable=SC2016 # Expansion erst in doctor_rows
+    FIBU_VOLUME=echt doctor_rows "$env_file" "$out" "$(live_docker_stub); $lage; DB_SIEGELTABELLEN=f"'
+      eval "docker_live() $(declare -f docker | tail -n +2)"
+      docker() {
+        [[ "$1 $2" != "volume ls" ]] || { printf "%s fibu-db-data\n" compose_fibu-db-data kanzlei_fibu-db-data; return 0; }
+        docker_live "$@"
+      }'
+    grep -E 'FEHLT +FIBU_DATENBANK ' "$out" | grep -F "fibu-Daten liegen im Volume kanzlei_fibu-db-data, Compose verwendet aber compose_fibu-db-data" | \
+      grep -Eqv 'taxtronik (deploy|fibu restore)' || { cat "$out" >&2; test_fail "$lage: doctor does not name the volume that holds the data"; }
+  done
+  pass "FP-L1-N02: doctor reports a missing or empty fibu database, data under another project name, missing seal tables and leftover databases"
 }
 
 # ---------------------------------------------------------------------------

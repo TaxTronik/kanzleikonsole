@@ -3007,16 +3007,22 @@ fibu_container_networks() {
 # Datenbank fibu: vorhanden, zugaenglich, mit Schema? Der Healthcheck von fibu-db
 # (pg_isready) sieht davon nichts. rc 1: Die Lage der Siegel ist nicht pruefbar.
 _doctor_fibu_datenbank() {
-  local bestand reste
+  local bestand reste rat="$FIBU_RESTORE_HINWEIS" erst="vor dem ersten Start: ./taxtronik deploy, sonst: $FIBU_RESTORE_HINWEIS"
   bestand="$(fibu_db_bestand 2>/dev/null)" || bestand=""
   reste="$(fibu_db_query "SELECT coalesce(string_agg(datname, ' ' ORDER BY datname), '') FROM pg_database WHERE datname ~ '^fibu_(restore_neu|vor_restore_|ungesichert_)'" postgres 2>/dev/null || true)"
   [[ -z "$reste" ]] || \
     _doctor_fibu_row "WARN" "FIBU_DATENBANK_REST" "aus einer Wiederherstellung uebrig: $reste (pruefen und loeschen, docs/operations/fibu-betrieb.md, Abschnitt 7)"
+  # Liegen Daten unter anderem Namen, sind weder deploy noch Restore richtig;
+  # dieselbe Auskunft wie fibu_assert_erster_start.
+  if [[ "$bestand" == fehlt || "$bestand" == leer || "$bestand" == fremd ]]; then
+    fibu_database_volume_exists || true
+    [[ -z "$_FIBU_DATEN_UNKLAR" ]] || { rat="$_FIBU_DATEN_UNKLAR"; erst="$rat"; }
+  fi
   case "$bestand" in
     schema) _doctor_fibu_row "OK" "FIBU_DATENBANK" "vorhanden, mit Schema"; return 0 ;;
-    fehlt) _doctor_fibu_row "FEHLT" "FIBU_DATENBANK" "Datenbank fibu fehlt. $FIBU_RESTORE_HINWEIS" ;;
-    leer) _doctor_fibu_row "FEHLT" "FIBU_DATENBANK" "Datenbank fibu ist ohne Tabellen; vor dem ersten Start: ./taxtronik deploy, sonst: $FIBU_RESTORE_HINWEIS" ;;
-    fremd) _doctor_fibu_row "FEHLT" "FIBU_DATENBANK" "Datenbank fibu ist ohne fibu-Schema. $FIBU_RESTORE_HINWEIS" ;;
+    fehlt) _doctor_fibu_row "FEHLT" "FIBU_DATENBANK" "Datenbank fibu fehlt. $rat" ;;
+    leer) _doctor_fibu_row "FEHLT" "FIBU_DATENBANK" "Datenbank fibu ist ohne Tabellen; $erst" ;;
+    fremd) _doctor_fibu_row "FEHLT" "FIBU_DATENBANK" "Datenbank fibu ist ohne fibu-Schema. $rat" ;;
     kein-zugriff) _doctor_fibu_row "FEHLT" "FIBU_DATENBANK" "$FIBU_KEIN_ZUGRIFF Meldung: $(fibu_schema_vorhanden 2>&1 >/dev/null | tail -n1)" ;;
     *) _doctor_fibu_row "WARN" "FIBU_DATENBANK" "Datenbankserver nicht abfragbar" ;;
   esac

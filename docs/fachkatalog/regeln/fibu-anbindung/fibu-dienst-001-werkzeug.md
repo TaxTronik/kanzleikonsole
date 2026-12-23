@@ -460,7 +460,8 @@ Technische Absicherung im Betrieb, keine neue fachliche Aussage. Befunde:
   Volumes, das Compose verwendet, auch wenn es von Hand angelegt wurde. Liegen sie unter einem anderen
   Projektnamen oder gibt Docker keine Auskunft, enden Sicherung, Start, Restore und das Anlegen des
   Siegel-Schlüsselrings mit Fehler, bevor Compose ein leeres Volume daneben anlegt; ein laufendes
-  `fibu-db` wird weiter gesichert. Fehlt das Volume, obwohl es Sicherungen gibt, meldet auch die
+  `fibu-db` wird weiter gesichert. Auch doctor nennt den Fund neben einer eigenen, leeren Datenbank
+  und rät dort nicht zu `deploy`. Fehlt das Volume, obwohl es Sicherungen gibt, meldet auch die
   tägliche Sicherung den Verlust.
 - **Neuer Host.** Ohne Last-Good-Stand löst der Restore den signierten Release-Vertrag selbst auf;
   `deploy` und Restore sperren sich nicht gegenseitig. Das Full-Backup enthält den
