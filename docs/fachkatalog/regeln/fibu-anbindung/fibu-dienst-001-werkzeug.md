@@ -168,6 +168,9 @@ code_refs:
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/_aktionen/belege.ts'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/buchungen/[batchId]/_workbench/document-picker.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/buchungen/[batchId]/_workbench/document-search.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/buchungen/[batchId]/_workbench/correction-prefill.ts'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/buchungen/[batchId]/_workbench/manual-entry-dialog.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/buchungen/[batchId]/_workbench/manual-lines.tsx'
 test_refs:
   - apps/web/src/server/fibu/__tests__/zustand.test.ts
   - apps/web/src/server/fibu/__tests__/seite.test.ts
@@ -213,6 +216,7 @@ test_refs:
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/werkbank-eingaben.test.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/belege-suchen.test.ts'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/werkbank-belege.test.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/manuelle-buchung.test.tsx'
 feature_refs:
   - docs/adr/0016-fibu-als-eigener-dienst.md
 related_rules:
@@ -451,6 +455,12 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   `belegeSuchenAction`: fibu blättert nach Eingangstag und Referenz (`belegeLesen`), nach dem Titel
   sucht die Konsole unter ihren angenommenen Bindungen, weil fibu keine Titel kennt. Solche Aktionen
   setzen `nurLesen`: Der Helfer lässt nur lesende Endpunkte zu und lädt die Seite nicht neu.
+- **Manuelle Buchung und Neubuchung (Nachtrag A1, 23. Dezember 2026).** Jede Zeile bietet neben dem
+  Steuerschlüssel die Steuerregel (`taxRuleCode`) und, wo sie nötig ist, den Satz des Bestimmungslands
+  (`taxRate`); wechselt die Steuer, fällt der Satz weg. Belege lassen sich zuordnen (`documentIds`); eine
+  Neubuchung ohne Auswahl übernimmt den Beleg des Originals. „ohne“ bleibt vorbelegt, weil Umbuchungen
+  keine Steuer brauchen; auf Erlös- und Aufwandskonten nennt die Maske die Zeile vor dem Speichern. Bei
+  einer Neubuchung stehen die Zeilen des Originals daneben und lassen sich samt Steuer übernehmen.
 - **Zeitlimit je Endpunkt (FP-A4-02, 22. Dezember 2026).** Nennt das Register des Vertrags für einen
   Endpunkt ein eigenes Zeitlimit (Stapelvorgänge: 60 Sekunden), wartet die Konsole so lange, sonst
   zehn Sekunden. Druckt fibu dabei eine PDF (Rechnung ausstellen oder stornieren, Monatslauf,

@@ -6,10 +6,9 @@
 // FIBU-POST-IMMUTABLE-001, FIBU-UNIT-001 (ungeprüfte Entwürfe)
 //
 // Quellstand (feat/fibu-modul @ 76ca3380): `ManualBookingDialog` für Buchungen
-// ohne Zahlungsvorgang: Nachtrag, Umbuchung, Neubuchung nach Storno. Zeilen
-// mit Soll oder Haben; eine Zeile mit Steuerschlüssel ist
-// Bemessungsgrundlage, die Steuer muss centgenau auf dem Steuerkonto stehen
-// (prüft fibu). Ohne Zahlungsquelle gilt die Buchung als unbar (EÜR: nicht
+// ohne Zahlungsvorgang: Nachtrag, Umbuchung, Neubuchung nach Storno. Die Zeilen
+// samt Steuer stehen in `manual-lines.tsx`, die Vorgaben einer Neubuchung in
+// `correction-prefill.ts`. Ohne Zahlungsquelle gilt die Buchung als unbar (EÜR: nicht
 // wirksam), außer die Neubuchung übernimmt ausdrücklich etwas anderes.
 // Summen, Pflichtangaben und Body kommen aus `@taxtronik/fibu-contract/anzeige`
 // (`zeilensummen`, `pflichtangabenDerRegeln`, `manuelleBuchungBody`).
@@ -20,121 +19,33 @@
 
 import { useState, type FormEvent } from 'react';
 import {
-  betrag,
-  dezimalAus,
   leereZeile,
   leistungsdatumNoetig,
   manuelleBuchungBody,
   pflichtangabenDerRegeln,
   regelnDerZeilen,
   zeilensummen,
-  type BuchungSicht,
   type Buchungskopf,
   type Buchungszeile,
 } from '@taxtronik/fibu-contract/anzeige';
-import { Modal } from '@/components/ui/modal';
+import { confirmDialog, Modal } from '@/components/ui/modal';
 import { buchungErfassenAction } from '../../../_aktionen/buchen';
 import { ActionFeedback } from '../../../_components/feedback';
 import { useFibuAction } from '../../../_components/use-fibu-action';
+import type { ManualPrefill } from './correction-prefill';
+import { DocumentPicker } from './document-picker';
 import { InvoiceFields, MissingHints, missingPostingHints } from './invoice-fields';
-import { ACCOUNT_LIST_ID } from './posting-components';
+import { LinesTable, linesWithoutTax, MissingTaxNote, OriginalLines } from './manual-lines';
 import { gebuchtMeldung } from './rueckmeldung';
-import type { Buchungskatalog, Zuordnungen } from './typen';
-import { mitKonto, ZuordnungFeld } from './zuordnung';
+import {
+  titelVon,
+  type Belegtitel,
+  type Buchungskatalog,
+  type StapelDetail,
+  type Zuordnungen,
+} from './typen';
 
-export interface ManualPrefill {
-  readonly header: Partial<Buchungskopf>;
-  readonly lines?: readonly Buchungszeile[];
-  readonly correctionOf?: BuchungSicht;
-}
-
-function LineRow({
-  line,
-  index,
-  catalog,
-  zuordnungen,
-  removable,
-  onChange,
-  onRemove,
-}: {
-  line: Buchungszeile;
-  index: number;
-  catalog: Buchungskatalog;
-  zuordnungen: Zuordnungen;
-  removable: boolean;
-  onChange: (next: Buchungszeile) => void;
-  onRemove: () => void;
-}) {
-  return (
-    <tr>
-      <td className="px-1 py-1">
-        <label className="sr-only" htmlFor={`fibu-ml${index}-account`}>
-          Konto Zeile {index + 1}
-        </label>
-        <input
-          id={`fibu-ml${index}-account`}
-          className="input font-mono"
-          list={ACCOUNT_LIST_ID}
-          value={line.accountCode}
-          onChange={(event) => onChange(mitKonto(line, event.target.value))}
-        />
-        <ZuordnungFeld
-          id={`fibu-ml${index}-assignment`}
-          zeile={line}
-          catalog={catalog}
-          zuordnungen={zuordnungen}
-          disabled={false}
-          zusatz={` Zeile ${index + 1}`}
-          onChange={onChange}
-        />
-      </td>
-      {(['debit', 'credit'] as const).map((side) => (
-        <td key={side} className="px-1 py-1">
-          <label className="sr-only" htmlFor={`fibu-ml${index}-${side}`}>
-            {side === 'debit' ? 'Soll' : 'Haben'} Zeile {index + 1}
-          </label>
-          <input
-            id={`fibu-ml${index}-${side}`}
-            className="input text-right tabular-nums"
-            inputMode="decimal"
-            value={line[side]}
-            onChange={(event) => onChange({ ...line, [side]: event.target.value })}
-          />
-        </td>
-      ))}
-      <td className="px-1 py-1">
-        <label className="sr-only" htmlFor={`fibu-ml${index}-tax`}>
-          Steuerschlüssel Zeile {index + 1}
-        </label>
-        <select
-          id={`fibu-ml${index}-tax`}
-          className="input"
-          value={line.taxCode}
-          onChange={(event) => onChange({ ...line, taxCode: event.target.value })}
-        >
-          <option value="">ohne</option>
-          {catalog.taxKeys.map((taxKey) => (
-            <option key={taxKey.code} value={taxKey.code}>
-              {taxKey.code}
-            </option>
-          ))}
-        </select>
-      </td>
-      <td className="px-1 py-1">
-        {removable ? (
-          <button
-            type="button"
-            className="btn-secondary"
-            onClick={onRemove}
-            aria-label={`Zeile ${index + 1} entfernen`}
-          >
-            ×
-          </button>
-        ) : null}
-      </td>
-    </tr>
-  );
-}
+export type { ManualPrefill } from './correction-prefill';
 
 /** Kopf vor der ersten Eingabe: Vorgabe aus der Neubuchung, sonst leer mit `defaultDate`. */
 export function initialHeader(prefill: ManualPrefill, defaultDate: string): Buchungskopf {
@@ -251,11 +162,24 @@ function HeaderFields({
   );
 }
 
+/** Eingaben zum Vergleich: ohne React-Schlüssel der Zeilen. */
+function inputText(header: Buchungskopf, lines: readonly Buchungszeile[]): string {
+  return JSON.stringify([header, lines.map((line) => ({ ...line, key: '' }))]);
+}
+
+function documentHint(prefill: ManualPrefill, titel: Belegtitel): string {
+  if (!prefill.correctionOf) return 'Die Belege werden mit der Buchung gespeichert und bestätigt.';
+  const names = prefill.correctionOf.documents.flatMap(
+    (document) => titelVon(titel, document.dokumentId) ?? [],
+  );
+  const original = names.length > 0 ? ` (${names.join(', ')})` : '';
+  return `Ohne Auswahl gilt der Beleg des Originals weiter${original}. Wählen Sie nur, wenn ein anderer Beleg gilt.`;
+}
+
 export function ManualEntryDialog({
   clientId,
-  businessUnitId,
-  batchId,
-  period,
+  detail,
+  titel,
   defaultDate,
   catalog,
   zuordnungen,
@@ -263,9 +187,9 @@ export function ManualEntryDialog({
   onClose,
 }: {
   clientId: string;
-  businessUnitId: string;
-  batchId: string;
-  period: { readonly from: string | null; readonly to: string | null };
+  /** Stapel, in den gebucht wird. */
+  detail: StapelDetail;
+  titel: Belegtitel;
   /** Berliner Tag des Servers, auf den Stapelzeitraum begrenzt (`tagImZeitraum`). */
   defaultDate: string;
   catalog: Buchungskatalog;
@@ -273,10 +197,10 @@ export function ManualEntryDialog({
   prefill: ManualPrefill;
   onClose: () => void;
 }) {
+  const { batch } = detail;
   const [header, setHeader] = useState<Buchungskopf>(() => initialHeader(prefill, defaultDate));
-  const [lines, setLines] = useState<readonly Buchungszeile[]>(
-    () => prefill.lines ?? [leereZeile(), leereZeile()],
-  );
+  const [lines, setLines] = useState<readonly Buchungszeile[]>(() => [leereZeile(), leereZeile()]);
+  const [initial] = useState(() => inputText(header, lines));
   const { run, busy, feedback } = useFibuAction();
   const totals = zeilensummen(lines);
   const balanced = totals.ungueltigeZeilen === 0 && totals.soll === totals.haben && totals.soll > 0;
@@ -296,7 +220,7 @@ export function ManualEntryDialog({
       () =>
         buchungErfassenAction(
           clientId,
-          manuelleBuchungBody(businessUnitId, batchId, header, lines),
+          manuelleBuchungBody(batch.businessUnitId, batch.id, header, lines),
         ),
       {
         success: (result) =>
@@ -306,8 +230,25 @@ export function ManualEntryDialog({
     );
   }
 
+  async function close() {
+    const unchanged = inputText(header, lines) === initial;
+    const discard =
+      unchanged ||
+      (await confirmDialog('Die Buchung ist noch nicht gespeichert. Eingaben verwerfen?', {
+        title: 'Eingaben nicht gespeichert',
+        confirmLabel: 'Verwerfen',
+        danger: true,
+      }));
+    if (discard) onClose();
+  }
+
   return (
-    <Modal title={title} onClose={onClose} maxWidth="max-w-4xl" closeDisabled={busy}>
+    <Modal
+      title={title}
+      onClose={() => void close()}
+      panelClassName="card max-h-[90vh] w-full max-w-5xl overflow-y-auto p-4 sm:p-6"
+      closeDisabled={busy}
+    >
       <form className="space-y-4" onSubmit={(event) => void submit(event)}>
         <h2 className="text-lg font-semibold text-primary">{title}</h2>
         {prefill.correctionOf ? (
@@ -316,50 +257,23 @@ export function ManualEntryDialog({
             verweist auf das Original und bleibt bis zur Prüfung änderbar.
           </p>
         ) : null}
-        <HeaderFields header={header} period={period} onChange={setHeader} />
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="border-b border-default">
-              <th className="th">Konto</th>
-              <th className="th text-right">Soll</th>
-              <th className="th text-right">Haben</th>
-              <th className="th">Steuerschlüssel</th>
-              <th className="th">
-                <span className="sr-only">Entfernen</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {lines.map((line, index) => (
-              <LineRow
-                key={line.key}
-                line={line}
-                index={index}
-                catalog={catalog}
-                zuordnungen={zuordnungen}
-                removable={lines.length > 2}
-                onChange={(next) =>
-                  setLines(lines.map((entry) => (entry.key === next.key ? next : entry)))
-                }
-                onRemove={() => setLines(lines.filter((entry) => entry.key !== line.key))}
-              />
-            ))}
-          </tbody>
-          <tfoot>
-            <tr className="border-t border-default font-semibold">
-              <td className="px-1 py-2">Summe</td>
-              <td className="px-1 py-2 text-right tabular-nums">
-                {betrag(dezimalAus(totals.soll))}
-              </td>
-              <td className="px-1 py-2 text-right tabular-nums">
-                {betrag(dezimalAus(totals.haben))}
-              </td>
-              <td colSpan={2} className="px-1 py-2 text-xs font-normal">
-                {balanced ? 'Soll = Haben' : 'Soll und Haben müssen übereinstimmen'}
-              </td>
-            </tr>
-          </tfoot>
-        </table>
+        <OriginalLines
+          lines={prefill.originalLines ?? []}
+          catalog={catalog}
+          onAdopt={() => setLines(prefill.originalLines ?? [])}
+        />
+        <HeaderFields
+          header={header}
+          period={{ from: batch.periodFrom, to: batch.periodTo }}
+          onChange={setHeader}
+        />
+        <LinesTable
+          lines={lines}
+          catalog={catalog}
+          zuordnungen={zuordnungen}
+          balanced={balanced}
+          onChange={setLines}
+        />
         <button
           type="button"
           className="btn-secondary"
@@ -374,10 +288,28 @@ export function ManualEntryDialog({
           idPrefix="fibu-manual-invoice"
           onChange={(invoiceFields) => setHeader({ ...header, invoiceFields })}
         />
+        <DocumentPicker
+          clientId={clientId}
+          documents={detail.documents}
+          total={detail.documentsTotal ?? detail.documents.length}
+          truncated={detail.documentsTruncated ?? false}
+          titel={titel}
+          matches={[]}
+          selected={header.documentIds ?? []}
+          disabled={busy}
+          hint={documentHint(prefill, titel)}
+          onChange={(documentIds) => setHeader({ ...header, documentIds })}
+        />
+        <MissingTaxNote lines={linesWithoutTax(catalog, lines)} />
         <MissingHints hints={hints} />
         <ActionFeedback feedback={feedback} />
         <div className="flex justify-end gap-2">
-          <button type="button" className="btn-secondary" disabled={busy} onClick={onClose}>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={busy}
+            onClick={() => void close()}
+          >
             Abbrechen
           </button>
           <button type="submit" className="btn-primary" disabled={busy || !balanced}>

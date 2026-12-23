@@ -92,7 +92,7 @@ vi.mock('../buchungen/[batchId]/belegtitel', () => ({ belegtitelLesen: h.titel }
 import FibuBatchesPage from '../buchungen/page';
 import FibuBatchPage from '../buchungen/[batchId]/page';
 import { postingBlocker, VIER_AUGEN_SPERRE } from '../buchungen/[batchId]/_workbench/batch-header';
-import { correctionPrefill } from '../buchungen/[batchId]/_workbench/workbench';
+import { correctionPrefill } from '../buchungen/[batchId]/_workbench/correction-prefill';
 import {
   arbeitsposten,
   beleg,
@@ -717,7 +717,7 @@ describe('Sperrgründe beim Festschreiben (nur Hinweis, maßgeblich ist fibu)', 
 
 describe('Neubuchung nach Storno (FIBU-POST-IMMUTABLE-001)', () => {
   it('übernimmt Belegnummer, Text, Datum und Zahlungstag aus dem Storno', () => {
-    const vorgabe = correctionPrefill(storno());
+    const vorgabe = correctionPrefill(storno(), KATALOG);
     expect(vorgabe.header).toEqual({
       reference: 'RE-7-N',
       postingDate: '2026-12-15',
@@ -732,8 +732,8 @@ describe('Neubuchung nach Storno (FIBU-POST-IMMUTABLE-001)', () => {
   it('FP-S2-N05: übernimmt das Leistungsdatum des Originals, wenn es eines gibt', () => {
     // Fehlt es, fällt die Neubuchung in den Monat des Belegdatums statt in den
     // der Leistung; die Voranmeldung liefe auseinander.
-    const vorgabe = correctionPrefill({ ...storno(), serviceDate: '2026-11-30' });
+    const vorgabe = correctionPrefill({ ...storno(), serviceDate: '2026-11-30' }, KATALOG);
     expect(vorgabe.header.serviceDate).toBe('2026-11-30');
-    expect(correctionPrefill(storno()).header).not.toHaveProperty('serviceDate');
+    expect(correctionPrefill(storno(), KATALOG).header).not.toHaveProperty('serviceDate');
   });
 });

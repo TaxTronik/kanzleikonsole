@@ -26,7 +26,6 @@
 
 import { useCallback, useRef, useState, type ReactNode } from 'react';
 import {
-  neubuchungNachStorno,
   tagImZeitraum,
   type BuchungSicht,
   type Buchungsmodus,
@@ -46,8 +45,9 @@ import { useFibuAction } from '../../../_components/use-fibu-action';
 import { BatchHeader } from './batch-header';
 import { BookingEditor } from './booking-editor';
 import { PeriodCorrectionDialog, ReversalDialog } from './correction-dialogs';
+import { correctionPrefill, type ManualPrefill } from './correction-prefill';
 import { EntriesTable } from './entries-table';
-import { ManualEntryDialog, type ManualPrefill } from './manual-entry-dialog';
+import { ManualEntryDialog } from './manual-entry-dialog';
 import { AccountDatalist } from './posting-components';
 import { stapelFehlerText } from './rueckmeldung';
 import type { Belegtitel, Buchungskatalog, StapelDetail, Zuordnungen } from './typen';
@@ -60,27 +60,6 @@ function postedMessage(result: {
 }): string {
   const self = result.selfApproved ? ' Die Selbstfreigabe der Leitung ist protokolliert.' : '';
   return `Der Stapel ist festgeschrieben: ${result.journalNumbers} Journalnummer(n), ${result.taxFactCount} Steuerfakt(en).${self}`;
-}
-
-/**
- * Neubuchung nach Storno: Belegnummer und Text aus dem Storno ohne die
- * Kennzeichen, die fibu beim Storno setzt, dazu das Leistungsdatum des
- * Originals (`neubuchungNachStorno` aus @taxtronik/fibu-contract/anzeige;
- * Quellstand `correctionPrefill`).
- */
-export function correctionPrefill(storno: BuchungSicht): ManualPrefill {
-  const neu = neubuchungNachStorno(storno);
-  return {
-    header: {
-      reference: neu.reference,
-      postingDate: neu.postingDate,
-      documentDate: neu.documentDate,
-      ...(neu.serviceDate ? { serviceDate: neu.serviceDate } : {}),
-      description: neu.description,
-      ...(neu.paymentDate ? { euerRule: 'PAYMENT' as const, paymentDate: neu.paymentDate } : {}),
-    },
-    correctionOf: storno,
-  };
 }
 
 /** Rückfrage, bevor ungespeicherte Eingaben der Buchungsmaske verloren gehen. */
@@ -266,15 +245,14 @@ export function Workbench({
           canReverse: rechte.book,
           onDelete: (entry) => void removeEntry(entry),
           onReverse: setReversal,
-          onCorrect: (entry) => setManual(correctionPrefill(entry)),
+          onCorrect: (entry) => setManual(correctionPrefill(entry, catalog)),
         }}
       />
       {manual ? (
         <ManualEntryDialog
           clientId={clientId}
-          businessUnitId={batch.businessUnitId}
-          batchId={batch.id}
-          period={{ from: batch.periodFrom, to: batch.periodTo }}
+          detail={detail}
+          titel={titel}
           defaultDate={tagImZeitraum(today, batch.periodFrom, batch.periodTo)}
           catalog={catalog}
           zuordnungen={zuordnungen}
