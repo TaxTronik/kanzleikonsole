@@ -147,15 +147,36 @@ export interface Mandantin {
   readonly actor: PortalInboxActor;
 }
 
-/** Vermerk der Mandantin im Thread nach der Rücknahme in fibu; ohne Thread nichts. */
+/**
+ * Vermerk der Mandantin im Thread nach der Rücknahme in fibu; ohne offenen Thread nichts.
+ * fibu nimmt eine schon zurückgenommene Frage noch einmal an (zweiter Tab, Doppelklick,
+ * zweite Person). Der Vermerk und der Hinweis an die Kanzlei entstehen trotzdem nur
+ * einmal: Die Zeilensperre des Threads reiht die Aufrufe auf.
+ */
 export async function ruecknahmeVermerken(
   ctx: TenantContext,
   actor: PortalInboxActor,
   threadId: string,
 ): Promise<void> {
   await withTenantContext(ctx, async (tx) => {
+    const [sperre] = await tx.$queryRaw<Array<{ gefunden: boolean }>>`
+      SELECT app.portal_inbox_lock_contact_thread(
+        ${actor.tenantId}::uuid,
+        ${actor.clientId}::uuid,
+        ${threadId}::uuid
+      ) AS gefunden
+    `;
+    if (!sperre?.gefunden) return;
     const thread = await tx.portalInboxThread.findFirst({
-      where: { id: threadId, tenantId: actor.tenantId, clientId: actor.clientId, status: 'OPEN' },
+      where: {
+        id: threadId,
+        tenantId: actor.tenantId,
+        clientId: actor.clientId,
+        status: 'OPEN',
+        messages: {
+          none: { authorType: 'CLIENT_CONTACT', body: RUECKFRAGE_TEXTE.zurueckgenommen },
+        },
+      },
       select: { id: true },
     });
     if (!thread) return;

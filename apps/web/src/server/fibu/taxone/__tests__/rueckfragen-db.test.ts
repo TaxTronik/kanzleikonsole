@@ -248,6 +248,41 @@ const FRAGE = 'Gehört das Futter zum Betrieb?';
     ).toBeGreaterThan(0);
   });
 
+  it('wiederholte Rücknahme: ein Vermerk und ein Hinweis, auch gleichzeitig und von zwei Personen', async () => {
+    const threadId = await gestellt();
+    const kollege = await owner.clientContact.create({
+      data: {
+        tenantId: f.tenantId,
+        clientId: f.clientId,
+        fullName: 'Anna Muster',
+        email: `zweiter-kontakt-${f.clientId}@example.test`,
+        active: true,
+      },
+    });
+    const { ctx, actor } = kontakt();
+    const zweite = {
+      ctx: { ...ctx, actorId: kollege.id },
+      actor: { ...actor, contactId: kollege.id },
+    };
+    await owner.notification.deleteMany({ where: { resourceId: threadId } });
+    await Promise.all([
+      ruecknahmeVermerken(ctx, actor, threadId),
+      ruecknahmeVermerken(ctx, actor, threadId),
+      ruecknahmeVermerken(zweite.ctx, zweite.actor, threadId),
+    ]);
+    const hinweise = () => owner.notification.count({ where: { resourceId: threadId } });
+    const nachDerErsten = await hinweise();
+    await owner.notification.deleteMany({ where: { resourceId: threadId } });
+    await ruecknahmeVermerken(ctx, actor, threadId);
+    await ruecknahmeVermerken(zweite.ctx, zweite.actor, threadId);
+    expect((await verlauf(threadId)).messages.map((n) => n.body)).toEqual([
+      FRAGE,
+      RUECKFRAGE_TEXTE.zurueckgenommen,
+    ]);
+    expect(nachDerErsten).toBeGreaterThan(0);
+    expect(await hinweise()).toBe(0);
+  });
+
   it('Rücknahme: fester Vermerk der Mandantin; ohne offenen eigenen Verlauf nichts', async () => {
     const threadId = await gestellt();
     const { ctx, actor } = kontakt();

@@ -361,7 +361,9 @@ nicht.
 
 Nachtrag 23. Dezember 2026 (K-T01, ungeprüfter Entwurf): Auch „Ihre Kanzlei fragen“ zu einer Buchung
 vom Kontoauszug legt einen solchen Thread an, Thema Allgemein, mit den Angaben der Buchung als
-Nachricht der Mandantin. Entsteht kein Thread, bleibt in fibu keine Frage offen.
+Nachricht der Mandantin. Entsteht kein Thread, bleibt in fibu keine Frage offen. Der Vermerk einer
+Rücknahme und der Hinweis an die Kanzlei entstehen je Frage einmal, auch wenn zwei Tabs oder zwei
+Personen dieselbe Frage zurücknehmen (`rueckfragen-db.test.ts`).
 
 ## Bekannte Abweichungen und Grenzen
 
