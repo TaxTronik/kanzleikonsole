@@ -753,12 +753,25 @@ describe('Hinweise zu hochgeladenen Dateien', () => {
       tenantId: SEITE.session.user.tenantId,
       mandantId: SEITE.mandantId,
     });
-    expect(html).toContain('Zu 12 Dateien von Ihnen');
+    // Gezählt ist je Mandant, auch was eine andere Kontaktperson hochgeladen hat.
+    expect(html).toContain('Zu 12 hochgeladenen Dateien');
     expect(html).toContain('auszug-1.csv');
     expect(html).toContain('01.01.2027');
     expect(html).toContain('Ihre Kanzlei muss erst das Bankkonto einrichten.');
     expect(html).toContain('Angezeigt sind die neuesten 2.');
     expect(html).toContain('data-ansicht');
+  });
+
+  // Der Browser fokussiert beim Laden das erste Element mit autofocus. Ohne eines hier
+  // rollte die Seite zur Frage des obersten Belegs, und der Hinweis war nicht zu sehen.
+  it.each(MIT_UPLOAD)('%s: der Hinweis bekommt beim Laden den Fokus', async (_n, modul) => {
+    lese({});
+    h.belegmeldungen.mockResolvedValue({ meldungen: [meldung('1')], gesamt: 1 });
+    const html = await zeige(modul);
+    const fokus = html.search(/<div[^>]*tabindex="-1"[^>]*autofocus/i);
+    expect(fokus).toBeGreaterThanOrEqual(0);
+    expect(fokus).toBeLessThan(html.indexOf('Zu einer hochgeladenen Datei'));
+    expect(fokus).toBeLessThan(html.indexOf('data-ansicht'));
   });
 
   it.each(MIT_UPLOAD)(

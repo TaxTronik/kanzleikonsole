@@ -326,7 +326,7 @@ test.describe('taxone im Portal gegen den fibu-Dienst (F6)', () => {
     await chooseFiles(page, [{ name: title, mimeType: 'text/csv', buffer: accountCsv(run, iban) }]);
     await expect(page.getByText(`„${title}“ ist angekommen.`, { exact: false })).toBeVisible();
     const portalEntry = page
-      .getByRole('region', { name: /^Zu (einer Datei|\d+ Dateien) von Ihnen$/ })
+      .getByRole('region', { name: /^Zu (einer|\d+) hochgeladenen Datei(en)?$/ })
       .getByRole('listitem')
       .filter({ hasText: title });
     await expect(async () => {
@@ -336,6 +336,8 @@ test.describe('taxone im Portal gegen den fibu-Dienst (F6)', () => {
         { timeout: 2_000 },
       );
     }).toPass({ timeout: 90_000 });
+    // Nach dem Laden steht der Hinweis im Bild, auch wenn weiter unten eine Frage wartet.
+    await expect(portalEntry).toBeInViewport();
     await snapshot(page, testInfo, '6-portal-bankkonto');
 
     if (missing) {
