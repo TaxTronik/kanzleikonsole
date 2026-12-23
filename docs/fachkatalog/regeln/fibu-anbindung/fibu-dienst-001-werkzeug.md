@@ -201,6 +201,7 @@ code_refs:
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/_components/umsatzsteuerjahr.ts'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/_components/uebersicht-hinweise.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/steuern/_components/steuerdaten.ts'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/steuern/_components/steuer-hinweise.tsx'
 test_refs:
   - apps/web/src/server/fibu/__tests__/zustand.test.ts
   - apps/web/src/server/fibu/__tests__/seite.test.ts
@@ -584,6 +585,14 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   Januar das Vorjahr mit Dezember, bei Quartalszahlern bis Ende März das vierte Quartal. Sie sagt das dazu
   und verlinkt das laufende Jahr; ein gewähltes Jahr bleibt. OSS, ZM und VOEC beginnen mit dem letzten
   abgelaufenen Quartal (`steuern-seite.test.tsx`, `steuern-vorgaben.test.ts`).
+- **Steuern: überholte und unvollständige Meldungen (FP-S1-N05, FP-S2-N02, FP-A1-05, FP-A1-13, 23. Dezember
+  2026).** Liste und Detail einer Voranmeldung nennen, wie viele Buchungen seit der Berechnung
+  festgeschrieben wurden, und verlangen eine Neuberechnung. Nicht festgeschriebene Transaktionen stehen je
+  Zeitraum und für das Jahr als Hinweis mit Link zu den Stapeln; sie sperren nichts. Entwürfe, die nach
+  einem Wechsel des Voranmeldungszeitraums nicht mehr in die Liste passen, stehen darunter. Arbeitsstände
+  zeigen die Hinweise ihrer Berechnung, und ausgelassene ältere Revisionen sind gezählt. Ohne
+  Umsatzsteuerjahr führt die Liste zur Anlage; bei Dauerfristverlängerung ohne Vorjahressumme steht, woraus
+  die Sondervorauszahlung berechnet wird (`steuern-seite.test.tsx`).
 - **Zeitlimit je Endpunkt (FP-A4-02, 22. Dezember 2026).** Nennt das Register des Vertrags für einen
   Endpunkt ein eigenes Zeitlimit (60 Sekunden für Stapelvorgänge, die Gesamtprüfung und alles, was
   eine PDF druckt), wartet die Konsole so lange, sonst zehn Sekunden; Wiederholungen eines

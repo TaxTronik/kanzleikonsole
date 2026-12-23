@@ -7,7 +7,8 @@
 // Sondervorauszahlung bei Dauerfristverlängerung eines Monatszahlers; Daten
 // aus `voranmeldungenLesen` (fibu). Die Fälligkeit nach Werktagsverschiebung
 // ist ein Kontrollvorschlag; der gesetzliche Termin steht dabei, wenn er
-// abweicht. Quellstand: feat/fibu-modul @ 76ca3380 (`vat-advance-table.tsx`).
+// abweicht. Überholte Fassungen und nicht festgeschriebene Transaktionen des
+// Zeitraums nennt die Zeile mit ihrer Zahl (`steuer-hinweise.tsx`). Quellstand: feat/fibu-modul @ 76ca3380 (`vat-advance-table.tsx`).
 // =============================================================================
 
 import Link from 'next/link';
@@ -26,7 +27,9 @@ import {
 } from '@taxtronik/fibu-contract/anzeige';
 import type { z } from 'zod';
 import { TonBadge } from '@/components/fibu/ton';
+import { transaktionen } from '../../_components/free-transactions';
 import { fibuHref } from '../../_components/pfade';
+import { OhneUmsatzsteuerjahr, ueberholtKurz } from './steuer-hinweise';
 import { istUeberholt } from './vat-return-state';
 import { abgabeBezeichnung } from './vorgaben';
 
@@ -64,10 +67,26 @@ function Entwurf({ row }: { row: Zeile }) {
       </span>
       {latest.transmittable ? null : (
         <span className="block text-xs text-red-700 dark:text-red-300">
-          {istUeberholt(latest) ? 'überholt, bitte neu berechnen' : 'sperrende Abweichung'}
+          {istUeberholt(latest)
+            ? ueberholtKurz(latest.entriesSinceCutoff ?? 0)
+            : 'sperrende Abweichung'}
         </span>
       )}
     </>
+  );
+}
+
+/** Zahl nach heutigem Stand, auch ohne Entwurf; ein Hinweis, keine Sperre. */
+function Offen({ clientId, row }: { clientId: string; row: Zeile }) {
+  const zahl = row.unpostedTransactions?.count ?? 0;
+  if (zahl === 0) return null;
+  return (
+    <Link
+      className="mt-0.5 block text-xs text-secondary underline"
+      href={fibuHref(clientId, 'buchungen')}
+    >
+      {transaktionen(zahl)} nicht festgeschrieben
+    </Link>
   );
 }
 
@@ -88,16 +107,25 @@ function Elster({ row }: { row: Zeile }) {
 export function VatAdvanceTable({
   clientId,
   overview,
+  darfVerwalten = false,
 }: {
   clientId: string;
   overview: Voranmeldungen;
+  darfVerwalten?: boolean;
 }) {
+  if (overview.vatYear === null && overview.rows.length === 0) {
+    return (
+      <OhneUmsatzsteuerjahr
+        clientId={clientId}
+        jahr={overview.year}
+        darfVerwalten={darfVerwalten}
+      />
+    );
+  }
   if (overview.rows.length === 0) {
     return (
       <p className="px-4 py-6 text-sm text-muted">
-        {overview.vatYear === null
-          ? `Für ${overview.year} ist kein Umsatzsteuerjahr angelegt (Einstellungen).`
-          : `Für ${overview.year} sind keine Voranmeldungen eingestellt (nur Jahreserklärung).`}
+        Für {overview.year} sind keine Voranmeldungen eingestellt (nur Jahreserklärung).
       </p>
     );
   }
@@ -138,6 +166,7 @@ export function VatAdvanceTable({
               </td>
               <td className="px-3 py-2">
                 <Entwurf row={row} />
+                <Offen clientId={clientId} row={row} />
               </td>
               <td className="px-3 py-2 text-right tabular-nums">
                 {latest ? betrag(latest.amount) : LEER}

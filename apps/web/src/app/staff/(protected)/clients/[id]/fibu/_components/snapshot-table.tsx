@@ -9,6 +9,10 @@
 // `steuerUebersichtLesen`); Bezeichnungen, Summen und Zeitpunkte aus
 // `@taxtronik/fibu-contract/anzeige`; Abzeichen aus components/fibu/ton.tsx
 // (ohne Server-Abhängigkeit, auch in Client-Komponenten nutzbar).
+//
+// Hinweise der Berechnung (`warnings`, etwa Umsätze ohne Steuerfakt) stehen in der
+// Zeile, bei der jüngsten Revision eines Zeitraums aufgeklappt. Fehlen ältere
+// Revisionen in der Antwort (`olderSnapshotsOmitted`), steht das unter der Liste.
 // =============================================================================
 
 import type { SnapshotZeileSchema } from '@taxtronik/fibu-contract';
@@ -22,16 +26,53 @@ import {
 } from '@taxtronik/fibu-contract/anzeige';
 import type { z } from 'zod';
 import { TonBadge } from '@/components/fibu/ton';
+import { fmtNumber } from '@/lib/fmt';
 
 export type SnapshotZeile = z.output<typeof SnapshotZeileSchema>;
+
+/** Kennungen der jüngsten Revision je Erklärung, Zeitraum und Betrieb. */
+function juengsteRevisionen(snapshots: readonly SnapshotZeile[]): ReadonlySet<string> {
+  const juengste = new Map<string, SnapshotZeile>();
+  for (const snapshot of snapshots) {
+    const zeitraum = JSON.stringify([
+      snapshot.returnType,
+      snapshot.period,
+      snapshot.businessUnitName,
+    ]);
+    if ((juengste.get(zeitraum)?.revision ?? 0) < snapshot.revision) {
+      juengste.set(zeitraum, snapshot);
+    }
+  }
+  return new Set([...juengste.values()].map((snapshot) => snapshot.id));
+}
+
+function Hinweise({ snapshot, offen }: { snapshot: SnapshotZeile; offen: boolean }) {
+  const hinweise = snapshot.warnings ?? [];
+  if (hinweise.length === 0) return null;
+  return (
+    <details className="mt-1" open={offen}>
+      <summary className="cursor-pointer text-amber-800 dark:text-amber-200">
+        {hinweise.length === 1 ? '1 Hinweis' : `${hinweise.length} Hinweise`} zur Berechnung
+      </summary>
+      <ul className="mt-1 list-disc space-y-1 pl-5">
+        {hinweise.map((hinweis) => (
+          <li key={hinweis}>{hinweis}</li>
+        ))}
+      </ul>
+    </details>
+  );
+}
 
 export function SnapshotTable({
   title,
   snapshots,
+  olderOmitted = 0,
 }: {
   title: string;
   snapshots: readonly SnapshotZeile[];
+  olderOmitted?: number | undefined;
 }) {
+  const juengste = juengsteRevisionen(snapshots);
   return (
     <section className="card overflow-x-auto" aria-label={title}>
       <h2 className="px-4 pt-4 text-base font-semibold text-primary">{title}</h2>
@@ -45,7 +86,7 @@ export function SnapshotTable({
               <th className="th">Zeitraum</th>
               <th className="th">Revision</th>
               <th className="th">Status</th>
-              <th className="th">Summen</th>
+              <th className="th">Summen und Hinweise</th>
               <th className="th">Berechnet</th>
             </tr>
           </thead>
@@ -65,6 +106,7 @@ export function SnapshotTable({
                 </td>
                 <td className="px-3 py-2 text-xs text-secondary">
                   {snapshot.totals.length === 0 ? '–' : snapshot.totals.map(summeText).join(' · ')}
+                  <Hinweise snapshot={snapshot} offen={juengste.has(snapshot.id)} />
                 </td>
                 <td className="px-3 py-2 text-xs text-muted">
                   {zeitpunktBerlin(snapshot.createdAt)}
@@ -75,6 +117,14 @@ export function SnapshotTable({
           </tbody>
         </table>
       )}
+      {olderOmitted > 0 ? (
+        <p className="px-4 py-3 text-xs text-muted">
+          {olderOmitted === 1
+            ? '1 ältere Revision ist'
+            : `${fmtNumber(olderOmitted)} ältere Revisionen sind`}{' '}
+          hier nicht aufgeführt. Die jüngste je Zeitraum steht immer in der Liste.
+        </p>
+      ) : null}
     </section>
   );
 }

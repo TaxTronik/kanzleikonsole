@@ -4,7 +4,10 @@
 // FP-A9-13: Ohne Jahr in der Adresse öffnet sie das Jahr des letzten abgelaufenen
 // Voranmeldungszeitraums. Die Uhr steht an der Tagesgrenze 31.12.2026 23:30 UTC, in
 // Berlin ist schon der 01.01.2027.
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+// FP-S1-N05, FP-S2-N02, FP-A1-05, FP-A1-13: Überholte Fassungen, nicht festgeschriebene
+// Transaktionen, Entwürfe einer früheren Einstellung, Hinweise der Berechnung und
+// ausgelassene Revisionen stehen sichtbar auf der Seite.
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 type Antworten = Record<string, Record<string, unknown>>;
@@ -12,6 +15,7 @@ const h = vi.hoisted(() => ({
   aufrufe: [] as string[],
   jahre: {} as Antworten,
   rechte: ['buchen'],
+  detail: {} as object,
 }));
 
 vi.mock('server-only', () => ({}));
@@ -25,6 +29,7 @@ vi.mock('@/server/elster/privacy-notice', () => ({
   elsterPrivacyStatusTx: async () => ({ notice: null, problem: null, acknowledgedAt: null }),
 }));
 vi.mock('../_aktionen/auswertungen', () => ({ abgabeAnfordernAction: vi.fn() }));
+vi.mock('@/server/fibu/elster', () => ({ elsterProtokollTx: async () => [] }));
 vi.mock('../_aktionen/abgaben', () => ({
   elsterRueckmeldungNachholenAction: vi.fn(),
   elsterUebermittelnAction: vi.fn(),
@@ -52,14 +57,18 @@ vi.mock('@/server/fibu/seite', () => ({
     const daten = h.jahre[query.jahr]?.[endpunkt.name];
     return daten === undefined ? { ok: false, zustand: { art: 'GESTOERT' } } : { ok: true, daten };
   },
+  fibuLesen: async () => ({ ok: true, daten: h.detail }),
   fibuTenantLesen: async (_seite: unknown, lesen: (tx: unknown) => unknown) => lesen({}),
 }));
 
 import {
   SteuerUebersichtAntwortSchema,
+  VoranmeldungDetailAntwortSchema,
   VoranmeldungenAntwortSchema,
 } from '@taxtronik/fibu-contract';
+import { SnapshotTable } from '../_components/snapshot-table';
 import FibuSteuernPage from '../steuern/page';
+import FibuVoranmeldungPage from '../steuern/voranmeldung/[snapshotId]/page';
 
 const MANDANT = '33333333-3333-4333-8333-333333333333';
 const BASIS = `/staff/clients/${MANDANT}/fibu`;
@@ -183,5 +192,243 @@ describe('FP-A9-13: Jahr ohne Angabe in der Adresse', () => {
     await zeige({ year: '2027' });
     expect(titel()).toContain('Steuern 2027');
     expect(h.aufrufe).toHaveLength(2);
+  });
+});
+
+const ENTWURF = '66666666-6666-4666-8666-666666666666';
+const entwurf = (teil: object = {}) => ({
+  id: ENTWURF,
+  returnType: 'VAT_ADVANCE',
+  period: '2026-11',
+  revision: 1,
+  status: 'REVIEWED',
+  createdAt: '2026-12-01T08:00:00.000Z',
+  createdBy: null,
+  reviewedAt: null,
+  reviewedBy: null,
+  submittedAt: null,
+  amount: '190.00',
+  transmittable: true,
+  correction: false,
+  warningCount: 0,
+  entriesSinceCutoff: 0,
+  ...teil,
+});
+const stand = (teil: object) => ({
+  id: ENTWURF,
+  returnType: 'VAT_ANNUAL',
+  period: '2026',
+  revision: 1,
+  status: 'DRAFT',
+  businessUnitName: null,
+  createdAt: '2026-12-01T08:00:00.000Z',
+  createdBy: null,
+  totals: [],
+  ...teil,
+});
+const bereich = (name: string) => screen.queryByRole('region', { name });
+const notiz = () => screen.queryByRole('note', { name: 'Nicht festgeschriebene Transaktionen' });
+
+describe('FP-S2-N02: nicht festgeschriebene Transaktionen', () => {
+  it('nennt sie je Zeitraum auch ohne Entwurf und für das Jahr, mit dem Weg zu den Stapeln', async () => {
+    jahr(
+      2026,
+      {
+        rows: [
+          zeile('2026-11', true, { unpostedTransactions: { count: 0, withoutBatch: 0 } }),
+          zeile('2026-12', true, { unpostedTransactions: { count: 3, withoutBatch: 2 } }),
+        ],
+      },
+      { unpostedTransactions: { count: 1200, withoutBatch: 2 } },
+    );
+    await zeige({ year: '2026' });
+    const dezember = screen.getByTestId('vat-row-VAT_ADVANCE-2026-12');
+    const link = within(dezember).getByRole('link', {
+      name: '3 Transaktionen nicht festgeschrieben',
+    });
+    expect(link.getAttribute('href')).toBe(`${BASIS}/buchungen`);
+    expect(screen.getByTestId('vat-row-VAT_ADVANCE-2026-11').textContent).not.toContain(
+      'festgeschrieben',
+    );
+    expect(notiz()?.textContent).toContain(
+      '1.200 Transaktionen mit Buchungstag im Jahr 2026 sind nicht festgeschrieben, 2 davon in keinem Stapel.',
+    );
+    expect(notiz()?.textContent).toContain('gesperrt ist dadurch nichts');
+  });
+
+  it('kein Hinweis ohne offene Transaktionen und ohne Angabe des Dienstes', async () => {
+    jahr(2026, {}, { unpostedTransactions: { count: 0, withoutBatch: 0 } });
+    await zeige({ year: '2026' });
+    expect(notiz()).toBeNull();
+    cleanup();
+    jahr(2026, {});
+    await zeige({ year: '2026' });
+    expect(notiz()).toBeNull();
+  });
+});
+
+describe('Umsatzsteuerjahr und seine Voranmeldungen', () => {
+  it('ohne Umsatzsteuerjahr führt die Liste zur Anlage; ohne Recht steht, wer es darf', async () => {
+    jahr(2027, { vatYear: null });
+    h.rechte = ['buchen', 'verwalten'];
+    await zeige({ year: '2027' });
+    expect(
+      screen.getByRole('link', { name: 'Umsatzsteuerjahr 2027 anlegen' }).getAttribute('href'),
+    ).toBe(`${BASIS}/einstellungen?ustjahr=2027#umsatzsteuerjahre`);
+    cleanup();
+    h.rechte = ['buchen'];
+    await zeige({ year: '2027' });
+    expect(screen.queryByRole('link', { name: /anlegen/ })).toBeNull();
+    expect(screen.getByText(/Anlegen darf es, wer das Recht „Verwalten“ hat/)).toBeTruthy();
+  });
+
+  it('FP-A9-06: nennt die Sondervorauszahlung ohne erfasste Vorjahressumme', async () => {
+    h.rechte = ['buchen', 'verwalten'];
+    const mitDauerfrist = { ...MONAT, durationExtension: true };
+    jahr(2026, { vatYear: mitDauerfrist });
+    await zeige({ year: '2026' });
+    expect(screen.getByRole('link', { name: 'Vorjahressumme erfassen' }).getAttribute('href')).toBe(
+      `${BASIS}/einstellungen?ustjahr=2026#umsatzsteuerjahre`,
+    );
+    for (const vatYear of [MONAT, { ...mitDauerfrist, specialPrepaymentBase: '11000.00' }]) {
+      cleanup();
+      jahr(2026, { vatYear });
+      await zeige({ year: '2026' });
+      expect(screen.queryByRole('link', { name: 'Vorjahressumme erfassen' })).toBeNull();
+    }
+  });
+
+  it('FP-A1-05: zeigt Entwürfe einer früheren Einstellung mit Status und Link', async () => {
+    jahr(
+      2026,
+      {
+        vatYear: QUARTAL,
+        otherDrafts: [
+          { returnType: 'VAT_ADVANCE', period: '2026-01', revisions: 2, latestStatus: 'SUBMITTED' },
+          {
+            returnType: 'VAT_SPECIAL_PREPAYMENT',
+            period: '2026',
+            revisions: 1,
+            latestStatus: 'DRAFT',
+          },
+        ],
+      },
+      {
+        snapshots: [
+          stand({ id: MANDANT, returnType: 'VAT_ADVANCE', period: '2026-01', revision: 1 }),
+          stand({ returnType: 'VAT_ADVANCE', period: '2026-01', revision: 2 }),
+        ],
+      },
+    );
+    await zeige({ year: '2026' });
+    const liste = bereich('Entwürfe einer früheren Einstellung')!;
+    // Der Link führt zur jüngsten Revision.
+    expect(within(liste).getByRole('link', { name: 'Januar 2026' }).getAttribute('href')).toBe(
+      `${BASIS}/steuern/voranmeldung/${ENTWURF}`,
+    );
+    expect(liste.textContent).toContain('Abgegeben');
+    expect(liste.textContent).toContain('2 Revisionen');
+    expect(liste.textContent).toContain('Sondervorauszahlung 2026');
+    cleanup();
+    jahr(2026, {});
+    await zeige({ year: '2026' });
+    expect(bereich('Entwürfe einer früheren Einstellung')).toBeNull();
+  });
+});
+
+describe('FP-S1-N05: überholte Fassung', () => {
+  const detail = (snapshot: object, mehr: object = {}) =>
+    VoranmeldungDetailAntwortSchema.parse({
+      snapshot: entwurf(snapshot),
+      latestRevision: true,
+      periodEnded: true,
+      mappingStatus: null,
+      fields: [],
+      lines: [],
+      totals: [],
+      warnings: [],
+      blockingIssues: [],
+      dueDate: '2026-12-10',
+      statutoryDueDate: '2026-12-10',
+      holidayNote: null,
+      correctionOfRevision: null,
+      correctionChanges: [],
+      basisNote: null,
+      revisions: [],
+      elster: [],
+      ...mehr,
+    });
+  async function zeigeDetail(daten: object) {
+    h.detail = daten;
+    h.rechte = ['buchen', 'festschreiben'];
+    render(
+      await FibuVoranmeldungPage({
+        params: Promise.resolve({ id: MANDANT, snapshotId: ENTWURF }),
+      }),
+    );
+  }
+  const meldung = () => screen.queryByRole('alert', { name: 'Überholte Fassung' });
+
+  it('die Liste nennt die Zahl der Buchungen seit der Berechnung', async () => {
+    const latest = entwurf({ transmittable: false, entriesSinceCutoff: 2 });
+    jahr(2026, { rows: [zeile('2026-11', true, { latest, revisions: 1 })] });
+    await zeige({ year: '2026' });
+    expect(screen.getByTestId('vat-row-VAT_ADVANCE-2026-11').textContent).toContain(
+      'überholt, bitte neu berechnen (2 Buchungen seit der Berechnung)',
+    );
+  });
+
+  it('das Detail sagt es oben, ohne von Abweichungen zu sprechen', async () => {
+    await zeigeDetail(
+      detail(
+        { transmittable: false, entriesSinceCutoff: 1 },
+        { unpostedTransactions: { count: 1, withoutBatch: 1 } },
+      ),
+    );
+    expect(meldung()?.textContent).toContain(
+      'Seit der Berechnung wurde 1 Buchung für diesen Zeitraum festgeschrieben.',
+    );
+    expect(document.body.textContent).not.toContain('sperrende Abweichung');
+    expect(notiz()?.textContent).toContain(
+      '1 Transaktion mit Buchungstag in diesem Zeitraum ist nicht festgeschrieben und in keinem Stapel. Sie fehlt',
+    );
+  });
+
+  it('nicht bei aktueller Fassung und nicht bei einer älteren Revision', async () => {
+    await zeigeDetail(detail({}));
+    expect(meldung()).toBeNull();
+    expect(notiz()).toBeNull();
+    cleanup();
+    await zeigeDetail(detail({ entriesSinceCutoff: 3 }, { latestRevision: false }));
+    expect(meldung()).toBeNull();
+  });
+});
+
+describe('Arbeitsstände (_components/snapshot-table.tsx)', () => {
+  it('zeigt Hinweise der Berechnung, bei der jüngsten Revision aufgeklappt', () => {
+    render(
+      <SnapshotTable
+        title="Arbeitsstände"
+        snapshots={[
+          stand({ id: 'neu', revision: 2, warnings: ['Umsätze ohne Steuerfakt: 100,00 €.'] }),
+          stand({ id: 'alt', revision: 1, warnings: ['Erster Hinweis.', 'Zweiter Hinweis.'] }),
+        ]}
+      />,
+    );
+    const offen = (text: string) => screen.getByText(text).closest('details')?.open;
+    expect(offen('Umsätze ohne Steuerfakt: 100,00 €.')).toBe(true);
+    expect(offen('Zweiter Hinweis.')).toBe(false);
+    expect(screen.getByText('1 Hinweis zur Berechnung')).toBeTruthy();
+    expect(screen.getByText('2 Hinweise zur Berechnung')).toBeTruthy();
+  });
+
+  it('FP-A1-13: nennt ausgelassene ältere Revisionen, sonst nichts', async () => {
+    jahr(2026, {}, { snapshots: [stand({})], olderSnapshotsOmitted: 1500 });
+    await zeige({ year: '2026' });
+    expect(screen.getByText(/1\.500 ältere Revisionen sind hier nicht aufgeführt/)).toBeTruthy();
+    cleanup();
+    jahr(2026, {}, { snapshots: [stand({})] });
+    await zeige({ year: '2026' });
+    expect(screen.queryByText(/nicht aufgeführt/)).toBeNull();
   });
 });

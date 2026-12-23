@@ -44,9 +44,15 @@ import {
   FibuNotSetUp,
   fibuHref,
   fibuRechte,
+  type FibuRechte,
 } from '../_components/fibu-frame';
 import { VatReturnRequestForm } from '../_components/request-forms';
 import { SnapshotTable } from '../_components/snapshot-table';
+import {
+  AndereEntwuerfe,
+  NichtFestgeschrieben,
+  VorjahressummeOffen,
+} from './_components/steuer-hinweise';
 import { steuerdatenLesen } from './_components/steuerdaten';
 import { ElsterPrivacyPanel, VatAdvanceRequestForm } from './_components/vat-advance-forms';
 import { VatAdvanceTable, type Voranmeldungen } from './_components/vat-advance-table';
@@ -64,13 +70,15 @@ type SteuerUebersicht = z.output<typeof SteuerUebersichtAntwortSchema>;
 function VatAdvanceSection({
   clientId,
   overview,
+  snapshots,
   elster,
-  canRequest,
+  rechte,
 }: {
   clientId: string;
   overview: Voranmeldungen;
+  snapshots: SteuerUebersicht['snapshots'];
   elster: ElsterState;
-  canRequest: boolean;
+  rechte: FibuRechte;
 }) {
   const vatYear = overview.vatYear;
   const turnus = vatYear?.filingMode === 'MONTHLY' || vatYear?.filingMode === 'QUARTERLY';
@@ -93,7 +101,8 @@ function VatAdvanceSection({
             Kontrollvorschläge.
           </p>
         ) : null}
-        {canRequest && turnus ? (
+        {rechte.admin ? <VorjahressummeOffen clientId={clientId} overview={overview} /> : null}
+        {rechte.book && turnus ? (
           <VatAdvanceRequestForm
             key={overview.year}
             clientId={clientId}
@@ -103,7 +112,13 @@ function VatAdvanceSection({
         ) : null}
         <ElsterPrivacyPanel elster={elster} />
       </div>
-      <VatAdvanceTable clientId={clientId} overview={overview} />
+      <VatAdvanceTable clientId={clientId} overview={overview} darfVerwalten={rechte.admin} />
+      <AndereEntwuerfe
+        clientId={clientId}
+        jahr={overview.year}
+        entwuerfe={overview.otherDrafts}
+        snapshots={snapshots}
+      />
     </section>
   );
 }
@@ -277,11 +292,17 @@ export default async function FibuSteuernPage({
         <>
           <YearForm year={year} />
           <VorjahrHinweis clientId={id} jahr={year} laufendesJahr={laufendesJahr} />
+          <NichtFestgeschrieben
+            clientId={id}
+            offen={tax.daten.unpostedTransactions}
+            zeitraum={`im Jahr ${year}`}
+          />
           <VatAdvanceSection
             clientId={id}
             overview={vat.daten}
+            snapshots={tax.daten.snapshots}
             elster={elster}
-            canRequest={rechte.book}
+            rechte={rechte}
           />
           {rechte.book ? (
             <VatReturnRequestForm
@@ -300,6 +321,7 @@ export default async function FibuSteuernPage({
           <SnapshotTable
             title="Erklärungen und Meldungen (Arbeitsstände)"
             snapshots={tax.daten.snapshots}
+            olderOmitted={tax.daten.olderSnapshotsOmitted}
           />
           <CashVat tax={tax.daten} />
           <p className="text-xs text-muted">

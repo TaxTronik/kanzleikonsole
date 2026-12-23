@@ -45,6 +45,7 @@ import {
   fibuRechte,
 } from '../../../_components/fibu-frame';
 import { ElsterRueckmeldungNachholen, VatReturnPanel } from '../../_components/vat-advance-forms';
+import { NichtFestgeschrieben, UeberholteFassung } from '../../_components/steuer-hinweise';
 import { istUeberholt, type ElsterState } from '../../_components/vat-return-state';
 import { abgabeBezeichnung } from '../../_components/vorgaben';
 
@@ -472,6 +473,14 @@ export default async function FibuVoranmeldungPage({
       lead="Entwurf aus den festgeschriebenen Steuerfakten aller Betriebe; nicht übermittelt."
     >
       <Kopf clientId={id} detail={detail} />
+      {detail.latestRevision && istUeberholt(detail.snapshot) ? (
+        <UeberholteFassung zahl={detail.snapshot.entriesSinceCutoff ?? 0} />
+      ) : null}
+      <NichtFestgeschrieben
+        clientId={id}
+        offen={detail.unpostedTransactions}
+        zeitraum="in diesem Zeitraum"
+      />
       <VatReturnPanel
         clientId={id}
         snapshot={{
