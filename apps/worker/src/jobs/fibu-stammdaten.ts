@@ -57,14 +57,18 @@
 // Eine Ablehnung (400, 409) betrifft einen Mandanten und hält die übrigen nicht
 // auf; der nächste Lauf versucht ihn erneut (etwa 409 STATUS_UNPASSEND, wenn
 // fibu den Mandanten als anonymisiert kennt, die Konsole aber nicht:
-// Wiederherstellung der Konsole aus einer älteren Sicherung). Fällt fibu aus,
+// Wiederherstellung der Konsole aus einer älteren Sicherung). Dasselbe gilt für
+// einen einzelnen Ausfall. Antwortet fibu nicht oder fällt es mehrmals in Folge aus,
 // endet der Lauf des Tenants (fibu/ausfall.ts, FP-G2-N03).
 //
 // Je Tenant und Lauf höchstens FIBU_STAMMDATEN_JE_LAUF Mandanten in der
 // Reihenfolge der ID; der nächste Lauf setzt hinter dem letzten fort und
 // beginnt nach dem letzten Mandanten wieder vorn (Fortsetzung je Tenant nur im
-// Speicher, wie der gesendete Stand). Nach einem Ausfall bleibt die Fortsetzung
-// stehen: Der nächste Lauf prüft denselben Abschnitt erneut.
+// Speicher, wie der gesendete Stand). Endet der Lauf an einem Ausfall, bleibt die
+// Fortsetzung stehen: Der nächste prüft denselben Abschnitt erneut, die zuletzt
+// gescheiterten Mandanten am Ende. Endet er dann an einem von ihnen, sind die übrigen
+// versorgt, und die Fortsetzung rückt vor. Ein dauerhaft gestörter Mandant hält so
+// niemanden auf.
 //
 // `meldeZustaende` ist der Vorlauf der Abholung (fibu-abholung.ts): Er meldet
 // nur Mandanten, deren Zustand vom zuletzt gemeldeten abweicht, bevor die
@@ -79,7 +83,7 @@ import type { Prisma } from '@prisma/client';
 import { FibuNichtGefunden } from '@taxtronik/fibu-client';
 import { MandantStammdatenBodySchema } from '@taxtronik/fibu-contract';
 import { leseKanzleiRegion, steuerregionDesMandanten } from '@taxtronik/tax';
-import { beendetLauf, istAusfall } from '../fibu/ausfall';
+import { beendetLauf, istAusfall, type Gescheiterte } from '../fibu/ausfall';
 import type { FibuStammdaten, FibuStammdatendienst } from '../fibu/dienst';
 import {
   FIBU_LEASE_WARTEN_MS,
@@ -132,6 +136,8 @@ export interface FibuStammdatenDeps {
    * je Lauf erreicht hat; fehlt der Eintrag, beginnt der Lauf vorn.
    */
   fortsetzung: Map<string, string>;
+  /** Mandanten, an deren Übertragung fibu zuletzt gescheitert ist (keine Ablehnungen). */
+  gescheitert: Gescheiterte;
   /** Mandanten je Tenant und Lauf; Vorgabe FIBU_STAMMDATEN_JE_LAUF (Tests kleiner). */
   jeLauf?: number;
   /** Wartezeit auf den Lease; Vorgabe FIBU_LEASE_WARTEN_MS (Tests kürzer). */
@@ -275,8 +281,6 @@ interface Abgleich {
   jetzt: () => number;
   /** Ausfälle von fibu in Folge (fibu/ausfall.ts). */
   ausfaelleInFolge: number;
-  /** Mindestens ein Ausfall: Der Abschnitt gilt nicht als durchlaufen. */
-  ausfall: boolean;
 }
 
 function abgleichVon(
@@ -293,7 +297,6 @@ function abgleichVon(
     ergebnis,
     jetzt: deps.jetzt ?? Date.now,
     ausfaelleInFolge: 0,
-    ausfall: false,
   };
 }
 
@@ -330,7 +333,6 @@ function vermerkeFehler(a: Abgleich, fehler: unknown): Ausgang {
     a.ausfaelleInFolge = 0;
     return 'weiter';
   }
-  a.ausfall = true;
   a.ausfaelleInFolge += 1;
   return beendetLauf(fehler, a.ausfaelleInFolge) ? 'ausfall' : 'weiter';
 }
@@ -353,6 +355,7 @@ async function sendeMandant(a: Abgleich, eintrag: MandantStand): Promise<Ausgang
   const hash = hashVon(stammdaten);
   try {
     const { neu, geaendertAm } = await a.dienst.setzen(a.lauf.akteur, mandantId, stammdaten);
+    deps.gescheitert.vermerke(tenantId, mandantId, false);
     merke(a, mandantId, { hash, zustand, geaendertAm });
     ergebnis.gesendet += 1;
     if (neu) ergebnis.neu += 1;
@@ -360,6 +363,7 @@ async function sendeMandant(a: Abgleich, eintrag: MandantStand): Promise<Ausgang
     if (zustand === 'anonymisiert') ergebnis.anonymisiert += 1;
     if (stammdaten.steuerregion === null) ergebnis.ohneRegion += 1;
   } catch (fehler) {
+    deps.gescheitert.vermerke(tenantId, mandantId, istAusfall(fehler));
     if (zustand !== 'aktiv' && fehler instanceof FibuNichtGefunden) {
       // fibu kannte den Mandanten nie und legt ihn dafür nicht an (Vertrag): erledigt.
       merke(a, mandantId, { hash, zustand, geaendertAm: null });
@@ -480,16 +484,20 @@ async function sendeFaellige(
       return bestand;
     }
   }
-  for (const [i, eintrag] of stand.entries()) {
+  const { gescheitert } = a.deps;
+  const reihe = gescheitert.ordne(a.tenantId, stand, (e) => e.mandantId);
+  for (const [i, eintrag] of reihe.entries()) {
     a.ergebnis.mandanten += 1;
     if (eintrag.stammdaten && !istFaellig(a, eintrag)) {
       a.ergebnis.unveraendert += 1;
       continue;
     }
+    const zuvorGescheitert = gescheitert.hat(a.tenantId, eintrag.mandantId);
     const ausgang = await sendeMandant(a, eintrag);
     if (ausgang !== 'weiter') {
-      a.ergebnis.rueckstand += stand.slice(i + 1).filter((e) => istFaellig(a, e)).length;
-      return ausgang;
+      a.ergebnis.rueckstand += reihe.slice(i + 1).filter((e) => istFaellig(a, e)).length;
+      // Danach stehen nur noch zuletzt gescheiterte: Der Abschnitt ist durchlaufen.
+      return ausgang === 'ausfall' && zuvorGescheitert ? 'weiter' : ausgang;
     }
   }
   return 'weiter';
@@ -518,8 +526,6 @@ async function gleicheAbschnittAb(a: Abgleich): Promise<void> {
     deps.log.warn({ tenantId }, 'fibu-stammdaten: fibu nicht erreichbar, Lauf beendet');
     return;
   }
-  // Nach einem Ausfall bleibt die Fortsetzung: derselbe Abschnitt im nächsten Lauf.
-  if (a.ausfall) return;
   // Grenze erreicht: Der nächste Lauf setzt dahinter fort, sonst beginnt er vorn.
   const letzter = stand.at(-1);
   if (letzter && stand.length >= jeLauf) deps.fortsetzung.set(tenantId, letzter.mandantId);

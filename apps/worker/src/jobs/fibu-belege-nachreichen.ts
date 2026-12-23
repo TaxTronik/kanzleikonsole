@@ -70,12 +70,7 @@ import {
 } from '@taxtronik/db/fibu-bindung';
 import { FibuFehler } from '@taxtronik/fibu-client';
 import { BELEG_ABGLEICH_MAX } from '@taxtronik/fibu-contract';
-import {
-  beendetLauf,
-  FIBU_AUSFAELLE_IN_FOLGE,
-  gescheiterteVon,
-  type Gescheiterte,
-} from '../fibu/ausfall';
+import { beendetLauf, FIBU_AUSFAELLE_IN_FOLGE, type Gescheiterte } from '../fibu/ausfall';
 import type { BelegAbgleichErgebnis } from '../fibu/dienst';
 import { systemakteurVon, type LeaseDb } from '../fibu/systemakteur';
 import { fehlerFelder } from './fibu-abholung';
@@ -327,7 +322,6 @@ async function frageAb(
 ): Promise<BelegAbgleichErgebnis | 'weiter' | 'abbruch'> {
   const dienst = l.deps.belegdienst();
   if (!dienst) return 'abbruch';
-  const gestoert = gescheiterteVon(l.deps.gestoert, l.tenantId);
   const { akteur } = await systemakteurVon(l.deps.db, l.tenantId);
   // Eine Version kann mit zwei Zwecken gebunden sein; fibu führt sie einmal.
   const versionen = new Map(
@@ -339,13 +333,13 @@ async function frageAb(
       versionen: [...versionen].map(([versionId, sha256]) => ({ versionId, sha256 })),
     });
     l.inFolge = 0;
-    gestoert.delete(mandantId);
+    l.deps.gestoert.vermerke(l.tenantId, mandantId, false);
     return antwort;
   } catch (fehler) {
     if (!(fehler instanceof FibuFehler)) throw fehler;
     l.ergebnis.fehler += 1;
     l.inFolge += 1;
-    gestoert.add(mandantId);
+    l.deps.gestoert.vermerke(l.tenantId, mandantId, true);
     l.deps.log.warn(
       { tenantId: l.tenantId, ...fehlerFelder(fehler) },
       'fibu-belege-nachreichen: Abgleich mit fibu gescheitert (nächster Lauf)',
@@ -452,10 +446,10 @@ async function vergleicheMandanten(
 /** Vergleicht alle angenommenen Belege mit fibu, so weit fibu antwortet. */
 async function vergleicheBestand(l: TenantLauf): Promise<Bestand> {
   const bestand: Bestand = { fehlend: [], ohneErgebnis: [] };
-  const gestoert = [...gescheiterteVon(l.deps.gestoert, l.tenantId)];
+  const gestoert = l.deps.gestoert.ids(l.tenantId);
   l.inFolge = 0;
-  if (await vergleicheMandanten(l, { notIn: gestoert }, bestand)) {
-    await vergleicheMandanten(l, { in: gestoert }, bestand);
+  for (const mandanten of [{ notIn: gestoert }, ...gestoert.map((equals) => ({ equals }))]) {
+    if (!(await vergleicheMandanten(l, mandanten, bestand))) break;
   }
   return bestand;
 }

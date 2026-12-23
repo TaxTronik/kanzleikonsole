@@ -81,6 +81,7 @@ import {
   type FibuAbholdienst,
 } from '../../fibu/dienst';
 import { FIBU_SYSTEMAKTEUR_NAME } from '../../fibu/systemakteur';
+import { Gescheiterte } from '../../fibu/ausfall';
 import {
   FIBU_ABHOL_BUDGET_MS,
   FIBU_ABHOL_LIMIT,
@@ -397,6 +398,7 @@ describeDb('fibu-abholung gegen PostgreSQL und einen Fake-fibu-Server', () => {
             stammdatendienst: () => stammdatendienstUeber(fibu.client()),
             gesendet,
             fortsetzung: new Map(),
+            gescheitert: new Gescheiterte(),
             log,
           },
           abhollauf,

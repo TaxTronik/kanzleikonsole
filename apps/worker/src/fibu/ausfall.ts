@@ -25,15 +25,34 @@ import {
 export const FIBU_AUSFAELLE_IN_FOLGE = 3;
 
 /**
- * Woran fibu zuletzt gescheitert ist, je Tenant (IDs). Nur im Speicher des Workers: Nach
- * einem Neustart gilt für einen Lauf wieder die gewöhnliche Reihenfolge.
+ * Woran die letzten Läufe eines Jobs gescheitert sind (IDs je Tenant). Nur im Speicher des
+ * Workers: Nach einem Neustart gilt anfangs wieder die gewöhnliche Reihenfolge.
  */
-export type Gescheiterte = Map<string, Set<string>>;
+export class Gescheiterte {
+  private readonly jeTenant = new Map<string, Set<string>>();
 
-export function gescheiterteVon(alle: Gescheiterte, tenantId: string): Set<string> {
-  const vorhanden = alle.get(tenantId) ?? new Set<string>();
-  alle.set(tenantId, vorhanden);
-  return vorhanden;
+  /** Am längsten zurückliegend zuerst; sonst käme einer von vielen nie wieder an die Reihe. */
+  ids(tenantId: string): string[] {
+    return [...(this.jeTenant.get(tenantId) ?? [])];
+  }
+
+  hat(tenantId: string, id: string): boolean {
+    return this.jeTenant.get(tenantId)?.has(id) ?? false;
+  }
+
+  vermerke(tenantId: string, id: string, gescheitert: boolean): void {
+    const ids = this.jeTenant.get(tenantId) ?? new Set<string>();
+    ids.delete(id);
+    if (gescheitert) ids.add(id);
+    this.jeTenant.set(tenantId, ids);
+  }
+
+  /** Dieselbe Reihenfolge, Gescheitertes am Ende. */
+  ordne<T>(tenantId: string, liste: readonly T[], idVon: (eintrag: T) => string): T[] {
+    const rang = new Map(this.ids(tenantId).map((id, i) => [id, i + 1]));
+    const rangVon = (eintrag: T) => rang.get(idVon(eintrag)) ?? 0;
+    return [...liste].sort((a, b) => rangVon(a) - rangVon(b));
+  }
 }
 
 /** fibu hat über den Gegenstand nicht entschieden (alles außer 400, 404, 409). */

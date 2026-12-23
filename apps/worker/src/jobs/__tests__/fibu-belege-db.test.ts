@@ -66,6 +66,7 @@ import {
   createStaffFixture,
   createTenantFixture,
 } from '../../__tests__/app-role-db';
+import { Gescheiterte } from '../../fibu/ausfall';
 import { belegdienstUeber, type FibuBelegdienst } from '../../fibu/dienst';
 import {
   BelegEndgueltig,
@@ -919,7 +920,7 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
       entfernt = [];
     });
 
-    const gestoert: FibuNachreichenDeps['gestoert'] = new Map();
+    const gestoert = new Gescheiterte();
     /** Ein Lauf, `spaeter` Millisekunden nach dem tatsächlichen Zeitpunkt. */
     function nachreichen(spaeter: number, ueber: Partial<FibuNachreichenDeps> = {}) {
       const nachreichenDeps: FibuNachreichenDeps = {
@@ -1779,6 +1780,13 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
       expect(await nachreichen(0)).toMatchObject({ fehler: 1, wiederhergestellt: 1 });
       expect(await nachreichen(0)).toMatchObject({ fehler: 1, wiederhergestellt: 2 });
       expect(gesendet()).toEqual(versionen(...verloren));
+      // Ein zweiter fällt nur kurz aus: Der dauerhaft gestörte steht ihm nicht im Weg.
+      fibu.scheitertAn.set(hinten[0]!.mandantId, 'TRANSPORT');
+      await nachreichen(0);
+      fibu.scheitertAn.delete(hinten[0]!.mandantId);
+      fibu.belege.clear();
+      expect(await nachreichen(0)).toMatchObject({ fehler: 1, wiederhergestellt: 2 });
+      expect(await nachreichen(0)).toMatchObject({ fehler: 1, wiederhergestellt: 1 });
       fibu.scheitertAn.clear();
       expect(await nachreichen(0)).toMatchObject({ fehler: 0, wiederhergestellt: 1 });
     });

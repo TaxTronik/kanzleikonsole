@@ -26,7 +26,8 @@
 // der Zulassung wieder als aktiv. FP-A9-11: Nach einer Wiederherstellung von
 // fibu aus einer älteren Sicherung sendet der Job alle Mandanten erneut; ein
 // verlorener Merker kostet nur Anfragen. FP-G2-N03: Bei ausgefallenem fibu endet
-// der Lauf nach wenigen Anfragen und die Fortsetzung bleibt stehen. FP-G2-N01:
+// der Lauf nach wenigen Anfragen und die Fortsetzung bleibt stehen; einzelne
+// dauerhaft gestörte Mandanten halten die übrigen nicht auf. FP-G2-N01:
 // Auf den Lease eines anderen fibu-Jobs wartet der Lauf, statt still auszufallen.
 //
 // Fachkatalog: FIBU-DIENST-001, TAX-DEADLINE-WORKDAY-001, DSGVO-MANDATE-ANONYMIZATION-001
@@ -66,6 +67,7 @@ import {
 import { withWorkerTenantContext } from '../../tenant-context';
 import { stammdatendienstUeber, type FibuStammdatendienst } from '../../fibu/dienst';
 import { beanspruche } from '../../fibu/systemakteur';
+import { Gescheiterte } from '../../fibu/ausfall';
 import {
   FIBU_STAMMDATEN_GUELTIG_MS,
   gleicheFibuStammdatenAb,
@@ -88,6 +90,8 @@ class FakeFibu {
   stoerung = new Set<string>();
   /** Mandanten, für die jeder PUT mit 503 scheitert. */
   dauerstoerung = new Set<string>();
+  /** Mandanten, für die fibu jede Verbindung ohne Antwort beendet. */
+  stumm = new Set<string>();
   /** Jeder PUT scheitert: 503 bzw. Verbindung ohne Antwort beendet. */
   ausfall: '503' | 'TRANSPORT' | null = null;
   anfragen: Array<{ methode: string; pfad: string; claims: Record<string, unknown> }> = [];
@@ -172,7 +176,7 @@ class FakeFibu {
       return;
     }
     const mandantId = m[1]!;
-    if (this.ausfall === 'TRANSPORT') {
+    if (this.ausfall === 'TRANSPORT' || this.stumm.has(mandantId)) {
       req.socket.destroy();
       return;
     }
@@ -226,6 +230,7 @@ describeDb('fibu-stammdaten gegen PostgreSQL und einen Fake-fibu-Server', () => 
   let istAktiv = true;
   let gesendet: GesendeteStaende = new Map();
   let fortsetzung = new Map<string, string>();
+  let gescheitert = new Gescheiterte();
   let jetzt = Date.now();
   const VIERTELSTUNDE = 15 * 60_000;
   type LogFn = (obj: Record<string, unknown>, msg: string) => void;
@@ -241,6 +246,7 @@ describeDb('fibu-stammdaten gegen PostgreSQL und einen Fake-fibu-Server', () => 
       stammdatendienst: () => dienst,
       gesendet,
       fortsetzung,
+      gescheitert,
       jetzt: () => jetzt,
       log,
     };
@@ -342,10 +348,12 @@ describeDb('fibu-stammdaten gegen PostgreSQL und einen Fake-fibu-Server', () => 
     fibu.geaendertAm.clear();
     fibu.stoerung.clear();
     fibu.dauerstoerung.clear();
+    fibu.stumm.clear();
     fibu.ausfall = null;
     fibu.anfragen = [];
     gesendet = new Map();
     fortsetzung = new Map();
+    gescheitert = new Gescheiterte();
     istAktiv = true;
     log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
   });
@@ -784,6 +792,37 @@ describeDb('fibu-stammdaten gegen PostgreSQL und einen Fake-fibu-Server', () => 
       fibu.ausfall = null;
       expect(await mitGrenze()).toMatchObject({ gesendet: 5, fehler: 0, rueckstand: 0 });
       expect(await mitGrenze()).toMatchObject({ gesendet: 1 });
+      expect([...fibu.stammdaten.keys()].sort()).toEqual(ids);
+    },
+  );
+
+  // Bis zum 23.12.2026 blieb die Fortsetzung nach jedem einzelnen Ausfall stehen, und jeder
+  // Lauf begann mit denselben Mandanten: Hinter der Grenze kam nie einer an die Reihe.
+  it.each([
+    { fall: 'einer mit 503', gestoert: [1], stumm: false, laeufe: 3 },
+    { fall: 'drei in Folge mit 503', gestoert: [0, 1, 2], stumm: false, laeufe: 4 },
+    { fall: 'einer ohne Antwort', gestoert: [0], stumm: true, laeufe: 4 },
+    { fall: 'zwei ohne Antwort', gestoert: [3, 4], stumm: true, laeufe: 6 },
+  ])(
+    'FP-G2-N03: dauerhaft gestörte Mandanten halten die übrigen nicht auf: $fall',
+    async ({ gestoert, stumm, laeufe }) => {
+      const { tenantId, staff } = await neuerTenant('dauerhaft');
+      const ids: string[] = [];
+      for (let i = 1; i <= 7; i += 1) {
+        ids.push(await createActiveClientFixture(prismaOwner, tenantId, staff, `Muster ${i} GmbH`));
+      }
+      ids.sort();
+      const mitGrenze = () => gleicheFibuStammdatenAb({ ...deps(), jeLauf: 3 }, { tenantId });
+      const schlecht = gestoert.map((i) => ids[i]!);
+      for (const id of schlecht) (stumm ? fibu.stumm : fibu.dauerstoerung).add(id);
+      for (let i = 0; i < laeufe; i += 1) await mitGrenze();
+      expect([...fibu.stammdaten.keys()].sort()).toEqual(
+        ids.filter((id) => !schlecht.includes(id)),
+      );
+      // Ist die Störung vorbei, kommen auch sie an; niemand geht verloren.
+      fibu.stumm.clear();
+      fibu.dauerstoerung.clear();
+      for (let i = 0; i < 3; i += 1) await mitGrenze();
       expect([...fibu.stammdaten.keys()].sort()).toEqual(ids);
     },
   );

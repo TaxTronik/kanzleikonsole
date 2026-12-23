@@ -14,6 +14,7 @@
 import { log } from '../logger';
 import { isWorkerFibuActive } from '../module-gate';
 import { prismaOwner } from '../prisma-owner';
+import { Gescheiterte } from '../fibu/ausfall';
 import { fibuStammdatendienst } from '../fibu/dienst';
 import { withWorkerTenantContext } from '../tenant-context';
 import type { FibuStammdatenDeps, GesendeteStaende } from './fibu-stammdaten';
@@ -22,6 +23,8 @@ import type { FibuStammdatenDeps, GesendeteStaende } from './fibu-stammdaten';
 const gesendet: GesendeteStaende = new Map();
 /** Fortsetzung je Tenant über die Grenze je Lauf hinaus, für die Lebensdauer des Prozesses. */
 const fortsetzung = new Map<string, string>();
+/** Mandanten, an denen fibu zuletzt gescheitert ist, für die Lebensdauer des Prozesses. */
+const gescheitert = new Gescheiterte();
 
 export function fibuStammdatenDeps(): FibuStammdatenDeps {
   return {
@@ -31,6 +34,7 @@ export function fibuStammdatenDeps(): FibuStammdatenDeps {
     stammdatendienst: fibuStammdatendienst,
     gesendet,
     fortsetzung,
+    gescheitert,
     log,
   };
 }
