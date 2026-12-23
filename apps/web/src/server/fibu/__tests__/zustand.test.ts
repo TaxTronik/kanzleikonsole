@@ -276,11 +276,24 @@ describe('aktionsFehlerAus', () => {
       errorCode: 'INTERNAL_ERROR',
     });
     expect(FIBU_AKTION_TEXTE.ungewiss).toContain('steht nicht fest');
-    // Beim Lesen ist der Ausgang gleichgültig; ohne Meldung hat fibu nichts zugesagt.
+    // Beim Lesen ist der Ausgang gleichgültig.
     expect(aktionsFehlerAus(ungewiss, { schreibend: false })).toMatchObject({
       error: FIBU_AKTION_TEXTE.nichtErreichbar,
     });
-    expect(abbilden(new FibuNichtVerfuegbar('INTERN', { status: 500 }))).toMatchObject({
+  });
+
+  it('FP-A4-02: 500 INTERN ohne Meldung sagt über den Ausgang nichts, also erst den Stand prüfen', () => {
+    // fibu sendet es auch für einen Fehler nach dem COMMIT.
+    const fehler = new FibuNichtVerfuegbar('INTERN', { status: 500 });
+    expect(aktionsFehlerAus(fehler, { schreibend: true })).toEqual({
+      ok: false,
+      error: FIBU_AKTION_TEXTE.dienstfehler,
+      errorCode: 'INTERNAL_ERROR',
+    });
+    expect(FIBU_AKTION_TEXTE.dienstfehler).toContain(
+      'prüfen Sie, ob die Änderung übernommen wurde',
+    );
+    expect(aktionsFehlerAus(fehler, { schreibend: false })).toMatchObject({
       error: FIBU_AKTION_TEXTE.nichtErreichbar,
     });
   });

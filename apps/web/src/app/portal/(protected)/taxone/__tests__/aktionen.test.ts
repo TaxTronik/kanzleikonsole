@@ -1257,6 +1257,18 @@ describe('Fragen, die fibu ohne Nennung ihrer ID anlegt (K-T01)', () => {
     expect(m.threadAnlegen.mock.calls[0]![2]).toMatchObject({ threadId: FRAGE });
   });
 
+  it('FP-A4-02: 500 nach dem Speichern: der Verlauf entsteht trotzdem', async () => {
+    const intern = new FibuNichtVerfuegbar('INTERN', { status: 500 });
+    fibu().danach['portalKontobuchungBeantworten'] = intern;
+    expect(await fragen_()).toMatchObject({ ok: true });
+    fibu().danach['portalFrageStellen'] = intern;
+    expect(await fragen.askAdvisor(MANDANT, { text: 'Wie geht das?' })).toEqual({ ok: true });
+    expect(m.threadAnlegen.mock.calls.map((aufruf) => aufruf[2])).toEqual([
+      expect.objectContaining({ threadId: FRAGE }),
+      expect.objectContaining({ threadId: FRAGE }),
+    ]);
+  });
+
   it('Antwort verloren und keine Frage angelegt: offener Ausgang, kein Verlauf', async () => {
     const stand = fibu();
     stand.statt['portalKontobuchungBeantworten'] = verloren();

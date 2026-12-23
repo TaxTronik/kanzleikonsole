@@ -92,7 +92,8 @@ implementation:
     nichts geändert ist und der Schritt sofort wiederholt werden kann.
     Stand 23. Dezember 2026 (FP-A4-02, ungeprüfter Entwurf) – Antwortet beim
     Speichern ein Proxy statt fibu mit 502, 503 oder 504, sagt die Oberfläche,
-    dass der Ausgang offen ist und zuerst der Stand zu prüfen ist.
+    dass der Ausgang offen ist und zuerst der Stand zu prüfen ist. Dasselbe
+    gilt für jedes 500 von fibu selbst.
     Stand 23. Dezember 2026 (Nachtrag zu FP-A9-11, ungeprüfter Entwurf) –
     Scheitert die Abfrage, ob fibu den zuletzt angenommenen Stand noch hat,
     sendet der Worker nichts und fragt im nächsten Lauf erneut.
@@ -658,8 +659,12 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   je Bestand (`sourceCoverage`) nennt `pruefungenLesen` nicht. Eine laufende oder gescheiterte Prüfung heißt
   nicht mehr „Keine Befunde“ (`pruefungsfall.test.tsx`, im Dienst FIBU-BP-SIM-001).
 - **Offener Ausgang nach 500 (FP-A4-02, 23. Dezember 2026).** Nennt fibu bei `500 INTERN` eine Meldung, riss
-  die Datenbankverbindung beim Speichern. Schreibende Aktionen sagen dann, dass der Ausgang nicht feststeht
-  und erst der Stand zu prüfen ist; bisher forderten sie zur Wiederholung auf (`zustand.test.ts`).
+  die Datenbankverbindung beim Speichern. Ohne Meldung sagt der Code über den Ausgang nichts: Der Fehler kann
+  auch nach dem COMMIT aufgetreten sein. Nach beiden sagen schreibende Aktionen, dass erst der Stand zu
+  prüfen ist; bisher forderten sie zur Wiederholung auf. Scheitert schon ein Lesezugriff, bevor die Aktion
+  etwas gesendet hat, das ändert, bleibt es wie bei jedem Lesen bei „nicht erreichbar“. Rückfragen im Portal
+  lesen nach einem 500 wie nach jeder verlorenen Antwort nach, ob die Frage angelegt ist
+  (`zustand.test.ts`, `aktion.test.ts`, `aktionen.test.ts`).
 - **Kontoart in Worten, kein Code der Betriebsart (FP-A2-14, FP-G1-N01, 23. Dezember 2026).** Die
   Kontenliste nennt die Art des Kontos deutsch statt als Code. Die Betreuung speichert die Art eines
   Betriebs als Code und nennt sie dort in Worten; die Einstellungen zeigen nur eine frei eingegebene Art und

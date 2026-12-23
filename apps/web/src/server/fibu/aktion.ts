@@ -32,7 +32,8 @@ import 'server-only';
 //
 // Sucht oder blättert die Oberfläche über eine Aktion, setzt diese
 // `nurLesen`: Der Helfer ruft dann nur lesende Endpunkte, lädt die Seite nicht
-// neu und meldet einen Ausfall als „nicht erreichbar“ statt als offenen Ausgang.
+// neu und meldet einen Ausfall als „nicht erreichbar“ statt als offenen Ausgang. Dasselbe
+// gilt, wenn eine schreibende Aktion schon beim Lesen davor scheitert.
 //
 // Was der Dienst entscheidet (Rechte, Vier-Augen-Prinzip, Sperren,
 // Statusübergänge, Prüferfreigaben), prüft die Konsole nicht nach; sie bildet
@@ -95,6 +96,14 @@ export class FibuAktionsFehler extends Error {
   }
 }
 
+/** Was eine Aktion bisher an fibu gesendet hat. */
+interface Verlauf {
+  /** Name des zuletzt gerufenen Endpunkts (Protokoll). */
+  zuletzt: string | null;
+  /** Ein ändernder Aufruf ging hinaus; erst danach kann der Ausgang offen sein. */
+  geschrieben: boolean;
+}
+
 interface Bindung {
   /** Akteur ohne `stp`. */
   akteur: FibuAkteurAngaben;
@@ -105,8 +114,7 @@ interface Bindung {
   /** Mandant der Aktion (aus dem geprüften Akteur) oder null (kanzleiweit). */
   mandantId: string | null;
   portal: boolean;
-  /** Name des zuletzt gerufenen Endpunkts (Protokoll). */
-  zuletzt: { name: string | null };
+  verlauf: Verlauf;
   /** Bis dahin wartet die Aktion auf fibu (AKTION_WARTEZEIT_MS). */
   frist: number;
   /** Die Aktion ändert nichts: nur GET-Endpunkte. */
@@ -170,7 +178,8 @@ function dienstFuer(bindung: Bindung): FibuDienst {
       const akteur = akteurFuer(endpunkt, eingabe?.body, bindung);
       const client = fibuClient();
       if (!client) throw new FibuInaktivError();
-      bindung.zuletzt.name = endpunkt.name;
+      bindung.verlauf.zuletzt = endpunkt.name;
+      bindung.verlauf.geschrieben ||= endpunkt.methode !== 'GET';
       const params = {
         ...(eingabe?.params ?? {}),
         ...(bindung.mandantId === null ? {} : { mandantId: bindung.mandantId }),
@@ -187,14 +196,11 @@ function dienstFuer(bindung: Bindung): FibuDienst {
   };
 }
 
-function abbilden(
-  fehler: unknown,
-  abbildung: FibuAktionsAbbildung,
-  zuletzt: string | null,
-  schreibend = true,
-) {
-  const ergebnis = aktionsFehlerAus(fehler, { ...abbildung, schreibend });
-  if (ergebnis) protokolliereFibuFehler({ komponente: 'fibu-aktion', endpunkt: zuletzt }, fehler);
+function abbilden(fehler: unknown, abbildung: FibuAktionsAbbildung, verlauf: Verlauf) {
+  const ergebnis = aktionsFehlerAus(fehler, { ...abbildung, schreibend: verlauf.geschrieben });
+  if (ergebnis) {
+    protokolliereFibuFehler({ komponente: 'fibu-aktion', endpunkt: verlauf.zuletzt }, fehler);
+  }
   return ergebnis;
 }
 
@@ -206,7 +212,7 @@ function istFehlschlag(wert: unknown): boolean {
 function warneUnbenutzteAnmeldung(bindung: Bindung): void {
   if (!bindung.stp || bindung.stpVergeben) return;
   log.warn(
-    { component: 'fibu-aktion', endpunkt: bindung.zuletzt.name, stpAktion: bindung.stp.akt },
+    { component: 'fibu-aktion', endpunkt: bindung.verlauf.zuletzt, stpAktion: bindung.stp.akt },
     'Erneute Anmeldung eingelöst, aber an keinen fibu-Aufruf gebunden',
   );
 }
@@ -267,7 +273,7 @@ export function fibuKanzleiAktion<
   TRun extends ActionRunResult = void,
 >(spec: FibuKanzleiAktionSpec<TData, V, TRun>): Promise<ActionOutcome<TRun>> {
   const frist = Date.now() + AKTION_WARTEZEIT_MS;
-  const zuletzt = { name: null as string | null };
+  const verlauf: Verlauf = { zuletzt: null, geschrieben: false };
   const nurLesen = spec.nurLesen === true;
   return staffAction<TRun, TData>({
     guard: { module: 'fibu' },
@@ -299,7 +305,7 @@ export function fibuKanzleiAktion<
         stpVergeben: false,
         mandantId,
         portal: false,
-        zuletzt,
+        verlauf,
         frist,
         nurLesen,
       };
@@ -314,7 +320,7 @@ export function fibuKanzleiAktion<
         warneUnbenutzteAnmeldung(bindung);
       }
     },
-    onError: (fehler) => abbilden(fehler, spec, zuletzt.name, !nurLesen),
+    onError: (fehler) => abbilden(fehler, spec, verlauf),
   });
 }
 
@@ -350,7 +356,7 @@ export function fibuPortalAktion<
   TRun extends ActionRunResult = void,
 >(spec: FibuPortalAktionSpec<TData, V, TRun>): Promise<ActionOutcome<TRun>> {
   const frist = Date.now() + AKTION_WARTEZEIT_MS;
-  const zuletzt = { name: null as string | null };
+  const verlauf: Verlauf = { zuletzt: null, geschrieben: false };
   const nurLesen = spec.nurLesen === true;
   return portalAction<TRun, TData>({
     // `undefined` hieße am Gate „kein Abgleich“; ein fehlender Wert muss scheitern.
@@ -373,7 +379,7 @@ export function fibuPortalAktion<
           stpVergeben: false,
           mandantId: akteur.cli!.id,
           portal: true,
-          zuletzt,
+          verlauf,
           frist,
           nurLesen,
         }),
@@ -383,6 +389,6 @@ export function fibuPortalAktion<
       if (!nurLesen && !istFehlschlag(ergebnis)) revalidatePath('/portal/taxone', 'layout');
       return ergebnis;
     },
-    onError: (fehler) => abbilden(fehler, spec, zuletzt.name, !nurLesen),
+    onError: (fehler) => abbilden(fehler, spec, verlauf),
   });
 }

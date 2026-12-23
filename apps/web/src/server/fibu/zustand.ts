@@ -175,6 +175,9 @@ export const FIBU_AKTION_TEXTE = {
   /** 503 `ZEITLIMIT` des Dienstes: Er hat den Schritt abgebrochen und nichts geändert. */
   ausgelastet:
     'Die Finanzbuchführung ist gerade ausgelastet und hat diesen Schritt nicht ausgeführt. Bitte versuchen Sie es gleich noch einmal.',
+  /** 500 `INTERN` ohne Meldung: Der Fehler kann nach dem Speichern aufgetreten sein. */
+  dienstfehler:
+    'In der Finanzbuchführung ist ein Fehler aufgetreten. Bitte laden Sie die Seite neu und prüfen Sie, ob die Änderung übernommen wurde, bevor Sie den Schritt wiederholen.',
   /** 500 `INTERN` mit Meldung: Beim Speichern riss die Verbindung der Datenbank (FP-A4-02). */
   ungewiss:
     'Beim Speichern ist in der Finanzbuchführung eine Verbindung abgerissen; ob die Änderung übernommen wurde, steht nicht fest. Bitte laden Sie die Seite neu und prüfen Sie den Stand, bevor Sie den Schritt wiederholen.',
@@ -415,38 +418,40 @@ function konfliktErgebnis(fehler: FibuKonflikt): FibuFehlschlag {
 }
 
 /**
- * Gesendet, aber ohne Antwort von fibu selbst. `STATUS` sind 502, 503 und 504 ohne den Umschlag
- * des Dienstes: Ein Proxy hat geantwortet, fibu kann vorher gespeichert haben.
+ * Gesendet, aber ohne Aussage über den Ausgang. `STATUS` sind 502, 503 und 504 ohne den Umschlag
+ * des Dienstes: Ein Proxy hat geantwortet, fibu kann vorher gespeichert haben. `INTERN` sendet
+ * fibu auch für einen Fehler nach dem COMMIT.
  */
-const OHNE_ANTWORT_DES_DIENSTES: ReadonlySet<FibuAusfallGrund> = new Set([
+const OHNE_AUSSAGE: ReadonlySet<FibuAusfallGrund> = new Set([
   'TRANSPORT',
   'ZEITLIMIT',
   'STATUS',
+  'INTERN',
 ]);
-
-/** Nur dann nennt der Dienst bei `INTERN` eine Meldung (Vertrag, fehler.ts). */
-function beimSpeichernAbgerissen(fehler: unknown): boolean {
-  return (
-    fehler instanceof FibuNichtVerfuegbar && fehler.grund === 'INTERN' && fehler.meldung !== null
-  );
-}
 
 /** Kann fibu einen schreibenden Aufruf ausgeführt haben, obwohl er mit diesem Fehler endete? */
 export function ausgangOffen(fehler: unknown): boolean {
-  if (fehler instanceof FibuProtokollFehler || beimSpeichernAbgerissen(fehler)) return true;
+  if (fehler instanceof FibuProtokollFehler) return true;
   return (
     fehler instanceof FibuNichtVerfuegbar &&
     fehler.code !== 'ZEITLIMIT' &&
-    OHNE_ANTWORT_DES_DIENSTES.has(fehler.grund)
+    OHNE_AUSSAGE.has(fehler.grund)
   );
+}
+
+/** Eine Meldung nennt der Dienst bei `INTERN` nur, wenn beim Speichern die Verbindung riss. */
+function offenText(fehler: FibuFehler): string {
+  if (!(fehler instanceof FibuNichtVerfuegbar) || fehler.grund !== 'INTERN') {
+    return FIBU_AKTION_TEXTE.unklar;
+  }
+  return fehler.meldung === null ? FIBU_AKTION_TEXTE.dienstfehler : FIBU_AKTION_TEXTE.ungewiss;
 }
 
 function ausfallText(fehler: FibuFehler, schreibend: boolean): string {
   if (fehler instanceof FibuNichtVerfuegbar && fehler.code === 'ZEITLIMIT') {
     return FIBU_AKTION_TEXTE.ausgelastet;
   }
-  if (!schreibend || !ausgangOffen(fehler)) return FIBU_AKTION_TEXTE.nichtErreichbar;
-  return beimSpeichernAbgerissen(fehler) ? FIBU_AKTION_TEXTE.ungewiss : FIBU_AKTION_TEXTE.unklar;
+  return schreibend && ausgangOffen(fehler) ? offenText(fehler) : FIBU_AKTION_TEXTE.nichtErreichbar;
 }
 
 function ausfallErgebnis(fehler: FibuFehler, schreibend: boolean): ActionFailure {
@@ -459,11 +464,10 @@ function ausfallErgebnis(fehler: FibuFehler, schreibend: boolean): ActionFailure
  * STEP_UP_REQUIRED aus requireStepUp). Ein 403 mit `ERNEUTE_ANMELDUNG` (fibu
  * nimmt `stp` nicht an: zu alt, schon verwendet) wird ebenfalls
  * STEP_UP_REQUIRED, damit die Oberfläche neu bestätigen lässt.
- * `schreibend`: Bei Zeitlimit des Clients, Transportabbruch, unlesbarer Antwort oder dem
- * 502, 503 oder 504 eines Proxys ist der Ausgang offen (keine Wiederholung bei
- * POST/PUT/PATCH/DELETE). Nennt der Dienst
- * selbst sein Zeitlimit (503 `ZEITLIMIT`), ist nichts geändert: gleich noch einmal. Ein 500
- * mit Meldung heißt, dass der Ausgang beim Speichern offen ist: erst den Stand prüfen.
+ * `schreibend`: Bei Zeitlimit des Clients, Transportabbruch, unlesbarer Antwort, einem 500
+ * des Dienstes oder dem 502, 503 oder 504 eines Proxys ist der Ausgang offen: erst den Stand
+ * prüfen (keine Wiederholung bei POST/PUT/PATCH/DELETE). Nennt der Dienst selbst sein
+ * Zeitlimit (503 `ZEITLIMIT`), ist nichts geändert: gleich noch einmal.
  */
 export function aktionsFehlerAus(
   fehler: unknown,

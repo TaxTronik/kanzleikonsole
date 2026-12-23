@@ -368,6 +368,10 @@ describe('fibuKanzleiAktion', () => {
         { error: FIBU_AKTION_TEXTE.unklar, errorCode: 'INTERNAL_ERROR' },
       ],
       [
+        new FibuNichtVerfuegbar('INTERN', { status: 500 }),
+        { error: FIBU_AKTION_TEXTE.dienstfehler, errorCode: 'INTERNAL_ERROR' },
+      ],
+      [
         new FibuNichtVerfuegbar('BREAKER'),
         { error: FIBU_AKTION_TEXTE.nichtErreichbar, errorCode: 'INTERNAL_ERROR' },
       ],
@@ -379,6 +383,26 @@ describe('fibuKanzleiAktion', () => {
       expect(JSON.stringify(ergebnis)).not.toContain('Text');
     }
     expect(m.revalidate).not.toHaveBeenCalled();
+  });
+
+  it('FP-A4-02: Scheitert schon das Lesen vor dem Schreiben, ist nichts offen; danach schon', async () => {
+    const lesenUndSchreiben = (reihenfolge: ReadonlyArray<'belegeLesen' | 'stapelAnlegen'>) =>
+      fibuKanzleiAktion({
+        mandantId: MANDANT,
+        aufruf: async (dienst) => {
+          for (const name of reihenfolge) await dienst.rufe(ENDPUNKTE[name] as never);
+        },
+      });
+    const fehler = new FibuNichtVerfuegbar('INTERN', { status: 500 });
+    m.rufe.mockRejectedValueOnce(fehler);
+    expect(await lesenUndSchreiben(['belegeLesen', 'stapelAnlegen'])).toMatchObject({
+      error: FIBU_AKTION_TEXTE.nichtErreichbar,
+    });
+    expect(m.rufe).toHaveBeenCalledTimes(1);
+    m.rufe.mockResolvedValueOnce({ daten: {} }).mockRejectedValueOnce(fehler);
+    expect(await lesenUndSchreiben(['stapelAnlegen', 'belegeLesen'])).toMatchObject({
+      error: FIBU_AKTION_TEXTE.dienstfehler,
+    });
   });
 });
 
@@ -552,7 +576,7 @@ describe('fibuPortalAktion', () => {
       const geschrieben = await fibuPortalAktion({
         shownClientId: MANDANT,
         aufruf: async (dienst) => {
-          await dienst.rufe(ENDPUNKTE.portalKundenLesen);
+          await dienst.rufe(ENDPUNKTE.portalKundeSpeichern as never);
         },
       });
       expect(gelesen).toMatchObject({ ok: false, error: FIBU_AKTION_TEXTE.nichtErreichbar });
