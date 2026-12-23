@@ -461,7 +461,7 @@ test.describe
 
     // Nur der Beleg der festgeschriebenen Buchung, nicht die übrigen zehn Rechnungen.
     await auditor.goto(`${grant}/belege`);
-    await expect(main.getByText('1 Belege · Seite 1 von 1', { exact: true })).toBeVisible();
+    await expect(main.getByText('1 Beleg · Seite 1 von 1', { exact: true })).toBeVisible();
     const document = main.getByRole('listitem').filter({ hasText: /RE-[0-9A-F]{6}-\d\d\.xml/ });
     const name = (await document.innerText()).match(/RE-[0-9A-F]{6}-\d\d/)![0];
     const [file] = await Promise.all([
@@ -474,7 +474,7 @@ test.describe
     // anderer Specs aus Redis (flushRedisDb). Geprüft ist deshalb nur der Eintrag.
     await expect(async () => {
       await auditor.goto(`${grant}/exporte`);
-      await expect(main.getByText(/^[1-9]\d* Exporte · Seite 1 von 1$/)).toBeVisible({
+      await expect(main.getByText(/^(1 Export|\d+ Exporte) · Seite 1 von 1$/)).toBeVisible({
         timeout: 2_000,
       });
     }).toPass({ timeout: 90_000 });

@@ -64,7 +64,7 @@ export default async function FibuPrueferExportePage({
       bereich="exporte"
       titel="Exporte"
     >
-      <Seitenzahl liste={gelesen.daten} einheit="Exporte" />
+      <Seitenzahl liste={gelesen.daten} einheit={['Export', 'Exporte']} />
       {exports.length === 0 ? (
         <p className="card p-6 text-sm text-muted">Keine Exporte im Umfang.</p>
       ) : (
@@ -88,14 +88,18 @@ export default async function FibuPrueferExportePage({
                 {abrufbar ? (
                   <p>
                     <a
-                      className="underline-offset-2 hover:underline"
+                      className="underline underline-offset-2"
                       href={prueferDateiHref(freigabe.id, 'exporte', auftrag.id)}
                     >
                       Archiv herunterladen
                     </a>
                   </p>
                 ) : (
-                  <p className="text-xs text-muted">Archiv in der Konsole nicht abrufbar.</p>
+                  <p className="text-xs text-muted">
+                    {dokumentId === null
+                      ? 'Das Archiv liegt noch nicht in der Ablage der Kanzlei. Bitte später erneut aufrufen.'
+                      : 'Archiv in der Konsole nicht abrufbar.'}
+                  </p>
                 )}
               </li>
             );

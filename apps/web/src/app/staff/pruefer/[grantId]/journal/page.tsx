@@ -13,6 +13,7 @@
 import { ENDPUNKTE } from '@taxtronik/fibu-contract';
 import { betrag, centAus, kalendertag } from '@taxtronik/fibu-contract/anzeige';
 import { FibuZustandHinweis } from '@/components/fibu/zustand';
+import { Rollbereich } from '@/components/fibu/rollbereich';
 import { fibuLesen, fibuPrueferSeite } from '@/server/fibu/seite';
 import {
   Blaettern,
@@ -67,11 +68,11 @@ export default async function FibuPrueferJournalPage({
       titel="Journal"
     >
       {filter}
-      <Seitenzahl liste={journal} einheit="Buchungen" />
+      <Seitenzahl liste={journal} einheit={['Buchung', 'Buchungen']} />
       {journal.entries.length === 0 ? (
         <p className="card p-6 text-sm text-muted">Keine Buchungen im Umfang.</p>
       ) : (
-        <div className="card overflow-x-auto">
+        <Rollbereich label="Journal" className="card">
           <table className="w-full min-w-[48rem] text-sm">
             <caption className="sr-only">Journal</caption>
             <thead>
@@ -147,7 +148,7 @@ export default async function FibuPrueferJournalPage({
               )}
             </tbody>
           </table>
-        </div>
+        </Rollbereich>
       )}
       <Blaettern
         liste={journal}

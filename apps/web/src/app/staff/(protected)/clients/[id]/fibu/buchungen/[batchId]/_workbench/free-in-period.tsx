@@ -10,6 +10,8 @@
 // Dann entsteht mit einem Klick ein Nachtragsstapel desselben Betriebs und Zeitraums.
 // =============================================================================
 
+import Link from 'next/link';
+import { bankkontenHref } from '@/server/fibu/taxone/pfade';
 import { PossibleDuplicatesNote, transaktionen } from '../../../_components/free-transactions';
 import type { StapelDetail } from './typen';
 
@@ -82,11 +84,13 @@ function PostedBatchHelp({
 }
 
 export function FreeInPeriod({
+  clientId,
   detail,
   canBook,
   busy,
   handlers,
 }: {
+  clientId: string;
   detail: StapelDetail;
   canBook: boolean;
   busy: boolean;
@@ -106,7 +110,10 @@ export function FreeInPeriod({
           {withoutMoneyAccount > 0 ? (
             <p>
               {withoutMoneyAccount} davon {withoutMoneyAccount === 1 ? 'braucht' : 'brauchen'}{' '}
-              zuerst ein Geldkonto am Bankkonto (Einstellungen).
+              zuerst ein Geldkonto am Bankkonto:{' '}
+              <Link className="underline" href={bankkontenHref(clientId)}>
+                Bankkonto zuordnen
+              </Link>
             </p>
           ) : null}
           {batch.status === 'POSTED' ? (

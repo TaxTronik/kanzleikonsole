@@ -95,6 +95,11 @@ function Hinweisliste({ hinweise }: { hinweise: readonly Hinweis[] }) {
   );
 }
 
+/** Titel aus fibu; seine Kalendertage (JJJJ-MM-TT) wie überall in deutscher Schreibweise. */
+function titelText(label: string): string {
+  return label.replace(/\b\d{4}-\d{2}-\d{2}\b/g, (tag) => kalendertag(tag));
+}
+
 export function Pruefungsfall({ fall }: { fall: Fall }) {
   const eigene = fall.findings.filter((hinweis) => !SAMMELEINTRAEGE.has(hinweis.testId));
   const angaben = fall.findings.filter((hinweis) => SAMMELEINTRAEGE.has(hinweis.testId));
@@ -106,7 +111,7 @@ export function Pruefungsfall({ fall }: { fall: Fall }) {
   return (
     <article className="card space-y-3 p-4">
       <h3 className="text-base font-semibold text-primary">
-        {fall.label} <TonBadge zustand={zustand(PRUEFUNG_STATUS, fall.status)} />
+        {titelText(fall.label)} <TonBadge zustand={zustand(PRUEFUNG_STATUS, fall.status)} />
       </h3>
       <p className="text-xs text-muted">
         {fall.mode ? text(PRUEFUNG_ART, fall.mode) : 'Prüfungsart nicht vermerkt'} ·{' '}

@@ -27,6 +27,7 @@ import {
 import { berlinerKalendertag, betrag, kalendertag, text } from '@taxtronik/fibu-contract/anzeige';
 import type { z } from 'zod';
 import { FilterForm } from '@/components/filter-form';
+import { Rollbereich } from '@/components/fibu/rollbereich';
 import { listenAusschnitt, listenSeite, vorhandeneSeiteLesen } from '@/server/fibu/blaettern';
 import { fibuLesen, fibuLesenOptional, fibuMandantSeite } from '@/server/fibu/seite';
 import type { FibuSeitenZustand } from '@/server/fibu/zustand';
@@ -67,7 +68,7 @@ function LedgerTable({
   // Der Übertrag ist der Saldo vor der ersten Zeile dieser Seite.
   const uebertrag = (ledger.page ?? 1) > 1 ? ledger.openingBalance : undefined;
   return (
-    <section className="card overflow-x-auto" aria-labelledby="fibu-ledger-title">
+    <Rollbereich labelledBy="fibu-ledger-title" className="card">
       <h2 id="fibu-ledger-title" className="px-4 pt-4 text-base font-semibold text-primary">
         Kontoblatt {ledger.accountCode} {ledger.accountName} · Wirtschaftsjahr{' '}
         {wirtschaftsjahrText({ ...ledger.fiscalYear, businessUnitName: betrieb })}
@@ -138,7 +139,7 @@ function LedgerTable({
         </table>
       )}
       <ListenSeiten umfang={ledger} basis={fibuHref(clientId, 'konten')} abfrage={abfrage} />
-    </section>
+    </Rollbereich>
   );
 }
 
@@ -167,7 +168,7 @@ function Kontenliste({
     return `${fibuHref(clientId, 'konten')}?${ziel}`;
   };
   return (
-    <section className="card overflow-x-auto" aria-labelledby="fibu-accounts-title">
+    <Rollbereich labelledBy="fibu-accounts-title" className="card">
       <h2 id="fibu-accounts-title" className="px-4 pt-4 text-base font-semibold text-primary">
         {konten.fiscalYear
           ? `Konten · Wirtschaftsjahr ${wirtschaftsjahrText(konten.fiscalYear)}`
@@ -222,7 +223,7 @@ function Kontenliste({
         abfrage={{ account: auswahl.account, ...filter }}
         param="liste"
       />
-    </section>
+    </Rollbereich>
   );
 }
 

@@ -22,6 +22,7 @@ import {
   zustand,
 } from '@taxtronik/fibu-contract/anzeige';
 import { TonBadge } from '@/components/fibu/zustand';
+import { Rollbereich } from '@/components/fibu/rollbereich';
 import { listenSeite, seitenAbfrage, vorhandeneSeiteLesen } from '@/server/fibu/blaettern';
 import { fibuLesen, fibuMandantSeite } from '@/server/fibu/seite';
 import {
@@ -201,7 +202,7 @@ export default async function FibuBatchesPage({
       ) : null}
       <StatusFilter clientId={id} status={status} />
       <Kuerzungshinweis umfang={liste.daten} einheit="Buchungsstapeln" />
-      <div className="card overflow-x-auto">
+      <Rollbereich label="Buchungsstapel" className="card">
         {batches.length === 0 ? (
           <p className="px-6 py-10 text-center text-sm text-muted">
             Keine Buchungsstapel{status ? ' mit diesem Status' : ''}.
@@ -258,7 +259,7 @@ export default async function FibuBatchesPage({
           </table>
         )}
         <ListenSeiten umfang={liste.daten} basis={fibuHref(id, 'buchungen')} abfrage={{ status }} />
-      </div>
+      </Rollbereich>
       <FibuDraftNotice />
     </FibuFrame>
   );

@@ -15,24 +15,20 @@ import type { ReactNode } from 'react';
 import { FibuZustandHinweis } from '@/components/fibu/zustand';
 import type { FibuSeitenZustand } from '@/server/fibu/zustand';
 import { taxoneKanzleiBasis } from '@/server/fibu/taxone/pfade';
-
-const BEREICHE = [
-  { slug: '', label: 'Freischaltung und Bankkonten' },
-  { slug: 'leistungen', label: 'Leistungen' },
-  { slug: 'betreuung', label: 'Betriebe und Rahmendaten' },
-  { slug: 'fragen', label: 'Fragen' },
-] as const;
+import { TaxoneKanzleiBereiche, TaxoneKanzleiTitel } from './kopf';
 
 export function TaxoneKanzleiRahmen({
   mandantId,
   mandantName,
+  ansicht = false,
   children,
 }: {
   mandantId: string;
   mandantName?: string;
+  /** Die Seite zeigt eine Ansicht aus @taxone/ui statt eines Hinweises (kopf.tsx). */
+  ansicht?: boolean;
   children: ReactNode;
 }) {
-  const basis = taxoneKanzleiBasis(mandantId);
   return (
     <div className="space-y-4">
       <div className="space-y-2 px-4 pt-4 md:px-8">
@@ -42,22 +38,9 @@ export function TaxoneKanzleiRahmen({
         <p className="text-xs font-semibold uppercase tracking-wide text-muted">
           Mein Betrieb (Portal)
         </p>
-        <h1 className="page-title">taxone im Portal</h1>
+        <TaxoneKanzleiTitel ansicht={ansicht} />
       </div>
-      <nav
-        aria-label="taxone im Portal"
-        className="flex flex-wrap items-center gap-2 border-b border-default px-4 py-2.5 md:px-8"
-      >
-        {BEREICHE.map((bereich) => (
-          <Link
-            key={bereich.slug || 'start'}
-            className="tx1-chip"
-            href={bereich.slug ? `${basis}/${bereich.slug}` : basis}
-          >
-            {bereich.label}
-          </Link>
-        ))}
-      </nav>
+      <TaxoneKanzleiBereiche basis={taxoneKanzleiBasis(mandantId)} />
       {children}
     </div>
   );

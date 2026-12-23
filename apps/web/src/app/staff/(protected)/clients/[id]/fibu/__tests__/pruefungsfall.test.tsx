@@ -99,6 +99,13 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe('Hinweise eines Prüfungsfalls', () => {
+  it('nennt den Zeitraum im Titel als deutsches Datum', async () => {
+    const fall = await zeige({});
+    expect(fall.getByRole('heading').textContent).toContain(
+      'Schnellprüfung 01.12.2026 bis 31.12.2026',
+    );
+  });
+
   it('FP-V4-N01: erledigte Hinweise stehen zugeklappt unter den offenen, ohne Risiko', async () => {
     const fall = await zeige({
       findings: [

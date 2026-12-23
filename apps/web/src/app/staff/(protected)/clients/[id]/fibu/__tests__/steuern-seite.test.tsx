@@ -268,6 +268,14 @@ describe('FP-S2-N02: nicht festgeschriebene Transaktionen', () => {
 });
 
 describe('Umsatzsteuerjahr und seine Voranmeldungen', () => {
+  it('nennt den Feiertagskalender als eigenen Satz, nicht in doppelten Klammern', async () => {
+    jahr(2026, { holidayNote: 'Nur bundeseinheitliche Feiertage (kein Kanzleisitz hinterlegt)' });
+    await zeige({ year: '2026' });
+    expect(bereich('Umsatzsteuer-Voranmeldungen 2026')?.textContent).toContain(
+      'Fälligkeiten nach Werktagsverschiebung sind Kontrollvorschläge. Nur bundeseinheitliche Feiertage (kein Kanzleisitz hinterlegt).',
+    );
+  });
+
   it('ohne Umsatzsteuerjahr führt die Liste zur Anlage; ohne Recht steht, wer es darf', async () => {
     jahr(2027, { vatYear: null });
     h.rechte = ['buchen', 'verwalten'];

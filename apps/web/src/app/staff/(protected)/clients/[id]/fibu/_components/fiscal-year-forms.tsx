@@ -125,7 +125,7 @@ export function CreateFiscalYearForm({
             min={2000}
             max={2100}
             required
-            className="input mt-1 w-28"
+            className="input mt-1 block w-28"
             defaultValue={defaultYear}
           />
         </label>

@@ -13,6 +13,7 @@ import Link from 'next/link';
 import { ENDPUNKTE } from '@taxtronik/fibu-contract';
 import { betrag } from '@taxtronik/fibu-contract/anzeige';
 import { FibuZustandHinweis } from '@/components/fibu/zustand';
+import { Rollbereich } from '@/components/fibu/rollbereich';
 import { fibuLesen, fibuPrueferSeite } from '@/server/fibu/seite';
 import {
   PrueferFrame,
@@ -63,7 +64,7 @@ export default async function FibuPrueferKontenPage({
       {accounts.length === 0 ? (
         <p className="card p-6 text-sm text-muted">Keine Kontenbewegungen im Umfang.</p>
       ) : (
-        <div className="card overflow-x-auto">
+        <Rollbereich label="Konten mit Bewegungen" className="card">
           <table className="w-full min-w-[48rem] text-sm">
             <caption className="sr-only">Konten mit Bewegungen</caption>
             <thead>
@@ -107,7 +108,7 @@ export default async function FibuPrueferKontenPage({
               ))}
             </tbody>
           </table>
-        </div>
+        </Rollbereich>
       )}
     </PrueferFrame>
   );

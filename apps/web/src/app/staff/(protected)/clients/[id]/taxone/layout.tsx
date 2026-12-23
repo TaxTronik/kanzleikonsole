@@ -44,7 +44,9 @@ export default async function TaxoneKanzleiLayout({
       advisorLabel={settings.advisorLabel}
       assistant={false}
     >
-      <TaxoneKanzleiRahmen {...rahmen}>{children}</TaxoneKanzleiRahmen>
+      <TaxoneKanzleiRahmen {...rahmen} ansicht={einstellungen.ok && einstellungen.daten !== null}>
+        {children}
+      </TaxoneKanzleiRahmen>
     </TaxoneProvider>
   );
 }

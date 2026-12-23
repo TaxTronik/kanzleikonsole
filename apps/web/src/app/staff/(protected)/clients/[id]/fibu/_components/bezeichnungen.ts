@@ -21,6 +21,10 @@ export const KONTO_ART: Readonly<Record<string, string>> = {
   STATISTICAL: 'Statistisch',
 };
 
+/** Unter jedem Formular, das einen Betrieb anlegt: fibu ändert die Nummern danach nicht. */
+export const DATEV_NUMMERN_HINWEIS =
+  'Berater- und Mandantennummer braucht nur der DATEV-Buchungsstapel. Nachträglich lassen sie sich nicht ergänzen.';
+
 /** Arten, die die Betreuung (taxone) als Code speichert; dort stehen sie in Worten. */
 const BETREUUNG_ART: Readonly<Record<BusinessUnitKind, true>> = {
   LUF: true,

@@ -237,7 +237,7 @@ test.describe('Prüferansicht gegen den fibu-Dienst (FP-A9-14, FP-A9-08)', () =>
       inhalt.getByRole('link', { name: 'Festgeschriebene Buchungen 1', exact: true }),
     ).toBeVisible();
     await pruefer.goto(`${freigabe}/journal`);
-    await expect(inhalt).toContainText('1 Buchungen · Seite 1 von 1');
+    await expect(inhalt).toContainText('1 Buchung · Seite 1 von 1');
     await expect(inhalt).toContainText(`PR-${monat}-USt`);
     await expect(inhalt).not.toContainText(`PR-${monat}-VS`);
     await snapshot(pruefer, testInfo, '3-prueferansicht-journal');
@@ -246,7 +246,7 @@ test.describe('Prüferansicht gegen den fibu-Dienst (FP-A9-14, FP-A9-08)', () =>
     await expect(inhalt).not.toContainText('4360');
     // Das Bankkonto zählt nur die sichtbare Buchung, nicht die Versicherung.
     await inhalt.getByRole('link', { name: '1200', exact: true }).click();
-    await expect(inhalt).toContainText('1 Buchungszeilen · Seite 1 von 1');
+    await expect(inhalt).toContainText('1 Buchungszeile · Seite 1 von 1');
     await expect(inhalt).not.toContainText('Betriebshaftpflicht');
     await expect(inhalt).not.toContainText('300,00');
     await snapshot(pruefer, testInfo, '4-prueferansicht-kontoblatt');

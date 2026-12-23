@@ -152,7 +152,7 @@ export function ExportRequestForm({
   const dossier = exportType === 'AUDIT_DOSSIER';
   const betrieb = betriebswahl(gewaehlt, datev, units);
   const unit = units.find((candidate) => candidate.id === betrieb);
-  const datevBlocked = datev && !unit?.datevReady;
+  const datevBlocked = datev && unit !== undefined && !unit.datevReady;
   const snapshotId = dossier ? bestandId : '';
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -239,8 +239,9 @@ export function ExportRequestForm({
       <div className="w-full space-y-1">
         {datevBlocked ? (
           <p className="text-xs text-secondary">
-            Für den DATEV-Buchungsstapel fehlen Berater- oder Mandantennummer des Betriebs
-            (Einstellungen).
+            Für den DATEV-Buchungsstapel fehlen Berater- oder Mandantennummer des Betriebs. Beide
+            lassen sich nur beim Anlegen eines Betriebs angeben, nicht nachträglich. Die anderen
+            Exporte brauchen sie nicht.
           </p>
         ) : null}
         {dossier ? (

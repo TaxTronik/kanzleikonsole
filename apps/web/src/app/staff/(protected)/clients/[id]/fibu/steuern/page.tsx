@@ -34,6 +34,7 @@ import type { z } from 'zod';
 import { TonBadge } from '@/components/fibu/ton';
 import { elsterPrivacyStatusTx } from '@/server/elster/privacy-notice';
 import { FilterForm } from '@/components/filter-form';
+import { Rollbereich } from '@/components/fibu/rollbereich';
 import { fibuMandantSeite, fibuTenantLesen } from '@/server/fibu/seite';
 import type { FibuSeitenZustand } from '@/server/fibu/zustand';
 import {
@@ -83,7 +84,7 @@ function VatAdvanceSection({
   const vatYear = overview.vatYear;
   const turnus = vatYear?.filingMode === 'MONTHLY' || vatYear?.filingMode === 'QUARTERLY';
   return (
-    <section className="card overflow-x-auto" aria-labelledby="fibu-vat-advance-title">
+    <Rollbereich labelledBy="fibu-vat-advance-title" className="card">
       <div className="space-y-3 px-4 pt-4">
         <h2 id="fibu-vat-advance-title" className="text-base font-semibold text-primary">
           Umsatzsteuer-Voranmeldungen {overview.year}
@@ -97,8 +98,8 @@ function VatAdvanceSection({
             {vatYear.specialPrepaymentBase
               ? `; erfasste Vorjahressumme ${betrag(vatYear.specialPrepaymentBase)}`
               : ''}
-            . Fälligkeiten nach Werktagsverschiebung ({overview.holidayNote}) sind
-            Kontrollvorschläge.
+            . Fälligkeiten nach Werktagsverschiebung sind Kontrollvorschläge.
+            {overview.holidayNote ? ` ${overview.holidayNote}.` : ''}
           </p>
         ) : null}
         {rechte.admin ? <VorjahressummeOffen clientId={clientId} overview={overview} /> : null}
@@ -119,7 +120,7 @@ function VatAdvanceSection({
         entwuerfe={overview.otherDrafts}
         snapshots={snapshots}
       />
-    </section>
+    </Rollbereich>
   );
 }
 
@@ -220,7 +221,7 @@ function YearForm({ year }: { year: number }) {
           type="number"
           min={JAHR_MIN}
           max={JAHR_MAX}
-          className="input mt-1 w-28"
+          className="input mt-1 block w-28"
           defaultValue={year}
         />
       </label>
@@ -312,12 +313,12 @@ export default async function FibuSteuernPage({
               defaultQuarter={quartalVorgabe(year, berlinerKalendertag())}
             />
           ) : null}
-          <section className="card overflow-x-auto" aria-labelledby="fibu-facts-title">
+          <Rollbereich labelledBy="fibu-facts-title" className="card">
             <h2 id="fibu-facts-title" className="px-4 pt-4 text-base font-semibold text-primary">
               Steuernebenrechnung (festgeschrieben)
             </h2>
             <FactsTable tax={tax.daten} />
-          </section>
+          </Rollbereich>
           <SnapshotTable
             title="Erklärungen und Meldungen (Arbeitsstände)"
             snapshots={tax.daten.snapshots}

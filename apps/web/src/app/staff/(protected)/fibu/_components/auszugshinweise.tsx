@@ -8,6 +8,7 @@
 
 import Link from 'next/link';
 import { berlinerKalendertag, kalendertag } from '@taxtronik/fibu-contract/anzeige';
+import { Rollbereich } from '@/components/fibu/rollbereich';
 import { auszugshinweisErledigenAction } from '../actions';
 import { BelegAktion } from './nicht-uebergebene-belege';
 import { bankkontenHref } from '@/server/fibu/taxone/pfade';
@@ -53,7 +54,7 @@ export function AuszugshinweiseListe({ daten }: { daten: Auszugshinweise }) {
   const { hinweise, gesamt } = daten;
   if (gesamt === 0) return null;
   return (
-    <section className="card overflow-x-auto" aria-labelledby="auszugshinweise">
+    <Rollbereich labelledBy="auszugshinweise" className="card">
       <div className="space-y-1 border-b border-default p-4">
         <h2 id="auszugshinweise" className="font-semibold text-primary">
           Hinweise zu Kontoauszügen <span className="badge-yellow">{gesamt}</span>
@@ -80,6 +81,6 @@ export function AuszugshinweiseListe({ daten }: { daten: Auszugshinweise }) {
           ))}
         </tbody>
       </table>
-    </section>
+    </Rollbereich>
   );
 }

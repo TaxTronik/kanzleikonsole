@@ -27,6 +27,7 @@ vi.mock('@/server/auth/staff', () => ({
 }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));
 vi.mock('next/navigation', () => ({
+  useSelectedLayoutSegment: () => null,
   notFound: () => {
     throw new Error('NOT_FOUND');
   },

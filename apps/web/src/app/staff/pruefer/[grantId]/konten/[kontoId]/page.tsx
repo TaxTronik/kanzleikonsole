@@ -16,6 +16,7 @@ import Link from 'next/link';
 import { ENDPUNKTE } from '@taxtronik/fibu-contract';
 import { betrag, kalendertag } from '@taxtronik/fibu-contract/anzeige';
 import { FibuZustandHinweis } from '@/components/fibu/zustand';
+import { Rollbereich } from '@/components/fibu/rollbereich';
 import { notFoundUnlessUuid } from '@/lib/page-uuid';
 import { fibuLesenOptional, fibuPrueferSeite } from '@/server/fibu/seite';
 import {
@@ -91,8 +92,8 @@ export default async function FibuPrueferKontoblattPage({
         </p>
       ) : (
         <>
-          <Seitenzahl liste={blatt} einheit="Buchungszeilen" />
-          <div className="card overflow-x-auto">
+          <Seitenzahl liste={blatt} einheit={['Buchungszeile', 'Buchungszeilen']} />
+          <Rollbereich label="Kontoblatt" className="card">
             <table className="w-full min-w-[48rem] text-sm">
               <caption className="p-3 text-left font-semibold text-primary">
                 {blatt.code} {blatt.name}
@@ -146,7 +147,7 @@ export default async function FibuPrueferKontoblattPage({
                 </tr>
               </tfoot>
             </table>
-          </div>
+          </Rollbereich>
           <Blaettern
             liste={blatt}
             bezeichnung="Seiten des Kontoblatts"

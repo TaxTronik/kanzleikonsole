@@ -21,6 +21,7 @@ import {
   zeilensummen,
   type Buchungszeile,
 } from '@taxtronik/fibu-contract/anzeige';
+import { Rollbereich } from '@/components/fibu/rollbereich';
 import { ACCOUNT_LIST_ID, TaxRuleOptions } from './posting-components';
 import type { Buchungskatalog, Zuordnungen } from './typen';
 import { mitKonto, ZuordnungFeld } from './zuordnung';
@@ -201,7 +202,7 @@ export function LinesTable({
 }) {
   const totals = zeilensummen(lines);
   return (
-    <div className="overflow-x-auto">
+    <Rollbereich label="Buchungszeilen">
       <table className="w-full min-w-[42rem] text-sm">
         <thead>
           <tr className="border-b border-default">
@@ -243,7 +244,7 @@ export function LinesTable({
           </tr>
         </tfoot>
       </table>
-    </div>
+    </Rollbereich>
   );
 }
 

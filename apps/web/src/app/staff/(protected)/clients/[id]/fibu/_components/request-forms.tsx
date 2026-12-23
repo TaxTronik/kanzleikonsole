@@ -84,7 +84,7 @@ export function VatReturnRequestForm({
         <input
           id={`${id}-year`}
           type="number"
-          className="input mt-1 w-28"
+          className="input mt-1 block w-28"
           min={2000}
           max={2100}
           value={year}
@@ -167,7 +167,7 @@ export function EuerRequestForm({
         <input
           id={`${id}-year`}
           type="number"
-          className="input mt-1 w-28"
+          className="input mt-1 block w-28"
           min={2000}
           max={2100}
           value={year}

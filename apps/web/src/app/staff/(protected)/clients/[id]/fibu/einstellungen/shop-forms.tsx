@@ -144,7 +144,7 @@ export function ShopAnbindungForm({
           type="number"
           min={1}
           max={500}
-          className="input mt-1 w-28"
+          className="input mt-1 block w-28"
           defaultValue={vorgaben?.pageLimit ?? 200}
         />
       </label>

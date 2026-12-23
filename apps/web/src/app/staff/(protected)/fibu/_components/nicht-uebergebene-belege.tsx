@@ -11,6 +11,7 @@ import Link from 'next/link';
 import { berlinerKalendertag, kalendertag } from '@taxtronik/fibu-contract/anzeige';
 import { belegErledigenAction, belegErneutUebergebenAction } from '../actions';
 import { ActionForm, type FormAction } from '@/components/action-form';
+import { Rollbereich } from '@/components/fibu/rollbereich';
 import { bankkontenHref } from '@/server/fibu/taxone/pfade';
 import type { NichtUebergebenerBeleg, NichtUebergebeneBelege } from '@/server/fibu/uebergabe';
 
@@ -64,7 +65,7 @@ export function NichtUebergebeneBelegeListe({ daten }: { daten: NichtUebergebene
   const { belege, gesamt } = daten;
   if (gesamt === 0) return null;
   return (
-    <section className="card overflow-x-auto" aria-labelledby="nicht-uebergebene-belege">
+    <Rollbereich labelledBy="nicht-uebergebene-belege" className="card">
       <div className="space-y-1 border-b border-default p-4">
         <h2 id="nicht-uebergebene-belege" className="font-semibold text-primary">
           Nicht übergebene Belege <span className="badge-red">{gesamt}</span>
@@ -130,6 +131,6 @@ export function NichtUebergebeneBelegeListe({ daten }: { daten: NichtUebergebene
           ))}
         </tbody>
       </table>
-    </section>
+    </Rollbereich>
   );
 }

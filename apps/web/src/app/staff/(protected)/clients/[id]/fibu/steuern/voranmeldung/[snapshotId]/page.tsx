@@ -32,6 +32,7 @@ import {
   zustand,
 } from '@taxtronik/fibu-contract/anzeige';
 import { TonBadge } from '@/components/fibu/ton';
+import { Rollbereich } from '@/components/fibu/rollbereich';
 import { notFoundUnlessUuid } from '@/lib/page-uuid';
 import { elsterPrivacyStatusTx } from '@/server/elster/privacy-notice';
 import { elsterProtokollTx, type ElsterProtokollZeile } from '@/server/fibu/elster';
@@ -58,7 +59,7 @@ function zuordnungText(mappingStatus: string | null): string {
 
 function Fields({ detail }: { detail: Detail }) {
   return (
-    <section className="card overflow-x-auto p-4" aria-labelledby="vat-fields-title">
+    <Rollbereich labelledBy="vat-fields-title" className="card p-4">
       <h2 id="vat-fields-title" className="text-base font-semibold text-primary">
         Kennzahlen
       </h2>
@@ -87,7 +88,7 @@ function Fields({ detail }: { detail: Detail }) {
         </table>
       )}
       {detail.lines.length > 0 ? <Lines detail={detail} /> : null}
-    </section>
+    </Rollbereich>
   );
 }
 
@@ -202,7 +203,7 @@ function Reconciliation({ detail }: { detail: Detail }) {
 
 function Revisions({ clientId, detail }: { clientId: string; detail: Detail }) {
   return (
-    <section className="card overflow-x-auto p-4" aria-labelledby="vat-revisions-title">
+    <Rollbereich labelledBy="vat-revisions-title" className="card p-4">
       <h2 id="vat-revisions-title" className="text-base font-semibold text-primary">
         Revisionen des Zeitraums
       </h2>
@@ -246,7 +247,7 @@ function Revisions({ clientId, detail }: { clientId: string; detail: Detail }) {
           ))}
         </tbody>
       </table>
-    </section>
+    </Rollbereich>
   );
 }
 
@@ -332,7 +333,7 @@ function ElsterProtokoll({
   darfNachholen: boolean;
 }) {
   return (
-    <section className="card overflow-x-auto p-4" aria-labelledby="vat-protokoll-title">
+    <Rollbereich labelledBy="vat-protokoll-title" className="card p-4">
       <h2 id="vat-protokoll-title" className="text-base font-semibold text-primary">
         Übermittlungsprotokoll der Konsole
       </h2>
@@ -381,7 +382,7 @@ function ElsterProtokoll({
           </tbody>
         </table>
       )}
-    </section>
+    </Rollbereich>
   );
 }
 

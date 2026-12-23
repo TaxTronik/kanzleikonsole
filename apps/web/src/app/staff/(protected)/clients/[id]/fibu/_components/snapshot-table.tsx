@@ -19,13 +19,16 @@ import type { SnapshotZeileSchema } from '@taxtronik/fibu-contract';
 import {
   ABGABE_ART,
   SNAPSHOT_STATUS,
+  betrag,
   summeText,
   text,
   zeitpunktBerlin,
   zustand,
 } from '@taxtronik/fibu-contract/anzeige';
+import { useId } from 'react';
 import type { z } from 'zod';
 import { TonBadge } from '@/components/fibu/ton';
+import { Rollbereich } from '@/components/fibu/rollbereich';
 import { fmtNumber } from '@/lib/fmt';
 
 export type SnapshotZeile = z.output<typeof SnapshotZeileSchema>;
@@ -44,6 +47,12 @@ function juengsteRevisionen(snapshots: readonly SnapshotZeile[]): ReadonlySet<st
     }
   }
   return new Set([...juengste.values()].map((snapshot) => snapshot.id));
+}
+
+/** „Bezeichnung: Wert“; Geldwerte aus fibu („119.00 EUR“) in deutscher Schreibweise. */
+function summe({ key, value }: SnapshotZeile['totals'][number]): string {
+  const geld = /^(-?\d+\.\d{2}) EUR$/.exec(value);
+  return summeText({ key, value: geld ? betrag(geld[1]) : value });
 }
 
 function Hinweise({ snapshot, offen }: { snapshot: SnapshotZeile; offen: boolean }) {
@@ -73,9 +82,12 @@ export function SnapshotTable({
   olderOmitted?: number | undefined;
 }) {
   const juengste = juengsteRevisionen(snapshots);
+  const titelId = useId();
   return (
-    <section className="card overflow-x-auto" aria-label={title}>
-      <h2 className="px-4 pt-4 text-base font-semibold text-primary">{title}</h2>
+    <Rollbereich labelledBy={titelId} className="card">
+      <h2 id={titelId} className="px-4 pt-4 text-base font-semibold text-primary">
+        {title}
+      </h2>
       {snapshots.length === 0 ? (
         <p className="px-4 py-6 text-sm text-muted">Noch kein Arbeitsstand berechnet.</p>
       ) : (
@@ -105,7 +117,7 @@ export function SnapshotTable({
                   <TonBadge zustand={zustand(SNAPSHOT_STATUS, snapshot.status)} />
                 </td>
                 <td className="px-3 py-2 text-xs text-secondary">
-                  {snapshot.totals.length === 0 ? '–' : snapshot.totals.map(summeText).join(' · ')}
+                  {snapshot.totals.length === 0 ? '–' : snapshot.totals.map(summe).join(' · ')}
                   <Hinweise snapshot={snapshot} offen={juengste.has(snapshot.id)} />
                 </td>
                 <td className="px-3 py-2 text-xs text-muted">
@@ -125,6 +137,6 @@ export function SnapshotTable({
           hier nicht aufgeführt. Die jüngste je Zeitraum steht immer in der Liste.
         </p>
       ) : null}
-    </section>
+    </Rollbereich>
   );
 }

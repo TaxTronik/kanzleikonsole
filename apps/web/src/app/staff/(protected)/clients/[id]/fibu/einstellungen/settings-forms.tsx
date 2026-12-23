@@ -19,6 +19,7 @@
 import { useId, type FormEvent } from 'react';
 import { MONATE } from '@taxtronik/fibu-contract/anzeige';
 import { betriebAnlegenAction, kontenstammAbgleichenAction } from '../_aktionen/einrichtung';
+import { DATEV_NUMMERN_HINWEIS } from '../_components/bezeichnungen';
 import { ActionFeedback } from '../_components/feedback';
 import { useFibuAction } from '../_components/use-fibu-action';
 
@@ -113,6 +114,7 @@ export function BusinessUnitForm({ clientId }: { clientId: string }) {
         />
       </label>
       <div className="space-y-2 sm:col-span-3">
+        <p className="text-xs text-muted">{DATEV_NUMMERN_HINWEIS}</p>
         <ActionFeedback feedback={feedback} />
         <button type="submit" className="btn-primary" disabled={busy}>
           Betrieb anlegen
@@ -155,7 +157,7 @@ export function MasterDataSyncForm({
           min={2000}
           max={2100}
           required
-          className="input mt-1 w-28"
+          className="input mt-1 block w-28"
           defaultValue={defaultYear}
         />
       </label>

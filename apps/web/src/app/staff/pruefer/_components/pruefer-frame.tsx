@@ -124,10 +124,18 @@ interface Seitenangaben {
 }
 
 /** Zahl aller Einträge und gezeigte Seite, damit niemand eine Seite für den ganzen Bestand hält. */
-export function Seitenzahl({ liste, einheit }: { liste: Seitenangaben; einheit: string }) {
+export function Seitenzahl({
+  liste,
+  einheit: [eine, mehrere],
+}: {
+  liste: Seitenangaben;
+  /** Einzahl und Mehrzahl der gezählten Einträge. */
+  einheit: readonly [string, string];
+}) {
   return (
     <p className="text-sm text-secondary">
-      {fmtNumber(liste.total)} {einheit} · Seite {liste.page} von {Math.max(liste.pages, 1)}
+      {fmtNumber(liste.total)} {liste.total === 1 ? eine : mehrere} · Seite {liste.page} von{' '}
+      {Math.max(liste.pages, 1)}
     </p>
   );
 }

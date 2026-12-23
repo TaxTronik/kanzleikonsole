@@ -23,6 +23,7 @@ import type { ReactNode } from 'react';
 import { AuszugshinweiseListe } from './_components/auszugshinweise';
 import { NichtUebergebeneBelegeListe } from './_components/nicht-uebergebene-belege';
 import { FibuZustandHinweis } from '@/components/fibu/zustand';
+import { Rollbereich } from '@/components/fibu/rollbereich';
 import { fibuKanzleiSeite, fibuLesen, fibuTenantLesen } from '@/server/fibu/seite';
 import { auszugshinweiseTx, nichtUebergebeneBelegeTx } from '@/server/fibu/uebergabe';
 
@@ -122,7 +123,7 @@ export default async function FibuWorklistPage() {
           Noch keine Buchhaltung eingerichtet oder kein Zugriff auf einen Mandanten mit Buchhaltung.
         </p>
       ) : (
-        <div className="card overflow-x-auto">
+        <Rollbereich label="Mandanten mit Buchhaltung" className="card">
           <table className="w-full min-w-[66rem] text-sm">
             <thead>
               <tr className="border-b border-default bg-gray-50">
@@ -194,7 +195,7 @@ export default async function FibuWorklistPage() {
               ))}
             </tbody>
           </table>
-        </div>
+        </Rollbereich>
       )}
       <p className="text-xs text-muted">
         „Zur Freigabe“: Stapel in Prüfung, die Sie weder erstellt noch zur Prüfung gegeben haben

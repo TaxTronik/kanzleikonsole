@@ -20,7 +20,6 @@
 
 import type { ReactNode } from 'react';
 import { DEFAULT_SETTINGS } from '@taxone/core';
-import { TaxoneSubNav } from '@taxone/ui';
 import '@taxone/ui/styles/taxone.css';
 import { portalPage } from '@/components/portal-page';
 import { fibuPortalSeite } from '@/server/fibu/seite';
@@ -28,6 +27,7 @@ import { TAXONE_PORTAL_BASE } from '@/server/fibu/taxone/pfade';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import { dismissHint } from './_aktionen/stammdaten';
 import { TaxonePortalProvider } from './_components/ansicht';
+import { Bereichsleiste } from './_components/bereichsleiste';
 
 async function TaxonePortalLayout({ children }: { children: ReactNode }) {
   const seite = await fibuPortalSeite();
@@ -41,7 +41,7 @@ async function TaxonePortalLayout({ children }: { children: ReactNode }) {
       assistant={false}
       hints={{ dismissed: settings.onboarding.dismissedHints, dismiss: dismissHint }}
     >
-      {einstellungen.ok ? <TaxoneSubNav hide={['advisor']} /> : null}
+      {einstellungen.ok ? <Bereichsleiste /> : null}
       {children}
     </TaxonePortalProvider>
   );

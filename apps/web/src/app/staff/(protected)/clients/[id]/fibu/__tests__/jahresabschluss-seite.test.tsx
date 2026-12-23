@@ -318,6 +318,39 @@ describe('FP-G1-N01: Sperre eines Wirtschaftsjahres mit abweichendem Beginn', ()
   });
 });
 
+it('nennt die Beträge eines Arbeitsstands in deutscher Schreibweise', async () => {
+  const stand = {
+    id: BESTAND,
+    returnType: 'EUER',
+    period: '2026',
+    revision: 1,
+    status: 'DRAFT',
+    businessUnitName: 'Laden',
+    createdAt: '2026-12-01T08:00:00.000Z',
+    createdBy: null,
+    totals: [
+      { key: 'profit', value: '-1234.50 EUR' },
+      { key: 'sonstiges', value: '3 Zeilen' },
+    ],
+  };
+  await zeige({ abschluss: { euerSnapshots: [stand] } });
+  const zeile = within(screen.getByRole('region', { name: 'EÜR-Arbeitsstände' })).getAllByRole(
+    'row',
+  )[1]!;
+  expect(zeile.textContent).toContain('Gewinn/Verlust: -1.234,50 €');
+  expect(zeile.textContent).toContain('3 Zeilen');
+});
+
+describe('DATEV-Buchungsstapel ohne Kopfdaten', () => {
+  it('sagt, dass die Nummern nur beim Anlegen des Betriebs entstehen', async () => {
+    await zeige({ units: [{ ...betrieb(LADEN, 'Laden'), datevClientNumber: null }] });
+    expect(knopf().disabled).toBe(true);
+    expect(screen.getByText(/fehlen Berater- oder Mandantennummer/).textContent).toContain(
+      'nur beim Anlegen eines Betriebs',
+    );
+  });
+});
+
 it('FP-A1-13: nennt ausgelassene ältere EÜR-Revisionen', async () => {
   await zeige({ abschluss: { olderSnapshotsOmitted: 1 } });
   expect(screen.getByText(/1 ältere Revision ist hier nicht aufgeführt/)).toBeTruthy();

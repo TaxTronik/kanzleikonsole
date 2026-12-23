@@ -47,6 +47,7 @@ import {
   type Titeltreffer,
 } from './dokumente';
 import { belegartText } from '@/components/fibu/belegart';
+import { Rollbereich } from '@/components/fibu/rollbereich';
 import {
   belegfilter,
   DocumentFilter,
@@ -216,7 +217,7 @@ export default async function FibuDocumentsPage({
     <FibuFrame clientId={id} clientName={mandant.name} section="belege" title={TITEL} lead={LEAD}>
       <DocumentFilter filter={filter} />
       <Kuerzungshinweis umfang={belege.umfang} einheit="Belegen" />
-      <div className="card overflow-x-auto">
+      <Rollbereich label="Belege" className="card">
         {leer ? (
           <NoDocuments
             clientId={id}
@@ -232,7 +233,7 @@ export default async function FibuDocumentsPage({
           basis={fibuHref(id, 'belege')}
           abfrage={{ ...filter }}
         />
-      </div>
+      </Rollbereich>
     </FibuFrame>
   );
 }

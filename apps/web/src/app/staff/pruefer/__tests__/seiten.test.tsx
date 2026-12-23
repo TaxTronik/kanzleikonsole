@@ -371,6 +371,33 @@ describe('Seiten einer Freigabe', () => {
     expect(html).toContain('Archiv in der Konsole nicht abrufbar.');
   });
 
+  it('Exporte: ein noch nicht abgelegtes Archiv ist kein fehlendes', async () => {
+    h.lesen.mockResolvedValue({
+      ok: true,
+      daten: {
+        total: 1,
+        page: 1,
+        pages: 1,
+        exports: [
+          {
+            id: VERSION,
+            exportType: 'GOBD_Z3',
+            periodFrom: '2026-01-01',
+            periodTo: '2026-12-31',
+            completedAt: '2026-12-31T23:30:00.000Z',
+            archiveSha256: SHA,
+            manifestHash: null,
+            dokument: null,
+          },
+        ],
+      },
+    });
+    const html = await renderServerMarkup(ExportePage({ params: params(), searchParams: suche() }));
+    expect(html).toContain('Das Archiv liegt noch nicht in der Ablage der Kanzlei.');
+    expect(html).not.toContain('nicht abrufbar');
+    expect(html).toContain('1 Export · Seite 1 von 1');
+  });
+
   // FP-A9-08: fibu liefert höchstens 500 Belege, 2000 Zeilen und 100 Exporte je
   // Seite. Ohne Blättern sähe der Prüfer den Rest nicht, und ohne Hinweis darauf
   // hielte er die erste Seite für den ganzen Bestand.

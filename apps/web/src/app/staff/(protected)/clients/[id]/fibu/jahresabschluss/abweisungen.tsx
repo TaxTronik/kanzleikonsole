@@ -20,13 +20,14 @@ import {
   zeitpunktBerlin,
 } from '@taxtronik/fibu-contract/anzeige';
 import type { z } from 'zod';
+import { Rollbereich } from '@/components/fibu/rollbereich';
 
 export type Abweisung = z.output<typeof AbholungAbweisungenAntwortSchema>['eintraege'][number];
 
 export function AbweisungenTable({ eintraege }: { eintraege: readonly Abweisung[] }) {
   if (eintraege.length === 0) return null;
   return (
-    <section className="card overflow-x-auto" aria-labelledby="fibu-abweisungen-title">
+    <Rollbereich labelledBy="fibu-abweisungen-title" className="card">
       <h2 id="fibu-abweisungen-title" className="px-4 pt-4 text-base font-semibold text-primary">
         Abgewiesene Dateien
       </h2>
@@ -65,6 +66,6 @@ export function AbweisungenTable({ eintraege }: { eintraege: readonly Abweisung[
           ))}
         </tbody>
       </table>
-    </section>
+    </Rollbereich>
   );
 }

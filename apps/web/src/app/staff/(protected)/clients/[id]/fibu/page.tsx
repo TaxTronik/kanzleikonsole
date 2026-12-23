@@ -21,6 +21,7 @@ import {
   zustand,
 } from '@taxtronik/fibu-contract/anzeige';
 import { TonBadge } from '@/components/fibu/zustand';
+import { Rollbereich } from '@/components/fibu/rollbereich';
 import { fibuLesen, fibuMandantSeite } from '@/server/fibu/seite';
 import {
   FibuDraftNotice,
@@ -197,7 +198,7 @@ export default async function FibuOverviewPage({ params }: { params: Promise<{ i
               {overview.deadlines.length === 0 ? (
                 <p className="text-sm text-muted">Keine Fristen im Zeitraum.</p>
               ) : (
-                <div className="overflow-x-auto">
+                <Rollbereich label="Nächste Fristen">
                   <table className="w-full text-sm">
                     <thead>
                       <tr className="border-b border-default">
@@ -219,7 +220,7 @@ export default async function FibuOverviewPage({ params }: { params: Promise<{ i
                       ))}
                     </tbody>
                   </table>
-                </div>
+                </Rollbereich>
               )}
               <p className="mt-3 text-xs text-muted">
                 Nur Kalenderdaten; die eigene organisatorische Fristenkontrolle bleibt maßgeblich.

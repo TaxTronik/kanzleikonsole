@@ -45,6 +45,7 @@ vi.mock('@/server/auth/portal', () => ({
   }),
 }));
 vi.mock('next/navigation', () => ({
+  usePathname: () => '/portal/taxone',
   notFound: () => {
     throw Object.assign(new Error('NOT_FOUND'), { digest: 'NEXT_HTTP_ERROR_FALLBACK;404' });
   },

@@ -37,6 +37,7 @@ import {
 } from '@taxtronik/fibu-contract/anzeige';
 import type { z } from 'zod';
 import { TonBadge } from '@/components/fibu/ton';
+import { Rollbereich } from '@/components/fibu/rollbereich';
 import { auftragFehlerText } from '@/server/fibu/zustand';
 import {
   fibuLesen,
@@ -119,7 +120,7 @@ function FiscalYears({
   const betriebe = new Map(stamm.units.map((unit) => [unit.id, unit]));
   const status = new Map(abschluss.fiscalYearStatus.map((row) => [row.fiscalYearId, row]));
   return (
-    <section className="card overflow-x-auto" aria-labelledby="fibu-fy-title">
+    <Rollbereich labelledBy="fibu-fy-title" className="card">
       <h2 id="fibu-fy-title" className="px-4 pt-4 text-base font-semibold text-primary">
         Wirtschaftsjahre
       </h2>
@@ -160,7 +161,7 @@ function FiscalYears({
           ))}
         </tbody>
       </table>
-    </section>
+    </Rollbereich>
   );
 }
 
@@ -338,9 +339,9 @@ function YearEnd({
           <p className="text-xs text-muted">Exporte fordert an, wer festschreiben darf.</p>
         )}
         <Kuerzungshinweis umfang={exporte} einheit="Exporten" />
-        <div className="overflow-x-auto">
+        <Rollbereich label="Angeforderte Exporte">
           <ExportsTable exports={exporte.exports} unitName={unitName} ablage={ablage} />
-        </div>
+        </Rollbereich>
         <ListenSeiten umfang={exporte} basis={fibuHref(clientId, 'jahresabschluss')} />
         <p className="text-xs text-muted">
           Transparente Arbeitsformate, keine zertifizierten Formate. Fertige Archive liegen nach der

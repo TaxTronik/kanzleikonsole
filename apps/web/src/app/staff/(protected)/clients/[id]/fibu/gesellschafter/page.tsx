@@ -12,6 +12,7 @@
 import { ENDPUNKTE } from '@taxtronik/fibu-contract';
 import { kalendertag, LEER } from '@taxtronik/fibu-contract/anzeige';
 import type { ReactNode } from 'react';
+import { Rollbereich } from '@/components/fibu/rollbereich';
 import { fibuLesen, fibuMandantSeite } from '@/server/fibu/seite';
 import type { FibuSeitenZustand } from '@/server/fibu/zustand';
 import {
@@ -39,7 +40,7 @@ function Personenliste({
 }) {
   return (
     // `relative`: Sonst verbreitert die unsichtbare Überschrift der Aktionen die Seite.
-    <div className="card relative overflow-x-auto">
+    <Rollbereich label="Gesellschafter und Inhaber" className="card relative">
       <table className="w-full min-w-[40rem] text-sm">
         <thead>
           <tr className="border-b border-default bg-gray-50">
@@ -80,7 +81,7 @@ function Personenliste({
           ))}
         </tbody>
       </table>
-    </div>
+    </Rollbereich>
   );
 }
 

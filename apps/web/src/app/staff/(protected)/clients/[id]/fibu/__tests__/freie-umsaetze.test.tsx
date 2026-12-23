@@ -395,6 +395,13 @@ describe('A3: Werkbank', () => {
     },
   );
 
+  it('führt Transaktionen ohne Geldkonto zum Bankkonto', () => {
+    werkbank(stapel({ status: 'DRAFT' }, { freeTransactions: { ...dezember, ...FREI } }));
+    expect(screen.getByRole('link', { name: 'Bankkonto zuordnen' }).getAttribute('href')).toBe(
+      `/staff/clients/${MANDANT}/taxone#bankkonten`,
+    );
+  });
+
   it('nicht ohne Buchungsrecht und nicht im gesperrten Wirtschaftsjahr', () => {
     werkbank(stapel({ status: 'POSTED' }, { freeTransactions: dezember }), false);
     expect(screen.queryByRole('button', { name: 'Nachtragsstapel anlegen' })).toBeNull();

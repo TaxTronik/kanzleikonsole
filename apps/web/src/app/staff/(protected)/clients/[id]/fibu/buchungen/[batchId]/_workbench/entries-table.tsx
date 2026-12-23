@@ -23,6 +23,7 @@ import {
   text,
   type BuchungSicht,
 } from '@taxtronik/fibu-contract/anzeige';
+import { Rollbereich } from '@/components/fibu/rollbereich';
 import type { Buchungskatalog } from './typen';
 
 /** DATEV-Steuerschlüssel (Ziffern) als „BU“, sonst die Bezeichnung der Steuerregel. */
@@ -111,7 +112,7 @@ export function EntriesTable({
 }) {
   if (entries.length === 0) return null;
   return (
-    <section className="card relative overflow-x-auto" aria-labelledby="fibu-journal-title">
+    <Rollbereich labelledBy="fibu-journal-title" className="card relative">
       <h3 id="fibu-journal-title" className="px-4 pt-4 text-base font-semibold text-primary">
         Journal des Stapels
       </h3>
@@ -177,6 +178,6 @@ export function EntriesTable({
           )}
         </tbody>
       </table>
-    </section>
+    </Rollbereich>
   );
 }

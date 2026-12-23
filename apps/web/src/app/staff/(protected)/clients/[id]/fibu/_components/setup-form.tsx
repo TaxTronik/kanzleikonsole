@@ -16,6 +16,7 @@
 import { useId, useState, type FormEvent } from 'react';
 import { MONATE } from '@taxtronik/fibu-contract/anzeige';
 import { einrichtenAction } from '../_aktionen/einrichtung';
+import { DATEV_NUMMERN_HINWEIS } from './bezeichnungen';
 import { ActionFeedback } from './feedback';
 import { fibuHref } from './pfade';
 import { mitSondervorauszahlung } from './umsatzsteuerjahr';
@@ -244,6 +245,7 @@ export function SetupForm({
             defaultValue={4}
           />
         </label>
+        <p className="text-xs text-muted sm:col-span-3">{DATEV_NUMMERN_HINWEIS}</p>
       </fieldset>
       <ActionFeedback feedback={feedback} />
       <div className="form-actions">

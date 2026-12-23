@@ -13,6 +13,7 @@
 import Link from 'next/link';
 import { ENDPUNKTE } from '@taxtronik/fibu-contract';
 import type { ReactNode } from 'react';
+import { Rollbereich } from '@/components/fibu/rollbereich';
 import { firstListParam } from '@/lib/list-page';
 import { listenAusschnitt, listenSeite } from '@/server/fibu/blaettern';
 import { fibuLesen, fibuMandantSeite } from '@/server/fibu/seite';
@@ -152,14 +153,14 @@ export default async function FibuAssetsPage({
       <Pruefhinweis clientId={id} anzahl={assets.filter(istPruefpflichtig).length} />
       {assets.length > 0 ? <AnlagenFilterForm filter={filter} /> : null}
       <Kuerzungshinweis umfang={umfang} einheit="Anlagegütern" />
-      <div className="card overflow-x-auto">
+      <Rollbereich label="Anlagen" className="card">
         {eintraege.length === 0 ? (
           <KeineAnlagen clientId={id} gefiltert={gefiltert} buchen={rechte.book} />
         ) : (
           <AnlagenTabelle clientId={id} anlagen={eintraege} />
         )}
         <ListenSeiten umfang={umfang} basis={fibuHref(id, 'anlagen')} abfrage={{ ...filter }} />
-      </div>
+      </Rollbereich>
     </>,
     rechte.book ? (
       <Link className="btn-primary" href={fibuHref(id, 'anlagen/neu')}>

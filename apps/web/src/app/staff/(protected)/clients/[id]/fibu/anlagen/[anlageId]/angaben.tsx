@@ -15,6 +15,7 @@ import {
   text,
   zeitpunktBerlin,
 } from '@taxtronik/fibu-contract/anzeige';
+import { Rollbereich } from '@/components/fibu/rollbereich';
 import { fibuHref } from '../../_components/pfade';
 import { dokumentHref, type KonsoleDokument } from '../../belege/dokumente';
 import { monatText, type Planjahr } from '../afa-plan';
@@ -174,7 +175,7 @@ export function AfaPlan({ plan }: { plan: readonly Planjahr[] }) {
     );
   }
   return (
-    <section className="card overflow-x-auto" aria-labelledby="fibu-afa-plan">
+    <Rollbereich labelledBy="fibu-afa-plan" className="card">
       <h2 id="fibu-afa-plan" className="px-4 pt-4 text-base font-semibold text-primary sm:px-6">
         AfA-Plan
       </h2>
@@ -234,6 +235,6 @@ export function AfaPlan({ plan }: { plan: readonly Planjahr[] }) {
           ))}
         </tbody>
       </table>
-    </section>
+    </Rollbereich>
   );
 }

@@ -312,6 +312,7 @@ export function Workbench({
       />
       <ActionFeedback feedback={feedback} />
       <FreeInPeriod
+        clientId={clientId}
         detail={detail}
         canBook={rechte.book}
         busy={busy}

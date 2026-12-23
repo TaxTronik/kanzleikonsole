@@ -100,7 +100,7 @@ export default async function FibuPrueferBelegePage({
       titel="Belege"
     >
       {formular}
-      <Seitenzahl liste={gelesen.daten} einheit="Belege" />
+      <Seitenzahl liste={gelesen.daten} einheit={['Beleg', 'Belege']} />
       {documents.length === 0 ? (
         <p className="card p-6 text-sm text-muted">Keine Belege im Umfang.</p>
       ) : (
@@ -126,7 +126,7 @@ export default async function FibuPrueferBelegePage({
                 {name ? (
                   <p>
                     <a
-                      className="underline-offset-2 hover:underline"
+                      className="underline underline-offset-2"
                       href={prueferDateiHref(freigabe.id, 'belege', dokumentId)}
                     >
                       Herunterladen

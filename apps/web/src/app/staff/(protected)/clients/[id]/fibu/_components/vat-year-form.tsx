@@ -207,7 +207,7 @@ export function VatYearForm({
           max={2100}
           required
           readOnly={festesJahr}
-          className="input mt-1 w-28"
+          className="input mt-1 block w-28"
           value={jahr}
           onChange={(event) => {
             setJahr(event.target.value);
