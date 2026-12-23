@@ -8,7 +8,8 @@
 // Hinweis. Die Zahl „Zur Freigabe“ (Vertragsregel FIBU-POST-FOUREYES-001 von
 // fibu) berechnet fibu. FP-A9-10: Belege, die fibu nicht übernommen hat, stehen
 // mit Mandant, Beleg und Grund darüber, auch wenn fibu nicht antwortet; „Erneut
-// übergeben“ und „Erledigt“ nennen Mandant und Bindung.
+// übergeben“ und „Erledigt“ nennen Mandant und Bindung. FP-A7-17: Darunter stehen
+// Kontoauszüge, die fibu abgewiesen oder mit Hinweis übernommen hat.
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -17,6 +18,8 @@ const h = vi.hoisted(() => ({
   lesen: vi.fn(),
   findMany: vi.fn(),
   nichtUebergeben: vi.fn(),
+  hinweise: vi.fn(),
+  hinweisErledigen: vi.fn(),
   erneut: vi.fn(),
   erledigen: vi.fn(),
 }));
@@ -27,10 +30,14 @@ vi.mock('@/server/fibu/seite', () => ({
   fibuTenantLesen: (_seite: unknown, fn: (tx: unknown) => unknown) =>
     fn({ client: { findMany: h.findMany } }),
 }));
-vi.mock('@/server/fibu/uebergabe', () => ({ nichtUebergebeneBelegeTx: h.nichtUebergeben }));
+vi.mock('@/server/fibu/uebergabe', () => ({
+  nichtUebergebeneBelegeTx: h.nichtUebergeben,
+  auszugshinweiseTx: h.hinweise,
+}));
 vi.mock('../actions', () => ({
   belegErneutUebergebenAction: h.erneut,
   belegErledigenAction: h.erledigen,
+  auszugshinweisErledigenAction: h.hinweisErledigen,
 }));
 vi.mock('@/components/fibu/zustand', () => ({
   FibuZustandHinweis: ({ zustand }: { zustand: { art: string } }) => (
@@ -78,6 +85,7 @@ beforeEach(() => {
     { id: M2, name: 'Beispiel GmbH' },
   ]);
   h.nichtUebergeben.mockResolvedValue({ belege: [], gesamt: 0 });
+  h.hinweise.mockResolvedValue({ hinweise: [], gesamt: 0 });
 });
 
 afterEach(() => cleanup());
@@ -185,6 +193,35 @@ describe('Arbeitsliste /staff/fibu', () => {
     h.seite.mockResolvedValue({ ...SEITE, akteur: { rechte: [] } });
     render(await FibuWorklistPage());
     expect(h.nichtUebergeben).not.toHaveBeenCalled();
+  });
+
+  it('FP-A7-17: abgewiesene Kontoauszüge und Hinweise stehen eigens und lassen sich erledigen', async () => {
+    const hinweis = (id: string, abgewiesen: boolean, text: string) => ({
+      id,
+      mandant: { id: M1, name: 'Muster A GmbH' },
+      dokument: { id: `d-${id}`, titel: `auszug-${id}.csv` },
+      eingereichtAm: new Date('2026-12-31T23:30:00.000Z'),
+      abgewiesen,
+      text,
+    });
+    h.hinweise.mockResolvedValue({
+      gesamt: 70,
+      hinweise: [hinweis('h1', true, 'Mehrere Konten.'), hinweis('h2', false, 'Bitte prüfen.')],
+    });
+    h.hinweisErledigen.mockResolvedValue({ ok: true });
+    h.lesen.mockResolvedValue({ ok: false, zustand: { art: 'NICHT_ERREICHBAR', requestId: null } });
+    render(await FibuWorklistPage());
+    const abschnitt = screen.getByRole('region', { name: /Hinweise zu Kontoauszügen/ });
+    const [, erste, zweite] = within(abschnitt).getAllByRole('row');
+    expect(erste!.textContent).toContain('01.01.2027');
+    expect(erste!.textContent).toContain('Nicht übernommenMehrere Konten.');
+    expect(zweite!.textContent).not.toContain('Nicht übernommen');
+    expect(zweite!.textContent).toContain('Bitte prüfen.');
+    expect(abschnitt.textContent).toContain('Angezeigt sind die ältesten 2.');
+    fireEvent.click(within(abschnitt).getByRole('button', { name: 'Erledigt: auszug-h1.csv' }));
+    await waitFor(() => expect(h.hinweisErledigen).toHaveBeenCalled());
+    const [mandantId, , daten] = h.hinweisErledigen.mock.calls[0] as [string, unknown, FormData];
+    expect([mandantId, daten.get('bindungId')]).toEqual([M1, 'h1']);
   });
 
   it('FP-A7-16: Fehlt das Bankkonto, führt der Grund zu dessen Einrichtung, neben „Erneut übergeben“', async () => {

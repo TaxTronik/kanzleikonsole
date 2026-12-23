@@ -17,6 +17,9 @@
 // Wiederholung (Worker, jobs/fibu-belege-nachreichen.ts), und die Web-App
 // verlangt einen Text dazu.
 //
+// 3. Kontoauszüge, die fibu angenommen, aber nicht oder nur mit Hinweis
+// übernommen hat (FP-A7-17).
+//
 // Ohne Laufzeitabhängigkeiten, damit Web und Worker dieselbe Liste verwenden
 // (Import über @taxtronik/db/fibu-bindung).
 
@@ -116,3 +119,18 @@ export function nichtUebergebeneBelege(jetzt: Date) {
     ],
   } satisfies Prisma.FibuDocumentReferenceWhereInput;
 }
+
+/**
+ * Angenommene Kontoauszüge, zu denen fibu etwas zu sagen hatte und die niemand
+ * erledigt hat: nicht übernommen (uebergabe_abgewiesen, es liegt an der Datei)
+ * oder mit Hinweis übernommen (etwa ein Konto ohne lesbare IBAN). Tenant und
+ * Mandanten ergänzt der Aufrufer.
+ */
+export const FIBU_BELEG_AUSZUGSHINWEIS = {
+  fibuSubject: 'BELEG',
+  releasedAt: null,
+  erledigtAm: null,
+  uebergabeZweck: 'KONTOAUSZUG',
+  OR: [{ uebergabeAbgewiesen: { not: null } }, { uebergabeHinweis: { not: null } }],
+  document: { deletedAt: null },
+} satisfies Prisma.FibuDocumentReferenceWhereInput;

@@ -9,6 +9,8 @@
 // (fibuBelegBindenTx) als Mandantenkontakt.
 // FP-A7-16: Liegt es am Bankkonto, nennt die Kanzleiliste den eigenen Grund; die
 // Mandantin sieht dieselben Belege, aber nur ihre eigenen Dateien (belegstand.ts).
+// FP-A7-17: Kontoauszüge, die fibu angenommen, aber abgewiesen oder mit Hinweis
+// übernommen hat, sehen beide, bis die Kanzlei sie als erledigt vermerkt.
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { PrismaClient } from '@taxtronik/db/prisma-client';
@@ -27,11 +29,19 @@ import {
   NICHT_UEBERGEBEN_ANZEIGE,
   UEBERGABE_TEXTE,
   ablehnungErledigenTx,
+  auszugshinweisErledigenTx,
+  auszugshinweiseTx,
   nichtUebergebeneBelegeTx,
   uebergabeAnfordernTx,
   uebergabeText,
 } from '../uebergabe';
-import { BELEGMELDUNGEN_ANZEIGE, BELEGMELDUNG_TEXTE, belegmeldungenTx } from '../taxone/belegstand';
+import { AUSZUG_ABWEISUNG_TEXTE } from '../taxone/auszugsergebnis';
+import {
+  BELEGERGEBNIS_TAGE,
+  BELEGMELDUNGEN_ANZEIGE,
+  BELEGMELDUNG_TEXTE,
+  belegmeldungenTx,
+} from '../taxone/belegstand';
 
 // Quality hat Platzhalter-URLs, aber keine Datenbank: im db-CI-Job DB_TESTS=1.
 const enabled = process.env.DB_TESTS === '1';
@@ -427,6 +437,82 @@ type Stand = Prisma.FibuDocumentReferenceUncheckedUpdateInput;
     }
     const viele = await sicht();
     expect([viele.gesamt, viele.meldungen.length]).toEqual([13, BELEGMELDUNGEN_ANZEIGE]);
+  });
+
+  it('FP-A7-17: Abweisung und Hinweis zu Kontoauszügen sehen Kanzlei und Mandantin, bis die Kanzlei erledigt', async () => {
+    const m = await mandant('Muster I GmbH');
+    const kontakt = await kontaktVon(m);
+    const portal = { clientId: m, kontakt };
+    const angenommen = (ergebnis: Stand): Stand => ({
+      fibuAngenommenAm: new Date(),
+      uebergabeVersuchtAm: new Date(),
+      ...ergebnis,
+    });
+    const HINWEIS = 'Der Kontoauszug nennt sein Konto nicht mit einer lesbaren IBAN.';
+    const DOPPELT = 'Diese Datei liegt schon im Eingang.';
+    const dokumentId = await bindung('zwei-konten.csv', {
+      ...portal,
+      stand: angenommen({
+        uebergabeZweck: 'KONTOAUSZUG',
+        uebergabeAbgewiesen: 'MEHRERE_KONTEN',
+        uebergabeHinweis: 'Text des Dienstes',
+      }),
+    });
+    await bindung('ohne-iban.csv', {
+      ...portal,
+      stand: angenommen({
+        uebergabeZweck: 'KONTOAUSZUG',
+        uebergabeHinweis: `${HINWEIS}\n`,
+      }),
+    });
+    await bindung('bon.pdf', {
+      ...portal,
+      stand: angenommen({ uebergabeZweck: 'TAXONE_EINGANG', uebergabeHinweis: DOPPELT }),
+    });
+    await bindung('gelesen.csv', {
+      ...portal,
+      stand: angenommen({ uebergabeZweck: 'KONTOAUSZUG' }),
+    });
+
+    const kanzlei = () => imTenant((tx) => auszugshinweiseTx(tx, { tenantId, mandantIds: [m] }));
+    const sicht = (jetzt?: Date) =>
+      alsKontakt(kontakt, (tx) => belegmeldungenTx(tx, { tenantId, mandantId: m }, jetzt));
+    expect(await kanzlei()).toMatchObject({
+      gesamt: 2,
+      hinweise: [
+        {
+          dokument: { id: dokumentId, titel: 'zwei-konten.csv' },
+          mandant: { id: m, name: 'Muster I GmbH' },
+          abgewiesen: true,
+          text: AUSZUG_ABWEISUNG_TEXTE.MEHRERE_KONTEN,
+        },
+        { abgewiesen: false, text: HINWEIS },
+      ],
+    });
+    expect((await lies([m])).gesamt).toBe(0);
+    expect((await sicht()).meldungen.map((z) => [z.titel, z.text])).toEqual([
+      ['bon.pdf', DOPPELT],
+      ['ohne-iban.csv', HINWEIS],
+      ['zwei-konten.csv', `Nicht übernommen: ${AUSZUG_ABWEISUNG_TEXTE.MEHRERE_KONTEN}`],
+    ]);
+    const spaeter = new Date(Date.now() + (BELEGERGEBNIS_TAGE + 1) * 24 * 60 * 60_000);
+    expect((await sicht(spaeter)).gesamt).toBe(0);
+
+    const wer = { tenantId, actorId: staffId, actorType: 'STAFF' } as const;
+    const bindungId = (await kanzlei()).hinweise[0]!.id;
+    const bezug = { tenantId, mandantId: m, bindungId, personId: staffId };
+    await anwendungAbgewiesen(
+      imTenant((tx) => auszugshinweisErledigenTx(tx, wer, { ...bezug, mandantId: mandantB })),
+      { klasse: ActionError, meldung: 'anderen Stand' },
+    );
+    await imTenant((tx) => auszugshinweisErledigenTx(tx, wer, bezug));
+    expect((await kanzlei()).gesamt).toBe(1);
+    expect((await sicht()).meldungen.map((z) => z.titel)).toEqual(['bon.pdf', 'ohne-iban.csv']);
+    expect(
+      await owner.auditLog.count({
+        where: { tenantId, action: 'fibu.auszug.erledigen', resourceId: bindungId },
+      }),
+    ).toBe(1);
   });
 
   it('nur Mandanten der Liste und nur der eigene Tenant', async () => {

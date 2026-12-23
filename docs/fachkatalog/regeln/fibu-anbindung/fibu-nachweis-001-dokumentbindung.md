@@ -71,6 +71,11 @@ implementation:
     Arbeitsliste das als eigenen Grund mit dem Weg zu den Bankkonten; nach der
     Einrichtung nimmt fibu dieselbe Version auf Anforderung an. Die Mandantin
     sieht im Portal, welche ihrer Dateien noch nicht übernommen sind.
+    Stand 23. Dezember 2026 (FP-A7-17, ungeprüfter Entwurf) – Weist fibu einen
+    angenommenen Kontoauszug ab, weil es an der Datei liegt, oder gibt es einen
+    Hinweis, hält die Bindung das fest; Mandantin und Kanzlei sehen es, bis die
+    Kanzlei es als erledigt vermerkt. Ein angenommener Beleg geht noch einmal an
+    fibu, wenn eine erneute Übergabe aussteht.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidung 4 (Dateien)
@@ -88,6 +93,7 @@ code_refs:
   - packages/db/prisma/migrations/20261218100000_document_origin/migration.sql
   - packages/db/prisma/migrations/20261222200000_fibu_beleg_uebergabe/migration.sql
   - packages/db/prisma/migrations/20261222201000_fibu_beleg_ablehnung/migration.sql
+  - packages/db/prisma/migrations/20261222202000_fibu_beleg_ergebnis/migration.sql
   - packages/db/prisma/sql/functions/app.guard_document_origin().sql
   - packages/db/prisma/sql/triggers/document.document_origin_immutable.sql
   - apps/web/src/app/api/staff/documents/commit/route.ts
@@ -123,6 +129,7 @@ code_refs:
   - apps/web/src/server/fibu/sperre.ts
   - apps/web/src/server/fibu/uebergabe.ts
   - 'apps/web/src/app/staff/(protected)/fibu/_components/nicht-uebergebene-belege.tsx'
+  - 'apps/web/src/app/staff/(protected)/fibu/_components/auszugshinweise.tsx'
   - 'apps/web/src/app/staff/(protected)/fibu/actions.ts'
   - 'apps/web/src/app/staff/(protected)/fibu/page.tsx'
   - apps/worker/src/jobs/fibu-belege.ts
@@ -135,6 +142,7 @@ code_refs:
   - 'apps/web/src/app/api/staff/documents/[id]/new-version/commit/route.ts'
   - apps/web/src/server/fibu/taxone/eingang.ts
   - apps/web/src/server/fibu/taxone/belegstand.ts
+  - apps/web/src/server/fibu/taxone/auszugsergebnis.ts
   - 'apps/web/src/app/portal/(protected)/taxone/_components/eingangshinweise.tsx'
   - apps/web/src/server/fibu/taxone/dateien.ts
   - apps/web/src/app/staff/pruefer/_lib/datei.ts
@@ -229,6 +237,8 @@ zurückgestellt (siehe Bekannte Abweichungen).
 | Beleg soll an fibu (F6)                                                | Prüfen (Version, Scan, SHA-256, Größe, Mandant), binden, dann als Systemakteur übergeben   | Die Sperre gilt, bevor fibu auf das Dokument verweist        |
 | fibu lehnt den Beleg endgültig ab (400, 403, 404, 409)                 | Bindung freigeben (`NICHT_ANGENOMMEN`), Prüfeintrag; täglich noch bis zu sechs Versuche    | Kein Verweis, also keine Sperre; die Ursache kann entfallen  |
 | Kontoauszug ohne eingerichtetes oder mit abweichendem Bankkonto (409)  | Freigeben wie eine Ablehnung, eigener Grund; nach der Einrichtung erneut übergeben         | fibu hat nichts gespeichert und nimmt dieselbe Version an    |
+| fibu nimmt an, übernimmt den Kontoauszug aber nicht (`abgewiesen`)     | Ergebnis an der Bindung, sichtbar für Kanzlei und Mandantin; nötig ist eine neue Datei     | Es liegt an der Datei; erneutes Senden ändert nichts         |
+| fibu gibt zu einer angenommenen Datei einen Hinweis                    | An der Bindung festhalten; bei Kontoauszügen auch der Kanzlei zeigen (FP-A7-17)            | Zum Beispiel ein Konto ohne lesbare IBAN                     |
 | Übergabe scheitert an der Konsole (Mandant ruht, Titel, Datei)         | Trotzdem binden, Grund vermerken, fibu nicht fragen (FP-A9-10)                             | Sonst sähe niemand den Beleg                                 |
 | Ein abgelehnter Beleg soll nicht mehr übergeben werden                 | Eine Person der Kanzlei vermerkt ihn als erledigt (Prüfeintrag)                            | Bis dahin bleibt er sichtbar                                 |
 | Ausfall bei der Übergabe                                               | Wiederholen, nach der Queue durch `fibu-belege-nachreichen`; die Bindung bleibt offen      | Lieber gesperrt als ungesperrt referenziert                  |
@@ -363,6 +373,19 @@ Einrichtung an.
   dieselbe Auswahl wie die Arbeitsliste). Feste Texte sagen, dass die Kanzlei das Bankkonto
   einrichten muss, den Grund prüft oder die Auswertung von selbst folgt. Dateien der Kanzlei und
   Dokumente ohne Freigabe im Portal erscheinen nicht.
+- **Abweisung und Hinweis (FP-A7-17).** Mit 200 kann fibu einen Kontoauszug abweisen, weil es an der
+  Datei liegt (zu groß, zu viele Buchungen, unlesbar, unbekannter Aufbau, mehrere Konten), oder einen
+  Hinweis geben, etwa zu einem Konto ohne lesbare IBAN. Der Worker hält Zweck, Code und Hinweis an der
+  Bindung fest (Migration `20261222202000_fibu_beleg_ergebnis`), nie im Log. Abweisungen erscheinen mit
+  festen Texten je Code, Hinweise als bereinigter Text. `/staff/fibu` nennt beides zu Kontoauszügen
+  unter „Hinweise zu Kontoauszügen“, bis eine Person sie als erledigt vermerkt (Prüfeintrag
+  `fibu.auszug.erledigen`). Die Mandantin sieht Abweisung und Hinweis zu ihren eigenen Dateien 14 Tage
+  nach der Annahme oder bis zu diesem Vermerk. Meldet fibu später ein anderes Ergebnis, gilt der
+  Vermerk nicht mehr.
+- **Erneute Übergabe nach der Annahme.** Hat fibu einen Beleg angenommen, sendet ein weiterer Auftrag
+  ihn nicht noch einmal, außer eine Person hat die Übergabe angefordert oder fibu hat ihn bei der
+  letzten erneuten Übergabe abgelehnt (etwa nach einer Wiederherstellung, in der das Bankkonto fehlt).
+  Die Bindung bleibt dabei bestehen.
 
 ### Übernahme von Altbeständen entfällt (Nachtrag 18. Dezember 2026)
 
@@ -485,7 +508,9 @@ Auswege und die Bindung beim Upload als Mandantenkontakt; `actions.test.ts` Zugr
 Seit dem 23. Dezember 2026 (FP-A7-16): `fibu-belege-db.test.ts` prüft beide Gründe zum Bankkonto bis
 zur Annahme derselben Version, `uebergabe-db.test.ts` ihre Texte für die Kanzlei und, als
 Mandantenkontakt, die Auswahl für die Mandantin, `arbeitsliste.test.tsx` den Weg zu den Bankkonten
-und `seiten.test.tsx` die Hinweise auf beiden Portalseiten.
+und `seiten.test.tsx` die Hinweise auf beiden Portalseiten. Zu FP-A7-17 prüfen dieselben Tests
+Abweisung und Hinweis von der Antwort des Dienstes bis zu beiden Anzeigen und dem Vermerk
+„erledigt“, `fibu-document-reference.test.ts` die Regeln der Datenbank dazu.
 
 Seit F6: `fibu-belege-db.test.ts` prüft den Job gegen PostgreSQL und einen nachgebildeten Dienst
 (Übergabe als Systemakteur mit vorheriger Bindung, Idempotenz und gleichzeitige Aufträge, Ausfall

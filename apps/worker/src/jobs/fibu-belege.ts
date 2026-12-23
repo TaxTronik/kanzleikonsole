@@ -20,7 +20,8 @@
 //      Tenants), Mandant zugelassen und nicht anonymisiert, Titel des
 //      Dokuments und MIME-Typ der Version (documentVersionMime) als Dateiname
 //      und MIME des Vertrags. Eine offene, von fibu schon angenommene Bindung
-//      beendet ohne Anfrage.
+//      beendet ohne Anfrage, außer eine erneute Übergabe steht aus
+//      (offeneBindung).
 //   4. Bytes aus dem Speicher der Konsole, geprüft gegen Größe und SHA-256 der
 //      Version (fetchVerifiedObjectBytes).
 //   5. Bindung in fibu_document_reference (BELEG, Zweck; Prüfeintrag
@@ -33,6 +34,9 @@
 //      Ablehnung derselben Version löst die neue Bindung ab.
 //   6. `POST /v1/system/belege` als Systemakteur (Bytes und Query):
 //        2xx → Bindung „von fibu angenommen“, Ergebnis nur als Zähler im Log.
+//        Zweck laut fibu, Abweisung und Hinweis (Kontoauszug nicht oder nicht
+//        ganz übernommen) stehen für Kanzlei und Mandantin an der Bindung
+//        (FP-A7-17, FIBU_BELEG_AUSZUGSHINWEIS).
 //        409 (IDEMPOTENZ_ABWEICHUNG: andere Bytes für dieselbe Version,
 //        BANKKONTO_FEHLT, BANKKONTO_ABWEICHEND, TAXONE_ABGELEHNT), 400, 403,
 //        404 → endgültig: Bindung freigegeben (NICHT_ANGENOMMEN, Prüfeintrag
@@ -182,7 +186,8 @@ type Vorab =
   /** `bindbar`: Dokument, Version und Mandant lassen die Bindung zu (halteFest). */
   | { art: 'abgelehnt'; grund: BelegGrund; bindbar: boolean }
   | { art: 'angenommen' }
-  | ({ art: 'bereit' } & Pruefstand);
+  /** `erneut`: fibu hatte den Beleg schon angenommen; eine Ablehnung gibt ihn nicht frei. */
+  | ({ art: 'bereit'; erneut: boolean } & Pruefstand);
 
 async function ladeVersion(tx: Db, job: FibuBelegJob) {
   const version = await tx.documentVersion.findFirst({
@@ -268,11 +273,16 @@ async function urheberGrund(tx: Db, job: FibuBelegJob): Promise<BelegGrund | nul
   return bekannt ? null : 'URHEBER_UNBEKANNT';
 }
 
-/** Schon offen gebunden und von fibu angenommen? Dann ist nichts mehr zu tun. */
+/**
+ * Offene Bindung dieser Version. Von fibu angenommen ist nichts mehr zu tun, außer
+ * eine erneute Übergabe steht aus: eine Person verlangt sie, oder fibu hat den Beleg
+ * bei der letzten abgelehnt, etwa weil nach einer Wiederherstellung das Bankkonto
+ * fehlt (FP-A7-16).
+ */
 async function offeneBindung(
   tx: Db,
   job: FibuBelegJob,
-): Promise<{ id: string; angenommen: boolean } | null> {
+): Promise<{ id: string; angenommen: boolean; stehtAus: boolean } | null> {
   const offen = await tx.fibuDocumentReference.findFirst({
     where: {
       tenantId: job.tenantId,
@@ -281,9 +291,21 @@ async function offeneBindung(
       fibuBelegZweck: job.zweck,
       releasedAt: null,
     },
-    select: { id: true, fibuAngenommenAm: true },
+    select: {
+      id: true,
+      fibuAngenommenAm: true,
+      uebergabeAngefordertAm: true,
+      uebergabeGrund: true,
+    },
   });
-  return offen ? { id: offen.id, angenommen: offen.fibuAngenommenAm !== null } : null;
+  if (!offen) return null;
+  return {
+    id: offen.id,
+    angenommen: offen.fibuAngenommenAm !== null,
+    stehtAus:
+      offen.uebergabeAngefordertAm !== null ||
+      (FIBU_BELEG_ABLEHNUNGEN as readonly (string | null)[]).includes(offen.uebergabeGrund),
+  };
 }
 
 /** Schritt 3: alle Prüfungen vor dem Lesen der Bytes, in einer Transaktion. */
@@ -298,7 +320,9 @@ async function pruefe(tx: Db, job: FibuBelegJob, erneut: boolean): Promise<Vorab
   const grund =
     (await urheberGrund(tx, job)) ?? (await mandantMangel(tx, job.tenantId, job.mandantId));
   if (grund) return { art: 'abgelehnt', grund, bindbar };
-  if (!erneut && (await offeneBindung(tx, job))?.angenommen) return { art: 'angenommen' };
+  const offen = await offeneBindung(tx, job);
+  const angenommen = offen?.angenommen ?? false;
+  if (angenommen && !erneut && !offen?.stehtAus) return { art: 'angenommen' };
   const query = BelegQuerySchema.safeParse({
     mandantId: job.mandantId,
     dokumentId: job.dokumentId,
@@ -313,6 +337,7 @@ async function pruefe(tx: Db, job: FibuBelegJob, erneut: boolean): Promise<Vorab
   if (!query.success) return { art: 'abgelehnt', grund: 'METADATEN_UNGUELTIG', bindbar };
   return {
     art: 'bereit',
+    erneut: erneut || angenommen,
     query: query.data,
     ref: { bucket: v.storageBucket, key: v.storageKey, versionId: v.storageVersionId },
     erwartet: { sizeBytes: v.sizeBytes, sha256: v.sha256 },
@@ -463,6 +488,16 @@ async function gibFrei(
   });
 }
 
+/** Was fibu zum Beleg sagt, für Kanzlei und Mandantin an der Bindung; nie ins Log. */
+function ergebnisVon(a: BelegAntwort): { abgewiesen: string | null; hinweis: string | null } {
+  // Einzeilig und ohne Steuerzeichen; ein leerer Hinweis ist keiner.
+  const text = 'hinweis' in a ? a.hinweis?.replace(/[\s\p{Cc}]+/gu, ' ').trim() : null;
+  return {
+    abgewiesen: a.zweck === 'KONTOAUSZUG' ? (a.abgewiesen ?? null) : null,
+    hinweis: text || null,
+  };
+}
+
 /** Zähler der Antwort, nie Inhalte (kein Hinweis, keine IDs). */
 function zaehler(a: BelegAntwort): Zaehler {
   switch (a.zweck) {
@@ -476,7 +511,13 @@ function zaehler(a: BelegAntwort): Zaehler {
         duplikat: a.duplikatVon !== null,
       };
     case 'KONTOAUSZUG':
-      return { zweckFibu: a.zweck, neu: a.neu, importiert: a.importiert, duplikate: a.duplikate };
+      return {
+        zweckFibu: a.zweck,
+        neu: a.neu,
+        importiert: a.importiert,
+        duplikate: a.duplikate,
+        ...(a.abgewiesen ? { abgewiesen: a.abgewiesen } : {}),
+      };
   }
 }
 
@@ -572,6 +613,8 @@ async function sende(
   const ergebnis = zaehler(antwort);
   // Bestätigt ist der Beleg erst, wenn fibu ihn nach der Annahme noch hat.
   const bestaetigt = u.erneut && !ergebnis.neu;
+  const { abgewiesen, hinweis } = ergebnisVon(antwort);
+  // „Erledigt“ gilt für das Ergebnis, das die Kanzlei gesehen hat; ein anderes öffnet neu.
   await deps.runAtomic(
     job.tenantId,
     (tx) =>
@@ -580,7 +623,13 @@ async function sende(
          SET fibu_angenommen_am = coalesce(fibu_angenommen_am, clock_timestamp()),
              fibu_geprueft_am = CASE WHEN ${bestaetigt} THEN clock_timestamp() END,
              uebergabe_grund = NULL, uebergabe_versuche = 0,
-             uebergabe_versucht_am = clock_timestamp(), uebergabe_angefordert_am = NULL
+             uebergabe_versucht_am = clock_timestamp(), uebergabe_angefordert_am = NULL,
+             uebergabe_zweck = ${antwort.zweck},
+             uebergabe_abgewiesen = ${abgewiesen}::text, uebergabe_hinweis = ${hinweis}::text,
+             erledigt_am = CASE WHEN uebergabe_abgewiesen IS NOT DISTINCT FROM ${abgewiesen}::text
+               AND uebergabe_hinweis IS NOT DISTINCT FROM ${hinweis}::text THEN erledigt_am END,
+             erledigt_von = CASE WHEN uebergabe_abgewiesen IS NOT DISTINCT FROM ${abgewiesen}::text
+               AND uebergabe_hinweis IS NOT DISTINCT FROM ${hinweis}::text THEN erledigt_von END
        WHERE id = ${u.referenzId}::uuid AND released_at IS NULL`,
   );
   deps.log.info({ ...felder, ...ergebnis }, 'fibu-belege: Beleg übergeben');
@@ -666,6 +715,6 @@ async function uebergib(
     query: vorab.query,
     bytes,
     letzterVersuch,
-    erneut,
+    erneut: vorab.erneut,
   });
 }

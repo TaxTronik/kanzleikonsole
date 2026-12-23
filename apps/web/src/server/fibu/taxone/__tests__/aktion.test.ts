@@ -21,7 +21,8 @@ import {
   FibuUngueltig,
 } from '@taxtronik/fibu-client';
 import { FIBU_KONFLIKT_TEXTE } from '../../zustand';
-import { bereinigteMeldung, jsonWert, taxoneAbgelehnt, taxoneEingabe } from '../aktion';
+import { jsonWert, taxoneAbgelehnt, taxoneEingabe } from '../aktion';
+import { bereinigteMeldung } from '../meldung';
 
 describe('taxoneAbgelehnt (Entscheidung F6)', () => {
   it('zeigt bei TAXONE_ABGELEHNT die Meldung des Kerns', () => {

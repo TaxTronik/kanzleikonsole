@@ -85,11 +85,21 @@ type Verhalten =
   | 'BANKKONTO_FEHLT'
   | 'BANKKONTO_ABWEICHEND'
   | 'REFERENZ'
-  | 'KONTOAUSZUG';
+  | 'KONTOAUSZUG'
+  | 'MEHRERE_KONTEN'
+  | 'OHNE_HINWEIS';
+
+interface GespeicherterBeleg {
+  sha256: string;
+  zweck: string;
+  dokumentId: string;
+  /** Antwort der ersten Einreichung; fibu wiederholt sie (`neu: false`). */
+  ergebnis: Record<string, unknown>;
+}
 
 /** Lokaler fibu-Dienst: nimmt Belege an, idempotent je Version wie belegEinreichen in fibu. */
 class FakeFibu {
-  belege = new Map<string, { sha256: string; zweck: string; dokumentId: string }>();
+  belege = new Map<string, GespeicherterBeleg>();
   verhalten: Verhalten[] = [];
   /** Zustand für jede Anfrage, solange gesetzt (nach `verhalten`). */
   dauerhaft: Verhalten | null = null;
@@ -168,7 +178,7 @@ class FakeFibu {
   }
 
   /** Sicherung von fibu; `spieleEin` stellt genau diesen Stand wieder her. */
-  sichere(): Map<string, { sha256: string; zweck: string; dokumentId: string }> {
+  sichere(): Map<string, GespeicherterBeleg> {
     return new Map(this.belege);
   }
 
@@ -193,28 +203,40 @@ class FakeFibu {
     if (sha(body) !== q['sha256']) {
       return this.json(res, 400, { ok: false, fehler: { code: 'UNGUELTIG', felder: {} } });
     }
-    const zweck = verhalten === 'KONTOAUSZUG' ? 'KONTOAUSZUG' : q['zweck']!;
     const vorher = this.belege.get(q['versionId']!);
-    if (
-      verhalten === '409I' ||
-      (vorher && (vorher.sha256 !== q['sha256'] || vorher.zweck !== zweck))
-    ) {
+    if (verhalten === '409I' || (vorher && vorher.sha256 !== q['sha256'])) {
       return this.konflikt(res, 'IDEMPOTENZ_ABWEICHUNG');
     }
-    this.belege.set(q['versionId']!, { sha256: q['sha256']!, zweck, dokumentId: q['dokumentId']! });
+    const gespeichert = vorher ?? this.werteAus(verhalten, q);
+    this.belege.set(q['versionId']!, gespeichert);
     const beleg = {
       dokumentId: q['dokumentId'],
       versionId: q['versionId'],
       sha256: verhalten === 'REFERENZ' ? 'f'.repeat(64) : q['sha256'],
     };
-    const neu = !vorher;
-    const daten =
-      zweck === 'FIBU_BELEG'
-        ? { zweck, beleg, neu, eRechnung: false, documentType: 'PDF_OR_ZUGFERD' }
-        : zweck === 'KONTOAUSZUG'
-          ? { zweck, beleg, neu, importiert: 3, duplikate: 1, hinweis: HINWEIS }
-          : { zweck, beleg, neu, eingangIds: [randomUUID()], duplikatVon: null, hinweis: HINWEIS };
+    const { zweck, ergebnis } = gespeichert;
+    const daten = { zweck, beleg, neu: !vorher, ...ergebnis };
     this.json(res, 200, { ok: true, daten });
+  }
+
+  /** Zweck und Ergebnis nach dem Inhalt; hier bestimmt ihn das Verhalten. */
+  private werteAus(verhalten: Verhalten, q: Record<string, string>): GespeicherterBeleg {
+    const auszug = { importiert: 3, duplikate: 1, hinweis: HINWEIS };
+    const ergebnisse: Partial<Record<Verhalten, Record<string, unknown>>> = {
+      KONTOAUSZUG: auszug,
+      MEHRERE_KONTEN: { ...auszug, importiert: 0, duplikate: 0, abgewiesen: 'MEHRERE_KONTEN' },
+      OHNE_HINWEIS: { ...auszug, hinweis: null },
+    };
+    const kontoauszug = ergebnisse[verhalten];
+    const zweck = kontoauszug ? 'KONTOAUSZUG' : q['zweck']!;
+    const ergebnis =
+      kontoauszug ??
+      (zweck === 'FIBU_BELEG'
+        ? { eRechnung: false, documentType: 'PDF_OR_ZUGFERD' }
+        : zweck === 'KONTOAUSZUG'
+          ? auszug
+          : { eingangIds: [randomUUID()], duplikatVon: null, hinweis: HINWEIS });
+    return { sha256: q['sha256']!, zweck, dokumentId: q['dokumentId']!, ergebnis };
   }
 }
 
@@ -937,6 +959,81 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
         expect(JSON.stringify(log.error.mock.calls)).not.toContain('Talwind');
       },
     );
+
+    it('FP-A7-17: Abweisung und Hinweis von fibu stehen an der Bindung, auch nach der Bestätigung', async () => {
+      const d = await hochgeladen();
+      const e = await hochgeladen();
+      const f = await hochgeladen();
+      fibu.verhalten = ['MEHRERE_KONTEN', 'OK', 'OHNE_HINWEIS'];
+      for (const x of [d, e, f]) await reicheBelegEin(deps(), auftragVon(x));
+      const abgewiesen = {
+        fibuBelegZweck: 'TAXONE_EINGANG',
+        uebergabeZweck: 'KONTOAUSZUG',
+        uebergabeAbgewiesen: 'MEHRERE_KONTEN',
+        uebergabeHinweis: HINWEIS,
+        uebergabeGrund: null,
+        releasedAt: null,
+      };
+      expect(await bindung(d)).toMatchObject(abgewiesen);
+      expect(await bindung(e)).toMatchObject({
+        uebergabeZweck: 'TAXONE_EINGANG',
+        uebergabeAbgewiesen: null,
+        uebergabeHinweis: HINWEIS,
+      });
+      expect(await bindung(f)).toMatchObject({
+        uebergabeZweck: 'KONTOAUSZUG',
+        uebergabeAbgewiesen: null,
+        uebergabeHinweis: null,
+      });
+      // Die Kanzlei hat den Hinweis erledigt; dieselbe Antwort öffnet ihn nicht wieder.
+      await prismaOwner.fibuDocumentReference.updateMany({
+        where: { documentVersionId: d.versionId },
+        data: { erledigtAm: new Date(), erledigtVon: staffId },
+      });
+      expect(await stundeSpaeter()).toMatchObject({ bestaetigt: 3, fehler: 0, rueckstand: 0 });
+      expect((await bindung(d)).erledigtAm).not.toBeNull();
+      expect(await bindung(d)).toMatchObject(abgewiesen);
+      // Nach einer Wiederherstellung wertet fibu neu aus: Ein anderes Ergebnis gilt als neu.
+      fibu.belege.clear();
+      fibu.dauerhaft = 'KONTOAUSZUG';
+      await nachreichen(3 * 60 * MINUTE);
+      expect(await bindung(d)).toMatchObject({
+        uebergabeAbgewiesen: null,
+        uebergabeHinweis: HINWEIS,
+        erledigtAm: null,
+        erledigtVon: null,
+      });
+      const alles = JSON.stringify([log.info, log.warn, log.error].map((l) => l.mock.calls));
+      expect(alles).not.toContain('Talwind');
+    });
+
+    it('FP-A7-16: Ein angenommener Beleg geht noch einmal hinaus, wenn die erneute Übergabe aussteht', async () => {
+      const d = await uebergeben();
+      const auftragErneut = () => reicheBelegEin(deps(), auftragVon(d));
+      expect(await auftragErneut()).toEqual({ ergebnis: 'BEREITS_ANGENOMMEN' });
+      // fibu ist auf eine ältere Sicherung zurückgesetzt, das Bankkonto fehlt dort noch.
+      fibu.belege.clear();
+      const ref = await bindung(d);
+      await prismaOwner.fibuDocumentReference.update({
+        where: { id: ref.id },
+        data: { uebergabeAngefordertAm: new Date() },
+      });
+      gesendet();
+      fibu.verhalten = ['BANKKONTO_FEHLT'];
+      await endgueltig(auftragErneut(), 'BANKKONTO_FEHLT');
+      expect(gesendet()).toEqual(versionen(d));
+      // Die Bindung bleibt: fibu hatte den Beleg. Der Grund hält die Übergabe offen.
+      expect(await bindung(d)).toMatchObject({
+        id: ref.id,
+        releasedAt: null,
+        uebergabeGrund: 'BANKKONTO_FEHLT',
+        uebergabeAngefordertAm: null,
+      });
+      expect(await auftragErneut()).toMatchObject({ ergebnis: 'UEBERGEBEN', neu: true });
+      expect(await bindung(d)).toMatchObject({ id: ref.id, uebergabeGrund: null });
+      expect(await auftragErneut()).toEqual({ ergebnis: 'BEREITS_ANGENOMMEN' });
+      expect(gesendet()).toEqual(versionen(d));
+    });
 
     it('Ablehnung wird nie endlos wiederholt: höchstens siebenmal, danach nur auf Anforderung', async () => {
       const abgelehnt = await hochgeladen();

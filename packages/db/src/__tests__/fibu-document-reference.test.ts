@@ -18,6 +18,10 @@
 //     Belege und nur stimmig (Migration 20261222200000). „Erledigt“ gibt es nur
 //     nach einer Ablehnung und mit Person, „angefordert“ nur für Belege
 //     (Migration 20261222201000).
+//   - FP-A7-17: Zweck, Abweisung und Hinweis laut fibu nur an einem angenommenen
+//     Beleg, die Abweisung nur als fester Code und nur zu einem Kontoauszug;
+//     damit lässt sich auch eine angenommene Bindung erledigen (Migration
+//     20261222202000).
 //   - Idempotenz: eine Bindung je Abholung und Tenant (auch nach Freigabe),
 //     eine offene je Version und Zweck eines Belegs.
 //   - FP-A9-15: Die gemeinsame Liste der ausgeschlossenen Klassifikationen
@@ -552,6 +556,51 @@ describeWithDatabase('fibu_document_reference: Unveränderlichkeit, Freigabe, L�
       sqlState: '23514',
       meldung: /violates check constraint "fibu_document_reference_angefordert_check"/,
     });
+  });
+
+  it('FP-A7-17: Ergebnis laut fibu nur nach der Annahme und nur stimmig; damit auch erledigt möglich', async () => {
+    const d = await dokument();
+    const id = await binden(d, { ...beleg(d), vonArt: 'MANDANT', vonId: randomUUID() });
+    const aendern = (data: PrismaTypen.FibuDocumentReferenceUncheckedUpdateInput, ziel = id) =>
+      imTenant((tx) => tx.fibuDocumentReference.update({ where: { id: ziel }, data }));
+    const ergebnis = {
+      sqlState: '23514',
+      meldung: /violates check constraint "fibu_document_reference_ergebnis_check"/,
+    };
+    const erledigt = {
+      sqlState: '23514',
+      meldung: /violates check constraint "fibu_document_reference_erledigt_check"/,
+    };
+    const vermerk = { erledigtAm: new Date(), erledigtVon: staffId };
+    const auszug = { uebergabeZweck: 'KONTOAUSZUG', uebergabeAbgewiesen: 'MEHRERE_KONTEN' };
+    await dbAbgewiesen(aendern(auszug), ergebnis, 'vor der Annahme');
+    await aendern({ fibuAngenommenAm: new Date(), uebergabeZweck: 'TAXONE_EINGANG' });
+    await dbAbgewiesen(aendern(vermerk), erledigt, 'angenommen, nichts zu erledigen');
+    await dbAbgewiesen(aendern({ uebergabeAbgewiesen: 'UNLESBAR' }), ergebnis, 'kein Kontoauszug');
+    await dbAbgewiesen(aendern({ ...auszug, uebergabeAbgewiesen: 'zu groß' }), ergebnis, 'Text');
+    await dbAbgewiesen(aendern({ uebergabeZweck: 'RECHNUNG' }), ergebnis, 'unbekannter Zweck');
+    await dbAbgewiesen(
+      aendern({ uebergabeZweck: null, uebergabeHinweis: 'x' }),
+      ergebnis,
+      'Hinweis ohne Zweck',
+    );
+    for (const text of ['', 'x'.repeat(501)]) {
+      await dbAbgewiesen(aendern({ uebergabeHinweis: text }), ergebnis, 'Länge des Hinweises');
+    }
+    await aendern({ ...auszug, uebergabeHinweis: 'ä'.repeat(500) });
+    await dbAbgewiesen(aendern({ ...vermerk, erledigtVon: null }), erledigt, 'ohne Person');
+    await aendern(vermerk);
+    await dbAbgewiesen(
+      aendern({ uebergabeAbgewiesen: null, uebergabeHinweis: null }),
+      erledigt,
+      'Vermerk ohne Anlass',
+    );
+    await aendern({ uebergabeAbgewiesen: null });
+
+    const e = await dokument();
+    const abgeholt = await binden(e);
+    await aendern({ fibuAngenommenAm: new Date() }, abgeholt);
+    await dbAbgewiesen(aendern({ uebergabeZweck: 'KONTOAUSZUG' }, abgeholt), ergebnis, 'Abholung');
   });
 
   it('nie gelöscht: App-Rolle ohne Recht, Owner per Trigger', async () => {

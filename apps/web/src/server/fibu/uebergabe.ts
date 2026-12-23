@@ -1,7 +1,7 @@
 import 'server-only';
 
 // =============================================================================
-// Belege, die fibu nicht übernommen hat (FP-A9-10)
+// Belege, die fibu nicht übernommen hat (FP-A9-10), und Hinweise zu Kontoauszügen
 // Fachkatalog: FIBU-NACHWEIS-001 (Konsole, ungeprüfter Entwurf)
 //
 // Die Übergabe und jede Wiederholung gehören dem Worker (jobs/fibu-belege.ts,
@@ -15,17 +15,24 @@ import 'server-only';
 //                     wenn die Grenze der Versuche erreicht ist
 //   erledigt          nur nach einer Ablehnung: Die Kanzlei übergibt den Beleg
 //                     nicht mehr (er ist zum Beispiel anders erfasst)
+//
+// Hinweise zu Kontoauszügen (FP-A7-17): fibu hat die Datei angenommen, aber nicht
+// übernommen, weil es an ihr liegt, oder mit einem Hinweis übernommen. Eine erneute
+// Übergabe brächte dasselbe Ergebnis; die Kanzlei vermerkt den Hinweis als erledigt.
 // =============================================================================
 
+import type { Prisma } from '@prisma/client';
 import type { TxClient } from '@taxtronik/db';
 import {
   FIBU_BELEG_ABGELEHNT,
+  FIBU_BELEG_AUSZUGSHINWEIS,
   FIBU_BELEG_BANKKONTO,
   nichtUebergebeneBelege,
   type FibuUebergabeGrund,
 } from '@taxtronik/db/fibu-bindung';
 import { ActionError } from '@/server/actions/action-error';
 import { audit, type AuditActor } from '@/server/actions/audit';
+import { auszugsergebnisText } from './taxone/auszugsergebnis';
 
 /** So viele Belege nennt die Seite; darüber hinaus nur die Zahl. */
 export const NICHT_UEBERGEBEN_ANZEIGE = 50;
@@ -162,6 +169,60 @@ export async function nichtUebergebeneBelegeTx(
   };
 }
 
+export interface Auszugshinweis {
+  readonly id: string;
+  readonly mandant: { readonly id: string; readonly name: string };
+  readonly dokument: { readonly id: string; readonly titel: string };
+  readonly eingereichtAm: Date;
+  /** fibu hat keine Buchung übernommen; sonst ist es ein Hinweis zu einem gelesenen Auszug. */
+  readonly abgewiesen: boolean;
+  readonly text: string;
+}
+
+export interface Auszugshinweise {
+  readonly hinweise: readonly Auszugshinweis[];
+  readonly gesamt: number;
+}
+
+/** Hinweise von fibu zu Kontoauszügen der Mandanten, älteste zuerst. */
+export async function auszugshinweiseTx(
+  tx: TxClient,
+  bezug: { readonly tenantId: string; readonly mandantIds: readonly string[] },
+): Promise<Auszugshinweise> {
+  if (bezug.mandantIds.length === 0) return { hinweise: [], gesamt: 0 };
+  const where = {
+    tenantId: bezug.tenantId,
+    clientId: { in: [...bezug.mandantIds] },
+    ...FIBU_BELEG_AUSZUGSHINWEIS,
+  };
+  const gesamt = await tx.fibuDocumentReference.count({ where });
+  if (gesamt === 0) return { hinweise: [], gesamt };
+  const zeilen = await tx.fibuDocumentReference.findMany({
+    where,
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    take: NICHT_UEBERGEBEN_ANZEIGE,
+    select: {
+      id: true,
+      createdAt: true,
+      uebergabeAbgewiesen: true,
+      uebergabeHinweis: true,
+      client: { select: { id: true, name: true } },
+      document: { select: { id: true, title: true } },
+    },
+  });
+  return {
+    gesamt,
+    hinweise: zeilen.map((z) => ({
+      id: z.id,
+      mandant: { id: z.client.id, name: z.client.name },
+      dokument: { id: z.document.id, titel: z.document.title },
+      eingereichtAm: z.createdAt,
+      abgewiesen: z.uebergabeAbgewiesen !== null,
+      text: auszugsergebnisText(z.uebergabeAbgewiesen, z.uebergabeHinweis) ?? '',
+    })),
+  };
+}
+
 /** Ein Eintrag der Liste; den Zugriff auf den Mandanten prüft der Aufrufer. */
 export interface BelegBezug {
   readonly tenantId: string;
@@ -195,25 +256,41 @@ export async function uebergabeAnfordernTx(
   });
 }
 
-/** Die Kanzlei übergibt einen abgelehnten Beleg nicht mehr; er verlässt die Liste. */
-export async function ablehnungErledigenTx(
+type Erledigung = BelegBezug & { readonly personId: string };
+
+async function erledigeTx(
   tx: TxClient,
   akteur: AuditActor,
-  b: BelegBezug & { readonly personId: string },
+  b: Erledigung,
+  offen: Prisma.FibuDocumentReferenceWhereInput,
+  action: string,
 ): Promise<void> {
   const { count } = await tx.fibuDocumentReference.updateMany({
-    where: {
-      id: b.bindungId,
-      tenantId: b.tenantId,
-      clientId: b.mandantId,
-      ...FIBU_BELEG_ABGELEHNT,
-    },
+    where: { id: b.bindungId, tenantId: b.tenantId, clientId: b.mandantId, ...offen },
     data: { erledigtAm: new Date(), erledigtVon: b.personId },
   });
   if (count !== 1) throw new ActionError(UEBERHOLT);
   await audit(tx, akteur, {
-    action: 'fibu.beleg.erledigen',
+    action,
     resourceType: 'fibu_document_reference',
     resourceId: b.bindungId,
   });
+}
+
+/** Die Kanzlei übergibt einen abgelehnten Beleg nicht mehr; er verlässt die Liste. */
+export function ablehnungErledigenTx(
+  tx: TxClient,
+  akteur: AuditActor,
+  b: Erledigung,
+): Promise<void> {
+  return erledigeTx(tx, akteur, b, FIBU_BELEG_ABGELEHNT, 'fibu.beleg.erledigen');
+}
+
+/** Die Kanzlei hat den Hinweis zu einem Kontoauszug bearbeitet; er verlässt die Liste. */
+export function auszugshinweisErledigenTx(
+  tx: TxClient,
+  akteur: AuditActor,
+  b: Erledigung,
+): Promise<void> {
+  return erledigeTx(tx, akteur, b, FIBU_BELEG_AUSZUGSHINWEIS, 'fibu.auszug.erledigen');
 }

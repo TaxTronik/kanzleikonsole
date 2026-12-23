@@ -12,18 +12,19 @@
 // die Person nach dem Vier-Augen-Prinzip freigeben dürfte, fehlgeschlagene
 // Exporte, abgewiesene Dateien der Abholung (neu) und offene Prüfbefunde.
 // Namen der Mandanten ergänzt die Konsole. Darüber stehen Belege, die fibu
-// nicht übernommen hat (FP-A9-10, FIBU-NACHWEIS-001) – aus der Konsole, also
-// auch, wenn fibu nicht antwortet.
+// nicht übernommen hat (FP-A9-10, FIBU-NACHWEIS-001), und Hinweise zu Kontoauszügen
+// (FP-A7-17) – aus der Konsole, also auch, wenn fibu nicht antwortet.
 // =============================================================================
 
 import Link from 'next/link';
 import { ENDPUNKTE } from '@taxtronik/fibu-contract';
 import { berlinerKalendertag, kalendertag } from '@taxtronik/fibu-contract/anzeige';
 import type { ReactNode } from 'react';
+import { AuszugshinweiseListe } from './_components/auszugshinweise';
 import { NichtUebergebeneBelegeListe } from './_components/nicht-uebergebene-belege';
 import { FibuZustandHinweis } from '@/components/fibu/zustand';
 import { fibuKanzleiSeite, fibuLesen, fibuTenantLesen } from '@/server/fibu/seite';
-import { nichtUebergebeneBelegeTx } from '@/server/fibu/uebergabe';
+import { auszugshinweiseTx, nichtUebergebeneBelegeTx } from '@/server/fibu/uebergabe';
 
 const TITEL = 'Finanzbuchführung';
 
@@ -76,14 +77,24 @@ export default async function FibuWorklistPage() {
     );
   }
   const { tenantId } = seite.session.user;
-  const nichtUebergeben = await fibuTenantLesen(seite, (tx) =>
-    nichtUebergebeneBelegeTx(tx, { tenantId, mandantIds: seite.liste.mandantIds }),
+  const belege = await fibuTenantLesen(seite, async (tx) => {
+    const bezug = { tenantId, mandantIds: seite.liste.mandantIds };
+    return {
+      nichtUebergeben: await nichtUebergebeneBelegeTx(tx, bezug),
+      hinweise: await auszugshinweiseTx(tx, bezug),
+    };
+  });
+  const belegabschnitte = (
+    <>
+      <NichtUebergebeneBelegeListe daten={belege.nichtUebergeben} />
+      <AuszugshinweiseListe daten={belege.hinweise} />
+    </>
   );
   const liste = await fibuLesen(seite, ENDPUNKTE.arbeitslisteLesen);
   if (!liste.ok) {
     return (
       <Rahmen>
-        <NichtUebergebeneBelegeListe daten={nichtUebergeben} />
+        {belegabschnitte}
         <FibuZustandHinweis zustand={liste.zustand} />
       </Rahmen>
     );
@@ -105,7 +116,7 @@ export default async function FibuWorklistPage() {
 
   return (
     <Rahmen>
-      <NichtUebergebeneBelegeListe daten={nichtUebergeben} />
+      {belegabschnitte}
       {rows.length === 0 ? (
         <p className="card p-6 text-sm text-muted">
           Noch keine Buchhaltung eingerichtet oder kein Zugriff auf einen Mandanten mit Buchhaltung.

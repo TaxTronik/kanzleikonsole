@@ -11,19 +11,28 @@ import 'server-only';
 // Portal sichtbar, nicht gelöscht. Ein Beleg verschwindet, sobald er übergeben
 // ist oder die Kanzlei ihn als erledigt vermerkt.
 //
+// Dazu kommt, was fibu zu einer angenommenen Datei sagt (FP-A7-17): Ein Kontoauszug ist
+// nicht übernommen, weil es an der Datei liegt, oder zu einer Datei gibt es einen
+// Hinweis. Das steht BELEGERGEBNIS_TAGE nach der Annahme, längstens bis die Kanzlei es als
+// erledigt vermerkt.
+//
 // Die Texte sagen, was die Mandantin tun muss (meist nichts); die Gründe im
 // Einzelnen sieht die Kanzlei (server/fibu/uebergabe.ts).
 // =============================================================================
 
+import type { Prisma } from '@prisma/client';
 import type { TxClient } from '@taxtronik/db';
 import {
   FIBU_BELEG_AUSFAELLE,
   nichtUebergebeneBelege,
   type FibuUebergabeGrund,
 } from '@taxtronik/db/fibu-bindung';
+import { auszugsergebnisText } from './auszugsergebnis';
 
 /** So viele Dateien nennt die Seite; darüber hinaus nur die Zahl. */
 export const BELEGMELDUNGEN_ANZEIGE = 10;
+/** So lange stehen Abweisung und Hinweis zu einer angenommenen Datei. */
+export const BELEGERGEBNIS_TAGE = 14;
 
 export interface Belegmeldung {
   readonly id: string;
@@ -64,19 +73,46 @@ export function belegmeldungText(grund: string | null, abgelehnt: boolean): stri
     : BELEGMELDUNG_TEXTE.inKlaerung;
 }
 
+interface Belegstand {
+  readonly uebergabeGrund: string | null;
+  readonly releasedAt: Date | null;
+  readonly uebergabeAbgewiesen: string | null;
+  readonly uebergabeHinweis: string | null;
+}
+
+/** Eine ausstehende Übergabe geht vor; sonst gilt, was fibu zur Datei gesagt hat. */
+function textZu(z: Belegstand): string {
+  const ergebnis =
+    z.uebergabeGrund === null
+      ? auszugsergebnisText(z.uebergabeAbgewiesen, z.uebergabeHinweis)
+      : null;
+  if (ergebnis === null) return belegmeldungText(z.uebergabeGrund, z.releasedAt !== null);
+  return z.uebergabeAbgewiesen === null ? ergebnis : `Nicht übernommen: ${ergebnis}`;
+}
+
 /** Meldungen zu den eigenen Dateien des Mandanten der Portal-Sitzung, neueste zuerst. */
 export async function belegmeldungenTx(
   tx: TxClient,
   bezug: { readonly tenantId: string; readonly mandantId: string },
   jetzt: Date = new Date(),
 ): Promise<Belegmeldungen> {
+  const seit = new Date(jetzt.getTime() - BELEGERGEBNIS_TAGE * 24 * 60 * 60_000);
   const where = {
     tenantId: bezug.tenantId,
     clientId: bezug.mandantId,
     vonArt: 'MANDANT',
     document: { deletedAt: null, sharedWithClientAt: { not: null } },
-    ...nichtUebergebeneBelege(jetzt),
-  };
+    OR: [
+      nichtUebergebeneBelege(jetzt),
+      {
+        fibuSubject: 'BELEG',
+        releasedAt: null,
+        erledigtAm: null,
+        fibuAngenommenAm: { gte: seit },
+        OR: [{ uebergabeAbgewiesen: { not: null } }, { uebergabeHinweis: { not: null } }],
+      },
+    ],
+  } satisfies Prisma.FibuDocumentReferenceWhereInput;
   const gesamt = await tx.fibuDocumentReference.count({ where });
   if (gesamt === 0) return { meldungen: [], gesamt };
   const zeilen = await tx.fibuDocumentReference.findMany({
@@ -86,6 +122,8 @@ export async function belegmeldungenTx(
     select: {
       id: true,
       uebergabeGrund: true,
+      uebergabeAbgewiesen: true,
+      uebergabeHinweis: true,
       releasedAt: true,
       document: { select: { title: true, createdAt: true } },
     },
@@ -97,7 +135,7 @@ export async function belegmeldungenTx(
       titel: z.document.title,
       // Jede Wiederholung bindet neu; hochgeladen wurde das Dokument.
       hochgeladenAm: z.document.createdAt,
-      text: belegmeldungText(z.uebergabeGrund, z.releasedAt !== null),
+      text: textZu(z),
     })),
   };
 }

@@ -37,6 +37,7 @@ import { TaxoneDatenSchema } from '@taxtronik/fibu-contract';
 import type { ActionFailure, ActionParseResult } from '@/server/actions/action-runner';
 import { parseActionInput } from '@/server/actions/form-data';
 import { FIBU_KONFLIKT_TEXTE, protokolliereFibuFehler } from '../zustand';
+import { bereinigteMeldung } from './meldung';
 
 /** Feste Texte der taxone-Aktionen (Wortlaut wie im Quellstand, action-result.ts). */
 export const TAXONE_TEXTE = {
@@ -61,28 +62,6 @@ export function taxoneFehlschlag(
   errorCode: ActionFailure['errorCode'] = 'FORBIDDEN',
 ): ActionFailure {
   return { ok: false, error, errorCode };
-}
-
-/** Steuerzeichen (C0, DEL, C1), Nullbreiten-, Richtungs- und Isolierungszeichen, BOM. */
-function unsichtbar(code: number): boolean {
-  return (
-    code <= 0x1f ||
-    (code >= 0x7f && code <= 0x9f) ||
-    (code >= 0x200b && code <= 0x200f) ||
-    (code >= 0x202a && code <= 0x202e) ||
-    (code >= 0x2066 && code <= 0x2069) ||
-    code === 0xfeff
-  );
-}
-const MELDUNG_MAX = 500;
-
-/** Meldung des Dienstes als einzeiliger Text oder `null`. */
-export function bereinigteMeldung(meldung: string | null | undefined): string | null {
-  if (typeof meldung !== 'string') return null;
-  const sichtbar = Array.from(meldung, (z) => (unsichtbar(z.codePointAt(0) ?? 0) ? ' ' : z));
-  const text = sichtbar.join('').replace(/\s+/g, ' ').trim();
-  if (text === '') return null;
-  return text.length > MELDUNG_MAX ? `${text.slice(0, MELDUNG_MAX - 1)}…` : text;
 }
 
 /**

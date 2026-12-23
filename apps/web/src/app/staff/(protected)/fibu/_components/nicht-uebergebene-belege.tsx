@@ -14,12 +14,12 @@ import { ActionForm, type FormAction } from '@/components/action-form';
 import { bankkontenHref } from '@/server/fibu/taxone/pfade';
 import type { NichtUebergebenerBeleg, NichtUebergebeneBelege } from '@/server/fibu/uebergabe';
 
-function BelegAktion({
+export function BelegAktion({
   beleg,
   action,
   children,
 }: {
-  beleg: NichtUebergebenerBeleg;
+  beleg: Pick<NichtUebergebenerBeleg, 'id' | 'dokument'>;
   action: FormAction;
   children: string;
 }) {

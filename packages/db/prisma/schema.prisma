@@ -551,6 +551,12 @@ model FibuDocumentReference {
   uebergabeVersuchtAm DateTime?     @map("uebergabe_versucht_am") @db.Timestamptz(6)
   /// Nur BELEG: eine Person verlangt eine neue Übergabe; der nächste Lauf sendet.
   uebergabeAngefordertAm DateTime?  @map("uebergabe_angefordert_am") @db.Timestamptz(6)
+  /// Nur BELEG, nach der Annahme: Zweck, den fibu am Inhalt erkannt hat.
+  uebergabeZweck    String?         @map("uebergabe_zweck")
+  /// Fester Code, warum fibu den Kontoauszug nicht übernimmt (AUSZUG_ABWEISUNGEN).
+  uebergabeAbgewiesen String?       @map("uebergabe_abgewiesen")
+  /// Hinweis von fibu für die Mandantin (höchstens 500 Zeichen).
+  uebergabeHinweis  String?         @map("uebergabe_hinweis")
   /// fibu hat den Beleg nach der Annahme noch einmal bestätigt; NULL = steht aus.
   fibuGeprueftAm    DateTime?       @map("fibu_geprueft_am") @db.Timestamptz(6)
   /// Kanzleiperson, Mandantenkontakt (Upload im Portal) oder Systemakteur
@@ -561,8 +567,9 @@ model FibuDocumentReference {
   releasedBy        String?         @map("released_by") @db.Uuid
   /// NICHT_ANGENOMMEN oder ENTFERNT.
   releaseReason     String?         @map("release_reason")
-  /// Nur nach NICHT_ANGENOMMEN: erledigt durch eine Person oder abgelöst durch
-  /// eine neue Bindung derselben Version (Systemakteur).
+  /// Nur nach NICHT_ANGENOMMEN oder mit Abweisung bzw. Hinweis von fibu:
+  /// erledigt durch eine Person oder abgelöst durch eine neue Bindung derselben
+  /// Version (Systemakteur).
   erledigtAm        DateTime?       @map("erledigt_am") @db.Timestamptz(6)
   erledigtVon       String?         @map("erledigt_von") @db.Uuid
   tenant            Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction)
