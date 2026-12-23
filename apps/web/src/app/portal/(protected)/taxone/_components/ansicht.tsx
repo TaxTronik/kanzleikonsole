@@ -21,8 +21,9 @@
 // überschriebe ihn. Dann steht auch hier der Hinweis zum Neuladen.
 //
 // Ein schon offener Editor behält nach einem Wechsel im anderen Tab seine
-// Eingaben, legt sie aber nicht mehr ab, auch nicht nach dem Rückwechsel. Das
-// sagt `TaxoneEditor` der Person, solange sie noch speichern kann.
+// Eingaben, legt sie aber nicht mehr ab, auch nicht nach dem Rückwechsel. Speichern
+// lehnt der Server ab, solange das andere Profil gilt; nach dem Rückwechsel geht es
+// wieder. `TaxoneEditor` nennt der Person den Weg, der gerade hilft.
 // =============================================================================
 
 import {
@@ -40,6 +41,7 @@ import {
   useShownContactId,
 } from '@/components/shown-client';
 import { BROWSER_OWNER_KEY, takenOverByOtherTab } from '@/lib/browser-data';
+import { PROFILE_SWITCHED } from '@/lib/shown-client';
 import { taxonePortalApi } from '@/server/fibu/taxone/pfade';
 
 /** Server Action: der angezeigte Mandant vor den Argumenten der Oberfläche. */
@@ -90,6 +92,24 @@ export function TaxoneAnsicht<P extends object>(eingang: TaxoneAnsichtProps<P>):
   return <Ansicht {...props} />;
 }
 
+/** Statt PROFILE_SWITCHED: Beim Neuladen gingen die Eingaben des Editors verloren. */
+const NICHT_GESPEICHERT =
+  'Das Mandantenprofil wurde inzwischen gewechselt. Es wurde nichts gespeichert. Wechseln Sie im anderen Tab zurück, und speichern Sie dann noch einmal.';
+
+function mitEditorabsage<T extends object>(aktionen: T): T {
+  return Object.fromEntries(
+    Object.entries(aktionen).map(([name, aktion]) => [
+      name,
+      async (...argumente: unknown[]) => {
+        const ergebnis = (await aktion(...argumente)) as { ok?: boolean; error?: string };
+        return ergebnis?.ok === false && ergebnis.error === PROFILE_SWITCHED
+          ? { ...ergebnis, error: NICHT_GESPEICHERT }
+          : ergebnis;
+      },
+    ]),
+  ) as T;
+}
+
 /**
  * Beleg-Editor im Portal. Hat ein anderer Tab das Profil gewechselt oder sich
  * abgemeldet, hält `stopForeignEditors` (lib/browser-data.ts) die Ablage dieses
@@ -97,26 +117,32 @@ export function TaxoneAnsicht<P extends object>(eingang: TaxoneAnsichtProps<P>):
  */
 export function TaxoneEditor(props: AnsichtProps<ComponentProps<typeof DocumentEditor>>) {
   const kontakt = useShownContactId();
-  const [ohneAblage, setOhneAblage] = useState(false);
+  const actions = useMemo(() => mitEditorabsage(props.actions), [props.actions]);
+  const [ablage, setAblage] = useState<'an' | 'gewechselt' | 'zurueck'>('an');
   useEffect(() => {
     if (kontakt === undefined) return;
     const pruefe = (event: StorageEvent) => {
       if (event.key !== null && event.key !== BROWSER_OWNER_KEY) return;
-      if (takenOverByOtherTab(kontakt)) setOhneAblage(true);
+      const gewechselt = takenOverByOtherTab(kontakt);
+      setAblage((bisher) => {
+        if (gewechselt) return 'gewechselt';
+        return bisher === 'an' ? 'an' : 'zurueck';
+      });
     };
     window.addEventListener('storage', pruefe);
     return () => window.removeEventListener('storage', pruefe);
   }, [kontakt]);
   return (
     <>
-      {ohneAblage ? (
+      {ablage !== 'an' ? (
         <p className="alert-warning mx-4 mt-4 leading-relaxed" role="status">
-          In einem anderen Tab wurde das Mandantenprofil gewechselt oder das Portal abgemeldet. Ihre
-          Eingaben stehen noch hier, gehen beim Verlassen der Seite aber verloren. Speichern Sie den
-          Beleg als Entwurf, bevor Sie weitergehen.
+          {ablage === 'gewechselt'
+            ? 'In einem anderen Tab wurde das Mandantenprofil gewechselt oder das Portal abgemeldet. Speichern ist hier erst wieder möglich, wenn das Profil dieses Belegs angemeldet ist: Wechseln Sie im anderen Tab zurück oder melden Sie sich dort neu an, und speichern Sie dann hier. Laden Sie diese Seite vorher nicht neu: '
+            : 'Das Mandantenprofil dieses Belegs ist wieder angemeldet. Speichern Sie den Beleg jetzt als Entwurf: '}
+          Ihre Eingaben stehen noch hier, gehen beim Verlassen der Seite aber verloren.
         </p>
       ) : null}
-      <TaxoneAnsicht ansicht={DocumentEditor} {...props} />
+      <TaxoneAnsicht ansicht={DocumentEditor} {...props} actions={actions} />
     </>
   );
 }

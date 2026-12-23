@@ -365,7 +365,9 @@ zeigt danach weiter den früheren Mandanten, seine Aufrufe liefen aber für den 
   Layout, ist aber älter als der Wechsel. `TaxoneAnsicht` fragt deshalb beim Öffnen, ob ein anderer
   Tab die Angaben übernommen oder geräumt hat (`takenOverByOtherTab`), und zeigt dann ebenfalls den
   Hinweis. Ein schon offener Editor behält seine Eingaben, legt sie aber auch nach einem Rückwechsel
-  nicht mehr ab; `TaxoneEditor` sagt das und rät zum Speichern (Stand 22. Dezember 2026).
+  nicht mehr ab. Solange das andere Profil gilt, lehnt der Server das Speichern ab; `TaxoneEditor`
+  rät deshalb, erst im anderen Tab zurückzuwechseln oder sich neu anzumelden und die Seite nicht neu
+  zu laden, und nach dem Rückwechsel zum Speichern (Stand 23. Dezember 2026, ungeprüfter Entwurf).
 - **Kanzleiseite.** In der Mandantenakte kommt der Mandant aus der Adresse der Seite und ist an die
   Aktionen gebunden; ein Profil gibt es dort nicht.
 

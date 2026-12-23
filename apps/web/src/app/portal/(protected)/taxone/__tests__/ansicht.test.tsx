@@ -151,8 +151,10 @@ describe('Aktionen und Adressen', () => {
         expect.objectContaining({ kind: 'invoice', notes: 'Vielen Dank' }),
       ),
     );
-    expect(await screen.findByText(PROFILE_SWITCHED)).toBeTruthy();
-    // Die Eingabe bleibt stehen.
+    // Die Absage der Aktion rät zum Neuladen; hier gingen die Eingaben dabei verloren.
+    const absage = await screen.findByText(/Es wurde nichts gespeichert/);
+    expect(absage.textContent).toMatch(/im anderen Tab zurück/);
+    expect(absage.textContent).not.toContain('laden Sie die Seite neu');
     expect(notiz().value).toBe('Vielen Dank');
   });
 
@@ -241,8 +243,11 @@ describe('Angefangene Stände des Beleg-Editors', () => {
     schreibe('Noch mehr für A');
     // Die offene Ansicht behält ihre Eingaben; Speichern lehnt der Server ab.
     expect(hinweis()).toBeNull();
-    expect(ohneAblage()).toBeTruthy();
     expect(notiz().value).toBe('Noch mehr für A');
+    // Der Hinweis nennt den Weg, der hilft: erst das Profil zurück, dann speichern.
+    expect(ohneAblage()?.textContent).toMatch(
+      /Speichern ist hier erst wieder möglich.*im anderen Tab.*zurück.*neu an.*nicht neu/s,
+    );
     cleanup();
     expect(staende()).toEqual([]);
   });
@@ -256,9 +261,10 @@ describe('Angefangene Stände des Beleg-Editors', () => {
     schreibe('Nur für A');
     expect(ohneAblage()).toBeNull();
     andererTab('mandant-b');
+    expect(ohneAblage()?.textContent).not.toContain('als Entwurf');
     andererTab('mandant-a');
     schreibe('Weiter für A');
-    expect(ohneAblage()).toBeTruthy();
+    expect(ohneAblage()?.textContent).toMatch(/wieder angemeldet.*Speichern Sie.*als Entwurf/s);
     // Der Ausweg aus dem Hinweis: Speichern für den wieder gültigen Mandanten.
     fireEvent.click(screen.getAllByRole('button', { name: /Entwurf speichern/ })[0]!);
     await waitFor(() =>
