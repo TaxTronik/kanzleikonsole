@@ -455,7 +455,8 @@ Technische Absicherung im Betrieb, keine neue fachliche Aussage. Befunde:
 - **Vorhandene Daten sind nie „noch keine Daten“.** Die CLI erkennt sie am Container und am Namen des
   Volumes, das Compose verwendet, auch wenn es von Hand angelegt wurde. Liegen sie unter einem anderen
   Projektnamen oder gibt Docker keine Auskunft, enden Sicherung, Start, Restore und das Anlegen des
-  Siegel-Schlüsselrings mit Fehler. Fehlt das Volume, obwohl es Sicherungen gibt, meldet auch die
+  Siegel-Schlüsselrings mit Fehler, bevor Compose ein leeres Volume daneben anlegt; ein laufendes
+  `fibu-db` wird weiter gesichert. Fehlt das Volume, obwohl es Sicherungen gibt, meldet auch die
   tägliche Sicherung den Verlust.
 - **Neuer Host.** Ohne Last-Good-Stand löst der Restore den signierten Release-Vertrag selbst auf;
   `deploy` und Restore sperren sich nicht gegenseitig. Das Full-Backup enthält den

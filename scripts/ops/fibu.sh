@@ -1179,9 +1179,11 @@ fibu_datenorte() {
     awk '$1 ~ /(^|[_-])fibu-db-data$/ || $2 == "fibu-db-data" { print $1 }'
 }
 
-# Gibt es schon fibu-Daten? rc 0: ja (Container oder das Volume, das Compose
-# verwendet), rc 1: nachweislich keine, rc 2: unklar, nie als "keine Daten"
-# werten. _FIBU_DATEN_UNKLAR: Grund, auch bei rc 0, wenn es daneben ein Volume
+# Gibt es schon fibu-Daten? rc 0: ja (das Volume, das Compose verwendet, oder nur
+# der Container), rc 1: nachweislich keine. Nie als "keine Daten" werten: rc 2,
+# Docker gibt keine Auskunft, und rc 3, es gibt sie nur unter anderem Namen; Compose
+# legte dann ein leeres Volume daneben an und scheiterte am Namen eines vorhandenen
+# Containers. _FIBU_DATEN_UNKLAR: Grund, auch bei rc 0, wenn es daneben ein Volume
 # unter anderem Namen gibt.
 fibu_database_volume_exists() {
   local orte eigen fremd
@@ -1193,9 +1195,9 @@ fibu_database_volume_exists() {
   if [[ -n "$fremd" ]]; then
     _FIBU_DATEN_UNKLAR="fibu-Daten liegen im Volume ${fremd//$'\n'/, }, Compose verwendet aber $eigen (COMPOSE_PROJECT_NAME; docs/operations/fibu-betrieb.md, Abschnitt 7)."
   fi
-  [[ "$orte" == "$fremd" ]] || return 0
-  [[ -z "$fremd" ]] || return 2
-  return 1
+  if grep -Fqx -e "$eigen" <<<"$orte"; then return 0; fi
+  [[ -z "$fremd" ]] || return 3
+  [[ -n "$orte" ]]
 }
 
 # Siegel-Schluesselring genau einmal erzeugen. Ein vorhandener wird nie
@@ -1515,7 +1517,7 @@ fibu_backup_before_migration() {
 fibu_db_starten() {
   local rc=0
   fibu_database_volume_exists || rc=$?
-  (( rc < 2 )) || die "fibu-db bleibt gestoppt. $_FIBU_DATEN_UNKLAR"
+  (( rc < 2 )) || die "fibu-db nicht gestartet. $_FIBU_DATEN_UNKLAR"
   info "fibu-Datenbank starten"
   compose --profile fibu up -d --no-deps fibu-db || die "fibu-db konnte nicht gestartet werden."
   fibu_wait_db_healthy
@@ -2198,15 +2200,17 @@ fibu_assert_erster_start() {
 # fibu-db fuer eine Sicherung bereitstellen (aendert keine Daten). rc 1: noch
 # keine fibu-Daten (Volume fehlt oder Datenbank vor dem ersten Start).
 fibu_prepare_db_for_backup() {
-  local rc=0
+  local rc=0 laeuft
   fibu_assert_kein_offener_restore "Kein fibu-Backup."
   fibu_database_volume_exists || rc=$?
-  case "$rc" in
-    0) ;;
-    1) fibu_assert_erster_start; return 1 ;;
+  laeuft="$(docker inspect --format '{{.State.Running}}' "$FIBU_DB_CONTAINER" 2>/dev/null || true)"
+  case "$rc:$laeuft" in
+    0:*) ;;
+    1:*) fibu_assert_erster_start; return 1 ;;
+    3:true) ;; # pg_dump erreicht den laufenden Container unter jedem Projektnamen
     *) die "Kein fibu-Backup. $_FIBU_DATEN_UNKLAR" ;;
   esac
-  if [[ "$(docker inspect --format '{{.State.Running}}' "$FIBU_DB_CONTAINER" 2>/dev/null || true)" != "true" ]]; then
+  if [[ "$laeuft" != "true" ]]; then
     compose --profile fibu up -d --no-deps fibu-db || die "fibu-db konnte fuer das Backup nicht gestartet werden."
   fi
   fibu_wait_db_healthy

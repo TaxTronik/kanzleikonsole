@@ -1986,7 +1986,8 @@ test_only_one_fibu_operation_at_a_time() {
 # nicht): Sicherungen entfielen still, deploy begann leere Buecher, und zum
 # vorhandenen Bestand entstand ein neuer Siegel-Ring.
 # VOLUMES: <name>:<projekt>:<kennzeichen> je Volume; CONTAINER=1: fibu-db
-# existiert; DOCKER_WEG=1: keine Antwort; LEER=1: Datenbank ohne Tabelle.
+# existiert und laeuft, STEHT=1: ist aber gestoppt; DOCKER_WEG=1: keine Antwort;
+# LEER=1: Datenbank ohne Tabelle.
 datenorte_docker_stub() {
   backup_docker_stub
   cat <<'STUB'
@@ -1999,6 +2000,7 @@ docker() {
   esac
   case "$*" in
     "ps -a"*) [[ "${CONTAINER:-}" != 1 ]] || printf 'taxtronik-fibu-db\n' ;;
+    *"{{.State.Running}}"*fibu-db) if [[ -e "$CALLS.gestartet" || "${CONTAINER:-}" == 1 && "${STEHT:-}" != 1 ]]; then printf true; else printf false; fi ;;
     "volume ls"*)
       for volume in ${VOLUMES:-}; do
         IFS=: read -r name projekt kennzeichen <<<"$volume"
@@ -2010,7 +2012,7 @@ docker() {
     *) docker_basis "$@" ;;
   esac
 }
-compose() { printf 'compose %s\n' "$*" >>"$CALLS"; }
+compose() { printf 'compose %s\n' "$*" >>"$CALLS"; [[ "$*" != *" up "*fibu-db ]] || : >"$CALLS.gestartet"; }
 prepare_backup_host_dir() { mkdir -p "$BACKUP_HOST_DIR"; }; ensure_s3_ready_for_backup() { :; }
 eval "$1"
 STUB
@@ -2025,10 +2027,10 @@ test_existing_fibu_data_never_counts_as_none() {
   mkdir -p "${dump%/*}"; printf 'PGDMPx' >"$dump"
   ( cd "${dump%/*}" && sha256sum -- "${dump##*/}" >"${dump##*/}.sha256" )
   export FIBU_VOLUME=echt
-  lauf() { : >"$CALLS"; rc=0; fibu_run "$env_file" "$(datenorte_docker_stub)" "$1" >"$out" 2>&1 || rc=$?; }
+  lauf() { : >"$CALLS"; rm -f -- "$CALLS.gestartet"; rc=0; fibu_run "$env_file" "$(datenorte_docker_stub)" "$1" >"$out" 2>&1 || rc=$?; }
 
-  # Von Hand angelegt, Projektname wie Compose; nur der Container; beides.
-  for lage in "0 compose_fibu-db-data::" "1 " "1 $fremd"; do
+  # Von Hand angelegt, Projektname wie Compose; nur der Container.
+  for lage in "0 compose_fibu-db-data::" "1 "; do
     export CONTAINER="${lage%% *}" VOLUMES="${lage#* }"
     for fall in 'cmd_fibu_backup' 'cmd_fibu_backup --zeitplan' 'load_env; start_fibu_for_deploy'; do
       lauf "$fall"
@@ -2042,12 +2044,24 @@ test_existing_fibu_data_never_counts_as_none() {
     mv -- "$ring.weg" "$ring"
   done
 
-  # Nur unter einem anderen Projektnamen, oder Docker antwortet nicht: Fehler
-  # vor jeder Wirkung, auch im Zeitplan.
-  for lage in "0 $fremd" "1 "; do
-    export CONTAINER=0 DOCKER_WEG="${lage%% *}" VOLUMES="${lage#* }"
+  # fibu-db laeuft unter dem anderen Projektnamen: Die Sicherung erreicht den
+  # Container trotzdem. deploy dagegen legte ein leeres Volume daneben an und
+  # scheiterte am vergebenen Containernamen (so bei echtem Compose).
+  export CONTAINER=1 VOLUMES="$fremd"
+  for fall in 'cmd_fibu_backup' 'cmd_fibu_backup --zeitplan'; do
+    lauf "$fall"
+    [[ "$rc" == 0 ]] && grep -Fq "pg_dump -U fibu" "$CALLS" || { cat "$out" >&2; test_fail "$fall does not back up the running fibu-db of another project name"; }
+  done
+
+  # Nur unter einem anderen Projektnamen (ohne Container, laufend beim deploy,
+  # gestoppt), oder Docker antwortet nicht: Fehler vor jeder Wirkung, auch im
+  # Zeitplan.
+  for lage in "0 0 0 $fremd" "1 0 0 $fremd" "1 1 0 $fremd" "0 0 1 "; do
+    read -r CONTAINER STEHT DOCKER_WEG VOLUMES <<<"$lage"
+    export CONTAINER STEHT DOCKER_WEG VOLUMES
     for fall in 'cmd_fibu_backup' 'cmd_fibu_backup --zeitplan' 'load_env; start_fibu_for_deploy' 'load_env; start_fibu_services' \
       "cmd_fibu_restore --file '$dump' --confirm-overwrite RESTORE_FIBU_DATABASE"; do
+      [[ "$lage $fall" != "1 0 "*cmd_fibu_backup* ]] || continue # laeuft: oben
       lauf "$fall"
       [[ "$rc" != 0 ]] || { cat "$out" >&2; test_fail "$lage: $fall treats data elsewhere as no data"; }
       if grep -Eq '^compose|pg_dump' "$CALLS"; then cat "$CALLS" >&2; test_fail "$lage: $fall started on an empty volume"; fi
@@ -2062,7 +2076,7 @@ test_existing_fibu_data_never_counts_as_none() {
     mv -- "$ring.weg" "$ring"
   done
   # Neben dem eigenen, leeren Volume (z. B. von Hand gestartet): kein erster Start.
-  export DOCKER_WEG=0 VOLUMES="compose_fibu-db-data:compose:fibu-db-data $fremd"
+  export CONTAINER=0 STEHT=0 DOCKER_WEG=0 VOLUMES="compose_fibu-db-data:compose:fibu-db-data $fremd"
   mv -- "$BACKUP_STAMP" "$BACKUP_STAMP.weg"; mv -- "$BACKUP_HOST_DIR" "$BACKUP_HOST_DIR.weg"
   for fall in 'cmd_fibu_backup --zeitplan' 'load_env; start_fibu_for_deploy'; do
     LEER=1 lauf "$fall"

@@ -605,11 +605,14 @@ Verzeichnissen und, falls ein Restore begonnen wurde, den Merker
 `<Projekt>_fibu-db-data`, ohne `COMPOSE_PROJECT_NAME` also `compose_fibu-db-data`;
 unter diesem Namen verwendet es auch ein von Hand angelegtes. Findet die CLI
 fibu-Daten nur unter einem anderen Namen, sichert, startet und erzeugt sie nichts,
-sondern endet mit Fehler. Je nach Ursache:
+sondern endet mit Fehler; nur ein noch laufendes `fibu-db` sichert sie weiter. Je
+nach Ursache:
 
 - Die ganze Installation läuft unter dem anderen Namen, er steht aber nur in der
   Anmelde-Umgebung (cron kennt sie nicht): `COMPOSE_PROJECT_NAME=<Projekt>` in die
-  `.env` eintragen.
+  `.env` eintragen. Meldet Docker danach den Containernamen `/taxtronik-fibu-db` als
+  schon vergeben (`already in use`), wurde `fibu-db` schon einmal an einem leeren
+  Volume gestartet: `docker rm -f taxtronik-fibu-db`, dann `deploy` wiederholen.
 - Nur das fibu-Volume heißt falsch: den Inhalt in ein Volume mit dem richtigen
   Namen kopieren, dann `./taxtronik deploy`:
   `docker run --rm -v <alt>:/alt:ro -v <neu>:/neu <Image von fibu-db> cp -a /alt/. /neu/`
