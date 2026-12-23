@@ -482,6 +482,52 @@ describe('Werkbank: Festschreiben (FIBU-POST-FOUREYES-001, FIBU-POST-STEPUP-001)
     ).toBeTruthy();
   });
 
+  it('nennt nach dem Festschreiben Voranmeldungen, die neu zu berechnen sind (A6)', async () => {
+    dienstAntwortet({ stapelLesen: stapel(), buchungskatalogLesen: KATALOG });
+    const geprueft = '13131313-1313-4313-8313-131313131311';
+    const abgegeben = '13131313-1313-4313-8313-131313131312';
+    h.aktionen.stapelFestschreibenAction.mockResolvedValue({
+      ok: true,
+      status: 'POSTED',
+      version: 4,
+      selfApproved: true,
+      taxFactCount: 1,
+      journalNumbers: 1,
+      outdatedReturns: [
+        {
+          snapshotId: geprueft,
+          returnType: 'VAT_ADVANCE',
+          period: '2026-12',
+          revision: 1,
+          status: 'REVIEWED',
+        },
+        {
+          snapshotId: abgegeben,
+          returnType: 'VAT_ADVANCE',
+          period: '2026-Q3',
+          revision: 2,
+          status: 'SUBMITTED',
+        },
+      ],
+    });
+    await werkbank();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Festschreiben' }));
+    });
+    const meldung = screen.getByText(/Der Stapel ist festgeschrieben/);
+    expect(meldung.textContent).toContain('Die Selbstfreigabe der Leitung ist protokolliert.');
+    expect(meldung.textContent).toMatch(/2 Voranmeldungen sind damit überholt/);
+    // Ein Hinweis zum Handeln, kein bloßer Erfolg.
+    expect(meldung.closest('[role="status"]')!.className).toContain('alert-warning');
+    const ziel = (name: string) => screen.getByRole('link', { name }).getAttribute('href');
+    expect(ziel('Dezember 2026 (geprüft) neu berechnen')).toBe(
+      `/staff/clients/${MANDANT}/fibu/steuern/voranmeldung/${geprueft}`,
+    );
+    expect(ziel('3. Quartal 2026 (abgegeben) neu berechnen')).toBe(
+      `/staff/clients/${MANDANT}/fibu/steuern/voranmeldung/${abgegeben}`,
+    );
+  });
+
   it('bietet die Berichtigung nur der Leitung mit Recht „Festschreiben“ an', async () => {
     const mitKandidat = stapel({}, { periodCorrectionCandidates: ['VAT_ADVANCE:2026-11'] });
     dienstAntwortet({ stapelLesen: mitKandidat, buchungskatalogLesen: KATALOG });

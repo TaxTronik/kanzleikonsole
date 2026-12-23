@@ -59,6 +59,7 @@ import { FreeInPeriod } from './free-in-period';
 import { ManualEntryDialog } from './manual-entry-dialog';
 import { AccountDatalist } from './posting-components';
 import {
+  festgeschriebenMeldung,
   festschreibFehlerText,
   loeschFehlerText,
   stapelFehlerText,
@@ -66,15 +67,6 @@ import {
 } from './rueckmeldung';
 import type { Belegtitel, Buchungskatalog, StapelDetail, Zuordnungen } from './typen';
 import { WorkItemList } from './work-item-list';
-
-function postedMessage(result: {
-  readonly journalNumbers: number;
-  readonly taxFactCount: number;
-  readonly selfApproved: boolean;
-}): string {
-  const self = result.selfApproved ? ' Die Selbstfreigabe der Leitung ist protokolliert.' : '';
-  return `Der Stapel ist festgeschrieben: ${result.journalNumbers} Journalnummer(n), ${result.taxFactCount} Steuerfakt(en).${self}`;
-}
 
 /** Rückfrage, bevor ungespeicherte Eingaben der Buchungsmaske verloren gehen. */
 async function discardAllowed(unsaved: boolean): Promise<boolean> {
@@ -185,7 +177,7 @@ export function Workbench({
     if (!confirmed) return;
     await run(() => stapelFestschreibenAction(clientId, ref), {
       stepUp: 'FIBU_BATCH_POST',
-      success: (result) => (result.ok ? postedMessage(result) : ''),
+      success: (result) => (result.ok ? festgeschriebenMeldung(clientId, result) : ''),
       failure: (result: ActionResult) => festschreibFehlerText(result, entries),
       onFailure: ({ conflictKeys = [] }) => {
         if (conflictKeys.length > 0 && rechte.lead) setCorrection(conflictKeys);

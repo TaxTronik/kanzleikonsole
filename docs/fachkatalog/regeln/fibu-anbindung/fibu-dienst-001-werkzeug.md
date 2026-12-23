@@ -496,6 +496,10 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
 - **Belegnummer eines Bankumsatzes (Nachtrag A5, 23. Dezember 2026).** Die Kennung eines Bankumsatzes ist
   keine Belegnummer. Ohne Rechnung aus dem Kontoabgleich bleibt das Feld leer, ist Pflicht und nennt, was
   einzutragen ist; Leerzeichen allein nimmt keine Maske an (`reference-field.tsx`).
+- **Überholte Voranmeldungen (Nachtrag A6, 23. Dezember 2026).** Ändert das Festschreiben den Zeitraum
+  einer geprüften oder abgegebenen Voranmeldung (`outdatedReturns`), nennt die Rückmeldung sie mit
+  Zeitraum und Stand und führt zu ihrer Neuberechnung. Eine Sperre ist das nicht: Die Voranmeldung
+  sperrt ihren Zeitraum nicht (im Dienst FIBU-USTVA-001).
 - **Zeitlimit je Endpunkt (FP-A4-02, 22. Dezember 2026).** Nennt das Register des Vertrags für einen
   Endpunkt ein eigenes Zeitlimit (Stapelvorgänge: 60 Sekunden), wartet die Konsole so lange, sonst
   zehn Sekunden. Druckt fibu dabei eine PDF (Rechnung ausstellen oder stornieren, Monatslauf,

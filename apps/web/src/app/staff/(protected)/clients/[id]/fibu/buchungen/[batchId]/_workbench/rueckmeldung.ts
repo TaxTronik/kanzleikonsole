@@ -23,6 +23,7 @@ import {
 import type { ActionResult } from '@/server/actions/types';
 import type { FibuFehlschlag } from '@/server/fibu/zustand';
 import type { FibuFeedback } from '../../../_components/feedback-store';
+import { fibuHref } from '../../../_components/pfade';
 import { actionErrorText } from '../../../_components/use-fibu-action';
 
 /** Mehr Zeilen helfen nicht: Danach ist der Stapel ohnehin einzeln durchzugehen. */
@@ -77,6 +78,48 @@ export function stapelFehlerText(
     ...zeilen,
     ...(weitere > 0 ? [`und ${String(weitere)} weitere`] : []),
   ].join('\n');
+}
+
+/** Geprüfte oder abgegebene Voranmeldung, deren Zeitraum das Festschreiben ändert. */
+interface UeberholteVoranmeldung {
+  readonly snapshotId: string;
+  readonly period: string;
+  readonly status: 'REVIEWED' | 'SUBMITTED';
+}
+
+/**
+ * Erfolg des Festschreibens. Eine geprüfte oder abgegebene Voranmeldung sperrt ihren
+ * Zeitraum nicht; ändern die Buchungen eine (`outdatedReturns`), führt je ein Link zu
+ * ihrer Neuberechnung.
+ */
+export function festgeschriebenMeldung(
+  clientId: string,
+  ergebnis: {
+    readonly journalNumbers: number;
+    readonly taxFactCount: number;
+    readonly selfApproved: boolean;
+    readonly outdatedReturns?: readonly UeberholteVoranmeldung[] | undefined;
+  },
+): FibuFeedback {
+  const saetze = [
+    `Der Stapel ist festgeschrieben: ${ergebnis.journalNumbers} Journalnummer(n), ${ergebnis.taxFactCount} Steuerfakt(en).`,
+    ...(ergebnis.selfApproved ? ['Die Selbstfreigabe der Leitung ist protokolliert.'] : []),
+  ];
+  const ueberholt = ergebnis.outdatedReturns ?? [];
+  if (ueberholt.length === 0) return { tone: 'success', text: saetze.join(' ') };
+  saetze.push(
+    ueberholt.length === 1
+      ? 'Eine Voranmeldung ist damit überholt und neu zu berechnen:'
+      : `${String(ueberholt.length)} Voranmeldungen sind damit überholt und neu zu berechnen:`,
+  );
+  return {
+    tone: 'warning',
+    text: saetze.join(' '),
+    links: ueberholt.map(({ snapshotId, period, status }) => ({
+      label: `${voranmeldungszeitraum(period)} (${status === 'SUBMITTED' ? 'abgegeben' : 'geprüft'}) neu berechnen`,
+      href: fibuHref(clientId, `steuern/voranmeldung/${encodeURIComponent(snapshotId)}`),
+    })),
+  };
 }
 
 /** Zeitraum einer Berichtigung als Text, etwa „OSS-Meldung 4. Quartal 2025“. */
