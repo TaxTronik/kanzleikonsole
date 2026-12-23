@@ -339,7 +339,7 @@ function YearEnd({
           <p className="text-xs text-muted">Exporte fordert an, wer festschreiben darf.</p>
         )}
         <Kuerzungshinweis umfang={exporte} einheit="Exporten" />
-        <Rollbereich label="Angeforderte Exporte">
+        <Rollbereich label="Aufträge und Archive">
           <ExportsTable exports={exporte.exports} unitName={unitName} ablage={ablage} />
         </Rollbereich>
         <ListenSeiten umfang={exporte} basis={fibuHref(clientId, 'jahresabschluss')} />
