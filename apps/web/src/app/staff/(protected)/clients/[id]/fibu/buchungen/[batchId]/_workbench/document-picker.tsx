@@ -1,132 +1,189 @@
 'use client';
 
 // =============================================================================
-// Beleg zuordnen (Belegseite der Erfassung)
-// Fachkatalog: FIBU-POST-BALANCE-001, FIBU-SOURCE-IMPORT-001 (ungeprüfte Entwürfe)
+// Belege einer Buchung zuordnen (Vorgangsbuchung und manuelle Buchung)
+// Fachkatalog: FIBU-POST-BALANCE-001, FIBU-SOURCE-IMPORT-001, FIBU-DIENST-001
+// (ungeprüfte Entwürfe)
 //
-// Quellstand (feat/fibu-modul @ 76ca3380): `DocumentSide`. Belege sind
-// Dokumente der Konsole, die fibu als Referenz kennt (`ZuordenbarerBeleg`);
-// den Titel liest die Seite aus der Konsole (`belegtitel.ts`). Zur Zuordnung
-// angeboten werden nur Belege mit Titel, also sichtbare, nicht gelöschte
-// Dokumente dieses Mandanten (wie im Quellstand `deletedAt: null`).
-// Zugeordnet wird beim Speichern der Buchung: fibu teilt jeden gewählten Beleg
-// auf die Primärzeilen auf und bestätigt die Zuordnung Beleg ↔ Zahlung.
-// Vorschläge aus dem Abgleich sind vorausgewählt (`entwurfFuerArbeitsposten`),
-// bleiben aber bis zum Speichern unbestätigt. Hochladen und Vorschau sind
-// nicht angebunden (offener Punkt seit M4).
+// Belege sind Dokumente der Konsole, die fibu als Referenz kennt
+// (`ZuordenbarerBeleg`); den Titel liest die Seite aus der Konsole
+// (`belegtitel.ts`). Angeboten werden nur Belege mit Titel, also gebundene, nicht
+// gelöschte Dokumente dieses Mandanten. „Zuordnen“ wirkt sofort auf den Entwurf;
+// ein zweiter Schritt ging leicht unter (FP-L1-N05). Bestätigt wird beim Speichern:
+// fibu teilt jeden Beleg auf die Primärzeilen auf und bestätigt die Zuordnung
+// Beleg ↔ Zahlung. Der Stapel enthält nur die neuesten Belege, ältere findet
+// `document-search.tsx`. Hochladen und Vorschau sind nicht angebunden (offener
+// Punkt seit M4).
 // =============================================================================
 
-import { useId, useState } from 'react';
+import { useRef, useState } from 'react';
 import { ZUORDNUNG_STAND, text, type Arbeitsposten } from '@taxtronik/fibu-contract/anzeige';
-import { titelVon, type Belegtitel, type ZuordenbarerBeleg } from './typen';
+import { DocumentSearch } from './document-search';
+import {
+  belegname,
+  titelVon,
+  type Belegtitel,
+  type Belegtreffer,
+  type ZuordenbarerBeleg,
+} from './typen';
+
+type Belegvorschlag = Arbeitsposten['documentMatches'][number];
 
 const NICHT_VERFUEGBAR = 'Beleg nicht verfügbar';
+/** Grenze des Vertrags (`documentIds`). */
+const BELEGE_HOECHSTENS = 25;
 
-function documentLabel(document: ZuordenbarerBeleg, titel: string): string {
-  const reference = document.logicalReference ? ` · ${document.logicalReference}` : '';
-  return `${titel}${reference}`;
+/** Woher die Zuordnung kommt: Kontoabgleich (mit Rechnungsnummer) oder Stand des Vorschlags. */
+function herkunft(vorschlag: Belegvorschlag): string {
+  if (vorschlag.origin !== 'SETTLEMENT') return text(ZUORDNUNG_STAND, vorschlag.disposition);
+  const nummer = vorschlag.invoiceNumber ? ` (Rechnung ${vorschlag.invoiceNumber})` : '';
+  return `aus dem Kontoabgleich${nummer}`;
+}
+
+function AssignedDocuments({
+  selected,
+  known,
+  matches,
+  disabled,
+  focusId,
+  onRemove,
+}: {
+  selected: readonly string[];
+  known: ReadonlyMap<string, Belegtreffer>;
+  matches: ReadonlyMap<string, Belegvorschlag>;
+  disabled: boolean;
+  /** Eben zugeordneter Beleg: Der Fokus folgt ihm. */
+  focusId: { current: string | null };
+  onRemove: (dokumentId: string) => void;
+}) {
+  if (selected.length === 0) {
+    return <p className="text-xs text-muted">Noch kein Beleg zugeordnet.</p>;
+  }
+  return (
+    <ul className="space-y-1" aria-label="Zugeordnete Belege">
+      {selected.map((dokumentId) => {
+        const beleg = known.get(dokumentId);
+        const match = matches.get(dokumentId);
+        return (
+          <li key={dokumentId} className="flex items-center justify-between gap-2 text-sm">
+            <span className="min-w-0 break-words">
+              {beleg ? belegname(beleg) : NICHT_VERFUEGBAR}
+              {match ? <span className="badge-gray ml-2">{herkunft(match)}</span> : null}
+            </span>
+            {disabled ? null : (
+              <button
+                type="button"
+                className="btn-secondary shrink-0"
+                aria-label={`Beleg ${beleg?.titel ?? NICHT_VERFUEGBAR} entfernen`}
+                ref={(knopf) => {
+                  if (!knopf || focusId.current !== dokumentId) return;
+                  focusId.current = null;
+                  knopf.focus();
+                }}
+                onClick={() => onRemove(dokumentId)}
+              >
+                Entfernen
+              </button>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
 }
 
 export function DocumentPicker({
+  clientId,
   documents,
+  total,
+  truncated,
   titel,
-  item,
+  matches: suggestions,
   selected,
   disabled,
+  hint,
   onChange,
 }: {
+  clientId: string;
   documents: readonly ZuordenbarerBeleg[];
+  /** Belege des Mandanten insgesamt; `truncated`: nicht alle sind geladen. */
+  total: number;
+  truncated: boolean;
   titel: Belegtitel;
-  item: Arbeitsposten;
+  matches: readonly Belegvorschlag[];
   selected: readonly string[];
   disabled: boolean;
+  hint: string;
   onChange: (next: readonly string[]) => void;
 }) {
-  const id = useId();
-  const [candidate, setCandidate] = useState('');
-  const matches = new Map(item.documentMatches.map((match) => [match.dokumentId, match]));
-  const available = documents.filter(
-    (document) =>
-      !selected.includes(document.beleg.dokumentId) &&
-      titelVon(titel, document.beleg.dokumentId) !== null,
-  );
-  const ordered = [
-    ...available.filter((document) => matches.has(document.beleg.dokumentId)),
-    ...available.filter((document) => !matches.has(document.beleg.dokumentId)),
-  ];
+  // Belege aus der Suche, die nicht zu den geladenen gehören: für ihren Titel.
+  const [found, setFound] = useState<readonly Belegtreffer[]>([]);
+  const focusId = useRef<string | null>(null);
+  const fieldset = useRef<HTMLFieldSetElement>(null);
+  const matches = new Map(suggestions.map((match) => [match.dokumentId, match]));
+  const offen = (dokumentId: string) =>
+    matches.has(dokumentId) && matches.get(dokumentId)?.disposition !== 'REJECTED';
+  const loaded = documents
+    .flatMap((document): Belegtreffer[] => {
+      const { dokumentId } = document.beleg;
+      const name = titelVon(titel, dokumentId);
+      if (name === null) return [];
+      return [
+        {
+          dokumentId,
+          titel: name,
+          referenz: document.logicalReference,
+          aufteilungen: document.allocations,
+        },
+      ];
+    })
+    .sort((a, b) => Number(offen(b.dokumentId)) - Number(offen(a.dokumentId)));
+  const known = new Map([...found, ...loaded].map((beleg) => [beleg.dokumentId, beleg]));
+  const full = selected.length >= BELEGE_HOECHSTENS;
+
+  function assign(beleg: Belegtreffer) {
+    if (selected.includes(beleg.dokumentId)) return;
+    if (!known.has(beleg.dokumentId)) setFound((bisher) => [...bisher, beleg]);
+    focusId.current = beleg.dokumentId;
+    onChange([...selected, beleg.dokumentId]);
+  }
+
   return (
-    <fieldset className="space-y-2 rounded border border-default p-3">
+    <fieldset
+      ref={fieldset}
+      tabIndex={-1}
+      className="min-w-0 space-y-2 rounded border border-default p-3"
+    >
       <legend className="px-1 text-sm font-semibold text-primary">Belege</legend>
-      {selected.length === 0 ? (
-        <p className="text-xs text-muted">Noch kein Beleg zugeordnet.</p>
-      ) : (
-        <ul className="space-y-1" aria-label="Zugeordnete Belege">
-          {selected.map((dokumentId) => {
-            const document = documents.find((entry) => entry.beleg.dokumentId === dokumentId);
-            const name = titelVon(titel, dokumentId) ?? NICHT_VERFUEGBAR;
-            const match = matches.get(dokumentId);
-            return (
-              <li key={dokumentId} className="flex items-center justify-between gap-2 text-sm">
-                <span className="min-w-0 truncate">
-                  {document ? documentLabel(document, name) : name}
-                  {match ? (
-                    <span className="badge-gray ml-2">
-                      {text(ZUORDNUNG_STAND, match.disposition)}
-                    </span>
-                  ) : null}
-                </span>
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  disabled={disabled}
-                  aria-label={`Beleg ${name} entfernen`}
-                  onClick={() => onChange(selected.filter((entry) => entry !== dokumentId))}
-                >
-                  Entfernen
-                </button>
-              </li>
-            );
-          })}
-        </ul>
+      <AssignedDocuments
+        selected={selected}
+        known={known}
+        matches={matches}
+        disabled={disabled}
+        focusId={focusId}
+        onRemove={(dokumentId) => {
+          fieldset.current?.focus();
+          onChange(selected.filter((entry) => entry !== dokumentId));
+        }}
+      />
+      {!disabled && full ? (
+        <p className="text-xs text-secondary">
+          Eine Buchung nimmt höchstens {BELEGE_HOECHSTENS} Belege auf.
+        </p>
+      ) : null}
+      {disabled || full ? null : (
+        <DocumentSearch
+          clientId={clientId}
+          loaded={loaded}
+          loadedCount={documents.length}
+          total={total}
+          truncated={truncated}
+          excluded={selected}
+          suggested={offen}
+          onAssign={assign}
+        />
       )}
-      <div className="flex flex-wrap items-end gap-2">
-        <label className="label-sm flex-1" htmlFor={`${id}-document`}>
-          Beleg zuordnen
-          <select
-            id={`${id}-document`}
-            className="input mt-1"
-            value={candidate}
-            disabled={disabled || ordered.length === 0}
-            onChange={(event) => setCandidate(event.target.value)}
-          >
-            <option value="">
-              {ordered.length === 0 ? 'keine weiteren Belege' : 'Beleg wählen'}
-            </option>
-            {ordered.map((document) => (
-              <option key={document.beleg.dokumentId} value={document.beleg.dokumentId}>
-                {matches.has(document.beleg.dokumentId) ? '★ ' : ''}
-                {documentLabel(document, titelVon(titel, document.beleg.dokumentId) ?? '')}
-                {document.allocations > 0 ? ` (bereits ${document.allocations}× aufgeteilt)` : ''}
-              </option>
-            ))}
-          </select>
-        </label>
-        <button
-          type="button"
-          className="btn-secondary"
-          disabled={disabled || candidate === ''}
-          onClick={() => {
-            onChange([...selected, candidate]);
-            setCandidate('');
-          }}
-        >
-          Übernehmen
-        </button>
-      </div>
-      <p className="text-xs text-muted">
-        Die Zuordnung wird mit der Buchung gespeichert und bestätigt. ★ = Vorschlag aus dem
-        Abgleich.
-      </p>
+      {disabled ? null : <p className="text-xs text-muted">{hint}</p>}
     </fieldset>
   );
 }

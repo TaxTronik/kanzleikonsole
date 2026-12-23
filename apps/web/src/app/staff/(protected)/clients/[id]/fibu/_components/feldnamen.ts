@@ -46,6 +46,10 @@ export const FELDNAMEN: Readonly<Record<string, string>> = {
   confirmAdditionalCorrection: 'Weitere Neubuchung',
   conflictKeys: 'Betroffene Zeiträume',
   reason: 'Begründung',
+  // ---- Belegsuche
+  suche: 'Suche',
+  von: 'Eingang von',
+  bis: 'Eingang bis',
   // ---- Erklärungen, Exporte, Prüfungen
   period: 'Zeitraum',
   exportType: 'Export',

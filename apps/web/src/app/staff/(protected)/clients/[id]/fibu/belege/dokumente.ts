@@ -17,6 +17,8 @@ import 'server-only';
 // =============================================================================
 
 import type { TxClient } from '@taxtronik/db';
+import { escapeLikePattern } from '@taxtronik/db/like-pattern';
+import { berlinDayEndUtc, berlinDayStartUtc } from '@/lib/fmt';
 
 export interface KonsoleDokument {
   readonly id: string;
@@ -74,6 +76,55 @@ export async function dokumenteZuReferenzenTx(
     ergebnis.set(schluessel, { id: bindung.document.id, titel: bindung.document.title });
   }
   return ergebnis;
+}
+
+/** Belege je Seite der Titelsuche; so viele nennt fibu je Seite von `belegeLesen`. */
+const TITELSUCHE_JE_SEITE = 500;
+
+export interface Titelsuche {
+  readonly suche: string;
+  /** Eingangstage in Berlin, je einschließlich. */
+  readonly von?: string | undefined;
+  readonly bis?: string | undefined;
+  readonly seite: number;
+}
+
+/**
+ * Belege, die fibu angenommen hat, nach ihrem Titel in der Konsole. fibu kennt
+ * keine Titel und kann nicht danach suchen. Nicht dabei sind Kontoauszüge,
+ * gelöste Bindungen und gelöschte Dokumente.
+ */
+export async function belegeNachTitelTx(
+  tx: TxClient,
+  bezug: { readonly tenantId: string; readonly mandantId: string },
+  filter: Titelsuche,
+): Promise<{ readonly treffer: readonly KonsoleDokument[]; readonly seiten: number }> {
+  const von = filter.von === undefined ? null : berlinDayStartUtc(filter.von);
+  const bis = filter.bis === undefined ? null : berlinDayEndUtc(filter.bis);
+  const where = {
+    tenantId: bezug.tenantId,
+    clientId: bezug.mandantId,
+    fibuSubject: 'BELEG',
+    fibuBelegZweck: { in: ['FIBU_BELEG', 'TAXONE_EINGANG'] },
+    fibuAngenommenAm: { not: null, ...(von ? { gte: von } : {}), ...(bis ? { lte: bis } : {}) },
+    releasedAt: null,
+    document: {
+      deletedAt: null,
+      title: { contains: escapeLikePattern(filter.suche), mode: 'insensitive' as const },
+    },
+  };
+  const anzahl = await tx.fibuDocumentReference.count({ where });
+  const zeilen = await tx.fibuDocumentReference.findMany({
+    where,
+    select: { document: { select: { id: true, title: true } } },
+    orderBy: [{ fibuAngenommenAm: 'desc' }, { id: 'asc' }],
+    skip: (filter.seite - 1) * TITELSUCHE_JE_SEITE,
+    take: TITELSUCHE_JE_SEITE,
+  });
+  return {
+    treffer: zeilen.map(({ document }) => ({ id: document.id, titel: document.title })),
+    seiten: Math.max(1, Math.ceil(anzahl / TITELSUCHE_JE_SEITE)),
+  };
 }
 
 /** Download über die Dokumentauslieferung der Konsole. */

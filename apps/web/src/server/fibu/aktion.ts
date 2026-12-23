@@ -25,7 +25,7 @@ import 'server-only';
 //   5. Revalidierung nur des fibu-Bereichs: `/staff/clients/<id>/fibu`
 //      (Layout) und `/staff/fibu` bzw. `/portal/taxone` (Layout).
 //
-// Sucht oder blättert die Oberfläche im Portal über eine Aktion, setzt diese
+// Sucht oder blättert die Oberfläche über eine Aktion, setzt diese
 // `nurLesen`: Der Helfer ruft dann nur lesende Endpunkte, lädt die Seite nicht
 // neu und meldet einen Ausfall als „nicht erreichbar“ statt als offenen Ausgang.
 //
@@ -214,6 +214,8 @@ export interface FibuKanzleiAktionSpec<TData, V, TRun> extends FibuAktionsAbbild
    * Zugriff: keine Bestätigung, kein Aufruf. `null`: kanzleiweite Aktion.
    */
   mandantId: string | null;
+  /** Suche oder weiterer Ausschnitt einer Liste (Kopf). */
+  nurLesen?: boolean;
   /**
    * Kritische Aktion mit erneuter Anmeldung (Schlüssel aus `STP_AKTIONEN` des
    * Vertrags), fest oder abhängig von den geprüften Daten (z. B.
@@ -243,7 +245,7 @@ function stpAktionVon<TData>(
   return erneuteAnmeldung ?? null;
 }
 
-/** Schreibende Kanzlei-Aktion gegen fibu (Ablauf im Kopf dieser Datei). */
+/** Kanzlei-Aktion gegen fibu, schreibend oder mit `nurLesen` (Ablauf im Kopf dieser Datei). */
 export function fibuKanzleiAktion<
   TData = undefined,
   V = undefined,
@@ -251,6 +253,7 @@ export function fibuKanzleiAktion<
 >(spec: FibuKanzleiAktionSpec<TData, V, TRun>): Promise<ActionOutcome<TRun>> {
   const frist = Date.now() + AKTION_WARTEZEIT_MS;
   const zuletzt = { name: null as string | null };
+  const nurLesen = spec.nurLesen === true;
   return staffAction<TRun, TData>({
     guard: { module: 'fibu' },
     ...(spec.parse ? { parse: spec.parse } : {}),
@@ -283,10 +286,11 @@ export function fibuKanzleiAktion<
         portal: false,
         zuletzt,
         frist,
+        nurLesen,
       };
       try {
         const ergebnis = await spec.aufruf(dienstFuer(bindung), data, vorbereitet);
-        if (!istFehlschlag(ergebnis)) {
+        if (!nurLesen && !istFehlschlag(ergebnis)) {
           if (mandantId === null) revalidatePath('/staff/fibu', 'layout');
           else revalidiereFibuMandant(mandantId);
         }
@@ -295,7 +299,7 @@ export function fibuKanzleiAktion<
         warneUnbenutzteAnmeldung(bindung);
       }
     },
-    onError: (fehler) => abbilden(fehler, spec, zuletzt.name),
+    onError: (fehler) => abbilden(fehler, spec, zuletzt.name, !nurLesen),
   });
 }
 

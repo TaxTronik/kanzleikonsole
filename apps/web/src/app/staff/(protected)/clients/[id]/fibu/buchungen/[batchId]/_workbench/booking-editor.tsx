@@ -57,6 +57,10 @@ import type { Belegtitel, Buchungskatalog, StapelDetail, StapelKopf, Zuordnungen
 const BETRAG_UNKLAR =
   'Für diese Zahlung ist kein buchbarer Betrag bestimmbar. Bitte prüfen Sie die Quelle.';
 
+const BELEGE_GESPEICHERT = 'Änderungen an der Zuordnung gelten, sobald Sie die Buchung speichern.';
+const BELEGE_VORAUSWAHL =
+  'Vorausgewählt sind Rechnungen, die der Kontoabgleich dieser Zahlung zugeordnet hat, und frühere Zuordnungen. Gelöste Belege sind es nicht; Sie können sie erneut zuordnen. Gespeichert wird mit der Buchung.';
+
 function balanceText(balanced: boolean, cents: number, invalid: readonly number[]): string {
   if (balanced) return 'Buchungssatz ausgeglichen.';
   return [
@@ -379,11 +383,15 @@ export function BookingEditor({
         onChange={(invoiceFields) => patch({ invoiceFields })}
       />
       <DocumentPicker
+        clientId={clientId}
         documents={detail.documents}
+        total={detail.documentsTotal ?? detail.documents.length}
+        truncated={detail.documentsTruncated ?? false}
         titel={titel}
-        item={item}
+        matches={item.documentMatches}
         selected={draft.documentIds}
         disabled={!editable}
+        hint={entry ? BELEGE_GESPEICHERT : BELEGE_VORAUSWAHL}
         onChange={(documentIds) => patch({ documentIds })}
       />
       {editable ? <MissingHints hints={hints} /> : null}

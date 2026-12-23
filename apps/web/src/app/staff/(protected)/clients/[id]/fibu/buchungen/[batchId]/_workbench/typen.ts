@@ -19,6 +19,20 @@ export type StapelKopf = StapelDetail['batch'];
 /** Beleg, den fibu kennt und der zugeordnet werden kann (ohne Titel). */
 export type ZuordenbarerBeleg = StapelDetail['documents'][number];
 
+/** Beleg zur Auswahl: aus dem Stapel oder aus der Belegsuche, immer mit Titel. */
+export interface Belegtreffer {
+  readonly dokumentId: string;
+  readonly titel: string;
+  readonly referenz: string | null;
+  /** Buchungszeilen, auf die der Beleg schon aufgeteilt ist. */
+  readonly aufteilungen: number;
+}
+
+/** Titel des Belegs, dazu die Referenz aus fibu, wenn es eine gibt. */
+export function belegname(beleg: Pick<Belegtreffer, 'titel' | 'referenz'>): string {
+  return beleg.referenz ? `${beleg.titel} · ${beleg.referenz}` : beleg.titel;
+}
+
 /** Antwort von `buchungskatalogLesen` (Konten, Steuerregeln, Schlüssel, Zwecke). */
 export type Buchungskatalog = z.output<typeof BuchungskatalogAntwortSchema>;
 

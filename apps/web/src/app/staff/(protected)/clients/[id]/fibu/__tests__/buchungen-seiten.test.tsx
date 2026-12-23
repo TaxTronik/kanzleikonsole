@@ -86,6 +86,7 @@ vi.mock('@/server/fibu/seite', () => ({
   fibuLesen: h.lesen,
 }));
 vi.mock('../_aktionen/buchen', () => h.aktionen);
+vi.mock('../_aktionen/belege', () => ({ belegeSuchenAction: vi.fn() }));
 vi.mock('../buchungen/[batchId]/belegtitel', () => ({ belegtitelLesen: h.titel }));
 
 import FibuBatchesPage from '../buchungen/page';
@@ -421,8 +422,10 @@ describe('Werkbank: Belege mit Titeln der Konsole', () => {
     const zugeordnet = screen.getByRole('list', { name: 'Zugeordnete Belege' });
     expect(within(zugeordnet).getByText('Rechnung Beispiel GmbH')).toBeTruthy();
     expect(within(zugeordnet).getByText('Beleg nicht verfügbar')).toBeTruthy();
-    const auswahl = within(screen.getByLabelText('Beleg zuordnen')).getAllByRole('option');
-    expect(auswahl.map((option) => option.getAttribute('value'))).toEqual(['', DOK_FREI]);
+    const auswahl = within(screen.getByRole('list', { name: 'Belege zur Auswahl' }));
+    expect(auswahl.getAllByRole('button').map((knopf) => knopf.getAttribute('aria-label'))).toEqual(
+      ['Beleg Quittung Max Mustermann zuordnen'],
+    );
   });
 });
 

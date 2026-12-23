@@ -34,6 +34,7 @@ vi.mock('@/components/ui/modal', async (original) => ({
   confirmDialog: h.bestaetigen,
 }));
 vi.mock('../_aktionen/buchen', () => h.aktionen);
+vi.mock('../_aktionen/belege', () => ({ belegeSuchenAction: vi.fn() }));
 
 import { Workbench } from '../buchungen/[batchId]/_workbench/workbench';
 import {

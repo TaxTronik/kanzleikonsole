@@ -369,6 +369,36 @@ describe('fibuKanzleiAktion', () => {
   });
 });
 
+describe('fibuKanzleiAktion mit nurLesen (Belegsuche der Werkbank)', () => {
+  const suche = (name: 'belegeLesen' | 'stapelAnlegen', nurLesen = true) =>
+    fibuKanzleiAktion({
+      mandantId: MANDANT,
+      nurLesen,
+      aufruf: async (dienst) => {
+        await dienst.rufe(ENDPUNKTE[name] as never);
+      },
+    });
+
+  it('liest für den Mandanten der Aktion und lädt die Seite nicht neu', async () => {
+    expect(await suche('belegeLesen')).toEqual({ ok: true });
+    expect(m.rufe.mock.calls[0]![1]).toMatchObject({ params: { mandantId: MANDANT } });
+    expect(m.reihenfolge.filter((schritt) => schritt.startsWith('revalidate:'))).toEqual([]);
+  });
+
+  it('erreicht keinen schreibenden Endpunkt', async () => {
+    expect(await suche('stapelAnlegen')).toEqual(UNERWARTET);
+    expect(m.rufe).not.toHaveBeenCalled();
+  });
+
+  it('meldet einen Ausfall als „nicht erreichbar“, nicht als offenen Ausgang', async () => {
+    m.rufe.mockRejectedValueOnce(new FibuNichtVerfuegbar('ZEITLIMIT'));
+    expect(await suche('belegeLesen')).toMatchObject({
+      ok: false,
+      error: FIBU_AKTION_TEXTE.nichtErreichbar,
+    });
+  });
+});
+
 describe('fibuPortalAktion', () => {
   it('Gate mit Modul fibu, Portal-Akteur, Mandant nur aus der Sitzung, Revalidierung des Portals', async () => {
     const ergebnis = await fibuPortalAktion({
