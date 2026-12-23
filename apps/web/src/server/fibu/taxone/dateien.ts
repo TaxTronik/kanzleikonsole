@@ -90,7 +90,11 @@ export async function leselimitAntwort(route: FibuPortalRoute): Promise<Response
   const limit = await checkPortalReadLimit(route.session.user.contactId);
   if (limit.ok) return null;
   return NextResponse.json(
-    { error: 'rate_limited', retryAfter: limit.retryAfter },
+    {
+      error: 'rate_limited',
+      message: 'Zu viele Abrufe in kurzer Zeit. Bitte versuchen Sie es später erneut.',
+      retryAfter: limit.retryAfter,
+    },
     {
       status: 429,
       headers: { ...FIBU_ROUTE_KOPF, 'retry-after': String(limit.retryAfter) },

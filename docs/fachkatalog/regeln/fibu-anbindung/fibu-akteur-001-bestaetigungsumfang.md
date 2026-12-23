@@ -84,6 +84,10 @@ implementation:
     ohne Buchung im Umfang zeigt sie weder Nummer noch Namen. Nennt fibu zu
     einem Beleg keinen Betrag, steht dort, dass er nicht erfasst ist, bei einer
     Zahlung für mehrere Belege als Sammelzahlung.
+    Stand 23. Dezember 2026 (Nachtrag zu K-N01, ungeprüfter Entwurf) – Scheitert
+    der Abruf einer Datei, die das Portal oder die Prüferansicht im eigenen Tab
+    öffnet, steht dort eine lesbare Seite mit demselben Text und Statuscode
+    statt der JSON-Antwort. Wer eine Datei bekommt, ändert sich nicht.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidung 3 (Anbindung)
@@ -100,6 +104,7 @@ code_refs:
   - apps/web/src/server/fibu/aktion.ts
   - apps/web/src/server/fibu/seite.ts
   - apps/web/src/server/fibu/route.ts
+  - apps/web/src/server/fibu/fehlerseite.ts
   - apps/web/src/server/auth/step-up.ts
   - apps/web/src/server/auth/step-up-grant.ts
   - apps/web/src/server/auth/step-up-actions.ts
@@ -188,6 +193,7 @@ test_refs:
   - apps/web/src/app/api/portal/taxone/__tests__/eingang-route.test.ts
   - apps/web/src/server/fibu/__tests__/aktion.test.ts
   - apps/web/src/server/fibu/__tests__/route.test.ts
+  - apps/web/src/server/fibu/__tests__/fehlerseite.test.ts
   - apps/web/src/server/fibu/__tests__/seite.test.ts
   - apps/e2e/tests/25-fibu.spec.ts
   - apps/web/src/server/fibu/__tests__/prueferkonto-verwaltung.test.ts
@@ -345,7 +351,10 @@ zeigt danach weiter den früheren Mandanten, seine Aufrufe liefen aber für den 
   `fibuPortalRoute` vergleichen ihn direkt nach der Sitzung mit deren Mandanten. Bei Abweichung oder
   ohne Wert endet der Aufruf mit der festen Absage „Das Mandantenprofil wurde inzwischen gewechselt“
   (Route: HTTP 409), bevor Daten gelesen, der Upload gepuffert oder fibu gerufen wird. Für wen
-  geschrieben wird, bestimmt weiter nur die Sitzung.
+  geschrieben wird, bestimmt weiter nur die Sitzung. Öffnet der Browser eine Datei als Seite (PDF,
+  Eingangsdatei, Tabelle, auch in der Prüferansicht), erscheint jede Absage als lesbare Seite mit
+  demselben Text und Statuscode; andere Abrufe erhalten weiter JSON (23. Dezember 2026,
+  `server/fibu/fehlerseite.ts`).
 - **Herkunft des Werts.** `_components/ansicht.tsx` ergänzt ihn aus dem Kontext des Portal-Layouts
   (`ShownClientProvider`), also aus derselben Quelle wie der Name in der Seitenleiste. Bei einer
   Navigation nach dem Wechsel rendert Next nur die Seite neu, das Layout bleibt stehen; ein an die

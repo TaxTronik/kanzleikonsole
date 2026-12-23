@@ -74,7 +74,11 @@ vi.mock('@/server/storage/document-preview', () => ({
   loadDocumentPreview: (...args: unknown[]) => m.vorschau(...args),
 }));
 
-import { FibuNichtBerechtigt, FibuNichtGefunden } from '@taxtronik/fibu-client';
+import {
+  FibuNichtBerechtigt,
+  FibuNichtGefunden,
+  FibuNichtVerfuegbar,
+} from '@taxtronik/fibu-client';
 import { ENDPUNKTE } from '@taxtronik/fibu-contract';
 import { PROFILE_SWITCHED } from '@/lib/shown-client';
 import { GET as belegdatei } from '../[mandantId]/belege/[id]/[kind]/route';
@@ -93,8 +97,8 @@ const DATEI = '77777777-7777-4777-8777-777777777777';
 const DOK = '88888888-8888-4888-8888-888888888888';
 const SHA = 'ab'.repeat(32);
 
-function anfrage(pfad: string) {
-  return new NextRequest(`http://localhost:3000${pfad}`);
+function anfrage(pfad: string, headers: HeadersInit = {}) {
+  return new NextRequest(`http://localhost:3000${pfad}`, { headers });
 }
 
 /** Routenparameter ohne weitere Segmente: nur der angezeigte Mandant. */
@@ -295,6 +299,57 @@ describe('Zugang aller Datei-Routen', () => {
       expect(m.rufe).not.toHaveBeenCalled();
       expect(m.holeDatei).not.toHaveBeenCalled();
       expect(m.referenz).not.toHaveBeenCalled();
+    },
+  );
+
+  // Lesestand (fetch) und Logo (Bild) öffnet die Oberfläche nie als Seite.
+  const alsSeite: Array<[string, (kopf: HeadersInit, angezeigt?: string) => Promise<Response>]> = [
+    [
+      'beleg',
+      (kopf, mandantId = MANDANT) =>
+        belegdatei(anfrage('/x', kopf), {
+          params: Promise.resolve({ mandantId, id: BELEG, kind: 'pdf' }),
+        }),
+    ],
+    ['vorschau', (kopf, angezeigt) => vorschau(anfrage('/x', kopf), seite(angezeigt))],
+    [
+      'eingangsdatei',
+      (kopf, mandantId = MANDANT) =>
+        eingangsdatei(anfrage('/x', kopf), {
+          params: Promise.resolve({ mandantId, id: BELEG, fileId: DATEI }),
+        }),
+    ],
+    [
+      'kontenexport',
+      (kopf, angezeigt) => kontenexport(anfrage('/x?jahr=2027', kopf), seite(angezeigt)),
+    ],
+  ];
+
+  it.each(alsSeite)(
+    'PDF: %s im eigenen Tab zeigt Fehler lesbar statt als JSON',
+    async (_n, rufe) => {
+      const NAVIGATION = { 'sec-fetch-mode': 'navigate' };
+      m.rufe.mockRejectedValue(new FibuNichtVerfuegbar('TRANSPORT'));
+      m.holeDatei.mockRejectedValue(new FibuNichtVerfuegbar('TRANSPORT'));
+      for (const [angezeigt, status, text] of [
+        [FREMD, 409, PROFILE_SWITCHED],
+        [MANDANT, 503, 'Die Finanzbuchführung ist derzeit nicht erreichbar.'],
+      ] as const) {
+        const antwort = await rufe(NAVIGATION, angezeigt);
+        expect(antwort.status).toBe(status);
+        expect(antwort.headers.get('content-type')).toBe('text/html; charset=utf-8');
+        expect(antwort.headers.get('cache-control')).toBe('private, no-store');
+        expect(antwort.headers.get('x-content-type-options')).toBe('nosniff');
+        expect(await antwort.text()).toContain(`<p>${text}`);
+        const json = await rufe({ 'sec-fetch-mode': 'cors' }, angezeigt);
+        expect(json.status).toBe(status);
+        expect(await json.json()).toMatchObject({ message: expect.stringContaining(text) });
+      }
+      m.leselimit = { ok: false, retryAfter: 30 };
+      const gedrosselt = await rufe(NAVIGATION);
+      expect(gedrosselt.status).toBe(429);
+      expect(gedrosselt.headers.get('retry-after')).toBe('30');
+      expect(await gedrosselt.text()).toContain('Zu viele Abrufe in kurzer Zeit.');
     },
   );
 

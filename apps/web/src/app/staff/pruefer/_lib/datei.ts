@@ -38,6 +38,7 @@ import type { NextRequest, NextResponse } from 'next/server';
 import { ENDPUNKTE } from '@taxtronik/fibu-contract';
 import { isUuid } from '@/lib/uuid';
 import { documentDownloadResponse, loadDocumentDelivery } from '@/server/documents/delivery';
+import { lesbarerFehler } from '@/server/fibu/fehlerseite';
 import { fibuRouteAntwort } from '@/server/fibu/route';
 import { fibuLesenOptional, fibuPrueferSeite, type FibuPrueferSeite } from '@/server/fibu/seite';
 import type { FibuSeitenZustand } from '@/server/fibu/zustand';
@@ -93,13 +94,26 @@ async function referenzAusFibu(
   return { ok: true, referenz: auftrag?.id.toLowerCase() === id ? auftrag.dokument : null };
 }
 
+interface PrueferDateiEingabe {
+  grantId: string;
+  id: string;
+  quelle: PrueferDateiQuelle;
+}
+
 /**
  * Antwort eines Download-Handlers der Prüferansicht. Muss der erste Aufruf des
  * Handlers sein (nach `await params`).
  */
 export async function prueferDateiAntwort(
   request: NextRequest,
-  eingabe: { grantId: string; id: string; quelle: PrueferDateiQuelle },
+  eingabe: PrueferDateiEingabe,
+): Promise<Response> {
+  return lesbarerFehler(request, await prueferDatei(request, eingabe));
+}
+
+async function prueferDatei(
+  request: NextRequest,
+  eingabe: PrueferDateiEingabe,
 ): Promise<NextResponse> {
   const seite = await fibuPrueferSeite(eingabe.grantId);
   if (!seite.ok) return zustandsAntwort(seite.zustand);

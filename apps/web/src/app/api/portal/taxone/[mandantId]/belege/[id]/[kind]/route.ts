@@ -16,6 +16,7 @@
 import type { NextRequest } from 'next/server';
 import { ENDPUNKTE } from '@taxtronik/fibu-contract';
 import { isUuid } from '@/lib/uuid';
+import { lesbarerFehler } from '@/server/fibu/fehlerseite';
 import {
   fibuPortalRoute,
   fibuRouteAntwort,
@@ -50,7 +51,18 @@ export async function GET(
 ) {
   const { mandantId, id, kind } = await params;
   const route = await fibuPortalRoute(mandantId);
-  if (!route.ok) return route.antwort;
+  return lesbarerFehler(
+    request,
+    route.ok ? await belegdatei(request, route, id, kind) : route.antwort,
+  );
+}
+
+async function belegdatei(
+  request: NextRequest,
+  route: FibuPortalRoute,
+  id: string,
+  kind: string,
+): Promise<Response> {
   const gedrosselt = await leselimitAntwort(route);
   if (gedrosselt) return gedrosselt;
   if (!isUuid(id) || !istArt(kind)) return fibuRouteAntwort('NICHT_GEFUNDEN');

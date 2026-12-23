@@ -69,7 +69,8 @@ const seite = {
   freigabe: { id: FREIGABE, mandantId: MANDANT },
 };
 
-const anfrage = () => new NextRequest(`https://kanzlei.example.test/staff/pruefer/x`);
+const anfrage = (headers: HeadersInit = {}) =>
+  new NextRequest(`https://kanzlei.example.test/staff/pruefer/x`, { headers });
 const aufruf = (dokumentId: string, grantId = FREIGABE) => ({
   params: Promise.resolve({ grantId, dokumentId }),
 });
@@ -169,6 +170,23 @@ describe('Download für Prüfer: Prüfkette', () => {
       expect(await status(belegGET(anfrage(), aufruf(DOK))), zustand.art).toBe(erwartet);
     }
     expect(h.laden).not.toHaveBeenCalled();
+  });
+
+  it('PDF: ein Fehler im eigenen Tab ist lesbar, sonst bleibt die Antwort JSON', async () => {
+    h.seite.mockResolvedValue({
+      ok: false,
+      zustand: { art: 'NICHT_ERREICHBAR', requestId: 'req-1' },
+    });
+    for (const rufe of [
+      (kopf: HeadersInit) => belegGET(anfrage(kopf), aufruf(DOK)),
+      (kopf: HeadersInit) => exportGET(anfrage(kopf), exportAufruf(EXPORT)),
+    ]) {
+      const seitenfehler = await rufe({ 'sec-fetch-mode': 'navigate' });
+      expect(seitenfehler.status).toBe(503);
+      expect(seitenfehler.headers.get('content-type')).toBe('text/html; charset=utf-8');
+      expect(await seitenfehler.text()).toContain('Vorgangsnummer req-1');
+      expect(await (await rufe({})).json()).toMatchObject({ error: 'fibu_unavailable' });
+    }
   });
 
   it('Widerruf zwischen Liste und Abruf: fibu verweigert (403), keine Datei', async () => {

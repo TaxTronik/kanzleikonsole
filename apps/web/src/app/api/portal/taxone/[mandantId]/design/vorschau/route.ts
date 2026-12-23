@@ -8,16 +8,20 @@
 // =============================================================================
 
 import { ENDPUNKTE } from '@taxtronik/fibu-contract';
-import { fibuPortalRoute, fibuRouteDatei } from '@/server/fibu/route';
+import { lesbarerFehler } from '@/server/fibu/fehlerseite';
+import { fibuPortalRoute, fibuRouteDatei, type FibuPortalRoute } from '@/server/fibu/route';
 import { fibuDateiAntwort, leselimitAntwort } from '@/server/fibu/taxone/dateien';
 
 export async function GET(
-  _request: Request,
+  request: Request,
   { params }: { params: Promise<{ mandantId: string }> },
 ) {
   const { mandantId } = await params;
   const route = await fibuPortalRoute(mandantId);
-  if (!route.ok) return route.antwort;
+  return lesbarerFehler(request, route.ok ? await beispielrechnung(route) : route.antwort);
+}
+
+async function beispielrechnung(route: FibuPortalRoute): Promise<Response> {
   const gedrosselt = await leselimitAntwort(route);
   if (gedrosselt) return gedrosselt;
   const pdf = await fibuRouteDatei(route, ENDPUNKTE.portalDesignvorschauLesen);

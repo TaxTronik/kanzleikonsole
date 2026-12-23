@@ -12,7 +12,13 @@
 import type { NextRequest } from 'next/server';
 import { ledgerCsv } from '@taxone/core/client';
 import { ENDPUNKTE } from '@taxtronik/fibu-contract';
-import { fibuPortalRoute, fibuRouteAntwort, fibuRouteLesen } from '@/server/fibu/route';
+import { lesbarerFehler } from '@/server/fibu/fehlerseite';
+import {
+  fibuPortalRoute,
+  fibuRouteAntwort,
+  fibuRouteLesen,
+  type FibuPortalRoute,
+} from '@/server/fibu/route';
 import { csvAntwort, leselimitAntwort } from '@/server/fibu/taxone/dateien';
 import { alsSicht } from '@/server/fibu/taxone/sichten';
 
@@ -22,10 +28,13 @@ export async function GET(
 ) {
   const { mandantId } = await params;
   const route = await fibuPortalRoute(mandantId);
-  if (!route.ok) return route.antwort;
+  const jahr = request.nextUrl.searchParams.get('jahr');
+  return lesbarerFehler(request, route.ok ? await kontenexport(route, jahr) : route.antwort);
+}
+
+async function kontenexport(route: FibuPortalRoute, jahr: string | null): Promise<Response> {
   const gedrosselt = await leselimitAntwort(route);
   if (gedrosselt) return gedrosselt;
-  const jahr = request.nextUrl.searchParams.get('jahr');
   if (jahr === null || !/^\d{4}$/.test(jahr)) return fibuRouteAntwort('NICHT_GEFUNDEN');
   const gelesen = await fibuRouteLesen(route, ENDPUNKTE.portalKontenexportLesen, {
     query: { jahr },
