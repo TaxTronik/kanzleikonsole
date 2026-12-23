@@ -16,6 +16,7 @@
 import {
   betrag,
   bestimmungslandsatzNoetigInZeile,
+  centAus,
   dezimalAus,
   zeilensummen,
   type Buchungszeile,
@@ -249,7 +250,9 @@ export function LinesTable({
 function originalLineText(catalog: Buchungskatalog, line: Buchungszeile): string {
   const name = catalog.accounts.find((account) => account.code === line.accountCode)?.name;
   const seite = line.debit ? 'Soll' : 'Haben';
-  const wert = betrag((line.debit || line.credit).replace(',', '.'));
+  const eingabe = line.debit || line.credit;
+  const cent = centAus(eingabe);
+  const wert = cent === null ? eingabe : betrag(dezimalAus(cent));
   const regel = catalog.taxRules.find((rule) => rule.code === line.taxRuleCode)?.label;
   const steuer = line.taxCode
     ? `, Steuerschlüssel ${line.taxCode}`

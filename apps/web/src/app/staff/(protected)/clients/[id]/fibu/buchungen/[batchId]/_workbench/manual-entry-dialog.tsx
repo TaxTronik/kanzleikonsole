@@ -29,6 +29,7 @@ import {
   type Buchungszeile,
 } from '@taxtronik/fibu-contract/anzeige';
 import { confirmDialog, Modal } from '@/components/ui/modal';
+import { callAction } from '@/lib/call-action';
 import type { FibuFehlschlag } from '@/server/fibu/zustand';
 import { buchungErfassenAction } from '../../../_aktionen/buchen';
 import { ActionFeedback } from '../../../_components/feedback';
@@ -226,7 +227,7 @@ export function ManualEntryDialog({
   /** Eine weitere Neubuchung zum selben Original verlangt eine Bestätigung (FP-A2-11). */
   async function record() {
     const body = manuelleBuchungBody(batch.businessUnitId, batch.id, header, lines);
-    const result = await buchungErfassenAction(clientId, body);
+    const result = await callAction(() => buchungErfassenAction(clientId, body));
     const reasons = (result as Partial<FibuFehlschlag>).gruende ?? [];
     if (result.ok || !reasons.includes('WEITERE_NEUBUCHUNG_BESTAETIGEN')) return result;
     const confirmed = await confirmDialog(
@@ -234,7 +235,9 @@ export function ManualEntryDialog({
       { title: 'Weitere Neubuchung', confirmLabel: 'Weitere Neubuchung erfassen' },
     );
     return confirmed
-      ? buchungErfassenAction(clientId, { ...body, confirmAdditionalCorrection: true })
+      ? callAction(() =>
+          buchungErfassenAction(clientId, { ...body, confirmAdditionalCorrection: true }),
+        )
       : result;
   }
 

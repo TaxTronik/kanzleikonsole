@@ -19,7 +19,7 @@ import 'server-only';
 // =============================================================================
 
 import type { TxClient } from '@taxtronik/db';
-import { escapeLikePattern } from '@taxtronik/db/like-pattern';
+import { containsIgnoringCase } from '@taxtronik/db/like-pattern';
 import { berlinDayEndUtc, berlinDayStartUtc } from '@/lib/fmt';
 
 export interface KonsoleDokument {
@@ -139,7 +139,7 @@ export async function belegeNachTitelTx(
     releasedAt: null,
     document: {
       deletedAt: null,
-      title: { contains: escapeLikePattern(filter.suche), mode: 'insensitive' as const },
+      title: containsIgnoringCase(filter.suche),
     },
   };
   const total = await tx.fibuDocumentReference.count({ where });
