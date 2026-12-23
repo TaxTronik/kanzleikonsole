@@ -583,8 +583,8 @@ beschädigten Dump mit einem anderen oder mit der Sicherung aus
 
 In seltenen Fällen verliert bash ein Signal: Läuft der Restore nach Strg-C
 weiter, Strg-C wiederholen; hilft das nicht, `kill -9` mit der PID aus der
-Datei `sperre`. Fehlt am Ende die Meldung zum geltenden Stand (`kill -9`,
-Stromausfall), `./taxtronik fibu status` aufrufen: Nennt es eine nicht
+Datei `sperre`. Fehlt am Ende die Meldung zum geltenden Stand (abgerissene
+Verbindung, `kill -9`, Stromausfall), `./taxtronik fibu status` aufrufen: Nennt es eine nicht
 abgeschlossene Wiederherstellung, den Restore wiederholen und fibu bis dahin nicht
 mit `docker start` starten; die Verbindungsdateien von `fibu-migrate` können noch
 gefüllt sein (doctor: `FEHLT FIBU_LAUFZEIT`), und ein von Hand gestarteter Dienst

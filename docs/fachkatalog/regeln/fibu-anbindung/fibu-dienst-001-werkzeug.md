@@ -445,7 +445,9 @@ Technische Absicherung im Betrieb, keine neue fachliche Aussage. Befunde:
   Datenbankverbindung, auch nicht über Dateien aus dem abgebrochenen Lauf; doctor meldet `FEHLT`. Vom
   Merker bis zum Abschluss bekommt sie nur `fibu-migrate`. Hat jemand inzwischen einen Dienst von Hand
   gestartet, stoppt ihn das Ende mit offenem Merker: In die ungeprüfte Datenbank bucht niemand.
-  Jedes Ende, das die CLI noch bemerkt, nennt den geltenden Stand. `fibu-api` startet erst nach dem
+  Jedes Ende, das die CLI noch bemerkt, nennt den geltenden Stand. Auch ein Signal, das zweimal kurz
+  nacheinander eintrifft (abgerissene Verbindung), lässt das Aufräumen seit dem 23. Dezember 2026 nicht
+  mehr aus, ebenso bei Sicherung und Migrationsschritt. `fibu-api` startet erst nach dem
   Entfernen des Merkers; ein verlangter zweiter Restore verwirft deshalb keine Buchungen.
 - **Keine leeren Bücher.** Eine Datenbank ohne Schema gilt nur ohne Sicherungsstempel, ohne Dump
   in den Ablagen der CLI und ohne Full-Backup mit fibu-Dump als erster Start und wird nie als
@@ -500,7 +502,7 @@ Technische Absicherung im Betrieb, keine neue fachliche Aussage. Befunde:
   an jeder Stelle, Absturz des Servers, verweigerte Verbindung, volle Ablage, leere Altsicherung; im
   CI-Job `restore`), `ops-fibu.test.sh` (neuer Host mit signiertem Release-Vertrag, Stempel im
   Full-Backup, Full-Backup als einziger Beleg, volles temporäres Verzeichnis, Full-Backup bei offenem Merker, Entzug der Verbindung, Verbindung für `fibu-migrate`
-  nur im Migrationsschritt, Rotation, Sicherung ohne Object Store, Schreibfehler, Ablauf der beiden
+  nur im Migrationsschritt, wiederholtes Signal, Rotation, Sicherung ohne Object Store, Schreibfehler, Ablauf der beiden
   Disaster-Recovery-Anleitungen), `fibu-compose.test.mjs` (`fibu-migrate` nie als Folge eines anderen
   Aufrufs, CI-Schritt, Disaster-Recovery-Anleitung).
 

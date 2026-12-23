@@ -1407,20 +1407,39 @@ test_only_the_migration_step_gets_its_connection() {
   pass "FP-L1-N02: only the migration step of the CLI hands fibu-migrate its connection, no compose call by hand starts empty books"
 }
 
+# fibu_run im Hintergrund in eigener Prozessgruppe: Das Signal trifft wie im
+# Terminal alle Prozesse. Die aeussere Shell wartet das Aufraeumen ab.
+fibu_run_gruppe() {
+  set -m
+  ( trap : HUP INT TERM; fibu_run "$@" ) &
+  set +m
+}
+
+# Code fuer fibu_run: Dasselbe Signal ($FALL bis zum ersten "-") trifft noch
+# einmal ein, genau vor dem $2-ten Befehl der Aufraeumfunktion $1. Von selbst
+# geschieht das selten: Bei SIGHUP waehrend einer Befehlsersetzung sendet es deren
+# bash ein zweites Mal an die Prozessgruppe, etwa 0,1 ms nach dem ersten. Der
+# Befehl selbst wartet eine aufraeumende Subshell ab, damit der Test sie ansieht,
+# wenn sie fertig ist.
+zweites_signal() {
+  printf 'trap : HUP INT TERM; BEFEHL=0; set -T; trap '\''if [[ "${FUNCNAME[0]:-}" == %s ]] && (( ++BEFEHL == %s )); then : >"$MARKE.zweites"; kill -s "${FALL%%%%-*}" "$BASHPID"; fi'\'' DEBUG\n' "$1" "${2:-1}"
+}
+
 # FP-L1-N02, FIBU-DIENST-001: Scheiterte der Start von fibu-migrate (Image fehlt)
 # oder brach ihn Strg-C ab, blieben die Verbindungsdateien bis zum naechsten
 # Compose-Aufruf der CLI gefuellt; `docker start` von Hand haette sie gefunden.
-# Auch waehrend des Leerens nach einem gelungenen Start bricht Strg-C ab.
+# Auch waehrend des Leerens nach einem gelungenen Start bricht Strg-C ab. Kam das
+# Signal zweimal kurz nacheinander, entfiel das Leeren ganz.
 test_failed_migration_start_leaves_no_connection_behind() {
-  local env_file="$TMP_DIR/fehlstart.env" out="$TMP_DIR/fehlstart.out" lz="$TMP_DIR/fehlstart.geheim.betrieb/fibu-laufzeit" marke="$TMP_DIR/fehlstart.gefuellt" fall rc
+  local env_file="$TMP_DIR/fehlstart.env" out="$TMP_DIR/fehlstart.out" lz="$TMP_DIR/fehlstart.geheim.betrieb/fibu-laufzeit" marke="$TMP_DIR/fehlstart.gefuellt" fall rc doppelt
   export SECRETS_DIR="$TMP_DIR/fehlstart.geheim"
   managed_env "$env_file"
-  for fall in image HUP INT TERM INT-beim-Leeren; do
-    rm -f -- "$marke" "$marke.leeren" "$marke.weiter"
-    # Eigene Prozessgruppe: Das Signal trifft wie im Terminal alle Prozesse.
-    set -m
+  for fall in image HUP INT TERM INT-beim-Leeren HUP-doppelt INT-doppelt TERM-doppelt; do
+    rm -f -- "$marke" "$marke.leeren" "$marke.weiter" "$marke.zweites"
+    doppelt=""
+    [[ "$fall" != *-doppelt ]] || doppelt="$(zweites_signal fibu_migrate_verbindung_leeren)"
     # shellcheck disable=SC2016 # Expansion erst in fibu_run
-    FALL="$fall" LZ="$lz" MARKE="$marke" fibu_run "$env_file" '
+    FALL="$fall" LZ="$lz" MARKE="$marke" fibu_run_gruppe "$env_file" '
       S3_GENERATED="$TMP_DIR/fehlstart.s3"
       docker() {
         case "$*" in
@@ -1429,19 +1448,20 @@ test_failed_migration_start_leaves_no_connection_behind() {
             [[ -s "$LZ/fibu-migrate.superuser-url" && -s "$LZ/fibu-migrate.owner-url" ]] && : >"$MARKE"
             [[ "$FALL" != INT-beim-Leeren ]] || { : >"$MARKE.leeren"; return 0; }
             [[ "$FALL" != image ]] || { echo "No such image" >&2; return 1; }
-            kill -s "$FALL" 0; sleep 10 ;;
+            kill -s "${FALL%-doppelt}" 0; sleep 10 ;;
         esac
       }
       tar() { if [[ -e "$MARKE.leeren" ]]; then rm -f "$MARKE.leeren"; kill -s INT 0; fi; command tar "$@"; }
-      load_env; run_fibu_migrate' >"$out" 2>&1 &
-    set +m
+      load_env; '"$doppelt"'
+      run_fibu_migrate' >"$out" 2>&1
     rc=0
     { wait "$!" || rc=$?; } 2>/dev/null # ohne "Hangup" der Test-Shell
     (( rc != 0 )) || { cat "$out" >&2; test_fail "$fall: the migration step reports success"; }
     [[ -e "$marke" && ! -e "$marke.leeren" ]] || { cat "$out" >&2; test_fail "Testaufbau $fall: fibu-migrate was started without its connection"; }
-    [[ ! -e "$marke.weiter" ]] || test_fail "$fall: the CLI goes on after the interrupt"
     # HUP und TERM beenden den Befehl sofort; geleert wird kurz danach.
     for _ in $(seq 100); do [[ -s "$lz/fibu-migrate.superuser-url" || -s "$lz/fibu-migrate.owner-url" ]] || break; sleep 0.1; done
+    [[ -z "$doppelt" || -e "$marke.zweites" ]] || test_fail "Testaufbau $fall: no second signal"
+    [[ ! -e "$marke.weiter" ]] || test_fail "$fall: the CLI goes on after the interrupt"
     [[ ! -s "$lz/fibu-migrate.superuser-url" && ! -s "$lz/fibu-migrate.owner-url" ]] || \
       { cat "$out" >&2; test_fail "$fall: the connection of fibu-migrate stays behind after a failed start"; }
     [[ -s "$lz/fibu-api.db-url" && -f "$lz/fibu-migrate.superuser-url" ]] || test_fail "$fall: runtime files are incomplete"
@@ -2536,6 +2556,105 @@ test_aborted_restore_withdraws_the_database_connection_at_once() {
   pass "FP-G2-N02: an aborted restore stops services and withdraws the database connection at once, only fibu-migrate ever gets it, and doctor reports files that still carry it"
 }
 
+# FP-L1-N02, FIBU-DIENST-001: Trifft ein Signal die Sicherung zweimal kurz
+# nacheinander, bleibt trotzdem kein Dump im Klartext im Zwischenverzeichnis, und
+# ein fertiger Dump behaelt seine Pruefsumme, an welcher Stelle des Aufraeumens das
+# zweite auch kommt. Frueher entfiel oder endete das Aufraeumen damit.
+test_repeated_signal_leaves_no_plain_dump_behind() {
+  local env_file="$TMP_DIR/doppelsig.env" out="$TMP_DIR/doppelsig.out" dest="$TMP_DIR/doppelsig-ziel" fall stelle rc
+  export SECRETS_DIR="$TMP_DIR/doppelsig.geheim" CALLS="$TMP_DIR/doppelsig.calls" MARKE="$TMP_DIR/doppelsig.marke"
+  managed_env "$env_file"
+  for fall in HUP INT TERM INT-fertig; do
+    for stelle in 1 2 3 4 5; do
+      rm -rf -- "$dest"; mkdir -p "$dest"; rm -f -- "$MARKE.zweites"
+      # shellcheck disable=SC2016 # Expansion erst in fibu_run
+      FALL="$fall" fibu_run_gruppe "$env_file" "$(backup_docker_stub)"'
+        eval "docker_basis() $(declare -f docker | tail -n +2)"
+        docker() {
+          docker_basis "$@"
+          case "$FALL $*" in *-fertig*) ;; *" pg_dump "*) kill -s "$FALL" 0; sleep 10 ;; esac
+        }
+        load_env; '"$(zweites_signal cleanup_fibu_dump "$stelle")"'
+        fibu_publish_dump "$1" fibu-db-20260101-000000-abc.dump; exit "$?"' "$dest" >"$out" 2>&1
+      rc=0
+      { wait "$!" || rc=$?; } 2>/dev/null # ohne "Hangup" der Test-Shell
+      [[ -e "$MARKE.zweites" ]] || { cat "$out" >&2; test_fail "Testaufbau $fall/$stelle: no second signal"; }
+      (( rc != 0 )) || test_fail "$fall/$stelle: an interrupted backup reports success"
+      [[ -z "$(find "$dest" -mindepth 1 -maxdepth 1 -name '.fibu-db-*')" ]] || \
+        { cat "$out" >&2; find "$dest" >&2; test_fail "$fall/$stelle: the plain dump of the interrupted backup stays behind"; }
+      if [[ "$fall" == *-fertig ]]; then
+        ( cd "$dest" && sha256sum --check --quiet -- fibu-db-20260101-000000-abc.dump.sha256 ) || test_fail "$fall/$stelle: the finished dump lost its checksum"
+      else
+        [[ -z "$(ls -A "$dest")" ]] || test_fail "$fall/$stelle: the interrupted backup leaves files behind"
+      fi
+    done
+  done
+  pass "FP-L1-N02: a repeated signal leaves neither a plain dump nor a dump without checksum behind"
+}
+
+# FP-L1-N02, FP-G2-N02, FIBU-DIENST-001: Dasselbe beim Restore. Ohne Aufraeumen
+# blieben die eingespielte Datenbank, die Verbindungsdateien, ein von Hand
+# gestarteter Dienst und der Mensch ohne Auskunft zurueck, welcher Stand gilt.
+# Stellen: Befehlsersetzungen vor dem Einspielen, vor dem Tausch und danach, sowie
+# das Bereitstellen hinter dem Merker (dessen Umleitung verschluckte die Hinweise).
+test_repeated_signal_ends_the_restore_like_any_other_abort() {
+  local env_file="$TMP_DIR/doppelrest.env" out="$TMP_DIR/doppelrest.out" dump="$TMP_DIR/doppelrest-dumps/fibu-db-20260101-000000-abc.dump"
+  local lz="$TMP_DIR/doppelrest.geheim.betrieb/fibu-laufzeit" fall signal stelle stub rc soll datei
+  export SECRETS_DIR="$TMP_DIR/doppelrest.geheim" CALLS="$TMP_DIR/doppelrest.calls" MARKE="$TMP_DIR/doppelrest.marke"
+  export RESTORE_STATE="$TMP_DIR/doppelrest.merker" BACKUP_HOST_DIR="$TMP_DIR/doppelrest.backups"
+  managed_env "$env_file"
+  mkdir -p "${dump%/*}"; printf 'PGDMPx' >"$dump"
+  ( cd "${dump%/*}" && sha256sum -- "${dump##*/}" >"${dump##*/}.sha256" )
+  # shellcheck disable=SC2016 # Expansion erst in fibu_run
+  stub='
+    S3_GENERATED="$TMP_DIR/doppelrest.s3"
+    signal() { : >"$MARKE.erstes"; rm -f -- "$CALLS.sql"; : >"$CALLS.api-laeuft"; kill -s "${FALL%%-*}" 0; sleep 10; }
+    eval "docker_basis() $(declare -f docker | tail -n +2)"
+    docker() {
+      case "${FALL#*-} $*" in
+        "vorbereiten exec "*" pg_restore --list"*|"einspielen exec "*"-d fibu_restore_neu "*fibu_journal_entry*|"eingesetzt exec "*fibu_audit_seal_timestamp*)
+          [[ -e "$MARKE.erstes" ]] || signal ;;
+        "merker exec "*"-d fibu "*_prisma_migrations*|"merker exec "*"-d fibu "*pg_class*) printf f; return 0 ;;
+        *" stop "*fibu-api*) rm -f -- "$CALLS.api-laeuft" ;;
+        *State.Running*fibu-api) [[ ! -e "$CALLS.api-laeuft" ]] || printf true; return 0 ;;
+        *" exec -i "*" psql "*) cat >>"$CALLS.sql"; return 0 ;;
+      esac
+      docker_basis "$@"
+    }
+    tar() { [[ "${FALL#*-}" != merker || -e "$MARKE.erstes" || ! -e "$RESTORE_STATE" ]] || signal; command tar "$@"; }
+    '"$(zweites_signal fibu_restore_beenden)"'
+    cmd_fibu_restore --file "$1" --confirm-overwrite RESTORE_FIBU_DATABASE'
+  for fall in HUP-vorbereiten HUP-einspielen HUP-merker HUP-eingesetzt INT-einspielen INT-eingesetzt TERM-merker TERM-eingesetzt; do
+    signal="${fall%%-*}"; stelle="${fall#*-}"
+    case "$signal" in HUP) soll=129 ;; INT) soll=130 ;; *) soll=143 ;; esac
+    rm -f -- "$RESTORE_STATE" "$MARKE.erstes" "$MARKE.zweites" "$CALLS.api-laeuft" "$CALLS.sql"; : >"$CALLS"
+    FALL="$fall" fibu_run_gruppe "$env_file" "$(backup_docker_stub)$stub" "$dump" >"$out" 2>&1
+    rc=0
+    { wait "$!" || rc=$?; } 2>/dev/null
+    [[ -e "$MARKE.erstes" ]] || { cat "$out" >&2; test_fail "Testaufbau $fall: no signal"; }
+    (( rc == soll )) || { cat "$out" >&2; test_fail "$fall: exit code $rc instead of $soll"; }
+    grep -Fq "fibu-Restore abgebrochen (SIG$signal). " "$out" || { cat "$out" >&2; test_fail "$fall: the restore ends without saying which state is valid"; }
+    [[ -e "$MARKE.zweites" ]] || test_fail "Testaufbau $fall: no second signal"
+    [[ -z "$(find "$BACKUP_HOST_DIR" "$TMP_DIR" -maxdepth 2 \( -name '.fibu-db-*' -o -name 'doppelrest.merker.tmp.*' \) 2>/dev/null)" ]] || test_fail "$fall: temporary files stay behind"
+    [[ "$stelle" != einspielen ]] || grep -Fq "DROP DATABASE IF EXISTS fibu_restore_neu" "$CALLS.sql" || test_fail "$fall: the new database stays behind"
+    case "$stelle" in
+      merker|eingesetzt)
+        [[ -e "$RESTORE_STATE" ]] || { cat "$out" >&2; test_fail "$fall: no open marker"; }
+        for datei in fibu-migrate.superuser-url fibu-migrate.owner-url fibu-api.db-url fibu-worker.db-url; do
+          [[ -f "$lz/$datei" && ! -s "$lz/$datei" ]] || { cat "$out" >&2; test_fail "$fall: $datei still carries the connection after the abort"; }
+        done
+        [[ ! -e "$CALLS.api-laeuft" ]] || test_fail "$fall: fibu-api started by hand keeps running behind the open marker"
+        assert_contains "$out" "Von Hand gestartet: taxtronik-fibu-api."
+        ;;
+      *)
+        [[ ! -e "$RESTORE_STATE" && -s "$lz/fibu-api.db-url" ]] || { cat "$out" >&2; test_fail "$fall: fibu stays locked although its database is unchanged"; }
+        assert_contains "$out" "Die bisherige fibu-Datenbank ist unveraendert."
+        ;;
+    esac
+  done
+  pass "FP-L1-N02: a repeated signal ends the restore like any other abort, at every step"
+}
+
 # FP-G2-N02: Jeder Compose-Aufruf der CLI stellt die Laufzeitdateien bereit,
 # auch `logs` oder `ps` aus einem zweiten Terminal. Frueher loeschte er dabei das
 # Zwischenverzeichnis eines laufenden Restores oder deploy, und er leerte die
@@ -3559,6 +3678,8 @@ run_test test_schedule_makes_room_before_the_database_must_answer
 run_test test_backup_respects_a_disable_in_the_meantime
 run_test test_waiting_backup_uses_the_settings_of_the_time_it_runs
 run_test test_aborted_restore_withdraws_the_database_connection_at_once
+run_test test_repeated_signal_leaves_no_plain_dump_behind
+run_test test_repeated_signal_ends_the_restore_like_any_other_abort
 run_test test_second_terminal_does_not_disturb_the_runtime_files
 run_test test_disable_leaves_no_runtime_files_beside_a_running_call
 run_test test_full_disk_still_shows_and_stops_services

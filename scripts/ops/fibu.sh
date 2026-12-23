@@ -1404,12 +1404,12 @@ fibu_wait_db_healthy() {
   done
 }
 
-# EXIT-Trap in run_fibu_migrate. Strg-C und ein geschlossenes Terminal
-# unterbrechen das Leeren nicht (wie fibu_restore_beenden). Nach einem Signal
-# laeuft er noch im Aufruf von compose; dessen Merker gilt dann weiter.
+# EXIT- und Signal-Trap in run_fibu_migrate (Signale siehe FIBU_RESTORE_PHASE).
+# Strg-C und ein geschlossenes Terminal unterbrechen das Leeren nicht. Nach einem
+# Signal laeuft es noch im Aufruf von compose; dessen Merker gilt dann weiter.
 fibu_migrate_verbindung_leeren() {
   trap '' HUP INT PIPE
-  trap - TERM
+  trap - TERM EXIT
   ( _TAXTRONIK_INTERNAL_FIBU_MIGRATE=0 fibu_laufzeit_bereitstellen managed >/dev/null ) || \
     warn "Verbindungsdateien von fibu-migrate moeglicherweise nicht geleert; der naechste gelungene Compose-Aufruf der CLI holt es nach (./taxtronik doctor: FIBU_LAUFZEIT)."
 }
@@ -1427,9 +1427,9 @@ run_fibu_migrate() {
   (
     fibu_laufzeit_sperren
     trap fibu_migrate_verbindung_leeren EXIT
-    trap 'exit 1' HUP INT TERM
+    trap 'fibu_migrate_verbindung_leeren; exit 1' HUP INT TERM
     _TAXTRONIK_INTERNAL_FIBU_MIGRATE=1 compose --profile fibu up -d --no-deps fibu-migrate || exit 1
-    # Hier wirkt Strg-C noch, im EXIT-Trap nicht mehr: deploy liefe weiter.
+    # Hier bricht Strg-C noch ab, im EXIT-Trap nicht mehr: deploy liefe weiter.
     if ( fibu_laufzeit_bereitstellen managed >/dev/null 2>&1 ); then trap - EXIT; fi
   ) || die "fibu-migrate konnte nicht gestartet werden."
   code="$(docker wait "$FIBU_MIGRATE_CONTAINER" 2>/dev/null || echo 1)"
@@ -2122,16 +2122,19 @@ fibu_publish_dump() (
   umask 077
   fibu_dump_reste_loeschen "$dest" || return 1
   stage="$(mktemp -d -- "$dest/.fibu-db-XXXXXXXX")" || return 1
-  # shellcheck disable=SC2317 # Der EXIT-Trap ruft die Aufraeumfunktion auf.
+  # Jedes Signal raeumt selbst auf (siehe FIBU_RESTORE_PHASE), auch eines waehrend
+  # des Aufraeumens: Dann beginnt es von vorn. Deshalb faellt die Pruefsumme vor
+  # dem Dump weg; umgekehrt gaelte die im Ziel als verwaist.
+  # shellcheck disable=SC2317 # Die Traps rufen die Aufraeumfunktion auf.
   cleanup_fibu_dump() {
     if [[ "$stage/$name.sha256" -ef "$dest/$name.sha256" && ! "$stage/$name" -ef "$dest/$name" ]]; then
       rm -f -- "$dest/$name.sha256"
     fi
-    rm -f -- "$stage/$name" "$stage/$name.sha256"
-    rmdir -- "$stage"
+    rm -f -- "$stage/$name.sha256" && rm -f -- "$stage/$name"
+    [[ ! -d "$stage" ]] || rmdir -- "$stage"
   }
   trap cleanup_fibu_dump EXIT
-  trap 'exit 1' HUP INT TERM
+  trap 'cleanup_fibu_dump; exit 1' HUP INT TERM
   if ! docker exec "$FIBU_DB_CONTAINER" pg_dump -U fibu -d fibu --format=custom --compress=6 >"$stage/$name"; then
     warn "pg_dump der fibu-Datenbank fehlgeschlagen."
     return 1
@@ -2561,8 +2564,9 @@ fibu_restore_merker_schreiben() {
     chmod 0600 "$tmp" && mv -f -- "$tmp" "$FIBU_RESTORE_STATE"; then
     # Der Merker muss einen Stromausfall vor der Datenbank ueberstehen.
     sync -- "$FIBU_RESTORE_STATE" "$(dirname "$FIBU_RESTORE_STATE")" 2>/dev/null || true
-    # Ab jetzt findet `docker start` keine Verbindung mehr vor.
-    fibu_laufzeit_bereitstellen managed >/dev/null
+    # Ab jetzt findet `docker start` keine Verbindung mehr vor. In einer Subshell:
+    # Die Umleitung gaelte bei einem Abbruch auch fuer die Hinweise im Trap.
+    ( fibu_laufzeit_bereitstellen managed >/dev/null ) || exit 1
     return 0
   fi
   rm -f -- "$tmp"
@@ -2624,19 +2628,25 @@ fibu_restore_neue_loeschen() {
     docker exec -i "$FIBU_DB_CONTAINER" psql -X -q -U fibu -d postgres -v ON_ERROR_STOP=1 >/dev/null
 }
 
-# Stand von cmd_fibu_restore fuer den EXIT-Trap; global, weil bash lokale
-# Variablen bei einem Ende durch set -e vor dem Trap verwirft. Phase:
+# Stand von cmd_fibu_restore fuer das Aufraeumen; global, weil bash lokale
+# Variablen bei einem Ende durch set -e vor dem EXIT-Trap verwirft. Phase:
 # vorbereiten -> einspielen (FIBU_RESTORE_DB kann bestehen) -> tauschen (Ausgang
 # offen) -> eingesetzt. ALT: neuer Name der bisherigen Datenbank, OFFEN: Der
 # Merker stand schon vorher.
+#
+# Signal-Traps rufen das Aufraeumen selbst auf, statt es mit `exit` dem EXIT-Trap
+# zu ueberlassen: Kommt dasselbe Signal noch einmal, bevor dessen erster Befehl
+# laeuft, fuehrt bash dort wieder `exit` aus, und das Aufraeumen entfaellt ganz.
+# Ein SIGHUP waehrend einer Befehlsersetzung kommt von selbst zweimal: Deren bash
+# reicht es beim Beenden noch einmal an die Prozessgruppe weiter.
 FIBU_RESTORE_PHASE=""
 FIBU_RESTORE_SIGNAL=""
 FIBU_RESTORE_BESTAND=""
 FIBU_RESTORE_OFFEN=0
 FIBU_RESTORE_ALT=""
 
-# EXIT-Trap: jedes Ende vor dem Abschluss (die, set -e, Signal). Raeumt auf und
-# nennt den geltenden Stand. $1: Exit-Code.
+# EXIT- und Signal-Trap: jedes Ende vor dem Abschluss (die, set -e, Signal).
+# Raeumt auf und nennt den geltenden Stand. $1: Exit-Code.
 fibu_restore_beenden() {
   # Ein geschlossenes Terminal sendet SIGHUP meist zweimal (Kernel und
   # Login-Shell), Strg-C wird oft wiederholt: Beides unterbricht das kurze
@@ -2665,6 +2675,7 @@ fibu_restore_beenden() {
   if [[ "$FIBU_RESTORE_PHASE" == "einspielen" && "$FIBU_RESTORE_BESTAND" =~ ^(schema|kein-zugriff)$ ]] && (( FIBU_RESTORE_OFFEN == 0 )); then
     rm -f -- "$FIBU_RESTORE_STATE"
   fi
+  rm -f -- "$FIBU_RESTORE_STATE".tmp.*
   # Dateien nach dem Merker: Offen naehme `docker start` die vorhandenen Container
   # samt Verbindung; faellt er weg, bekommen die Dienste sie zurueck.
   ( fibu_laufzeit_bereitstellen managed >/dev/null ) || ! fibu_restore_offen || \
@@ -2789,9 +2800,9 @@ cmd_fibu_restore() {
   # sich dabei mit gewoehnlichem Exit-Code, und bash haelt das Signal dann fuer
   # erledigt; pg_dump saehe nur wie gescheitert aus.
   trap 'fibu_restore_beenden "$?"' EXIT
-  trap 'FIBU_RESTORE_SIGNAL=SIGHUP; exit 129' HUP
-  trap 'FIBU_RESTORE_SIGNAL=SIGINT; exit 130' INT
-  trap 'FIBU_RESTORE_SIGNAL=SIGTERM; exit 143' TERM
+  trap 'FIBU_RESTORE_SIGNAL=SIGHUP; fibu_restore_beenden 129' HUP
+  trap 'FIBU_RESTORE_SIGNAL=SIGINT; fibu_restore_beenden 130' INT
+  trap 'FIBU_RESTORE_SIGNAL=SIGTERM; fibu_restore_beenden 143' TERM
   fibu_restore_dienste_stoppen
   fibu_db_starten
   # Inhalt vor dem Merker pruefen: Ein leerer oder fremder Dump sperrt nichts
