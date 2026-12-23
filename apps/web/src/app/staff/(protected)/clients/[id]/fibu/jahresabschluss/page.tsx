@@ -15,7 +15,8 @@
 // `abholungAbweisungenLesen`. Ein gescheiterter Exportauftrag zeigt seit E3 den
 // festen Text zu seinem Fehlercode aus dem Vertrag (`fehlercode`,
 // `auftragFehlerText` in server/fibu/zustand.ts), nie einen Text des Dienstes.
-// Vorbelegungen: `./vorgaben.ts`.
+// Vorbelegungen: `./vorgaben.ts`; Auswahl der Prüfungsbestände für das Dossier:
+// `./pruefungsbestaende.ts`.
 // =============================================================================
 
 import {
@@ -45,6 +46,7 @@ import {
 } from '@/server/fibu/seite';
 import { listenSeite, seitenAbfrage, vorhandeneSeiteLesen } from '@/server/fibu/blaettern';
 import type { FibuSeitenZustand } from '@/server/fibu/zustand';
+import { BeginnmonatAbweichung, beginnWeichtAb } from '../_components/beginnmonat';
 import { CreateFiscalYearForm, LockFiscalYearButton } from '../_components/fiscal-year-forms';
 import {
   FibuDraftNotice,
@@ -57,7 +59,8 @@ import {
   type FibuRechte,
 } from '../_components/fibu-frame';
 import { Kuerzungshinweis, ListenSeiten } from '../_components/listen-seiten';
-import { EuerRequestForm, ExportRequestForm, type UnitOption } from '../_components/request-forms';
+import { ExportRequestForm } from '../_components/export-form';
+import { EuerRequestForm, type UnitOption } from '../_components/request-forms';
 import { SnapshotTable } from '../_components/snapshot-table';
 import {
   dokumentDownloadHref,
@@ -67,6 +70,7 @@ import {
   type KonsoleDokument,
 } from '../belege/dokumente';
 import { AbweisungenTable, type Abweisung } from './abweisungen';
+import { pruefungsbestaendeTx, type Pruefungsbestand } from './pruefungsbestaende';
 import { euerJahrVorgabe, exportZeitraumVorgabe, neuesWirtschaftsjahrVorgabe } from './vorgaben';
 
 type Uebersicht = z.output<typeof UebersichtAntwortSchema>;
@@ -75,6 +79,31 @@ type Exporte = z.output<typeof ExporteAntwortSchema>;
 type ExportZeile = Exporte['exports'][number];
 
 const TITEL = 'Jahresabschluss und Exporte';
+
+function Sperre({
+  clientId,
+  jahr,
+  betrieb,
+  darfSperren,
+}: {
+  clientId: string;
+  jahr: Uebersicht['fiscalYears'][number];
+  betrieb: Uebersicht['units'][number] | undefined;
+  darfSperren: boolean;
+}) {
+  if (jahr.lockedAt) {
+    return (
+      <span className="badge-gray" title={jahr.lockReason ?? undefined}>
+        gesperrt
+      </span>
+    );
+  }
+  if (!darfSperren) return <span className="badge-green">offen</span>;
+  if (betrieb && beginnWeichtAb(jahr, betrieb)) {
+    return <BeginnmonatAbweichung clientId={clientId} jahr={jahr} betrieb={betrieb} />;
+  }
+  return <LockFiscalYearButton clientId={clientId} fiscalYearId={jahr.id} label={`${jahr.year}`} />;
+}
 
 function FiscalYears({
   clientId,
@@ -87,7 +116,7 @@ function FiscalYears({
   abschluss: Jahresabschluss;
   rechte: FibuRechte;
 }) {
-  const unitName = new Map(stamm.units.map((unit) => [unit.id, unit.name]));
+  const betriebe = new Map(stamm.units.map((unit) => [unit.id, unit]));
   const status = new Map(abschluss.fiscalYearStatus.map((row) => [row.fiscalYearId, row]));
   return (
     <section className="card overflow-x-auto" aria-labelledby="fibu-fy-title">
@@ -108,7 +137,7 @@ function FiscalYears({
         <tbody className="divide-y divide-border-subtle">
           {stamm.fiscalYears.map((fiscalYear) => (
             <tr key={fiscalYear.id}>
-              <td className="px-3 py-2">{unitName.get(fiscalYear.businessUnitId) ?? '–'}</td>
+              <td className="px-3 py-2">{betriebe.get(fiscalYear.businessUnitId)?.name ?? '–'}</td>
               <td className="px-3 py-2 tabular-nums">{fiscalYear.year}</td>
               <td className="px-3 py-2 tabular-nums">
                 {kalendertag(fiscalYear.startsOn)}–{kalendertag(fiscalYear.endsOn)}
@@ -120,19 +149,12 @@ function FiscalYears({
                 {status.get(fiscalYear.id)?.postedEntries ?? 0}
               </td>
               <td className="px-3 py-2">
-                {fiscalYear.lockedAt ? (
-                  <span className="badge-gray" title={fiscalYear.lockReason ?? undefined}>
-                    gesperrt
-                  </span>
-                ) : rechte.admin ? (
-                  <LockFiscalYearButton
-                    clientId={clientId}
-                    fiscalYearId={fiscalYear.id}
-                    label={`${fiscalYear.year}`}
-                  />
-                ) : (
-                  <span className="badge-green">offen</span>
-                )}
+                <Sperre
+                  clientId={clientId}
+                  jahr={fiscalYear}
+                  betrieb={betriebe.get(fiscalYear.businessUnitId)}
+                  darfSperren={rechte.admin}
+                />
               </td>
             </tr>
           ))}
@@ -201,11 +223,9 @@ function ExportsTable({
           <tr key={job.id}>
             <td className="px-3 py-2">
               {text(EXPORT_ART, job.exportType)}
-              {job.businessUnitId ? (
-                <span className="block text-xs text-muted">
-                  {unitName.get(job.businessUnitId) ?? ''}
-                </span>
-              ) : null}
+              <span className="block text-xs text-muted">
+                {job.businessUnitId ? (unitName.get(job.businessUnitId) ?? '') : 'Alle Betriebe'}
+              </span>
             </td>
             <td className="px-3 py-2 tabular-nums">
               {kalendertag(job.periodFrom)}–{kalendertag(job.periodTo)}
@@ -253,11 +273,13 @@ function YearEnd({
   exporte,
   abweisungen,
   ablage,
+  bestaende,
   rechte,
 }: {
   clientId: string;
   stamm: Uebersicht;
   abschluss: Jahresabschluss;
+  bestaende: readonly Pruefungsbestand[];
   exporte: Exporte;
   abweisungen: readonly Abweisung[];
   ablage: Map<string, KonsoleDokument>;
@@ -295,7 +317,11 @@ function YearEnd({
           />
         ) : null}
       </section>
-      <SnapshotTable title="EÜR-Arbeitsstände" snapshots={abschluss.euerSnapshots} />
+      <SnapshotTable
+        title="EÜR-Arbeitsstände"
+        snapshots={abschluss.euerSnapshots}
+        olderOmitted={abschluss.olderSnapshotsOmitted}
+      />
       <section className="card space-y-3 p-4" aria-labelledby="fibu-export-title">
         <h2 id="fibu-export-title" className="text-base font-semibold text-primary">
           Exporte
@@ -306,6 +332,7 @@ function YearEnd({
             units={units}
             defaultFrom={zeitraum.von}
             defaultTo={zeitraum.bis}
+            bestaende={bestaende}
           />
         ) : (
           <p className="text-xs text-muted">Exporte fordert an, wer festschreiben darf.</p>
@@ -386,13 +413,16 @@ export default async function FibuYearEndPage({
     );
   }
   const { exports } = exporte.daten;
-  const ablage = await fibuTenantLesen(seite, (tx) =>
-    dokumenteZuReferenzenTx(
+  const bezug = { tenantId: seite.session.user.tenantId, mandantId: seite.mandantId };
+  const { ablage, bestaende } = await fibuTenantLesen(seite, async (tx) => ({
+    ablage: await dokumenteZuReferenzenTx(
       tx,
-      { tenantId: seite.session.user.tenantId, mandantId: seite.mandantId },
+      bezug,
       exports.flatMap((job) => (job.dokument ? [job.dokument] : [])),
     ),
-  );
+    // Nur für das Formular; anfordern darf, wer festschreibt.
+    bestaende: rechte.post ? await pruefungsbestaendeTx(tx, bezug) : [],
+  }));
 
   return (
     <FibuFrame clientId={id} clientName={mandant.name} section="jahresabschluss" title={TITEL}>
@@ -403,6 +433,7 @@ export default async function FibuYearEndPage({
         exporte={exporte.daten}
         abweisungen={abweisungen.daten.eintraege}
         ablage={ablage}
+        bestaende={bestaende}
         rechte={rechte}
       />
     </FibuFrame>

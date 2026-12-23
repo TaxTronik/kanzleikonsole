@@ -32,7 +32,7 @@ import Link from 'next/link';
 import type { ReactNode } from 'react';
 import type { z } from 'zod';
 import { fibuLesen, fibuLesenOptional, fibuMandantSeite } from '@/server/fibu/seite';
-import { bankkontenHref } from '@/server/fibu/taxone/pfade';
+import { bankkontenHref, betreuungHref } from '@/server/fibu/taxone/pfade';
 import type { FibuSeitenZustand } from '@/server/fibu/zustand';
 import {
   FibuFrame,
@@ -269,7 +269,18 @@ export default async function FibuSettingsPage({
             </li>
           ))}
         </ul>
-        {rechte.admin ? <BusinessUnitForm clientId={id} /> : null}
+        {rechte.admin ? (
+          <>
+            <p className="text-xs text-muted">
+              Name, Art und Beginn des Wirtschaftsjahres ändern Sie unter{' '}
+              <Link href={betreuungHref(id)} className="underline">
+                Betreuung
+              </Link>
+              .
+            </p>
+            <BusinessUnitForm clientId={id} />
+          </>
+        ) : null}
       </section>
       <section
         id="umsatzsteuerjahre"

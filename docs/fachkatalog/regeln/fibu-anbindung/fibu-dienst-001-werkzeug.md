@@ -202,6 +202,10 @@ code_refs:
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/_components/uebersicht-hinweise.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/steuern/_components/steuerdaten.ts'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/steuern/_components/steuer-hinweise.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/_components/export-form.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/jahresabschluss/pruefungsbestaende.ts'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/_components/beginnmonat.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/taxone/betreuung/page.tsx'
 test_refs:
   - apps/web/src/server/fibu/__tests__/zustand.test.ts
   - apps/web/src/server/fibu/__tests__/seite.test.ts
@@ -261,6 +265,7 @@ test_refs:
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/umsatzsteuerjahr-formular.test.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/uebersicht.test.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/steuern-seite.test.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/jahresabschluss-seite.test.tsx'
 feature_refs:
   - docs/adr/0016-fibu-als-eigener-dienst.md
 related_rules:
@@ -593,6 +598,18 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   zeigen die Hinweise ihrer Berechnung, und ausgelassene ältere Revisionen sind gezählt. Ohne
   Umsatzsteuerjahr führt die Liste zur Anlage; bei Dauerfristverlängerung ohne Vorjahressumme steht, woraus
   die Sondervorauszahlung berechnet wird (`steuern-seite.test.tsx`).
+- **Exporte über alle Betriebe und Prüfungsbestand für das Dossier (FP-V4-N02, 23. Dezember 2026).**
+  Datenträgerüberlassung und Prüfdossier lassen sich über alle Betriebe anfordern; bei mehreren Betrieben
+  ist die Wahl ausdrücklich zu treffen. Der DATEV-Buchungsstapel bleibt je Betrieb. FIBU-EXPORT-GOBD-001 im
+  Dienst nennt „Betrieb und Zeitraum“ als Angaben; der Dienst nimmt die Anforderung ohne Betrieb an. Ob das
+  fachlich gewollt ist, ist offen. Für das Dossier lässt sich ein abgelegter Prüfungsbestand wählen; die
+  Kennung kommt aus der Bindung der Konsole (FIBU-NACHWEIS-001), ob er passt, prüft fibu
+  (`jahresabschluss-seite.test.tsx`).
+- **Beginnmonat eines Betriebs (FP-G1-N01, 23. Dezember 2026).** Die Betreuung erklärt, dass sich der Beginn
+  des Wirtschaftsjahres ändern lässt, solange zum Betrieb nichts erfasst ist, und dass angelegte
+  Wirtschaftsjahre dann mitziehen; eine Ablehnung zeigt die Begründung des Dienstes. Beginnt ein
+  Wirtschaftsjahr in einem anderen Monat als sein Betrieb, nennt der Jahresabschluss vor der Sperre Jahr,
+  Beginn und den einzustellenden Monat (`jahresabschluss-seite.test.tsx`, im Dienst FIBU-UNIT-001).
 - **Zeitlimit je Endpunkt (FP-A4-02, 22. Dezember 2026).** Nennt das Register des Vertrags für einen
   Endpunkt ein eigenes Zeitlimit (60 Sekunden für Stapelvorgänge, die Gesamtprüfung und alles, was
   eine PDF druckt), wartet die Konsole so lange, sonst zehn Sekunden; Wiederholungen eines

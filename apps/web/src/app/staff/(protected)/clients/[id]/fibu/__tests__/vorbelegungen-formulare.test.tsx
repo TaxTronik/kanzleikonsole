@@ -49,10 +49,10 @@ import { berlinerKalendertag } from '@taxtronik/fibu-contract/anzeige';
 import { AuditorGrantForm, AuditorRevokeForm } from '../_components/auditor-access';
 import { FibuFeedbackScope } from '../_components/feedback-scope';
 import { CreateFiscalYearForm } from '../_components/fiscal-year-forms';
+import { ExportRequestForm } from '../_components/export-form';
 import {
   AuditRequestForm,
   EuerRequestForm,
-  ExportRequestForm,
   VatReturnRequestForm,
 } from '../_components/request-forms';
 import { VatYearForm } from '../_components/vat-year-form';

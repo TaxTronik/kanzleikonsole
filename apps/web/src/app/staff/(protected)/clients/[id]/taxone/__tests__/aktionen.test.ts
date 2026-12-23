@@ -234,6 +234,23 @@ describe('Vorgänge der Kanzlei', () => {
     expect(m.revalidate).not.toHaveBeenCalled();
   });
 
+  it('FP-G1-N01: ein abgelehnter Beginnmonat nennt, was schon erfasst ist', async () => {
+    // Wortlaut des Dienstes (einrichtung/beginnmonat.ts); nur er kennt die Gründe.
+    const meldung =
+      'Der Beginnmonat lässt sich nicht mehr ändern: Zum Betrieb sind Wirtschaftsjahre angelegt (2026, 2027), und es gibt bereits Buchungsstapel. Ein Wechsel des Wirtschaftsjahres mit Rumpfwirtschaftsjahr ist hier nicht möglich.';
+    m.rufe.mockImplementation(async (endpunkt: unknown) => {
+      if (endpunkt === ENDPUNKTE.taxoneBetriebSpeichern) {
+        throw new FibuKonflikt({ status: 409, konflikt: 'TAXONE_ABGELEHNT', meldung });
+      }
+      return { daten: null, requestId: 'r', status: 200 };
+    });
+    const betrieb = { kind: 'OTHER', name: 'Laden', shortName: 'L', fiscalYearStartMonth: 7 };
+    expect(await aktionen.saveBusinessUnit(MANDANT, betrieb as never)).toMatchObject({
+      ok: false,
+      error: meldung,
+    });
+  });
+
   it('Absagen: Fragen stellen und zurücknehmen nur die Mandantin', async () => {
     expect(await aktionen.askAdvisor(MANDANT, {})).toMatchObject({
       ok: false,

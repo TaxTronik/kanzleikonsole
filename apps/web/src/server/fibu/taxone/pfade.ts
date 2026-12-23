@@ -29,3 +29,8 @@ export const BANKKONTEN_ANKER = 'bankkonten';
 export function bankkontenHref(mandantId: string): string {
   return `${taxoneKanzleiBasis(mandantId)}#${BANKKONTEN_ANKER}`;
 }
+
+/** Betriebe und ihr Beginnmonat (FIBU-UNIT-001). */
+export function betreuungHref(mandantId: string): string {
+  return `${taxoneKanzleiBasis(mandantId)}/betreuung`;
+}

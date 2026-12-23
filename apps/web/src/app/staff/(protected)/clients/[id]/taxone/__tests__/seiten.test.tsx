@@ -7,7 +7,7 @@
 // liest ihre `taxone*`-Sichten bzw. Freischaltung und Bankkonten; Bedienelemente
 // nach Rechten; Aktionen an den geprüften Mandanten gebunden.
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { ReactElement } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
@@ -237,6 +237,15 @@ describe('Inhalte nach Rechten', () => {
     });
     const aktionen = h.props['CatalogForm']!['actions'] as Record<string, unknown>;
     expect(Object.keys(aktionen).sort()).toEqual(['approveCatalogItem', 'saveCatalogItem']);
+  });
+
+  it('FP-G1-N01: Betreuung erklärt, bis wann der Beginnmonat änderbar ist und was mitzieht', async () => {
+    liefere({ taxoneEinstellungenLesen: { advisorLabel: 'Betreuung' }, taxoneBetriebeLesen: [] });
+    await zeige(() => import('../betreuung/page'));
+    const hinweis = renderToStaticMarkup(<>{h.props['AdvisorPanel']!['intro'] as ReactNode}</>);
+    expect(hinweis).toContain('solange zum Betrieb noch nichts erfasst ist');
+    expect(hinweis).toContain('Angelegte Wirtschaftsjahre ziehen dann mit');
+    expect(hinweis).toContain('ein Rumpfwirtschaftsjahr behält sein Ende');
   });
 
   it('Fragen: Texte aus dem Postfach, Ansicht der Betreuung', async () => {

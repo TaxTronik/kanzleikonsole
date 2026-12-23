@@ -14,6 +14,7 @@ import { RECHNUNGSANGABE } from '@taxtronik/fibu-contract/anzeige';
 export const FELDNAMEN: Readonly<Record<string, string>> = {
   // ---- Stapel
   businessUnitId: 'Betrieb',
+  snapshotId: 'Prüfungsbestand',
   fiscalYear: 'Wirtschaftsjahr',
   label: 'Bezeichnung',
   periodFrom: 'Beginn des Zeitraums',
@@ -150,7 +151,6 @@ export const OHNE_EINGABEFELD: ReadonlySet<string> = new Set([
   'recurringEvidence',
   'returnType',
   'rule',
-  'snapshotId',
   'sourceRecordIds',
   'steuerregion',
   'target',
