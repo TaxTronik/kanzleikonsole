@@ -1,8 +1,10 @@
 // =============================================================================
 // E2E-Helper: Portal-Login via Magic-Link (MailHog)
 // =============================================================================
+import { createHash, randomBytes } from 'node:crypto';
 import { type Page, type APIRequestContext, expect } from '@playwright/test';
 import { expectPageReady, expectServerActionResponse, gotoReady } from './page-ready';
+import { psql } from './postgres';
 import { flushRedisDb } from './redis';
 
 const MAILHOG_URL = process.env['E2E_MAILHOG_URL'] ?? 'http://127.0.0.1:8025';
@@ -57,6 +59,39 @@ export async function loginAsMandant(page: Page, request: APIRequestContext): Pr
   // Wait for redirect to dashboard (may take a moment with Turbopack)
   await page.waitForURL(/\/portal\/dashboard/, { timeout: 15_000 }).catch(() => {});
   await expectPortalDashboardReady(page);
+}
+
+const sqlText = (value: string) => `'${value.replace(/'/g, "''")}'`;
+
+/** Aktiver Kontakt mit dieser Adresse beim Mandanten; Kennung des Kontakts. */
+export function ensurePortalContact(clientId: string, email: string): string {
+  return psql(
+    `INSERT INTO client_contact (tenant_id, client_id, email, full_name, updated_at)
+     SELECT tenant_id, id, ${sqlText(email)}, 'Anna Muster', now() FROM client
+      WHERE id = ${sqlText(clientId)}
+     ON CONFLICT (tenant_id, client_id, email)
+     DO UPDATE SET active = true, notifications_enabled = true
+     RETURNING id;`,
+  ).split(/\s/)[0]!;
+}
+
+/** Anmeldung eines Kontakts mit einem eigenen Einmal-Link, ohne Mailversand. */
+export async function loginAsContact(
+  page: Page,
+  contactId: string,
+  clientName: string,
+): Promise<void> {
+  const token = randomBytes(32).toString('base64url');
+  const hash = createHash('sha256').update(token).digest('hex');
+  psql(
+    `INSERT INTO magic_link (tenant_id, contact_id, email, token_hash, expires_at)
+     SELECT tenant_id, id, email, ${sqlText(hash)}, now() + interval '10 minutes'
+       FROM client_contact WHERE id = ${sqlText(contactId)};`,
+  );
+  await page.goto(`/portal/login/verify?token=${token}`);
+  await page.getByRole('button', { name: clientName }).click();
+  await expect(page).toHaveURL(/\/portal\/dashboard/, { timeout: 30_000 });
+  await expectPageReady(page);
 }
 
 export async function expectPortalDashboardReady(page: Page, timeout = 20_000): Promise<void> {

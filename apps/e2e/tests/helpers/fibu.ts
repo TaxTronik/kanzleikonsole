@@ -148,6 +148,31 @@ export async function stapelAnlegen(page: Page, basis: string, monat: string): P
   ]);
 }
 
+/**
+ * Erteilt am Bereich „Prüfung“ einen bis heute gültigen Zugang für ein neues Prüferkonto
+ * und gibt dessen erstes Passwort zurück.
+ */
+export async function prueferzugangErteilen(
+  page: Page,
+  basis: string,
+  zugang: { email: string; name: string; von: string; bis: string; umfang: readonly string[] },
+): Promise<string> {
+  await page.goto(`${basis}/pruefung`);
+  await page.getByLabel('E-Mail-Adresse des Prüfers').fill(zugang.email);
+  await page.getByLabel('Name des Prüfers').fill(zugang.name);
+  await page.getByLabel('Prüfungszeitraum von').fill(zugang.von);
+  await page.getByLabel('bis', { exact: true }).fill(zugang.bis);
+  for (const art of zugang.umfang) await page.getByLabel(art, { exact: true }).check();
+  await page.getByLabel('Gültig bis einschließlich').fill(berlinToday().iso);
+  await page.getByLabel('Grund und Prüfungsanordnung').fill(`Prüfungsanordnung ${zugang.name}`);
+  await page.getByRole('button', { name: 'Prüferzugang erteilen' }).click();
+  await confirmStepUp(page);
+  const hinweis = page
+    .getByRole('status')
+    .filter({ hasText: `Erstes Passwort für ${zugang.email}` });
+  return (await hinweis.locator('code').innerText()).trim();
+}
+
 export interface Zeile {
   konto: string;
   soll?: string;

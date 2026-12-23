@@ -1,12 +1,17 @@
-// Fachkatalog: ACCESS-TENANT-RLS-001
+// Fachkatalog: ACCESS-TENANT-RLS-001, FIBU-PORTAL-001
 // Eine Person mit zwei Mandaten und zwei offenen Tabs: Nach einem Profilwechsel im
 // zweiten Tab behält Next im ersten das Layout des früheren Mandanten und rendert
 // nur die Seite neu. Die Seite des anderen Mandanten darf dort nicht erscheinen.
-import { createHash, randomBytes } from 'node:crypto';
+// Dasselbe gilt in taxone („Mein Betrieb“) gegen den echten fibu-Dienst: Weder eine
+// Aktion noch ein Hochladen aus dem alten Tab landet beim anderen Mandanten (K-N01).
+import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
-import { FIXTURE_CLIENTS, fixtureClientId, sqlText } from './helpers/fibu';
-import { expectPageReady, gotoReady } from './helpers/page-ready';
+import { ADMIN_EMAIL } from './helpers/auth';
+import { FIXTURE_CLIENTS, fixtureClientId, loginAs, sqlText } from './helpers/fibu';
+import { gotoReady } from './helpers/page-ready';
+import { ensurePortalContact, loginAsContact } from './helpers/portal-auth';
 import { psql } from './helpers/postgres';
+import { chooseFiles, eInvoice, openInbound, unlockTaxone } from './helpers/taxone';
 
 const EMAIL = 'zwei.mandate@example.test';
 const A = FIXTURE_CLIENTS.buchung;
@@ -14,36 +19,15 @@ const B = FIXTURE_CLIENTS.einrichtung;
 const SWITCHED = 'Mandantenprofil gewechselt';
 
 /** Aktiver Kontakt derselben Person beim Mandanten; Kennung des Kontakts. */
-function contactAt(fixture: 'buchung' | 'einrichtung'): string {
-  return psql(
-    `INSERT INTO client_contact (tenant_id, client_id, email, full_name, updated_at)
-     SELECT tenant_id, id, ${sqlText(EMAIL)}, 'Anna Muster', now() FROM client
-      WHERE id = ${sqlText(fixtureClientId(fixture))}
-     ON CONFLICT (tenant_id, client_id, email)
-     DO UPDATE SET active = true, notifications_enabled = true
-     RETURNING id;`,
-  ).split(/\s/)[0]!;
-}
+const contactAt = (fixture: 'buchung' | 'einrichtung') =>
+  ensurePortalContact(fixtureClientId(fixture), EMAIL);
 
 const notifications = () =>
   psql(
     `SELECT bool_and(notifications_enabled) FROM client_contact WHERE email = ${sqlText(EMAIL)};`,
   );
 
-/** Anmeldung mit einem eigenen Einmal-Link, ohne Mailversand. */
-async function login(page: Page, contactId: string): Promise<void> {
-  const token = randomBytes(32).toString('base64url');
-  const hash = createHash('sha256').update(token).digest('hex');
-  psql(
-    `INSERT INTO magic_link (tenant_id, contact_id, email, token_hash, expires_at)
-     SELECT tenant_id, id, email, ${sqlText(hash)}, now() + interval '10 minutes'
-       FROM client_contact WHERE id = ${sqlText(contactId)};`,
-  );
-  await page.goto(`/portal/login/verify?token=${token}`);
-  await page.getByRole('button', { name: A.name }).click();
-  await expect(page).toHaveURL(/\/portal\/dashboard/, { timeout: 30_000 });
-  await expectPageReady(page);
-}
+const login = (page: Page, contactId: string) => loginAsContact(page, contactId, A.name);
 
 /** Mandantenname in der Seitenleiste. */
 const shownClient = (page: Page) => page.locator('#app-sidebar .item-title');
@@ -104,6 +88,70 @@ test.describe('Portal: Person mit zwei Mandaten', () => {
     // Wahl des schon aktiven Profils im alten Tab: Name und Seite wechseln gemeinsam.
     await switchTo(page, A.name);
     await expect(main.getByRole('heading', { name: 'Hallo' })).toBeVisible();
+  });
+
+  test('K-N01: taxone nimmt aus dem alten Tab weder Frage noch Beleg für den anderen Mandanten an', async ({
+    browser,
+    page,
+    context,
+  }) => {
+    test.setTimeout(300_000);
+    const run = randomUUID().slice(0, 8);
+    const lead = await loginAs(browser, ADMIN_EMAIL);
+    for (const fixture of ['buchung', 'einrichtung'] as const) {
+      await unlockTaxone(lead, fixtureClientId(fixture));
+    }
+    await lead.context().close();
+    const contact = contactAt('buchung');
+    contactAt('einrichtung');
+    await login(page, contact);
+    const other = await context.newPage();
+    const main = page.locator('#main-content');
+    const refused = main.getByText('Das Mandantenprofil wurde inzwischen gewechselt.');
+
+    // Angefangene Frage im alten Tab: Sie geht an keinen der beiden Mandanten.
+    const question = main.getByLabel('Ihre Frage');
+    await gotoReady(page, '/portal/taxone/fragen', question);
+    await question.fill(`Gehört ${run} zu meinem Betrieb?`);
+    await gotoReady(other, '/portal/dashboard');
+    await switchTo(other, B.name);
+    await main.getByRole('button', { name: /abgeben$/ }).click();
+    await expect(refused).toBeVisible({ timeout: 30_000 });
+    await expect(question).toHaveValue(`Gehört ${run} zu meinem Betrieb?`);
+    expect(
+      psql(`SELECT count(*) FROM portal_inbox_message WHERE body LIKE ${sqlText(`%${run}%`)};`),
+    ).toBe('0');
+
+    // Klick auf einen anderen Bereich: Hinweis statt der Daten des anderen Mandanten.
+    await main.getByRole('link', { name: 'Kunden', exact: true }).click();
+    await expect(main.getByRole('heading', { name: SWITCHED })).toBeVisible({ timeout: 30_000 });
+    await expect(shownClient(page)).toHaveText(A.name);
+
+    // Beleg im alten Tab: abgewiesen, nichts abgelegt; erst neu geladen angenommen.
+    const invoice = eInvoice({
+      number: `RE-${run}`,
+      supplier: 'Beispiel Lieferant GmbH',
+      date: '2026-01-02',
+      net: 100,
+    });
+    const owners = () =>
+      psql(
+        `SELECT coalesce(string_agg(c.name, ','), '') FROM document d JOIN client c ON c.id = d.client_id
+          WHERE d.title = ${sqlText(invoice.name)};`,
+      );
+    await openInbound(page);
+    await expect(shownClient(page)).toHaveText(B.name);
+    await switchTo(other, A.name);
+    await chooseFiles(page, [invoice]);
+    await expect(refused).toBeVisible({ timeout: 30_000 });
+    expect(owners()).toBe('');
+    await openInbound(page);
+    await expect(shownClient(page)).toHaveText(A.name);
+    await chooseFiles(page, [invoice]);
+    await expect(
+      main.getByText(`„${invoice.name}“ ist angekommen.`, { exact: false }),
+    ).toBeVisible();
+    expect(owners()).toBe(A.name);
   });
 
   test('entfernt beim Abmelden angefangene Eingaben aus dem Browser', async ({ page }) => {

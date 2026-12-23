@@ -27,11 +27,11 @@
 // Umsatzsteuer, Widerruf bei offener Sitzung. Er bucht beim Mandanten „Beispiel
 // Einrichtung GmbH“ (den 25-fibu.spec.ts vorher einrichtet), weil jeder Fall
 // einen freien Monat des laufenden Jahres braucht und es im Januar nur einen gibt.
+// Belege und Exporte mit Inhalt prüft 26-fibu-ustva.spec.ts an seinem gebuchten Beleg.
 import { expect, test, type Page } from '@playwright/test';
 import { ADMIN_EMAIL } from './helpers/auth';
 import {
   BOOKER_EMAIL,
-  berlinToday,
   confirmStepUp,
   ensureLedger,
   erfasse,
@@ -39,6 +39,7 @@ import {
   fixtureClientId,
   freeMonth,
   loginAs,
+  prueferzugangErteilen,
   snapshot,
   sqlText,
   stapelAnlegen,
@@ -218,18 +219,13 @@ test.describe('Prüferansicht gegen den fibu-Dienst (FP-A9-14, FP-A9-08)', () =>
     await bucheUndSchreibeFest(leitung, basis, monat);
 
     // 1. Freigabe über einen Tag des Monats, nur Umsatzsteuer; das Prüferkonto entsteht dabei.
-    await leitung.goto(`${basis}/pruefung`);
-    await leitung.getByLabel('E-Mail-Adresse des Prüfers').fill(email);
-    await leitung.getByLabel('Name des Prüfers').fill(`Anna Muster ${lauf}`);
-    await leitung.getByLabel('Prüfungszeitraum von').fill(`${monat}-01`);
-    await leitung.getByLabel('bis', { exact: true }).fill(`${monat}-01`);
-    await leitung.getByLabel('Umsatzsteuer-Voranmeldung', { exact: true }).check();
-    await leitung.getByLabel('Gültig bis einschließlich').fill(berlinToday().iso);
-    await leitung.getByLabel('Grund und Prüfungsanordnung').fill(`Prüfungsanordnung ${lauf}`);
-    await leitung.getByRole('button', { name: 'Prüferzugang erteilen' }).click();
-    await confirmStepUp(leitung);
-    const hinweis = leitung.getByRole('status').filter({ hasText: `Erstes Passwort für ${email}` });
-    const passwort = (await hinweis.locator('code').innerText()).trim();
+    const passwort = await prueferzugangErteilen(leitung, basis, {
+      email,
+      name: `Anna Muster ${lauf}`,
+      von: `${monat}-01`,
+      bis: `${monat}-01`,
+      umfang: ['Umsatzsteuer-Voranmeldung'],
+    });
 
     // 2. Der Prüfer sieht seine Freigabe und darin nur die Buchung mit Umsatzsteuer.
     const pruefer = await loginAs(browser, email, { passwort, ziel: '/staff/pruefer' });

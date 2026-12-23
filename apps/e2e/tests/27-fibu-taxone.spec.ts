@@ -22,15 +22,18 @@
 //      Seite Kontofragen fasst (Vertrag, TX1-LST-001: 100), blättert über die
 //      Adresse, beantwortet auf der zweiten Seite und öffnet Adressen, die es
 //      nicht (mehr) gibt.
+//   8. Eigener Test: Sie trägt mehr Fahrten ein, als eine Seite fasst (50), und
+//      blättert über die Adresse (FIBU-TRAVEL-001, TX1-LST-001).
 // Voraussetzung: Dev-Seed (Mustermann GmbH mit Portal-Kontakt, Nachrichtenfach
 // an), DEV_SKIP_TOTP, MailHog für den Magic-Link wie im CI-Job e2e-paranoid.
 import { randomInt, randomUUID } from 'node:crypto';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import { ADMIN_EMAIL } from './helpers/auth';
-import { berlinToday, ensureLedger, loginAs, snapshot, sqlText } from './helpers/fibu';
+import { berlinToday, loginAs, snapshot, sqlText } from './helpers/fibu';
 import { gotoReady } from './helpers/page-ready';
 import { loginAsMandant } from './helpers/portal-auth';
 import { psql } from './helpers/postgres';
+import { bankCsv, chooseFiles, openInbound, unlockTaxone } from './helpers/taxone';
 
 const PORTAL_CLIENT_DATEV_NO = '10001';
 
@@ -66,17 +69,6 @@ function portalClientId(): string {
   return id;
 }
 
-/** Kanzlei: Buchhaltung (Voraussetzung) und Freischaltung; endet in der Akte, Bereich taxone. */
-async function unlockTaxone(lead: Page, clientId: string): Promise<void> {
-  await ensureLedger(lead, clientId);
-  await lead.goto(`/staff/clients/${clientId}/taxone`);
-  const unlock = lead.getByRole('button', { name: 'Für den Mandanten freischalten' });
-  const lock = lead.getByRole('button', { name: 'Freischaltung aufheben' });
-  await expect(unlock.or(lock)).toBeVisible();
-  if (await unlock.isVisible()) await unlock.click();
-  await expect(lock).toBeVisible();
-}
-
 /** Gültige IBAN einer erfundenen Bank (Bankleitzahl 00000000) mit richtiger Prüfziffer. */
 function testIban(): string {
   const account = String(randomInt(1, 10_000_000_000)).padStart(10, '0');
@@ -97,14 +89,14 @@ function accountCsv(run: string, iban: string): Buffer {
 
 /** Umsatzliste einer Bank: Abbuchungen des heutigen Tages, zu denen taxone nichts kennt. */
 function statementCsv(run: string, count: number): Buffer {
-  const day = berlinToday().iso.split('-').reverse().join('.');
-  const rows = Array.from(
-    { length: count },
-    (_, i) =>
-      `${day};-${10 + i},${String(i % 100).padStart(2, '0')};Beispielfirma ${i};${run} ${i}`,
-  );
-  return Buffer.from(
-    `Buchungstag;Betrag;Auftraggeber/Empfänger;Verwendungszweck\n${rows.join('\n')}\n`,
+  const date = berlinToday().iso;
+  return bankCsv(
+    Array.from({ length: count }, (_, i) => ({
+      date,
+      amount: `-${10 + i},${String(i % 100).padStart(2, '0')}`,
+      counterparty: `Beispielfirma ${i}`,
+      purpose: `${run} ${i}`,
+    })),
   );
 }
 
@@ -162,20 +154,14 @@ test.describe('taxone im Portal gegen den fibu-Dienst (F6)', () => {
     await expect(entwurf).toContainText('80,00 €');
 
     // 3. Portal: Beleg hochladen; die Konsole nimmt ihn an und beauftragt den Worker.
-    // Erst die hydrierte Seite: Vorher ginge die Auswahl am Dateifeld verloren.
-    await gotoReady(
-      page,
-      '/portal/taxone/eingang',
-      page.getByRole('button', { name: 'Hochladen' }),
-    );
-    await page
-      .locator('input[type="file"][multiple]:not([capture])')
-      .first()
-      .setInputFiles({
+    await openInbound(page);
+    await chooseFiles(page, [
+      {
         name: `beleg-${run}.pdf`,
         mimeType: 'application/pdf',
         buffer: minimalPdf(`Beispiel Lieferant GmbH ${run} 42,00 EUR`),
-      });
+      },
+    ]);
     await expect(
       page.getByText(`„beleg-${run}.pdf“ ist angekommen. Die Auswertung läuft noch`, {
         exact: false,
@@ -333,17 +319,10 @@ test.describe('taxone im Portal gegen den fibu-Dienst (F6)', () => {
 
     // Die Mandantin erfährt vor dem Hochladen, was fehlt; angenommen wird die Datei trotzdem.
     await loginAsMandant(page, request);
-    await gotoReady(
-      page,
-      '/portal/taxone/eingang',
-      page.getByRole('button', { name: 'Hochladen' }),
-    );
+    await openInbound(page);
     const hint = page.getByText(/Kontoauszüge: Ihre Kanzlei muss erst das Bankkonto einrichten/);
     await expect(hint).toHaveCount(missing ? 1 : 0);
-    await page
-      .locator('input[type="file"][multiple]:not([capture])')
-      .first()
-      .setInputFiles({ name: title, mimeType: 'text/csv', buffer: accountCsv(run, iban) });
+    await chooseFiles(page, [{ name: title, mimeType: 'text/csv', buffer: accountCsv(run, iban) }]);
     await expect(page.getByText(`„${title}“ ist angekommen.`, { exact: false })).toBeVisible();
     const portalEntry = page
       .getByRole('region', { name: /^Zu (einer Datei|\d+ Dateien) von Ihnen$/ })
@@ -402,15 +381,10 @@ test.describe('taxone im Portal gegen den fibu-Dienst (F6)', () => {
 
     await loginAsMandant(page, request);
     const eingang = '/portal/taxone/eingang';
-    await gotoReady(page, eingang, page.getByRole('button', { name: 'Hochladen' }));
-    await page
-      .locator('input[type="file"][multiple]:not([capture])')
-      .first()
-      .setInputFiles({
-        name: `umsaetze-${run}.csv`,
-        mimeType: 'text/csv',
-        buffer: statementCsv(run, 105),
-      });
+    await openInbound(page);
+    await chooseFiles(page, [
+      { name: `umsaetze-${run}.csv`, mimeType: 'text/csv', buffer: statementCsv(run, 105) },
+    ]);
     await expect(page.getByText(`„umsaetze-${run}.csv“ ist angekommen.`)).toBeVisible();
 
     // Mehr Fragen, als eine Seite fasst: Blättern über Links, der Stand steht in der Adresse.
@@ -445,5 +419,81 @@ test.describe('taxone im Portal gegen den fibu-Dienst (F6)', () => {
       'aria-current',
       /^(true|page)$/,
     );
+  });
+
+  test('Fahrten kommen seitenweise über die Adresse', async ({
+    browser,
+    page,
+    request,
+  }, testInfo) => {
+    const run = randomUUID().slice(0, 8);
+    const lead = await loginAs(browser, ADMIN_EMAIL);
+    await unlockTaxone(lead, portalClientId());
+    await lead.context().close();
+
+    // Die erste Fahrt über das Formular, mit Ausgangsort und Ziel.
+    await loginAsMandant(page, request);
+    const save = page.getByRole('button', { name: 'Fahrt speichern' });
+    await gotoReady(page, '/portal/taxone/fahrten/neu', save);
+    const base = page.getByRole('button', { name: 'Ausgangsort anlegen' });
+    if (await base.isVisible()) {
+      await base.click();
+      const start = page.getByRole('dialog', { name: 'Wo beginnen Ihre Fahrten meistens?' });
+      await start.getByLabel('Wie nennen Sie den Ort?').fill('Büro');
+      await start.getByRole('button', { name: 'Ort speichern' }).click();
+      await expect(start).toHaveCount(0);
+    }
+    await page.getByRole('button', { name: /^Neuer Ort/ }).click();
+    const place = page.getByRole('dialog', { name: 'Neuer Ort' });
+    await place.getByLabel('Name des Orts').fill(`Beispielkunde ${run}`);
+    await place.getByLabel(/^Wie weit ist es von/).fill('12,4');
+    await place.getByRole('button', { name: 'Ort speichern' }).click();
+    await expect(place).toHaveCount(0);
+    await page.getByLabel('Anlass').fill(`Besuch ${run} 1.`);
+    const [first] = await Promise.all([
+      page.waitForRequest((r) => r.method() === 'POST' && 'next-action' in r.headers()),
+      save.click(),
+    ]);
+    await expect(page).toHaveURL(/\/portal\/taxone\/fahrten$/);
+    await expect(page.getByText(`Besuch ${run} 1.`)).toBeVisible();
+
+    // Fünfzig weitere mit derselben Anfrage; nur der Anlass ist ein anderer.
+    const headers = Object.fromEntries(
+      Object.entries(first.headers()).filter(([name]) =>
+        ['accept', 'content-type', 'next-action', 'next-router-state-tree'].includes(name),
+      ),
+    );
+    const saved = await page.evaluate(
+      async ({ url, body, headers, purpose }) => {
+        let ok = 0;
+        for (let trip = 2; trip <= 51; trip += 1) {
+          const answer = await fetch(url, {
+            method: 'POST',
+            headers,
+            body: body.replace(`${purpose} 1.`, `${purpose} ${trip}.`),
+          });
+          if ((await answer.text()).includes('"ok":true')) ok += 1;
+        }
+        return ok;
+      },
+      { url: first.url(), body: first.postData()!, headers, purpose: `Besuch ${run}` },
+    );
+    expect(saved).toBe(50);
+
+    await page.goto('/portal/taxone/fahrten');
+    const trips = page.getByRole('link').filter({ hasText: /Besuch [0-9a-f]{8} \d+\./ });
+    const pager = page.getByRole('navigation', { name: 'Fahrten blättern' });
+    await expect(pager).toContainText(/Seite 1 von \d+/);
+    await expect(trips).toHaveCount(50);
+    const firstPage = await trips.allInnerTexts();
+    await pager.getByRole('link', { name: 'Eine Seite weiter' }).click();
+    await expect(page).toHaveURL(/\/fahrten\?seite=2(#|$)/);
+    await expect(pager).toContainText(/Seite 2 von \d+/);
+    expect(firstPage).not.toContain(await trips.first().innerText());
+    await snapshot(page, testInfo, '8-fahrten-seite-2');
+    // Hinter der letzten Seite steht die letzte.
+    await page.goto('/portal/taxone/fahrten?seite=999');
+    await expect(pager).toContainText(/Seite (\d+) von \1$/);
+    await expect(trips.first()).toBeVisible();
   });
 });
