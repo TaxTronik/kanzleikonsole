@@ -8,9 +8,9 @@
 // Quellstand (feat/fibu-modul @ 76ca3380): `PostingComponents` und
 // `AccountPicker`. Geführt: Buchungszweck mit Standardkonto und Steuerregel
 // (`zweckAnwenden`). Klassisch: Konto mit Steuerschlüssel (DATEV-BU-Schlüssel)
-// oder ausdrücklicher Steuerregel; „Keine Steuer“ ist eine davon und geht
-// ausdrücklich an fibu, auch nach einem Zweck mit Steuer (FP-A9-04). Je Komponente ein Bruttobetrag; mehrere
-// Komponenten teilen eine Zahlung auf (Netto + Steuer = Brutto rechnet fibu je
+// oder ausdrücklicher Steuerregel; „Nicht steuerbar / ohne Automatik“ (NO_TAX) ist
+// eine davon und geht ausdrücklich an fibu, auch nach einem Zweck mit Steuer
+// (FP-A9-04). Je Komponente ein Bruttobetrag; mehrere Komponenten teilen eine Zahlung auf (Netto + Steuer = Brutto rechnet fibu je
 // Komponente). Welche Regel gilt, sagt `regelDerKomponente` aus
 // `@taxtronik/fibu-contract/anzeige`. Die Kontoauswahl nutzt eine gemeinsame
 // Datenliste aller Konten des Katalogjahres.

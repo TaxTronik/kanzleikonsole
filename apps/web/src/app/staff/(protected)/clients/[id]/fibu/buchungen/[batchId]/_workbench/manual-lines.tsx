@@ -28,10 +28,7 @@ import { mitKonto, ZuordnungFeld } from './zuordnung';
 const ERGEBNISKONTEN: ReadonlySet<string> = new Set(['REVENUE', 'EXPENSE']);
 
 /** Zeilen auf Erlös- und Aufwandskonten ohne Steuerschlüssel und Steuerregel. */
-export function linesWithoutTax(
-  catalog: Buchungskatalog,
-  lines: readonly Buchungszeile[],
-): string[] {
+function linesWithoutTax(catalog: Buchungskatalog, lines: readonly Buchungszeile[]): string[] {
   return lines.flatMap((line, index) => {
     if (line.taxCode || line.taxRuleCode) return [];
     const code = line.accountCode.trim();
@@ -41,13 +38,21 @@ export function linesWithoutTax(
   });
 }
 
-export function MissingTaxNote({ lines }: { lines: readonly string[] }) {
-  if (lines.length === 0) return null;
+export function MissingTaxNote({
+  catalog,
+  lines,
+}: {
+  catalog: Buchungskatalog;
+  lines: readonly Buchungszeile[];
+}) {
+  const missing = linesWithoutTax(catalog, lines);
+  if (missing.length === 0) return null;
+  const noTax = catalog.taxRules.find((rule) => rule.code === 'NO_TAX')?.label;
   return (
     <p className="alert-warning" role="note">
-      Ohne Steuerangabe: {lines.join(', ')}. Der Betrag fehlt so in Voranmeldung und
-      Jahreserklärung. Wählen Sie Steuerschlüssel oder Steuerregel; gehört keine Umsatzsteuer dazu,
-      „Keine Steuer“.
+      Ohne Steuerangabe: {missing.join(', ')}. Der Betrag fehlt so in Voranmeldung und
+      Jahreserklärung. Wählen Sie Steuerschlüssel oder Steuerregel
+      {noTax ? `; gehört keine Umsatzsteuer dazu, die Steuerregel „${noTax}“` : ''}.
     </p>
   );
 }

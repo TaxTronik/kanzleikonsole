@@ -14,6 +14,9 @@
 //   2. Die Leitung schreibt als zweite Person fest (Vier-Augen-Prinzip,
 //      erneute Anmeldung FIBU_BATCH_POST), storniert (FIBU_REVERSAL) und
 //      fordert EÜR und DATEV-Buchungsstapel an (FIBU_EXPORT).
+//   3. Neubuchung im Korrekturstapel: Zeilen des Originals übernehmen, Steuerregel
+//      je Zeile wählen; ein Storno mit Neubuchung lässt sich nicht löschen, ein
+//      leerer Entwurf schon. Eine Seite hinter dem Ende zeigt die letzte (FIBU-DIENST-001).
 // Quelldaten und Belegzuordnung des Modulstands entfallen: Quellimport und
 // Belege laufen in F6 über fibu-Aufträge und den Konsole-Worker, der im Job
 // e2e-paranoid nicht läuft (Prüfbericht docs/reviews/2026-12-17-fibu-oberflaeche.md).
@@ -142,6 +145,44 @@ test.describe('Finanzbuchführung gegen den fibu-Dienst (F6)', () => {
     await reversal.getByRole('link', { name: 'Korrekturstapel öffnen' }).click();
     await expect(lead.getByText('Storno', { exact: true }).first()).toBeVisible();
     await snapshot(lead, testInfo, '3-korrekturstapel');
+
+    // Neubuchung mit den Zeilen des Originals und einer Steuerregel je Zeile.
+    await lead.getByRole('button', { name: 'Neubuchung erfassen' }).click();
+    const rebooking = lead.getByRole('dialog').filter({ hasText: 'Neubuchung nach Storno' });
+    await expect(rebooking.getByText(`stornierten Original ${reference}.`)).toBeVisible();
+    await expect(rebooking.getByLabel('Haben Zeile 2')).toHaveValue('');
+    await rebooking.getByRole('button', { name: 'Zeilen des Originals übernehmen' }).click();
+    await expect(rebooking.getByLabel('Haben Zeile 2')).toHaveValue('119,00');
+    await expect(rebooking.getByText(/^Ohne Steuerangabe: Zeile 2/)).toBeVisible();
+    await rebooking.getByLabel('Steuerregel Zeile 2').selectOption('NO_TAX');
+    await expect(rebooking.getByText(/^Ohne Steuerangabe: Zeile 2/)).toHaveCount(0);
+    await rebooking.getByRole('button', { name: 'Buchung erfassen' }).click();
+    await expect(lead.getByText(`Buchung ${reference}-N erfasst.`)).toBeVisible();
+    const correction = lead.getByRole('region', { name: 'Journal des Stapels' });
+    await expect(correction).toContainText('Steuer: Nicht steuerbar');
+    await correction
+      .getByRole('row')
+      .filter({ hasText: `ST-${reference}` })
+      .getByRole('button', { name: 'Löschen' })
+      .click();
+    await lead.getByRole('dialog').getByRole('button', { name: 'Löschen' }).click();
+    await expect(
+      lead.getByText(`Zu diesem Storno gibt es die Neubuchung ${reference}-N.`, { exact: false }),
+    ).toBeVisible();
+    await snapshot(lead, testInfo, '3-neubuchung');
+
+    // Ein leerer Entwurf lässt sich löschen; danach steht wieder die Liste da.
+    await lead.goto(`${base}/buchungen?seite=99`);
+    await expect(lead.getByRole('link', { name: `Storno ${reference}` })).toBeVisible();
+    await Promise.all([
+      lead.waitForURL(new RegExp(`${base}/buchungen/[0-9a-f-]{36}$`)),
+      lead.getByRole('button', { name: 'Stapel anlegen' }).click(),
+    ]);
+    const draftUrl = lead.url();
+    await lead.getByRole('button', { name: 'Stapel löschen' }).click();
+    await lead.getByRole('dialog').getByRole('button', { name: 'Stapel löschen' }).click();
+    await expect(lead.getByText(/^Der Stapel ist gelöscht\./)).toBeVisible();
+    await expect(lead.locator(`a[href="${new URL(draftUrl).pathname}"]`)).toHaveCount(0);
 
     // EÜR und DATEV-Buchungsstapel (Aufträge an fibu, DATEV mit erneuter Anmeldung).
     await lead.goto(`${base}/jahresabschluss`);

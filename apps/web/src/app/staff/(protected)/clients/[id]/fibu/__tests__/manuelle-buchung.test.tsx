@@ -49,7 +49,8 @@ const KATALOG: Buchungskatalog = {
     { code: '1576', name: 'Vorsteuer', kind: 'ASSET', tags: [] },
   ],
   taxRules: [
-    ...BASIS.taxRules,
+    // Bezeichnung wie im Katalog von fibu.
+    ...BASIS.taxRules.map((rule) => ({ ...rule, label: 'Nicht steuerbar / ohne Automatik' })),
     { code: 'OSS', label: 'OSS', effect: 'OSS', rate: '0', requiredFields: [] },
     {
       code: 'RC',
@@ -143,11 +144,13 @@ describe('A1: Steuer je Zeile', () => {
     expect(screen.getByText(/fehlt noch:.*USt-IdNr\. des Lieferanten/)).toBeTruthy();
   });
 
-  it('meldet Erlös- und Aufwandskonten ohne Steuerangabe; „Keine Steuer“ ist eine Angabe', () => {
+  it('meldet Erlös- und Aufwandskonten ohne Steuerangabe; NO_TAX ist eine Angabe', () => {
     dialog();
     expect(screen.queryByText(/ohne Steuerangabe/i)).toBeNull();
     zeilen();
-    expect(screen.getByText(/Ohne Steuerangabe: Zeile 2 \(8400 Erlöse\)/)).toBeTruthy();
+    const hinweis = screen.getByText(/Ohne Steuerangabe: Zeile 2 \(8400 Erlöse\)/);
+    // Genannt wird die Regel so, wie sie in der Auswahl steht.
+    expect(hinweis.textContent).toContain('die Steuerregel „Nicht steuerbar / ohne Automatik“.');
     eingeben('Steuerregel Zeile 2', 'NO_TAX');
     expect(screen.queryByText(/ohne Steuerangabe/i)).toBeNull();
   });

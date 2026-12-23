@@ -36,7 +36,7 @@ import { useFibuAction } from '../../../_components/use-fibu-action';
 import type { ManualPrefill } from './correction-prefill';
 import { DocumentPicker } from './document-picker';
 import { InvoiceFields, MissingHints, missingPostingHints } from './invoice-fields';
-import { LinesTable, linesWithoutTax, MissingTaxNote, OriginalLines } from './manual-lines';
+import { LinesTable, MissingTaxNote, OriginalLines } from './manual-lines';
 import { ReferenceField } from './reference-field';
 import { gebuchtMeldung } from './rueckmeldung';
 import {
@@ -317,7 +317,7 @@ export function ManualEntryDialog({
           hint={documentHint(prefill, titel)}
           onChange={(documentIds) => setHeader({ ...header, documentIds })}
         />
-        <MissingTaxNote lines={linesWithoutTax(catalog, lines)} />
+        <MissingTaxNote catalog={catalog} lines={lines} />
         <MissingHints hints={hints} />
         <ActionFeedback feedback={feedback} />
         <div className="flex justify-end gap-2">
