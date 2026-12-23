@@ -34,12 +34,15 @@ import {
   berlinToday,
   confirmStepUp,
   ensureLedger,
+  erfasse,
   FIXTURE_CLIENTS,
   fixtureClientId,
   freeMonth,
   loginAs,
   snapshot,
   sqlText,
+  stapelAnlegen,
+  stapelFestschreiben,
 } from './helpers/fibu';
 import { psql } from './helpers/postgres';
 
@@ -180,53 +183,10 @@ test.describe('Prüferkonten nur mit dem Recht „Prüferkonten“ (E18)', () =>
   });
 });
 
-interface Zeile {
-  konto: string;
-  soll?: string;
-  haben?: string;
-  schluessel?: string;
-}
-
-/** Erfasst eine zum Zahlungstag bezahlte Buchung im offenen Stapel. */
-async function erfasse(
-  page: Page,
-  beleg: string,
-  tag: string,
-  text: string,
-  zeilen: readonly Zeile[],
-): Promise<void> {
-  await page.getByRole('button', { name: 'Manuelle Buchung' }).click();
-  const dialog = page.getByRole('dialog').filter({ hasText: 'Manuelle Buchung' });
-  await dialog.getByLabel('Belegnummer').fill(beleg);
-  for (const feld of ['Buchungsdatum', 'Belegdatum', 'Leistungsdatum']) {
-    await dialog.getByLabel(feld).fill(tag);
-  }
-  await dialog.getByRole('combobox', { name: /^EÜR-Wirkung/ }).selectOption('PAYMENT');
-  await dialog.getByRole('textbox', { name: 'Zahlungstag' }).fill(tag);
-  await dialog.getByLabel('Buchungstext').fill(text);
-  for (const [index, zeile] of zeilen.entries()) {
-    const nummer = index + 1;
-    if (nummer > 2) await dialog.getByRole('button', { name: 'Zeile hinzufügen' }).click();
-    await dialog.getByLabel(`Konto Zeile ${nummer}`).fill(zeile.konto);
-    if (zeile.soll) await dialog.getByLabel(`Soll Zeile ${nummer}`).fill(zeile.soll);
-    if (zeile.haben) await dialog.getByLabel(`Haben Zeile ${nummer}`).fill(zeile.haben);
-    if (zeile.schluessel) {
-      await dialog.getByLabel(`Steuerschlüssel Zeile ${nummer}`).selectOption(zeile.schluessel);
-    }
-  }
-  await dialog.getByRole('button', { name: 'Buchung erfassen' }).click();
-  await expect(page.getByText(`Buchung ${beleg} erfasst.`)).toBeVisible();
-}
-
 /** Erlös mit Umsatzsteuer und Versicherung ohne, in einem festgeschriebenen Stapel. */
 async function bucheUndSchreibeFest(page: Page, basis: string, monat: string): Promise<void> {
   const tag = `${monat}-01`;
-  await page.goto(`${basis}/buchungen`);
-  await page.getByRole('combobox', { name: /^Zeitraum/ }).selectOption(monat);
-  await Promise.all([
-    page.waitForURL(new RegExp(`${basis}/buchungen/[0-9a-f-]{36}$`)),
-    page.getByRole('button', { name: 'Stapel anlegen' }).click(),
-  ]);
+  await stapelAnlegen(page, basis, monat);
   await erfasse(page, `PR-${monat}-USt`, tag, 'Beratungsleistung Beispiel GmbH', [
     { konto: '1200', soll: '1190,00' },
     { konto: '8400', haben: '1000,00', schluessel: '3' },
@@ -236,15 +196,7 @@ async function bucheUndSchreibeFest(page: Page, basis: string, monat: string): P
     { konto: '4360', soll: '300,00' },
     { konto: '1200', haben: '300,00' },
   ]);
-  await page.getByRole('button', { name: 'Zur Prüfung geben' }).click();
-  await expect(page.getByText('Der Stapel ist jetzt in Prüfung.')).toBeVisible();
-  await page.getByRole('button', { name: 'Festschreiben' }).click();
-  await page
-    .getByRole('dialog')
-    .filter({ hasText: 'endgültig festschreiben' })
-    .getByRole('button', { name: 'Festschreiben' })
-    .click();
-  await confirmStepUp(page);
+  await stapelFestschreiben(page);
   await expect(page.getByText(/Der Stapel ist festgeschrieben: 2 Journalnummer/)).toBeVisible();
 }
 

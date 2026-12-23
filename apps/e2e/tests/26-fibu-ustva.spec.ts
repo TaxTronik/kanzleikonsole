@@ -16,6 +16,10 @@
 //      fibu friert den Stand ein, die Konsole prüft über packages/elster und
 //      meldet das Ergebnis zurück. „An das Finanzamt übermitteln“ bleibt gesperrt.
 //   6. Berichtigung des geprüften Entwurfs beauftragen.
+//   7. Offener Stapel und nachträgliche Buchung im selben Monat: Liste und Detail nennen
+//      die Überholung, die Fassung lässt sich nicht mehr prüfen; nach der Neuberechnung
+//      gilt sie wieder (FP-S1-N05). Nach dem Wechsel auf Vierteljahre bleiben die
+//      Monatsentwürfe auffindbar (FP-A1-05).
 // Voraussetzung: Dev-Seed, DEV_SKIP_TOTP und im Serverprozess
 // ELSTER_BRIDGE_URL/ELSTER_BRIDGE_TOKEN auf die Attrappe sowie
 // ELSTER_PRIVACY_NOTICE_FILE auf die Testfassung des Hinweises, wie im CI-Job
@@ -26,10 +30,13 @@ import { ADMIN_EMAIL } from './helpers/auth';
 import {
   SETUP_MESSAGE,
   confirmStepUp,
+  erfasse,
   fixtureClientId,
   loginAs,
   snapshot,
   sqlText,
+  stapelAnlegen,
+  stapelFestschreiben,
 } from './helpers/fibu';
 import { psql } from './helpers/postgres';
 
@@ -86,47 +93,13 @@ function ensureElsterPrerequisites(clientId: string): void {
   `);
 }
 
-/** Erlösbuchung 1000 € netto mit Steuerschlüssel 3 (19 %), festgeschrieben. */
-async function postRevenue(page: Page, base: string, period: string): Promise<void> {
-  const day = `${period}-01`;
-  await page.goto(`${base}/buchungen`);
-  await page.getByRole('combobox', { name: /^Zeitraum/ }).selectOption(period);
-  await Promise.all([
-    page.waitForURL(new RegExp(`${base}/buchungen/[0-9a-f-]{36}$`)),
-    page.getByRole('button', { name: 'Stapel anlegen' }).click(),
+/** Erlös 1000 € netto mit Steuerschlüssel 3 (19 %) im geöffneten Stapel. */
+async function erfasseErloes(page: Page, beleg: string, period: string): Promise<void> {
+  await erfasse(page, beleg, `${period}-01`, 'Beratungsleistung Beispiel GmbH', [
+    { konto: '1800', soll: '1190,00' },
+    { konto: '4400', haben: '1000,00', schluessel: '3' },
+    { konto: '3806', haben: '190,00' },
   ]);
-  await page.getByRole('button', { name: 'Manuelle Buchung' }).click();
-  const manual = page.getByRole('dialog').filter({ hasText: 'Manuelle Buchung' });
-  await manual.getByLabel('Belegnummer').fill(`AR-${period}-001`);
-  await manual.getByLabel('Buchungsdatum').fill(day);
-  await manual.getByLabel('Belegdatum').fill(day);
-  await manual.getByLabel('Leistungsdatum').fill(day);
-  await manual.getByRole('combobox', { name: /^EÜR-Wirkung/ }).selectOption('PAYMENT');
-  await manual.getByRole('textbox', { name: 'Zahlungstag' }).fill(day);
-  await manual.getByLabel('Buchungstext').fill('Beratungsleistung Beispiel GmbH');
-  await manual.getByRole('button', { name: 'Zeile hinzufügen' }).click();
-  await manual.getByLabel('Konto Zeile 1').fill('1800');
-  await manual.getByLabel('Soll Zeile 1').fill('1190,00');
-  await manual.getByLabel('Konto Zeile 2').fill('4400');
-  await manual.getByLabel('Haben Zeile 2').fill('1000,00');
-  await manual.getByLabel('Steuerschlüssel Zeile 2').selectOption('3');
-  await manual.getByLabel('Konto Zeile 3').fill('3806');
-  await manual.getByLabel('Haben Zeile 3').fill('190,00');
-  await expect(manual.getByText('Soll = Haben')).toBeVisible();
-  await manual.getByRole('button', { name: 'Buchung erfassen' }).click();
-  await expect(page.getByText(`Buchung AR-${period}-001 erfasst.`)).toBeVisible();
-  await page.getByRole('button', { name: 'Zur Prüfung geben' }).click();
-  await expect(page.getByText('Der Stapel ist jetzt in Prüfung.')).toBeVisible();
-  await page.getByRole('button', { name: 'Festschreiben' }).click();
-  await page
-    .getByRole('dialog')
-    .filter({ hasText: 'endgültig festschreiben' })
-    .getByRole('button', { name: 'Festschreiben' })
-    .click();
-  await confirmStepUp(page);
-  await expect(
-    page.getByText(/Der Stapel ist festgeschrieben: 1 Journalnummer\(n\), [1-9]\d* Steuerfakt/),
-  ).toBeVisible();
 }
 
 test.describe
@@ -176,7 +149,12 @@ test.describe
     const label = `${MONTHS[ended.month - 1]} ${ended.year}`;
 
     // 2. Erlösbuchung im letzten abgelaufenen Monat.
-    await postRevenue(lead, base, ended.period);
+    await stapelAnlegen(lead, base, ended.period);
+    await erfasseErloes(lead, `AR-${ended.period}-001`, ended.period);
+    await stapelFestschreiben(lead);
+    await expect(
+      lead.getByText(/Der Stapel ist festgeschrieben: 1 Journalnummer\(n\), [1-9]\d* Steuerfakt/),
+    ).toBeVisible();
 
     // 3. Liste der Monate, Entwurf beauftragen; fibu rechnet ihn im eigenen Worker.
     await lead.goto(`${base}/steuern?year=${ended.year}`);
@@ -269,6 +247,71 @@ test.describe
       await lead.goto(`${base}/steuern?year=${ended.year}`);
       await expect(row).toContainText('Revision 2 von 2', { timeout: 2_000 });
     }).toPass({ timeout: 60_000 });
+    await lead.context().close();
+  });
+
+  test('FP-S1-N05: offene Entwürfe und nachträgliche Buchung überholen die Fassung', async ({
+    browser,
+  }, testInfo) => {
+    const base = `/staff/clients/${fixtureClientId('voranmeldung')}/fibu`;
+    const lead = await loginAs(browser, ADMIN_EMAIL);
+    const liste = `${base}/steuern?year=${ended.year}`;
+    const row = lead.getByTestId(`vat-row-VAT_ADVANCE-${ended.period}`);
+
+    // Ein Nachtrag im Entwurf zählt noch nicht; die Fassung bleibt gültig.
+    await stapelAnlegen(lead, base, ended.period);
+    await erfasseErloes(lead, `AR-${ended.period}-002`, ended.period);
+    const nachtrag = lead.url();
+    await lead.goto(liste);
+    await expect(row).toContainText('Revision 2 von 2');
+    await expect(row).not.toContainText('überholt');
+    await snapshot(lead, testInfo, '5-offener-entwurf');
+
+    // Festgeschrieben überholt er sie: Liste und Detail sagen es, geprüft wird nichts mehr.
+    await lead.goto(nachtrag);
+    await stapelFestschreiben(lead);
+    await lead.goto(liste);
+    await expect(row).toContainText(
+      'überholt, bitte neu berechnen (1 Buchung seit der Berechnung)',
+    );
+    await row.getByRole('link', { name: MONTHS[ended.month - 1]! }).click();
+    await expect(
+      lead.getByText('Seit der Berechnung wurde 1 Buchung für diesen Zeitraum festgeschrieben.', {
+        exact: false,
+      }),
+    ).toBeVisible();
+    await expect(lead.getByRole('button', { name: 'Lokal gegen ELSTER prüfen' })).toBeDisabled();
+    await snapshot(lead, testInfo, '6-ueberholt');
+
+    // Neu berechnet gilt sie wieder.
+    await lead.goto(liste);
+    await lead.getByRole('button', { name: 'Entwurf berechnen' }).click();
+    await expect(async () => {
+      await lead.reload();
+      await expect(row).toContainText('Revision 3 von 3', { timeout: 2_000 });
+    }).toPass({ timeout: 90_000 });
+    await expect(row).not.toContainText('überholt');
+
+    // Nach dem Wechsel auf Vierteljahre bleiben die Monatsentwürfe auffindbar.
+    await lead.goto(`${base}/einstellungen?ustjahr=${ended.year}#umsatzsteuerjahre`);
+    const ustJahre = lead.getByRole('region', { name: /^Umsatzsteuerjahre/ });
+    await ustJahre
+      .getByRole('combobox', { name: /^Voranmeldungszeitraum/ })
+      .selectOption('QUARTERLY');
+    await ustJahre.getByRole('button', { name: 'Ändern' }).click();
+    const frage = lead.getByRole('dialog', { name: 'Umsatzsteuerjahr ändern' });
+    await expect(frage).toContainText('Bisher: monatlich. Neu: vierteljährlich.');
+    await frage.getByRole('button', { name: 'Ändern' }).click();
+    await expect(ustJahre.getByText(`Umsatzsteuerjahr ${ended.year} gespeichert.`)).toBeVisible();
+    await expect(ustJahre).toContainText(
+      `Voranmeldungen für ${ended.period} passen nicht mehr zum Voranmeldungszeitraum`,
+    );
+    await snapshot(lead, testInfo, '7-wechsel-auf-vierteljahre');
+    await lead.goto(liste);
+    const fruehere = lead.getByRole('region', { name: 'Entwürfe einer früheren Einstellung' });
+    await expect(fruehere).toContainText(`${MONTHS[ended.month - 1]} ${ended.year}`);
+    await expect(fruehere).toContainText('3 Revisionen');
+    await snapshot(lead, testInfo, '8-fruehere-entwuerfe');
     await lead.context().close();
   });
 });

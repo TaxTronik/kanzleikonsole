@@ -26,6 +26,10 @@ import { ensureDevSeedVerifiedGwgCheck, resetExistingDevAdminAuth } from './lib'
 export const FIBU_E2E_CLIENTS = {
   /** Erfassen, Festschreiben, Storno, Exporte (25-fibu.spec.ts). */
   buchung: { datevNo: '19993', name: 'Beispiel Buchhaltung GmbH' },
+  /** Inhaber und Anlagegut (25-fibu.spec.ts). */
+  anlagen: { datevNo: '19996', name: 'Beispiel Anlagen GmbH' },
+  /** Jahreswechsel, zweiter Betrieb, Exporte, Prüfungen (25-fibu.spec.ts). */
+  abschluss: { datevNo: '19997', name: 'Beispiel Abschluss GmbH' },
   /** Einrichtung über das Formular (25-fibu.spec.ts). */
   einrichtung: { datevNo: '19994', name: 'Beispiel Einrichtung GmbH' },
   /** Umsatzsteuer-Voranmeldung und lokale ELSTER-Prüfung (26-fibu-ustva.spec.ts). */

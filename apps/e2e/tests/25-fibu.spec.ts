@@ -20,14 +20,19 @@
 //   4. Inhaber erfassen, Privatentnahme buchen (einzige Person vorgewählt), beim Kauf
 //      eines Anlageguts aus der Buchungsmaske anlegen, AfA buchen, Abgang erfassen
 //      und widerrufen (FIBU-DIENST-001).
+//   5. Eingerichtet ab dem Vorjahr: Die Übersicht nennt das fehlende Umsatzsteuerjahr,
+//      das neue Wirtschaftsjahr fragt seines ab (FP-A2-09). Zweiter Betrieb: Beginnmonat
+//      verschieben, nach einer Buchung Ablehnung mit Grund (FP-G1-N01), Kontenliste je
+//      Betrieb (FP-A2-14), Betrieb am Bankkonto (FP-A2-13). Prüfung ohne und mit Hinweis
+//      (FP-A3-06), Z3 und Dossier über alle Betriebe (FP-V4-N02).
 // Quelldaten und Belegzuordnung des Modulstands entfallen: Quellimport und
 // Belege laufen in F6 über fibu-Aufträge und den Konsole-Worker, der im Job
 // e2e-paranoid nicht läuft (Prüfbericht docs/reviews/2026-12-17-fibu-oberflaeche.md).
 // Mandanten kommen aus dem Dev-Seed (packages/db/seeds/fibu-e2e.ts): fibu
 // kennt nur zugelassene Mandanten, und eine GwG-Freigabe entsteht nicht per
-// SQL. Die Einrichtung prüft deshalb nur ein frischer Seed; das Buchen nutzt
+// SQL. Die Fälle 0 und 5 prüft deshalb nur ein frischer Seed; das Buchen nutzt
 // je Lauf einen freien Monat.
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import { ADMIN_EMAIL } from './helpers/auth';
 import {
   BOOKER_EMAIL,
@@ -37,11 +42,14 @@ import {
   berlinToday,
   confirmStepUp,
   ensureLedger,
+  erfasse,
   fixtureClientId,
   freeMonth,
   loginAs,
   setupLedger,
   snapshot,
+  stapelAnlegen,
+  stapelFestschreiben,
 } from './helpers/fibu';
 
 test.describe('Finanzbuchführung gegen den fibu-Dienst (F6)', () => {
@@ -220,7 +228,8 @@ test.describe('Finanzbuchführung gegen den fibu-Dienst (F6)', () => {
   test('Inhaber und Anlagegut: Entnahme, Kauf, AfA, Abgang und Widerruf', async ({
     browser,
   }, testInfo) => {
-    const clientId = fixtureClientId('buchung');
+    // Eigener Mandant: Im Januar gibt es je Mandant nur einen freien Monat.
+    const clientId = fixtureClientId('anlagen');
     const base = `/staff/clients/${clientId}/fibu`;
     const today = berlinToday();
     const lead = await loginAs(browser, ADMIN_EMAIL);
@@ -336,6 +345,187 @@ test.describe('Finanzbuchführung gegen den fibu-Dienst (F6)', () => {
     await removal.getByLabel('Begründung').fill('Doppelt erfasst');
     await removal.getByRole('button', { name: 'Anlagegut löschen' }).click();
     await expect(removal.getByRole('alert')).toContainText('Buchungen nennen das Anlagegut.');
+    await lead.context().close();
+  });
+
+  test('Jahreswechsel, zweiter Betrieb, Exporte über alle Betriebe und Prüfungen', async ({
+    browser,
+  }, testInfo) => {
+    const { name: firma } = FIXTURE_CLIENTS.abschluss;
+    const clientId = fixtureClientId('abschluss');
+    const base = `/staff/clients/${clientId}/fibu`;
+    const today = berlinToday();
+    const folgejahr = today.year + 1;
+    const lead = await loginAs(browser, ADMIN_EMAIL);
+    await setupLedger(lead, clientId, { erstesJahr: today.year - 1 });
+
+    const jahrAnlegen = async (betrieb: string, jahr: number) => {
+      await lead.goto(`${base}/jahresabschluss`);
+      const bereich = lead.getByRole('region', { name: 'Wirtschaftsjahr anlegen' });
+      await bereich.getByRole('combobox', { name: /^Betrieb/ }).selectOption({ label: betrieb });
+      await bereich.getByLabel('Jahr des Beginns').fill(String(jahr));
+      await bereich.getByRole('button', { name: 'Wirtschaftsjahr anlegen' }).click();
+      await expect(bereich.getByText('Wirtschaftsjahr angelegt.')).toBeVisible();
+    };
+    const ustJahrSpeichern = async (bereich: Locator, jahr: number) => {
+      await expect(bereich.getByLabel('Kalenderjahr')).toHaveValue(String(jahr));
+      await bereich
+        .getByRole('combobox', { name: /^Voranmeldungszeitraum/ })
+        .selectOption('QUARTERLY');
+      await bereich.getByRole('button', { name: 'Speichern' }).click();
+      await expect(lead.getByText(`Umsatzsteuerjahr ${jahr} gespeichert.`)).toBeVisible();
+    };
+
+    // Eingerichtet ab dem Vorjahr: Die Übersicht nennt das fehlende laufende Umsatzsteuerjahr
+    // und führt zum vorbelegten Formular.
+    const hinweis = lead.getByRole('region', { name: 'Fehlende Umsatzsteuerjahre' });
+    await expect(hinweis).toContainText(`Für ${today.year} ist kein Umsatzsteuerjahr angelegt.`);
+    await snapshot(lead, testInfo, '6-umsatzsteuerjahr-uebersicht');
+    await hinweis.getByRole('link', { name: `Umsatzsteuerjahr ${today.year} anlegen` }).click();
+    await ustJahrSpeichern(lead.getByRole('region', { name: /^Umsatzsteuerjahre/ }), today.year);
+    await lead.goto(base);
+    await expect(lead.getByText('Stapel im Entwurf')).toBeVisible();
+    await expect(hinweis).toHaveCount(0);
+
+    // Nach der Anlage eines Wirtschaftsjahres fragt die Seite nur ab, was wirklich fehlt.
+    const nachfrage = lead.getByRole('region', { name: 'Umsatzsteuerjahr anlegen' });
+    await jahrAnlegen(firma, today.year);
+    await expect(nachfrage).toHaveCount(0);
+    await jahrAnlegen(firma, folgejahr);
+    await expect(nachfrage).toContainText(`Für ${folgejahr} fehlt noch das Umsatzsteuerjahr.`);
+    await snapshot(lead, testInfo, '6-umsatzsteuerjahr-nachfrage');
+    await ustJahrSpeichern(nachfrage, folgejahr);
+
+    // Zweiter Betrieb: Der Beginnmonat lässt sich ändern, solange nichts erfasst ist; das
+    // Wirtschaftsjahr zieht mit.
+    await lead.goto(`${base}/einstellungen`);
+    await lead.getByLabel('Bezeichnung').fill('Hofladen');
+    await lead.getByRole('button', { name: 'Betrieb anlegen' }).click();
+    await expect(lead.getByText(/^Betrieb angelegt\./)).toBeVisible();
+    await jahrAnlegen('Hofladen', today.year);
+    const beginnSetzen = async (betrieb: string, kurzform: string, monat: string) => {
+      await lead.goto(`/staff/clients/${clientId}/taxone/betreuung`);
+      await expect(lead.getByText(/solange zum Betrieb noch nichts erfasst ist/)).toBeVisible();
+      await lead.getByRole('button', { name: `${betrieb} bearbeiten` }).click();
+      // fibu setzt den Namen als Kurzform ein; erlaubt sind höchstens zwölf Zeichen.
+      await lead.getByLabel('Kurzform').fill(kurzform);
+      await lead
+        .getByRole('combobox', { name: 'Wirtschaftsjahr beginnt im' })
+        .selectOption({ label: monat });
+      await lead.getByRole('button', { name: 'Betrieb speichern' }).click();
+    };
+    await beginnSetzen('Hofladen', 'Hofladen', 'Juli');
+    await expect(lead.getByText(/Wirtschaftsjahr ab Juli/)).toBeVisible();
+    const verschoben = `Hofladen · ${today.year} (01.07.${today.year}–30.06.${folgejahr})`;
+    await lead.goto(`${base}/konten`);
+    await lead.getByRole('combobox', { name: /^Wirtschaftsjahr/ }).selectOption({
+      label: verschoben,
+    });
+    await lead.getByRole('button', { name: 'Anzeigen' }).click();
+    await expect(
+      lead.getByRole('heading', { name: `Konten · Wirtschaftsjahr ${verschoben}` }),
+    ).toBeVisible();
+    await expect(lead.getByText(/^Angezeigt werden 1 bis 200 von \d+ Konten\./)).toBeVisible();
+    await snapshot(lead, testInfo, '7-konten-zweiter-betrieb');
+
+    // Bankkonto mit Betrieb: Die Umsätze gehören dem zweiten Betrieb (FP-A2-13).
+    await lead.goto(`/staff/clients/${clientId}/taxone`);
+    await lead.getByLabel('Bezeichnung').fill('Ladenkonto');
+    await lead.getByLabel('IBAN').fill('DE02120300000000202051');
+    await lead.getByRole('button', { name: 'Bankkonto anlegen' }).click();
+    const betriebAmKonto = lead.getByRole('combobox', { name: 'Betrieb für Ladenkonto' });
+    await betriebAmKonto.selectOption({ label: 'Hofladen' });
+    await expect(lead.getByText(/Ladenkonto.*Hofladen/).first()).toBeVisible();
+    await lead.goto(`${base}/einstellungen`);
+    await expect(
+      lead.getByRole('region', { name: 'Bankkonten' }).getByRole('listitem'),
+    ).toContainText('Betrieb Hofladen');
+
+    // Mit einer Buchung steht der Beginn fest; die Seite nennt den Grund des Dienstes.
+    const monat = `${today.year}-${String(today.month).padStart(2, '0')}`;
+    await stapelAnlegen(lead, base, monat);
+    await erfasse(lead, `AB-${monat}-001`, `${monat}-01`, 'Beratungsleistung Beispiel GmbH', [
+      { konto: '1200', soll: '1190,00' },
+      { konto: '8400', haben: '1000,00', schluessel: '3' },
+      { konto: '1776', haben: '190,00' },
+    ]);
+    await stapelFestschreiben(lead);
+    await beginnSetzen(firma, 'Abschluss', 'Juli');
+    await expect(
+      lead.getByRole('alert').filter({ hasText: 'Der Beginnmonat lässt sich nicht mehr ändern' }),
+    ).toBeVisible();
+    await snapshot(lead, testInfo, '7-beginnmonat-abgelehnt');
+
+    // Prüfungen: Die Schnellprüfung findet nichts und sagt, was sie nicht gelesen hat; die
+    // Vollprüfung nennt das Anlagegut ohne Beleg.
+    await lead.goto(`${base}/anlagen/neu`);
+    await lead
+      .getByRole('combobox', { name: 'Betrieb', exact: true })
+      .selectOption({ label: firma });
+    await lead.getByLabel('Inventarnummer').fill('INV-1');
+    await lead.getByLabel('Bezeichnung').fill('Regal Muster');
+    await lead.getByLabel('Anschaffung am').fill(`${monat}-01`);
+    await lead.getByLabel('Anschaffungskosten (EUR)').fill('1.200,00');
+    await lead.getByLabel('Beweglich?').selectOption('JA');
+    await lead.getByLabel('Selbständig nutzbar?').selectOption('JA');
+    await lead.getByLabel('Abschreibungsmethode').selectOption('LINEAR');
+    await lead.getByLabel('Nutzungsdauer in Monaten').fill('24');
+    await lead.getByLabel('Nachweis', { exact: true }).fill('Beispielwert für den Test');
+    await lead.getByRole('button', { name: 'Anlagegut anlegen' }).click();
+    await expect(lead.getByText('Regal Muster ist angelegt', { exact: false })).toBeVisible();
+    // fibu prüft nach dem Festschreiben auch von selbst; der Zeitraum bis zum Monatsende
+    // gehört nur zu den hier gestarteten Prüfungen.
+    const monatsende = `${monat}-${String(new Date(Date.UTC(today.year, today.month, 0)).getUTCDate())}`;
+    const kurz = (iso: string) => iso.split('-').reverse().join('.');
+    const pruefen = async (art: 'QUICK' | 'FULL', umfang: string): Promise<Locator> => {
+      await lead.goto(`${base}/pruefung`);
+      await lead.getByRole('combobox', { name: /^Umfang/ }).selectOption(art);
+      await lead.getByLabel('Von', { exact: true }).fill(`${monat}-01`);
+      await lead.getByLabel('Bis', { exact: true }).fill(monatsende);
+      await lead.getByRole('button', { name: 'Prüfung starten' }).click();
+      await expect(lead.getByText(/^Prüfung beauftragt/)).toBeVisible();
+      const fall = lead
+        .getByRole('article')
+        .filter({ hasText: `${umfang} · ${kurz(`${monat}-01`)}–${kurz(monatsende)}` });
+      await expect(async () => {
+        await lead.reload();
+        await expect(fall).toContainText('Abgeschlossen', { timeout: 2_000 });
+      }).toPass({ timeout: 90_000 });
+      return fall;
+    };
+    const schnell = await pruefen('QUICK', 'Schnellprüfung');
+    await expect(schnell).toContainText('Gelesen wurden nur Quelldatensätze und Buchungen.');
+    await expect(schnell).toContainText('Keine Hinweise.');
+    const voll = await pruefen('FULL', 'Vollprüfung');
+    await expect(voll).toContainText('Anlagegut ohne Ursprungsbeleg');
+    await expect(voll).not.toContainText('Keine Hinweise.');
+    await snapshot(lead, testInfo, '8-pruefungen');
+
+    // Exporte über alle Betriebe; bei zweien ist die Wahl ausdrücklich zu treffen.
+    for (const [art, bezeichnung] of [
+      ['GOBD_Z3', 'Datenträgerüberlassung (Z3)'],
+      ['AUDIT_DOSSIER', 'Prüfdossier'],
+    ] as const) {
+      await lead.goto(`${base}/jahresabschluss`);
+      const exporte = lead.getByRole('region', { name: 'Exporte' });
+      await exporte.getByRole('combobox', { name: /^Export/ }).selectOption(art);
+      await expect(exporte.getByRole('button', { name: 'Export anfordern' })).toBeDisabled();
+      await exporte
+        .getByRole('combobox', { name: /^Betrieb/ })
+        .selectOption({ label: 'Alle Betriebe' });
+      await exporte.getByLabel('Von').fill(`${today.year}-01-01`);
+      await exporte.getByLabel('Bis').fill(today.iso);
+      await exporte.getByRole('button', { name: 'Export anfordern' }).click();
+      await confirmStepUp(lead);
+      await expect(lead.getByText(`${bezeichnung} beauftragt`, { exact: false })).toBeVisible();
+      await expect(async () => {
+        await lead.reload();
+        const zeile = lead.getByRole('row').filter({ hasText: bezeichnung });
+        await expect(zeile).toContainText('Alle Betriebe', { timeout: 2_000 });
+        await expect(zeile).toContainText('Fertig', { timeout: 2_000 });
+      }).toPass({ timeout: 90_000 });
+    }
+    await snapshot(lead, testInfo, '9-exporte-alle-betriebe');
     await lead.context().close();
   });
 });

@@ -104,6 +104,8 @@ export const FIXTURE_CLIENTS = {
   buchung: { datevNo: '19993', name: 'Beispiel Buchhaltung GmbH' },
   einrichtung: { datevNo: '19994', name: 'Beispiel Einrichtung GmbH' },
   voranmeldung: { datevNo: '19995', name: 'Beispiel Voranmeldung GmbH' },
+  anlagen: { datevNo: '19996', name: 'Beispiel Anlagen GmbH' },
+  abschluss: { datevNo: '19997', name: 'Beispiel Abschluss GmbH' },
 } as const;
 
 export function fixtureClientId(fixture: keyof typeof FIXTURE_CLIENTS): string {
@@ -143,11 +145,18 @@ export async function ensureLedger(page: Page, clientId: string): Promise<void> 
 }
 
 /** Richtet die Buchhaltung über das Formular ein (erneute Anmeldung FIBU_SETTINGS). */
-export async function setupLedger(page: Page, clientId: string): Promise<void> {
+export async function setupLedger(
+  page: Page,
+  clientId: string,
+  { erstesJahr }: { erstesJahr?: number } = {},
+): Promise<void> {
   await page.goto(`/staff/clients/${clientId}/fibu`);
   await expect(page.getByRole('heading', { name: 'Übersicht' })).toBeVisible();
   const setup = page.getByRole('button', { name: 'Buchhaltung einrichten' });
   await expect(setup).toBeVisible();
+  if (erstesJahr !== undefined) {
+    await page.getByLabel('Erstes Wirtschaftsjahr').fill(String(erstesJahr));
+  }
   await page.getByLabel('Beraternummer').fill('29098');
   await page.getByLabel('Mandantennummer').fill('55555');
   await setup.click();
@@ -155,4 +164,66 @@ export async function setupLedger(page: Page, clientId: string): Promise<void> {
   await expect(page.getByText('Stapel im Entwurf')).toBeVisible();
   await expect(setup).toHaveCount(0);
   await expect(page.getByRole('status').filter({ hasText: SETUP_MESSAGE })).toBeVisible();
+}
+
+/** Legt den Stapel eines Monats (`JJJJ-MM`) an; danach steht die Seite im Stapel. */
+export async function stapelAnlegen(page: Page, basis: string, monat: string): Promise<void> {
+  await page.goto(`${basis}/buchungen`);
+  await page.getByRole('combobox', { name: /^Zeitraum/ }).selectOption(monat);
+  await Promise.all([
+    page.waitForURL(new RegExp(`${basis}/buchungen/[0-9a-f-]{36}$`)),
+    page.getByRole('button', { name: 'Stapel anlegen' }).click(),
+  ]);
+}
+
+export interface Zeile {
+  konto: string;
+  soll?: string;
+  haben?: string;
+  schluessel?: string;
+}
+
+/** Erfasst eine zum Zahlungstag bezahlte Buchung im offenen Stapel. */
+export async function erfasse(
+  page: Page,
+  beleg: string,
+  tag: string,
+  text: string,
+  zeilen: readonly Zeile[],
+): Promise<void> {
+  await page.getByRole('button', { name: 'Manuelle Buchung' }).click();
+  const dialog = page.getByRole('dialog').filter({ hasText: 'Manuelle Buchung' });
+  await dialog.getByLabel('Belegnummer').fill(beleg);
+  for (const feld of ['Buchungsdatum', 'Belegdatum', 'Leistungsdatum']) {
+    await dialog.getByLabel(feld).fill(tag);
+  }
+  await dialog.getByRole('combobox', { name: /^EÜR-Wirkung/ }).selectOption('PAYMENT');
+  await dialog.getByRole('textbox', { name: 'Zahlungstag' }).fill(tag);
+  await dialog.getByLabel('Buchungstext').fill(text);
+  for (const [index, zeile] of zeilen.entries()) {
+    const nummer = index + 1;
+    if (nummer > 2) await dialog.getByRole('button', { name: 'Zeile hinzufügen' }).click();
+    await dialog.getByLabel(`Konto Zeile ${nummer}`).fill(zeile.konto);
+    if (zeile.soll) await dialog.getByLabel(`Soll Zeile ${nummer}`).fill(zeile.soll);
+    if (zeile.haben) await dialog.getByLabel(`Haben Zeile ${nummer}`).fill(zeile.haben);
+    if (zeile.schluessel) {
+      await dialog.getByLabel(`Steuerschlüssel Zeile ${nummer}`).selectOption(zeile.schluessel);
+    }
+  }
+  await dialog.getByRole('button', { name: 'Buchung erfassen' }).click();
+  await expect(page.getByText(`Buchung ${beleg} erfasst.`)).toBeVisible();
+}
+
+/** Gibt den offenen Stapel zur Prüfung und schreibt ihn fest (Selbstfreigabe der Leitung). */
+export async function stapelFestschreiben(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Zur Prüfung geben' }).click();
+  await expect(page.getByText('Der Stapel ist jetzt in Prüfung.')).toBeVisible();
+  await page.getByRole('button', { name: 'Festschreiben' }).click();
+  await page
+    .getByRole('dialog')
+    .filter({ hasText: 'endgültig festschreiben' })
+    .getByRole('button', { name: 'Festschreiben' })
+    .click();
+  await confirmStepUp(page);
+  await expect(page.getByText(/Der Stapel ist festgeschrieben: \d+ Journalnummer/)).toBeVisible();
 }
