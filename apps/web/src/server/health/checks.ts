@@ -301,12 +301,14 @@ export type FibuWorkerStoerung = NonNullable<WorkerLebenszeichen['stoerungen']>[
 
 export interface FibuDienstStand {
   status: ServiceStatus;
+  /** Lebenszeichen des Workers (Vertrag, D-64); `null`, wenn der Dienst nicht antwortet. */
+  worker: Pick<WorkerLebenszeichen, 'status' | 'zuletzt'> | null;
   /** Anhaltend scheiternde Teile des Workers, höchstens eine je Bereich (Vertrag, FP-A6-03). */
   stoerungen: readonly FibuWorkerStoerung[];
 }
 
 /**
- * Wie `checkFibu`, dazu die Störungen des Workers für die Integrationsseite.
+ * Wie `checkFibu`, dazu Lebenszeichen und Störungen des Workers für die Integrationsseite.
  * Sie ändern die Bereitschaft der API nicht (Vertrag, HealthAntwortSchema) und
  * erscheinen deshalb nicht in /api/health.
  */
@@ -314,6 +316,7 @@ export async function fibuDienstStand(): Promise<FibuDienstStand | null> {
   const start = Date.now();
   const fehler = (error: string): FibuDienstStand => ({
     status: { ok: false, error },
+    worker: null,
     stoerungen: [],
   });
   try {
@@ -321,9 +324,11 @@ export async function fibuDienstStand(): Promise<FibuDienstStand | null> {
     if (!client) return null;
     const { daten } = await client.health({ zeitlimitMs: 3000 });
     if (daten.datenbank !== 'ok') return fehler('fibu meldet einen Datenbankfehler.');
+    const { status, zuletzt, stoerungen = [] } = daten.worker;
     return {
       status: { ok: true, latencyMs: Date.now() - start },
-      stoerungen: daten.worker.stoerungen ?? [],
+      worker: { status, zuletzt },
+      stoerungen,
     };
   } catch (e) {
     return fehler(fibuHealthFehler(e));

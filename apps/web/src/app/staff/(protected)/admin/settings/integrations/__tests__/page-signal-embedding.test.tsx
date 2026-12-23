@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
   tcms: null as { ok: boolean; latencyMs?: number; error?: string } | null,
   fibu: null as {
     status: { ok: boolean; latencyMs?: number; error?: string };
+    worker: { status: string; zuletzt: string | null } | null;
     stoerungen: Array<Record<string, unknown>>;
   } | null,
   config: {
@@ -134,6 +135,7 @@ describe('Integrationsseite: Tax-CMS', () => {
 describe('Integrationsseite: Finanzbuchführung', () => {
   const zeile = () =>
     [...document.querySelectorAll('li')].find((li) => li.textContent?.includes('fibu'));
+  const AKTIV = { status: 'AKTIV', zuletzt: '2026-12-21T23:30:00.000Z' };
 
   it('P18: ohne Dienst und ohne Modul keine Zeile, mit Modul ein Hinweis', async () => {
     await renderPage();
@@ -146,12 +148,16 @@ describe('Integrationsseite: Finanzbuchführung', () => {
   });
 
   it('P18: erreichbar mit Dauer bzw. fester Fehlertext', async () => {
-    h.fibu = { status: { ok: true, latencyMs: 9 }, stoerungen: [] };
+    h.fibu = { status: { ok: true, latencyMs: 9 }, worker: AKTIV, stoerungen: [] };
     await renderPage();
     expect(zeile()?.textContent).toContain('Erreichbar(9 ms)');
     expect(zeile()?.querySelector('a')?.getAttribute('href')).toBe('/staff/admin/jobs');
     document.body.innerHTML = '';
-    h.fibu = { status: { ok: false, error: 'fibu nicht erreichbar.' }, stoerungen: [] };
+    h.fibu = {
+      status: { ok: false, error: 'fibu nicht erreichbar.' },
+      worker: null,
+      stoerungen: [],
+    };
     await renderPage();
     expect(zeile()?.textContent).toContain('Fehler');
     expect(zeile()?.textContent).toContain('fibu nicht erreichbar.');
@@ -160,6 +166,7 @@ describe('Integrationsseite: Finanzbuchführung', () => {
   it('P18: gestörter Worker trotz erreichbarem Dienst nicht als „Erreichbar“', async () => {
     h.fibu = {
       status: { ok: true, latencyMs: 9 },
+      worker: AKTIV,
       stoerungen: [
         {
           bereich: 'PLANER',
@@ -179,6 +186,19 @@ describe('Integrationsseite: Finanzbuchführung', () => {
     expect(text).toContain('12 Fehlversuche');
     expect(text).toContain('2 Kanzleien');
     expect(text).toContain('ZEITLIMIT');
+  });
+
+  it('P18: stehender Worker trotz erreichbarem Dienst nicht als „Erreichbar“', async () => {
+    h.fibu = {
+      status: { ok: true, latencyMs: 9 },
+      worker: { ...AKTIV, status: 'UEBERFAELLIG' },
+      stoerungen: [],
+    };
+    await renderPage();
+    const text = zeile()?.textContent;
+    expect(text).toContain('Worker meldet sich nicht');
+    expect(text).toContain('zuletzt am 22.12.26');
+    expect(text).not.toContain('Erreichbar(');
   });
 });
 

@@ -90,6 +90,15 @@ function stoerungstext(s: FibuWorkerStoerung): string {
   );
 }
 
+/** Schweigt der Worker, nennt der Dienst keine neuen Störungen mehr; `null`, solange er sich meldet. */
+function stillstandstext(worker: FibuDienstStand['worker']): string | null {
+  if (!worker || worker.status === 'AKTIV') return null;
+  const seit = worker.zuletzt
+    ? `Der Worker von fibu hat sich zuletzt am ${fmtDateTimeShort(new Date(worker.zuletzt))} gemeldet.`
+    : 'Von fibu liegt kein Lebenszeichen seines Workers vor.';
+  return `${seit} Bis er wieder läuft, bleiben seine Aufträge liegen, etwa Tagessiegel, Importe und Exporte.`;
+}
+
 export interface FibuHealthPresentation {
   endpoint: string;
   status: IntegrationRowStatus;
@@ -98,14 +107,14 @@ export interface FibuHealthPresentation {
 }
 
 /**
- * fibu: Ein erreichbarer Dienst mit anhaltend gestörtem Worker ist nicht „Erreichbar“,
- * sondern ein Hinweis. `null` heißt: kein Dienst konfiguriert.
+ * fibu: Ein erreichbarer Dienst, dessen Worker steht oder anhaltend gestört ist, ist nicht
+ * „Erreichbar“, sondern ein Hinweis. `null` heißt: kein Dienst konfiguriert.
  *
  * Fachkatalog: FIBU-DIENST-001.
  */
 export function presentFibuHealth(stand: FibuDienstStand | null): FibuHealthPresentation {
   const hint =
-    'Dienst für Finanzbuchführung und Rechnungen (taxone). Geprüft werden Erreichbarkeit, Dienst-Token, Datenbank des Dienstes und anhaltende Störungen seines Workers.';
+    'Dienst für Finanzbuchführung und Rechnungen (taxone). Geprüft werden Erreichbarkeit, Dienst-Token, Datenbank des Dienstes sowie Lebenszeichen und anhaltende Störungen seines Workers.';
   if (!stand) {
     return {
       endpoint: '— nicht konfiguriert —',
@@ -117,14 +126,16 @@ export function presentFibuHealth(stand: FibuDienstStand | null): FibuHealthPres
       hint,
     };
   }
+  const stillstand = stillstandstext(stand.worker);
+  const gruende = [...(stillstand ? [stillstand] : []), ...stand.stoerungen.map(stoerungstext)];
   return {
     endpoint: 'Dienst (über FIBU_URL)',
     status:
-      stand.status.ok && stand.stoerungen.length > 0
+      stand.status.ok && gruende.length > 0
         ? {
             attention: true,
-            label: 'Worker gestört',
-            reason: stand.stoerungen.map(stoerungstext).join(' '),
+            label: stillstand ? 'Worker meldet sich nicht' : 'Worker gestört',
+            reason: gruende.join(' '),
           }
         : stand.status,
     hint,

@@ -387,11 +387,23 @@ describe('checkFibu', () => {
     });
     expect(await fibuDienstStand()).toEqual({
       status: { ok: true, latencyMs: expect.any(Number) },
+      worker: { status: 'AKTIV', zuletzt: '2026-12-22T09:00:00.000Z' },
       stoerungen: [stoerung],
     });
     expect(await checkFibu()).toEqual({ ok: true, latencyMs: expect.any(Number) });
     mocks.fibuClient.mockReturnValue(null);
     expect(await fibuDienstStand()).toBeNull();
+  });
+
+  it('P18: reicht einen stehenden Worker weiter, ohne die Bereitschaft zu ändern', async () => {
+    const worker = { ...WORKER, status: 'UEBERFAELLIG', aktiv: 0 };
+    health.mockResolvedValue({ daten: { version: '0.1.0', datenbank: 'ok', worker } });
+    expect(await fibuDienstStand()).toMatchObject({
+      status: { ok: true },
+      worker: { status: 'UEBERFAELLIG', zuletzt: '2026-12-22T09:00:00.000Z' },
+      stoerungen: [],
+    });
+    expect(await checkFibu()).toEqual({ ok: true, latencyMs: expect.any(Number) });
   });
 
   it('meldet Fehler nur mit festen Texten', async () => {

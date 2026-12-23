@@ -78,7 +78,7 @@ implementation:
     Mandanten sperren fibu nicht für andere: Aufrufe ohne Antwort pausieren nur ihn, alle erst, wenn fibu
     fünf verschiedenen Mandanten in Folge gar nicht antwortet. Auf Vorgänge mit PDF-Druck wartet die
     Konsole bis zu 45 Sekunden, beim Download einer Vorschau bis zu 60 (FP-A4-02). Einstellungen → Integrationen zeigt
-    fibu mit anhaltenden Störungen seines Workers.
+    anhaltende Störungen des fibu-Workers und weist darauf hin, wenn er sich nicht mehr meldet.
     Stand 22. Dezember 2026 (FP-A5-02, FP-A9-11, FP-G2-N03, ungeprüfter
     Entwurf) – Der Worker meldet nicht zugelassene Mandanten als ruhend und
     nach der Zulassung wieder als aktiv. Hat fibu den zuletzt angenommenen
@@ -730,8 +730,10 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   oder Ausführung von Aufträgen), steht dort statt „Erreichbar“ der Hinweis „Worker gestört“ mit
   Beginn, Fehlversuchen in Folge, Zahl betroffener Kanzleien und Fehlercode, bei
   `DATENBANK_GESTOERT` und `ZEITLIMIT` auch mit der Ursache in Worten (23. Dezember 2026). Welche
-  Kanzlei betroffen ist, nennt nur das Protokoll des Dienstes. Die Bereitschaft in `/api/health`
-  ändert sich nicht.
+  Kanzlei betroffen ist, nennt nur das Protokoll des Dienstes. Hat sich kein Worker innerhalb der
+  Frist des Vertrags (120 Sekunden) gemeldet oder liegt gar kein Lebenszeichen vor, steht dort „Worker
+  meldet sich nicht“ mit der letzten Meldung (23. Dezember 2026): Ein stehender Worker meldet keine
+  Störung und erschien bis dahin als „Erreichbar“. Die Bereitschaft in `/api/health` ändert sich nicht.
 
 ### Nachtrag E13 (18. Dezember 2026): Zeitstempel der Tagessiegel
 
