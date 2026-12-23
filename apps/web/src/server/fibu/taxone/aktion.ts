@@ -55,6 +55,9 @@ export const TAXONE_TEXTE = {
   logoFehlt: 'Bitte ein Bild auswählen.',
   /** Logo: größer als `MAX_LOGO_BYTES` (Wortlaut des Kerns, 400 KB). */
   logoZuGross: 'Das Bild ist größer als 400 KB. Bitte eine kleinere Datei wählen.',
+  /** Kunde: ein gespeichertes Projekt fehlt in der Eingabe (FP-A8-10). */
+  projektLeer: (bezeichnung: string) =>
+    `Projekt „${bezeichnung}“: Bitte eine Bezeichnung eingeben. Ein erledigtes Projekt schalten Sie auf „Abgeschlossen“. Steht es nicht in der Liste, laden Sie die Seite neu.`,
 } as const;
 
 export function taxoneFehlschlag(

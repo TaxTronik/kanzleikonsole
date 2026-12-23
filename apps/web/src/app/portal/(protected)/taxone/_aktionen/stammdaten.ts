@@ -14,15 +14,23 @@
 // Logo: Bytes an fibu (`portalLogoSpeichern`, Vertrag `bodyDatei`, höchstens
 // MAX_LOGO_BYTES); Art und Pixelgröße prüft der Kern. Name und Art im Kopf
 // nur zur Anzeige (fester Name `logo.png`/`logo.jpg`).
+//
+// Projekte eines Kunden (FP-A8-10): Das Formular schickt die ganze Liste und lässt
+// Zeilen ohne Bezeichnung und Aktenzeichen weg; ein gespeichertes Projekt kann man dort
+// nur abschließen, nicht entfernen. Fehlt eines in der Eingabe, wurde seine Zeile
+// geleert (oder die Seite ist veraltet). fibu entfernte es dann still oder nannte es
+// verwendet; hier ist es ein Eingabefehler, bevor etwas gespeichert wird.
 // =============================================================================
 
 import type {
   CatalogPriceInput,
   CustomerInput,
   CustomerPageInput,
+  CustomerProject,
   DesignInput,
   SettingsInput,
 } from '@taxone/core';
+import { FibuNichtGefunden } from '@taxtronik/fibu-client';
 import {
   ChecklisteBodySchema,
   EinrichtungsschrittBodySchema,
@@ -30,10 +38,12 @@ import {
   HinweisBodySchema,
   MAX_LOGO_BYTES,
   MimeSchema,
+  UuidSchema,
 } from '@taxtronik/fibu-contract';
 import { readUploadFile } from '@/server/documents/upload-file';
+import type { FibuDienst } from '@/server/fibu/aktion';
 import { taxoneEingabe, taxoneFehlschlag, TAXONE_TEXTE } from '@/server/fibu/taxone/aktion';
-import { alsAntwort } from '@/server/fibu/taxone/sichten';
+import { alsAntwort, alsSicht } from '@/server/fibu/taxone/sichten';
 import { eingabe, taxone, taxoneSuche } from './rahmen';
 
 // ----- Kunden, eigene Angaben, Preise, Design --------------------------------------
@@ -46,11 +56,36 @@ export async function findCustomers(shownClientId: string, input: CustomerPageIn
   });
 }
 
+/** Bezeichnung eines gespeicherten Projekts, das in der Eingabe fehlt (Kopf); sonst `null`. */
+async function geleertesProjekt(
+  dienst: FibuDienst,
+  body: Readonly<Record<string, unknown>>,
+): Promise<string | null> {
+  const kundeId = UuidSchema.safeParse(body['id']);
+  if (!kundeId.success || !Array.isArray(body['projects'])) return null;
+  const genannt = new Set(body['projects'].map((projekt) => (projekt as CustomerProject)?.id));
+  try {
+    const { daten } = await dienst.rufe(ENDPUNKTE.portalKundeLesen, {
+      params: { kundeId: kundeId.data },
+    });
+    const gespeichert = alsSicht('portalKundeLesen', daten).projects ?? [];
+    return gespeichert.find((projekt) => !genannt.has(projekt.id))?.label ?? null;
+  } catch (fehler) {
+    // Den unbekannten Kunden meldet der Kern beim Speichern.
+    if (fehler instanceof FibuNichtGefunden) return null;
+    throw fehler;
+  }
+}
+
 export async function saveCustomer(shownClientId: string, input: CustomerInput) {
   return taxone({
     shownClientId,
     parse: () => taxoneEingabe(input),
     aufruf: async (dienst, body) => {
+      const geleert = await geleertesProjekt(dienst, body);
+      if (geleert !== null) {
+        return taxoneFehlschlag(TAXONE_TEXTE.projektLeer(geleert), 'VALIDATION_ERROR');
+      }
       const { daten } = await dienst.rufe(ENDPUNKTE.portalKundeSpeichern, { body });
       return { data: alsAntwort('portalKundeSpeichern', daten) };
     },

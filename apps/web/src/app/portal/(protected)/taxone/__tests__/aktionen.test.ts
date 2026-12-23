@@ -95,7 +95,12 @@ vi.mock('@/server/fibu/akteur', async (original) => ({
 }));
 
 import type { MonthlyOutcome } from '@taxone/core';
-import { FibuKonflikt, FibuNichtBerechtigt, FibuNichtVerfuegbar } from '@taxtronik/fibu-client';
+import {
+  FibuKonflikt,
+  FibuNichtBerechtigt,
+  FibuNichtGefunden,
+  FibuNichtVerfuegbar,
+} from '@taxtronik/fibu-client';
 import { ENDPUNKTE, MAX_LAUF_IDS, type Endpunkt } from '@taxtronik/fibu-contract';
 import { RUECKFRAGE_TEXTE } from '@/server/fibu/taxone/rueckfragen';
 import { FIBU_AKTION_TEXTE, FIBU_KEIN_RECHT, FIBU_KONFLIKT_TEXTE } from '@/server/fibu/zustand';
@@ -756,6 +761,64 @@ describe('Fehler und Texte', () => {
       absagen.map(() => ({ module: 'fibu', shownClientId: MANDANT })),
     );
     expect(m.rufe).not.toHaveBeenCalled();
+  });
+});
+
+describe('FP-A8-10: Projekte eines Kunden', () => {
+  // Das Formular lässt Zeilen ohne Bezeichnung und Aktenzeichen weg; „Entfernen“ gibt es
+  // dort nur für Projekte, die noch nicht gespeichert sind.
+  const A = { id: ID, label: 'Hilfe für M. B.', reference: 'AZ 1' };
+  const B = { id: ID2, label: 'Hilfe für K. L.', archived: true };
+  const kunde = (projects?: unknown) => ({ id: ID, name: 'Beispielamt', projects });
+  const speichern = (projects?: unknown) =>
+    stammdaten.saveCustomer(MANDANT, kunde(projects) as never);
+  const endpunkte = () => m.rufe.mock.calls.map((c) => c[0]);
+
+  beforeEach(() => {
+    m.rufe.mockImplementation(async (endpunkt: Endpunkt) => ({
+      daten: endpunkt === ENDPUNKTE.portalKundeLesen ? kunde([A, B]) : { id: ID },
+      requestId: 'r',
+      status: 200,
+    }));
+  });
+
+  it('ein geleertes gespeichertes Projekt ist ein Eingabefehler, nichts wird gespeichert', async () => {
+    expect(await speichern([A, { label: 'Neu' }])).toEqual({
+      ok: false,
+      errorCode: 'VALIDATION_ERROR',
+      error:
+        'Projekt „Hilfe für K. L.“: Bitte eine Bezeichnung eingeben. Ein erledigtes Projekt schalten Sie auf „Abgeschlossen“. Steht es nicht in der Liste, laden Sie die Seite neu.',
+    });
+    expect(endpunkte()).toEqual([ENDPUNKTE.portalKundeLesen]);
+    expect(m.rufe.mock.calls[0]?.[1]).toMatchObject({ params: { kundeId: ID } });
+  });
+
+  it('Gegenprobe: vollständige Liste, unveränderte Projekte und neue Kunden gehen an fibu', async () => {
+    expect(await speichern([{ ...A, label: 'Anders' }, B, { label: 'Neu' }])).toMatchObject({
+      ok: true,
+    });
+    expect(endpunkte()).toEqual([ENDPUNKTE.portalKundeLesen, ENDPUNKTE.portalKundeSpeichern]);
+    m.rufe.mockClear();
+    expect(await speichern(undefined)).toMatchObject({ ok: true });
+    expect(
+      await stammdaten.saveCustomer(MANDANT, { name: 'Neu', projects: [] } as never),
+    ).toMatchObject({ ok: true });
+    expect(endpunkte()).toEqual([ENDPUNKTE.portalKundeSpeichern, ENDPUNKTE.portalKundeSpeichern]);
+  });
+
+  it('ein unbekannter Kunde: Es antwortet der Kern', async () => {
+    m.rufe.mockImplementation(async (endpunkt: Endpunkt) => {
+      if (endpunkt === ENDPUNKTE.portalKundeLesen) throw new FibuNichtGefunden({ status: 404 });
+      throw new FibuKonflikt({
+        status: 409,
+        konflikt: 'TAXONE_ABGELEHNT',
+        meldung: 'Diesen Kunden gibt es nicht mehr.',
+      });
+    });
+    expect(await speichern([A])).toMatchObject({
+      ok: false,
+      error: 'Diesen Kunden gibt es nicht mehr.',
+    });
   });
 });
 

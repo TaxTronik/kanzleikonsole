@@ -313,6 +313,10 @@ Akteursbestätigung (`rechte`, `ltg`), maßgeblich bleibt fibu.
   `findDailyCustomers`, `findInbound`), läuft über `taxoneSuche`
   (`_aktionen/rahmen.ts`): `nurLesen`, eigenes Leselimit, kein Neuladen der
   Seite. Suchtexte nach Kunden gehören nicht in die Adresse.
+- **Projekte eines Kunden (FP-A8-10).** Das Formular lässt Zeilen ohne
+  Bezeichnung und Aktenzeichen weg, auch die gespeicherter Projekte. `saveCustomer`
+  vergleicht deshalb vor dem Speichern mit `portalKundeLesen`: Fehlt ein
+  gespeichertes Projekt, ist das ein Eingabefehler mit dessen Bezeichnung.
 - **E2E.** Der Job `e2e-paranoid` startet fibu-db, Migrationsläufer, fibu-api
   und fibu-worker aus genau dem vendorten Commit
   (`scripts/fibu/quelle-holen.sh`, `scripts/fibu/e2e-dienst.sh`; Bausteine in
