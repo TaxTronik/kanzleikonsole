@@ -25,6 +25,7 @@ import {
   GELDKONTO,
   kalendertag,
   MONATE,
+  text,
   zeitpunktBerlin,
 } from '@taxtronik/fibu-contract/anzeige';
 import Link from 'next/link';

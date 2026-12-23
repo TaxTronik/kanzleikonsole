@@ -119,10 +119,13 @@ describe('Betriebe', () => {
     datevAccountLength: 4,
   };
 
-  it('FP-A2-13: nennt am Bankkonto den Betrieb seiner Umsätze', async () => {
-    await zeige({ units: [LADEN], accounts: [{ ...KONTO, businessUnitId: 'u-1' }] });
+  it('FP-A2-13: nennt am Bankkonto Geldkonto und Betrieb seiner Umsätze', async () => {
+    await zeige({
+      units: [LADEN],
+      accounts: [{ ...KONTO, moneyAccountKey: 'bank', businessUnitId: 'u-1' }],
+    });
     const bereich = within(screen.getByRole('region', { name: 'Bankkonten' }));
-    expect(bereich.getByRole('listitem').textContent).toContain('Betrieb Laden');
+    expect(bereich.getByRole('listitem').textContent).toContain('Geldkonto Bank · Betrieb Laden');
   });
 
   it('FP-G1-N01: zeigt eine frei eingegebene Art, aber keinen Code aus der Betreuung', async () => {
