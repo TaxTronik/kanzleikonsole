@@ -32,6 +32,7 @@ import {
   FibuNichtVerfuegbar,
   FibuProtokollFehler,
   FibuUngueltig,
+  type FibuAusfallGrund,
 } from '@taxtronik/fibu-client';
 import type {
   AuftragFehlercode,
@@ -413,6 +414,16 @@ function konfliktErgebnis(fehler: FibuKonflikt): FibuFehlschlag {
   };
 }
 
+/**
+ * Gesendet, aber ohne Antwort von fibu selbst. `STATUS` sind 502, 503 und 504 ohne den Umschlag
+ * des Dienstes: Ein Proxy hat geantwortet, fibu kann vorher gespeichert haben.
+ */
+const OHNE_ANTWORT_DES_DIENSTES: ReadonlySet<FibuAusfallGrund> = new Set([
+  'TRANSPORT',
+  'ZEITLIMIT',
+  'STATUS',
+]);
+
 function ausfallText(fehler: FibuFehler, schreibend: boolean): string {
   if (fehler instanceof FibuNichtVerfuegbar && fehler.code === 'ZEITLIMIT') {
     return FIBU_AKTION_TEXTE.ausgelastet;
@@ -429,8 +440,7 @@ function ausfallText(fehler: FibuFehler, schreibend: boolean): string {
   const ausgangOffen =
     schreibend &&
     (fehler instanceof FibuProtokollFehler ||
-      (fehler instanceof FibuNichtVerfuegbar &&
-        (fehler.grund === 'ZEITLIMIT' || fehler.grund === 'TRANSPORT')));
+      (fehler instanceof FibuNichtVerfuegbar && OHNE_ANTWORT_DES_DIENSTES.has(fehler.grund)));
   return ausgangOffen ? FIBU_AKTION_TEXTE.unklar : FIBU_AKTION_TEXTE.nichtErreichbar;
 }
 
@@ -444,8 +454,9 @@ function ausfallErgebnis(fehler: FibuFehler, schreibend: boolean): ActionFailure
  * STEP_UP_REQUIRED aus requireStepUp). Ein 403 mit `ERNEUTE_ANMELDUNG` (fibu
  * nimmt `stp` nicht an: zu alt, schon verwendet) wird ebenfalls
  * STEP_UP_REQUIRED, damit die Oberfläche neu bestätigen lässt.
- * `schreibend`: Bei Zeitlimit des Clients, Transportabbruch oder unlesbarer Antwort
- * ist der Ausgang offen (keine Wiederholung bei POST/PUT/PATCH/DELETE). Nennt der Dienst
+ * `schreibend`: Bei Zeitlimit des Clients, Transportabbruch, unlesbarer Antwort oder dem
+ * 502, 503 oder 504 eines Proxys ist der Ausgang offen (keine Wiederholung bei
+ * POST/PUT/PATCH/DELETE). Nennt der Dienst
  * selbst sein Zeitlimit (503 `ZEITLIMIT`), ist nichts geändert: gleich noch einmal. Ein 500
  * mit Meldung heißt, dass der Ausgang beim Speichern offen ist: erst den Stand prüfen.
  */

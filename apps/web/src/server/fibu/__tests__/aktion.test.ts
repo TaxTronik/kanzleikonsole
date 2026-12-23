@@ -363,7 +363,12 @@ describe('fibuKanzleiAktion', () => {
         { error: FIBU_AKTION_TEXTE.unklar, errorCode: 'INTERNAL_ERROR' },
       ],
       [
+        // Ohne Umschlag des Dienstes, also von einem Proxy (FP-A4-02).
         new FibuNichtVerfuegbar('STATUS', { status: 503 }),
+        { error: FIBU_AKTION_TEXTE.unklar, errorCode: 'INTERNAL_ERROR' },
+      ],
+      [
+        new FibuNichtVerfuegbar('BREAKER'),
         { error: FIBU_AKTION_TEXTE.nichtErreichbar, errorCode: 'INTERNAL_ERROR' },
       ],
     ];

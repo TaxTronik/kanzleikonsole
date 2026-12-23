@@ -90,6 +90,9 @@ implementation:
     Stand 23. Dezember 2026 (FP-A5-01, ungeprüfter Entwurf) – Bricht fibu einen
     Schritt an seinem Zeitlimit ab (503 ZEITLIMIT), sagt die Oberfläche, dass
     nichts geändert ist und der Schritt sofort wiederholt werden kann.
+    Stand 23. Dezember 2026 (FP-A4-02, ungeprüfter Entwurf) – Antwortet beim
+    Speichern ein Proxy statt fibu mit 502, 503 oder 504, sagt die Oberfläche,
+    dass der Ausgang offen ist und zuerst der Stand zu prüfen ist.
     Stand 23. Dezember 2026 (FP-A9-04, ungeprüfter Entwurf) – „Keine Steuer“
     im klassischen Modus geht ausdrücklich an fibu und bucht nicht mehr die
     Steuer des vorher gewählten Zwecks.
@@ -663,8 +666,13 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   der Datenbank, antwortet fibu 503 mit `ZEITLIMIT` und hat nichts geändert. Der Client erkennt diesen
   Umschlag, und die Oberfläche sagt, dass der Schritt nicht ausgeführt ist und sofort wiederholt werden
   kann. Von selbst wiederholt die Konsole Schreibendes nicht. Läuft dagegen das Zeitlimit der Konsole
-  ab, bleibt der Ausgang offen; ein 503 ohne diesen Umschlag heißt weiter „nicht erreichbar“
-  (`client.test.ts`, `zustand.test.ts`).
+  ab, bleibt der Ausgang offen (`client.test.ts`, `zustand.test.ts`).
+- **Antwort eines Proxys statt von fibu (FP-A4-02, 23. Dezember 2026).** 502, 503 und 504 ohne den
+  Umschlag des Dienstes stammen von einem Proxy, etwa bei `FIBU_DEPLOYMENT=external`. fibu kann vorher
+  gespeichert haben, und Schreibaufrufe tragen keinen Schlüssel, an dem fibu eine Wiederholung
+  erkennt. Schreibende Aktionen fordern deshalb dazu auf, den Stand zu prüfen, statt es erneut zu
+  versuchen. Beim Lesen bleibt es bei „nicht erreichbar“, ebenso in der Pause nach mehreren Ausfällen,
+  in der die Konsole nichts sendet (`zustand.test.ts`).
 - **Ausfall und Fehler eines Mandanten (FP-A5-06, 22. Dezember 2026).** Antwortet fibu nicht,
   wartet nicht jeder Aufruf bis zum Zeitlimit: Nach fünf solchen Aufrufen eines Mandanten in Folge
   sendet die Konsole für ihn 30 Sekunden nichts. Für alle Mandanten und Kanzleien gilt die Pause

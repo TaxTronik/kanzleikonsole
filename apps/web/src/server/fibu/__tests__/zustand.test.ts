@@ -14,7 +14,9 @@ vi.mock('@/server/auth/staff', () => ({
 vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));
 vi.mock('@/server/actions/audit', () => ({ audit: vi.fn() }));
 
+import { generateKeyPairSync } from 'node:crypto';
 import {
+  FibuClient,
   FibuKonflikt,
   FibuNichtAuthentifiziert,
   FibuNichtBerechtigt,
@@ -23,7 +25,7 @@ import {
   FibuProtokollFehler,
   FibuUngueltig,
 } from '@taxtronik/fibu-client';
-import { KONFLIKT_GRUENDE, VERWEIGERUNG_GRUENDE } from '@taxtronik/fibu-contract';
+import { ENDPUNKTE, KONFLIKT_GRUENDE, VERWEIGERUNG_GRUENDE } from '@taxtronik/fibu-contract';
 import { StepUpRequiredError } from '@/server/auth/step-up-grant';
 import { FibuAkteurVerweigert } from '../akteur';
 import { FibuInaktivError } from '../dienst';
@@ -42,6 +44,9 @@ import {
 } from '../zustand';
 
 const DIENST_TEXT = 'Geheimer Text des Dienstes mit Max Mustermann';
+const [TENANT, MANDANT, PERSON] = ['1', '2', '3'].map(
+  (n) => `00000000-0000-4000-8000-00000000000${n}`,
+);
 
 describe('seitenZustandAus', () => {
   it.each([
@@ -294,11 +299,57 @@ describe('aktionsFehlerAus', () => {
       });
     }
     expect(FIBU_AKTION_TEXTE.ausgelastet).toContain('gleich noch einmal');
-    // Ohne den Code des Dienstes (Proxy, Pause) bleibt es bei „nicht erreichbar“.
-    expect(abbilden(new FibuNichtVerfuegbar('STATUS', { status: 503 }))).toMatchObject({
-      error: FIBU_AKTION_TEXTE.nichtErreichbar,
-    });
   });
+
+  // fibu kann gespeichert haben, bevor ein Proxy seine Antwort ersetzt; Schreibaufrufe
+  // haben keinen Idempotenzschlüssel.
+  it.each([502, 503, 504])(
+    'FP-A4-02: ersetzt ein Proxy die Antwort durch %i mit HTML, ist der Ausgang offen',
+    async (status) => {
+      let anfragen = 0;
+      const client = new FibuClient({
+        config: {
+          url: 'http://fibu.test',
+          serviceToken: 'test',
+          actorKeyId: 'kk-test',
+          actorPrivateKey: generateKeyPairSync('ed25519').privateKey,
+        },
+        fetchImpl: async () => {
+          anfragen += 1;
+          return new Response(`<html><h1>${status}</h1></html>`, {
+            status,
+            headers: { 'content-type': 'text/html' },
+          });
+        },
+      });
+      const fehler: unknown = await client
+        .rufe(ENDPUNKTE.bankkontoSpeichern, {
+          params: { mandantId: MANDANT },
+          body: { label: 'Konto', iban: 'DE02120300000000202051' },
+          akteur: {
+            tnt: TENANT,
+            sub: PERSON,
+            knd: 'KANZLEI',
+            nam: 'Anna Muster',
+            cli: { id: MANDANT },
+            rechte: ['verwalten'],
+            ltg: true,
+          },
+        } as never)
+        .catch((e: unknown) => e);
+      expect(fehler).toMatchObject({ name: 'FibuNichtVerfuegbar', status, code: null });
+      expect(anfragen).toBe(1);
+      expect(aktionsFehlerAus(fehler, { schreibend: true })).toEqual({
+        ok: false,
+        error: FIBU_AKTION_TEXTE.unklar,
+        errorCode: 'INTERNAL_ERROR',
+      });
+      expect(FIBU_AKTION_TEXTE.unklar).not.toMatch(/erneut|noch einmal/);
+      expect(aktionsFehlerAus(fehler, { schreibend: false })).toMatchObject({
+        error: FIBU_AKTION_TEXTE.nichtErreichbar,
+      });
+    },
+  );
 
   it('lässt fremde Fehler dem zentralen Mapping (z. B. STEP_UP_REQUIRED)', () => {
     expect(abbilden(new StepUpRequiredError('FIBU_EXPORT'))).toBeUndefined();
