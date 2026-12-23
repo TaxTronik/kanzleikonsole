@@ -207,6 +207,8 @@ code_refs:
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/_components/beginnmonat.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/taxone/betreuung/page.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/taxone/_components/bankkonten.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/konten/page.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/konten/filter.ts'
 test_refs:
   - apps/web/src/server/fibu/__tests__/zustand.test.ts
   - apps/web/src/server/fibu/__tests__/seite.test.ts
@@ -617,6 +619,12 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   Änderungen am Bankkonto lassen sie stehen. Einen inzwischen stillgelegten Betrieb nennt die Seite mit
   eigenem Text. Die Regel dazu steht im Dienst unter FIBU-BANK-001 und FIBU-UNIT-001
   (`portal-settings.test.tsx`).
+- **Kontenliste je Wirtschaftsjahr und Betrieb (FP-A2-14, FP-A9-09, 23. Dezember 2026).** Kontenliste und
+  Kontoblatt gelten für dasselbe gewählte Wirtschaftsjahr und nennen es mit seinem Betrieb; ohne Auswahl ist
+  es das Jahr des Berliner Tags, Jahre aktiver Betriebe zuerst. Die Konsole übergibt es als
+  `wirtschaftsjahrId`. Statt nach 400 Konten abzuschneiden, blättert die Liste zu 200 Konten; `kontenLesen`
+  liefert den Kontenrahmen ganz, ohne Kennzeichen für eine Kürzung (`listen-blaettern.test.tsx`, im Dienst
+  FIBU-CHART-001).
 - **Zeitlimit je Endpunkt (FP-A4-02, 22. Dezember 2026).** Nennt das Register des Vertrags für einen
   Endpunkt ein eigenes Zeitlimit (60 Sekunden für Stapelvorgänge, die Gesamtprüfung und alles, was
   eine PDF druckt), wartet die Konsole so lange, sonst zehn Sekunden; Wiederholungen eines

@@ -35,10 +35,13 @@ export function ListenSeiten({
   umfang,
   basis,
   abfrage = {},
+  param = 'seite',
 }: {
   umfang: Listenumfang;
   basis: string;
   abfrage?: Readonly<Record<string, string | undefined>>;
+  /** Name der Seitenzahl in der Adresse, wenn die Seite zwei Listen zeigt. */
+  param?: string;
 }) {
   const liste = mehrseitig(umfang);
   if (!liste) return null;
@@ -51,7 +54,7 @@ export function ListenSeiten({
       page={liste.page}
       pageSize={liste.pageSize}
       totalCount={liste.total}
-      pageParam="seite"
+      pageParam={param}
     />
   );
 }

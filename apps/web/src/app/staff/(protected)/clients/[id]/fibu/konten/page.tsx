@@ -8,30 +8,26 @@
 // zeigt die festgeschriebenen Zeilen eines Wirtschaftsjahres mit laufendem
 // Saldo (`kontoblattLesen`), 1000 je Seite; Summen und Endsaldo gelten für das ganze
 // Wirtschaftsjahr. Auswahl über die Adresse (GET): `fy` (Wirtschaftsjahr), `account`
-// (Kontonummer), `q` (Suche), `used=1`, `seite` (Seite des Kontoblatts).
+// (Kontonummer), `q` (Suche), `used=1`, `seite` (Seite des Kontoblatts), `liste` (Seite
+// der Kontenliste).
 //
-// Abweichung vom Quellstand: `kontenLesen` kennt keinen Jahresparameter und
-// liefert die Konten des Wirtschaftsjahres, das den Berliner Tag enthält. Das
-// gewählte Wirtschaftsjahr gilt deshalb nur für das Kontoblatt (Bericht F6).
-// Suche (Nummer beginnt mit / Name enthält) und „nur bebuchte Konten“ filtern
-// die Liste wie der Quellstand, hier in der Seite.
+// Ein Wirtschaftsjahr gehört zu einem Betrieb (FIBU-UNIT-001). Kontenliste und Kontoblatt
+// gelten für dasselbe Jahr und nennen es mit seinem Betrieb (FP-A2-14). Suche (Nummer
+// beginnt mit / Name enthält) und „nur bebuchte Konten“ filtern die Liste wie der
+// Quellstand, hier in der Seite; geblättert wird im Ergebnis.
 // =============================================================================
 
 import Link from 'next/link';
 import {
   ENDPUNKTE,
   KontoblattPfadSchema,
+  type KontenAntwortSchema,
   type KontoblattAntwortSchema,
 } from '@taxtronik/fibu-contract';
-import {
-  berlinerKalendertag,
-  betrag,
-  kalendertag,
-  vorgewaehltesWirtschaftsjahr,
-} from '@taxtronik/fibu-contract/anzeige';
+import { berlinerKalendertag, betrag, kalendertag } from '@taxtronik/fibu-contract/anzeige';
 import type { z } from 'zod';
 import { FilterForm } from '@/components/filter-form';
-import { listenSeite, vorhandeneSeiteLesen } from '@/server/fibu/blaettern';
+import { listenAusschnitt, listenSeite, vorhandeneSeiteLesen } from '@/server/fibu/blaettern';
 import { fibuLesen, fibuLesenOptional, fibuMandantSeite } from '@/server/fibu/seite';
 import type { FibuSeitenZustand } from '@/server/fibu/zustand';
 import {
@@ -43,22 +39,26 @@ import {
   fibuRechte,
 } from '../_components/fibu-frame';
 import { Kuerzungshinweis, ListenSeiten } from '../_components/listen-seiten';
-import { kontenFiltern, NULL_SUMME } from './filter';
+import { kontenFiltern, NULL_SUMME, wirtschaftsjahrText, wirtschaftsjahrWaehlen } from './filter';
 
 type Search = Record<string, string | string[] | undefined>;
 type Kontoblatt = z.output<typeof KontoblattAntwortSchema>;
+type Konten = z.output<typeof KontenAntwortSchema>;
 
 const TITEL = 'Konten';
-const MAX_ZEILEN = 400;
+const ZEILEN_JE_SEITE = 200;
 
 const einzeln = (wert: string | string[] | undefined) => (typeof wert === 'string' ? wert : '');
 
 function LedgerTable({
   ledger,
+  betrieb,
   clientId,
   abfrage,
 }: {
   ledger: Kontoblatt;
+  /** Betrieb des Wirtschaftsjahres. */
+  betrieb: string | undefined;
   clientId: string;
   /** Auswahl der Adresse, die beim Blättern bestehen bleibt. */
   abfrage: Readonly<Record<string, string | undefined>>;
@@ -69,8 +69,7 @@ function LedgerTable({
     <section className="card overflow-x-auto" aria-labelledby="fibu-ledger-title">
       <h2 id="fibu-ledger-title" className="px-4 pt-4 text-base font-semibold text-primary">
         Kontoblatt {ledger.accountCode} {ledger.accountName} · Wirtschaftsjahr{' '}
-        {ledger.fiscalYear.year} ({kalendertag(ledger.fiscalYear.startsOn)}–
-        {kalendertag(ledger.fiscalYear.endsOn)})
+        {wirtschaftsjahrText({ ...ledger.fiscalYear, businessUnitName: betrieb })}
       </h2>
       <div className="px-4 pt-2 empty:hidden">
         <Kuerzungshinweis umfang={ledger} einheit="Buchungszeilen" />
@@ -142,6 +141,90 @@ function LedgerTable({
   );
 }
 
+/** Kontenliste des gewählten Wirtschaftsjahres, seitenweise. */
+function Kontenliste({
+  konten,
+  clientId,
+  auswahl,
+  gewuenschteSeite,
+}: {
+  konten: Konten;
+  clientId: string;
+  auswahl: { fy: string; q: string; nurBebucht: boolean; account: string | undefined };
+  gewuenschteSeite: number;
+}) {
+  const { umfang, eintraege } = listenAusschnitt(
+    kontenFiltern(konten.accounts, auswahl.q, auswahl.nurBebucht),
+    gewuenschteSeite,
+    ZEILEN_JE_SEITE,
+  );
+  const filter = { fy: auswahl.fy, q: auswahl.q, used: auswahl.nurBebucht ? '1' : '' };
+  const kontoblattHref = (code: string) => {
+    const ziel = new URLSearchParams({ account: code });
+    for (const [name, wert] of Object.entries(filter)) if (wert) ziel.set(name, wert);
+    if ((umfang.page ?? 1) > 1) ziel.set('liste', String(umfang.page));
+    return `${fibuHref(clientId, 'konten')}?${ziel}`;
+  };
+  return (
+    <section className="card overflow-x-auto" aria-labelledby="fibu-accounts-title">
+      <h2 id="fibu-accounts-title" className="px-4 pt-4 text-base font-semibold text-primary">
+        {konten.fiscalYear
+          ? `Konten · Wirtschaftsjahr ${wirtschaftsjahrText(konten.fiscalYear)}`
+          : 'Konten'}
+      </h2>
+      <p className="px-4 pt-1 text-sm text-muted">
+        {konten.fiscalYear
+          ? 'Soll und Haben sind die festgeschriebenen Summen dieses Wirtschaftsjahres und Betriebs.'
+          : 'Noch kein Wirtschaftsjahr angelegt; festgeschriebene Summen gibt es erst danach.'}
+      </p>
+      <div className="px-4 pt-2 empty:hidden">
+        <Kuerzungshinweis umfang={umfang} einheit="Konten" />
+      </div>
+      {eintraege.length === 0 ? (
+        <p className="px-4 py-6 text-sm text-muted">
+          Kein Konto passt zu dieser Auswahl. Ändern Sie die Suche oder zeigen Sie auch Konten ohne
+          Buchungen.
+        </p>
+      ) : (
+        <table className="mt-2 w-full min-w-[40rem] text-sm">
+          <thead>
+            <tr className="border-b border-default bg-gray-50">
+              <th className="th">Konto</th>
+              <th className="th">Bezeichnung</th>
+              <th className="th">Art</th>
+              <th className="th text-right">Soll (festgeschrieben)</th>
+              <th className="th text-right">Haben (festgeschrieben)</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border-subtle">
+            {eintraege.map((account) => (
+              <tr key={account.code} className="hover:bg-gray-50">
+                <td className="px-3 py-1 font-mono">
+                  <Link className="hover:underline" href={kontoblattHref(account.code)}>
+                    {account.code}
+                  </Link>
+                </td>
+                <td className="px-3 py-1">{account.name}</td>
+                <td className="px-3 py-1 text-xs text-muted">{account.kind}</td>
+                <td className="px-3 py-1 text-right tabular-nums">{betrag(account.postedDebit)}</td>
+                <td className="px-3 py-1 text-right tabular-nums">
+                  {betrag(account.postedCredit)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <ListenSeiten
+        umfang={umfang}
+        basis={fibuHref(clientId, 'konten')}
+        abfrage={{ account: auswahl.account, ...filter }}
+        param="liste"
+      />
+    </section>
+  );
+}
+
 export default async function FibuAccountsPage({
   params,
   searchParams,
@@ -168,10 +251,7 @@ export default async function FibuAccountsPage({
   const search = await searchParams;
   const suche = einzeln(search['q']).slice(0, 80);
   const nurBebucht = einzeln(search['used']) === '1';
-  const [uebersicht, konten] = await Promise.all([
-    fibuLesen(seite, ENDPUNKTE.uebersichtLesen),
-    fibuLesen(seite, ENDPUNKTE.kontenLesen),
-  ]);
+  const uebersicht = await fibuLesen(seite, ENDPUNKTE.uebersichtLesen);
   const zustandSeite = (zustand: FibuSeitenZustand) => (
     <FibuMandantZustand
       clientId={id}
@@ -182,7 +262,6 @@ export default async function FibuAccountsPage({
     />
   );
   if (!uebersicht.ok) return zustandSeite(uebersicht.zustand);
-  if (!konten.ok) return zustandSeite(konten.zustand);
   const stamm = uebersicht.daten;
   if (stamm.ledger === null) {
     return (
@@ -192,9 +271,12 @@ export default async function FibuAccountsPage({
     );
   }
 
-  const fiscalYear =
-    stamm.fiscalYears.find((fy) => fy.id === einzeln(search['fy'])) ??
-    vorgewaehltesWirtschaftsjahr(stamm.fiscalYears, berlinerKalendertag());
+  const fiscalYear = wirtschaftsjahrWaehlen(stamm, einzeln(search['fy']), berlinerKalendertag());
+  const konten = await fibuLesen(seite, ENDPUNKTE.kontenLesen, {
+    query: fiscalYear ? { wirtschaftsjahrId: fiscalYear.id } : {},
+  });
+  if (!konten.ok) return zustandSeite(konten.zustand);
+  const betriebName = new Map(stamm.units.map((unit) => [unit.id, unit.name]));
   const konto = KontoblattPfadSchema.shape.kontoCode.safeParse(einzeln(search['account']));
   let ledger: Kontoblatt | null = null;
   let kontoUnbekannt = false;
@@ -210,9 +292,7 @@ export default async function FibuAccountsPage({
     ledger = blatt.daten;
     kontoUnbekannt = blatt.daten === null;
   }
-  const accounts = kontenFiltern(konten.daten.accounts, suche, nurBebucht);
   const jahrId = fiscalYear?.id ?? '';
-  const fiscalYearParam = fiscalYear ? `&fy=${encodeURIComponent(fiscalYear.id)}` : '';
 
   return (
     <FibuFrame clientId={id} clientName={mandant.name} section="konten" title={TITEL}>
@@ -221,11 +301,15 @@ export default async function FibuAccountsPage({
         className="card flex flex-wrap items-end gap-3 p-4"
       >
         <label className="label" htmlFor="fibu-accounts-fy">
-          Wirtschaftsjahr (Kontoblatt)
+          Wirtschaftsjahr
           <select id="fibu-accounts-fy" name="fy" className="input mt-1" defaultValue={jahrId}>
             {stamm.fiscalYears.map((fy) => (
               <option key={fy.id} value={fy.id}>
-                {fy.year} ({kalendertag(fy.startsOn)}–{kalendertag(fy.endsOn)})
+                {wirtschaftsjahrText({
+                  ...fy,
+                  businessUnitName:
+                    stamm.units.length > 1 ? betriebName.get(fy.businessUnitId) : undefined,
+                })}
               </option>
             ))}
           </select>
@@ -257,6 +341,7 @@ export default async function FibuAccountsPage({
       {ledger ? (
         <LedgerTable
           ledger={ledger}
+          betrieb={fiscalYear ? betriebName.get(fiscalYear.businessUnitId) : undefined}
           clientId={id}
           abfrage={{
             account: ledger.accountCode,
@@ -266,48 +351,15 @@ export default async function FibuAccountsPage({
           }}
         />
       ) : null}
-      <div className="card overflow-x-auto">
-        <table className="w-full min-w-[40rem] text-sm">
-          <thead>
-            <tr className="border-b border-default bg-gray-50">
-              <th className="th">Konto</th>
-              <th className="th">Bezeichnung</th>
-              <th className="th">Art</th>
-              <th className="th text-right">Soll (festgeschrieben)</th>
-              <th className="th text-right">Haben (festgeschrieben)</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-border-subtle">
-            {accounts.slice(0, MAX_ZEILEN).map((account) => (
-              <tr key={account.code} className="hover:bg-gray-50">
-                <td className="px-3 py-1 font-mono">
-                  <Link
-                    className="hover:underline"
-                    href={`${fibuHref(id, 'konten')}?account=${encodeURIComponent(account.code)}${fiscalYearParam}`}
-                  >
-                    {account.code}
-                  </Link>
-                </td>
-                <td className="px-3 py-1">{account.name}</td>
-                <td className="px-3 py-1 text-xs text-muted">{account.kind}</td>
-                <td className="px-3 py-1 text-right tabular-nums">{betrag(account.postedDebit)}</td>
-                <td className="px-3 py-1 text-right tabular-nums">
-                  {betrag(account.postedCredit)}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {accounts.length > MAX_ZEILEN ? (
-          <p className="px-4 py-2 text-xs text-muted">
-            {accounts.length} Konten; die ersten {MAX_ZEILEN} werden gezeigt. Bitte die Suche
-            nutzen.
-          </p>
-        ) : null}
-      </div>
+      <Kontenliste
+        konten={konten.daten}
+        clientId={id}
+        auswahl={{ fy: jahrId, q: suche, nurBebucht, account: konto.data }}
+        gewuenschteSeite={listenSeite(search['liste'])}
+      />
       <p className="text-xs text-muted">
-        Konten des laufenden Wirtschaftsjahres. Kontenrahmen {stamm.chartId}: eigene Bezeichnungen
-        mit {stamm.chartId.replace('TT-', '')}-kompatiblen Nummern (FIBU-CHART-001).
+        Kontenrahmen {stamm.chartId}: eigene Bezeichnungen mit {stamm.chartId.replace('TT-', '')}
+        -kompatiblen Nummern (FIBU-CHART-001).
       </p>
     </FibuFrame>
   );

@@ -379,6 +379,140 @@ describe('Kontoblatt', () => {
   });
 });
 
+describe('Kontenliste (FP-A2-14, FP-A9-09)', () => {
+  const HOF = uuid(700);
+  const jahr = (
+    id: string,
+    businessUnitId: string,
+    year: number,
+    startsOn: string,
+    endsOn: string,
+  ) => ({
+    ...UEBERSICHT.fiscalYears[0],
+    id,
+    businessUnitId,
+    year,
+    startsOn,
+    endsOn,
+  });
+  // Der Hof wirtschaftet von Juli bis Juni; fibu liefert die Jahre absteigend.
+  const JAHRE = [
+    jahr(uuid(701), BETRIEB, 2027, '2027-01-01', '2027-12-31'),
+    jahr(uuid(702), HOF, 2026, '2026-07-01', '2027-06-30'),
+    jahr(JAHR, BETRIEB, 2026, '2026-01-01', '2026-12-31'),
+  ];
+  const ZWEI = {
+    ...UEBERSICHT,
+    units: [
+      { id: BETRIEB, name: 'Beispiel GmbH', active: true },
+      { id: HOF, name: 'Hof', active: true },
+    ],
+    fiscalYears: JAHRE,
+  };
+  const konten = Array.from({ length: 450 }, (_, i) => ({
+    code: String(1000 + i),
+    name: `Konto ${1000 + i}`,
+    kind: 'ASSET',
+    tags: [],
+    validFromYear: 2026,
+    postedDebit: i % 2 === 0 ? '10.00' : '0.00',
+    postedCredit: '0.00',
+  }));
+
+  /** fibu nennt in der Antwort Jahr und Betrieb der Summen. */
+  function kontenDienst(stamm: typeof UEBERSICHT) {
+    h.lesen.mockImplementation(
+      async (_seite, endpunkt: { name: string }, eingabe?: { query?: Record<string, string> }) => {
+        const gewaehlt = stamm.fiscalYears.find(
+          (fy) => fy.id === eingabe?.query?.['wirtschaftsjahrId'],
+        );
+        return {
+          ok: true,
+          requestId: null,
+          daten:
+            endpunkt.name === 'uebersichtLesen'
+              ? stamm
+              : {
+                  fiscalYear: gewaehlt
+                    ? {
+                        id: gewaehlt.id,
+                        businessUnitId: gewaehlt.businessUnitId,
+                        businessUnitName: stamm.units.find((u) => u.id === gewaehlt.businessUnitId)!
+                          .name,
+                        year: gewaehlt.year,
+                        startsOn: gewaehlt.startsOn,
+                        endsOn: gewaehlt.endsOn,
+                      }
+                    : null,
+                  accounts: konten,
+                },
+        };
+      },
+    );
+  }
+
+  afterEach(() => vi.useRealTimers());
+
+  it('liest das gewählte Wirtschaftsjahr und nennt es mit seinem Betrieb', async () => {
+    kontenDienst(ZWEI);
+    await zeige(FibuAccountsPage, { fy: uuid(702) });
+    expect(abfragen('kontenLesen')).toEqual([{ wirtschaftsjahrId: uuid(702) }]);
+    expect(
+      screen.getByRole('heading', {
+        name: 'Konten · Wirtschaftsjahr Hof · 2026 (01.07.2026–30.06.2027)',
+      }),
+    ).toBeTruthy();
+    const wahl = screen.getByLabelText('Wirtschaftsjahr') as HTMLSelectElement;
+    expect([...wahl.options].map((option) => option.text)).toEqual([
+      'Beispiel GmbH · 2027 (01.01.2027–31.12.2027)',
+      'Hof · 2026 (01.07.2026–30.06.2027)',
+      'Beispiel GmbH · 2026 (01.01.2026–31.12.2026)',
+    ]);
+  });
+
+  it('wählt ohne Angabe das Jahr des Berliner Tags', async () => {
+    // 23:30 UTC am 31.12. ist in Berlin schon der 1.1.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-31T23:30:00.000Z') });
+    kontenDienst(ZWEI);
+    await zeige(FibuAccountsPage);
+    expect(abfragen('kontenLesen')).toEqual([{ wirtschaftsjahrId: uuid(701) }]);
+    cleanup();
+    h.lesen.mockClear();
+    vi.setSystemTime(new Date('2026-12-31T22:30:00.000Z'));
+    // Der stillgelegte Hof geht nicht vor, auch wenn sein Jahr zuerst käme.
+    kontenDienst({ ...ZWEI, units: [ZWEI.units[0]!, { ...ZWEI.units[1]!, active: false }] });
+    await zeige(FibuAccountsPage);
+    expect(abfragen('kontenLesen')).toEqual([{ wirtschaftsjahrId: JAHR }]);
+  });
+
+  it('blättert statt abzuschneiden und behält Jahr, Suche und Kontoblatt', async () => {
+    kontenDienst(UEBERSICHT);
+    await zeige(FibuAccountsPage, { fy: JAHR, liste: '3' });
+    expect(screen.getByText(/401 bis 450 von 450 Konten/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: '1449' }).getAttribute('href')).toBe(
+      `${BASIS}/konten?account=1449&fy=${JAHR}&liste=3`,
+    );
+    cleanup();
+    await zeige(FibuAccountsPage, { fy: JAHR, q: 'konto', used: '1' });
+    expect(screen.getByText(/1 bis 200 von 225 Konten/)).toBeTruthy();
+    expect(within(blaettern()).getByRole('link', { name: 'Weiter' }).getAttribute('href')).toBe(
+      `${BASIS}/konten?fy=${JAHR}&q=konto&used=1&liste=2`,
+    );
+  });
+
+  it('nennt eine leere Auswahl und ein fehlendes Wirtschaftsjahr', async () => {
+    kontenDienst(UEBERSICHT);
+    await zeige(FibuAccountsPage, { q: 'gibt es nicht' });
+    expect(screen.getByText(/Kein Konto passt zu dieser Auswahl/)).toBeTruthy();
+    cleanup();
+    h.lesen.mockClear();
+    kontenDienst({ ...UEBERSICHT, fiscalYears: [] });
+    await zeige(FibuAccountsPage);
+    expect(abfragen('kontenLesen')).toEqual([{}]);
+    expect(screen.getByText(/Noch kein Wirtschaftsjahr angelegt/)).toBeTruthy();
+  });
+});
+
 describe('Prüfungen', () => {
   it('blättert in den Prüfungsläufen', async () => {
     dienst('pruefungenLesen', (seite) => ({
