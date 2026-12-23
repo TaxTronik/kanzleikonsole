@@ -381,6 +381,20 @@ describe('A3: Werkbank', () => {
     expect(h.router.push).toHaveBeenCalledWith(`/buchungen/${ZWEITER_BETRIEB}`);
   });
 
+  it.each(['Nachtrag Dezember 2026', 'Nachtrag: Buchungen Dezember 2026'])(
+    'nennt den Nachtrag zu „%s“ nicht „Nachtrag: Nachtrag …“',
+    async (label) => {
+      h.aktionen.stapelAnlegenAction.mockResolvedValue({
+        ok: true,
+        batchId: ZWEITER_BETRIEB,
+        assignedWorkItems: 3,
+      });
+      werkbank(stapel({ status: 'POSTED', label }, { freeTransactions: dezember }));
+      await klick('Nachtragsstapel anlegen');
+      expect(h.aktionen.stapelAnlegenAction.mock.lastCall?.[1]).toMatchObject({ label });
+    },
+  );
+
   it('nicht ohne Buchungsrecht und nicht im gesperrten Wirtschaftsjahr', () => {
     werkbank(stapel({ status: 'POSTED' }, { freeTransactions: dezember }), false);
     expect(screen.queryByRole('button', { name: 'Nachtragsstapel anlegen' })).toBeNull();

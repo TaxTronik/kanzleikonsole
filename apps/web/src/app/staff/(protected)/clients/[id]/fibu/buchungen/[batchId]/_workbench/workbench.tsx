@@ -259,7 +259,10 @@ export function Workbench({
         stapelAnlegenAction(clientId, {
           businessUnitId: batch.businessUnitId,
           fiscalYear: batch.fiscalYear,
-          label: `Nachtrag: ${batch.label}`.slice(0, 160),
+          label: (batch.label.startsWith('Nachtrag')
+            ? batch.label
+            : `Nachtrag: ${batch.label}`
+          ).slice(0, 160),
           periodFrom: batch.periodFrom,
           periodTo: batch.periodTo,
           autoPopulate: true,
