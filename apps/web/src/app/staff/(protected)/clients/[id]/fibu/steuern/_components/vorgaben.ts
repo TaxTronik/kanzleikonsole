@@ -3,8 +3,9 @@
 // Fachkatalog: FIBU-USTVA-001, FIBU-UNIT-001 (ungeprüfte Entwürfe)
 //
 // - Jahr der Seite: `?year=` im Bereich des Vertrags (JahrSchema 2000–2100),
-//   sonst das Jahr des Berliner Kalendertags (`berlinerKalendertag`), nicht
-//   des UTC-Tags: Am 31.12.2026 um 23:30 UTC zeigt die Seite schon 2027.
+//   sonst das Jahr des letzten abgelaufenen Voranmeldungszeitraums
+//   (`steuerdaten.ts`). Ausgangspunkt ist das Jahr des Berliner Kalendertags
+//   (`berlinerKalendertag`), nicht des UTC-Tags.
 // - Zeitraum einer neuen Voranmeldung: der letzte abgelaufene Zeitraum aus den
 //   Zeilen von `voranmeldungenLesen` (`ended` rechnet fibu am Berliner Tag);
 //   ist im Jahr keiner abgelaufen, der erste. Keine eigene Zeitraumlogik
@@ -23,13 +24,27 @@ export const JAHR_MAX = 2100;
 
 export type VoranmeldungsArt = 'VAT_ADVANCE' | 'VAT_SPECIAL_PREPAYMENT';
 
-/** Jahr der Seite aus `?year=`; sonst das Berliner Jahr zum Zeitpunkt `jetzt`. */
-export function steuerjahr(wert: string | readonly string[] | undefined, jetzt: Date): number {
+/** Jahr aus der Adresse; `null` ohne Angabe oder außerhalb des Vertrags. */
+export function gewaehltesJahr(wert: string | readonly string[] | undefined): number | null {
   const gewuenscht = Number(typeof wert === 'string' ? wert : wert?.[0]);
-  if (Number.isInteger(gewuenscht) && gewuenscht >= JAHR_MIN && gewuenscht <= JAHR_MAX) {
-    return gewuenscht;
-  }
-  return Number(berlinerKalendertag(jetzt).slice(0, 4));
+  return Number.isInteger(gewuenscht) && gewuenscht >= JAHR_MIN && gewuenscht <= JAHR_MAX
+    ? gewuenscht
+    : null;
+}
+
+/** Jahr aus der Adresse, sonst das Berliner Jahr zum Zeitpunkt `jetzt`. */
+export function steuerjahr(wert: string | readonly string[] | undefined, jetzt: Date): number {
+  return gewaehltesJahr(wert) ?? Number(berlinerKalendertag(jetzt).slice(0, 4));
+}
+
+/**
+ * Quartal einer Meldung (OSS, ZM, VOEC): das letzte am Berliner Tag `heute`
+ * abgelaufene des Jahres, ohne abgelaufenes das erste.
+ */
+export function quartalVorgabe(jahr: number, heute: string): number {
+  const [laufend = 0, monat = 0] = heute.split('-').map(Number);
+  if (jahr !== laufend) return jahr < laufend ? 4 : 1;
+  return Math.max(1, Math.ceil(monat / 3) - 1);
 }
 
 /** Bezeichnung einer Voranmeldung oder Sondervorauszahlung. */
@@ -65,6 +80,10 @@ export function zeitraumOptionen(zeilen: readonly Zeile[]): ZeitraumOption[] {
     ...zeilen.filter((z) => z.returnType === 'VAT_ADVANCE').map(option),
     ...zeilen.filter((z) => z.returnType === 'VAT_SPECIAL_PREPAYMENT').map(option),
   ];
+}
+
+export function hatAbgelaufenenZeitraum(zeilen: readonly Zeile[]): boolean {
+  return zeilen.some((z) => z.returnType === 'VAT_ADVANCE' && z.ended);
 }
 
 /** Vorauswahl: letzter abgelaufener Voranmeldungszeitraum, sonst die erste Option. */

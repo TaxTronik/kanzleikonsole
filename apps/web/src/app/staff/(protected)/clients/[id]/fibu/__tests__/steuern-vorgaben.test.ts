@@ -2,12 +2,15 @@
 // Fachkatalog: FIBU-UNIT-001
 //
 // Vorbelegungen der Steuern-Seite (steuern/_components/vorgaben.ts): Jahr am
-// Berliner Kalendertag, Zeitraum einer neuen Voranmeldung aus den Zeilen von
+// Berliner Kalendertag (ohne Angabe wählt danach steuerdaten.ts das Jahr des letzten
+// abgelaufenen Zeitraums, steuern-seite.test.tsx), Zeitraum einer neuen Voranmeldung aus den Zeilen von
 // `voranmeldungenLesen` (`ended` von fibu), Bezeichnungen aus der Anzeige des
 // Vertrags. Tagesgrenze mit Uhr 31.12.2026 23:30 UTC (in Berlin 01.01.2027).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   abgabeBezeichnung,
+  gewaehltesJahr,
+  quartalVorgabe,
   steuerjahr,
   vorgabeZeitraum,
   zeitraumOptionen,
@@ -31,6 +34,11 @@ describe('Jahr der Steuern-Seite', () => {
     expect(steuerjahr(undefined, new Date('2026-12-31T22:30:00.000Z'))).toBe(2026);
   });
 
+  it('FP-A9-13: unterscheidet ein gewähltes Jahr von der Vorgabe', () => {
+    expect(gewaehltesJahr('2027')).toBe(2027);
+    for (const falsch of [undefined, '', '1999', 'abc']) expect(gewaehltesJahr(falsch)).toBeNull();
+  });
+
   it('übernimmt nur Jahre im Bereich des Vertrags (2000 bis 2100)', () => {
     expect(steuerjahr('2025', new Date())).toBe(2025);
     expect(steuerjahr(['2000', '2001'], new Date())).toBe(2000);
@@ -38,6 +46,22 @@ describe('Jahr der Steuern-Seite', () => {
     for (const falsch of ['1999', '2101', '2026.5', 'abc', '']) {
       expect(steuerjahr(falsch, new Date())).toBe(2027);
     }
+  });
+});
+
+describe('FP-A9-13: Quartal von OSS, ZM und VOEC', () => {
+  it.each([
+    // Vorjahr: das vierte Quartal ist abgelaufen.
+    [2026, '2027-01-01', 4],
+    [2026, '2026-12-31', 3],
+    [2026, '2026-10-01', 3],
+    [2026, '2026-09-30', 2],
+    [2026, '2026-04-01', 1],
+    // Noch keines abgelaufen, auch im künftigen Jahr: das erste.
+    [2026, '2026-03-31', 1],
+    [2027, '2026-12-31', 1],
+  ])('Jahr %i am %s: Quartal %i', (jahr, heute, quartal) => {
+    expect(quartalVorgabe(jahr, heute)).toBe(quartal);
   });
 });
 
@@ -60,7 +84,8 @@ describe('Zeitraum einer neuen Voranmeldung', () => {
     expect(vorgabeZeitraum(amAbend)).toBe('VAT_ADVANCE:2026-12');
   });
 
-  it('neues Jahr ohne abgelaufenen Zeitraum: der erste Zeitraum; ohne Zeilen nichts', () => {
+  // Seit FP-A9-13 nur noch, wenn jemand das neue Jahr selbst wählt.
+  it('gewähltes neues Jahr ohne abgelaufenen Zeitraum: der erste Zeitraum; ohne Zeilen nichts', () => {
     const januar = [zeile('VAT_ADVANCE', '2027-01', false), zeile('VAT_ADVANCE', '2027-02', false)];
     expect(vorgabeZeitraum(januar)).toBe('VAT_ADVANCE:2027-01');
     expect(vorgabeZeitraum([zeile('VAT_SPECIAL_PREPAYMENT', '2027', true)])).toBe(

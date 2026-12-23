@@ -64,6 +64,7 @@ import {
   neuesWirtschaftsjahrVorgabe,
 } from '../jahresabschluss/vorgaben';
 import { pruefungZeitraumVorgabe } from '../pruefung/vorgaben';
+import { quartalVorgabe } from '../steuern/_components/vorgaben';
 
 const CLIENT = '20000000-0000-4000-8000-0000000000c1';
 const BETRIEB_A = '30000000-0000-4000-8000-0000000000a1';
@@ -216,7 +217,14 @@ describe('Formulare vor der ersten Eingabe', () => {
   });
 
   it('Erklärung des Bereichs Steuern: Quartal nur bei OSS, ZM und VOEC', async () => {
-    mitRahmen(<VatReturnRequestForm clientId={CLIENT} defaultYear={berlinerJahr(heute)} />);
+    const jahr = berlinerJahr(heute);
+    mitRahmen(
+      <VatReturnRequestForm
+        clientId={CLIENT}
+        defaultYear={jahr}
+        defaultQuarter={quartalVorgabe(jahr, heute)}
+      />,
+    );
     expect(feld('Jahr').value).toBe('2027');
     fireEvent.change(feld('Erklärung'), { target: { value: 'ZM' } });
     h.abgabe.mockResolvedValue({ ok: true, auftragId: 'a-1' });

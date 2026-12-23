@@ -10,15 +10,16 @@
 // `steuerUebersichtLesen` (fibu, je `query.jahr`), ELSTER-Stand (Bridge,
 // Datenschutzhinweis) aus der Konsole. Ohne Buchhaltung (404 des Dienstes)
 // zeigt die Seite den Hinweis zur Einrichtung. Jahr und Zeitraum der neuen
-// Voranmeldung belegt `vorgaben.ts` vor (Berliner Kalendertag, `ended` von
-// fibu). Übermittelt wird von hier aus nichts; das Detail einer Voranmeldung
+// Voranmeldung belegen `steuerdaten.ts` und `vorgaben.ts` vor: der letzte
+// abgelaufene Zeitraum, auch wenn er im Vorjahr liegt. Übermittelt wird von hier aus nichts; das Detail einer Voranmeldung
 // liegt unter `voranmeldung/[snapshotId]`.
 // Quellstand: feat/fibu-modul @ 76ca3380 (`steuern/page.tsx`).
 // =============================================================================
 
-import { ENDPUNKTE, type SteuerUebersichtAntwortSchema } from '@taxtronik/fibu-contract';
+import type { SteuerUebersichtAntwortSchema } from '@taxtronik/fibu-contract';
 import {
   ABGABE_ART,
+  berlinerKalendertag,
   betrag,
   kalendertag,
   LEER,
@@ -28,11 +29,12 @@ import {
   zustand,
 } from '@taxtronik/fibu-contract/anzeige';
 import { isElsterConfigured } from '@taxtronik/elster';
+import Link from 'next/link';
 import type { z } from 'zod';
 import { TonBadge } from '@/components/fibu/ton';
 import { elsterPrivacyStatusTx } from '@/server/elster/privacy-notice';
 import { FilterForm } from '@/components/filter-form';
-import { fibuLesenOptional, fibuMandantSeite, fibuTenantLesen } from '@/server/fibu/seite';
+import { fibuMandantSeite, fibuTenantLesen } from '@/server/fibu/seite';
 import type { FibuSeitenZustand } from '@/server/fibu/zustand';
 import {
   FibuDraftNotice,
@@ -40,17 +42,19 @@ import {
   FibuMandantZustand,
   FibuNoPermission,
   FibuNotSetUp,
+  fibuHref,
   fibuRechte,
 } from '../_components/fibu-frame';
 import { VatReturnRequestForm } from '../_components/request-forms';
 import { SnapshotTable } from '../_components/snapshot-table';
+import { steuerdatenLesen } from './_components/steuerdaten';
 import { ElsterPrivacyPanel, VatAdvanceRequestForm } from './_components/vat-advance-forms';
 import { VatAdvanceTable, type Voranmeldungen } from './_components/vat-advance-table';
 import type { ElsterState } from './_components/vat-return-state';
 import {
   JAHR_MAX,
   JAHR_MIN,
-  steuerjahr,
+  quartalVorgabe,
   vorgabeZeitraum,
   zeitraumOptionen,
 } from './_components/vorgaben';
@@ -91,6 +95,7 @@ function VatAdvanceSection({
         ) : null}
         {canRequest && turnus ? (
           <VatAdvanceRequestForm
+            key={overview.year}
             clientId={clientId}
             options={zeitraumOptionen(overview.rows)}
             defaultValue={vorgabeZeitraum(overview.rows)}
@@ -168,6 +173,27 @@ function CashVat({ tax }: { tax: SteuerUebersicht }) {
   );
 }
 
+/** Warum die Seite ohne Angabe das Vorjahr zeigt, mit dem Weg ins laufende Jahr. */
+function VorjahrHinweis({
+  clientId,
+  jahr,
+  laufendesJahr,
+}: {
+  clientId: string;
+  jahr: number;
+  laufendesJahr: number | null;
+}) {
+  if (laufendesJahr === null) return null;
+  return (
+    <p className="text-sm text-secondary">
+      Gezeigt ist {jahr}: Dort liegt der letzte abgelaufene Voranmeldungszeitraum.{' '}
+      <Link className="underline" href={fibuHref(clientId, `steuern?year=${laufendesJahr}`)}>
+        {laufendesJahr} anzeigen
+      </Link>
+    </p>
+  );
+}
+
 function YearForm({ year }: { year: number }) {
   return (
     <FilterForm werte={year} className="flex items-end gap-2">
@@ -206,21 +232,20 @@ export default async function FibuSteuernPage({
   }
   const { mandant } = seite;
   const rechte = fibuRechte(seite.akteur);
-  // Vorgabe am Berliner Kalendertag (vorgaben.ts), nicht am UTC-Tag.
-  const year = steuerjahr((await searchParams)['year'], new Date());
-  const title = `Steuern ${year}`;
   if (!rechte.any) {
     return (
-      <FibuFrame clientId={id} clientName={mandant.name} section="steuern" title={title}>
+      <FibuFrame clientId={id} clientName={mandant.name} section="steuern" title="Steuern">
         <FibuNoPermission />
       </FibuFrame>
     );
   }
-  const query = { jahr: String(year) };
-  const [vat, tax] = await Promise.all([
-    fibuLesenOptional(seite, ENDPUNKTE.voranmeldungenLesen, { query }),
-    fibuLesenOptional(seite, ENDPUNKTE.steuerUebersichtLesen, { query }),
-  ]);
+  const {
+    jahr: year,
+    vat,
+    tax,
+    laufendesJahr,
+  } = await steuerdatenLesen(seite, (await searchParams)['year'], new Date());
+  const title = `Steuern ${year}`;
   const gestoert = (zustand: FibuSeitenZustand) => (
     <FibuMandantZustand
       clientId={id}
@@ -251,13 +276,21 @@ export default async function FibuSteuernPage({
       ) : (
         <>
           <YearForm year={year} />
+          <VorjahrHinweis clientId={id} jahr={year} laufendesJahr={laufendesJahr} />
           <VatAdvanceSection
             clientId={id}
             overview={vat.daten}
             elster={elster}
             canRequest={rechte.book}
           />
-          {rechte.book ? <VatReturnRequestForm clientId={id} defaultYear={year} /> : null}
+          {rechte.book ? (
+            <VatReturnRequestForm
+              key={year}
+              clientId={id}
+              defaultYear={year}
+              defaultQuarter={quartalVorgabe(year, berlinerKalendertag())}
+            />
+          ) : null}
           <section className="card overflow-x-auto" aria-labelledby="fibu-facts-title">
             <h2 id="fibu-facts-title" className="px-4 pt-4 text-base font-semibold text-primary">
               Steuernebenrechnung (festgeschrieben)

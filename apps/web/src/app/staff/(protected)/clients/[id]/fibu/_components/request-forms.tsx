@@ -42,15 +42,18 @@ const VAT_RETURNS: readonly VatReturn[] = ['VAT_ANNUAL', 'OSS', 'ZM', 'VOEC'];
 export function VatReturnRequestForm({
   clientId,
   defaultYear,
+  defaultQuarter,
 }: {
   clientId: string;
   defaultYear: number;
+  /** Letztes abgelaufenes Quartal des Jahres (`steuern/_components/vorgaben.ts`). */
+  defaultQuarter: number;
 }) {
   const id = useId();
   const { run, busy, feedback } = useFibuAction();
   const [returnType, setReturnType] = useState<VatReturn>('VAT_ANNUAL');
   const [year, setYear] = useState(defaultYear);
-  const [quarter, setQuarter] = useState(1);
+  const [quarter, setQuarter] = useState(defaultQuarter);
   // Quellstand: OSS, ZM und VOEC je Kalenderquartal, die Jahreserklärung je Jahr.
   const quarterly = returnType !== 'VAT_ANNUAL';
 
