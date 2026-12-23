@@ -261,6 +261,25 @@ describe('aktionsFehlerAus', () => {
     });
   });
 
+  it('FP-A4-02: 500 INTERN mit Meldung lässt den Ausgang beim Speichern offen', () => {
+    // Im Dienst riss die Datenbankverbindung während des COMMIT. Wer sofort wiederholt,
+    // bucht vielleicht doppelt.
+    const ungewiss = new FibuNichtVerfuegbar('INTERN', { status: 500, meldung: DIENST_TEXT });
+    expect(aktionsFehlerAus(ungewiss, { schreibend: true })).toEqual({
+      ok: false,
+      error: FIBU_AKTION_TEXTE.ungewiss,
+      errorCode: 'INTERNAL_ERROR',
+    });
+    expect(FIBU_AKTION_TEXTE.ungewiss).toContain('steht nicht fest');
+    // Beim Lesen ist der Ausgang gleichgültig; ohne Meldung hat fibu nichts zugesagt.
+    expect(aktionsFehlerAus(ungewiss, { schreibend: false })).toMatchObject({
+      error: FIBU_AKTION_TEXTE.nichtErreichbar,
+    });
+    expect(abbilden(new FibuNichtVerfuegbar('INTERN', { status: 500 }))).toMatchObject({
+      error: FIBU_AKTION_TEXTE.nichtErreichbar,
+    });
+  });
+
   it('FP-A5-01: 503 ZEITLIMIT heißt „nichts geändert, gleich noch einmal“', () => {
     const ausgelastet = new FibuNichtVerfuegbar('STATUS', {
       status: 503,

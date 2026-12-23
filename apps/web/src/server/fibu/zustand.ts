@@ -174,6 +174,9 @@ export const FIBU_AKTION_TEXTE = {
   /** 503 `ZEITLIMIT` des Dienstes: Er hat den Schritt abgebrochen und nichts geändert. */
   ausgelastet:
     'Die Finanzbuchführung ist gerade ausgelastet und hat diesen Schritt nicht ausgeführt. Bitte versuchen Sie es gleich noch einmal.',
+  /** 500 `INTERN` mit Meldung: Beim Speichern riss die Verbindung der Datenbank (FP-A4-02). */
+  ungewiss:
+    'Beim Speichern ist in der Finanzbuchführung eine Verbindung abgerissen; ob die Änderung übernommen wurde, steht nicht fest. Bitte laden Sie die Seite neu und prüfen Sie den Stand, bevor Sie den Schritt wiederholen.',
   /** Schreibender Aufruf ohne verlässliche Antwort: Ausgang unbekannt. */
   unklar:
     'Die Finanzbuchführung hat nicht rechtzeitig oder nicht lesbar geantwortet. Bitte laden Sie die Seite neu und prüfen Sie, ob die Änderung übernommen wurde.',
@@ -414,6 +417,15 @@ function ausfallText(fehler: FibuFehler, schreibend: boolean): string {
   if (fehler instanceof FibuNichtVerfuegbar && fehler.code === 'ZEITLIMIT') {
     return FIBU_AKTION_TEXTE.ausgelastet;
   }
+  // Nur dann nennt der Dienst bei `INTERN` eine Meldung (Vertrag, fehler.ts).
+  if (
+    schreibend &&
+    fehler instanceof FibuNichtVerfuegbar &&
+    fehler.grund === 'INTERN' &&
+    fehler.meldung !== null
+  ) {
+    return FIBU_AKTION_TEXTE.ungewiss;
+  }
   const ausgangOffen =
     schreibend &&
     (fehler instanceof FibuProtokollFehler ||
@@ -434,7 +446,8 @@ function ausfallErgebnis(fehler: FibuFehler, schreibend: boolean): ActionFailure
  * STEP_UP_REQUIRED, damit die Oberfläche neu bestätigen lässt.
  * `schreibend`: Bei Zeitlimit des Clients, Transportabbruch oder unlesbarer Antwort
  * ist der Ausgang offen (keine Wiederholung bei POST/PUT/PATCH/DELETE). Nennt der Dienst
- * selbst sein Zeitlimit (503 `ZEITLIMIT`), ist nichts geändert: gleich noch einmal.
+ * selbst sein Zeitlimit (503 `ZEITLIMIT`), ist nichts geändert: gleich noch einmal. Ein 500
+ * mit Meldung heißt, dass der Ausgang beim Speichern offen ist: erst den Stand prüfen.
  */
 export function aktionsFehlerAus(
   fehler: unknown,

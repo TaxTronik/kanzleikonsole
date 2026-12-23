@@ -633,6 +633,9 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   Steuerdaten, Meldungen und Anlagen nicht gelesen wurden; ohne vermerkte Art sagt er auch das. Die Zahlen
   je Bestand (`sourceCoverage`) nennt `pruefungenLesen` nicht. Eine laufende oder gescheiterte Prüfung heißt
   nicht mehr „Keine Befunde“ (`pruefungsfall.test.tsx`, im Dienst FIBU-BP-SIM-001).
+- **Offener Ausgang nach 500 (FP-A4-02, 23. Dezember 2026).** Nennt fibu bei `500 INTERN` eine Meldung, riss
+  die Datenbankverbindung beim Speichern. Schreibende Aktionen sagen dann, dass der Ausgang nicht feststeht
+  und erst der Stand zu prüfen ist; bisher forderten sie zur Wiederholung auf (`zustand.test.ts`).
 - **Zeitlimit je Endpunkt (FP-A4-02, 22. Dezember 2026).** Nennt das Register des Vertrags für einen
   Endpunkt ein eigenes Zeitlimit (60 Sekunden für Stapelvorgänge, die Gesamtprüfung und alles, was
   eine PDF druckt), wartet die Konsole so lange, sonst zehn Sekunden; Wiederholungen eines
