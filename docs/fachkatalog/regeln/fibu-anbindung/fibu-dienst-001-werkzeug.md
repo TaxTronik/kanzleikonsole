@@ -495,7 +495,9 @@ Technische Absicherung im Betrieb, keine neue fachliche Aussage. Befunde:
   2026). Zuvor leerte etwa `fibu disable` auf voller Platte die `.env` mit allen Geheimnissen der
   Konsole und meldete Erfolg. Lassen sich die Laufzeitdateien nicht schreiben, startet die CLI nichts;
   Dienste ansehen und von Hand stoppen (`ps`, `logs`, `stop`) geht weiter. Umlaute in einer als ANSI
-  gespeicherten `.env` kosten beim Setzen eines Werts keine Zeilen mehr.
+  gespeicherten `.env` kosten beim Setzen eines Werts keine Zeilen mehr. Seit dem 23. Dezember
+  2026 gehen auch beim Laden keine Werte mehr verloren, und ein Geheimnis mit Umlaut gilt nicht mehr als
+  leer; zuvor schrieb `doctor --fix` ein neues darüber.
 - **Ohne Ring des Sicherungszeitpunkts** verlangt der Restore die Bestätigung
   `--confirm-siegel-unpruefbar`; die betroffenen Siegel bleiben unprüfbar und gemeldet.
 - **Nachweise.** `fibu-restore-postgres.test.sh` (echtes PostgreSQL 18, harter Abbruch und Signale

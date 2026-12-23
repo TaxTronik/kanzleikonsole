@@ -17,7 +17,19 @@
 load_env() {
   [[ -f "$ENVFILE" ]] || die "$ENVFILE nicht gefunden. Prod: ./taxtronik deploy. Dev: ./scripts/setup.sh"
   chmod 0600 "$ENVFILE" || die "Dateirechte fuer $ENVFILE konnten nicht auf 0600 gesetzt werden."
+  local paar
+  local -a paare
+  mapfile -t paare < <(_env_paare)
+  wait "$!" || die "$ENVFILE konnte nicht gelesen werden."
+  # shellcheck disable=SC2163 # KEY=value, nicht der Name der Variablen
+  for paar in "${paare[@]}"; do export "$paar"; done
+}
+
+# Die Zuweisungen der .env als KEY=value, je Zeile eine. Nur in einer Subshell
+# (LC_ALL=C, Grund bei set_env); mapfile trennt in jeder Locale am Byte.
+_env_paare() {
   local line key value
+  LC_ALL=C
   while IFS= read -r line || [[ -n "$line" ]]; do
     line="${line%$'\r'}"
     [[ -z "$line" || "$line" =~ ^[[:space:]]*# ]] && continue
@@ -32,9 +44,8 @@ load_env() {
     value="${value#"${value%%[![:space:]]*}"}"; value="${value%"${value##*[![:space:]]}"}"
     if [[ "$value" == \"*\" && "$value" == *\" ]]; then value="${value:1:${#value}-2}"
     elif [[ "$value" == \'*\' && "$value" == *\' ]]; then value="${value:1:${#value}-2}"; fi
-    export "$key=$value"
+    printf '%s\n' "$key=$value"
   done < "$ENVFILE"
-  return 0
 }
 
 require_env() {
@@ -51,7 +62,10 @@ require_env() {
 # (Paritaetstest in scripts/tests/env-tool.test.mjs).
 # Ein fehlender Schluessel ist leer (rc 0). Ein Lesefehler erscheint auf stderr
 # und liefert rc 2, statt wie "nicht gesetzt" auszusehen (frueher maskiert).
-get_env() {
+# LC_ALL=C (Grund bei set_env) auch fuer grep: In einer UTF-8-Locale haelt es
+# eine Zeile mit einem Umlaut aus einer ANSI-Datei fuer binaer und gibt sie nicht aus.
+get_env() (
+  export LC_ALL=C
   local key="$1" line="" rc=0
   [[ -f "$ENVFILE" ]] || return 0
   line="$(grep -m1 -E "^${key}=" "$ENVFILE")" || rc=$?
@@ -64,7 +78,7 @@ get_env() {
       return 2
       ;;
   esac
-}
+)
 
 # N-1: base64url statt Standard-Base64 — Werte landen u. a. in der Postgres-
 # URL; ein '/' im Passwort würde den URL-Password-Teil terminieren.

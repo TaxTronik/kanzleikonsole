@@ -5856,6 +5856,32 @@ test_set_env_keeps_every_line_of_a_latin1_env() {
   pass "set_env keeps every line of a Latin-1 .env"
 }
 
+# Dasselbe beim Lesen: load_env haengte in einer UTF-8-Locale die folgende Zeile
+# an den Wert mit dem Umlaut, deren Schluessel fehlte dann in der Umgebung. get_env
+# lieferte fuer den Wert selbst nichts, weil grep ihn fuer binaer hielt;
+# ensure_secret ersetzte ihn dann (FIBU-DIENST-001, FP-L1-N02).
+test_latin1_env_is_read_completely() {
+  local env_file="$TMP_DIR/latin1-lesen.env" out="$TMP_DIR/latin1-lesen.out" soll="$TMP_DIR/latin1-lesen.soll" loc
+  printf '# Kanzlei S\374\nL_EINS=Stra\337\nL_ZWEI=2\nL_DREI=B\374\r\nL_VIER=4\r\nL_FUENF="\374"\nL_SECHS=  \374 x \374  \n' >"$env_file"
+  printf 'L_SIEBEN=C:\\\334\\Ablage\r\nL_ACHT=8\nL_NEUN=letzte \337' >>"$env_file"
+  printf '%s\n' $'Stra\337' 2 $'B\374' 4 $'\374' $'\374 x \374' $'C:\\\334\\Ablage' 8 $'letzte \337' >"$soll"
+  for loc in C C.UTF-8 zz_ZZ.UTF-8; do
+    ( export LC_ALL="$loc"; ENVFILE="$env_file"
+      { load_env; printf '%s\n' "$L_EINS" "${L_ZWEI-fehlt}" "${L_DREI-fehlt}" "${L_VIER-fehlt}" "${L_FUENF-fehlt}" "${L_SECHS-fehlt}" "${L_SIEBEN-fehlt}" "${L_ACHT-fehlt}" "${L_NEUN-fehlt}"; } >"$out" 2>&1 ) 2>/dev/null || true
+    cmp -s "$out" "$soll" || { od -c "$out" >&2; test_fail "$loc: load_env loses or changes values of a Latin-1 .env"; }
+    ( export LC_ALL="$loc"; ENVFILE="$env_file"; { get_env L_EINS; get_env L_ZWEI; get_env L_SIEBEN; } >"$out" 2>&1 ) 2>/dev/null || true
+    cmp -s "$out" <(printf 'Stra\337\n2\nC:\\\334\\Ablage\r\n') || { od -c "$out" >&2; test_fail "$loc: get_env loses or changes a Latin-1 value"; }
+    cp "$env_file" "$env_file.vorher"
+    ( export LC_ALL="$loc"; ENVFILE="$env_file"; ensure_secret L_EINS 32 ) >/dev/null 2>&1
+    cmp -s "$env_file" "$env_file.vorher" || test_fail "$loc: ensure_secret replaces an existing Latin-1 secret"
+  done
+  # Ein Lesefehler darf nicht wie eine leere .env weiterlaufen.
+  # shellcheck disable=SC2317 # Attrappe, ruft load_env auf
+  if ( ENVFILE="$env_file"; _env_paare() { printf 'L_ZWEI=2\n'; return 1; }; load_env ) >"$out" 2>&1; then test_fail "load_env ignores a read error"; fi
+  assert_contains "$out" "$env_file konnte nicht gelesen werden."
+  pass "load_env, get_env and ensure_secret read every value of a Latin-1 .env"
+}
+
 # Eine halb kopierte Vorlage gaelte beim naechsten Aufruf als vorhandene .env:
 # Der Initialplan verweigerte sie dann, deploy arbeitete ohne die fehlenden Werte.
 test_new_env_is_complete_or_absent() {
@@ -6114,6 +6140,7 @@ run_test test_secret_files_are_mode_0600
 run_test test_set_env_keeps_values_out_of_process_arguments
 run_test test_set_env_never_loses_values_to_a_write_error
 run_test test_set_env_keeps_every_line_of_a_latin1_env
+run_test test_latin1_env_is_read_completely
 run_test test_new_env_is_complete_or_absent
 run_test test_state_files_survive_write_errors
 run_test test_ensure_secret_reports_known_dev_defaults
