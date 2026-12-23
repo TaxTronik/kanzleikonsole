@@ -9,7 +9,12 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { describe, expect, it } from 'vitest';
-import type { Komponentenentwurf } from '@taxtronik/fibu-contract/anzeige';
+import {
+  leereKomponente,
+  vorgangsbuchungBody,
+  type Buchungsmodus,
+  type Komponentenentwurf,
+} from '@taxtronik/fibu-contract/anzeige';
 import { PostingComponents } from '../buchungen/[batchId]/_workbench/posting-components';
 import type { Buchungskatalog, Zuordnungen } from '../buchungen/[batchId]/_workbench/typen';
 
@@ -30,6 +35,31 @@ const KATALOG: Buchungskatalog = {
   ],
   taxKeys: [{ code: '3', label: 'Schlüssel 3', taxRuleCode: 'NO_TAX' }],
   purposes: [],
+};
+
+/** Katalog mit einem Zweck, der Konto und Vorsteuer vorgibt. */
+const MIT_ZWECK: Buchungskatalog = {
+  ...KATALOG,
+  accounts: [...KATALOG.accounts, { code: '4925', name: 'Internet', kind: 'EXPENSE', tags: [] }],
+  taxRules: [
+    ...KATALOG.taxRules,
+    {
+      code: 'VST19',
+      label: 'Vorsteuer 19 %',
+      effect: 'INPUT_VAT',
+      rate: '0.19',
+      requiredFields: [],
+    },
+  ],
+  purposes: [
+    {
+      code: 'internet',
+      label: 'Internet',
+      description: '',
+      defaultAccountCode: '4925',
+      defaultTaxRuleCode: 'VST19',
+    },
+  ],
 };
 
 const GESPEICHERT: Komponentenentwurf = {
@@ -54,23 +84,36 @@ const ZUORDNUNGEN: Zuordnungen = {
   anlagen: [{ id: ANLAGEGUT, name: 'INV-1 Schreibtisch' }],
 };
 
-function aufbauen(zuordnungen = ZUORDNUNGEN) {
-  let stand: readonly Komponentenentwurf[] = [GESPEICHERT];
+function aufbauen(
+  zuordnungen = ZUORDNUNGEN,
+  vorgabe: {
+    readonly start?: Komponentenentwurf;
+    readonly katalog?: Buchungskatalog;
+    readonly mode?: Buchungsmodus;
+  } = {},
+) {
+  let stand: readonly Komponentenentwurf[] = [vorgabe.start ?? GESPEICHERT];
   function Werkbank() {
     const [components, setComponents] = useState(stand);
+    const [mode, setMode] = useState<Buchungsmodus>(vorgabe.mode ?? 'CLASSIC');
     return (
-      <PostingComponents
-        components={components}
-        catalog={KATALOG}
-        zuordnungen={zuordnungen}
-        mode="CLASSIC"
-        disabled={false}
-        onChange={(next) => {
-          stand = next;
-          setComponents(next);
-        }}
-        onAdd={() => undefined}
-      />
+      <>
+        <button type="button" onClick={() => setMode('CLASSIC')}>
+          Klassisch
+        </button>
+        <PostingComponents
+          components={components}
+          catalog={vorgabe.katalog ?? KATALOG}
+          zuordnungen={zuordnungen}
+          mode={mode}
+          disabled={false}
+          onChange={(next) => {
+            stand = next;
+            setComponents(next);
+          }}
+          onAdd={() => undefined}
+        />
+      </>
     );
   }
   render(<Werkbank />);
@@ -105,6 +148,68 @@ describe('Komponenten einer Buchung: abhängige Angaben', () => {
     fireEvent.change(screen.getByLabelText('Betrag brutto (EUR)'), { target: { value: '61,00' } });
     fireEvent.change(screen.getByLabelText('Seite'), { target: { value: 'DEBIT' } });
     expect(stand()).toEqual({ ...GESPEICHERT, grossAmount: '61,00', side: 'DEBIT' });
+  });
+});
+
+describe('FP-A9-04: Steuerregel im klassischen Modus', () => {
+  const regel = () => screen.getByLabelText('Steuerregel') as HTMLSelectElement;
+  /** Was an fibu geht; ohne Regel setzt der Dienst die Vorgabe des Zwecks ein. */
+  const gesendet = (komponente: Komponentenentwurf) =>
+    vorgangsbuchungBody(
+      { version: 1, workItemId: 'p', entryId: undefined, mode: 'CLASSIC' },
+      {
+        postingDate: '2026-12-10',
+        documentDate: '',
+        serviceDate: '',
+        reference: 'RE-1',
+        description: 'Internet',
+        components: [komponente],
+        documentIds: [],
+        invoiceFields: {},
+      },
+    ).components[0];
+
+  it('„Keine Steuer“ nach einem Zweck mit Vorsteuer geht ausdrücklich an fibu', () => {
+    const stand = aufbauen(ZUORDNUNGEN, {
+      start: leereKomponente(11900),
+      katalog: MIT_ZWECK,
+      mode: 'GUIDED',
+    });
+    fireEvent.change(screen.getByLabelText('Buchungszweck'), { target: { value: 'internet' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Klassisch' }));
+    expect(regel().value).toBe('VST19');
+    // Jede Wahl steht für genau eine Regel; „leer“ gibt es nur neben einem Schlüssel.
+    expect([...regel().options].map((option) => option.value)).toEqual(['NO_TAX', 'OSS', 'VST19']);
+    fireEvent.change(regel(), { target: { value: 'NO_TAX' } });
+    expect(gesendet(stand())).toMatchObject({ accountCode: '4925', taxRuleCode: 'NO_TAX' });
+    expect(screen.getByText('Steuer: Keine Steuer')).toBeTruthy();
+  });
+
+  it('zeigt die Regel, die ohne ausdrückliche Wahl gilt', () => {
+    aufbauen(ZUORDNUNGEN, {
+      start: { ...leereKomponente(11900, '4925'), purposeCode: 'internet' },
+      katalog: MIT_ZWECK,
+    });
+    expect(regel().value).toBe('VST19');
+  });
+
+  it('ohne Zweck und Schlüssel gilt „Keine Steuer“', () => {
+    aufbauen(ZUORDNUNGEN, { start: leereKomponente(11900, '4925'), katalog: MIT_ZWECK });
+    expect(regel().value).toBe('NO_TAX');
+  });
+
+  it('neben einem Steuerschlüssel stammt die Regel aus ihm', () => {
+    const stand = aufbauen();
+    fireEvent.change(screen.getByLabelText('Steuerschlüssel'), { target: { value: '3' } });
+    expect(regel()).toMatchObject({ value: '', disabled: true });
+    expect(regel().selectedOptions[0]?.textContent).toBe('aus Steuerschlüssel');
+    expect(gesendet(stand())).not.toHaveProperty('taxRuleCode');
+  });
+
+  it('nennt eine gespeicherte Regel, die der Katalog des Jahres nicht kennt', () => {
+    aufbauen(ZUORDNUNGEN, { start: { ...GESPEICHERT, taxRuleCode: 'ALT' } });
+    expect(regel().value).toBe('ALT');
+    expect(regel().selectedOptions[0]?.textContent).toBe('ALT (in diesem Jahr nicht verfügbar)');
   });
 });
 

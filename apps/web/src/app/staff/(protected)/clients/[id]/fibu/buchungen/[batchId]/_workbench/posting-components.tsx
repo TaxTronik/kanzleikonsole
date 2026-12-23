@@ -8,7 +8,8 @@
 // Quellstand (feat/fibu-modul @ 76ca3380): `PostingComponents` und
 // `AccountPicker`. Geführt: Buchungszweck mit Standardkonto und Steuerregel
 // (`zweckAnwenden`). Klassisch: Konto mit Steuerschlüssel (DATEV-BU-Schlüssel)
-// oder ausdrücklicher Steuerregel. Je Komponente ein Bruttobetrag; mehrere
+// oder ausdrücklicher Steuerregel; „Keine Steuer“ ist eine davon und geht
+// ausdrücklich an fibu, auch nach einem Zweck mit Steuer (FP-A9-04). Je Komponente ein Bruttobetrag; mehrere
 // Komponenten teilen eine Zahlung auf (Netto + Steuer = Brutto rechnet fibu je
 // Komponente). Welche Regel gilt, sagt `regelDerKomponente` aus
 // `@taxtronik/fibu-contract/anzeige`. Die Kontoauswahl nutzt eine gemeinsame
@@ -65,7 +66,33 @@ interface RowProps {
   readonly onRemove: () => void;
 }
 
+/** Steuerregeln des Katalogs; eine gespeicherte, die er nicht kennt, bleibt sichtbar. */
+export function TaxRuleOptions({
+  catalog,
+  selected,
+}: {
+  catalog: Buchungskatalog;
+  selected: string;
+}) {
+  const known = selected === '' || catalog.taxRules.some((rule) => rule.code === selected);
+  return (
+    <>
+      {known ? null : (
+        <option value={selected}>{`${selected} (in diesem Jahr nicht verfügbar)`}</option>
+      )}
+      {catalog.taxRules.map((rule) => (
+        <option key={rule.code} value={rule.code}>
+          {rule.label}
+        </option>
+      ))}
+    </>
+  );
+}
+
 function TaxSelectors({ index, component, catalog, disabled, onChange }: RowProps) {
+  // Immer die Regel, die beim Speichern gilt. Eine leere Wahl füllte der Dienst
+  // mit der Vorgabe des Zwecks, also mit Steuer trotz „keine Steuer“ (FP-A9-04).
+  const rule = component.taxKeyCode ? '' : regelDerKomponente(catalog, component);
   return (
     <>
       <label className="label-sm" htmlFor={`fibu-c${index}-key`}>
@@ -92,18 +119,14 @@ function TaxSelectors({ index, component, catalog, disabled, onChange }: RowProp
         <select
           id={`fibu-c${index}-rule`}
           className="input mt-1"
-          value={component.taxKeyCode ? '' : component.taxRuleCode}
+          value={rule}
           disabled={disabled || component.taxKeyCode !== ''}
           onChange={(event) =>
             onChange({ ...component, taxRuleCode: event.target.value, taxRate: '' })
           }
         >
-          <option value="">{component.taxKeyCode ? 'aus Steuerschlüssel' : 'keine Steuer'}</option>
-          {catalog.taxRules.map((rule) => (
-            <option key={rule.code} value={rule.code}>
-              {rule.label}
-            </option>
-          ))}
+          {component.taxKeyCode ? <option value="">aus Steuerschlüssel</option> : null}
+          <TaxRuleOptions catalog={catalog} selected={rule} />
         </select>
       </label>
     </>

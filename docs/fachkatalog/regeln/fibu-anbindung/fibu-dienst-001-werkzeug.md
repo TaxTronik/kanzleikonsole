@@ -90,6 +90,9 @@ implementation:
     Stand 23. Dezember 2026 (FP-A5-01, ungeprüfter Entwurf) – Bricht fibu einen
     Schritt an seinem Zeitlimit ab (503 ZEITLIMIT), sagt die Oberfläche, dass
     nichts geändert ist und der Schritt sofort wiederholt werden kann.
+    Stand 23. Dezember 2026 (FP-A9-04, ungeprüfter Entwurf) – „Keine Steuer“
+    im klassischen Modus geht ausdrücklich an fibu und bucht nicht mehr die
+    Steuer des vorher gewählten Zwecks.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidungen 1, 2 und 6
@@ -115,6 +118,7 @@ code_refs:
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/buchungen/[batchId]/page.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/buchungen/[batchId]/_workbench/rueckmeldung.ts'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/buchungen/[batchId]/_workbench/zuordnung.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/buchungen/[batchId]/_workbench/posting-components.tsx'
   - apps/web/src/server/jobs/worker-lebenszeichen.ts
   - 'apps/web/src/app/staff/(protected)/admin/jobs/page.tsx'
   - 'apps/web/src/app/staff/(protected)/admin/settings/integrations/page.tsx'
@@ -415,6 +419,11 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   Anlagekonten (Merkmale im Buchungskatalog) verlangt die Werkbank Gesellschafter bzw. Inhaber oder
   Anlagegut, bei OSS den Satz des Bestimmungslands. Ohne gültigen Betrag in jeder Komponente lässt
   sich nicht speichern. Ob die Angaben gelten, entscheidet fibu.
+- **Steuerregel im klassischen Modus (FP-A9-04, 23. Dezember 2026).** Das Feld zeigt immer die Regel,
+  die beim Speichern gilt, auch die Vorgabe des Buchungszwecks. „Keine Steuer“ ist eine eigene Wahl
+  und geht als Regel `NO_TAX` an fibu; eine leere Angabe füllte fibu mit der Steuer des Zwecks. Eine
+  gespeicherte Regel, die der Katalog des Jahres nicht kennt, bleibt sichtbar
+  (`posting-components.test.tsx`).
 - **Zeitlimit je Endpunkt (FP-A4-02, 22. Dezember 2026).** Nennt das Register des Vertrags für einen
   Endpunkt ein eigenes Zeitlimit (Stapelvorgänge: 60 Sekunden), wartet die Konsole so lange, sonst
   zehn Sekunden. Druckt fibu dabei eine PDF (Rechnung ausstellen oder stornieren, Monatslauf,
