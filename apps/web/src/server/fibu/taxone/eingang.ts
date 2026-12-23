@@ -136,7 +136,7 @@ function grundAus(fehler: unknown): string {
 type Vorpruefung = { grund: string } | { grund: null; kontoauszug: boolean };
 
 /** Was der Kern sicher nicht annimmt (Schritt 1 im Kopf); `grund: null`: weiter. */
-function vorpruefung(bytes: Uint8Array): Vorpruefung {
+function vorpruefung(bytes: Uint8Array, dateiname: string): Vorpruefung {
   if (bytes.byteLength === 0) return { grund: EINGANG_GRUENDE.leer };
   if (bytes.byteLength > MAX_INBOUND_FILE_BYTES) return { grund: EINGANG_GRUENDE.zuGross };
   const auszug = inspectBankStatement(bytes);
@@ -145,9 +145,11 @@ function vorpruefung(bytes: Uint8Array): Vorpruefung {
       ? { grund: bankRefusalText(auszug.refused) }
       : { grund: null, kontoauszug: true };
   }
-  return sniffInboundFile(bytes) === null
-    ? { grund: EINGANG_GRUENDE.format }
-    : { grund: null, kontoauszug: false };
+  if (sniffInboundFile(bytes) !== null) return { grund: null, kontoauszug: false };
+  // CSV ist ein mögliches Format: Unbekannt ist der Aufbau der Liste.
+  return {
+    grund: /\.csv$/i.test(dateiname.trim()) ? bankRefusalText('format') : EINGANG_GRUENDE.format,
+  };
 }
 
 /** Mandant während der Ablage nicht mehr im Tenant (Vor- oder Nachprüfung). */
@@ -280,7 +282,7 @@ async function eineDatei(k: EingangKontext, datei: File, e: EingangErgebnis): Pr
   }
   // Nur einmal einlesen; Vorprüfung und Ablage sehen dieselben Bytes (FP-A9-14).
   const inhalt = await datei.arrayBuffer();
-  const geprueft = vorpruefung(new Uint8Array(inhalt));
+  const geprueft = vorpruefung(new Uint8Array(inhalt), datei.name);
   if (geprueft.grund !== null) {
     e.abgewiesen.push({ fileName: dateiname, reason: geprueft.grund });
     return;

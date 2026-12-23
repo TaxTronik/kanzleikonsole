@@ -214,12 +214,16 @@ describe('taxoneEingangAnnehmen', () => {
       ['Kontoumsätze;;;\nDatum;Text;Soll;Haben\n01.12.2026;Miete;800,00;\n'],
       'fremd.csv',
     );
-    const ergebnis = await taxoneEingangAnnehmen(K, [lang, gross, kaputt, fremd]);
+    // Ohne Zeile mit Tag und Betrag erkennt der Kern keine Umsatzliste; CSV ist aber
+    // ein mögliches Format, „Dieses Format geht nicht“ wäre falsch.
+    const andere = new File(['Artikel;Menge\nSattel;2\n'], 'Liste.CSV');
+    const ergebnis = await taxoneEingangAnnehmen(K, [lang, gross, kaputt, fremd, andere]);
     expect(ergebnis.abgewiesen).toEqual([
       { fileName: 'lang.csv', reason: bankRefusalText('lines') },
       { fileName: 'gross.csv', reason: bankRefusalText('bytes') },
       { fileName: 'kaputt.xml', reason: bankRefusalText('unreadable') },
       { fileName: 'fremd.csv', reason: bankRefusalText('format') },
+      { fileName: 'Liste.CSV', reason: bankRefusalText('format') },
     ]);
     expect(m.runJournaledUpload).not.toHaveBeenCalled();
     // Ein lesbarer Kontoauszug geht seinen Weg.

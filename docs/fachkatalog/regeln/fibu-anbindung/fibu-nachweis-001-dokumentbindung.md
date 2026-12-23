@@ -505,7 +505,8 @@ des fibu-Vertrags außerhalb der bekannten Stellen des Workers, auch den Einstie
   Zweck der Übergabe.
 - **taxone-Eingang.** `server/fibu/taxone/eingang.ts` weist leere, zu große, zu viele und nicht
   lesbare Dateien vor jedem Scan ab (Grenzen des vendorten taxone-Kerns; zu einem erkannten
-  Kontoauszug, den der Kern nicht übernimmt, mit dessen Grund, FP-A7-17), legt jede übrige Datei
+  Kontoauszug, den der Kern nicht übernimmt, mit dessen Grund, FP-A7-17; eine CSV-Datei, in der er
+  keine Umsatzliste erkennt, als Liste mit unbekanntem Aufbau), legt jede übrige Datei
   über den Upload-Weg der Konsole als Dokument des Mandanten ab (Stufe GOBD, Klassifikation
   `GOBD_INVOICE`, im Portal sichtbar; wie im Quellstand `76ca3380`), bindet sie in derselben
   Transaktion an fibu und beauftragt danach die Übergabe (Zweck `TAXONE_EINGANG`). Die Route
