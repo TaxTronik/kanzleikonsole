@@ -79,6 +79,12 @@ implementation:
     Hinweis, hält die Bindung das fest; Mandantin und Kanzlei sehen es, bis die
     Kanzlei es als erledigt vermerkt. Ein angenommener Beleg geht noch einmal an
     fibu, wenn eine erneute Übergabe aussteht.
+    Stand 23. Dezember 2026 (FP-A9-10, ungeprüfter Entwurf) – Der Worker
+    vergleicht alle 15 Minuten jeden angenommenen Beleg mit dem Bestand von
+    fibu (Version und Prüfsumme) statt nur den jüngsten. Fehlende übergibt er
+    erneut, auch wenn sie mitten im Bestand fehlen. Führt fibu einen Beleg mit
+    anderer Prüfsumme, überschreibt er nichts; der Beleg steht mit Grund in der
+    Liste der Kanzlei.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidung 4 (Dateien)
@@ -257,6 +263,7 @@ zurückgestellt (siehe Bekannte Abweichungen).
 | Ein abgelehnter Beleg soll nicht mehr übergeben werden                 | Eine Person der Kanzlei vermerkt ihn als erledigt (Prüfeintrag)                            | Bis dahin bleibt er sichtbar                                 |
 | Ausfall bei der Übergabe                                               | Wiederholen, nach der Queue durch `fibu-belege-nachreichen`; die Bindung bleibt offen      | Lieber gesperrt als ungesperrt referenziert                  |
 | fibu hat einen angenommenen Beleg nicht mehr (Wiederherstellung)       | Erneut übergeben; die Bindung bleibt bestehen (FP-A9-10)                                   | Kein Beleg geht verloren                                     |
+| fibu führt einen angenommenen Beleg mit anderer Prüfsumme              | Nichts senden, der Kanzlei mit Grund `IDEMPOTENZ_ABWEICHUNG` zeigen (FP-A9-10)             | Nichts still überschreiben; die Ursache klärt eine Person    |
 | fibu lehnt einen schon angenommenen Beleg bei erneuter Übergabe ab     | Bindung bleibt, höchstens sieben Versuche im Tagesabstand, dann Klärung                    | fibu hatte darauf verwiesen; keine endlose Wiederholung      |
 | Datei der Mandantin im taxone-Eingang (F6)                             | Als Buchungsbeleg ablegen (GOBD, im Portal sichtbar) und binden, dann Übergabe beauftragen | Archiv der Konsole bleibt die eine Ablage                    |
 
@@ -349,18 +356,25 @@ offenen und abgelehnten, die niemand erledigt hat. Er nutzt denselben Ablauf wie
   oder ersetzen. Der Grund bleibt an der freigegebenen Bindung, und der Beleg bleibt in der Liste,
   bis fibu ihn annimmt, das Dokument gelöscht ist oder eine Person ihn als erledigt vermerkt.
   Jede Wiederholung bindet neu, löst die frühere Bindung ab und zählt weiter.
-- **In fibu verloren.** fibu meldet eine Wiederherstellung nicht. Jeder angenommene Beleg geht
-  deshalb nach einer Stunde noch einmal hinaus; meldet fibu ihn als vorhanden, gilt er als
-  bestätigt. Danach prüft der Job stündlich nur den jüngsten bestätigten Beleg. Fehlt er, folgt der
-  jeweils ältere, bis fibu einen kennt. fibu erkennt dieselbe Version und legt nichts doppelt an.
+- **In fibu verloren.** fibu meldet eine Wiederherstellung nicht. Jeder Lauf vergleicht deshalb alle
+  angenommenen Belege mit fibu (`belegeAbgleichen`: je Mandant, Version und Prüfsumme, ohne Datei).
+  Fehlende gehen erneut hinaus, höchstens 50 je Lauf; scheitert das, gelten Abstand und Grenze von
+  oben. Weil fibu jeden Beleg einzeln nennt, fallen auch Lücken mitten im Bestand auf, etwa wenn die
+  Sicherung während des Nachreichens entstand (23. Dezember 2026). Fällt fibu beim Abgleich aus, gilt
+  nichts als fehlend.
+- **Anderer Inhalt in fibu.** Nennt fibu zu einer Version eine andere Prüfsumme, sendet der Job
+  nichts. Der Beleg steht mit Grund in „Nicht übergebene Belege“ und verschwindet dort, sobald beide
+  Prüfsummen wieder übereinstimmen.
+- **Früher angenommen.** Zu Belegen, die fibu vor der Migration `20261222202000_fibu_beleg_ergebnis`
+  angenommen hat, kennt die Konsole Abweisung und Hinweis nicht. Sie gehen einmal erneut hinaus; fibu
+  erkennt dieselbe Version, legt nichts doppelt an und wiederholt sein Ergebnis.
 - **Sperre des Dokuments.** Sie gilt unverändert, solange die Bindung offen ist. Eine Ablehnung bei
   der erneuten Übergabe gibt sie nicht frei, weil fibu den Beleg schon angenommen hatte.
 - **Gleiche Job-ID.** Die Queue nimmt denselben Beleg nicht zweimal an, solange der gescheiterte
   Auftrag besteht. Der Job übergibt deshalb selbst und entfernt den Auftrag danach. Aufträge, die
   ohne Bindung an einem Ausfall scheiterten, reiht er bis 14 Tage nach dem Hochladen neu ein.
-- **Ruhende Mandanten.** Ihre Belege warten bis zur Zulassung. Solange der Mandant ruht, gilt keiner
-  als bestätigt; danach geht jeder einmal hinaus. So fällt auch ein Verlust durch eine
-  Wiederherstellung in der Zwischenzeit auf.
+- **Ruhende Mandanten.** Ihre Belege warten bis zur Zulassung, auch der Abgleich. Der nächste Lauf
+  danach findet, was fibu in der Zwischenzeit verloren hat.
 - **Sichtbar für die Kanzlei.** `/staff/fibu` nennt unter „Nicht übergebene Belege“ Mandant, Beleg,
   Tag der Einreichung, Grund und Versuche (`server/fibu/uebergabe.ts`), nur für die Mandanten, auf
   die die Person zugreifen darf, und auch dann, wenn fibu nicht antwortet. Ein kurzer Ausfall
@@ -491,9 +505,6 @@ bleiben `OTHER`. Weitere Eingangswege aus dem Betrieb kommen als neuer Wert hinz
   (Protokollfehler, Ablehnung eines schon angenommenen Belegs), bleibt nach sieben Versuchen offen
   und das Dokument gesperrt. Die Kanzlei kann die Übergabe erneut anfordern; die Sperre selbst hebt
   die Oberfläche nicht auf.
-- Eine fibu-Sicherung, die während des Nachreichens entstand und später eingespielt wird, kann
-  Lücken enthalten, die der Vergleich mit dem jüngsten Beleg nicht findet. Eine Kennung des
-  Datenbestands in fibu fehlt im Vertrag.
 - Ältere Bindungen, deren Ersteller weder Kontakt des Mandanten noch Person des Tenants ist, haben
   keinen Urheber und lassen sich nicht nachreichen (Grund `URHEBER_UNBEKANNT`).
 - Der Belegfluss Upload → Worker → fibu läuft im Job `e2e-paranoid` nicht, weil dort kein
@@ -522,7 +533,8 @@ Seit dem 22. Dezember 2026 (FP-A9-10): `fibu-belege-db.test.ts` prüft gegen Pos
 nachgebildeten Dienst das Nachreichen nach langem Ausfall, Ablehnungen (sichtbar, begrenzt
 wiederholt, auf Anforderung gesendet, nach Behebung der Ursache angenommen), Hindernisse vor der
 Bindung, die Wiederherstellung einer älteren Sicherung mit danach eingereichten Belegen, mit
-unterbrochenem Lauf und mit ruhendem Mandanten; `fibu-belege-nachreichen.test.ts` die Verdrahtung
+Lücken mitten im Bestand, mit unterbrochenem Lauf und mit ruhendem Mandanten, eine abweichende
+Prüfsumme und den Ausfall beim Abgleich; `fibu-belege-nachreichen.test.ts` die Verdrahtung
 und das Wiedereinreihen; `fibu-document-reference.test.ts` Urheber, Stand der Übergabe und Vermerke
 an der Bindung; `uebergabe-db.test.ts` gegen PostgreSQL, welche Belege die Kanzlei sieht, die beiden
 Auswege und die Bindung beim Upload als Mandantenkontakt; `actions.test.ts` Zugriff und Recht,

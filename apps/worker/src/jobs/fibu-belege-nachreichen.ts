@@ -26,28 +26,21 @@
 //    eingerichtet wird.
 //
 // 2. Angenommen, aber in fibu verloren (Wiederherstellung aus einer älteren
-//    Sicherung): fibu meldet eine Wiederherstellung nicht, und sie kann
-//    zwischen zwei Läufen liegen. Je Beleg hält fibu_geprueft_am fest, dass
-//    fibu ihn nach der Annahme noch hatte.
-//      a) Ein Beleg ohne diese Bestätigung geht eine Stunde nach der Annahme
-//         noch einmal hinaus.
-//      b) Stündlich, und immer bevor (a) etwas bestätigt, geht der jüngste
-//         bestätigte Beleg hinaus. Kennt fibu ihn, fehlt auch kein älterer:
-//         Eine ältere Sicherung verliert immer die jüngsten. Kennt fibu ihn
-//         nicht mehr (`neu: true`), folgt der nächstältere, bis fibu einen
-//         kennt; jede dieser Übergaben ersetzt zugleich den verlorenen Beleg.
-//    Die Bestätigung fällt VOR dem Senden weg. Bricht der Lauf ab oder reicht
-//    die Grenze je Lauf nicht, setzt der nächste beim nächstälteren bestätigten
-//    Beleg fort; vorher bestätigt (a) nichts, damit ein jüngerer Beleg die noch
-//    fehlenden nicht verdeckt. Grenze: Eine Sicherung, die während des
-//    Nachreichens entstand und später eingespielt wird, kann Lücken haben, die
-//    (b) nicht findet.
+//    Sicherung): fibu meldet das nicht. Jeder Lauf vergleicht deshalb alle
+//    angenommenen Belege, Mandant für Mandant in Blöcken, mit dem Bestand von
+//    fibu (`belegeAbgleichen`: Version und Prüfsumme, nur lesend). Der Vergleich
+//    nennt jeden Beleg einzeln; fehlen einige mitten im Bestand, etwa weil die
+//    Sicherung während eines Nachreichens entstand, fallen sie genauso auf.
+//      fehlt              erneut übergeben, höchstens FIBU_NACHREICHEN_JE_LAUF
+//                         je Lauf; scheitert das, gelten Abstand und Grenze oben
+//      andere Prüfsumme   nichts senden und nichts überschreiben; der Beleg steht
+//                         mit IDEMPOTENZ_ABWEICHUNG bei der Kanzlei
+//      vorhanden          fibu_geprueft_am; ein früherer Grund ist überholt
+//    Belege, die fibu vor Migration 20261222202000 angenommen hat, gehen einmal
+//    erneut hinaus: Erst die Antwort nennt Zweck, Abweisung und Hinweis (FP-A7-17).
 //
-// Belege ruhender und anonymisierter Mandanten bleiben liegen, bis der Mandant
-// wieder zugelassen ist. (b) sieht sie so lange nicht, und danach kann ein
-// jüngerer Beleg eines anderen Mandanten einen Verlust verdecken. Deshalb nimmt
-// jeder Lauf ihnen die Bestätigung; nach der Zulassung bestätigt (a) jeden neu.
-// Ein Ausfall beendet den Lauf des Tenants
+// Belege ruhender und anonymisierter Mandanten bleiben liegen; nach der Zulassung
+// nimmt sie der nächste Lauf mit. Ein Ausfall beendet den Lauf des Tenants
 // (fibu/ausfall.ts). Kein Lease: Jede Übergabe ist je Version und Zweck
 // idempotent (Kopf von ./fibu-belege.ts).
 //
@@ -66,8 +59,11 @@ import {
   FIBU_BELEG_AUSFAELLE,
   nichtUebergebeneBelege,
 } from '@taxtronik/db/fibu-bindung';
-import { FIBU_AUSFAELLE_IN_FOLGE } from '../fibu/ausfall';
-import type { LeaseDb } from '../fibu/systemakteur';
+import { FibuFehler } from '@taxtronik/fibu-client';
+import { BELEG_ABGLEICH_MAX } from '@taxtronik/fibu-contract';
+import { beendetLauf, FIBU_AUSFAELLE_IN_FOLGE } from '../fibu/ausfall';
+import type { BelegAbgleichErgebnis } from '../fibu/dienst';
+import { systemakteurVon, type LeaseDb } from '../fibu/systemakteur';
 import { fehlerFelder } from './fibu-abholung';
 import {
   BelegEndgueltig,
@@ -92,9 +88,6 @@ export const FIBU_NACHREICHEN_AUSFALL_MS = 70 * MINUTE;
 export const FIBU_NACHREICHEN_GRUND_MS = 24 * STUNDE;
 /** So oft in Folge darf fibu denselben Beleg mit demselben Grund ablehnen. */
 export const FIBU_ABLEHNUNG_VERSUCHE = 7;
-/** Abstand der Prüfung, ob fibu angenommene Belege noch hat. */
-export const FIBU_BESTAETIGUNG_MS = STUNDE;
-
 export interface FibuNachreichenDeps extends FibuBelegDeps {
   /** Owner-Client: Tenants und Systemakteur. */
   db: LeaseDb & { tenant: Pick<Db['tenant'], 'findMany'> };
@@ -102,6 +95,8 @@ export interface FibuNachreichenDeps extends FibuBelegDeps {
   entferneAuftrag: (jobId: string) => Promise<unknown>;
   /** Belege je Tenant, Lauf und Schritt; Vorgabe FIBU_NACHREICHEN_JE_LAUF (Tests kleiner). */
   jeLauf?: number;
+  /** Bindungen je Abgleich; Vorgabe BELEG_ABGLEICH_MAX (Tests kleiner). */
+  jeAbgleich?: number;
   /** Uhr der Abstände (Tests); Vorgabe Date.now. */
   jetzt?: () => number;
 }
@@ -110,7 +105,7 @@ export interface FibuNachreichenErgebnis {
   tenants: number;
   /** Bisher nicht angenommene Belege, die fibu jetzt angenommen hat. */
   nachgereicht: number;
-  /** Angenommene Belege, die fibu noch hat. */
+  /** Angenommene Belege, die fibu erstmals oder nach einem Verlust wieder bestätigt. */
   bestaetigt: number;
   /** Angenommene Belege, die fibu nicht mehr hatte und erneut erhalten hat. */
   wiederhergestellt: number;
@@ -132,6 +127,9 @@ const FELDER = {
   vonArt: true,
   vonId: true,
   fibuGeprueftAm: true,
+  uebergabeGrund: true,
+  uebergabeAngefordertAm: true,
+  uebergabeZweck: true,
 } satisfies Prisma.FibuDocumentReferenceSelect;
 
 type Bindung = Prisma.FibuDocumentReferenceGetPayload<{ select: typeof FELDER }>;
@@ -143,6 +141,7 @@ interface TenantLauf {
   /** Zeitpunkt des Laufs für alle Abstände. */
   jetzt: number;
   limit: number;
+  jeAbgleich: number;
   /** Ausfälle in Folge. */
   inFolge: number;
 }
@@ -152,12 +151,8 @@ const ZUGELASSEN = { allowActive: true, anonymizedAt: null } satisfies Prisma.Cl
 /** Offene Bindungen von Belegen. */
 const OFFEN = { fibuSubject: 'BELEG', releasedAt: null } satisfies Wo;
 
-/**
- * Abstand und Grenze nach dem letzten Grund (Kopf). `ohneGrund` ist der Abstand
- * nach einem Ausfall oder ohne Fehlschlag, gerechnet ab dem letzten Versuch,
- * sonst ab `beginn`.
- */
-function faellig(jetzt: number, ohneGrund: number, beginn: 'createdAt' | 'fibuAngenommenAm'): Wo[] {
+/** Abstand und Grenze nach dem letzten Grund (Kopf). */
+function faellig(jetzt: number): Wo[] {
   const vor = (ms: number) => ({ lt: new Date(jetzt - ms) });
   // Gelesen werden nur Belege zugelassener Mandanten: MANDANT_INAKTIV ist überholt.
   const ausfaelle: string[] = [...FIBU_BELEG_AUSFAELLE, 'MANDANT_INAKTIV'];
@@ -169,8 +164,8 @@ function faellig(jetzt: number, ohneGrund: number, beginn: 'createdAt' | 'fibuAn
         { OR: [{ uebergabeGrund: null }, { uebergabeGrund: { in: ausfaelle } }] },
         {
           OR: [
-            { uebergabeVersuchtAm: vor(ohneGrund) },
-            { uebergabeVersuchtAm: null, [beginn]: vor(ohneGrund) },
+            { uebergabeVersuchtAm: vor(FIBU_NACHREICHEN_AUSFALL_MS) },
+            { uebergabeVersuchtAm: null, createdAt: vor(FIBU_NACHREICHEN_AUSFALL_MS) },
           ],
         },
       ],
@@ -205,6 +200,13 @@ function lies(
 
 type Ausgang = 'neu' | 'vorhanden' | 'nicht' | 'abbruch';
 
+/** Woran vermerkeUebergabe die Bindung erkennt. */
+const kennung = (tenantId: string, b: Bindung) => ({
+  tenantId,
+  versionId: b.documentVersionId,
+  zweck: b.fibuBelegZweck as FibuBelegJob['zweck'],
+});
+
 /** Auftrag aus der Bindung; `null` ohne Urheber (Altbestand ohne erkennbaren Ersteller). */
 function auftragAus(tenantId: string, b: Bindung): FibuBelegJob | null {
   if (b.vonArt === null || b.vonId === null) return null;
@@ -225,12 +227,7 @@ async function uebergib(l: TenantLauf, b: Bindung, erneut: boolean): Promise<Aus
   const { deps, tenantId, ergebnis } = l;
   const job = auftragAus(tenantId, b);
   if (!job) {
-    const kennung = {
-      tenantId,
-      versionId: b.documentVersionId,
-      zweck: b.fibuBelegZweck as FibuBelegJob['zweck'],
-    };
-    await vermerkeUebergabe(deps, kennung, 'URHEBER_UNBEKANNT');
+    await vermerkeUebergabe(deps, kennung(tenantId, b), 'URHEBER_UNBEKANNT');
     ergebnis.nichtUebergeben += 1;
     return 'nicht';
   }
@@ -272,10 +269,7 @@ async function reicheOffeneNach(l: TenantLauf): Promise<'fertig' | 'abbruch'> {
   const bindungen = await lies(
     l,
     {
-      AND: [
-        { OR: [OFFEN, FIBU_BELEG_ABGELEHNT] },
-        { OR: faellig(l.jetzt, FIBU_NACHREICHEN_AUSFALL_MS, 'createdAt') },
-      ],
+      AND: [{ OR: [OFFEN, FIBU_BELEG_ABGELEHNT] }, { OR: faellig(l.jetzt) }],
       fibuAngenommenAm: null,
     },
     [{ uebergabeVersuchtAm: { sort: 'asc', nulls: 'first' } }, { createdAt: 'asc' }],
@@ -288,75 +282,191 @@ async function reicheOffeneNach(l: TenantLauf): Promise<'fertig' | 'abbruch'> {
   return 'fertig';
 }
 
-/** Ergebnis einer erneuten Übergabe zählen. */
-function zaehleErneute(l: TenantLauf, ausgang: Ausgang): void {
-  if (ausgang === 'vorhanden') l.ergebnis.bestaetigt += 1;
-  if (ausgang === 'neu') l.ergebnis.wiederhergestellt += 1;
-}
-
-/** Nimmt die Bestätigung zurück (vor dem Senden bzw. solange der Mandant ruht). */
-async function nimmBestaetigungZurueck(l: TenantLauf, where: Wo): Promise<void> {
-  await l.deps.runAtomic(l.tenantId, (tx) =>
-    tx.fibuDocumentReference.updateMany({
-      where: { tenantId: l.tenantId, ...OFFEN, fibuGeprueftAm: { not: null }, ...where },
-      data: { fibuGeprueftAm: null },
+/** Angenommene Belege ab `nach`, nach Mandant geordnet. */
+function liesAngenommene(l: TenantLauf, nach: string | null): Promise<Bindung[]> {
+  return l.deps.runAtomic(l.tenantId, (tx) =>
+    tx.fibuDocumentReference.findMany({
+      where: {
+        tenantId: l.tenantId,
+        client: ZUGELASSEN,
+        ...OFFEN,
+        fibuAngenommenAm: { not: null },
+      },
+      orderBy: [{ clientId: 'asc' }, { id: 'asc' }],
+      take: l.jeAbgleich,
+      ...(nach === null ? {} : { cursor: { id: nach }, skip: 1 }),
+      select: FELDER,
     }),
   );
 }
 
 /**
- * Schritt 2b: vom jüngsten bestätigten Beleg abwärts, bis fibu einen kennt;
- * ohne `sofort` nur, wenn dessen Bestätigung eine Stunde alt ist. `offen`: Der
- * Bestand ist nicht zu Ende geprüft (Ausfall, Grenze je Lauf).
+ * Welche Belege dieses Blocks fibu nicht oder anders hat; `weiter`, wenn fibu dazu
+ * nicht entschieden hat (dann fehlt auch nichts), `abbruch` bei einem Ausfall.
  */
-async function pruefeBestand(l: TenantLauf, sofort: boolean): Promise<'fertig' | 'offen'> {
-  const frisch = (b: Bindung) => b.fibuGeprueftAm!.getTime() > l.jetzt - FIBU_BESTAETIGUNG_MS;
-  let verlust = false;
-  for (let i = 0; i < l.limit; i += 1) {
-    const [b] = await lies(
-      l,
-      { ...OFFEN, fibuGeprueftAm: { not: null } },
-      [{ fibuAngenommenAm: 'desc' }, { id: 'desc' }],
-      1,
+async function frageAb(
+  l: TenantLauf,
+  mandantId: string,
+  belege: readonly Bindung[],
+): Promise<BelegAbgleichErgebnis | 'weiter' | 'abbruch'> {
+  const dienst = l.deps.belegdienst();
+  if (!dienst) return 'abbruch';
+  const { akteur } = await systemakteurVon(l.deps.db, l.tenantId);
+  // Eine Version kann mit zwei Zwecken gebunden sein; fibu führt sie einmal.
+  const versionen = new Map(
+    belege.map((b) => [b.documentVersionId, Buffer.from(b.sha256).toString('hex')]),
+  );
+  try {
+    const antwort = await dienst.abgleichen(akteur, {
+      mandantId,
+      versionen: [...versionen].map(([versionId, sha256]) => ({ versionId, sha256 })),
+    });
+    l.inFolge = 0;
+    return antwort;
+  } catch (fehler) {
+    if (!(fehler instanceof FibuFehler)) throw fehler;
+    l.ergebnis.fehler += 1;
+    l.inFolge += 1;
+    l.deps.log.warn(
+      { tenantId: l.tenantId, ...fehlerFelder(fehler) },
+      'fibu-belege-nachreichen: Abgleich mit fibu gescheitert (nächster Lauf)',
     );
-    if (!b || (i === 0 && !sofort && frisch(b))) return 'fertig';
-    await nimmBestaetigungZurueck(l, { id: b.id });
-    const ausgang = await uebergib(l, b, true);
-    zaehleErneute(l, ausgang);
-    if (ausgang === 'abbruch') return 'offen';
-    if (ausgang === 'vorhanden') return 'fertig';
-    if (ausgang === 'neu' && !verlust) {
-      verlust = true;
-      l.deps.log.warn(
-        { tenantId: l.tenantId },
-        'fibu-belege-nachreichen: fibu kennt angenommene Belege nicht mehr (Wiederherstellung?); sie gehen erneut hinaus',
-      );
-    }
+    return beendetLauf(fehler, l.inFolge) ? 'abbruch' : 'weiter';
   }
-  return 'offen';
 }
 
-/** Angenommene Belege, deren Bestätigung aussteht. */
-const liesUnbestaetigte = (l: TenantLauf): Promise<Bindung[]> =>
-  lies(
-    l,
-    {
-      ...OFFEN,
-      fibuAngenommenAm: { not: null },
-      fibuGeprueftAm: null,
-      OR: faellig(l.jetzt, FIBU_BESTAETIGUNG_MS, 'fibuAngenommenAm'),
-    },
-    [{ fibuAngenommenAm: 'asc' }, { id: 'asc' }],
+/** Hält am Bestand fest, was fibu hat; schreibt nur, wo sich etwas ändert. */
+async function vermerkeBestand(
+  l: TenantLauf,
+  vorhanden: readonly Bindung[],
+  nichtBestaetigt: readonly Bindung[],
+): Promise<void> {
+  const neu = vorhanden.filter(
+    (b) => !b.fibuGeprueftAm || b.uebergabeGrund !== null || b.uebergabeAngefordertAm,
   );
+  const verloren = nichtBestaetigt.filter((b) => b.fibuGeprueftAm);
+  if (neu.length + verloren.length === 0) return;
+  await l.deps.runAtomic(l.tenantId, async (tx) => {
+    await tx.$executeRaw`
+      UPDATE fibu_document_reference
+         SET fibu_geprueft_am = clock_timestamp(), uebergabe_grund = NULL,
+             uebergabe_versuche = 0, uebergabe_angefordert_am = NULL
+       WHERE id = ANY(${neu.map((b) => b.id)}::uuid[]) AND released_at IS NULL`;
+    await tx.$executeRaw`
+      UPDATE fibu_document_reference SET fibu_geprueft_am = NULL
+       WHERE id = ANY(${verloren.map((b) => b.id)}::uuid[]) AND released_at IS NULL`;
+  });
+  l.ergebnis.bestaetigt += neu.length;
+}
+
+/** Belege mit anderer Prüfsumme in fibu stehen einmal mit Grund bei der Kanzlei. */
+async function meldeAbweichende(l: TenantLauf, belege: readonly Bindung[]): Promise<void> {
+  const grund = 'IDEMPOTENZ_ABWEICHUNG';
+  const neu = belege.filter((b) => b.uebergabeGrund !== grund || b.uebergabeAngefordertAm);
+  for (const b of neu) await vermerkeUebergabe(l.deps, kennung(l.tenantId, b), grund);
+  if (neu.length === 0) return;
+  l.ergebnis.nichtUebergeben += neu.length;
+  l.deps.log.error(
+    { tenantId: l.tenantId, abweichend: neu.length },
+    'fibu-belege-nachreichen: fibu führt angenommene Belege mit anderer Prüfsumme; Klärung nötig',
+  );
+}
+
+interface Bestand {
+  /** Hat fibu nicht mehr. */
+  fehlend: string[];
+  /** Hat fibu, aber die Konsole kennt das Ergebnis der Annahme nicht (FP-A7-17). */
+  ohneErgebnis: string[];
+}
+
+/** Vergleicht Belege eines Mandanten; `false` nach einem Ausfall, der den Lauf beendet. */
+async function vergleicheBlock(
+  l: TenantLauf,
+  mandantId: string,
+  belege: readonly Bindung[],
+  bestand: Bestand,
+): Promise<boolean> {
+  const antwort = await frageAb(l, mandantId, belege);
+  if (antwort === 'abbruch') return false;
+  if (antwort === 'weiter') return true;
+  const fehlt = new Set(antwort.fehlend);
+  const anders = new Set(antwort.abweichend);
+  const fehlend = belege.filter((b) => fehlt.has(b.documentVersionId));
+  const abweichend = belege.filter((b) => anders.has(b.documentVersionId));
+  const vorhanden = belege.filter(
+    (b) => !fehlt.has(b.documentVersionId) && !anders.has(b.documentVersionId),
+  );
+  const ohneErgebnis = vorhanden.filter((b) => b.uebergabeZweck === null);
+  await vermerkeBestand(
+    l,
+    vorhanden.filter((b) => b.uebergabeZweck !== null),
+    [...fehlend, ...abweichend],
+  );
+  await meldeAbweichende(l, abweichend);
+  bestand.fehlend.push(...fehlend.map((b) => b.id));
+  bestand.ohneErgebnis.push(...ohneErgebnis.map((b) => b.id));
+  return true;
+}
+
+/** Vergleicht alle angenommenen Belege mit fibu; `null` nach einem Ausfall. */
+async function vergleicheBestand(l: TenantLauf): Promise<Bestand | null> {
+  const bestand: Bestand = { fehlend: [], ohneErgebnis: [] };
+  let nach: string | null = null;
+  for (;;) {
+    const seite: Bindung[] = await liesAngenommene(l, nach);
+    for (const mandantId of new Set(seite.map((b) => b.clientId))) {
+      const belege = seite.filter((b) => b.clientId === mandantId);
+      if (!(await vergleicheBlock(l, mandantId, belege, bestand))) return null;
+    }
+    if (seite.length < l.jeAbgleich) return bestand;
+    nach = seite.at(-1)!.id;
+  }
+}
+
+/**
+ * Übergibt angenommene Belege erneut, soweit fällig und höchstens `hoechstens`; liefert,
+ * wie viele der Lauf danach noch übergeben darf (0 nach einem Ausfall).
+ */
+async function uebergibErneut(
+  l: TenantLauf,
+  ids: readonly string[],
+  hoechstens: number,
+): Promise<number> {
+  let rest = hoechstens;
+  for (let i = 0; i < ids.length && rest > 0; i += l.jeAbgleich) {
+    const belege = await lies(
+      l,
+      {
+        ...OFFEN,
+        id: { in: ids.slice(i, i + l.jeAbgleich) },
+        OR: [{ uebergabeGrund: null }, ...faellig(l.jetzt)],
+      },
+      [{ fibuAngenommenAm: 'asc' }, { id: 'asc' }],
+      rest,
+    );
+    for (const b of belege) {
+      const ausgang = await uebergib(l, b, true);
+      if (ausgang === 'vorhanden') l.ergebnis.bestaetigt += 1;
+      if (ausgang === 'neu') l.ergebnis.wiederhergestellt += 1;
+      if (ausgang === 'abbruch') return 0;
+    }
+    rest -= belege.length;
+  }
+  return rest;
+}
 
 /** Schritt 2: angenommene Belege, die fibu noch haben muss. */
-async function bestaetigeAngenommene(l: TenantLauf, ausstehend: Bindung[]): Promise<void> {
-  if ((await pruefeBestand(l, ausstehend.length > 0)) === 'offen') return;
-  for (const b of ausstehend) {
-    const ausgang = await uebergib(l, b, true);
-    zaehleErneute(l, ausgang);
-    if (ausgang === 'abbruch') return;
+async function gleicheAngenommeneAb(l: TenantLauf): Promise<void> {
+  const bestand = await vergleicheBestand(l);
+  if (!bestand) return;
+  const rest = await uebergibErneut(l, bestand.fehlend, l.limit);
+  if (rest < l.limit) {
+    l.deps.log.warn(
+      { tenantId: l.tenantId, fehlend: bestand.fehlend.length },
+      'fibu-belege-nachreichen: fibu kennt angenommene Belege nicht mehr (Wiederherstellung?); sie gehen erneut hinaus',
+    );
   }
+  await uebergibErneut(l, bestand.ohneErgebnis, rest);
 }
 
 /** Ein Lauf für einen Tenant. */
@@ -373,13 +483,10 @@ async function reicheTenantNach(
     ergebnis,
     jetzt: (deps.jetzt ?? Date.now)(),
     limit: deps.jeLauf ?? FIBU_NACHREICHEN_JE_LAUF,
+    jeAbgleich: deps.jeAbgleich ?? BELEG_ABGLEICH_MAX,
     inFolge: 0,
   };
-  await nimmBestaetigungZurueck(l, { client: { NOT: ZUGELASSEN } });
-  // Vor jeder Übergabe gelesen: Was dieser Lauf erst übergibt, bestätigt der
-  // nächste, und eine Wiederherstellung danach trifft auch diese Belege.
-  const ausstehend = await liesUnbestaetigte(l);
-  if ((await reicheOffeneNach(l)) === 'fertig') await bestaetigeAngenommene(l, ausstehend);
+  if ((await reicheOffeneNach(l)) === 'fertig') await gleicheAngenommeneAb(l);
   ergebnis.rueckstand += await deps.runAtomic(tenantId, (tx) =>
     tx.fibuDocumentReference.count({
       where: { tenantId, ...nichtUebergebeneBelege(new Date(l.jetzt)) },

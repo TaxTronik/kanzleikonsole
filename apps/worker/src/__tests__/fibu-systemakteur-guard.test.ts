@@ -8,7 +8,8 @@
 //   - Den FibuClient (mit NUR_SYSTEMAKTEUR) baut allein fibu/dienst.ts; er
 //     ruft nur abholungLesen, abholungDateiLesen, abholungBestaetigen,
 //     abholungAbweisen (endgültige Abweisung), mandantStammdatenSetzen
-//     (Stammdatenabgleich, F3b-Nachzug), belegEinreichen (Belege, F6) und
+//     (Stammdatenabgleich, F3b-Nachzug), belegEinreichen (Belege, F6),
+//     belegeAbgleichen (nur lesend: welche Belege fibu hat, FP-A9-10) und
 //     siegelOffenLesen, zeitstempelAbliefern (Zeitstempel der Tagessiegel, E13).
 //   - Kein anderer Worker-Code ruft fibu (kein ENDPUNKTE des fibu-Vertrags,
 //     kein eigener Client, kein signiereAkteur).
@@ -38,6 +39,8 @@ const REGELN: ReadonlyArray<{ name: string; muster: RegExp; erlaubtIn: readonly 
       'jobs/fibu-abholung.ts',
       'jobs/fibu-stammdaten.ts',
       'jobs/fibu-belege.ts',
+      // Fehlerklasse des Clients und Blockgröße des Vertrags, kein Aufruf.
+      'jobs/fibu-belege-nachreichen.ts',
       'jobs/fibu-zeitstempel.ts',
     ],
   },
@@ -46,7 +49,7 @@ const REGELN: ReadonlyArray<{ name: string; muster: RegExp; erlaubtIn: readonly 
   {
     name: 'Abhol-Endpunkte',
     muster:
-      /\bENDPUNKTE\.(?!(?:abholung(?:Lesen|DateiLesen|Bestaetigen|Abweisen)|mandantStammdatenSetzen|belegEinreichen|siegelOffenLesen|zeitstempelAbliefern)\b)\w+/,
+      /\bENDPUNKTE\.(?!(?:abholung(?:Lesen|DateiLesen|Bestaetigen|Abweisen)|mandantStammdatenSetzen|belegEinreichen|belegeAbgleichen|siegelOffenLesen|zeitstempelAbliefern)\b)\w+/,
     erlaubtIn: [],
   },
   {
@@ -93,6 +96,7 @@ describe('fibu-Systemakteur nur an einer Stelle des Workers (F5)', () => {
       'ENDPUNKTE.abholungDateiLesen',
       'ENDPUNKTE.abholungLesen',
       'ENDPUNKTE.belegEinreichen',
+      'ENDPUNKTE.belegeAbgleichen',
       'ENDPUNKTE.mandantStammdatenSetzen',
       'ENDPUNKTE.siegelOffenLesen',
       'ENDPUNKTE.zeitstempelAbliefern',
@@ -127,6 +131,7 @@ describe('fibu-Systemakteur nur an einer Stelle des Workers (F5)', () => {
     }
     expect(verstoesse('fibu/dienst.ts', 'client.rufe(ENDPUNKTE.abholungLesen, e)')).toEqual([]);
     expect(verstoesse('fibu/dienst.ts', 'client.rufe(ENDPUNKTE.belegEinreichen, e)')).toEqual([]);
+    expect(verstoesse('fibu/dienst.ts', 'client.rufe(ENDPUNKTE.belegeAbgleichen, e)')).toEqual([]);
     expect(verstoesse('fibu/dienst.ts', 'client.rufe(ENDPUNKTE.zeitstempelAbliefern, e)')).toEqual(
       [],
     );

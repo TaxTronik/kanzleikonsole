@@ -58,8 +58,8 @@
 // hält Grund, Zeitpunkt und Zahl der Versuche fest (vermerkeUebergabe).
 //
 // Erneute Übergabe (`erneut`, nur fibu-belege-nachreichen): Ein schon
-// angenommener Beleg geht noch einmal hinaus, um nach einer Wiederherstellung
-// von fibu zu prüfen, ob fibu ihn noch hat. Meldet fibu ihn als vorhanden
+// angenommener Beleg geht noch einmal hinaus, weil er nach dem Abgleich in fibu
+// fehlt oder die Konsole das Ergebnis der Annahme nicht kennt. Meldet fibu ihn als vorhanden
 // (`neu: false`), gilt er als bestätigt (fibu_geprueft_am). Eine Ablehnung gibt
 // diese Bindung nicht frei: fibu hatte den Beleg angenommen.
 //
@@ -667,7 +667,7 @@ export async function reicheBelegEin(
 
 export interface UebergabeOptionen {
   letzterVersuch: boolean;
-  /** Auch einen schon angenommenen Beleg senden (Prüfung nach einer Wiederherstellung). */
+  /** Auch einen schon angenommenen Beleg senden (fehlt in fibu, fibu-belege-nachreichen). */
   erneut?: boolean;
 }
 

@@ -282,7 +282,9 @@ Akteursbestätigung (`rechte`, `ltg`), maßgeblich bleibt fibu.
 - **Belege.** Die Web-App bindet einen Beleg in der Transaktion der Ablage
   (`fibuBelegBindenTx`) und reiht ihn danach ein (`server/fibu/belege.ts`); die
   Übergabe und jede Wiederholung gehören dem Worker (`jobs/fibu-belege.ts`,
-  `jobs/fibu-belege-nachreichen.ts`). Ohne Bindung sieht niemand den Beleg, wenn
+  `jobs/fibu-belege-nachreichen.ts`). Der zweite Job vergleicht außerdem alle
+  angenommenen Belege mit fibu (`belegeAbgleichen`), damit nach einer
+  Wiederherstellung keiner fehlt. Ohne Bindung sieht niemand den Beleg, wenn
   der Auftrag ausfällt; ein neuer Weg zu fibu bindet deshalb immer mit. Ein neuer Ablehnungsgrund von fibu kommt in
   `FIBU_BELEG_ABLEHNUNGEN` (`@taxtronik/db/fibu-bindung`); trägt ihn das Feld
   `konflikt` einer 409, übernimmt der Worker ihn ohne weitere Änderung, und die

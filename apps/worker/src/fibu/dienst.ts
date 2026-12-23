@@ -7,8 +7,8 @@
 // ausschließlich den Systemakteur (signiert mit `signiereAkteur` des
 // vendorten Vertrags im Client, Schlüssel aus getFibuConfig()) und erreicht
 // über das Endpunktregister nur die Abhol-Endpunkte (`/v1/system/*`), die
-// Übergabe von Belegen (`belegEinreichen`, F6), den
-// Stammdatenabgleich (`mandantStammdatenSetzen`, Systemakteur ohne
+// Übergabe von Belegen (`belegEinreichen`, F6) samt Abgleich der angenommenen
+// (`belegeAbgleichen`), den Stammdatenabgleich (`mandantStammdatenSetzen`, Systemakteur ohne
 // Mandanten-Claim, F3b-Nachzug) und die Zeitstempel der Tagessiegel
 // (`siegelOffenLesen`, `zeitstempelAbliefern`, E13; der
 // Client prüft `akteure`, der Dienst antwortet allen anderen Akteursarten 404).
@@ -23,11 +23,13 @@ import {
   AbholungDateiKopfSchema,
   AbholungBestaetigenAntwortSchema,
   BelegAntwortSchema,
+  BelegeAbgleichenAntwortSchema,
   ENDPUNKTE,
   MandantStammdatenAntwortSchema,
   SiegelOffenAntwortSchema,
   ZeitstempelAbliefernAntwortSchema,
   type ABHOLUNG_ABWEISUNGSGRUENDE,
+  type BelegeAbgleichenBodySchema,
   type BelegQuerySchema,
   type MandantStammdatenBodySchema,
   type AbholungBestaetigenBodySchema,
@@ -186,11 +188,10 @@ export type BelegQuery = ReturnType<typeof BelegQuerySchema.parse>;
 /** Antwort von fibu auf einen Beleg (je Zweck; der Zweck kann vom Vorschlag abweichen). */
 export type BelegAntwort = ReturnType<typeof BelegAntwortSchema.parse>;
 
-/**
- * Zeitlimit der Übergabe eines Belegs: bis 25 MiB Body und die Auswertung in
- * fibu (E-Rechnung, Kontoauszug) in derselben Anfrage. Grenze des Clients 120 s.
- */
-export const FIBU_BELEG_ZEITLIMIT_MS = 60_000;
+/** Angenommene Belege eines Mandanten mit der Prüfsumme ihrer Fassung (Vertrag). */
+export type BelegAbgleich = ReturnType<typeof BelegeAbgleichenBodySchema.parse>;
+/** Welche davon fibu nicht oder mit anderer Prüfsumme hat; alle übrigen hat es. */
+export type BelegAbgleichErgebnis = ReturnType<typeof BelegeAbgleichenAntwortSchema.parse>;
 
 /** Übergabe von Belegen des Worker-Jobs fibu-belege (für Tests austauschbar). */
 export interface FibuBelegdienst {
@@ -206,6 +207,12 @@ export interface FibuBelegdienst {
     query: BelegQuery,
     bytes: Uint8Array,
   ): Promise<BelegAntwort>;
+  /**
+   * `POST /v1/system/belege/abgleich` als Systemakteur, nur lesend: höchstens
+   * BELEG_ABGLEICH_MAX Versionen eines Mandanten, jede einmal. Nennt fibu eine
+   * nicht gefragte Version, ist das ein Protokollfehler.
+   */
+  abgleichen(akteur: FibuAkteurAngaben, abgleich: BelegAbgleich): Promise<BelegAbgleichErgebnis>;
 }
 
 /** Belegdienst über einen Client, der nur den Systemakteur bestätigt. */
@@ -217,7 +224,6 @@ export function belegdienstUeber(client: FibuClient): FibuBelegdienst {
         query,
         datei: bytes,
         akteur,
-        zeitlimitMs: FIBU_BELEG_ZEITLIMIT_MS,
       });
       const antwort = BelegAntwortSchema.parse(daten);
       const { beleg } = antwort;
@@ -227,6 +233,19 @@ export function belegdienstUeber(client: FibuClient): FibuBelegdienst {
         beleg.sha256 !== query.sha256
       ) {
         throw new FibuProtokollFehler('SCHEMA', { pfade: ['beleg'] });
+      }
+      return antwort;
+    },
+    abgleichen: async (akteur, abgleich) => {
+      const { daten } = await client.rufe(ENDPUNKTE.belegeAbgleichen, {
+        params: {},
+        body: abgleich,
+        akteur,
+      });
+      const antwort = BelegeAbgleichenAntwortSchema.parse(daten);
+      const gefragt = new Set(abgleich.versionen.map((v) => v.versionId));
+      if (![...antwort.fehlend, ...antwort.abweichend].every((id) => gefragt.has(id))) {
+        throw new FibuProtokollFehler('SCHEMA', { pfade: ['fehlend', 'abweichend'] });
       }
       return antwort;
     },

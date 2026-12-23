@@ -557,7 +557,8 @@ model FibuDocumentReference {
   uebergabeAbgewiesen String?       @map("uebergabe_abgewiesen")
   /// Hinweis von fibu für die Mandantin (höchstens 500 Zeichen).
   uebergabeHinweis  String?         @map("uebergabe_hinweis")
-  /// fibu hat den Beleg nach der Annahme noch einmal bestätigt; NULL = steht aus.
+  /// Seit wann fibu den angenommenen Beleg im Abgleich nennt; NULL = noch nicht
+  /// abgeglichen, fehlt in fibu oder hat dort eine andere Prüfsumme.
   fibuGeprueftAm    DateTime?       @map("fibu_geprueft_am") @db.Timestamptz(6)
   /// Kanzleiperson, Mandantenkontakt (Upload im Portal) oder Systemakteur
   /// (fibu_systemakteur.akteur_id).

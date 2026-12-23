@@ -22,7 +22,9 @@
 // Beleg geht nach dem Ausfall von selbst hinaus; eine Ablehnung wird nie
 // endlos wiederholt; nach einer Wiederherstellung von fibu aus einer älteren
 // Sicherung erhält fibu genau die fehlenden Belege wieder, auch wenn danach
-// schon neue angekommen sind, der Lauf mittendrin endet oder der Mandant ruhte.
+// schon neue angekommen sind, sie mitten im Bestand fehlen, der Lauf mittendrin
+// endet oder der Mandant ruhte. Einen Beleg mit anderer Prüfsumme überschreibt
+// der Job nicht.
 //
 // Fachkatalog: FIBU-NACHWEIS-001
 // =============================================================================
@@ -47,7 +49,13 @@ import type { FibuBelegJob } from '@taxtronik/config/job-queues';
 import { withSystemContext } from '@taxtronik/db';
 import { anwendungAbgewiesen, dbAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 import { EvidenceService, LocalTimestampAdapter } from '@taxtronik/evidence';
-import { AKTEUR_HEADER, bodySha256, pruefeAkteur } from '@taxtronik/fibu-contract';
+import {
+  AKTEUR_HEADER,
+  BelegeAbgleichenBodySchema,
+  bodySha256,
+  ENDPUNKTE,
+  pruefeAkteur,
+} from '@taxtronik/fibu-contract';
 import { FibuClient, NUR_SYSTEMAKTEUR } from '@taxtronik/fibu-client';
 import { StoredObjectError } from '@taxtronik/storage';
 import { prismaOwner } from '../../prisma-owner';
@@ -93,6 +101,7 @@ interface GespeicherterBeleg {
   sha256: string;
   zweck: string;
   dokumentId: string;
+  mandantId: string;
   /** Antwort der ersten Einreichung; fibu wiederholt sie (`neu: false`). */
   ergebnis: Record<string, unknown>;
 }
@@ -100,6 +109,12 @@ interface GespeicherterBeleg {
 /** Lokaler fibu-Dienst: nimmt Belege an, idempotent je Version wie belegEinreichen in fibu. */
 class FakeFibu {
   belege = new Map<string, GespeicherterBeleg>();
+  /** Gefragte Blöcke von `belegeAbgleichen`. */
+  abgleiche: Array<ReturnType<typeof BelegeAbgleichenBodySchema.parse>> = [];
+  /** `belegeAbgleichen` antwortet 503 ZEITLIMIT. */
+  abgleichGestoert = false;
+  /** Feste Antwort von `belegeAbgleichen` statt des Vergleichs. */
+  abgleichAntwort: { fehlend: string[]; abweichend: string[] } | null = null;
   verhalten: Verhalten[] = [];
   /** Zustand für jede Anfrage, solange gesetzt (nach `verhalten`). */
   dauerhaft: Verhalten | null = null;
@@ -168,6 +183,10 @@ class FakeFibu {
       return;
     }
     const url = new URL(target, 'http://x');
+    if (req.method === 'POST' && url.pathname === ENDPUNKTE.belegeAbgleichen.pfad) {
+      this.gleicheAb(res, BelegeAbgleichenBodySchema.parse(JSON.parse(body.toString('utf8'))));
+      return;
+    }
     const query = Object.fromEntries(url.searchParams.entries());
     this.anfragen.push({ target, query, body, claims });
     if (req.method !== 'POST' || url.pathname !== '/v1/system/belege') {
@@ -175,6 +194,25 @@ class FakeFibu {
       return;
     }
     this.beleg(res, query, body);
+  }
+
+  /** Wie belegabgleich.ts in fibu: fremde und unbekannte Versionen fehlen. */
+  private gleicheAb(
+    res: ServerResponse,
+    frage: ReturnType<typeof BelegeAbgleichenBodySchema.parse>,
+  ) {
+    this.abgleiche.push(frage);
+    if (this.abgleichGestoert) {
+      return this.json(res, 503, { ok: false, fehler: { code: 'ZEITLIMIT' } });
+    }
+    const fehlend: string[] = [];
+    const abweichend: string[] = [];
+    for (const { versionId, sha256 } of frage.versionen) {
+      const beleg = this.belege.get(versionId);
+      if (beleg?.mandantId !== frage.mandantId) fehlend.push(versionId);
+      else if (beleg.sha256 !== sha256) abweichend.push(versionId);
+    }
+    this.json(res, 200, { ok: true, daten: this.abgleichAntwort ?? { fehlend, abweichend } });
   }
 
   /** Sicherung von fibu; `spieleEin` stellt genau diesen Stand wieder her. */
@@ -236,7 +274,13 @@ class FakeFibu {
         : zweck === 'KONTOAUSZUG'
           ? auszug
           : { eingangIds: [randomUUID()], duplikatVon: null, hinweis: HINWEIS });
-    return { sha256: q['sha256']!, zweck, dokumentId: q['dokumentId']!, ergebnis };
+    return {
+      sha256: q['sha256']!,
+      zweck,
+      dokumentId: q['dokumentId']!,
+      mandantId: q['mandantId']!,
+      ergebnis,
+    };
   }
 }
 
@@ -394,6 +438,9 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
     fibu.belege.clear();
     fibu.verhalten = [];
     fibu.dauerhaft = null;
+    fibu.abgleiche = [];
+    fibu.abgleichGestoert = false;
+    fibu.abgleichAntwort = null;
     fibu.anfragen = [];
     istAktiv = true;
     speicherFehler = null;
@@ -990,7 +1037,7 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
         where: { documentVersionId: d.versionId },
         data: { erledigtAm: new Date(), erledigtVon: staffId },
       });
-      expect(await stundeSpaeter()).toMatchObject({ bestaetigt: 3, fehler: 0, rueckstand: 0 });
+      expect(await nachreichen(0)).toMatchObject({ bestaetigt: 3, fehler: 0, rueckstand: 0 });
       expect((await bindung(d)).erledigtAm).not.toBeNull();
       expect(await bindung(d)).toMatchObject(abgewiesen);
       // Nach einer Wiederherstellung wertet fibu neu aus: Ein anderes Ergebnis gilt als neu.
@@ -1145,29 +1192,159 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
       const [a, b] = [await uebergeben(), await uebergeben()];
       const sicherung = fibu.sichere();
       const [c, d] = [await uebergeben(), await uebergeben()];
-      expect(await stundeSpaeter()).toMatchObject({ bestaetigt: 4, wiederhergestellt: 0 });
-      // Im Normalbetrieb danach nur noch der jüngste.
       gesendet();
-      expect(await stundeSpaeter()).toMatchObject({ bestaetigt: 1, wiederhergestellt: 0 });
-      expect(gesendet()).toEqual(versionen(d));
+      expect(await nachreichen(0)).toMatchObject({ bestaetigt: 4, wiederhergestellt: 0 });
+      // Danach vergleicht jeder Lauf nur noch, ohne etwas zu senden oder zu melden.
+      const stand = await bindung(d);
+      expect(await nachreichen(0)).toMatchObject({ bestaetigt: 0, wiederhergestellt: 0 });
+      expect(await bindung(d)).toEqual(stand);
+      expect(gesendet()).toEqual([]);
 
       fibu.spieleEin(sicherung);
       const e = await uebergeben();
       gesendet();
-      expect(await stundeSpaeter()).toMatchObject({ wiederhergestellt: 2, fehler: 0 });
-      // Vom jüngsten bestätigten abwärts bis zum ersten vorhandenen, dann der neue.
-      expect(gesendet()).toEqual(versionen(d, c, b, e));
+      expect(await nachreichen(0)).toMatchObject({ wiederhergestellt: 2, fehler: 0 });
+      expect(new Set(gesendet())).toEqual(new Set(versionen(c, d)));
       expect(new Set(fibu.belege.keys())).toEqual(new Set(versionen(a, b, c, d, e)));
       expect(log.warn).toHaveBeenCalledWith(
-        { tenantId: k.tenantId },
+        { tenantId: k.tenantId, fehlend: 2 },
         expect.stringContaining('kennt angenommene Belege nicht mehr'),
       );
-      // Die wiederhergestellten sind danach noch einmal bestätigt.
-      expect(await stundeSpaeter()).toMatchObject({ bestaetigt: 3, wiederhergestellt: 0 });
+      expect(await nachreichen(0)).toMatchObject({ bestaetigt: 2, wiederhergestellt: 0 });
       for (const x of [a, b, c, d, e]) expect((await bindung(x)).fibuGeprueftAm).not.toBeNull();
     });
 
-    it('Restore: ein unterbrochener Lauf verdeckt keinen fehlenden Beleg', async () => {
+    // Entstand die Sicherung, während der Job nachreichte, fehlen Belege mitten im Bestand,
+    // und fibu kennt den jüngsten. Der Vergleich mit dem jüngsten fand sie nie.
+    it('Sicherung während des Nachreichens: Lücken mitten im Bestand werden gefunden', async () => {
+      const [a, b, c, d] = [
+        await uebergeben(),
+        await uebergeben(),
+        await uebergeben(),
+        await uebergeben(),
+      ];
+      await stundeSpaeter();
+      const vorher = fibu.sichere();
+      vorher.delete(a.versionId);
+      vorher.delete(b.versionId);
+      vorher.delete(c.versionId);
+      // Erster Verlust; der Lauf reicht einen Beleg nach, dann entsteht die Sicherung.
+      fibu.spieleEin(vorher);
+      expect(await stundeSpaeter({ jeLauf: 1 })).toMatchObject({ wiederhergestellt: 1 });
+      const sicherung = fibu.sichere();
+      expect(await stundeSpaeter()).toMatchObject({ wiederhergestellt: 2 });
+      await stundeSpaeter();
+      fibu.spieleEin(sicherung);
+      gesendet();
+      expect(await stundeSpaeter()).toMatchObject({ wiederhergestellt: 2, fehler: 0 });
+      expect(gesendet()).toHaveLength(2);
+      expect(new Set(fibu.belege.keys())).toEqual(new Set(versionen(a, b, c, d)));
+    });
+
+    it('abweichende Prüfsumme: nichts überschreiben, die Kanzlei sieht den Beleg', async () => {
+      const [a, b] = [await uebergeben(), await uebergeben()];
+      await nachreichen(0);
+      const echt = fibu.belege.get(b.versionId)!;
+      fibu.belege.set(b.versionId, { ...echt, sha256: 'f'.repeat(64) });
+      gesendet();
+      expect(await nachreichen(0)).toMatchObject({ nichtUebergeben: 1, rueckstand: 1 });
+      const gemeldet = {
+        releasedAt: null,
+        uebergabeGrund: 'IDEMPOTENZ_ABWEICHUNG',
+        uebergabeVersuche: 1,
+        fibuGeprueftAm: null,
+      };
+      expect(await bindung(b)).toMatchObject(gemeldet);
+      expect(await bindung(a)).toMatchObject({ uebergabeGrund: null });
+      // Weder später noch auf Anforderung ginge der Beleg hinaus; fibu behält, was es hat.
+      expect(await nachreichen(2 * TAG)).toMatchObject({ nichtUebergeben: 0, rueckstand: 1 });
+      expect(await bindung(b)).toMatchObject(gemeldet);
+      await prismaOwner.fibuDocumentReference.updateMany({
+        where: { documentVersionId: b.versionId },
+        data: { uebergabeAngefordertAm: new Date() },
+      });
+      expect(await nachreichen(0)).toMatchObject({ nichtUebergeben: 1, rueckstand: 1 });
+      expect(await bindung(b)).toMatchObject({ uebergabeAngefordertAm: null });
+      expect(gesendet()).toEqual([]);
+      expect(JSON.stringify(log.error.mock.calls)).not.toContain(b.versionId);
+      // Ist fibu berichtigt, verschwindet der Beleg aus der Liste.
+      fibu.belege.set(b.versionId, echt);
+      expect(await nachreichen(0)).toMatchObject({ bestaetigt: 1, rueckstand: 0 });
+      expect(await bindung(b)).toMatchObject({ uebergabeGrund: null, uebergabeVersuche: 0 });
+    });
+
+    it('Abgleich in Blöcken: jeder Beleg einmal, je Anfrage ein Mandant', async () => {
+      const zweiter = await mandantMitKontakt(k.tenantId, k.staffId);
+      const eigene = [await uebergeben(), await uebergeben(), await uebergeben()];
+      const andere = [await uebergeben(zweiter), await uebergeben(zweiter)];
+      // Dieselbe Version mit zweitem Zweck: fibu fragt der Job nur einmal nach ihr.
+      await reicheBelegEin(deps(), { ...auftragVon(eigene[0]!), zweck: 'FIBU_BELEG' });
+      expect(await nachreichen(0, { jeAbgleich: 2 })).toMatchObject({ bestaetigt: 6, fehler: 0 });
+      const gefragt = fibu.abgleiche.map((x) => x.versionen.length);
+      expect(gefragt.every((n) => n <= 2)).toBe(true);
+      const je = (mandant: string) =>
+        fibu.abgleiche
+          .filter((x) => x.mandantId === mandant)
+          .flatMap((x) => x.versionen.map((v) => v.versionId));
+      expect(new Set(je(k.mandantId))).toEqual(new Set(versionen(...eigene)));
+      expect(new Set(je(zweiter.mandantId))).toEqual(new Set(versionen(...andere)));
+      fibu.belege.delete(andere[1]!.versionId);
+      gesendet();
+      expect(await nachreichen(0, { jeAbgleich: 2 })).toMatchObject({ wiederhergestellt: 1 });
+      expect(gesendet()).toEqual(versionen(andere[1]!));
+    });
+
+    it('Ausfall beim Abgleich: nichts gilt als fehlend, der nächste Lauf vergleicht erneut', async () => {
+      const [a, b] = [await uebergeben(), await uebergeben()];
+      await nachreichen(0);
+      fibu.belege.delete(a.versionId);
+      gesendet();
+      fibu.abgleichGestoert = true;
+      expect(await nachreichen(0)).toMatchObject({ fehler: 1, wiederhergestellt: 0 });
+      expect(gesendet()).toEqual([]);
+      for (const x of [a, b]) expect((await bindung(x)).fibuGeprueftAm).not.toBeNull();
+      await fibu.stoppen();
+      expect(await nachreichen(0)).toMatchObject({ fehler: 1, wiederhergestellt: 0 });
+      await fibu.starten();
+      fibu.abgleichGestoert = false;
+      expect(await nachreichen(0)).toMatchObject({ fehler: 0, wiederhergestellt: 1 });
+      expect(gesendet()).toEqual(versionen(a));
+    });
+
+    it('nennt fibu eine nicht gefragte Version, zählt die Antwort nicht', async () => {
+      const a = await uebergeben();
+      gesendet();
+      fibu.abgleichAntwort = { fehlend: [a.versionId, randomUUID()], abweichend: [] };
+      expect(await nachreichen(0)).toMatchObject({ fehler: 1, wiederhergestellt: 0 });
+      expect(gesendet()).toEqual([]);
+    });
+
+    it('früher angenommen, Ergebnis nie gespeichert (FP-A7-17): einmal erneut übergeben', async () => {
+      const d = await uebergeben();
+      await prismaOwner.fibuDocumentReference.updateMany({
+        where: { documentVersionId: d.versionId },
+        data: { uebergabeZweck: null, uebergabeHinweis: null },
+      });
+      gesendet();
+      fibu.verhalten = ['503'];
+      expect(await nachreichen(0)).toMatchObject({ fehler: 1 });
+      expect(await nachreichen(0)).toMatchObject({ fehler: 0, bestaetigt: 0 });
+      expect(gesendet()).toHaveLength(1);
+      expect(await stundeSpaeter()).toMatchObject({ bestaetigt: 1, wiederhergestellt: 0 });
+      expect(gesendet()).toEqual(versionen(d));
+      expect(await bindung(d)).toMatchObject({
+        uebergabeZweck: 'TAXONE_EINGANG',
+        uebergabeHinweis: HINWEIS,
+      });
+      await stundeSpaeter();
+      expect(gesendet()).toEqual([]);
+      expect(log.warn).not.toHaveBeenCalledWith(
+        expect.anything(),
+        expect.stringContaining('kennt angenommene Belege nicht mehr'),
+      );
+    });
+
+    it('Restore: Grenze je Lauf und Ausfall verzögern nur, am Ende fehlt nichts', async () => {
       const a = await uebergeben();
       const sicherung = fibu.sichere();
       const rest = [await uebergeben(), await uebergeben(), await uebergeben()];
@@ -1175,11 +1352,11 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
       fibu.spieleEin(sicherung);
       const neu = await uebergeben();
       gesendet();
-      // Grenze je Lauf 2; dazwischen ein Ausfall mitten in der Prüfung.
       await stundeSpaeter({ jeLauf: 2 });
-      fibu.verhalten = ['OK', '503'];
-      await stundeSpaeter({ jeLauf: 1 });
-      for (let i = 0; i < 6; i += 1) await stundeSpaeter({ jeLauf: 2 });
+      expect(gesendet()).toHaveLength(2);
+      fibu.verhalten = ['503'];
+      await stundeSpaeter({ jeLauf: 2 });
+      await stundeSpaeter({ jeLauf: 2 });
       expect(new Set(fibu.belege.keys())).toEqual(new Set(versionen(a, ...rest, neu)));
     });
 
@@ -1194,33 +1371,17 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
       fibu.spieleEin(sicherung);
       gesendet();
       await stundeSpaeter();
-      expect(gesendet()).toEqual(versionen(d, a));
-      // Der jüngste Beleg ist wieder bestätigt, bevor der Mandant zugelassen wird.
-      expect(await stundeSpaeter()).toMatchObject({ bestaetigt: 2 });
+      // Nach den Belegen des ruhenden Mandanten fragt der Job nicht.
+      expect(gesendet()).toEqual(versionen(d));
       await setzeZulassung(ruhend.mandantId, true);
-      await stundeSpaeter();
+      expect(await stundeSpaeter()).toMatchObject({ wiederhergestellt: 2, fehler: 0 });
       expect(new Set(fibu.belege.keys())).toEqual(new Set(versionen(a, b, c, d)));
-    });
-
-    it('Restore trifft nur einen ruhenden Mandanten: Ein neuer Beleg eines anderen verdeckt den Verlust nicht', async () => {
-      const ruhend = await mandantMitKontakt(k.tenantId, k.staffId);
-      const a = await uebergeben();
-      const sicherung = fibu.sichere();
-      const b = await uebergeben(ruhend);
-      await stundeSpaeter();
-      await setzeZulassung(ruhend.mandantId, false);
-      fibu.spieleEin(sicherung);
-      const neu = await uebergeben();
-      // Der jüngste Beleg ist bestätigt, bevor der Mandant zugelassen wird.
-      expect(await stundeSpaeter()).toMatchObject({ bestaetigt: 2, wiederhergestellt: 0 });
-      await setzeZulassung(ruhend.mandantId, true);
-      expect(await stundeSpaeter()).toMatchObject({ wiederhergestellt: 1, fehler: 0 });
-      expect(new Set(fibu.belege.keys())).toEqual(new Set(versionen(a, b, neu)));
     });
 
     it('angenommener Beleg, den fibu nach dem Restore ablehnt: Bindung bleibt, begrenzt wiederholt, sichtbar', async () => {
       const d = await uebergeben();
       await stundeSpaeter();
+      fibu.belege.clear();
       fibu.dauerhaft = '404';
       gesendet();
       for (let tag = 1; tag <= FIBU_ABLEHNUNG_VERSUCHE + 3; tag += 1) {
