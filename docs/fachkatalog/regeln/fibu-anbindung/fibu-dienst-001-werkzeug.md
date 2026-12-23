@@ -231,6 +231,7 @@ test_refs:
   - apps/web/src/server/fibu/taxone/__tests__/rueckfragen.test.ts
   - apps/web/src/server/fibu/taxone/__tests__/benachrichtigung.test.ts
   - 'apps/web/src/app/portal/(protected)/taxone/__tests__/aktionen.test.ts'
+  - apps/web/src/server/fibu/taxone/__tests__/fragen-ohne-verlauf.test.tsx
   - apps/web/src/server/rate-limit/__tests__/portal-kontingente.test.ts
   - 'apps/web/src/app/portal/(protected)/taxone/__tests__/seiten.test.tsx'
   - 'apps/web/src/app/portal/(protected)/taxone/__tests__/kontofragen.test.tsx'
