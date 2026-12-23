@@ -103,9 +103,16 @@ export default async function AdminJobsPage() {
           Lauf liegt außerhalb des zum tatsächlichen Zeitplan gehörenden Karenzfensters — ein
           Hinweis auf einen ausgefallenen periodischen Job. Fehlgeschlagene Jobs (`failed`) sollten
           geprüft werden; die letzte Fehlermeldung steht rechts. „Rückstand" = was der letzte
-          erfolgreiche Lauf eines Wartungsjobs als weiterhin fällig gemeldet hat (audit-rotate:
-          Audit-Einträge, storage-orphan-cleanup: Storage-Kandidaten), samt Fälligkeit des ältesten
-          offenen Eintrags. „Alarm" = der Rückstand hat die Alarmschwelle erreicht.
+          erfolgreiche Lauf als weiterhin offen gemeldet hat, bei Wartungsjobs mit Alarmschwelle
+          (etwa audit-rotate: Audit-Einträge, storage-orphan-cleanup: Storage-Kandidaten) samt
+          Fälligkeit des ältesten offenen Eintrags. „Alarm" = der Rückstand hat die Alarmschwelle
+          erreicht.
+        </p>
+        <p className="text-muted mt-2 text-sm max-w-3xl">
+          Auch die Jobs der Finanzbuchführung melden einen Rückstand: fibu-belege-nachreichen
+          Belege, die ihr noch fehlen (mit Mandant und Grund unter „Finanzbuchführung“),
+          fibu-abholung nicht abgeholte Dateien, fibu-stammdaten Mandanten ohne aktuellen Stand und
+          fibu-zeitstempel Siegel ohne Zeitstempel.
         </p>
       </div>
 
@@ -157,9 +164,9 @@ export default async function AdminJobsPage() {
 
       {withBacklog.length > 0 && (
         <div className="alert-info mb-4 text-sm">
-          <strong>{withBacklog.length}</strong> Wartungsjob(s) mit Rückstand: der letzte Lauf hat
-          sein Zeitbudget ausgeschöpft oder Einträge nicht auflösen können. Der nächste Lauf
-          arbeitet weiter; wächst der Rückstand von Lauf zu Lauf, bitte die Worker-Logs prüfen.
+          <strong>{withBacklog.length}</strong> Job(s) mit Rückstand: Der letzte Lauf hat sein
+          Zeitbudget ausgeschöpft oder Einträge nicht auflösen können. Der nächste Lauf arbeitet
+          weiter; wächst der Rückstand von Lauf zu Lauf, bitte die Worker-Logs prüfen.
         </div>
       )}
 
