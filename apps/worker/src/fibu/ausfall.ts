@@ -5,6 +5,8 @@
 // Läufe über viele Gegenstände (Mandanten, Belege) müssen beides trennen: Eine
 // Ablehnung (400, 404, 409) betrifft genau einen und hält die übrigen nicht auf.
 // Bei einem Ausfall träfe jeder weitere Aufruf dieselbe Störung (FP-G2-N03).
+// Er kann aber auch am Gegenstand liegen und dann bleiben. Was zuletzt gescheitert ist,
+// kommt deshalb zuletzt dran; endet ein Lauf daran, sind die übrigen schon versorgt.
 // =============================================================================
 
 import {
@@ -21,6 +23,18 @@ import {
  * auf dem Mandanten (503 ZEITLIMIT).
  */
 export const FIBU_AUSFAELLE_IN_FOLGE = 3;
+
+/**
+ * Woran fibu zuletzt gescheitert ist, je Tenant (IDs). Nur im Speicher des Workers: Nach
+ * einem Neustart gilt für einen Lauf wieder die gewöhnliche Reihenfolge.
+ */
+export type Gescheiterte = Map<string, Set<string>>;
+
+export function gescheiterteVon(alle: Gescheiterte, tenantId: string): Set<string> {
+  const vorhanden = alle.get(tenantId) ?? new Set<string>();
+  alle.set(tenantId, vorhanden);
+  return vorhanden;
+}
 
 /** fibu hat über den Gegenstand nicht entschieden (alles außer 400, 404, 409). */
 export function istAusfall(fehler: unknown): boolean {

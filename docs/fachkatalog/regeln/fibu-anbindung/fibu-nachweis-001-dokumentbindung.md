@@ -98,6 +98,12 @@ implementation:
     die Bindung schon freigegeben hatte. Belege, deren Datei im Speicher der
     Konsole fehlt, und ein Ausfall dieses Speichers halten den Abgleich mit fibu
     nicht auf.
+    Stand 23. Dezember 2026 (zweiter Nachtrag zu FP-A9-10, ungeprüfter Entwurf)
+    – Dateien, die sich dauerhaft nicht lesen lassen, und Belege, an denen fibu
+    immer scheitert, halten die übrigen nicht mehr auf: Zuerst geht hinaus, was
+    am längsten nicht versucht wurde. Fehlt ein angenommener Beleg in fibu und
+    scheitert die erneute Übergabe an einem Ausfall, steht er in den Listen der
+    Kanzlei und der Mandantin.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidung 4 (Dateien)
@@ -156,6 +162,7 @@ code_refs:
   - 'apps/web/src/app/staff/(protected)/fibu/page.tsx'
   - apps/worker/src/jobs/fibu-belege.ts
   - apps/worker/src/jobs/fibu-belege-einreichen.ts
+  - apps/worker/src/fibu/ausfall.ts
   - apps/worker/src/jobs/fibu-belege-nachreichen.ts
   - apps/worker/src/jobs/fibu-belege-nachreichen-lauf.ts
   - apps/worker/src/worker-registry.ts
@@ -278,6 +285,7 @@ zurückgestellt (siehe Bekannte Abweichungen).
 | Ein abgelehnter Beleg soll nicht mehr übergeben werden                 | Eine Person der Kanzlei vermerkt ihn als erledigt (Prüfeintrag)                            | Bis dahin bleibt er sichtbar                                 |
 | Ausfall bei der Übergabe                                               | Wiederholen, nach der Queue durch `fibu-belege-nachreichen`; die Bindung bleibt offen      | Lieber gesperrt als ungesperrt referenziert                  |
 | fibu hat einen angenommenen Beleg nicht mehr (Wiederherstellung)       | Erneut übergeben; die Bindung bleibt bestehen (FP-A9-10)                                   | Kein Beleg geht verloren                                     |
+| Dasselbe, und die erneute Übergabe scheitert an einem Ausfall          | Weiter versuchen und der Kanzlei zeigen; andere Belege gehen vor (FP-A9-10)                | Es kann an der einzelnen Datei liegen                        |
 | fibu führt einen angenommenen Beleg mit anderer Prüfsumme              | Nichts senden, der Kanzlei mit Grund `IDEMPOTENZ_ABWEICHUNG` zeigen (FP-A9-10)             | Nichts still überschreiben; die Ursache klärt eine Person    |
 | fibu lehnt einen schon angenommenen Beleg bei erneuter Übergabe ab     | Bindung bleibt, höchstens sieben Versuche im Tagesabstand, dann Klärung                    | fibu hatte darauf verwiesen; keine endlose Wiederholung      |
 | Datei der Mandantin im taxone-Eingang (F6)                             | Als Buchungsbeleg ablegen (GOBD, im Portal sichtbar) und binden, dann Übergabe beauftragen | Archiv der Konsole bleibt die eine Ablage                    |
@@ -366,10 +374,16 @@ offenen und abgelehnten, die niemand erledigt hat. Er nutzt denselben Ablauf wie
   hinaus, bis die Übergabe gelingt. Ein Hindernis in der Konsole (etwa eine fehlende Datei) prüft
   der Job täglich, ohne fibu zu fragen; ruhte der Mandant, geht der Beleg nach der Zulassung
   hinaus. Als fehlend gilt eine Datei auch, wenn der Speicher sie nicht kennt (404); vorher zählte
-  das als Ausfall. Antwortet der Speicher dreimal in Folge nicht, reicht der Lauf keine weiteren Belege
-  nach. Die angenommenen vergleicht er trotzdem mit fibu und übergibt fehlende erneut, bis der
-  Speicher auch dabei dreimal in Folge ausfällt (23. Dezember 2026). Eine Ablehnung durch fibu wiederholt er täglich und höchstens siebenmal in Folge mit
+  das als Ausfall. Eine Ablehnung durch fibu wiederholt er täglich und höchstens siebenmal in Folge mit
   demselben Grund, damit ein Beleg ankommt, dessen Buchhaltung erst danach eingerichtet wird.
+- **Dauerhaft gestörte Belege (23. Dezember 2026).** Ein Ausfall kann am einzelnen Beleg liegen: Die
+  Datei lässt sich nicht lesen, oder fibu scheitert an ihm jedes Mal. Der Job übergibt deshalb zuerst,
+  was am längsten nicht versucht wurde. Nie angenommene, in fibu fehlende und früher angenommene
+  Belege sind je ein Schritt. Ein Schritt endet, wenn fibu nicht antwortet oder fibu, Speicher oder
+  Datenbank dreimal in Folge ausfallen; der nächste läuft trotzdem. Bei vielen unlesbaren Dateien kommt
+  ein lesbarer Beleg so nach einigen Läufen an die Reihe (bei 15 unlesbaren spätestens nach sechs, also
+  anderthalb Stunden). Vorher begann jeder Lauf mit denselben Belegen, und ab 15 unlesbaren blieben alle
+  späteren liegen.
 - **Abgelehnt.** Eine fachliche Ablehnung gibt die Bindung frei: Das Dokument lässt sich löschen
   oder ersetzen. Der Grund bleibt an der freigegebenen Bindung, und der Beleg bleibt in der Liste,
   bis fibu ihn annimmt, das Dokument gelöscht ist oder eine Person ihn als erledigt vermerkt.
@@ -379,7 +393,8 @@ offenen und abgelehnten, die niemand erledigt hat. Er nutzt denselben Ablauf wie
   Fehlende gehen erneut hinaus, höchstens 50 je Lauf; scheitert das, gelten Abstand und Grenze von
   oben. Weil fibu jeden Beleg einzeln nennt, fallen auch Lücken mitten im Bestand auf, etwa wenn die
   Sicherung während des Nachreichens entstand (23. Dezember 2026). Fällt fibu beim Abgleich aus, gilt
-  nichts als fehlend.
+  als fehlend nur, was fibu bis dahin genannt hat. Mandanten, deren Abgleich ausfiel, vergleicht der
+  nächste Lauf zuletzt.
 - **Anderer Inhalt in fibu.** Nennt fibu zu einer Version eine andere Prüfsumme, sendet der Job
   nichts. Der Beleg steht mit Grund in „Nicht übergebene Belege“ und verschwindet dort, sobald beide
   Prüfsummen wieder übereinstimmen.
@@ -403,8 +418,10 @@ offenen und abgelehnten, die niemand erledigt hat. Er nutzt denselben Ablauf wie
 - **Sichtbar für die Kanzlei.** `/staff/fibu` nennt unter „Nicht übergebene Belege“ Mandant, Beleg,
   Tag der Einreichung, Grund und Versuche (`server/fibu/uebergabe.ts`), nur für die Mandanten, auf
   die die Person zugreifen darf, und auch dann, wenn fibu nicht antwortet. Ein kurzer Ausfall
-  erscheint erst 15 Minuten nach der Einreichung, eine Ablehnung sofort. `/staff/admin/jobs` zeigt
-  dieselbe Auswahl als Zahl (Rückstand).
+  erscheint erst 15 Minuten nach der Einreichung, eine Ablehnung sofort. Ein angenommener Beleg, der
+  in fibu fehlt, erscheint, sobald seine erneute Übergabe an einem Ausfall gescheitert ist
+  (23. Dezember 2026); führt fibu ihn, zählt ein Ausfall nicht. `/staff/admin/jobs` zeigt dieselbe
+  Auswahl als Zahl (Rückstand).
 - **Auswege der Kanzlei.** „Erneut übergeben“ sendet den Beleg einmal, auch nach der Grenze der
   Versuche. Die Aktion vermerkt die Anforderung an der Bindung und stellt danach den Auftrag dieser
   Version neu in die Queue `fibu-belege` (ein fertiger, gescheiterter oder wartender mit derselben
@@ -572,7 +589,8 @@ nachgebildeten Dienst das Nachreichen nach langem Ausfall, Ablehnungen (sichtbar
 wiederholt, auf Anforderung gesendet, nach Behebung der Ursache angenommen), Hindernisse vor der
 Bindung, die Wiederherstellung einer älteren Sicherung mit danach eingereichten Belegen, mit
 Lücken mitten im Bestand, mit unterbrochenem Lauf und mit ruhendem Mandanten, eine abweichende
-Prüfsumme, den Ausfall beim Abgleich, fehlende Dateien und den Ausfall des Speichers sowie zwei gleichzeitige
+Prüfsumme, den Ausfall beim Abgleich, fehlende Dateien und den Ausfall des Speichers, dauerhaft
+unlesbare Dateien und Belege oder Mandanten, an denen fibu immer scheitert, sowie zwei gleichzeitige
 Übergaben, über die fibu verschieden entscheidet; `fibu-belege-nachreichen.test.ts` die Verdrahtung
 und das Wiedereinreihen; `fibu-document-reference.test.ts` Urheber, Stand der Übergabe und Vermerke
 an der Bindung; `uebergabe-db.test.ts` gegen PostgreSQL, welche Belege die Kanzlei sieht, die beiden

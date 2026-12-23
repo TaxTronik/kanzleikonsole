@@ -17,6 +17,7 @@ import { createWorker } from '../worker-factory';
 import { connection, queues } from '../queues';
 import { log } from '../logger';
 import { prismaOwner } from '../prisma-owner';
+import type { Gescheiterte } from '../fibu/ausfall';
 import { fibuBelegdienst } from '../fibu/dienst';
 import { fibuBelegDeps } from './fibu-belege-einreichen';
 import {
@@ -25,11 +26,14 @@ import {
   type FibuNachreichenDeps,
 } from './fibu-belege-nachreichen';
 
+const gestoert: Gescheiterte = new Map();
+
 export function fibuNachreichenDeps(): FibuNachreichenDeps {
   return {
     ...fibuBelegDeps(),
     db: prismaOwner,
     entferneAuftrag: (jobId) => queues.fibuBelege.remove(jobId),
+    gestoert,
   };
 }
 

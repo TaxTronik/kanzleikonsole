@@ -122,6 +122,8 @@ class FakeFibu {
   abgleichGestoert = false;
   /** Feste Antwort von `belegeAbgleichen` statt des Vergleichs. */
   abgleichAntwort: { fehlend: string[]; abweichend: string[] } | null = null;
+  /** Woran fibu immer scheitert (Version, im Abgleich Mandant): 503 oder Abbruch ohne Antwort. */
+  scheitertAn = new Map<string, '503' | 'TRANSPORT'>();
   verhalten: Verhalten[] = [];
   /** Läuft, während der nächste Beleg bei fibu liegt, vor der Antwort; je Anfrage einer. */
   waehrend: Array<() => Promise<unknown>> = [];
@@ -204,9 +206,17 @@ class FakeFibu {
       this.json(res, 404, { ok: false, fehler: { code: 'NICHT_GEFUNDEN' } });
       return;
     }
+    if (this.gestoert(res, query['versionId']!)) return;
     const vorher = this.waehrend.shift();
     if (vorher) void vorher().then(() => this.beleg(res, query, body));
     else this.beleg(res, query, body);
+  }
+
+  private gestoert(res: ServerResponse, id: string): boolean {
+    const stoerung = this.scheitertAn.get(id);
+    if (stoerung === 'TRANSPORT') res.destroy();
+    else if (stoerung) this.json(res, 503, { ok: false, fehler: { code: 'ZEITLIMIT' } });
+    return stoerung !== undefined;
   }
 
   /** Wie belegabgleich.ts in fibu: fremde und unbekannte Versionen fehlen. */
@@ -218,6 +228,7 @@ class FakeFibu {
     const vorher = this.waehrendAbgleich;
     this.waehrendAbgleich = null;
     await vorher?.(frage.mandantId);
+    if (this.gestoert(res, frage.mandantId)) return;
     if (this.abgleichGestoert) {
       return this.json(res, 503, { ok: false, fehler: { code: 'ZEITLIMIT' } });
     }
@@ -466,6 +477,7 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
     fibu.abgleiche = [];
     fibu.abgleichGestoert = false;
     fibu.abgleichAntwort = null;
+    fibu.scheitertAn.clear();
     fibu.anfragen = [];
     istAktiv = true;
     speicherFehler = null;
@@ -907,12 +919,14 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
       entfernt = [];
     });
 
+    const gestoert: FibuNachreichenDeps['gestoert'] = new Map();
     /** Ein Lauf, `spaeter` Millisekunden nach dem tatsächlichen Zeitpunkt. */
     function nachreichen(spaeter: number, ueber: Partial<FibuNachreichenDeps> = {}) {
       const nachreichenDeps: FibuNachreichenDeps = {
         ...deps(),
         db: prismaOwner,
         entferneAuftrag: async (jobId) => entfernt.push(jobId),
+        gestoert,
         jetzt: () => Date.now() + spaeter,
         ...ueber,
       };
@@ -1366,6 +1380,24 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
       expect(gesendet()).toEqual(versionen(d));
     });
 
+    it('In fibu verlorener Beleg, „Erneut übergeben“ trifft einen Ausfall: bleibt in der Liste, der Auftrag wiederholt', async () => {
+      const d = await uebergeben();
+      await nachreichen(0);
+      fibu.belege.clear();
+      fibu.verhalten = ['BANKKONTO_FEHLT'];
+      expect(await nachreichen(0)).toMatchObject({ nichtUebergeben: 1, rueckstand: 1 });
+      await fordereAn(d);
+      fibu.verhalten = ['503'];
+      gesendet();
+      const versuch = () => reicheBelegEin(deps(), auftragVon(d), { letzterVersuch: false });
+      await anwendungAbgewiesen(versuch(), { klasse: BelegWiederholbar });
+      expect(await nachreichen(20 * MINUTE)).toMatchObject({ rueckstand: 1 });
+      // Der nächste Versuch der Warteschlange sendet, statt den Beleg für angenommen zu halten.
+      expect(await versuch()).toMatchObject({ ergebnis: 'UEBERGEBEN', neu: true });
+      expect(gesendet()).toEqual(versionen(d, d));
+      expect(await nachreichen(0)).toMatchObject({ bestaetigt: 1, rueckstand: 0 });
+    });
+
     it('Ablehnung wird nie endlos wiederholt: höchstens siebenmal, danach nur auf Anforderung', async () => {
       const abgelehnt = await hochgeladen();
       fibu.dauerhaft = '409T';
@@ -1505,8 +1537,9 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
       }
       gesendet();
       gelesen = 0;
-      // Der in fibu verlorene Beleg bekommt noch einen eigenen Versuch.
-      expect(await stundeSpaeter()).toMatchObject({ fehler: 4, bestaetigt: 1, rueckstand: 5 });
+      // Der in fibu verlorene Beleg bekommt noch einen eigenen Versuch und steht danach mit
+      // in der Liste.
+      expect(await stundeSpaeter()).toMatchObject({ fehler: 4, bestaetigt: 1, rueckstand: 6 });
       expect(gelesen).toBe(4);
       expect((await bindung(bekannt)).fibuGeprueftAm).not.toBeNull();
       expect(gesendet()).toEqual([]);
@@ -1533,6 +1566,66 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
       expect(await stundeSpaeter()).toMatchObject({ wiederhergestellt: 1, fehler: 3 });
       expect(gesendet()).toEqual(versionen(verloren));
     });
+
+    // Bis zum 23.12.2026 begann jeder Lauf mit den zuerst angenommenen Belegen. Waren genug
+    // davon dauerhaft unlesbar, kamen die späteren nie an die Reihe, und niemand sah es.
+    it.each([1000, 2])(
+      'Dauerhaft unlesbare verlorene Belege halten spätere nicht auf und sind sichtbar (Blöcke zu %i)',
+      async (jeAbgleich) => {
+        for (let i = 0; i < 4; i += 1) unlesbar.add((await uebergeben()).key);
+        const lesbar = await uebergeben();
+        expect(await nachreichen(0)).toMatchObject({ bestaetigt: 5, rueckstand: 0 });
+        fibu.belege.clear();
+        gesendet();
+        gelesen = 0;
+        // Drei Ausfälle in Folge beenden den Schritt.
+        expect(await stundeSpaeter({ jeAbgleich })).toMatchObject({ fehler: 3, rueckstand: 3 });
+        expect(gelesen).toBe(3);
+        expect(await stundeSpaeter({ jeAbgleich })).toMatchObject({
+          wiederhergestellt: 1,
+          fehler: 4,
+          rueckstand: 4,
+        });
+        expect(gesendet()).toEqual(versionen(lesbar));
+        // Die Dateien sind wieder da: Nichts fehlt mehr, nichts steht mehr in der Liste.
+        unlesbar.clear();
+        expect(await stundeSpaeter()).toMatchObject({ wiederhergestellt: 4, rueckstand: 0 });
+      },
+    );
+
+    it('Unlesbare verlorene Belege halten früher angenommene ohne Ergebnis nicht auf', async () => {
+      for (let i = 0; i < 3; i += 1) unlesbar.add((await uebergeben()).key);
+      fibu.belege.clear();
+      const frueher = await uebergeben();
+      await prismaOwner.fibuDocumentReference.updateMany({
+        where: { documentVersionId: frueher.versionId },
+        data: { uebergabeZweck: null, uebergabeHinweis: null },
+      });
+      gesendet();
+      expect(await stundeSpaeter()).toMatchObject({ fehler: 3, bestaetigt: 1 });
+      expect(gesendet()).toEqual(versionen(frueher));
+    });
+
+    it.each([
+      ['503', 3],
+      ['TRANSPORT', 1],
+    ] as const)(
+      'Belege, an denen fibu immer scheitert (%s), halten den Abgleich nicht auf',
+      async (stoerung, fehler) => {
+        const verloren = await uebergeben();
+        for (let i = 0; i < 3; i += 1) {
+          const d = await hochgeladen();
+          fibu.scheitertAn.set(d.versionId, stoerung);
+          await anwendungAbgewiesen(reicheBelegEin(deps(), auftragVon(d)), {
+            klasse: BelegWiederholbar,
+          });
+        }
+        fibu.belege.delete(verloren.versionId);
+        gesendet();
+        expect(await stundeSpaeter()).toMatchObject({ fehler, wiederhergestellt: 1 });
+        expect(gesendet()).toHaveLength(fehler + 1);
+      },
+    );
 
     it('Restore von fibu: genau die fehlenden Belege gehen erneut hinaus, auch wenn danach neue ankamen', async () => {
       const [a, b] = [await uebergeben(), await uebergeben()];
@@ -1669,6 +1762,27 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
       expect(gesendet()).toEqual(versionen(a));
     });
 
+    it('Mandanten, zu denen der Abgleich immer ausfällt, halten die übrigen nicht auf', async () => {
+      const mandanten = [k as { mandantId: string; kontaktId: string }];
+      for (let i = 0; i < 3; i += 1) {
+        mandanten.push(await mandantMitKontakt(k.tenantId, k.staffId));
+      }
+      mandanten.sort((a, b) => (a.mandantId < b.mandantId ? -1 : 1));
+      const [vorn, gestoerter, ...hinten] = mandanten;
+      await uebergeben(gestoerter);
+      const verloren = [];
+      for (const m of [vorn, ...hinten]) verloren.push(await uebergeben(m));
+      fibu.belege.clear();
+      gesendet();
+      fibu.scheitertAn.set(gestoerter!.mandantId, 'TRANSPORT');
+      // Was fibu vor dem Ausfall als fehlend genannt hat, geht schon hinaus.
+      expect(await nachreichen(0)).toMatchObject({ fehler: 1, wiederhergestellt: 1 });
+      expect(await nachreichen(0)).toMatchObject({ fehler: 1, wiederhergestellt: 2 });
+      expect(gesendet()).toEqual(versionen(...verloren));
+      fibu.scheitertAn.clear();
+      expect(await nachreichen(0)).toMatchObject({ fehler: 0, wiederhergestellt: 1 });
+    });
+
     it('nennt fibu eine nicht gefragte Version, zählt die Antwort nicht', async () => {
       const a = await uebergeben();
       gesendet();
@@ -1685,7 +1799,8 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
       });
       gesendet();
       fibu.verhalten = ['503'];
-      expect(await nachreichen(0)).toMatchObject({ fehler: 1 });
+      // fibu hat den Beleg; der gescheiterte Versuch macht ihn nicht zum Rückstand.
+      expect(await nachreichen(0)).toMatchObject({ fehler: 1, rueckstand: 0 });
       expect(await nachreichen(0)).toMatchObject({ fehler: 0, bestaetigt: 0 });
       expect(gesendet()).toHaveLength(1);
       expect(await stundeSpaeter()).toMatchObject({ bestaetigt: 1, wiederhergestellt: 0 });

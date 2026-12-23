@@ -6,7 +6,8 @@ import 'server-only';
 //
 // Die Übergabe und jede Wiederholung gehören dem Worker (jobs/fibu-belege.ts,
 // jobs/fibu-belege-nachreichen.ts). Hier liest die Kanzlei, welche Belege bei
-// fibu fehlen und warum: dieselbe Auswahl, die der Worker als Rückstand zählt
+// fibu fehlen (nie angekommen oder nach einer Wiederherstellung verloren) und
+// warum: dieselbe Auswahl, die der Worker als Rückstand zählt
 // (nichtUebergebeneBelege), eingeschränkt auf die zugreifbaren Mandanten.
 // Gründe sind feste Codes; die Texte stehen hier, nie Texte des Dienstes.
 //
@@ -68,7 +69,8 @@ const NICHT_LESBAR = 'Die Finanzbuchführung nimmt diesen Beleg nicht an. Bitte 
 
 export const UEBERGABE_TEXTE: Readonly<Record<FibuUebergabeGrund, string>> = {
   DIENST: AUSFALL,
-  SPEICHER: 'Der Dokumentenspeicher war nicht erreichbar. Die Konsole versucht es weiter.',
+  SPEICHER:
+    'Die Datei ließ sich nicht aus dem Dokumentenspeicher lesen. Die Konsole versucht es weiter. Bleibt es dabei, bitte Administrator informieren.',
   INTERN: 'Bei der Übergabe trat ein Fehler auf. Die Konsole versucht es weiter.',
 
   BANKKONTO_FEHLT:

@@ -223,7 +223,10 @@ type Stand = Prisma.FibuDocumentReferenceUncheckedUpdateInput;
       stand: { ...angenommen, ...gescheitert('NICHT_GEFUNDEN', 7) },
     });
     await bindung('Angenommen', { stand: angenommen });
-    await bindung('Prüfung ausgefallen', { stand: { ...angenommen, ...gescheitert('DIENST') } });
+    // fibu führt den Beleg (Abgleich): Ein Ausfall danach sagt nichts über ihn.
+    await bindung('Prüfung ausgefallen', {
+      stand: { ...angenommen, fibuGeprueftAm: new Date(), ...gescheitert('DIENST') },
+    });
     const erstabgelehnt = await bindung('Nie angenommen', {
       stand: { ...gescheitert('TAXONE_ABGELEHNT'), ...FREI() },
     });
@@ -347,6 +350,51 @@ type Stand = Prisma.FibuDocumentReferenceUncheckedUpdateInput;
       ['fibu.beleg.anfordern', staffId],
       ['fibu.beleg.erledigen', staffId],
     ]);
+  });
+
+  it('In fibu verlorener Beleg, dessen erneute Übergabe ausfällt: beide Seiten sehen ihn, erneut übergeben möglich', async () => {
+    const m = await mandant('Muster K GmbH');
+    const kontakt = await kontaktVon(m);
+    const verloren = {
+      fibuAngenommenAm: new Date(Date.now() - 2 * FIBU_BELEG_ANNAHMEFRIST_MS),
+      fibuGeprueftAm: null,
+    };
+    const datei = await bindung('bon.pdf', {
+      clientId: m,
+      kontakt,
+      stand: { ...verloren, ...gescheitert('SPEICHER', 4) },
+    });
+    // Noch nicht erneut übergeben: Das erledigt der nächste Lauf des Workers.
+    await bindung('wartet.pdf', { clientId: m, kontakt, stand: verloren });
+    // Eben angenommen, ein paralleler Versuch fiel aus: Der nächste Vergleich klärt das.
+    await bindung('eben.pdf', {
+      clientId: m,
+      kontakt,
+      stand: { fibuAngenommenAm: new Date(), ...gescheitert('DIENST') },
+    });
+    const { belege, gesamt } = await lies([m]);
+    expect(gesamt).toBe(1);
+    expect(belege).toMatchObject([
+      {
+        dokument: { id: datei },
+        grund: UEBERGABE_TEXTE.SPEICHER,
+        versuche: 4,
+        abgelehnt: false,
+        erneut: 'moeglich',
+      },
+    ]);
+    // Es kann an der einzelnen Datei liegen; dann hilft Warten nicht.
+    expect(UEBERGABE_TEXTE.SPEICHER).toContain('bitte Administrator informieren');
+    expect(
+      (await alsKontakt(kontakt, (tx) => belegmeldungenTx(tx, { tenantId, mandantId: m })))
+        .meldungen,
+    ).toMatchObject([{ titel: 'bon.pdf', text: BELEGMELDUNG_TEXTE.verzoegert }]);
+    const wer = { tenantId, actorId: staffId, actorType: 'STAFF' } as const;
+    const bezug = { tenantId, mandantId: m, bindungId: belege[0]!.id };
+    expect(await imTenant((tx) => uebergabeAnfordernTx(tx, wer, bezug))).toMatchObject({
+      dokumentId: datei,
+    });
+    expect((await lies([m])).belege.map((z) => z.erneut)).toEqual(['angefordert']);
   });
 
   it('Upload im Portal: bindet den Beleg als Mandantenkontakt, bevor ein Auftrag entsteht', async () => {

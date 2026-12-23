@@ -86,6 +86,7 @@ import { documentVersionMime } from '@taxtronik/db/document-version-mime';
 import {
   FIBU_BELEG_ABGELEHNT,
   FIBU_BELEG_ABLEHNUNGEN,
+  FIBU_BELEG_AUSFAELLE,
   FIBU_BELEG_BANKKONTO,
   istFibuAusgeschlossen,
   type FibuBelegAblehnung,
@@ -283,11 +284,16 @@ async function urheberGrund(tx: Db, job: FibuBelegJob): Promise<BelegGrund | nul
   return bekannt ? null : 'URHEBER_UNBEKANNT';
 }
 
+/** Grund, nach dem ein angenommener Beleg noch einmal hinausmuss (`offeneBindung`). */
+const stehtAusNach = (grund: string | null, bestaetigt: boolean): boolean =>
+  (FIBU_BELEG_ABLEHNUNGEN as readonly (string | null)[]).includes(grund) ||
+  (!bestaetigt && (FIBU_BELEG_AUSFAELLE as readonly (string | null)[]).includes(grund));
+
 /**
  * Offene Bindung dieser Version. Von fibu angenommen ist nichts mehr zu tun, außer
- * eine erneute Übergabe steht aus: eine Person verlangt sie, oder fibu hat den Beleg
- * bei der letzten abgelehnt, etwa weil nach einer Wiederherstellung das Bankkonto
- * fehlt (FP-A7-16).
+ * eine erneute Übergabe steht aus: eine Person verlangt sie, fibu hat den Beleg bei der
+ * letzten abgelehnt, etwa weil nach einer Wiederherstellung das Bankkonto fehlt
+ * (FP-A7-16), oder er fehlt in fibu und die letzte scheiterte an einem Ausfall.
  */
 async function offeneBindung(
   tx: Db,
@@ -304,6 +310,7 @@ async function offeneBindung(
     select: {
       id: true,
       fibuAngenommenAm: true,
+      fibuGeprueftAm: true,
       uebergabeAngefordertAm: true,
       uebergabeGrund: true,
     },
@@ -314,7 +321,7 @@ async function offeneBindung(
     angenommen: offen.fibuAngenommenAm !== null,
     stehtAus:
       offen.uebergabeAngefordertAm !== null ||
-      (FIBU_BELEG_ABLEHNUNGEN as readonly (string | null)[]).includes(offen.uebergabeGrund),
+      stehtAusNach(offen.uebergabeGrund, offen.fibuGeprueftAm !== null),
   };
 }
 

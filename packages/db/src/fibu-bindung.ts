@@ -82,7 +82,10 @@ export type FibuBelegHindernis = (typeof FIBU_BELEG_HINDERNISSE)[number];
 export type FibuBelegAusfall = (typeof FIBU_BELEG_AUSFAELLE)[number];
 export type FibuUebergabeGrund = FibuBelegAblehnung | FibuBelegHindernis | FibuBelegAusfall;
 
-/** So lange nach der Bindung darf die Annahme durch fibu ausstehen (kurzer Ausfall). */
+/**
+ * So lange nach der Bindung darf die Annahme durch fibu ausstehen (kurzer Ausfall), und
+ * so lange nach der Annahme zählt ein Ausfall nicht (paralleler, späterer Versuch).
+ */
 export const FIBU_BELEG_ANNAHMEFRIST_MS = 15 * 60_000;
 
 /**
@@ -99,22 +102,26 @@ export const FIBU_BELEG_ABGELEHNT = {
 } satisfies Prisma.FibuDocumentReferenceWhereInput;
 
 /**
- * Bindungen von Belegen, die fibu nicht übernommen hat: fibu hat sie abgelehnt
- * (FIBU_BELEG_ABGELEHNT), die letzte Übergabe scheiterte an einer Ablehnung oder
- * einem Hindernis, oder die Annahme steht länger als FIBU_BELEG_ANNAHMEFRIST_MS
- * aus. Ein Ausfall bei der Prüfung eines schon angenommenen Belegs zählt nicht:
- * Er sagt nichts über den Beleg. Tenant und Mandanten ergänzt der Aufrufer.
+ * Bindungen von Belegen, die fibu nicht übernommen oder verloren hat: fibu hat sie
+ * abgelehnt (FIBU_BELEG_ABGELEHNT), die letzte Übergabe scheiterte an einer Ablehnung
+ * oder einem Hindernis, die Annahme steht länger als FIBU_BELEG_ANNAHMEFRIST_MS aus,
+ * oder ein angenommener Beleg fehlt in fibu und seine erneute Übergabe scheiterte an
+ * einem Ausfall (FP-A9-10). Führt fibu den Beleg (`fibuGeprueftAm`), zählt ein Ausfall
+ * nicht: Er sagt nichts über den Beleg. Tenant und Mandanten ergänzt der Aufrufer.
  */
 export function nichtUebergebeneBelege(jetzt: Date) {
+  const frist = new Date(jetzt.getTime() - FIBU_BELEG_ANNAHMEFRIST_MS);
   return {
     fibuSubject: 'BELEG',
     OR: [
       FIBU_BELEG_ABGELEHNT,
       { releasedAt: null, uebergabeGrund: { notIn: [...FIBU_BELEG_AUSFAELLE] } },
+      { releasedAt: null, fibuAngenommenAm: null, createdAt: { lt: frist } },
       {
         releasedAt: null,
-        fibuAngenommenAm: null,
-        createdAt: { lt: new Date(jetzt.getTime() - FIBU_BELEG_ANNAHMEFRIST_MS) },
+        fibuAngenommenAm: { lt: frist },
+        fibuGeprueftAm: null,
+        uebergabeGrund: { in: [...FIBU_BELEG_AUSFAELLE] },
       },
     ],
   } satisfies Prisma.FibuDocumentReferenceWhereInput;
