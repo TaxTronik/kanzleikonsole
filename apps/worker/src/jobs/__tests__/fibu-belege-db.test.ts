@@ -47,6 +47,7 @@ vi.mock('../../logger', () => ({
 
 import { fibuBelegAuftrag, type FibuBelegJob } from '@taxtronik/config/job-queues';
 import { withSystemContext } from '@taxtronik/db';
+import { nichtUebergebeneBelege } from '@taxtronik/db/fibu-bindung';
 import { anwendungAbgewiesen, dbAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 import { EvidenceService, LocalTimestampAdapter } from '@taxtronik/evidence';
 import {
@@ -1173,6 +1174,78 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
       gesendet();
       expect(await nachreichen(0)).toMatchObject({ nachgereicht: 1, rueckstand: 0 });
       expect(gesendet()).toEqual(versionen(d));
+    });
+
+    describe('zwei Versuche zugleich, fibu entscheidet verschieden', () => {
+      const versuch = (d: Dokument) => reicheBelegEin(deps(), auftragVon(d));
+      /** Der erste Versuch liegt bei fibu; `dazwischen` läuft vor dessen Antwort. */
+      const waehrendEinesVersuchs = (d: Dokument, dazwischen: () => Promise<unknown>) => {
+        fibu.waehrend = [dazwischen];
+        return versuch(d);
+      };
+
+      it('erst abgelehnt, dann angenommen: Die Annahme steht an einer neuen Bindung, das Dokument ist gesperrt', async () => {
+        const d = await hochgeladen();
+        fibu.verhalten = ['BANKKONTO_FEHLT', 'KONTOAUSZUG'];
+        const erster = await waehrendEinesVersuchs(d, () =>
+          endgueltig(versuch(d), 'BANKKONTO_FEHLT'),
+        );
+        expect(erster).toMatchObject({ ergebnis: 'UEBERGEBEN', neu: true });
+        const ref = await bindung(d);
+        expect(ref).toMatchObject({
+          releasedAt: null,
+          uebergabeGrund: null,
+          uebergabeVersuche: 0,
+          uebergabeZweck: 'KONTOAUSZUG',
+          uebergabeHinweis: HINWEIS,
+        });
+        expect(ref.fibuAngenommenAm).not.toBeNull();
+        const abgeloest = (await bindungenVon(d)).filter((b) => b.id !== ref.id);
+        expect(abgeloest).toMatchObject([{ releaseReason: 'NICHT_ANGENOMMEN' }]);
+        expect(abgeloest[0]!.erledigtAm).not.toBeNull();
+        await dbAbgewiesen(
+          prismaOwner.document.update({
+            where: { id: d.dokumentId },
+            data: { deletedAt: new Date(), deletedByStaff: k.staffId },
+          }),
+          { sqlState: '23001', meldung: /in fibu verknüpft, Löschen gesperrt/ },
+        );
+        gesendet();
+        expect(await nachreichen(0)).toMatchObject({ nachgereicht: 0, rueckstand: 0 });
+        expect(gesendet()).toEqual([]);
+      });
+
+      it('angenommen, das Dokument ist seit der Ablehnung gelöscht: Fehler im Log, keine stille Lücke', async () => {
+        const d = await hochgeladen();
+        fibu.verhalten = ['BANKKONTO_FEHLT'];
+        const erster = waehrendEinesVersuchs(d, async () => {
+          await endgueltig(versuch(d), 'BANKKONTO_FEHLT');
+          await prismaOwner.document.update({
+            where: { id: d.dokumentId },
+            data: { deletedAt: new Date(), deletedByStaff: k.staffId },
+          });
+        });
+        await endgueltig(erster, 'BINDUNG_ABGELEHNT');
+        expect(log.error).toHaveBeenCalledWith(
+          expect.objectContaining({ tenantId: k.tenantId, zweck: 'TAXONE_EINGANG' }),
+          'fibu-belege: von fibu angenommen, aber das Dokument lässt sich nicht mehr binden; Klärung nötig',
+        );
+      });
+
+      it('erst angenommen, dann eine verspätete Ablehnung: Sie zählt nicht mehr', async () => {
+        const d = await hochgeladen();
+        fibu.verhalten = ['OK', 'BANKKONTO_FEHLT'];
+        const erster = await waehrendEinesVersuchs(d, () => versuch(d));
+        expect(erster).toEqual({ ergebnis: 'BEREITS_ANGENOMMEN' });
+        expect(await bindungenVon(d)).toMatchObject([
+          { releasedAt: null, uebergabeGrund: null, uebergabeVersuche: 0 },
+        ]);
+        expect(log.error).not.toHaveBeenCalled();
+        const rueckstand = await prismaOwner.fibuDocumentReference.count({
+          where: { tenantId: k.tenantId, ...nichtUebergebeneBelege(new Date()) },
+        });
+        expect(rueckstand).toBe(0);
+      });
     });
 
     it('FP-A7-17: Abweisung und Hinweis von fibu stehen an der Bindung, auch nach der Bestätigung', async () => {

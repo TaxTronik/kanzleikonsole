@@ -34,6 +34,9 @@
 //      Ablehnung derselben Version löst die neue Bindung ab.
 //   6. `POST /v1/system/belege` als Systemakteur (Bytes und Query):
 //        2xx → Bindung „von fibu angenommen“, Ergebnis nur als Zähler im Log.
+//        Hat ein paralleler Versuch die Bindung nach einer Ablehnung schon
+//        freigegeben, entsteht dafür eine neue (halteAnnahmeFest); eine Ablehnung
+//        nach der Annahme zählt nicht mehr (gibFrei).
 //        Zweck laut fibu, Abweisung und Hinweis (Kontoauszug nicht oder nicht
 //        ganz übernommen) stehen für Kanzlei und Mandantin an der Bindung
 //        (FP-A7-17, FIBU_BELEG_AUSZUGSHINWEIS).
@@ -379,60 +382,76 @@ const abgelehnteBindungen = (job: BelegKennung) =>
     fibuBelegZweck: job.zweck,
   }) satisfies Prisma.FibuDocumentReferenceWhereInput;
 
+/** Anlegen, Annahme und Freigabe der Bindungen eines Belegs laufen nacheinander (bis zum Commit). */
+const sperre = (tx: Db, job: BelegKennung) =>
+  tx.$executeRaw`
+    SELECT pg_advisory_xact_lock(hashtextextended(${`fibu-beleg:${job.tenantId}:${job.versionId}:${job.zweck}`}, 0))`;
+
 /**
  * Schritt 5: Bindung anlegen oder die offene übernehmen (eine je Version und
  * Zweck). Eine frühere Ablehnung löst die neue Bindung ab und gibt ihr den Stand
  * der Versuche mit, damit die Zählung und ihre Grenze weiterlaufen, dazu eine
  * angeforderte Übergabe.
  */
-async function binde(deps: FibuBelegDeps, job: FibuBelegJob, akteurId: string): Promise<string> {
+async function bindeTx(
+  tx: Db,
+  deps: FibuBelegDeps,
+  job: FibuBelegJob,
+  akteurId: string,
+): Promise<string> {
+  await sperre(tx, job);
+  const offen = await offeneBindung(tx, job);
+  if (offen) return offen.id;
+  const stand = await tx.fibuDocumentReference.findFirst({
+    where: abgelehnteBindungen(job),
+    orderBy: { releasedAt: 'desc' },
+    select: {
+      uebergabeGrund: true,
+      uebergabeVersuche: true,
+      uebergabeVersuchtAm: true,
+      uebergabeAngefordertAm: true,
+    },
+  });
+  await tx.fibuDocumentReference.updateMany({
+    where: abgelehnteBindungen(job),
+    data: { erledigtAm: new Date(), erledigtVon: akteurId },
+  });
+  const referenz = await tx.fibuDocumentReference.create({
+    data: {
+      tenantId: job.tenantId,
+      clientId: job.mandantId,
+      documentId: job.dokumentId,
+      documentVersionId: job.versionId,
+      sha256: new Uint8Array(Buffer.from(job.sha256, 'hex')),
+      fibuSubject: 'BELEG',
+      fibuBelegZweck: job.zweck,
+      vonArt: job.vonArt,
+      vonId: job.vonId,
+      createdBy: akteurId,
+      ...stand,
+    },
+    select: { id: true },
+  });
+  await deps.audit(tx, {
+    tenantId: job.tenantId,
+    actorType: 'SYSTEM',
+    actorId: akteurId,
+    action: FIBU_BELEG_AKTIONEN.einreichen,
+    resourceType: 'document',
+    resourceId: job.dokumentId,
+    after: { versionId: job.versionId, zweck: job.zweck, sha256: job.sha256, von: job.vonArt },
+  });
+  return referenz.id;
+}
+
+/** Transaktion, die bindet; weist die Datenbank die Bindung ab, ist das endgültig. */
+async function mitBindung<T>(
+  deps: FibuBelegDeps,
+  job: FibuBelegJob,
+  fn: (tx: Db) => Promise<T>,
+): Promise<T> {
   try {
-    return await deps.runAtomic(job.tenantId, async (tx) => {
-      await tx.$executeRaw`
-        SELECT pg_advisory_xact_lock(hashtextextended(${`fibu-beleg:${job.tenantId}:${job.versionId}:${job.zweck}`}, 0))`;
-      const offen = await offeneBindung(tx, job);
-      if (offen) return offen.id;
-      const stand = await tx.fibuDocumentReference.findFirst({
-        where: abgelehnteBindungen(job),
-        orderBy: { releasedAt: 'desc' },
-        select: {
-          uebergabeGrund: true,
-          uebergabeVersuche: true,
-          uebergabeVersuchtAm: true,
-          uebergabeAngefordertAm: true,
-        },
-      });
-      await tx.fibuDocumentReference.updateMany({
-        where: abgelehnteBindungen(job),
-        data: { erledigtAm: new Date(), erledigtVon: akteurId },
-      });
-      const referenz = await tx.fibuDocumentReference.create({
-        data: {
-          tenantId: job.tenantId,
-          clientId: job.mandantId,
-          documentId: job.dokumentId,
-          documentVersionId: job.versionId,
-          sha256: new Uint8Array(Buffer.from(job.sha256, 'hex')),
-          fibuSubject: 'BELEG',
-          fibuBelegZweck: job.zweck,
-          vonArt: job.vonArt,
-          vonId: job.vonId,
-          createdBy: akteurId,
-          ...stand,
-        },
-        select: { id: true },
-      });
-      await deps.audit(tx, {
-        tenantId: job.tenantId,
-        actorType: 'SYSTEM',
-        actorId: akteurId,
-        action: FIBU_BELEG_AKTIONEN.einreichen,
-        resourceType: 'document',
-        resourceId: job.dokumentId,
-        after: { versionId: job.versionId, zweck: job.zweck, sha256: job.sha256, von: job.vonArt },
-      });
-      return referenz.id;
-    });
+    return await deps.runAtomic(job.tenantId, fn);
   } catch (fehler) {
     // Guard der Bindung (check_violation): inzwischen nicht mehr bindbar, etwa
     // eine neuere Version oder ein Wechsel des Rahmens seit der Prüfung.
@@ -441,6 +460,9 @@ async function binde(deps: FibuBelegDeps, job: FibuBelegJob, akteurId: string): 
     throw fehler;
   }
 }
+
+const binde = (deps: FibuBelegDeps, job: FibuBelegJob, akteurId: string): Promise<string> =>
+  mitBindung(deps, job, (tx) => bindeTx(tx, deps, job, akteurId));
 
 /**
  * Ein Beleg, dessen Übergabe vor der Bindung scheitert, bekommt sie trotzdem:
@@ -474,16 +496,21 @@ function abgelehntGrund(fehler: unknown): FibuBelegAblehnung | null {
 /**
  * Bindung freigeben (fibu hat nicht angenommen), mit Prüfeintrag. Mit
  * `uebernommenMit` (Version des schon übernommenen Kontoauszugs) ist sie zugleich
- * erledigt.
+ * erledigt. `ueberholt`: fibu hat den Beleg inzwischen in einem parallelen Versuch
+ * angenommen; die Bindung bleibt.
  */
 async function gibFrei(
   deps: FibuBelegDeps,
-  { job, akteurId, referenzId }: Uebergabe,
-  grund: BelegGrund,
+  { job, akteurId, referenzId, anforderung }: Uebergabe,
+  grund: FibuBelegAblehnung,
   uebernommenMit: string | null,
-): Promise<void> {
+): Promise<'frei' | 'ueberholt'> {
   const erledigt = uebernommenMit !== null;
-  await deps.runAtomic(job.tenantId, async (tx) => {
+  return deps.runAtomic(job.tenantId, async (tx) => {
+    await sperre(tx, job);
+    if ((await offeneBindung(tx, job))?.angenommen) return 'ueberholt';
+    // Den Grund einer nicht erledigten Ablehnung hält reicheBelegEin fest.
+    if (erledigt) await vermerkeTx(tx, job, grund, anforderung);
     const geaendert = await tx.$executeRaw`
       UPDATE fibu_document_reference
          SET released_at = clock_timestamp(), released_by = ${akteurId}::uuid,
@@ -491,7 +518,7 @@ async function gibFrei(
              erledigt_am = CASE WHEN ${erledigt} THEN clock_timestamp() END,
              erledigt_von = CASE WHEN ${erledigt} THEN ${akteurId}::uuid END
        WHERE id = ${referenzId}::uuid AND released_at IS NULL AND fibu_angenommen_am IS NULL`;
-    if (geaendert !== 1) return;
+    if (geaendert !== 1) return 'frei';
     await deps.audit(tx, {
       tenantId: job.tenantId,
       actorType: 'SYSTEM',
@@ -508,6 +535,7 @@ async function gibFrei(
         ...(erledigt ? { uebernommenMit } : {}),
       },
     });
+    return 'frei';
   });
 }
 
@@ -575,6 +603,28 @@ async function angefordertAm(deps: FibuBelegDeps, job: FibuBelegJob): Promise<Da
   return bindung?.uebergabeAngefordertAm ?? null;
 }
 
+const vermerkeTx = (
+  tx: Db,
+  job: BelegKennung,
+  grund: FibuUebergabeGrund,
+  anforderung: Date | null,
+) =>
+  tx.$executeRaw`
+    UPDATE fibu_document_reference
+       SET uebergabe_versuche =
+             CASE WHEN uebergabe_grund = ${grund} THEN uebergabe_versuche + 1 ELSE 1 END,
+           uebergabe_grund = ${grund},
+           uebergabe_versucht_am = clock_timestamp(),
+           uebergabe_angefordert_am =
+             CASE WHEN date_trunc('milliseconds', uebergabe_angefordert_am)
+                       IS DISTINCT FROM ${anforderung}::timestamptz
+                  THEN uebergabe_angefordert_am END
+     WHERE tenant_id = ${job.tenantId}::uuid
+       AND document_version_id = ${job.versionId}::uuid
+       AND fibu_subject = 'BELEG' AND fibu_beleg_zweck = ${job.zweck}
+       AND (released_at IS NULL
+            OR (release_reason = 'NICHT_ANGENOMMEN' AND erledigt_am IS NULL))`;
+
 /**
  * Hält an der offenen oder abgelehnten Bindung fest, warum die Übergabe
  * scheiterte: Grund, Zeitpunkt und Versuche in Folge mit diesem Grund. Erledigt
@@ -589,24 +639,7 @@ export async function vermerkeUebergabe(
   anforderung: Date | null,
 ): Promise<void> {
   try {
-    await deps.runAtomic(
-      job.tenantId,
-      (tx) => tx.$executeRaw`
-        UPDATE fibu_document_reference
-           SET uebergabe_versuche =
-                 CASE WHEN uebergabe_grund = ${grund} THEN uebergabe_versuche + 1 ELSE 1 END,
-               uebergabe_grund = ${grund},
-               uebergabe_versucht_am = clock_timestamp(),
-               uebergabe_angefordert_am =
-                 CASE WHEN date_trunc('milliseconds', uebergabe_angefordert_am)
-                           IS DISTINCT FROM ${anforderung}::timestamptz
-                      THEN uebergabe_angefordert_am END
-         WHERE tenant_id = ${job.tenantId}::uuid
-           AND document_version_id = ${job.versionId}::uuid
-           AND fibu_subject = 'BELEG' AND fibu_beleg_zweck = ${job.zweck}
-           AND (released_at IS NULL
-                OR (release_reason = 'NICHT_ANGENOMMEN' AND erledigt_am IS NULL))`,
-    );
+    await deps.runAtomic(job.tenantId, (tx) => vermerkeTx(tx, job, grund, anforderung));
   } catch (fehler) {
     deps.log.warn(
       { tenantId: job.tenantId, zweck: job.zweck, grund, ...fehlerFelder(fehler) },
@@ -666,7 +699,10 @@ async function uebernommenerAuszug(
 const amBankkonto = (grund: FibuBelegAblehnung): boolean =>
   (FIBU_BELEG_BANKKONTO as readonly string[]).includes(grund);
 
-/** fibu hat einen nie angenommenen Beleg abgelehnt: Bindung freigeben. */
+/**
+ * fibu hat einen nie angenommenen Beleg abgelehnt: Bindung freigeben. Hat ein
+ * paralleler Versuch ihn inzwischen übergeben, zählt die Ablehnung nicht mehr.
+ */
 async function weiseAb(
   deps: FibuBelegDeps,
   dienst: FibuBelegdienst,
@@ -677,8 +713,10 @@ async function weiseAb(
   const { job } = u;
   const felder = { tenantId: job.tenantId, zweck: job.zweck, ablehnung: grund };
   const uebernommenMit = amBankkonto(grund) ? await uebernommenerAuszug(deps, dienst, u) : null;
+  if ((await gibFrei(deps, u, grund, uebernommenMit)) === 'ueberholt') {
+    return { ergebnis: 'BEREITS_ANGENOMMEN' };
+  }
   if (uebernommenMit === null) {
-    await gibFrei(deps, u, grund, null);
     // Eigener Schlüssel `ablehnung`: `grund` belegen die Fehlerfelder des Clients (403).
     deps.log.error(
       { ...felder, ...fehlerFelder(fehler) },
@@ -686,10 +724,50 @@ async function weiseAb(
     );
     throw new BelegEndgueltig(grund);
   }
-  await vermerkeUebergabe(deps, job, grund, u.anforderung);
-  await gibFrei(deps, u, grund, uebernommenMit);
   deps.log.info(felder, 'fibu-belege: Kontoauszug schon übernommen; Bindung erledigt');
   return { ergebnis: 'SCHON_UEBERNOMMEN' };
+}
+
+/**
+ * Hält die Annahme an der offenen Bindung fest. Hat ein paralleler Versuch sie
+ * nach einer Ablehnung schon freigegeben, entsteht eine neue: fibu hat den Beleg,
+ * also bleibt das Dokument gesperrt.
+ */
+async function halteAnnahmeFest(
+  deps: FibuBelegDeps,
+  { job, akteurId }: Uebergabe,
+  antwort: BelegAntwort,
+  bestaetigt: boolean,
+): Promise<void> {
+  const { abgewiesen, hinweis } = ergebnisVon(antwort);
+  try {
+    // „Erledigt“ gilt für das Ergebnis, das die Kanzlei gesehen hat; ein anderes öffnet neu.
+    await mitBindung(deps, job, async (tx) => {
+      const referenzId = await bindeTx(tx, deps, job, akteurId);
+      const geaendert = await tx.$executeRaw`
+        UPDATE fibu_document_reference
+           SET fibu_angenommen_am = coalesce(fibu_angenommen_am, clock_timestamp()),
+               fibu_geprueft_am = CASE WHEN ${bestaetigt} THEN clock_timestamp() END,
+               uebergabe_grund = NULL, uebergabe_versuche = 0,
+               uebergabe_versucht_am = clock_timestamp(), uebergabe_angefordert_am = NULL,
+               uebergabe_zweck = ${antwort.zweck},
+               uebergabe_abgewiesen = ${abgewiesen}::text, uebergabe_hinweis = ${hinweis}::text,
+               erledigt_am = CASE WHEN uebergabe_abgewiesen IS NOT DISTINCT FROM ${abgewiesen}::text
+                 AND uebergabe_hinweis IS NOT DISTINCT FROM ${hinweis}::text THEN erledigt_am END,
+               erledigt_von = CASE WHEN uebergabe_abgewiesen IS NOT DISTINCT FROM ${abgewiesen}::text
+                 AND uebergabe_hinweis IS NOT DISTINCT FROM ${hinweis}::text THEN erledigt_von END
+         WHERE id = ${referenzId}::uuid AND released_at IS NULL`;
+      if (geaendert !== 1) throw new Error('fibu-belege: Annahme nicht festgehalten');
+    });
+  } catch (fehler) {
+    if (fehler instanceof BelegEndgueltig) {
+      deps.log.error(
+        { tenantId: job.tenantId, zweck: job.zweck },
+        'fibu-belege: von fibu angenommen, aber das Dokument lässt sich nicht mehr binden; Klärung nötig',
+      );
+    }
+    throw fehler;
+  }
 }
 
 /** Schritt 6: senden und den Ausgang an der Bindung festhalten. */
@@ -734,25 +812,7 @@ async function sende(
   const ergebnis = zaehler(antwort);
   // Bestätigt ist der Beleg erst, wenn fibu ihn nach der Annahme noch hat.
   const bestaetigt = u.erneut && !ergebnis.neu;
-  const { abgewiesen, hinweis } = ergebnisVon(antwort);
-  // „Erledigt“ gilt für das Ergebnis, das die Kanzlei gesehen hat; ein anderes öffnet neu.
-  await deps.runAtomic(
-    job.tenantId,
-    (tx) =>
-      tx.$executeRaw`
-      UPDATE fibu_document_reference
-         SET fibu_angenommen_am = coalesce(fibu_angenommen_am, clock_timestamp()),
-             fibu_geprueft_am = CASE WHEN ${bestaetigt} THEN clock_timestamp() END,
-             uebergabe_grund = NULL, uebergabe_versuche = 0,
-             uebergabe_versucht_am = clock_timestamp(), uebergabe_angefordert_am = NULL,
-             uebergabe_zweck = ${antwort.zweck},
-             uebergabe_abgewiesen = ${abgewiesen}::text, uebergabe_hinweis = ${hinweis}::text,
-             erledigt_am = CASE WHEN uebergabe_abgewiesen IS NOT DISTINCT FROM ${abgewiesen}::text
-               AND uebergabe_hinweis IS NOT DISTINCT FROM ${hinweis}::text THEN erledigt_am END,
-             erledigt_von = CASE WHEN uebergabe_abgewiesen IS NOT DISTINCT FROM ${abgewiesen}::text
-               AND uebergabe_hinweis IS NOT DISTINCT FROM ${hinweis}::text THEN erledigt_von END
-       WHERE id = ${u.referenzId}::uuid AND released_at IS NULL`,
-  );
+  await halteAnnahmeFest(deps, u, antwort, bestaetigt);
   deps.log.info({ ...felder, ...ergebnis }, 'fibu-belege: Beleg übergeben');
   return { ergebnis: 'UEBERGEBEN', zweck: job.zweck, ...ergebnis };
 }

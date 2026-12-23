@@ -92,6 +92,10 @@ implementation:
     „Erneut übergeben“ stellt den Auftrag sofort in die Warteschlange, statt auf
     den nächsten Lauf zu warten. Läuft gerade eine Übergabe dieses Belegs und
     scheitert sie, bleibt die Anforderung bestehen, und der nächste Lauf sendet.
+    Stand 23. Dezember 2026 (Nachtrag zu FP-A9-10, ungeprüfter Entwurf) – Laufen
+    zwei Übergaben desselben Belegs zugleich und nimmt fibu nur eine an, zählt
+    die Annahme: Das Dokument bleibt gebunden und gesperrt, auch wenn die andere
+    die Bindung schon freigegeben hatte.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidung 4 (Dateien)
@@ -379,6 +383,13 @@ offenen und abgelehnten, die niemand erledigt hat. Er nutzt denselben Ablauf wie
   erkennt dieselbe Version, legt nichts doppelt an und wiederholt sein Ergebnis.
 - **Sperre des Dokuments.** Sie gilt unverändert, solange die Bindung offen ist. Eine Ablehnung bei
   der erneuten Übergabe gibt sie nicht frei, weil fibu den Beleg schon angenommen hatte.
+- **Zwei Übergaben zugleich (23. Dezember 2026).** Der Auftrag der Queue und dieser Job können denselben
+  Beleg gleichzeitig senden, und fibu kann dazwischen anders entscheiden, etwa weil das Bankkonto
+  eben eingerichtet wurde. Maßgeblich ist die Annahme. Kommt sie nach einer Ablehnung, die die
+  Bindung schon freigegeben hat, legt der Worker eine neue an und hält die Annahme dort fest. Kommt
+  eine Ablehnung erst nach der Annahme, bleibt die Bindung, und in der Liste erscheint nichts. Ist das
+  Dokument inzwischen gelöscht oder ersetzt und lässt es sich nicht mehr binden, steht das als Fehler
+  im Protokoll des Workers.
 - **Gleiche Job-ID.** Die Queue nimmt denselben Beleg nicht zweimal an, solange der gescheiterte
   Auftrag besteht. Der Job übergibt deshalb selbst und entfernt den Auftrag danach. Aufträge, die
   ohne Bindung an einem Ausfall scheiterten, reiht er bis 14 Tage nach dem Hochladen neu ein.
@@ -556,7 +567,8 @@ nachgebildeten Dienst das Nachreichen nach langem Ausfall, Ablehnungen (sichtbar
 wiederholt, auf Anforderung gesendet, nach Behebung der Ursache angenommen), Hindernisse vor der
 Bindung, die Wiederherstellung einer älteren Sicherung mit danach eingereichten Belegen, mit
 Lücken mitten im Bestand, mit unterbrochenem Lauf und mit ruhendem Mandanten, eine abweichende
-Prüfsumme und den Ausfall beim Abgleich; `fibu-belege-nachreichen.test.ts` die Verdrahtung
+Prüfsumme, den Ausfall beim Abgleich und zwei gleichzeitige Übergaben, über die fibu verschieden
+entscheidet; `fibu-belege-nachreichen.test.ts` die Verdrahtung
 und das Wiedereinreihen; `fibu-document-reference.test.ts` Urheber, Stand der Übergabe und Vermerke
 an der Bindung; `uebergabe-db.test.ts` gegen PostgreSQL, welche Belege die Kanzlei sieht, die beiden
 Auswege und die Bindung beim Upload als Mandantenkontakt; `actions.test.ts` Zugriff und Recht, den
