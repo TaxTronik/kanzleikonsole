@@ -2914,6 +2914,49 @@ test_full_backup_alone_proves_earlier_books() {
   pass "FP-L1-N02: a full backup with a fibu dump proves earlier books on a host without any other backup"
 }
 
+# FP-L1-N02: Das Inhaltsverzeichnis eines echten fibu-Dumps ist groesser als
+# 64 KiB; bash legt einen Here-String dieser Laenge in TMPDIR ab. War das voll,
+# galt der gute Dump als leer: deploy begann leere Buecher, und der Restore
+# nannte denselben Dump "keine fibu-Datenbank". Schreibfehler wie oben (EFBIG).
+test_full_tmpdir_never_hides_a_good_dump() {
+  local dir="$TMP_DIR/tmp-voll" out="$TMP_DIR/tmp-voll.out" dump gross rc
+  dump="$dir/ablage/fibu-zeitplan/fibu-db-20260101-014500-abc.dump"
+  export SECRETS_DIR="$dir/geheim" BACKUP_HOST_DIR="$dir/ablage" BACKUP_STAMP="$dir/stempel" CALLS="$dir/calls" RESTORE_STATE="$dir/merker"
+  mkdir -p "${dump%/*}"
+  managed_env "$dir/.env"
+  printf 'PGDMPgut' >"$dump"
+  ( cd "${dump%/*}" && sha256sum -- "${dump##*/}" >"${dump##*/}.sha256" )
+  printf 'zeit=1767231900\ndatei=%s\n' "${dump##*/}" >"$BACKUP_STAMP"
+  # $TABELLEN Zeilen des Verzeichnisses nennen Tabellen, 2000 weitere nicht.
+  # shellcheck disable=SC2016 # Expansion erst in fibu_run
+  gross="$(backup_docker_stub)"'
+    eval "inhalt_basis() $(declare -f fibu_dump_inhalt | tail -n +2)"
+    fibu_dump_inhalt() {
+      if [[ "$TABELLEN" == ja ]]; then inhalt_basis; else inhalt_basis | sed "/ TABLE /d"; fi
+      local i; for i in {1..2000}; do printf "%s; 2606 16480 CONSTRAINT public fibu_wegwerf_%s_pkey fibu_owner\n" "$i" "$i"; done
+    }
+    tmp_voll() { trap "" XFSZ; ulimit -f 0; }'
+  lauf() { rc=0; { fibu_run "$dir/.env" "$gross; $1" "$dump" 2>&1 || exit; } | cat >"$out" || rc=$?; }
+  export TABELLEN=ja
+  lauf 'load_env; tmp_voll; fibu_assert_erster_start'
+  (( rc != 0 )) || { cat "$out" >&2; test_fail "a full TMPDIR hides the good dump: empty books begin"; }
+  assert_contains "$out" "es gab schon Daten ($dump): kein erster Start"
+  # Der Restore kommt ueber die Pruefung hinaus; die Sicherung davor scheitert dann.
+  lauf 'fibu_db_starten() { tmp_voll; }; cmd_fibu_restore --file "$1" --confirm-overwrite RESTORE_FIBU_DATABASE'
+  (( rc != 0 )) || test_fail "Testaufbau: der Restore bemerkt die volle Platte nicht"
+  assert_not_contains "$out" "enthaelt keine fibu-Datenbank"
+  assert_contains "$out" "Der bisherige fibu-Stand liess sich nicht sichern"
+  # Gegenprobe: Ohne Tabellen bleibt der Dump leer bzw. fremd, ob TMPDIR voll ist oder nicht.
+  export TABELLEN=nein
+  lauf 'load_env; tmp_voll; fibu_assert_erster_start'
+  (( rc == 0 )) || { cat "$out" >&2; test_fail "a dump without tables blocks the first start"; }
+  assert_contains "$out" "Sicherungen ohne Tabellen gelten nicht als fruehere fibu-Daten: $dump"
+  lauf 'cmd_fibu_restore --file "$1" --confirm-overwrite RESTORE_FIBU_DATABASE'
+  (( rc != 0 )) || test_fail "the restore accepts a dump without tables"
+  assert_contains "$out" "enthaelt keine fibu-Datenbank (Tabelle _prisma_migrations fehlt)"
+  pass "FP-L1-N02: a full TMPDIR never makes a good fibu dump count as empty or foreign"
+}
+
 # FP-L1-N02: Auf dem Quellhost ist ein Stempel, der einen Dump ohne jede Tabelle
 # nennt, kein Beleg fuer fruehere Buecher; der Dump liegt daneben. Das
 # Full-Backup enthaelt diesen Dump nicht, also darf es auch den Stempel nicht
@@ -3488,6 +3531,7 @@ run_test test_backup_schedule_coexists_with_the_tcms_block
 run_test test_full_backup_payload_includes_the_secrets_dir
 run_test test_full_backup_carries_the_backup_stamp_to_a_new_host
 run_test test_full_backup_alone_proves_earlier_books
+run_test test_full_tmpdir_never_hides_a_good_dump
 run_test test_full_backup_omits_the_stamp_of_a_proven_empty_dump
 run_test test_worker_restart_checks_the_run_state_instead_of_a_healthcheck
 run_test test_managed_without_api_image_fails_closed_everywhere

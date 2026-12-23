@@ -451,7 +451,8 @@ Technische Absicherung im Betrieb, keine neue fachliche Aussage. Befunde:
   in den Ablagen der CLI und ohne Full-Backup mit fibu-Dump als erster Start und wird nie als
   Sicherung abgelegt. Letzteres hält der Host seit dem 23. Dezember 2026 in einem eigenen Beleg fest:
   Hatte er nur Full-Backups, begannen nach einem Volumeverlust leere Bücher. Lesbare Dumps ohne
-  jede Tabelle und ein Stempel, der einen solchen nennt, sind kein Beleg für frühere Bücher. Migriert
+  jede Tabelle und ein Stempel, der einen solchen nennt, sind kein Beleg für frühere Bücher. Ein
+  volles temporäres Verzeichnis macht aus einem guten Dump keinen leeren (23. Dezember 2026). Migriert
   wird nur, nachdem die CLI das geklärt hat: Compose startet `fibu-migrate` bei keinem Neustart mit,
   auch nicht nach `restart fibu-db`, und außerhalb des Migrationsschritts findet er keine
   Datenbankverbindung vor, auch nicht nach einem gescheiterten oder abgebrochenen Start. Sonst begännen nach einem Datenverlust leere Bücher, und deren Sicherungen
@@ -496,7 +497,7 @@ Technische Absicherung im Betrieb, keine neue fachliche Aussage. Befunde:
 - **Nachweise.** `fibu-restore-postgres.test.sh` (echtes PostgreSQL 18, harter Abbruch und Signale
   an jeder Stelle, Absturz des Servers, verweigerte Verbindung, volle Ablage, leere Altsicherung; im
   CI-Job `restore`), `ops-fibu.test.sh` (neuer Host mit signiertem Release-Vertrag, Stempel im
-  Full-Backup, Full-Backup als einziger Beleg, Full-Backup bei offenem Merker, Entzug der Verbindung, Verbindung für `fibu-migrate`
+  Full-Backup, Full-Backup als einziger Beleg, volles temporäres Verzeichnis, Full-Backup bei offenem Merker, Entzug der Verbindung, Verbindung für `fibu-migrate`
   nur im Migrationsschritt, Rotation, Sicherung ohne Object Store, Schreibfehler, Ablauf der beiden
   Disaster-Recovery-Anleitungen), `fibu-compose.test.mjs` (`fibu-migrate` nie als Folge eines anderen
   Aufrufs, CI-Schritt, Disaster-Recovery-Anleitung).

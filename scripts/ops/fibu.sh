@@ -2166,11 +2166,13 @@ upload_fibu_backup() {
 }
 
 # rc 0: Der Dump ist lesbar und enthaelt keine einzige Tabelle. Frueher
-# sicherte der Zeitplan auch die leere Datenbank vor dem ersten Start.
+# sicherte der Zeitplan auch die leere Datenbank vor dem ersten Start. Kein
+# grep mit Here-String: Ab 64 KiB (so gross ist das Verzeichnis) legt bash ihn in
+# TMPDIR ab; war das voll, galt ein guter Dump als leer.
 fibu_dump_ist_leer() {
   local inhalt
   inhalt="$(docker exec -i "$FIBU_DB_CONTAINER" pg_restore --list <"$1" 2>/dev/null)" || return 1
-  [[ "$inhalt" == *"; Archive created at "* ]] && ! grep -Eq '^[0-9]+; [0-9]+ [0-9]+ TABLE ' <<<"$inhalt"
+  [[ "$inhalt" == *"; Archive created at "* && "$inhalt" != *" TABLE "* ]]
 }
 
 # Beleg fuer einen Host mit nur Full-Backups: Er hat weder Stempel noch lesbaren
@@ -2788,11 +2790,12 @@ cmd_fibu_restore() {
   trap 'FIBU_RESTORE_SIGNAL=SIGTERM; exit 143' TERM
   fibu_restore_dienste_stoppen
   fibu_db_starten
-  # Inhalt vor dem Merker pruefen: Ein leerer oder fremder Dump sperrt nichts.
+  # Inhalt vor dem Merker pruefen: Ein leerer oder fremder Dump sperrt nichts
+  # (ohne Here-String, siehe fibu_dump_ist_leer).
   inhalt="$(docker exec -i "$FIBU_DB_CONTAINER" pg_restore --list <"$file")" || \
     die "Kein lesbares pg_dump-Archiv: $file."
   for tabelle in _prisma_migrations fibu_journal_entry; do
-    grep -Eq "^[0-9]+; [0-9]+ [0-9]+ TABLE public $tabelle " <<<"$inhalt" || \
+    [[ "$inhalt" == *" TABLE public $tabelle "* ]] || \
       die "Der Dump enthaelt keine fibu-Datenbank (Tabelle $tabelle fehlt): $file."
   done
   FIBU_RESTORE_BESTAND="$(fibu_db_bestand)" || die "Datenbankserver fibu-db nicht abfragbar."
