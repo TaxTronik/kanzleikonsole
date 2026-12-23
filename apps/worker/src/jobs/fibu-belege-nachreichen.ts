@@ -43,9 +43,9 @@
 //
 // Belege ruhender und anonymisierter Mandanten bleiben liegen; nach der Zulassung
 // nimmt sie der nächste Lauf mit. Ein Ausfall von fibu beendet den Lauf des Tenants
-// (fibu/ausfall.ts). Antwortet der Object Store dreimal in Folge nicht, übergibt der
-// Lauf nichts mehr, vergleicht aber noch (Schritt 2 braucht keine Dateien). Eine
-// fehlende Datei ist ein Hindernis dieses Belegs und hält nichts auf.
+// (fibu/ausfall.ts). Antwortet der Object Store dreimal in Folge nicht, endet nur der
+// laufende Schritt; der Vergleich mit fibu braucht keine Dateien. Eine fehlende Datei
+// ist ein Hindernis dieses Belegs und hält nichts auf.
 // Kein Lease: Jede Übergabe ist je Version und Zweck idempotent (Kopf von
 // ./fibu-belege.ts).
 //
@@ -154,7 +154,7 @@ interface TenantLauf {
   speicherInFolge: number;
 }
 
-/** Ohne Speicher übergibt der Lauf nichts mehr; der Abgleich mit fibu braucht keinen. */
+/** Ohne Speicher übergibt der Schritt nichts mehr; der Vergleich mit fibu braucht keinen. */
 const speicherFort = (l: TenantLauf): boolean => l.speicherInFolge >= FIBU_AUSFAELLE_IN_FOLGE;
 
 const ZUGELASSEN = { allowActive: true, anonymizedAt: null } satisfies Prisma.ClientWhereInput;
@@ -482,6 +482,8 @@ async function uebergibErneut(
 async function gleicheAngenommeneAb(l: TenantLauf): Promise<void> {
   const bestand = await vergleicheBestand(l);
   if (!bestand) return;
+  // Unlesbare Dateien aus Schritt 1 sagen nichts über diese Belege.
+  l.speicherInFolge = 0;
   const rest = await uebergibErneut(l, bestand.fehlend, l.limit);
   if (rest < l.limit) {
     l.deps.log.warn(

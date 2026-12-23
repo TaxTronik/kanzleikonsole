@@ -366,8 +366,9 @@ offenen und abgelehnten, die niemand erledigt hat. Er nutzt denselben Ablauf wie
   hinaus, bis die Übergabe gelingt. Ein Hindernis in der Konsole (etwa eine fehlende Datei) prüft
   der Job täglich, ohne fibu zu fragen; ruhte der Mandant, geht der Beleg nach der Zulassung
   hinaus. Als fehlend gilt eine Datei auch, wenn der Speicher sie nicht kennt (404); vorher zählte
-  das als Ausfall. Antwortet der Speicher dreimal in Folge nicht, übergibt der Lauf nichts mehr,
-  vergleicht aber die angenommenen Belege noch mit fibu (23. Dezember 2026). Eine Ablehnung durch fibu wiederholt er täglich und höchstens siebenmal in Folge mit
+  das als Ausfall. Antwortet der Speicher dreimal in Folge nicht, reicht der Lauf keine weiteren Belege
+  nach. Die angenommenen vergleicht er trotzdem mit fibu und übergibt fehlende erneut, bis der
+  Speicher auch dabei dreimal in Folge ausfällt (23. Dezember 2026). Eine Ablehnung durch fibu wiederholt er täglich und höchstens siebenmal in Folge mit
   demselben Grund, damit ein Beleg ankommt, dessen Buchhaltung erst danach eingerichtet wird.
 - **Abgelehnt.** Eine fachliche Ablehnung gibt die Bindung frei: Das Dokument lässt sich löschen
   oder ersetzen. Der Grund bleibt an der freigegebenen Bindung, und der Beleg bleibt in der Liste,

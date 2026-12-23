@@ -317,6 +317,8 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
   /** Bytes je Objektschlüssel (Attrappe des Object Store). */
   const objekte = new Map<string, Buffer>();
   let speicherFehler: Error | null = null;
+  /** Objekte (Schlüssel), die allein nicht lesbar sind. */
+  const unlesbar = new Set<string>();
   /** Lesezugriffe auf den Object Store. */
   let gelesen = 0;
 
@@ -329,6 +331,7 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
       leseBytes: async (ref, erwartet) => {
         gelesen += 1;
         if (speicherFehler) throw speicherFehler;
+        if (unlesbar.has(ref.key)) throw new Error('S3 500');
         const bytes = objekte.get(ref.key);
         if (!bytes) throw s3Fehler('NoSuchKey');
         if (BigInt(bytes.byteLength) !== erwartet.sizeBytes) {
@@ -466,6 +469,7 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
     fibu.anfragen = [];
     istAktiv = true;
     speicherFehler = null;
+    unlesbar.clear();
     gelesen = 0;
     log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
   });
@@ -1487,7 +1491,7 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
       expect(gesendet()).toEqual([]);
     });
 
-    it('Speicher fort: Der Lauf übergibt nach drei Fehlern nichts mehr, vergleicht aber mit fibu', async () => {
+    it('Speicher fort: Nach drei Fehlern übergibt der Lauf nichts mehr nach, vergleicht aber mit fibu', async () => {
       const [bekannt, verloren] = [await uebergeben(), await uebergeben()];
       fibu.belege.delete(verloren.versionId);
       const offen = [];
@@ -1501,8 +1505,9 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
       }
       gesendet();
       gelesen = 0;
-      expect(await stundeSpaeter()).toMatchObject({ fehler: 3, bestaetigt: 1, rueckstand: 5 });
-      expect(gelesen).toBe(3);
+      // Der in fibu verlorene Beleg bekommt noch einen eigenen Versuch.
+      expect(await stundeSpaeter()).toMatchObject({ fehler: 4, bestaetigt: 1, rueckstand: 5 });
+      expect(gelesen).toBe(4);
       expect((await bindung(bekannt)).fibuGeprueftAm).not.toBeNull();
       expect(gesendet()).toEqual([]);
       // Der Speicher ist zurück: Nichts fehlt mehr.
@@ -1514,6 +1519,19 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
         rueckstand: 0,
       });
       expect(new Set(gesendet())).toEqual(new Set(versionen(verloren, ...offen)));
+    });
+
+    it('Einzelne unlesbare Dateien halten verlorene Belege nicht auf', async () => {
+      const verloren = await uebergeben();
+      for (let i = 0; i < 4; i += 1) {
+        const d = await hochgeladen();
+        unlesbar.add(d.key);
+        await reicheBelegEin(deps(), auftragVon(d)).catch(() => undefined);
+      }
+      fibu.belege.clear();
+      gesendet();
+      expect(await stundeSpaeter()).toMatchObject({ wiederhergestellt: 1, fehler: 3 });
+      expect(gesendet()).toEqual(versionen(verloren));
     });
 
     it('Restore von fibu: genau die fehlenden Belege gehen erneut hinaus, auch wenn danach neue ankamen', async () => {
