@@ -89,6 +89,13 @@ export interface Titelsuche {
   readonly seite: number;
 }
 
+export interface Titeltreffer {
+  readonly treffer: ReadonlyArray<KonsoleDokument & { readonly angenommenAm: Date | null }>;
+  readonly page: number;
+  readonly pageSize: number;
+  readonly total: number;
+}
+
 /**
  * Belege, die fibu angenommen hat, nach ihrem Titel in der Konsole. fibu kennt
  * keine Titel und kann nicht danach suchen. Nicht dabei sind Kontoauszüge,
@@ -98,7 +105,7 @@ export async function belegeNachTitelTx(
   tx: TxClient,
   bezug: { readonly tenantId: string; readonly mandantId: string },
   filter: Titelsuche,
-): Promise<{ readonly treffer: readonly KonsoleDokument[]; readonly seiten: number }> {
+): Promise<Titeltreffer> {
   const von = filter.von === undefined ? null : berlinDayStartUtc(filter.von);
   const bis = filter.bis === undefined ? null : berlinDayEndUtc(filter.bis);
   const where = {
@@ -113,17 +120,23 @@ export async function belegeNachTitelTx(
       title: { contains: escapeLikePattern(filter.suche), mode: 'insensitive' as const },
     },
   };
-  const anzahl = await tx.fibuDocumentReference.count({ where });
+  const total = await tx.fibuDocumentReference.count({ where });
   const zeilen = await tx.fibuDocumentReference.findMany({
     where,
-    select: { document: { select: { id: true, title: true } } },
+    select: { fibuAngenommenAm: true, document: { select: { id: true, title: true } } },
     orderBy: [{ fibuAngenommenAm: 'desc' }, { id: 'asc' }],
     skip: (filter.seite - 1) * TITELSUCHE_JE_SEITE,
     take: TITELSUCHE_JE_SEITE,
   });
   return {
-    treffer: zeilen.map(({ document }) => ({ id: document.id, titel: document.title })),
-    seiten: Math.max(1, Math.ceil(anzahl / TITELSUCHE_JE_SEITE)),
+    treffer: zeilen.map(({ document, fibuAngenommenAm }) => ({
+      id: document.id,
+      titel: document.title,
+      angenommenAm: fibuAngenommenAm,
+    })),
+    page: filter.seite,
+    pageSize: TITELSUCHE_JE_SEITE,
+    total,
   };
 }
 

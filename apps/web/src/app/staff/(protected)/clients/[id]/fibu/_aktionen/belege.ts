@@ -36,7 +36,7 @@ export async function belegeSuchenAction(mandantId: string, input: unknown) {
         bezug,
         nachTitel:
           suche === undefined
-            ? { treffer: [], seiten: 1 }
+            ? null
             : await belegeNachTitelTx(tx, bezug, { suche, von, bis, seite }),
       };
     },
@@ -62,7 +62,7 @@ export async function belegeSuchenAction(mandantId: string, input: unknown) {
           aufteilungen: allocations,
         });
       }
-      for (const { id, titel } of nachTitel.treffer) {
+      for (const { id, titel } of nachTitel?.treffer ?? []) {
         const schluessel = id.toLowerCase();
         if (belege.has(schluessel)) continue;
         belege.set(schluessel, { dokumentId: id, titel, referenz: null, aufteilungen: 0 });
@@ -70,7 +70,10 @@ export async function belegeSuchenAction(mandantId: string, input: unknown) {
       return {
         belege: [...belege.values()],
         seite,
-        seiten: Math.max(nachTitel.seiten, listPageCount(daten.total ?? 0, daten.pageSize ?? 0)),
+        seiten: Math.max(
+          listPageCount(nachTitel?.total ?? 0, nachTitel?.pageSize ?? 0),
+          listPageCount(daten.total ?? 0, daten.pageSize ?? 0),
+        ),
       };
     },
   });

@@ -50,6 +50,7 @@ import {
   fibuTenantLesen,
   type FibuMandantSeite,
 } from '@/server/fibu/seite';
+import { listenSeite, seitenAbfrage, vorhandeneSeiteLesen } from '@/server/fibu/blaettern';
 import type { FibuSeitenZustand } from '@/server/fibu/zustand';
 import { AuditorGrantForm, type AuditorScopeOptions } from '../_components/auditor-access';
 import {
@@ -58,8 +59,10 @@ import {
   FibuMandantZustand,
   FibuNoPermission,
   FibuNotSetUp,
+  fibuHref,
   fibuRechte,
 } from '../_components/fibu-frame';
+import { Kuerzungshinweis, ListenSeiten } from '../_components/listen-seiten';
 import { AuditRequestForm } from '../_components/request-forms';
 import { AuditorGrantList, type Freigabe } from './freigaben';
 import { pruefungZeitraumVorgabe } from './vorgaben';
@@ -150,7 +153,13 @@ async function prueferzugangLesen(
   return { ok: true, daten: { grants, konten, optionen: auswahlOptionen(auswahl.daten, stamm) } };
 }
 
-export default async function FibuAuditPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function FibuAuditPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const { id } = await params;
   const seite = await fibuMandantSeite(id);
   if (!seite.ok) {
@@ -175,10 +184,13 @@ export default async function FibuAuditPage({ params }: { params: Promise<{ id: 
       zustand={fehler}
     />
   );
+  const wunsch = listenSeite((await searchParams)['seite']);
   // `pruefungenLesen` antwortet ohne Buchhaltung mit 404 (→ null).
   const [uebersicht, pruefungen] = await Promise.all([
     fibuLesen(seite, ENDPUNKTE.uebersichtLesen),
-    fibuLesenOptional(seite, ENDPUNKTE.pruefungenLesen),
+    vorhandeneSeiteLesen(wunsch, (nr) =>
+      fibuLesenOptional(seite, ENDPUNKTE.pruefungenLesen, { query: seitenAbfrage(nr) }),
+    ),
   ]);
   if (!uebersicht.ok) return zustandSeite(uebersicht.zustand);
   if (!pruefungen.ok) return zustandSeite(pruefungen.zustand);
@@ -196,11 +208,13 @@ export default async function FibuAuditPage({ params }: { params: Promise<{ id: 
       {rechte.book ? (
         <AuditRequestForm clientId={id} defaultFrom={zeitraum.von} defaultTo={zeitraum.bis} />
       ) : null}
+      <Kuerzungshinweis umfang={pruefungen.daten} einheit="Prüfungen" />
       {cases.length === 0 ? (
         <p className="card p-6 text-sm text-muted">Noch keine Prüfung gelaufen.</p>
       ) : (
         cases.map((auditCase) => <AuditCase key={auditCase.id} auditCase={auditCase} />)
       )}
+      <ListenSeiten umfang={pruefungen.daten} basis={fibuHref(id, 'pruefung')} />
       {zugang?.ok ? (
         <section className="space-y-3" aria-labelledby="fibu-auditor-access">
           <h2 id="fibu-auditor-access" className="text-lg font-semibold text-primary">

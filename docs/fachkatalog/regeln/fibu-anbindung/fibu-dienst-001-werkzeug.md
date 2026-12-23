@@ -174,6 +174,9 @@ code_refs:
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/_components/free-transactions.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/buchungen/befuellung.ts'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/buchungen/[batchId]/_workbench/free-in-period.tsx'
+  - apps/web/src/server/fibu/blaettern.ts
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/_components/listen-seiten.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/belege/titelsuche.tsx'
 test_refs:
   - apps/web/src/server/fibu/__tests__/zustand.test.ts
   - apps/web/src/server/fibu/__tests__/seite.test.ts
@@ -222,6 +225,7 @@ test_refs:
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/manuelle-buchung.test.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/werkbank-stapel.test.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/freie-umsaetze.test.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/listen-blaettern.test.tsx'
 feature_refs:
   - docs/adr/0016-fibu-als-eigener-dienst.md
 related_rules:
@@ -481,6 +485,13 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   Rückmeldung mit dem nächsten Schritt. `includeUnassigned` wird nur auf ausdrücklichen Wunsch gesendet.
   Vielleicht doppelt eingelesene Transaktionen (`possibleDuplicates`) stehen gesondert: Die Mandantin
   muss im Portal antworten, vorher bucht sie niemand.
+- **Seitenweise Listen (FP-A9-09 und Nachtrag A4, 23. Dezember 2026).** Stapelliste, Belege, Kontoblatt,
+  Prüfungen und Exporte blättern über die Adresse (`seite`). Zeigt eine Liste nicht alles, steht der
+  Umfang darüber und das Blättern darunter; Filter und Auswahl bleiben dabei erhalten. Eine Seite hinter
+  dem Ende zeigt die letzte (`vorhandeneSeiteLesen`), sonst sähe ein gefüllter Bestand leer aus. Das
+  Kontoblatt nennt ab der zweiten Seite den Übertrag; Summen und Endsaldo gelten für das ganze
+  Wirtschaftsjahr. Belege lassen sich nach Eingangstag eingrenzen; nach dem Titel sucht die Konsole
+  selbst (`belegeNachTitelTx`).
 - **Zeitlimit je Endpunkt (FP-A4-02, 22. Dezember 2026).** Nennt das Register des Vertrags für einen
   Endpunkt ein eigenes Zeitlimit (Stapelvorgänge: 60 Sekunden), wartet die Konsole so lange, sonst
   zehn Sekunden. Druckt fibu dabei eine PDF (Rechnung ausstellen oder stornieren, Monatslauf,

@@ -20,6 +20,7 @@
 
 import {
   ENDPUNKTE,
+  type ExporteAntwortSchema,
   type JahresabschlussAntwortSchema,
   type UebersichtAntwortSchema,
 } from '@taxtronik/fibu-contract';
@@ -42,6 +43,7 @@ import {
   fibuMandantSeite,
   fibuTenantLesen,
 } from '@/server/fibu/seite';
+import { listenSeite, seitenAbfrage, vorhandeneSeiteLesen } from '@/server/fibu/blaettern';
 import type { FibuSeitenZustand } from '@/server/fibu/zustand';
 import { CreateFiscalYearForm, LockFiscalYearButton } from '../_components/fiscal-year-forms';
 import {
@@ -50,9 +52,11 @@ import {
   FibuMandantZustand,
   FibuNoPermission,
   FibuNotSetUp,
+  fibuHref,
   fibuRechte,
   type FibuRechte,
 } from '../_components/fibu-frame';
+import { Kuerzungshinweis, ListenSeiten } from '../_components/listen-seiten';
 import { EuerRequestForm, ExportRequestForm, type UnitOption } from '../_components/request-forms';
 import { SnapshotTable } from '../_components/snapshot-table';
 import {
@@ -67,7 +71,8 @@ import { euerJahrVorgabe, exportZeitraumVorgabe, neuesWirtschaftsjahrVorgabe } f
 
 type Uebersicht = z.output<typeof UebersichtAntwortSchema>;
 type Jahresabschluss = z.output<typeof JahresabschlussAntwortSchema>;
-type ExportZeile = Jahresabschluss['exports'][number];
+type Exporte = z.output<typeof ExporteAntwortSchema>;
+type ExportZeile = Exporte['exports'][number];
 
 const TITEL = 'Jahresabschluss und Exporte';
 
@@ -245,6 +250,7 @@ function YearEnd({
   clientId,
   stamm,
   abschluss,
+  exporte,
   abweisungen,
   ablage,
   rechte,
@@ -252,6 +258,7 @@ function YearEnd({
   clientId: string;
   stamm: Uebersicht;
   abschluss: Jahresabschluss;
+  exporte: Exporte;
   abweisungen: readonly Abweisung[];
   ablage: Map<string, KonsoleDokument>;
   rechte: FibuRechte;
@@ -303,7 +310,11 @@ function YearEnd({
         ) : (
           <p className="text-xs text-muted">Exporte fordert an, wer festschreiben darf.</p>
         )}
-        <ExportsTable exports={abschluss.exports} unitName={unitName} ablage={ablage} />
+        <Kuerzungshinweis umfang={exporte} einheit="Exporten" />
+        <div className="overflow-x-auto">
+          <ExportsTable exports={exporte.exports} unitName={unitName} ablage={ablage} />
+        </div>
+        <ListenSeiten umfang={exporte} basis={fibuHref(clientId, 'jahresabschluss')} />
         <p className="text-xs text-muted">
           Transparente Arbeitsformate, keine zertifizierten Formate. Fertige Archive liegen nach der
           Abholung in der Ablage des Mandanten; maßgeblich ist der SHA-256 des Archivs.
@@ -315,7 +326,13 @@ function YearEnd({
   );
 }
 
-export default async function FibuYearEndPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function FibuYearEndPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const { id } = await params;
   const seite = await fibuMandantSeite(id);
   if (!seite.ok) {
@@ -337,10 +354,15 @@ export default async function FibuYearEndPage({ params }: { params: Promise<{ id
       </FibuFrame>
     );
   }
-  // `jahresabschlussLesen` antwortet ohne Buchhaltung mit 404 (→ null).
-  const [uebersicht, abschluss, abweisungen] = await Promise.all([
+  const wunsch = listenSeite((await searchParams)['seite']);
+  // Beide Abrufe antworten ohne Buchhaltung mit 404 (→ null). `jahresabschlussLesen`
+  // nennt nur die neuesten Exporte; alle blättert `exporteLesen`.
+  const [uebersicht, abschluss, exporte, abweisungen] = await Promise.all([
     fibuLesen(seite, ENDPUNKTE.uebersichtLesen),
     fibuLesenOptional(seite, ENDPUNKTE.jahresabschlussLesen),
+    vorhandeneSeiteLesen(wunsch, (nr) =>
+      fibuLesenOptional(seite, ENDPUNKTE.exporteLesen, { query: seitenAbfrage(nr) }),
+    ),
     fibuLesen(seite, ENDPUNKTE.abholungAbweisungenLesen),
   ]);
   const zustandSeite = (fehler: FibuSeitenZustand) => (
@@ -354,20 +376,21 @@ export default async function FibuYearEndPage({ params }: { params: Promise<{ id
   );
   if (!uebersicht.ok) return zustandSeite(uebersicht.zustand);
   if (!abschluss.ok) return zustandSeite(abschluss.zustand);
+  if (!exporte.ok) return zustandSeite(exporte.zustand);
   if (!abweisungen.ok) return zustandSeite(abweisungen.zustand);
-  if (uebersicht.daten.ledger === null || abschluss.daten === null) {
+  if (uebersicht.daten.ledger === null || abschluss.daten === null || exporte.daten === null) {
     return (
       <FibuFrame clientId={id} clientName={mandant.name} section="jahresabschluss" title={TITEL}>
         <FibuNotSetUp clientId={id} />
       </FibuFrame>
     );
   }
-  const daten = abschluss.daten;
+  const { exports } = exporte.daten;
   const ablage = await fibuTenantLesen(seite, (tx) =>
     dokumenteZuReferenzenTx(
       tx,
       { tenantId: seite.session.user.tenantId, mandantId: seite.mandantId },
-      daten.exports.flatMap((job) => (job.dokument ? [job.dokument] : [])),
+      exports.flatMap((job) => (job.dokument ? [job.dokument] : [])),
     ),
   );
 
@@ -376,7 +399,8 @@ export default async function FibuYearEndPage({ params }: { params: Promise<{ id
       <YearEnd
         clientId={id}
         stamm={uebersicht.daten}
-        abschluss={daten}
+        abschluss={abschluss.daten}
+        exporte={exporte.daten}
         abweisungen={abweisungen.daten.eintraege}
         ablage={ablage}
         rechte={rechte}

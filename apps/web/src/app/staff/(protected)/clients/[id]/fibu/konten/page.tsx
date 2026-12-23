@@ -6,8 +6,9 @@
 // Quellstand (feat/fibu-modul @ 76ca3380, konten/page.tsx). Konten des eigenen
 // Kontenrahmens mit festgeschriebenen Summen (`kontenLesen`); das Kontoblatt
 // zeigt die festgeschriebenen Zeilen eines Wirtschaftsjahres mit laufendem
-// Saldo (`kontoblattLesen`). Auswahl über die Adresse (GET): `fy`
-// (Wirtschaftsjahr), `account` (Kontonummer), `q` (Suche), `used=1`.
+// Saldo (`kontoblattLesen`), 1000 je Seite; Summen und Endsaldo gelten für das ganze
+// Wirtschaftsjahr. Auswahl über die Adresse (GET): `fy` (Wirtschaftsjahr), `account`
+// (Kontonummer), `q` (Suche), `used=1`, `seite` (Seite des Kontoblatts).
 //
 // Abweichung vom Quellstand: `kontenLesen` kennt keinen Jahresparameter und
 // liefert die Konten des Wirtschaftsjahres, das den Berliner Tag enthält. Das
@@ -30,6 +31,7 @@ import {
 } from '@taxtronik/fibu-contract/anzeige';
 import type { z } from 'zod';
 import { FilterForm } from '@/components/filter-form';
+import { listenSeite, vorhandeneSeiteLesen } from '@/server/fibu/blaettern';
 import { fibuLesen, fibuLesenOptional, fibuMandantSeite } from '@/server/fibu/seite';
 import type { FibuSeitenZustand } from '@/server/fibu/zustand';
 import {
@@ -40,6 +42,7 @@ import {
   fibuHref,
   fibuRechte,
 } from '../_components/fibu-frame';
+import { Kuerzungshinweis, ListenSeiten } from '../_components/listen-seiten';
 import { kontenFiltern, NULL_SUMME } from './filter';
 
 type Search = Record<string, string | string[] | undefined>;
@@ -50,7 +53,18 @@ const MAX_ZEILEN = 400;
 
 const einzeln = (wert: string | string[] | undefined) => (typeof wert === 'string' ? wert : '');
 
-function LedgerTable({ ledger, clientId }: { ledger: Kontoblatt; clientId: string }) {
+function LedgerTable({
+  ledger,
+  clientId,
+  abfrage,
+}: {
+  ledger: Kontoblatt;
+  clientId: string;
+  /** Auswahl der Adresse, die beim Blättern bestehen bleibt. */
+  abfrage: Readonly<Record<string, string | undefined>>;
+}) {
+  // Der Übertrag ist der Saldo vor der ersten Zeile dieser Seite.
+  const uebertrag = (ledger.page ?? 1) > 1 ? ledger.openingBalance : undefined;
   return (
     <section className="card overflow-x-auto" aria-labelledby="fibu-ledger-title">
       <h2 id="fibu-ledger-title" className="px-4 pt-4 text-base font-semibold text-primary">
@@ -58,6 +72,9 @@ function LedgerTable({ ledger, clientId }: { ledger: Kontoblatt; clientId: strin
         {ledger.fiscalYear.year} ({kalendertag(ledger.fiscalYear.startsOn)}–
         {kalendertag(ledger.fiscalYear.endsOn)})
       </h2>
+      <div className="px-4 pt-2 empty:hidden">
+        <Kuerzungshinweis umfang={ledger} einheit="Buchungszeilen" />
+      </div>
       {ledger.lines.length === 0 ? (
         <p className="px-4 py-6 text-sm text-muted">Keine festgeschriebenen Buchungen.</p>
       ) : (
@@ -74,6 +91,14 @@ function LedgerTable({ ledger, clientId }: { ledger: Kontoblatt; clientId: strin
             </tr>
           </thead>
           <tbody className="divide-y divide-border-subtle">
+            {uebertrag !== undefined ? (
+              <tr className="text-secondary">
+                <td className="px-3 py-1" colSpan={6}>
+                  Übertrag von der vorigen Seite
+                </td>
+                <td className="px-3 py-1 text-right tabular-nums">{betrag(uebertrag)}</td>
+              </tr>
+            ) : null}
             {ledger.lines.map((line, index) => (
               <tr key={`${line.entryId}:${index}`}>
                 <td className="px-3 py-1 tabular-nums">{line.journalNumber ?? '–'}</td>
@@ -103,7 +128,7 @@ function LedgerTable({ ledger, clientId }: { ledger: Kontoblatt; clientId: strin
           <tfoot>
             <tr className="border-t border-default font-semibold">
               <td className="px-3 py-2" colSpan={4}>
-                Summe
+                Summe des Wirtschaftsjahres
               </td>
               <td className="px-3 py-2 text-right tabular-nums">{betrag(ledger.totalDebit)}</td>
               <td className="px-3 py-2 text-right tabular-nums">{betrag(ledger.totalCredit)}</td>
@@ -112,6 +137,7 @@ function LedgerTable({ ledger, clientId }: { ledger: Kontoblatt; clientId: strin
           </tfoot>
         </table>
       )}
+      <ListenSeiten umfang={ledger} basis={fibuHref(clientId, 'konten')} abfrage={abfrage} />
     </section>
   );
 }
@@ -173,10 +199,13 @@ export default async function FibuAccountsPage({
   let ledger: Kontoblatt | null = null;
   let kontoUnbekannt = false;
   if (konto.success && fiscalYear) {
-    const blatt = await fibuLesenOptional(seite, ENDPUNKTE.kontoblattLesen, {
-      params: { kontoCode: konto.data },
-      query: { wirtschaftsjahrId: fiscalYear.id },
-    });
+    // Auch die erste Seite mit `seite`: ohne käme das ganze Blatt in einer Antwort.
+    const blatt = await vorhandeneSeiteLesen(listenSeite(search['seite']), (nr) =>
+      fibuLesenOptional(seite, ENDPUNKTE.kontoblattLesen, {
+        params: { kontoCode: konto.data },
+        query: { wirtschaftsjahrId: fiscalYear.id, seite: String(nr) },
+      }),
+    );
     if (!blatt.ok) return zustandSeite(blatt.zustand);
     ledger = blatt.daten;
     kontoUnbekannt = blatt.daten === null;
@@ -225,7 +254,18 @@ export default async function FibuAccountsPage({
           Zu dieser Kontonummer gibt es im gewählten Wirtschaftsjahr kein Kontoblatt.
         </p>
       ) : null}
-      {ledger ? <LedgerTable ledger={ledger} clientId={id} /> : null}
+      {ledger ? (
+        <LedgerTable
+          ledger={ledger}
+          clientId={id}
+          abfrage={{
+            account: ledger.accountCode,
+            fy: jahrId,
+            q: suche,
+            used: nurBebucht ? '1' : undefined,
+          }}
+        />
+      ) : null}
       <div className="card overflow-x-auto">
         <table className="w-full min-w-[40rem] text-sm">
           <thead>

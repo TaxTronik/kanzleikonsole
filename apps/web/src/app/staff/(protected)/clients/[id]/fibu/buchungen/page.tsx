@@ -7,7 +7,7 @@
 // Stapel mit Status, Zeitraum, Fortschritt und den Personen des
 // Vier-Augen-Ablaufs, dazu die Anlage eines Periodenstapels. Daten aus fibu:
 // `uebersichtLesen` (Betriebe, Wirtschaftsjahre; `ledger: null` = nicht
-// eingerichtet) und `stapelListeLesen` (Filter `status`). Personen zeigt die
+// eingerichtet) und `stapelListeLesen` (Filter `status`, Seite `seite`). Personen zeigt die
 // Seite mit dem Namen, den fibu beim Vorgang übernommen hat (PersonVerweis).
 // „Heute“ ist der Berliner Kalendertag des Servers (`berlinerKalendertag`).
 // =============================================================================
@@ -22,6 +22,7 @@ import {
   zustand,
 } from '@taxtronik/fibu-contract/anzeige';
 import { TonBadge } from '@/components/fibu/zustand';
+import { listenSeite, seitenAbfrage, vorhandeneSeiteLesen } from '@/server/fibu/blaettern';
 import { fibuLesen, fibuMandantSeite } from '@/server/fibu/seite';
 import {
   FibuDraftNotice,
@@ -33,6 +34,7 @@ import {
   fibuRechte,
 } from '../_components/fibu-frame';
 import { FreeTransactionsNotice } from '../_components/free-transactions';
+import { Kuerzungshinweis, ListenSeiten } from '../_components/listen-seiten';
 import { NewBatchForm, type NewBatchUnit } from './new-batch-form';
 
 const STATUSES = ['DRAFT', 'REVIEW', 'POSTED'] as const;
@@ -112,7 +114,11 @@ export default async function FibuBatchesPage({
   // sparen in allen übrigen Fällen eine Wartezeit (FP-A9-14).
   const [uebersicht, liste] = await Promise.all([
     fibuLesen(seite, ENDPUNKTE.uebersichtLesen),
-    fibuLesen(seite, ENDPUNKTE.stapelListeLesen, { query: status ? { status } : {} }),
+    vorhandeneSeiteLesen(listenSeite(anfrage['seite']), (nr) =>
+      fibuLesen(seite, ENDPUNKTE.stapelListeLesen, {
+        query: { ...(status ? { status } : {}), ...seitenAbfrage(nr) },
+      }),
+    ),
   ]);
   if (!uebersicht.ok) {
     return (
@@ -194,6 +200,7 @@ export default async function FibuBatchesPage({
         />
       ) : null}
       <StatusFilter clientId={id} status={status} />
+      <Kuerzungshinweis umfang={liste.daten} einheit="Buchungsstapeln" />
       <div className="card overflow-x-auto">
         {batches.length === 0 ? (
           <p className="px-6 py-10 text-center text-sm text-muted">
@@ -250,6 +257,7 @@ export default async function FibuBatchesPage({
             </tbody>
           </table>
         )}
+        <ListenSeiten umfang={liste.daten} basis={fibuHref(id, 'buchungen')} abfrage={{ status }} />
       </div>
       <FibuDraftNotice />
     </FibuFrame>
