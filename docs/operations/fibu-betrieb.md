@@ -74,11 +74,11 @@ nicht Compose selbst: Compose interpoliert keinen geheimen Wert.
   App. Jede Verbindung geht von der Konsole zu `fibu-api` (ADR 0016 Nr. 4).
   App und Worker erreichen die fibu-Datenbank nie.
 - Reihenfolge: `fibu-db` gesund → `fibu-migrate` erfolgreich beendet →
-  `fibu-api` → `fibu-worker`. Auch `./taxtronik compose restart fibu-db`
-  wiederholt danach `fibu-migrate` (ändert nichts, was schon steht);
-  `fibu-api` und `fibu-worker` verbinden sich selbst neu. Bei offenem
-  Restore-Merker startet nur `fibu-db` neu
-  (`docker-compose.fibu-restore.yml`, Abschnitt 7).
+  `fibu-api` → `fibu-worker`. Sie gilt für `deploy`, `update`,
+  `fibu setup managed` und `fibu restore`; nur dort läuft `fibu-migrate`, nachdem
+  die CLI den ersten Start geklärt bzw. den Stand gesichert hat (Abschnitt 7).
+  `./taxtronik compose restart fibu-db` und `up` von Hand migrieren nie;
+  `fibu-api` und `fibu-worker` verbinden sich danach selbst neu.
 - Härtung wie bei den übrigen Diensten: `read_only`, `no-new-privileges`,
   `cap_drop: ALL` ohne `cap_add`, `tmpfs` für `/tmp`, Log-Rotation,
   `mem_limit`. `fibu-db` und `fibu-migrate` laufen als UID/GID 70,
@@ -336,6 +336,9 @@ schreibgeschützten Diensten; die Umgebung eines Containers nennt nur Pfade
   Pfadvariable des Workers bleibt leer (Merker `FIBU_MIT_*`, nur für den
   einen Aufruf); er plant dann keinen Abruf. Fehlte eine Datei ganz, legte
   Docker an ihrer Stelle ein Verzeichnis an.
+- `fibu-migrate.superuser-url` und `.owner-url` sind nur gefüllt, solange die CLI
+  den Migrationsschritt startet. Von Hand gestartet endet `fibu-migrate` mit
+  `…_DATEI: Datei ist leer` und ändert nichts.
 
 | Laufzeitdatei                                                                                         | liest                       | UID/GID |
 | ----------------------------------------------------------------------------------------------------- | --------------------------- | ------- |
@@ -583,9 +586,10 @@ Datenbank ohne Schema nur dann für den ersten Start, wenn es weder den
 Sicherungsstempel `.taxtronik.fibu-backup-stamp` noch einen Dump
 `fibu-db-*.dump` in `backups/`, `backups/fibu-zeitplan/` oder
 `backups/fibu-pre-restore/` gibt. Sonst brechen sie ab, statt leere Bücher zu
-beginnen. Nicht als Beleg zählen lesbare Dumps ohne jede Tabelle (früher sicherte
-der Zeitplan auch die leere Datenbank vor dem ersten Start) und ein Stempel, der
-einen solchen Dump nennt; die CLI führt sie als Warnung auf. Ist die Datenbank dabei
+beginnen; auch ein Neustart von Hand beginnt keine (Abschnitt 2). Nicht als Beleg
+zählen lesbare Dumps ohne jede Tabelle (früher sicherte der Zeitplan auch die leere
+Datenbank vor dem ersten Start) und ein Stempel, der einen solchen Dump nennt; die
+CLI führt sie als Warnung auf. Ist die Datenbank dabei
 noch leer, nimmt `backup-full` diesen Stempel nicht ins Archiv. Auf einem neuen Host
 deshalb vor dem ersten `deploy` den Dump nach `backups/` legen: `deploy` hält dann
 an der leeren fibu-Datenbank an, `fibu restore` spielt den Dump ein, und das
@@ -753,7 +757,7 @@ Entwicklung möglich) bleiben die Siegel offen.
 | `fibu-migrate-start: FEHLER: …_DATEI: …` / `Geheimnisse nur als Datei` (Log)                                    | Container außerhalb der CLI mit Wert statt Datei erzeugt; mit `./taxtronik deploy` bzw. `fibu setup managed` neu erzeugen.                                                                                                                                                                                        |
 | `… steht als Wert in .env (Altstand)`                                                                           | fibu-Geheimnis in der `.env`; `./taxtronik fibu setup <modus>` übernimmt es in die Ablage und entfernt die Zeile.                                                                                                                                                                                                 |
 | `… steht in .env und in … mit verschiedenen Werten; nichts uebernommen`                                         | Widerspruch zwischen `.env` und Ablage; gültigen Wert prüfen und die Zeile aus der `.env` entfernen.                                                                                                                                                                                                              |
-| doctor: `FIBU_LAUFZEIT … Eigentuemer/Modus …` bzw. `… ist veraltet`                                             | Laufzeitdatei von Hand geändert; `./taxtronik fibu setup <modus>` stellt sie neu bereit.                                                                                                                                                                                                                          |
+| doctor: `FIBU_LAUFZEIT … Eigentuemer/Modus …` bzw. `… ist veraltet`                                             | Laufzeitdatei von Hand geändert oder Migrationsschritt hart abgebrochen (`fibu-migrate.…-url`); `./taxtronik fibu setup <modus>` stellt sie neu bereit.                                                                                                                                                           |
 | doctor: `FIBU_LAUFZEIT … trotz unvollstaendiger Wiederherstellung die Datenbankverbindung`                      | Ein Restore endete mit `kill -9` oder Stromausfall. fibu nicht von Hand starten, `./taxtronik fibu restore` wiederholen (Abschnitt 7, „Abbruch“).                                                                                                                                                                 |
 | `fibu-Laufzeitdateien konnten nicht bereitgestellt werden`                                                      | Hilfscontainer bzw. Rechte (Docker erreichbar? PostgreSQL-Image vorhanden?); Compose wird nicht aufgerufen.                                                                                                                                                                                                       |
 | `Ein anderer Aufruf der CLI stellt seit 2 min fibu-Laufzeitdateien bereit`                                      | Ein zweiter Aufruf hängt, meist weil Docker nicht antwortet, oder ist angehalten (Strg-Z): beenden, dann wiederholen.                                                                                                                                                                                             |
@@ -765,7 +769,7 @@ Entwicklung möglich) bleiben die Siegel offen.
 | `Registry-Compose verweigert: … verankert kein fibu-Release`                                                    | Der installierte Release gibt keine fibu-Images frei; Update auf einen Release mit fibu oder `fibu disable`.                                                                                                                                                                                                      |
 | `Registry-Compose verweigert: fibu-Images … weichen … ab`                                                       | `.env` oder Prozessumgebung nennt andere Digests als der signierte Stand; nicht von Hand ändern, deploy/update/rollback nutzen.                                                                                                                                                                                   |
 | `fibu-migrate fehlgeschlagen`                                                                                   | Logs (`compose --profile fibu logs fibu-migrate`); `fibu-api`/`fibu-worker` laufen auf dem bisherigen Stand weiter. Nach dem Tausch eines Restores gibt es ihn nicht mehr: Ursache beheben, Restore wiederholen.                                                                                                  |
-| doctor: `FEHLT FIBU_MIGRATE nicht erfolgreich (exited 2)`                                                       | Meist war `fibu-db` nach einem Neustart noch nicht bereit, migriert wurde nichts: `./taxtronik compose --profile fibu restart fibu-migrate`.                                                                                                                                                                      |
+| doctor: `FEHLT FIBU_MIGRATE nicht erfolgreich (exited …)`                                                       | Nach einem gescheiterten `deploy` wie oben. Sonst von Hand gestartet (Log `…_DATEI: Datei ist leer`), migriert wurde nichts: `./taxtronik deploy` wiederholt den Schritt nach frischer Sicherung.                                                                                                                 |
 | `Eine fibu-Rotation (…) ist nicht abgeschlossen`                                                                | Denselben `rotate-…`-Befehl erneut ausführen.                                                                                                                                                                                                                                                                     |
 | `Ein anderer fibu-Vorgang laeuft (PID … seit …)`                                                                | Restore, deploy, Rotation oder Sicherung läuft noch (Abschnitt 7, „Ein Vorgang zur Zeit“). Ende abwarten und wiederholen.                                                                                                                                                                                         |
 | `Siegel mit den Schluessel-IDs … sind mit dem vorhandenen Ring nicht pruefbar` (restore)                        | Vor dem Tausch erkannt, die bisherige Datenbank ist unverändert. Ring desselben Zeitpunkts zurücklegen und den Restore wiederholen; ist er endgültig verloren: `--confirm-siegel-unpruefbar` (Abschnitt 7).                                                                                                       |

@@ -61,7 +61,7 @@ implementation:
     Merker Start, Migration, Rotation und Sicherung von fibu. Eine leere Datenbank gilt
     nur dann als erster Start, wenn weder Sicherungsstempel noch Dump
     vorhanden ist (nachweislich leere Dumps zählen nicht); es entstehen keine
-    neuen Bücher neben gesicherten. Vorhandene Daten erkennt der Betrieb auch in
+    neuen Bücher neben gesicherten, auch nicht durch einen Neustart von Hand. Vorhandene Daten erkennt der Betrieb auch in
     einem von Hand angelegten Volume; liegen sie unter anderem Namen, endet
     jeder Lauf mit Fehler statt ohne Sicherung oder mit neuem Siegelschlüssel. Wiederherstellung, deploy, Rotation und
     Sicherung laufen nie gleichzeitig; Anzeigen und Protokolle aus einem zweiten
@@ -442,14 +442,16 @@ Technische Absicherung im Betrieb, keine neue fachliche Aussage. Befunde:
   der Ablage deploy, update, Rollback, Rotation und Sicherung, und die fibu-Dienste erhalten keine
   Datenbankverbindung, auch nicht über Dateien aus dem abgebrochenen Lauf; doctor meldet `FEHLT`. Vom
   Merker bis zum Abschluss bekommt sie nur `fibu-migrate`. Hat jemand inzwischen einen Dienst von Hand
-  gestartet, stoppt ihn das Ende mit offenem Merker: In die ungeprüfte Datenbank bucht niemand. Ein
-  Neustart von `fibu-db` startet hinter dem Merker keinen weiteren Dienst; sonst wiederholt er
-  `fibu-migrate`, sobald die Datenbank bereit ist.
+  gestartet, stoppt ihn das Ende mit offenem Merker: In die ungeprüfte Datenbank bucht niemand.
   Jedes Ende, das die CLI noch bemerkt, nennt den geltenden Stand. `fibu-api` startet erst nach dem
   Entfernen des Merkers; ein verlangter zweiter Restore verwirft deshalb keine Buchungen.
 - **Keine leeren Bücher.** Eine Datenbank ohne Schema gilt nur ohne Sicherungsstempel und ohne Dump
   in den Ablagen der CLI als erster Start und wird nie als Sicherung abgelegt. Lesbare Dumps ohne
-  jede Tabelle und ein Stempel, der einen solchen nennt, sind kein Beleg für frühere Bücher.
+  jede Tabelle und ein Stempel, der einen solchen nennt, sind kein Beleg für frühere Bücher. Migriert
+  wird nur, nachdem die CLI das geklärt hat: Compose startet `fibu-migrate` bei keinem Neustart mit,
+  auch nicht nach `restart fibu-db`, und außerhalb des Migrationsschritts findet er keine
+  Datenbankverbindung vor. Sonst begännen nach einem Datenverlust leere Bücher, und deren Sicherungen
+  verdrängten die guten.
 - **Vorhandene Daten sind nie „noch keine Daten“.** Die CLI erkennt sie am Container und am Namen des
   Volumes, das Compose verwendet, auch wenn es von Hand angelegt wurde. Liegen sie unter einem anderen
   Projektnamen oder gibt Docker keine Auskunft, enden Sicherung, Start, Restore und das Anlegen des
@@ -481,9 +483,10 @@ Technische Absicherung im Betrieb, keine neue fachliche Aussage. Befunde:
 - **Nachweise.** `fibu-restore-postgres.test.sh` (echtes PostgreSQL 18, harter Abbruch und Signale
   an jeder Stelle, Absturz des Servers, verweigerte Verbindung, volle Ablage, leere Altsicherung; im
   CI-Job `restore`), `ops-fibu.test.sh` (neuer Host mit signiertem Release-Vertrag, Stempel im
-  Full-Backup, Full-Backup bei offenem Merker, Entzug der Verbindung, Rotation, Sicherung ohne Object
-  Store, Ablauf der beiden Disaster-Recovery-Anleitungen), `fibu-compose.test.mjs` (CI-Schritt,
-  Disaster-Recovery-Anleitung).
+  Full-Backup, Full-Backup bei offenem Merker, Entzug der Verbindung, Verbindung für `fibu-migrate`
+  nur im Migrationsschritt, Rotation, Sicherung ohne Object Store, Ablauf der beiden
+  Disaster-Recovery-Anleitungen), `fibu-compose.test.mjs` (`fibu-migrate` nie als Folge eines anderen
+  Aufrufs, CI-Schritt, Disaster-Recovery-Anleitung).
 
 ## Fachliche Prüffragen
 

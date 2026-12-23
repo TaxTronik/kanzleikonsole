@@ -793,14 +793,18 @@ fibu_laufzeit_eintraege() {
 
 # Inhalt einer Laufzeitdatei auf stdout (printf ist ein Builtin, Material liest
 # cat aus der Datei; kein Wert in einer Kommandozeile). Fehlendes optionales
-# Material ergibt eine leere Datei, ebenso die Verbindungen bei offenem Merker:
-# fibu-migrate, fibu-api und fibu-worker beenden sich dann beim Start
-# ("..._DATEI: Datei ist leer"), auch nach `compose up` oder `start` von Hand.
-# Der Restore selbst braucht nach dem Tausch nur die von fibu-migrate.
+# Material ergibt eine leere Datei, ebenso eine Verbindung, die gerade niemand
+# haben darf. Der Dienst beendet sich dann beim Start ("..._DATEI: Datei ist
+# leer"), auch nach `compose up` oder `docker start` von Hand:
+# - fibu-migrate, ausser in run_fibu_migrate. Nur davor ist geklaert, ob eine
+#   leere Datenbank der erste Start oder ein Verlust ist (FP-L1-N02).
+# - fibu-api und fibu-worker hinter einem offenen Restore-Merker.
 fibu_laufzeit_inhalt() {
   local quelle="$1" key name
-  if [[ "$quelle" == url:app ]] && fibu_restore_offen; then return 0; fi
-  if [[ "$quelle" == url:* ]] && fibu_restore_gesperrt; then return 0; fi
+  case "$quelle" in
+    url:superuser|url:owner) [[ "${_TAXTRONIK_INTERNAL_FIBU_MIGRATE:-0}" == "1" ]] || return 0 ;;
+    url:app) ! fibu_restore_offen || return 0 ;;
+  esac
   case "$quelle" in
     geheimnis:*) key="${quelle#geheimnis:}"; printf '%s' "${!key:-}" ;;
     url:superuser) printf 'postgresql://fibu:%s@fibu-db:5432/fibu' "${FIBU_DB_SUPERUSER_PASSWORD:-}" ;;
@@ -1090,10 +1094,8 @@ fibu_compose_vorbereiten() {
   fibu_assert_env_ohne_geheimnisse
   fibu_geheimnisse_laden
   while IFS= read -r key; do unset "$key"; done < <(compgen -e | grep -E '^FIBU_(MATERIAL|COMPOSE|MIT)_' || true)
-  if [[ "$mode" == "managed" ]] && fibu_restore_gesperrt; then
+  if [[ "$mode" == "managed" && "${_TAXTRONIK_INTERNAL_FIBU_MIGRATE:-0}" != "1" ]] && fibu_restore_offen; then
     warn "fibu-Wiederherstellung nicht abgeschlossen: fibu-migrate, fibu-api und fibu-worker erhalten keine Datenbankverbindung und starten nicht. $FIBU_RESTORE_HINWEIS" >&2
-    # `restart fibu-db` startet jetzt keinen weiteren Dienst. compose_files: compose().
-    compose_files+=(-f "$ROOT/infra/compose/docker-compose.fibu-restore.yml")
   fi
   fibu_laufzeit_bereitstellen "$mode"
   [[ "$mode" != "managed" ]] || fibu_lesedienst_setzen
@@ -1392,9 +1394,14 @@ run_fibu_migrate() {
   local code
   info "fibu-Migrationsschritt (Rollen-Bootstrap, Migrationen, Pruefung)"
   docker rm -f "$FIBU_MIGRATE_CONTAINER" >/dev/null 2>&1 || true
-  # Bis der Container die Verbindungsdateien eingebunden hat: Hinter dem Merker
-  # eines laufenden Restores leert sie jeder andere Aufruf der CLI.
-  ( fibu_laufzeit_sperren; compose --profile fibu up -d --no-deps fibu-migrate ) || die "fibu-migrate konnte nicht gestartet werden."
+  # Nur dieser Aufruf fuellt die Verbindungsdateien (fibu_laufzeit_inhalt), jeder
+  # andere leert sie: Sperre, bis der Container sie eingebunden hat. Danach liest
+  # er sie auch noch, wenn sie auf dem Host schon wieder leer sind.
+  (
+    fibu_laufzeit_sperren
+    _TAXTRONIK_INTERNAL_FIBU_MIGRATE=1 compose --profile fibu up -d --no-deps fibu-migrate || exit 1
+    ( fibu_laufzeit_bereitstellen managed >/dev/null ) || true
+  ) || die "fibu-migrate konnte nicht gestartet werden."
   code="$(docker wait "$FIBU_MIGRATE_CONTAINER" 2>/dev/null || echo 1)"
   if [[ "$code" != "0" ]]; then
     compose --profile fibu logs --no-color --tail 80 fibu-migrate >&2 || true
@@ -1407,7 +1414,7 @@ run_fibu_migrate() {
 # Bei offenem Restore bleiben die Dienste mit Hinweis gestoppt, ohne Fehler:
 # Der Wiederanlauf nach einem Full-Backup startet danach noch die Konsole.
 fibu_bleibt_gestoppt() {
-  fibu_restore_gesperrt || return 1
+  fibu_restore_offen || return 1
   warn "$1 bleibt gestoppt: fibu-Wiederherstellung nicht abgeschlossen. $FIBU_RESTORE_HINWEIS"
 }
 
@@ -2482,9 +2489,6 @@ FIBU_RESTORE_OHNE_SICHERUNG=0
 
 fibu_restore_offen() { [[ -e "$FIBU_RESTORE_STATE" || -L "$FIBU_RESTORE_STATE" ]]; }
 
-# Offen, und nicht cmd_fibu_restore selbst, das fibu nach dem Tausch startet.
-fibu_restore_gesperrt() { [[ "${_TAXTRONIK_INTERNAL_FIBU_RESTORE:-0}" != "1" ]] && fibu_restore_offen; }
-
 fibu_restore_merker_wert() {
   if [[ -f "$FIBU_RESTORE_STATE" && ! -L "$FIBU_RESTORE_STATE" ]]; then
     sed -n "s/^$1=//p" "$FIBU_RESTORE_STATE" 2>/dev/null | head -n1 || true
@@ -2605,7 +2609,7 @@ fibu_restore_beenden() {
   fi
   # Dateien nach dem Merker: Offen naehme `docker start` die vorhandenen Container
   # samt Verbindung; faellt er weg, bekommen die Dienste sie zurueck.
-  ( _TAXTRONIK_INTERNAL_FIBU_RESTORE=0 fibu_laufzeit_bereitstellen managed >/dev/null ) || ! fibu_restore_offen || \
+  ( fibu_laufzeit_bereitstellen managed >/dev/null ) || ! fibu_restore_offen || \
     warn "Die fibu-Dienste haben noch ihre Datenbankverbindung ($FIBU_LAUFZEIT_DIR); nicht von Hand starten."
   if fibu_restore_offen; then
     # Wer waehrend des Restores von Hand startete, hat seine Verbindung noch.
@@ -2792,7 +2796,6 @@ cmd_fibu_restore() {
   FIBU_RESTORE_PHASE=eingesetzt
 
   info "Datenbank eingesetzt; bis zum Abschluss der Pruefung bleibt fibu gesperrt (Merker $FIBU_RESTORE_STATE${vorab:+, Stand vor der Wiederherstellung: $vorab})."
-  local _TAXTRONIK_INTERNAL_FIBU_RESTORE=1
   run_fibu_migrate
   fibu_siegel_lage || die "Siegel der wiederhergestellten Datenbank nicht abfragbar."
   # Ab hier gilt der neue Stand. Erst danach startet fibu-api (Kopf oben).
@@ -3174,7 +3177,7 @@ _doctor_fibu_laufzeit() {
       _doctor_fibu_row "FEHLT" "FIBU_LAUFZEIT" "$datei ist keine regulaere Datei ($ist)"
     elif [[ "${ist% *}" != "$uid $uid 400" ]]; then
       _doctor_fibu_row "FEHLT" "FIBU_LAUFZEIT" "$datei: Eigentuemer/Modus ${ist% *} statt $uid $uid 400 -> ./taxtronik fibu setup $mode"
-    elif [[ "${ist##* }" != "$soll" && "$quelle" == url:* ]] && fibu_restore_gesperrt; then
+    elif [[ "${ist##* }" != "$soll" && "$quelle" == url:* ]] && fibu_restore_offen; then
       _doctor_fibu_row "FEHLT" "FIBU_LAUFZEIT" "$datei enthaelt trotz unvollstaendiger Wiederherstellung die Datenbankverbindung; fibu nicht von Hand starten. $FIBU_RESTORE_HINWEIS"
     elif [[ "${ist##* }" != "$soll" ]]; then
       _doctor_fibu_row "FEHLT" "FIBU_LAUFZEIT" "$datei ist veraltet (weicht von $FIBU_SECRETS_DIR ab) -> ./taxtronik fibu setup $mode stellt die Dateien neu bereit"

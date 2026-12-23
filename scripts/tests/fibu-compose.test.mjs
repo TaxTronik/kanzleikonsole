@@ -44,8 +44,9 @@ const APP = join(ROOT, 'infra/compose/docker-compose.app.yml');
 const TCMS = join(ROOT, 'infra/compose/docker-compose.tcms.yml');
 const FIBU = join(ROOT, 'infra/compose/docker-compose.fibu.yml');
 const ANBINDUNG = join(ROOT, 'infra/compose/docker-compose.fibu-anbindung.yml');
-const RESTORE = join(ROOT, 'infra/compose/docker-compose.fibu-restore.yml');
 const FIBU_SERVICES = ['fibu-api', 'fibu-db', 'fibu-migrate', 'fibu-worker'];
+// fibu-migrate hat sein eigenes Profil; die Operator-CLI nennt ihn beim Namen.
+const FIBU_PROFILE = ['fibu', 'fibu-migrate'];
 const BACKEND = ['fibu-api', 'fibu-db', 'fibu-migrate', 'fibu-worker'];
 const FRONTEND = ['app', 'fibu-api', 'worker'];
 const EGRESS = ['fibu-worker'];
@@ -282,7 +283,7 @@ function envFile(values) {
 }
 
 // Merker gehen wie im Wrapper ueber die Prozessumgebung (keine Werte).
-function composeConfig(files, values, { profiles = ['fibu'], material = MERKER } = {}) {
+function composeConfig(files, values, { profiles = FIBU_PROFILE, material = MERKER } = {}) {
   const args = ['compose', ...files.flatMap((file) => ['-f', file]), '--env-file', envFile(values)];
   for (const profile of profiles) args.push('--profile', profile);
   args.push('config', '--format', 'json');
@@ -298,8 +299,8 @@ function composeConfig(files, values, { profiles = ['fibu'], material = MERKER }
   return spawnSync('docker', args, { encoding: 'utf8', env: { ...env, ...material } });
 }
 
-function managedModel(values = { ...BASE_ENV, ...FIBU_ENV }, files = [BASE, APP, ANBINDUNG, FIBU]) {
-  const result = composeConfig(files, values);
+function managedModel(values = { ...BASE_ENV, ...FIBU_ENV }, optionen = undefined) {
+  const result = composeConfig([BASE, APP, ANBINDUNG, FIBU], values, optionen);
   assert.equal(result.status, 0, result.stderr);
   return { model: JSON.parse(result.stdout), text: result.stdout };
 }
@@ -393,7 +394,7 @@ test(
 test('verwaltet zusammen mit dem Tax-CMS: Netze bleiben je Dienst getrennt', dynamic, () => {
   const values = { ...BASE_ENV, ...FIBU_ENV, ...TCMS_ENV, TCMS_DEPLOYMENT: 'managed' };
   const result = composeConfig([BASE, APP, TCMS, ANBINDUNG, FIBU], values, {
-    profiles: ['tcms', 'fibu'],
+    profiles: ['tcms', ...FIBU_PROFILE],
   });
   assert.equal(result.status, 0, result.stderr);
   const model = JSON.parse(result.stdout);
@@ -413,7 +414,7 @@ test('verwaltet: Haertung, Nicht-root, Healthchecks und Startreihenfolge', dynam
   const { model } = managedModel();
   for (const name of FIBU_SERVICES) {
     const service = model.services[name];
-    assert.deepEqual(service.profiles, ['fibu'], name);
+    assert.deepEqual(service.profiles, [name === 'fibu-migrate' ? name : 'fibu'], name);
     assert.equal(service.read_only, true, `${name} read_only`);
     assert.deepEqual(service.cap_drop, ['ALL'], `${name} cap_drop`);
     assert.equal(service.cap_add, undefined, `${name} ohne cap_add`);
@@ -486,10 +487,6 @@ test('verwaltet: Haertung, Nicht-root, Healthchecks und Startreihenfolge', dynam
   }
   for (const name of ['fibu-api', 'fibu-worker']) {
     assert.equal(model.services[name].depends_on['fibu-db'].condition, 'service_healthy');
-    assert.equal(
-      model.services[name].depends_on['fibu-migrate'].condition,
-      'service_completed_successfully',
-    );
   }
   assert.equal(model.services['fibu-migrate'].restart, 'no');
   assert.equal(model.services['fibu-migrate'].depends_on['fibu-db'].condition, 'service_healthy');
@@ -513,25 +510,20 @@ test('verwaltet: Haertung, Nicht-root, Healthchecks und Startreihenfolge', dynam
   assert.match(command, /log_error_verbosity=terse/);
 });
 
-// FP-G2-N02 (P11), wie beim Tax-CMS: `compose restart` startet alle Dienste zugleich,
-// ausser die Abhaengigkeit traegt `restart: true`. Ohne sie fand fibu-migrate die
-// Datenbank im Herunterfahren vor und blieb mit Exit 2 stehen (doctor: FEHLT).
-// fibu-api und fibu-worker verbinden sich selbst neu und folgen fibu-db nie. Hinter
-// einem offenen Restore-Merker startet `restart fibu-db` auch fibu-migrate nicht.
-test('verwaltet: ein Neustart wiederholt fibu-migrate erst nach gesunder fibu-db', dynamic, () => {
-  const { services } = managedModel().model;
-  assert.equal(services['fibu-migrate'].depends_on['fibu-db'].restart, true);
-  const gesperrt = managedModel(undefined, [BASE, APP, ANBINDUNG, FIBU, RESTORE]).model.services;
-  assert.notEqual(gesperrt['fibu-migrate'].depends_on['fibu-db'].restart, true);
-  for (const name of ['fibu-api', 'fibu-worker']) {
-    for (const auf of ['fibu-db', 'fibu-migrate']) {
-      assert.notEqual(services[name].depends_on[auf].restart, true, `${name} -> ${auf}`);
-      assert.notEqual(gesperrt[name].depends_on[auf].restart, true, `${name} -> ${auf}`);
+// FP-L1-N02, FP-G2-N02 (P11), FIBU-DIENST-001: Nur die Operator-CLI migriert. Sie
+// klaert vorher, ob eine leere Datenbank der erste Start ist, und sichert den Stand.
+// Als Folge von `compose restart fibu-db` oder `up` begaenne fibu-migrate nach einem
+// Datenverlust leere Buecher, und ohne fertige fibu-db bliebe er mit Exit 2 stehen
+// (doctor: FEHLT). Compose erreicht ihn deshalb nur beim Namen.
+test('FP-L1-N02: Compose startet fibu-migrate nie als Folge eines anderen Aufrufs', dynamic, () => {
+  const { services } = managedModel(undefined, { profiles: ['fibu'] }).model;
+  assert.equal(services['fibu-migrate'], undefined, 'nicht im Profil fibu');
+  for (const [name, service] of Object.entries(managedModel().model.services)) {
+    for (const [auf, bedingung] of Object.entries(service.depends_on ?? {})) {
+      assert.notEqual(auf, 'fibu-migrate', `${name} -> fibu-migrate`);
+      if (auf === 'fibu-db') assert.notEqual(bedingung.restart, true, `${name} folgt fibu-db`);
     }
   }
-  delete services['fibu-migrate'].depends_on;
-  delete gesperrt['fibu-migrate'].depends_on;
-  assert.deepEqual(gesperrt, services, 'die Datei aendert sonst nichts');
 });
 
 // FP-L1-N02 (R1): Die CLI erkennt vorhandene fibu-Daten am Volumenamen, den

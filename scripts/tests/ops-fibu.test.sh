@@ -939,8 +939,7 @@ test_runtime_files_have_reader_uid_mode_0400_and_exact_content() {
   cmp -s "$lz/fibu-db.superuser-passwort" <(geheim_value FIBU_DB_SUPERUSER_PASSWORD) || test_fail "superuser password differs"
   cmp -s "$lz/fibu-migrate.owner-passwort" <(geheim_value FIBU_DB_OWNER_PASSWORD) || test_fail "owner password differs"
   cmp -s "$lz/fibu-migrate.app-passwort" <(geheim_value FIBU_DB_APP_PASSWORD) || test_fail "app password differs"
-  cmp -s "$lz/fibu-migrate.superuser-url" <(printf 'postgresql://fibu:%s@fibu-db:5432/fibu' "$(geheim_value FIBU_DB_SUPERUSER_PASSWORD)") || test_fail "superuser url"
-  cmp -s "$lz/fibu-migrate.owner-url" <(printf 'postgresql://fibu_owner:%s@fibu-db:5432/fibu' "$(geheim_value FIBU_DB_OWNER_PASSWORD)") || test_fail "owner url"
+  # Die beiden Verbindungen von fibu-migrate: test_only_the_migration_step_gets_its_connection.
   cmp -s "$lz/fibu-api.db-url" <(printf 'postgresql://fibu_app:%s@fibu-db:5432/fibu' "$(geheim_value FIBU_DB_APP_PASSWORD)") || test_fail "api url"
   cmp -s "$lz/fibu-worker.db-url" "$lz/fibu-api.db-url" || test_fail "worker url"
   [[ ! -e "$lz/fibu-worker.tsa-ca" && ! -e "$lz/fibu-worker.tsa-kette" ]] || test_fail "TSA runtime files provided (E13)"
@@ -1306,6 +1305,44 @@ test_doctor_live_reports_missing_or_empty_database() {
 # ---------------------------------------------------------------------------
 # Lebenszyklus, deploy und rollback
 # ---------------------------------------------------------------------------
+# FP-L1-N02, FIBU-DIENST-001: Nach einem Datenverlust lehnt deploy die leere
+# Datenbank ab. Danach begann `compose restart fibu-db` leere Buecher, weil
+# fibu-migrate mitlief, und die Rotation verdraengte die guten Dumps. Die
+# Verbindung von fibu-migrate gibt es deshalb nur im Migrationsschritt der CLI,
+# der den ersten Start vorher klaert; jeder Start von Hand findet leere Dateien.
+test_only_the_migration_step_gets_its_connection() {
+  local env_file="$TMP_DIR/nur-migrate.env" out="$TMP_DIR/nur-migrate.out" gesehen="$TMP_DIR/nur-migrate.gesehen" fall stub
+  local lz="$TMP_DIR/nur-migrate.geheim.betrieb/fibu-laufzeit"
+  export SECRETS_DIR="$TMP_DIR/nur-migrate.geheim"
+  managed_env "$env_file"
+  # Beim Aufruf von docker compose festhalten, was ein Container jetzt einbaende.
+  # shellcheck disable=SC2016 # Expansion erst in fibu_run
+  stub='
+    S3_GENERATED="$TMP_DIR/nur-migrate.s3"
+    assert_writer_start_authorized() { :; }; reconcile_n8n_encryption_key_from_volume() { :; }
+    docker() {
+      case "$*" in "wait "*) printf 0 ;; esac
+      [[ "$1" != compose ]] || cp -- "$LZ/fibu-migrate.superuser-url" "$LZ/fibu-migrate.owner-url" "$LZ/fibu-api.db-url" "$GESEHEN/"
+    }
+    load_env; eval "$1"'
+  for fall in 'compose restart fibu-db' 'compose --profile fibu restart' 'compose --profile fibu up -d' 'COMPOSE_PROFILES="*" compose up -d' \
+    'compose restart fibu-migrate' 'compose --profile fibu up -d --no-deps fibu-migrate'; do
+    # Wie nach einem Migrationsschritt, der die Dateien gefuellt zurueckliess.
+    fibu_run "$env_file" 'load_env; fibu_geheimnisse_laden; _TAXTRONIK_INTERNAL_FIBU_MIGRATE=1 fibu_laufzeit_bereitstellen managed' >"$out" 2>&1
+    rm -rf -- "$gesehen"; mkdir -- "$gesehen"
+    LZ="$lz" GESEHEN="$gesehen" fibu_run "$env_file" "$stub" "$fall" >"$out" 2>&1 || { cat "$out" >&2; test_fail "compose failed: $fall"; }
+    [[ -s "$gesehen/fibu-api.db-url" ]] || test_fail "$fall: fibu-api lost its connection"
+    [[ ! -s "$gesehen/fibu-migrate.superuser-url" && ! -s "$gesehen/fibu-migrate.owner-url" ]] || \
+      test_fail "$fall: fibu-migrate gets its connection and would begin empty books after a data loss"
+  done
+  rm -rf -- "$gesehen"; mkdir -- "$gesehen"
+  LZ="$lz" GESEHEN="$gesehen" fibu_run "$env_file" "$stub" run_fibu_migrate >"$out" 2>&1 || { cat "$out" >&2; test_fail "migration step failed"; }
+  cmp -s "$gesehen/fibu-migrate.superuser-url" <(printf 'postgresql://fibu:%s@fibu-db:5432/fibu' "$(geheim_value FIBU_DB_SUPERUSER_PASSWORD)") || test_fail "superuser url"
+  cmp -s "$gesehen/fibu-migrate.owner-url" <(printf 'postgresql://fibu_owner:%s@fibu-db:5432/fibu' "$(geheim_value FIBU_DB_OWNER_PASSWORD)") || test_fail "owner url"
+  [[ ! -s "$lz/fibu-migrate.superuser-url" && ! -s "$lz/fibu-migrate.owner-url" ]] || test_fail "the connection of fibu-migrate stays behind after its start"
+  pass "FP-L1-N02: only the migration step of the CLI hands fibu-migrate its connection, no compose call by hand starts empty books"
+}
+
 test_deploy_start_order_and_fallback_to_previous_images() {
   local env_file="$TMP_DIR/deploy.env" calls="$TMP_DIR/deploy.calls" out="$TMP_DIR/deploy.out"
   export SECRETS_DIR="$TMP_DIR/deploy.geheim"
@@ -1856,22 +1893,17 @@ test_open_restore_marker_blocks_every_entry_point() {
     for datei in konsole.dienst-token fibu-db.superuser-passwort; do
       [[ -s "$laufzeit/$datei" ]] || test_fail "$fall: $datei is empty"
     done
-    # P11: Ohne diese Datei startete `restart fibu-db` auch fibu-migrate.
-    assert_contains "$CALLS" "-f $FIBU_COMPOSE -f $(dirname "$FIBU_COMPOSE")/docker-compose.fibu-restore.yml"
   done
   # Nur der Restore selbst startet nach dem Tausch etwas mit Verbindung, und zwar
   # allein fibu-migrate (R3): fibu-api bekommt sie erst, wenn der Merker weg ist.
-  : >"$CALLS"
-  fall='_TAXTRONIK_INTERNAL_FIBU_RESTORE=1; compose --profile fibu up -d --no-deps'
-  fibu_run "$env_file" "$(backup_docker_stub)$stub" "$fall fibu-migrate" >"$out" 2>&1 || { cat "$out" >&2; test_fail "internal start failed"; }
-  [[ "$(<"$laufzeit/fibu-migrate.owner-url")" == postgresql://fibu_owner:* ]] || test_fail "restore starts fibu-migrate without connection"
+  LZ="$laufzeit" fibu_run "$env_file" "$(backup_docker_stub)"'
+    eval "docker_basis() $(declare -f docker | tail -n +2)"
+    docker() { [[ "$*" != *" up "*fibu-migrate ]] || cp -- "$LZ/fibu-migrate.owner-url" "$CALLS.eingebunden"; docker_basis "$@"; }'"$stub" run_fibu_migrate >"$out" 2>&1 || { cat "$out" >&2; test_fail "internal start failed"; }
+  [[ "$(<"$CALLS.eingebunden")" == postgresql://fibu_owner:* ]] || test_fail "restore starts fibu-migrate without connection"
   [[ ! -s "$laufzeit/fibu-api.db-url" && ! -s "$laufzeit/fibu-worker.db-url" ]] || test_fail "fibu-api or fibu-worker gets the unverified database"
   mv -- "$RESTORE_STATE" "$RESTORE_STATE.weg"
-  fibu_run "$env_file" "$(backup_docker_stub)$stub" "$fall fibu-api" >"$out" 2>&1 || { cat "$out" >&2; test_fail "internal start failed"; }
+  fibu_run "$env_file" "$(backup_docker_stub)$stub" 'compose --profile fibu up -d --no-deps fibu-api' >"$out" 2>&1 || { cat "$out" >&2; test_fail "internal start failed"; }
   [[ "$(<"$laufzeit/fibu-api.db-url")" == postgresql://fibu_app:* ]] || test_fail "restore starts fibu-api without connection"
-  fibu_run "$env_file" "$(backup_docker_stub)$stub" 'compose restart fibu-db' >"$out" 2>&1 || { cat "$out" >&2; test_fail "restart without a marker failed"; }
-  assert_contains "$CALLS" " restart fibu-db"
-  assert_not_contains "$CALLS" "docker-compose.fibu-restore.yml"
   mv -- "$RESTORE_STATE.weg" "$RESTORE_STATE"
   # Wiederanlauf nach einem Full-Backup: fibu bleibt gestoppt, die Konsole startet.
   : >"$CALLS"
@@ -2354,7 +2386,7 @@ test_aborted_restore_withdraws_the_database_connection_at_once() {
   done
   # Nach dem Tausch bekommt nur fibu-migrate die Verbindung; nach einem harten
   # Abbruch bleiben seine Dateien gefuellt.
-  fibu_run "$env_file" 'load_env; fibu_geheimnisse_laden; _TAXTRONIK_INTERNAL_FIBU_RESTORE=1 fibu_laufzeit_bereitstellen managed' >"$out" 2>&1
+  fibu_run "$env_file" 'load_env; fibu_geheimnisse_laden; _TAXTRONIK_INTERNAL_FIBU_MIGRATE=1 fibu_laufzeit_bereitstellen managed' >"$out" 2>&1
   [[ -s "$lz/fibu-migrate.superuser-url" && -s "$lz/fibu-migrate.owner-url" ]] || test_fail "Testaufbau: connection file is empty"
   [[ ! -s "$lz/fibu-api.db-url" && ! -s "$lz/fibu-worker.db-url" ]] || test_fail "the running restore hands the unverified database to fibu-api or fibu-worker"
   if [[ "$(id -u)" == "0" ]]; then
@@ -2370,11 +2402,11 @@ test_aborted_restore_withdraws_the_database_connection_at_once() {
 
 # FP-G2-N02: Jeder Compose-Aufruf der CLI stellt die Laufzeitdateien bereit,
 # auch `logs` oder `ps` aus einem zweiten Terminal. Frueher loeschte er dabei das
-# Zwischenverzeichnis eines laufenden Restores oder deploy, und hinter dem Merker
-# leerte er die Verbindung, bevor fibu-migrate sie einband: Der Restore endete
-# nach dem Tausch mit gesperrtem fibu.
+# Zwischenverzeichnis eines laufenden Restores oder deploy, und er leerte die
+# Verbindung, bevor fibu-migrate sie einband: Der Restore endete nach dem Tausch
+# mit gesperrtem fibu.
 test_second_terminal_does_not_disturb_the_runtime_files() {
-  local env_file="$TMP_DIR/zweites.env" m="$TMP_DIR/zweites-lauf" lz="$TMP_DIR/zweites.geheim.betrieb/fibu-laufzeit" erster zweiter alt neu stub
+  local env_file="$TMP_DIR/zweites.env" m="$TMP_DIR/zweites-lauf" lz="$TMP_DIR/zweites.geheim.betrieb/fibu-laufzeit" erster zweiter alt neu stub fall
   export SECRETS_DIR="$TMP_DIR/zweites.geheim" RESTORE_STATE="$TMP_DIR/zweites.merker" MARKE="$m"
   managed_env "$env_file"
   # An der Haltestelle: melden und warten, bis der Test weiterschaltet.
@@ -2411,27 +2443,29 @@ test_second_terminal_does_not_disturb_the_runtime_files() {
   [[ -z "$(find "${lz%/*}" -maxdepth 1 -name '.fibu-laufzeit*')" ]] || test_fail "staging dir left behind"
   printf '%s' "$alt" >"$SECRETS_DIR/dienst-token"
 
-  # Restore nach dem Tausch: fibu-migrate bindet eine gefuellte Verbindung ein;
-  # danach leert der zweite Aufruf sie, der Merker steht ja noch.
-  rm -f -- "$m".*
-  printf 'format=1\nphase=pruefen\nbegonnen=2026-01-01T00:00:00Z\nquelle=/ablage/x.dump\nvorab=\n' >"$RESTORE_STATE"
-  # shellcheck disable=SC2016 # Expansion erst in fibu_run
-  LZ="$lz" fibu_run "$env_file" "$stub"'
-    docker() {
-      case "$*" in
-        "wait "*) printf 0 ;;
-        *" up "*fibu-migrate*) halt; wc -c <"$LZ/fibu-migrate.superuser-url" >"$MARKE.eingebunden" ;;
-      esac
-    }
-    _TAXTRONIK_INTERNAL_FIBU_RESTORE=1
-    run_fibu_migrate' >"$m.1" 2>&1 &
-  erster=$!
-  zweites_terminal 'docker() { :; }; compose ps'
-  : >"$m.weiter"
-  wait "$erster" || { cat "$m.1" >&2; test_fail "fibu-migrate not started"; }
-  wait "$zweiter" || { cat "$m.2" >&2; test_fail "compose ps failed behind an open restore"; }
-  (( $(<"$m.eingebunden") > 0 )) || test_fail "compose ps withdrew the connection before fibu-migrate mounted it"
-  [[ ! -s "$lz/fibu-migrate.superuser-url" && ! -s "$lz/fibu-api.db-url" ]] || test_fail "compose ps left a connection behind the open marker"
+  # deploy, und Restore nach dem Tausch: fibu-migrate bindet eine gefuellte
+  # Verbindung ein; danach leert der zweite Aufruf sie.
+  for fall in deploy restore; do
+    rm -f -- "$m".*
+    [[ "$fall" == deploy ]] || printf 'format=1\nphase=pruefen\nbegonnen=2026-01-01T00:00:00Z\nquelle=/ablage/x.dump\nvorab=\n' >"$RESTORE_STATE"
+    # shellcheck disable=SC2016 # Expansion erst in fibu_run
+    LZ="$lz" fibu_run "$env_file" "$stub"'
+      docker() {
+        case "$*" in
+          "wait "*) printf 0 ;;
+          *" up "*fibu-migrate*) halt; wc -c <"$LZ/fibu-migrate.superuser-url" >"$MARKE.eingebunden" ;;
+        esac
+      }
+      run_fibu_migrate' >"$m.1" 2>&1 &
+    erster=$!
+    zweites_terminal 'docker() { :; }; compose ps'
+    : >"$m.weiter"
+    wait "$erster" || { cat "$m.1" >&2; test_fail "$fall: fibu-migrate not started"; }
+    wait "$zweiter" || { cat "$m.2" >&2; test_fail "$fall: compose ps failed"; }
+    (( $(<"$m.eingebunden") > 0 )) || test_fail "$fall: compose ps withdrew the connection before fibu-migrate mounted it"
+    [[ ! -s "$lz/fibu-migrate.superuser-url" ]] || test_fail "$fall: compose ps left the connection of fibu-migrate behind"
+  done
+  [[ ! -s "$lz/fibu-api.db-url" ]] || test_fail "compose ps left a connection behind the open marker"
   rm -f -- "$RESTORE_STATE"
 
   # Ein offenes `logs -f` haelt niemanden auf.
@@ -3208,6 +3242,7 @@ run_test test_rotate_siegel_appends_and_keeps_every_old_key
 run_test test_material_is_validated_and_stored_privately
 run_test test_lesedienst_is_on_only_with_complete_configuration
 run_test test_runtime_files_have_reader_uid_mode_0400_and_exact_content
+run_test test_only_the_migration_step_gets_its_connection
 run_test test_external_setup_needs_https_origin_and_prints_public_key_only
 run_test test_setup_and_rotation_never_expose_secrets
 run_test test_token_rotation_overlaps_and_retires_the_old_token
