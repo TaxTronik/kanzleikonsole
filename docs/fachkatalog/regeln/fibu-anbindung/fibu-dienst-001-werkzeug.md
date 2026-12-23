@@ -470,7 +470,9 @@ Technische Absicherung im Betrieb, keine neue fachliche Aussage. Befunde:
   `fibu-api` und `fibu-worker` in der bisherigen Version. Beide werden versucht, auch wenn einer
   scheitert; die Meldung nennt jeden fehlenden.
 - **Full-Backup.** `./taxtronik backup-full` lehnt bei offenem Merker und ohne brauchbare
-  fibu-Datenbank ab, bevor es Konsole und fibu anhält; ohne fibu (`fibu disable`) läuft es weiter.
+  fibu-Datenbank ab, bevor es Konsole und fibu anhält; ohne fibu (`fibu disable`) läuft es weiter,
+  ebenso vor dem ersten Start von fibu. Dann startet es auch keinen fibu-Dienst: Ohne Schema würde er
+  nie gesund, und Compose legte ein leeres Volume an.
 - **Kein Zugriff ist kein Schaden.** Antwortet der Server, die Datenbank fibu aber nicht (voller
   Datenträger, Verbindungsgrenze, gesperrt), brechen deploy, Sicherung und doctor mit der Meldung des
   Servers ab und raten nicht zur Wiederherstellung.

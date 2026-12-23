@@ -470,7 +470,8 @@ stoppt es `fibu-worker` und `fibu-api` mit App, Worker und n8n, legt den fibu-Du
 `.taxtronik/fibu-geheim/` (Ring, Zugänge), den Sicherungsstempel
 `.taxtronik.fibu-backup-stamp` sowie einen laufenden Rotationszustand mit. Gibt es
 noch keinen Stempel, weil nie eine fibu-Sicherung lief, schreibt es ihn nur ins
-Archiv; doctor warnt auf diesem Host weiter.
+Archiv; doctor warnt auf diesem Host weiter. Vor dem ersten Start von fibu läuft es
+ohne fibu-Dump durch; fibu bleibt dann gestoppt.
 Seit die fibu-Geheimnisse nicht mehr in der `.env` stehen, enthält die Ablage
 auch Datenbankpasswörter, Tokens und Schlüssel: ohne sie ist ein wiederhergestelltes fibu nicht startbar. Die Laufzeitdateien
 (`.taxtronik/fibu-laufzeit/`, root) sind abgeleitet und gehören nicht ins

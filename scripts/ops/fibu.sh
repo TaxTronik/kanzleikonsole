@@ -1413,9 +1413,18 @@ run_fibu_migrate() {
 
 # Bei offenem Restore bleiben die Dienste mit Hinweis gestoppt, ohne Fehler:
 # Der Wiederanlauf nach einem Full-Backup startet danach noch die Konsole.
+# Ebenso ein Dienst, den es noch nicht gibt, solange die Datenbank nachweislich
+# fehlt oder kein Schema hat (setup --no-start): Er wuerde nie gesund.
 fibu_bleibt_gestoppt() {
-  fibu_restore_offen || return 1
-  warn "$1 bleibt gestoppt: fibu-Wiederherstellung nicht abgeschlossen. $FIBU_RESTORE_HINWEIS"
+  local rc=0
+  if fibu_restore_offen; then
+    warn "$1 bleibt gestoppt: fibu-Wiederherstellung nicht abgeschlossen. $FIBU_RESTORE_HINWEIS"
+    return 0
+  fi
+  ! docker inspect "taxtronik-$1" >/dev/null 2>&1 || return 1
+  fibu_database_volume_exists || rc=$?
+  (( rc == 1 )) || [[ "$rc" == 0 && "$(fibu_schema_vorhanden 2>/dev/null || true)" == "f" ]] || return 1
+  warn "$1 bleibt gestoppt: Es gibt noch keine fibu-Datenbank mit Schema. Erster Start: ./taxtronik deploy"
 }
 
 fibu_restart_service() {

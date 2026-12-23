@@ -2610,11 +2610,38 @@ antwortet-nicht|da|fibu_wait_db_healthy() { die "fibu-db nach 120 s nicht bereit
 verloren|weg|:|kein erster Start
 unklar|kaputt|:|Kein fibu-Backup.
 FAELLE
-  rm -f -- "$BACKUP_STAMP"; : >"$CALLS"
-  FIBU_VOLUME=weg fibu_run "$dir/env" "$(voll_stub); cmd_backup_full" >"$out" 2>&1 || { cat "$out" >&2; test_fail "full backup before the first start of fibu failed"; }
-  assert_before "$CALLS" "compose stop app worker n8n" "versiegelt"
-  assert_not_contains "$CALLS" "pg_dump"
-  pass "FP-L1-N02: backup-full checks the fibu database before it stops anything"
+  # Nach `fibu setup managed --no-start` gibt es weder Container noch Volume,
+  # nach einem Start von fibu-db von Hand eine Datenbank ohne Schema. Vorher
+  # erzeugte der Wiederanlauf fibu-api und fibu-worker trotzdem und legte dabei ein
+  # leeres Volume an; der Lauf endete mit Fehler.
+  for fall in weg da; do
+    rm -rf -- "$BACKUP_STAMP" "$BACKUP_HOST_DIR"; : >"$CALLS"
+    FIBU_VOLUME="$fall" fibu_run "$dir/env" "$(voll_stub)"'
+      eval "docker_basis() $(declare -f docker | tail -n +2)"
+      docker() {
+        case "$*" in
+          "inspect taxtronik-fibu-api"|"inspect taxtronik-fibu-worker") return 1 ;;
+          *_prisma_migrations*|*pg_class*) printf f ;;
+          *) docker_basis "$@" ;;
+        esac
+      }
+      cmd_backup_full' >"$out" 2>&1 || { cat "$out" >&2; test_fail "full backup before the first start of fibu failed ($fall)"; }
+    assert_before "$CALLS" "compose stop app worker n8n" "versiegelt"
+    assert_before "$CALLS" "versiegelt" "start_apps"
+    assert_not_contains "$CALLS" "pg_dump"
+    if grep -Eq '^compose .*up .*fibu-(api|worker)' "$CALLS"; then
+      cat "$CALLS" >&2; test_fail "backup-full starts fibu services that have no database yet ($fall)"
+    fi
+    grep -Fq "fibu-worker bleibt gestoppt: Es gibt noch keine fibu-Datenbank mit Schema" "$out" || { cat "$out" >&2; test_fail "no reason given ($fall)"; }
+  done
+  # Fehlt nur der Container, die Buecher aber nicht, startet er wie bisher.
+  : >"$CALLS"
+  FIBU_VOLUME=da fibu_run "$dir/env" "$(voll_stub)"'
+    eval "docker_basis() $(declare -f docker | tail -n +2)"
+    docker() { [[ "$*" != "inspect taxtronik-fibu-"* ]] || return 1; docker_basis "$@"; }
+    load_env; fibu_restart_api' >"$out" 2>&1 || { cat "$out" >&2; test_fail "fibu-api without a container did not start"; }
+  assert_contains "$CALLS" "--wait-timeout 180 fibu-api"
+  pass "FP-L1-N02: backup-full checks the fibu database before it stops anything and starts no fibu service before the first start"
 }
 
 test_full_backup_payload_includes_the_secrets_dir() {
@@ -2765,7 +2792,7 @@ test_worker_restart_checks_the_run_state_instead_of_a_healthcheck() {
   managed_env "$env_file"
   for fall in stabil neustart beendet; do
     : >"$calls"
-    if FALL="$fall" fibu_isolated "$env_file" eval '
+    if FALL="$fall" FIBU_VOLUME=da fibu_isolated "$env_file" eval '
       FIBU_WORKER_ANLAUF_SEKUNDEN=15
       FAKE_NOW=1700000000
       tcms_now() { printf "%s" "$FAKE_NOW"; }
