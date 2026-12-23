@@ -10,9 +10,10 @@ import 'server-only';
 // (nichtUebergebeneBelege), eingeschränkt auf die zugreifbaren Mandanten.
 // Gründe sind feste Codes; die Texte stehen hier, nie Texte des Dienstes.
 //
-// Zwei Wege heraus, beide nur ein Vermerk an der Bindung:
-//   erneut übergeben  der nächste Lauf des Workers sendet den Beleg einmal, auch
-//                     wenn die Grenze der Versuche erreicht ist
+// Zwei Wege heraus, beide ein Vermerk an der Bindung:
+//   erneut übergeben  der Worker sendet den Beleg einmal, auch wenn die Grenze der
+//                     Versuche erreicht ist: sofort über den Auftrag, den die Aktion
+//                     danach einreiht (./belege.ts), sonst mit seinem nächsten Lauf
 //   erledigt          nur nach einer Ablehnung: Die Kanzlei übergibt den Beleg
 //                     nicht mehr (er ist zum Beispiel anders erfasst)
 //
@@ -22,6 +23,7 @@ import 'server-only';
 // =============================================================================
 
 import type { Prisma } from '@prisma/client';
+import { fibuBelegAuftrag, type FibuBelegJob } from '@taxtronik/config/job-queues';
 import type { TxClient } from '@taxtronik/db';
 import {
   FIBU_BELEG_ABGELEHNT,
@@ -49,7 +51,7 @@ export interface NichtUebergebenerBeleg {
   readonly abgelehnt: boolean;
   /** Es liegt am Bankkonto des Mandanten: Erst einrichten, dann erneut übergeben. */
   readonly bankkonto: boolean;
-  /** `angefordert`: geht mit dem nächsten Lauf hinaus; `null`: Mandant ruht. */
+  /** `angefordert`: der Worker übergibt, spätestens mit dem nächsten Lauf; `null`: Mandant ruht. */
   readonly erneut: 'moeglich' | 'angefordert' | null;
 }
 
@@ -232,12 +234,15 @@ export interface BelegBezug {
 
 const UEBERHOLT = 'Dieser Beleg hat inzwischen einen anderen Stand. Bitte laden Sie die Seite neu.';
 
-/** Der nächste Lauf des Workers übergibt den Beleg noch einmal. */
+/**
+ * Verlangt eine neue Übergabe des Belegs und liefert den Auftrag dazu; `null`, wenn die
+ * Bindung keinen Urheber nennt (dann hält der nächste Lauf des Workers das als Grund fest).
+ */
 export async function uebergabeAnfordernTx(
   tx: TxClient,
   akteur: AuditActor,
   b: BelegBezug,
-): Promise<void> {
+): Promise<FibuBelegJob | null> {
   const { count } = await tx.fibuDocumentReference.updateMany({
     where: {
       id: b.bindungId,
@@ -254,6 +259,20 @@ export async function uebergabeAnfordernTx(
     resourceType: 'fibu_document_reference',
     resourceId: b.bindungId,
   });
+  const bindung = await tx.fibuDocumentReference.findUniqueOrThrow({
+    where: { id: b.bindungId },
+    select: {
+      tenantId: true,
+      clientId: true,
+      documentId: true,
+      documentVersionId: true,
+      sha256: true,
+      fibuBelegZweck: true,
+      vonArt: true,
+      vonId: true,
+    },
+  });
+  return fibuBelegAuftrag(bindung);
 }
 
 type Erledigung = BelegBezug & { readonly personId: string };

@@ -72,7 +72,8 @@ export function NichtUebergebeneBelegeListe({ daten }: { daten: NichtUebergebene
         <p className="text-sm text-secondary">
           Diese Belege liegen im Dokumentenarchiv, fehlen aber in der Finanzbuchführung. Hat sie
           einen Beleg abgelehnt, lässt er sich löschen, ersetzen oder als erledigt vermerken; die
-          übrigen sind bis zur Übergabe gesperrt. Die Konsole übergibt alle 15 Minuten.
+          übrigen sind bis zur Übergabe gesperrt. „Erneut übergeben“ startet sofort; das Ergebnis
+          steht hier, sobald Sie die Seite neu laden.
           {gesamt > belege.length ? ` Angezeigt sind die ältesten ${belege.length}.` : null}
         </p>
       </div>

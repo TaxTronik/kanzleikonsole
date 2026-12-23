@@ -45,7 +45,7 @@ vi.mock('../../logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
-import type { FibuBelegJob } from '@taxtronik/config/job-queues';
+import { fibuBelegAuftrag, type FibuBelegJob } from '@taxtronik/config/job-queues';
 import { withSystemContext } from '@taxtronik/db';
 import { anwendungAbgewiesen, dbAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 import { EvidenceService, LocalTimestampAdapter } from '@taxtronik/evidence';
@@ -891,6 +891,8 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
         where: { documentVersionId: d.versionId },
         orderBy: { createdAt: 'desc' },
       });
+    const bindungenVon = (d: Dokument) =>
+      prismaOwner.fibuDocumentReference.findMany({ where: { documentVersionId: d.versionId } });
     const setzeZulassung = (mandant: string, allowActive: boolean) =>
       prismaOwner.client.update({ where: { id: mandant }, data: { allowActive } });
     /** Täglicher Lauf (alle Abstände eines Tages sind verstrichen). */
@@ -1087,6 +1089,40 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
         expect((await bindung(d)).erledigtAm).not.toBeNull();
         expect(entfernt).toEqual([`fibu-beleg-${d.versionId}-TAXONE_EINGANG`]);
       });
+    });
+
+    it('D2: „Erneut übergeben“ als Auftrag und der Lauf des Nachreichens übergeben zusammen nur einmal', async () => {
+      const abgelehnt = async () => {
+        const d = await hochgeladen();
+        fibu.verhalten = ['BANKKONTO_FEHLT'];
+        await endgueltig(reicheBelegEin(deps(), auftragVon(d)), 'BANKKONTO_FEHLT');
+        const ref = await prismaOwner.fibuDocumentReference.update({
+          where: { id: (await bindung(d)).id },
+          data: { uebergabeAngefordertAm: new Date() },
+        });
+        gesendet();
+        return { d, job: fibuBelegAuftrag(ref)! };
+      };
+      // Der Auftrag ist fertig, bevor der Lauf beginnt.
+      const erster = await abgelehnt();
+      expect(erster.job).toEqual(auftragVon(erster.d));
+      expect(await reicheBelegEin(deps(), erster.job)).toMatchObject({ neu: true });
+      expect(await nachreichen(0)).toMatchObject({ nachgereicht: 0, rueckstand: 0 });
+      expect(gesendet()).toEqual(versionen(erster.d));
+
+      // Beide zugleich: eine offene Bindung, fibu übernimmt den Beleg einmal.
+      const zweiter = await abgelehnt();
+      const [auftragErgebnis, lauf] = await Promise.all([
+        reicheBelegEin(deps(), zweiter.job),
+        nachreichen(0),
+      ]);
+      expect(lauf).toMatchObject({ nichtUebergeben: 0, fehler: 0, rueckstand: 0 });
+      expect(['UEBERGEBEN', 'BEREITS_ANGENOMMEN']).toContain(auftragErgebnis.ergebnis);
+      const neuBeiFibu = log.info.mock.calls.filter(([felder]) => felder['neu'] === true);
+      expect(neuBeiFibu).toHaveLength(2);
+      const offen = (await bindungenVon(zweiter.d)).filter((b) => b.releasedAt === null);
+      expect(offen).toHaveLength(1);
+      expect(offen[0]).toMatchObject({ uebergabeGrund: null, uebergabeAngefordertAm: null });
     });
 
     it('FP-A7-17: Abweisung und Hinweis von fibu stehen an der Bindung, auch nach der Bestätigung', async () => {

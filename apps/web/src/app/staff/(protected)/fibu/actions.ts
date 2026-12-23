@@ -3,18 +3,20 @@
 // =============================================================================
 // Aktionen der Arbeitsliste /staff/fibu: Belege, die fibu nicht übernommen hat
 // (FP-A9-10), und Hinweise zu Kontoauszügen (FP-A7-17; Fachkatalog:
-// FIBU-NACHWEIS-001, FIBU-AKTEUR-001, ungeprüfte Entwürfe). Alle vermerken nur etwas
-// an der Bindung in der Konsole; fibu ruft
-// allein der Worker (jobs/fibu-belege-nachreichen.ts). Zugriff wie auf der Seite:
+// FIBU-NACHWEIS-001, FIBU-AKTEUR-001, ungeprüfte Entwürfe). Alle vermerken etwas
+// an der Bindung in der Konsole; „Erneut übergeben“ stellt danach den Auftrag an den
+// Worker. fibu ruft allein er (jobs/fibu-belege.ts). Zugriff wie auf der Seite:
 // Modul `fibu`, Zugriff auf den Mandanten und ein Recht der Finanzbuchführung.
 // =============================================================================
 
 import { z } from 'zod';
+import type { FibuBelegJob } from '@taxtronik/config/job-queues';
 import type { TxClient } from '@taxtronik/db';
 import { ActionError } from '@/server/actions/action-error';
 import { parseFormData, type StaffCtx } from '@/server/actions/staff-action';
 import type { ActionResult } from '@/server/actions/types';
 import { fibuKanzleiAktion } from '@/server/fibu/aktion';
+import { fibuBelegErneutEinreichenLassen } from '@/server/fibu/belege';
 import {
   ablehnungErledigenTx,
   auszugshinweisErledigenTx,
@@ -28,7 +30,7 @@ const BelegSchema = z.object({ bindungId: z.uuid() });
 function anBeleg(
   mandantId: string,
   formData: FormData,
-  vermerke: (tx: TxClient, g: StaffCtx, beleg: BelegBezug) => Promise<void>,
+  vermerke: (tx: TxClient, g: StaffCtx, beleg: BelegBezug) => Promise<FibuBelegJob | null | void>,
 ): Promise<ActionResult> {
   return fibuKanzleiAktion({
     mandantId,
@@ -37,14 +39,16 @@ function anBeleg(
       if ((akteur.rechte ?? []).length === 0) {
         throw new ActionError(FIBU_KEIN_RECHT.RECHT_FEHLT, 'FORBIDDEN');
       }
-      await vermerke(tx, g, { tenantId: g.tenantId, mandantId, bindungId });
+      return vermerke(tx, g, { tenantId: g.tenantId, mandantId, bindungId });
     },
     // Kein Aufruf des Dienstes; der Helfer revalidiert danach die Arbeitsliste.
-    aufruf: async () => undefined,
+    aufruf: async (_dienst, _daten, auftrag) => {
+      if (auftrag) await fibuBelegErneutEinreichenLassen(auftrag);
+    },
   });
 }
 
-/** Beleg beim nächsten Lauf des Workers noch einmal übergeben. */
+/** Beleg noch einmal übergeben: sofort, ohne Redis mit dem nächsten Lauf des Workers. */
 export async function belegErneutUebergebenAction(
   mandantId: string,
   _vorher: ActionResult | null,

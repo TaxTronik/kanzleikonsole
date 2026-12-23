@@ -309,7 +309,21 @@ type Stand = Prisma.FibuDocumentReferenceUncheckedUpdateInput;
       mandantId: m,
       bindungId: z.id,
     }));
-    await imTenant((tx) => uebergabeAnfordernTx(tx, wer, a!));
+    const angefordert = await imTenant((tx) => uebergabeAnfordernTx(tx, wer, a!));
+    const { documentVersionId } = await owner.fibuDocumentReference.findUniqueOrThrow({
+      where: { id: a!.bindungId },
+    });
+    // D2: Diesen Auftrag reiht die Aktion danach sofort ein.
+    expect(angefordert).toEqual({
+      tenantId,
+      mandantId: m,
+      dokumentId: offen,
+      versionId: documentVersionId,
+      sha256: SHA.toString('hex'),
+      zweck: 'TAXONE_EINGANG',
+      vonArt: 'KANZLEI',
+      vonId: staffId,
+    });
     expect((await lies([m])).belege.map((z) => z.erneut)).toEqual(['angefordert', 'moeglich']);
 
     const erledigen = (ziel: typeof a) =>

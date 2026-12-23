@@ -89,6 +89,8 @@ implementation:
     die Mandantin einen Kontoauszug, den fibu schon übernommen hat, noch einmal
     hoch und passt das Bankkonto inzwischen nicht mehr, entsteht kein Eintrag
     „andere IBAN“. Voraussetzung ist, dass fibu den früheren Auszug noch führt.
+    „Erneut übergeben“ stellt den Auftrag sofort in die Warteschlange, statt auf
+    den nächsten Lauf zu warten.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidung 4 (Dateien)
@@ -386,8 +388,12 @@ offenen und abgelehnten, die niemand erledigt hat. Er nutzt denselben Ablauf wie
   die die Person zugreifen darf, und auch dann, wenn fibu nicht antwortet. Ein kurzer Ausfall
   erscheint erst 15 Minuten nach der Einreichung, eine Ablehnung sofort. `/staff/admin/jobs` zeigt
   dieselbe Auswahl als Zahl (Rückstand).
-- **Auswege der Kanzlei.** „Erneut übergeben“ lässt den nächsten Lauf den Beleg einmal senden, auch
-  nach der Grenze der Versuche. „Erledigt“ gibt es nur nach einer Ablehnung; eine offene Bindung
+- **Auswege der Kanzlei.** „Erneut übergeben“ sendet den Beleg einmal, auch nach der Grenze der
+  Versuche. Die Aktion vermerkt die Anforderung an der Bindung und stellt danach den Auftrag dieser
+  Version neu in die Queue `fibu-belege` (ein fertiger, gescheiterter oder wartender mit derselben
+  Job-ID wird ersetzt, ein laufender bleibt). Kommt der Auftrag nicht zustande, etwa ohne Redis,
+  gelingt die Aktion trotzdem, und der nächste Lauf sendet. Treffen Auftrag und Lauf zusammen, prüft
+  jeder vor dem Senden die Bindung, und fibu nimmt dieselbe Version nur einmal an. „Erledigt“ gibt es nur nach einer Ablehnung; eine offene Bindung
   bleibt gesperrt, weil fibu den Beleg haben könnte. Beides verlangt Zugriff auf den Mandanten und
   ein Recht der Finanzbuchführung und schreibt einen Prüfeintrag (`fibu.beleg.anfordern`,
   `fibu.beleg.erledigen`).
@@ -549,7 +555,8 @@ Lücken mitten im Bestand, mit unterbrochenem Lauf und mit ruhendem Mandanten, e
 Prüfsumme und den Ausfall beim Abgleich; `fibu-belege-nachreichen.test.ts` die Verdrahtung
 und das Wiedereinreihen; `fibu-document-reference.test.ts` Urheber, Stand der Übergabe und Vermerke
 an der Bindung; `uebergabe-db.test.ts` gegen PostgreSQL, welche Belege die Kanzlei sieht, die beiden
-Auswege und die Bindung beim Upload als Mandantenkontakt; `actions.test.ts` Zugriff und Recht,
+Auswege und die Bindung beim Upload als Mandantenkontakt; `actions.test.ts` Zugriff und Recht, den
+sofortigen Auftrag nach „Erneut übergeben“ und die Aktion ohne Redis,
 `arbeitsliste.test.tsx` die Anzeige und `eingang.test.ts` die Bindung mit der Ablage.
 
 Seit dem 23. Dezember 2026 (FP-A7-16): `fibu-belege-db.test.ts` prüft beide Gründe zum Bankkonto bis

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   FIBU_BELEG_JOB_OPTIONS,
+  fibuBelegAuftrag,
   fibuBelegJobId,
   JOB_QUEUES,
   JOB_QUEUE_KEYS,
@@ -235,6 +236,31 @@ describe('shared BullMQ metadata', () => {
     });
     // Dieselbe Job-ID in Web-App und Worker (FP-A9-10); BullMQ verbietet ':'.
     expect(fibuBelegJobId(job.versionId, job.zweck)).toBe('fibu-beleg-version-1-TAXONE_EINGANG');
+  });
+
+  it('D2: Web-App und Worker bilden den Auftrag gleich aus der Bindung, ohne Urheber gar nicht', () => {
+    const bindung = {
+      id: 'bindung-1',
+      tenantId: 'tenant-1',
+      clientId: 'mandant-1',
+      documentId: 'dokument-1',
+      documentVersionId: 'version-1',
+      sha256: new Uint8Array([0, 10, 255]),
+      fibuBelegZweck: 'TAXONE_EINGANG',
+      vonArt: 'MANDANT',
+      vonId: 'kontakt-1',
+    };
+    expect(fibuBelegAuftrag(bindung)).toEqual({
+      tenantId: 'tenant-1',
+      mandantId: 'mandant-1',
+      dokumentId: 'dokument-1',
+      versionId: 'version-1',
+      sha256: '000aff',
+      zweck: 'TAXONE_EINGANG',
+      vonArt: 'MANDANT',
+      vonId: 'kontakt-1',
+    });
+    expect(fibuBelegAuftrag({ ...bindung, vonArt: null, vonId: null })).toBeNull();
   });
 
   it('FP-A9-10: fibu-belege-nachreichen läuft alle 15 Minuten, ohne Wiederholung durch BullMQ', () => {

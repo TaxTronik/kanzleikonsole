@@ -2,8 +2,9 @@
 // FP-A9-10: „Erneut übergeben“ und „Erledigt“ der Arbeitsliste, FP-A7-17: „Erledigt“ an
 // einem Hinweis zu einem Kontoauszug. Alle laufen über
 // fibuKanzleiAktion (Gate mit Modul, Zugriff auf den Mandanten), verlangen ein
-// Recht der Finanzbuchführung und rufen fibu nicht. Was vermerkt wird, prüft
-// uebergabe-db.test.ts an der Datenbank.
+// Recht der Finanzbuchführung und rufen fibu nicht. „Erneut übergeben“ stellt nach dem
+// Vermerk den Auftrag an den Worker, auch ohne Redis gelingt die Aktion (D2). Was
+// vermerkt wird, prüft uebergabe-db.test.ts an der Datenbank.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const m = vi.hoisted(() => ({
@@ -13,6 +14,9 @@ const m = vi.hoisted(() => ({
   erledigen: vi.fn(),
   hinweisErledigen: vi.fn(),
   revalidate: vi.fn(),
+  inTransaktion: false,
+  add: vi.fn(),
+  remove: vi.fn(),
   tx: {},
 }));
 
@@ -38,7 +42,18 @@ vi.mock('@/server/actions/staff-action', async (original) => {
   };
 });
 vi.mock('@taxtronik/db/tenant-context', () => ({
-  withTenantContext: async (_ctx: unknown, fn: (tx: unknown) => unknown) => fn(m.tx),
+  withTenantContext: async (_ctx: unknown, fn: (tx: unknown) => unknown) => {
+    m.inTransaktion = true;
+    try {
+      return await fn(m.tx);
+    } finally {
+      m.inTransaktion = false;
+    }
+  },
+}));
+vi.mock('@/server/jobs/bullmq', () => ({
+  WEB_QUEUE_TIMEOUT_MS: 20,
+  getWebQueue: () => ({ add: m.add, remove: m.remove }),
 }));
 vi.mock('@/server/fibu/dienst', async (original) => ({
   ...(await original<typeof import('@/server/fibu/dienst')>()),
@@ -69,6 +84,17 @@ const STAFF = '22222222-2222-4222-8222-222222222222';
 const MANDANT = '33333333-3333-4333-8333-333333333333';
 const BINDUNG = '44444444-4444-4444-8444-444444444444';
 const BEZUG = { tenantId: TENANT, mandantId: MANDANT, bindungId: BINDUNG };
+const AUFTRAG = {
+  tenantId: TENANT,
+  mandantId: MANDANT,
+  dokumentId: '55555555-5555-4555-8555-555555555555',
+  versionId: '66666666-6666-4666-8666-666666666666',
+  sha256: 'ab'.repeat(32),
+  zweck: 'TAXONE_EINGANG',
+  vonArt: 'MANDANT',
+  vonId: '77777777-7777-4777-8777-777777777777',
+};
+const JOB_ID = `fibu-beleg-${AUFTRAG.versionId}-TAXONE_EINGANG`;
 
 function formular(bindungId = BINDUNG): FormData {
   const daten = new FormData();
@@ -102,6 +128,52 @@ describe('Aktionen an nicht übergebenen Belegen', () => {
     });
     expect(m.revalidate).toHaveBeenCalledWith('/staff/fibu', 'layout');
     expect(m.rufe).not.toHaveBeenCalled();
+  });
+
+  it('D2: „Erneut übergeben“ startet die Übergabe sofort, nach dem Vermerk und nur für diesen Beleg', async () => {
+    m.anfordern.mockResolvedValueOnce(AUFTRAG);
+    const schritte: string[] = [];
+    m.remove.mockImplementation(async () => {
+      schritte.push(m.inTransaktion ? 'remove in der Transaktion' : 'remove');
+      return 1;
+    });
+    m.add.mockImplementation(async () => {
+      schritte.push(m.inTransaktion ? 'add in der Transaktion' : 'add');
+    });
+    expect(await belegErneutUebergebenAction(MANDANT, null, formular())).toEqual({ ok: true });
+    // Der gescheiterte Auftrag mit derselben ID hielte den neuen sonst sieben Tage auf.
+    expect(schritte).toEqual(['remove', 'add']);
+    expect(m.remove).toHaveBeenCalledWith(JOB_ID);
+    expect(m.add).toHaveBeenCalledWith(
+      'einreichen',
+      AUFTRAG,
+      expect.objectContaining({ jobId: JOB_ID, attempts: 8 }),
+    );
+    expect(await belegErledigenAction(MANDANT, null, formular())).toEqual({ ok: true });
+    expect(m.add).toHaveBeenCalledTimes(1);
+  });
+
+  it('D2: ohne Redis gelingt die Aktion, der Vermerk reicht für den nächsten Lauf', async () => {
+    m.anfordern.mockResolvedValue(AUFTRAG);
+    m.remove.mockRejectedValueOnce(new Error('Redis fort'));
+    expect(await belegErneutUebergebenAction(MANDANT, null, formular())).toEqual({ ok: true });
+    // Redis antwortet gar nicht.
+    m.remove.mockResolvedValueOnce(1);
+    m.add.mockReturnValueOnce(new Promise(() => undefined));
+    expect(await belegErneutUebergebenAction(MANDANT, null, formular())).toEqual({ ok: true });
+    expect(m.anfordern).toHaveBeenCalledTimes(2);
+    expect(m.revalidate).toHaveBeenCalledWith('/staff/fibu', 'layout');
+  });
+
+  it('D2: ohne Urheber gibt es keinen Auftrag, ohne Vermerk auch nicht', async () => {
+    m.anfordern.mockResolvedValueOnce(null);
+    expect(await belegErneutUebergebenAction(MANDANT, null, formular())).toEqual({ ok: true });
+    m.anfordern.mockRejectedValueOnce(new ActionError('Dieser Beleg hat einen anderen Stand.'));
+    expect(await belegErneutUebergebenAction(MANDANT, null, formular())).toMatchObject({
+      ok: false,
+    });
+    expect(m.remove).not.toHaveBeenCalled();
+    expect(m.add).not.toHaveBeenCalled();
   });
 
   it('ohne fibu-Recht, ohne Zugriff auf den Mandanten oder mit ungültiger Kennung: kein Vermerk', async () => {

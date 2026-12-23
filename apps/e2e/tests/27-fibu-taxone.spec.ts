@@ -27,14 +27,7 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { ADMIN_EMAIL } from './helpers/auth';
-import {
-  berlinToday,
-  ensureLedger,
-  loginAs,
-  snapshot,
-  sqlText,
-  transferRequestedDocuments,
-} from './helpers/fibu';
+import { berlinToday, ensureLedger, loginAs, snapshot, sqlText } from './helpers/fibu';
 import { gotoReady } from './helpers/page-ready';
 import { loginAsMandant } from './helpers/portal-auth';
 import { psql } from './helpers/postgres';
@@ -326,9 +319,12 @@ test.describe('taxone im Portal gegen den fibu-Dienst (F6)', () => {
     };
     const transferAgain = async () => {
       await lead.goto('/staff/fibu');
-      await entry.getByRole('button', { name: `Erneut übergeben: ${title}` }).click();
-      await expect(entry).toContainText('Erneute Übergabe angefordert');
-      await transferRequestedDocuments();
+      // Der Worker beginnt sofort; die Seite zeigt danach den Vermerk oder schon das Ergebnis.
+      const [antwort] = await Promise.all([
+        lead.waitForResponse((r) => r.request().method() === 'POST'),
+        entry.getByRole('button', { name: `Erneut übergeben: ${title}` }).click(),
+      ]);
+      expect(antwort.ok()).toBe(true);
     };
 
     // Beim ersten Lauf fehlt das Konto; ein Wiederholungslauf beginnt mit einer anderen IBAN.

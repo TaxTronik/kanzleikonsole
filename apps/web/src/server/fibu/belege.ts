@@ -18,6 +18,10 @@
 //   der Aufrufer vorab mit `fibuAktivTx`).
 // - Ein Auftrag je Version und Zweck (Job-ID aus beiden): Ein doppelter Aufruf
 //   reiht nichts zusätzlich ein, solange der Job besteht (fertig 24 h).
+// - „Erneut übergeben“ (`fibuBelegErneutEinreichenLassen`) ersetzt den fertigen,
+//   gescheiterten oder wartenden Auftrag derselben Version und startet sofort.
+//   Läuft er gerade, bleibt es bei dem einen. Ohne Redis geschieht nichts weiter:
+//   Der Vermerk an der Bindung steht, der nächste Lauf des Workers sendet.
 // - S-06: In Redis liegen nur IDs, der SHA-256 und feste Codes. Dateiname und
 //   MIME-Typ prüft die Funktion gegen den Vertrag, schreibt sie aber nicht in
 //   den Job; der Worker sendet Titel und MIME-Typ der Dokumentzeile. Beide
@@ -40,6 +44,7 @@ import type { TxClient } from '@taxtronik/db';
 import { withTimeout } from '@/lib/with-timeout';
 import { audit, type AuditActor } from '@/server/actions/audit';
 import { getWebQueue, WEB_QUEUE_TIMEOUT_MS } from '@/server/jobs/bullmq';
+import { log } from '@/server/logger';
 import { fibuKonfiguriert } from './dienst';
 
 /** Auftrag: die Metadaten des Vertrags und der Tenant. */
@@ -117,6 +122,10 @@ export async function fibuBelegEinreichenLassen(auftrag: {
     vonArt: a.vonArt,
     vonId: a.vonId,
   };
+  await reiheEin(job);
+}
+
+async function reiheEin(job: FibuBelegJob): Promise<void> {
   const queue = getWebQueue(JOB_QUEUES.fibuBelege.name);
   await withTimeout(
     queue.add('einreichen', job, {
@@ -125,4 +134,28 @@ export async function fibuBelegEinreichenLassen(auftrag: {
     }),
     WEB_QUEUE_TIMEOUT_MS,
   );
+}
+
+/**
+ * Startet die Übergabe eines Belegs sofort noch einmal, nachdem die Anforderung an
+ * der Bindung steht (`uebergabeAnfordernTx`). Wirft nicht: Kommt der Auftrag nicht
+ * zustande, sendet der nächste Lauf von fibu-belege-nachreichen.
+ */
+export async function fibuBelegErneutEinreichenLassen(job: FibuBelegJob): Promise<void> {
+  try {
+    const queue = getWebQueue(JOB_QUEUES.fibuBelege.name);
+    // Ein bestehender Auftrag mit dieser ID ließe `add` ins Leere laufen. Einen
+    // laufenden entfernt BullMQ nicht; er übergibt den Beleg ohnehin gerade.
+    await withTimeout(queue.remove(fibuBelegJobId(job.versionId, job.zweck)), WEB_QUEUE_TIMEOUT_MS);
+    await reiheEin(job);
+  } catch (fehler) {
+    log.warn(
+      {
+        component: 'fibu-belege',
+        tenantId: job.tenantId,
+        errName: fehler instanceof Error ? fehler.name : typeof fehler,
+      },
+      'fibu-belege: erneute Übergabe nicht sofort gestartet, sie folgt mit dem nächsten Lauf',
+    );
+  }
 }

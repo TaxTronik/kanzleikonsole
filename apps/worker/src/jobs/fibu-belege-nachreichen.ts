@@ -14,8 +14,9 @@
 //    übergeben.
 //    Abstand und Grenze richten sich nach dem letzten Grund
 //    (@taxtronik/db/fibu-bindung):
-//      von einer Person         sofort, ein Versuch (uebergabe_angefordert_am)
-//      angefordert
+//      von einer Person         sofort, ein Versuch (uebergabe_angefordert_am);
+//      angefordert              sonst übernimmt das der Auftrag der Web-App, hier
+//                               nur, was er nicht erledigt hat (Redis fort)
 //      Ausfall oder kein Grund  nach 70 Minuten ohne Versuch (die Warteschlange
 //                               wartet höchstens 64), ohne Grenze
 //      Mandant ruhte            ebenso, sobald er zugelassen ist
@@ -52,7 +53,7 @@
 // =============================================================================
 
 import type { Prisma } from '@prisma/client';
-import { fibuBelegJobId, type FibuBelegJob } from '@taxtronik/config/job-queues';
+import { fibuBelegAuftrag, fibuBelegJobId, type FibuBelegJob } from '@taxtronik/config/job-queues';
 import {
   FIBU_BELEG_ABGELEHNT,
   FIBU_BELEG_ABLEHNUNGEN,
@@ -119,6 +120,7 @@ export interface FibuNachreichenErgebnis {
 
 const FELDER = {
   id: true,
+  tenantId: true,
   clientId: true,
   documentId: true,
   documentVersionId: true,
@@ -208,25 +210,10 @@ const kennung = (tenantId: string, b: Bindung) => ({
   zweck: b.fibuBelegZweck as FibuBelegJob['zweck'],
 });
 
-/** Auftrag aus der Bindung; `null` ohne Urheber (Altbestand ohne erkennbaren Ersteller). */
-function auftragAus(tenantId: string, b: Bindung): FibuBelegJob | null {
-  if (b.vonArt === null || b.vonId === null) return null;
-  return {
-    tenantId,
-    mandantId: b.clientId,
-    dokumentId: b.documentId,
-    versionId: b.documentVersionId,
-    sha256: Buffer.from(b.sha256).toString('hex'),
-    zweck: b.fibuBelegZweck as FibuBelegJob['zweck'],
-    vonArt: b.vonArt as FibuBelegJob['vonArt'],
-    vonId: b.vonId,
-  };
-}
-
 /** Einen Beleg übergeben; Grund und Annahme hält der Kern an der Bindung fest. */
 async function uebergib(l: TenantLauf, b: Bindung, erneut: boolean): Promise<Ausgang> {
   const { deps, tenantId, ergebnis } = l;
-  const job = auftragAus(tenantId, b);
+  const job = fibuBelegAuftrag(b);
   if (!job) {
     await vermerkeUebergabe(deps, kennung(tenantId, b), 'URHEBER_UNBEKANNT');
     ergebnis.nichtUebergeben += 1;

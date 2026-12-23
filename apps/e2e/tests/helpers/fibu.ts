@@ -3,7 +3,6 @@
 // Die Konsole spricht mit dem echten fibu-Dienst aus dem gepinnten Commit
 // (scripts/fibu/e2e-dienst.sh im CI-Job e2e-paranoid). Fachdaten liegen in
 // fibu; die Specs prüfen sie über die Oberfläche.
-import { createRequire } from 'node:module';
 import { expect, type Browser, type Page, type TestInfo } from '@playwright/test';
 import { ADMIN_PASSWORD, openStaffLogin } from './auth';
 import { psql } from './postgres';
@@ -58,33 +57,6 @@ export async function confirmStepUp(page: Page): Promise<void> {
   await expect(dialog).toBeVisible();
   await dialog.getByRole('button', { name: 'Bestätigen' }).click();
   await expect(dialog).toHaveCount(0);
-}
-
-// BullMQ gehört dem Worker; die Specs brauchen davon nur diese beiden Aufrufe.
-const { Queue } = createRequire(new URL('../../../worker/package.json', import.meta.url))(
-  'bullmq',
-) as {
-  Queue: new (
-    name: string,
-    options: { connection: { url: string } },
-  ) => {
-    add(name: string, data: object, options: object): Promise<unknown>;
-    close(): Promise<void>;
-  };
-};
-
-/**
- * Löst den Lauf aus, der angeforderte Belege erneut übergibt; im Betrieb startet er alle
- * 15 Minuten. Die Portal-Anmeldung der Specs leert Redis und damit auch den Zeitplan.
- */
-export async function transferRequestedDocuments(): Promise<void> {
-  const url = process.env['E2E_REDIS_URL'] ?? process.env['REDIS_URL'] ?? 'redis://127.0.0.1:6379';
-  const queue = new Queue('fibu-belege-nachreichen', { connection: { url } });
-  try {
-    await queue.add('e2e', {}, { removeOnComplete: true, removeOnFail: true });
-  } finally {
-    await queue.close();
-  }
 }
 
 export async function snapshot(page: Page, testInfo: TestInfo, name: string): Promise<void> {

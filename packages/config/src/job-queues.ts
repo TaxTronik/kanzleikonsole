@@ -697,6 +697,34 @@ export function fibuBelegJobId(versionId: string, zweck: FibuBelegJob['zweck']):
   return `fibu-beleg-${versionId}-${zweck}`;
 }
 
+/** Was die Bindung eines Belegs (fibu_document_reference, BELEG) zum Auftrag beiträgt. */
+export interface FibuBelegBindung {
+  readonly tenantId: string;
+  readonly clientId: string;
+  readonly documentId: string;
+  readonly documentVersionId: string;
+  readonly sha256: Uint8Array;
+  readonly fibuBelegZweck: string | null;
+  readonly vonArt: string | null;
+  readonly vonId: string | null;
+}
+
+/** Auftrag aus der Bindung; `null` ohne Urheber (Altbestand ohne erkennbaren Ersteller). */
+export function fibuBelegAuftrag(b: FibuBelegBindung): FibuBelegJob | null {
+  if (b.vonArt === null || b.vonId === null) return null;
+  return {
+    tenantId: b.tenantId,
+    mandantId: b.clientId,
+    dokumentId: b.documentId,
+    versionId: b.documentVersionId,
+    sha256: Array.from(b.sha256, (byte) => byte.toString(16).padStart(2, '0')).join(''),
+    // Beide Werte sichern CHECKs der Datenbank.
+    zweck: b.fibuBelegZweck as FibuBelegJob['zweck'],
+    vonArt: b.vonArt as FibuBelegJob['vonArt'],
+    vonId: b.vonId,
+  };
+}
+
 /**
  * fibu-Anbindung F6: Wiederholung nur für Ausfälle (fibu nicht erreichbar,
  * Zeitlimit, 5xx, Speicher); endgültige Ablehnungen beendet der Worker mit
