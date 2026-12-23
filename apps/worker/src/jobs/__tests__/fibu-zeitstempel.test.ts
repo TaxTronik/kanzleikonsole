@@ -10,7 +10,8 @@
 // abgeliefert; Wiederholung idempotent; lokaler Entwicklungsstempel liefert
 // nichts ab; TSA-Fehler, nicht verankerte Antwort und Ausfall von fibu beenden
 // den Lauf des Tenants, 400 (Ablehnung), 409 und 404 betreffen nur das Siegel;
-// erst mehrere Ablehnungen in Folge beenden ihn (FP-A9-12); belegter Lease:
+// erst mehrere Ablehnungen in Folge beenden ihn, und ein gescheitertes Siegel
+// kommt im nächsten Lauf zuletzt dran (FP-A9-12); belegter Lease:
 // warten, sonst steht der übersprungene Lauf im Log, ebenso eine gescheiterte
 // Freigabe (FP-G2-N01); Lease eines anderen Laufs, Modul aus und fibu nicht konfiguriert rufen nichts; nie
 // Mandanten-ID, Siegel-Hash oder Adresse der TSA im Log.
@@ -36,6 +37,7 @@ import {
 } from '@taxtronik/fibu-contract';
 import { FibuClient, NUR_SYSTEMAKTEUR } from '@taxtronik/fibu-client';
 import type { TimestampPort } from '@taxtronik/evidence';
+import { Gescheiterte } from '../../fibu/ausfall';
 import { zeitstempeldienstUeber } from '../../fibu/dienst';
 import type { ResolvedTsa } from '../../tsa-port';
 import {
@@ -61,6 +63,8 @@ interface FakeSiegel {
   ablehnen?: string;
   /** Jede Ablieferung ablehnen, solange gesetzt. */
   immerAblehnen?: boolean;
+  /** Jede Ablieferung scheitert mit 503, solange gesetzt. */
+  immerGestoert?: boolean;
 }
 
 /** Lokaler fibu-Dienst mit den beiden Endpunkten der Zeitstempel (Vertrag E13). */
@@ -113,6 +117,22 @@ class FakeFibu {
     res.end(JSON.stringify(body));
   }
 
+  /** Ausfall oder Ablehnung zu diesem Siegel, falls eingestellt. */
+  private scheitert(res: ServerResponse, s: FakeSiegel): boolean {
+    if (s.immerGestoert) {
+      this.json(res, 503, { ok: false, fehler: { code: 'ZEITLIMIT' } });
+      return true;
+    }
+    if (!(s.ablehnen ?? s.immerAblehnen)) return false;
+    const code = s.ablehnen ?? 'ZEITSTEMPEL_ZEIT_UNPLAUSIBEL';
+    delete s.ablehnen;
+    this.json(res, 400, {
+      ok: false,
+      fehler: { code: 'UNGUELTIG', meldung: 'abgelehnt', felder: { antwort: [code] } },
+    });
+    return true;
+  }
+
   private antworte(req: IncomingMessage, body: Buffer, res: ServerResponse) {
     if (req.headers.authorization !== `Bearer ${this.token}`) {
       this.json(res, 401, { ok: false, fehler: { code: 'NICHT_AUTHENTIFIZIERT' } });
@@ -160,15 +180,7 @@ class FakeFibu {
         this.json(res, 404, { ok: false, fehler: { code: 'NICHT_GEFUNDEN' } });
         return;
       }
-      if (s.ablehnen ?? s.immerAblehnen) {
-        const code = s.ablehnen ?? 'ZEITSTEMPEL_ZEIT_UNPLAUSIBEL';
-        delete s.ablehnen;
-        this.json(res, 400, {
-          ok: false,
-          fehler: { code: 'UNGUELTIG', meldung: 'abgelehnt', felder: { antwort: [code] } },
-        });
-        return;
-      }
+      if (this.scheitert(res, s)) return;
       if (s.antwort !== undefined && s.antwort !== daten.antwort) {
         this.json(res, 409, {
           ok: false,
@@ -260,7 +272,7 @@ describe('fibu-zeitstempel (E13)', () => {
   let istAktiv: boolean;
   let tsaUrl: string | null;
   let tsaAufrufe: number;
-  let abgelehnt: FibuZeitstempelDeps['abgelehnt'];
+  let gescheitert: Gescheiterte;
 
   beforeAll(() => fibu.starten());
   afterAll(() => fibu.stoppen());
@@ -271,7 +283,7 @@ describe('fibu-zeitstempel (E13)', () => {
     istAktiv = true;
     tsaUrl = 'https://nutzer:geheim@tsa.example.test/rfc3161?token=abc#x';
     tsaAufrufe = 0;
-    abgelehnt = new Map();
+    gescheitert = new Gescheiterte();
     fibu.anfragen = [];
     fibu.siegel = [
       { mandantId: MANDANT_A, siegelNummer: 1, siegelHash: hex('a1') },
@@ -289,7 +301,7 @@ describe('fibu-zeitstempel (E13)', () => {
         tsaAufrufe += 1;
         return { port: tsa, url: tsaUrl, source: 'tenant' };
       },
-      abgelehnt,
+      gescheitert,
       log,
       ...o,
     };
@@ -451,6 +463,23 @@ describe('fibu-zeitstempel (E13)', () => {
     );
     // Die abgelehnten Siegel stehen weiter vorn in der Liste, kommen aber zuletzt dran.
     expect(await stempleFibuSiegel(deps())).toMatchObject({ gestempelt: 3 });
+  });
+
+  // Bis zum 23.12.2026 beendete ein Siegel, an dem fibu immer scheitert, jeden Lauf als erstes.
+  it('FP-A9-12: Ein Siegel, an dem fibu immer scheitert (503), hält die späteren nicht auf', async () => {
+    fibu.siegel[0]!.immerGestoert = true;
+    fibu.siegel[1]!.immerGestoert = true;
+    const gestempelt = () => fibu.siegel.map((s) => s.antwort !== undefined);
+    // Ein Ausfall beendet den Lauf weiterhin; der nächste beginnt mit einem anderen Siegel.
+    for (let i = 0; i < 2; i += 1) {
+      expect(await stempleFibuSiegel(deps())).toMatchObject({ fehler: 1, gestempelt: 0 });
+    }
+    expect(await stempleFibuSiegel(deps())).toMatchObject({ fehler: 1, gestempelt: 1 });
+    expect(gestempelt()).toEqual([false, false, true]);
+    // Auch untereinander: Das zweite ist wieder in Ordnung und wartet nicht auf das erste.
+    delete fibu.siegel[1]!.immerGestoert;
+    for (let i = 0; i < 2; i += 1) await stempleFibuSiegel(deps());
+    expect(gestempelt()).toEqual([false, true, true]);
   });
 
   it('fibu gestört: Lauf endet beim ersten Siegel, keine weitere TSA-Anfrage', async () => {

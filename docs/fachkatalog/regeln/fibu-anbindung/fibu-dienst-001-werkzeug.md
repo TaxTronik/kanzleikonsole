@@ -96,9 +96,10 @@ implementation:
     Stand 23. Dezember 2026 (Nachtrag zu FP-A9-11, ungeprüfter Entwurf) –
     Scheitert die Abfrage, ob fibu den zuletzt angenommenen Stand noch hat,
     sendet der Worker nichts und fragt im nächsten Lauf erneut.
-    Stand 23. Dezember 2026 (Nachtrag zu FP-G2-N03, ungeprüfter Entwurf) – Ein
-    Mandant, an dem fibu immer scheitert, hält die Stammdaten der übrigen nicht
-    mehr auf; der nächste Lauf versucht ihn zuletzt.
+    Stand 23. Dezember 2026 (Nachtrag zu FP-G2-N03 und FP-A9-12, ungeprüfter
+    Entwurf) – Ein Mandant, an dem fibu immer scheitert, hält die Stammdaten der
+    übrigen nicht mehr auf; der nächste Lauf versucht ihn zuletzt. Dasselbe
+    gilt für die Zeitstempel der Siegel.
     Stand 23. Dezember 2026 (FP-A9-04, ungeprüfter Entwurf) – „Keine Steuer“
     im klassischen Modus geht ausdrücklich an fibu und bucht nicht mehr die
     Steuer des vorher gewählten Zwecks.
@@ -762,7 +763,8 @@ Tagessiegel von fibu mit ihrer TSA aus den Einstellungen; fibu ruft keine TSA.
   und 404 betreffen nur das Siegel; der Lauf fährt mit dem nächsten fort. Fünf Ablehnungen in Folge
   beenden ihn, dann liegt es nicht am einzelnen Siegel; abgelehnte Siegel kommen im nächsten Lauf
   zuletzt dran (FP-A9-12, 22. Dezember 2026; bis dahin beendete die erste Ablehnung den Lauf, und
-  spätere Siegel blieben ohne Zeitstempel). Dieselbe Antwort erneut ist in fibu idempotent. Im Log stehen nie Mandanten-IDs,
+  spätere Siegel blieben ohne Zeitstempel). Dasselbe gilt für ein Siegel, an dem die TSA oder fibu
+  ausgefallen ist (23. Dezember 2026): Scheitert fibu an ihm immer, hält es die späteren nicht auf. Dieselbe Antwort erneut ist in fibu idempotent. Im Log stehen nie Mandanten-IDs,
   Siegel-Hashes, Tokens oder die Adresse der TSA.
 - **Texte.** Die drei neuen Prüfcodes `ZEITSTEMPEL_UNGUELTIG`, `ZEITSTEMPEL_FREMDER_WERT` und
   `ZEITSTEMPEL_ZEIT_UNPLAUSIBEL` haben feste Texte (`ungueltig-texte.ts`); eine Person sieht sie

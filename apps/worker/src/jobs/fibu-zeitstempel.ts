@@ -31,8 +31,8 @@
 // anderer Lauf hat es schon gestempelt) und 404 (Siegel unbekannt); der Lauf
 // fährt mit dem nächsten fort (FP-A9-12). Nach FIBU_ABLEHNUNGEN_IN_FOLGE
 // Ablehnungen endet er: Dann liegt es nicht am einzelnen Siegel (meist eine
-// falsch gehende Uhr). Abgelehnte Siegel kommen im nächsten Lauf nach den
-// übrigen dran, damit auch mehrere davon die späteren nicht aufhalten.
+// falsch gehende Uhr). Was gescheitert ist (abgelehnt oder ausgefallen), kommt im
+// nächsten Lauf nach den übrigen dran und hält die späteren so nicht auf.
 // Wiederholbar: Dieselbe Antwort ist in fibu idempotent.
 //
 // Nie im Log: Mandanten-IDs, Siegel-Hashes, Tokens, die Adresse der TSA (sie
@@ -42,6 +42,7 @@
 
 import type { Prisma } from '@prisma/client';
 import { FibuKonflikt, FibuNichtGefunden, FibuUngueltig } from '@taxtronik/fibu-client';
+import type { Gescheiterte } from '../fibu/ausfall';
 import type { FibuZeitstempeldienst, OffenesSiegel } from '../fibu/dienst';
 import {
   FIBU_LEASE_WARTEN_MS,
@@ -72,8 +73,8 @@ export interface FibuZeitstempelDeps {
   jeLauf?: number;
   /** Wartezeit auf den Lease; Vorgabe FIBU_LEASE_WARTEN_MS (Tests kürzer). */
   leaseWartenMs?: number;
-  /** Im vorigen Lauf von fibu abgelehnte Siegel je Tenant (nur im Speicher). */
-  abgelehnt: Map<string, ReadonlySet<string>>;
+  /** Siegel, deren Zeitstempel zuletzt gescheitert ist. */
+  gescheitert: Gescheiterte;
   log: {
     info(obj: Record<string, unknown>, msg: string): void;
     warn(obj: Record<string, unknown>, msg: string): void;
@@ -217,27 +218,22 @@ async function stempleSiegel(
   }
 }
 
-/** Stempelt die offenen Siegel, zuletzt die im vorigen Lauf abgelehnten (Kopf, Fehler). */
+/** Stempelt die offenen Siegel, die zuletzt gescheiterten am Ende (Kopf, Fehler). */
 async function stempleOffene(
   deps: FibuZeitstempelDeps,
   tenantId: string,
   offen: readonly OffenesSiegel[],
   stemple: (siegel: OffenesSiegel) => Promise<SiegelErgebnis>,
 ): Promise<void> {
-  const zuvor = deps.abgelehnt.get(tenantId) ?? new Set<string>();
-  const zuletzt = (s: OffenesSiegel) => zuvor.has(siegelSchluessel(s));
-  const abgelehnt = new Set(offen.filter(zuletzt).map(siegelSchluessel));
-  deps.abgelehnt.set(tenantId, abgelehnt);
   let inFolge = 0;
-  for (const siegel of [...offen.filter((s) => !zuletzt(s)), ...offen.filter(zuletzt)]) {
+  for (const siegel of deps.gescheitert.ordne(tenantId, offen, siegelSchluessel)) {
     const ergebnis = await stemple(siegel);
+    deps.gescheitert.vermerke(tenantId, siegelSchluessel(siegel), ergebnis !== 'weiter');
     if (ergebnis === 'abbruch') return;
     if (ergebnis === 'weiter') {
-      abgelehnt.delete(siegelSchluessel(siegel));
       inFolge = 0;
       continue;
     }
-    abgelehnt.add(siegelSchluessel(siegel));
     inFolge += 1;
     if (inFolge >= FIBU_ABLEHNUNGEN_IN_FOLGE) {
       deps.log.error(

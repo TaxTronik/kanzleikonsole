@@ -18,12 +18,13 @@ import { connection } from '../queues';
 import { log } from '../logger';
 import { isWorkerFibuActive } from '../module-gate';
 import { prismaOwner } from '../prisma-owner';
+import { Gescheiterte } from '../fibu/ausfall';
 import { fibuZeitstempeldienst } from '../fibu/dienst';
 import { resolveTsa } from '../tsa-port';
 import { rueckstandVon, stempleFibuSiegel, type FibuZeitstempelDeps } from './fibu-zeitstempel';
 
-/** Von fibu abgelehnte Siegel je Tenant, für die Lebensdauer des Prozesses. */
-const abgelehnt: FibuZeitstempelDeps['abgelehnt'] = new Map();
+/** Siegel, deren Zeitstempel zuletzt gescheitert ist, für die Lebensdauer des Prozesses. */
+const gescheitert = new Gescheiterte();
 
 export function fibuZeitstempelDeps(): FibuZeitstempelDeps {
   return {
@@ -31,7 +32,7 @@ export function fibuZeitstempelDeps(): FibuZeitstempelDeps {
     istAktiv: isWorkerFibuActive,
     zeitstempeldienst: fibuZeitstempeldienst,
     tsa: (tenantId) => resolveTsa(tenantId, 'stamp'),
-    abgelehnt,
+    gescheitert,
     log,
   };
 }
