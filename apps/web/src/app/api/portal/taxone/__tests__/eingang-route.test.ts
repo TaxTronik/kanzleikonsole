@@ -277,6 +277,24 @@ describe('POST /api/portal/taxone/[mandantId]/eingang', () => {
     expect(m.annehmen).not.toHaveBeenCalled();
   });
 
+  // Next kürzt den Inhalt einer Anfrage auf `experimental.proxyClientMaxBodySize`, wenn
+  // sie durch proxy.ts läuft; die gesendete Länge steht weiter im Kopf.
+  it('unterwegs gekürzte Sendung: 413 mit einem Rat, der hilft, nichts gespeichert', async () => {
+    const ganz = await hochladen([pdf(), pdf()]);
+    const bytes = await ganz.arrayBuffer();
+    const headers = new Headers(ganz.headers);
+    headers.set('content-length', String(bytes.byteLength));
+    const gekuerzt = new NextRequest(ganz.url, {
+      method: 'POST',
+      body: bytes.slice(0, bytes.byteLength - 60),
+      headers,
+    });
+    const { status, body } = await antwort(await senden(Promise.resolve(gekuerzt)));
+    expect(status).toBe(413);
+    expect(body).toEqual({ ok: false, error: expect.stringMatching(/nicht vollständig.*einzeln/) });
+    expect(m.annehmen).not.toHaveBeenCalled();
+  });
+
   it('nichts angenommen: Status und Text aus dem Ergebnis', async () => {
     m.annehmen.mockResolvedValue({
       angenommen: [],

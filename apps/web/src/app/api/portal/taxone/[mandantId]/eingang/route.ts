@@ -12,7 +12,9 @@
 //   3. Freischaltung: Ein leichter Lesezugriff (`portalEinstellungenLesen`)
 //      lässt fibu entscheiden, ob die Mandantin taxone nutzen darf (403
 //      PORTAL_GESPERRT), bevor eine Datei gespeichert wird;
-//   4. Sendung begrenzt lesen (MAX_TAXONE_SENDUNG_BYTES, 25 MiB);
+//   4. Sendung begrenzt lesen (MAX_TAXONE_SENDUNG_BYTES, 25 MiB). Kommt weniger an, als
+//      der Kopf angibt, hat Next den Inhalt gekürzt
+//      (`experimental.proxyClientMaxBodySize`): Noch einmal senden hilft dann nicht;
 //   5. je Datei Ablage in der Konsole und Auftrag an den Worker
 //      (server/fibu/taxone/eingang.ts);
 //   6. ist ein Kontoauszug dabei, der Stand des Bankkontos dafür
@@ -26,7 +28,10 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { portalBaseUrl } from '@taxtronik/config';
 import { ENDPUNKTE } from '@taxtronik/fibu-contract';
 import { assertSameOrigin } from '@/server/http/assert-same-origin';
-import { isRequestBodyTooLargeError, parseFormDataBounded } from '@/server/http/bounded-form-data';
+import {
+  isRequestBodyTooLargeError,
+  readRequestBodyBounded,
+} from '@/server/http/bounded-form-data';
 import { fibuPortalRoute, fibuRouteLesen } from '@/server/fibu/route';
 import { TAXONE_TEXTE } from '@/server/fibu/taxone/aktion';
 import {
@@ -37,6 +42,8 @@ import {
 import { checkPortalWriteLimit, getClientIp } from '@/server/rate-limit';
 
 const ZU_VIEL = 'Das ist zu viel auf einmal. Bitte in kleineren Teilen hochladen.';
+const NICHT_VOLLSTAENDIG =
+  'Die Dateien sind nicht vollständig angekommen, zusammen sind sie zu groß. Bitte laden Sie sie einzeln oder kleiner hoch.';
 const NICHT_ANGEKOMMEN = 'Die Dateien sind nicht angekommen. Bitte noch einmal versuchen.';
 const KEINE_DATEI = 'Bitte eine Datei auswählen.';
 const KOPF = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' };
@@ -57,10 +64,18 @@ async function alsTaxoneFehler(antwort: Response): Promise<NextResponse> {
   return taxoneFehler(antwort.status, text);
 }
 
+/** Weniger Bytes gelesen, als die Anfrage angibt; ohne Angabe (chunked) nicht erkennbar. */
+function gekuerzt(request: NextRequest, gelesen: number): boolean {
+  return Number(request.headers.get('content-length') ?? 0) > gelesen;
+}
+
 async function dateienAus(request: NextRequest): Promise<File[] | NextResponse> {
   let form: FormData;
   try {
-    form = await parseFormDataBounded(request, MAX_TAXONE_SENDUNG_BYTES + 1024 * 1024);
+    const inhalt = await readRequestBodyBounded(request, MAX_TAXONE_SENDUNG_BYTES + 1024 * 1024);
+    if (gekuerzt(request, inhalt.byteLength)) return taxoneFehler(413, NICHT_VOLLSTAENDIG);
+    const headers = { 'content-type': request.headers.get('content-type') ?? '' };
+    form = await new Response(inhalt, { headers }).formData();
   } catch (fehler) {
     return isRequestBodyTooLargeError(fehler)
       ? taxoneFehler(413, ZU_VIEL)
