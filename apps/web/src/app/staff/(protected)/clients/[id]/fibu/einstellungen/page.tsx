@@ -25,7 +25,6 @@ import {
   GELDKONTO,
   kalendertag,
   MONATE,
-  text,
   zeitpunktBerlin,
 } from '@taxtronik/fibu-contract/anzeige';
 import Link from 'next/link';
@@ -34,7 +33,7 @@ import type { z } from 'zod';
 import { fibuLesen, fibuLesenOptional, fibuMandantSeite } from '@/server/fibu/seite';
 import { bankkontenHref, betreuungHref } from '@/server/fibu/taxone/pfade';
 import type { FibuSeitenZustand } from '@/server/fibu/zustand';
-import { BETRIEB_ART } from '../_components/bezeichnungen';
+import { freieBetriebsart } from '../_components/bezeichnungen';
 import {
   FibuFrame,
   FibuMandantZustand,
@@ -261,8 +260,8 @@ export default async function FibuSettingsPage({
           {stamm.units.map((unit) => (
             <li key={unit.id} className="py-2">
               <span className="font-medium text-primary">{unit.name}</span>
-              {unit.kind ? (
-                <span className="text-muted"> · {text(BETRIEB_ART, unit.kind)}</span>
+              {freieBetriebsart(unit.kind) ? (
+                <span className="text-muted"> · {unit.kind}</span>
               ) : null}
               {!unit.active ? <span className="badge-gray ml-2">inaktiv</span> : null}
               <span className="block text-xs text-secondary">

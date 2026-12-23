@@ -637,10 +637,10 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
 - **Offener Ausgang nach 500 (FP-A4-02, 23. Dezember 2026).** Nennt fibu bei `500 INTERN` eine Meldung, riss
   die Datenbankverbindung beim Speichern. Schreibende Aktionen sagen dann, dass der Ausgang nicht feststeht
   und erst der Stand zu prüfen ist; bisher forderten sie zur Wiederholung auf (`zustand.test.ts`).
-- **Kontoart und Betriebsart in Worten (FP-A2-14, FP-G1-N01, 23. Dezember 2026).** Die Kontenliste nennt die
-  Art des Kontos deutsch statt als Code. Hat die Betreuung die Art eines Betriebs gespeichert, nennen die
-  Einstellungen sie mit denselben Worten; frei eingegebene Arten bleiben unverändert
-  (`listen-blaettern.test.tsx`, `seiten-einstellungen.test.tsx`).
+- **Kontoart in Worten, kein Code der Betriebsart (FP-A2-14, FP-G1-N01, 23. Dezember 2026).** Die
+  Kontenliste nennt die Art des Kontos deutsch statt als Code. Die Betreuung speichert die Art eines
+  Betriebs als Code und nennt sie dort in Worten; die Einstellungen zeigen nur eine frei eingegebene Art und
+  verweisen für den Rest auf die Betreuung (`listen-blaettern.test.tsx`, `seiten-einstellungen.test.tsx`).
 - **Zeitlimit je Endpunkt (FP-A4-02, 22. Dezember 2026).** Nennt das Register des Vertrags für einen
   Endpunkt ein eigenes Zeitlimit (60 Sekunden für Stapelvorgänge, die Gesamtprüfung und alles, was
   eine PDF druckt), wartet die Konsole so lange, sonst zehn Sekunden; Wiederholungen eines

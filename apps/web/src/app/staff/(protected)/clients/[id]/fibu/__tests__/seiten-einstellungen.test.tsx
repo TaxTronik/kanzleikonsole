@@ -125,7 +125,7 @@ describe('Betriebe', () => {
     expect(bereich.getByRole('listitem').textContent).toContain('Betrieb Laden');
   });
 
-  it('FP-G1-N01: nennt die in der Betreuung gewählte Art in Worten, eigene Angaben unverändert', async () => {
+  it('FP-G1-N01: zeigt eine frei eingegebene Art, aber keinen Code aus der Betreuung', async () => {
     await zeige({
       units: [
         { ...LADEN, kind: 'OTHER' },
@@ -135,9 +135,9 @@ describe('Betriebe', () => {
     });
     const bereich = within(screen.getByRole('region', { name: 'Betriebe' }));
     expect(bereich.getAllByRole('listitem').map((zeile) => zeile.textContent)).toEqual([
-      expect.stringContaining('Laden · Sonstiger Betrieb'),
-      expect.stringContaining('Hof · Land- und Forstwirtschaft'),
-      expect.stringContaining('Imkerei · Honigverkauf'),
+      expect.stringMatching(/^LadenWirtschaftsjahr ab/),
+      expect.stringMatching(/^HofWirtschaftsjahr ab/),
+      expect.stringMatching(/^Imkerei · HonigverkaufWirtschaftsjahr ab/),
     ]);
   });
 
