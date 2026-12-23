@@ -164,6 +164,7 @@ code_refs:
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/einstellungen/page.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/_components/feldnamen.ts'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/_components/use-fibu-action.ts'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/buchungen/[batchId]/_workbench/entwurfsstand.ts'
 test_refs:
   - apps/web/src/server/fibu/__tests__/zustand.test.ts
   - apps/web/src/server/fibu/__tests__/seite.test.ts
@@ -206,6 +207,7 @@ test_refs:
   - apps/e2e/tests/27-fibu-taxone.spec.ts
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/seiten-einstellungen.test.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/feldnamen.test.ts'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/werkbank-eingaben.test.tsx'
 feature_refs:
   - docs/adr/0016-fibu-als-eigener-dienst.md
 related_rules:
@@ -431,6 +433,12 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   das Feld, wie es in der Maske heißt, bei Zeilen und Komponenten mit Nummer („Komponente 2, Betrag
   brutto“). Ein Feld ohne Beschriftung erscheint ohne Namen, nie mit dem aus dem Vertrag. Die Tabelle
   (`feldnamen.ts`) prüft `feldnamen.test.ts` gegen alle Felder, die der Bereich an fibu sendet.
+- **Ungespeicherte Eingaben der Buchungsmaske (FP-L1-N06, 23. Dezember 2026).** Wer mit offenen
+  Eingaben die Transaktion wechselt, den Stapel einreicht oder festschreibt, wird gefragt; beim
+  Verlassen der Seite warnt der Browser. Eine neue Stapelversion lässt die Eingaben stehen. Hat
+  inzwischen jemand dieselbe Buchung geändert, sperrt die Maske das Speichern, bis sich die Person für
+  den gespeicherten Stand oder ihre Eingaben entscheidet (`entwurfsstand.ts`,
+  `werkbank-eingaben.test.tsx`).
 - **Zeitlimit je Endpunkt (FP-A4-02, 22. Dezember 2026).** Nennt das Register des Vertrags für einen
   Endpunkt ein eigenes Zeitlimit (Stapelvorgänge: 60 Sekunden), wartet die Konsole so lange, sonst
   zehn Sekunden. Druckt fibu dabei eine PDF (Rechnung ausstellen oder stornieren, Monatslauf,

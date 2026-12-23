@@ -18,12 +18,13 @@
 // Die Entwurfslogik (Quellstand `draft.ts`) kommt aus
 // `@taxtronik/fibu-contract/anzeige` (`entwurf.ts`, im fibu-Repo getestet).
 // Alle Schreibwege laufen über `_aktionen/buchen.ts`; nach jeder Änderung lädt
-// die Seite ihre Serverdaten neu. Nicht übernommen (wie im Quellstand):
+// die Seite ihre Serverdaten neu; ungespeicherte Eingaben der Maske bleiben
+// dabei stehen, und wer sie verlässt, wird gefragt (FP-L1-N06). Nicht übernommen (wie im Quellstand):
 // Massenbestätigung von Belegvorschlägen, Beleg-Upload und -Vorschau,
 // Fremdwährungs- und PayPal-Hinweise, Stapel löschen.
 // =============================================================================
 
-import { useState, type ReactNode } from 'react';
+import { useCallback, useRef, useState, type ReactNode } from 'react';
 import {
   neubuchungNachStorno,
   tagImZeitraum,
@@ -82,6 +83,19 @@ export function correctionPrefill(storno: BuchungSicht): ManualPrefill {
   };
 }
 
+/** Rückfrage, bevor ungespeicherte Eingaben der Buchungsmaske verloren gehen. */
+async function discardAllowed(unsaved: boolean): Promise<boolean> {
+  if (!unsaved) return true;
+  return confirmDialog(
+    'Ihre Eingaben zu dieser Transaktion sind noch nicht gespeichert. Ohne Speichern fortfahren?',
+    {
+      title: 'Eingaben nicht gespeichert',
+      confirmLabel: 'Ohne Speichern fortfahren',
+      danger: true,
+    },
+  );
+}
+
 function ModeSwitch({
   mode,
   onChange,
@@ -138,6 +152,10 @@ export function Workbench({
   const [reversal, setReversal] = useState<BuchungSicht | null>(null);
   const [correction, setCorrection] = useState(false);
   const { run, busy, feedback } = useFibuAction();
+  const unsaved = useRef(false);
+  const onUnsavedChange = useCallback((value: boolean) => {
+    unsaved.current = value;
+  }, []);
   const selected = workItems.find((item) => item.id === selectedId) ?? null;
   const selectedEntry = selected?.entryId
     ? entries.find((entry) => entry.id === selected.entryId)
@@ -146,7 +164,21 @@ export function Workbench({
   // Einreichen und Festschreiben nennen die Buchungen, an denen es liegt (FP-V2-N01).
   const failure = (result: ActionResult) => stapelFehlerText(result, entries);
 
+  async function select(id: string) {
+    if (id === selectedId || !(await discardAllowed(unsaved.current))) return;
+    setSelectedId(id);
+  }
+
+  async function submit() {
+    if (!(await discardAllowed(unsaved.current))) return;
+    await run(() => stapelEinreichenAction(clientId, ref), {
+      success: 'Der Stapel ist jetzt in Prüfung.',
+      failure,
+    });
+  }
+
   async function post() {
+    if (!(await discardAllowed(unsaved.current))) return;
     const confirmed = await confirmDialog(
       'Den Stapel endgültig festschreiben? Danach sind die Buchungen unveränderlich; Korrekturen nur noch über Storno. Es folgt eine erneute Anmeldung.',
       { title: 'Festschreiben', confirmLabel: 'Festschreiben' },
@@ -180,11 +212,7 @@ export function Workbench({
         statusBadge={statusBadge}
         busy={busy}
         handlers={{
-          onSubmit: () =>
-            void run(() => stapelEinreichenAction(clientId, ref), {
-              success: 'Der Stapel ist jetzt in Prüfung.',
-              failure,
-            }),
+          onSubmit: () => void submit(),
           onReturn: () =>
             void run(() => stapelZurueckgebenAction(clientId, ref), {
               success: 'Der Stapel ist wieder im Entwurf.',
@@ -202,12 +230,16 @@ export function Workbench({
       <ActionFeedback feedback={feedback} />
       {workItems.length > 0 ? (
         <div className="grid gap-4 lg:grid-cols-[22rem_minmax(0,1fr)]">
-          <WorkItemList items={workItems} selectedId={selectedId} onSelect={setSelectedId} />
+          <WorkItemList
+            items={workItems}
+            selectedId={selectedId}
+            onSelect={(id) => void select(id)}
+          />
           <div className="space-y-3">
             <ModeSwitch mode={mode} onChange={setMode} />
             {selected ? (
               <BookingEditor
-                key={`${selected.id}:${selectedEntry?.id ?? 'neu'}:${batch.version}`}
+                key={selected.id}
                 clientId={clientId}
                 detail={detail}
                 titel={titel}
@@ -218,6 +250,7 @@ export function Workbench({
                 mode={mode}
                 rechte={rechte}
                 onReverse={setReversal}
+                onUnsavedChange={onUnsavedChange}
               />
             ) : (
               <p className="card p-6 text-sm text-muted">Transaktion links auswählen.</p>

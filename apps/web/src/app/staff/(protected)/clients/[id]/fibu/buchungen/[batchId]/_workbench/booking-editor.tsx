@@ -13,13 +13,14 @@
 // tragen und der Satz aufgehen (`buchungssatzAusgeglichen`); Pflichtangaben
 // der gewählten Steuerregeln (`pflichtangaben`, `leistungsdatumNoetig`) werden
 // mitgespeichert, fehlende machen den Stapel prüfpflichtig und sperren die
-// Freigabe. Den Body baut `vorgangsbuchungBody`. Nach dem Festschreiben ist nur
-// noch das Storno möglich. Hinweise des Dienstes zur gespeicherten Buchung
+// Freigabe. Den Body baut `vorgangsbuchungBody`. Eingaben überstehen eine neue
+// Stapelversion (`entwurfsstand.ts`). Nach dem Festschreiben ist nur noch das
+// Storno möglich. Hinweise des Dienstes zur gespeicherten Buchung
 // stehen in der Rückmeldung (`gebuchtMeldung`). Alle Rechenwege kommen aus
 // `@taxtronik/fibu-contract/anzeige`.
 // =============================================================================
 
-import { useState, type FormEvent } from 'react';
+import { useEffect, useMemo, type FormEvent } from 'react';
 import {
   betrag,
   buchungssatzAusgeglichen,
@@ -46,6 +47,7 @@ import type { FibuRechte } from '../../../_components/fibu-frame';
 import { ActionFeedback } from '../../../_components/feedback';
 import { useFibuAction } from '../../../_components/use-fibu-action';
 import { DocumentPicker } from './document-picker';
+import { useEntwurfsstand } from './entwurfsstand';
 import { InvoiceFields, MissingHints, missingPostingHints } from './invoice-fields';
 import { PostingComponents } from './posting-components';
 import { gebuchtMeldung } from './rueckmeldung';
@@ -196,7 +198,7 @@ function EditorFooter({
   editable,
   canReverse,
   busy,
-  balanced,
+  blocked,
   onDelete,
   onReverse,
 }: {
@@ -205,7 +207,8 @@ function EditorFooter({
   editable: boolean;
   canReverse: boolean;
   busy: boolean;
-  balanced: boolean;
+  /** Buchungssatz nicht ausgeglichen oder gespeicherter Stand überholt. */
+  blocked: boolean;
   onDelete: () => void;
   onReverse: (entry: BuchungSicht) => void;
 }) {
@@ -225,10 +228,30 @@ function EditorFooter({
           </button>
         ) : null}
         {editable ? (
-          <button type="submit" className="btn-primary" disabled={busy || !balanced}>
+          <button type="submit" className="btn-primary" disabled={busy || blocked}>
             {busy ? 'Speichert…' : entry ? 'Änderungen speichern' : 'Buchung speichern'}
           </button>
         ) : null}
+      </div>
+    </div>
+  );
+}
+
+/** Die gespeicherte Buchung hat sich unter den eigenen Eingaben geändert. */
+function OutdatedNotice({ onLoad, onKeep }: { onLoad: () => void; onKeep: () => void }) {
+  return (
+    <div className="alert-warning space-y-2" role="alert">
+      <p>
+        Die gespeicherte Buchung wurde inzwischen geändert. Ihre Eingaben stehen noch in der Maske
+        und sind nicht gespeichert.
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className="btn-secondary" onClick={onLoad}>
+          Gespeicherten Stand laden
+        </button>
+        <button type="button" className="btn-secondary" onClick={onKeep}>
+          Meine Eingaben behalten
+        </button>
       </div>
     </div>
   );
@@ -245,6 +268,7 @@ export function BookingEditor({
   mode,
   rechte,
   onReverse,
+  onUnsavedChange,
 }: {
   clientId: string;
   detail: StapelDetail;
@@ -256,18 +280,25 @@ export function BookingEditor({
   mode: Buchungsmodus;
   rechte: FibuRechte;
   onReverse: (entry: BuchungSicht) => void;
+  /** Meldet der Werkbank, ob Eingaben noch nicht gespeichert sind. */
+  onUnsavedChange: (unsaved: boolean) => void;
 }) {
   const { batch } = detail;
   const posted = batch.status === 'POSTED';
   const editable = !posted && rechte.book;
-  const [draft, setDraft] = useState<Vorgangsentwurf>(() =>
-    entwurfFuerArbeitsposten(item, entry, { von: batch.periodFrom, bis: batch.periodTo }),
+  const { periodFrom, periodTo } = batch;
+  const saved = useMemo(
+    () => entwurfFuerArbeitsposten(item, entry, { von: periodFrom, bis: periodTo }),
+    [item, entry, periodFrom, periodTo],
   );
-  // Die Werkbank baut den Editor nach dem Speichern per `key` neu auf; der
-  // feste Platz je Transaktion hält „Transaktion gebucht.“ an seiner Stelle.
+  const stand = useEntwurfsstand(saved, editable);
+  const { entwurf: draft, aendern: patch, geaendert: unsaved } = stand;
+  useEffect(() => {
+    onUnsavedChange(unsaved);
+    return () => onUnsavedChange(false);
+  }, [onUnsavedChange, unsaved]);
+  // Fester Platz je Transaktion: „Transaktion gebucht.“ bleibt an seiner Stelle.
   const { run, busy, feedback } = useFibuAction({ slot: `booking:${item.id}` });
-  const patch = (next: Partial<Vorgangsentwurf>) =>
-    setDraft((current) => ({ ...current, ...next }));
   const balance = restbetragCent(item.source.bookingAmount, draft.components);
   const balanced = buchungssatzAusgeglichen(item.source.bookingAmount, draft.components);
   const fields = pflichtangaben(catalog, draft.components);
@@ -294,6 +325,7 @@ export function BookingEditor({
           entry ? 'Buchung aktualisiert.' : 'Transaktion gebucht.',
           result.ok ? result : {},
         ),
+      onSuccess: stand.gesichert,
     });
   }
 
@@ -311,7 +343,7 @@ export function BookingEditor({
           entryId: entry.id,
           body: { expectedVersion: batch.version },
         }),
-      { success: `Buchung ${entry.reference} gelöscht.` },
+      { success: `Buchung ${entry.reference} gelöscht.`, onSuccess: stand.gesichert },
     );
   }
 
@@ -362,6 +394,7 @@ export function BookingEditor({
           invalid={ungueltigeKomponenten(draft.components)}
         />
       ) : null}
+      {stand.ueberholt ? <OutdatedNotice onLoad={stand.verwerfen} onKeep={stand.behalten} /> : null}
       <ActionFeedback feedback={feedback} />
       <EditorFooter
         entry={entry}
@@ -369,7 +402,7 @@ export function BookingEditor({
         editable={editable}
         canReverse={rechte.book}
         busy={busy}
-        balanced={balanced}
+        blocked={!balanced || stand.ueberholt}
         onDelete={() => void remove()}
         onReverse={onReverse}
       />

@@ -19,7 +19,6 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import type { z } from 'zod';
 import type { UebersichtAntwortSchema } from '@taxtronik/fibu-contract';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Buchungskatalog, StapelDetail } from '../buchungen/[batchId]/_workbench/typen';
 
 type Uebersicht = z.output<typeof UebersichtAntwortSchema>;
 
@@ -93,17 +92,25 @@ import FibuBatchesPage from '../buchungen/page';
 import FibuBatchPage from '../buchungen/[batchId]/page';
 import { postingBlocker, VIER_AUGEN_SPERRE } from '../buchungen/[batchId]/_workbench/batch-header';
 import { correctionPrefill } from '../buchungen/[batchId]/_workbench/workbench';
+import {
+  arbeitsposten,
+  beleg,
+  BETRIEB,
+  buchung,
+  BUCHUNG,
+  DOK_FREI,
+  DOK_OHNE,
+  DOK_TITEL,
+  KATALOG,
+  PERSON,
+  POSTEN,
+  SHA,
+  STAPEL,
+  stapel,
+  storno,
+} from './werkbank-daten';
 
 const MANDANT = '11111111-1111-4111-8111-111111111111';
-const STAPEL = '22222222-2222-4222-8222-222222222222';
-const BETRIEB = '55555555-5555-4555-8555-555555555555';
-const POSTEN = '44444444-4444-4444-8444-444444444444';
-const BUCHUNG = '33333333-3333-4333-8333-333333333333';
-const DOK_TITEL = '66666666-6666-4666-8666-666666666661';
-const DOK_OHNE = '66666666-6666-4666-8666-666666666662';
-const DOK_FREI = '66666666-6666-4666-8666-666666666663';
-const SHA = 'a'.repeat(64);
-const PERSON = { id: '77777777-7777-4777-8777-777777777777', name: 'Anna Muster' };
 
 // ------------------------------------------------------------------ Daten
 
@@ -150,119 +157,6 @@ function uebersicht(fiscalYears: Uebersicht['fiscalYears'], eingerichtet = true)
     deadlines: [],
     holidayNote: '',
     auditTrail: null,
-  };
-}
-
-const KATALOG: Buchungskatalog = {
-  year: 2026,
-  accounts: [{ code: '4925', name: 'Internet', kind: 'EXPENSE', tags: [] }],
-  taxRules: [
-    { code: 'NO_TAX', label: 'Keine Steuer', effect: 'NO_TAX', rate: '0', requiredFields: [] },
-  ],
-  taxKeys: [],
-  purposes: [],
-};
-
-function stapel(
-  batch: Partial<StapelDetail['batch']> = {},
-  rest: Partial<Omit<StapelDetail, 'batch'>> = {},
-): StapelDetail {
-  return {
-    batch: {
-      id: STAPEL,
-      label: 'Buchungen Dezember 2026',
-      status: 'REVIEW',
-      version: 3,
-      businessUnitName: 'Beispiel GmbH',
-      fiscalYear: 2026,
-      periodFrom: '2026-12-01',
-      periodTo: '2026-12-31',
-      requiresReview: false,
-      entryCount: 1,
-      openWorkItems: 0,
-      workItems: 0,
-      createdBy: PERSON,
-      submittedBy: PERSON,
-      postedBy: null,
-      createdAt: '2026-12-01T08:00:00.000Z',
-      postedAt: null,
-      businessUnitId: BETRIEB,
-      fiscalYearId: null,
-      fiscalYearLocked: false,
-      reviewedAt: null,
-      ...batch,
-    },
-    entries: [],
-    workItems: [],
-    documents: [],
-    fourEyes: {
-      viewerCreated: false,
-      viewerSubmitted: false,
-      allowed: true,
-      selfApproval: false,
-      reason: null,
-    },
-    periodCorrectionCandidates: [],
-    ...rest,
-  };
-}
-
-function arbeitsposten(bookingDate: string): StapelDetail['workItems'][number] {
-  return {
-    id: POSTEN,
-    status: 'OPEN',
-    assignmentMode: 'AUTO',
-    entryId: null,
-    source: {
-      id: '99999999-9999-4999-8999-999999999999',
-      sourceSystem: 'QONTO',
-      sourceAccount: 'Geschäftskonto',
-      externalId: 'qonto-1',
-      bookingDate,
-      amount: '-119.00',
-      currency: 'EUR',
-      bookingAmount: '-119.00',
-      bookingAmountIssue: null,
-      recordRole: 'PRIMARY',
-      text: 'Internet Beispiel GmbH',
-      counterparty: 'Beispiel GmbH',
-    },
-    documentMatches: [
-      { dokumentId: DOK_TITEL, disposition: 'PROPOSED', confidence: '0.9' },
-      { dokumentId: DOK_OHNE, disposition: 'PROPOSED', confidence: '0.5' },
-    ],
-  };
-}
-
-function beleg(dokumentId: string): StapelDetail['documents'][number] {
-  return {
-    beleg: { dokumentId, versionId: dokumentId, sha256: SHA },
-    documentType: 'INVOICE',
-    logicalReference: null,
-    allocations: 0,
-  };
-}
-
-function storno(): StapelDetail['entries'][number] {
-  return {
-    id: BUCHUNG,
-    sequence: 1,
-    postingDate: '2026-12-15',
-    documentDate: '2026-12-14',
-    serviceDate: null,
-    paymentDate: '2026-12-15',
-    reference: 'ST-RE-7',
-    description: 'Storno: Internetkosten – Falsches Konto gebucht',
-    euerRecognitionRule: 'REGULAR_CASH_DATE',
-    journalNumber: null,
-    reversalOfId: '12121212-1212-4212-8212-121212121212',
-    reversedById: null,
-    correctionOfId: null,
-    systemTransit: false,
-    workItemId: null,
-    lines: [],
-    components: [],
-    documents: [],
   };
 }
 
@@ -589,10 +483,6 @@ describe('Werkbank: Festschreiben (FIBU-POST-FOUREYES-001, FIBU-POST-STEPUP-001)
     expect(screen.getByRole('button', { name: 'Berichtigung bestätigen' })).toBeTruthy();
   });
 });
-
-function buchung(id: string, reference: string): StapelDetail['entries'][number] {
-  return { ...storno(), id, reference, reversalOfId: null, description: 'Internetkosten' };
-}
 
 describe('Werkbank: betroffene Buchungen und Hinweise des Dienstes', () => {
   const ANDERE = '33333333-3333-4333-8333-333333333334';

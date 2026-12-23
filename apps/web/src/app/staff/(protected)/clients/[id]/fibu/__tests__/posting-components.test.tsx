@@ -55,7 +55,6 @@ const MIT_ZWECK: Buchungskatalog = {
     {
       code: 'internet',
       label: 'Internet',
-      description: '',
       defaultAccountCode: '4925',
       defaultTaxRuleCode: 'VST19',
     },

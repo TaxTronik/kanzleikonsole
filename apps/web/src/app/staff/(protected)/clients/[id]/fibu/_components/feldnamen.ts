@@ -150,7 +150,8 @@ export function feldname(pfad: string): string | null {
   const name = segmente
     .filter((segment) => !/^\d+$/.test(segment))
     .map(bezeichnung)
-    .findLast((treffer) => treffer !== null);
+    .filter((treffer) => treffer !== null)
+    .at(-1);
   if (name === undefined) return null;
   const index = segmente.findIndex((segment) => Object.hasOwn(LISTENEINTRAG, segment));
   const nummer = Number(segmente[index + 1] ?? '');
