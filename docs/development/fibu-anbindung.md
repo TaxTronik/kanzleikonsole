@@ -161,8 +161,15 @@ await client.health(); // GET /v1/health, nur Dienst-Token
 Noch mit dem Dienst (F3b) abzugleichen, weil der Vertrag es nicht ausdrücklich
 festlegt: Dienst-Token als `Authorization: Bearer`, kanonische Pfadsegmente
 wie beim Tax-CMS und der `content-type` einer Datei-Antwort (der Client
-prüft ihn nicht). Ein Vertragstest gegen eine laufende fibu-API folgt mit dem
-Dienst.
+prüft ihn nicht).
+
+Den Vertragstest gegen einen laufenden Dienst startet
+`scripts/fibu/vertragstest.sh <fibu-checkout>` (API und Worker aus dem Commit des
+vendorten Vertrags). `vertrag-pruefer.test.ts` richtet dort eine Buchhaltung mit
+Prüferfreigaben ein und vergleicht die Antworten mit
+`packages/fibu-client/src/testing/pruefer-antworten.json`; mit dieser Datei
+rendern die Tests der Prüferseiten. Hat sich eine Antwort absichtlich geändert,
+zeichnet `FIBU_VERTRAG_AUFZEICHNEN=1` sie neu auf.
 
 ## 3. Konfiguration (`packages/config/src/env-schema.ts`)
 

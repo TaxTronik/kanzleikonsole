@@ -4,10 +4,12 @@
 // (ungeprüfter Entwurf)
 //
 // Zeilen, Summen und Saldo rechnet fibu nur über die Buchungszeilen im Umfang
-// der Freigabe (`prueferKontoblattLesen`). Ein Konto ohne Bewegung im Umfang
-// meldet fibu mit 404. Lange Kontoblätter kommen seitenweise (2000 Zeilen,
-// FP-A9-08); Summen und Saldo gelten für alle Seiten. Die Seite zeigt dann „Konto nicht im Umfang“ wie im
-// Quellstand (`pruefer/[grantId]/konten/page.tsx`, feat/fibu-modul @ 76ca3380).
+// der Freigabe (`prueferKontoblattLesen`). Lange Kontoblätter kommen seitenweise
+// (2000 Zeilen, FP-A9-08); Summen und Saldo gelten für alle Seiten. Zu einem Konto
+// des Mandanten ohne Zeile im Umfang liefert fibu ein leeres Blatt mit Nummer und
+// Namen. Beides gehört nicht zum Umfang: Die Seite zeigt es nicht, sondern
+// „Konto nicht im Umfang“ wie zu einem unbekannten Konto (404).
+// Quellstand: `pruefer/[grantId]/konten/page.tsx` (feat/fibu-modul @ 76ca3380).
 // =============================================================================
 
 import Link from 'next/link';
@@ -71,7 +73,7 @@ export default async function FibuPrueferKontoblattPage({
       </PrueferFrame>
     );
   }
-  const blatt = gelesen.daten;
+  const blatt = gelesen.daten?.total ? gelesen.daten : null;
   return (
     <PrueferFrame
       freigabeId={freigabe.id}
@@ -81,7 +83,12 @@ export default async function FibuPrueferKontoblattPage({
     >
       {kopf}
       {blatt === null ? (
-        <p className="card p-6 text-sm text-muted">Konto nicht im Umfang.</p>
+        <p className="card p-6 text-sm text-muted">
+          Konto nicht im Umfang.
+          {abfrage.von || abfrage.bis
+            ? ' Vielleicht blendet der gewählte Zeitraum seine Buchungen aus.'
+            : ''}
+        </p>
       ) : (
         <>
           <Seitenzahl liste={blatt} einheit="Buchungszeilen" />

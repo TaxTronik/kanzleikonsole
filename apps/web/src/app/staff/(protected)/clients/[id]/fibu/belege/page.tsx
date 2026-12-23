@@ -38,7 +38,6 @@ import {
 } from '../_components/fibu-frame';
 import { Kuerzungshinweis, ListenSeiten } from '../_components/listen-seiten';
 import {
-  belegartText,
   belegeNachTitelTx,
   dokumentDownloadHref,
   dokumentHref,
@@ -47,6 +46,7 @@ import {
   type KonsoleDokument,
   type Titeltreffer,
 } from './dokumente';
+import { belegartText } from '@/components/fibu/belegart';
 import {
   belegfilter,
   DocumentFilter,

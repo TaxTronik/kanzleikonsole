@@ -162,6 +162,7 @@ code_refs:
   - apps/web/src/server/fibu/taxone/dateien.ts
   - apps/web/src/app/staff/pruefer/_lib/datei.ts
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/belege/dokumente.ts'
+  - apps/web/src/components/fibu/belegart.ts
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/buchungen/[batchId]/belegtitel.ts'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/anlagen/belegvorrat.ts'
 test_refs:

@@ -80,7 +80,10 @@ implementation:
     ein Zugriff damit nur, wenn er diesen Mandanten betrifft. Die Bestätigung
     nennt die Freigabe, bevor deren Mandant bekannt ist; ob sie dem Konto
     gehört und gilt, entscheidet fibu. Danach prüft die kanzleikonsole, dass
-    der Mandant zur Kanzlei gehört und nicht anonymisiert ist.
+    der Mandant zur Kanzlei gehört und nicht anonymisiert ist. Zu einem Konto
+    ohne Buchung im Umfang zeigt sie weder Nummer noch Namen. Nennt fibu zu
+    einem Beleg keinen Betrag, steht dort, dass er nicht erfasst ist, bei einer
+    Zahlung für mehrere Belege als Sammelzahlung.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidung 3 (Anbindung)
@@ -161,6 +164,8 @@ test_refs:
   - 'apps/web/src/app/staff/(protected)/fibu/__tests__/arbeitsliste.test.tsx'
   - apps/web/src/app/staff/pruefer/__tests__/datei.test.ts
   - apps/web/src/app/staff/pruefer/__tests__/seiten.test.tsx
+  - apps/web/src/app/staff/pruefer/__tests__/dienstantworten.test.tsx
+  - packages/fibu-client/src/__tests__/vertrag-pruefer.test.ts
   - apps/web/src/__tests__/fibu-pruefer-page-authz.test.ts
   - apps/web/src/__tests__/fibu-route-authz.test.ts
   - apps/web/src/server/auth/__tests__/fibu-pruefer-staff-api.test.ts
@@ -319,7 +324,13 @@ Einzelrechte erhalten.
   (FP-A3-08). Die Adresse eines Archivs trägt deshalb die ID des Exports. Namen kommen aus der
   Konsole, nie aus fibu. Journal, Kontoblatt, Belege und Exporte zeigen je Seite, was fibu liefert
   (100, 2000, 500, 100), dazu Gesamtzahl und Seite, und behalten beim Blättern den Zeitraumfilter;
-  Summe und Saldo des Kontoblatts gelten für alle Seiten (FP-A9-08).
+  Summe und Saldo des Kontoblatts gelten für alle Seiten (FP-A9-08). Zu einem Konto des Mandanten
+  ohne Buchung im Umfang liefert fibu ein leeres Kontoblatt mit Nummer und Namen. Beide liegen
+  außerhalb der Freigabe; die Seite zeigt deshalb „Konto nicht im Umfang“ wie zu einem unbekannten
+  Konto (23. Dezember 2026). Eine Belegzuordnung ohne Betrag heißt „Sammelzahlung für mehrere
+  Belege“, wenn sie einen Steuerschlüssel trägt; ohne Schlüssel hat die Zeile keine Steuerregel, und
+  es steht nur, dass der Betrag nicht erfasst ist. Die Seitentests rendern Antworten, die der
+  Vertragstest beim echten Dienst aufzeichnet und vergleicht.
 - **Benutzerverwaltung.** Prüferkonten erscheinen gekennzeichnet, ohne Formulare für Rollen,
   Einzelrechte, Tätigkeiten und Berufsträger-Angaben; die Aktionen weisen solche Änderungen für
   Prüferkonten mit fester Meldung ab, bevor die Datenbank (Trigger) es täte.
@@ -406,8 +417,9 @@ Mitgliedern der Konsole zugewiesen wird. Umsetzung (Prüfbericht
 - Scheitert das Anlegen des Prüferkontos nach der Annahme durch fibu (etwa dieselbe Adresse
   gleichzeitig vergeben), verweist die Freigabe auf eine Konto-ID ohne Konto; niemand kann sich
   damit anmelden, die Seite zeigt „Prüferkonto fehlt“, und die Kanzlei widerruft die Freigabe.
-- Die Sichtgrenze der Prüferansicht folgt den Antworten von fibu; bei ausgeschaltetem Modul zeigen
-  die Prüferseiten „Kein Zugriff“ statt 404 (Entscheidung offen, Prüfbericht F6).
+- Die Sichtgrenze der Prüferansicht folgt den Antworten von fibu, bis auf das leere Kontoblatt
+  (oben). Den Satz „bei ausgeschaltetem Modul Kein Zugriff statt 404“ hat die Entscheidung E3
+  überholt: Die Prüferseiten antworten dann mit 404 (`seite.test.ts`).
 - Die Schlüssel der kritischen Aktionen kommen aus dem vendorten Vertrag; `FIBU_AUDITOR_GRANT`
   nennt dort zusätzlich `FIBU-AUDITOR-ACCESS-001` (Abweichung vom Quellstand, der Vertrag gilt).
 - Auslegung von E18 (gemeldet, nicht bestätigt): „Nur die Leitung“ ist als ADMIN und PARTNER

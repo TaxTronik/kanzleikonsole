@@ -7,12 +7,16 @@
 // Referenzen auf Dokumente der Konsole (Dokument, Fassung, SHA-256) mit ihren
 // Zuordnungen. Titel und Datei kommen aus der Konsole, nur für Dokumente, die
 // fibu für diese Freigabe gerade liefert (Download: `belege/[dokumentId]`). Je
-// Seite kommen höchstens 500 Belege (FP-A9-08).
+// Seite kommen höchstens 500 Belege (FP-A9-08). Nennt fibu zu einer Zuordnung
+// keinen Betrag, sagt die Seite das, statt einen leeren Betrag zu zeigen
+// (`zuordnungsbetrag`).
 // Quellstand: `pruefer/[grantId]/belege/page.tsx` (feat/fibu-modul @ 76ca3380).
 // =============================================================================
 
+import type { z } from 'zod';
 import { ENDPUNKTE } from '@taxtronik/fibu-contract';
 import { betrag, kalendertag } from '@taxtronik/fibu-contract/anzeige';
+import { belegartText } from '@/components/fibu/belegart';
 import { FibuZustandHinweis } from '@/components/fibu/zustand';
 import { fibuLesen, fibuPrueferSeite } from '@/server/fibu/seite';
 import {
@@ -30,6 +34,24 @@ import {
   seitenAbfrageAus,
   type Suchparameter,
 } from '../../_lib/seite';
+
+type Zuordnung = z.output<
+  typeof ENDPUNKTE.prueferBelegeLesen.antwortSchema
+>['documents'][number]['allocations'][number];
+
+/**
+ * Betrag einer Zuordnung. Ohne Betrag kommt sie bei einer Zahlung für mehrere Belege
+ * (Zeile mit Steuerschlüssel) und an Zeilen ohne Steuerregel, dort auch bei einem
+ * einzigen Beleg; fibu trennt beides nur über den Schlüssel.
+ */
+function zuordnungsbetrag({ grossAmount, taxAmount, taxCode }: Zuordnung): string {
+  if (grossAmount !== null) {
+    return `brutto ${betrag(grossAmount)}, Steuer ${betrag(taxAmount)}`;
+  }
+  return taxCode === null
+    ? 'Betrag je Beleg nicht erfasst'
+    : 'Sammelzahlung für mehrere Belege, Betrag je Beleg nicht erfasst';
+}
 
 export default async function FibuPrueferBelegePage({
   params,
@@ -92,7 +114,8 @@ export default async function FibuPrueferBelegePage({
                 className="card space-y-1 p-4 text-sm"
               >
                 <p className="font-medium text-primary">
-                  {name ?? 'Beleg'} <span className="badge-gray">{eintrag.documentType}</span>
+                  {name ?? 'Beleg'}{' '}
+                  <span className="badge-gray">{belegartText(eintrag.documentType)}</span>
                 </p>
                 {eintrag.logicalReference ? (
                   <p className="text-secondary">Referenz {eintrag.logicalReference}</p>
@@ -116,8 +139,7 @@ export default async function FibuPrueferBelegePage({
                   {eintrag.allocations.map((zuordnung, index) => (
                     <li key={`${zuordnung.reference}:${zuordnung.position}:${index}`}>
                       {kalendertag(zuordnung.postingDate)} · {zuordnung.reference} · Zeile{' '}
-                      {zuordnung.position} · brutto {betrag(zuordnung.grossAmount)}, Steuer{' '}
-                      {betrag(zuordnung.taxAmount)}
+                      {zuordnung.position} · {zuordnungsbetrag(zuordnung)}
                       {zuordnung.taxCode ? ` (${zuordnung.taxCode})` : ''}
                     </li>
                   ))}

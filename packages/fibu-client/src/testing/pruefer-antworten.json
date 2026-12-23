@@ -1,0 +1,644 @@
+{
+  "herkunft": "Antworten des echten fibu-Dienstes; packages/fibu-client/src/__tests__/vertrag-pruefer.test.ts",
+  "fibuCommit": "db92ce296a94d980a231dc97a9b4d5a6b031386f",
+  "antworten": {
+    "umsatzsteuer": {
+      "freigabe": {
+        "grant": {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "mandantId": "00000000-0000-4000-8000-000000000002",
+          "validFrom": "2026-12-01",
+          "validUntil": "2099-12-31",
+          "taxScopes": ["VAT_ADVANCE"]
+        }
+      },
+      "uebersicht": {
+        "grant": {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "mandantId": "00000000-0000-4000-8000-000000000002",
+          "scopeKind": "PERIOD",
+          "periodFrom": "2026-07-01",
+          "periodTo": "2026-12-31",
+          "businessUnits": [],
+          "fiscalYears": [],
+          "taxScopes": ["VAT_ADVANCE"],
+          "validFrom": "2026-12-01",
+          "validUntil": "2099-12-31"
+        },
+        "entries": 2,
+        "documents": 3,
+        "exports": 0,
+        "firstPostingDate": "2026-08-14",
+        "lastPostingDate": "2026-09-10"
+      },
+      "journal": {
+        "total": 2,
+        "page": 1,
+        "pages": 1,
+        "entries": [
+          {
+            "id": "00000000-0000-4000-8000-000000000003",
+            "journalNumber": 1,
+            "fiscalYear": "Handel 2026",
+            "postingDate": "2026-08-14",
+            "documentDate": "2026-08-14",
+            "reference": "RE-100",
+            "description": "Internetanschluss",
+            "reversal": false,
+            "correction": false,
+            "lines": [
+              {
+                "position": 1,
+                "accountCode": "4925",
+                "accountName": "Internetzugang und Datenleitungen",
+                "description": null,
+                "debit": "100.00",
+                "credit": "0.00",
+                "taxCode": "9"
+              },
+              {
+                "position": 2,
+                "accountCode": "1576",
+                "accountName": "Vorsteuer zum Regelsatz von 19 %",
+                "description": null,
+                "debit": "19.00",
+                "credit": "0.00",
+                "taxCode": "9"
+              },
+              {
+                "position": 3,
+                "accountCode": "1200",
+                "accountName": "Hauptgeschäftskonto bei der Bank",
+                "description": null,
+                "debit": "0.00",
+                "credit": "119.00",
+                "taxCode": null
+              }
+            ]
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000004",
+            "journalNumber": 2,
+            "fiscalYear": "Handel 2026",
+            "postingDate": "2026-09-10",
+            "documentDate": "2026-09-10",
+            "reference": "RE-200",
+            "description": "Zwei Rechnungen",
+            "reversal": false,
+            "correction": false,
+            "lines": [
+              {
+                "position": 1,
+                "accountCode": "4925",
+                "accountName": "Internetzugang und Datenleitungen",
+                "description": null,
+                "debit": "200.00",
+                "credit": "0.00",
+                "taxCode": "9"
+              },
+              {
+                "position": 2,
+                "accountCode": "1576",
+                "accountName": "Vorsteuer zum Regelsatz von 19 %",
+                "description": null,
+                "debit": "38.00",
+                "credit": "0.00",
+                "taxCode": "9"
+              },
+              {
+                "position": 3,
+                "accountCode": "1200",
+                "accountName": "Hauptgeschäftskonto bei der Bank",
+                "description": null,
+                "debit": "0.00",
+                "credit": "238.00",
+                "taxCode": null
+              }
+            ]
+          }
+        ]
+      },
+      "konten": {
+        "accounts": [
+          {
+            "id": "00000000-0000-4000-8000-000000000005",
+            "code": "1200",
+            "name": "Hauptgeschäftskonto bei der Bank",
+            "debit": "0.00",
+            "credit": "357.00",
+            "balance": "-357.00"
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000006",
+            "code": "1576",
+            "name": "Vorsteuer zum Regelsatz von 19 %",
+            "debit": "57.00",
+            "credit": "0.00",
+            "balance": "57.00"
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000007",
+            "code": "4925",
+            "name": "Internetzugang und Datenleitungen",
+            "debit": "300.00",
+            "credit": "0.00",
+            "balance": "300.00"
+          }
+        ]
+      },
+      "kontoblatt": {
+        "code": "1200",
+        "name": "Hauptgeschäftskonto bei der Bank",
+        "total": 2,
+        "page": 1,
+        "pages": 1,
+        "lines": [
+          {
+            "entryId": "00000000-0000-4000-8000-000000000003",
+            "journalNumber": 1,
+            "postingDate": "2026-08-14",
+            "reference": "RE-100",
+            "description": "Internetanschluss",
+            "debit": "0.00",
+            "credit": "119.00",
+            "balance": "-119.00"
+          },
+          {
+            "entryId": "00000000-0000-4000-8000-000000000004",
+            "journalNumber": 2,
+            "postingDate": "2026-09-10",
+            "reference": "RE-200",
+            "description": "Zwei Rechnungen",
+            "debit": "0.00",
+            "credit": "238.00",
+            "balance": "-357.00"
+          }
+        ],
+        "totalDebit": "0.00",
+        "totalCredit": "357.00",
+        "balance": "-357.00"
+      },
+      "belege": {
+        "total": 3,
+        "page": 1,
+        "pages": 1,
+        "documents": [
+          {
+            "beleg": {
+              "dokumentId": "00000000-0000-4000-8000-000000000008",
+              "versionId": "00000000-0000-4000-8000-000000000009",
+              "sha256": "0000000000000000000000000000000000000000000000000000000000000001"
+            },
+            "documentType": "PDF_OR_ZUGFERD",
+            "logicalReference": null,
+            "allocations": [
+              {
+                "reference": "RE-200",
+                "postingDate": "2026-09-10",
+                "position": 1,
+                "grossAmount": null,
+                "taxAmount": null,
+                "taxCode": "9"
+              }
+            ]
+          },
+          {
+            "beleg": {
+              "dokumentId": "00000000-0000-4000-8000-000000000010",
+              "versionId": "00000000-0000-4000-8000-000000000011",
+              "sha256": "0000000000000000000000000000000000000000000000000000000000000002"
+            },
+            "documentType": "PDF_OR_ZUGFERD",
+            "logicalReference": null,
+            "allocations": [
+              {
+                "reference": "RE-200",
+                "postingDate": "2026-09-10",
+                "position": 1,
+                "grossAmount": null,
+                "taxAmount": null,
+                "taxCode": "9"
+              }
+            ]
+          },
+          {
+            "beleg": {
+              "dokumentId": "00000000-0000-4000-8000-000000000012",
+              "versionId": "00000000-0000-4000-8000-000000000013",
+              "sha256": "0000000000000000000000000000000000000000000000000000000000000003"
+            },
+            "documentType": "PDF_OR_ZUGFERD",
+            "logicalReference": null,
+            "allocations": [
+              {
+                "reference": "RE-100",
+                "postingDate": "2026-08-14",
+                "position": 1,
+                "grossAmount": "119.00",
+                "taxAmount": "19.00",
+                "taxCode": "9"
+              }
+            ]
+          }
+        ]
+      },
+      "exporte": {
+        "total": 0,
+        "page": 1,
+        "pages": 1,
+        "exports": []
+      },
+      "blattAusserhalb": {
+        "code": "4360",
+        "name": "Betriebliche Versicherungen",
+        "total": 0,
+        "page": 1,
+        "pages": 1,
+        "lines": [],
+        "totalDebit": "0.00",
+        "totalCredit": "0.00",
+        "balance": "0.00"
+      }
+    },
+    "euer": {
+      "freigabe": {
+        "grant": {
+          "id": "00000000-0000-4000-8000-000000000014",
+          "mandantId": "00000000-0000-4000-8000-000000000002",
+          "validFrom": "2026-12-01",
+          "validUntil": "2099-12-31",
+          "taxScopes": ["EUER"]
+        }
+      },
+      "uebersicht": {
+        "grant": {
+          "id": "00000000-0000-4000-8000-000000000014",
+          "mandantId": "00000000-0000-4000-8000-000000000002",
+          "scopeKind": "PERIOD",
+          "periodFrom": "2026-01-01",
+          "periodTo": "2026-12-31",
+          "businessUnits": [],
+          "fiscalYears": [],
+          "taxScopes": ["EUER"],
+          "validFrom": "2026-12-01",
+          "validUntil": "2099-12-31"
+        },
+        "entries": 4,
+        "documents": 4,
+        "exports": 1,
+        "firstPostingDate": "2026-03-05",
+        "lastPostingDate": "2026-09-15"
+      },
+      "journal": {
+        "total": 4,
+        "page": 1,
+        "pages": 1,
+        "entries": [
+          {
+            "id": "00000000-0000-4000-8000-000000000015",
+            "journalNumber": 4,
+            "fiscalYear": "Handel 2026",
+            "postingDate": "2026-03-05",
+            "documentDate": "2026-03-05",
+            "reference": "RE-050",
+            "description": "Nicht im Umfang: vor dem Zeitraum",
+            "reversal": false,
+            "correction": false,
+            "lines": [
+              {
+                "position": 1,
+                "accountCode": "4925",
+                "accountName": "Internetzugang und Datenleitungen",
+                "description": null,
+                "debit": "50.00",
+                "credit": "0.00",
+                "taxCode": "9"
+              },
+              {
+                "position": 2,
+                "accountCode": "1576",
+                "accountName": "Vorsteuer zum Regelsatz von 19 %",
+                "description": null,
+                "debit": "9.50",
+                "credit": "0.00",
+                "taxCode": "9"
+              },
+              {
+                "position": 3,
+                "accountCode": "1200",
+                "accountName": "Hauptgeschäftskonto bei der Bank",
+                "description": null,
+                "debit": "0.00",
+                "credit": "59.50",
+                "taxCode": null
+              }
+            ]
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000003",
+            "journalNumber": 1,
+            "fiscalYear": "Handel 2026",
+            "postingDate": "2026-08-14",
+            "documentDate": "2026-08-14",
+            "reference": "RE-100",
+            "description": "Internetanschluss",
+            "reversal": false,
+            "correction": false,
+            "lines": [
+              {
+                "position": 1,
+                "accountCode": "4925",
+                "accountName": "Internetzugang und Datenleitungen",
+                "description": null,
+                "debit": "100.00",
+                "credit": "0.00",
+                "taxCode": "9"
+              },
+              {
+                "position": 2,
+                "accountCode": "1576",
+                "accountName": "Vorsteuer zum Regelsatz von 19 %",
+                "description": null,
+                "debit": "19.00",
+                "credit": "0.00",
+                "taxCode": "9"
+              },
+              {
+                "position": 3,
+                "accountCode": "1200",
+                "accountName": "Hauptgeschäftskonto bei der Bank",
+                "description": null,
+                "debit": "0.00",
+                "credit": "119.00",
+                "taxCode": null
+              }
+            ]
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000004",
+            "journalNumber": 2,
+            "fiscalYear": "Handel 2026",
+            "postingDate": "2026-09-10",
+            "documentDate": "2026-09-10",
+            "reference": "RE-200",
+            "description": "Zwei Rechnungen",
+            "reversal": false,
+            "correction": false,
+            "lines": [
+              {
+                "position": 1,
+                "accountCode": "4925",
+                "accountName": "Internetzugang und Datenleitungen",
+                "description": null,
+                "debit": "200.00",
+                "credit": "0.00",
+                "taxCode": "9"
+              },
+              {
+                "position": 2,
+                "accountCode": "1576",
+                "accountName": "Vorsteuer zum Regelsatz von 19 %",
+                "description": null,
+                "debit": "38.00",
+                "credit": "0.00",
+                "taxCode": "9"
+              },
+              {
+                "position": 3,
+                "accountCode": "1200",
+                "accountName": "Hauptgeschäftskonto bei der Bank",
+                "description": null,
+                "debit": "0.00",
+                "credit": "238.00",
+                "taxCode": null
+              }
+            ]
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000016",
+            "journalNumber": 3,
+            "fiscalYear": "Handel 2026",
+            "postingDate": "2026-09-15",
+            "documentDate": "2026-09-15",
+            "reference": "VS-300",
+            "description": "Nicht im Umfang: ohne Umsatzsteuer",
+            "reversal": false,
+            "correction": false,
+            "lines": [
+              {
+                "position": 1,
+                "accountCode": "4360",
+                "accountName": "Betriebliche Versicherungen",
+                "description": null,
+                "debit": "300.00",
+                "credit": "0.00",
+                "taxCode": null
+              },
+              {
+                "position": 2,
+                "accountCode": "1200",
+                "accountName": "Hauptgeschäftskonto bei der Bank",
+                "description": null,
+                "debit": "0.00",
+                "credit": "300.00",
+                "taxCode": null
+              }
+            ]
+          }
+        ]
+      },
+      "konten": {
+        "accounts": [
+          {
+            "id": "00000000-0000-4000-8000-000000000005",
+            "code": "1200",
+            "name": "Hauptgeschäftskonto bei der Bank",
+            "debit": "0.00",
+            "credit": "716.50",
+            "balance": "-716.50"
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000006",
+            "code": "1576",
+            "name": "Vorsteuer zum Regelsatz von 19 %",
+            "debit": "66.50",
+            "credit": "0.00",
+            "balance": "66.50"
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000017",
+            "code": "4360",
+            "name": "Betriebliche Versicherungen",
+            "debit": "300.00",
+            "credit": "0.00",
+            "balance": "300.00"
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000007",
+            "code": "4925",
+            "name": "Internetzugang und Datenleitungen",
+            "debit": "350.00",
+            "credit": "0.00",
+            "balance": "350.00"
+          }
+        ]
+      },
+      "kontoblatt": {
+        "code": "1200",
+        "name": "Hauptgeschäftskonto bei der Bank",
+        "total": 4,
+        "page": 1,
+        "pages": 1,
+        "lines": [
+          {
+            "entryId": "00000000-0000-4000-8000-000000000015",
+            "journalNumber": 4,
+            "postingDate": "2026-03-05",
+            "reference": "RE-050",
+            "description": "Nicht im Umfang: vor dem Zeitraum",
+            "debit": "0.00",
+            "credit": "59.50",
+            "balance": "-59.50"
+          },
+          {
+            "entryId": "00000000-0000-4000-8000-000000000003",
+            "journalNumber": 1,
+            "postingDate": "2026-08-14",
+            "reference": "RE-100",
+            "description": "Internetanschluss",
+            "debit": "0.00",
+            "credit": "119.00",
+            "balance": "-178.50"
+          },
+          {
+            "entryId": "00000000-0000-4000-8000-000000000004",
+            "journalNumber": 2,
+            "postingDate": "2026-09-10",
+            "reference": "RE-200",
+            "description": "Zwei Rechnungen",
+            "debit": "0.00",
+            "credit": "238.00",
+            "balance": "-416.50"
+          },
+          {
+            "entryId": "00000000-0000-4000-8000-000000000016",
+            "journalNumber": 3,
+            "postingDate": "2026-09-15",
+            "reference": "VS-300",
+            "description": "Nicht im Umfang: ohne Umsatzsteuer",
+            "debit": "0.00",
+            "credit": "300.00",
+            "balance": "-716.50"
+          }
+        ],
+        "totalDebit": "0.00",
+        "totalCredit": "716.50",
+        "balance": "-716.50"
+      },
+      "belege": {
+        "total": 4,
+        "page": 1,
+        "pages": 1,
+        "documents": [
+          {
+            "beleg": {
+              "dokumentId": "00000000-0000-4000-8000-000000000018",
+              "versionId": "00000000-0000-4000-8000-000000000019",
+              "sha256": "0000000000000000000000000000000000000000000000000000000000000004"
+            },
+            "documentType": "PDF_OR_ZUGFERD",
+            "logicalReference": null,
+            "allocations": [
+              {
+                "reference": "VS-300",
+                "postingDate": "2026-09-15",
+                "position": 1,
+                "grossAmount": null,
+                "taxAmount": null,
+                "taxCode": null
+              }
+            ]
+          },
+          {
+            "beleg": {
+              "dokumentId": "00000000-0000-4000-8000-000000000008",
+              "versionId": "00000000-0000-4000-8000-000000000009",
+              "sha256": "0000000000000000000000000000000000000000000000000000000000000001"
+            },
+            "documentType": "PDF_OR_ZUGFERD",
+            "logicalReference": null,
+            "allocations": [
+              {
+                "reference": "RE-200",
+                "postingDate": "2026-09-10",
+                "position": 1,
+                "grossAmount": null,
+                "taxAmount": null,
+                "taxCode": "9"
+              }
+            ]
+          },
+          {
+            "beleg": {
+              "dokumentId": "00000000-0000-4000-8000-000000000010",
+              "versionId": "00000000-0000-4000-8000-000000000011",
+              "sha256": "0000000000000000000000000000000000000000000000000000000000000002"
+            },
+            "documentType": "PDF_OR_ZUGFERD",
+            "logicalReference": null,
+            "allocations": [
+              {
+                "reference": "RE-200",
+                "postingDate": "2026-09-10",
+                "position": 1,
+                "grossAmount": null,
+                "taxAmount": null,
+                "taxCode": "9"
+              }
+            ]
+          },
+          {
+            "beleg": {
+              "dokumentId": "00000000-0000-4000-8000-000000000012",
+              "versionId": "00000000-0000-4000-8000-000000000013",
+              "sha256": "0000000000000000000000000000000000000000000000000000000000000003"
+            },
+            "documentType": "PDF_OR_ZUGFERD",
+            "logicalReference": null,
+            "allocations": [
+              {
+                "reference": "RE-100",
+                "postingDate": "2026-08-14",
+                "position": 1,
+                "grossAmount": "119.00",
+                "taxAmount": "19.00",
+                "taxCode": "9"
+              }
+            ]
+          }
+        ]
+      },
+      "exporte": {
+        "total": 1,
+        "page": 1,
+        "pages": 1,
+        "exports": [
+          {
+            "id": "00000000-0000-4000-8000-000000000020",
+            "exportType": "GOBD_Z3",
+            "periodFrom": "2026-01-01",
+            "periodTo": "2026-12-31",
+            "completedAt": "2026-12-23T09:00:00.000Z",
+            "archiveSha256": "0000000000000000000000000000000000000000000000000000000000000005",
+            "manifestHash": "0000000000000000000000000000000000000000000000000000000000000006",
+            "dokument": {
+              "dokumentId": "00000000-0000-4000-8000-000000000021",
+              "versionId": "00000000-0000-4000-8000-000000000022",
+              "sha256": "0000000000000000000000000000000000000000000000000000000000000005"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

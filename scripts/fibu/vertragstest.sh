@@ -4,13 +4,15 @@
 #
 #   bash scripts/fibu/vertragstest.sh <fibu-checkout> [<commit>]
 #
-# Baut fibu-api und fibu-migrate aus genau dem Commit, aus dem
+# Baut fibu-api, fibu-migrate und fibu-worker aus genau dem Commit, aus dem
 # packages/fibu-contract vendort ist (VENDOR.json, `quelle.commit`; ein anderer
 # Commit nur ausdrücklich als zweites Argument), startet PostgreSQL, den
-# Migrationsläufer und die API mit Geheimnissen nur als Dateien,
-# veröffentlicht die API nur auf 127.0.0.1 und führt
-# packages/fibu-client/src/__tests__/vertrag-dienst.test.ts mit dem echten
-# Client aus. Die Bausteine (Bauen aus `git archive`, Wegwerfwerte, Volume,
+# Migrationsläufer, die API und den Worker (erstellt den Export der
+# Prüferansicht) mit Geheimnissen nur als Dateien, veröffentlicht die API nur
+# auf 127.0.0.1 und führt vertrag-dienst.test.ts und vertrag-pruefer.test.ts
+# (packages/fibu-client/src/__tests__) mit dem echten Client aus. Mit
+# FIBU_VERTRAG_AUFZEICHNEN=1 schreibt der zweite die Antworten neu, mit denen die
+# Tests der Prüferseiten rendern (packages/fibu-client/src/testing). Die Bausteine (Bauen aus `git archive`, Wegwerfwerte, Volume,
 # Start) teilt das Skript mit dem E2E-Lauf (scripts/fibu/dienst-lib.sh).
 # Container, Volume und Netz tragen das Präfix FIBU_VERTRAG_PRAEFIX (Standard
 # fibu-vertrag-<pid>) und werden am Ende entfernt; Port FIBU_VERTRAG_PORT
@@ -45,19 +47,21 @@ fehler() {
   exit 1
 }
 
-melde "baue fibu-api und fibu-migrate aus fibu@${COMMIT:0:12}"
-fibu_bauen "$FIBU" "$COMMIT" "$TMP" "$P" api migrate || fehler 'Build gescheitert'
+melde "baue fibu-api, fibu-migrate und fibu-worker aus fibu@${COMMIT:0:12}"
+fibu_bauen "$FIBU" "$COMMIT" "$TMP" "$P" api migrate worker || fehler 'Build gescheitert'
 fibu_geheimnisse "$TMP" "$P-db" konsole-vertrag
 fibu_db_und_migration "$P" "$COMMIT" "$TMP" || fehler 'Datenbank oder migrate gescheitert'
 melde "migrate: $(tail -1 "$TMP/migrate.log")"
 fibu_api_starten "$P" "$COMMIT" "127.0.0.1:$PORT" || fehler 'api nicht gesund'
-melde "fibu-api gesund auf 127.0.0.1:$PORT"
+fibu_worker_starten "$P" "$COMMIT" || fehler 'worker läuft nicht'
+melde "fibu-api gesund auf 127.0.0.1:$PORT, worker läuft"
 
 cd "$WURZEL"
 FIBU_VERTRAG_URL="http://127.0.0.1:$PORT" \
   FIBU_VERTRAG_TOKEN_DATEI="$(fibu_nativ "$TMP/konsole/token")" \
   FIBU_VERTRAG_SCHLUESSEL_DATEI="$(fibu_nativ "$TMP/konsole/schluessel.pem")" \
   FIBU_VERTRAG_KID=konsole-vertrag \
-  pnpm --filter @taxtronik/fibu-client exec vitest run src/__tests__/vertrag-dienst.test.ts ||
+  pnpm --filter @taxtronik/fibu-client exec vitest run \
+  src/__tests__/vertrag-dienst.test.ts src/__tests__/vertrag-pruefer.test.ts ||
   { docker logs "$P-api" 2>&1 | tail -40 >&2 || true; fehler 'Vertragstest rot'; }
 melde "Vertragstest gegen fibu@${COMMIT:0:12} bestanden"

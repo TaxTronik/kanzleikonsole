@@ -224,6 +224,7 @@ test_refs:
   - packages/fibu-client/src/__tests__/client.test.ts
   - packages/fibu-client/src/__tests__/schutzschalter.test.ts
   - packages/fibu-client/src/__tests__/vertrag-dienst.test.ts
+  - packages/fibu-client/src/__tests__/vertrag-pruefer.test.ts
   - packages/tax/src/__tests__/steuerregion.test.ts
   - apps/worker/src/jobs/__tests__/fibu-stammdaten-db.test.ts
   - apps/worker/src/jobs/__tests__/fibu-zeitstempel.test.ts
