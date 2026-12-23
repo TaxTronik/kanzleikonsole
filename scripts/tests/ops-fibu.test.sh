@@ -733,6 +733,10 @@ test_external_keys_change_only_with_an_explicit_setup() {
   [[ "$(env_value "$env_file" FIBU_ACTOR_PRIVATE_KEY)" != "$privat" ]] || test_fail "setup kept a key pair without kid"
   assert_contains "$out" "$(env_value "$env_file" FIBU_ACTOR_KEY_ID)="
   assert_contains "$out" "gilt nicht mehr"
+  # Volle Platte unter dem Protokoll: Die .env nennt schon das externe fibu, der
+  # Lauf muss App und Worker noch neu starten. Im Hintergrund, damit set -e gilt.
+  fibu_isolated "$env_file" cmd_fibu_setup external --no-start </dev/null >/dev/full 2>"$out" &
+  wait "$!" || { cat "$out" >&2; test_fail "an unwritable message ends the external setup"; }
   pass "FP-L1-N09: deploy and update never replace or create the key pair of an external fibu, only an explicit setup does"
 }
 

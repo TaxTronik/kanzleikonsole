@@ -1321,8 +1321,9 @@ fibu_configure_managed() {
 fibu_print_public_key_entry() {
   local public
   public="$(tcms_public_key_for_private "${FIBU_ACTOR_PRIVATE_KEY:-}")" || return 0
-  printf '\nOeffentlicher Akteursschluessel fuer das externe fibu (an FIBU_ACTOR_PUBLIC_KEYS anhaengen):\n'
-  printf '  %s=%s\n\n' "${FIBU_ACTOR_KEY_ID:-}" "$public"
+  # Wie info: Nicht schreibbar (volle Platte) bricht die schon wirksame Einrichtung nicht ab.
+  printf '\nOeffentlicher Akteursschluessel fuer das externe fibu (an FIBU_ACTOR_PUBLIC_KEYS anhaengen):\n' || true
+  printf '  %s=%s\n\n' "${FIBU_ACTOR_KEY_ID:-}" "$public" || true
 }
 
 fibu_configure_external() {
