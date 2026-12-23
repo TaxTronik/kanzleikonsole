@@ -443,7 +443,7 @@ Unzulässige oder nicht prüfbare Tokens werden bereits im JWT-Callback verworfe
 sowie die Callbacks der beiden Staff-Credentials-Provider Auth.js; der
 Sessionendpunkt, `signin`, `providers`, `error`, alle übrigen Aktionen und der
 Portal-Callback antworten 404, eine erlaubte Aktion mit anderer Methode 405,
-jeweils ohne Auth.js aufzurufen. Damit erneuert kein HTTP-Endpunkt mehr ein
+ein Inhalt über 64 KiB 413, jeweils ohne Auth.js aufzurufen. Damit erneuert kein HTTP-Endpunkt mehr ein
 Sitzungscookie; die Prüfung im JWT-Callback bleibt als Absicherung. Ein signierter
 `sessionIssuedAt`-Wert bewahrt den ursprünglichen Anmeldezeitpunkt über
 Erneuerungen hinweg. Tokens ohne diesen Wert werden gesperrt, weil ihr `iat`
@@ -630,8 +630,8 @@ zwischen Anmeldung und Erneuerung liegenden Widerrufs gesperrt. Diese
 Erneuerung ist über die Route seit B5 nicht mehr erreichbar; die Regression
 belegt die Prüfung im JWT-Callback als Absicherung. Der Routentest belegt je
 Oberfläche, dass genau die erlaubten Endpunkte Auth.js erreichen und alle
-übrigen mit 404 beziehungsweise 405 ohne Auth.js-Aufruf antworten, gegen
-echtes Auth.js auch Credentials-Callback, Fehlerumleitung zur Anmeldung und
+übrigen mit 404 beziehungsweise 405 und zu große Inhalte mit 413 ohne
+Auth.js-Aufruf antworten, gegen echtes Auth.js auch Credentials-Callback, Fehlerumleitung zur Anmeldung und
 Abmelden.
 
 Im regulären Passwort-/TOTP-Modus nimmt dasselbe beschriftete Loginfeld

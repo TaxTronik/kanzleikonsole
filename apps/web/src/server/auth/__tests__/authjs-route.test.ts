@@ -56,7 +56,11 @@ vi.mock('../staff-login', () => ({
   DEV_SKIP_TOTP: false,
 }));
 
-import { restrictAuthJsRoute, type AuthJsRouteHandlers } from '../authjs-route';
+import {
+  AUTHJS_MAX_BODY_BYTES,
+  restrictAuthJsRoute,
+  type AuthJsRouteHandlers,
+} from '../authjs-route';
 import { STAFF_AUTHJS_ROUTE, staffHandlers } from '../staff';
 import { PORTAL_AUTHJS_ROUTE, portalHandlers } from '../portal';
 import * as staffRoute from '@/app/api/auth/staff/[...nextauth]/route';
@@ -74,7 +78,7 @@ function request(method: string, path: string, init: NextRequestInit = {}): Next
 
 /** Wie Next.js: HEAD läuft über den GET-Export, alles außer GET/HEAD hier über POST. */
 function send(
-  handlers: AuthJsRouteHandlers<NextRequest>,
+  handlers: AuthJsRouteHandlers,
   method: string,
   path: string,
   init: NextRequestInit = {},
@@ -165,6 +169,31 @@ describe.each([
     }
   });
 
+  // Vor der Anmeldung liest Auth.js den Inhalt ohne eigene Grenze; Next lässt für
+  // Uploads bis 27 MiB durch (PROXY_BODY_LIMIT_BYTES).
+  it.each([
+    ['mit Content-Length', (bytes: Uint8Array<ArrayBuffer>) => bytes],
+    ['ohne Content-Length', (bytes: Uint8Array<ArrayBuffer>) => new Blob([bytes]).stream()],
+  ])('reicht nur Inhalte bis zur Grenze weiter, vollständig (%s)', async (_name, asBody) => {
+    const path = `${surface === 'staff' ? STAFF : PORTAL}/signout`;
+    const post = (size: number) => {
+      const body = asBody(new Uint8Array(size).fill(120));
+      const headers: Record<string, string> =
+        body instanceof Uint8Array ? { 'content-length': String(size) } : {};
+      return send(handlers(), 'POST', path, { body, headers, duplex: 'half' });
+    };
+    const delegate = h.delegate[surface];
+
+    const tooLarge = await post(AUTHJS_MAX_BODY_BYTES + 1);
+    expect([tooLarge.status, await tooLarge.text()]).toEqual([413, '']);
+    expect(delegate).not.toHaveBeenCalled();
+
+    await post(AUTHJS_MAX_BODY_BYTES);
+    const forwarded = delegate.mock.calls[0]![0] as NextRequest;
+    expect(forwarded).toBeInstanceOf(NextRequest);
+    expect((await forwarded.arrayBuffer()).byteLength).toBe(AUTHJS_MAX_BODY_BYTES);
+  });
+
   it('die Route exportiert genau die beschränkten Handler', () => {
     const route = surface === 'staff' ? staffRoute : portalRoute;
     expect(route.GET).toBe(handlers().GET);
@@ -207,13 +236,13 @@ describe('B5: mit echtem Auth.js und der echten Oberflächen-Konfiguration', () 
       logger: { error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
     };
     const handler = (request: NextRequest) => Auth(request, config);
-    const raw: AuthJsRouteHandlers<NextRequest> = { GET: handler, POST: handler };
+    const raw: AuthJsRouteHandlers = { GET: handler, POST: handler };
     const spec = surface === 'staff' ? STAFF_AUTHJS_ROUTE : PORTAL_AUTHJS_ROUTE;
     return { raw, restricted: restrictAuthJsRoute(raw, spec) };
   }
 
   async function csrfPair(
-    handlers: AuthJsRouteHandlers<NextRequest>,
+    handlers: AuthJsRouteHandlers,
     base: string,
   ): Promise<{ token: string; cookie: string }> {
     const response = await send(handlers, 'GET', `${base}/csrf`);

@@ -7,7 +7,10 @@ import { availableParallelism } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
-import { SERVER_ACTION_BODY_LIMIT_BYTES } from './src/lib/upload-limits.mjs';
+import {
+  PROXY_BODY_LIMIT_BYTES,
+  SERVER_ACTION_BODY_LIMIT_BYTES,
+} from './src/lib/upload-limits.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -241,6 +244,9 @@ const nextConfig = {
       // client_max_body_size 26M, Traefik maxRequestBodyBytes 26 MiB) passen.
       bodySizeLimit: SERVER_ACTION_BODY_LIMIT_BYTES,
     },
+    // proxy.ts läuft vor allen Seiten und Routen. Next hält dafür den Inhalt jeder
+    // Anfrage vor und schnitte ihn ohne diese Zeile bei 10 MB ab.
+    proxyClientMaxBodySize: PROXY_BODY_LIMIT_BYTES,
   },
 };
 

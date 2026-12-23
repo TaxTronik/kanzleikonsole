@@ -11,7 +11,8 @@ import {
   N8N_CALLBACK_OPERATIONS,
   N8nCallbackReceiptConflictError,
 } from '@/server/n8n/callback-receipts';
-import { INBOUND_MAIL_FIELDS } from '@/server/n8n/callback-schemas';
+import { INBOUND_MAIL_FIELDS, N8N_CALLBACK_MAX_BODY_BYTES } from '@/server/n8n/callback-schemas';
+import { readRequestTextBounded } from '@/server/http/bounded-form-data';
 import { log } from '@/server/logger';
 
 const InboundSchema = z.object(INBOUND_MAIL_FIELDS).strict();
@@ -28,7 +29,7 @@ export async function POST(request: NextRequest) {
 
   let body: unknown;
   try {
-    body = await request.json();
+    body = JSON.parse(await readRequestTextBounded(request, N8N_CALLBACK_MAX_BODY_BYTES));
   } catch {
     return NextResponse.json({ error: 'invalid_json' }, { status: 400 });
   }

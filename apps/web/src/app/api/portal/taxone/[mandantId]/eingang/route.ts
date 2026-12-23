@@ -12,9 +12,9 @@
 //   3. Freischaltung: Ein leichter Lesezugriff (`portalEinstellungenLesen`)
 //      lässt fibu entscheiden, ob die Mandantin taxone nutzen darf (403
 //      PORTAL_GESPERRT), bevor eine Datei gespeichert wird;
-//   4. Sendung begrenzt lesen (MAX_TAXONE_SENDUNG_BYTES, 25 MiB). Kommt weniger an, als
-//      der Kopf angibt, hat Next den Inhalt gekürzt
-//      (`experimental.proxyClientMaxBodySize`): Noch einmal senden hilft dann nicht;
+//   4. Sendung begrenzt lesen (MAX_TAXONE_SENDUNG_BYTES, 25 MiB). Next lässt so viel
+//      durch (PROXY_BODY_LIMIT_BYTES in lib/upload-limits.mjs). Kommt trotzdem weniger
+//      an, als der Kopf angibt, wurde unterwegs gekürzt: Noch einmal senden hilft nicht;
 //   5. je Datei Ablage in der Konsole und Auftrag an den Worker
 //      (server/fibu/taxone/eingang.ts);
 //   6. ist ein Kontoauszug dabei, der Stand des Bankkontos dafür

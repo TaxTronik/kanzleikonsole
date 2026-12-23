@@ -35,6 +35,7 @@ vi.mock('../nonce-store', () => ({
 }));
 
 import { NextRequest, NextResponse } from 'next/server';
+import { N8N_CALLBACK_MAX_BODY_BYTES } from '../callback-schemas';
 import { runReservedN8nRequest, verifyN8nSignature } from '../verify';
 
 beforeEach(() => {
@@ -107,6 +108,22 @@ describe('verifyN8nSignature — Happy Path', () => {
     expect(r.ok).toBe(true);
     if (!r.ok) throw new Error(`Signatur unerwartet abgelehnt: ${r.error}`);
     expect(r.body).toBe(body);
+  });
+});
+
+describe('verifyN8nSignature — begrenzter Inhalt', () => {
+  // Gelesen wird vor der Prüfung der Signatur, also auch ohne gültigen Schlüssel.
+  it.each([
+    [N8N_CALLBACK_MAX_BODY_BYTES, { ok: true }],
+    [N8N_CALLBACK_MAX_BODY_BYTES + 1, { ok: false, error: 'body too large', status: 401 }],
+  ])('liest höchstens die Grenze (%i Bytes)', async (size, expected) => {
+    const req = buildRequest({
+      url: 'http://localhost/api/n8n/research-result',
+      method: 'POST',
+      body: 'x'.repeat(size),
+    });
+    expect(req.headers.has('content-length')).toBe(false);
+    await expect(verifyN8nSignature(req)).resolves.toMatchObject(expected);
   });
 });
 

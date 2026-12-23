@@ -208,6 +208,15 @@ diese Bodies vor der Action im Web-Prozess. Die Parallelitätsgrenzen des
 nginx-Beispiels gelten nur für die API-Upload-Routen, nicht für Server-Action-
 POSTs auf Seitenpfade.
 
+Weil `proxy.ts` vor allen Seiten und Routen läuft, hält Next.js den Body jeder
+Anfrage bis `experimental.proxyClientMaxBodySize` im Speicher, bevor
+Anwendungscode ihn sieht, auch ohne Anmeldung. Der Wert liegt mit 27 MiB knapp
+über der größten eigenen Grenze: Darunter schnitte Next.js den Rest ohne Fehler
+ab, und die Route könnte das Überschreiten nicht melden. Danach gelten die
+Grenzen der einzelnen Einstiege, etwa 64 KiB für den Passwortschritt und die
+Auth.js-Endpunkte oder 10 MiB für n8n-Callbacks. Den Speicher je Anfrage begrenzt
+damit erst der Reverse Proxy.
+
 ## 14. SMTP-Übergabe und Versandstatus sind keine gemeinsame Transaktion
 
 E-Mail-Schritte speichern den erfolgreichen Status je Empfänger erst nach der

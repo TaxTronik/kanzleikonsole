@@ -4,7 +4,8 @@
 // Einzige Quelle für
 //   (a) die serverseitige Größenprüfung der Upload-Server-Actions,
 //   (b) Anzeige und Vorprüfung der Grenze im UI und
-//   (c) `experimental.serverActions.bodySizeLimit` in next.config.mjs.
+//   (c) `experimental.serverActions.bodySizeLimit` und
+//       `experimental.proxyClientMaxBodySize` in next.config.mjs.
 //
 // Upload-Actions erhalten die Datei als `File` in FormData (binärer
 // Multipart-Body, kein base64 mit 33 % Aufschlag). Das Body-Limit der
@@ -50,6 +51,14 @@ export const UPLOAD_ACTION_OVERHEAD_BYTES = MIB;
 /** `serverActions.bodySizeLimit`: größte Upload-Art plus Overhead. */
 export const SERVER_ACTION_BODY_LIMIT_BYTES =
   Math.max(...Object.values(MAX_UPLOAD_BYTES_BY_KIND)) + UPLOAD_ACTION_OVERHEAD_BYTES;
+
+/**
+ * `experimental.proxyClientMaxBodySize`: So viel hält Next von jeder Anfrage vor, die durch
+ * proxy.ts läuft. Den Rest lässt es ohne Fehler weg (Vorgabe 10 MB), Route oder Action
+ * bekommen dann einen abgeschnittenen Inhalt. Der Wert liegt über jeder eigenen Grenze,
+ * damit diese das Überschreiten selbst feststellen, auch ohne Content-Length.
+ */
+export const PROXY_BODY_LIMIT_BYTES = SERVER_ACTION_BODY_LIMIT_BYTES + MIB;
 
 /**
  * Anzeige einer Grenze im UI, z. B. „10 MB" (binäre Megabyte, wie bisher).

@@ -1,10 +1,14 @@
 // Review-Finding F-09: eine Quelle je Upload-Art für Serverprüfung, UI-Anzeige
 // und das Server-Action-Body-Limit.
+import { configSchema } from 'next/dist/server/config-schema';
 import { describe, expect, it, vi } from 'vitest';
 import { MAX_UPLOAD_BYTES } from '@taxtronik/storage';
+import { MAX_MULTIPART_BODY_BYTES } from '@/server/documents/upload-helpers';
+import { MAX_TAXONE_SENDUNG_BYTES } from '@/server/fibu/taxone/eingang';
 import nextConfig from '../../../next.config.mjs';
 import {
   MAX_UPLOAD_BYTES_BY_KIND,
+  PROXY_BODY_LIMIT_BYTES,
   SERVER_ACTION_BODY_LIMIT_BYTES,
   STORAGE_MAX_UPLOAD_BYTES,
   UPLOAD_ACTION_OVERHEAD_BYTES,
@@ -13,6 +17,7 @@ import {
 
 // Loading build configuration must not read developer secrets or change test ENVs.
 vi.mock('dotenv', () => ({ default: { config: vi.fn() } }));
+vi.mock('server-only', () => ({}));
 
 const MIB = 1024 * 1024;
 
@@ -69,6 +74,27 @@ describe('Upload-Grenzen je Upload-Art', () => {
     expect(nextConfig.experimental?.serverActions?.bodySizeLimit).toBe(
       SERVER_ACTION_BODY_LIMIT_BYTES,
     );
+  });
+
+  // FP-A7-16: Next kürzt jede Anfrage durch proxy.ts still bei proxyClientMaxBodySize
+  // (Vorgabe 10 MB). Die Grenze liegt mehr als einen Netzwerkblock (64 KiB) über jeder
+  // eigenen, damit Route und Action das Überschreiten selbst feststellen und melden.
+  it('kürzt keine Sendung, die eine Route oder Action annimmt', () => {
+    const configured = nextConfig.experimental?.proxyClientMaxBodySize;
+    expect(configured).toBe(PROXY_BODY_LIMIT_BYTES);
+    for (const [name, limit] of Object.entries({
+      'Server Actions': SERVER_ACTION_BODY_LIMIT_BYTES,
+      'Dokumente und Mandantenpost': MAX_MULTIPART_BODY_BYTES,
+      'Eingang von taxone': MAX_TAXONE_SENDUNG_BYTES + MIB,
+    })) {
+      expect(configured, name).toBeGreaterThan(limit + 64 * 1024);
+    }
+  });
+
+  it('verwendet nur Optionen, die die installierte Next-Version kennt', () => {
+    // Eine umbenannte Option (zuletzt middlewareClientMaxBodySize) gälte still nicht mehr.
+    const result = configSchema.safeParse(nextConfig);
+    expect(result.error?.issues ?? []).toEqual([]);
   });
 
   it('lässt jede Datei genau an ihrer Grenze samt Multipart-Rahmen durch das Body-Limit', async () => {

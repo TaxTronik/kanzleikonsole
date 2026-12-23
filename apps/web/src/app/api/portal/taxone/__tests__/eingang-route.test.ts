@@ -296,8 +296,9 @@ describe('POST /api/portal/taxone/[mandantId]/eingang', () => {
     expect(m.annehmen).not.toHaveBeenCalled();
   });
 
-  // Next kürzt den Inhalt einer Anfrage auf `experimental.proxyClientMaxBodySize`, wenn
-  // sie durch proxy.ts läuft; die gesendete Länge steht weiter im Kopf.
+  // Next kürzt den Inhalt einer Anfrage ohne Fehler auf `experimental.proxyClientMaxBodySize`,
+  // wenn sie durch proxy.ts läuft; die gesendete Länge steht weiter im Kopf. Der Wert liegt
+  // über der Grenze der Route (lib/__tests__/upload-limits.test.ts); hier der Fall, dass er fehlt.
   it('unterwegs gekürzte Sendung: 413 mit einem Rat, der hilft, nichts gespeichert', async () => {
     const ganz = await hochladen([pdf(), pdf()]);
     const bytes = await ganz.arrayBuffer();

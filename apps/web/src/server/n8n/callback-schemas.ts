@@ -5,6 +5,12 @@
 import { cleanLine, cleanText } from '@taxtronik/mail/foreign-text';
 import { z } from 'zod';
 
+/**
+ * Höchstgröße eines schreibenden Callbacks. Die Legacy-Routen lesen den Inhalt, bevor die
+ * Signatur geprüft ist; Next selbst lässt bis PROXY_BODY_LIMIT_BYTES durch.
+ */
+export const N8N_CALLBACK_MAX_BODY_BYTES = 10 * 1024 * 1024;
+
 const foreignText = (max: number) =>
   z
     .string()

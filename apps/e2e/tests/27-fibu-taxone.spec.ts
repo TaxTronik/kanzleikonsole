@@ -25,6 +25,8 @@
 //      Adressen, die es nicht (mehr) gibt.
 //   8. Eigener Test: Sie trägt mehr Fahrten ein, als eine Seite fasst (50), und
 //      blättert über die Adresse (FIBU-TRAVEL-001, TX1-LST-001).
+//   9. Eigener Test: Sie lädt 24 MB in einer Sendung hoch, danach eine Sendung knapp
+//      über der Grenze. Next kürzte beides früher bei 10 MB (FP-A7-16).
 // Voraussetzung: Dev-Seed (Mustermann GmbH mit Portal-Kontakt, Nachrichtenfach
 // an), DEV_SKIP_TOTP, MailHog für den Magic-Link wie im CI-Job e2e-paranoid.
 import { randomInt, randomUUID } from 'node:crypto';
@@ -38,8 +40,11 @@ import { bankCsv, chooseFiles, openInbound, unlockTaxone } from './helpers/taxon
 
 const PORTAL_CLIENT_DATEV_NO = '10001';
 
-/** Kleinste gültige PDF-Datei (eine Seite, ein Text), synthetisch. */
-function minimalPdf(text: string): Buffer {
+/**
+ * Kleinste gültige PDF-Datei (eine Seite, ein Text), synthetisch; `padding` macht sie um so
+ * viele Bytes größer (ein Objekt, auf das nichts verweist).
+ */
+function minimalPdf(text: string, padding = 0): Buffer {
   const content = `BT /F1 14 Tf 72 760 Td (${text}) Tj ET`;
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
@@ -47,6 +52,7 @@ function minimalPdf(text: string): Buffer {
     '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
     `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    ...(padding > 0 ? [`<< /Length ${padding} >>\nstream\n${'x'.repeat(padding)}\nendstream`] : []),
   ];
   let pdf = '%PDF-1.4\n';
   const offsets: number[] = [];
@@ -363,6 +369,59 @@ test.describe('taxone im Portal gegen den fibu-Dienst (F6)', () => {
     await expect(page.getByRole('button', { name: 'Hochladen' })).toBeVisible();
     await expect(portalEntry).toHaveCount(0);
     await expect(hint).toHaveCount(0);
+  });
+
+  test('FP-A7-16: 24 MB in einer Sendung kommen vollständig an, knapp über der Grenze steht der Grund', async ({
+    browser,
+    page,
+    request,
+  }, testInfo) => {
+    const run = randomUUID().slice(0, 8);
+    const mib = 1024 * 1024;
+    const lead = await loginAs(browser, ADMIN_EMAIL);
+    await unlockTaxone(lead, portalClientId());
+    await lead.context().close();
+    const files = (sizes: readonly number[], name: string) =>
+      sizes.map((size, index) => ({
+        name: `${name}-${run}-${index}.pdf`,
+        mimeType: 'application/pdf',
+        buffer: minimalPdf(`Beispiel Lieferant GmbH ${run} ${name} ${index}`, size * mib),
+      }));
+
+    await loginAsMandant(page, request);
+    await openInbound(page);
+    const sent = files([12, 12], 'gross');
+    await chooseFiles(page, sent);
+    await expect(page.getByText(/^2 Dateien sind angekommen\./)).toBeVisible();
+    // Abgelegt ist jede Datei in voller Länge, und fibu nimmt beide an.
+    const stored = (condition: string) =>
+      psql(
+        `SELECT string_agg(v.size_bytes::text, ',' ORDER BY d.title) FROM document d
+          JOIN document_version v ON v.document_id = d.id
+          WHERE d.title LIKE ${sqlText(`gross-${run}-%`)} ${condition}`,
+      );
+    const sizes = sent.map((file) => file.buffer.length).join(',');
+    expect(stored('')).toBe(sizes);
+    await expect
+      .poll(
+        () =>
+          stored(
+            `AND EXISTS (SELECT 1 FROM fibu_document_reference r
+              WHERE r.document_id = d.id AND r.fibu_angenommen_am IS NOT NULL)`,
+          ),
+        { timeout: 90_000, intervals: [2_000] },
+      )
+      .toBe(sizes);
+
+    await openInbound(page);
+    await chooseFiles(page, files([13, 12.5], 'zuviel'));
+    await expect(
+      page.getByText('Das ist zu viel auf einmal. Bitte in kleineren Teilen hochladen.'),
+    ).toBeVisible();
+    expect(
+      psql(`SELECT count(*) FROM document WHERE title LIKE ${sqlText(`zuviel-${run}-%`)}`),
+    ).toBe('0');
+    await snapshot(page, testInfo, '9-zu-viel');
   });
 
   test('Kontofragen und Listen kommen seitenweise über die Adresse', async ({

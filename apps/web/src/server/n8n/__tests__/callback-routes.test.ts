@@ -53,6 +53,7 @@ import { GET as getGwg } from '@/app/api/integrations/n8n/v1/expiring-gwg-checks
 import { GET as getDetail } from '@/app/api/integrations/n8n/v1/request-detail/[id]/route';
 import { POST as postInbound } from '@/app/api/integrations/n8n/v1/request-inbound/route';
 import { POST as postResearch } from '@/app/api/integrations/n8n/v1/research-result/route';
+import { N8N_CALLBACK_MAX_BODY_BYTES } from '../callback-schemas';
 
 const TENANT_ID = randomUUID();
 const AUTH = {
@@ -161,6 +162,30 @@ describe('tenantgebundene n8n-v1-Routen', () => {
     expect(response.status).toBe(400);
     expect(runReservedMock).not.toHaveBeenCalled();
     expect(inboundMock).not.toHaveBeenCalled();
+  });
+
+  // Next lässt für Uploads bis 27 MiB durch (PROXY_BODY_LIMIT_BYTES).
+  it.each([
+    ['request-inbound', postInbound, inboundMock],
+    ['research-result', postResearch, researchMock],
+  ])('%s: liest höchstens die Grenze für Callbacks', async (path, post, operation) => {
+    const valid = JSON.stringify(
+      path === 'request-inbound'
+        ? { requestId: randomUUID(), fromEmail: 'mandant@example.test', message: 'Antwort' }
+        : { researchRequestId: randomUUID(), body: 'Ergebnis' },
+    );
+    const send = (size: number) =>
+      post(
+        new NextRequest(`http://localhost/api/integrations/n8n/v1/${path}`, {
+          method: 'POST',
+          body: valid.padEnd(size),
+        }),
+      );
+
+    expect((await send(N8N_CALLBACK_MAX_BODY_BYTES + 1)).status).toBe(400);
+    expect(operation).not.toHaveBeenCalled();
+    expect((await send(N8N_CALLBACK_MAX_BODY_BYTES)).status).toBe(200);
+    expect(operation).toHaveBeenCalledOnce();
   });
 
   it('uebergibt Research ausschliesslich mit Connection-Tenant unter Reservation', async () => {

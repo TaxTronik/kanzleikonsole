@@ -16,11 +16,22 @@
 //   - Bekannte Aktion mit anderer Methode: 405 mit Allow-Header.
 //   - Alles andere: 404 — ohne Auth.js aufzurufen, also ohne Cookie-,
 //     Session- oder Provider-Verarbeitung.
+//   - Inhalt über AUTHJS_MAX_BODY_BYTES: 413. Auth.js läse ihn ohne eigene
+//     Grenze, und zwar vor jeder Anmeldung.
 //
 // Aktion und Provider werden wie in Auth.js (parseActionAndProviderId) aus
 // dem Pfad der Request-URL gelesen; die Entscheidung beruht damit auf genau
 // dem Ziel, das Auth.js selbst bedienen würde.
 // =============================================================================
+
+import { NextRequest } from 'next/server';
+import {
+  isRequestBodyTooLargeError,
+  readRequestBodyBounded,
+} from '@/server/http/bounded-form-data';
+
+/** Wie STAFF_PASSWORD_FORM_MAX_BYTES: Die Formulare tragen nur kurze Felder. */
+export const AUTHJS_MAX_BODY_BYTES = 64 * 1024;
 
 export type AuthJsHttpMethod = 'GET' | 'POST';
 
@@ -37,10 +48,9 @@ export interface AuthJsRouteSpec {
   readonly endpoints: readonly AuthJsEndpoint[];
 }
 
-type AuthJsRouteHandler<R extends Request> = (request: R) => Promise<Response>;
-export type AuthJsRouteHandlers<R extends Request> = Record<
+export type AuthJsRouteHandlers = Record<
   AuthJsHttpMethod,
-  AuthJsRouteHandler<R>
+  (request: NextRequest) => Promise<Response>
 >;
 
 interface AuthJsTarget {
@@ -62,19 +72,31 @@ function authJsTarget(request: Request, basePath: string): AuthJsTarget | null {
   return { action: segments[0]!, providerId: segments[1] };
 }
 
-function emptyResponse(status: 404 | 405, headers: Record<string, string> = {}): Response {
+function emptyResponse(status: 404 | 405 | 413, headers: Record<string, string> = {}): Response {
   return new Response(null, { status, headers: { 'cache-control': 'no-store', ...headers } });
+}
+
+/** Dieselbe Anfrage mit begrenzt gelesenem Inhalt; `null`: zu groß. */
+async function withBoundedBody(request: NextRequest): Promise<NextRequest | null> {
+  if (!request.body) return request;
+  try {
+    const body = await readRequestBodyBounded(request, AUTHJS_MAX_BODY_BYTES);
+    return new NextRequest(request, { body });
+  } catch (error) {
+    if (isRequestBodyTooLargeError(error)) return null;
+    throw error;
+  }
 }
 
 /**
  * Ersetzt die Auth.js-Route-Handler durch Handler, die nur die Endpunkte der
  * Liste an Auth.js weiterreichen (siehe Dateikopf).
  */
-export function restrictAuthJsRoute<R extends Request>(
-  handlers: AuthJsRouteHandlers<R>,
+export function restrictAuthJsRoute(
+  handlers: AuthJsRouteHandlers,
   spec: AuthJsRouteSpec,
-): AuthJsRouteHandlers<R> {
-  const handle = async (request: R): Promise<Response> => {
+): AuthJsRouteHandlers {
+  const handle = async (request: NextRequest): Promise<Response> => {
     const target = authJsTarget(request, spec.basePath);
     const matching = target
       ? spec.endpoints.filter(
@@ -88,7 +110,8 @@ export function restrictAuthJsRoute<R extends Request>(
       const allow = [...new Set(matching.map((candidate) => candidate.method))].sort().join(', ');
       return emptyResponse(405, { allow });
     }
-    return handlers[endpoint.method](request);
+    const bounded = await withBoundedBody(request);
+    return bounded ? handlers[endpoint.method](bounded) : emptyResponse(413);
   };
   return { GET: handle, POST: handle };
 }

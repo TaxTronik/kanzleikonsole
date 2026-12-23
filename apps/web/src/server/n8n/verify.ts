@@ -16,6 +16,11 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { NextResponse, type NextRequest } from 'next/server';
 import { env } from '@taxtronik/config';
+import {
+  isRequestBodyTooLargeError,
+  readRequestTextBounded,
+} from '@/server/http/bounded-form-data';
+import { N8N_CALLBACK_MAX_BODY_BYTES } from './callback-schemas';
 import { releaseNonce, reserveNonce } from './nonce-store';
 
 const REPLAY_WINDOW_MS = 5 * 60 * 1000;
@@ -73,7 +78,15 @@ export async function verifyN8nSignature(req: NextRequest): Promise<VerifyResult
     return { ok: false, error: 'timestamp outside replay window', status: 401 };
   }
 
-  const body = req.method === 'GET' || req.method === 'HEAD' ? '' : await req.text();
+  let body = '';
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    try {
+      body = await readRequestTextBounded(req, N8N_CALLBACK_MAX_BODY_BYTES);
+    } catch (error) {
+      if (!isRequestBodyTooLargeError(error)) throw error;
+      return { ok: false, error: 'body too large', status: 401 };
+    }
+  }
   const payload = `${req.method} ${req.nextUrl.pathname}${req.nextUrl.search}\n${ts}\n${body}`;
   const expectedHex = createHmac('sha256', secret).update(payload).digest('hex');
   const expected = `sha256=${expectedHex}`;

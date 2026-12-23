@@ -60,6 +60,10 @@ export async function readRequestBodyBounded(req: Request, maxBytes: number): Pr
   return result.buffer;
 }
 
+export async function readRequestTextBounded(req: Request, maxBytes: number): Promise<string> {
+  return new TextDecoder().decode(await readRequestBodyBounded(req, maxBytes));
+}
+
 export async function parseFormDataBounded(req: Request, maxBytes: number): Promise<FormData> {
   const body = await readRequestBodyBounded(req, maxBytes);
   const contentType = req.headers.get('content-type');
