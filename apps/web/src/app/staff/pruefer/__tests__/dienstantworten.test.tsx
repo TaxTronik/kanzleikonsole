@@ -167,10 +167,10 @@ describe('Prüferansicht mit Antworten des echten Dienstes', () => {
     );
     const zu = (referenz: string) => zeilen.filter((z) => z.includes(referenz));
     expect(zu('RE-100')).toEqual([
-      '14.08.2026 · RE-100 · Zeile 1 · brutto 119,00 €, Steuer 19,00 € (9)',
+      '14.08.2026 · RE-100 · Zeile 1 · brutto 119,00 €, Steuer 19,00 € · Steuerschlüssel 9',
     ]);
     const sammel =
-      '10.09.2026 · RE-200 · Zeile 1 · Sammelzahlung für mehrere Belege, Betrag je Beleg nicht erfasst (9)';
+      '10.09.2026 · RE-200 · Zeile 1 · Sammelzahlung für mehrere Belege, Betrag je Beleg nicht erfasst · Steuerschlüssel 9';
     expect(zu('RE-200')).toEqual([sammel, sammel]);
     // Ein einzelner Beleg ohne Steuerregel ist keine Sammelzahlung.
     expect(zu('VS-300')).toEqual(['15.09.2026 · VS-300 · Zeile 1 · Betrag je Beleg nicht erfasst']);

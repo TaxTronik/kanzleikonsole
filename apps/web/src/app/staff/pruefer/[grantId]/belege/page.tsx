@@ -140,7 +140,7 @@ export default async function FibuPrueferBelegePage({
                     <li key={`${zuordnung.reference}:${zuordnung.position}:${index}`}>
                       {kalendertag(zuordnung.postingDate)} · {zuordnung.reference} · Zeile{' '}
                       {zuordnung.position} · {zuordnungsbetrag(zuordnung)}
-                      {zuordnung.taxCode ? ` (${zuordnung.taxCode})` : ''}
+                      {zuordnung.taxCode ? ` · Steuerschlüssel ${zuordnung.taxCode}` : ''}
                     </li>
                   ))}
                 </ul>
