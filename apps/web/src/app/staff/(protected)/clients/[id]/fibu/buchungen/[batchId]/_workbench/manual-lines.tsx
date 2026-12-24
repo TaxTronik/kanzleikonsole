@@ -10,7 +10,7 @@
 // Schlüssel, weil § 13b, innergemeinschaftliche Umsätze, Ausfuhr und OSS keinen
 // Schlüssel haben. „ohne“ ist keine Angabe: Aus der Zeile entsteht kein Steuerfakt.
 // Auf Erlös- und Aufwandskonten nennt die Maske das vor dem Speichern
-// (`linesWithoutTax`), gesperrt wird nicht: Umbuchungen brauchen keine Steuer.
+// (`MissingTaxNote`), gesperrt wird nicht: Umbuchungen brauchen keine Steuer.
 // =============================================================================
 
 import {
@@ -26,18 +26,43 @@ import { ACCOUNT_LIST_ID, TaxRuleOptions } from './posting-components';
 import type { Buchungskatalog, Zuordnungen } from './typen';
 import { mitKonto, ZuordnungFeld } from './zuordnung';
 
-/** Konten, deren Beträge ohne Steuerangabe in der Voranmeldung fehlen können. */
 const ERGEBNISKONTEN: ReadonlySet<string> = new Set(['REVENUE', 'EXPENSE']);
 
-/** Zeilen auf Erlös- und Aufwandskonten ohne Steuerschlüssel und Steuerregel. */
-function linesWithoutTax(catalog: Buchungskatalog, lines: readonly Buchungszeile[]): string[] {
+/** Zeilen auf Erlös- und Aufwandskonten als Text, auf Wunsch nur bestimmte. */
+function resultAccountLines(
+  catalog: Buchungskatalog,
+  lines: readonly Buchungszeile[],
+  matches: (line: Buchungszeile) => boolean = () => true,
+): string[] {
   return lines.flatMap((line, index) => {
-    if (line.taxCode || line.taxRuleCode) return [];
+    if (!matches(line)) return [];
     const code = line.accountCode.trim();
     const account = catalog.accounts.find((entry) => entry.code === code);
     if (!account || !ERGEBNISKONTEN.has(account.kind)) return [];
     return [`Zeile ${index + 1} (${account.code} ${account.name})`];
   });
+}
+
+/**
+ * Unbar auf einem Erlös- oder Aufwandskonto: Der Betrag fehlte in der EÜR, deshalb weist
+ * fibu die Buchung ab (FIBU-EUER-001), nennt aber weder Konto noch Ausweg.
+ */
+export function NonCashNote({
+  catalog,
+  lines,
+}: {
+  catalog: Buchungskatalog;
+  lines: readonly Buchungszeile[];
+}) {
+  const affected = resultAccountLines(catalog, lines);
+  if (affected.length === 0) return null;
+  return (
+    <p className="alert-warning" role="note">
+      Unbar auf {affected.join(', ')}: So lässt sich die Buchung nicht erfassen, der Betrag würde in
+      der EÜR fehlen. Wählen Sie als EÜR-Wirkung „zum Zahlungstag“ und geben Sie den Zahlungstag an.
+      AfA buchen Sie am Anlagegut.
+    </p>
+  );
 }
 
 export function MissingTaxNote({
@@ -47,7 +72,8 @@ export function MissingTaxNote({
   catalog: Buchungskatalog;
   lines: readonly Buchungszeile[];
 }) {
-  const missing = linesWithoutTax(catalog, lines);
+  // Diese Beträge können in der Voranmeldung fehlen.
+  const missing = resultAccountLines(catalog, lines, (line) => !line.taxCode && !line.taxRuleCode);
   if (missing.length === 0) return null;
   const noTax = catalog.taxRules.find((rule) => rule.code === 'NO_TAX')?.label;
   return (

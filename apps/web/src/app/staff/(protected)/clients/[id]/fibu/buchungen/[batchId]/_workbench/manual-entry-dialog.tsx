@@ -40,9 +40,9 @@ import { useFibuAction } from '../../../_components/use-fibu-action';
 import type { ManualPrefill } from './correction-prefill';
 import { DocumentPicker } from './document-picker';
 import { InvoiceFields, MissingHints, missingPostingHints } from './invoice-fields';
-import { LinesTable, MissingTaxNote, OriginalLines } from './manual-lines';
+import { LinesTable, MissingTaxNote, NonCashNote, OriginalLines } from './manual-lines';
 import { ReferenceField } from './reference-field';
-import { gebuchtMeldung } from './rueckmeldung';
+import { gebuchtMeldung, manuellFehlerText } from './rueckmeldung';
 import {
   titelVon,
   type Belegtitel,
@@ -271,6 +271,7 @@ export function ManualEntryDialog({
               ]
             : [],
       }),
+      failure: manuellFehlerText,
       onSuccess: (result) => {
         if (result.ok) onRecorded?.(result);
         onClose();
@@ -354,6 +355,7 @@ export function ManualEntryDialog({
           hint={documentHint(prefill, titel)}
           onChange={(documentIds) => setHeader({ ...header, documentIds })}
         />
+        {header.euerRule === 'NON_CASH' ? <NonCashNote catalog={catalog} lines={lines} /> : null}
         <MissingTaxNote catalog={catalog} lines={lines} />
         <MissingHints hints={hints} />
         <ActionFeedback feedback={feedback} />

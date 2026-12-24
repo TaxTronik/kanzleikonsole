@@ -20,7 +20,7 @@ import { Feld, feldfehlerVon, useFeldfehler, type FieldErrors } from '../_compon
 import type { FibuFeedback } from '../_components/feedback-store';
 import { fibuHref } from '../_components/pfade';
 import { useFibuAction } from '../_components/use-fibu-action';
-import { gebuchtMeldung } from '../buchungen/[batchId]/_workbench/rueckmeldung';
+import { afaFehlerText, gebuchtMeldung } from '../buchungen/[batchId]/_workbench/rueckmeldung';
 import {
   afaBuchungBody,
   buchungstag,
@@ -179,6 +179,7 @@ function BuchungForm({
             ]
           : [],
       }),
+      failure: afaFehlerText,
       onFailure: (result) => setzen(feldfehlerVon(result)),
     });
   }

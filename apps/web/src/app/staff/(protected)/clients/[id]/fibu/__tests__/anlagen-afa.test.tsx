@@ -260,6 +260,19 @@ describe('AfA buchen', () => {
     );
   });
 
+  it('nennt nach der Ablehnung eines anderen Aufwandskontos das AfA-Konto', async () => {
+    h.buchen.mockResolvedValue({
+      ok: false,
+      error: 'Dieser Schritt ist im aktuellen Stand nicht möglich.',
+      gruende: ['ZUSTAND_UNPASSEND'],
+    });
+    await zeige();
+    setze('AfA-Konto (Soll)', '4830');
+    setze('Anlagekonto (Haben)', '0410');
+    fireEvent.click(screen.getByRole('button', { name: 'AfA buchen' }));
+    expect((await screen.findByRole('alert')).textContent).toMatch(/kein AfA-Konto/);
+  });
+
   it('bietet die Buchung nur an, wenn es etwas zu buchen gibt und die Person buchen darf', async () => {
     zeilen = [zeile(2026, 5, 'gebucht')];
     await zeige();

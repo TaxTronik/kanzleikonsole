@@ -576,6 +576,28 @@ describe('Werkbank: betroffene Buchungen und Hinweise des Dienstes', () => {
     },
   );
 
+  it('sagt beim Festschreiben, was zu prüfen ist, wenn fibu die Buchung nicht nennt', async () => {
+    h.leitung = true;
+    dienstAntwortet({
+      stapelLesen: stapel({ status: 'REVIEW' }, { entries: [buchung(BUCHUNG, 'RE-7')] }),
+      buchungskatalogLesen: KATALOG,
+    });
+    h.aktionen.stapelFestschreibenAction.mockResolvedValue({
+      ok: false,
+      error: 'Die Buchung erfüllt die fachlichen Voraussetzungen nicht.',
+      errorCode: 'VALIDATION_ERROR',
+      gruende: ['BUCHUNG_UNGUELTIG'],
+    });
+    await werkbank();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Festschreiben' }));
+    });
+    const meldung = screen.getByRole('alert').textContent ?? '';
+    expect(meldung).toContain('Mindestens eine Buchung des Stapels');
+    expect(meldung).toContain('Bewirtung');
+    expect(meldung).toContain('AfA');
+  });
+
   it('FP-S2-N05: Hinweise zur gespeicherten Buchung stehen hervorgehoben in der Rückmeldung', async () => {
     dienstAntwortet({
       stapelLesen: stapel(

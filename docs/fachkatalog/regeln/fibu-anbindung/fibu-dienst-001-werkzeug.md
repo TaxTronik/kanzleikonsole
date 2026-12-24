@@ -511,7 +511,14 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   Buchungen des Stapels, nennt fibu jede unter `buchungen.<ID>`. Das sind keine Eingabefelder: Bei
   mehreren Prüfcodes erscheint die allgemeine Meldung, nicht „Bitte prüfen Sie die markierten Angaben“.
   Darunter nennt die Werkbank jede betroffene Buchung mit Belegnummer, Datum und dem festen Text
-  ihres Prüfcodes (höchstens 20, danach die Anzahl der weiteren).
+  ihres Prüfcodes (höchstens 20, danach die Anzahl der weiteren). Die Prüfung der EÜR-Zuordnung und der
+  Anlagen beim Festschreiben (`BUCHUNG_UNGUELTIG`) nennt keine Buchung; dann nennt die Meldung die Konten,
+  die zuerst zu prüfen sind (Nachtrag 24. Dezember 2026).
+- **EÜR-Wirkung (Nachtrag 24. Dezember 2026).** Eine unbare manuelle Buchung auf einem Erlös- oder
+  Aufwandskonto weist fibu ab, weil der Betrag in der EÜR fehlte (im Dienst FIBU-EUER-001). Die Maske
+  nennt solche Zeilen vor dem Speichern und den Weg über den Zahlungstag; die Entscheidung trifft
+  fibu. Lehnt fibu Konten und EÜR-Wirkung ab (`ZUSTAND_UNPASSEND`), sagt die Meldung das für die manuelle
+  Buchung und für die AfA je mit ihrem Ausweg (`manuelle-buchung.test.tsx`, `anlagen-afa.test.tsx`).
 - **Hinweise zur gespeicherten Buchung (FP-S2-N05, 22. Dezember 2026).** Nach dem Speichern zeigt die
   Werkbank die `taxWarnings` und fehlenden Pflichtangaben der Antwort als Warnung, zuerst
   `POSTING_BLOCKED` (so lässt sich die Buchung nicht festschreiben). Diese Texte gehören zur
@@ -533,8 +540,8 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   Eingaben die Transaktion wechselt, den Stapel einreicht oder festschreibt, wird gefragt, ebenso vor
   jedem Link, der die Seite innerhalb der Konsole wechselt; beim Neuladen, Schließen und Verlassen der
   Konsole warnt der Browser. Dasselbe gilt für die manuelle Buchung und die Angaben eines Anlageguts
-  (`ungespeichert.ts`). „Zurück“ im Browser lässt sich nicht aufhalten. Eine neue Stapelversion lässt die Eingaben stehen. Hat
-  inzwischen jemand dieselbe Buchung geändert, sperrt die Maske das Speichern, bis sich die Person für
+  (`ungespeichert.ts`). „Zurück“ im Browser lässt sich nicht aufhalten. Eine neue Stapelversion lässt die
+  Eingaben stehen. Hat inzwischen jemand dieselbe Buchung geändert, sperrt die Maske das Speichern, bis sich die Person für
   den gespeicherten Stand oder ihre Eingaben entscheidet (`entwurfsstand.ts`,
   `werkbank-eingaben.test.tsx`). Was während des Speicherns und bis zum Neuladen getippt wird, bleibt als
   ungespeicherte Eingabe stehen und gilt nicht als fremde Änderung. Der nächste Schritt im Stapel nimmt

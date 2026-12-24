@@ -137,6 +137,16 @@ describe('A1: Steuer je Zeile', () => {
     });
   });
 
+  it('nimmt den Satz auch nicht mit, wenn nur die Steuerregel wechselt', () => {
+    dialog();
+    zeilen();
+    eingeben('Steuerregel Zeile 2', 'OSS');
+    eingeben('Steuersatz des Bestimmungslands Zeile 2 (%)', '22');
+    eingeben('Steuerregel Zeile 2', 'RC');
+    eingeben('Steuerregel Zeile 2', 'OSS');
+    expect(wert('Steuersatz des Bestimmungslands Zeile 2 (%)')).toBe('');
+  });
+
   it('fragt die Pflichtangaben der Regel ab und nennt fehlende', () => {
     dialog();
     zeilen();
@@ -154,6 +164,36 @@ describe('A1: Steuer je Zeile', () => {
     expect(hinweis.textContent).toContain('die Steuerregel „Nicht steuerbar / ohne Automatik“.');
     eingeben('Steuerregel Zeile 2', 'NO_TAX');
     expect(screen.queryByText(/ohne Steuerangabe/i)).toBeNull();
+  });
+});
+
+describe('EÜR-Wirkung', () => {
+  const hinweis = () => screen.queryByText(/^Unbar auf /)?.textContent ?? '';
+
+  it('nennt vor dem Speichern Erfolgskonten, die unbar nicht gehen, und den Ausweg', () => {
+    dialog();
+    expect(hinweis()).toBe('');
+    zeilen();
+    expect(hinweis()).toContain('Zeile 2 (8400 Erlöse)');
+    expect(hinweis()).toContain('Zahlungstag');
+    eingeben('EÜR-Wirkung', 'PAYMENT');
+    expect(hinweis()).toBe('');
+  });
+
+  it('sagt nach der Ablehnung, woran es liegt', async () => {
+    h.erfassen.mockResolvedValue({
+      ok: false,
+      error: 'Dieser Schritt ist im aktuellen Stand nicht möglich.',
+      gruende: ['ZUSTAND_UNPASSEND'],
+    });
+    dialog();
+    zeilen();
+    await absenden();
+    const meldung = screen.getByRole('alert').textContent ?? '';
+    expect(meldung).toContain('EÜR-Wirkung');
+    expect(meldung).toContain('zum Zahlungstag');
+    expect(meldung).toContain('Bewirtung');
+    expect(meldung).not.toContain('im aktuellen Stand nicht möglich');
   });
 });
 

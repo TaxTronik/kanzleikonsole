@@ -20,6 +20,7 @@ import {
   voranmeldungszeitraum,
   type BuchungSicht,
 } from '@taxtronik/fibu-contract/anzeige';
+import type { UngueltigGrund } from '@taxtronik/fibu-contract';
 import type { ActionResult } from '@/server/actions/types';
 import type { FibuFehlschlag } from '@/server/fibu/zustand';
 import type { FibuFeedback } from '../../../_components/feedback-store';
@@ -57,6 +58,29 @@ export function gebuchtMeldung(
     : { tone: 'warning', text: [erfolg, ...new Set(zeilen)].join('\n') };
 }
 
+const nennt = (ergebnis: ActionResult, grund: UngueltigGrund): boolean =>
+  (ergebnis as FibuFehlschlag).gruende?.includes(grund) ?? false;
+
+/**
+ * `ZUSTAND_UNPASSEND` heißt beim Erfassen: Konten und EÜR-Wirkung passen nicht zusammen.
+ * Welches Konto es ist, nennt fibu nur in `meldung`.
+ */
+export function manuellFehlerText(ergebnis: ActionResult): string {
+  return nennt(ergebnis, 'ZUSTAND_UNPASSEND')
+    ? 'Konten und EÜR-Wirkung passen nicht zusammen. Erlös-, Aufwands-, Bank- und Kassenkonten brauchen die EÜR-Wirkung „zum Zahlungstag“ mit dem Zahlungstag. AfA buchen Sie am Anlagegut. Bei Bewirtung gehören abziehbarer und nicht abziehbarer Teil auf getrennte Konten. Einige Konten sind für die EÜR gesperrt, etwa Forderungen und Verbindlichkeiten: Buchen Sie die Zahlung dann direkt auf das Erlös- oder Aufwandskonto.'
+    : actionErrorText(ergebnis);
+}
+
+export function afaFehlerText(ergebnis: ActionResult): string {
+  return nennt(ergebnis, 'ZUSTAND_UNPASSEND')
+    ? 'Das Konto im Soll ist kein AfA-Konto, oder das Konto im Haben ist kein Anlagekonto. Bitte wählen Sie das Abschreibungskonto und das Konto, auf dem die Anschaffung gebucht ist.'
+    : actionErrorText(ergebnis);
+}
+
+/** `BUCHUNG_UNGUELTIG` ohne Buchungs-ID: häufige Ursachen statt der betroffenen Buchung. */
+const BUCHUNG_UNGENANNT =
+  'Mindestens eine Buchung des Stapels erfüllt die fachlichen Voraussetzungen nicht; welche, ist nicht bekannt. Bitte prüfen Sie vor allem Buchungen auf diesen Konten: Bewirtung (abziehbarer und nicht abziehbarer Teil gehören auf getrennte Konten), AfA (nur am Anlagegut buchen), Forderungen und Verbindlichkeiten (Zahlungen direkt auf das Erlös- oder Aufwandskonto buchen), Anlagekonten (Zugänge höchstens bis zu den Anschaffungskosten) und Privatkonten.';
+
 /** Fehlertext samt betroffenen Buchungen mit Belegnummer und Datum. */
 export function stapelFehlerText(
   ergebnis: ActionResult,
@@ -64,7 +88,9 @@ export function stapelFehlerText(
 ): string {
   const gruende = (ergebnis as FibuFehlschlag).buchungen ?? {};
   const betroffen = buchungen.filter((buchung) => Object.hasOwn(gruende, buchung.id));
-  if (betroffen.length === 0) return actionErrorText(ergebnis);
+  if (betroffen.length === 0) {
+    return nennt(ergebnis, 'BUCHUNG_UNGUELTIG') ? BUCHUNG_UNGENANNT : actionErrorText(ergebnis);
+  }
   const zeilen = betroffen
     .slice(0, MAX_BETROFFENE)
     .map(
