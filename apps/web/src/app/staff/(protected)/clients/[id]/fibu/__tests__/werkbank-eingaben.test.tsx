@@ -9,7 +9,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import Link from 'next/link';
 import type { ComponentProps, MouseEvent } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { StapelDetail } from '../buchungen/[batchId]/_workbench/typen';
+import type { Belegtitel, StapelDetail } from '../buchungen/[batchId]/_workbench/typen';
 
 const h = vi.hoisted(() => ({
   router: { refresh: vi.fn(), push: vi.fn() },
@@ -41,8 +41,12 @@ vi.mock('../_aktionen/belege', () => ({ belegeSuchenAction: vi.fn() }));
 import { Workbench } from '../buchungen/[batchId]/_workbench/workbench';
 import {
   arbeitsposten,
+  beleg,
   buchung,
   BUCHUNG,
+  DOK_FREI,
+  DOK_OHNE,
+  DOK_TITEL,
   KATALOG,
   komponente,
   POSTEN,
@@ -64,13 +68,13 @@ function offen(version = 3, rest: Partial<Omit<StapelDetail, 'batch'>> = {}): St
   );
 }
 
-function ansicht(detail: StapelDetail) {
+function ansicht(detail: StapelDetail, titel: Belegtitel = {}) {
   return (
     <Workbench
       clientId="11111111-1111-4111-8111-111111111111"
       detail={detail}
       catalog={KATALOG}
-      titel={{}}
+      titel={titel}
       zuordnungen={KEINE_ZUORDNUNGEN}
       rechte={{ book: true, post: true, admin: false, lead: true, any: true }}
       statusBadge={null}
@@ -260,6 +264,25 @@ describe('A5: Belegnummer eines Bankumsatzes', () => {
     render(ansicht(offen()));
     expect(nummer().value).toBe('qonto-1');
     expect(nummer().getAttribute('aria-describedby')).toBeNull();
+  });
+});
+
+describe('FP-L1-N05: Belege der Transaktion', () => {
+  it('sendet die Vorschläge und was in der Maske zugeordnet ist', async () => {
+    render(
+      ansicht(offen(3, { documents: [beleg(DOK_TITEL), beleg(DOK_FREI)] }), {
+        [DOK_TITEL]: 'Rechnung Beispiel GmbH',
+        [DOK_FREI]: 'Quittung Max Mustermann',
+      }),
+    );
+    await klick('Beleg Quittung Max Mustermann zuordnen');
+    h.aktionen.vorgangBuchenAction.mockResolvedValue({ ok: true, version: 4 });
+    await act(async () => {
+      fireEvent.submit(editor());
+    });
+    expect(h.aktionen.vorgangBuchenAction.mock.lastCall?.[1]).toMatchObject({
+      body: { workItemId: POSTEN, documentIds: [DOK_TITEL, DOK_OHNE, DOK_FREI] },
+    });
   });
 });
 
