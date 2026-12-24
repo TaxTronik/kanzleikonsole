@@ -581,7 +581,9 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   zum selben Original sendet `confirmAdditionalCorrection` erst nach einer Rückfrage. Ein 409 trägt
   seinen Grund bis in die Oberfläche (`FibuFehlschlag.konflikt`, `conflictKeys`): Scheitert das
   Festschreiben an einer nötigen Berichtigung, öffnet die Leitung deren Bestätigung mit den Zeiträumen
-  der Ablehnung. Passt die erwartete Version nicht mehr, lädt die Ansicht den aktuellen Stand, ohne
+  der Ablehnung. Danach verlangt der Kopf sie für diesen Stand des Stapels nicht noch einmal, wenn sie
+  alle betroffenen Zeiträume nennt; nach dem Neuladen der Seite steht der Hinweis wieder da, weil fibu
+  die Bestätigung nicht im Stapel nennt (Nachtrag 24. Dezember 2026). Passt die erwartete Version nicht mehr, lädt die Ansicht den aktuellen Stand, ohne
   Eingaben zu verwerfen. Angezeigt werden weiter nur feste Texte der Konsole.
 - **Transaktionen ohne Stapel (Nachtrag A3, 23. Dezember 2026).** `freeTransactions` steht in Übersicht,
   Arbeitsliste, Stapelliste und Werkbank. Der Monatslink wählt im Formular Wirtschaftsjahr und Zeitraum

@@ -126,6 +126,8 @@ export function Workbench({
   const [reversal, setReversal] = useState<BuchungSicht | null>(null);
   /** Zeiträume, deren Berichtigung gerade bestätigt wird. */
   const [correction, setCorrection] = useState<readonly string[] | null>(null);
+  /** Eigene Bestätigung; der Stapel nennt sie nicht, fibu nimmt sie nur für diese Version an. */
+  const [confirmed, setConfirmed] = useState<{ version: number; keys: readonly string[] }>();
   const router = useRouter();
   const { run, busy, feedback } = useFibuAction();
   const unsaved = useRef(false);
@@ -149,6 +151,9 @@ export function Workbench({
   const adopt = (result: { readonly ok: boolean; readonly version?: number }) => {
     if (result.version !== undefined) onVersion(result.version);
   };
+  const correctionConfirmed =
+    confirmed?.version === version &&
+    detail.periodCorrectionCandidates.every((key) => confirmed.keys.includes(key));
   const ref = { batchId: batch.id, body: { expectedVersion: version } };
 
   /** Vor jedem Schritt, der die Maske wechselt oder den Stapel abschließt. */
@@ -307,6 +312,7 @@ export function Workbench({
         detail={detail}
         rechte={rechte}
         statusBadge={statusBadge}
+        correctionConfirmed={correctionConfirmed}
         busy={busy}
         handlers={{
           onSubmit: () => void submit(),
@@ -411,6 +417,7 @@ export function Workbench({
           batchId={batch.id}
           batchVersion={version}
           candidates={correction}
+          onConfirmed={(keys) => setConfirmed({ version, keys })}
           onClose={() => setCorrection(null)}
         />
       ) : null}

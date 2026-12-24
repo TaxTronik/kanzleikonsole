@@ -458,6 +458,54 @@ describe('A2: Berichtigung aus der Ablehnung heraus', () => {
     });
   });
 
+  describe('nach der Bestätigung', () => {
+    const betroffen = (version = 3) =>
+      stapel(
+        { version, entryCount: 1 },
+        {
+          entries: [buchung(BUCHUNG, 'RE-1')],
+          periodCorrectionCandidates: abgelehnt.conflictKeys,
+        },
+      );
+    const verlangt = () => screen.queryByText(/Vor dem Festschreiben bestätigt die Leitung/);
+    const bestaetigen = async (ohne?: RegExp) => {
+      h.aktionen.berichtigungBestaetigenAction.mockResolvedValue({ ok: true, batchVersion: 3 });
+      const seite = render(ansicht(betroffen()));
+      expect(verlangt()).toBeTruthy();
+      await klick('Berichtigung bestätigen');
+      const dialog = screen.getByRole('dialog', { name: 'Berichtigung bestätigen' });
+      if (ohne) fireEvent.click(within(dialog).getByLabelText(ohne));
+      fireEvent.change(within(dialog).getByLabelText('Begründung'), {
+        target: { value: 'Nachgereichte Rechnung aus dem Vorjahr' },
+      });
+      await act(async () => {
+        fireEvent.submit(dialog.querySelector('form')!);
+      });
+      expect(screen.queryByRole('dialog')).toBeNull();
+      return seite;
+    };
+
+    it('verlangt der Kopf sie nicht noch einmal, bis sich der Stapel ändert', async () => {
+      const { rerender } = await bestaetigen();
+      expect(verlangt()).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Berichtigung bestätigen' })).toBeNull();
+      expect(screen.getByRole('note').textContent).toMatch(
+        /Umsatzsteuer-Jahreserklärung 2025.* ist bestätigt/,
+      );
+      // fibu nimmt die Bestätigung nur für die bestätigte Version an.
+      rerender(ansicht(betroffen(4)));
+      expect(verlangt()).toBeTruthy();
+    });
+
+    it('bleibt der Hinweis, wenn ein Zeitraum fehlt', async () => {
+      await bestaetigen(/OSS-Meldung/);
+      expect(verlangt()).toBeTruthy();
+      const meldung = screen.getByRole('status').textContent;
+      expect(meldung).toContain('alle betroffenen Zeiträume');
+      expect(meldung).not.toContain('kann jetzt festgeschrieben werden');
+    });
+  });
+
   it('nennt ohne Leitungsrecht die Zeiträume und wer bestätigt', async () => {
     h.aktionen.stapelFestschreibenAction.mockResolvedValue(abgelehnt);
     render(

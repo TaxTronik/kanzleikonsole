@@ -136,21 +136,60 @@ function BookingButtons({
   );
 }
 
+/** Geprüfte oder abgegebene Zeiträume, die der Stapel berührt, und ob sie bestätigt sind. */
+function CorrectionNotice({
+  candidates,
+  confirmed,
+  canConfirm,
+  busy,
+  onCorrection,
+}: {
+  candidates: readonly string[];
+  confirmed: boolean;
+  canConfirm: boolean;
+  busy: boolean;
+  onCorrection: () => void;
+}) {
+  if (candidates.length === 0) return null;
+  const periods = candidates.map(berichtigungszeitraum).join(', ');
+  if (confirmed) {
+    return (
+      <p className="alert-info-sm" role="note">
+        Die Berichtigung der betroffenen Zeiträume ({periods}) ist bestätigt. Ändert sich der Stapel
+        vor dem Festschreiben, ist sie neu zu bestätigen.
+      </p>
+    );
+  }
+  return (
+    <div className="alert-warning flex flex-wrap items-center justify-between gap-2" role="note">
+      <span>
+        Der Stapel berührt geprüfte oder abgegebene Zeiträume ({periods}). Vor dem Festschreiben
+        bestätigt die Leitung die Berichtigung.
+      </span>
+      {canConfirm ? (
+        <button type="button" className="btn-secondary" disabled={busy} onClick={onCorrection}>
+          Berichtigung bestätigen
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 function HeaderNotices({
   detail,
   rechte,
   blocker,
+  correctionConfirmed,
   busy,
   onCorrection,
 }: {
   detail: StapelDetail;
   rechte: FibuRechte;
   blocker: string | null;
+  correctionConfirmed: boolean;
   busy: boolean;
   onCorrection: () => void;
 }) {
-  const candidates = detail.periodCorrectionCandidates;
-  const canConfirm = rechte.lead && rechte.post;
   const uncorrected = stornosOhneNeubuchung(detail.entries);
   return (
     <>
@@ -171,23 +210,13 @@ function HeaderNotices({
           ihn festschreiben; die Selbstfreigabe wird protokolliert.
         </p>
       ) : null}
-      {candidates.length > 0 ? (
-        <div
-          className="alert-warning flex flex-wrap items-center justify-between gap-2"
-          role="note"
-        >
-          <span>
-            Der Stapel berührt geprüfte oder abgegebene Zeiträume (
-            {candidates.map(berichtigungszeitraum).join(', ')}). Vor dem Festschreiben bestätigt die
-            Leitung die Berichtigung.
-          </span>
-          {canConfirm ? (
-            <button type="button" className="btn-secondary" disabled={busy} onClick={onCorrection}>
-              Berichtigung bestätigen
-            </button>
-          ) : null}
-        </div>
-      ) : null}
+      <CorrectionNotice
+        candidates={detail.periodCorrectionCandidates}
+        confirmed={correctionConfirmed}
+        canConfirm={rechte.lead && rechte.post}
+        busy={busy}
+        onCorrection={onCorrection}
+      />
     </>
   );
 }
@@ -196,6 +225,7 @@ export function BatchHeader({
   detail,
   rechte,
   statusBadge,
+  correctionConfirmed,
   busy,
   handlers,
 }: {
@@ -203,6 +233,8 @@ export function BatchHeader({
   rechte: FibuRechte;
   /** Statusabzeichen (`TonBadge` mit `STAPEL_STATUS`), gerendert von der Seite. */
   statusBadge: ReactNode;
+  /** Die nötige Berichtigung ist für diesen Stand des Stapels schon bestätigt. */
+  correctionConfirmed: boolean;
   busy: boolean;
   handlers: HeaderHandlers;
 }) {
@@ -244,6 +276,7 @@ export function BatchHeader({
           detail={detail}
           rechte={rechte}
           blocker={blocker}
+          correctionConfirmed={correctionConfirmed}
           busy={busy}
           onCorrection={handlers.onCorrection}
         />

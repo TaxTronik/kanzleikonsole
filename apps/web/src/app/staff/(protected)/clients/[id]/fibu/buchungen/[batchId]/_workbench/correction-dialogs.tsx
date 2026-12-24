@@ -162,12 +162,15 @@ export function PeriodCorrectionDialog({
   batchId,
   batchVersion,
   candidates,
+  onConfirmed,
   onClose,
 }: {
   clientId: string;
   batchId: string;
   batchVersion: number;
   candidates: readonly string[];
+  /** Bestätigt; fibu nimmt nur eine Bestätigung an, die alle Zeiträume nennt. */
+  onConfirmed: (keys: readonly string[]) => void;
   onClose: () => void;
 }) {
   const [selected, setSelected] = useState<readonly string[]>(candidates);
@@ -184,8 +187,14 @@ export function PeriodCorrectionDialog({
         }),
       {
         stepUp: 'FIBU_PERIOD_CORRECTION',
-        success: 'Berichtigung bestätigt. Der Stapel kann jetzt festgeschrieben werden.',
-        onSuccess: onClose,
+        success:
+          selected.length === candidates.length
+            ? 'Berichtigung bestätigt. Der Stapel kann jetzt festgeschrieben werden.'
+            : 'Berichtigung für die gewählten Zeiträume bestätigt. Zum Festschreiben muss eine Bestätigung alle betroffenen Zeiträume nennen.',
+        onSuccess: () => {
+          onConfirmed(selected);
+          onClose();
+        },
       },
     );
   }
