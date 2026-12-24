@@ -430,8 +430,9 @@ describe('A3: Werkbank', () => {
     );
     await klick('Transaktionen ohne Betrieb übernehmen');
     expect(h.bestaetigen.mock.lastCall?.[0]).toContain('Beispiel GmbH');
+    // Die Antwort auf „Daten ergänzen“ nennt Version 4; mit 3 wiese fibu den Aufruf ab.
     expect(h.aktionen.stapelBefuellenAction.mock.lastCall?.[1].body).toEqual({
-      expectedVersion: 3,
+      expectedVersion: 4,
       includeUnassigned: true,
     });
   });
