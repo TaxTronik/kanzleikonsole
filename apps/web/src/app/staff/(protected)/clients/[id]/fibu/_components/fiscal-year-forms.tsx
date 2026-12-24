@@ -195,7 +195,7 @@ export function LockFiscalYearButton({
   return (
     <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => void submit(event)}>
       <label className="label-sm" htmlFor={`${id}-reason`}>
-        Begründung der Sperre
+        Begründung der Sperre (mindestens 5 Zeichen)
         <input
           id={`${id}-reason`}
           className="input mt-1"
@@ -206,11 +206,7 @@ export function LockFiscalYearButton({
           onChange={(event) => setReason(event.target.value)}
         />
       </label>
-      <button
-        type="submit"
-        className="btn-danger-outline"
-        disabled={busy || reason.trim().length < 5}
-      >
+      <button type="submit" className="btn-danger-outline" disabled={busy}>
         Sperren
       </button>
       <ActionFeedback feedback={feedback} />

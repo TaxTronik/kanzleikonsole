@@ -25,6 +25,43 @@ import { ActionFeedback } from '../../../_components/feedback';
 import { useFibuAction } from '../../../_components/use-fibu-action';
 import { berichtigungszeitraum } from './rueckmeldung';
 
+/** Begründung; die Mindestlänge steht am Feld, der Browser prüft sie beim Absenden. */
+function ReasonField({
+  id,
+  minLength,
+  maxLength,
+  value,
+  onChange,
+}: {
+  id: string;
+  minLength: number;
+  maxLength: number;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <div>
+      <label className="label" htmlFor={id}>
+        Begründung
+      </label>
+      <textarea
+        id={id}
+        className="input mt-1"
+        required
+        minLength={minLength}
+        maxLength={maxLength}
+        rows={3}
+        aria-describedby={`${id}-hint`}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      />
+      <p id={`${id}-hint`} className="mt-1 text-xs text-muted">
+        Mindestens {minLength} Zeichen.
+      </p>
+    </div>
+  );
+}
+
 export function ReversalDialog({
   clientId,
   batchId,
@@ -70,8 +107,7 @@ export function ReversalDialog({
           {entry.reference} vom {kalendertag(entry.postingDate)}: {entry.description}
         </p>
         {correctionBatchId ? (
-          <p className="alert-success-sm" role="status">
-            Storno erstellt.{' '}
+          <p className="text-sm text-secondary">
             <Link
               className="underline"
               href={`${buchungenHref}/${encodeURIComponent(correctionBatchId)}`}
@@ -82,19 +118,13 @@ export function ReversalDialog({
           </p>
         ) : (
           <>
-            <label className="label" htmlFor="fibu-reversal-reason">
-              Begründung
-              <textarea
-                id="fibu-reversal-reason"
-                className="input mt-1"
-                required
-                minLength={10}
-                maxLength={500}
-                rows={3}
-                value={reason}
-                onChange={(event) => setReason(event.target.value)}
-              />
-            </label>
+            <ReasonField
+              id="fibu-reversal-reason"
+              minLength={10}
+              maxLength={500}
+              value={reason}
+              onChange={setReason}
+            />
             <label className="label" htmlFor="fibu-reversal-date">
               Buchungsdatum des Stornos (optional)
               <input
@@ -117,11 +147,7 @@ export function ReversalDialog({
             {correctionBatchId ? 'Schließen' : 'Abbrechen'}
           </button>
           {correctionBatchId ? null : (
-            <button
-              type="submit"
-              className="btn-primary"
-              disabled={busy || reason.trim().length < 10}
-            >
+            <button type="submit" className="btn-primary" disabled={busy}>
               {busy ? 'Storniert…' : 'Stornieren (erneute Anmeldung)'}
             </button>
           )}
@@ -196,29 +222,19 @@ export function PeriodCorrectionDialog({
             </label>
           ))}
         </fieldset>
-        <label className="label" htmlFor="fibu-correction-reason">
-          Begründung
-          <textarea
-            id="fibu-correction-reason"
-            className="input mt-1"
-            required
-            minLength={20}
-            maxLength={2000}
-            rows={3}
-            value={reason}
-            onChange={(event) => setReason(event.target.value)}
-          />
-        </label>
+        <ReasonField
+          id="fibu-correction-reason"
+          minLength={20}
+          maxLength={2000}
+          value={reason}
+          onChange={setReason}
+        />
         <ActionFeedback feedback={feedback} />
         <div className="flex justify-end gap-2">
           <button type="button" className="btn-secondary" disabled={busy} onClick={onClose}>
             Abbrechen
           </button>
-          <button
-            type="submit"
-            className="btn-primary"
-            disabled={busy || selected.length === 0 || reason.trim().length < 20}
-          >
+          <button type="submit" className="btn-primary" disabled={busy || selected.length === 0}>
             {busy ? 'Bestätigt…' : 'Bestätigen (erneute Anmeldung)'}
           </button>
         </div>

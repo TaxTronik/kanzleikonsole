@@ -195,7 +195,7 @@ export function ShopEntsperrenForm({ clientId }: { clientId: string }) {
   return (
     <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => void submit(event)}>
       <label className="label" htmlFor={`${id}-reason`}>
-        Begründung der Entsperrung
+        Begründung der Entsperrung (mindestens 10 Zeichen)
         <input
           id={`${id}-reason`}
           className="input mt-1"
@@ -206,11 +206,7 @@ export function ShopEntsperrenForm({ clientId }: { clientId: string }) {
           onChange={(event) => setReason(event.target.value)}
         />
       </label>
-      <button
-        type="submit"
-        className="btn-danger-outline"
-        disabled={busy || reason.trim().length < 10}
-      >
+      <button type="submit" className="btn-danger-outline" disabled={busy}>
         Entsperren
       </button>
       <div className="w-full">

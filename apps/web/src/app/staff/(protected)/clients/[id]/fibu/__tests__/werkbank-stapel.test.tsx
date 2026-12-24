@@ -381,6 +381,46 @@ describe('A1: Neubuchung nach festgeschriebenem Storno', () => {
   });
 });
 
+describe('Begründung mit Mindestlänge', () => {
+  const beschreibung = (dialog: HTMLElement) => {
+    const feld = within(dialog).getByLabelText<HTMLTextAreaElement>('Begründung');
+    const id = feld.getAttribute('aria-describedby');
+    return [feld.minLength, id && document.getElementById(id)?.textContent];
+  };
+
+  it('nennt sie beim Storno am Feld, statt nur den Knopf zu sperren', async () => {
+    h.aktionen.buchungStornierenAction.mockResolvedValue({ ok: true, batchId: STAPEL });
+    render(
+      ansicht(stapel({ status: 'POSTED' }, { entries: [mitZeile(buchung(BUCHUNG, 'RE-1'))] })),
+    );
+    await klick('Stornieren …');
+    const dialog = screen.getByRole('dialog', { name: 'Buchung stornieren' });
+    expect(beschreibung(dialog)).toEqual([10, 'Mindestens 10 Zeichen.']);
+    const senden = within(dialog).getByRole('button', { name: /^Stornieren/ });
+    expect(senden).toHaveProperty('disabled', false);
+    await act(async () => {
+      fireEvent.submit(dialog.querySelector('form')!);
+    });
+    // Eine Meldung, und der Weg zur Neubuchung.
+    expect(within(dialog).getAllByText(/Storno erstellt/)).toHaveLength(1);
+    expect(within(dialog).getByRole('link', { name: 'Korrekturstapel öffnen' })).toBeTruthy();
+  });
+
+  it('nennt sie bei der Berichtigung', async () => {
+    h.aktionen.stapelFestschreibenAction.mockResolvedValue({
+      ok: false,
+      error: 'x',
+      errorCode: 'CONFLICT',
+      konflikt: 'BERICHTIGUNG_NOETIG',
+      conflictKeys: ['OSS:2025-Q4'],
+    });
+    render(ansicht(stapel({ entryCount: 1 }, { entries: [buchung(BUCHUNG, 'RE-1')] })));
+    await klick('Festschreiben');
+    const dialog = screen.getByRole('dialog', { name: 'Berichtigung bestätigen' });
+    expect(beschreibung(dialog)).toEqual([20, 'Mindestens 20 Zeichen.']);
+  });
+});
+
 describe('A2: Berichtigung aus der Ablehnung heraus', () => {
   const abgelehnt = {
     ok: false,
