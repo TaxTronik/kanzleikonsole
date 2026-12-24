@@ -15,8 +15,9 @@
 //      erneute Anmeldung FIBU_BATCH_POST), storniert (FIBU_REVERSAL) und
 //      fordert EÜR und DATEV-Buchungsstapel an (FIBU_EXPORT).
 //   3. Neubuchung im Korrekturstapel: Zeilen des Originals übernehmen, Steuerregel
-//      je Zeile wählen; ein Storno mit Neubuchung lässt sich nicht löschen, ein
-//      leerer Entwurf schon. Eine Seite hinter dem Ende zeigt die letzte (FIBU-DIENST-001).
+//      je Zeile wählen; ein Storno mit Neubuchung lässt sich nicht löschen, nach dem
+//      Festschreiben des Stornos kommt die Neubuchung in einen eigenen Stapel. Ein
+//      leerer Entwurf lässt sich löschen. Eine Seite hinter dem Ende zeigt die letzte (FIBU-DIENST-001).
 //   4. Inhaber erfassen, Privatentnahme buchen (einzige Person vorgewählt), beim Kauf
 //      eines Anlageguts aus der Buchungsmaske anlegen, AfA buchen, Abgang erfassen
 //      und widerrufen (FIBU-DIENST-001).
@@ -182,6 +183,50 @@ test.describe('Finanzbuchführung gegen den fibu-Dienst (F6)', () => {
     ).toBeVisible();
     await snapshot(lead, testInfo, '3-neubuchung');
 
+    // Wird das Storno ohne Neubuchung festgeschrieben, bleibt sie möglich und bekommt einen
+    // eigenen Stapel. Storniert hat diesmal die Erfasserin (Vier-Augen-Prinzip).
+    for (const entry of [`${reference}-N`, `ST-${reference}`]) {
+      const row = correction.getByRole('row').filter({ hasText: entry });
+      await row.getByRole('button', { name: 'Löschen' }).click();
+      await lead.getByRole('dialog').getByRole('button', { name: 'Löschen' }).click();
+      await expect(row).toHaveCount(0);
+    }
+    await lead.getByRole('button', { name: 'Stapel löschen' }).click();
+    await lead.getByRole('dialog').getByRole('button', { name: 'Stapel löschen' }).click();
+    await expect(lead.getByText(/^Der Stapel ist gelöscht\./)).toBeVisible();
+    const clerk = await loginAs(browser, BOOKER_EMAIL);
+    await clerk.goto(batchUrl);
+    await clerk
+      .getByRole('region', { name: 'Journal des Stapels' })
+      .getByRole('button', { name: 'Stornieren …' })
+      .click();
+    await clerk.getByLabel('Begründung').fill('Falsches Erlöskonto, Neubuchung folgt');
+    await clerk.getByRole('button', { name: /Stornieren \(erneute Anmeldung\)/ }).click();
+    await confirmStepUp(clerk);
+    await clerk.getByRole('link', { name: 'Korrekturstapel öffnen' }).click();
+    await clerk.getByRole('button', { name: 'Zur Prüfung geben' }).click();
+    await expect(clerk.getByText('Der Stapel ist jetzt in Prüfung.')).toBeVisible();
+    await lead.goto(clerk.url());
+    await clerk.context().close();
+    await expect(
+      lead.getByText(`Ohne Neubuchung in diesem Stapel: ST-${reference}.`, { exact: false }),
+    ).toBeVisible();
+    await lead.getByRole('button', { name: 'Festschreiben' }).click();
+    await confirm.getByRole('button', { name: 'Festschreiben' }).click();
+    await confirmStepUp(lead);
+    await expect(lead.getByText(/^Der Stapel ist festgeschrieben: 1 Journalnummer/)).toBeVisible();
+    await lead.getByRole('button', { name: 'Neubuchung erfassen' }).click();
+    await expect(rebooking.getByText(/kommt in einen neuen Stapel/)).toBeVisible();
+    await rebooking.getByRole('button', { name: 'Zeilen des Originals übernehmen' }).click();
+    await rebooking.getByLabel('Steuerregel Zeile 2').selectOption('NO_TAX');
+    await rebooking.getByRole('button', { name: 'Buchung erfassen' }).click();
+    await lead.getByRole('link', { name: 'Stapel der Neubuchung öffnen' }).click();
+    await expect(
+      lead.getByRole('heading', { name: `Neubuchung ${reference}`, exact: true }),
+    ).toBeVisible();
+    await expect(correction).toContainText(`${reference}-N`);
+    await snapshot(lead, testInfo, '3-neubuchung-nach-festschreiben');
+
     // Ein leerer Entwurf lässt sich löschen; danach steht wieder die Liste da.
     await lead.goto(`${base}/buchungen?seite=99`);
     await expect(lead.getByRole('link', { name: `Storno ${reference}` })).toBeVisible();
@@ -338,6 +383,18 @@ test.describe('Finanzbuchführung gegen den fibu-Dienst (F6)', () => {
       form.getByText(`Der Abgang von ${asset} ist widerrufen.`, { exact: false }),
     ).toBeVisible();
     await expect(plan.getByRole('row')).toHaveCount(years);
+
+    // Ein Link der Seite fragt, bevor er ungespeicherte Angaben verwirft.
+    const heading = form.getByRole('heading', { name: asset, exact: true });
+    await form.getByRole('link', { name: 'Angaben ändern' }).click();
+    await form.getByLabel('Bezeichnung').fill('Tisch');
+    const discard = form.getByRole('dialog').filter({ hasText: 'noch nicht gespeichert' });
+    await form.getByRole('link', { name: 'Zurück zum Anlagegut' }).click();
+    await discard.getByRole('button', { name: 'Abbrechen' }).click();
+    await expect(form.getByLabel('Bezeichnung')).toHaveValue('Tisch');
+    await form.getByRole('link', { name: 'Zurück zum Anlagegut' }).click();
+    await discard.getByRole('button', { name: 'Ohne Speichern fortfahren' }).click();
+    await expect(heading).toBeVisible();
 
     // Mit Buchungen lässt sich das Anlagegut nicht löschen; der Grund steht im Dialog.
     await form.getByRole('button', { name: 'Löschen', exact: true }).click();
