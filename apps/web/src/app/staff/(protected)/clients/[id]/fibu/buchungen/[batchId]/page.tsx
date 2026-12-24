@@ -70,7 +70,11 @@ async function zuordnungenLesen(
   katalog: Buchungskatalog,
   rechte: FibuRechte,
 ): Promise<Zuordnungen> {
-  const offen = rechte.book && detail.batch.status !== 'POSTED';
+  // Zu einem festgeschriebenen Storno ist die Neubuchung noch möglich.
+  const offen =
+    rechte.book &&
+    (detail.batch.status !== 'POSTED' ||
+      detail.entries.some((buchung) => buchung.reversalOfId !== null));
   const komponenten = detail.entries.flatMap((buchung) => buchung.components);
   const noetig = (merkmal: string, feld: 'shareholderId' | 'assetId') =>
     (offen && katalog.accounts.some((konto) => konto.tags.includes(merkmal))) ||

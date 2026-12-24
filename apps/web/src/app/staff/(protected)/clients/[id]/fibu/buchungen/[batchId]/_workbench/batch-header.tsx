@@ -27,7 +27,7 @@ import {
   zeitraum,
 } from '@taxtronik/fibu-contract/anzeige';
 import type { FibuRechte } from '../../../_components/fibu-frame';
-import { berichtigungszeitraum } from './rueckmeldung';
+import { berichtigungszeitraum, stornosOhneNeubuchung } from './rueckmeldung';
 import type { StapelDetail, StapelKopf } from './typen';
 
 export interface HeaderHandlers {
@@ -151,8 +151,15 @@ function HeaderNotices({
 }) {
   const candidates = detail.periodCorrectionCandidates;
   const canConfirm = rechte.lead && rechte.post;
+  const uncorrected = stornosOhneNeubuchung(detail.entries);
   return (
     <>
+      {uncorrected.length > 0 ? (
+        <p className="alert-info-sm" role="note">
+          Ohne Neubuchung in diesem Stapel: {uncorrected.join(', ')}. Ist der Vorgang weiter zu
+          buchen, erfassen Sie ihn im Journal am Storno; das geht auch nach dem Festschreiben.
+        </p>
+      ) : null}
       {blocker && rechte.post ? (
         <p className="text-xs text-secondary" role="note">
           Festschreiben gesperrt: {blocker}

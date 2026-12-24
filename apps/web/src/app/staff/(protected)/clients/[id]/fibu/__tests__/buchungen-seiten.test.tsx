@@ -753,6 +753,25 @@ describe('Werkbank: Gesellschafter und Anlagegüter (FP-A4-03)', () => {
   });
 });
 
+describe('A1: Zuordnung für die Neubuchung aus einem festgeschriebenen Stornostapel', () => {
+  const PRIVAT = { code: '1800', name: 'Privat', kind: 'EQUITY', tags: ['requires_shareholder'] };
+
+  it('lädt die Personen, wenn der Stapel ein Storno enthält, sonst nicht', async () => {
+    const antworten = (entry: ReturnType<typeof storno>) =>
+      dienstAntwortet({
+        stapelLesen: stapel({ status: 'POSTED' }, { entries: [entry] }),
+        buchungskatalogLesen: { ...KATALOG, accounts: [...KATALOG.accounts, PRIVAT] },
+        gesellschafterLesen: { shareholders: [] },
+      });
+    antworten({ ...storno(), reversalOfId: null });
+    (await werkbank()).unmount();
+    expect(aufrufeVon('gesellschafterLesen')).toEqual([]);
+    antworten(storno());
+    await werkbank();
+    expect(aufrufeVon('gesellschafterLesen')).toHaveLength(1);
+  });
+});
+
 describe('Sperrgründe beim Festschreiben (nur Hinweis, maßgeblich ist fibu)', () => {
   const rechte = (patch: Partial<Record<'book' | 'post' | 'admin' | 'lead', boolean>> = {}) => ({
     book: true,

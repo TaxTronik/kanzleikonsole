@@ -549,7 +549,10 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   einer Neubuchung stehen die Zeilen des Originals daneben und lassen sich samt Steuer
   und Rechnungsangaben übernehmen. Trägt ein Konto mehrere Sätze des Bestimmungslands, bekommt jede
   Zeile den ihrer Steuerkomponente; lässt sie sich nicht zuordnen, bleibt der Satz offen, und fibu
-  verlangt ihn (`manuelle-buchung.test.tsx`).
+  verlangt ihn (`manuelle-buchung.test.tsx`). Die Neubuchung ist auch möglich, wenn der Stapel des
+  Stornos schon festgeschrieben ist; sie bekommt dann einen eigenen Stapel. Vorher nennt der Kopf des
+  Stapels Stornos ohne Neubuchung, ebenso die Rückfrage vor dem Festschreiben; gesperrt wird nicht,
+  weil ein Storno auch ohne Neubuchung richtig sein kann (`werkbank-stapel.test.tsx`).
 - **Zurückstellen, Löschen, Konflikte (Nachtrag A2, 23. Dezember 2026).** Die Werkbank stellt eine
   offene Transaktion in einen eigenen Stapel zurück (`arbeitspositionAuslagern`) und löscht einen Entwurf,
   der höchstens Systembuchungen eines Geldtransits enthält (`stapelLoeschen`). Eine weitere Neubuchung

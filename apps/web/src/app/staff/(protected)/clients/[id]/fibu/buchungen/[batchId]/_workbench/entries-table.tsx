@@ -9,7 +9,8 @@
 // und die Buchungsliste des Stapels. Festgeschriebene Buchungen tragen ihre
 // Journalnummer und lassen sich nur stornieren; ein Storno verweist auf das
 // Original, die Neubuchung auf das stornierte Original
-// (`correctionOfEntryId`). Gelöscht werden im Entwurf nur manuelle Buchungen
+// (`correctionOfEntryId`). Sie steht am Storno, auch nach dessen Festschreiben: fibu
+// nimmt sie weiter an, und ohne sie fehlte der Vorgang für immer. Gelöscht werden im Entwurf nur manuelle Buchungen
 // (ohne Transaktion, keine Systembuchung); Buchungen einer Transaktion löscht
 // der Buchungseditor.
 // =============================================================================
@@ -86,7 +87,7 @@ function EntryButtons({
           Stornieren …
         </button>
       ) : null}
-      {!posted && actions.canEdit && entry.reversalOfId ? (
+      {actions.canEdit && entry.reversalOfId ? (
         <button
           type="button"
           className="btn-secondary whitespace-nowrap"

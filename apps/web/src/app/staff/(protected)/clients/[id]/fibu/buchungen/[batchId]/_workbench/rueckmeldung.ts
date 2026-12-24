@@ -129,6 +129,16 @@ export function berichtigungszeitraum(schluessel: string): string {
   return `${name} ${voranmeldungszeitraum(zeitraum)}`;
 }
 
+/** Belegnummern der Stornos, zu denen in diesem Stapel keine Neubuchung steht. */
+export function stornosOhneNeubuchung(
+  buchungen: readonly Pick<BuchungSicht, 'reference' | 'reversalOfId' | 'correctionOfId'>[],
+): readonly string[] {
+  const neuGebucht = new Set(buchungen.map((buchung) => buchung.correctionOfId));
+  return buchungen
+    .filter(({ reversalOfId }) => reversalOfId !== null && !neuGebucht.has(reversalOfId))
+    .map((storno) => storno.reference);
+}
+
 const NICHT_FESTSCHREIBBAR =
   'Der Stapel lässt sich so nicht festschreiben. Entweder ist er inzwischen festgeschrieben, ein Storno zu einer enthaltenen Neubuchung ist es noch nicht, oder der Beginn des Wirtschaftsjahres passt nicht zu dem des Betriebs. Laden Sie die Seite neu, und prüfen Sie Stornostapel und Einstellungen des Betriebs.';
 const NICHT_ZURUECKSTELLBAR =

@@ -14,7 +14,8 @@
 // (`zeilensummen`, `pflichtangabenDerRegeln`, `manuelleBuchungBody`).
 // Buchungsdatum nur im Stapelzeitraum (Feldgrenzen min/max); die Vorgabe
 // `defaultDate` ist der Berliner Tag des Servers, auf den Zeitraum begrenzt
-// (`tagImZeitraum`, Werkbank).
+// (`tagImZeitraum`, Werkbank). Ist der Stapel des Stornos festgeschrieben, bekommt die
+// Neubuchung einen eigenen Stapel; dann gelten auch dessen Grenzen nicht.
 // =============================================================================
 
 import { useState, type FormEvent } from 'react';
@@ -33,6 +34,7 @@ import { callAction } from '@/lib/call-action';
 import type { FibuFehlschlag } from '@/server/fibu/zustand';
 import { buchungErfassenAction } from '../../../_aktionen/buchen';
 import { ActionFeedback } from '../../../_components/feedback';
+import { fibuHref } from '../../../_components/pfade';
 import { useFibuAction } from '../../../_components/use-fibu-action';
 import type { ManualPrefill } from './correction-prefill';
 import { DocumentPicker } from './document-picker';
@@ -188,7 +190,7 @@ export function ManualEntryDialog({
   onClose,
 }: {
   clientId: string;
-  /** Stapel, in den gebucht wird. */
+  /** Stapel, in den gebucht wird; festgeschrieben nur zur Neubuchung nach Storno. */
   detail: StapelDetail;
   titel: Belegtitel;
   /** Berliner Tag des Servers, auf den Stapelzeitraum begrenzt (`tagImZeitraum`). */
@@ -206,6 +208,10 @@ export function ManualEntryDialog({
   const totals = zeilensummen(lines);
   const balanced = totals.ungueltigeZeilen === 0 && totals.soll === totals.haben && totals.soll > 0;
   const title = prefill.correctionOf ? 'Neubuchung nach Storno' : 'Manuelle Buchung';
+  const ownBatchLabel =
+    batch.status === 'POSTED'
+      ? `Neubuchung ${prefill.originalReference ?? ''}`.trim().slice(0, 160)
+      : null;
   const ruleCodes = regelnDerZeilen(catalog, lines);
   const fields = pflichtangabenDerRegeln(catalog, ruleCodes);
   const hints = missingPostingHints({
@@ -226,7 +232,10 @@ export function ManualEntryDialog({
 
   /** Eine weitere Neubuchung zum selben Original verlangt eine Bestätigung (FP-A2-11). */
   async function record() {
-    const body = manuelleBuchungBody(batch.businessUnitId, batch.id, header, lines);
+    const body = {
+      ...manuelleBuchungBody(batch.businessUnitId, batch.id, header, lines),
+      ...(ownBatchLabel ? { target: { kind: 'CUSTOM' as const, label: ownBatchLabel } } : {}),
+    };
     const result = await callAction(() => buchungErfassenAction(clientId, body));
     const reasons = (result as Partial<FibuFehlschlag>).gruende ?? [];
     if (result.ok || !reasons.includes('WEITERE_NEUBUCHUNG_BESTAETIGEN')) return result;
@@ -244,8 +253,18 @@ export function ManualEntryDialog({
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     await run(record, {
-      success: (result) =>
-        gebuchtMeldung(`Buchung ${header.reference.trim()} erfasst.`, result.ok ? result : {}),
+      success: (result) => ({
+        ...gebuchtMeldung(`Buchung ${header.reference.trim()} erfasst.`, result.ok ? result : {}),
+        links:
+          ownBatchLabel && result.ok
+            ? [
+                {
+                  label: 'Stapel der Neubuchung öffnen',
+                  href: fibuHref(clientId, `buchungen/${encodeURIComponent(result.batchId)}`),
+                },
+              ]
+            : [],
+      }),
       onSuccess: onClose,
     });
   }
@@ -275,6 +294,9 @@ export function ManualEntryDialog({
           <p className="alert-info-sm">
             Neubuchung zum stornierten Original {prefill.originalReference}. Die Buchung verweist
             auf das Original und bleibt bis zur Prüfung änderbar.
+            {ownBatchLabel
+              ? ` Das Storno ist festgeschrieben; die Neubuchung kommt in einen neuen Stapel „${ownBatchLabel}“.`
+              : ''}
           </p>
         ) : null}
         <OriginalLines
@@ -284,7 +306,11 @@ export function ManualEntryDialog({
         />
         <HeaderFields
           header={header}
-          period={{ from: batch.periodFrom, to: batch.periodTo }}
+          period={
+            ownBatchLabel
+              ? { from: null, to: null }
+              : { from: batch.periodFrom, to: batch.periodTo }
+          }
           onChange={setHeader}
         />
         <LinesTable

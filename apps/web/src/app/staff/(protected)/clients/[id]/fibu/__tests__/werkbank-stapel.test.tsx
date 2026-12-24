@@ -7,6 +7,7 @@
 // Berichtigung aus der Ablehnung des Festschreibens heraus bestätigen. Texte zu
 // Konflikten nennen den nächsten Schritt; Texte des Dienstes erscheinen nicht.
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { ManuelleBuchungBodySchema } from '@taxtronik/fibu-contract';
 import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { StapelDetail } from '../buchungen/[batchId]/_workbench/typen';
@@ -293,6 +294,74 @@ describe('A2: weitere Neubuchung', () => {
     await ausfuellen();
     expect(h.aktionen.buchungErfassenAction).toHaveBeenCalledOnce();
     expect(screen.getByLabelText<HTMLInputElement>('Soll Zeile 1').value).toBe('10,00');
+  });
+});
+
+describe('A1: Neubuchung nach festgeschriebenem Storno', () => {
+  const festgeschrieben = () =>
+    stapel(
+      { status: 'POSTED', label: 'Storno RE-7', periodFrom: null, periodTo: null },
+      { entries: [mitZeile({ ...storno(), journalNumber: 12 })] },
+    );
+
+  it('bucht in einen eigenen Stapel und führt dorthin', async () => {
+    h.aktionen.buchungErfassenAction.mockResolvedValue({ ok: true, batchId: ZIEL });
+    render(ansicht(festgeschrieben()));
+    await klick('Neubuchung erfassen');
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText(/kommt in einen neuen Stapel „Neubuchung RE-7“/)).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: /Original.* übernehmen/ }));
+    });
+    const eingeben = (label: string, value: string) =>
+      fireEvent.change(within(dialog).getByLabelText(label), { target: { value } });
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Zeile hinzufügen' }));
+    });
+    eingeben('Konto Zeile 2', '1200');
+    eingeben('Soll Zeile 2', '10,00');
+    await act(async () => {
+      fireEvent.submit(dialog.querySelector('form')!);
+    });
+    const [, body] = h.aktionen.buchungErfassenAction.mock.calls[0]!;
+    expect(ManuelleBuchungBodySchema.safeParse(body).success).toBe(true);
+    expect(body).toMatchObject({
+      target: { kind: 'CUSTOM', label: 'Neubuchung RE-7' },
+      correctionOfEntryId: storno().reversalOfId,
+    });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(
+      screen.getByRole('link', { name: 'Stapel der Neubuchung öffnen' }).getAttribute('href'),
+    ).toBe(`/staff/clients/${MANDANT}/fibu/buchungen/${ZIEL}`);
+  });
+
+  it('nur mit dem Recht „Buchen“ und nur am Storno', () => {
+    const { unmount } = render(ansicht(festgeschrieben(), { ...RECHTE, book: false }));
+    expect(screen.queryByRole('button', { name: 'Neubuchung erfassen' })).toBeNull();
+    unmount();
+    render(
+      ansicht(stapel({ status: 'POSTED' }, { entries: [mitZeile(buchung(BUCHUNG, 'RE-1'))] })),
+    );
+    expect(screen.queryByRole('button', { name: 'Neubuchung erfassen' })).toBeNull();
+  });
+
+  it('nennt vor dem Festschreiben Stornos, zu denen die Neubuchung fehlt', async () => {
+    h.bestaetigen.mockResolvedValue(false);
+    const neubuchung = {
+      ...buchung('33333333-3333-4333-8333-333333333334', 'RE-7-N'),
+      correctionOfId: storno().reversalOfId,
+    };
+    const hinweis = () => screen.queryByText(/Ohne Neubuchung in diesem Stapel: ST-RE-7\./);
+    const { rerender } = render(ansicht(stapel({}, { entries: [mitZeile(storno())] })));
+    expect(hinweis()).toBeTruthy();
+    await klick('Festschreiben');
+    expect(String(h.bestaetigen.mock.lastCall?.[0])).toContain(
+      'Zum Storno ST-RE-7 steht hier keine Neubuchung.',
+    );
+    rerender(ansicht(stapel({}, { entries: [storno(), neubuchung].map(mitZeile) })));
+    expect(hinweis()).toBeNull();
+    await klick('Festschreiben');
+    expect(String(h.bestaetigen.mock.lastCall?.[0])).not.toContain('keine Neubuchung');
   });
 });
 

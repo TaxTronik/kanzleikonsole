@@ -64,6 +64,7 @@ import {
   loeschFehlerText,
   stapelFehlerText,
   stapelLoeschFehlerText,
+  stornosOhneNeubuchung,
 } from './rueckmeldung';
 import type { Belegtitel, Buchungskatalog, StapelDetail, Zuordnungen } from './typen';
 import { WorkItemList } from './work-item-list';
@@ -170,8 +171,15 @@ export function Workbench({
 
   async function post() {
     if (!(await discardAllowed(unsaved.current))) return;
+    const uncorrected = stornosOhneNeubuchung(entries);
     const confirmed = await confirmDialog(
-      'Den Stapel endgültig festschreiben? Danach sind die Buchungen unveränderlich; Korrekturen nur noch über Storno. Es folgt eine erneute Anmeldung.',
+      [
+        'Den Stapel endgültig festschreiben? Danach sind die Buchungen unveränderlich; Korrekturen nur noch über Storno.',
+        ...(uncorrected.length > 0
+          ? [`Zum Storno ${uncorrected.join(', ')} steht hier keine Neubuchung.`]
+          : []),
+        'Es folgt eine erneute Anmeldung.',
+      ].join(' '),
       { title: 'Festschreiben', confirmLabel: 'Festschreiben' },
     );
     if (!confirmed) return;
