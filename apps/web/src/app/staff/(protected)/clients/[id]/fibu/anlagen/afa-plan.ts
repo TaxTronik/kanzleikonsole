@@ -90,7 +90,8 @@ export function buchbareJahre(plan: readonly Planjahr[]): readonly BuchbaresJahr
 
 /**
  * Vorgabe „bis einschließlich“: der letzte offene Monat bis heute (Berliner Tag),
- * sonst der früheste offene. Gebucht wird so nie unbemerkt im Voraus.
+ * sonst der früheste offene. Der laufende Monat zählt mit; sein Monatsende, das
+ * Buchungsdatum, kann deshalb noch bevorstehen. Beide stehen änderbar im Formular.
  */
 export function vorgabeBisMonat(offen: readonly AfaZeile[], heute: string): string {
   const monat = heute.slice(0, 7);

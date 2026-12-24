@@ -38,6 +38,7 @@ import {
   auftragFehlerText,
   ungueltigText,
   aktionsFehlerAus,
+  ausgangOffen,
   fibuLogFelder,
   protokolliereFibuFehler,
   seitenZustandAus,
@@ -312,6 +313,9 @@ describe('aktionsFehlerAus', () => {
       });
     }
     expect(FIBU_AKTION_TEXTE.ausgelastet).toContain('gleich noch einmal');
+    // Das Portal übernimmt eine Frage nur dann als vielleicht angelegt.
+    expect(ausgangOffen(ausgelastet)).toBe(false);
+    expect(ausgangOffen(new FibuNichtVerfuegbar('STATUS', { status: 503 }))).toBe(true);
   });
 
   // fibu kann gespeichert haben, bevor ein Proxy seine Antwort ersetzt; Schreibaufrufe

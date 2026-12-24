@@ -615,7 +615,8 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
 - **AfA buchen (Nachtrag C3, 23. Dezember 2026).** Am Anlagegut bucht die Kanzlei offene Zeilen des Plans
   bis zu einem gewählten Monat: unbar, genau auf ihre Summe und mit ihren Kennungen
   (`depreciationLineIds`). Vorbelegt sind das älteste offene Wirtschaftsjahr und der letzte offene
-  Monat bis heute (Berliner Tag). AfA-Konto und Anlagekonto wählt die Person; fibu nennt sie nicht, und
+  Monat bis heute (Berliner Tag), der laufende Monat eingeschlossen; das vorgeschlagene Buchungsdatum ist
+  dessen Monatsende und kann noch bevorstehen. AfA-Konto und Anlagekonto wählt die Person; fibu nennt sie nicht, und
   die Seite rät keines. Die EÜR nimmt die AfA aus dem Plan, auch ohne Buchung (`anlagen-afa.test.tsx`).
 - **Berichtigung an Anlagegütern (Nachtrag C4, 23. Dezember 2026).** Berührt ein Schritt am Anlagegut eine
   geprüfte oder abgegebene EÜR (409 `BERICHTIGUNG_NOETIG`), fragt derselbe Dialog die Leitung nach

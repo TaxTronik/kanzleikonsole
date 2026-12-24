@@ -66,7 +66,7 @@ const METHODE_HINWEIS: Readonly<Record<string, string>> = {
   DEGRESSIVE:
     'Nur für bewegliche Anlagegüter und nur, wenn das Wirtschaftsjahr des Betriebs das Kalenderjahr ist. Zeitraum und Höchstsatz werden beim Speichern geprüft.',
   GWG_IMMEDIATE:
-    'Voller Abzug im Monat der Anschaffung. Nur für bewegliche, selbständig nutzbare Anlagegüter innerhalb der Betragsgrenze.',
+    'Voller Abzug im Monat der Anschaffung. Nur für bewegliche, selbständig nutzbare Anlagegüter mit Anschaffungskosten bis 800 Euro.',
   POOL: 'Gemeinsame AfA über fünf Jahre. Nur für bewegliche, selbständig nutzbare Anlagegüter und nur, wenn das Wirtschaftsjahr das Kalenderjahr ist. Die Wahl gilt je Betrieb und Anschaffungsjahr für alle Anlagegüter in der Betragsgrenze.',
   DIGITAL_ONE_YEAR:
     'Voller Abzug im Monat der Anschaffung bei einer Nutzungsdauer von zwölf Monaten.',
@@ -452,8 +452,9 @@ function FruehereJahre({ prefix, eingabe, fehler, aendern }: Abschnittsangaben) 
         <span>
           Ein Teil der AfA ist schon außerhalb dieses Plans berücksichtigt
           <span className="block text-xs text-muted">
-            Nötig, wenn die Anschaffung in einem gesperrten Wirtschaftsjahr liegt oder vor dem
-            ersten Wirtschaftsjahr dieser Buchhaltung. Der AfA-Plan beginnt dann danach.
+            Nötig, wenn die Anschaffung in einem gesperrten Wirtschaftsjahr liegt. Liegt sie vor dem
+            ersten Wirtschaftsjahr dieser Buchhaltung, gehört die dort abgezogene AfA ebenfalls
+            hierher; ohne die Angabe beginnt der AfA-Plan schon mit der Anschaffung.
           </span>
         </span>
       </label>
