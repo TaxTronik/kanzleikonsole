@@ -332,6 +332,16 @@ describe('A1: Neubuchung nach Storno', () => {
 });
 
 describe('FP-L1-N06: Dialog mit Eingaben schließen', () => {
+  it('lässt auch den Browser nur mit Eingaben vor dem Verlassen warnen', () => {
+    dialog();
+    const verlassen = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+    expect(verlassen()).toBe(false);
+    eingeben('Belegnummer', 'RE-9');
+    expect(verlassen()).toBe(true);
+    eingeben('Belegnummer', '');
+    expect(verlassen()).toBe(false);
+  });
+
   it('fragt nur mit Eingaben nach', async () => {
     h.bestaetigen.mockResolvedValue(false);
     dialog();

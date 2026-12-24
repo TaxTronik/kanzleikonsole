@@ -6,6 +6,8 @@
 // oder andere Person) lässt den Entwurf stehen, und eine inzwischen geänderte
 // Buchung wird nicht ungesehen überschrieben.
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import Link from 'next/link';
+import type { ComponentProps, MouseEvent } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { StapelDetail } from '../buchungen/[batchId]/_workbench/typen';
 
@@ -155,6 +157,58 @@ describe('FP-L1-N06: Wechsel der Transaktion', () => {
     await klick(knopf);
     expect(String(h.bestaetigen.mock.calls[0]?.[0])).toContain('nicht gespeichert');
     expect(h.aktionen[aktion]).not.toHaveBeenCalled();
+  });
+});
+
+describe('FP-L1-N06: Links innerhalb der Konsole', () => {
+  // `next/link` wechselt die Seite ohne `beforeunload`.
+  const gewechselt = vi.fn((ereignis: MouseEvent<HTMLAnchorElement>) => ereignis.preventDefault());
+  const seite = (attribute: Partial<ComponentProps<typeof Link>> = {}) => (
+    <>
+      <Link href="/staff/clients" onClick={gewechselt} {...attribute}>
+        Alle Mandanten
+      </Link>
+      {ansicht(offen())}
+    </>
+  );
+  const link = (init: MouseEventInit = {}) =>
+    act(async () => {
+      fireEvent.click(screen.getByRole('link', { name: 'Alle Mandanten' }), init);
+    });
+  beforeEach(() => {
+    gewechselt.mockClear();
+  });
+
+  it('fragt nur mit ungespeicherten Eingaben und wechselt erst nach der Bestätigung', async () => {
+    render(seite());
+    await link();
+    expect(h.bestaetigen).not.toHaveBeenCalled();
+    expect(gewechselt).toHaveBeenCalledOnce();
+    tippen('Internet Dezember');
+    h.bestaetigen.mockResolvedValue(false);
+    await link();
+    expect(String(h.bestaetigen.mock.lastCall?.[0])).toContain('nicht gespeichert');
+    expect(gewechselt).toHaveBeenCalledOnce();
+    expect(text().value).toBe('Internet Dezember');
+    h.bestaetigen.mockResolvedValue(true);
+    await link();
+    expect(gewechselt).toHaveBeenCalledTimes(2);
+    // Die Bestätigung gilt nur diesem einen Wechsel.
+    await link();
+    expect(h.bestaetigen).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([
+    ['neuer Tab', { target: '_blank' }, {}],
+    ['Datei', { download: '' }, {}],
+    ['Sprungmarke der Seite', { href: '#journal' }, {}],
+    ['mit Strg', {}, { ctrlKey: true }],
+  ])('hält nicht auf, was die Seite stehen lässt: %s', async (_name, attribute, init) => {
+    render(seite(attribute));
+    tippen('Internet Dezember');
+    await link(init);
+    expect(h.bestaetigen).not.toHaveBeenCalled();
+    expect(gewechselt).toHaveBeenCalledOnce();
   });
 });
 

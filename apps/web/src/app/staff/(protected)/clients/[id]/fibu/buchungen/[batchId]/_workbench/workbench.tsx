@@ -48,6 +48,7 @@ import {
 import type { FibuRechte } from '../../../_components/fibu-frame';
 import { ActionFeedback } from '../../../_components/feedback';
 import { transaktionen } from '../../../_components/free-transactions';
+import { ohneSpeichernFortfahren } from '../../../_components/ungespeichert';
 import { useFibuAction } from '../../../_components/use-fibu-action';
 import { anlageFehlerText, befuellungsMeldung, nichtAllesUebernommen } from '../../befuellung';
 import { BatchHeader } from './batch-header';
@@ -68,19 +69,6 @@ import {
 } from './rueckmeldung';
 import type { Belegtitel, Buchungskatalog, StapelDetail, Zuordnungen } from './typen';
 import { WorkItemList } from './work-item-list';
-
-/** Rückfrage, bevor ungespeicherte Eingaben der Buchungsmaske verloren gehen. */
-async function discardAllowed(unsaved: boolean): Promise<boolean> {
-  if (!unsaved) return true;
-  return confirmDialog(
-    'Ihre Eingaben zu dieser Transaktion sind noch nicht gespeichert. Ohne Speichern fortfahren?',
-    {
-      title: 'Eingaben nicht gespeichert',
-      confirmLabel: 'Ohne Speichern fortfahren',
-      danger: true,
-    },
-  );
-}
 
 function ModeSwitch({
   mode,
@@ -163,13 +151,16 @@ export function Workbench({
   };
   const ref = { batchId: batch.id, body: { expectedVersion: version } };
 
+  /** Vor jedem Schritt, der die Maske wechselt oder den Stapel abschließt. */
+  const discardAllowed = async () => !unsaved.current || (await ohneSpeichernFortfahren());
+
   async function select(id: string) {
-    if (id === selected?.id || !(await discardAllowed(unsaved.current))) return;
+    if (id === selected?.id || !(await discardAllowed())) return;
     setSelectedId(id);
   }
 
   async function submit() {
-    if (!(await discardAllowed(unsaved.current))) return;
+    if (!(await discardAllowed())) return;
     await run(() => stapelEinreichenAction(clientId, ref), {
       success: 'Der Stapel ist jetzt in Prüfung.',
       // Einreichen und Festschreiben nennen die Buchungen, an denen es liegt (FP-V2-N01).
@@ -179,7 +170,7 @@ export function Workbench({
   }
 
   async function post() {
-    if (!(await discardAllowed(unsaved.current))) return;
+    if (!(await discardAllowed())) return;
     const uncorrected = stornosOhneNeubuchung(entries);
     const confirmed = await confirmDialog(
       [

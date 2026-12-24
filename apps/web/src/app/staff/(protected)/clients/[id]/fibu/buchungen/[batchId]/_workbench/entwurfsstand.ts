@@ -15,8 +15,9 @@
 // Version der Antwort hat die Person selbst gespeichert, er ist keine fremde Änderung.
 // =============================================================================
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { Vorgangsentwurf } from '@taxtronik/fibu-contract/anzeige';
+import { useUngespeichert } from '../../../_components/ungespeichert';
 
 /** Inhalt eines Entwurfs zum Vergleich: ohne React-Schlüssel und leere Pflichtangaben. */
 function entwurfText({ components, invoiceFields, ...kopf }: Vorgangsentwurf): string {
@@ -73,12 +74,7 @@ export function useEntwurfsstand(
     setZustand({ entwurf, basis: eigener ? stand : basis, gesendet: null });
   }
 
-  useEffect(() => {
-    if (!geaendert) return;
-    const warnen = (ereignis: BeforeUnloadEvent) => ereignis.preventDefault();
-    window.addEventListener('beforeunload', warnen);
-    return () => window.removeEventListener('beforeunload', warnen);
-  }, [geaendert]);
+  useUngespeichert(geaendert);
 
   return {
     entwurf,

@@ -35,6 +35,7 @@ import type { FibuFehlschlag } from '@/server/fibu/zustand';
 import { buchungErfassenAction } from '../../../_aktionen/buchen';
 import { ActionFeedback } from '../../../_components/feedback';
 import { fibuHref } from '../../../_components/pfade';
+import { useUngespeichert } from '../../../_components/ungespeichert';
 import { useFibuAction } from '../../../_components/use-fibu-action';
 import type { ManualPrefill } from './correction-prefill';
 import { DocumentPicker } from './document-picker';
@@ -207,6 +208,8 @@ export function ManualEntryDialog({
   const [header, setHeader] = useState<Buchungskopf>(() => initialHeader(prefill, defaultDate));
   const [lines, setLines] = useState<readonly Buchungszeile[]>(() => [leereZeile(), leereZeile()]);
   const [initial] = useState(() => inputText(header, lines));
+  const unchanged = inputText(header, lines) === initial;
+  useUngespeichert(!unchanged);
   const { run, busy, feedback } = useFibuAction();
   const totals = zeilensummen(lines);
   const balanced = totals.ungueltigeZeilen === 0 && totals.soll === totals.haben && totals.soll > 0;
@@ -276,7 +279,6 @@ export function ManualEntryDialog({
   }
 
   async function close() {
-    const unchanged = inputText(header, lines) === initial;
     const discard =
       unchanged ||
       (await confirmDialog('Die Buchung ist noch nicht gespeichert. Eingaben verwerfen?', {

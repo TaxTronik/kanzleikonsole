@@ -480,6 +480,16 @@ describe('Ändern', () => {
     });
   });
 
+  it('warnt vor dem Verlassen, bis die Angaben gespeichert sind (FP-L1-N06)', async () => {
+    const verlassen = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+    await aendern();
+    expect(verlassen()).toBe(false);
+    setze('Bezeichnung', 'Tisch');
+    expect(verlassen()).toBe(true);
+    klick('Änderungen speichern');
+    await waitFor(() => expect(verlassen()).toBe(false));
+  });
+
   it('fragt eine Methode neu ab, die der Vertrag nicht annimmt', async () => {
     antworten['anlageLesen'] = anlagegut({ method: 'MANUAL' });
     await aendern();

@@ -21,6 +21,7 @@ import { anlageAendernAction, anlageAnlegenAction } from '../_aktionen/anlagen';
 import { ActionFeedback } from '../_components/feedback';
 import { Feld, useFeldfehler, type Feldbezug, type FieldErrors } from '../_components/feld';
 import { fibuHref } from '../_components/pfade';
+import { useUngespeichert } from '../_components/ungespeichert';
 import { useFibuAction } from '../_components/use-fibu-action';
 import { DocumentPicker } from '../buchungen/[batchId]/_workbench/document-picker';
 import type { Belegtitel, ZuordenbarerBeleg } from '../buchungen/[batchId]/_workbench/typen';
@@ -588,6 +589,8 @@ function AnlageFormular({
 }) {
   const prefix = useId();
   const [eingabe, setEingabe] = useState(vorhaben.start);
+  const [gespeichert, setGespeichert] = useState(eingabe);
+  useUngespeichert(JSON.stringify(eingabe) !== JSON.stringify(gespeichert));
   const { fehler, setzen, leeren } = useFeldfehler();
   const berichtigung = useBerichtigung(leitung);
   const { run, busy, feedback } = useFibuAction(vorhaben.slot ? { slot: vorhaben.slot } : {});
@@ -620,6 +623,7 @@ function AnlageFormular({
         berichtigung.pruefen(result);
       },
       onSuccess: () => {
+        setGespeichert(eingabe);
         berichtigung.erledigt();
         vorhaben.nachErfolg?.();
       },

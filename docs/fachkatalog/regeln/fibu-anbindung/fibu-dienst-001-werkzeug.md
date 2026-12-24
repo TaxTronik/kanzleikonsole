@@ -177,6 +177,7 @@ code_refs:
   - packages/fibu-client/src/schutzschalter.ts
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/einstellungen/page.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/_components/feldnamen.ts'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/_components/ungespeichert.ts'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/_components/use-fibu-action.ts'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/buchungen/[batchId]/_workbench/entwurfsstand.ts'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/_aktionen/belege.ts'
@@ -529,8 +530,10 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   brutto“). Ein Feld ohne Beschriftung erscheint ohne Namen, nie mit dem aus dem Vertrag. Die Tabelle
   (`feldnamen.ts`) prüft `feldnamen.test.ts` gegen alle Felder, die der Bereich an fibu sendet.
 - **Ungespeicherte Eingaben der Buchungsmaske (FP-L1-N06, 23. Dezember 2026).** Wer mit offenen
-  Eingaben die Transaktion wechselt, den Stapel einreicht oder festschreibt, wird gefragt; beim
-  Verlassen der Seite warnt der Browser. Eine neue Stapelversion lässt die Eingaben stehen. Hat
+  Eingaben die Transaktion wechselt, den Stapel einreicht oder festschreibt, wird gefragt, ebenso vor
+  jedem Link, der die Seite innerhalb der Konsole wechselt; beim Neuladen, Schließen und Verlassen der
+  Konsole warnt der Browser. Dasselbe gilt für die manuelle Buchung und die Angaben eines Anlageguts
+  (`ungespeichert.ts`). „Zurück“ im Browser lässt sich nicht aufhalten. Eine neue Stapelversion lässt die Eingaben stehen. Hat
   inzwischen jemand dieselbe Buchung geändert, sperrt die Maske das Speichern, bis sich die Person für
   den gespeicherten Stand oder ihre Eingaben entscheidet (`entwurfsstand.ts`,
   `werkbank-eingaben.test.tsx`). Was während des Speicherns und bis zum Neuladen getippt wird, bleibt als
