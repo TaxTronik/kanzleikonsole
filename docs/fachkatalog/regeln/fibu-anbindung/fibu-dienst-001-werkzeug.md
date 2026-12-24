@@ -547,7 +547,9 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   Neubuchung ohne Auswahl übernimmt den Beleg des Originals. „ohne“ bleibt vorbelegt, weil Umbuchungen
   keine Steuer brauchen; auf Erlös- und Aufwandskonten nennt die Maske die Zeile vor dem Speichern. Bei
   einer Neubuchung stehen die Zeilen des Originals daneben und lassen sich samt Steuer
-  und Rechnungsangaben übernehmen.
+  und Rechnungsangaben übernehmen. Trägt ein Konto mehrere Sätze des Bestimmungslands, bekommt jede
+  Zeile den ihrer Steuerkomponente; lässt sie sich nicht zuordnen, bleibt der Satz offen, und fibu
+  verlangt ihn (`manuelle-buchung.test.tsx`).
 - **Zurückstellen, Löschen, Konflikte (Nachtrag A2, 23. Dezember 2026).** Die Werkbank stellt eine
   offene Transaktion in einen eigenen Stapel zurück (`arbeitspositionAuslagern`) und löscht einen Entwurf,
   der höchstens Systembuchungen eines Geldtransits enthält (`stapelLoeschen`). Eine weitere Neubuchung

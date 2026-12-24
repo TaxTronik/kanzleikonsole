@@ -277,6 +277,58 @@ describe('A1: Neubuchung nach Storno', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Zeilen des Originals übernehmen' }));
     expect(wert('Steuersatz des Bestimmungslands Zeile 1 (%)')).toBe('22');
   });
+
+  it('ordnet mehrere Sätze auf einem Konto der richtigen Zeile zu', async () => {
+    const satz = (netAmount: string, taxRate: string) => ({
+      ...komponente('8400', 'OSS'),
+      netAmount,
+      taxRate,
+    });
+    const original = {
+      ...storno(),
+      lines: [
+        zeile(0, '1200', '0.00', '225.50', null),
+        zeile(1, '8400', '100.00', '0.00', 'OSS'),
+        zeile(2, '1576', '20.00', '0.00', 'OSS'),
+        zeile(3, '8400', '100.00', '0.00', 'OSS'),
+        zeile(4, '1576', '5.50', '0.00', 'OSS'),
+      ],
+      components: [satz('100.00', '0.2'), satz('100.00', '0.055')],
+    };
+    dialog(correctionPrefill(original, KATALOG));
+    fireEvent.click(screen.getByRole('button', { name: 'Zeilen des Originals übernehmen' }));
+    expect((await absenden()).lines).toEqual([
+      { accountCode: '1200', debit: '225.50' },
+      { accountCode: '8400', credit: '100.00', taxRuleCode: 'OSS', taxRate: '0.2' },
+      { accountCode: '1576', credit: '20.00', taxRuleCode: 'OSS' },
+      { accountCode: '8400', credit: '100.00', taxRuleCode: 'OSS', taxRate: '0.055' },
+      { accountCode: '1576', credit: '5.50', taxRuleCode: 'OSS' },
+    ]);
+  });
+
+  it('nimmt bei anderer Reihenfolge den Betrag und lässt den Satz sonst offen', () => {
+    const satz = (netAmount: string, taxRate: string) => ({
+      ...komponente('8400', 'OSS'),
+      netAmount,
+      taxRate,
+    });
+    const original = {
+      ...storno(),
+      lines: [
+        zeile(0, '8400', '50.00', '0.00', 'OSS'),
+        zeile(1, '8400', '80.00', '0.00', 'OSS'),
+        zeile(2, '8400', '99.00', '0.00', 'OSS'),
+      ],
+      components: [satz('80.00', '0.2'), satz('50.00', '0.055'), satz('98.99', '0.25')],
+    };
+    dialog(correctionPrefill(original, KATALOG));
+    fireEvent.click(screen.getByRole('button', { name: 'Zeilen des Originals übernehmen' }));
+    expect(
+      [1, 2, 3].map((nummer) =>
+        wert(`Steuersatz des Bestimmungslands Zeile ${String(nummer)} (%)`),
+      ),
+    ).toEqual(['5,5', '20', '']);
+  });
 });
 
 describe('FP-L1-N06: Dialog mit Eingaben schließen', () => {

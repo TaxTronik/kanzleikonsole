@@ -39,21 +39,48 @@ const eingabe = (betrag: string) => (centAus(betrag) === 0 ? '' : betrag.replace
  * der Code der Regel. Der Satz des Bestimmungslands steht nur an der Komponente.
  */
 function steuerangabe(
-  storno: BuchungSicht,
   zeile: BuchungSicht['lines'][number],
+  satz: string | undefined,
   catalog: Buchungskatalog,
 ): Partial<Buchungszeile> {
   const code = zeile.taxCode;
   if (code === null) return {};
-  if (catalog.taxKeys.some((schluessel) => schluessel.code === code)) return { taxCode: code };
-  const satz = storno.components.find(
-    (komponente) => komponente.accountCode === zeile.accountCode && komponente.taxRuleCode === code,
-  )?.taxRate;
-  return { taxRuleCode: code, ...(satz ? { taxRate: prozentAusSatz(satz) } : {}) };
+  const angabe = satz ? { taxRate: prozentAusSatz(satz) } : {};
+  return catalog.taxKeys.some((schluessel) => schluessel.code === code)
+    ? { taxCode: code, ...angabe }
+    : { taxRuleCode: code, ...angabe };
+}
+
+/**
+ * Satz des Bestimmungslands je Zeilen-ID. Ein Konto kann mehrere Sätze tragen (zwei
+ * Länder in einer Buchung), und den Bezug von Komponente zu Zeile nennt fibu nicht:
+ * Es zählen Konto, Steuer, Seite und Nettobetrag, bei Gleichstand die Reihenfolge, und
+ * jede Komponente nur einmal. Passt keine, bleibt der Satz offen; fibu verlangt ihn
+ * dann, statt dass ein falscher gebucht wird.
+ */
+function saetzeDerZeilen(storno: BuchungSicht): ReadonlyMap<string, string> {
+  const offen = [...storno.components];
+  const saetze = new Map<string, string>();
+  for (const zeile of storno.lines) {
+    const soll = centAus(zeile.debit) !== 0;
+    const betrag = centAus(soll ? zeile.debit : zeile.credit);
+    const stelle = offen.findIndex(
+      (komponente) =>
+        komponente.accountCode === zeile.accountCode &&
+        (komponente.taxKeyCode ?? komponente.taxRuleCode) === zeile.taxCode &&
+        komponente.side === (soll ? 'DEBIT' : 'CREDIT') &&
+        centAus(komponente.netAmount) === betrag,
+    );
+    if (stelle === -1) continue;
+    const [komponente] = offen.splice(stelle, 1);
+    if (komponente?.taxRate) saetze.set(zeile.id, komponente.taxRate);
+  }
+  return saetze;
 }
 
 export function correctionPrefill(storno: BuchungSicht, catalog: Buchungskatalog): ManualPrefill {
   const neu = neubuchungNachStorno(storno);
+  const saetze = saetzeDerZeilen(storno);
   return {
     header: {
       reference: neu.reference,
@@ -74,7 +101,7 @@ export function correctionPrefill(storno: BuchungSicht, catalog: Buchungskatalog
       accountCode: zeile.accountCode,
       debit: eingabe(zeile.credit),
       credit: eingabe(zeile.debit),
-      ...steuerangabe(storno, zeile, catalog),
+      ...steuerangabe(zeile, saetze.get(zeile.id), catalog),
       ...(zeile.shareholderId ? { shareholderId: zeile.shareholderId } : {}),
       ...(zeile.assetId ? { assetId: zeile.assetId } : {}),
     })),
