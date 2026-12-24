@@ -605,7 +605,10 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   und führt zum Anlegen und zu jedem Anlagegut mit seinem AfA-Plan. Beweglichkeit, selbständige
   Nutzbarkeit und Methode haben keine Vorgabe; „noch nicht geklärt“ ist eine eigene Antwort und macht
   das Anlagegut prüfpflichtig. `anlageAendern` ersetzt alle Angaben, deshalb gehen Ursprungsbeleg,
-  Inbetriebnahme und AfA früherer Jahre beim Ändern wieder mit. Nicht abgezogene AfA früherer Jahre
+  Inbetriebnahme und AfA früherer Jahre beim Ändern wieder mit. Hat inzwischen jemand anderes das
+  Anlagegut geändert, speichert die Konsole nicht: Sie liest vorher den Stand und vergleicht ihn mit dem
+  geladenen (`standDer`). Gleichzeitiges Speichern verhindert das nicht, dafür fehlt dem Vertrag eine
+  Version (Nachtrag 24. Dezember 2026). Nicht abgezogene AfA früherer Jahre
   (`omitted`) steht als Hinweis am Anlagegut: Der Plan holt sie nicht nach, ob und wie das geschieht,
   entscheidet der Berufsträger. Abgang, Widerruf und Löschen bietet die Seite nur im passenden Stand
   an; der Tag des Abgangs hat keine Vorgabe (`anlagen.test.tsx`).

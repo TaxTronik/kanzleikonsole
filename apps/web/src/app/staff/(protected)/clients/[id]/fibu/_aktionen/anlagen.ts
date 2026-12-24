@@ -24,6 +24,8 @@ import {
 import { z } from 'zod';
 import { parseActionInput } from '@/server/actions/form-data';
 import { fibuKanzleiAktion } from '@/server/fibu/aktion';
+import type { FibuFehlschlag } from '@/server/fibu/zustand';
+import { INZWISCHEN_GEAENDERT, standDer } from '../anlagen/anlage-angaben';
 
 const anmeldungFuer = (body: unknown) =>
   berichtigtZeitraum(body) ? ('FIBU_PERIOD_CORRECTION' as const) : null;
@@ -40,16 +42,34 @@ export async function anlageAnlegenAction(mandantId: string, input: unknown) {
   });
 }
 
-const AendernEingabe = z.object({ anlageId: z.uuid(), body: AnlageAendernBodySchema }).strict();
+const AendernEingabe = z
+  .object({ anlageId: z.uuid(), stand: z.string().max(20_000), body: AnlageAendernBodySchema })
+  .strict();
 
-/** Alle Angaben ersetzen; fibu rechnet den AfA-Plan neu. */
+const UEBERHOLT: FibuFehlschlag = {
+  ok: false,
+  error: INZWISCHEN_GEAENDERT,
+  errorCode: 'CONFLICT',
+  konflikt: 'ZWISCHENZEITLICH_GEAENDERT',
+};
+
+/**
+ * Alle Angaben ersetzen; fibu rechnet den AfA-Plan neu. `stand` ist `standDer` des
+ * geladenen Anlageguts: Weicht der gespeicherte Stand ab, überschriebe das Speichern die
+ * Änderung einer anderen Person. Zwischen Lesen und Schreiben bleibt eine kurze Lücke, bis
+ * der Vertrag eine Version nennt.
+ */
 export async function anlageAendernAction(mandantId: string, input: unknown) {
   return fibuKanzleiAktion({
     mandantId,
     erneuteAnmeldung: ({ body }) => anmeldungFuer(body),
     parse: () => parseActionInput(AendernEingabe, input),
-    aufruf: async (dienst, { anlageId, body }) => {
-      await dienst.rufe(ENDPUNKTE.anlageAendern, { params: { anlageId }, body });
+    aufruf: async (dienst, { anlageId, stand, body }) => {
+      const params = { anlageId };
+      const aktuell = await dienst.rufe(ENDPUNKTE.anlageLesen, { params });
+      if (standDer(aktuell.daten) !== stand) return UEBERHOLT;
+      const { daten } = await dienst.rufe(ENDPUNKTE.anlageAendern, { params, body });
+      return { ok: true as const, stand: standDer(daten) };
     },
   });
 }

@@ -33,6 +33,7 @@ import {
   METHODEN,
   methodeText,
   mitMethode,
+  standDer,
   type AnlageEingabe,
   type Anlagegut,
   type Auskunft,
@@ -694,13 +695,19 @@ export function AnlageAnlegenForm({
 
 export function AnlageAendernForm({ anlage, ...angaben }: Formularangaben & { anlage: Anlagegut }) {
   const { clientId } = angaben;
+  const [stand, setStand] = useState(() => standDer(anlage));
   const vorhaben: Vorhaben = {
     vorgang: 'aendern',
     start: eingabeAus(anlage),
     betriebe: null,
     knopf: 'Änderungen speichern',
-    senden: (body) =>
-      callAction(() => anlageAendernAction(clientId, { anlageId: anlage.id, body })),
+    senden: async (body) => {
+      const result = await callAction(() =>
+        anlageAendernAction(clientId, { anlageId: anlage.id, stand, body }),
+      );
+      if (result.ok) setStand(result.stand);
+      return result;
+    },
     erfolg: ({ inventoryNumber, name }) => ({
       text: `${inventoryNumber.trim()} ${name.trim()} ist geändert, der AfA-Plan neu berechnet.`,
       links: [{ label: 'AfA-Plan ansehen', href: fibuHref(clientId, `anlagen/${anlage.id}`) }],

@@ -70,6 +70,7 @@ import FibuEditAssetPage from '../anlagen/[anlageId]/aendern/page';
 import FibuAssetPage from '../anlagen/[anlageId]/page';
 import FibuNewAssetPage from '../anlagen/neu/page';
 import FibuAssetsPage from '../anlagen/page';
+import { INZWISCHEN_GEAENDERT, standDer, type AnlagegutDetail } from '../anlagen/anlage-angaben';
 
 const BETRIEB_MUSTER = {
   id: BETRIEB,
@@ -458,6 +459,7 @@ describe('Ändern', () => {
     await waitFor(() => expect(h.aendern).toHaveBeenCalled());
     expect(h.aendern).toHaveBeenCalledWith(MANDANT, {
       anlageId: ANLAGE,
+      stand: standDer(antworten['anlageLesen'] as AnlagegutDetail),
       body: {
         inventoryNumber: 'INV-1',
         name: 'Schreibtisch, höhenverstellbar',
@@ -488,6 +490,37 @@ describe('Ändern', () => {
     expect(verlassen()).toBe(true);
     klick('Änderungen speichern');
     await waitFor(() => expect(verlassen()).toBe(false));
+  });
+
+  it('nennt die Änderung einer anderen Person und speichert danach auf dem eigenen Stand', async () => {
+    h.aendern.mockResolvedValueOnce({
+      ok: false,
+      error: 'Wurde zwischenzeitlich geändert.',
+      errorCode: 'CONFLICT',
+      konflikt: 'ZWISCHENZEITLICH_GEAENDERT',
+    });
+    await aendern();
+    setze('Bezeichnung', 'Tisch');
+    klick('Änderungen speichern');
+    expect((await screen.findByRole('alert')).textContent).toBe(INZWISCHEN_GEAENDERT);
+    // Auch der nächste Versuch gilt dem geladenen Stand; erst die eigene Antwort ändert ihn.
+    h.aendern.mockResolvedValue({ ok: true, stand: 'neu' });
+    for (let versuch = 2; versuch <= 3; versuch += 1) {
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Änderungen speichern' })).toHaveProperty(
+          'disabled',
+          false,
+        ),
+      );
+      klick('Änderungen speichern');
+      await waitFor(() => expect(h.aendern).toHaveBeenCalledTimes(versuch));
+    }
+    const geladen = standDer(anlagegut());
+    expect(h.aendern.mock.calls.map(([, eingabe]) => eingabe.stand)).toEqual([
+      geladen,
+      geladen,
+      'neu',
+    ]);
   });
 
   it('fragt eine Methode neu ab, die der Vertrag nicht annimmt', async () => {

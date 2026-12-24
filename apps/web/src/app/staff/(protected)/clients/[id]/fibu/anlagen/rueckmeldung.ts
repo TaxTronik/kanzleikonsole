@@ -11,6 +11,7 @@ import type { ActionResult } from '@/server/actions/types';
 import type { FibuFehlschlag } from '@/server/fibu/zustand';
 import { feldfehlerVon, type FieldErrors } from '../_components/feld';
 import { actionErrorText } from '../_components/use-fibu-action';
+import { INZWISCHEN_GEAENDERT } from './anlage-angaben';
 
 export type AnlageVorgang = 'anlegen' | 'aendern' | 'loeschen' | 'abgang' | 'widerruf';
 
@@ -74,6 +75,8 @@ export function anlageFehlerText(
         return UNPASSEND[vorgang];
       case 'ZEITRAUM_GESPERRT':
         return GESPERRT[vorgang];
+      case 'ZWISCHENZEITLICH_GEAENDERT':
+        return vorgang === 'aendern' ? INZWISCHEN_GEAENDERT : actionErrorText(result);
       case 'BERICHTIGUNG_NOETIG':
         return leitung ? BERICHTIGUNG_BEGRUENDEN : BERICHTIGUNG_NUR_LEITUNG;
       default:

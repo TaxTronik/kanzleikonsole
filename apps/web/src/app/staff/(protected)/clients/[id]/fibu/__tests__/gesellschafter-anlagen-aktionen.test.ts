@@ -54,6 +54,9 @@ import {
   gesellschafterAustragenAction,
 } from '../_aktionen/gesellschafter';
 
+import { standDer } from '../anlagen/anlage-angaben';
+import { anlagegut } from './anlagen-daten';
+
 const MANDANT = '11111111-1111-4111-8111-111111111111';
 const PERSON = '22222222-2222-4222-8222-222222222222';
 const BETRIEB = '33333333-3333-4333-8333-333333333333';
@@ -63,7 +66,11 @@ const GRUND = 'Berichtigung nach geprüfter EÜR 2026.';
 /** Einziger Dienstaufruf der Action, gegen den Vertrag geprüft. */
 function einzigerAufruf() {
   expect(h.aufrufe).toHaveLength(1);
-  const { endpunkt, eingabe } = h.aufrufe[0]!;
+  return letzterAufruf();
+}
+
+function letzterAufruf() {
+  const { endpunkt, eingabe } = h.aufrufe.at(-1)!;
   const e = endpunkt as Endpunkt;
   const { params = {}, body } = (eingabe ?? {}) as {
     params?: Record<string, unknown>;
@@ -158,7 +165,6 @@ describe('C2, C4: Anlagegüter', () => {
   });
 
   const SCHRITTE = [
-    ['anlageAendern', anlageAendernAction, ANGABEN],
     ['anlageLoeschen', anlageLoeschenAction, { reason: 'Doppelt erfasst.' }],
     [
       'anlageAbgangErfassen',
@@ -182,6 +188,52 @@ describe('C2, C4: Anlagegüter', () => {
       expect(h.erneuteAnmeldung).toEqual(['FIBU_PERIOD_CORRECTION']);
     },
   );
+
+  describe('Ändern ersetzt alle Angaben', () => {
+    const stand = standDer(anlagegut());
+    const gelesen = () => (h.aufrufe[0]!.endpunkt as Endpunkt).name;
+
+    it('schreibt auf dem geladenen Stand und nennt den neuen', async () => {
+      h.antwort = anlagegut();
+      const eingabe = { anlageId: ANLAGE, stand, body: ANGABEN };
+      expect(await anlageAendernAction(MANDANT, eingabe)).toEqual({ ok: true, stand });
+      expect(h.aufrufe).toHaveLength(2);
+      expect(gelesen()).toBe('anlageLesen');
+      expect(letzterAufruf()).toEqual({
+        endpunkt: 'anlageAendern',
+        params: { anlageId: ANLAGE },
+        body: ANGABEN,
+      });
+    });
+
+    it('verlangt mit Begründung die erneute Anmeldung', async () => {
+      h.antwort = anlagegut();
+      const body = { ...ANGABEN, correctionReason: GRUND };
+      await anlageAendernAction(MANDANT, { anlageId: ANLAGE, stand, body });
+      expect(letzterAufruf().body).toEqual(body);
+      expect(h.erneuteAnmeldung).toEqual(['FIBU_PERIOD_CORRECTION']);
+    });
+
+    it('überschreibt keine Änderung, die nach dem Laden des Formulars dazukam', async () => {
+      h.antwort = anlagegut({ usefulLifeMonths: 36 });
+      expect(
+        await anlageAendernAction(MANDANT, { anlageId: ANLAGE, stand, body: ANGABEN }),
+      ).toMatchObject({
+        ok: false,
+        konflikt: 'ZWISCHENZEITLICH_GEAENDERT',
+        error: expect.stringMatching(/inzwischen geändert.*nicht gespeichert.*Seite neu/),
+      });
+      expect(h.aufrufe).toHaveLength(1);
+      expect(gelesen()).toBe('anlageLesen');
+    });
+
+    it('verlangt den Stand', async () => {
+      expect(await anlageAendernAction(MANDANT, { anlageId: ANLAGE, body: ANGABEN })).toMatchObject(
+        { ok: false },
+      );
+      expect(h.aufrufe).toHaveLength(0);
+    });
+  });
 
   it('verlangt sie auch beim Anlegen und nur mit Begründung', async () => {
     h.antwort = { id: ANLAGE, lines: [] };

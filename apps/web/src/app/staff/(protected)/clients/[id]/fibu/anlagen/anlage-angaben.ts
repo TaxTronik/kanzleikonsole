@@ -123,6 +123,17 @@ export function eingabeAus(anlage: Anlagegut): AnlageEingabe {
   };
 }
 
+/**
+ * Vergleichstext aller Angaben, die `anlageAendern` ersetzt. Der Vertrag kennt keine
+ * Version des Anlageguts; daran erkennt die Action, dass sich seit dem Laden des
+ * Formulars etwas geändert hat.
+ */
+export const standDer = (anlage: Anlagegut): string => JSON.stringify(eingabeAus(anlage));
+
+/** Das Formular behält seine Eingaben und beruht weiter auf dem alten Stand. */
+export const INZWISCHEN_GEAENDERT =
+  'Das Anlagegut wurde inzwischen geändert, oder eine andere Änderung läuft noch. Ihre Angaben sind nicht gespeichert. Laden Sie die Seite neu, und tragen Sie Ihre Änderung in den aktuellen Stand ein.';
+
 /** Andere Methode: Digitale Wirtschaftsgüter schreibt fibu über genau zwölf Monate ab. */
 export function mitMethode(eingabe: AnlageEingabe, method: string): AnlageEingabe {
   return {
