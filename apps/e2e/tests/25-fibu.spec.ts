@@ -12,8 +12,8 @@
 //      manuelle Buchung und gibt den Stapel zur Prüfung. Festschreiben kann
 //      sie nicht.
 //   2. Die Leitung schreibt als zweite Person fest (Vier-Augen-Prinzip,
-//      erneute Anmeldung FIBU_BATCH_POST), storniert (FIBU_REVERSAL) und
-//      fordert EÜR und DATEV-Buchungsstapel an (FIBU_EXPORT).
+//      erneute Anmeldung FIBU_BATCH_POST), die Erfasserin storniert (FIBU_REVERSAL);
+//      die Leitung fordert EÜR und DATEV-Buchungsstapel an (FIBU_EXPORT).
 //   3. Neubuchung im Korrekturstapel: Zeilen des Originals übernehmen, Steuerregel
 //      je Zeile wählen; ein Storno mit Neubuchung lässt sich nicht löschen, nach dem
 //      Festschreiben des Stornos kommt die Neubuchung in einen eigenen Stapel. Ein
@@ -125,7 +125,6 @@ test.describe('Finanzbuchführung gegen den fibu-Dienst (F6)', () => {
     await expect(booker.getByText('Der Stapel ist jetzt in Prüfung.')).toBeVisible();
     await expect(booker.getByText(`zur Prüfung gegeben von ${BOOKER_NAME}`)).toBeVisible();
     await snapshot(booker, testInfo, '1-in-pruefung');
-    await booker.context().close();
 
     // 2. Festschreiben durch die Leitung als zweite Person (Vier-Augen-Prinzip).
     await lead.goto(batchUrl);
@@ -140,21 +139,22 @@ test.describe('Finanzbuchführung gegen den fibu-Dienst (F6)', () => {
     await expect(lead.getByText(/festgeschrieben von Admin/)).toBeVisible();
     await snapshot(lead, testInfo, '2-festgeschrieben');
 
-    // Storno (erneute Anmeldung); die Gegenbuchung entsteht im Korrekturstapel.
-    await lead
-      .getByRole('region', { name: 'Journal des Stapels' })
-      .getByRole('button', { name: 'Stornieren …' })
-      .click();
-    const reversal = lead.getByRole('dialog').filter({ hasText: 'Buchung stornieren' });
+    // Storno (erneute Anmeldung); die Gegenbuchung entsteht im Korrekturstapel. Die
+    // Erfasserin storniert, damit die Leitung auch das Storno festschreiben kann.
+    await booker.goto(batchUrl);
+    await journal.getByRole('button', { name: 'Stornieren …' }).click();
+    const reversal = booker.getByRole('dialog').filter({ hasText: 'Buchung stornieren' });
     await reversal.getByLabel('Begründung').fill('Falsches Erlöskonto, Neubuchung folgt');
     await reversal.getByRole('button', { name: /Stornieren \(erneute Anmeldung\)/ }).click();
-    await confirmStepUp(lead);
+    await confirmStepUp(booker);
     await expect(
       reversal.getByText(
         /^Storno erstellt\. Die Gegenbuchung liegt in einem eigenen Korrekturstapel/,
       ),
     ).toBeVisible();
     await reversal.getByRole('link', { name: 'Korrekturstapel öffnen' }).click();
+    await expect(journal).toContainText(`ST-${reference}`);
+    await lead.goto(booker.url());
     await expect(lead.getByText('Storno', { exact: true }).first()).toBeVisible();
     await snapshot(lead, testInfo, '3-korrekturstapel');
 
@@ -184,30 +184,16 @@ test.describe('Finanzbuchführung gegen den fibu-Dienst (F6)', () => {
     await snapshot(lead, testInfo, '3-neubuchung');
 
     // Wird das Storno ohne Neubuchung festgeschrieben, bleibt sie möglich und bekommt einen
-    // eigenen Stapel. Storniert hat diesmal die Erfasserin (Vier-Augen-Prinzip).
-    for (const entry of [`${reference}-N`, `ST-${reference}`]) {
-      const row = correction.getByRole('row').filter({ hasText: entry });
-      await row.getByRole('button', { name: 'Löschen' }).click();
-      await lead.getByRole('dialog').getByRole('button', { name: 'Löschen' }).click();
-      await expect(row).toHaveCount(0);
-    }
-    await lead.getByRole('button', { name: 'Stapel löschen' }).click();
-    await lead.getByRole('dialog').getByRole('button', { name: 'Stapel löschen' }).click();
-    await expect(lead.getByText(/^Der Stapel ist gelöscht\./)).toBeVisible();
-    const clerk = await loginAs(browser, BOOKER_EMAIL);
-    await clerk.goto(batchUrl);
-    await clerk
-      .getByRole('region', { name: 'Journal des Stapels' })
-      .getByRole('button', { name: 'Stornieren …' })
-      .click();
-    await clerk.getByLabel('Begründung').fill('Falsches Erlöskonto, Neubuchung folgt');
-    await clerk.getByRole('button', { name: /Stornieren \(erneute Anmeldung\)/ }).click();
-    await confirmStepUp(clerk);
-    await clerk.getByRole('link', { name: 'Korrekturstapel öffnen' }).click();
-    await clerk.getByRole('button', { name: 'Zur Prüfung geben' }).click();
-    await expect(clerk.getByText('Der Stapel ist jetzt in Prüfung.')).toBeVisible();
-    await lead.goto(clerk.url());
-    await clerk.context().close();
+    // eigenen Stapel.
+    const rebooked = correction.getByRole('row').filter({ hasText: `${reference}-N` });
+    await rebooked.getByRole('button', { name: 'Löschen' }).click();
+    await lead.getByRole('dialog').getByRole('button', { name: 'Löschen' }).click();
+    await expect(rebooked).toHaveCount(0);
+    await booker.reload();
+    await booker.getByRole('button', { name: 'Zur Prüfung geben' }).click();
+    await expect(booker.getByText('Der Stapel ist jetzt in Prüfung.')).toBeVisible();
+    await booker.context().close();
+    await lead.reload();
     await expect(
       lead.getByText(`Ohne Neubuchung in diesem Stapel: ST-${reference}.`, { exact: false }),
     ).toBeVisible();
