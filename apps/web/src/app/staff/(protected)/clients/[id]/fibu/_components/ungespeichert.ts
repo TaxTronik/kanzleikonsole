@@ -6,7 +6,8 @@
 //
 // `beforeunload` deckt Neuladen, Schließen und fremde Seiten ab. Links innerhalb der
 // Konsole wechseln die Seite ohne dieses Ereignis; sie hält der Haken deshalb selbst
-// auf. „Zurück“ im Browser meldet sich erst nach dem Wechsel und bleibt ungeschützt.
+// auf. Ungeschützt bleiben „Zurück“ im Browser, das sich erst nach dem Wechsel meldet, und
+// Wechsel ohne Link: Ein Treffer der globalen Suche ruft `router.push` auf.
 // =============================================================================
 
 import { useEffect } from 'react';

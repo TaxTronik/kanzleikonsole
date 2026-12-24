@@ -550,9 +550,10 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   Eingaben die Transaktion wechselt, den Stapel einreicht oder festschreibt, wird gefragt, ebenso vor
   jedem Link, der die Seite innerhalb der Konsole wechselt; beim Neuladen, Schließen und Verlassen der
   Konsole warnt der Browser. Dasselbe gilt für die manuelle Buchung und die Angaben eines Anlageguts
-  (`ungespeichert.ts`). „Zurück“ im Browser lässt sich nicht aufhalten. Eine neue Stapelversion lässt die
-  Eingaben stehen. Hat inzwischen jemand dieselbe Buchung geändert, sperrt die Maske das Speichern, bis sich die Person für
-  den gespeicherten Stand oder ihre Eingaben entscheidet (`entwurfsstand.ts`,
+  (`ungespeichert.ts`). Ohne Rückfrage bleiben „Zurück“ im Browser und ein Treffer der globalen Suche;
+  sie gehört nicht zu diesem Bereich und wechselt die Seite ohne Link. Eine neue Stapelversion lässt die
+  Eingaben stehen. Hat inzwischen jemand dieselbe Buchung geändert, sperrt die Maske das Speichern, bis
+  sich die Person für den gespeicherten Stand oder ihre Eingaben entscheidet (`entwurfsstand.ts`,
   `werkbank-eingaben.test.tsx`). Was während des Speicherns und bis zum Neuladen getippt wird, bleibt als
   ungespeicherte Eingabe stehen und gilt nicht als fremde Änderung. Der nächste Schritt im Stapel nimmt
   die Version der letzten eigenen Antwort, auch wenn die Seite noch nicht neu geladen ist.
