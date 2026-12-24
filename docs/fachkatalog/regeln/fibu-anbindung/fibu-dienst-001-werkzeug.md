@@ -533,7 +533,9 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   Verlassen der Seite warnt der Browser. Eine neue Stapelversion lässt die Eingaben stehen. Hat
   inzwischen jemand dieselbe Buchung geändert, sperrt die Maske das Speichern, bis sich die Person für
   den gespeicherten Stand oder ihre Eingaben entscheidet (`entwurfsstand.ts`,
-  `werkbank-eingaben.test.tsx`).
+  `werkbank-eingaben.test.tsx`). Was während des Speicherns und bis zum Neuladen getippt wird, bleibt als
+  ungespeicherte Eingabe stehen und gilt nicht als fremde Änderung. Der nächste Schritt im Stapel nimmt
+  die Version der letzten eigenen Antwort, auch wenn die Seite noch nicht neu geladen ist.
 - **Belege zuordnen und suchen (FP-L1-N05 und Nachträge A4 und A5, 23. Dezember 2026).** „Zuordnen“
   wirkt sofort auf den Entwurf der Buchung; der frühere zweite Schritt „Übernehmen“ ist entfallen.
   Belege aus dem Kontoabgleich (`origin: SETTLEMENT`) sind mit der Rechnungsnummer gekennzeichnet,

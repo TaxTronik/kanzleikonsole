@@ -288,6 +288,22 @@ describe('A2: weitere Neubuchung', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it.each([
+    ['die eigene Buchung', 4, 4],
+    ['auch eine fremde Änderung', 5, 3],
+  ])(
+    'nächster Schritt vor dem Neuladen: Die Antwort enthält %s',
+    async (_was, version, naechste) => {
+      h.aktionen.buchungErfassenAction.mockResolvedValue({ ok: true, batchId: STAPEL, version });
+      h.aktionen.buchungLoeschenAction.mockResolvedValue({ ok: true, version: version + 1 });
+      await ausfuellen();
+      await klick('Löschen');
+      expect(h.aktionen.buchungLoeschenAction.mock.calls[0]?.[1]).toMatchObject({
+        body: { expectedVersion: naechste },
+      });
+    },
+  );
+
   it('bucht ohne Bestätigung nichts und lässt die Eingaben stehen', async () => {
     h.bestaetigen.mockResolvedValue(false);
     h.aktionen.buchungErfassenAction.mockResolvedValue(schonVorhanden);

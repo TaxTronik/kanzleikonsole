@@ -288,7 +288,9 @@ export function BookingEditor({
   mode,
   rechte,
   buchungenHref,
+  version,
   onReverse,
+  onVersion,
   onUnsavedChange,
 }: {
   clientId: string;
@@ -301,7 +303,11 @@ export function BookingEditor({
   mode: Buchungsmodus;
   rechte: FibuRechte;
   buchungenHref: string;
+  /** Stapelversion für den nächsten Schritt, nach eigenen Antworten schon vor dem Neuladen. */
+  version: number;
   onReverse: (entry: BuchungSicht) => void;
+  /** Meldet der Werkbank die Stapelversion einer Antwort. */
+  onVersion: (version: number) => void;
   /** Meldet der Werkbank, ob Eingaben noch nicht gespeichert sind. */
   onUnsavedChange: (unsaved: boolean) => void;
 }) {
@@ -313,7 +319,7 @@ export function BookingEditor({
     () => entwurfFuerArbeitsposten(item, entry, { von: periodFrom, bis: periodTo }),
     [item, entry, periodFrom, periodTo],
   );
-  const stand = useEntwurfsstand(saved, editable);
+  const stand = useEntwurfsstand(saved, batch.version, editable);
   const { entwurf: draft, aendern: patch, geaendert: unsaved } = stand;
   useEffect(() => {
     onUnsavedChange(unsaved);
@@ -335,10 +341,17 @@ export function BookingEditor({
     serviceDate: draft.serviceDate,
   });
 
+  /** Nach Speichern, Zurückstellen oder Löschen: Der Entwurf von jetzt ist erledigt. */
+  const erledigt = (result: { readonly ok: boolean; readonly version?: number }) => {
+    if (result.version === undefined) return;
+    stand.gesichert(draft, result.version);
+    onVersion(result.version);
+  };
+
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const body = vorgangsbuchungBody(
-      { version: batch.version, workItemId: item.id, entryId: entry?.id, mode },
+      { version, workItemId: item.id, entryId: entry?.id, mode },
       draft,
     );
     await run(() => vorgangBuchenAction(clientId, { batchId: batch.id, body }), {
@@ -347,7 +360,7 @@ export function BookingEditor({
           entry ? 'Buchung aktualisiert.' : 'Transaktion gebucht.',
           result.ok ? result : {},
         ),
-      onSuccess: stand.gesichert,
+      onSuccess: erledigt,
     });
   }
 
@@ -366,7 +379,7 @@ export function BookingEditor({
         arbeitspositionAuslagernAction(clientId, {
           batchId: batch.id,
           workItemId: item.id,
-          body: { expectedVersion: batch.version },
+          body: { expectedVersion: version },
         }),
       {
         success: (result) => ({
@@ -382,7 +395,7 @@ export function BookingEditor({
             : [],
         }),
         failure: auslagernFehlerText,
-        onSuccess: stand.gesichert,
+        onSuccess: erledigt,
       },
     );
   }
@@ -399,9 +412,9 @@ export function BookingEditor({
         buchungLoeschenAction(clientId, {
           batchId: batch.id,
           entryId: entry.id,
-          body: { expectedVersion: batch.version },
+          body: { expectedVersion: version },
         }),
-      { success: `Buchung ${entry.reference} gelöscht.`, onSuccess: stand.gesichert },
+      { success: `Buchung ${entry.reference} gelöscht.`, onSuccess: erledigt },
     );
   }
 

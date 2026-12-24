@@ -262,6 +262,77 @@ describe('FP-L1-N06: neue Stapelversion', () => {
     expect(text().value).toBe('Noch ein Text');
   });
 
+  describe('während und nach dem Speichern', () => {
+    /** Speichert „Internet Dezember“; die Antwort kommt erst mit `antworten`. */
+    function speichernBeginnen() {
+      let antwort: (ergebnis: { ok: true; version: number }) => void = () => undefined;
+      h.aktionen.vorgangBuchenAction.mockReturnValueOnce(
+        new Promise((resolve) => {
+          antwort = resolve;
+        }),
+      );
+      fireEvent.submit(editor());
+      return () => act(async () => antwort({ ok: true, version: 4 }));
+    }
+
+    it('behält, was während des Speicherns getippt wird, ohne fremde Änderung zu melden', async () => {
+      const { rerender } = render(ansicht(offen(3)));
+      tippen('Internet  Dezember');
+      const antworten = speichernBeginnen();
+      tippen('Internet und Telefon');
+      await antworten();
+      // Der gespeicherte Stand kommt erst mit dem Neuladen, vom Dienst vereinheitlicht.
+      rerender(ansicht(geladen(BUCHUNG, 'Internet Dezember')));
+      expect(text().value).toBe('Internet und Telefon');
+      expect(screen.queryByText(/inzwischen geändert/)).toBeNull();
+      expect(screen.getByRole('button', { name: 'Änderungen speichern' })).toHaveProperty(
+        'disabled',
+        false,
+      );
+      await klick(/^(?!.*Internet).*Telefon/);
+      expect(h.bestaetigen).toHaveBeenCalledOnce();
+    });
+
+    it('behält ebenso, was zwischen Antwort und Neuladen getippt wird', async () => {
+      const { rerender } = render(ansicht(offen(3)));
+      tippen('Internet Dezember');
+      await speichernBeginnen()();
+      tippen('Internet Dezember 2026');
+      rerender(ansicht(geladen(BUCHUNG, 'Internet Dezember')));
+      expect(text().value).toBe('Internet Dezember 2026');
+      expect(screen.queryByText(/inzwischen geändert/)).toBeNull();
+    });
+
+    it('meldet eine fremde Änderung, die gleichzeitig dazukam', async () => {
+      const { rerender } = render(ansicht(offen(3)));
+      tippen('Internet Dezember');
+      const antworten = speichernBeginnen();
+      tippen('Internet und Telefon');
+      await antworten();
+      rerender(ansicht(geladen(BUCHUNG, 'Text der Kollegin', 5)));
+      expect(text().value).toBe('Internet und Telefon');
+      expect(screen.getByText(/inzwischen geändert/)).toBeTruthy();
+    });
+
+    it('speichert die nächste Transaktion schon vor dem Neuladen mit der neuen Version', async () => {
+      render(ansicht(offen(3)));
+      tippen('Internet Dezember');
+      await speichernBeginnen()();
+      await klick(/Telefon/);
+      expect(h.bestaetigen).not.toHaveBeenCalled();
+      h.aktionen.vorgangBuchenAction.mockResolvedValue({ ok: true, version: 5 });
+      await act(async () => {
+        fireEvent.submit(editor());
+      });
+      expect(
+        h.aktionen.vorgangBuchenAction.mock.calls.map(([, eingabe]) => eingabe.body),
+      ).toMatchObject([
+        { workItemId: POSTEN, expectedVersion: 3 },
+        { workItemId: ZWEITER, expectedVersion: 4 },
+      ]);
+    });
+  });
+
   it('zeigt nach dem Festschreiben die festgeschriebene Buchung, nicht den Entwurf', () => {
     const { rerender } = render(ansicht(geladen(BUCHUNG, 'Internetkosten', 3)));
     tippen('Mein Text');

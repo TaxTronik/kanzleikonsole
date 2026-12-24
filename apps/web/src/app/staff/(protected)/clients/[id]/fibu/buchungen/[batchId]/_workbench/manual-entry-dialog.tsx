@@ -187,6 +187,7 @@ export function ManualEntryDialog({
   catalog,
   zuordnungen,
   prefill,
+  onRecorded,
   onClose,
 }: {
   clientId: string;
@@ -198,6 +199,8 @@ export function ManualEntryDialog({
   catalog: Buchungskatalog;
   zuordnungen: Zuordnungen;
   prefill: ManualPrefill;
+  /** Gebucht: Stapel und dessen Version nach der Buchung. */
+  onRecorded?: (stand: { readonly batchId: string; readonly version: number }) => void;
   onClose: () => void;
 }) {
   const { batch } = detail;
@@ -265,7 +268,10 @@ export function ManualEntryDialog({
               ]
             : [],
       }),
-      onSuccess: onClose,
+      onSuccess: (result) => {
+        if (result.ok) onRecorded?.(result);
+        onClose();
+      },
     });
   }
 

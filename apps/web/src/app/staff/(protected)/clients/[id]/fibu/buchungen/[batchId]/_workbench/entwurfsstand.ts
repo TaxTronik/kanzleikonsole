@@ -9,6 +9,10 @@
 // nach dem Speichern ebenso. Hat inzwischen jemand dieselbe Buchung geändert,
 // bleiben die eigenen Eingaben stehen und die Maske verlangt eine Entscheidung:
 // Die neue Stapelversion ließe sonst fremde Änderungen ungesehen überschreiben.
+//
+// Speichern dauert, und danach lädt die Seite neu. Was in dieser Zeit getippt wird, ist
+// ungespeichert: Verglichen wird bis dahin mit dem gesendeten Entwurf. Den Stand mit der
+// Version der Antwort hat die Person selbst gespeichert, er ist keine fremde Änderung.
 // =============================================================================
 
 import { useEffect, useState } from 'react';
@@ -29,8 +33,8 @@ interface Zustand {
   readonly entwurf: Vorgangsentwurf;
   /** Gespeicherter Stand, auf dem der Entwurf beruht. */
   readonly basis: string;
-  /** Gespeichert oder gelöscht: Der nächste Stand des Dienstes gilt. */
-  readonly gesichert: boolean;
+  /** Zuletzt gespeicherter Entwurf, bis der Stand mit der Version seiner Antwort geladen ist. */
+  readonly gesendet: { readonly text: string; readonly version: number } | null;
 }
 
 export interface Entwurfsstand {
@@ -40,24 +44,34 @@ export interface Entwurfsstand {
   readonly geaendert: boolean;
   /** Die gespeicherte Buchung hat sich unter den eigenen Eingaben geändert. */
   readonly ueberholt: boolean;
-  readonly gesichert: () => void;
+  /** `gesendet` ist gespeichert (oder mit der Buchung gelöscht); `version` nennt die Antwort. */
+  readonly gesichert: (gesendet: Vorgangsentwurf, version: number) => void;
   readonly verwerfen: () => void;
   readonly behalten: () => void;
 }
 
 export function useEntwurfsstand(
   gespeichert: Vorgangsentwurf,
+  /** Stapelversion, zu der `gespeichert` gehört. */
+  version: number,
   bearbeitbar: boolean,
 ): Entwurfsstand {
   const stand = entwurfText(gespeichert);
-  const neu: Zustand = { entwurf: gespeichert, basis: stand, gesichert: false };
+  const neu: Zustand = { entwurf: gespeichert, basis: stand, gesendet: null };
   const [zustand, setZustand] = useState<Zustand>(neu);
-  const geaendert = !zustand.gesichert && entwurfText(zustand.entwurf) !== zustand.basis;
-  const veraltet = zustand.basis !== stand;
-  const folgt = !geaendert || !bearbeitbar;
+  const { entwurf, basis, gesendet } = zustand;
+  const geaendert = entwurfText(entwurf) !== (gesendet?.text ?? basis);
+  const wartet = gesendet !== null && version < gesendet.version;
+  const geladen = gesendet !== null && !wartet;
+  const folgt = !bearbeitbar || (!geaendert && !wartet);
   // Anpassung während des Renderns statt im Effekt: Die Maske zeigt nie einen
   // Moment lang den alten Stand.
-  if (folgt && (veraltet || geaendert)) setZustand(neu);
+  if (folgt && (basis !== stand || geaendert || geladen)) {
+    setZustand(neu);
+  } else if (geladen) {
+    const eigener = version === gesendet.version || stand === gesendet.text;
+    setZustand({ entwurf, basis: eigener ? stand : basis, gesendet: null });
+  }
 
   useEffect(() => {
     if (!geaendert) return;
@@ -67,16 +81,13 @@ export function useEntwurfsstand(
   }, [geaendert]);
 
   return {
-    entwurf: zustand.entwurf,
+    entwurf,
     aendern: (teil) =>
-      setZustand((bisher) => ({
-        ...bisher,
-        entwurf: { ...bisher.entwurf, ...teil },
-        gesichert: false,
-      })),
+      setZustand((bisher) => ({ ...bisher, entwurf: { ...bisher.entwurf, ...teil } })),
     geaendert,
-    ueberholt: geaendert && veraltet,
-    gesichert: () => setZustand((bisher) => ({ ...bisher, gesichert: true })),
+    ueberholt: geaendert && !wartet && basis !== stand,
+    gesichert: (entwurf, version) =>
+      setZustand((bisher) => ({ ...bisher, gesendet: { text: entwurfText(entwurf), version } })),
     verwerfen: () => setZustand(neu),
     behalten: () => setZustand((bisher) => ({ ...bisher, basis: stand })),
   };

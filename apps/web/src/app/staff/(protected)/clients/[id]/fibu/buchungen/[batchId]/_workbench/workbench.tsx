@@ -153,7 +153,15 @@ export function Workbench({
   const selectedEntry = selected?.entryId
     ? entries.find((entry) => entry.id === selected.entryId)
     : undefined;
-  const ref = { batchId: batch.id, body: { expectedVersion: batch.version } };
+  // Eigene Antworten nennen die neue Stapelversion schon vor dem Neuladen. Mit der alten
+  // scheiterte der nächste Schritt in dieser Zeit als fremde Änderung.
+  const [answered, setAnswered] = useState(batch.version);
+  const version = Math.max(batch.version, answered);
+  const onVersion = (next: number) => setAnswered((current) => Math.max(current, next));
+  const adopt = (result: { readonly ok: boolean; readonly version?: number }) => {
+    if (result.version !== undefined) onVersion(result.version);
+  };
+  const ref = { batchId: batch.id, body: { expectedVersion: version } };
 
   async function select(id: string) {
     if (id === selected?.id || !(await discardAllowed(unsaved.current))) return;
@@ -166,6 +174,7 @@ export function Workbench({
       success: 'Der Stapel ist jetzt in Prüfung.',
       // Einreichen und Festschreiben nennen die Buchungen, an denen es liegt (FP-V2-N01).
       failure: (result: ActionResult) => stapelFehlerText(result, entries),
+      onSuccess: adopt,
     });
   }
 
@@ -187,6 +196,7 @@ export function Workbench({
       stepUp: 'FIBU_BATCH_POST',
       success: (result) => (result.ok ? festgeschriebenMeldung(clientId, result) : ''),
       failure: (result: ActionResult) => festschreibFehlerText(result, entries),
+      onSuccess: adopt,
       onFailure: ({ conflictKeys = [] }) => {
         if (conflictKeys.length > 0 && rechte.lead) setCorrection(conflictKeys);
       },
@@ -203,6 +213,7 @@ export function Workbench({
     await run(() => buchungLoeschenAction(clientId, { ...ref, entryId: entry.id }), {
       success: `Buchung ${entry.reference} gelöscht.`,
       failure: (result: ActionResult) => loeschFehlerText(result, entry, entries),
+      onSuccess: adopt,
     });
   }
 
@@ -237,6 +248,7 @@ export function Workbench({
   async function populate(includeUnassigned = false) {
     const body = { ...ref.body, ...(includeUnassigned ? { includeUnassigned } : {}) };
     await run(() => stapelBefuellenAction(clientId, { batchId: batch.id, body }), {
+      onSuccess: adopt,
       success: (result) => {
         if (!result.ok) return '';
         const { assignedWorkItems: count } = result;
@@ -310,6 +322,7 @@ export function Workbench({
           onReturn: () =>
             void run(() => stapelZurueckgebenAction(clientId, ref), {
               success: 'Der Stapel ist wieder im Entwurf.',
+              onSuccess: adopt,
             }),
           onPost: () => void post(),
           onPopulate: () => void populate(),
@@ -351,7 +364,9 @@ export function Workbench({
                 mode={mode}
                 rechte={rechte}
                 buchungenHref={buchungenHref}
+                version={version}
                 onReverse={setReversal}
+                onVersion={onVersion}
                 onUnsavedChange={onUnsavedChange}
               />
             ) : (
@@ -381,6 +396,12 @@ export function Workbench({
           catalog={catalog}
           zuordnungen={zuordnungen}
           prefill={manual}
+          onRecorded={(recorded) => {
+            // Ohne erwartete Version gebucht: Ein größerer Sprung enthielte fremde Änderungen.
+            if (recorded.batchId === batch.id && recorded.version === version + 1) {
+              onVersion(recorded.version);
+            }
+          }}
           onClose={() => setManual(null)}
         />
       ) : null}
@@ -397,7 +418,7 @@ export function Workbench({
         <PeriodCorrectionDialog
           clientId={clientId}
           batchId={batch.id}
-          batchVersion={batch.version}
+          batchVersion={version}
           candidates={correction}
           onClose={() => setCorrection(null)}
         />
