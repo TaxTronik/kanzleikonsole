@@ -162,6 +162,10 @@ function documentHint(prefill: ManualPrefill, titel: Belegtitel): string {
   return `Ohne Auswahl gilt der Beleg des Originals weiter${original}. Wählen Sie nur, wenn ein anderer Beleg gilt.`;
 }
 
+/** Name des eigenen Stapels, wenn der des Stornos festgeschrieben ist. */
+const ownBatch = (art: string, prefill: ManualPrefill) =>
+  `${art} ${prefill.originalReference ?? ''}`.trim().slice(0, 160);
+
 export function ManualEntryDialog({
   clientId,
   detail,
@@ -196,10 +200,7 @@ export function ManualEntryDialog({
   const totals = zeilensummen(lines);
   const balanced = totals.ungueltigeZeilen === 0 && totals.soll === totals.haben && totals.soll > 0;
   const title = prefill.correctionOf ? 'Neubuchung nach Storno' : 'Manuelle Buchung';
-  const ownBatchLabel =
-    batch.status === 'POSTED'
-      ? `Neubuchung ${prefill.originalReference ?? ''}`.trim().slice(0, 160)
-      : null;
+  const ownBatchLabel = batch.status === 'POSTED' ? ownBatch('Neubuchung', prefill) : null;
   const ruleCodes = regelnDerZeilen(catalog, lines);
   const fields = pflichtangabenDerRegeln(catalog, ruleCodes);
   const hints = missingPostingHints({
@@ -227,13 +228,23 @@ export function ManualEntryDialog({
     const result = await callAction(() => buchungErfassenAction(clientId, body));
     const reasons = (result as Partial<FibuFehlschlag>).gruende ?? [];
     if (result.ok || !reasons.includes('WEITERE_NEUBUCHUNG_BESTAETIGEN')) return result;
+    // Eigener Name: Sonst stünden zwei gleich benannte Stapel in der Liste.
+    const label = ownBatch('Weitere Neubuchung', prefill);
     const confirmed = await confirmDialog(
-      'Zu diesem Original gibt es schon eine Neubuchung. Eine weitere bucht den Vorgang zusätzlich, etwa wenn er auf mehrere Buchungen aufgeteilt wird. Weitere Neubuchung erfassen?',
+      [
+        'Zu diesem Original gibt es schon eine Neubuchung. Eine weitere bucht den Vorgang zusätzlich, etwa wenn er auf mehrere Buchungen aufgeteilt wird.',
+        ...(ownBatchLabel ? [`Sie kommt in einen neuen Stapel „${label}“.`] : []),
+        'Weitere Neubuchung erfassen?',
+      ].join(' '),
       { title: 'Weitere Neubuchung', confirmLabel: 'Weitere Neubuchung erfassen' },
     );
     return confirmed
       ? callAction(() =>
-          buchungErfassenAction(clientId, { ...body, confirmAdditionalCorrection: true }),
+          buchungErfassenAction(clientId, {
+            ...body,
+            ...(ownBatchLabel ? { target: { kind: 'CUSTOM' as const, label } } : {}),
+            confirmAdditionalCorrection: true,
+          }),
         )
       : result;
   }

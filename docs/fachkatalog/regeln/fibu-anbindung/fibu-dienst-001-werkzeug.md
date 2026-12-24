@@ -578,7 +578,8 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
 - **Zurückstellen, Löschen, Konflikte (Nachtrag A2, 23. Dezember 2026).** Die Werkbank stellt eine
   offene Transaktion in einen eigenen Stapel zurück (`arbeitspositionAuslagern`) und löscht einen Entwurf,
   der höchstens Systembuchungen eines Geldtransits enthält (`stapelLoeschen`). Eine weitere Neubuchung
-  zum selben Original sendet `confirmAdditionalCorrection` erst nach einer Rückfrage. Ein 409 trägt
+  zum selben Original sendet `confirmAdditionalCorrection` erst nach einer Rückfrage; ist das Storno
+  festgeschrieben, heißt ihr Stapel „Weitere Neubuchung“ mit der Belegnummer. Ein 409 trägt
   seinen Grund bis in die Oberfläche (`FibuFehlschlag.konflikt`, `conflictKeys`): Scheitert das
   Festschreiben an einer nötigen Berichtigung, öffnet die Leitung deren Bestätigung mit den Zeiträumen
   der Ablehnung. Danach verlangt der Kopf sie für diesen Stand des Stapels nicht noch einmal, wenn sie

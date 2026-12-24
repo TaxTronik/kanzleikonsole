@@ -351,6 +351,38 @@ describe('A1: Neubuchung nach festgeschriebenem Storno', () => {
     ).toBe(`/staff/clients/${MANDANT}/fibu/buchungen/${ZIEL}`);
   });
 
+  it('gibt dem Stapel einer weiteren Neubuchung einen eigenen Namen und nennt ihn vorher', async () => {
+    h.aktionen.buchungErfassenAction
+      .mockResolvedValueOnce({
+        ok: false,
+        error: 'Zu dieser Buchung gibt es schon eine Neubuchung.',
+        errorCode: 'VALIDATION_ERROR',
+        gruende: ['WEITERE_NEUBUCHUNG_BESTAETIGEN'],
+      })
+      .mockResolvedValueOnce({ ok: true, batchId: ZIEL });
+    render(ansicht(festgeschrieben()));
+    await klick('Neubuchung erfassen');
+    const dialog = screen.getByRole('dialog');
+    const eingeben = (label: string, value: string) =>
+      fireEvent.change(within(dialog).getByLabelText(label), { target: { value } });
+    eingeben('Konto Zeile 1', '4925');
+    eingeben('Soll Zeile 1', '10,00');
+    eingeben('Konto Zeile 2', '1200');
+    eingeben('Haben Zeile 2', '10,00');
+    await act(async () => {
+      fireEvent.submit(dialog.querySelector('form')!);
+    });
+    expect(String(h.bestaetigen.mock.lastCall?.[0])).toContain('„Weitere Neubuchung RE-7“');
+    const ziele = h.aktionen.buchungErfassenAction.mock.calls.map(([, body]) => {
+      expect(ManuelleBuchungBodySchema.safeParse(body).success).toBe(true);
+      return body.target;
+    });
+    expect(ziele).toEqual([
+      { kind: 'CUSTOM', label: 'Neubuchung RE-7' },
+      { kind: 'CUSTOM', label: 'Weitere Neubuchung RE-7' },
+    ]);
+  });
+
   it('nur mit dem Recht „Buchen“ und nur am Storno', () => {
     const { unmount } = render(ansicht(festgeschrieben(), { ...RECHTE, book: false }));
     expect(screen.queryByRole('button', { name: 'Neubuchung erfassen' })).toBeNull();
