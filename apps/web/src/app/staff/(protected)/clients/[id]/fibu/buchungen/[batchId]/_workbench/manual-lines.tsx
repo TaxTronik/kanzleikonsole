@@ -59,8 +59,9 @@ export function NonCashNote({
   return (
     <p className="alert-warning" role="note">
       Unbar auf {affected.join(', ')}: So lässt sich die Buchung nicht erfassen, der Betrag würde in
-      der EÜR fehlen. Wählen Sie als EÜR-Wirkung „zum Zahlungstag“ und geben Sie den Zahlungstag an.
-      AfA buchen Sie am Anlagegut.
+      der EÜR fehlen. Wählen Sie als EÜR-Wirkung bei einer Zahlung „zum Zahlungstag“, bei
+      Privatnutzung, Entnahmen und privat bezahlten Ausgaben „unbar, angesetzt“. AfA buchen Sie am
+      Anlagegut.
     </p>
   );
 }

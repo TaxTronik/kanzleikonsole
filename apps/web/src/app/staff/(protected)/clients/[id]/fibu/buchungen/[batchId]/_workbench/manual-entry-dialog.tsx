@@ -8,10 +8,11 @@
 // Quellstand (feat/fibu-modul @ 76ca3380): `ManualBookingDialog` für Buchungen
 // ohne Zahlungsvorgang: Nachtrag, Umbuchung, Neubuchung nach Storno. Die Zeilen
 // samt Steuer stehen in `manual-lines.tsx`, die Vorgaben einer Neubuchung in
-// `correction-prefill.ts`. Ohne Zahlungsquelle gilt die Buchung als unbar (EÜR: nicht
-// wirksam), außer die Neubuchung übernimmt ausdrücklich etwas anderes.
+// `correction-prefill.ts`, die EÜR-Wirkung in `euer-wirkung.tsx`. Ohne Zahlungsquelle gilt
+// die Buchung als unbar (EÜR: nicht wirksam), außer die Neubuchung übernimmt
+// ausdrücklich etwas anderes.
 // Summen, Pflichtangaben und Body kommen aus `@taxtronik/fibu-contract/anzeige`
-// (`zeilensummen`, `pflichtangabenDerRegeln`, `manuelleBuchungBody`).
+// (`zeilensummen`, `pflichtangabenDerRegeln`, `manuelleBuchungBody` über `erfassungBody`).
 // Buchungsdatum nur im Stapelzeitraum (Feldgrenzen min/max); die Vorgabe
 // `defaultDate` ist der Berliner Tag des Servers, auf den Zeitraum begrenzt
 // (`tagImZeitraum`, Werkbank). Ist der Stapel des Stornos festgeschrieben, bekommt die
@@ -22,11 +23,9 @@ import { useState, type FormEvent } from 'react';
 import {
   leereZeile,
   leistungsdatumNoetig,
-  manuelleBuchungBody,
   pflichtangabenDerRegeln,
   regelnDerZeilen,
   zeilensummen,
-  type Buchungskopf,
   type Buchungszeile,
 } from '@taxtronik/fibu-contract/anzeige';
 import { confirmDialog, Modal } from '@/components/ui/modal';
@@ -39,6 +38,12 @@ import { useUngespeichert } from '../../../_components/ungespeichert';
 import { useFibuAction } from '../../../_components/use-fibu-action';
 import type { ManualPrefill } from './correction-prefill';
 import { DocumentPicker } from './document-picker';
+import {
+  erfassungBody,
+  EuerWirkungFields,
+  leistungAmEntnahmetag,
+  type Erfassungskopf,
+} from './euer-wirkung';
 import { InvoiceFields, MissingHints, missingPostingHints } from './invoice-fields';
 import { LinesTable, MissingTaxNote, NonCashNote, OriginalLines } from './manual-lines';
 import { ReferenceField } from './reference-field';
@@ -54,7 +59,7 @@ import {
 export type { ManualPrefill } from './correction-prefill';
 
 /** Kopf vor der ersten Eingabe: Vorgabe aus der Neubuchung, sonst leer mit `defaultDate`. */
-export function initialHeader(prefill: ManualPrefill, defaultDate: string): Buchungskopf {
+export function initialHeader(prefill: ManualPrefill, defaultDate: string): Erfassungskopf {
   return {
     reference: prefill.header.reference ?? '',
     postingDate: prefill.header.postingDate ?? defaultDate,
@@ -64,6 +69,9 @@ export function initialHeader(prefill: ManualPrefill, defaultDate: string): Buch
     invoiceFields: prefill.header.invoiceFields ?? {},
     euerRule: prefill.header.euerRule ?? 'NON_CASH',
     paymentDate: prefill.header.paymentDate ?? '',
+    nonCashKind: '',
+    recognizedOn: '',
+    valuationEvidence: '',
     ...(prefill.correctionOf?.reversalOfId
       ? { correctionOfEntryId: prefill.correctionOf.reversalOfId }
       : {}),
@@ -75,9 +83,9 @@ function HeaderFields({
   period,
   onChange,
 }: {
-  header: Buchungskopf;
+  header: Erfassungskopf;
   period: { readonly from: string | null; readonly to: string | null };
-  onChange: (next: Buchungskopf) => void;
+  onChange: (next: Erfassungskopf) => void;
 }) {
   return (
     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -120,33 +128,7 @@ function HeaderFields({
           onChange={(event) => onChange({ ...header, serviceDate: event.target.value })}
         />
       </label>
-      <label className="label-sm" htmlFor="fibu-manual-euer">
-        EÜR-Wirkung
-        <select
-          id="fibu-manual-euer"
-          className="input mt-1"
-          value={header.euerRule}
-          onChange={(event) =>
-            onChange({ ...header, euerRule: event.target.value as Buchungskopf['euerRule'] })
-          }
-        >
-          <option value="NON_CASH">unbar, nicht in der EÜR</option>
-          <option value="PAYMENT">zum Zahlungstag</option>
-        </select>
-      </label>
-      {header.euerRule === 'PAYMENT' ? (
-        <label className="label-sm" htmlFor="fibu-manual-payment-date">
-          Zahlungstag
-          <input
-            id="fibu-manual-payment-date"
-            type="date"
-            className="input mt-1"
-            required
-            value={header.paymentDate}
-            onChange={(event) => onChange({ ...header, paymentDate: event.target.value })}
-          />
-        </label>
-      ) : null}
+      <EuerWirkungFields header={header} onChange={onChange} />
       <label className="label-sm sm:col-span-2 lg:col-span-4" htmlFor="fibu-manual-description">
         Buchungstext
         <input
@@ -164,7 +146,7 @@ function HeaderFields({
 }
 
 /** Eingaben zum Vergleich: ohne React-Schlüssel der Zeilen. */
-function inputText(header: Buchungskopf, lines: readonly Buchungszeile[]): string {
+function inputText(header: Erfassungskopf, lines: readonly Buchungszeile[]): string {
   return JSON.stringify([header, lines.map((line) => ({ ...line, key: '' }))]);
 }
 
@@ -205,7 +187,7 @@ export function ManualEntryDialog({
   onClose: () => void;
 }) {
   const { batch } = detail;
-  const [header, setHeader] = useState<Buchungskopf>(() => initialHeader(prefill, defaultDate));
+  const [header, setHeader] = useState<Erfassungskopf>(() => initialHeader(prefill, defaultDate));
   const [lines, setLines] = useState<readonly Buchungszeile[]>(() => [leereZeile(), leereZeile()]);
   const [initial] = useState(() => inputText(header, lines));
   const unchanged = inputText(header, lines) === initial;
@@ -223,7 +205,7 @@ export function ManualEntryDialog({
   const hints = missingPostingHints({
     fields,
     values: header.invoiceFields,
-    serviceDateRequired: leistungsdatumNoetig(catalog, ruleCodes),
+    serviceDateRequired: leistungsdatumNoetig(catalog, ruleCodes) && !leistungAmEntnahmetag(header),
     serviceDate: header.serviceDate,
   });
 
@@ -239,7 +221,7 @@ export function ManualEntryDialog({
   /** Eine weitere Neubuchung zum selben Original verlangt eine Bestätigung (FP-A2-11). */
   async function record() {
     const body = {
-      ...manuelleBuchungBody(batch.businessUnitId, batch.id, header, lines),
+      ...erfassungBody(batch.businessUnitId, batch.id, header, lines),
       ...(ownBatchLabel ? { target: { kind: 'CUSTOM' as const, label: ownBatchLabel } } : {}),
     };
     const result = await callAction(() => buchungErfassenAction(clientId, body));
@@ -271,7 +253,7 @@ export function ManualEntryDialog({
               ]
             : [],
       }),
-      failure: manuellFehlerText,
+      failure: (result) => manuellFehlerText(result, header.euerRule),
       onSuccess: (result) => {
         if (result.ok) onRecorded?.(result);
         onClose();

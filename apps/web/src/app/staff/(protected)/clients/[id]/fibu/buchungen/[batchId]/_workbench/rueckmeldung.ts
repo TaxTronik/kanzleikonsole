@@ -26,6 +26,7 @@ import type { FibuFehlschlag } from '@/server/fibu/zustand';
 import type { FibuFeedback } from '../../../_components/feedback-store';
 import { fibuHref } from '../../../_components/pfade';
 import { actionErrorText } from '../../../_components/use-fibu-action';
+import type { Erfassungskopf } from './euer-wirkung';
 
 /** Mehr Zeilen helfen nicht: Danach ist der Stapel ohnehin einzeln durchzugehen. */
 const MAX_BETROFFENE = 20;
@@ -65,10 +66,14 @@ const nennt = (ergebnis: ActionResult, grund: UngueltigGrund): boolean =>
  * `ZUSTAND_UNPASSEND` heißt beim Erfassen: Konten und EÜR-Wirkung passen nicht zusammen.
  * Welches Konto es ist, nennt fibu nur in `meldung`.
  */
-export function manuellFehlerText(ergebnis: ActionResult): string {
-  return nennt(ergebnis, 'ZUSTAND_UNPASSEND')
-    ? 'Konten und EÜR-Wirkung passen nicht zusammen. Erlös-, Aufwands-, Bank- und Kassenkonten brauchen die EÜR-Wirkung „zum Zahlungstag“ mit dem Zahlungstag. AfA buchen Sie am Anlagegut. Bei Bewirtung gehören abziehbarer und nicht abziehbarer Teil auf getrennte Konten. Einige Konten sind für die EÜR gesperrt, etwa Forderungen und Verbindlichkeiten: Buchen Sie die Zahlung dann direkt auf das Erlös- oder Aufwandskonto.'
-    : actionErrorText(ergebnis);
+export function manuellFehlerText(
+  ergebnis: ActionResult,
+  euerRule: Erfassungskopf['euerRule'],
+): string {
+  if (!nennt(ergebnis, 'ZUSTAND_UNPASSEND')) return actionErrorText(ergebnis);
+  return euerRule === 'NON_CASH_RECOGNIZED'
+    ? 'Die Konten passen nicht zur gewählten Art des Vorgangs. Bei Privatnutzung und Entnahmen steht das Privatkonto im Soll und im Haben das Konto genau dieser Art, etwa der Privatanteil der Fahrzeugnutzung, mit seiner Umsatzsteuer. Bei einer privat bezahlten Ausgabe stehen Aufwand und Vorsteuer im Soll und die Einlage aus privaten Mitteln im Haben. Bank, Kasse, Anlagekonten und AfA gehören nicht dazu. Bei Bewirtung gehören abziehbarer und nicht abziehbarer Teil auf getrennte Konten.'
+    : 'Konten und EÜR-Wirkung passen nicht zusammen. Erlös-, Aufwands-, Bank- und Kassenkonten brauchen die EÜR-Wirkung „zum Zahlungstag“ mit dem Zahlungstag. Privatnutzung, Entnahmen und privat bezahlte Ausgaben brauchen „unbar, angesetzt“. AfA buchen Sie am Anlagegut. Bei Bewirtung gehören abziehbarer und nicht abziehbarer Teil auf getrennte Konten. Einige Konten sind für die EÜR gesperrt, etwa Forderungen und Verbindlichkeiten: Buchen Sie die Zahlung dann direkt auf das Erlös- oder Aufwandskonto.';
 }
 
 export function afaFehlerText(ergebnis: ActionResult): string {
@@ -79,7 +84,7 @@ export function afaFehlerText(ergebnis: ActionResult): string {
 
 /** `BUCHUNG_UNGUELTIG` ohne Buchungs-ID: häufige Ursachen statt der betroffenen Buchung. */
 const BUCHUNG_UNGENANNT =
-  'Mindestens eine Buchung des Stapels erfüllt die fachlichen Voraussetzungen nicht; welche, ist nicht bekannt. Bitte prüfen Sie vor allem Buchungen auf diesen Konten: Bewirtung (abziehbarer und nicht abziehbarer Teil gehören auf getrennte Konten), AfA (nur am Anlagegut buchen), Forderungen und Verbindlichkeiten (Zahlungen direkt auf das Erlös- oder Aufwandskonto buchen), Anlagekonten (Zugänge höchstens bis zu den Anschaffungskosten) und Privatkonten.';
+  'Mindestens eine Buchung des Stapels erfüllt die fachlichen Voraussetzungen nicht; welche, ist nicht bekannt. Bitte prüfen Sie vor allem Buchungen auf diesen Konten: Bewirtung (abziehbarer und nicht abziehbarer Teil gehören auf getrennte Konten), AfA (nur am Anlagegut buchen), Privatnutzung und Entnahmen (nur als manuelle Buchung mit der EÜR-Wirkung „unbar, angesetzt“), Forderungen und Verbindlichkeiten (Zahlungen direkt auf das Erlös- oder Aufwandskonto buchen), Anlagekonten (Zugänge höchstens bis zu den Anschaffungskosten) und Privatkonten.';
 
 /** Fehlertext samt betroffenen Buchungen mit Belegnummer und Datum. */
 export function stapelFehlerText(

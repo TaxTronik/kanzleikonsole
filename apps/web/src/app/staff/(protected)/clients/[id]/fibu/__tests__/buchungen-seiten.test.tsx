@@ -596,6 +596,7 @@ describe('Werkbank: betroffene Buchungen und Hinweise des Dienstes', () => {
     expect(meldung).toContain('Mindestens eine Buchung des Stapels');
     expect(meldung).toContain('Bewirtung');
     expect(meldung).toContain('AfA');
+    expect(meldung).toContain('unbar, angesetzt');
   });
 
   it('FP-S2-N05: Hinweise zur gespeicherten Buchung stehen hervorgehoben in der Rückmeldung', async () => {

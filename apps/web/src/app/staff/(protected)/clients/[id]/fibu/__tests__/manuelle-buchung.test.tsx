@@ -8,7 +8,7 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { ManuelleBuchungBodySchema } from '@taxtronik/fibu-contract';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Buchungskatalog } from '../buchungen/[batchId]/_workbench/typen';
+import type { Buchungskatalog, Zuordnungen } from '../buchungen/[batchId]/_workbench/typen';
 
 const h = vi.hoisted(() => ({ erfassen: vi.fn(), bestaetigen: vi.fn(), schliessen: vi.fn() }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
@@ -36,6 +36,7 @@ import {
   STAPEL,
   storno,
   KEINE_ZUORDNUNGEN,
+  PERSON,
 } from './werkbank-daten';
 
 const MANDANT = '11111111-1111-4111-8111-111111111111';
@@ -48,6 +49,8 @@ const KATALOG: Buchungskatalog = {
     { code: '8400', name: 'Erlöse', kind: 'REVENUE', tags: [] },
     { code: '4925', name: 'Internet', kind: 'EXPENSE', tags: [] },
     { code: '1576', name: 'Vorsteuer', kind: 'ASSET', tags: [] },
+    { code: '1800', name: 'Privatentnahmen', kind: 'EQUITY', tags: ['requires_shareholder'] },
+    { code: '8924', name: 'Privatanteil Kfz', kind: 'REVENUE', tags: [] },
   ],
   taxRules: [
     // Bezeichnung wie im Katalog von fibu.
@@ -64,7 +67,10 @@ const KATALOG: Buchungskatalog = {
   taxKeys: [{ code: '9', label: 'Vorsteuer 19 %', taxRuleCode: 'NO_TAX' }],
 };
 
-function dialog(prefill: ManualPrefill = { header: {} }) {
+function dialog(
+  prefill: ManualPrefill = { header: {} },
+  zuordnungen: Zuordnungen = KEINE_ZUORDNUNGEN,
+) {
   return render(
     <ManualEntryDialog
       clientId={MANDANT}
@@ -72,7 +78,7 @@ function dialog(prefill: ManualPrefill = { header: {} }) {
       titel={{ [DOK_TITEL]: 'Rechnung Beispiel GmbH', [DOK_FREI]: 'Quittung Max Mustermann' }}
       defaultDate="2026-12-20"
       catalog={KATALOG}
-      zuordnungen={KEINE_ZUORDNUNGEN}
+      zuordnungen={zuordnungen}
       prefill={prefill}
       onClose={h.schliessen}
     />,
@@ -194,6 +200,118 @@ describe('EÜR-Wirkung', () => {
     expect(meldung).toContain('zum Zahlungstag');
     expect(meldung).toContain('Bewirtung');
     expect(meldung).not.toContain('im aktuellen Stand nicht möglich');
+  });
+});
+
+// Konten der unentgeltlichen Wertabgaben nimmt fibu weder unbar noch zum Zahlungstag an
+// (FIBU-EUER-001), nur mit Art, Tag und Nachweis der Bewertung.
+describe('EÜR-Wirkung: Privatnutzung, Entnahme, privat bezahlte Ausgabe', () => {
+  const ART = 'Art des Vorgangs';
+  const TAG = 'Tag der Entnahme oder Zahlung';
+  const NACHWEIS = 'Nachweis der Bewertung';
+  const feld = (label: string) => screen.queryByLabelText<HTMLInputElement>(label);
+
+  function privatnutzung() {
+    eingeben('Belegnummer', 'PRIV-1');
+    eingeben('Buchungstext', 'Private Kfz-Nutzung Dezember');
+    eingeben('Konto Zeile 1', '1800');
+    eingeben('Soll Zeile 1', '300,00');
+    eingeben('Konto Zeile 2', '8924');
+    eingeben('Haben Zeile 2', '300,00');
+    eingeben('Steuerregel Zeile 2', 'NO_TAX');
+  }
+  const ausfuellen = (art = 'WITHDRAWAL_USE') => {
+    eingeben('EÜR-Wirkung', 'NON_CASH_RECOGNIZED');
+    eingeben(ART, art);
+    eingeben(TAG, '2026-12-19');
+    eingeben(NACHWEIS, '  Fahrtenbuch Dezember 2026 ');
+  };
+
+  it('sendet Art, Tag und Nachweis, ohne Zahlungstag', async () => {
+    dialog({ header: {} }, { ...KEINE_ZUORDNUNGEN, gesellschafter: [PERSON] });
+    privatnutzung();
+    ausfuellen();
+    const body = await absenden();
+    expect(ManuelleBuchungBodySchema.safeParse(body).success).toBe(true);
+    expect(body.euerRecognition).toEqual({
+      rule: 'NON_CASH_RECOGNIZED',
+      nonCashKind: 'WITHDRAWAL_USE',
+      recognizedOn: '2026-12-19',
+      valuationEvidence: 'Fahrtenbuch Dezember 2026',
+    });
+    expect(body).not.toHaveProperty('paymentDate');
+    expect(body.lines).toEqual([
+      { accountCode: '1800', debit: '300.00', shareholderId: PERSON.id },
+      { accountCode: '8924', credit: '300.00', taxRuleCode: 'NO_TAX' },
+    ]);
+  });
+
+  it('fragt sie erst mit dieser Auswahl ab, als Pflicht, ohne Vorgabe und nur bis zum Buchungsdatum', () => {
+    dialog();
+    expect([ART, TAG, NACHWEIS].map(feld)).toEqual([null, null, null]);
+    eingeben('EÜR-Wirkung', 'NON_CASH_RECOGNIZED');
+    for (const label of [ART, TAG, NACHWEIS]) {
+      expect(feld(label)).toMatchObject({ required: true, value: '' });
+    }
+    // fibu verlangt den Tag im Kalenderjahr der Buchung und nicht danach.
+    expect(feld(TAG)).toMatchObject({ min: '2026-01-01', max: '2026-12-20' });
+    eingeben('Buchungsdatum', '2026-12-05');
+    expect(feld(TAG)?.max).toBe('2026-12-05');
+    expect(feld(NACHWEIS)).toMatchObject({ minLength: 5, maxLength: 1000 });
+  });
+
+  it('nimmt die Angaben nicht mit, wenn die EÜR-Wirkung wechselt', async () => {
+    dialog();
+    privatnutzung();
+    ausfuellen();
+    eingeben('EÜR-Wirkung', 'NON_CASH');
+    expect((await absenden()).euerRecognition).toEqual({ rule: 'NON_CASH' });
+    eingeben('EÜR-Wirkung', 'PAYMENT');
+    eingeben('Zahlungstag', '2026-12-19');
+    const body = await absenden();
+    expect(body.paymentDate).toBe('2026-12-19');
+    expect(body).not.toHaveProperty('euerRecognition');
+  });
+
+  it('führt nicht im Kreis: Hinweis und Ablehnung nennen den Weg, der geht', async () => {
+    h.erfassen.mockResolvedValue({ ok: false, error: 'x', gruende: ['ZUSTAND_UNPASSEND'] });
+    dialog();
+    privatnutzung();
+    expect(screen.getByText(/^Unbar auf /).textContent).toContain('„unbar, angesetzt“');
+    eingeben('EÜR-Wirkung', 'PAYMENT');
+    eingeben('Zahlungstag', '2026-12-19');
+    await absenden();
+    expect(screen.getByRole('alert').textContent).toMatch(/Entnahmen .*„unbar, angesetzt“/);
+    ausfuellen();
+    expect(screen.queryByText(/^Unbar auf /)).toBeNull();
+    await absenden();
+    const meldung = screen.getByRole('alert').textContent ?? '';
+    expect(meldung).toContain('Art des Vorgangs');
+    expect(meldung).not.toContain('Zahlungstag');
+  });
+
+  it('verlangt kein Leistungsdatum, wo fibu den Tag der Entnahme nimmt', () => {
+    dialog();
+    privatnutzung();
+    eingeben('Steuerregel Zeile 2', 'OSS');
+    const fehlt = () => screen.queryByText(/fehlt noch:.*Leistungsdatum/);
+    expect(fehlt()).toBeTruthy();
+    ausfuellen();
+    expect(fehlt()).toBeNull();
+    // Bei der privat bezahlten Ausgabe zählt weiter das Leistungsdatum der Rechnung.
+    eingeben(ART, 'EXPENSE_CONTRIBUTION');
+    expect(fehlt()).toBeTruthy();
+  });
+
+  it('bleibt bei der Neubuchung vorgewählt; die Angaben des Originals nennt fibu nicht', () => {
+    const original = {
+      ...storno(),
+      euerRecognitionRule: 'NON_CASH_RECOGNIZED',
+      paymentDate: null,
+    };
+    dialog(correctionPrefill(original, KATALOG));
+    expect(wert('EÜR-Wirkung')).toBe('NON_CASH_RECOGNIZED');
+    expect([ART, TAG, NACHWEIS].map((label) => feld(label)?.value)).toEqual(['', '', '']);
   });
 });
 

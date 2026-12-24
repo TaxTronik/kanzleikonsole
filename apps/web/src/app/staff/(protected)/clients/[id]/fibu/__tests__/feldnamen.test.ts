@@ -56,6 +56,9 @@ describe('FP-G2-N04: Beschriftung der Vertragsfelder', () => {
     ['components', 'Komponenten'],
     ['businessUnit.fiscalYearStartMonth', 'Beginn des Wirtschaftsjahres'],
     ['body.invoiceFields.customerVatId', 'USt-IdNr. des Kunden'],
+    ['body.euerRecognition.nonCashKind', 'Art des Vorgangs'],
+    ['body.euerRecognition.recognizedOn', 'Tag der Entnahme oder Zahlung'],
+    ['body.euerRecognition.valuationEvidence', 'Nachweis der Bewertung'],
   ])('%s heißt „%s“', (pfad, name) => {
     expect(feldname(pfad)).toBe(name);
   });

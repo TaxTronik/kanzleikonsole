@@ -15,13 +15,13 @@ import {
   neubuchungNachStorno,
   prozentAusSatz,
   type BuchungSicht,
-  type Buchungskopf,
   type Buchungszeile,
 } from '@taxtronik/fibu-contract/anzeige';
+import type { Erfassungskopf } from './euer-wirkung';
 import type { Buchungskatalog } from './typen';
 
 export interface ManualPrefill {
-  readonly header: Partial<Buchungskopf>;
+  readonly header: Partial<Erfassungskopf>;
   /** Storno, dessen Original neu gebucht wird. */
   readonly correctionOf?: BuchungSicht;
   /** Belegnummer des Originals (das Storno trägt `ST-<Belegnummer>`). */
@@ -78,6 +78,14 @@ function saetzeDerZeilen(storno: BuchungSicht): ReadonlyMap<string, string> {
   return saetze;
 }
 
+/** Art, Tag und Nachweis eines unbar angesetzten Originals nennt fibu nicht; sie bleiben leer. */
+function euerWirkung(storno: BuchungSicht, paymentDate: string | null | undefined) {
+  if (storno.euerRecognitionRule === 'NON_CASH_RECOGNIZED') {
+    return { euerRule: 'NON_CASH_RECOGNIZED' as const };
+  }
+  return paymentDate ? { euerRule: 'PAYMENT' as const, paymentDate } : {};
+}
+
 export function correctionPrefill(storno: BuchungSicht, catalog: Buchungskatalog): ManualPrefill {
   const neu = neubuchungNachStorno(storno);
   const saetze = saetzeDerZeilen(storno);
@@ -88,7 +96,7 @@ export function correctionPrefill(storno: BuchungSicht, catalog: Buchungskatalog
       documentDate: neu.documentDate,
       ...(neu.serviceDate ? { serviceDate: neu.serviceDate } : {}),
       description: neu.description,
-      ...(neu.paymentDate ? { euerRule: 'PAYMENT' as const, paymentDate: neu.paymentDate } : {}),
+      ...euerWirkung(storno, neu.paymentDate),
     },
     correctionOf: storno,
     originalReference: storno.reference.replace(/^ST-/, ''),

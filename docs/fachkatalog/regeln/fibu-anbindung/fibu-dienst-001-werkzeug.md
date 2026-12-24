@@ -105,6 +105,9 @@ implementation:
     Stand 23. Dezember 2026 (FP-A9-04, ungeprüfter Entwurf) – „Keine Steuer“
     im klassischen Modus geht ausdrücklich an fibu und bucht nicht mehr die
     Steuer des vorher gewählten Zwecks.
+    Stand 24. Dezember 2026 (Prüfung der Runde 2, ungeprüfter Entwurf) – Die
+    manuelle Buchung nimmt Privatnutzung, Entnahmen und privat bezahlte
+    Ausgaben mit Art, Tag und Nachweis der Bewertung an.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidungen 1, 2 und 6
@@ -132,6 +135,7 @@ code_refs:
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/jahresabschluss/page.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/buchungen/[batchId]/page.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/buchungen/[batchId]/_workbench/rueckmeldung.ts'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/buchungen/[batchId]/_workbench/euer-wirkung.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/buchungen/[batchId]/_workbench/zuordnung.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/buchungen/[batchId]/_workbench/posting-components.tsx'
   - apps/web/src/server/jobs/worker-lebenszeichen.ts
@@ -516,9 +520,15 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   die zuerst zu prüfen sind (Nachtrag 24. Dezember 2026).
 - **EÜR-Wirkung (Nachtrag 24. Dezember 2026).** Eine unbare manuelle Buchung auf einem Erlös- oder
   Aufwandskonto weist fibu ab, weil der Betrag in der EÜR fehlte (im Dienst FIBU-EUER-001). Die Maske
-  nennt solche Zeilen vor dem Speichern und den Weg über den Zahlungstag; die Entscheidung trifft
-  fibu. Lehnt fibu Konten und EÜR-Wirkung ab (`ZUSTAND_UNPASSEND`), sagt die Meldung das für die manuelle
-  Buchung und für die AfA je mit ihrem Ausweg (`manuelle-buchung.test.tsx`, `anlagen-afa.test.tsx`).
+  nennt solche Zeilen vor dem Speichern und beide Wege: bei einer Zahlung „zum Zahlungstag“, bei
+  Privatnutzung, Entnahmen und privat bezahlten Ausgaben „unbar, angesetzt“. Diese Auswahl
+  (`NON_CASH_RECOGNIZED`) verlangt Art des Vorgangs, Tag und Nachweis der Bewertung, alles ohne Vorgabe;
+  der Tag liegt im Kalenderjahr der Buchung und nicht nach dem Buchungsdatum. Bei einer Entnahme ohne
+  Leistungsdatum nimmt fibu diesen Tag. Welche Konten und Seiten zur Art gehören, prüft fibu. Eine
+  Neubuchung übernimmt die Auswahl des Originals, die Angaben dazu nicht, weil fibu sie nicht nennt.
+  Lehnt fibu Konten und EÜR-Wirkung ab (`ZUSTAND_UNPASSEND`), sagt die Meldung das für jede Auswahl der
+  manuellen Buchung und für die AfA je mit ihrem Ausweg (`manuelle-buchung.test.tsx`,
+  `anlagen-afa.test.tsx`).
 - **Hinweise zur gespeicherten Buchung (FP-S2-N05, 22. Dezember 2026).** Nach dem Speichern zeigt die
   Werkbank die `taxWarnings` und fehlenden Pflichtangaben der Antwort als Warnung, zuerst
   `POSTING_BLOCKED` (so lässt sich die Buchung nicht festschreiben). Diese Texte gehören zur

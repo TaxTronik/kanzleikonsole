@@ -311,6 +311,27 @@ test.describe('Finanzbuchführung gegen den fibu-Dienst (F6)', () => {
     await manual.getByRole('button', { name: 'Buchung erfassen' }).click();
     await expect(lead.getByText(`Buchung PE-${monthKey} erfasst.`)).toBeVisible();
 
+    // Privatnutzung: Der Hinweis nennt den Weg, den fibu annimmt (Art, Tag, Nachweis).
+    await lead.getByRole('button', { name: 'Manuelle Buchung' }).click();
+    await manual.getByLabel('Belegnummer').fill(`PN-${monthKey}`);
+    await manual.getByLabel('Buchungsdatum').fill(day);
+    await manual.getByLabel('Buchungstext').fill('Private Fahrzeugnutzung');
+    await manual.getByLabel('Konto Zeile 1').fill('1800');
+    await manual.getByLabel('Soll Zeile 1').fill('100,00');
+    await manual.getByLabel('Konto Zeile 2').fill('8924');
+    await manual.getByLabel('Haben Zeile 2').fill('100,00');
+    await manual.getByLabel('Steuerregel Zeile 2').selectOption('NO_TAX');
+    await expect(manual.getByText(/^Unbar auf Zeile 2 .*„unbar, angesetzt“/)).toBeVisible();
+    await manual
+      .getByRole('combobox', { name: /^EÜR-Wirkung/ })
+      .selectOption('NON_CASH_RECOGNIZED');
+    await manual.getByLabel('Art des Vorgangs').selectOption('WITHDRAWAL_USE');
+    await manual.getByLabel('Tag der Entnahme oder Zahlung').fill(day);
+    await manual.getByLabel('Nachweis der Bewertung').fill('Beispielwert für den Test');
+    await manual.getByRole('button', { name: 'Buchung erfassen' }).click();
+    await expect(lead.getByText(`Buchung PN-${monthKey} erfasst.`)).toBeVisible();
+    await expect(lead.getByText('EÜR: unbar, angesetzt').first()).toBeVisible();
+
     // Kauf: Das fehlende Anlagegut entsteht in einem neuen Tab, die Eingaben bleiben stehen.
     await bankPayment(`ER-${monthKey}`, 'Kauf Schreibtisch', '0410', '1.200,00');
     const [form] = await Promise.all([
