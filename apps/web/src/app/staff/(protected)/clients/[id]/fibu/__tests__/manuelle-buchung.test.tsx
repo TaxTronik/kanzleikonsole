@@ -464,6 +464,24 @@ describe('A1: Neubuchung nach Storno', () => {
     ]);
   });
 
+  it('unterscheidet gleiche Beträge auf beiden Seiten eines Kontos', () => {
+    const satz = (side: 'DEBIT' | 'CREDIT', taxRate: string) => ({
+      ...komponente('8400', 'OSS'),
+      side,
+      taxRate,
+    });
+    const original = {
+      ...storno(),
+      lines: [zeile(0, '8400', '100.00', '0.00', 'OSS'), zeile(1, '8400', '0.00', '100.00', 'OSS')],
+      components: [satz('CREDIT', '0.18'), satz('DEBIT', '0.2')],
+    };
+    dialog(correctionPrefill(original, KATALOG));
+    fireEvent.click(screen.getByRole('button', { name: 'Zeilen des Originals übernehmen' }));
+    expect(
+      [1, 2].map((nummer) => wert(`Steuersatz des Bestimmungslands Zeile ${String(nummer)} (%)`)),
+    ).toEqual(['20', '18']);
+  });
+
   it('nimmt bei anderer Reihenfolge den Betrag und lässt den Satz sonst offen', () => {
     const satz = (netAmount: string, taxRate: string) => ({
       ...komponente('8400', 'OSS'),
