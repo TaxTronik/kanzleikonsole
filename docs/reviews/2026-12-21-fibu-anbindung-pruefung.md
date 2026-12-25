@@ -1,6 +1,6 @@
 # Prüfung der fibu-Anbindung in der Konsole (21. Dezember 2026)
 
-Geprüft wurde der fibu-Anteil der Konsole: `packages/fibu-client`, `packages/fibu-contract`, `packages/taxone-ui`, die Server-Aktionen und Seiten für Kanzlei, Portal und Prüfer, die Worker-Jobs `fibu-*` und `scripts/ops/fibu.sh`. Den Dienst selbst führt der [fibu-Bericht](https://git.hirschmann-koxha.de/TaxTronik/fibu/src/branch/main/docs/reviews/2026-12-21-fibu-modulpruefung.md). Es war eine reine Prüfung: Am Produktcode wurde nichts geändert, alle Befunde sind offen.
+Geprüft wurde der fibu-Anteil der Konsole: `packages/fibu-client`, `packages/fibu-contract`, `packages/taxone-ui`, die Server-Aktionen und Seiten für Kanzlei, Portal und Prüfer, die Worker-Jobs `fibu-*` und `scripts/ops/fibu.sh`. Den Dienst selbst führt der [fibu-Bericht](https://git.hirschmann-koxha.de/TaxTronik/fibu/src/branch/main/docs/reviews/2026-12-21-fibu-modulpruefung.md). Es war eine reine Prüfung: Am Produktcode wurde nichts geändert, alle Befunde sind offen. Den späteren Stand nennt der [Nachtrag](#nachtrag-vom-25-dezember-2026).
 
 ## Ergebnis
 
@@ -11,6 +11,56 @@ Geprüft wurde der fibu-Anteil der Konsole: `packages/fibu-client`, `packages/fi
 - **FP-L1-N02:** Nach einem gescheiterten Einspielen einer Sicherung hält das nächste Deployment die leere Datenbank für eine Erstinstallation und startet mit leeren Büchern. Die Vorabsicherung bleibt erhalten.
 
 Mehrere Fehler zeigen sich in der Konsole, entstehen aber im Dienst, etwa der Ausfall der Übersicht zum Jahreswechsel (FP-S1-N01) und fehlende Verwendungszwecke in der Buchungswerkbank (FP-V2-N02). Sie stehen nur im fibu-Bericht.
+
+## Nachtrag vom 25. Dezember 2026
+
+Zu allen 26 Befunden gibt es Änderungen im Code. Sie liegen zusammen mit der Behebung der [Vollprüfung](2026-12-21-vollpruefung.md) auf dem lokalen Zweig `claude/pruefung-abschluss-2026-12-25`, Stand `eb1759ef`. Er führt `claude/fibu-konsole-gesamt-2026-12-22` (`6323cd93`) und `claude/fibu-konsole-betrieb-2026-12-22` (`ec9a899a`) zusammen.
+
+Die Befunde bleiben unten offen: Am zusammengeführten Stand ist noch kein Regressionstest gelaufen. Die Tabelle ordnet nur zu. Ob jede Behebung vollständig ist, wurde dabei nicht geprüft.
+
+| Befund    | Schwere | Commits                                           | Tests mit der Kennung                                                            |
+| --------- | ------- | ------------------------------------------------- | -------------------------------------------------------------------------------- |
+| FP-A5-02  | hoch    | `f5255f7a`, `dba38c2d`                            | `fibu-abholung-db.test.ts`, `fibu-rueckstand.test.ts` und 1 weitere              |
+| FP-A7-16  | mittel  | `ad940d0b`, `1c7121ec`, `118e5d22` und 8 weitere  | `27-fibu-taxone.spec.ts`, `arbeitsliste.test.tsx` und 9 weitere                  |
+| FP-A9-10  | mittel  | `35de6085`, `e96dc471`, `dc548661` und 9 weitere  | `actions.test.ts`, `arbeitsliste.test.tsx` und 11 weitere                        |
+| FP-A9-11  | niedrig | `f5255f7a`, `869eb2ba`, `ff668abf`                | `fibu-stammdaten-db.test.ts`                                                     |
+| FP-A9-12  | niedrig | `408efc3e`, `170e4d7c`                            | `fibu-zeitstempel.test.ts`                                                       |
+| FP-G2-N01 | niedrig | `716c42dd`                                        | `fibu-abholung-db.test.ts`, `fibu-stammdaten-db.test.ts` und 3 weitere           |
+| FP-G2-N03 | niedrig | `f5255f7a`, `4599670a`                            | `fibu-stammdaten-db.test.ts`                                                     |
+| FP-A9-04  | hoch    | `15a5910e`                                        | `posting-components.test.tsx`                                                    |
+| FP-A9-05  | mittel  | `f70c86bb`                                        | `aktionen-auftraege-shop.test.ts`, `seiten-einstellungen.test.tsx` und 1 weitere |
+| FP-A9-06  | mittel  | `f70c86bb`, `64546f1e`                            | `seiten-einstellungen.test.tsx`, `steuern-seite.test.tsx` und 1 weitere          |
+| FP-A9-13  | niedrig | `80639472`                                        | `steuern-seite.test.tsx`, `steuern-vorgaben.test.ts`                             |
+| FP-L1-N05 | niedrig | `56253902`, `e3217460`                            | `werkbank-belege.test.tsx`, `werkbank-eingaben.test.tsx`                         |
+| FP-L1-N06 | niedrig | `04044a95`, `ccc187ed`, `b94a1f94` und 1 weitere  | `anlagen.test.tsx`, `manuelle-buchung.test.tsx` und 1 weitere                    |
+| FP-G2-N04 | niedrig | `93cc5f25`, `9017baee`                            | `feldnamen.test.ts`, `werkbank-stapel.test.tsx`                                  |
+| FP-V4-N02 | niedrig | `bdacb65a`, `afd7ca7c`, `1402086a`                | `25-fibu.spec.ts`, `jahresabschluss-seite.test.tsx`                              |
+| FP-L1-N01 | mittel  | `c2e563df`                                        | keiner in der Konsole                                                            |
+| FP-L1-N04 | mittel  | `c2e563df`                                        | keiner in der Konsole                                                            |
+| FP-L1-N07 | niedrig | `c2e563df`                                        | keiner in der Konsole                                                            |
+| FP-L1-N02 | mittel  | `0be5afa3`, `70a94136`, `512f344c` und 30 weitere | `fibu-compose.test.mjs`, `fibu-restore-postgres.test.sh` und 2 weitere           |
+| FP-G2-N02 | mittel  | `0be5afa3`, `70a94136`, `9a7430bb` und 15 weitere | `fibu-compose.test.mjs`, `fibu-restore-postgres.test.sh` und 1 weitere           |
+| FP-L1-N09 | niedrig | `8ce023a8`, `033aa288`, `ec9a899a`                | `ops-fibu.test.sh`                                                               |
+| FP-L1-N10 | niedrig | `a430c16b`, `da4c93eb`, `71bbd228` und 3 weitere  | `ops-fibu.test.sh`, `redteam-ops-fibu.test.sh`                                   |
+| FP-G2-N05 | niedrig | `04822028`                                        | `fibu-compose.test.mjs`                                                          |
+| FP-A5-06  | mittel  | `ddade665`, `f4b61aa1`                            | `client.test.ts`, `schutzschalter.test.ts`                                       |
+| FP-A9-14  | niedrig | `c9d7ed0e`, `db7b0476`, `6e4390be` und 1 weitere  | `26-fibu-ustva.spec.ts`, `29-prueferkonten.spec.ts` und 6 weitere                |
+| FP-A9-15  | niedrig | `f7b3f481`                                        | `fibu-document-reference.test.ts`                                                |
+
+FP-L1-N01, FP-L1-N04 und FP-L1-N07 kamen mit der taxone-Fassung `0084326`. Der Code dazu steht in `document-editor.tsx` (`linesInPriceMode`), `action-call.ts` (`useActions`) und `inbound-detail.tsx` (`baseUpdatedAt`).
+
+### Geprüft am zusammengeführten Stand
+
+- Der einzige Konflikt lag in `packages/db/package.json`; beide Exporte bleiben. Alle Zeitstempel der Migrationen sind eindeutig.
+- Gegenüber den beiden Ausgangszweigen gibt es keinen neuen Import ohne Ziel (Textsuche, kein Typecheck).
+- `bash -n` läuft für alle 64 Shell-Skripte durch. Bestanden: `ops-sessions`, `migrate-deploy-recovery`, `verify-fibu-pins`, `verify-tcms-pins` sowie die Guards zu DATEV-Daten, Fokus-Markern, CI-Images und CI-Actions.
+
+### Offen am zusammengeführten Stand
+
+- [ ] **Fachkatalog-Index veraltet:** `fachkatalog.json` weicht bei sechs Regeln von den Regeldateien ab: ACCESS-NOTIFICATION-RECIPIENT-001, ACCESS-TENANT-RLS-001, FIBU-AKTEUR-001, FIBU-DIENST-001, FIBU-ELSTER-USTVA-001 und FIBU-NACHWEIS-001. Nötig sind `pnpm fachkatalog:generate`, danach `fachkatalog:check` und `fachkatalog:diff`.
+- [ ] **Tests:** Lint, Typecheck, Unit-, Datenbank- und E2E-Tests sowie die übrigen Betriebs-Suiten sind nicht gelaufen. Auf dem Rechner fehlen Node und pnpm, und der Zugriff auf Docker ist gesperrt. Die grünen Läufe der Vollprüfung vom 23. Dezember gelten für einen anderen Stand.
+- [ ] **Strukturregel zu `router.refresh()`:** `action-form-contract.test.ts` prüft den fibu-Code aus dem Gesamtzweig hier zum ersten Mal.
+- [ ] **Forgejo-Lauf** des zusammengeführten Stands.
 
 ## Ausgangsstand
 
