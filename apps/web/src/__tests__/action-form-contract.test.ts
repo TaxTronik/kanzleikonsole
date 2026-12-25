@@ -504,7 +504,7 @@ describe('Server-Actions in Client-Komponenten', () => {
 
   it('kein Nachladen nach einem Aufruf ohne Antwort', () => {
     expect(
-      ownClientSources.flatMap(({ path, source }) =>
+      clientSources.flatMap(({ path, source }) =>
         refreshesWithoutAnswer(source).map((number) => `${path}:${number}`),
       ),
     ).toEqual([]);

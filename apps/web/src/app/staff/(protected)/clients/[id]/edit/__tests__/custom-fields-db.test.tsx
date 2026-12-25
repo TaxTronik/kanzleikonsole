@@ -222,7 +222,12 @@ const OPTIONEN = [
   });
 
   it('lässt von zwei gleichzeitigen Änderungen desselben Feldes nur eine zu', async () => {
-    const ergebnisse = await Promise.all([direkt({ notiz: 'eins' }), direkt({ notiz: 'zwei' })]);
+    // Beide öffnen denselben Stand; läse jeder Aufruf selbst, könnte der erste schon fertig sein.
+    const stand = await gespeichert();
+    const ergebnisse = await Promise.all([
+      direkt({ notiz: 'eins' }, stand),
+      direkt({ notiz: 'zwei' }, stand),
+    ]);
     expect(ergebnisse.filter((ergebnis) => ergebnis.ok)).toHaveLength(1);
     expect(await ereignisse()).toHaveLength(1);
   });
@@ -237,9 +242,9 @@ const OPTIONEN = [
     expect(screen.getByRole('definition').textContent).toBe('Groß');
   });
 
-  /** Speichert ohne Oberfläche, ausgehend vom gerade gespeicherten Stand. */
-  const direkt = async (werte: Record<string, unknown>) => {
-    const stand = await gespeichert();
+  /** Speichert ohne Oberfläche, ausgehend vom gerade gespeicherten oder dem genannten Stand. */
+  const direkt = async (werte: Record<string, unknown>, geladen?: Record<string, unknown>) => {
+    const stand = geladen ?? (await gespeichert());
     const jeFeld = (wertVon: (key: string) => unknown) =>
       Object.fromEntries(Object.keys(werte).map((key) => [feldId[key]!, wertVon(key)]));
     return saveCustomFieldValuesAction({
