@@ -88,7 +88,8 @@ Hinweise zu den Läufen: Die Datenbanktests liefen verteilt auf 43 eigene Postgr
 
 ### Weiter offen
 
-- [ ] **Nicht gelaufen:** E2E-Suite (`e2e-paranoid`), `verify:schema-drift`, Upgrade-Pfad, Restore der Konsole, `deploy-readiness`, `e-rechnung`, `fibu-vertrag` sowie Bau und Scan der Images. Dafür fehlt vor allem der Docker-Zugriff.
+- [x] **Schema-Drift:** `pnpm verify:schema-drift` lief zweimal nacheinander an einer Wegwerf-Datenbank, beide Male ohne Drift.
+- [ ] **Nicht gelaufen:** E2E-Suite (`e2e-paranoid`), Upgrade-Pfad, Restore der Konsole, `deploy-readiness`, `e-rechnung`, `fibu-vertrag` sowie Bau und Scan der Images. Dafür fehlt vor allem der Docker-Zugriff.
 - [ ] **Forgejo-Lauf** des zusammengeführten Stands.
 - [ ] **Fachliche Freigabe** der geänderten Regeln durch einen Berufsträger.
 
