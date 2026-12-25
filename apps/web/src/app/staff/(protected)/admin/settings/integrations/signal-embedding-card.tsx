@@ -28,6 +28,8 @@ import {
   safeEmbeddingJobError,
 } from './signal-embedding-presentation';
 import { callAction } from '@/lib/call-action';
+import { createReachableRefresh } from '@/lib/reachable-refresh';
+import { SavedMessageLine, SavedMessageScope, useSavedMessage } from '@/components/saved-message';
 
 type ScheduleChoice = 'off' | 'weekly' | 'custom';
 
@@ -213,11 +215,13 @@ function EmbeddingControls({
   const schedule = status?.schedule ?? null;
   return (
     <div className="grid gap-5 border-t border-default pt-5 md:grid-cols-2">
-      <ScheduleControls
-        key={`${scheduleChoiceFor(schedule)}-${schedule?.interval_days ?? 0}`}
-        schedule={schedule}
-        disabled={disabled}
-      />
+      <SavedMessageScope>
+        <ScheduleControls
+          key={`${scheduleChoiceFor(schedule)}-${schedule?.interval_days ?? 0}`}
+          schedule={schedule}
+          disabled={disabled}
+        />
+      </SavedMessageScope>
       <RefreshControls job={status?.job ?? null} disabled={disabled} />
     </div>
   );
@@ -237,22 +241,28 @@ function ScheduleControls({
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
-  const [result, setResult] = useState<SignalEmbeddingActionResult | null>(null);
+  const [failure, setFailure] = useState<SignalEmbeddingActionResult | null>(null);
+  const [saved, setSaved] = useSavedMessage();
   const remoteChoice = scheduleChoiceFor(schedule);
   const [choice, setChoice] = useState<ScheduleChoice>(remoteChoice);
 
   function save(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
     if (choice === 'custom') return;
-    setResult(null);
+    setFailure(null);
+    setSaved(null);
     startTransition(async () => {
       const actionResult = await callAction(() =>
         updateSignalEmbeddingScheduleAction(
           choice === 'weekly' ? { enabled: true, intervalDays: 7 } : { enabled: false },
         ),
       );
-      setResult(actionResult);
-      if (actionResult.ok) router.refresh();
+      if (!actionResult.ok) {
+        setFailure(actionResult);
+        return;
+      }
+      setSaved(actionResult.message ?? 'Plan gespeichert.');
+      router.refresh();
     });
   }
 
@@ -289,7 +299,7 @@ function ScheduleControls({
           {pending ? 'Speichere…' : 'Plan übernehmen'}
         </button>
       </div>
-      <ActionFeedback result={result} />
+      <ActionFeedback result={saved === null ? failure : { ok: true, message: saved }} />
     </form>
   );
 }
@@ -310,8 +320,12 @@ function RefreshControls({
 
   useEffect(() => {
     if (!polling) return;
-    const timer = window.setInterval(() => router.refresh(), 2_500);
-    return () => window.clearInterval(timer);
+    const reachable = createReachableRefresh(() => router.refresh());
+    const timer = window.setInterval(reachable.tick, 2_500);
+    return () => {
+      window.clearInterval(timer);
+      reachable.stop();
+    };
   }, [polling, router]);
 
   async function trigger(): Promise<{ ok: boolean; error?: string }> {
@@ -432,8 +446,8 @@ function StatusValue({
 function ActionFeedback({ result }: { result: SignalEmbeddingActionResult | null }) {
   if (!result) return null;
   return (
-    <p
-      role="status"
+    <SavedMessageLine
+      shown={result.ok}
       className={
         result.ok
           ? 'mt-2 inline-flex items-start gap-1.5 text-xs text-emerald-700 dark:text-emerald-400'
@@ -446,6 +460,6 @@ function ActionFeedback({ result }: { result: SignalEmbeddingActionResult | null
         <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
       )}
       {result.message ?? result.error}
-    </p>
+    </SavedMessageLine>
   );
 }

@@ -27,7 +27,8 @@ import {
 } from '@/lib/live-events';
 import { shouldRefreshForNotifications } from '@/lib/live-refresh-policy';
 import { notificationCountPoller, type UnreadSummary } from '@/lib/notification-count-poller';
-import { isUserTyping } from './auto-refresh';
+import { serverReachable } from '@/lib/reachable-refresh';
+import { isUserTyping } from '@/lib/user-typing';
 import { confirmRead } from './notifications-bell-ack';
 import {
   advanceKnownUnread,
@@ -173,9 +174,11 @@ export function useNotificationFeed({
           if (request.since === undefined) return;
           // Der Detailabruf ist nur Zusatzkomfort. Ton + ggf. Refresh bleiben
           // erhalten, damit die Notification nicht still verloren geht (Ziele
-          // unbekannt: Voll-Refresh nur auf Live-Seiten).
+          // unbekannt: Voll-Refresh nur auf Live-Seiten). Antwortet der Server
+          // gar nicht mehr, bleibt die Seite stehen (lib/reachable-refresh.ts).
           playNotificationSound();
-          refreshVisiblePage(router, currentPath.current, []);
+          request.since = undefined;
+          if (await serverReachable(signal)) refreshVisiblePage(router, currentPath.current, []);
         } finally {
           if (pending.current === request) pending.current = null;
         }

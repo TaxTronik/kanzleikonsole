@@ -145,8 +145,10 @@ vi.mock('@taxtronik/db', () => ({
         findMany: vi.fn(async () => []),
       },
       clientConsent: {
-        findFirst: vi.fn(async () => h.portalConsent),
+        // Portal: letzte Erklärung der Person; Kanzlei: letzte Erklärung des Mandats.
+        findFirst: vi.fn(async () => h.staffConsentHistory[0] ?? h.portalConsent),
         findMany: vi.fn(async () => h.staffConsentHistory),
+        count: vi.fn(async () => h.staffConsentHistory.length),
       },
       client: { findUnique: vi.fn(async () => ({ id: 'client-1', name: 'Muster GmbH' })) },
       serviceProvider: { findMany: vi.fn(async () => []) },
@@ -293,6 +295,34 @@ describe('Einwilligungsrichtlinien in der UI', () => {
     expect(JSON.parse((formData as FormData).get('catalogJson') as string).version).toBe(2);
     expect((formData as FormData).get('expectedRevision')).toBe('rev-1');
   });
+
+  it.each([
+    ['2026-01-01', '2026-12-31', '01.01.2026 bis 31.12.2026'],
+    ['2026-01-01', null, 'ab 01.01.2026'],
+    [null, '2026-12-31', 'bis 31.12.2026'],
+    [null, null, 'Vertragszeitraum fehlt'],
+  ])(
+    'nennt den Vertragszeitraum eines Dienstleisters mit deutschem Datum (%s, %s)',
+    (contractFromDate, contractToDate, erwartet) => {
+      const provider = {
+        id: 'dienstleister',
+        name: 'Muster IT',
+        category: 'Hosting',
+        hasDataAccess: true,
+        contractFromDate,
+        contractToDate,
+      };
+      const html = renderToStaticMarkup(
+        createElement(ConsentOptionsEditor, {
+          initial: optionsWithRequiredSections(),
+          providers: [provider],
+          revision: 'fixture',
+        }),
+      );
+      expect(html).toContain(erwartet);
+      expect(html).not.toMatch(/\d{4}-\d{2}-\d{2}/);
+    },
+  );
 
   it('DSGVO-CONSENT-SNAPSHOT-001: renders a mandatory toggle for all active catalogue options', () => {
     const options = optionsWithRequiredSections();
@@ -448,6 +478,37 @@ describe('Einwilligungsrichtlinien in der UI', () => {
     expect(screen.queryByText(/über Muster Steuerberatung zurückgezogen werden/)).toBeNull();
   });
 
+  it('nennt im Einwilligungsstand den Vertragszeitraum mit deutschem Datum', async () => {
+    h.options = optionsWithRequiredSections();
+    const consents = requiredOnlyConsent();
+    consents.optionSelections[0]!.serviceProviderSnapshot = {
+      id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      name: 'Muster IT',
+      category: 'Hosting',
+      hasDataAccess: true,
+      contractFromDate: '2026-01-01',
+      contractToDate: '2026-12-31',
+    };
+    h.staffConsentHistory = [
+      {
+        id: 'consent-1',
+        consents,
+        createdAt: new Date(),
+        isRevocation: false,
+        signedByName: 'Max Muster',
+        signedByContact: null,
+        noticeVersion: 3,
+      },
+    ];
+    await renderServer(
+      ClientPrivacyPage({
+        params: Promise.resolve({ id: 'client-1' }),
+        searchParams: Promise.resolve({}),
+      }),
+    );
+    expect(document.body.textContent).toContain('Vertrag ab 01.01.2026 bis 31.12.2026');
+  });
+
   it('bietet in der Kanzlei den Widerruf nur bei widerrufbarer Auswahl an', async () => {
     h.options = optionsWithRequiredSections();
     h.staffConsentHistory = [
@@ -464,7 +525,10 @@ describe('Einwilligungsrichtlinien in der UI', () => {
       },
     ];
     const withRevocable = await renderServer(
-      ClientPrivacyPage({ params: Promise.resolve({ id: 'client-1' }) }),
+      ClientPrivacyPage({
+        params: Promise.resolve({ id: 'client-1' }),
+        searchParams: Promise.resolve({}),
+      }),
     );
     expect(screen.getByRole('heading', { name: 'Einwilligungen widerrufen' })).toBeTruthy();
     withRevocable.unmount();
@@ -472,7 +536,12 @@ describe('Einwilligungsrichtlinien in der UI', () => {
     h.staffConsentHistory = [
       { ...(h.staffConsentHistory[0] as object), consents: requiredOnlyConsent() },
     ];
-    await renderServer(ClientPrivacyPage({ params: Promise.resolve({ id: 'client-1' }) }));
+    await renderServer(
+      ClientPrivacyPage({
+        params: Promise.resolve({ id: 'client-1' }),
+        searchParams: Promise.resolve({}),
+      }),
+    );
     expect(screen.queryByRole('heading', { name: 'Einwilligungen widerrufen' })).toBeNull();
   });
 });

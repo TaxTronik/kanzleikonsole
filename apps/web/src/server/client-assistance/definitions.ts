@@ -1,5 +1,5 @@
-import { pruefeZahl, type Zahlregel } from '@/lib/betrag';
-import { fmtIsoDate, isCalendarDay } from '@/lib/fmt';
+import { leseZahl, pruefeZahl, type Zahlregel } from '@/lib/betrag';
+import { fmtEUR, fmtIsoDate, isCalendarDay } from '@/lib/fmt';
 
 export const CASE_KINDS = ['BEWIRTUNG', 'EIGENBELEG', 'PROCEDURE'] as const;
 export type CaseKind = (typeof CASE_KINDS)[number];
@@ -135,13 +135,18 @@ const CASE_STATUS_LABELS: Readonly<Record<string, string>> = {
 export function caseStatusLabel(status: string): string {
   return CASE_STATUS_LABELS[status] ?? status;
 }
-/** Gespeicherte Antwort in Leseform; Tage in deutscher Schreibweise, ohne Angabe leer. */
+/**
+ * Gespeicherte Antwort in Leseform: Tage und Beträge in deutscher Schreibweise, ohne
+ * Angabe leer. Ein nicht lesbarer Betrag erscheint so, wie er gespeichert ist.
+ */
 export function caseAnswerText(
   field: { key: string; type?: string },
   answers: Record<string, string>,
 ): string {
   const value = answers[field.key]?.trim() ?? '';
-  return field.type === 'date' ? fmtIsoDate(value) : value;
+  if (field.type === 'date') return fmtIsoDate(value);
+  const betrag = field.type === 'money' ? leseZahl(value) : null;
+  return typeof betrag === 'number' ? fmtEUR(betrag) : value;
 }
 export function caseModule(kind: CaseKind) {
   return kind === 'PROCEDURE' ? 'clientProcedures' : 'expenseAssistance';

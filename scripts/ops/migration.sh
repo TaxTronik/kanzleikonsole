@@ -431,7 +431,7 @@ can_retarget_recoverable_gwg_034_transition() {
 }
 
 begin_migration_transition() {
-  local tmp source_version source_commit target_version target_commit requirement
+  local inhalt source_version source_commit target_version target_commit requirement
   local existing_source existing_source_commit existing_target existing_target_commit existing_requirement
   assert_no_database_restore_pending
   source_version="$(state_value current)"
@@ -478,18 +478,15 @@ begin_migration_transition() {
     requirement="$(merge_migration_restore_requirement "$existing_requirement" "$requirement")"
   fi
 
-  tmp="$(mktemp "${MIGRATION_PENDING}.tmp.XXXXXX")" || \
-    die "Migrations-Pending-Marker konnte nicht angelegt werden."
-  {
+  inhalt="$(
     printf 'source_version=%s\n' "$source_version"
     printf 'source_commit=%s\n' "$source_commit"
     printf 'target_version=%s\n' "$target_version"
     printf 'target_commit=%s\n' "$target_commit"
     printf 'requires_db_restore=%s\n' "$requirement"
-  } > "$tmp"
-  chmod 0600 "$tmp" || { rm -f "$tmp"; die "Migrations-Pending-Marker konnte nicht gehaertet werden."; }
-  mv -f "$tmp" "$MIGRATION_PENDING"
-  chmod 0600 "$MIGRATION_PENDING" || die "Migrations-Pending-Marker konnte nicht gehaertet werden."
+  )"
+  datei_ersetzen "$MIGRATION_PENDING" "$inhalt"$'\n' || \
+    die "Migrations-Pending-Marker konnte nicht geschrieben werden; der bisherige Stand bleibt."
   info "Migrationsvertrag vorgemerkt (DB-Restore bei Ruecksprung: $requirement)."
 }
 
@@ -498,21 +495,18 @@ clear_migration_transition() {
 }
 
 write_database_restore_authorization() {
-  local version="$1" status="$2" tmp
+  local version="$1" status="$2" inhalt
   [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || \
     die "Restore-Autorisierung braucht eine SemVer-Release-Version."
   [[ "$status" == "pending" || "$status" == "ready" ]] || \
     die "Restore-Autorisierung braucht einen gueltigen Status."
-  tmp="$(mktemp "${DB_RESTORE_AUTHORIZATION}.tmp.XXXXXX")" || \
-    die "DB-Restore-Autorisierung konnte nicht angelegt werden."
-  {
+  inhalt="$(
     printf 'target_version=%s\n' "$version"
     printf 'status=%s\n' "$status"
     printf 'created_at=%s\n' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-  } > "$tmp"
-  chmod 0600 "$tmp" || { rm -f "$tmp"; die "DB-Restore-Autorisierung konnte nicht gehaertet werden."; }
-  mv -f "$tmp" "$DB_RESTORE_AUTHORIZATION"
-  chmod 0600 "$DB_RESTORE_AUTHORIZATION" || die "DB-Restore-Autorisierung konnte nicht gehaertet werden."
+  )"
+  datei_ersetzen "$DB_RESTORE_AUTHORIZATION" "$inhalt"$'\n' || \
+    die "DB-Restore-Autorisierung konnte nicht geschrieben werden; der bisherige Stand bleibt."
 }
 
 begin_database_restore_authorization() {
@@ -555,7 +549,7 @@ clear_database_restore_authorization() {
 # Deploy erreicht diese Funktion nie und kann den Last-Good-Zeiger nicht
 # ueberschreiben.
 save_state() {
-  local tmp new_version new_web new_worker new_commit new_restore_requirement
+  local inhalt new_version new_web new_worker new_commit new_restore_requirement
   local old_current old_web old_worker old_commit old_restore_requirement
   local previous previous_web previous_worker previous_commit
   new_version="$(image_tag)"
@@ -600,8 +594,7 @@ save_state() {
     new_restore_requirement="unknown"
   fi
 
-  tmp="$(mktemp "${STATE}.tmp.XXXXXX")" || die "Release-State konnte nicht angelegt werden."
-  {
+  inhalt="$(
     printf 'previous=%s\n' "$previous"
     printf 'previous_web_digest_suffix=%s\n' "$previous_web"
     printf 'previous_worker_digest_suffix=%s\n' "$previous_worker"
@@ -611,10 +604,9 @@ save_state() {
     printf 'current_worker_digest_suffix=%s\n' "$new_worker"
     printf 'current_commit=%s\n' "$new_commit"
     printf 'current_rollback_requires_db_restore=%s\n' "$new_restore_requirement"
-  } > "$tmp"
-  chmod 0600 "$tmp" || { rm -f "$tmp"; die "Release-State konnte nicht auf 0600 gehaertet werden."; }
-  mv -f "$tmp" "$STATE"
-  chmod 0600 "$STATE" || die "Release-State konnte nicht auf 0600 gehaertet werden."
+  )"
+  datei_ersetzen "$STATE" "$inhalt"$'\n' || \
+    die "Release-State konnte nicht geschrieben werden; der bisherige Stand bleibt."
 }
 
 finalize_release_contract() {

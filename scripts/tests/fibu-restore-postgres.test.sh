@@ -92,7 +92,7 @@ fi
 # gewoehnlichen Fehler); HUP und INT kommen im Aufraeumen ein zweites Mal.
 # HALT (<Muster>): wartet nach dieser Stelle, bis weiter() den Lauf freigibt.
 # VOLL=1: kein Platz fuer Dumps in Dateien. SERVER_WEG=1: ab pg_dump antwortet
-# der Server nicht mehr. VON_HAND=1: Waehrend pg_restore startet jemand
+# der Server nicht mehr. VON_HAND=<Muster>: Nach dieser Stelle startet jemand
 # fibu-api (docker start) und bucht. MIGRATION_RC: Exit-Code von fibu-migrate.
 pg_docker_stub() {
   cat <<'STUB'
@@ -171,7 +171,11 @@ docker() {
   fi
   "$@" <"$eingabe" || rc=$?
   halt "$text"
-  if [[ "${VON_HAND:-}" == 1 && "$text" == "pg_restore -U fibu"* ]]; then
+  if [[ "$text" == *RENAME* && ( -s "$FIBU_LAUFZEIT_DIR/fibu-api.db-url" || -s "$FIBU_LAUFZEIT_DIR/fibu-worker.db-url" ) ]]; then
+    printf 'VERBINDUNG BEIM TAUSCH\n' >>"$CALLS"
+  fi
+  if [[ -n "${VON_HAND:-}" && "$text" == *"$VON_HAND"* && ! -e "$CALLS.von-hand" ]]; then
+    : >"$CALLS.von-hand"
     : >"$CALLS.api-laeuft"
     psql -X -q -U fibu -d fibu -c "INSERT INTO public.fibu_journal_entry VALUES (100001, 'Musterbuchung waehrend des Restores')" </dev/null
   fi
@@ -596,35 +600,40 @@ test_pg_refused_connection_is_not_a_damaged_database() {
   pass "FP-G2-N02: a fibu database that refuses connections is never reported as damaged, and nothing suggests replacing it"
 }
 
-# FP-G2-N02: Auch ein Ende durch set -e (hier: volle Platte hinter stdout, ein
-# unerwartet scheiternder Befehl) raeumt auf und nennt den geltenden Stand. bash
-# verwirft lokale Variablen, bevor der EXIT-Trap laeuft.
+# FP-G2-N02: Auch ein Ende durch set -e (ein unerwartet scheiternder Befehl)
+# raeumt auf und nennt den geltenden Stand. bash verwirft lokale Variablen, bevor
+# der EXIT-Trap laeuft. Eine volle Platte hinter stdout beendet den Restore nicht.
 test_pg_end_by_errexit_cleans_up_and_names_the_state() {
   local fall davor rc
-  for fall in ausgabe einspielen tausch; do
+  for fall in ausgabe vorbereiten einspielen tausch; do
     testumgebung "errexit-$fall"
     bestand_anlegen fibu 6 "$AKTIV"
     davor=""
     case "$fall" in
       ausgabe) davor='fibu_restore_dienste_stoppen() { exec >/dev/full; };' ;;
+      vorbereiten) davor='fibu_restore_dienste_stoppen() { false; };' ;;
       einspielen) davor="echt() $(declare -f fibu_restore_einspielen | tail -n +2)"$'\n''fibu_restore_einspielen() { echt "$@"; false; };' ;;
-      tausch) davor="echt() $(declare -f fibu_restore_tauschen | tail -n +2)"$'\n''fibu_restore_tauschen() { echt "$@"; exec >/dev/full; };' ;;
+      tausch) davor='run_fibu_migrate() { false; };' ;;
     esac
     # Im Hintergrund: In einer Bedingung waere set -e unwirksam. Vor dem Trap
     # nimmt bash auch die Umleitung in cli zurueck, daher eine zweite nach OUT.
     rc=0
     cli "$davor cmd_fibu_restore --file '$GUT' --confirm-overwrite RESTORE_FIBU_DATABASE" 2>>"$OUT" &
     wait "$!" || rc=$?
-    [[ "$rc" != 0 ]] || { cat "$OUT" >&2; test_fail "$fall: Restore meldete Erfolg"; }
     assert_not_contains "$OUT" "unbound variable"
-    if [[ "$fall" == tausch ]]; then
-      assert_contains "$OUT" "eingesetzt, aber nicht geprueft; fibu bleibt gesperrt (Merker $RESTORE_STATE)"
-      assert_deploy_und_sicherung_gesperrt "$fall"
+    if [[ "$fall" == ausgabe ]]; then
+      [[ "$rc" == 0 ]] || { cat "$OUT" >&2; test_fail "$fall: Restore scheitert an seiner Ausgabe"; }
     else
-      assert_unversehrt "$fall" 6
+      [[ "$rc" != 0 ]] || { cat "$OUT" >&2; test_fail "$fall: Restore meldete Erfolg"; }
+      if [[ "$fall" == tausch ]]; then
+        assert_contains "$OUT" "eingesetzt, aber nicht geprueft; fibu bleibt gesperrt (Merker $RESTORE_STATE)"
+        assert_deploy_und_sicherung_gesperrt "$fall"
+      else
+        assert_unversehrt "$fall" 6
+      fi
+      restore "$GUT" || { cat "$OUT" >&2; test_fail "$fall: Wiederholung scheitert"; }
     fi
-    restore "$GUT" || { cat "$OUT" >&2; test_fail "$fall: Wiederholung scheitert"; }
-    [[ "$(buchungen)" == "2000" && "$(datenbanken)" == "fibu" && ! -e "$RESTORE_STATE" ]] || test_fail "$fall: Wiederholung unvollstaendig"
+    [[ "$(buchungen)" == "2000" && "$(datenbanken)" == "fibu" && ! -e "$RESTORE_STATE" ]] || test_fail "$fall: Restore unvollstaendig"
   done
   pass "FP-G2-N02: a restore ended by errexit cleans up and names the valid state like every other end"
 }
@@ -722,10 +731,38 @@ test_pg_only_one_operation_at_a_time() {
 test_pg_service_started_by_hand_stops_the_restore() {
   testumgebung von-hand
   bestand_anlegen fibu 6 "$AKTIV"
-  if VON_HAND=1 restore "$GUT"; then cat "$OUT" >&2; test_fail "Tausch trotz laufender fibu-api: $(buchungen) Buchungen, die neue ist verloren"; fi
+  if VON_HAND='pg_restore -U fibu' restore "$GUT"; then cat "$OUT" >&2; test_fail "Tausch trotz laufender fibu-api: $(buchungen) Buchungen, die neue ist verloren"; fi
   assert_unversehrt "fibu-api von Hand gestartet" 7
   [[ ! -e "$CALLS.api-laeuft" ]] || test_fail "fibu-api laeuft nach dem Abbruch weiter"
+  # Der bisherige Stand gilt weiter: Seine Dienste bekommen die Verbindung zurueck.
+  [[ -s "$T/geheim.betrieb/fibu-laufzeit/fibu-api.db-url" ]] || test_fail "keine Datenbankverbindung trotz unversehrtem Stand"
   pass "a service started by hand during the restore stops it before the swap, no booking is lost"
+}
+
+# FP-G2-N02 (R3): Startet jemand fibu-api erst nach der Pruefung vor dem Tausch,
+# blieb sie nach einem Abbruch hinter dem offenen Merker mit der ungeprueften
+# Datenbank verbunden; ihre Buchungen verwirft der verlangte zweite Restore.
+test_pg_service_started_by_hand_never_stays_behind_the_marker() {
+  local ausgang signal rc soll
+  for ausgang in bestand leer; do
+    for signal in "" INT TERM; do
+      rc=0; soll=1; [[ -z "$signal" ]] || soll=$((128 + $(kill -l "$signal")))
+      testumgebung "von-hand-spaeter-$ausgang-$signal"
+      if [[ "$ausgang" == bestand ]]; then bestand_anlegen fibu 6 "$AKTIV"; else leere_datenbank; fi
+      # Ohne Signal scheitert die Migration.
+      set -m
+      ( set +m; trap : INT TERM; VON_HAND=RENAME MIGRATION_RC=1 UNTERBRECHUNG="${signal:+$signal:vor:docker wait}" restore "$GUT" ) &
+      set +m
+      wait "$!" 2>/dev/null || rc=$?
+      [[ "$rc" == "$soll" && -e "$CALLS.von-hand" && -e "$RESTORE_STATE" ]] || { cat "$OUT" >&2; test_fail "Testaufbau: $ausgang/$signal, Exit $rc"; }
+      [[ ! -e "$CALLS.api-laeuft" ]] || { cat "$OUT" >&2; test_fail "$ausgang/$signal: fibu-api laeuft hinter dem offenen Merker weiter"; }
+      assert_contains "$OUT" "Von Hand gestartet: taxtronik-fibu-api"
+      assert_not_contains "$CALLS" "VERBINDUNG BEIM TAUSCH"
+      restore "$GUT" || { cat "$OUT" >&2; test_fail "$ausgang/$signal: Wiederholung scheitert"; }
+      [[ "$(buchungen)" == "2000" && ! -e "$RESTORE_STATE" ]] || test_fail "$ausgang/$signal: Wiederholung unvollstaendig"
+    done
+  done
+  pass "FP-G2-N02: a service started by hand after the swap is stopped with the abort, and at the swap no service still finds a connection"
 }
 
 # Nach dem Tausch gibt es keinen bisherigen Stand, auf dem fibu weiterliefe;
@@ -889,6 +926,7 @@ run_test test_pg_missing_database_does_not_prevent_the_restore
 run_test test_pg_open_template_session_does_not_break_the_restore
 run_test test_pg_only_one_operation_at_a_time
 run_test test_pg_service_started_by_hand_stops_the_restore
+run_test test_pg_service_started_by_hand_never_stays_behind_the_marker
 run_test test_pg_failed_migration_after_the_swap_names_the_restore
 run_test test_pg_abort_at_every_step_is_safe_or_marked
 run_test test_pg_signal_ends_the_restore_at_every_step

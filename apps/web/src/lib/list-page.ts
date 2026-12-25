@@ -27,6 +27,65 @@ export function listPageCount(totalCount: number, pageSize: number): number {
   return pageSize > 0 ? Math.max(1, Math.ceil(totalCount / pageSize)) : 1;
 }
 
+/**
+ * Eine Liste aus zwei Teilen, Offenes zuerst: `skip` und `take` je Teil für eine
+ * vorhandene Seite. `firstCount` ist die Zahl der Einträge im ersten Teil.
+ */
+export function splitListPage(page: number, pageSize: number, firstCount: number) {
+  const start = (page - 1) * pageSize;
+  const first = Math.min(Math.max(0, firstCount - start), pageSize);
+  return {
+    first: { skip: start, take: first },
+    rest: { skip: Math.max(0, start - firstCount), take: pageSize - first },
+  };
+}
+
+/** Eine geladene Seite einer Liste samt Gesamtzahl. */
+export interface ListPage<T> {
+  rows: T[];
+  page: number;
+  pageSize: number;
+  totalCount: number;
+}
+
+type ListRange = { skip: number; take: number };
+
+/** Lädt die angefragte Seite; liegt sie hinter dem Ende, die letzte vorhandene. */
+export async function loadListPage<T>(
+  requested: ListParam,
+  pageSize: number,
+  list: { count: () => Promise<number>; load: (range: ListRange) => Promise<T[]> },
+): Promise<ListPage<T>> {
+  const totalCount = await list.count();
+  const page = clampListPage(parseListPage(requested), totalCount, pageSize);
+  const rows = await list.load({ skip: (page - 1) * pageSize, take: pageSize });
+  return { rows, page, pageSize, totalCount };
+}
+
+/**
+ * Wie `loadListPage` für eine Liste, in der Offenes vor allem Übrigen steht. `load`
+ * bekommt je Teil seine eigene Bedingung.
+ */
+export async function loadOpenFirstPage<T, Where>(
+  requested: ListParam,
+  pageSize: number,
+  parts: { open: Where; rest: Where },
+  list: {
+    count: (where: Where) => Promise<number>;
+    load: (where: Where, range: ListRange) => Promise<T[]>;
+  },
+): Promise<ListPage<T> & { openCount: number }> {
+  const openCount = await list.count(parts.open);
+  const totalCount = openCount + (await list.count(parts.rest));
+  const page = clampListPage(parseListPage(requested), totalCount, pageSize);
+  const range = splitListPage(page, pageSize, openCount);
+  const rows = [
+    ...(await list.load(parts.open, range.first)),
+    ...(await list.load(parts.rest, range.rest)),
+  ];
+  return { rows, page, pageSize, totalCount, openCount };
+}
+
 /** Vorhandene Seite zur angefragten; ohne brauchbare Angabe die erste. */
 export function clampListPage(
   page: number | undefined,

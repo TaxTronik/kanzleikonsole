@@ -70,13 +70,6 @@ if ($Reset) {
 
 # -------------------------------------------------------------------- .env
 Write-Step ".env vorbereiten"
-$envCreated = $false
-if (-not (Test-Path .env)) {
-  Copy-Item .env.example .env
-  $envCreated = $true
-  Write-Done ".env aus .env.example angelegt."
-}
-
 # .env lesen/schreiben und Secrets erzeugen ueber die gemeinsame Hilfe
 # scripts/env-tool.mjs (wie setup.sh): Werte werden woertlich geschrieben (keine
 # Regex-Ersatzzeichen), nie per Kommandozeile uebergeben, UTF-8 ohne BOM.
@@ -94,6 +87,9 @@ function Invoke-EnvTool {
     exit 1
   }
   return [string]$output
+}
+if ((Invoke-EnvTool create $EnvPath (Join-Path $RepoRoot '.env.example') SECRET_BOX_KEY 32) -eq 'created') {
+  Write-Done ".env aus .env.example angelegt."
 }
 function Set-EnvVar([string]$key, [string]$value) {
   $env:ENV_TOOL_VALUE = $value
@@ -113,9 +109,7 @@ function Ensure-Secret([string]$key, [int]$bytes) {
 
 # Auth / HMAC / Verschlüsselung
 Ensure-Secret 'AUTH_SECRET'           32
-if ($envCreated) {
-  Ensure-Secret 'SECRET_BOX_KEY'      32
-} elseif (-not (Get-EnvVar 'SECRET_BOX_KEY')) {
+if (-not (Get-EnvVar 'SECRET_BOX_KEY')) {
   Write-Warn 'SECRET_BOX_KEY fehlt in bestehender .env; vor dem Setzen Bestands-Secrets migrieren (docs/operations/secret-rotation.md).'
 }
 Ensure-Secret 'N8N_HMAC_SECRET'       32

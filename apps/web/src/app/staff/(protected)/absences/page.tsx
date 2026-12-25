@@ -2,6 +2,7 @@
 import { Plane, CalendarOff, Check, X, Inbox, UserCheck } from 'lucide-react';
 import { requireStaffPage } from '@/server/auth/staff-page';
 import { hasStaffPermission } from '@/server/auth/rbac';
+import type { Prisma } from '@prisma/client';
 import { withTenantContext } from '@taxtronik/db';
 import { VacationForm } from './vacation-form';
 import { AbsenceForm } from './absence-form';
@@ -11,10 +12,12 @@ import {
   endAbsenceAction,
   deleteAbsenceAction,
 } from './actions';
-import { loadAbsenceCoverage } from '@/server/absences/coverage';
+import { loadAbsenceCoverage, type CoverageRequest } from '@/server/absences/coverage';
 import { ActionForm } from '@/components/action-form';
+import { ListPageNav } from '@/components/offset-pagination';
 import { ProvidedFieldError } from '@/components/form-errors';
 import { fmtDateShort } from '@/lib/fmt';
+import { loadOpenFirstPage, type ListParam } from '@/lib/list-page';
 import { VACATION_DECISION_NOTE_LIMIT } from '@/lib/text-limits';
 
 const statusLabels: Record<string, string> = {
@@ -29,9 +32,39 @@ const kindLabels: Record<string, string> = {
   OTHER: 'Sonstige',
 };
 
-export default async function AbsencesPage() {
+const OWN_PAGE_SIZE = 25;
+
+/** Offene Anforderungen je abwesender Person, die ohne Aufklappen stehen. */
+const COVERAGE_PREVIEW = 8;
+
+function CoverageRequestList({ requests }: { requests: CoverageRequest[] }) {
+  return (
+    <ul className="space-y-1">
+      {requests.map((r) => (
+        <li key={r.id} className="text-sm flex items-center justify-between gap-3">
+          <Link
+            href={`/staff/requests/${r.id}`}
+            className="text-secondary hover:text-primary hover:underline truncate"
+          >
+            {r.title} <span className="text-muted">· {r.clientName}</span>
+          </Link>
+          {r.dueAt && (
+            <span className="text-xs text-muted shrink-0">fällig {fmtDateShort(r.dueAt)}</span>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export default async function AbsencesPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ antraege?: ListParam; meldungen?: ListParam }>;
+}) {
   const session = await requireStaffPage();
 
+  const { antraege, meldungen } = await searchParams;
   const { tenantId, staffId } = session.user;
   // iter87: Entscheiden + Meldungen einsehen via Einzelrecht (Admin/Partner implizit).
   const canDecide = hasStaffPermission(session, 'ABSENCE_DECIDE');
@@ -40,51 +73,76 @@ export default async function AbsencesPage() {
   const recentWindow = new Date(today.getTime() - 30 * 24 * 60 * 60 * 1000);
 
   const { myVacations, allPendingVacations, myAbsences, teamAbsences, staff, coverage } =
-    await withTenantContext({ tenantId, actorId: staffId, actorType: 'STAFF' }, async (tx) => {
-      const [myVacations, allPendingVacations, myAbsences, teamAbsences, staff] = await Promise.all(
-        [
-          tx.vacationRequest.findMany({
-            where: { staffId },
-            orderBy: { startDate: 'desc' },
-            take: 30,
-          }),
-          canDecide
-            ? tx.vacationRequest.findMany({
-                where: { status: 'PENDING' },
-                orderBy: { startDate: 'asc' },
-                include: { staff: { select: { fullName: true } } },
-                take: 30,
-              })
-            : Promise.resolve([]),
-          tx.absence.findMany({
-            where: { staffId },
-            orderBy: { startDate: 'desc' },
-            take: 30,
-          }),
-          // Grund/Art sind vertraulich: Team-Meldungen sieht NUR, wer
-          // entscheiden darf — alle anderen sehen im Kalender nur „abw.".
-          canDecide
-            ? tx.absence.findMany({
-                where: {
-                  staffId: { not: staffId },
-                  // Offene Meldungen Ausgeschiedener kann niemand mehr beenden.
-                  OR: [
-                    { endDate: null, staff: { active: true } },
-                    { endDate: { gte: recentWindow } },
-                  ],
-                },
-                orderBy: { startDate: 'desc' },
-                include: { staff: { select: { fullName: true } } },
-                take: 30,
-              })
-            : Promise.resolve([]),
-          // Nur für „entschieden von“: auch deaktivierte Personen beim Namen nennen.
-          tx.staffUser.findMany({ select: { id: true, fullName: true } }),
-        ],
-      );
-      const coverage = await loadAbsenceCoverage(tx, session);
-      return { myVacations, allPendingVacations, myAbsences, teamAbsences, staff, coverage };
-    });
+    await withTenantContext(
+      { tenantId, actorId: staffId, actorType: 'STAFF' },
+      async (tx) => {
+        const [myVacations, allPendingVacations, myAbsences, teamAbsences, staff] =
+          await Promise.all([
+            loadOpenFirstPage(
+              antraege,
+              OWN_PAGE_SIZE,
+              {
+                open: { staffId, status: 'PENDING' },
+                rest: { staffId, status: { not: 'PENDING' } },
+              } satisfies Record<string, Prisma.VacationRequestWhereInput>,
+              {
+                count: (where) => tx.vacationRequest.count({ where }),
+                load: (where, range) =>
+                  tx.vacationRequest.findMany({
+                    ...range,
+                    where,
+                    orderBy: [{ startDate: 'desc' }, { id: 'asc' }],
+                  }),
+              },
+            ),
+            canDecide
+              ? tx.vacationRequest.findMany({
+                  where: { status: 'PENDING' },
+                  orderBy: { startDate: 'asc' },
+                  include: { staff: { select: { fullName: true } } },
+                })
+              : Promise.resolve([]),
+            loadOpenFirstPage(
+              meldungen,
+              OWN_PAGE_SIZE,
+              {
+                open: { staffId, endDate: null },
+                rest: { staffId, endDate: { not: null } },
+              } satisfies Record<string, Prisma.AbsenceWhereInput>,
+              {
+                count: (where) => tx.absence.count({ where }),
+                load: (where, range) =>
+                  tx.absence.findMany({
+                    ...range,
+                    where,
+                    orderBy: [{ startDate: 'desc' }, { id: 'asc' }],
+                  }),
+              },
+            ),
+            // Grund/Art sind vertraulich: Team-Meldungen sieht NUR, wer
+            // entscheiden darf — alle anderen sehen im Kalender nur „abw.".
+            canDecide
+              ? tx.absence.findMany({
+                  where: {
+                    staffId: { not: staffId },
+                    // Offene Meldungen Ausgeschiedener kann niemand mehr beenden.
+                    OR: [
+                      { endDate: null, staff: { active: true } },
+                      { endDate: { gte: recentWindow } },
+                    ],
+                  },
+                  orderBy: { startDate: 'desc' },
+                  include: { staff: { select: { fullName: true } } },
+                })
+              : Promise.resolve([]),
+            // Nur für „entschieden von“: auch deaktivierte Personen beim Namen nennen.
+            tx.staffUser.findMany({ select: { id: true, fullName: true } }),
+          ]);
+        const coverage = await loadAbsenceCoverage(tx, session);
+        return { myVacations, allPendingVacations, myAbsences, teamAbsences, staff, coverage };
+      },
+      { isolationLevel: 'RepeatableRead' },
+    );
 
   const staffById = new Map(staff.map((s) => [s.id, s.fullName]));
 
@@ -130,26 +188,17 @@ export default async function AbsencesPage() {
                     Keine offenen Anforderungen bei betreuten Mandanten.
                   </p>
                 ) : (
-                  <ul className="space-y-1">
-                    {c.requests.slice(0, 8).map((r) => (
-                      <li key={r.id} className="text-sm flex items-center justify-between gap-3">
-                        <Link
-                          href={`/staff/requests/${r.id}`}
-                          className="text-secondary hover:text-primary hover:underline truncate"
-                        >
-                          {r.title} <span className="text-muted">· {r.clientName}</span>
-                        </Link>
-                        {r.dueAt && (
-                          <span className="text-xs text-muted shrink-0">
-                            fällig {fmtDateShort(r.dueAt)}
-                          </span>
-                        )}
-                      </li>
-                    ))}
-                    {c.requests.length > 8 && (
-                      <li className="text-xs text-disabled">+ {c.requests.length - 8} weitere</li>
+                  <>
+                    <CoverageRequestList requests={c.requests.slice(0, COVERAGE_PREVIEW)} />
+                    {c.requests.length > COVERAGE_PREVIEW && (
+                      <details className="mt-1">
+                        <summary className="cursor-pointer text-xs text-muted">
+                          {c.requests.length - COVERAGE_PREVIEW} weitere
+                        </summary>
+                        <CoverageRequestList requests={c.requests.slice(COVERAGE_PREVIEW)} />
+                      </details>
                     )}
-                  </ul>
+                  </>
                 )}
               </li>
             ))}
@@ -243,11 +292,11 @@ export default async function AbsencesPage() {
         <div className="px-6 py-4 border-b border-default">
           <h2 className="text-sm font-medium text-primary">Meine Urlaubsanträge</h2>
         </div>
-        {myVacations.length === 0 ? (
+        {myVacations.rows.length === 0 ? (
           <p className="px-6 py-10 text-sm text-disabled text-center">Noch keine Anträge.</p>
         ) : (
           <ul className="divide-y divide-border-subtle">
-            {myVacations.map((v) => (
+            {myVacations.rows.map((v) => (
               <li key={v.id} className="px-6 py-3 flex items-center justify-between">
                 <div>
                   <div className="flex items-center gap-2 mb-1">
@@ -293,6 +342,13 @@ export default async function AbsencesPage() {
             ))}
           </ul>
         )}
+        <ListPageNav
+          list={myVacations}
+          basePath="/staff/absences"
+          query={{ meldungen }}
+          pageParam="antraege"
+          label="Seiten der eigenen Urlaubsanträge"
+        />
       </div>
 
       {/* Eigene Abwesenheitsmeldungen */}
@@ -300,11 +356,11 @@ export default async function AbsencesPage() {
         <div className="px-6 py-4 border-b border-default">
           <h2 className="text-sm font-medium text-primary">Meine Abwesenheitsmeldungen</h2>
         </div>
-        {myAbsences.length === 0 ? (
+        {myAbsences.rows.length === 0 ? (
           <p className="px-6 py-10 text-sm text-disabled text-center">Keine Einträge.</p>
         ) : (
           <ul className="divide-y divide-border-subtle">
-            {myAbsences.map((s) => (
+            {myAbsences.rows.map((s) => (
               <li key={s.id} className="px-6 py-3 flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <p className="text-sm text-primary">
@@ -334,6 +390,13 @@ export default async function AbsencesPage() {
             ))}
           </ul>
         )}
+        <ListPageNav
+          list={myAbsences}
+          basePath="/staff/absences"
+          query={{ antraege }}
+          pageParam="meldungen"
+          label="Seiten der eigenen Abwesenheiten"
+        />
       </div>
 
       {/* Entscheidungsträger: Meldungen des Teams (Art + Grund sichtbar) */}

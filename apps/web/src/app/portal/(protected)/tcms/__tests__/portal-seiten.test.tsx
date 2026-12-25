@@ -12,7 +12,7 @@
 import type { ReactNode } from 'react';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { render } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
   seite: vi.fn(),
@@ -86,13 +86,18 @@ vi.mock('../freigaben/actions', () => ({
 
 import { DEMO, tcmsFixtures } from '@/__tests__/tcms-fixtures';
 import { underPortalLayout } from '@/__tests__/portal-layout';
-import { renderServer as renderTree } from '@/__tests__/render-helpers';
+import { renderServer as renderTree, resolveServerTree } from '@/__tests__/render-helpers';
+import { chooseFiles, filesIn } from '@/__tests__/file-input';
 import { ENDPUNKTE } from '@taxtronik/tcms-contract';
 import { erwarteIsoliert, markiert } from '@/__tests__/tcms-isolation';
 import { FreigabeCodeFormular, CODE_FELD } from '@/components/tcms/portal/freigabe-formulare';
 import { NUR_EIGENE_MELDUNGEN } from '@/components/tcms/portal/texte';
 import { KEINE_PERSON, UNBEKANNTE_PERSON } from '@/server/tcms/namen';
 import { TCMS_KEIN_RECHT } from '@/server/tcms/zustand';
+import {
+  portalAnlagenHochladenAction,
+  portalAufgabeSpeichernAction,
+} from '../aufgaben/[id]/actions';
 import PortalKontrollaufgabePage from '../aufgaben/[id]/page';
 import PortalEreignisPage from '../ereignis/page';
 import PortalFreigabenPage from '../freigaben/page';
@@ -139,15 +144,15 @@ beforeEach(() => {
 describe('Kontrollaufgabe im Portal', () => {
   let aufgabe = tcmsFixtures.portalAufgabeK23Murat();
 
-  function seite(sp: Record<string, string> = {}, id = AUFGABE) {
+  function inhalt(sp: Record<string, string> = {}, id = AUFGABE) {
     h.lesen.mockResolvedValue({ ok: true, daten: aufgabe, requestId: 'r' });
-    return renderServer(
-      PortalKontrollaufgabePage({
-        params: Promise.resolve({ id }),
-        searchParams: Promise.resolve(sp),
-      }),
-    );
+    return PortalKontrollaufgabePage({
+      params: Promise.resolve({ id }),
+      searchParams: Promise.resolve(sp),
+    });
   }
+  const seite = (sp?: Record<string, string>, id?: string) => renderServer(inhalt(sp, id));
+  afterEach(() => vi.unstubAllGlobals());
 
   beforeEach(() => {
     aufgabe = tcmsFixtures.portalAufgabeK23Murat();
@@ -176,6 +181,36 @@ describe('Kontrollaufgabe im Portal', () => {
     }
     expect(screen.getByLabelText('Dateien auswählen')).toBeTruthy();
     expect(screen.getAllByRole('button', { name: /Entfernen/ })).toHaveLength(2);
+  });
+
+  it('Entwurf speichern lässt begonnene Anlagen samt Hinweis und den Fokus stehen', async () => {
+    vi.mocked(portalAnlagenHochladenAction).mockResolvedValue({
+      ok: true,
+      warnung: '1 von 2 Dateien hochgeladen. Noch nicht versucht: b.csv.',
+    });
+    vi.mocked(portalAufgabeSpeichernAction).mockResolvedValue({
+      ok: true,
+      meldung: 'Entwurf gespeichert.',
+    });
+    const { rerender } = await seite();
+    const dateien = screen.getByLabelText<HTMLInputElement>('Dateien auswählen');
+    chooseFiles(dateien, [new File(['a'], 'a.csv'), new File(['b'], 'b.csv')]);
+    await act(async () => void fireEvent.submit(dateien.form!));
+    const kommentar = () => screen.getByLabelText<HTMLInputElement>('Kommentar zu Schritt 1');
+    fireEvent.change(kommentar(), { target: { value: ' Stichprobe geprüft ' } });
+    const speichern = screen.getByRole('button', { name: 'Entwurf speichern' });
+    speichern.focus();
+    await act(async () => void fireEvent.click(speichern));
+
+    aufgabe.inhalt = 'nach dem Speichern';
+    aufgabe.schritte[0]!.kommentar = 'Stichprobe geprüft';
+    rerender(<>{await resolveServerTree(underPortalLayout(inhalt()))}</>);
+    expect(kommentar().value).toBe('Stichprobe geprüft');
+    expect(screen.getByText('Entwurf gespeichert.')).toBeTruthy();
+    expect(document.activeElement).toBe(speichern);
+    expect(screen.getByLabelText('Dateien auswählen')).toBe(dateien);
+    expect(filesIn(dateien)).toEqual(['a.csv', 'b.csv']);
+    expect(screen.getByText(/^1 von 2 Dateien hochgeladen/)).toBeTruthy();
   });
 
   it('RT3B-K-04: Dateinamen der Anlagen aus der eigenen Ablage, sonst bereinigt – nie der Dienstwert', async () => {
@@ -333,6 +368,26 @@ describe('Ereignis melden', () => {
     lesen(u);
     await renderServer(PortalEreignisPage({ searchParams: Promise.resolve({}) }));
     expect(screen.getByText(NUR_EIGENE_MELDUNGEN)).toBeTruthy();
+  });
+
+  it('sagt ab 20 Meldungen, dass ältere hier fehlen', async () => {
+    const m = tcmsFixtures.portalMeldungenJana();
+    const [vorlage] = m.meldungen;
+    const hinweis = async (anzahl: number) => {
+      m.meldungen = Array.from({ length: anzahl }, (_, i) => ({ ...vorlage!, id: `m-${i}` }));
+      lesen(tcmsFixtures.portalUebersichtJana(), m);
+      await renderServer(PortalEreignisPage({ searchParams: Promise.resolve({}) }));
+      const bereich = screen.getByRole('region', { name: 'Ihre bisherigen Meldungen' });
+      const ergebnis = {
+        hinweis: Boolean(within(bereich).queryByText(/höchstens die 20 neuesten Meldungen/)),
+        zahl: Boolean(within(bereich).queryByText(String(anzahl))),
+      };
+      document.body.innerHTML = '';
+      return ergebnis;
+    };
+    expect(await hinweis(19)).toEqual({ hinweis: false, zahl: true });
+    // Eine 20 neben der Überschrift läse sich als Gesamtzahl.
+    expect(await hinweis(20)).toEqual({ hinweis: true, zahl: false });
   });
 
   it('Idempotenzschlüssel je Formular als verstecktes Feld (kk-tcms-s10nach)', async () => {

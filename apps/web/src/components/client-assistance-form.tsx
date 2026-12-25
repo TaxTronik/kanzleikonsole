@@ -7,7 +7,7 @@ import {
   type CaseKind,
 } from '@/server/client-assistance/definitions';
 import { useActionForm } from '@/components/action-form';
-import { useSavedMessage, withSavedMessage } from '@/components/saved-message';
+import { SavedMessageLine, useSavedMessage, withSavedMessage } from '@/components/saved-message';
 import { Betragsfeld } from '@/components/ui/betragsfeld';
 type Result = { ok: boolean; error?: string; id?: string };
 function AssistanceSubmit({ pending }: { pending: boolean }) {
@@ -30,9 +30,9 @@ function AssistanceSubmit({ pending }: { pending: boolean }) {
 }
 function AssistanceResult({ error, saved }: { error?: string | false; saved: string | null }) {
   return error || saved ? (
-    <p role="status" className={error ? 'alert-error-sm' : 'alert-success-sm'}>
+    <SavedMessageLine shown={!error} className={error ? 'alert-error-sm' : 'alert-success-sm'}>
       {error || saved}
-    </p>
+    </SavedMessageLine>
   ) : null;
 }
 export function ClientAssistanceForm({

@@ -13,7 +13,7 @@ import { requireModulePage } from '@/server/settings/module-page';
 import { accessibleClientsWhereFor, isStaffAdmin } from '@/server/auth/rbac';
 import { withTenantContext } from '@taxtronik/db';
 
-import { fmtEURRound, fmtMinutes } from '@/lib/fmt';
+import { fmtDecimal, fmtEURRound, fmtMinutes } from '@/lib/fmt';
 import { INVOICE_STATUS_LABELS, REQUEST_STATUS_LABELS } from '@/lib/domain-labels';
 import { loadReports } from './data';
 
@@ -23,7 +23,7 @@ function ResponseRateKpi({ answered, total }: { answered: number; total: number 
     <Kpi
       icon={Inbox}
       label="Antwortrate (90 Tage)"
-      value={rate === null ? '—' : `${rate.toFixed(0)} %`}
+      value={rate === null ? '—' : `${fmtDecimal(rate, 0)} %`}
       subtitle={
         rate === null
           ? 'Keine Anforderungen im Zeitraum'
@@ -48,8 +48,9 @@ export default async function ReportsPage() {
   const fmtDuration = (sec: number | null) => {
     if (sec === null) return '—';
     const days = sec / 86400;
-    if (days < 1) return `${(sec / 3600).toFixed(1)} h`;
-    return `${days.toFixed(1)} Tage`;
+    if (days < 1) return `${fmtDecimal(sec / 3600, 1)} h`;
+    const text = fmtDecimal(days, 1);
+    return `${text} ${text === '1' ? 'Tag' : 'Tage'}`;
   };
 
   // Ableitungen

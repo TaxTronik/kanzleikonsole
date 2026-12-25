@@ -3,7 +3,7 @@
 import { useState, useTransition, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowRight, Check, Plus, Trash2, type LucideIcon } from 'lucide-react';
-import { callAction } from '@/lib/call-action';
+import { callAction, refreshAfterAnswer } from '@/lib/call-action';
 import type { ActionResult } from '@/server/actions/types';
 
 export interface ClientStatusFlowItem<Status extends string> {
@@ -78,7 +78,7 @@ export function ClientStatusFlowCard<
         setError(`„${item.label}“: ${result.error ?? 'Änderung fehlgeschlagen.'}`);
       }
       // Auch nach einer Ablehnung: Der Eintrag kann inzwischen anderswo geändert sein.
-      router.refresh();
+      refreshAfterAnswer(router, result);
     });
   }
 

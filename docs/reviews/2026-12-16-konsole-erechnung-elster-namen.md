@@ -422,3 +422,6 @@ Kopie statt als zweite Implementierung übernimmt.
       und der offene Wiederholungslauf im
       [semver- und n8n-Bericht](2026-12-16-semver-und-n8n-mongodb.md#nachtrag-ci-merge-nach-main-und-n8n-entscheidung-16-dezember-2026).
       Nachtrag 17.12.2026: erledigt, siehe [Abschluss F8](2026-12-17-fibu-abschluss.md) (K-02).
+
+**Nachtrag vom 22. Dezember 2026:** Was von den offenen Punkten dieses Berichts inzwischen erledigt
+ist, steht im [Abgleich früherer Berichte](2026-12-21-vollpruefung-nachweise/fruehere-berichte.md).

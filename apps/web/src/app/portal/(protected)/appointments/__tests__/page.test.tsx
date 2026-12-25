@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const h = vi.hoisted(() => ({
   tx: {
     appointment: { findMany: vi.fn() },
-    appointmentRequest: { findMany: vi.fn() },
+    appointmentRequest: { findMany: vi.fn(), count: vi.fn() },
     clientContact: { findUnique: vi.fn() },
   },
 }));
@@ -53,6 +53,14 @@ function request(overrides: Record<string, unknown>) {
   };
 }
 
+/** Die Seite lädt offene und entschiedene Anfragen getrennt, offene zuerst. */
+function anfragen(rows: ReturnType<typeof request>[]) {
+  const teil = ({ where }: { where: { status: unknown } }) =>
+    rows.filter((row) => (row.status === 'PENDING') === (where.status === 'PENDING'));
+  h.tx.appointmentRequest.count.mockImplementation(async (args) => teil(args).length);
+  h.tx.appointmentRequest.findMany.mockImplementation(async (args) => teil(args));
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   h.tx.appointment.findMany.mockResolvedValue([]);
@@ -63,8 +71,10 @@ describe('Portal-Termine', () => {
   it('zeigt Wunschzeiten auch bei UTC-Serverzeit nach Berliner Uhr an', async () => {
     vi.stubEnv('TZ', 'UTC');
     try {
-      h.tx.appointmentRequest.findMany.mockResolvedValue([request({ status: 'PENDING' })]);
-      const html = renderToStaticMarkup(await underPortalLayout(PortalAppointmentsPage()));
+      anfragen([request({ status: 'PENDING' })]);
+      const html = renderToStaticMarkup(
+        await underPortalLayout(PortalAppointmentsPage({ searchParams: Promise.resolve({}) })),
+      );
       expect(html).toContain('20.10.2026, 10:00 – 20.10.2026, 11:00');
     } finally {
       vi.unstubAllEnvs();
@@ -72,9 +82,9 @@ describe('Portal-Termine', () => {
   });
 
   it('lädt nur nicht abgesagte Termine und liest den Stand der angenommenen Termine', async () => {
-    h.tx.appointmentRequest.findMany.mockResolvedValue([]);
+    anfragen([]);
 
-    await PortalAppointmentsPage();
+    await PortalAppointmentsPage({ searchParams: Promise.resolve({}) });
 
     expect(h.tx.appointment.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -106,7 +116,7 @@ describe('Portal-Termine', () => {
   });
 
   it('gibt interne Notizen eines Termins nie aus', async () => {
-    h.tx.appointmentRequest.findMany.mockResolvedValue([]);
+    anfragen([]);
     h.tx.appointment.findMany.mockResolvedValue([
       {
         id: 'appointment-1',
@@ -119,7 +129,9 @@ describe('Portal-Termine', () => {
       },
     ]);
 
-    const html = renderToStaticMarkup(await underPortalLayout(PortalAppointmentsPage()));
+    const html = renderToStaticMarkup(
+      await underPortalLayout(PortalAppointmentsPage({ searchParams: Promise.resolve({}) })),
+    );
 
     expect(html).toContain('Jahresgespräch');
     expect(html).toContain('Büro');
@@ -127,24 +139,26 @@ describe('Portal-Termine', () => {
   });
 
   it('nennt für eine Anfrage, deren Termin nicht mehr sichtbar ist, keine Bestätigungszeit', async () => {
-    h.tx.appointmentRequest.findMany.mockResolvedValue([
-      request({ acceptedAppointmentId: 'appointment-1', acceptedAppointment: null }),
-    ]);
+    anfragen([request({ acceptedAppointmentId: 'appointment-1', acceptedAppointment: null })]);
 
-    const html = renderToStaticMarkup(await underPortalLayout(PortalAppointmentsPage()));
+    const html = renderToStaticMarkup(
+      await underPortalLayout(PortalAppointmentsPage({ searchParams: Promise.resolve({}) })),
+    );
 
     expect(html).not.toContain('Bestätigt für');
     expect(html).toContain('Termin nicht mehr aktuell');
   });
 
   it('zeigt die Anfrage eines abgesagten Termins als „Termin abgesagt" ohne Bestätigungszeit', async () => {
-    h.tx.appointmentRequest.findMany.mockResolvedValue([
+    anfragen([
       request({
         acceptedAppointment: { status: 'CANCELLED', startsAt: new Date('2026-10-20T08:00:00Z') },
       }),
     ]);
 
-    const html = renderToStaticMarkup(await underPortalLayout(PortalAppointmentsPage()));
+    const html = renderToStaticMarkup(
+      await underPortalLayout(PortalAppointmentsPage({ searchParams: Promise.resolve({}) })),
+    );
 
     expect(html).toContain('Termin abgesagt');
     expect(html).not.toContain('Bestätigt für');
@@ -152,14 +166,16 @@ describe('Portal-Termine', () => {
   });
 
   it('nennt nach einer Verschiebung die aktuelle Startzeit des Termins', async () => {
-    h.tx.appointmentRequest.findMany.mockResolvedValue([
+    anfragen([
       request({
         // 21.10.2026 14:30 Berlin (CEST) statt des bestätigten Wunschtermins 20.10. 10:00
         acceptedAppointment: { status: 'CONFIRMED', startsAt: new Date('2026-10-21T12:30:00Z') },
       }),
     ]);
 
-    const html = renderToStaticMarkup(await underPortalLayout(PortalAppointmentsPage()));
+    const html = renderToStaticMarkup(
+      await underPortalLayout(PortalAppointmentsPage({ searchParams: Promise.resolve({}) })),
+    );
 
     expect(html).toContain('Bestätigt für: 21.10.2026, 14:30');
     expect(html).not.toContain('Termin abgesagt');

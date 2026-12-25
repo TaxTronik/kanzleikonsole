@@ -27,45 +27,50 @@ const ERRORS: Record<string, string> = {
   rate_limited: 'Zu viele Versuche. Bitte später erneut starten.',
 };
 
+/** `null`: keine Antwort oder ein Fehler des Servers. */
+async function fetchStatus(): Promise<StatusBody | null> {
+  try {
+    const res = await fetch('/api/staff/admin/backups/run', {
+      headers: { accept: 'application/json' },
+      cache: 'no-store',
+    });
+    return res.ok ? ((await res.json()) as StatusBody) : null;
+  } catch {
+    return null;
+  }
+}
+
 export function BackupRunButton() {
   const router = useRouter();
   const [phase, setPhase] = useState<Phase>('idle');
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const shown = useRef(false);
   const hintId = useId();
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    shown.current = true;
+    return () => {
+      shown.current = false;
       if (timer.current) clearTimeout(timer.current);
-    },
-    [],
-  );
+    };
+  }, []);
 
   async function poll(startedPolling: number) {
-    let body: StatusBody;
-    try {
-      const res = await fetch('/api/staff/admin/backups/run', {
-        headers: { accept: 'application/json' },
-        cache: 'no-store',
-      });
-      body = (await res.json()) as StatusBody;
-      if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
-    } catch {
-      body = { job: 'unknown', latest: null };
-    }
-    if (body.job !== null && PENDING_JOB_STATES.has(body.job)) {
-      setPhase(body.job === 'active' ? 'running' : 'queued');
+    const body = await fetchStatus();
+    // Die Seite wurde während der Abfrage verlassen.
+    if (!shown.current) return;
+    const pending = Boolean(body?.job && PENDING_JOB_STATES.has(body.job));
+    if (pending) setPhase(body?.job === 'active' ? 'running' : 'queued');
+    // Ohne Antwort oder mit unbekanntem Auftrag steht nicht fest, ob das Backup fertig ist.
+    if (!body || body.job === 'unknown' || pending) {
       if (Date.now() - startedPolling < POLL_LIMIT_MS) {
         timer.current = setTimeout(() => void poll(startedPolling), POLL_INTERVAL_MS);
       } else {
         setPhase('idle');
         setMessage('Status unbekannt — bitte die Seite später neu laden.');
       }
-      return;
-    }
-    if (body.job === 'unknown' && Date.now() - startedPolling < POLL_LIMIT_MS) {
-      timer.current = setTimeout(() => void poll(startedPolling), POLL_INTERVAL_MS);
       return;
     }
     setPhase('idle');
@@ -91,6 +96,7 @@ export function BackupRunButton() {
         const code = body.error ?? `HTTP ${res.status}`;
         throw new Error(ERRORS[code] ?? body.message ?? code);
       }
+      if (!shown.current) return;
       setPhase('queued');
       timer.current = setTimeout(() => void poll(Date.now()), POLL_INTERVAL_MS);
     } catch (e) {

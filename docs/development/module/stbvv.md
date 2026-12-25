@@ -64,7 +64,9 @@ Die Rechenfunktion behandelt die „bis“-Grenzen einschließlich, berechnet di
 gestaffelte Mehrbetragsfortschreibung und unterscheidet Zehntel und Zwanzigstel.
 D a rechnet zusätzliche Hektar proportional, die ausdrücklich angefangenen
 Wertstufen der anderen Tabellen werden aufgerundet. Gebühren werden in Cent
-gespeichert; die USt wird einmal auf die Gesamtnettogruppe gerundet.
+gespeichert, ein halber Cent wird aufgerundet (`roundHalfUp`, ungeprüfte
+Produktannahme); die USt wird einmal auf die Gesamtnettogruppe gerundet.
+Gespeicherte Kalkulationen werden nicht neu gerechnet.
 Negative Körperschaftsteuer-Einkommen und Gewerbeerträge werden auf den jeweiligen
 Mindestgegenstandswert angehoben. Bei Mindeststeuergewinnen/-verlusten wird der
 absolute Betrag vor Anwendung des 1-%-Anteils verwendet. Die übrigen Wertgrundlagen
@@ -79,8 +81,9 @@ umgedeutet werden. Mehrere Auftraggeber erzeugen keinen automatischen RVG-Zuschl
 - `/staff/stbvv`: vollständiger Katalog mit Auswahl eines zugänglichen Mandats,
   beliebig kombinierbaren Gebührenpositionen und Auslagen, Berechnungsspur und
   JSON-Download der aktuellen Kalkulation.
-- `/staff/clients/[id]/stbvv`: neue Kalkulationen sowie letzte 50 gespeicherte
-  unveränderliche Nachweise mit Eingaben, Ergebnissen, Rechtsstand und Bearbeiter.
+- `/staff/clients/[id]/stbvv`: neue Kalkulationen sowie alle gespeicherten
+  unveränderlichen Nachweise mit Eingaben, Ergebnissen, Rechtsstand und Bearbeiter,
+  neueste zuerst und 25 je Seite.
 - `INVOICE_MANAGE` ist für Speichern und Übernahme nötig. Nur im Rechnungsmodus
   `IN_APP` entsteht ein **neuer DRAFT im Format XRECHNUNG**; keinerlei
   automatischer Versand. Das reine Format `PDF` ist für externe Uploads

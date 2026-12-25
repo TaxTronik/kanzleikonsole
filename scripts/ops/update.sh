@@ -245,7 +245,7 @@ update_handoff_has_single_key() {
 
 write_update_handoff() {
   local checkout_source_commit="$1" checkout_target_commit="$2"
-  local transition_source_commit="$3" state_fingerprint pending_fingerprint tmp
+  local transition_source_commit="$3" state_fingerprint pending_fingerprint inhalt
   [[ "$checkout_source_commit" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ && \
      "$checkout_target_commit" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ && \
      "$checkout_source_commit" != "$checkout_target_commit" ]] || \
@@ -267,9 +267,7 @@ write_update_handoff() {
       die "Update-Handoff darf einen bestehenden Migrationsvertrag nicht durch einen Checkout-Commit ersetzen."
   fi
 
-  tmp="$(mktemp "${UPDATE_HANDOFF}.tmp.XXXXXX")" || \
-    die "Update-Handoff konnte nicht angelegt werden."
-  {
+  inhalt="$(
     printf 'format=1\n'
     printf 'checkout_source_commit=%s\n' "$checkout_source_commit"
     printf 'checkout_target_commit=%s\n' "$checkout_target_commit"
@@ -278,10 +276,8 @@ write_update_handoff() {
     printf 'migration_pending_sha256=%s\n' "$pending_fingerprint"
     printf 'created_at_epoch=%s\n' "$(date -u +'%s')"
     printf 'created_at=%s\n' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-  } >"$tmp"
-  chmod 0600 "$tmp" || { rm -f -- "$tmp"; die "Update-Handoff konnte nicht gehaertet werden."; }
-  mv -f -- "$tmp" "$UPDATE_HANDOFF"
-  chmod 0600 "$UPDATE_HANDOFF" || die "Update-Handoff konnte nicht gehaertet werden."
+  )"
+  datei_ersetzen "$UPDATE_HANDOFF" "$inhalt"$'\n' || die "Update-Handoff konnte nicht geschrieben werden."
 }
 
 update_handoff_is_valid() {
@@ -399,6 +395,7 @@ cmd_update() {
   # Produktion nur ueber den Release-Kanal: vor Handoff, .env-Vorbereitung,
   # Pflichtbackup, Fetch, Build und Migration.
   refuse_source_channel_in_production Update
+  dienstlauf_sperren
 
   # Der alte Prozess hat Backup und Fast-forward bereits sicher abgeschlossen.
   # Nur ein exakt an Checkout, State und Migrationsmarker gebundener 0600-Marker
@@ -412,6 +409,7 @@ cmd_update() {
       clear_update_handoff
       info "Sicheren Update-Handoff uebernommen; neuer Operator setzt denselben Lauf fort"
       continue_update_after_checkout
+      dienstlauf_freigeben
       return 0
     fi
     warn "Veralteten oder ungueltigen Update-Handoff verworfen; Update beginnt sicher mit neuem Pflichtbackup."
@@ -460,9 +458,9 @@ cmd_update() {
     # Der globale umask 077 schuetzt Operator-Secrets, darf aber von Git neu
     # angelegte getrackte Quellen nicht auf 0600/0700 beschraenken: Docker COPY
     # wuerde diese Modi sonst in die non-root-Runtime-Images uebernehmen.
-    (umask 022; git merge --ff-only "$UPDATE_COMMIT_SHA")
+    (umask 022; git merge --ff-only "$UPDATE_COMMIT_SHA" 6>&-)
   else
-    git fetch "$remote" || die "Git-Fetch von $remote fehlgeschlagen; Arbeitsbaum bleibt unveraendert."
+    git fetch "$remote" 6>&- || die "Git-Fetch von $remote fehlgeschlagen; Arbeitsbaum bleibt unveraendert."
     target_ref="${TAXTRONIK_UPDATE_REF:-$remote/main}"
     target_commit="$(source_update_target_commit "$target_ref")" || \
       die "Update-Ziel '$target_ref' ist ungueltig oder nach dem Fetch kein eindeutiger Commit."
@@ -470,7 +468,7 @@ cmd_update() {
     # Fast-forward und damit vor jeder Ausfuehrung des neuen Operator-Codes.
     # Gemergt wird genau der gepruefte Commit, nicht erneut der bewegliche Ref.
     authorize_source_update_target "$checkout_source_commit" "$target_commit"
-    (umask 022; git merge --ff-only "$target_commit") || \
+    (umask 022; git merge --ff-only "$target_commit" 6>&-) || \
       die "Fast-forward auf ${target_commit} fehlgeschlagen (lokale Aenderungen oder kein Nachfolger); Operator bleibt unveraendert."
   fi
   checkout_target_commit="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || true)"
@@ -487,4 +485,5 @@ cmd_update() {
     return 0
   fi
   continue_update_after_checkout
+  dienstlauf_freigeben
 }

@@ -49,6 +49,11 @@ import {
   snapshotFields,
   type FieldSnapshot,
 } from '@/components/form-saved-values';
+import {
+  SavedMessageLine,
+  useSavedMessageScope,
+  withSavedMessage,
+} from '@/components/saved-message';
 import { callAction } from '@/lib/call-action';
 import type { ActionResult } from '@/server/actions/types';
 
@@ -86,6 +91,11 @@ export interface ActionFormOptions<R extends ActionResult = ActionResult> {
    * nicht als Vorbelegung zurückgibt, sähen sonst gespeichert aus.
    */
   afterSuccess?: 'reset' | 'keep';
+  /**
+   * Nur bei `keep`: `true`, wenn nach diesem Ergebnis dieselben Dateien noch einmal
+   * zu senden sind (Teilerfolg). Das Dateifeld behält dann seine Auswahl.
+   */
+  keepFiles?: (result: R) => boolean;
   /** Rückfrage oder Vorprüfung; `false` bricht ab. Gesendet wird der Stand des Klicks. */
   beforeSubmit?: (form: HTMLFormElement, submitter: Element | null) => boolean | Promise<boolean>;
   /** Unmittelbar vor dem Senden; die Felder sind schon gelesen (z. B. ein Codefeld leeren). */
@@ -122,13 +132,21 @@ const ACTION_KEY_FIELD = '__actionFormKey';
 
 export function useActionForm<R extends ActionResult = ActionResult>(
   action: FormAction<R>,
-  { actions, afterSuccess = 'reset', beforeSubmit, onSend, onSuccess }: ActionFormOptions<R> = {},
+  {
+    actions,
+    afterSuccess = 'reset',
+    keepFiles,
+    beforeSubmit,
+    onSend,
+    onSuccess,
+  }: ActionFormOptions<R> = {},
 ) {
   const inFlight = useRef(false);
   // Das zuletzt gesendete Formular; mehrere Formulare dürfen sich die Props teilen.
   const submitted = useRef<{ form: HTMLFormElement; fields: FieldSnapshot } | null>(null);
   const saved = useRef<{ form: HTMLFormElement; fields: FieldSnapshot } | null>(null);
   const succeeded = useRef(onSuccess);
+  const filesStay = useRef(keepFiles);
   const [, renderAgain] = useReducer((renders: number) => renders + 1, 0);
   const [state, dispatch, pending] = useServerActionState<R>(
     actions
@@ -147,10 +165,13 @@ export function useActionForm<R extends ActionResult = ActionResult>(
   }, [pending, state]);
 
   useLayoutEffect(() => {
+    filesStay.current = keepFiles;
+  }, [keepFiles]);
+  useLayoutEffect(() => {
     const sent = submitted.current;
     if (!state?.ok || !sent) return;
     if (afterSuccess === 'keep') {
-      clearOneTimeInputs(sent.form);
+      clearOneTimeInputs(sent.form, filesStay.current?.(state));
       saved.current = sent;
       return;
     }
@@ -237,12 +258,32 @@ export function ActionFormError({
   );
 }
 
-function RefreshOnSuccess({ state }: { state: ActionResult | null }) {
+function RefreshAfterSuccess({ state }: { state: ActionResult | null }) {
   const router = useRouter();
   useEffect(() => {
     if (state?.ok) router.refresh();
   }, [state, router]);
   return null;
+}
+
+function SuccessLine({
+  saved,
+  message,
+  pendingText,
+}: {
+  saved: ReturnType<typeof useSavedMessageScope>;
+  message: string | null;
+  pendingText: string | null;
+}) {
+  const shown = saved?.[0] ?? message;
+  return (
+    <SavedMessageLine
+      shown={saved !== null && shown !== null && pendingText === null}
+      className="text-sm text-green-700 dark:text-green-400"
+    >
+      {pendingText ?? shown}
+    </SavedMessageLine>
+  );
 }
 
 type ActionFormProps<R extends ActionResult> = Omit<
@@ -260,7 +301,10 @@ type ActionFormProps<R extends ActionResult> = Omit<
     fieldIds?: Record<string, string>;
     /** Absendeknopf mit Wartezustand unter den Feldern; ohne Angabe liefern ihn die children. */
     submitLabel?: ReactNode;
-    /** Statuszeile nach Erfolg (role="status"). */
+    /**
+     * Statuszeile nach Erfolg (role="status"). Baut die Seite das Formular mit dem
+     * gespeicherten Stand neu auf (Stand im `key`), gehört es in `SavedMessageScope`.
+     */
     successMessage?: string;
     /** Serverdaten der Seite nach Erfolg neu laden, wenn die Action nicht revalidiert. */
     refreshOnSuccess?: boolean;
@@ -275,6 +319,7 @@ export function ActionForm<R extends ActionResult = ActionResult>({
   dataAction,
   actions,
   afterSuccess,
+  keepFiles,
   beforeSubmit,
   onSend,
   onSuccess,
@@ -283,18 +328,34 @@ export function ActionForm<R extends ActionResult = ActionResult>({
   fieldIds,
   submitLabel,
   successMessage,
-  refreshOnSuccess = false,
+  refreshOnSuccess,
   ...formAttributes
 }: ActionFormProps<R>) {
+  const scope = useSavedMessageScope();
+  const saved = successMessage === undefined ? null : scope;
+  const withMessage = (next: FormAction<R>) =>
+    saved ? withSavedMessage(next, saved[1], () => successMessage ?? '') : next;
   const { state, pending, formProps } = useActionForm<R>(
-    action ?? ((_previous, formData) => dataAction(formData)),
-    { actions, afterSuccess, beforeSubmit, onSend, onSuccess },
+    withMessage(action ?? ((_previous, formData) => dataAction(formData))),
+    {
+      actions:
+        actions &&
+        Object.fromEntries(Object.entries(actions).map(([key, next]) => [key, withMessage(next)])),
+      afterSuccess,
+      keepFiles,
+      beforeSubmit,
+      onSend: (form) => {
+        saved?.[1](null);
+        onSend?.(form);
+      },
+      onSuccess,
+    },
   );
   const hasSubmit = submitLabel !== undefined;
 
   return (
     <form {...formAttributes} {...formProps}>
-      {refreshOnSuccess ? <RefreshOnSuccess state={state} /> : null}
+      {refreshOnSuccess ? <RefreshAfterSuccess state={state} /> : null}
       {errorDisplay === 'summary' ? (
         <ActionFormError state={state} errorDisplay="summary" fieldIds={fieldIds} />
       ) : null}
@@ -305,9 +366,11 @@ export function ActionForm<R extends ActionResult = ActionResult>({
         </button>
       ) : null}
       {successMessage !== undefined ? (
-        <p role="status" className="text-sm text-green-700 dark:text-green-400">
-          {pending ? (hasSubmit ? '' : 'Wird gespeichert…') : state?.ok ? successMessage : ''}
-        </p>
+        <SuccessLine
+          saved={saved}
+          message={state?.ok ? successMessage : null}
+          pendingText={pending ? (hasSubmit ? '' : 'Wird gespeichert…') : null}
+        />
       ) : null}
       {errorDisplay === 'inline' ? <ActionFormError state={state} errorDisplay="inline" /> : null}
     </form>

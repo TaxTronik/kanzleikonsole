@@ -5,7 +5,7 @@
 // und gwg-completion.test.ts.
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { renderServer } from '@/__tests__/render-helpers';
+import { renderServer, resolveServerTree } from '@/__tests__/render-helpers';
 import { formRevision } from '@/server/actions/form-revision';
 
 const CLIENT_ID = '22222222-2222-4222-8222-222222222222';
@@ -24,6 +24,7 @@ const h = vi.hoisted(() => ({
   poaCount: 0,
   createQuick: vi.fn(),
   quickDialogs: [] as Array<Record<string, unknown>>,
+  router: { refresh: vi.fn(), push: vi.fn() },
 }));
 
 vi.mock('next/navigation', () => ({
@@ -33,7 +34,7 @@ vi.mock('next/navigation', () => ({
   notFound: () => {
     throw new Error('notFound');
   },
-  useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }),
+  useRouter: () => h.router,
 }));
 vi.mock('@/server/auth/staff-page', () => ({
   requireStaffPage: vi.fn(async () => ({
@@ -109,13 +110,15 @@ function verifiedCheck(overrides: Record<string, unknown> = {}) {
   };
 }
 
+function stepPage(step: string, search: { loginLink?: string } = {}) {
+  return OnboardingStepPage({
+    params: Promise.resolve({ id: CLIENT_ID }),
+    searchParams: Promise.resolve({ step, ...search }),
+  });
+}
+
 async function renderStep(step: string, search: { loginLink?: string } = {}) {
-  return renderServer(
-    OnboardingStepPage({
-      params: Promise.resolve({ id: CLIENT_ID }),
-      searchParams: Promise.resolve({ step, ...search }),
-    }),
-  );
+  return renderServer(stepPage(step, search));
 }
 
 function stepper(): HTMLElement {
@@ -217,6 +220,113 @@ describe('Ansprechpartner-Schritt erneut geöffnet', () => {
       role: contact.role,
     });
   });
+
+  it('hebt den Stand der Vorbelegung bei offenen Eingaben nicht an', async () => {
+    h.contactCount = 1;
+    h.firstContact = contact;
+    const page = await renderStep('contact');
+    const { id, ...geladen } = contact;
+    fireEvent.change(screen.getByLabelText(/^Telefon/), { target: { value: '06631 9999' } });
+    // Inzwischen hat jemand anderes die Rolle geändert.
+    h.firstContact = { ...contact, role: 'Prokuristin' };
+    page.rerender(
+      await resolveServerTree(
+        OnboardingStepPage({
+          params: Promise.resolve({ id: CLIENT_ID }),
+          searchParams: Promise.resolve({ step: 'contact' }),
+        }),
+      ),
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Anlegen & weiter' }));
+    });
+    expect(formData(h.addContact)).toMatchObject({
+      prefilledContactId: id,
+      prefilledRevision: formRevision(geladen),
+      phone: '06631 9999',
+    });
+  });
+});
+
+// Fachkatalog: GWG-SELF-ONBOARDING-001
+describe('Hinweis auf eine vorhandene GwG-Einladung', () => {
+  it.each([
+    ['STARTED', '2100-01-01T00:00:00Z', 'In Bearbeitung'],
+    ['PENDING', '2026-01-01T00:00:00Z', 'Abgelaufen'],
+  ])('nennt den Status %s (gültig bis %s) als „%s“', async (status, expiresAt, text) => {
+    h.contactCount = 1;
+    h.invite = {
+      id: '55555555-5555-4555-8555-555555555555',
+      inviteEmail: 'anna@example.test',
+      inviteName: 'Anna Muster',
+      status,
+      expiresAt: new Date(expiresAt),
+      createdAt: new Date('2025-12-01T00:00:00Z'),
+    };
+    await renderStep('gwg');
+    const hinweis = screen.getByText(/^GwG-Einladung bereits an/).textContent;
+    expect(hinweis).toBe(
+      `GwG-Einladung bereits an anna@example.test verschickt (Status: ${text}).`,
+    );
+  });
+});
+
+// Fachkatalog: GWG-SELF-ONBOARDING-001.
+describe('GwG-Einladung aus einem überholten Schritt', () => {
+  it('lädt nach der Abweisung den aktuellen Stand nach und behält Meldung und Eingaben', async () => {
+    const grund = 'Die Einladung wurde inzwischen geändert oder versendet.';
+    h.sendGwg.mockResolvedValue({ ok: false, errorCode: 'CONFLICT', error: grund });
+    await renderStep('gwg');
+    const mail = screen.getByLabelText(/^E-Mail/) as HTMLInputElement;
+    fireEvent.change(screen.getByLabelText(/^Name des Mandanten/), {
+      target: { value: 'Muster GmbH' },
+    });
+    fireEvent.change(mail, { target: { value: 'neu@mandant.example' } });
+    await act(async () => {
+      fireEvent.click(document.querySelector(`button[form="${mail.form!.id}"]`)!);
+    });
+    expect(h.router.refresh).toHaveBeenCalledOnce();
+    expect(screen.getByText(grund)).toBeTruthy();
+    expect(mail.value).toBe('neu@mandant.example');
+  });
+
+  // Beide Formulare verschwinden mit der Freigabe, und mit ihnen stünde die Meldung nirgends.
+  it.each([
+    ['Einladung senden', () => h.sendGwg],
+    ['Selbst erfassen', () => h.captureInOffice],
+  ])('nennt nach „%s“ den Grund auch, wenn die Prüfung freigegeben ist', async (name, action) => {
+    const grund = 'Die GwG-Prüfung wurde inzwischen freigegeben.';
+    action().mockResolvedValue({ ok: false, errorCode: 'CONFLICT', error: grund });
+    const { rerender } = await renderStep('gwg');
+    fireEvent.change(screen.getByLabelText(/^E-Mail/), { target: { value: 'a@example.test' } });
+    fireEvent.change(screen.getByLabelText(/^Name des Mandanten/), {
+      target: { value: 'Muster GmbH' },
+    });
+    await act(async () => void fireEvent.click(screen.getByRole('button', { name })));
+    expect(h.router.refresh).toHaveBeenCalledOnce();
+    expect(screen.getAllByText(grund)).toHaveLength(1);
+
+    h.gwgCheck = verifiedCheck();
+    const freigegeben = await resolveServerTree(stepPage('gwg'));
+    await act(async () => rerender(<>{freigegeben}</>));
+    expect(screen.queryByRole('button', { name })).toBeNull();
+    expect(screen.getByRole('alert').textContent).toBe(grund);
+  });
+
+  it('lädt nach einem Eingabefehler nicht nach', async () => {
+    h.sendGwg.mockResolvedValue({ ok: false, errorCode: 'VALIDATION_ERROR', error: 'Ungültig.' });
+    await renderStep('gwg');
+    const mail = screen.getByLabelText(/^E-Mail/) as HTMLInputElement;
+    fireEvent.change(screen.getByLabelText(/^Name des Mandanten/), {
+      target: { value: 'Muster GmbH' },
+    });
+    fireEvent.change(mail, { target: { value: 'neu@mandant.example' } });
+    await act(async () => {
+      fireEvent.click(document.querySelector(`button[form="${mail.form!.id}"]`)!);
+    });
+    expect(screen.getByText('Ungültig.')).toBeTruthy();
+    expect(h.router.refresh).not.toHaveBeenCalled();
+  });
 });
 
 // Vollprüfung 2026-12-21 (N79, M92). Fachkatalog: ACCESS-TENANT-RLS-001.
@@ -287,6 +397,15 @@ describe('abgeschlossene GwG im Onboarding', () => {
     expect(screen.queryByRole('button', { name: 'Einladung senden' })).toBeNull();
     expect(screen.queryByLabelText(/^Name des Mandanten/)).toBeNull();
     expect(stepItem('GwG-Onboarding').querySelector('svg.lucide-check')).toBeNull();
+  });
+
+  it('nennt eine freigegebene, aber abgelaufene Prüfung abgelaufen und nicht ungeprüft', async () => {
+    h.gwgCheck = verifiedCheck({ validUntil: new Date('2026-10-02T00:00:00.000Z') });
+    await renderStep('gwg');
+    expect(screen.getByText(/^Die letzte GwG-Prüfung ist abgelaufen\./)).toBeTruthy();
+    expect(screen.queryByText(/keinen vollständigen, dokumentierten/)).toBeNull();
+    expect(screen.getByRole('link', { name: 'Neuen Prüfzyklus starten' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Einladung senden' })).toBeNull();
   });
 
   it('bietet ohne Prüfung Einladung und Kanzleierfassung an', async () => {

@@ -183,6 +183,16 @@ describe('Workflow-Hook', () => {
     ]);
   });
 
+  it('aktualisiert die Seite nicht, wenn die Verbindung beim Import abreißt', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    actions.importWorkflowsAction.mockRejectedValue(new TypeError('Failed to fetch'));
+    actions.listWorkflowsAction.mockRejectedValue(new TypeError('Failed to fetch'));
+    probe(() => useN8nWorkflowSetup(BUNDLED, runtime(), vi.fn())).importWorkflows();
+    await settle();
+    expect(actions.listWorkflowsAction).toHaveBeenCalledOnce();
+    expect(log).toEqual(['transition']);
+  });
+
   it('lädt Workflow-Status und Webhooks ohne Router-Refresh', async () => {
     respond('listWorkflowsAction', { ok: true, workflows: [] });
     respond('discoverN8nWebhooksAction', { ok: true, webhooks: [] });

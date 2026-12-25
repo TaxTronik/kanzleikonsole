@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => {
   const tx = {
-    workflowInstance: { findMany: vi.fn() },
+    workflowInstance: { findMany: vi.fn(), count: vi.fn() },
     workflowTemplate: { findMany: vi.fn() },
     workflowStep: { groupBy: vi.fn() },
     staffUser: { findMany: vi.fn() },
@@ -27,6 +27,7 @@ describe('loadClientWorkflows query bounds', () => {
     h.tx.workflowInstance.findMany
       .mockResolvedValueOnce([{ id: 'active-1' }])
       .mockResolvedValueOnce([{ id: 'completed-1' }]);
+    h.tx.workflowInstance.count.mockResolvedValue(41);
     h.tx.workflowTemplate.findMany.mockResolvedValue([]);
     h.tx.workflowStep.groupBy.mockResolvedValue([]);
     h.tx.staffUser.findMany.mockResolvedValue([]);
@@ -35,11 +36,12 @@ describe('loadClientWorkflows query bounds', () => {
     h.tx.emailTemplate.findMany.mockResolvedValue([]);
   });
 
-  it('lädt laufende Instanzen vollständig und begrenzt das gemeinsame Archiv auf 20', async () => {
+  it('lädt laufende Instanzen vollständig und das gemeinsame Archiv seitenweise', async () => {
     const result = await loadClientWorkflows({} as never, {
       clientId: 'client-1',
       analysisId: 'analysis-1',
       mineStaffId: 'staff-1',
+      archivePage: '2',
     });
 
     expect(h.tx.workflowInstance.findMany).toHaveBeenCalledTimes(2);
@@ -60,10 +62,21 @@ describe('loadClientWorkflows query bounds', () => {
 
     expect(archived).toMatchObject({
       where: expect.objectContaining({ status: { in: ['COMPLETED', 'CANCELLED'] } }),
-      orderBy: [{ completedAt: { sort: 'desc', nulls: 'last' } }, { startedAt: 'desc' }],
+      orderBy: [
+        { completedAt: { sort: 'desc', nulls: 'last' } },
+        { startedAt: 'desc' },
+        { id: 'asc' },
+      ],
+      skip: 20,
       take: 20,
     });
-    expect(ongoing.include).toBe(archived.include);
-    expect(result.instances).toEqual([{ id: 'active-1' }, { id: 'completed-1' }]);
+    expect(h.tx.workflowInstance.count).toHaveBeenCalledWith({ where: archived.where });
+    expect(result.instances).toEqual([{ id: 'active-1' }]);
+    expect(result.archive).toEqual({
+      rows: [{ id: 'completed-1' }],
+      page: 2,
+      pageSize: 20,
+      totalCount: 41,
+    });
   });
 });

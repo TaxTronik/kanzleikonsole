@@ -76,6 +76,25 @@ const db = new PrismaClient({
       (await db.gwgBeneficialOwner.findFirstOrThrow({ where: { gwgCheckId: checkB } })).fullName,
     ).toBe('Same Name');
   });
+  // Der Anker entstand nur mit einer neuen Prüfung; wer während eines offenen Entwurfs zur
+  // natürlichen Person wurde, stand nicht zur Verknüpfung bereit.
+  it('gives a client that becomes a natural person its own anchor, but only with a check', async () => {
+    const anchors = (clientId: string) =>
+      db.gwgPersonAnchor.count({ where: { naturalClientId: clientId } });
+    const [withCheck, withoutCheck] = await Promise.all(
+      ['C', 'D'].map((name) => db.client.create({ data: { tenantId, kind: 'JURPERS', name } })),
+    );
+    await db.gwgCheck.create({ data: { tenantId, clientId: withCheck!.id } });
+    expect(await anchors(withCheck!.id)).toBe(0);
+    for (const kind of ['NATPERS', 'PERSGES', 'NATPERS'] as const) {
+      await db.client.update({ where: { id: withCheck!.id }, data: { kind } });
+      expect(await anchors(withCheck!.id)).toBe(1);
+    }
+    await db.client.update({ where: { id: withoutCheck!.id }, data: { kind: 'NATPERS' } });
+    expect(await anchors(withoutCheck!.id)).toBe(0);
+    await db.gwgCheck.create({ data: { tenantId, clientId: withoutCheck!.id } });
+    expect(await anchors(withoutCheck!.id)).toBe(1);
+  });
   it('removes cross-mandate links on anonymization without editing retained professional snapshots', async () => {
     const [fromAnchorId, toAnchorId] = [anchorA, anchorB].sort();
     await db.gwgPersonLink.create({

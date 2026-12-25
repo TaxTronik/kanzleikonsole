@@ -23,6 +23,7 @@ vi.mock('@/server/auth/staff', () => ({
 vi.mock('@/server/n8n/emit', () => ({ emitN8nEvent: m.emit }));
 
 import { withTenantContext } from '@taxtronik/db';
+import { fmtIsoDate } from '@/lib/fmt';
 import { loadAbsenceCoverage } from '@/server/absences/coverage';
 import {
   createVacationRequestAction,
@@ -70,7 +71,9 @@ type Person = 'antrag' | 'leitung' | 'ausgeschieden';
     return run();
   };
   const seite = (person: Person) =>
-    as(person, async () => renderToStaticMarkup(await AbsencesPage()));
+    as(person, async () =>
+      renderToStaticMarkup(await AbsencesPage({ searchParams: Promise.resolve({}) })),
+    );
   const uhr = (at: string) => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date(at));
@@ -151,7 +154,9 @@ type Person = 'antrag' | 'leitung' | 'ausgeschieden';
       expect(antrag.workdays).toBe(erwartet);
       // Derselbe Wert in Hinweis, Audit und n8n-Ereignis.
       const [hinweis] = await hinweise(staff.leitung);
-      expect(hinweis!.body).toBe(`${start} – ${ende} (${erwartet} Werktage)`);
+      expect(hinweis!.body).toBe(
+        `${fmtIsoDate(start)} – ${fmtIsoDate(ende)} (${erwartet} Werktag${erwartet === 1 ? '' : 'e'})`,
+      );
       const audit = await owner.auditLog.findFirstOrThrow({
         where: { tenantId, action: 'vacation.request', resourceId: antrag.id },
       });
@@ -162,6 +167,16 @@ type Person = 'antrag' | 'leitung' | 'ausgeschieden';
         { tenantId },
       );
     });
+  });
+
+  it.each([
+    ['', '21.12.2026 – offen'],
+    ['2027-01-04', '21.12.2026 – 04.01.2027'],
+  ])('nennt im Hinweis zur Meldung den Zeitraum (Ende „%s“)', async (endDate, erwartet) => {
+    await as('antrag', () =>
+      reportAbsenceAction(null, form({ kind: 'OTHER', startDate: '2026-12-21', endDate })),
+    );
+    expect((await hinweise(staff.leitung)).map((h) => h.body)).toEqual([erwartet]);
   });
 
   describe('Beenden einer offenen Abwesenheit', () => {

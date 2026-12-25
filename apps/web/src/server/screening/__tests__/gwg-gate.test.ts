@@ -104,6 +104,18 @@ describe('GWG-SCREENING-001 / GWG-RISK-REVIEW-001: current-person decision gate'
       ),
     ).toHaveLength(1);
   });
+  // Gegenprüfung 2026-12-23: Nach dem Wechsel zur natürlichen Person stehen im offenen Entwurf
+  // noch die Vertretungen des früheren Rechtsträgers.
+  it('GWG-REPRESENTATIVE-AUTHORITY-001: does not count leftover representatives of a natural person', () => {
+    const check = source();
+    check.client = { ...check.client, kind: 'NATPERS', name: 'Example Person' };
+    const context = gwgScreeningContext(check);
+    expect(context.targets.map((t) => [t.key, t.needsPep])).toEqual([
+      ['client:client', true],
+      ['owner:owner', true],
+    ]);
+    expect(screeningCoverageErrors(check, context, 'snapshot', complete(check))).toEqual([]);
+  });
   it('refuses a renamed person, edited GwG facts, another source and an ad-hoc unbound match', () => {
     const check = source(),
       runs = complete(check);

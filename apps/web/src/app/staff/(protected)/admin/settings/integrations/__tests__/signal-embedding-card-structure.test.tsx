@@ -87,6 +87,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 describe('Signal-Embedding-Card', () => {
@@ -108,6 +109,33 @@ describe('Signal-Embedding-Card', () => {
     );
     expect(await screen.findByText('Plan gespeichert.')).toBeTruthy();
     expect(h.refresh).toHaveBeenCalledOnce();
+  });
+
+  // Schlussprüfung 2026-12-22: Mit dem neuen Plan baut sich das Formular neu auf.
+  it('zeigt die Bestätigung des Plans auch nach dem Neuladen des Status', async () => {
+    const { rerender } = renderCard();
+    const submit = () => screen.getByRole('button', { name: 'Plan übernehmen' });
+    const choose = (value: string) =>
+      fireEvent.change(screen.getByLabelText('Automatische Aktualisierung'), { target: { value } });
+    choose('weekly');
+    submit().focus();
+    await act(async () => void fireEvent.click(submit()));
+    const refreshed = (schedule: Partial<EmbeddingStatusResponse['schedule']>) =>
+      rerender(
+        <SignalEmbeddingCard
+          status={status({ schedule })}
+          statusUnavailable={false}
+          operatorConfigured
+        />,
+      );
+    refreshed({ enabled: true });
+    expect(document.activeElement).toBe(screen.getByText('Plan gespeichert.'));
+
+    h.schedule.mockResolvedValue({ ok: false, error: 'Signal ist nicht erreichbar.' });
+    choose('off');
+    await act(async () => void fireEvent.click(submit()));
+    expect(screen.queryByText('Plan gespeichert.')).toBeNull();
+    expect(screen.getByText('Signal ist nicht erreichbar.')).toBeTruthy();
   });
 
   it('schaltet einen abweichenden Signal-Plan nur aus, ohne ein freies Intervall anzubieten', async () => {
@@ -142,6 +170,8 @@ describe('Signal-Embedding-Card', () => {
 
   it('pollt nur einen laut Signal aktiven Job und nicht nach eigener Annahme', async () => {
     vi.useFakeTimers();
+    const reachable = vi.fn(async () => Response.json({}));
+    vi.stubGlobal('fetch', reachable);
     const { unmount } = renderCard();
     fireEvent.click(screen.getByRole('button', { name: 'Embedding jetzt aktualisieren' }));
     await act(async () => {
@@ -162,6 +192,13 @@ describe('Signal-Embedding-Card', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(7_500);
     });
+    expect(h.refresh).toHaveBeenCalledTimes(3);
+    // Startet die App neu, bleibt die Seite stehen, bis sie wieder antwortet.
+    reachable.mockResolvedValueOnce(new Response('Bad Gateway', { status: 502 }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_500);
+    });
+    expect(reachable).toHaveBeenCalledTimes(4);
     expect(h.refresh).toHaveBeenCalledTimes(3);
   });
 

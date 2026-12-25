@@ -2,10 +2,11 @@
 
 import { z } from 'zod';
 import { slugify as slugifyLib } from '@/lib/slugify';
-import { searchTerm } from '@/lib/list-page';
+import { loadListPage, searchTerm, type ListPage, type ListParam } from '@/lib/list-page';
 import { randomBytes } from 'node:crypto';
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
+import { Prisma } from '@prisma/client';
 import { withTenantContext, type TxClient } from '@taxtronik/db';
 import { isUniqueViolation } from '@taxtronik/db/database-error';
 import {
@@ -348,31 +349,58 @@ export interface SearchHit {
   published: boolean;
 }
 
+const SEARCH_PAGE_SIZE = 30;
+
 /**
- * Volltextsuche mit ts_rank + ts_headline für Snippet.
+ * Volltextsuche mit ts_rank + ts_headline für Snippet, seitenweise mit Trefferzahl.
  * Query wird per `plainto_tsquery` aus User-Input erzeugt (sicher gegen TS-Syntax-Injection).
  * StartSel/StopSel entsprechen SNIPPET_START_SEL/SNIPPET_STOP_SEL (search-snippet.ts).
  */
-export async function searchArticles(query: string): Promise<SearchHit[]> {
+export async function searchArticles(
+  query: string,
+  page?: ListParam,
+): Promise<ListPage<SearchHit>> {
   const g = await staffActionGuard({ module: 'knowledge' });
-  if (!g.ok) return [];
   const q = searchTerm(query);
-  if (!q) return [];
+  if (!g.ok || !q) return { rows: [], page: 1, pageSize: SEARCH_PAGE_SIZE, totalCount: 0 };
 
-  return withTenantContext(g.ctx, async (tx) => {
-    const rows = await tx.$queryRaw<
-      Array<{
-        id: string;
-        title: string;
-        slug: string;
-        snippet: string;
-        rank: number;
-        category_name: string | null;
-        author_name: string;
-        created_at: Date;
-        published: boolean;
-      }>
-    >`
+  return withTenantContext(
+    g.ctx,
+    (tx) =>
+      loadListPage(page, SEARCH_PAGE_SIZE, {
+        count: () => countArticleHitsTx(tx, q),
+        load: (range) => loadArticleHitsTx(tx, q, range),
+      }),
+    { isolationLevel: 'RepeatableRead' },
+  );
+}
+
+const matches = (q: string) => Prisma.sql`a.search_vec @@ plainto_tsquery('german', ${q})`;
+
+async function countArticleHitsTx(tx: TxClient, q: string): Promise<number> {
+  const [row] = await tx.$queryRaw<Array<{ count: number }>>`
+    SELECT count(*)::int AS count FROM kb_article a WHERE ${matches(q)}`;
+  return row?.count ?? 0;
+}
+
+async function loadArticleHitsTx(
+  tx: TxClient,
+  q: string,
+  { skip, take }: { skip: number; take: number },
+): Promise<SearchHit[]> {
+  const rows = await tx.$queryRaw<
+    Array<{
+      id: string;
+      title: string;
+      slug: string;
+      snippet: string;
+      rank: number;
+      category_name: string | null;
+      author_name: string;
+      created_at: Date;
+      published: boolean;
+    }>
+  >`
       SELECT
         a.id,
         a.title,
@@ -391,20 +419,19 @@ export async function searchArticles(query: string): Promise<SearchHit[]> {
       FROM kb_article a
       LEFT JOIN kb_category c ON c.id = a.category_id
       LEFT JOIN staff_user s ON s.id = a.author_id AND s.tenant_id = a.tenant_id
-      WHERE a.search_vec @@ plainto_tsquery('german', ${q})
-      ORDER BY rank DESC
-      LIMIT 30
+      WHERE ${matches(q)}
+      ORDER BY rank DESC, a.id
+      LIMIT ${take} OFFSET ${skip}
     `;
-    return rows.map((r) => ({
-      id: r.id,
-      title: r.title,
-      slug: r.slug,
-      snippet: parseSearchSnippet(r.snippet),
-      rank: r.rank,
-      categoryName: r.category_name,
-      authorName: r.author_name,
-      createdAt: r.created_at,
-      published: r.published,
-    }));
-  });
+  return rows.map((r) => ({
+    id: r.id,
+    title: r.title,
+    slug: r.slug,
+    snippet: parseSearchSnippet(r.snippet),
+    rank: r.rank,
+    categoryName: r.category_name,
+    authorName: r.author_name,
+    createdAt: r.created_at,
+    published: r.published,
+  }));
 }

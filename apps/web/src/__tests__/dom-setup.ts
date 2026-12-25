@@ -5,7 +5,10 @@
 import { afterEach } from 'vitest';
 
 if (typeof document !== 'undefined') {
-  const { cleanup } = await import('@testing-library/react');
+  const { cleanup, configure } = await import('@testing-library/react');
+  // `waitFor` und `findBy…` warten sonst nur 1 s. Seitentests mit Datenbank und
+  // PDF brauchen unter Last länger; testTimeout begrenzt einen hängenden Test.
+  configure({ asyncUtilTimeout: 10_000 });
   afterEach(() => {
     cleanup();
   });

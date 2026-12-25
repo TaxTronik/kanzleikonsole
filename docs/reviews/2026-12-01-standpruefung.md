@@ -185,3 +185,6 @@ Diff-Gate bestand auf dem Runner mit Git-Historie.
       Bestätigung im Forgejo-Image-Job steht aus. [Bericht zu n8n 3.4.5](2026-12-07-n8n-3-4-5.md)
 - [ ] **Forgejo-Lauf für die Dialogkorrektur.** Die Korrektur ist lokal geprüft und noch nicht
       gepusht. Ausstehend sind Unit-Tests, E2E Paranoid und UI-Job auf dem Runner.
+
+**Nachtrag vom 22. Dezember 2026:** Was von den offenen Punkten dieses Berichts inzwischen erledigt
+ist, steht im [Abgleich früherer Berichte](2026-12-21-vollpruefung-nachweise/fruehere-berichte.md).

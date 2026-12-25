@@ -6,10 +6,10 @@
 // UploadFormular). Vorprüfung im Browser nur zur Bedienung (Anzahl, Größe);
 // verbindlich prüfen die Aktion, die Dokumentenpipeline der kanzleikonsole
 // (Virenscan, Dateityp nach Inhalt) und das Tax-CMS. Nach Erfolg wird die
-// Auswahl geleert.
+// Auswahl geleert, nach einem Teilerfolg bleibt sie für das zweite Absenden.
 // =============================================================================
 
-import { useId, useRef, useState } from 'react';
+import { useId, useState } from 'react';
 import { Upload } from 'lucide-react';
 import { TcmsErgebnisMeldung } from '../ereignisse/aktionen';
 import { useTcmsFormular, type TcmsFormAktion } from '../formular';
@@ -51,17 +51,14 @@ export function AnlagenUpload({
   hinweis: string;
 }) {
   const id = useId();
-  const eingabe = useRef<HTMLInputElement>(null);
   const [auswahl, setAuswahl] = useState<Array<{ name: string; size: number }>>([]);
   const { ergebnis, laeuft, onSubmit } = useTcmsFormular(
     async (vorher, formData) => {
       const r = await aktion(vorher, formData);
-      // Teilerfolg (`warnung`): Auswahl behalten, ein zweites Absenden sendet
-      // die übrigen Dateien; bereits Angehängtes überspringt die Aktion.
-      if (r.ok && !r.warnung) {
-        if (eingabe.current) eingabe.current.value = '';
-        setAuswahl([]);
-      }
+      // Die Anzeige folgt dem Dateifeld: `useTcmsFormular` leert es nach Erfolg
+      // und behält es bei einem Teilerfolg (`warnung`). Ein zweites Absenden sendet
+      // dann die übrigen Dateien; bereits Angehängtes überspringt die Aktion.
+      if (r.ok && !r.warnung) setAuswahl([]);
       return r;
     },
     { zuruecksetzen: false },
@@ -75,7 +72,6 @@ export function AnlagenUpload({
           Dateien auswählen
         </label>
         <input
-          ref={eingabe}
           id={`${id}-dateien`}
           type="file"
           name="dateien"

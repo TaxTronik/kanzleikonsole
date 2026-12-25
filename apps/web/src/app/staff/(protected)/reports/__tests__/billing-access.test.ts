@@ -86,4 +86,19 @@ describe('reports billing access', () => {
       expect(vi.mocked(tx.invoice.groupBy).mock.calls.length > 0).toBe(admin);
     },
   );
+
+  it.each([
+    [5_400, '1,5 h'],
+    [86_400, '1 Tag'],
+    [129_600, '1,5 Tage'],
+    [172_800, '2 Tage'],
+    [null, '—'],
+  ])('zeigt eine Antwortzeit von %s Sekunden als „%s“', async (avgSeconds, text) => {
+    h.admin = false;
+    h.tx = tx;
+    vi.mocked(tx.$queryRaw).mockResolvedValueOnce([{ avg_seconds: avgSeconds }]);
+    await renderServer(ReportsPage());
+    const kopf = screen.getByText('Avg. Antwortzeit').parentElement!;
+    expect(kopf.nextElementSibling!.textContent).toBe(text);
+  });
 });

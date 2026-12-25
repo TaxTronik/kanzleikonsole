@@ -30,15 +30,15 @@ import { toggleItemDoneAction } from '../../clients/[id]/workflows/actions';
 import { NotesEditor } from '../notes-editor';
 import { countsBy, idsOf } from '@/server/db/counts-by';
 import { clientAccessFilter, optionalClientAccessFilter } from '@/server/auth/client-access-filter';
-import { ListShell, type RenderCtx } from './_shared';
+import { ListShell, MoreLink, WIDGET_ROWS, widgetRows, type RenderCtx } from './_shared';
 
 // --- Bookmarks ---------------------------------------------------------------
 
+/** Alle Lesezeichen: Nur hier lassen sie sich öffnen und entfernen. */
 export async function Bookmarks({ tx, staffId }: RenderCtx): Promise<ReactNode> {
   const items = await tx.staffBookmark.findMany({
     where: { staffId },
     orderBy: { createdAt: 'desc' },
-    take: 30,
   });
   return (
     <ListShell
@@ -157,11 +157,11 @@ export async function LatestNotifications({ tx, staffId }: RenderCtx): Promise<R
 
 // --- PersonalNotes -----------------------------------------------------------
 
+/** Alle Notizen: Nur hier lassen sie sich lesen und ändern. */
 export async function PersonalNotes({ tx, staffId }: RenderCtx): Promise<ReactNode> {
   const notes = await tx.staffNote.findMany({
     where: { staffId },
     orderBy: { createdAt: 'desc' },
-    take: 50,
   });
   return (
     <div className="card h-full flex flex-col">
@@ -376,7 +376,7 @@ export async function MyWorkflows({ tx, staffId, clientAccess }: RenderCtx): Pro
 // --- MyReminders (Wiedervorlagen) --------------------------------------------
 
 export async function MyReminders({ tx, staffId, clientAccess }: RenderCtx): Promise<ReactNode> {
-  const reminders = await tx.clientReminder.findMany({
+  const rows = await tx.clientReminder.findMany({
     where: {
       doneAt: null,
       // clientId nullable: interne Aufgaben ohne Mandant bleiben für Beteiligte
@@ -388,9 +388,10 @@ export async function MyReminders({ tx, staffId, clientAccess }: RenderCtx): Pro
       ],
     },
     orderBy: { dueDate: 'asc' },
-    take: 20,
+    take: WIDGET_ROWS + 1,
     include: { client: { select: { id: true, name: true } } },
   });
+  const { items: reminders, more } = widgetRows(rows);
   const today = berlinTodayUtcMidnight();
 
   return (
@@ -399,6 +400,7 @@ export async function MyReminders({ tx, staffId, clientAccess }: RenderCtx): Pro
       title="Wiedervorlagen"
       isEmpty={reminders.length === 0}
       emptyText="Keine offenen Wiedervorlagen."
+      footer={more && <MoreLink href="/staff/reminders">Weitere Wiedervorlagen</MoreLink>}
     >
       {reminders.map(
         (r: {

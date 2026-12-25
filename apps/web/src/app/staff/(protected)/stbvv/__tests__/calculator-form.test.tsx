@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Fachkatalog: STBVV-CALCULATION-001
 // Vollprüfung 2026-12-21 (H10): Zahlen des Gebührenrechners in deutscher Schreibweise.
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { tippe } from '@/components/ui/__tests__/tippen';
 
@@ -87,5 +87,90 @@ describe('Gebührenrechner: Zahleneingabe', () => {
     tippe(feld(/^Gewählter Zähler/), '4');
     fireEvent.change(feld(/^Gebührentatbestand/), { target: { value: '24-1-2' } });
     expect(feld(/^Gewählter (Zähler|Betrag)/).value).not.toBe('4');
+  });
+});
+
+// Schlussprüfung 2026-12-22: Was das Formular nicht mehr zeigt, rechnet auch nicht mit.
+describe('Gebührenrechner: Angaben eines früheren Tatbestands', () => {
+  const tatbestand = (id: string) =>
+    fireEvent.change(feld(/^Gebührentatbestand/), { target: { value: id } });
+  const gespeichert = async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Im Mandat speichern' }));
+    await waitFor(() => expect(m.speichern).toHaveBeenCalledTimes(1));
+    return m.speichern.mock.calls[0]![2];
+  };
+
+  it.each([
+    ['13', /^Zusammengefasste Minuten/, '30', { minutes: 30 }],
+    ['4', /^Manuell ermittelter Nettobetrag/, '250,00', { manualAmount: 250 }],
+  ])(
+    'rechnet nach dem Wechsel auf § %s ohne die frühere Anzahl',
+    async (ziel, name, text, wert) => {
+      tatbestand('34-2');
+      tippe(feld(/^Anzahl/), '12');
+      tatbestand(ziel);
+      expect(screen.queryByLabelText(/^Anzahl/)).toBeNull();
+      tippe(feld(name), text);
+      const [position] = (await gespeichert()).lines;
+      expect(screen.getByRole('status').textContent).toMatch(/^Kalkulation unveränderlich/);
+      expect(position).toMatchObject({ feeId: ziel, ...wert });
+      expect(position.quantity ?? 1).toBe(1);
+    },
+  );
+
+  it('sendet einen geleerten Ausgangswert nach dem Wechsel nicht mit', async () => {
+    tippe(feld(/^Ausgangswert/), '');
+    tatbestand('13');
+    tippe(feld(/^Zusammengefasste Minuten/), '15');
+    const [position] = (await gespeichert()).lines;
+    expect(position.rawValue).toBeUndefined();
+  });
+
+  it('sendet den Betrag einer früheren Auslagenart nicht mit', async () => {
+    tippe(feld(/^Ausgangswert/), '10.000');
+    fireEvent.click(screen.getByRole('button', { name: 'Auslage hinzufügen' }));
+    const auslage = within(screen.getByRole('group', { name: 'Auslage 1' }));
+    const art = auslage.getByLabelText('Art');
+    fireEvent.change(art, { target: { value: 'ACTUAL' } });
+    tippe(auslage.getByLabelText('Tatsächlicher Betrag (€)'), 'viel');
+    fireEvent.change(art, { target: { value: 'POST_PERCENT' } });
+    fireEvent.change(auslage.getByLabelText('Angelegenheit'), {
+      target: { value: 'Einkommensteuer 2025' },
+    });
+    fireEvent.change(auslage.getByLabelText(/^Anspruchsvoraussetzung/), {
+      target: { value: 'Pauschale nach Aktenlage' },
+    });
+    const [auslageDaten] = (await gespeichert()).expenses;
+    expect(auslageDaten).toMatchObject({ kind: 'POST_PERCENT' });
+    expect(auslageDaten.amount).toBeUndefined();
+  });
+
+  it('rechnet eine Beratung nicht an, die keine Position mehr ist', async () => {
+    tatbestand('21-1');
+    tippe(feld(/^Ausgangswert/), '10.000');
+    fireEvent.click(screen.getByRole('button', { name: /^Gebührenposition hinzufügen/ }));
+    const zweite = within(screen.getByRole('group', { name: 'Position 2' }));
+    fireEvent.change(zweite.getByLabelText(/^Angelegenheit/), { target: { value: 'ESt 2025' } });
+    tippe(zweite.getByLabelText(/^Ausgangswert/), '10.000');
+    fireEvent.change(zweite.getByLabelText(/^Wertberechnung/), {
+      target: { value: 'Summe der Einkünfte geprüft' },
+    });
+    const anrechnung = zweite.getByLabelText<HTMLSelectElement>(/^Beratung aus dieser/);
+    fireEvent.change(anrechnung, { target: { value: anrechnung.options[1]!.value } });
+    const erste = within(screen.getByRole('group', { name: 'Position 1' }));
+    fireEvent.change(erste.getByLabelText(/^Gebührentatbestand/), { target: { value: '22-1' } });
+    expect(anrechnung.selectedOptions[0]!.textContent).toBe('Keine Anrechnung ausgewählt');
+    expect((await gespeichert()).lines[1].creditFromLineId).toBeUndefined();
+  });
+
+  it('zeigt den Rechenweg mit Dezimalkomma', () => {
+    tippe(feld(/^Ausgangswert/), '10.000,50');
+    tippe(feld(/^Gewählter Zähler/), '4,5');
+    fireEvent.click(screen.getByRole('button', { name: 'Berechnen' }));
+    const absaetze = screen.getByText('Berechnung').closest('details')!.querySelectorAll('p');
+    const rechenweg = [...absaetze].map((p) => p.textContent).join('\n');
+    expect(rechenweg).toContain('Gegenstandswert 10000,5.');
+    expect(rechenweg).toContain('× 4,5/10');
+    expect(rechenweg).not.toMatch(/\d\.\d/);
   });
 });

@@ -303,6 +303,8 @@ describe('Review-Befund F-01: Wizard-Schritte melden Fehler im Formular', () => 
 
     expect(result).toMatchObject({
       ok: false,
+      error:
+        'Bitte einen Namen mit mindestens 2 Zeichen angeben. Es wurde keine Einladung versendet.',
       errorCode: 'VALIDATION_ERROR',
       fieldErrors: { inviteName: [expect.any(String)] },
     });
@@ -327,10 +329,35 @@ describe('Review-Befund F-01: Wizard-Schritte melden Fehler im Formular', () => 
     await expect(onboardingSendGwgAction(null, data)).resolves.toEqual({
       ok: false,
       error:
-        'Die Einladung wurde bereits geändert oder versendet. Bitte laden Sie den Schritt neu.',
+        'Die Einladung wurde inzwischen geändert oder versendet. Es wurde keine weitere Einladung versendet; der aktuelle Stand wird nachgeladen.',
+      errorCode: 'CONFLICT',
     });
     expect(mocks.emitN8nEvent).not.toHaveBeenCalled();
     expect(mocks.redirect).not.toHaveBeenCalled();
+  });
+
+  // Ohne CONFLICT lädt der Schritt nicht nach und bietet dieselbe Einladung wieder an.
+  it('lädt nach, wenn die Einladung zum aktuellen Stand nicht mehr passt', async () => {
+    const tx = {
+      $executeRaw: vi.fn(),
+      $queryRaw: vi.fn().mockResolvedValue([]),
+      gwgOnboardingInvite: { findFirst: vi.fn().mockResolvedValue(null), create: vi.fn() },
+      client: { findFirst: vi.fn().mockResolvedValue(null) },
+    };
+    mocks.withTenantContext.mockImplementation(
+      async (_ctx: unknown, fn: (value: typeof tx) => unknown) => fn(tx),
+    );
+    const data = formData();
+    data.set('inviteName', 'Erika Musterfrau');
+    data.set('inviteEmail', 'erika@example.test');
+    data.set('expectedLatestInviteId', '');
+
+    expect(await onboardingSendGwgAction(null, data)).toEqual({
+      ok: false,
+      error: expect.stringMatching(/^Das Mandat ist beendet\..*keine Einladung/),
+      errorCode: 'CONFLICT',
+    });
+    expect(tx.gwgOnboardingInvite.create).not.toHaveBeenCalled();
   });
 
   it('meldet manipulierte Sprungziele statt zu werfen', async () => {

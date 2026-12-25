@@ -13,6 +13,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '@taxtronik/db/prisma-adapter';
 import type { TxClient } from '@taxtronik/db';
+import { analysiere } from '@taxtronik/db/testing/admin-verbindung';
 import type { StaffSession } from '@/server/auth/staff';
 import { createVerifiedLegalEntityGwgFixture } from '../../../../../../packages/db/src/__tests__/gwg-test-fixture';
 
@@ -141,7 +142,7 @@ const MAX_MS = 3_000;
         },
       })
     ).id;
-    await owner.$executeRawUnsafe('ANALYZE public.portal_inbox_thread');
+    await analysiere('public.portal_inbox_thread');
   }, 600_000);
 
   afterAll(async () => {

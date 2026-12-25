@@ -111,7 +111,10 @@ describe('Typprüfung im next build', () => {
     const scripts = (
       JSON.parse(read('apps/web/package.json')) as { scripts: Record<string, string> }
     ).scripts;
-    expect(scripts['typecheck']).toBe('next typegen && tsc --noEmit');
+    // Das Web-Programm samt Tests braucht über 4 GiB Heap, die Vorgabe von Node.
+    expect(scripts['typecheck']).toBe(
+      'next typegen && node --max-old-space-size=6144 ../../node_modules/typescript/bin/tsc --noEmit',
+    );
     expect(read('apps/web/next-env.d.ts')).toContain('import "./.next/types/routes.d.ts";');
     const rootScripts = (JSON.parse(read('package.json')) as { scripts: Record<string, string> })
       .scripts;

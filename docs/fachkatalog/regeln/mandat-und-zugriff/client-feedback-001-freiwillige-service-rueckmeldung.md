@@ -46,7 +46,10 @@ test_refs:
   - apps/web/src/server/workflows/__tests__/dashboard-policy.test.ts
   - packages/db/src/__tests__/workflow-expansion.test.ts
   - apps/web/src/server/n8n/__tests__/inbound-mail-db.test.ts
+  - apps/web/src/server/requests/__tests__/close-db.test.ts
   - apps/web/src/app/staff/(protected)/interactions/__tests__/kontaktauswahl-db.test.tsx
+  - apps/web/src/app/staff/(protected)/interactions/__tests__/umfang-db.test.tsx
+  - apps/web/src/app/portal/(protected)/__tests__/listen-umfang-db.test.tsx
   - apps/web/src/app/staff/(protected)/interactions/__tests__/source-contact-fields.test.tsx
 feature_refs:
   - docs/development/module/workflow-expansion.md
@@ -85,6 +88,11 @@ Nur der festgelegte Kontakt sieht und beantwortet die freiwillige Einladung einm
 
 Eine Antwort per E-Mail (n8n) lehnt TaxTronik ab, auch von der angeschriebenen Person: Der Absender einer E-Mail belegt sie nicht. Es entsteht kein Eintrag in der Anforderung.
 
+Die Kanzlei sichtet eine Antwort einmal; Person und Zeitpunkt bleiben danach
+unverändert. Zurückziehen lässt sich nur eine offene Einladung. Geht zeitgleich
+eine Antwort ein, bleibt sie erhalten und das Zurückziehen wird abgelehnt.
+(Nachtrag 22. Dezember 2026, ungeprüfter Entwurf.)
+
 Die Anforderung besitzt keinen Reminder-Zieltermin. Es gibt keine automatischen Mahnungen, keinen E-Mail-Versand und keine Veröffentlichung. Die Auswertung zählt nur aktuell zugängliche Einladungen und ist kein repräsentativer Zufriedenheitsnachweis. Ein Monatsverlauf zeigt die letzten zwölf Berliner Kalendermonate bis zum angegebenen Auswertungszeitpunkt: Durchschnitt gültiger Bewertungen und Rücklauf als Antworten geteilt durch Einladungen desselben Einladungsmonats. Spätere Antworten zählen zu ihrem Einladungsmonat. Der Nenner umfasst auch später zurückgezogene Einladungen. Ohne Einladungen beziehungsweise Bewertungen wird kein Durchschnitt oder Prozentsatz erfunden. Junge Monate sind wegen des noch laufenden Antwortfensters nicht mit ausgereiften Zeiträumen gleichzusetzen. Bei mehr als 5.000 zugänglichen Einladungen wird nur der ausdrücklich ausgewiesene jüngste Ausschnitt ausgewertet; alle Nenner beziehen sich dann auf diesen Ausschnitt. Die technische Antwortfrist und der 90-Tage-Abstand sind Produktregeln, keine gesetzlichen Aufbewahrungsfristen.
 
 ## Ausnahmen und Grenzfälle
@@ -103,9 +111,11 @@ Navigationsicons ändern ausschließlich die Darstellung. Die Hinweise zur
 Trennung von Antwort, Kanzleiprüfung und fachlicher Fristerledigung sowie
 Einladungs-, Zugriffs- und Auswertungslogik bleiben unverändert.
 
-Die Kontaktauswahl lädt erst nach Wahl des Workflows und nennt nur aktive Kontakte
-dieses Mandanten. Der Server prüft dabei Mandantenzugriff und Modul und beim
-Absenden den Kontakt erneut.
+Die Auswahl beginnt mit dem Mandanten; vorgeschlagen werden nur Mandanten mit
+einem Workflow, für den eine Einladung möglich ist. Danach stehen alle diese Workflows
+und die aktiven Kontakte des Mandanten zur Wahl. Der Server prüft dabei
+Mandantenzugriff und Modul und beim Absenden den Kontakt erneut. Die Liste der
+Rückmeldungen ist vollständig und wird geblättert, unbearbeitete zuerst.
 
 Die horizontal scrollbar dargestellte Monatstabelle ist als benannte Region
 mit sichtbarem Tastaturfokus erreichbar. Das ermöglicht das Lesen aller Spalten

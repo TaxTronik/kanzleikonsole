@@ -22,6 +22,7 @@ import { cancelOpenGwgInvitesTx } from '@/server/gwg-onboarding/invite-lifecycle
 import { enqueueClientContactsMailTx } from '@/server/mail/outbox';
 import { notifyMany } from '@/server/notifications/service';
 import { assertGwgScreeningReadyTx } from '@/server/screening/gwg-gate';
+import { assertGwgCheckNotDestroyed } from './check-mutation';
 import type { GwgStaffActor } from './editable-check';
 import { lockStaffGwgReviewerTx } from './professional-review';
 import { gwgRepresentativeNames } from './representatives';
@@ -32,8 +33,9 @@ import {
 } from './review-snapshot';
 import { DEFAULT_FACTORS, riskValidForDays } from './risk-score';
 import { gwgDecisionGateErrors, type GwgDecisionGateSnapshot } from './verification';
+import { assertShownClientKind, type ShownClientKind } from './shown-client-kind';
 
-export interface GwgCheckDecisionInput {
+export interface GwgCheckDecisionInput extends ShownClientKind {
   checkId: string;
   clientId: string;
 }
@@ -45,18 +47,21 @@ export interface GwgCheckDecisionInput {
  */
 async function assertLatestCheckForDecision(
   tx: TxClient,
-  input: { clientId: string; checkId: string },
+  input: GwgCheckDecisionInput,
 ): Promise<void> {
   const latest = await tx.gwgCheck.findFirst({
     where: { clientId: input.clientId },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-    select: { id: true },
+    select: { id: true, destroyedAt: true, client: { select: { kind: true } } },
   });
   if (!latest || latest.id !== input.checkId) {
     throw new ActionError(
       'Für diesen Mandanten existiert bereits eine neuere GwG-Prüfung. Die ältere Prüfung darf nicht mehr entschieden werden; bitte Seite neu laden.',
+      'CONFLICT',
     );
   }
+  assertGwgCheckNotDestroyed(latest);
+  assertShownClientKind(input.shownClientKind, latest.client.kind);
 }
 
 /** Schließt die Freigabeanforderung des Checks und offene Einladungshinweise. */
@@ -115,7 +120,7 @@ function assertDecisionGate(check: DecisionGateCheck, input: GwgCheckDecisionInp
     },
     DEFAULT_FACTORS.map((factor) => factor.key),
   );
-  if (decisionErrors.length > 0) throw new ActionError(decisionErrors.join(' '));
+  if (decisionErrors.length > 0) throw new ActionError(decisionErrors.join(' '), 'INCOMPLETE');
 }
 
 /**
@@ -142,10 +147,10 @@ export async function submitCheckForReviewTx(
     },
   });
   if (!check) throw new ActionError('GwG-Check nicht gefunden.');
-  await assertLatestCheckForDecision(tx, { clientId, checkId });
+  await assertLatestCheckForDecision(tx, input);
   if (check.status === 'IN_REVIEW') return;
   if (check.status !== 'DRAFT') {
-    throw new ActionError('Nur ein Entwurf kann zur Freigabe eingereicht werden.');
+    throw new ActionError('Nur ein Entwurf kann zur Freigabe eingereicht werden.', 'CONFLICT');
   }
   assertDecisionGate(check, input);
 
@@ -161,6 +166,7 @@ export async function submitCheckForReviewTx(
   if (reviewerIds.length === 0) {
     throw new ActionError(
       'Bitte zuerst einen verantwortlichen Berufsträger in den Stammdaten zuordnen.',
+      'INCOMPLETE',
     );
   }
 
@@ -176,7 +182,7 @@ export async function submitCheckForReviewTx(
     },
   });
   if (claim.count === 0) {
-    throw new ActionError('Der Prüfstatus hat sich geändert — bitte Seite neu laden.');
+    throw new ActionError('Der Prüfstatus hat sich geändert — bitte Seite neu laden.', 'CONFLICT');
   }
   await resolveGwgCheckNotificationsTx(tx, {
     tenantId,
@@ -232,6 +238,7 @@ function assertVerifiableSnapshot(
   if (check.status !== 'IN_REVIEW') {
     throw new ActionError(
       'GwG-Check ist nicht mehr im Prüfstatus. Bitte den aktuellen Snapshot neu öffnen.',
+      'CONFLICT',
     );
   }
   if (!check.reviewSubmittedAt || !check.reviewSubmittedBy) {
@@ -243,6 +250,7 @@ function assertVerifiableSnapshot(
   if (currentReviewSnapshotHash !== input.reviewSnapshotHash) {
     throw new ActionError(
       'Der angezeigte GwG-Snapshot ist nicht mehr aktuell. Bitte Seite neu laden und alle Angaben erneut prüfen.',
+      'CONFLICT',
     );
   }
   assertDecisionGate(check, input);
@@ -347,7 +355,7 @@ export async function verifyCheckTx(
     },
   });
   if (!check) throw new ActionError('GwG-Check nicht gefunden.');
-  await assertLatestCheckForDecision(tx, { clientId, checkId });
+  await assertLatestCheckForDecision(tx, input);
   const currentReviewSnapshotHash = assertVerifiableSnapshot(check, input);
   if (check.riskLevel === null) throw new ActionError('Risikobewertung fehlt.');
   // GWG-SCREENING-001: only the current, fully bound source/person evidence
@@ -396,7 +404,10 @@ export async function verifyCheckTx(
     },
   });
   if (claim.count === 0) {
-    throw new ActionError('GwG-Check ist nicht mehr im Prüfstatus — bitte Seite neu laden.');
+    throw new ActionError(
+      'GwG-Check ist nicht mehr im Prüfstatus — bitte Seite neu laden.',
+      'CONFLICT',
+    );
   }
   // Die Freigabeanforderung ist mit der Entscheidung für alle zuständigen
   // Berufsträger erledigt. Im selben Commit schließen, damit Badge und
@@ -469,7 +480,7 @@ export async function rejectCheckTx(
       'Nur der für diesen Mandanten zugeordnete Berufsträger darf die GwG-Prüfung ablehnen.',
     );
   }
-  await assertLatestCheckForDecision(tx, { clientId, checkId });
+  await assertLatestCheckForDecision(tx, input);
   const contactIds = (
     await tx.clientContact.findMany({
       where: { clientId, active: true },
@@ -486,7 +497,7 @@ export async function rejectCheckTx(
     data: { status: 'REJECTED', rejectedReason: reason },
   });
   if (claim.count === 0) {
-    throw new ActionError('GwG-Check ist nicht mehr zur Entscheidung eingereicht.');
+    throw new ActionError('GwG-Check ist nicht mehr zur Entscheidung eingereicht.', 'CONFLICT');
   }
   await resolveGwgCheckNotificationsTx(tx, {
     tenantId,

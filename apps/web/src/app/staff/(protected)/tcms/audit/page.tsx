@@ -44,11 +44,13 @@ import { tcmsAdminSeite, tcmsLesen, tcmsTenantLesen } from '@/server/tcms/seite'
 import { auditPruefenAction } from './actions';
 import { TCMS_TEXT_ISOLIERT, TcmsText } from '@/components/tcms/text';
 import { FilterForm } from '@/components/filter-form';
+import { ClientCombobox } from '@/components/ui/client-combobox';
+import { isUuid } from '@/lib/uuid';
+import { personIdsAus } from '@/server/tcms/namen';
 
 export const metadata = { title: 'Tax-CMS – Audit-Protokoll' };
 
 const PRO_SEITE = 50;
-const MAX_MANDANTEN_AUSWAHL = 2000;
 type SP = Record<string, string | string[] | undefined>;
 const eins = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? '';
 
@@ -144,6 +146,10 @@ function AuditZeile({ e, mandant }: { e: AuditListenEintrag; mandant: string | n
   );
 }
 
+function gewaehlterMandant(id: string, namen: ReadonlyMap<string, string>) {
+  return id ? { id, name: namen.get(id) ?? 'Unbekannter Mandant' } : null;
+}
+
 export default async function TcmsAuditPage({ searchParams }: { searchParams: Promise<SP> }) {
   const seite = await tcmsAdminSeite();
   if (!seite.ok) return <TcmsZustand zustand={seite.zustand} />;
@@ -159,15 +165,19 @@ export default async function TcmsAuditPage({ searchParams }: { searchParams: Pr
   });
   if (!liste.ok) return <TcmsZustand zustand={liste.zustand} />;
   const { eintraege, weiter, kopf } = liste.daten;
+  // Nur die Namen des Filters und der gezeigten Einträge; die Auswahl sucht selbst.
+  const mandantIds = personIdsAus(
+    f.mandantId,
+    eintraege.map((e) => e.mandantId),
+  );
   const mandanten = await tcmsTenantLesen(seite, (tx) =>
     tx.client.findMany({
-      where: { tenantId: seite.session.user.tenantId },
+      where: { tenantId: seite.session.user.tenantId, id: { in: mandantIds.filter(isUuid) } },
       select: { id: true, name: true },
-      orderBy: { name: 'asc' },
-      take: MAX_MANDANTEN_AUSWAHL,
     }),
   );
   const mandantName = new Map(mandanten.map((m) => [m.id.toLowerCase(), m.name]));
+  const filterMandant = gewaehlterMandant(f.mandantId, mandantName);
   const praefixe = [
     ...new Set(eintraege.flatMap((e) => [e.aktion.split('.').slice(0, 2).join('.'), e.aktion])),
   ].sort();
@@ -187,27 +197,20 @@ export default async function TcmsAuditPage({ searchParams }: { searchParams: Pr
             Filter
           </h2>
           <FilterForm
-            werte={{ mandantId: f.mandantId, aktion: f.aktion }}
+            werte={{ mandantId: filterMandant?.id, aktion: f.aktion }}
             action="/staff/tcms/audit"
             className="flex flex-wrap items-end gap-4"
           >
-            <div>
+            <div className="w-full max-w-xs">
               <label htmlFor="audit-mandant" className="label-sm">
                 Mandant
               </label>
-              <select
+              <ClientCombobox
                 id="audit-mandant"
                 name="mandant"
-                className="input max-w-xs"
-                defaultValue={f.mandantId}
-              >
-                <option value="">Alle</option>
-                {mandanten.map((m) => (
-                  <option {...TCMS_TEXT_ISOLIERT} key={m.id} value={m.id.toLowerCase()}>
-                    {m.name}
-                  </option>
-                ))}
-              </select>
+                placeholder="Alle"
+                defaultValue={filterMandant}
+              />
             </div>
             <div>
               <label htmlFor="audit-aktion" className="label-sm">

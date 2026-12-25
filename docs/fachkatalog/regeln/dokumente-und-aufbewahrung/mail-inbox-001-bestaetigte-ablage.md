@@ -51,6 +51,7 @@ test_refs:
   - packages/mail/src/__tests__/imap-abruf-db.test.ts
   - apps/worker/src/jobs/__tests__/mailbox-poll.test.ts
   - apps/web/src/app/staff/(protected)/mailbox/__tests__/page.test.tsx
+  - apps/web/src/app/staff/(protected)/mailbox/__tests__/page-db.test.tsx
   - apps/web/src/app/staff/(protected)/mailbox/__tests__/zugangsdaten-db.test.ts
   - apps/web/src/app/staff/(protected)/mailbox/__tests__/import-db.test.ts
   - packages/mail/src/__tests__/microsoft-cache.test.ts
@@ -96,6 +97,8 @@ Ohne Modulfreigabe oder bei pausiertem Postfach findet kein weiterer Abruf statt
 Verschlüsselte, infizierte oder nicht prüfbare Dateien bleiben gesperrt. Scannerfehler erlauben keine Freigabe. Größe und Typ werden anhand der Bytes geprüft; automatische Archiventpackung findet nicht statt. Vor Ablage bestätigt ein Mitarbeiter mit INBOUND_MAIL_MANAGE einen zugänglichen aktiven Mandanten und einen zulässigen Dokumenttyp. Die Ablage erhält die Originalbytes, deren Prüfsumme und eine wiederaufnehmbare Dokumentversion; Portalsichtbarkeit bleibt aus.
 
 Eine einzelne Nachricht hält den Abruf nicht auf. Ist ihr Inhalt dauerhaft nicht verarbeitbar oder liefert der Server sie einen Tag lang nicht aus, wird sie als gesperrter Eingang festgehalten, und der Abruf läuft mit der nächsten Nachricht weiter. Angezeigt wird nur Text: Liegt eine Nachricht nur als HTML vor, zeigt TaxTronik den daraus gewonnenen Klartext; ein gekürzter oder nicht darstellbarer Inhalt ist an der Nachricht gekennzeichnet. Maßgeblich bleibt die Nachricht im Postfach.
+
+Jeder Eingang bleibt im Eingangskorb erreichbar, unabhängig von Alter und Menge. Wie viele Nachrichten einen geprüften, noch nicht zugeordneten Anhang haben, steht über der Liste.
 
 ## Ausnahmen und Grenzfälle
 
@@ -184,6 +187,12 @@ Versuch. Danach sperrt der Abruf nur diese Nachricht und läuft weiter. Eine
 abreißende Verbindung bleibt unbegrenzt wiederholbar; sie beendet den Lauf mit
 einem Hinweis am Postfach. Eine abgelehnte Anmeldung pausiert das Postfach nur,
 wenn die dabei verwendeten Zugangsdaten noch hinterlegt sind.
+
+Ungeprüfter Entwurf (22. Dezember 2026): Der Eingangskorb zeigt 50 Nachrichten je
+Seite, neueste zuerst. Der Filter „Anhang noch nicht zugeordnet“ zeigt nur
+Nachrichten mit einem Anhang in CLEAN oder IMPORTING und nennt ihre Zahl. Vorher
+endete die Liste nach 100 Nachrichten; ältere Anhänge waren nicht mehr abrufbar.
+`page-db.test.tsx` belegt beides gegen PostgreSQL.
 
 Ein zusätzlicher Entzug der aus Bootstrap-Standardrechten geerbten DELETE-Rechte
 schützt Postfachprofile und Empfangs-/Anhangsnachweise vor Entfernung durch die

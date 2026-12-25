@@ -106,6 +106,7 @@ code_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/notices/notice-transition.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/notices/transitions.ts
   - apps/worker/src/jobs/reminders-daily.ts
+  - packages/tax/src/notice-labels.ts
   - packages/db/prisma/migrations/20260823200000_tax_notice_status_terms/migration.sql
   - packages/db/prisma/migrations/20260823201000_tax_professional_control_model/migration.sql
   - apps/web/src/app/staff/(protected)/clients/[id]/notices/notice-row-vm.ts
@@ -400,7 +401,8 @@ Worker revalidiert Frist, Quellstatus und Empfänger im selben
 Tenant-Transaktionskontext wie den Notification-Insert. Fällt der Lauf an einem
 dieser Tage aus oder ist die Frist erst später berechnet, holt der nächste Lauf
 die jüngste erreichte Stufe nach und nennt die tatsächlich verbleibenden Tage.
-Je Frist und Stufe entsteht höchstens eine Erinnerung; maßgeblich ist der
+Die Erinnerung nennt die Bescheidart mit derselben Bezeichnung wie die
+Oberfläche. Je Frist und Stufe entsteht höchstens eine Erinnerung; maßgeblich ist der
 Berliner Kalendertag, an dem sie entstand. Die letzte Stufe gilt bis
 einschließlich Fristtag, danach entsteht keine Erinnerung mehr (interne
 Produktentscheidung, ungeprüfter Entwurf). Vorrang hat die dokumentierte prüfende Person nur bei

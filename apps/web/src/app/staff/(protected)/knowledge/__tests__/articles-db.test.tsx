@@ -225,7 +225,7 @@ const formular = (felder: Record<string, string>) => {
         expect(entwuerfe).not.toContain('Lohnartikel für Montage');
 
         const treffer = await searchArticles(NACHT);
-        expect(treffer.map((t) => [t.title, t.published])).toEqual(
+        expect(treffer.rows.map((t) => [t.title, t.published])).toEqual(
           expect.arrayContaining([
             ['Lohnentwurf für Montage', false],
             ['Lohnartikel für Montage', true],

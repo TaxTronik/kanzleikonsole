@@ -15,6 +15,8 @@ import {
 import { runJournaledUpload, uploadFailureCause } from '@/server/documents/journaled-upload';
 import { readUploadFile } from '@/server/documents/upload-file';
 import { audit } from '@/server/actions/audit';
+import { assertFormRevision } from '@/server/actions/form-revision';
+import { taxFilingState } from '@/server/actions/record-states';
 import { PORTAL_ABRUF_SELECT, portalAbruf } from '@/server/documents/delivery-readiness';
 import { betragOptional } from '@/server/actions/betrag-schema';
 import { NOTICE_KINDS } from '@/lib/domain-labels';
@@ -34,6 +36,8 @@ const betrag = (bezeichnung: string) =>
 
 const SaveSchema = z.object({
   filingId: z.string().uuid().nullable(),
+  /** Stand, aus dem die Vorbelegung einer bestehenden Erklärung stammt. */
+  expectedRevision: z.string().optional(),
   clientId: z.string().uuid(),
   kind: z.enum(NOTICE_KINDS),
   period: z.string().min(4).max(20),
@@ -58,9 +62,10 @@ type SaveInput = z.infer<typeof SaveSchema>;
 
 /**
  * Gemeinsame Vor- und Nachprüfung (K-06 / DOC-UPLOAD-JOURNAL-001): Zugriff,
- * Mandantenbindung einer bestehenden Erklärung und freier Zeitraum werden vor
- * dem irreversiblen Object-Lock-Write und erneut in der Commit-Transaktion
- * geprüft.
+ * Mandantenbindung und Stand einer bestehenden Erklärung und freier Zeitraum
+ * werden vor dem irreversiblen Object-Lock-Write und erneut in der
+ * Commit-Transaktion geprüft. Die Sperre hält den verglichenen Stand bis zum
+ * Speichern.
  */
 async function checkTaxFilingTx(
   tx: TxClient,
@@ -70,12 +75,15 @@ async function checkTaxFilingTx(
 ): Promise<void> {
   await assertClientAccessTx(tx, session, data.clientId);
   if (data.filingId) {
-    const before = await tx.taxFiling.findUnique({
-      where: { id: data.filingId },
-      select: { clientId: true },
-    });
+    await tx.$queryRaw`SELECT id FROM tax_filing WHERE id = ${data.filingId}::uuid FOR NO KEY UPDATE`;
+    const before = await tx.taxFiling.findUnique({ where: { id: data.filingId } });
     if (!before) throw new ActionError('Erklärung nicht gefunden.');
     if (before.clientId !== data.clientId) throw new ActionError('Mandant stimmt nicht.');
+    assertFormRevision(
+      data.expectedRevision,
+      taxFilingState(before),
+      'Die Angaben der Steuererklärung',
+    );
     return;
   }
   const existing = await tx.taxFiling.findUnique({

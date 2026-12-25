@@ -4,7 +4,7 @@
 // test_ref führen; daher createElement statt JSX. Den Wechsel auf IN_REVIEW
 // nach der Einreichung und die Glocken-Aktualisierung nach einer Entscheidung
 // prüft decision-forms.test.tsx.
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { createElement as el, type ComponentType, type ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IdentitySubjectOption } from '@/server/gwg/identity-subject';
@@ -12,6 +12,7 @@ import type { IdentitySubjectOption } from '@/server/gwg/identity-subject';
 const h = vi.hoisted(() => ({
   refresh: vi.fn(),
   updateIdDocuments: vi.fn(),
+  personSavedAt: 0,
   saveLegalEntityDetails: vi.fn(),
   addGwgPerson: vi.fn(),
   updatePersonGeneral: vi.fn(),
@@ -52,7 +53,8 @@ vi.mock('@/components/ui/modal', async (importOriginal) => ({
   },
 }));
 
-import { IdentityDocumentReview, type IdentityReviewGroup } from '../identity-document-review';
+import { IdentityDocumentReview } from '../identity-document-review';
+import type { IdentityReviewGroup } from '../identity-review-state';
 import { GwgEditStateProvider, GwgLiveStatusBadge, useGwgEditState } from '../edit-state-context';
 import { GwgIdentitySubjectsProvider, useGwgIdentitySubjects } from '../identity-subjects-context';
 import { LegalEntityDetailsForm } from '../legal-entity-details-form';
@@ -60,6 +62,7 @@ import { PersonRolesPanel } from '../person-roles-panel';
 import { NewGwgPersonForm } from '../new-gwg-person-form';
 import { BeneficialOwnerForm } from '../beneficial-owner-form';
 import { PersonGeneralForm } from '../person-general-form';
+import { renderGwg as render } from './gwg-seite';
 
 /** createElement für Provider mit Pflicht-children (Kinder als Restargumente). */
 function provider<P extends object>(
@@ -73,11 +76,12 @@ function provider<P extends object>(
 const CHECK_ID = 'check-1';
 const CLIENT_ID = 'client-1';
 const SUBJECT = {
-  key: 'NATURAL_CLIENT:client-1',
+  key: 'client:client-1',
   id: 'client-1',
   kind: 'NATURAL_CLIENT',
   name: 'Max Muster',
   roles: ['MANDANT'],
+  personState: 'Angaben 1',
 } as IdentitySubjectOption;
 
 const IDENTITY_FIELDS = {
@@ -86,6 +90,7 @@ const IDENTITY_FIELDS = {
   issueDate: '2021-01-15',
   expiryDate: '2031-01-14',
   subjectKey: SUBJECT.key,
+  assignedKey: SUBJECT.key,
   ownerName: 'Max Muster',
 };
 
@@ -123,41 +128,63 @@ function identityGroup(revision = 'rev-1'): IdentityReviewGroup {
 
 /** Testhebel für Personenmutationen, die Ausweissätze entbestätigen. */
 function InvalidateIdentity() {
-  const { registerIdentityInvalidations } = useGwgIdentitySubjects();
+  const { identitySetsChanged } = useGwgIdentitySubjects();
   return el(
     'button',
     {
       type: 'button',
       onClick: () =>
-        registerIdentityInvalidations([{ documentSetId: 'set-1', revision: 'rev-invalidated' }]),
+        identitySetsChanged({
+          savedAt: h.personSavedAt,
+          invalidatedIdentitySets: [
+            { documentSetId: 'set-1', previousRevision: 'rev-1', revision: 'rev-invalidated' },
+          ],
+        }),
     },
     'Person ändern',
   );
 }
 
-function renderIdentity(group = identityGroup()) {
-  const tree = (current: IdentityReviewGroup) =>
+/** Die erste Seite ist um 0 geladen, jede weitere standardmäßig nach allen Änderungen. */
+function renderIdentity(group = identityGroup(), subjects = [SUBJECT]) {
+  const tree = (
+    current: IdentityReviewGroup,
+    disabled = false,
+    options = subjects,
+    loadedAt = Number.MAX_SAFE_INTEGER,
+  ) =>
     provider(
       GwgEditStateProvider,
       { initialStatus: 'IN_REVIEW' as const },
       el(GwgLiveStatusBadge),
       provider(
         GwgIdentitySubjectsProvider,
-        { initialOptions: [SUBJECT] },
+        {
+          initialOptions: options,
+          identityPage: { loadedAt, checkId: 'check-1', sets: [current] },
+        },
         el(InvalidateIdentity),
         el(IdentityDocumentReview, {
           checkId: CHECK_ID,
           clientId: CLIENT_ID,
           groups: [current],
-          subjectOptions: [SUBJECT],
+          subjectOptions: options,
           clientDocuments: [],
           grandfathered: false,
-          disabled: false,
+          disabled,
         }),
       ),
     );
-  const view = render(tree(group));
-  return { ...view, rerenderGroup: (next: IdentityReviewGroup) => view.rerender(tree(next)) };
+  const view = render(tree(group, false, subjects, 0));
+  return {
+    ...view,
+    rerenderGroup: (
+      next: IdentityReviewGroup,
+      disabled?: boolean,
+      options?: IdentitySubjectOption[],
+      loadedAt?: number,
+    ) => view.rerender(tree(next, disabled, options, loadedAt)),
+  };
 }
 
 function identityCard(): HTMLDetailsElement {
@@ -220,8 +247,9 @@ describe('lokaler GwG-Bearbeitungszustand', () => {
 
     // Ein RSC-Refresh mit veraltetem Serverstand (alte Revision) ersetzt die
     // Karte nicht und dreht die lokale Nachfolger-Revision nicht zurück.
-    rerenderGroup({ ...identityGroup('rev-1') });
+    rerenderGroup({ ...identityGroup('rev-1') }, false, undefined, 0);
     expect(identityCard().open).toBe(true);
+    expect(screen.getByText('Ausweisnummer').nextElementSibling!.textContent).toBe('NEU00001');
     // Der nachgezogene Serverstand (neue Revision, neue Prüfzeitpunkte) hält
     // die Karte gemountet; sie bleibt aufgeklappt.
     const caughtUp = identityGroup('rev-2');
@@ -244,7 +272,9 @@ describe('lokaler GwG-Bearbeitungszustand', () => {
     });
     renderIdentity();
     fireEvent.click(screen.getByRole('button', { name: 'Person ändern' }));
-    expect(screen.getByText(/Die zugeordnete Person wurde geändert/)).toBeTruthy();
+    expect(
+      screen.getByText(/Die zugeordnete Person oder die Dateien wurden geändert/),
+    ).toBeTruthy();
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Als geprüft markieren' }));
@@ -254,9 +284,192 @@ describe('lokaler GwG-Bearbeitungszustand', () => {
       expectedRevision: 'rev-invalidated',
     });
     await waitFor(() =>
-      expect(screen.queryByText(/Die zugeordnete Person wurde geändert/)).toBeNull(),
+      expect(
+        screen.queryByText(/Die zugeordnete Person oder die Dateien wurden geändert/),
+      ).toBeNull(),
     );
     expect(screen.getByText('Angaben bestätigt')).toBeTruthy();
+  });
+
+  it('zeigt nach dem Abschluss der Prüfung nur gespeicherte Ausweisangaben', async () => {
+    h.updateIdDocuments.mockResolvedValueOnce({ ok: false, error: 'Bitte erneut versuchen.' });
+    const { rerenderGroup } = renderIdentity();
+    await saveIdentity('NEU00001');
+    expect(screen.getByText('Bitte erneut versuchen.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Person ändern' }));
+
+    rerenderGroup(identityGroup(), true);
+    expect(screen.getByText('Ausweisnummer').nextElementSibling!.textContent).toBe('L01X00T47');
+    expect(screen.queryByLabelText('Ausweisnummer')).toBeNull();
+    for (const text of [/erneut versuchen/, /Ungespeicherte/, /zugeordnete Person wurde geändert/])
+      expect(screen.queryByText(text)).toBeNull();
+    expect(screen.queryByRole('button', { name: /speichern|Bearbeiten|geprüft/ })).toBeNull();
+  });
+
+  it('nimmt die Erfolgsmeldung zurück, sobald ein anderer Stand gilt', async () => {
+    const gespeichert = { ...IDENTITY_FIELDS, number: 'NEU00001' };
+    h.updateIdDocuments
+      .mockResolvedValueOnce({ ok: true, revision: 'rev-2', saved: gespeichert })
+      .mockResolvedValueOnce({ ok: true, revision: 'rev-2', saved: gespeichert, unchanged: true })
+      .mockResolvedValueOnce({ ok: false, error: 'Anderswo geändert.', errorCode: 'CONFLICT' });
+    const meldung = () => screen.queryByText(/^Ausweisangaben wurden gespeichert/);
+    const { rerenderGroup } = renderIdentity();
+    await saveIdentity('NEU00001');
+    expect(meldung()).toBeTruthy();
+    await saveIdentity('NEU00001');
+    expect(meldung()).toBeNull();
+    expect(screen.getByText(/bisherige Prüfstand gilt weiter/)).toBeTruthy();
+
+    h.refresh.mockClear();
+    await saveIdentity('NEU00003');
+    expect(h.refresh).toHaveBeenCalledTimes(1);
+    // Der frühere Stand gilt wieder: Jemand hat die eigene Änderung zurückgenommen.
+    rerenderGroup(identityGroup('rev-1'));
+    fireEvent.click(screen.getByRole('button', { name: 'Abbrechen' }));
+    expect(screen.getByText('Ausweisnummer').nextElementSibling!.textContent).toBe('L01X00T47');
+    expect(screen.queryByText(/bisherige Prüfstand gilt weiter/)).toBeNull();
+    expect(screen.queryByText(/Ungespeicherte/)).toBeNull();
+    expect(screen.getByText('Anderswo geändert.')).toBeTruthy();
+  });
+
+  // Fachkatalog: GWG-IDENTIFICATION-EVIDENCE-001
+  it('sendet nach einem fremden Stand nicht die Revision der eigenen Personenänderung', async () => {
+    h.updateIdDocuments.mockResolvedValue({ ok: false, error: 'Geändert.', errorCode: 'CONFLICT' });
+    const { rerenderGroup } = renderIdentity();
+    fireEvent.click(screen.getByRole('button', { name: 'Person ändern' }));
+    // Die Seite nennt zunächst noch den Stand davor, dann einen fremden.
+    rerenderGroup(identityGroup('rev-1'), false, undefined, 0);
+    expect(
+      screen.getByText(/Die zugeordnete Person oder die Dateien wurden geändert/),
+    ).toBeTruthy();
+    rerenderGroup(identityGroup('rev-fremd'));
+    expect(
+      screen.queryByText(/Die zugeordnete Person oder die Dateien wurden geändert/),
+    ).toBeNull();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Als geprüft markieren' }));
+    });
+    expect(submitted(h.updateIdDocuments, 0)).toMatchObject({ expectedRevision: 'rev-fremd' });
+  });
+
+  it('behält offene Ausweisangaben über eine eigene Personenänderung hinweg', async () => {
+    h.updateIdDocuments.mockResolvedValue({ ok: false, error: 'Abgelehnt.' });
+    const { rerenderGroup } = renderIdentity();
+    fireEvent.click(screen.getByRole('button', { name: 'Bearbeiten' }));
+    const nummer = () => screen.getByLabelText<HTMLInputElement>('Ausweisnummer');
+    fireEvent.change(nummer(), { target: { value: 'NEU00001' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Person ändern' }));
+    rerenderGroup(identityGroup('rev-invalidated'));
+    expect(nummer().value).toBe('NEU00001');
+    expect(
+      screen.getByText(/Die zugeordnete Person oder die Dateien wurden geändert/),
+    ).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Angaben speichern' }));
+    });
+    expect(submitted(h.updateIdDocuments, 0)).toMatchObject({
+      expectedRevision: 'rev-invalidated',
+      number: 'NEU00001',
+    });
+  });
+
+  // Fachkatalog: GWG-IDENTIFICATION-EVIDENCE-001
+  it('nennt an einem bestätigten Ausweis die geprüfte, an einem offenen die heutige Person', () => {
+    const umbenannt = [{ ...SUBJECT, name: 'Max Muster-Neu' }];
+    const kopf = () => identityCard().querySelector('summary p')!.textContent;
+    const { rerenderGroup } = renderIdentity(identityGroup(), umbenannt);
+    expect(kopf()).toMatch(/^Max Muster-Neu ·/);
+    const bestaetigt = identityGroup('rev-2');
+    Object.assign(bestaetigt.documents[0]!, {
+      verifiedAt: '2026-10-12T09:00:00.000Z',
+      identityAssignmentConfirmedAt: '2026-10-12T09:00:00.000Z',
+      identityAssignmentConfirmedBy: 'staff-1',
+    });
+    rerenderGroup(bestaetigt, false, umbenannt);
+    expect(screen.getByText('Angaben bestätigt')).toBeTruthy();
+    expect(kopf()).toMatch(/^Max Muster ·/);
+    rerenderGroup(identityGroup(), true, umbenannt);
+    expect(kopf()).toMatch(/^Max Muster ·/);
+  });
+
+  // Fachkatalog: GWG-REPRESENTATIVE-AUTHORITY-001, GWG-IDENTIFICATION-EVIDENCE-001
+  it('erkennt die Bestätigung auch, wenn die Person ihre Vertretung verliert oder neu dazukommt', () => {
+    const rolle = (role: Partial<IdentitySubjectOption>) =>
+      ({ roles: [], personState: '', ...role }) as IdentitySubjectOption;
+    const max = rolle({ key: 'owner:o', id: 'o', kind: 'BENEFICIAL_OWNER', name: 'Max Muster' });
+    const vertretung = rolle({
+      key: 'representative:r',
+      id: 'r',
+      kind: 'REPRESENTATIVE',
+      name: 'Max Muster',
+      linkedBeneficialOwnerId: 'o',
+    });
+    const doppelrolle = [vertretung, { ...max, linkedRepresentativeId: 'r' }];
+    const satz = (subjectKey: string, revision: string, ownerId: string) => {
+      const group = { ...identityGroup(revision), subjectKey };
+      Object.assign(group.documents[0]!, {
+        naturalClientSubjectId: null,
+        beneficialOwnerSubjectId: ownerId,
+        verifiedAt: '2026-10-12T09:00:00.000Z',
+        identityAssignmentConfirmedAt: '2026-10-12T09:00:00.000Z',
+        identityAssignmentConfirmedBy: 'staff-1',
+      });
+      return group;
+    };
+    const doppelt = satz('representative:r', 'rev-1', 'o');
+    const { rerenderGroup } = renderIdentity(doppelt, doppelrolle);
+    expect(screen.getByText('Angaben bestätigt')).toBeTruthy();
+    // Erst kennt nur der Browser das Ende der Vertretung, dann auch die Seite.
+    rerenderGroup(doppelt, false, [max]);
+    rerenderGroup(satz('owner:o', 'rev-1', 'o'), false, [max]);
+    expect(screen.getByText('Angaben bestätigt')).toBeTruthy();
+    expect(screen.queryByText(/Ungespeicherte/)).toBeNull();
+
+    // Jemand erfasst Erika samt bestätigtem Ausweis: Person und Satz kommen gemeinsam an.
+    const erika = rolle({
+      key: 'owner:e',
+      id: 'e',
+      kind: 'BENEFICIAL_OWNER',
+      name: 'Erika Muster',
+    });
+    rerenderGroup(satz('owner:e', 'rev-e', 'e'), false, [max, erika]);
+    expect(screen.getByText('Angaben bestätigt')).toBeTruthy();
+    expect(screen.queryByText(/Ungespeicherte/)).toBeNull();
+  });
+
+  // Fachkatalog: GWG-REPRESENTATIVE-AUTHORITY-001
+  it('meldet eine neue Rolle derselben Person nicht als ungespeicherte Zuordnung', () => {
+    const person = (role: Partial<IdentitySubjectOption>) =>
+      ({ name: 'Max Muster', roles: [], ...role }) as unknown as IdentitySubjectOption;
+    const berechtigt = person({ key: 'owner:o', id: 'o', kind: 'BENEFICIAL_OWNER' });
+    const zweite = person({ key: 'owner:x', id: 'x', kind: 'BENEFICIAL_OWNER' });
+    const group = { ...identityGroup(), subjectKey: 'owner:o' };
+    Object.assign(group.documents[0]!, {
+      naturalClientSubjectId: null,
+      beneficialOwnerSubjectId: 'o',
+    });
+    const { rerenderGroup } = renderIdentity(group, [berechtigt, zweite]);
+    expect(screen.getByRole('button', { name: 'Als geprüft markieren' })).toBeTruthy();
+
+    const doppelrolle = [
+      person({
+        key: 'representative:r',
+        id: 'r',
+        kind: 'REPRESENTATIVE',
+        linkedBeneficialOwnerId: 'o',
+      }),
+      { ...berechtigt, linkedRepresentativeId: 'r' },
+      zweite,
+    ];
+    // Zuerst kennt nur der Browser die Rolle; die Gruppe nennt noch die alte Kennung.
+    rerenderGroup(group, false, doppelrolle);
+    expect(screen.queryByText(/Ungespeicherte/)).toBeNull();
+    expect(
+      screen
+        .getByRole('button', { name: 'Als geprüft markieren' })
+        .closest('form')!
+        .querySelector<HTMLInputElement>('[name=subjectKey]')!.value,
+    ).toBe('representative:r');
   });
 
   it('führt Vertreter als strukturierte Personen statt als Mehrzeilen-Freitext', async () => {
@@ -324,6 +537,7 @@ describe('lokaler GwG-Bearbeitungszustand', () => {
     expect(Object.fromEntries(h.addOwnerRole.mock.calls[0]![1] as FormData)).toEqual({
       checkId: CHECK_ID,
       clientId: CLIENT_ID,
+      shownClientKind: 'JURPERS',
       representativeId: 'rep-1',
       ownershipPct: '30',
     });
@@ -409,7 +623,7 @@ describe('lokaler GwG-Bearbeitungszustand', () => {
         birthPlace: 'Alsfeld',
         residence: 'Hauptstr. 1, 36304 Alsfeld',
         nationality: 'DE',
-        ownershipPct: '50',
+        ownershipPct: '33.33',
         isPep: false,
       },
     });
@@ -429,14 +643,18 @@ describe('lokaler GwG-Bearbeitungszustand', () => {
         },
         revision: 'owner-rev-1',
         defaultOpen: true,
+        shareError: undefined,
+        removeError: undefined,
+        onSend: () => undefined,
+        onResult: () => undefined,
       }),
     );
-    expect(screen.getByText('Anteil: 100.00 %')).toBeTruthy();
-    fireEvent.change(screen.getByLabelText('Anteil (%)'), { target: { value: '50' } });
+    expect(screen.getByText('Anteil: 100 %')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Anteil (%)'), { target: { value: '33.33' } });
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Rollendaten speichern' }));
     });
-    await waitFor(() => expect(screen.getByText('Anteil: 50.00 %')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Anteil: 33,33 %')).toBeTruthy());
     expect(h.refresh).toHaveBeenCalledOnce();
 
     h.removeOwner.mockResolvedValueOnce({ ok: false, error: 'abgelehnt' });
@@ -444,7 +662,7 @@ describe('lokaler GwG-Bearbeitungszustand', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Nicht mehr wirtschaftlich berechtigt' }));
     });
     expect(h.confirmMessages).toEqual([
-      'Max Neu wirklich aus dem aktuellen Prüfsnapshot entfernen? Zugeordnete Ausweise müssen danach neu zugeordnet werden.',
+      'Max Neu wirklich aus dem aktuellen Prüfsnapshot entfernen? Ihre Ausweise müssen danach neu bestätigt und, falls nötig, neu zugeordnet werden.',
     ]);
     await waitFor(() => expect(h.removeOwner).toHaveBeenCalledOnce());
     expect(Object.fromEntries(h.removeOwner.mock.calls[0]![1] as FormData)).toMatchObject({
@@ -465,6 +683,7 @@ describe('lokaler GwG-Bearbeitungszustand', () => {
     };
     h.updatePersonGeneral.mockResolvedValueOnce({
       ok: false,
+      errorCode: 'CONFLICT',
       conflict: true,
       error: 'Die Angaben wurden zwischenzeitlich geändert.',
       revision: 'person-rev-2',
@@ -488,7 +707,7 @@ describe('lokaler GwG-Bearbeitungszustand', () => {
     });
 
     const notice = await screen.findByText(/Ihre Änderungen sind erhalten/);
-    expect(h.refresh).toHaveBeenCalled();
+    expect(h.refresh).toHaveBeenCalledOnce();
     // Lokale Eingabe bleibt, unberührte Felder ziehen den neuen Serverstand nach.
     expect((screen.getByLabelText('Geburtsort') as HTMLInputElement).value).toBe('Gießen');
     expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Max Muster-Neu');

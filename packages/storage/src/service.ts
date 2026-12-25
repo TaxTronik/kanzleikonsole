@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto';
 import { createConnection } from 'node:net';
 import { Readable } from 'node:stream';
 import { s3, getBucketForTier, type ProtectionTier } from './client';
+import { ignoreReceiverPauses } from './s3-timeouts';
 import { storageConfig } from './config';
 import { StoredObjectError, UploadRejectedError } from './errors';
 
@@ -663,11 +664,14 @@ export async function streamVerifiedObject(
   const maxBytes = options.maxBytes ?? MAX_UPLOAD_BYTES;
   const opened = await openStoredObject(ref, integrity, maxBytes);
   const verifier = new StoredObjectVerifier(maxBytes, opened.size, integrity.sha256 ?? null);
+  const receiverTook = ignoreReceiverPauses(opened.body);
   const source = Readable.toWeb(opened.body) as ReadableStream<Uint8Array>;
   let held: Uint8Array | null = null;
   const body = source.pipeThrough(
     new TransformStream<Uint8Array, Uint8Array>({
+      // Läuft erst, wenn der Empfänger liest (highWaterMark der Leseseite ist 0).
       transform(chunk, controller) {
+        receiverTook();
         verifier.push(chunk);
         if (chunk.byteLength === 0) return;
         if (held) controller.enqueue(held);

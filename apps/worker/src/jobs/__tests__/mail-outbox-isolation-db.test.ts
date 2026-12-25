@@ -204,6 +204,30 @@ import {
     expect(sendTemplateMail).toHaveBeenCalledTimes(2);
   });
 
+  it('eskaliert hinter einem ganzen Batch nicht eskalierbarer Versuche die übrigen', async () => {
+    const broken = [await enqueue(), await enqueue()];
+    const stranded = await enqueue();
+    for (const id of [...broken, stranded]) await strand(id);
+    await prismaOwner.mailOutbox.updateMany({
+      where: { id: { in: broken } },
+      data: { lastAttemptAt: new Date(Date.now() - 2 * MAIL_OUTBOX_IN_FLIGHT_TIMEOUT_MS) },
+    });
+    const failure = new Error('connection terminated');
+    runAtomic.mockRejectedValueOnce(failure).mockRejectedValueOnce(failure);
+
+    const tenantRun = new TenantRun('mail-outbox-deliver');
+    const failedIds = new Set<string>();
+    const batch = () =>
+      processMailOutbox(deps, { tenantId, batchSize: 2, run: tenantRun, failedIds });
+    await expect(batch()).resolves.toMatchObject({ escalated: 0 });
+    expect([...failedIds].sort()).toEqual([...broken].sort());
+    await expect(batch()).resolves.toMatchObject({ escalated: 1 });
+
+    expect(await status(stranded)).toBe('UNKNOWN');
+    expect(await Promise.all(broken.map(status))).toEqual(['SENDING', 'SENDING']);
+    expect(sendTemplateMail).not.toHaveBeenCalled();
+  });
+
   it('erreicht hinter einem ganzen Batch nicht beanspruchbarer Aufträge die gesunden', async () => {
     const broken = [await enqueue(), await enqueue()];
     await prismaOwner.mailOutbox.updateMany({

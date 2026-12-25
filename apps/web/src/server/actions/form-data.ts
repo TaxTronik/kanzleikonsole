@@ -1,4 +1,5 @@
 import { z, type output, type ZodType } from 'zod';
+import { normalizeNewlines } from '@/lib/newlines';
 import { ActionError } from './action-error';
 
 export type ValidationFailure = {
@@ -13,6 +14,9 @@ export type FormDataParseResult<T> = { ok: true; data: T } | ValidationFailure;
 const DEFAULT_VALIDATION_ERROR = 'Bitte prüfen Sie die markierten Angaben.';
 
 type ValidationIssues = readonly { path: readonly PropertyKey[]; message: string }[];
+
+/** Gesamtmeldung: fest oder aus den Feldmeldungen. */
+type ValidationErrorMessage = string | ((issues: ValidationIssues) => string);
 
 // -----------------------------------------------------------------------------
 // Deutsche Feldmeldungen (Review C7). Zods Standardmeldungen sind englisch
@@ -141,8 +145,9 @@ export const germanFieldError: z.core.$ZodErrorMap = (issue) => {
  */
 export function validationFailure(
   issues: ValidationIssues,
-  error: string = DEFAULT_VALIDATION_ERROR,
+  errorMessage: ValidationErrorMessage = DEFAULT_VALIDATION_ERROR,
 ): ValidationFailure {
+  const error = typeof errorMessage === 'function' ? errorMessage(issues) : errorMessage;
   const fieldErrors: Record<string, string[]> = {};
   for (const issue of issues) {
     const key = issue.path.join('.') || '_form';
@@ -160,20 +165,11 @@ export function validationFailure(
 export function parseActionInput<TSchema extends ZodType>(
   schema: TSchema,
   input: unknown,
-  errorMessage?: string,
+  errorMessage?: ValidationErrorMessage,
 ): FormDataParseResult<output<TSchema>> {
   const parsed = schema.safeParse(input, { error: germanFieldError });
   if (!parsed.success) return validationFailure(parsed.error.issues, errorMessage);
   return { ok: true, data: parsed.data };
-}
-
-/**
- * Zeilenumbrüche als LF. Die Übertragung (multipart/form-data) macht aus jedem
- * Umbruch zwei Zeichen (CRLF), das Eingabefeld zählt ihn bei `maxLength` als
- * eines: Ein im Feld zulässiger Text käme sonst zu lang an.
- */
-export function normalizeNewlines(text: string): string {
-  return text.replace(/\r\n?/gu, '\n');
 }
 
 /** Textfeld eines Formulars mit LF-Umbrüchen; fehlend oder Datei → `''`. */
@@ -211,7 +207,7 @@ export function parseFormData<TSchema extends ZodType>(
   formData: FormData,
   options: {
     repeatable?: readonly string[];
-    errorMessage?: string | ((issues: ValidationIssues) => string);
+    errorMessage?: ValidationErrorMessage;
     absentAsNull?: boolean;
   } = {},
 ): FormDataParseResult<output<TSchema>> {
@@ -234,13 +230,7 @@ export function parseFormData<TSchema extends ZodType>(
   }
 
   const parsed = schema.safeParse(input, { error: germanFieldError });
-  if (!parsed.success) {
-    const message =
-      typeof options.errorMessage === 'function'
-        ? options.errorMessage(parsed.error.issues)
-        : options.errorMessage;
-    return validationFailure(parsed.error.issues, message);
-  }
+  if (!parsed.success) return validationFailure(parsed.error.issues, options.errorMessage);
   return { ok: true, data: parsed.data };
 }
 

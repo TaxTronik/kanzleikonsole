@@ -66,6 +66,7 @@ import {
   planeTcmsNachrichtEin,
   stelleTcmsNachrichtenZu,
   TCMS_UNZUSTELLBAR_NACH_TAGEN,
+  TCMS_ZUSTELL_LIMIT,
   type TcmsZustellDeps,
 } from '../tcms-nachrichten';
 import { dbAbgewiesen } from '@taxtronik/db/testing/db-fehler';
@@ -537,6 +538,35 @@ describeDb('TCMS Stufe 4: tcms-nachrichten-zustellen gegen PostgreSQL', () => {
     expect(akteur.laufHalter).toBeNull();
   });
 
+  it('protokolliert eine gescheiterte Freigabe der Sperre und behält das Ergebnis', async () => {
+    postausgang.nachrichten = [code()];
+    const freigabeScheitert = new Proxy(prismaOwner, {
+      get(ziel, name) {
+        if (name !== '$executeRaw') return Reflect.get(ziel, name, ziel) as unknown;
+        return (sql: TemplateStringsArray, ...werte: unknown[]) =>
+          sql.join('?').includes('lauf_halter = NULL')
+            ? Promise.reject(new Error('Verbindung verloren'))
+            : ziel.$executeRaw(sql, ...werte);
+      },
+    });
+    const ergebnis = await stelleTcmsNachrichtenZu(
+      { ...deps(), db: freigabeScheitert },
+      { tenantId, jetzt: () => jetzt },
+    );
+    expect(ergebnis).toMatchObject({ eingeplant: 1, fehler: 0 });
+    expect(log.warn).toHaveBeenCalledWith(
+      { tenantId, fehler: 'Error' },
+      'tcms-nachrichten: Sperre nicht freigegeben, sie läuft von selbst ab',
+    );
+    logOhneInhalt();
+    // Die Sperre steht noch und hält den nächsten Lauf bis zu ihrem Ablauf auf.
+    expect(await lauf()).toMatchObject({ gesperrt: 1 });
+    await prismaOwner.tcmsSystemakteur.update({
+      where: { tenantId },
+      data: { laufHalter: null, laufBis: null },
+    });
+  });
+
   it.each([
     ['einen Kontakt eines anderen Mandanten', 'KONTAKT_ANDERER_MANDANT'],
     ['einen deaktivierten Kontakt', 'KONTAKT_INAKTIV'],
@@ -879,6 +909,41 @@ describeDb('TCMS Stufe 4: tcms-nachrichten-zustellen gegen PostgreSQL', () => {
     expect((await zeile(gescheitert.id))?.gemeldetAm).toBeInstanceOf(Date);
     expect(await lauf()).toMatchObject({ gemeldet: 0 });
     logOhneInhalt();
+  });
+
+  it('erreicht hinter mehr als einem vollen Limit nicht meldbarer Zeilen jede jüngere Meldung', async () => {
+    const offeneZeile = (alterMin: number, daten: { status: string; grund: string | null }) => ({
+      tenantId,
+      nachrichtId: `cm${randomBytes(8).toString('hex')}`,
+      zweck: 'FREIGABE_CODE',
+      ...daten,
+      erstmalsAm: new Date(jetzt.getTime() - alterMin * 60_000),
+      geprueftAm: new Date(jetzt.getTime() - alterMin * 60_000),
+      abgeschlossenAm: new Date(jetzt.getTime() - alterMin * 60_000),
+    });
+    // Das Tax-CMS weist die Meldung „unzustellbar“ zu allen älteren Zeilen dauerhaft ab.
+    await prismaOwner.tcmsNachrichtZustellung.createMany({
+      data: Array.from({ length: TCMS_ZUSTELL_LIMIT + 1 }, (_, i) =>
+        offeneZeile(600 - i, { status: 'UNZUSTELLBAR', grund: 'KONTAKT_INAKTIV' }),
+      ),
+    });
+    const juengere = offeneZeile(1, { status: 'ANGENOMMEN', grund: null });
+    await prismaOwner.tcmsNachrichtZustellung.create({ data: juengere });
+    postausgang.unzustellbarFehler = new TcmsNichtVerfuegbar('TRANSPORT');
+
+    expect(await lauf()).toMatchObject({ gemeldet: 0, fehler: TCMS_ZUSTELL_LIMIT });
+    jetzt = new Date(jetzt.getTime() + 60_000);
+    expect(await lauf()).toMatchObject({ gemeldet: 1, fehler: TCMS_ZUSTELL_LIMIT - 1 });
+
+    expect(postausgang.melden).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      juengere.nachrichtId,
+    );
+    expect((await zeile(juengere.nachrichtId))?.gemeldetAm).toBeInstanceOf(Date);
+    // Auch die abgewiesenen kommen reihum wieder dran.
+    expect(new Set(postausgang.unzustellbar.mock.calls.map(([, id]) => id)).size).toBe(
+      TCMS_ZUSTELL_LIMIT + 1,
+    );
   });
 
   it('meldet ein Ereignis nur der Kanzleiperson mit Zugriff (Nummer und Titel)', async () => {

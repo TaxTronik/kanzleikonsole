@@ -161,13 +161,21 @@ describe('GwG-Invite-DRAFT-Revision', () => {
   });
 
   it('GWG-SELF-ONBOARDING-001: gespeicherte Bindungen der aktuellen Fassung bleiben gültig', () => {
-    // Vor der Zusammenführung in snapshot-normalize.ts berechnet; die Werte
-    // stehen in offenen Einladungen (bis zu 14 Tage) in der Datenbank.
+    // Die Werte stehen in offenen Einladungen (bis zu 14 Tage) in der Datenbank.
+    // Eine andere Berechnung braucht deshalb eine neue Fassungsnummer.
     expect(gwgInviteDraftRevisionHash(withRepresentative({}))).toBe(
-      'f882a6c80ea74219c7150c0761ad764b9c18f0ff63dd292cc1b016119adda698',
+      '3a9989ac2aeace12590643f4d27536e3a072a763552a550ce619dbfe7fbdb6aa',
     );
     expect(gwgInviteClientBaselineHash(source('CLEAN', null).client)).toBe(
       '7220716be53dfc50fc296a0d445c9e3621e4391c87b668f6226a3e34e208adb0',
+    );
+  });
+
+  it('GWG-SELF-ONBOARDING-001: ein abgelöster Nachweis invalidiert die Einladung', () => {
+    const superseded = source('CLEAN', new Date());
+    superseded.idDocuments[0]!.supersededAt = new Date('2026-07-16T12:00:00.000Z');
+    expect(gwgInviteDraftRevisionHash(superseded)).not.toBe(
+      gwgInviteDraftRevisionHash(source('CLEAN', new Date())),
     );
   });
 

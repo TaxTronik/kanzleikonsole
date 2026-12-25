@@ -1,8 +1,11 @@
 # Vollprüfung der Kanzleikonsole vom 21. Dezember 2026
 
 Geprüft wurde `forgejo/main` auf `743580e6` (19. Dezember) auf Fehler, Sicherheit, Performance und
-Redundanz. Es wurde kein Code geändert, alle Punkte sind offen. Alle Läufe nutzten eine eigene
-Datenbank mit synthetischen Daten; Kanzleiakten und Produktivsysteme waren nicht beteiligt.
+Redundanz. In diesem Lauf wurde kein Code geändert. Alle Läufe nutzten eine eigene Datenbank mit
+synthetischen Daten; Kanzleiakten und Produktivsysteme waren nicht beteiligt.
+
+Seit dem 23. Dezember sind alle 247 Befunde behoben, siehe
+[Nachtrag](#nachtrag-vom-23-dezember-2026). Der übrige Text beschreibt den Stand vom 21. Dezember.
 
 Frühere Berichte: [Vollprüfung vom 20. November](2026-11-20-vollpruefung.md) ·
 [Code-Sweep vom 1. Dezember](2026-12-01-codesweep.md) ·
@@ -12,7 +15,108 @@ Frühere Berichte: [Vollprüfung vom 20. November](2026-11-20-vollpruefung.md) �
 Der fibu-Dienst mit seiner Anbindung in der Konsole und das Repository von Tax-CMS sind nicht Teil
 dieses Berichts. Dafür laufen eigene Prüfungen.
 
-NACHTRAG_PLATZHALTER
+## Nachtrag vom 23. Dezember 2026
+
+Alle 247 Befunde und 272 weitere Fehler und Lücken, die dabei auffielen, sind behoben. Zu jedem
+gibt es einen ausgeführten Test oder eine Bedienprobe und eine zweite, unabhängige Prüfung:
+[Behebung](2026-12-21-vollpruefung-nachweise/behebung.md). Danach suchten unabhängige Prüfer in
+19 Runden am Gesamtstand nach Wechselwirkungen, übersehenen Stellen und Fehlern in den Behebungen;
+ihre Funde sind darin enthalten.
+
+Der Stand ist ein lokaler Arbeitsstand auf Basis von `743580e6`. In der Forgejo-CI ist er noch nicht
+gelaufen.
+
+Weitere Nachweise: [Widersprüche](2026-12-21-vollpruefung-nachweise/widersprueche.md) zwischen Regel,
+Code, Test und Dokumentation · [Abgleich früherer
+Berichte](2026-12-21-vollpruefung-nachweise/fruehere-berichte.md).
+
+### Läufe am Endstand
+
+Alle 13 Jobs aus `ci.yml` liefen am 23. Dezember lokal in Linux-Containern, mit den Schritten,
+Diensten und Datenbankrollen der Workflow-Datei. Lange Jobs waren auf mehrere Container verteilt.
+
+| Job                | Ergebnis                                                                               |
+| ------------------ | -------------------------------------------------------------------------------------- |
+| `quality`          | grün, darunter die frische Installation mit leerem pnpm-Store und das Fachkatalog-Gate |
+| `lint`             | grün                                                                                   |
+| `typecheck`        | grün                                                                                   |
+| `unit-tests`       | 12 584 Tests bestanden, 60 ausgelassen                                                 |
+| `db`               | RLS 1193, Web 1532, Worker 235, Evidence 105, Mail 24, Mandate 8; Drift-Prüfungen grün |
+| `e2e-paranoid`     | 302 Browsertests am Produktions-Build bestanden, keiner wiederholt                     |
+| `ui-browser`       | 128 bestanden: 32 je Lauf, zweimal Chromium, zweimal Firefox, drei Zeitzonen           |
+| `ops`              | 406 Tests und shellcheck grün, ohne PowerShell                                         |
+| `upgrade-path`     | Update vom letzten Release und drei Altbestände grün, danach RLS 1193                  |
+| `restore`          | grün, darunter 18 Tests der Tax-CMS-Rücksicherung                                      |
+| `deploy-readiness` | grün                                                                                   |
+| `e-rechnung`       | grün (KoSIT)                                                                           |
+| `fibu-vertrag`     | 10 bestanden                                                                           |
+
+Danach änderten sich nur noch ein Test der Betriebs-CLI und die Dokumentation. `quality`, `lint` und
+`ops` liefen deshalb am endgültigen Stand noch einmal, ebenfalls grün.
+
+- **Außerhalb von `ci.yml`:** Der Secret-Scan aus `security.yml` (gitleaks 8.29.0) meldet nichts. Die
+  sechs Redis-Tests, die `unit-tests` auslässt, und die drei Skripttests unter Windows PowerShell 5.1
+  bestehen.
+- **Ausgelassen:** 44 Tests gegen einen echten Tax-CMS-Dienst; sie laufen auch in der CI nicht. Die
+  zehn Vertragstests des fibu-Clients laufen in `fibu-vertrag`.
+- **Nicht gelaufen:** die PowerShell-7-Tests unter Linux, der Bau der Images und ihr Scan sowie
+  Renovate.
+- Die Typprüfung brach in einem früheren Durchgang einmal mit einem Absturz von `tsc` ab. Die beiden
+  Läufe danach waren grün.
+
+### Offen
+
+- [ ] **Forgejo-Lauf** des gesamten Stands einschließlich der geänderten Jobs und Zeitlimits.
+- [ ] **Image-Scan und Renovate:** Der neue Runner hat weiter keinen Docker-Zugang, siehe
+      [CI und Betrieb](#ci-und-betrieb). Das kann nur der Betrieb beheben.
+- [ ] **Dependency-Audit:** bleibt rot, auf `main` ebenso. Die Meldung zu `cron-parser`
+      (GHSA-r9w7-75q6-r884, mittel) erschien am 21. Dezember um 23:41 Uhr. Korrigiert ist sie nur
+      über `bullmq` 6; Hauptversionen brauchen laut `renovate.json` eine eigene Freigabe. Erreichbar
+      ist die Lücke hier nicht: Alle Zeitpläne stehen fest im Code.
+- [ ] **Fachliche Freigabe:** Alle geänderten Regeln sind ungeprüfte Entwürfe. Die Fragen an
+      Berufsträger stehen unter
+      [Widersprüche](2026-12-21-vollpruefung-nachweise/widersprueche.md#entscheidung-eines-berufsträgers-nötig),
+      die vorläufigen Festlegungen unter [Zu entscheiden](#zu-entscheiden).
+- [ ] **Leitweg-ID:** fehlt in den Stammdaten; braucht ein neues Feld samt Regel.
+- [ ] **Nicht abgenommen:** Microsoft 365, ein echter Mailserver, eine externe TSA, der Tax-CMS-Dienst
+      und die ELSTER-Bridge wurden nur an Attrappen geprüft.
+- [ ] **CSV-Exporte** von Mandanten, Rechnungen und Anforderungen nennen Art, Status und Priorität als
+      interne Codes. Ob dort Bezeichnungen stehen sollen, ist zu entscheiden: Auswertungen außerhalb
+      von TaxTronik können sich auf die Codes stützen.
+- [ ] **Tax-CMS, eigenes Repository:** Der Abruf offener Mitteilungen kennt kein Weiterblättern; 50
+      zurückgestellte halten jüngere bis zu sieben Tage auf. Drei Schreibwege nennen den gesehenen
+      Stand nicht. Die Profilregeln geben den B2B-Anteil mit Dezimalpunkt aus.
+      Meldungen im Mandantenportal liefert er nur bis zur 20. und ohne Gesamtzahl.
+- [ ] **fibu-Modul:** Seine Seiten und Dienste wurden nicht geändert. Die Portalseiten von taxone haben
+      noch keinen Schutz gegen einen Profilwechsel in einem anderen Tab. Zu prüfen ist dort auch, ob
+      ELSTER-Übermittlungen und Abholungen nach einem Restore ein zweites Mal hinausgehen.
+
+### Vor dem nächsten Release
+
+- Dumps aus der Zeit vor der Migration `20261006160000` nimmt die Rücksicherung nicht an; sie nennt
+  den Weg über das alte Release.
+- `20261222115000` widerruft einmalig offene Arbeitnehmerlinks zu Vorgängen mit gespeicherten Angaben.
+  Die Kanzlei stellt sie bei Bedarf neu aus.
+- Ein laufender Sanktionsabgleich, der an eine GwG-Prüfung gebunden ist, muss wiederholt werden.
+- Vorbereitungen der Mandatsübergabe mit offenen Bescheiden müssen neu vorbereitet werden.
+- Installationen mit kopierter nginx-Vorlage muss der Betreiber selbst anpassen.
+- Alte Steuerterminvorgaben mit den Werten 1 und 0 lassen sich nicht von einer bewussten Wahl
+  unterscheiden und sollten gesichtet werden.
+
+Lesende Abfragen für den Altbestand:
+
+```sql
+-- Storno eines Korrekturbelegs
+SELECT i.id, i.number FROM invoice i JOIN invoice o ON o.id = i.storno_of_id
+WHERE o.storno_of_id IS NOT NULL;
+-- offene Ausweis-Anforderung zu einem abgelösten Nachweis
+SELECT r.id, r.title FROM request r JOIN gwg_id_document d ON d.id = r.linked_gwg_id_document_id
+WHERE d.superseded_at IS NOT NULL AND r.closed_at IS NULL;
+-- Steuerterminvorgaben aus der alten Voreinstellung
+SELECT client_id, kind, auto_request, reminder_days_before, staff_lead_days
+FROM tax_schedule_config
+WHERE active AND reminder_days_before = 1 AND staff_lead_days = 0;
+```
 
 ## Ergebnis
 
@@ -1986,17 +2090,16 @@ Bezug zu Berufsrecht oder Steuerrecht beantwortet ein Berufsträger.
       kein neues Feld.
 - [ ] [H2]: Wer darf nach begonnener Eingabe einen Ersatzlink ausstellen: nur die Kanzlei, oder der
       Arbeitgeber mit leerem bzw. verborgenem Datensatz?
-      **Vorläufig umgesetzt:** Wie festgelegt: ab gespeicherten Angaben oder Anlagen nur noch die
-      Kanzlei, zusätzlich Datenbankschutz und Audit.
+      **Vorläufig umgesetzt:** Ab gespeicherten Angaben oder Anlagen nur noch die Kanzlei,
+      zusätzlich Datenbankschutz und Audit.
 - [ ] [M1]: Ob Mitarbeitende ohne Admin-Rolle das Widget gar nicht oder gefiltert sehen sollen.
-      **Vorläufig umgesetzt:** Das Widget bleibt für alle und zeigt nur zugängliche Ereignisse
-      (Festlegung im Paket).
+      **Vorläufig umgesetzt:** Das Widget bleibt für alle und zeigt nur zugängliche Ereignisse.
 - [ ] [M2]: Ob Dokumente vertraulicher Analysen in der allgemeinen Dokumentenliste des Mandanten
       erscheinen dürfen und was Zugewiesene vom Titel sehen.
-      **Vorläufig umgesetzt:** Laut Festlegung. Die allgemeine Dokumentenliste blendet die Dokumente
-      aus, statt sie neutral zu benennen, weil auch Inhalt und Download geschützt sein müssen. Zwei
-      Tests schrieben das alte Verhalten fest und wurden angepasst: timeline-vertraulich (echter
-      Titel für Zugewiesene) und die Policyliste in document-title-search-candidates.
+      **Vorläufig umgesetzt:** Die allgemeine Dokumentenliste blendet die Dokumente aus, statt sie
+      neutral zu benennen, weil auch Inhalt und Download geschützt sein müssen. Zwei Tests schrieben
+      das alte Verhalten fest und wurden angepasst: timeline-vertraulich (echter Titel für
+      Zugewiesene) und die Policyliste in document-title-search-candidates.
 - [ ] [M4]: Dürfen Mandanten Kanzleipläne bei eingeschalteter Funktion ändern oder löschen? Die
       Anwenderdoku sagt nur, dass eine Mandantenplanung keine Kanzleiplanung überschreibt.
       **Vorläufig umgesetzt:** Kanzleipläne sind für Mandanten immer schreibgeschützt.
@@ -2005,8 +2108,8 @@ Bezug zu Berufsrecht oder Steuerrecht beantwortet ein Berufsträger.
       **Vorläufig umgesetzt:** Felder leeren bzw. neutralisieren, Datensätze bleiben erhalten.
 - [ ] [M10]: Ob bei nicht belegtem Aufgabetag ein Risikotermin ausgegeben werden darf; der Regeltext
       bindet ihn bisher an die ausdrückliche Grundlage „nur Bescheiddatum“.
-      **Vorläufig umgesetzt:** Umgesetzt: kein neuer Risikotermin, offener Eintrag ohne Fristdatum
-      in Kontrollbuch und Tageserinnerung.
+      **Vorläufig umgesetzt:** Kein neuer Risikotermin, offener Eintrag ohne Fristdatum in
+      Kontrollbuch und Tageserinnerung.
 - [ ] [M12]: Ob nach dem Mandatsende noch Termine für Zeiträume vor dem Ende entstehen sollen und
       was mit bereits offenen Anforderungen geschieht.
       **Vorläufig umgesetzt:** Nach dem Mandatsende entstehen keine neuen Termine, Anforderungen und
@@ -2014,8 +2117,8 @@ Bezug zu Berufsrecht oder Steuerrecht beantwortet ein Berufsträger.
       nach einer Wiederaufnahme hinaus.
 - [ ] [M13]: Soll die Klagefrist neben der Anzeige im Kontrollbuch auch eine Tageserinnerung
       erhalten? Das muss fachlich festgelegt und im Katalog dokumentiert werden.
-      **Vorläufig umgesetzt:** Umgesetzt: gleiche interne Tageserinnerung wie bei der
-      Einspruchsfrist, im Katalog als ungeprüfter Entwurf, keine neue Rechtsaussage.
+      **Vorläufig umgesetzt:** Gleiche interne Tageserinnerung wie bei der Einspruchsfrist, im
+      Katalog als ungeprüfter Entwurf, keine neue Rechtsaussage.
 - [ ] [M17]: Soll ein Korrekturbeleg-Entwurf abbrechbar bleiben (dann zweiter Beleg je Original
       möglich) oder nur erneut versendet werden können?
       **Vorläufig umgesetzt:** Der Entwurf bleibt abbrechbar. Höchstens ein nicht abgebrochener
@@ -2025,15 +2128,14 @@ Bezug zu Berufsrecht oder Steuerrecht beantwortet ein Berufsträger.
       **Vorläufig umgesetzt:** Die Rechnungsadresse gilt auch im Extern-Modus. Ein Ereignis je
       Rechnung.
 - [ ] [M22]: Sollen Rechnungsentwürfe (DRAFT) zum ausgewiesenen Umsatz zählen?
-      **Vorläufig umgesetzt:** Entwürfe und abgebrochene Rechnungen zählen nicht (Festlegung im
-      Paket).
+      **Vorläufig umgesetzt:** Entwürfe und abgebrochene Rechnungen zählen nicht.
 - [ ] [M23]: Sollen Vorgänge beendeter Mandate in der Kanzlei lesbar bleiben oder aus der Liste
       verschwinden?
-      **Vorläufig umgesetzt:** Wie festgelegt: Vorgänge bleiben in der Liste, der Fachfehler steht
-      als Hinweis daneben.
+      **Vorläufig umgesetzt:** Vorgänge bleiben in der Liste, der Fachfehler steht als Hinweis
+      daneben.
 - [ ] [M25]: Teilperioden als Planbasis ausschließen oder linear auf zwölf Monate hochrechnen?
-      **Vorläufig umgesetzt:** Festlegung umgesetzt: nur volle Jahre, keine Hochrechnung.
-      Abweichende Wirtschaftsjahre mit zwölf Monaten gelten als volles Jahr.
+      **Vorläufig umgesetzt:** Nur volle Jahre, keine Hochrechnung. Abweichende Wirtschaftsjahre mit
+      zwölf Monaten gelten als volles Jahr.
 - [ ] [M26]: Soll der Mandant bei einem Storno per E-Mail benachrichtigt werden, und mit welchem
       Text?
       **Vorläufig umgesetzt:** Gleiche Benachrichtigung auf beiden Wegen mit eigenem neutralem Text.
@@ -2051,8 +2153,8 @@ Bezug zu Berufsrecht oder Steuerrecht beantwortet ein Berufsträger.
       in REQ-LIFECYCLE-001).
 - [ ] [M41]: Soll die Freigabe der Erklärung das PDF automatisch mitfreigeben, oder bleibt die
       Dokumentfreigabe ein eigener Schritt mit Hinweis im Formular?
-      **Vorläufig umgesetzt:** Umgesetzt: keine automatische Mitfreigabe, Link nur bei freigegebenem
-      Dokument, Hinweis beim Freigeben.
+      **Vorläufig umgesetzt:** Keine automatische Mitfreigabe, Link nur bei freigegebenem Dokument,
+      Hinweis beim Freigeben.
 - [ ] [M48]: Falls Workflow-Schritte bewusst ohne Mail bleiben sollen, muss das in Regel, Oberfläche
       und Anwenderdoku stehen.
       **Vorläufig umgesetzt:** Dieselbe Mail wie die normale Anforderung, in derselben Transaktion.
@@ -2062,7 +2164,7 @@ Bezug zu Berufsrecht oder Steuerrecht beantwortet ein Berufsträger.
       Ausführung erledigen“ mit Begründung und Audit-Eintrag.
 - [ ] [M55]: Gilt die Grenze von 200 Dokumenten für den Bestand oder nur für die ausgewählten
       Dokumente?
-      **Vorläufig umgesetzt:** Umgesetzt: 200 gilt nur für die Auswahl, Bestand seitenweise.
+      **Vorläufig umgesetzt:** 200 gilt nur für die Auswahl, Bestand seitenweise.
 - [ ] [M56]: Soll das Löschen verknüpfter Artikel blockiert werden oder die Verknüpfung automatisch
       entfallen? KNOWLEDGE-CONTEXT-001 sagt dazu nichts und muss ergänzt werden.
       **Vorläufig umgesetzt:** Bereinigung in der Action statt per Trigger. Der Löschknopf erscheint
@@ -2074,16 +2176,16 @@ Bezug zu Berufsrecht oder Steuerrecht beantwortet ein Berufsträger.
 - [ ] [M63]: Dürfen Fehler beim Verbindungsaufbau und bei der Namensauflösung als eindeutig nicht
       versendet gelten und automatisch wiederholt werden? TAX-DEADLINE-AUTOREQUEST-001 legt derzeit
       das Gegenteil fest.
-      **Vorläufig umgesetzt:** FESTLEGUNG umgesetzt. Grenze: Nur wenn nachweislich keine Verbindung
-      zustande kam, wird wiederholt; im Zweifel „unklar“. Zertifikatsablehnung gilt als Beweis der
-      Nichtzustellung: Sie erfolgt, bevor Anmeldung und Nachricht gesendet sind.
+      **Vorläufig umgesetzt:** Grenze: Nur wenn nachweislich keine Verbindung zustande kam, wird
+      wiederholt; im Zweifel „unklar“. Zertifikatsablehnung gilt als Beweis der Nichtzustellung: Sie
+      erfolgt, bevor Anmeldung und Nachricht gesendet sind.
 - [ ] [M65]: Typ je Version speichern (alte Fassungen bleiben richtig benannt) oder nur den Typ des
       Dokuments fortschreiben beziehungsweise Typwechsel ablehnen?
       **Vorläufig umgesetzt:** document.mime_type bleibt der Typ der ersten Fassung. Kein Nachtrag
       bei Dokumenten mit nur einer Fassung, dort ist der Rückfall richtig.
 - [ ] [M66]: Sollen ausgeblendete, aber aufbewahrungspflichtige Belege im Export fehlen oder
       gekennzeichnet enthalten sein?
-      **Vorläufig umgesetzt:** Festlegung umgesetzt: ohne Papierkorb, Manifest mit Anzahl und Titel.
+      **Vorläufig umgesetzt:** Ohne Papierkorb, Manifest mit Anzahl und Titel.
 - [ ] [M68]: Ob Entwürfe alle Mitarbeitenden, nur Verfasser oder auch Admins sehen.
       **Vorläufig umgesetzt:** Detailseite geprüft: keine Einschränkung auf die anlegende Person,
       also sehen alle Kanzleikonten mit aktivem Modul die Entwürfe.
@@ -2093,20 +2195,20 @@ Bezug zu Berufsrecht oder Steuerrecht beantwortet ein Berufsträger.
       (nur endedAt), Anzeige neutral.
 - [ ] [M96]: Soll ein Test über die Test-URL bei Routen ohne Ping-Abonnement weiter als Prüfnachweis
       zählen oder als eigener Status erscheinen?
-      **Vorläufig umgesetzt:** Wie festgelegt: Ein Test über die Test-URL ändert den Prüfstatus der
-      Produktionsroute nie.
+      **Vorläufig umgesetzt:** Ein Test über die Test-URL ändert den Prüfstatus der Produktionsroute
+      nie.
 - [ ] [M100]: Welche langsamste Upload-Geschwindigkeit soll unterstützt werden? Daraus folgt das
       Zeitlimit.
-      **Vorläufig umgesetzt:** 300 s laut Festlegung.
+      **Vorläufig umgesetzt:** 300 s.
 - [ ] [N3]: Sollen die Revisionen nach Fristablauf anonymisiert oder als bewusste Ausnahme
       dokumentiert werden?
       **Vorläufig umgesetzt:** Revisionen nach Fristablauf über eine eng begrenzte DB-Funktion
       anonymisieren.
 - [ ] [N4]: Soll das Mandatsende offene Einladungen automatisch widerrufen, und darf die Kanzlei
       danach noch bewusst einladen?
-      **Vorläufig umgesetzt:** Festlegung umgesetzt. Maßgeblich ist ein gesetztes Mandatsende. Eine
-      Wiederaufnahme belebt widerrufene Einladungen nicht. allowActive ändert sich bei einer
-      Freigabe nach dem Mandatsende nicht.
+      **Vorläufig umgesetzt:** Maßgeblich ist ein gesetztes Mandatsende. Eine Wiederaufnahme belebt
+      widerrufene Einladungen nicht. allowActive ändert sich bei einer Freigabe nach dem Mandatsende
+      nicht.
 - [ ] [N7]: Ob Feiertage bei der Zählung abgezogen werden sollen; derzeit zählen sie als Werktage.
       **Vorläufig umgesetzt:** Feiertage zählen weiter als Werktage; nur der Umstellungsfehler ist
       behoben.
@@ -2114,12 +2216,12 @@ Bezug zu Berufsrecht oder Steuerrecht beantwortet ein Berufsträger.
       (Kopie oder zweiter Export)?
       **Vorläufig umgesetzt:** Status am Link und „Als neue Kalkulation kopieren“.
 - [ ] [N15]: Soll die Vorauswahl dem Jahr der Hochrechnung folgen statt dem neuesten finalen Plan?
-      **Vorläufig umgesetzt:** Festlegung umgesetzt: Die Vorauswahl folgt dem Jahr der Hochrechnung.
+      **Vorläufig umgesetzt:** Die Vorauswahl folgt dem Jahr der Hochrechnung.
 - [ ] [N18]: Soll eine offene Kanzleianlage die Abgabe überhaupt aufhalten oder erst die
       Kanzleiprüfung?
-      **Vorläufig umgesetzt:** Wie festgelegt: offene Kanzleianlagen halten nur den Abschluss der
-      Kanzleiprüfung auf. Das Verwerfen kam hinzu, weil sonst ein nicht mehr auffindbarer Dateistand
-      die Prüfung dauerhaft blockierte.
+      **Vorläufig umgesetzt:** Offene Kanzleianlagen halten nur den Abschluss der Kanzleiprüfung
+      auf. Das Verwerfen kam hinzu, weil sonst ein nicht mehr auffindbarer Dateistand die Prüfung
+      dauerhaft blockierte.
 - [ ] [N21]: Ein Berufsträger muss klären, ob die PEP-Angabe einer Vertretung die Risikostufe
       beeinflusst.
       **Offen:** Umgesetzt ist nur ein Hinweis ohne Änderung der Risikostufe. Ob die PEP-Angabe
@@ -2131,48 +2233,49 @@ Bezug zu Berufsrecht oder Steuerrecht beantwortet ein Berufsträger.
       **Vorläufig umgesetzt:** Nur der Text: Das Ergebnis steht nach der Prüfung im Verlauf.
 - [ ] [N52]: Müssen bei einer Höherstufung auch die älteren, bisher ungeschützten Fassungen
       gesichert werden?
-      **Vorläufig umgesetzt:** Festlegung umgesetzt: Bei einer Höherstufung werden alle Versionen
-      gesichert. Der Lock wird vor dem Commit verlängert; scheitert danach der Commit, bleibt die
-      längere Sperre bestehen. Eine geschützte Altversion ohne Storage-Version führt zur Ablehnung.
+      **Vorläufig umgesetzt:** Bei einer Höherstufung werden alle Versionen gesichert. Der Lock wird
+      vor dem Commit verlängert; scheitert danach der Commit, bleibt die längere Sperre bestehen.
+      Eine geschützte Altversion ohne Storage-Version führt zur Ablehnung.
 - [ ] [N57]: Umgang mit Ergebnissen, die nach der Archivierung eingehen (offene Prüffrage der
       Regel).
-      **Vorläufig umgesetzt:** Nach einer Umverteilung zählt auch die Zuständigkeit am Ticket, nicht
-      nur die an der Markierung.
+      **Vorläufig umgesetzt:** Ergebnisse zu einer archivierten Subsumtion werden mit einem Hinweis
+      abgelehnt. Einreichen darf, wer an der Markierung oder am Ticket zuständig ist oder
+      Schreibrecht am Mandanten hat.
 - [ ] [N59]: Wie ein anonymisierter Mandant in bestehenden Strukturversionen erscheinen soll; der
       Knotenname bleibt dort derzeit gespeichert, was die Regel als nicht zugesagte Löschung
       benennt.
-      **Vorläufig umgesetzt:** Umgesetzt: neutraler Knoten „Anonymisierter Mandant“.
+      **Vorläufig umgesetzt:** Neutraler Knoten „Anonymisierter Mandant“.
 - [ ] [N63]: Soll die eigene Farbe die Herkunftsfarbe übersteuern (Legende) oder die Auswahl
       entfallen?
-      **Vorläufig umgesetzt:** Laut Festlegung.
+      **Vorläufig umgesetzt:** Die eigene Farbe übersteuert die Herkunftsfarbe; „streitig“ geht
+      beiden vor. Die Legende erklärt die Reihenfolge.
 - [ ] [N65]: Gilt eine 5xx-Antwort auf einen Schreibzugriff als offener Ausgang (Regel) oder als
       „nicht erreichbar, erneut versuchen“ (Leitfaden und Test)?
-      **Vorläufig umgesetzt:** Festlegung umgesetzt: 5xx auf einen Schreibzugriff ist ein offener
-      Ausgang; Leitfaden und Test angeglichen.
+      **Vorläufig umgesetzt:** 5xx auf einen Schreibzugriff ist ein offener Ausgang; Leitfaden und
+      Test angeglichen.
 - [ ] [N74]: Sollen die Kacheln Mandanten und Dokumente die Gesamtzahl der Kanzlei zeigen oder nur
       den für die Person sichtbaren Bestand?
-      **Vorläufig umgesetzt:** Kacheln und Listen zeigen den für die Person sichtbaren Bestand
-      (Festlegung im Paket).
+      **Vorläufig umgesetzt:** Kacheln und Listen zeigen den für die Person sichtbaren Bestand.
 - [ ] [N77]: Soll beim Ablehnen eine Begründung angeboten (optional oder Pflicht) oder das
       ungenutzte Vermerkfeld samt Anzeige entfernt werden?
       **Vorläufig umgesetzt:** Optionales Textfeld „Begründung“ beim Ablehnen.
 - [ ] [N78]: Ob die Quote auf 90 Tage begrenzt oder die Beschriftung geändert wird und ob stornierte
       Anforderungen im Nenner zählen.
-      **Vorläufig umgesetzt:** 90 Tage, abgebrochene zählen nicht im Nenner (Festlegung im Paket).
+      **Vorläufig umgesetzt:** 90 Tage, abgebrochene zählen nicht im Nenner.
 - [ ] [N84]: Sollen bei abgeschaltetem Modul Statuswechsel (OVERDUE, EXPIRED) und Hinweise
       weiterlaufen, nur die Statuswechsel oder nichts davon?
       **Vorläufig umgesetzt:** Bei abgeschaltetem Modul laufen die Statuswechsel weiter, Hinweise
       entfallen.
 - [ ] [N88]: Laut ADR 0013 ist offen, ob der Test vor der Aktivierung wieder technisch erzwungen
       werden soll; bei Ja wäre der Code statt der Dokumentation zu ändern.
-      **Vorläufig umgesetzt:** Wie festgelegt nur Dokumentation geändert.
+      **Vorläufig umgesetzt:** Nur Dokumentation geändert.
 - [ ] [N90]: Soll der Marker auch gesetzt werden, wenn alle Feeds mit Fehler endeten?
       **Vorläufig umgesetzt:** Der Marker wird gesetzt, wenn mindestens ein Feed erfolgreich
       abgerufen wurde.
 - [ ] [N91]: Sollen Mindestalter und Archivmodus im Betrieb einstellbar sein oder feste Werte
       bleiben?
-      **Vorläufig umgesetzt:** Einstellbar laut Festlegung. Grenzen: 1–3650 Tage, 1–50000 Einträge.
-      HARD wird weiter mit Warnung wie SOFT behandelt.
+      **Vorläufig umgesetzt:** Einstellbar. Grenzen: 1–3650 Tage, 1–50000 Einträge. HARD wird weiter
+      mit Warnung wie SOFT behandelt.
 - [ ] [N125]: Soll es individuelle Stundensätze je Zeiteintrag geben, oder entfällt die Zusage?
       **Vorläufig umgesetzt:** Die Zusage und die Anzeige entfallen. Die Spalte bleibt vorerst
       ungenutzt stehen, damit das vorige Release mit der neuen Datenbank weiterläuft; sie kann in
@@ -2193,22 +2296,26 @@ Bezug zu Berufsrecht oder Steuerrecht beantwortet ein Berufsträger.
 
 ## Übernommene offene Punkte
 
-Diese Punkte aus früheren Berichten bleiben offen. Sie wurden hier nicht erneut geprüft, soweit
-nichts anderes dabeisteht.
+Der Stand vom 23. Dezember steht je Punkt dabei; alle Einzelpunkte früherer Berichte führt der
+[Abgleich](2026-12-21-vollpruefung-nachweise/fruehere-berichte.md).
 
-- [ ] [Code-Sweep, nicht behoben](2026-12-01-codesweep.md#nicht-behoben): fehlender Hashvergleich
-      bei erschöpftem Passwortkontingent, maßgeblicher Ort beim Klagefristende, Einspruchserinnerung
-      nur an Tag 14, 7 und 1, „Alle gelesen“ bei kanzleiweiten Eskalationen. Grund: Entscheidungen
-      stehen aus.
-- [ ] [Code-Sweep, offene Folgen](2026-12-01-codesweep.md#offene-folgen-der-korrekturen): Prüfung
-      des Altbestands, „Als bezahlt markieren“ bei Korrekturbelegen, Bedienproben der damaligen
-      Korrekturen.
+- [x] [Code-Sweep, nicht behoben](2026-12-01-codesweep.md#nicht-behoben): Hashvergleich bei
+      erschöpftem Passwortkontingent, Einspruchserinnerung nach einem Ausfall und „Alle gelesen“ bei
+      kanzleiweiten Eskalationen sind [behoben](2026-12-21-vollpruefung-nachweise/behebung.md).
+- [ ] Maßgeblicher Ort beim Klagefristende: Entscheidung eines Berufsträgers
+      (`TAX-DEADLINE-WORKDAY-001`).
+- [x] [Code-Sweep, offene Folgen](2026-12-01-codesweep.md#offene-folgen-der-korrekturen): „Als
+      bezahlt markieren“ bei Korrekturbelegen ist mit den Rechnungsbefunden entschieden und umgesetzt
+      (`INV-STORNO-REFERENCE-001`).
+- [ ] Prüfung des Altbestands: nur am produktiven Bestand möglich, Abfragen unter
+      [Vor dem nächsten Release](#vor-dem-nächsten-release).
 - [ ] [fibu-Befunde E3](2026-12-18-fibu-e3-befunde.md#offen): `staff/(protected)/loading.tsx`
       antwortet bei `notFound()` mit 200, E2E-Belegfluss, E2E für das Prüferkonto, Systemvorlage,
       fachliche Freigabe der geänderten Regeln.
-- [ ] [Abschluss der fibu-Anbindung](2026-12-17-fibu-abschluss.md): unter anderem K-B02, K-T07 und
-      K-T13. K-T13 bestätigt: `guard:tcms-contract` und `guard:fibu-contract` sind in einem
-      Windows-Checkout wegen der Zeilenenden rot, in der CI grün.
+- [x] [Abschluss der fibu-Anbindung](2026-12-17-fibu-abschluss.md), K-T13: `guard:tcms-contract` und
+      `guard:fibu-contract` waren in einem Windows-Checkout wegen der Zeilenenden rot. Sie vergleichen
+      jetzt den Inhalt, den Git führt.
+- [ ] Übrige Punkte dort, unter anderem K-B02 und K-T07: gehören zur Prüfung des fibu-Moduls.
 - [ ] [Name der Instanz](2026-12-18-instanzname-e21.md#checkliste-zweiter-pr): Entscheidung zwischen
       Branding-Name und `tenant.name`, E2E.
 - [ ] [n8n 3.7.4](2026-12-18-n8n-3-7-4.md#offene-punkte): auf die stabile 3.7 wechseln, sobald es

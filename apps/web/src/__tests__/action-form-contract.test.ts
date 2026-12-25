@@ -2,7 +2,7 @@
 // Struktur-Guardrail zur Gegenseite von action-result-contract: Wie Client-
 // Komponenten Server-Actions aufrufen.
 //
-// Vier Fehler, die einzeln unauffällig sind und Eingaben oder Ergebnisse kosten:
+// Fünf Fehler, die einzeln unauffällig sind und Eingaben oder Ergebnisse kosten:
 //   1. `useActionState` neben der gemeinsamen Hülle: React setzt das Formular
 //      auch nach einer Ablehnung zurück, ein Verbindungsabbruch landet in der
 //      Fehlergrenze (components/action-form.tsx).
@@ -15,6 +15,9 @@
 //      `if (await callAction(…))`: Auch das Fehlerergebnis ist ein Objekt.
 //   4. ungesichertes `await` in einer Transition: React reicht den Fehler an die
 //      Fehlergrenze, der Seiteninhalt samt Eingaben verschwindet.
+//   5. `router.refresh()` nach einem Aufruf ohne Antwort vom Server: Auch dieser
+//      Abruf scheitert, und Next lädt die ganze Seite neu. Nach einer Ablehnung
+//      lädt nur `refreshAfterAnswer` (lib/call-action.ts) nach.
 //
 // Geprüft wird syntaktisch. Ausnahmen stehen mit Begründung in den Listen.
 // =============================================================================
@@ -24,6 +27,7 @@ import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as ts from 'typescript';
 import { describe, expect, it } from 'vitest';
+import { refreshesWithoutAnswer } from './unanswered-refresh';
 import {
   hasUseClientDirective,
   hasUseServerDirective,
@@ -48,7 +52,12 @@ const NATIVE_FORM_ACTION_ALLOWLIST: Readonly<Record<string, string>> = {
 const DISCARDED_RESULT_ALLOWLIST: Readonly<Record<string, string>> = {};
 
 /** Nehmen die Action selbst entgegen und sichern ihren Aufruf. */
-const ACTION_HOOKS = new Set(['useActionForm', 'useServerActionState', 'useTcmsFormular']);
+const ACTION_HOOKS = new Set([
+  'useActionForm',
+  'useGwgActionForm',
+  'useServerActionState',
+  'useTcmsFormular',
+]);
 /** Komponenten, die ihren Rückruf über `callAction` ausführen und das Ergebnis zeigen. */
 const CONFIRMING_COMPONENTS = new Set([
   'ActionForm',
@@ -492,6 +501,14 @@ describe('Server-Actions in Client-Komponenten', () => {
     );
     expect(found).toEqual([]);
   });
+
+  it('kein Nachladen nach einem Aufruf ohne Antwort', () => {
+    expect(
+      ownClientSources.flatMap(({ path, source }) =>
+        refreshesWithoutAnswer(source).map((number) => `${path}:${number}`),
+      ),
+    ).toEqual([]);
+  });
 });
 
 describe('Erkennung', () => {
@@ -605,5 +622,78 @@ describe('Erkennung', () => {
     expect(awaits(`${hook} start(async () => { await noticeDialog('x'); });`)).toBe(0);
     expect(awaits(`${hook} start(async () => { set(await save().catch(leer)); });`)).toBe(0);
     expect(awaits('async function f() { await save(); }')).toBe(0);
+  });
+
+  it('meldet Nachladen, das auch ohne Antwort liefe', () => {
+    const found = (body: string) => refreshesWithoutAnswer(client(body)).length;
+    const call = 'const r = await callAction(() => save());';
+    const helper = `async function merke() { ${call} return serverAnswered(r); }\n`;
+    const state = 'const { state } = useActionForm(save);';
+    for (const body of [
+      `async function f() { ${call} setError(r.error); router.refresh(); }`,
+      `async function f() { ${call} if (!r.ok) router.refresh(); }`,
+      `async function f() { ${call} if (r.ok) fertig(); else router.refresh(); }`,
+      `async function f() { ${call} if (r.ok) fertig(); router.refresh(); }`,
+      `async function f() { ${call} if (!r.ok && aktiv) return; router.refresh(); }`,
+      `async function f() { ${call} if (mounted.current) router.refresh(); }`,
+      `async function f() { ${call} r.ok ? fertig() : router.refresh(); }`,
+      `async function f() { ${call} startTransition(() => router.refresh()); }`,
+      `async function f() { try { ${call} set(r); } finally { router.refresh(); } }`,
+      `async function f() { try { ${call} set(r); } catch { melde(); } router.refresh(); }`,
+      'async function f() { try { await fetch(url); } catch { router.refresh(); } }',
+      'callAction(() => save()).then(() => router.refresh());',
+      `${helper}start(async () => { await merke(); if (href === hier) router.refresh(); });`,
+      'useX({ onResult: (r) => { set(r); router.refresh(); } });',
+      'useX({ onResult: () => router.refresh() });',
+      'useX({ onResult(r) { set(r); router.refresh(); } });',
+      'useX({ onResult: (r) => { if (r?.ok === false && aktiv) router.refresh(); } });',
+      `${state} useEffect(() => { if (state) router.refresh(); }, [state, router]);`,
+      'const [z] = useServerActionState(save); useEffect(() => router.refresh(), [z]);',
+      `const refresh = useCallback(() => router.refresh(), [router]);\nasync function f() { ${call} setError(r.error); refresh(); }`,
+      `const laden = () => router.refresh();\nasync function f() { ${call} laden(); }`,
+      `function fertig() { set(null); router.refresh(); }\nasync function f() { ${call} fertig(); }`,
+      `function innen() { router.refresh(); }\nfunction fertig() { innen(); }\nasync function f() { ${call} fertig(); }`,
+      `const { refresh } = useRouter();\nasync function f() { ${call} refresh(); }`,
+      `const { refresh: neu } = useRouter();\nasync function f() { ${call} neu(); }`,
+      `const { refresh, laufend } = useKarte();\nasync function f() { ${call} refresh(); }`,
+      `function Karte({ refresh }) { async function f() { ${call} refresh(); } }`,
+      'function Karte({ refresh: neu }) { return <Feld onDone={(r) => { set(r); neu(); }} />; }',
+      `const navigation = useRouter();\nasync function f() { ${call} navigation.refresh(); }`,
+      `const laden = () => router.refresh();\nasync function f() { ${call} startTransition(laden); }`,
+      'const laden = () => router.refresh();\ncallAction(() => save()).then(laden);',
+      'const laden = () => router.refresh();\nuseX({ onResult: laden });',
+      'const a = <Feld onDone={(r) => { set(r); router.refresh(); }} />;',
+      'const laden = () => router.refresh();\nconst a = <Feld onDone={laden} />;',
+    ]) {
+      expect(found(body), body).toBe(1);
+    }
+    for (const body of [
+      `async function f() { ${call} refreshAfterAnswer(router, r); }`,
+      `async function f() { ${call} if (!r.ok) { setError(r.error); return; } router.refresh(); }`,
+      `async function f() { ${call} if (!r.ok || !r.value) return r; router.refresh(); }`,
+      `async function f() { ${call} if (r.error) melde(); else router.refresh(); }`,
+      `async function f() { ${call} if (r.error) return; router.refresh(); }`,
+      `async function f() { ${call} if (r.ok || r.pendingDocumentId) router.refresh(); }`,
+      `async function f() { ${call} if (r.ok) router.refresh(); }`,
+      `async function f() { ${call} if (r.ok && mounted.current) router.refresh(); }`,
+      `async function f() { ${call} if (serverAnswered(r)) router.refresh(); }`,
+      `async function f() { ${call} if (!r.ok) { if (r.errorCode === 'CONFLICT') router.refresh(); return; } }`,
+      `async function f() { ${call} if (r.ok || r.errorCode === 'CONFLICT') router.refresh(); }`,
+      'async function f() { try { await fetch(url); router.refresh(); } catch { melde(); } }',
+      'async function f() { try { await fetch(url); } catch { if (await serverReachable(s)) router.refresh(); } }',
+      'function f() { router.refresh(); }',
+      'async function m() { const r = await callAction(() => save()); return serverAnswered(r); }\nstart(async () => { const da = await m(); if (da) router.refresh(); });',
+      "useX({ onResult: (r) => { if (r?.errorCode === 'INCOMPLETE') router.refresh(); } });",
+      'const { state } = useActionForm(save); useEffect(() => { if (state?.ok) router.refresh(); }, [state]);',
+      `const refresh = useCallback(() => router.refresh(), [router]);\nasync function f() { ${call} if (r.ok) refresh(); }`,
+      `const laden = () => router.refresh();\nasync function f() { ${call} if (serverAnswered(r)) laden(); }`,
+      `async function speichern() { ${call} if (r.ok) router.refresh(); return r; }\nasync function f() { const r = await speichern(); set(r); await speichern(); }`,
+      'const laden = () => router.refresh();\nuseX({ onSuccess: laden });',
+      'const a = <Feld onDone={(r) => { set(r); if (r.ok) router.refresh(); }} />;',
+      `const karte = useCard();\nasync function f() { ${call} karte.refresh(); }`,
+      'function Karte({ refresh }) { return <Feld onDone={(r) => { if (r.ok) refresh(); }} />; }',
+    ]) {
+      expect(found(body), body).toBe(0);
+    }
   });
 });

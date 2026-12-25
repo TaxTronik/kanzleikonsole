@@ -165,6 +165,7 @@ describe('GwG-Onboarding-Tokenstatus', () => {
       status: 'STARTED',
       gwgCheck: {
         id: '55555555-5555-4555-8555-555555555555',
+        client: activeInvite.client,
         noRegisterEntry: true,
         beneficialOwners: [
           {
@@ -293,6 +294,7 @@ describe('GwG-Onboarding-Tokenstatus', () => {
       status: 'STARTED',
       gwgCheck: {
         id: '55555555-5555-4555-8555-555555555555',
+        client: activeInvite.client,
         noRegisterEntry: true,
         representatives: [
           {

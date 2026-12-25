@@ -322,7 +322,7 @@ describe('Review-Befund F-01: Rechnungsstatus meldet Ablehnungen als Ergebnis', 
 
     await expect(markPaidAction(null, statusForm())).resolves.toEqual({
       ok: false,
-      error: 'Statuswechsel DRAFT → PAID ist nicht zulässig.',
+      error: 'Statuswechsel „Entwurf“ → „Bezahlt“ ist nicht zulässig.',
     });
     expect(m.tx.invoice.updateMany).not.toHaveBeenCalled();
     expect(m.record).not.toHaveBeenCalled();
@@ -351,7 +351,7 @@ describe('Review-Befund F-01: Rechnungsstatus meldet Ablehnungen als Ergebnis', 
 
     await expect(cancelInvoiceAction(null, statusForm())).resolves.toEqual({
       ok: false,
-      error: 'Statuswechsel CANCELLED → CANCELLED ist nicht zulässig.',
+      error: 'Statuswechsel „Storniert“ → „Storniert“ ist nicht zulässig.',
     });
     expect(executeRaw).toHaveBeenCalled();
     expect(m.tx.invoice.create).not.toHaveBeenCalled();

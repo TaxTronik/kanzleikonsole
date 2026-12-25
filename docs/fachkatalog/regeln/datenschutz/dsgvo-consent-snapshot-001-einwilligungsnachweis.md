@@ -39,10 +39,12 @@ code_refs:
   - apps/web/src/server/privacy/consent-lock.ts
   - apps/web/src/server/privacy/service.ts
   - apps/web/src/server/privacy/notice.ts
+  - packages/db/src/privacy-notice.ts
   - apps/web/src/components/consent-fields.tsx
   - apps/web/src/app/gwg-onboarding/wizard-steps.tsx
   - apps/web/src/app/staff/(protected)/admin/privacy/page.tsx
   - apps/web/src/app/staff/(protected)/admin/privacy/consent-options-editor.tsx
+  - apps/web/src/app/staff/(protected)/admin/privacy/actions.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/privacy/actions.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/privacy/consent-editor.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/privacy/page.tsx
@@ -51,9 +53,11 @@ test_refs:
   - apps/web/src/server/privacy/__tests__/consent.test.ts
   - apps/web/src/server/privacy/__tests__/consent-catalog.test.ts
   - apps/web/src/server/privacy/__tests__/consent-display.test.ts
+  - packages/db/src/__tests__/privacy-notice.test.ts
   - apps/web/src/server/privacy/__tests__/consent-policy-ui.test.ts
   - apps/web/src/app/gwg-onboarding/__tests__/bound-draft-submit.test.ts
   - apps/web/src/app/staff/(protected)/admin/privacy/__tests__/actions.test.ts
+  - apps/web/src/app/staff/(protected)/admin/privacy/__tests__/consent-options-db.test.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/privacy/__tests__/actions.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/privacy/__tests__/page.test.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/privacy/__tests__/consent-db.test.ts
@@ -119,6 +123,7 @@ Auftragsverarbeitungsvertrag erforderlich und wirksam ist.
 | eigene Pflichtbestätigung im Bereich OTHER liegt vor       | beim Widerruf anhand ihres historischen Snapshots erhalten                        | Bestätigung ist keine widerrufene Kommunikations- oder Marketingeinwilligung |
 | Katalog ändert sich später                                 | alte Erklärung unverändert lassen                                                 | historische Nachvollziehbarkeit                                              |
 | Stand wurde seit dem Öffnen des Formulars geändert         | Speichern abweisen und neu laden lassen                                           | ein Widerruf darf nicht durch alte Häkchen aufgehoben werden                 |
+| Katalog wurde seit dem Öffnen der Verwaltung geändert      | Speichern des Katalogs abweisen und neu laden lassen                              | eine ältere Ansicht darf die neuere Fassung nicht ersetzen                   |
 | Zeile für Dritte oder Spezialdienstleister ist ganz leer   | Zeile weglassen                                                                   | keine Erklärung abgegeben                                                    |
 
 ## Ausnahmen und Grenzfälle
@@ -151,7 +156,9 @@ historische Nachweise werden nicht umgedeutet.
 Die Kanzlei markiert Telefon und E-Mail als zwingend und belässt Fax optional.
 Ein Kontakt muss Telefon und E-Mail aktiv bestätigen, bevor er das öffentliche
 Onboarding abschließen kann. TaxTronik speichert die Auswahl samt Hinweistext,
-Katalogrevision und Dienstleister-Snapshot. Ein späterer Widerruf entfernt auch
+Katalogrevision und Dienstleister-Snapshot. Der Hinweistext hat einheitliche
+Zeilenumbrüche; erneutes Speichern unveränderter Angaben ändert seinen Hash nicht.
+Ein späterer Widerruf entfernt auch
 diese Kommunikationsauswahl; die damalige Abschlussvorgabe sperrt ihn nicht.
 
 ### Grenzfall
@@ -189,6 +196,10 @@ anderen Änderung weist die Aktion das Formular ab. Derselbe Lock gilt für
 Widerruf, Mandantenportal und Onboarding. Nach dem Widerruf zeigt der Editor die
 Auswahl des neuen Stands. Fehlt in einer angefangenen Zeile für Dritte oder
 Spezialdienstleister eine Pflichtangabe, nennt die Meldung sie.
+
+Die Verwaltung des Katalogs sendet die Revision mit, aus der ihre Eingaben stammen.
+Hat inzwischen jemand anderes den Katalog gespeichert, weist die Aktion das Speichern
+ab, auch wenn die Seite zwischendurch neu geladen wurde.
 
 Die Oberfläche kennzeichnet die bereits serverseitig verlangte Kenntnisnahme
 als „Zwingend“. Die Kanzlei kann diese Anforderung nicht abschalten.
@@ -256,6 +267,8 @@ geöffnetes Formular keine Einwilligung neu erteilt, dass Speichern und Widerruf
 auf einen laufenden Schreibvorgang desselben Mandanten warten und dass leere
 Zeilen das Speichern nicht verhindern.
 `consent-editor.test.tsx` belegt die Auswahl nach dem Widerruf in der Oberfläche.
+`consent-options-db.test.tsx` belegt gegen PostgreSQL, dass eine ältere Ansicht der
+Verwaltung einen neueren Katalog nicht überschreibt.
 
 Die Action-Tests des Portals belegen den Widerruf ausschließlich freiwilliger
 Auswahlen aus einem gemischten Stand samt auditierter Anzahl, keinen neuen

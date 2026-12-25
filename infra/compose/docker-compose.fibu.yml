@@ -48,7 +48,8 @@
 # Merker FIBU_MIT_* (optionales Material vorhanden ja/nein).
 #
 # Reihenfolge: fibu-db gesund -> fibu-migrate erfolgreich beendet -> fibu-api
-# und fibu-worker. Images aus dem fibu-Repository (Dockerfile, main):
+# und fibu-worker. Sie haelt die Operator-CLI ein (deploy, setup, restore), nicht
+# Compose. Images aus dem fibu-Repository (Dockerfile, main):
 # fibu-migrate (UID 70, Einstieg migrate-start.sh), fibu-worker (UID 10002)
 # und fibu-api (UID 10003). Schnittstelle zu den Images:
 # docs/operations/fibu-betrieb.md, Abschnitt 3.
@@ -142,6 +143,9 @@ services:
   # Rollen-Bootstrap (Superuser), Migrationen (fibu_owner), Pruefung der
   # Laufzeitrolle. Ohne Argumente, idempotent, Exit != 0 bei jedem Fehler. Die
   # Operator-CLI startet ihn ausdruecklich und wertet den Exit-Code aus.
+  # Eigenes Profil, und niemand haengt von ihm ab: `up` und `restart` von Hand
+  # migrieren nie. Sonst begaenne `restart fibu-db` nach einem Datenverlust leere
+  # Buecher (FP-L1-N02), und ohne fertige fibu-db endete der Schritt mit Exit 2.
   fibu-migrate:
     <<: [*hardening, *logging]
     image: ${TAXTRONIK_IMAGE_PREFIX:-taxtronik}/fibu-migrate:${FIBU_VERSION:?FIBU_VERSION fehlt - ./taxtronik fibu setup bzw. deploy}${FIBU_MIGRATE_DIGEST_SUFFIX:-}
@@ -151,7 +155,7 @@ services:
     pull_policy: never
     container_name: taxtronik-fibu-migrate
     restart: 'no'
-    profiles: ['fibu']
+    profiles: ['fibu-migrate']
     # Image laeuft wie tcms-migrate als postgres (UID/GID 70), ohne Node; das
     # Root-Dateisystem darf schreibgeschuetzt sein.
     user: '70:70'
@@ -209,8 +213,6 @@ services:
     depends_on:
       fibu-db:
         condition: service_healthy
-      fibu-migrate:
-        condition: service_completed_successfully
     environment:
       NODE_ENV: production
       HOST: 0.0.0.0
@@ -288,8 +290,6 @@ services:
     depends_on:
       fibu-db:
         condition: service_healthy
-      fibu-migrate:
-        condition: service_completed_successfully
     # Genau die Variablen aus apps/worker/src/konfiguration.ts bzw. README
     # (Stand F5). Geheimnisse nur als Pfad auf /run/secrets; leere Werte
     # bedeuten den Standard des Workers. DATABASE_URL als Wert bricht den

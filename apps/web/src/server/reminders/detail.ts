@@ -158,7 +158,6 @@ export async function loadReminderDetail(
         successors: {
           where: accessible,
           orderBy: { createdAt: 'asc' },
-          take: 20,
           select: {
             id: true,
             ticketNumber: true,

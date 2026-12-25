@@ -57,7 +57,6 @@ export default async function StructurePage({
           where: { clientId, kind: 'STRUCTURE' },
           include: { structureVersion: { select: { revision: true } } },
           orderBy: { createdAt: 'desc' },
-          take: 50,
         }),
       )
     : [];
@@ -91,7 +90,9 @@ export default async function StructurePage({
                   PDF mit Grafik, vollständiger Tabelle, Generator- und Quellenbindung ausdrücklich
                   ablegen. Derselbe Aufruf setzt eine unvollständige Ablage fort.
                 </p>
+                {/* „Gespeichert.“ gilt der Fassung, deren PDF abgelegt wurde. */}
                 <ActionForm
+                  key={saved.id}
                   action={archiveStructureAction}
                   errorDisplay="inline"
                   successMessage="Gespeichert."
@@ -146,7 +147,7 @@ export default async function StructurePage({
               ) : a.status === 'READY' ? (
                 'Datei nicht mehr verfügbar'
               ) : (
-                a.status
+                'Ablage noch unvollständig'
               )}{' '}
               ·{' '}
               <span className="text-xs break-all">

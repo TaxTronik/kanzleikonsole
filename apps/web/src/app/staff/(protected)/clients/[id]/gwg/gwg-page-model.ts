@@ -1,12 +1,13 @@
 import type { GwgCheck, GwgRepresentative, GwgBeneficialOwner } from '@prisma/client';
 import { withActiveStep } from '@/components/stepper';
-import { fmtDateShort } from '@/lib/fmt';
+import { fmtDateShort, fmtDecimal } from '@/lib/fmt';
 import { identityViewports } from '@/lib/gwg/identity-viewport';
 import { ownershipShareNote } from '@/server/gwg-onboarding/ownership-share';
 import {
   displaySubjectKeyForAssignment,
   identitySubjectOptions,
   selectableIdentitySubjectOptions,
+  type IdentityPersonDetails,
   type IdentitySubjectOption,
 } from '@/server/gwg/identity-subject';
 import {
@@ -15,7 +16,7 @@ import {
   gwgBeneficialOwnerRevision,
 } from '@/server/gwg/revisions';
 import { GWG_CHECK_STATUS_LABELS, effectiveGwgInviteStatus } from '@/lib/domain-labels';
-import type { IdentityReviewDocument, IdentityReviewGroup } from './identity-document-review';
+import type { IdentityReviewDocument, IdentityReviewGroup } from './identity-review-state';
 import {
   isSupersededEvidence,
   personIdentityEvidenceStatus,
@@ -101,14 +102,19 @@ function buildSubjectOptions(check: GwgPageCheck | null, client: GwgPageData['cl
           fullName: representative.fullName,
           position: representative.position,
           linkedBeneficialOwnerId: representative.linkedBeneficialOwnerId,
+          ...personDetails(representative),
         })),
         beneficialOwners: check.beneficialOwners.map((owner) => ({
           id: owner.id,
           fullName: owner.fullName,
-          birthDate: owner.birthDate,
+          ...personDetails(owner),
         })),
       })
     : [];
+}
+
+function personDetails({ birthDate, birthPlace, residence, nationality }: IdentityPersonDetails) {
+  return { birthDate, birthPlace, residence, nationality };
 }
 function buildEvidenceModel(
   check: GwgPageCheck | null,
@@ -220,7 +226,7 @@ function buildPersons(
         const roles = subject.roles.map((role) => {
           if (role === 'VERTRETUNGSBERECHTIGT') return 'Vertreter';
           if (role === 'WIRTSCHAFTLICH_BERECHTIGT')
-            return owner?.ownershipPct ? `WB ${Number(owner.ownershipPct).toFixed(0)} %` : 'WB';
+            return owner?.ownershipPct ? `WB ${fmtDecimal(Number(owner.ownershipPct))} %` : 'WB';
           return 'Mandant';
         });
         const groups = identityDocumentGroups.filter((g) => g.subjectKey === subject.key);
@@ -234,14 +240,17 @@ function buildPersons(
           key: subject.key,
           name: general.fullName,
           roles,
-          isPep: general.isPep === true,
+          // Bei einer natürlichen Person als Mandant steht die Angabe in der Selbstauskunft.
+          isPep:
+            general.isPep === true ||
+            (subject.kind === 'NATURAL_CLIENT' && check.beneficialOwners.some((o) => o.isPep)),
           owner,
           representative,
           general,
-          generalRevision: gwgPersonGeneralRevision({
-            ...general,
-            birthDate: generalSource?.birthDate ?? null,
-          }),
+          // Aus den gespeicherten Werten: Die Anzeige macht aus einer fehlenden Angabe ''.
+          generalRevision: gwgPersonGeneralRevision(
+            generalSource ?? { ...general, birthDate: null },
+          ),
           groups,
           oldGroups,
           ausweis,
@@ -327,6 +336,18 @@ function groupIdentityDocuments(
       ),
     };
   });
+}
+
+/** Erfasste Personen zu einer natürlichen Person als Mandant; sie haben keine eigene Karte. */
+export function disclosedPersons(owners: GwgBeneficialOwner[]) {
+  return owners.map((owner) => ({
+    id: owner.id,
+    revision: gwgBeneficialOwnerRevision(owner),
+    assistedFields: owner.identityAssistedFields,
+    ownershipPct: owner.ownershipPct ? `${fmtDecimal(Number(owner.ownershipPct))} %` : null,
+    shareNote: ownershipShareNote(owner.notes),
+    value: personGeneralData(owner, owner.fullName),
+  }));
 }
 
 function personGeneralData(

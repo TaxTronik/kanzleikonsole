@@ -133,7 +133,8 @@ test_rt_cron_line_and_rotation_cannot_be_abused() {
   mkdir -p "$dir" "$aussen"
   for i in 1 2 3 4; do
     name="$(printf 'fibu-db-202001%02d-0000%02d-a%02d.dump' "$i" "$i" "$i")"
-    : >"$dir/$name"; : >"$dir/$name.sha256"
+    # Mit Inhalt: Leere Reste eines Abbruchs zaehlen nicht als Dump (FP-L1-N10).
+    printf 'PGDMPwegwerf' >"$dir/$name"; printf 'pruefsumme' >"$dir/$name.sha256"
   done
   : >"$dir/fibu-db-boese.dump"; : >"$dir/behalten.txt"
   printf 'opfer\n' >"$aussen/opfer.dump"

@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
   displaySubjectKeyForAssignment,
+  followSubjectKey,
   identityAssignmentForSubject,
+  identityPersonState,
   identitySubjectRoleLabel,
   identitySubjectOptions,
   resolveIdentitySubject,
   selectableIdentitySubjectOptions,
+  selectableSubjectKey,
   subjectKeyForAssignment,
+  type IdentitySubjectSource,
 } from '../identity-subject';
 
 const source = {
@@ -105,6 +109,33 @@ describe('GwG-Identitaetspersonen', () => {
     ).toBe(`owner:${source.beneficialOwners[1]!.id}`);
   });
 
+  // Fachkatalog: GWG-REPRESENTATIVE-AUTHORITY-001
+  it('führt die Kennung einer Person nur über ihre gespeicherte Verknüpfung mit', () => {
+    const [berechtigt, zweite] = source.beneficialOwners;
+    const [vertretung, gleichnamig] = source.representatives;
+    const ohne = identitySubjectOptions(source);
+    const verknuepft = identitySubjectOptions({
+      ...source,
+      representatives: [{ ...vertretung!, linkedBeneficialOwnerId: berechtigt!.id }, gleichnamig!],
+    });
+    const nurBerechtigt = identitySubjectOptions({ ...source, representatives: [] });
+    const vertreterKey = `representative:${vertretung!.id}`;
+    const ownerKey = `owner:${berechtigt!.id}`;
+
+    expect(selectableSubjectKey(ownerKey, verknuepft)).toBe(vertreterKey);
+    expect(selectableSubjectKey(ownerKey, ohne)).toBe(ownerKey);
+    expect(selectableSubjectKey(ownerKey, [])).toBeNull();
+
+    expect(followSubjectKey(ownerKey, ohne, verknuepft)).toBe(vertreterKey);
+    expect(followSubjectKey(vertreterKey, verknuepft, nurBerechtigt)).toBe(ownerKey);
+    // Gleicher Name ohne Verknüpfung ist nicht dieselbe Person.
+    expect(followSubjectKey(vertreterKey, ohne, nurBerechtigt)).toBeNull();
+    expect(followSubjectKey(`representative:${gleichnamig!.id}`, verknuepft, nurBerechtigt)).toBe(
+      null,
+    );
+    expect(followSubjectKey(`owner:${zweite!.id}`, ohne, verknuepft)).toBe(`owner:${zweite!.id}`);
+  });
+
   it('bietet bei natuerlichen Personen ausschliesslich den Mandanten selbst an', () => {
     expect(
       identitySubjectOptions({
@@ -119,8 +150,30 @@ describe('GwG-Identitaetspersonen', () => {
         kind: 'NATURAL_CLIENT',
         name: 'Anna Muster',
         roles: ['MANDANT'],
+        personState: expect.any(String),
       },
     ]);
+  });
+
+  // GWG-IDENTIFICATION-EVIDENCE-001: Die Seite zeigt beim Mandanten alle erfassten Personen.
+  it('nennt im Personenstand natuerlicher Mandanten die erfassten Personenangaben', () => {
+    const [erste, zweite] = source.beneficialOwners;
+    const personState = (beneficialOwners: IdentitySubjectSource['beneficialOwners']) =>
+      identitySubjectOptions({
+        ...source,
+        clientName: 'Anna Muster',
+        clientKind: 'NATPERS',
+        beneficialOwners,
+      })[0]!.personState;
+
+    const ohne = personState([]);
+    const beide = personState([erste!, zweite!]);
+    expect(ohne).toBe(identityPersonState({ fullName: 'Anna Muster' }));
+    expect(beide).not.toBe(ohne);
+    expect(personState([zweite!, erste!])).toBe(beide);
+    expect(personState([{ ...erste!, birthPlace: 'Hamburg' }, zweite!])).not.toBe(beide);
+    // Browser senden einen Zeilenumbruch in versteckten Feldern als CRLF.
+    expect(beide).not.toMatch(/[\r\n]/);
   });
 
   it('uebersetzt die Auswahl in genau einen persistierten Fremdschluessel', () => {

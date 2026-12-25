@@ -93,6 +93,11 @@ export async function uploadErrorMessage(response: Response, fallback?: string):
   return uploadErrorText(response.status, body, fallback);
 }
 
+/** Kam auf einen Upload keine Antwort? Dann lässt sich auch die Seite nicht nachladen. */
+export function isUploadUnconfirmed(error: unknown): boolean {
+  return error instanceof Error && error.message === UPLOAD_UNCONFIRMED;
+}
+
 export type UploadFetch = (input: string, init: RequestInit) => Promise<Response>;
 
 /**

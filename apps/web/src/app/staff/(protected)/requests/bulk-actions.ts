@@ -4,12 +4,10 @@ import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
 import { withTenantContext } from '@taxtronik/db';
 import { Prisma } from '@taxtronik/db/prisma-client';
-import { resolveNotificationsTx } from '@taxtronik/db/notification';
 import { log } from '@/server/logger';
 import { emitN8nEvent } from '@/server/n8n/emit';
 import { staffAction } from '@/server/actions/staff-action';
-import { audit } from '@/server/actions/audit';
-import { clientResponseHints } from '@/server/requests/response-hints';
+import { closeRequestsTx } from '@/server/requests/close';
 
 const BulkSchema = z.object({
   ids: z.array(z.string().uuid()).min(1).max(200),
@@ -112,35 +110,9 @@ export async function bulkCloseRequestsAction(input: { ids: string[] }): Promise
       if (!parsed.success) return { ok: false, affected: 0, error: 'Validierungsfehler.' };
 
       const closeRequests = (ids: string[]) =>
-        withTenantContext(ctx, async (tx) => {
-          const before = await tx.request.findMany({
-            where: { id: { in: ids }, status: { notIn: ['CLOSED', 'CANCELLED'] } },
-            select: { id: true, status: true, formSubmissionId: true },
-          });
-          if (before.length === 0) return [] as string[];
-
-          await tx.request.updateMany({
-            where: { id: { in: before.map((b) => b.id) } },
-            data: { status: 'CLOSED', closedAt: new Date(), closedByStaff: staffId },
-          });
-          await resolveNotificationsTx(tx, {
-            tenantId,
-            resources: before.flatMap(clientResponseHints),
-          });
-
-          // Pro Eintrag ein Audit-Log
-          for (const b of before) {
-            await audit(tx, ctx, {
-              action: 'request.close',
-              resourceType: 'request',
-              resourceId: b.id,
-              before: { status: b.status },
-              after: { status: 'CLOSED', bulk: true },
-            });
-          }
-
-          return before.map((b) => b.id);
-        });
+        withTenantContext(ctx, (tx) =>
+          closeRequestsTx(tx, { tenantId, staffId, ctx }, ids, { bulk: true }),
+        );
 
       const closedIds: string[] = [];
       const failures: Array<{ id: string; reason: string }> = [];

@@ -324,7 +324,7 @@ test.describe('REMINDER-TICKET-001 – Ticketbedienung im tatsächlichen Rendere
     ).toHaveAttribute('href', '/staff/clients/client-a/subsumtion/analysis-a?marking=marking-a');
     await expect(page.getByRole('link', { name: 'Rückruf zur Buchführung' })).toHaveAttribute(
       'href',
-      '/staff/phone-notes',
+      '/staff/phone-notes?clientId=client-a',
     );
     await page.getByText('Frühere Nachfragekette', { exact: true }).click();
     await expect(page.getByRole('link', { name: '#90 Ursprünglicher Auftrag' })).toBeVisible();

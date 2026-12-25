@@ -32,6 +32,8 @@ export function ProfilAendernFormular({
 }) {
   const id = useId();
   const [profil, setProfil] = useState(start);
+  // Die Angaben folgen keinem Neuaufbau der Seite, also auch der Stand dazu nicht.
+  const [basisId] = useState(profilStandId);
   const {
     state: ergebnis,
     pending: laeuft,
@@ -41,7 +43,7 @@ export function ProfilAendernFormular({
 
   return (
     <form {...formProps}>
-      <input type="hidden" name="profilStandId" value={profilStandId} />
+      <input type="hidden" name="profilStandId" value={basisId} />
       <input type="hidden" name="profil" value={JSON.stringify(profil)} />
       <div className="p-4 space-y-4">
         {ergebnis && !ergebnis.ok ? (
@@ -51,6 +53,11 @@ export function ProfilAendernFormular({
             {...(fe ? { fieldErrors: fe } : {})}
             fieldIds={{ gueltigAb: `${id}-gueltig-ab` }}
           />
+        ) : null}
+        {profilStandId !== basisId ? (
+          <p className="text-sm text-amber-800 dark:text-amber-300" role="status">
+            Das Profil wurde inzwischen geändert. Für den neuen Stand die Seite neu laden.
+          </p>
         ) : null}
         <ProfilFormular
           wert={profil}

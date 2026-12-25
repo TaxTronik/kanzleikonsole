@@ -17,7 +17,8 @@ BEGIN
  OR EXISTS(SELECT 1 FROM gwg_check newer WHERE newer.client_id=g.client_id AND newer.tenant_id=g.tenant_id AND (newer.created_at,newer.id)>(g.created_at,g.id)) THEN RAISE EXCEPTION 'latest open draft check required'; END IF;
  IF NOT EXISTS(SELECT 1 FROM mandate_structure_version WHERE id=NEW.structure_version_id AND tenant_id=NEW.tenant_id AND client_id=NEW.client_id AND content_hash=NEW.structure_hash)
  OR NOT EXISTS(SELECT 1 FROM staff_user WHERE id=NEW.created_by AND tenant_id=NEW.tenant_id AND active) OR NEW.destroyed_at IS NOT NULL OR NEW.note IS NULL OR length(trim(NEW.note))<10 THEN RAISE EXCEPTION 'invalid bound structure version'; END IF;
- SELECT coalesce(max(revision),0) INTO latest_revision FROM gwg_structure_binding WHERE gwg_check_id=NEW.gwg_check_id;
+ -- Verborgene Übernahmen zählen mit; ohne Mandantenkontext (Wartung) sind alle Zeilen sichtbar.
+ SELECT greatest(coalesce(max(revision),0),app.gwg_structure_binding_revision(NEW.gwg_check_id)) INTO latest_revision FROM gwg_structure_binding WHERE gwg_check_id=NEW.gwg_check_id;
  IF NEW.revision<>latest_revision+1 THEN RAISE EXCEPTION 'stale structure binding revision'; END IF;
  RETURN NEW;
 END $function$;

@@ -335,3 +335,6 @@ Lokal (Windows, Worktree auf `afebc418`, Dienste der Tests auf ungenutzte Ports)
 Linux-Container (`node:24.24.0-bookworm`, LF-Export, frisches `node_modules`, leerer Store):
 `pnpm format:check` grün; `pnpm lint` mit allen Guards 0 Fehler, dieselben 2 Warnungen in nicht
 geänderten Dateien wie im ersten PR.
+
+**Nachtrag vom 22. Dezember 2026:** Was von den offenen Punkten dieses Berichts inzwischen erledigt
+ist, steht im [Abgleich früherer Berichte](2026-12-21-vollpruefung-nachweise/fruehere-berichte.md).

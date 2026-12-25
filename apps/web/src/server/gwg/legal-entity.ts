@@ -11,19 +11,25 @@
 import { randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import type { TxClient } from '@taxtronik/db';
+import { normalizeNewlines } from '@/lib/newlines';
 import { ActionError } from '@/server/actions/action-error';
 import { evidenceService } from '@/server/container';
 import type { EditableGwgStatus } from './check-mutation';
 import { withEditableGwgCheckTx, type GwgStaffActor } from './editable-check';
+import { cleanName, personIdentityChanged, type IdentityPersonDetails } from './identity-subject';
+import { storedSpelling } from './person-name';
 import {
-  invalidatedIdentitySetRevisions,
+  activeIdentitySetRevisionsTx,
+  invalidatedIdentitySetsTx,
+  invalidatePersonIdentityDocumentsTx,
   type InvalidatedIdentitySet,
 } from './invalidated-identity-sets';
-import { assertLegalEntityClientKind } from './persons';
+import { assertLegalEntityClientKind, personRolesChanged } from './persons';
 import { gwgRepresentativeNames, syncGwgRepresentativesTx } from './representatives';
 import { gwgLegalEntityRevision } from './revisions';
+import type { ShownClientKind } from './shown-client-kind';
 
-export interface LegalEntityDetailsInput {
+export interface LegalEntityDetailsInput extends ShownClientKind {
   checkId: string;
   clientId: string;
   legalForm: string;
@@ -58,6 +64,8 @@ export interface LegalEntityDetails {
 
 export type LegalEntityDetailsResult = {
   reviewReset: boolean;
+  /** Die gespeicherte Risikobewertung wurde zurückgenommen. */
+  riskInvalidated: boolean;
   representativesChanged: boolean;
   representatives: SavedLegalEntityRepresentative[];
   details: LegalEntityDetails;
@@ -75,7 +83,7 @@ interface LinkedOwnerGeneralData {
   isPep: boolean;
 }
 
-interface StoredRepresentative {
+interface StoredRepresentative extends IdentityPersonDetails {
   id: string;
   fullName: string;
   position: number;
@@ -97,24 +105,38 @@ interface StoredLegalEntity {
   ownershipStructureNotes: string | null;
 }
 
+/**
+ * Gleicht die Angaben jeder Doppelrolle an und liefert die Anzahl der bestätigten Ausweise,
+ * die dadurch ihre Bestätigung verlieren: Auch eine unverändert mitgesendete Vertretung kann
+ * ältere, abweichende Angaben tragen.
+ */
 async function synchronizeLinkedRepresentativeGeneralDataTx(
   tx: TxClient,
   input: {
-    enabled: boolean;
     checkId: string;
-    representatives: Array<{ id: string; linkedBeneficialOwnerId: string | null }>;
+    storedRepresentatives: StoredRepresentative[];
+    representatives: Array<{
+      id: string;
+      fullName: string;
+      linkedBeneficialOwnerId: string | null;
+    }>;
     ownersById: Map<string, LinkedOwnerGeneralData>;
   },
-): Promise<void> {
-  if (!input.enabled) return;
-  for (const representative of input.representatives) {
-    if (!representative.linkedBeneficialOwnerId) continue;
+): Promise<number> {
+  const linked = input.representatives.flatMap((representative) => {
+    if (!representative.linkedBeneficialOwnerId) return [];
     const linkedOwner = input.ownersById.get(representative.linkedBeneficialOwnerId);
-    if (!linkedOwner) {
-      throw new ActionError(
-        'Die verknüpfte wirtschaftlich berechtigte Person gehört nicht mehr zu dieser Prüfung.',
-      );
-    }
+    if (!linkedOwner) throw personRolesChanged();
+    return [{ representative, linkedOwner }];
+  });
+  const storedById = new Map(input.storedRepresentatives.map((stored) => [stored.id, stored]));
+  const invalidated = await invalidatePersonIdentityDocumentsTx(tx, input.checkId, {
+    representativeIds: linked.flatMap(({ representative, linkedOwner }) => {
+      const stored = storedById.get(representative.id);
+      return stored && personIdentityChanged(stored, linkedOwner) ? [representative.id] : [];
+    }),
+  });
+  for (const { representative, linkedOwner } of linked) {
     const synchronized = await tx.gwgRepresentative.updateMany({
       where: {
         id: representative.id,
@@ -122,7 +144,7 @@ async function synchronizeLinkedRepresentativeGeneralDataTx(
         linkedBeneficialOwnerId: linkedOwner.id,
       },
       data: {
-        fullName: linkedOwner.fullName,
+        fullName: representative.fullName,
         birthDate: linkedOwner.birthDate,
         birthPlace: linkedOwner.birthPlace,
         residence: linkedOwner.residence,
@@ -136,6 +158,13 @@ async function synchronizeLinkedRepresentativeGeneralDataTx(
       );
     }
   }
+  return invalidated;
+}
+
+/** Der Rollenbereich sendet gespeicherte Namen mit; ihre Schreibweise allein ist keine Änderung. */
+function representativeName(submitted: string, existing: StoredRepresentative | undefined): string {
+  const name = cleanName(submitted);
+  return existing ? storedSpelling(existing.fullName, name) : name;
 }
 
 /**
@@ -154,25 +183,15 @@ function submittedRepresentatives(
     const id = representative.id ?? legacyMatch?.id ?? randomUUID();
     const existing = currentById.get(id);
     if (representative.isNew && existing) {
-      throw new ActionError('Die neue Person ist bereits vorhanden. Bitte Seite neu laden.');
+      throw personRolesChanged();
     }
-    if (!representative.isNew && representative.id && !existing) {
-      throw new ActionError(
-        'Mindestens eine ausgewählte Person gehört nicht mehr zu dieser Prüfung.',
-      );
-    }
+    if (!representative.isNew && representative.id && !existing) throw personRolesChanged();
     const linkedBeneficialOwnerId = representative.linkedBeneficialOwnerId ?? null;
     const linkedOwner = linkedBeneficialOwnerId ? ownersById.get(linkedBeneficialOwnerId) : null;
-    if (linkedBeneficialOwnerId && !linkedOwner) {
-      throw new ActionError(
-        'Die verknüpfte wirtschaftlich berechtigte Person gehört nicht mehr zu dieser Prüfung.',
-      );
-    }
+    if (linkedBeneficialOwnerId && !linkedOwner) throw personRolesChanged();
     return {
       id,
-      fullName: linkedOwner
-        ? linkedOwner.fullName
-        : representative.fullName.trim().replace(/\s+/g, ' '),
+      fullName: representativeName(linkedOwner?.fullName ?? representative.fullName, existing),
       position,
       isNew: !existing,
       linkedBeneficialOwnerId,
@@ -217,7 +236,8 @@ function legalDetailsChangedFrom(check: StoredLegalEntity, after: LegalEntityDet
     check.registerNumber !== after.registerNumber ||
     check.registerAuthority !== after.registerAuthority ||
     check.noRegisterEntry !== after.noRegisterEntry ||
-    check.ownershipStructureNotes !== after.ownershipStructureNotes ||
+    // Ältere Texte sind mit CRLF gespeichert, Eingaben kommen mit LF an.
+    normalizeNewlines(check.ownershipStructureNotes ?? '') !== after.ownershipStructureNotes ||
     // Eine abweichende Namensliste wird so beim nächsten Speichern abgeglichen.
     check.representativeNames.length !== after.representativeNames.length ||
     check.representativeNames.some((name, index) => name !== after.representativeNames[index])
@@ -249,7 +269,10 @@ async function writeLegalEntityChangesTx(
     representativesChanged: boolean;
     ownersById: Map<string, LinkedOwnerGeneralData>;
   },
-): Promise<{ invalidatedIdentityDocuments: number; invalidatedIdentityDocumentSetIds: string[] }> {
+): Promise<{
+  invalidatedIdentityDocuments: number;
+  invalidatedIdentitySets: InvalidatedIdentitySet[];
+}> {
   // Wie bei der Risikobewertung: Review-Reset + Fachwerte atomar in einem
   // CAS-Update statt in zwei seriellen Statements speichern.
   const updated = await tx.gwgCheck.updateMany({
@@ -268,25 +291,31 @@ async function writeLegalEntityChangesTx(
   if (updated.count === 0) {
     throw new ActionError(
       'Der Prüfstatus wurde parallel geändert. Ihre Eingabe wurde nicht gespeichert; bitte Seite neu laden.',
+      'CONFLICT',
     );
   }
-  const representativeSync = change.representativesChanged
-    ? await syncGwgRepresentativesTx(tx, {
-        checkId: data.checkId,
-        currentRepresentatives: check.representatives.map((representative) => ({
-          ...representative,
-          linkedBeneficialOwnerId: representative.linkedBeneficialOwnerId ?? null,
-        })),
-        submittedRepresentatives: change.submitted,
-      })
-    : { invalidatedIdentityDocuments: 0, invalidatedIdentityDocumentSetIds: [] };
-  await synchronizeLinkedRepresentativeGeneralDataTx(tx, {
-    enabled: change.representativesChanged,
+  if (!change.representativesChanged) {
+    return { invalidatedIdentityDocuments: 0, invalidatedIdentitySets: [] };
+  }
+  const setsBefore = await activeIdentitySetRevisionsTx(tx, data.checkId);
+  const detached = await syncGwgRepresentativesTx(tx, {
     checkId: data.checkId,
+    currentRepresentatives: check.representatives.map((representative) => ({
+      ...representative,
+      linkedBeneficialOwnerId: representative.linkedBeneficialOwnerId ?? null,
+    })),
+    submittedRepresentatives: change.submitted,
+  });
+  const aligned = await synchronizeLinkedRepresentativeGeneralDataTx(tx, {
+    checkId: data.checkId,
+    storedRepresentatives: check.representatives,
     representatives: change.submitted,
     ownersById: change.ownersById,
   });
-  return representativeSync;
+  return {
+    invalidatedIdentityDocuments: detached + aligned,
+    invalidatedIdentitySets: await invalidatedIdentitySetsTx(tx, data.checkId, setsBefore),
+  };
 }
 
 /**
@@ -305,6 +334,7 @@ export async function saveLegalEntityDetailsTx(
     {
       clientId: data.clientId,
       checkId: data.checkId,
+      shownClientKind: data.shownClientKind,
       select: {
         status: true,
         legalForm: true,
@@ -313,7 +343,16 @@ export async function saveLegalEntityDetailsTx(
         noRegisterEntry: true,
         representativeNames: true,
         representatives: {
-          select: { id: true, fullName: true, position: true, linkedBeneficialOwnerId: true },
+          select: {
+            id: true,
+            fullName: true,
+            position: true,
+            linkedBeneficialOwnerId: true,
+            birthDate: true,
+            birthPlace: true,
+            residence: true,
+            nationality: true,
+          },
           orderBy: [{ position: 'asc' }, { id: 'asc' }],
         },
         beneficialOwners: {
@@ -330,16 +369,13 @@ export async function saveLegalEntityDetailsTx(
         ownershipStructureNotes: true,
         client: { select: { kind: true } },
       },
-      beforeEditable: (check) =>
-        assertLegalEntityClientKind(
-          check.client.kind,
-          'Rechtsträger-Angaben sind nur bei juristischen Personen/Personengesellschaften erforderlich.',
-        ),
+      beforeEditable: (check) => assertLegalEntityClientKind(check.client.kind),
     },
     async (check, mutation): Promise<LegalEntityDetailsResult> => {
       if (gwgLegalEntityRevision(check) !== data.expectedRevision) {
         throw new ActionError(
-          'Die Rechtsträger-Angaben wurden zwischenzeitlich geändert. Bitte Seite neu laden; Ihre Eingabe wurde nicht überschrieben.',
+          'Die Rechtsträger-Angaben wurden zwischenzeitlich geändert. Es wurde nichts gespeichert; der aktuelle Stand wird nachgeladen.',
+          'CONFLICT',
         );
       }
       const ownersById = new Map((check.beneficialOwners ?? []).map((owner) => [owner.id, owner]));
@@ -352,24 +388,20 @@ export async function saveLegalEntityDetailsTx(
         await mutation.confirmUnchanged();
         return {
           reviewReset: false,
+          riskInvalidated: false,
           representativesChanged: false,
           representatives: savedRepresentatives,
           details: after,
-          revision,
+          revision: data.expectedRevision,
         };
       }
-      const { invalidatedIdentityDocuments, invalidatedIdentityDocumentSetIds } =
+      const { invalidatedIdentityDocuments, invalidatedIdentitySets } =
         await writeLegalEntityChangesTx(tx, data, check, {
           after,
           submitted,
           representativesChanged,
           ownersById,
         });
-      const invalidatedIdentitySets = await invalidatedIdentitySetRevisions(
-        tx,
-        data.checkId,
-        invalidatedIdentityDocumentSetIds,
-      );
       await evidenceService.record(tx, {
         tenantId: actor.tenantId,
         actorType: 'STAFF',
@@ -393,6 +425,7 @@ export async function saveLegalEntityDetailsTx(
       });
       return {
         reviewReset: check.status === 'IN_REVIEW',
+        riskInvalidated: true,
         representativesChanged,
         representatives: savedRepresentatives,
         details: after,

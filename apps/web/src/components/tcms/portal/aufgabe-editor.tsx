@@ -16,7 +16,7 @@
 // dieselben Werte wie in der Kanzlei.
 // =============================================================================
 
-import { Fragment, useId, useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { Send, Save, TriangleAlert, Check } from 'lucide-react';
 import { fmtEur } from '@taxtronik/tcms-domain';
 import { FieldError, fieldErrorProps } from '@/components/form-errors';
@@ -289,9 +289,11 @@ export function AufgabeEditor({
   const anzahlErledigt = erledigt.filter(Boolean).length;
   const alleErledigt = schritte.length > 0 && anzahlErledigt === schritte.length;
 
+  // Die Felder entstehen mit jedem Stand neu. Anlagen und Fußleiste nicht: Eine
+  // gewählte Datei, ihr Hinweis und der Fokus auf dem Knopf bleiben stehen.
   return (
-    <Fragment key={bisher}>
-      <section className="card" aria-labelledby={`${formId}-schritte`}>
+    <>
+      <section key={`schritte-${bisher}`} className="card" aria-labelledby={`${formId}-schritte`}>
         <div className="card-header">
           <h2 id={`${formId}-schritte`} className="text-sm font-semibold text-primary">
             Schritte
@@ -361,6 +363,7 @@ export function AufgabeEditor({
 
       {kennzahlen.length > 0 ? (
         <WerteKarte
+          key={`werte-${bisher}`}
           formId={formId}
           form={f}
           kannSenden={kannSenden}
@@ -375,7 +378,7 @@ export function AufgabeEditor({
 
       {anlagen}
 
-      <section className="card" aria-labelledby={`${formId}-ergebnis`}>
+      <section key={`ergebnis-${bisher}`} className="card" aria-labelledby={`${formId}-ergebnis`}>
         <div className="card-header">
           <h2 id={`${formId}-ergebnis`} className="text-sm font-semibold text-primary">
             Ergebnis
@@ -468,6 +471,6 @@ export function AufgabeEditor({
           ) : null}
         </div>
       ) : null}
-    </Fragment>
+    </>
   );
 }

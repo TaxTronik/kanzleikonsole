@@ -52,6 +52,7 @@ import { evidenceService } from '@/server/container';
 import { ActionError } from '@/server/actions/action-error';
 import { ACTION_LABELS } from '@/server/audit/labels';
 import { berlinDayEndUtc, berlinDayStartUtc, berlinYmdAfterDays } from '@/lib/fmt';
+import { loadListPage, type ListPage, type ListParam } from '@/lib/list-page';
 import { VERTRAULICHER_TITEL } from '@/lib/subsumtion-redaction';
 import { log } from '@/server/logger';
 import {
@@ -728,18 +729,27 @@ async function finalisiereZiehung(
   return toZiehung(String(auditId), rahmenTyp, nachweis, zeitraum, eintraege, nachschau, hinweise);
 }
 
+const ZIEHUNGEN_PRO_SEITE = 10;
+
 /**
- * Letzte Ziehungen aus `risk_los_ziehung` (Welle 15, P-11): eine Zeile je
- * Audit-Event `risk.los.gezogen`, angelegt im selben INSERT (Trigger) und vom
- * Guard an dieses Event gebunden. Die Liste filtert damit nicht mehr das
- * Audit-Log nach `action`.
+ * Eine Seite der Ziehungen aus `risk_los_ziehung`, neueste zuerst (Welle 15, P-11):
+ * eine Zeile je Audit-Event `risk.los.gezogen`, angelegt im selben INSERT (Trigger)
+ * und vom Guard an dieses Event gebunden. Alle Ziehungen bleiben erreichbar: Treffer
+ * der Audit-Nachschau stehen nur hier, ohne Wiedervorlage.
  */
-export async function listLosZiehungen(ctx: TenantContext, limit = 10): Promise<LosZiehung[]> {
-  return withTenantContext(ctx, async (tx) => {
-    const rows = await tx.riskLosZiehung.findMany({
-      orderBy: { auditLogId: 'desc' },
-      take: limit,
-      select: { auditLogId: true, nachweis: true, zeitraum: true, rahmenTyp: true },
+export async function listLosZiehungen(
+  ctx: TenantContext,
+  page?: ListParam,
+): Promise<ListPage<LosZiehung>> {
+  const load = async (tx: TxClient) => {
+    const { rows, ...seite } = await loadListPage(page, ZIEHUNGEN_PRO_SEITE, {
+      count: () => tx.riskLosZiehung.count(),
+      load: (range) =>
+        tx.riskLosZiehung.findMany({
+          ...range,
+          orderBy: { auditLogId: 'desc' },
+          select: { auditLogId: true, nachweis: true, zeitraum: true, rahmenTyp: true },
+        }),
     });
 
     const parsed = rows.flatMap((row) => {
@@ -791,8 +801,9 @@ export async function listLosZiehungen(ctx: TenantContext, limit = 10): Promise<
         toZiehung(String(p.id), 'subsumtion', p.nachweis, p.zeitraum, eintraege, [], []),
       );
     }
-    return ziehungen;
-  });
+    return { rows: ziehungen, ...seite };
+  };
+  return withTenantContext(ctx, load, { isolationLevel: 'RepeatableRead' });
 }
 
 export interface LosPruefErgebnis {

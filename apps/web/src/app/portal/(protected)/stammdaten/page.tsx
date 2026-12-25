@@ -4,6 +4,9 @@ import { loginPath } from '@/server/auth/login-path';
 import { portalAuth } from '@/server/auth/portal';
 import { readInstanzName } from '@/server/settings/instanz-name';
 import { withTenantContext } from '@taxtronik/db';
+import { loadListPage, type ListParam } from '@/lib/list-page';
+import { PORTAL_LIST_PAGE_SIZE } from '@/server/portal/list-query';
+import { ListPageNav } from '@/components/offset-pagination';
 import { readPortalFeatures } from '@/server/settings/portal-features';
 import { StammdatenForm } from './form';
 import { TaxMasterDataForm } from '@/components/tax-master-data-form';
@@ -12,7 +15,11 @@ import { portalPage } from '@/components/portal-page';
 import { submitTaxChangeAction } from './tax-actions';
 import { fmtDateNumeric, fmtDateTimeShort } from '@/lib/fmt';
 
-async function PortalStammdatenPage() {
+async function PortalStammdatenPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ page?: ListParam }>;
+}) {
   const session = await portalAuth();
   if (!session?.user) redirect(await loginPath('portal'));
   const { tenantId, contactId, clientId } = session.user;
@@ -23,7 +30,8 @@ async function PortalStammdatenPage() {
   ]);
   if (!features.stammdatenSelfService) redirect('/portal/dashboard');
 
-  const [taxData, client, requests] = await withTenantContext(
+  const { page } = await searchParams;
+  const [taxData, client, pending, history] = await withTenantContext(
     { tenantId, actorId: contactId, actorType: 'CLIENT_CONTACT' },
     async (tx) =>
       Promise.all([
@@ -41,16 +49,25 @@ async function PortalStammdatenPage() {
             invoiceEmail: true,
           },
         }),
-        tx.clientMasterChangeRequest.findMany({
-          where: { clientId },
+        // Gesondert vom Verlauf: Ein laufender Antrag sperrt die Formulare auf jeder Seite.
+        tx.clientMasterChangeRequest.findFirst({
+          where: { clientId, status: 'PENDING' },
           orderBy: { createdAt: 'desc' },
-          take: 20,
+          select: { createdAt: true },
+        }),
+        loadListPage(page, PORTAL_LIST_PAGE_SIZE, {
+          count: () => tx.clientMasterChangeRequest.count({ where: { clientId } }),
+          load: (range) =>
+            tx.clientMasterChangeRequest.findMany({
+              ...range,
+              where: { clientId },
+              orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+            }),
         }),
       ]),
+    { isolationLevel: 'RepeatableRead' },
   );
   if (!client) redirect('/portal/dashboard');
-
-  const pending = requests.find((r) => r.status === 'PENDING');
 
   return (
     <div className="p-8 max-w-3xl">
@@ -100,11 +117,11 @@ async function PortalStammdatenPage() {
         disabled={Boolean(pending)}
       />
 
-      {requests.length > 0 && (
+      {history.totalCount > 0 && (
         <div className="mt-8">
           <h2 className="text-sm font-medium text-primary mb-3">Verlauf</h2>
           <ul className="space-y-2">
-            {requests.map((r) => (
+            {history.rows.map((r) => (
               <li key={r.id} className="card p-3 text-sm">
                 <div className="flex items-start gap-2">
                   <StatusIcon status={r.status} />
@@ -122,6 +139,7 @@ async function PortalStammdatenPage() {
               </li>
             ))}
           </ul>
+          <ListPageNav list={history} basePath="/portal/stammdaten" />
         </div>
       )}
     </div>

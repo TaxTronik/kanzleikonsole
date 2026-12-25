@@ -15,14 +15,22 @@ import { ActionError } from '@/server/actions/action-error';
 import { evidenceService } from '@/server/container';
 import { withEditableGwgCheckTx, type GwgStaffActor } from './editable-check';
 import { isPersonalIdType } from './identity-document-validation';
-import type { PersistedIdentityAssignment } from './identity-subject';
+import { samePersonAssignments, type PersistedIdentityAssignment } from './identity-subject';
+import {
+  assertShownIdentitySetsTx,
+  changedIdentitySetFilesTx,
+  type InvalidatedIdentitySet,
+  type ShownIdentitySets,
+} from './invalidated-identity-sets';
+import type { ShownClientKind } from './shown-client-kind';
 
 // --- Zuordnung lösen --------------------------------------------------------------
 
-export interface GwgEvidenceLinkRemovalInput {
+export interface GwgEvidenceLinkRemovalInput extends ShownClientKind {
   checkId: string;
   clientId: string;
   gwgIdDocumentId: string;
+  shownIdentitySets: ShownIdentitySets;
 }
 
 /**
@@ -34,11 +42,16 @@ export async function removeGwgEvidenceLinkTx(
   tx: TxClient,
   data: GwgEvidenceLinkRemovalInput,
   actor: GwgStaffActor,
-): Promise<{ reviewReset: boolean }> {
+): Promise<{ reviewReset: boolean; invalidatedIdentitySets: InvalidatedIdentitySet[] }> {
   return withEditableGwgCheckTx(
     tx,
     actor,
-    { clientId: data.clientId, checkId: data.checkId, select: { status: true } },
+    {
+      clientId: data.clientId,
+      checkId: data.checkId,
+      shownClientKind: data.shownClientKind,
+      select: { status: true },
+    },
     async (check, mutation) => {
       await mutation.claim();
 
@@ -62,6 +75,17 @@ export async function removeGwgEvidenceLinkTx(
       if (!linkedEvidence) {
         throw new ActionError(
           'Der aktive Nachweis ist nicht mehr vorhanden. Bitte Seite neu laden.',
+          'CONFLICT',
+        );
+      }
+
+      const personal = isPersonalIdType(linkedEvidence.type);
+      if (personal) {
+        await assertShownIdentitySetsTx(
+          tx,
+          data.checkId,
+          [linkedEvidence.documentSetId],
+          data.shownIdentitySets,
         );
       }
 
@@ -75,10 +99,10 @@ export async function removeGwgEvidenceLinkTx(
       if (removed.count !== 1) {
         throw new ActionError(
           'Der Nachweis wurde parallel geändert. Bitte Seite neu laden und erneut versuchen.',
+          'CONFLICT',
         );
       }
 
-      const personal = isPersonalIdType(linkedEvidence.type);
       if (personal) {
         // Schon eine entfernte Vorder-/Rückseite ändert den geprüften Satz. Eine
         // etwaige Restseite muss deshalb vor einer Entscheidung erneut bestätigt
@@ -115,17 +139,28 @@ export async function removeGwgEvidenceLinkTx(
           documentId: linkedEvidence.documentId,
         },
       });
-      return { reviewReset: check.status === 'IN_REVIEW' };
+      return {
+        reviewReset: check.status === 'IN_REVIEW',
+        invalidatedIdentitySets: personal
+          ? await changedIdentitySetFilesTx(
+              tx,
+              data.checkId,
+              linkedEvidence.documentSetId,
+              data.shownIdentitySets,
+            )
+          : [],
+      };
     },
   );
 }
 
 // --- Aktuellen Satz festlegen -------------------------------------------------------
 
-export interface CurrentIdentityDocumentSetInput {
+export interface CurrentIdentityDocumentSetInput extends ShownClientKind {
   checkId: string;
   clientId: string;
   documentSetId: string;
+  shownIdentitySets: ShownIdentitySets;
 }
 
 /** Der gewählte Satz muss genau einer Person eindeutig zugeordnet sein. */
@@ -134,7 +169,10 @@ function uniqueSelectionAssignment(
 ): PersistedIdentityAssignment {
   const selected = selectedDocuments[0];
   if (!selected) {
-    throw new ActionError('Der ausgewählte aktive Ausweissatz ist nicht mehr vorhanden.');
+    throw new ActionError(
+      'Der ausgewählte aktive Ausweissatz ist nicht mehr vorhanden.',
+      'CONFLICT',
+    );
   }
   const assignment = {
     naturalClientSubjectId: selected.naturalClientSubjectId,
@@ -172,7 +210,15 @@ export async function selectCurrentIdentityDocumentSetTx(
   return withEditableGwgCheckTx(
     tx,
     actor,
-    { clientId: data.clientId, checkId: data.checkId, select: { status: true } },
+    {
+      clientId: data.clientId,
+      checkId: data.checkId,
+      shownClientKind: data.shownClientKind,
+      select: {
+        status: true,
+        representatives: { select: { id: true, linkedBeneficialOwnerId: true } },
+      },
+    },
     async (check, mutation) => {
       await mutation.claim();
 
@@ -193,6 +239,14 @@ export async function selectCurrentIdentityDocumentSetTx(
           representativeSubjectId: true,
         },
       });
+      // Zuerst der gezeigte Stand: Hat jemand die Person entfernt oder die Zuordnung gelöst,
+      // soll die Seite neu laden und nicht bei jedem Versuch dieselbe Ablehnung zeigen.
+      await assertShownIdentitySetsTx(
+        tx,
+        data.checkId,
+        [data.documentSetId],
+        data.shownIdentitySets,
+      );
       const assignment = uniqueSelectionAssignment(selectedDocuments);
 
       const activeDocuments = await tx.gwgIdDocument.findMany({
@@ -200,7 +254,7 @@ export async function selectCurrentIdentityDocumentSetTx(
           gwgCheckId: data.checkId,
           type: { in: ['PERSONALAUSWEIS', 'REISEPASS'] },
           supersededAt: null,
-          ...assignment,
+          OR: samePersonAssignments(assignment, check.representatives),
         },
         select: { id: true, documentSetId: true, documentId: true, type: true },
       });
@@ -208,8 +262,17 @@ export async function selectCurrentIdentityDocumentSetTx(
         (entry) => entry.documentSetId !== data.documentSetId,
       );
       if (supersededDocuments.length === 0) {
-        throw new ActionError('Dieser Ausweis ist bereits der einzige aktive Satz der Person.');
+        throw new ActionError(
+          'Dieser Ausweis ist bereits der einzige aktive Satz der Person.',
+          'CONFLICT',
+        );
       }
+      await assertShownIdentitySetsTx(
+        tx,
+        data.checkId,
+        activeDocuments.map((entry) => entry.documentSetId),
+        data.shownIdentitySets,
+      );
 
       const superseded = await tx.gwgIdDocument.updateMany({
         where: {
@@ -225,6 +288,7 @@ export async function selectCurrentIdentityDocumentSetTx(
       if (superseded.count !== supersededDocuments.length) {
         throw new ActionError(
           'Die Ausweissätze wurden parallel geändert. Bitte Seite neu laden und erneut versuchen.',
+          'CONFLICT',
         );
       }
 

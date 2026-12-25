@@ -85,8 +85,7 @@ Ok "Docker laeuft."
 # --- 2. .env + Secrets -------------------------------------------------------
 Info ".env vorbereiten"
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) { Die "Node.js fehlt. Bitte Node.js 24 installieren (siehe .nvmrc)." }
-if (-not (Test-Path -LiteralPath $EnvFile)) {
-  Copy-Item -LiteralPath (Join-Path $Root '.env.example') -Destination $EnvFile
+if ((Invoke-EnvTool create $EnvFile (Join-Path $Root '.env.example') SECRET_BOX_KEY 32) -eq 'created') {
   Ok ".env aus .env.example angelegt."
 }
 Ensure-Secret 'AUTH_SECRET'           32 -ReplaceWeak

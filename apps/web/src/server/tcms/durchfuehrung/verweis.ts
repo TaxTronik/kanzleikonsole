@@ -321,17 +321,15 @@ export interface NachweisDokumentWahl {
 
 /**
  * Wählbare Dokumente dieses Mandanten (neueste Version sauber gescannt),
- * neueste zuerst, höchstens `max`. Die Aktion prüft die Auswahl erneut.
+ * neueste zuerst, ohne Grenze: Die Auswahl hat keine Suche. Die Aktion prüft sie erneut.
  */
 export async function nachweisDokumenteTx(
   tx: TxClient,
   bezug: Pick<NachweisBezug, 'tenantId' | 'mandantId'>,
-  max = 200,
 ): Promise<NachweisDokumentWahl[]> {
   const dokumente = await tx.document.findMany({
     where: nachweisDokumentFilter(bezug.tenantId, bezug.mandantId),
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-    take: max,
     select: {
       id: true,
       title: true,

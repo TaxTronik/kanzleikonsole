@@ -89,9 +89,15 @@ describe('GwG-Wiederholungsprüfung', () => {
       gwgBeneficialOwner: { deleteMany: vi.fn() },
       gwgIdDocument: {
         deleteMany: vi.fn(),
-        updateMany: vi.fn().mockResolvedValue({ count: 2 }),
+        // Drei aktive Dateien, davon zwei bestätigt.
+        count: vi.fn().mockResolvedValue(2),
+        findMany: vi.fn().mockResolvedValue([]),
+        updateMany: vi.fn().mockResolvedValue({ count: 3 }),
       },
-      client: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      client: {
+        findUniqueOrThrow: vi.fn().mockResolvedValue({ name: 'Anna Muster' }),
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+      },
       $queryRaw: vi.fn().mockResolvedValue([{ actorType: 'STAFF', resolvedCount: 0 }]),
     } as unknown as TxClient;
 
@@ -101,7 +107,7 @@ describe('GwG-Wiederholungsprüfung', () => {
     });
 
     expect(tx.gwgCheck.updateMany).toHaveBeenCalledWith({
-      where: { clientId: 'client-1', status: 'VERIFIED' },
+      where: { clientId: 'client-1', status: 'VERIFIED', destroyedAt: null },
       data: { status: 'EXPIRED' },
     });
     expect(tx.client.updateMany).toHaveBeenCalledWith({
@@ -159,8 +165,15 @@ describe('GwG-Wiederholungsprüfung', () => {
         update: vi.fn().mockResolvedValue({ id: 'open-review' }),
         create: vi.fn(),
       },
-      gwgIdDocument: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
-      client: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      gwgIdDocument: {
+        count: vi.fn().mockResolvedValue(1),
+        findMany: vi.fn().mockResolvedValue([]),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
+      client: {
+        findUniqueOrThrow: vi.fn().mockResolvedValue({ name: 'Anna Muster' }),
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+      },
       $queryRaw: vi.fn().mockResolvedValue([{ actorType: 'STAFF', resolvedCount: 1 }]),
     } as unknown as TxClient;
 
@@ -243,7 +256,10 @@ describe('GwG-Wiederholungsprüfung', () => {
       where: {
         tenantId: 'tenant-1',
         clientId: 'client-1',
-        status: { in: ['VERIFIED', 'REJECTED', 'EXPIRED'] },
+        OR: [
+          { status: { in: ['VERIFIED', 'REJECTED', 'EXPIRED'] } },
+          { destroyedAt: { not: null } },
+        ],
       },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       include: {
@@ -418,7 +434,10 @@ describe('GwG-Wiederholungsprüfung', () => {
         updateMany: vi.fn(),
         createMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
-      client: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      client: {
+        findUniqueOrThrow: vi.fn().mockResolvedValue({ kind: 'PERSGES' }),
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+      },
     } as unknown as TxClient;
 
     await requireGwgReverificationTx(tx, {
@@ -532,6 +551,7 @@ describe('GwG-Wiederholungsprüfung', () => {
         tenantId: 'tenant-1',
         clientId: 'client-1',
         status: { in: ['DRAFT', 'IN_REVIEW', 'VERIFIED'] },
+        destroyedAt: null,
         id: { not: 'new-review' },
       },
       data: { status: 'EXPIRED' },

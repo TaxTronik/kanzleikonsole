@@ -1,11 +1,24 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import {
+  closeSync,
+  existsSync,
+  mkdtempSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+  writeSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
+  createFile,
   ensureSecret,
   generateSecret,
   getValue,
@@ -146,6 +159,146 @@ test('CLI: Werte nur ueber ENV_TOOL_VALUE, Fehler mit Exit 2', () => {
   assert.equal(cli(['get', file, 'bad key']).status, 2);
   assert.equal(cli(['nope']).status, 2);
 });
+
+test('create legt eine fehlende .env aus der Vorlage an und laesst eine vorhandene stehen', () => {
+  const template = envFile('# Umlaut ü\r\nKEY=\r\n');
+  const file = envFile();
+  assert.equal(cli(['create', file, template]).stdout, 'created\n');
+  assert.deepEqual(readFileSync(file), readFileSync(template));
+  if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600);
+  setValue(file, 'KEY', 'eigener-wert');
+  assert.equal(createFile(file, template), false);
+  assert.equal(cli(['create', file, template]).stdout, 'exists\n');
+  assert.equal(getValue(file, 'KEY'), 'eigener-wert');
+  const missing = envFile();
+  assert.equal(cli(['create', missing, join(dir, 'keine-vorlage')]).status, 2);
+  assert.equal(existsSync(missing), false);
+});
+
+// SECRET_BOX_KEY darf in einer vorhandenen .env nicht neu entstehen. Ein Setup,
+// das zwischen Anlegen und Erzeugen abbrach, holte ihn deshalb nie nach.
+test('create setzt ein Secret mit der neuen Datei zusammen ein', () => {
+  const template = envFile('A=1\nSECRET_BOX_KEY=\nB=2\n');
+  const file = envFile();
+  assert.equal(cli(['create', file, template, 'SECRET_BOX_KEY', '32']).stdout, 'created\n');
+  assert.match(readFileSync(file, 'utf8'), /^A=1\nSECRET_BOX_KEY=[A-Za-z0-9_-]{43}\nB=2\n$/);
+  if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600);
+  const existing = envFile('SECRET_BOX_KEY=\n');
+  assert.equal(cli(['create', existing, template, 'SECRET_BOX_KEY', '32']).stdout, 'exists\n');
+  assert.equal(readFileSync(existing, 'utf8'), 'SECRET_BOX_KEY=\n');
+  const failed = envFile();
+  assert.equal(cli(['create', failed, template, 'SECRET_BOX_KEY', '1']).status, 2);
+  assert.equal(existsSync(failed), false);
+  assert.deepEqual(
+    readdirSync(dir).filter((name) => name.endsWith('.tmp')),
+    [],
+  );
+});
+
+// `link` meldet auch einen Link ins Leere als vorhanden. Das Setup fuellte danach
+// eine .env ohne Vorlagenwerte.
+test(
+  'create ersetzt eine .env, die nur ein Link ins Leere ist',
+  { skip: process.platform === 'win32' },
+  () => {
+    const template = envFile('A=1\nSECRET_BOX_KEY=\n');
+    const file = envFile();
+    symlinkSync(join(dir, 'nirgends', '.env'), file);
+    assert.equal(cli(['create', file, template, 'SECRET_BOX_KEY', '32']).stdout, 'created\n');
+    assert.match(readFileSync(file, 'utf8'), /^A=1\nSECRET_BOX_KEY=[A-Za-z0-9_-]{43}\n$/);
+  },
+);
+
+// Die Vorlage ist eine Pipe: `create` hat die fehlende .env schon festgestellt
+// und wartet auf den Inhalt, waehrend ein zweites Setup die .env anlegt.
+test(
+  'create ersetzt keine .env, die ein gleichzeitiges Setup angelegt hat',
+  { skip: process.platform === 'win32' },
+  async () => {
+    const template = envFile();
+    const file = envFile();
+    assert.equal(spawnSync('mkfifo', [template]).status, 0);
+    const child = spawn(process.execPath, [TOOL, 'create', file, template]);
+    let output = '';
+    child.stdout.setEncoding('utf8').on('data', (chunk) => (output += chunk));
+    const ended = new Promise((done) => child.on('close', done));
+    // Das Oeffnen zum Schreiben wartet auf den Leser, also auf die Pruefung davor.
+    const pipe = openSync(template, 'w');
+    writeFileSync(file, 'AUTH_SECRET=vom-anderen-setup\n');
+    writeSync(pipe, 'AUTH_SECRET=\n');
+    closeSync(pipe);
+    assert.equal(await ended, 0);
+    assert.equal(output, 'exists\n');
+    assert.equal(readFileSync(file, 'utf8'), 'AUTH_SECRET=vom-anderen-setup\n');
+  },
+);
+
+// Eine halb kopierte .env gaelte beim naechsten Start als vorhanden.
+test('Setup- und Startskripte legen die .env nur ueber create an', () => {
+  for (const script of [
+    'setup.sh',
+    'setup.ps1',
+    'win/Start-TaxTronik.ps1',
+    'win/Start-SignalDev.ps1',
+  ]) {
+    const source = readFileSync(join(ROOT, 'scripts', script), 'utf8');
+    assert.match(
+      source,
+      /(?:env-tool\.mjs|Invoke-EnvTool) create .*\.env\.example\S* SECRET_BOX_KEY 32/,
+      script,
+    );
+    assert.doesNotMatch(source, /(?:\bcp|Copy-Item)\b.*\.env\.example/, script);
+  }
+});
+
+// Echte Schreibfehler des Kernels (EFBIG) statt einer Attrappe: Nichts, nur der
+// Anfang oder alles bis auf die letzten Zeichen passt.
+test(
+  'Schreibfehler lassen die Datei unveraendert und keine Teilkopie der Geheimnisse zurueck',
+  { skip: process.platform === 'win32' },
+  () => {
+    // 4094 Byte: Der laengere Wert ueberschreitet 4 KiB erst am Dateiende.
+    const before = `ERSTE=1\nKEY=wegwerf\nFUELLER=${'x'.repeat(4065)}\n`;
+    const file = envFile(before);
+    for (const args of [
+      ['set', file, 'KEY'],
+      ['ensure', file, 'NEU', '32'],
+    ]) {
+      for (const grenze of ['0', '1', '4']) {
+        const result = spawnSync(
+          'bash',
+          ['-c', 'ulimit -f "$1"; shift; exec "$@"', '-', grenze, process.execPath, TOOL, ...args],
+          { encoding: 'utf8', env: { ...process.env, ENV_TOOL_VALUE: 'laengerer-wert' } },
+        );
+        assert.equal(result.status, 2, `${args[0]} ${grenze}: ${result.stderr}`);
+        assert.equal(readFileSync(file, 'utf8'), before);
+        assert.deepEqual(
+          readdirSync(dir).filter((name) => name.endsWith('.tmp')),
+          [],
+        );
+      }
+    }
+    // Eine neue Datei entsteht dabei nicht halb.
+    const created = envFile();
+    for (const grenze of ['0', '1', '4']) {
+      const result = spawnSync(
+        'bash',
+        ['-c', 'ulimit -f "$1"; shift; exec "$@"', '-', grenze, process.execPath, TOOL].concat([
+          'create',
+          created,
+          join(ROOT, '.env.example'),
+        ]),
+        { encoding: 'utf8' },
+      );
+      assert.equal(result.status, 2, `create ${grenze}: ${result.stderr}`);
+      assert.equal(existsSync(created), false);
+      assert.deepEqual(
+        readdirSync(dir).filter((name) => name.endsWith('.tmp')),
+        [],
+      );
+    }
+  },
+);
 
 test(
   'Paritaet mit set_env/get_env aus scripts/ops-lib.sh',

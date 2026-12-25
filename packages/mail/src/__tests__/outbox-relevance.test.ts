@@ -197,6 +197,12 @@ const OBSOLETE: Array<[MailOutboxPurpose, string, unknown, string]> = [
   ],
   [
     'gwg-activated',
+    'Prüfung vernichtet',
+    { status: 'VERIFIED', destroyedAt: new Date(), client: { allowActive: true } },
+    'Die GwG-Prüfung existiert nicht mehr.',
+  ],
+  [
+    'gwg-activated',
     'Freischaltung zurückgenommen',
     { status: 'VERIFIED', client: { allowActive: false } },
     'Die Freischaltung wurde zurückgenommen.',

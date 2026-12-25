@@ -18,6 +18,10 @@ trap 'rm -rf "$TMP_DIR"' EXIT
 
 # shellcheck source=../ops-lib.sh
 source "$REPO_ROOT/scripts/ops-lib.sh"
+# Das Aufraeumen nach einem Abbruch laeuft in einer frischen bash: Die Attrappen
+# der Tests stehen nur im Speicher (test_cleanup_script_reproduces_the_shell
+# prueft die echte Fassung).
+notfall_funktionen() { declare -f; }
 
 TESTS_RUN=0
 TESTS_FAILED=0
@@ -223,7 +227,9 @@ target_version=3.0.0
 target_commit=$(printf 'd%.0s' {1..40})
 requires_db_restore=true
 EOF
-  for args in "--profile tcms up -d app" "--profile risk-layer restart app" "-p x --progress plain start app"; do
+  for args in "--profile tcms up -d app" "--profile risk-layer restart app" "-p x --progress plain start app" \
+    "--workdir /srv up -d app" "--insecure-registry r:5000 up -d" "--workdir /srv --profile tcms up -d tcms-db worker" \
+    "scale app=1 worker=1" "run --rm -d worker" "run --rm -e WERT n8n" "unpause worker" "watch app" "--neu wert up -d app"; do
     : >"$calls"
     # shellcheck disable=SC2086 # Wortzerlegung gewollt: Argumentliste des Testfalls
     if (
@@ -241,12 +247,16 @@ EOF
     [[ ! -s "$calls" ]] || test_fail "compose $args reached docker"
   done
   [[ "$(compose_subcommand --profile tcms --env-file x up -d)" == "up" ]] || test_fail "subcommand parsing"
+  [[ "$(compose_subcommand --workdir /srv --insecure-registry r:5000 up -d)" == "up" ]] || test_fail "hidden global options"
   [[ "$(compose_subcommand ps)" == "ps" ]] || test_fail "plain subcommand parsing"
 
   # Die Operator-CLI startet Tax-CMS und Signal zwischen Migration und
-  # Writer-Aktivierung, also bei bestehendem Marker. Das bleibt erlaubt; jeder
+  # Writer-Aktivierung, also bei bestehendem Marker, und migriert mit `run`.
+  # Das bleibt erlaubt, ebenso alles, was keinen Container startet; jeder andere
   # Aufruf mit einem Writer oder ohne Dienstliste bleibt blockiert.
-  for args in "--profile tcms up -d --no-deps tcms-db" \
+  for args in "run --rm migrate" "run --rm --no-deps backup-dir-init" "--profile tcms scale tcms-api=1" \
+    "--workdir /srv stop app worker n8n" "--insecure-registry r:5000 pull app" "logs app" "exec -T worker true" \
+    "--profile tcms up -d --no-deps tcms-db" \
     "--profile tcms up -d --no-deps --force-recreate --wait --wait-timeout 180 tcms-api" \
     "--profile risk-layer up -d --force-recreate --no-deps --wait --wait-timeout 300 risk-layer"; do
     : >"$calls"
@@ -262,10 +272,28 @@ EOF
     ) >"$out" 2>&1 || { cat "$out" >&2; test_fail "compose $args was blocked although it starts no writer"; }
     [[ -s "$calls" ]] || test_fail "compose $args did not reach docker"
   done
-  for args in "--profile tcms up -d tcms-api app" "up -d" "--profile tcms up -d --wait-timeout 60 n8n"; do
+  # Die Konfigurationspruefung startet app und worker nur fuer einen Lesebefehl.
+  _TAXTRONIK_INTERNAL_COMPOSE_OVERRIDE="$ENV_CHECK_COMPOSE"
+  if compose_starts_writers run --rm --no-deps -T app node dist/env-check.js; then
+    test_fail "the configuration check was treated as a writer start"
+  fi
+  unset _TAXTRONIK_INTERNAL_COMPOSE_OVERRIDE
+  for args in "--profile tcms up -d tcms-api app" "up -d" "--profile tcms up -d --wait-timeout 60 n8n" \
+    "up -dt 5 tcms-db app" "up -dt 5"; do
     # shellcheck disable=SC2086 # Wortzerlegung gewollt: Argumentliste des Testfalls
     compose_starts_writers $args || test_fail "compose $args was not treated as a writer start"
   done
+  # Ein Start des Tax-CMS prueft vorher seinen Bestand, auch hinter gebuendelten
+  # Kurzoptionen; ein Profil im Aufruf ersetzt das aus der Umgebung.
+  for args in "run -t tcms-api" "run --rm -it tcms-api" "--profile tcms up -dt 5" "--profile=tcms up" "up -d tcms-api" \
+    "--workdir /srv --profile tcms up -d" "--insecure-registry r:5000 up -d tcms-api"; do
+    # shellcheck disable=SC2086 # Wortzerlegung gewollt: Argumentliste des Testfalls
+    compose_starts_tcms $args || test_fail "compose $args was not treated as a TCMS start"
+  done
+  COMPOSE_PROFILES='risk-layer, tcms' compose_starts_tcms up -d || test_fail "profile behind a blank was missed"
+  if COMPOSE_PROFILES='tcms' compose_starts_tcms --profile risk-layer up -d; then
+    test_fail "COMPOSE_PROFILES counted although --profile replaces it"
+  fi
   pass "compose writer guard applies after global options and spares only TCMS/Signal starts"
 }
 
@@ -704,6 +732,7 @@ tcms_now() { printf '%s' "$FAKE_NOW"; }
 tcms_sleep() {
   FAKE_NOW=$(( FAKE_NOW + $1 ))
   printf '%s' "$FAKE_NOW" >"$CLOCK"
+  if [[ -n "${WARTEZEIT:-}" ]]; then local einmal="$WARTEZEIT"; WARTEZEIT=""; "$einmal"; fi
   if [[ -n "${ABORT_AFTER:-}" ]] && (( FAKE_NOW >= ABORT_AFTER )); then exit 130; fi
 }
 STUBS
@@ -806,6 +835,56 @@ test_rotation_resumes_after_interruptions() {
   assert_contains "$TMP_DIR/rot-resume.out" "Eine Rotation (token) ist nicht abgeschlossen"
   run_rotation "$env_file" token >/dev/null 2>&1 || test_fail "token rotation did not resume"
   pass "rotation resumes after failures and interruptions without new secrets or a shorter overlap"
+}
+
+# Gegenpruefung 14: Neben backup-full startete rotate-key App und Worker mitten
+# in der Sicherung, und ein deploy in der Wartezeit brachte den schon
+# entfernten Schluessel zurueck.
+test_key_rotation_holds_the_run_lock_except_while_it_waits() {
+  local env_file="$TMP_DIR/rot-sperre.env" out="$TMP_DIR/rot-sperre.out" kid
+  export CALLS="$TMP_DIR/rot-sperre.calls" CLOCK="$TMP_DIR/rot-sperre.clock"
+  export ROTATION_STATE="$TMP_DIR/rot-sperre.rotation" INSTALL_STATE="$TMP_DIR/rot-sperre.state"
+  sperre() { if flock -n "$INSTALL_STATE.lock" true; then printf 'frei'; else printf 'gesperrt'; fi; }
+  # Ein anderer Lauf aendert in der Wartezeit die .env.
+  anderer_lauf() {
+    printf 'WARTEN %s\n' "$(sperre)" >>"$CALLS"
+    set_env TCMS_VERSION 9.9.9
+  }
+  rotieren() {
+    WARTEZEIT="$1" tcms_isolated "$env_file" eval "$(rotation_stubs)"'
+      eval "original_$(declare -f compose)"
+      compose() { original_compose "$@" || return 1; printf "%s version=%s\n" "$(sperre)" "${TCMS_VERSION:-}" >>"$CALLS"; }
+      FAKE_NOW="$(cat "$CLOCK")"
+      cmd_tcms_rotate key'
+  }
+  managed_env "$env_file"; : >"$CALLS"; printf '1700000000' >"$CLOCK"
+  sed -i '/^TCMS_VERSION=/d' "$env_file"; printf 'TCMS_VERSION=1.0.0\n' >>"$env_file"
+  rotieren anderer_lauf >"$out" 2>&1 || { cat "$out" >&2; test_fail "key rotation failed"; }
+  [[ "$(grep -v '^API\|^WRITERS' "$CALLS")" == $'gesperrt version=1.0.0\ngesperrt version=1.0.0\nWARTEN frei\ngesperrt version=9.9.9' ]] || {
+    cat "$CALLS" >&2; test_fail "the lock or the reloaded .env is wrong"; }
+  [[ "$(env_value "$env_file" TCMS_ACTOR_PUBLIC_KEYS)" != *,* ]] || test_fail "old key not removed"
+  assert_key_equals "$env_file" TCMS_VERSION 9.9.9
+
+  # Ein zweiter Aufruf setzt dieselbe Rotation fort und ist zuerst fertig.
+  zweiter_aufruf() { run_rotation "$env_file" key >/dev/null 2>&1 || printf 'ZWEITER GESCHEITERT\n' >>"$CALLS"; }
+  : >"$CALLS"
+  rotieren zweiter_aufruf >"$out" 2>&1 || { cat "$out" >&2; test_fail "the overtaken rotation failed"; }
+  kid="$(env_value "$env_file" TCMS_ACTOR_KEY_ID)"
+  assert_contains "$out" "Rotation ist bereits abgeschlossen: $kid aktiv"
+  [[ "$(grep -c '^API' "$CALLS")" == "2" ]] || { cat "$CALLS" >&2; test_fail "the overtaken rotation restarted tcms-api again"; }
+  assert_not_contains "$CALLS" "ZWEITER GESCHEITERT"
+
+  # Ein tcms restore in der Wartezeit ist gescheitert: nichts starten.
+  offener_restore() { printf 'format=1\nbegonnen=2026-12-22T01:02:03Z\nquelle=/x\nvorab=\n' >"$RESTORE_STATE"; }
+  export RESTORE_STATE="$TMP_DIR/rot-sperre.restore"
+  : >"$CALLS"
+  if rotieren offener_restore >"$out" 2>&1; then test_fail "the rotation continued during an open restore"; fi
+  assert_contains "$out" "Der alte Eintrag bleibt vorerst gueltig."
+  [[ "$(grep -c '^API' "$CALLS")" == "1" && "$(env_value "$env_file" TCMS_ACTOR_PUBLIC_KEYS)" == *,* ]] || \
+    test_fail "the old key was removed during an open restore"
+  rm -f "$RESTORE_STATE"
+  run_rotation "$env_file" key >/dev/null 2>&1 || test_fail "the rotation did not resume after the restore"
+  pass "key rotation holds the run lock, frees it only while waiting and then re-reads .env and state"
 }
 
 # Compose-Attrappe fuer die Code-Schluessel-Rotation: protokolliert je
@@ -1153,6 +1232,10 @@ test_external_keys_change_only_with_an_explicit_setup() {
     tcms_isolated "$env_file" cmd_tcms_setup external --no-start </dev/null >"$out" 2>&1 || test_fail "$fall: repeated setup failed"
     assert_key_equals "$env_file" TCMS_ACTOR_PRIVATE_KEY "$privat"
   done
+  # Volle Platte unter dem Protokoll: Die .env nennt schon das externe Tax-CMS, der
+  # Lauf muss App und Worker noch neu starten. Im Hintergrund, damit set -e gilt.
+  tcms_isolated "$env_file" cmd_tcms_setup external --no-start </dev/null >/dev/full 2>"$out" &
+  wait "$!" || { cat "$out" >&2; test_fail "an unwritable message ends the external setup"; }
   pass "an external Tax-CMS keeps its registered key pair: deploy/update refuse, only setup external creates a new one"
 }
 
@@ -1376,9 +1459,8 @@ test_doctor_flags_app_in_the_tcms_backend_network() {
   pass "doctor flags an app container attached to the TCMS backend network"
 }
 
-# Der Migrationsschritt ist nach einem Neustart aller Dienste der haeufigste
-# Rest: doctor nennt je Endstand den naechsten Schritt, ohne Migration am
-# Pflichtbackup vorbei.
+# doctor nennt je Endstand des Migrationsschritts den naechsten Schritt, ohne
+# Migration am Pflichtbackup vorbei.
 test_doctor_names_the_next_step_for_the_tcms_migration_container() {
   local env_file="$TMP_DIR/doctor-migrate.env" out="$TMP_DIR/doctor-migrate.out" stand
   managed_env "$env_file"
@@ -1393,12 +1475,7 @@ test_doctor_names_the_next_step_for_the_tcms_migration_container() {
       }'
   }
   migrate_stand "exited 0"; assert_contains "$out" "OK       TCMS_MIGRATE"
-  migrate_stand "exited 2"
-  assert_contains "$out" "FEHLT    TCMS_MIGRATE"
-  # Exit 2 deckt auch andere Ursachen ab (etwa ein falsches Passwort).
-  assert_contains "$out" "nichts migriert, meist war tcms-db nach einem Neustart noch nicht erreichbar"
-  assert_contains "$out" "./taxtronik compose --profile tcms restart tcms-migrate"
-  for stand in "exited 3" "exited 65" "exited 137"; do
+  for stand in "exited 2" "exited 3" "exited 65" "exited 137"; do
     migrate_stand "$stand"
     assert_contains "$out" "FEHLT    TCMS_MIGRATE"
     assert_contains "$out" "nicht erfolgreich ($stand)"
@@ -1740,9 +1817,12 @@ run_tcms_rollback() (
   smoke_health() { :; }
   smoke_public_frontend() { :; }
   deploy_readiness() { :; }
+  # Fuer den Git-Hook, der den Lauf waehrend des Checkout-Wechsels unterbricht.
+  export ROLLBACK_PID="$BASHPID"
   start_apps() {
     printf 'apps %s\n' "$TAXTRONIK_VERSION" >>"$calls"
     if [[ -n "${FAIL_APPS_ONCE:-}" && ! -e "$FAIL_APPS_ONCE" ]]; then : >"$FAIL_APPS_ONCE"; return 1; fi
+    if [[ -n "${RB_ABBRUCH:-}" ]]; then rollback_zweimal_beenden; fi
   }
   compose() { printf 'compose %s version=%s api=%s\n' "$*" "${TCMS_VERSION:-}" "${TCMS_API_DIGEST_SUFFIX:-}" >>"$calls"; }
   docker() {
@@ -1886,9 +1966,202 @@ test_failed_rollback_recovery_survives_repeated_signals() {
     [[ "$(tr '\n' ' ' <"$calls")" == "apps tcms " ]] || test_fail "$signal: recovery stopped after: $(tr '\n' ' ' <"$calls")"
     (( rc == 42 )) || test_fail "$signal: exit code $rc hides the original error"
   done
-  # shellcheck disable=SC2016 # sucht Quelltext
-  assert_before "$REPO_ROOT/scripts/ops/rollback.sh" "trap 'exit 129' HUP" 'switch --detach "$state_commit")'
   pass "a failed rollback recovers completely after repeated signals"
+}
+
+# Fuehrt eine Funktion dieses Tests in eigener Sitzung aus. Nur so laesst sich
+# Strg-C nachstellen: Das Terminal schickt es an die ganze Prozessgruppe.
+in_eigener_sitzung() {
+  local skript="$TMP_DIR/sitzung.$BASHPID.sh" rc=0
+  notfall_skript "$1" >"$skript"
+  setsid --wait bash "$skript" </dev/null || rc=$?
+  rm -f -- "$skript"
+  return "$rc"
+}
+
+# Ein Signal waehrend `git switch` wirkt, sobald git fertig ist: Der Checkout
+# steht dann schon auf dem Ziel und muss zurueck. Frueher galt er noch als
+# unveraendert; der Lauf endete ohne Meldung mit dem fremden Checkout.
+test_signal_during_the_checkout_switch_restores_last_good() {
+  local fall signal soll rc
+  for fall in HUP:129 INT:130 TERM:143 STRG-C:130; do
+    IFS=: read -r signal soll <<<"$fall"
+    export RB_REPO="$TMP_DIR/rb-wechsel-$signal" RB_CALLS="$TMP_DIR/rb-wechsel-$signal.calls"
+    tcms_rollback_fixture "$RB_REPO" "$RB_REPO.env" "$RB_REPO.state"; : >"$RB_CALLS"
+    # Nur der erste Wechsel wird unterbrochen, nicht der zurueck.
+    cat >"$RB_REPO/.git/hooks/post-checkout" <<HOOK
+#!/usr/bin/env bash
+[[ ! -e "$RB_REPO/.git/unterbrochen" ]] || exit 0
+: >"$RB_REPO/.git/unterbrochen"
+if [[ "$signal" == STRG-C ]]; then kill -s INT -- "-\$RB_GRUPPE"; else kill -s "$signal" "\$ROLLBACK_PID"; fi
+sleep 0.5
+printf 'wechsel-fertig\n' >>"$RB_CALLS"
+HOOK
+    chmod +x "$RB_REPO/.git/hooks/post-checkout"
+    unterbrochener_wechsel() {
+      export RB_GRUPPE="$$"
+      run_tcms_rollback "$RB_REPO" "$RB_REPO.env" "$RB_REPO.state" "$RB_CALLS"
+    }
+    rc=0
+    in_eigener_sitzung unterbrochener_wechsel >"$RB_REPO.out" 2>&1 || rc=$?
+    (( rc == soll )) || { cat "$RB_REPO.out" >&2; test_fail "$signal: exit code $rc"; }
+    [[ "$(git -C "$RB_REPO" rev-parse HEAD)" == "$ROLLBACK_CURRENT" && -z "$(git -C "$RB_REPO" status --porcelain)" ]] || {
+      cat "$RB_REPO.out" >&2; test_fail "$signal: the checkout stayed on the rollback target"
+    }
+    assert_contains "$RB_REPO.out" "Rollback-Aktivierung fehlgeschlagen"
+    assert_before "$RB_CALLS" "wechsel-fertig" "apps 2.0.0"
+    assert_not_contains "$RB_CALLS" "apps 1.0.0"
+  done
+
+  # Scheitert der Wechsel selbst, bleibt der bisherige Stand unangetastet.
+  local repo="$TMP_DIR/rb-wechsel-scheitert"
+  tcms_rollback_fixture "$repo" "$repo.env" "$repo.state"; : >"$repo.calls"
+  printf 'eigene Aenderung\n' >>"$repo/infra/compose/tcms-release.env"
+  # Ohne if/||: errexit muss wie im echten Lauf greifen.
+  set +e
+  ( set -e; run_tcms_rollback "$repo" "$repo.env" "$repo.state" "$repo.calls" ) >"$repo.out" 2>&1
+  rc=$?
+  set -e
+  (( rc != 0 )) || test_fail "rollback ignored the failed checkout switch"
+  assert_contains "$repo.out" "would be overwritten by checkout"
+  assert_not_contains "$repo.out" "Rollback-Aktivierung fehlgeschlagen"
+  assert_not_contains "$repo.calls" "apps"
+  [[ "$(git -C "$repo" rev-parse HEAD)" == "$ROLLBACK_CURRENT" ]] || test_fail "failed switch moved the checkout"
+  pass "a signal during the checkout switch restores the last-good checkout and containers"
+}
+
+# SIGTERM waehrend des Starts der Zielversion und noch eines waehrend der
+# Wiederherstellung: Der Aufruf endet, sie laeuft weiter (hier bis $RB_ABBRUCH da ist).
+rollback_zweimal_beenden() {
+  kill -s TERM "$ROLLBACK_PID"
+  [[ "$TAXTRONIK_VERSION" == 2.0.0 ]] || return 0
+  local versuch
+  for versuch in {1..300}; do [[ ! -e "$RB_ABBRUCH" ]] || break; sleep 0.1; done
+}
+
+# Gegenpruefung 13: Ein sofort wiederholter Rollback lief neben der
+# Wiederherstellung des ersten, meldete Erfolg, und danach startete diese
+# Tax-CMS wieder auf dem alten Stand.
+test_a_new_rollback_waits_until_the_killed_one_has_recovered() {
+  local repo="$TMP_DIR/rb-doppelt" rc=0
+  local calls="$repo.calls" out="$repo.out" lauf=(run_tcms_rollback "$repo" "$repo.env" "$repo.state" "$repo.calls")
+  tcms_rollback_fixture "$repo" "$repo.env" "$repo.state"; : >"$calls"
+  export RB_ABBRUCH="$repo.weiter"
+  "${lauf[@]}" >"$out" 2>&1 || rc=$?
+  (( rc == 143 )) || { cat "$out" >&2; test_fail "exit code $rc"; }
+  unset RB_ABBRUCH
+  assert_not_contains "$calls" "tcms-api version=1.1.0"
+  rc=0; "${lauf[@]}" >"$out" 2>&1 || rc=$?
+  (( rc == 1 )) || { cat "$out" >&2; test_fail "a second rollback ran next to the recovery (exit $rc)"; }
+  assert_contains "$out" "moeglicherweise sein Aufraeumen nach einem Abbruch"
+  [[ "$(grep -c '^apps ' "$calls")" == "2" ]] || test_fail "the refused rollback started services"
+
+  : >"$repo.weiter"
+  flock -w 20 "$repo.state.lock" true || test_fail "the recovery did not release the lock"
+  assert_before "$calls" "apps 2.0.0" "tcms-api version=1.1.0"
+  assert_key_equals "$repo.env" TCMS_VERSION 1.1.0
+  [[ "$(git -C "$repo" rev-parse HEAD)" == "$ROLLBACK_CURRENT" ]] || test_fail "last-good checkout not restored"
+  "${lauf[@]}" >"$out" 2>&1 || { cat "$out" >&2; test_fail "the repeated rollback failed"; }
+  [[ "$(grep 'tcms-api version=' "$calls" | tail -n1)" == *"tcms-api version=1.0.0"* ]] || test_fail "Tax-CMS does not run the rollback target"
+  assert_key_equals "$repo.env" TCMS_VERSION 1.0.0
+  pass "a new rollback is refused until the recovery of the killed one has ended"
+}
+
+# Alle Befehle, die Dienste starten, stoppen oder ersetzen, teilen sich eine
+# Sperre: Ein `backup` startete SeaweedFS und Redis sonst, waehrend backup-full
+# deren Volumes kalt sichert. Die .env laden sie erst mit der Sperre; der Lauf
+# davor kann sie geaendert haben. Der nach einem Update neu geladene Operator
+# setzt denselben Lauf fort.
+test_runs_that_touch_services_exclude_each_other() {
+  local state="$TMP_DIR/dienstlauf.state" calls="$TMP_DIR/dienstlauf.calls" out="$TMP_DIR/dienstlauf.out" befehl halter
+  fremder_dienstlauf() (
+    STATE="$state"; ENVFILE="$TMP_DIR/dienstlauf.env"
+    protokoll() { printf '%s\n' "$*" >>"$calls"; }
+    configure_initial_deployment_interactive() { :; }; refuse_source_channel_in_production() { :; }
+    ensure_bootstrap_host_requirements() { :; }; preflight_common() { :; }; assert_production_env() { :; }
+    require_cmd() { :; }; require_env() { :; }; tcms_assert_code_key_ready() { :; }; resolve_backup_host_dir() { printf '%s' "$TMP_DIR"; }
+    tcms_deployment_mode() { printf 'managed'; }; validate_tcms_restore_args() { TCMS_RESTORE_FILE=/ein/dump; }
+    TCMS_RESTORE_LOCK="$state.tcms"
+    docker() { protokoll "docker $*"; }; compose() { protokoll "compose $*"; }; git() { protokoll "git $*"; }
+    load_env() { protokoll "env $(flock -n "$state.halter" echo allein)"; }
+    prepare_env_interactive() { load_env; }
+    TCMS_ROTATION_STATE="$state.rotation"; TCMS_CODE_KEY_ROTATION_STATE="$state.code-rotation"
+    start_infra() { protokoll "infra $(flock -n "$state.halter" echo allein)"; exit 0; }
+    $1
+  )
+  printf 'PGDMP' >"$TMP_DIR/dienstlauf.dump"
+  flock "$state.lock" sleep 60 &
+  halter=$!
+  until ! flock -n "$state.lock" true; do sleep 0.05; done
+  for befehl in cmd_deploy cmd_update cmd_rollback cmd_backup_full cmd_tcms_restore \
+    "cmd_tcms rotate-token" "cmd_tcms rotate-key" "cmd_tcms rotate-code-key" "cmd_tcms rotate-code-key --finish" \
+    "cmd_tcms setup managed" "cmd_tcms setup external --no-start" "cmd_tcms setup disabled" "cmd_tcms disable" \
+    "cmd_restore --file $TMP_DIR/dienstlauf.dump --target-url postgresql://example/db --confirm-overwrite"; do
+    : >"$calls"
+    if fremder_dienstlauf "$befehl" >"$out" 2>&1; then test_fail "$befehl ran next to another run"; fi
+    assert_contains "$out" "noch nicht beendet"
+    [[ ! -s "$calls" ]] || { cat "$calls" >&2; test_fail "$befehl touched something before it was refused"; }
+    [[ ! -e "$TMP_DIR/dienstlauf.env" ]] || test_fail "$befehl wrote .env before it was refused"
+  done
+  pkill -P "$halter" || true
+  wait "$halter" 2>/dev/null || true
+  # Geplante Sicherungen fallen nicht aus, sie warten.
+  for befehl in cmd_backup cmd_backup_files; do
+    : >"$calls"
+    flock "$state.lock" flock "$state.halter" sleep 2 &
+    halter=$!
+    until ! flock -n "$state.halter" true; do sleep 0.05; done
+    fremder_dienstlauf "$befehl" >"$out" 2>&1 || { cat "$out" >&2; test_fail "$befehl did not wait"; }
+    assert_contains "$out" "bis zu 60 Minuten"
+    [[ "$(<"$calls")" == $'env allein\ninfra allein' ]] || { cat "$calls" >&2; test_fail "$befehl started services next to another run"; }
+    wait "$halter"
+  done
+  (
+    STATE="$state"
+    dienstlauf_sperren
+    # Wie reexec_updated_operator: exec behaelt den Dateideskriptor.
+    # shellcheck disable=SC2016 # laeuft in der eigenen bash
+    bash -c 'source "$1"; STATE="$2"; dienstlauf_sperren; echo fortgesetzt' _ "$REPO_ROOT/scripts/ops-lib.sh" "$state"
+    if flock -n "$state.lock" true; then echo frei; fi
+    dienstlauf_freigeben
+    flock -n "$state.lock" echo freigegeben
+  ) >"$out" 2>&1 || { cat "$out" >&2; test_fail "the updated operator could not continue its own run"; }
+  [[ "$(<"$out")" == $'fortgesetzt\nfreigegeben' ]] || { cat "$out" >&2; test_fail "the lock was not kept across the reload"; }
+  pass "runs that start or stop services exclude each other, backups wait, a reloaded operator keeps its lock"
+}
+
+# Gegenpruefung 14: Ein `tcms restore`, der noch auf den laufenden Rollback
+# wartet und dann abgewiesen wird, galt schon als laufend: Der Rollback liess
+# tcms-api auf dem alten Stand und meldete Erfolg.
+test_a_waiting_tcms_restore_does_not_count_as_running() {
+  local state="$TMP_DIR/wartend.state" out="$TMP_DIR/wartend.out" calls="$TMP_DIR/wartend.calls" halter restore rc=0
+  : >"$state.tcms"; : >"$calls"
+  flock "$state.lock" sleep 60 &
+  halter=$!
+  until ! flock -n "$state.lock" true; do sleep 0.05; done
+  (
+    STATE="$state"; TCMS_RESTORE_LOCK="$state.tcms"
+    load_env() { :; }; require_env() { :; }; tcms_assert_code_key_ready() { :; }; resolve_backup_host_dir() { printf '%s' "$TMP_DIR"; }
+    tcms_deployment_mode() { printf 'managed'; }; validate_tcms_restore_args() { TCMS_RESTORE_FILE=/ein/dump; }
+    flock() { [[ "$*" != "-w 3 6" ]] || : >"$state.wartet"; command flock "$@"; }
+    cmd_tcms_restore
+  ) >"$out" 2>&1 &
+  restore=$!
+  until [[ -e "$state.wartet" ]]; do sleep 0.05; done
+  (
+    TCMS_RESTORE_LOCK="$state.tcms"; TCMS_RESTORE_STATE="$state.merker"
+    compose() { printf 'compose %s\n' "$*" >>"$calls"; }
+    tcms_restart_api
+  ) >"$out.api" 2>&1 || test_fail "tcms-api restart failed"
+  kill -0 "$restore" 2>/dev/null || test_fail "the restore no longer waited; nothing was tested"
+  assert_contains "$calls" "compose --profile tcms up -d --no-deps --force-recreate"
+  assert_not_contains "$out.api" "bleibt gestoppt"
+  wait "$restore" || rc=$?
+  (( rc == 1 )) || test_fail "the waiting restore was not refused (exit $rc)"
+  assert_contains "$out" "noch nicht beendet"
+  pkill -P "$halter" || true
+  wait "$halter" 2>/dev/null || true
+  pass "a tcms restore that is still waiting and then refused does not keep tcms-api stopped"
 }
 
 # ---------------------------------------------------------------------------
@@ -1907,6 +2180,7 @@ docker() {
     "exec taxtronik-tcms-db psql"*"SELECT CASE"*) printf 'ok\n' ;;
     "exec taxtronik-tcms-db psql"*) BESTAND="${BESTAND:-schema}"; tcms_bestand_antwort "$*"; return ;;
     "inspect taxtronik-tcms-api") return 0 ;;
+    "wait taxtronik-tcms-migrate") printf '0\n' ;;
   esac
   return 0
 }
@@ -2232,6 +2506,199 @@ test_full_backup_restart_survives_repeated_signals_and_a_closed_terminal() {
   pass "full backup: the console returns and no plaintext remains after repeated signals or a closed terminal"
 }
 
+# Strg-C erreicht jedes Programm der Prozessgruppe. docker compose faengt es
+# selbst ab, auch wenn die Shell es ignoriert, und brach den Wiederanlauf beim
+# zweiten Druck ab. Der Stellvertreter (node) verhaelt sich ebenso.
+test_second_ctrl_c_does_not_reach_the_restart() {
+  local env_file="$TMP_DIR/voll-strgc.env" out="$TMP_DIR/voll-strgc.out" rc=0
+  export CALLS="$TMP_DIR/voll-strgc.calls" PSQL_STDIN="$TMP_DIR/voll-strgc.stdin" BACKUP_HOST_DIR="$TMP_DIR/voll-strgc"
+  export STRGC_ENV="$env_file" STRGC_LAEUFT="$TMP_DIR/voll-strgc.laeuft"
+  managed_env "$env_file"; : >"$CALLS"
+  strg_c_lauf() {
+    export STRGC_GRUPPE="$$"
+    # shellcheck disable=SC2016 # Expansion erst in tcms_isolated
+    full_backup_run "$STRGC_ENV" '
+      run_backup() {
+        printf klartext >"$1/x"
+        ( sleep 0.3; kill -s INT -- "-$STRGC_GRUPPE" ) &
+        bash -c "sleep 5"
+        protokoll weiter
+      }
+      restart_backup_infra() {
+        rm -f -- "$STRGC_LAEUFT"
+        ( until [[ -e "$STRGC_LAEUFT" ]]; do sleep 0.05; done; kill -s INT -- "-$STRGC_GRUPPE" ) &
+        node -e "
+          process.on(\"SIGINT\", () => process.exit(130));
+          require(\"node:fs\").writeFileSync(process.env.STRGC_LAEUFT, \"\");
+          setTimeout(() => process.exit(0), 1000);" || return 1
+        protokoll infra-laeuft
+      }'
+  }
+  in_eigener_sitzung strg_c_lauf >"$out" 2>&1 || rc=$?
+  (( rc == 130 )) || { cat "$out" >&2; test_fail "exit code $rc"; }
+  assert_before "$CALLS" "infra-laeuft" "anlauf-tcms"
+  assert_before "$CALLS" "anlauf-tcms" "start_apps"
+  assert_not_contains "$CALLS" "weiter"
+  assert_not_contains "$out" "Notfall-Wiederanlauf"
+  [[ -d "$BACKUP_HOST_DIR/full" && -z "$(find "$BACKUP_HOST_DIR" -name .staging)" ]] || test_fail "plaintext staging left behind"
+  pass "a second Ctrl-C does not reach the restart after an aborted full backup"
+}
+
+# Unter cron, timeout oder aus einem Skript fuehrt der Lauf seine Prozessgruppe
+# nicht an. Auch dort beendet ein zweites `kill` auf seine PID nur das Warten.
+test_second_term_only_ends_the_waiting() {
+  local env_file="$TMP_DIR/voll-term.env" out="$TMP_DIR/voll-term.out" rc=0 versuch
+  export CALLS="$TMP_DIR/voll-term.calls" PSQL_STDIN="$TMP_DIR/voll-term.stdin" BACKUP_HOST_DIR="$TMP_DIR/voll-term"
+  managed_env "$env_file"; : >"$CALLS"
+  # shellcheck disable=SC2016 # Expansion erst in tcms_isolated
+  full_backup_run "$env_file" '
+    run_backup() {
+      export LAUF_PID="$BASHPID"
+      [[ "$(ps -o pgid= -p "$LAUF_PID" | tr -d " ")" != "$LAUF_PID" ]] || protokoll gruppenleiter
+      printf klartext >"$1/x"
+      sleep 0.2 & # endet waehrend des Aufraeumens; darauf darf der Lauf nicht warten
+      kill -s TERM "$LAUF_PID"
+      protokoll weiter
+    }
+    restart_backup_infra() { sleep 0.4; kill -s TERM "$LAUF_PID"; sleep 0.5; protokoll infra-laeuft; }' >"$out" 2>&1 || rc=$?
+  (( rc == 143 )) || { cat "$out" >&2; test_fail "exit code $rc"; }
+  # Der Aufrufer kehrt sofort zurueck; das Aufraeumen laeuft fuer sich weiter.
+  for versuch in {1..100}; do
+    ! grep -qx start_apps "$CALLS" || [[ -n "$(find "$BACKUP_HOST_DIR" -name .staging)" ]] || break
+    sleep 0.1
+  done
+  assert_before "$CALLS" "infra-laeuft" "anlauf-tcms"
+  assert_before "$CALLS" "anlauf-tcms" "start_apps"
+  assert_not_contains "$CALLS" "gruppenleiter"
+  assert_not_contains "$CALLS" "weiter"
+  [[ "$(grep -c '^start_apps$' "$CALLS")" == "1" ]] || test_fail "the console was not started exactly once"
+  [[ -d "$BACKUP_HOST_DIR/full" && -z "$(find "$BACKUP_HOST_DIR" -name .staging)" ]] || test_fail "plaintext staging left behind"
+  pass "a second TERM to a run started by a script only ends the waiting, not the restart"
+}
+
+# Fehlt der Platz fuer das Aufraeumskript, stoppt der Lauf vor dem ersten
+# Eingriff, und die angefangene Datei belegt nicht auch noch den Rest.
+test_unprepared_cleanup_stops_early_and_leaves_nothing_behind() {
+  local tmp="$TMP_DIR/voll-platz" out="$TMP_DIR/voll-platz.out" rc=0
+  mkdir -p "$tmp"
+  # shellcheck disable=SC2016 # laeuft in der eigenen bash
+  TMPDIR="$tmp" bash -c 'set -e; source "$1"
+    notfall_funktionen() { printf angefangen; return 1; }
+    notfall_traps full_backup_exit_cleanup EXIT HUP INT TERM
+    echo weiter' _ "$REPO_ROOT/scripts/ops-lib.sh" >"$out" 2>&1 || rc=$?
+  (( rc == 1 )) || { cat "$out" >&2; test_fail "exit code $rc"; }
+  assert_contains "$out" "Aufraeumen fuer den Abbruchfall nicht vorbereitet"
+  assert_not_contains "$out" "weiter"
+  [[ -z "$(ls -A "$tmp")" ]] || test_fail "unfinished cleanup script left behind"
+  pass "a full disk stops the run before it touches anything and leaves no unfinished file"
+}
+
+# bash 5.2 verliert bei einem Signal gelegentlich den Funktionskontext. Hier ist
+# die Shell danach sicher unbrauchbar: Das Aufraeumen haengt nicht von ihr ab.
+test_cleanup_does_not_depend_on_the_interrupted_shell() {
+  local env_file="$TMP_DIR/voll-shell.env" out="$TMP_DIR/voll-shell.out" ende soll rc
+  export CALLS="$TMP_DIR/voll-shell.calls" PSQL_STDIN="$TMP_DIR/voll-shell.stdin" BACKUP_HOST_DIR="$TMP_DIR/voll-shell"
+  managed_env "$env_file"
+  # shellcheck disable=SC2016 # Expansion erst in tcms_isolated
+  for ende in 'kill -s TERM "$BASHPID":143' 'exit 7:7'; do
+    soll="${ende##*:}"; ende="${ende%:*}"
+    rm -rf -- "$BACKUP_HOST_DIR"; : >"$CALLS"; rc=0
+    full_backup_run "$env_file" "
+      run_backup() {
+        printf klartext >\"\$1/x\"
+        unset -f full_backup_exit_cleanup restart_after_full_backup full_backup_dienst_starten remove_full_backup_staging shield_exit_cleanup start_apps
+        ROOT=/verstellt; TCMS_DB_CONTAINER=verstellt
+        $ende
+      }" >"$out" 2>&1 || rc=$?
+    (( rc == soll )) || { cat "$out" >&2; test_fail "$ende: exit code $rc"; }
+    assert_before "$CALLS" "anlauf-tcms" "start_apps"
+    [[ -d "$BACKUP_HOST_DIR/full" && -z "$(find "$BACKUP_HOST_DIR" -name .staging)" ]] || test_fail "$ende: plaintext staging left behind"
+  done
+  pass "the cleanup runs in a fresh shell with the functions and settings from before the abort"
+}
+
+# Ein eben abgezweigter Kindprozess kennt die Traps noch, bis bash sie
+# zuruecksetzt (3 von 1500 Laeufen). Hier setzt er sie selbst wieder: Er endet,
+# raeumt aber nicht auf; sonst starteten die Dienste zweimal.
+test_only_the_run_itself_cleans_up() {
+  export KIND_LOG="$TMP_DIR/kind.log"
+  local signal soll fall rc
+  kind_aufraeumen() { shield_exit_cleanup; printf 'aufgeraeumt %s %s\n' "$1" "$2" >>"$KIND_LOG"; exit "$1"; }
+  for fall in HUP:129 INT:130 TERM:143; do
+    signal="${fall%:*}" soll="${fall#*:}" rc=0
+    : >"$KIND_LOG"
+    (
+      notfall_traps kind_aufraeumen EXIT HUP INT TERM
+      wieder="$(trap -p "$signal")"; kind=0
+      ( eval "$wieder"; kill -s "$signal" "$BASHPID"; sleep 2 ) || kind=$?
+      printf 'kind %s\n' "$kind" >>"$KIND_LOG"
+      kill -s "$signal" "$BASHPID"
+      sleep 2
+    ) || rc=$?
+    (( rc == soll )) || test_fail "$signal: exit code $rc"
+    [[ "$(<"$KIND_LOG")" == "kind $soll"$'\n'"aufgeraeumt $soll $signal" ]] || { cat "$KIND_LOG" >&2; test_fail "$signal: a child cleaned up"; }
+  done
+  pass "only the run itself cleans up, never a child that still knows the traps"
+}
+
+# Ohne Attrappen: Die frische Shell kennt alle Funktionen und Einstellungen der
+# CLI, das Skript dafuer enthaelt keine exportierten Werte (dort stehen die
+# Geheimnisse der .env), und nichts bleibt liegen.
+test_cleanup_script_reproduces_the_shell() {
+  local lib="$REPO_ROOT/scripts/ops-lib.sh" skript="$TMP_DIR/notfall.sh" out="$TMP_DIR/notfall.out" rc=0
+  local tmp="$TMP_DIR/notfall-tmp" ablage="$TMP_DIR/notfall-ablage" wert
+  export NOTFALL_GEHEIM="wegwerf-$BASHPID-$RANDOM"
+  # shellcheck disable=SC2016 # laeuft in der eigenen bash
+  bash -c 'source "$1"; MEHRZEILIG=$'"'"'erste\n"zweite" $x'"'"'; LISTE=("a b" "*"); TCMS_RESTORE_FILE=/ein/dump
+    notfall_skript eval' _ "$lib" >"$skript"
+  # shellcheck disable=SC2016 # laeuft in der eigenen bash
+  cmp <(bash -c 'source "$1"; declare -f' _ "$lib") <(bash "$skript" 'declare -f') || test_fail "functions differ in the fresh shell"
+  # shellcheck disable=SC2016 # laeuft in der eigenen bash
+  wert="$(bash "$skript" 'printf "%s|%s|%s|%s|%s|%s" "$MEHRZEILIG" "${LISTE[1]}" "$TCMS_RESTORE_FILE" "$ROOT" "$NOTFALL_GEHEIM" "$-"')"
+  [[ "$wert" == $'erste\n"zweite" $x|*|/ein/dump|'"$ROOT|$NOTFALL_GEHEIM|"*e*u* ]] || test_fail "settings differ in the fresh shell: $wert"
+  assert_not_contains "$skript" "$NOTFALL_GEHEIM"
+
+  mkdir -p "$tmp" "$ablage/full/20261223T000000Z/.staging"
+  # shellcheck disable=SC2016 # laeuft in der eigenen bash
+  BACKUP_HOST_DIR="$ablage" TMPDIR="$tmp" bash -c 'set -e; source "$1"
+    export _FULL_BACKUP_STAGING="$BACKUP_HOST_DIR/full/20261223T000000Z/.staging" _FULL_BACKUP_SERVICES_QUIESCED=0
+    notfall_traps full_backup_exit_cleanup EXIT HUP INT TERM
+    ls -A "$TMPDIR"
+    kill -s TERM "$$"
+    echo weiter' _ "$lib" >"$out" 2>&1 || rc=$?
+  (( rc == 143 )) || { cat "$out" >&2; test_fail "exit code $rc"; }
+  [[ ! -e "$ablage/full/20261223T000000Z/.staging" ]] || test_fail "the real cleanup left the staging behind"
+  [[ -z "$(tr -d '[:space:]' <"$out")" ]] || { cat "$out" >&2; test_fail "script on disk or output after the abort"; }
+  pass "the cleanup shell has the functions and settings of the CLI, no exported value on disk and leaves nothing behind"
+}
+
+# Ein zweites Signal waehrend `exit` laesst bash 5.2 den EXIT-Trap gelegentlich
+# auslassen (5 von 1500 Laeufen). Hier fehlt er ganz: Das Signal raeumt selbst auf.
+test_signals_clean_up_without_the_exit_trap() {
+  local dir="$TMP_DIR/ohne-exit" env_file="$TMP_DIR/ohne-exit.env" out="$TMP_DIR/ohne-exit.out" fall signal soll rc
+  export CALLS="$TMP_DIR/ohne-exit.calls" PSQL_STDIN="$TMP_DIR/ohne-exit.stdin" BACKUP_HOST_DIR="$dir"
+  managed_env "$env_file"
+  for fall in HUP:129 INT:130 TERM:143; do
+    IFS=: read -r signal soll <<<"$fall"
+    rm -rf "$dir"; : >"$CALLS"; rc=0
+    SIGNAL="$signal" full_backup_run "$env_file" \
+      'run_backup() { printf klartext >"$1/x"; trap - EXIT; kill -s "$SIGNAL" "$BASHPID"; protokoll weiter; }' >"$out" 2>&1 || rc=$?
+    (( rc == soll )) || { cat "$out" >&2; test_fail "$signal: exit code $rc"; }
+    assert_before "$CALLS" "anlauf-tcms" "start_apps"
+    assert_not_contains "$CALLS" "weiter"
+    [[ -d "$dir/full" && -z "$(find "$dir" -name .staging)" ]] || test_fail "$signal: plaintext staging left behind"
+
+    rm -rf "$dir"; mkdir -p "$dir"; rc=0
+    SIGNAL="$signal" tcms_isolated "$env_file" eval '
+      docker() { printf klartext; trap - EXIT; kill -s "$SIGNAL" "$BASHPID"; }
+      publish_tcms_dump "$BACKUP_HOST_DIR" tcms-db-x.dump' >"$out" 2>&1 || rc=$?
+    (( rc == 1 )) || { cat "$out" >&2; test_fail "$signal: dump exit code $rc"; }
+    [[ -z "$(ls -A "$dir")" ]] || test_fail "$signal: plaintext dump left behind"
+    [[ ! -s "$out" ]] || { cat "$out" >&2; test_fail "$signal: cleanup was noisy"; }
+  done
+  pass "HUP, INT and TERM clean up themselves, even when bash skips the EXIT trap"
+}
+
 # Ohne sicherbaren TCMS-Stand gibt es keinen gemeinsamen Wiederanlaufpunkt:
 # Das Full-Backup lehnt ab, solange noch alles laeuft.
 test_full_backup_refuses_an_unusable_tcms_state_before_stopping_anything() {
@@ -2508,6 +2975,60 @@ test_tcms_restore_restores_roles_then_data_then_migrates() {
   pass "TCMS restore: api stopped, current state saved, roles from .env, data and migration in a new database, then swap and api"
 }
 
+# Gegenpruefung 13: Kann bash 5.2 den Trap eines Signals nicht lesen, endet der
+# Lauf mit Exit 2, ohne dass HUP, INT oder TERM aufraeumen. Der EXIT-Trap faengt
+# das auf. Ein regulaerer Abbruch nennt weiter nur seinen eigenen Grund.
+test_tcms_restore_cleans_up_after_an_unexpected_end() {
+  local env_file="$TMP_DIR/restore-ende.env" dump="$TMP_DIR/restore-ende/tcms-db.dump" out="$TMP_DIR/restore-ende.out" fall rc
+  export CALLS="$TMP_DIR/restore-ende.calls" PSQL_STDIN="$TMP_DIR/restore-ende.stdin"
+  managed_env "$env_file"
+  mkdir -p "$(dirname "$dump")"; printf 'PGDMP-wegwerf' >"$dump"
+  ( cd "$(dirname "$dump")" && sha256sum tcms-db.dump >tcms-db.dump.sha256 )
+  restore_ende() {
+    : >"$CALLS"; : >"$PSQL_STDIN"; rc=0
+    tcms_isolated "$env_file" eval "$(tcms_db_docker_stub)"'
+      compose() { printf "compose %s\n" "$*" >>"$CALLS"; }
+      tcms_wait_db_healthy() { :; }
+      resolve_backup_host_dir() { printf "%s" "'"$TMP_DIR"'/restore-ende-backups"; }
+      run_backup_tcms() { _TCMS_BACKUP_FILE="$1/x.dump"; }
+      tcms_migrate_lauf() { :; }; tcms_restart_api() { :; }
+      '"$1"'
+      cmd_tcms_restore --file "'"$dump"'" --confirm-overwrite RESTORE_TCMS_DATABASE' >"$out" 2>&1 || rc=$?
+  }
+  # In der frischen Shell gelten die Attrappen; `exit` steht fuer das Ende der alten.
+  for fall in 'run_backup_tcms() { exit 2; }' 'tcms_migrate_lauf() { [[ "$1" != tcms_restore_neu ]] || exit 2; }' 'tcms_restore_einspielen() { exit 0; }'; do
+    restore_ende "$fall"
+    if [[ "$fall" == *'exit 0'* ]]; then
+      (( rc == 1 )) || test_fail "$fall: exit code $rc"
+    else
+      (( rc == 2 )) || { cat "$out" >&2; test_fail "$fall: exit code $rc"; }
+      assert_contains "$out" "TCMS-Restore unerwartet beendet (Exit 2)."
+    fi
+    assert_contains "$out" "Die bisherige TCMS-Datenbank ist unveraendert; tcms-api ist gestoppt."
+    [[ "$(grep -c '^FEHLER' "$out")" == "1" ]] || { cat "$out" >&2; test_fail "$fall: more than one message"; }
+    assert_not_contains "$PSQL_STDIN" "RENAME"
+    if [[ "$fall" == tcms_migrate* ]]; then
+      assert_contains "$CALLS" "docker rm -f taxtronik-tcms-migrate"
+      [[ "$(grep -c '^DROP DATABASE IF EXISTS tcms_restore_neu' "$PSQL_STDIN")" == "2" ]] || test_fail "$fall: the new database stayed"
+    fi
+  done
+  # Nach dem Tausch gilt der neue Stand.
+  restore_ende 'tcms_restart_api() { exit 2; }'
+  (( rc == 2 )) || { cat "$out" >&2; test_fail "after the swap: exit code $rc"; }
+  assert_contains "$out" "ein weiterer Restore ist nicht noetig"
+  for fall in 'tcms_restart_api() { return 1; }:aber tcms-api ist nicht healthy' 'export FAIL_RESTORE=1:pg_restore fehlgeschlagen'; do
+    restore_ende "${fall%:*}"
+    (( rc == 1 )) || { cat "$out" >&2; test_fail "$fall: exit code $rc"; }
+    assert_contains "$out" "${fall##*:}"
+    assert_not_contains "$out" "unerwartet"
+    [[ "$(grep -c '^FEHLER' "$out")" == "1" ]] || { cat "$out" >&2; test_fail "$fall: more than one message"; }
+  done
+  restore_ende ''
+  (( rc == 0 )) || { cat "$out" >&2; test_fail "a healthy restore failed"; }
+  assert_not_contains "$out" "FEHLER"
+  pass "an unexpected end of the restore is cleaned up like a signal; a regular abort names only its own reason"
+}
+
 # Neuer Host im Release-Kanal: Ohne Installationsstand loest der Restore den
 # signierten Release-Vertrag selbst auf; fehlende Images bezieht er, bevor
 # irgendein Dienst angefasst wird.
@@ -2636,8 +3157,8 @@ test_open_restore_blocks_every_tcms_start_and_backup() {
     cmd_tcms_rotate_code_key "tcms_prepare_rollback HEAD HEAD" \
     "compose --profile tcms up -d --no-deps tcms-api" "compose --profile tcms up -d" "compose --profile=tcms up -d" \
     "compose --profile tcms restart tcms-api" "compose start" "compose --profile tcms run --rm tcms-migrate" \
+    "compose --profile tcms restart" \
     "compose --profile tcms scale tcms-api=1" "compose scale --no-deps tcms-migrate=1" \
-    "compose --profile tcms restart tcms-db" "compose --profile tcms restart --timeout 5 app tcms-db" \
     "COMPOSE_PROFILES=risk-layer,tcms; compose up -d"; do
     if gesperrt_lauf "$befehl"; then cat "$out" >&2; test_fail "open restore did not stop: $befehl"; fi
     assert_contains "$out" "TCMS-Wiederherstellung nicht abgeschlossen"
@@ -2649,7 +3170,7 @@ test_open_restore_blocks_every_tcms_start_and_backup() {
   [[ "$vorher" == "$(sha256sum "$env_file")" ]] || test_fail "a refused command changed .env"
   # Konsole, Datenbankserver und Diagnose bleiben erreichbar.
   for befehl in "compose up -d app worker" "compose restart app" "compose --profile tcms up -d --no-deps tcms-db" \
-    "compose --profile tcms restart --no-deps tcms-db" "compose --profile tcms start tcms-db" \
+    "compose --profile tcms restart tcms-db" "compose --profile tcms start tcms-db" \
     "compose --profile tcms logs tcms-api" "compose --profile tcms stop tcms-api" "compose up -d"; do
     gesperrt_lauf "$befehl" || { cat "$out" >&2; test_fail "open restore blocked: $befehl"; }
     assert_contains "$CALLS" "docker compose"
@@ -2668,6 +3189,42 @@ test_open_restore_blocks_every_tcms_start_and_backup() {
   assert_contains "$out" "INFO     TCMS_RESTORE"
   assert_not_contains "$out" "FEHLT    TCMS_RESTORE"
   pass "an open TCMS restore blocks deploy, update, rollback, rotation, backup and direct compose starts, not the console"
+}
+
+# Regel: Den Migrationsschritt startet nur die CLI. Von Hand legte er nach einem
+# Datenverlust ein leeres Schema an, das deploy als ersten Start ablehnt.
+test_only_the_cli_starts_the_tcms_migration() {
+  local env_file="$TMP_DIR/nur-cli.env" out="$TMP_DIR/nur-cli.out" befehl
+  export CALLS="$TMP_DIR/nur-cli.calls" PSQL_STDIN="$TMP_DIR/nur-cli.stdin" RESTORE_STATE="$TMP_DIR/nur-cli.offen"
+  managed_env "$env_file"
+  nur_cli_lauf() {
+    : >"$CALLS"
+    tcms_isolated "$env_file" eval "$(tcms_db_docker_stub)"'
+      render_s3_config() { :; }; reconcile_n8n_encryption_key_from_volume() { :; }
+      ensure_compose_image_pinning() { :; }; assert_writer_start_authorized() { :; }
+      load_env; '"$1" >"$out" 2>&1
+  }
+  for befehl in "compose --profile tcms restart tcms-migrate" "compose up -d tcms-api tcms-migrate" \
+    "compose --profile tcms run --rm tcms-migrate" "compose scale tcms-migrate=1" "compose start tcms-migrate" \
+    "compose --profile tcms-migrate up -d" "compose --profile=tcms-migrate restart" "compose --profile '*' up -d" \
+    "COMPOSE_PROFILES=tcms,tcms-migrate; compose up -d" "COMPOSE_PROFILES='tcms, tcms-migrate'; compose up -d" \
+    "compose run -t tcms-migrate" "compose run --rm -it tcms-migrate" "compose run --rm -t --user 0 tcms-migrate sh" \
+    "compose run -e WERT tcms-migrate" "compose up -dt 5 tcms-migrate" "compose --profile tcms-migrate up -dt 5" \
+    "compose --workdir /srv up -d tcms-migrate" "compose --workdir /srv --profile tcms-migrate up -d" \
+    "compose --insecure-registry r:5000 --profile tcms-migrate up -d" "compose --profile tcms-migrate watch"; do
+    if nur_cli_lauf "$befehl"; then cat "$out" >&2; test_fail "started the migration by hand: $befehl"; fi
+    assert_contains "$out" "tcms-migrate startet nur ueber ./taxtronik deploy, tcms setup oder tcms restore"
+    assert_not_contains "$CALLS" "docker compose"
+  done
+  for befehl in "compose --profile tcms up -d" "compose --profile tcms restart" "compose --profile tcms restart tcms-db" \
+    "compose --profile '*' restart tcms-api" "compose --profile tcms logs tcms-migrate" "compose --profile '*' stop" \
+    "COMPOSE_PROFILES='*'; compose --profile tcms up -d" "compose up -t 5 -d tcms-db" "compose run --rm -t app" \
+    "tcms_migrate_lauf tcms"; do
+    nur_cli_lauf "$befehl" || { cat "$out" >&2; test_fail "refused: $befehl"; }
+    assert_contains "$CALLS" "docker compose"
+  done
+  assert_contains "$CALLS" "up -d --no-deps tcms-migrate"
+  pass "only deploy, tcms setup and tcms restore start the TCMS migration"
 }
 
 # ---------------------------------------------------------------------------
@@ -2862,6 +3419,14 @@ test_scheduled_tcms_backup_rotates_only_its_directory_and_stamps() {
        -f "$dir/tcms-db-20260105-013000-abc5.dump" ]] || test_fail "$i failed dump: $(find "$dir" -name 'tcms-db-*.dump' -printf '%f ')"
   done
   [[ ! -e "$BACKUP_STAMP" ]] || test_fail "stamp written after a failed dump"
+  # Das Protokoll liegt auf derselben vollen Platte: Schon die erste Meldung
+  # laesst sich nicht schreiben, rotiert wird trotzdem.
+  for i in 1 2 3; do printf 'alt\n' >"$dir/tcms-db-2026010$i-013000-abc$i.dump"; done
+  # Im Hintergrund, weil set -e in einer Bedingung nicht gilt, wohl aber unter cron.
+  FAIL_DUMP=1 rotation_run >/dev/full 2>&1 &
+  if wait "$!"; then test_fail "failed dump on a full disk reported success"; fi
+  [[ "$(find "$dir" -name 'tcms-db-*.dump' | wc -l)" == "3" && -f "$dir/$neu" ]] || \
+    test_fail "no rotation without a writable log: $(find "$dir" -name 'tcms-db-*.dump' -printf '%f ')"
   # Ungueltige Aufbewahrung: Abbruch vor jedem Dump.
   : >"$CALLS"
   sed -i 's/^TCMS_BACKUP_KEEP=3$/TCMS_BACKUP_KEEP=0/' "$env_file"
@@ -2968,6 +3533,74 @@ test_tcms_backup_stamp_is_written_atomically_or_not_at_all() {
   pass "TCMS backup stamp is written atomically with 0600 or not at all"
 }
 
+# Echte Schreibfehler des Kernels ohne root: Keine Datei wird groesser als $1 KiB.
+mit_dateigrenze() {
+  local grenze="$1"
+  shift
+  ( trap '' XFSZ; ulimit -f "$grenze"; "$@" )
+}
+
+# Eine Gruppe { printf ...; } >datei meldet nur ihren letzten Befehl: Auf voller Platte
+# ersetzte danach mv den Rotationszustand durch eine leere Datei, und keine Rotation
+# liess sich mehr fortsetzen.
+test_tcms_state_files_survive_write_errors() {
+  local dir="$TMP_DIR/zustand-schreibfehler" out="$TMP_DIR/zustand-schreibfehler.out" datei rc
+  mkdir -p "$dir"
+  schreiben() {
+    TCMS_ROTATION_STATE="$dir/rotation" TCMS_CODE_KEY_ROTATION_STATE="$dir/code-key"
+    TCMS_BACKUP_STAMP="$dir/stempel" TCMS_RESTORE_STATE="$dir/restore"
+    _TCMS_ROT_KIND=token _TCMS_ROT_PHASE=prepared _TCMS_ROT_OLD=tok:alt _TCMS_ROT_NEW=tok:neu
+    _TCMS_ROT_CREATED=1700000000 _TCMS_ROT_SWITCHED=""
+    _TCMS_CKR_PHASE=prepared _TCMS_CKR_OLD=ck:alt _TCMS_CKR_NEW=ck:neu
+    _TCMS_CKR_CREATED=1700000000 _TCMS_CKR_PUBLISHED=""
+    case "$1" in
+      rotation) tcms_write_rotation_state ;;
+      code-key) tcms_write_code_key_rotation_state ;;
+      stempel) tcms_backup_stamp_write tcms-db-neu.dump ;;
+      restore) tcms_restore_merker_schreiben 2026-12-23T00:00:00Z neu.dump alt.dump ;;
+    esac
+  }
+  for datei in rotation code-key stempel restore; do
+    printf 'bisher=1\n' >"$dir/$datei"
+    cp "$dir/$datei" "$dir/$datei.before"
+    rc=0
+    mit_dateigrenze 0 schreiben "$datei" 2>&1 | cat >"$out" || rc=$?
+    cmp -s "$dir/$datei" "$dir/$datei.before" || test_fail "a write error emptied the $datei file"
+    (( rc != 0 )) || test_fail "a write error of the $datei file was reported as success"
+    ! compgen -G "$dir/$datei.tmp.*" >/dev/null || test_fail "a partial $datei file is left behind"
+    # Gegenprobe: Ohne Schreibfehler schreibt derselbe Aufruf wirklich.
+    ( schreiben "$datei" ) >"$out" 2>&1 || test_fail "the $datei file could not be written"
+    ! cmp -s "$dir/$datei" "$dir/$datei.before" || test_fail "the $datei case writes nothing"
+    [[ "$(file_mode "$dir/$datei")" == 600 ]] || test_fail "the $datei file is not 0600"
+  done
+  pass "a write error leaves TCMS rotation, restore marker and backup stamp unchanged"
+}
+
+# Fuer `grep <<<` legt bash laengere Texte in TMPDIR ab. War das voll, galt ein guter
+# Dump als leer: Der naechste Start haette nach einem Volumeverlust leere Daten angelegt.
+test_a_full_tmpdir_never_makes_a_tcms_dump_look_empty() {
+  local dump="$TMP_DIR/voll.dump" lang="" i fall grenze
+  local -A verzeichnis
+  : >"$dump"
+  for i in {1..2000}; do lang+=$'\n'"$((300 + i)); 0 $((20000 + i)) TABLE DATA public Fuellung_$i tcms_owner"; done
+  (( ${#lang} > 65536 )) || test_fail "the fixture fits into a pipe"
+  verzeichnis[daten]="$TCMS_DUMP_INHALT$lang"
+  verzeichnis[leer]="${TCMS_DUMP_INHALT%%$'\n'201;*}${lang//TABLE DATA/COMMENT}"
+  # shellcheck disable=SC2317 # Attrappe; `inhalt` heisst schon eine Variable des Prueflings
+  docker() { printf '%s\n' "${verzeichnis[$fall]}"; }
+  for grenze in 0 unlimited; do
+    fall=daten
+    ! mit_dateigrenze "$grenze" tcms_dump_ist_leer "$dump" || test_fail "a dump with tables counts as empty (limit $grenze)"
+    mit_dateigrenze "$grenze" tcms_dump_nennt_tabelle "${verzeichnis[daten]}" 'public TcmsProgramm' || \
+      test_fail "an existing table is missing (limit $grenze)"
+    ! mit_dateigrenze "$grenze" tcms_dump_nennt_tabelle "${verzeichnis[daten]}" 'public Tcms' || \
+      test_fail "a part of a table name counts as table (limit $grenze)"
+    fall=leer
+    mit_dateigrenze "$grenze" tcms_dump_ist_leer "$dump" || test_fail "an empty dump counts as data (limit $grenze)"
+  done
+  pass "a full TMPDIR never makes a TCMS dump look empty"
+}
+
 test_doctor_checks_tcms_backup_schedule_and_age() {
   local env_file="$TMP_DIR/doc-bak.env" out="$TMP_DIR/doc-bak.out" jetzt=1792540800
   export FAKE_CRONTAB="$TMP_DIR/doc-bak.crontab" BACKUP_STAMP="$TMP_DIR/doc-bak.stamp"
@@ -3025,6 +3658,7 @@ run_test test_setup_and_rotation_never_expose_secrets
 run_test test_token_rotation_overlaps_and_retires_the_old_token
 run_test test_key_rotation_waits_five_minutes_before_removing_the_old_key
 run_test test_rotation_resumes_after_interruptions
+run_test test_key_rotation_holds_the_run_lock_except_while_it_waits
 run_test test_code_key_rotation_keeps_the_old_key_for_seven_days
 run_test test_code_key_rotation_resumes_and_forces_only_with_the_word
 run_test test_code_key_rotation_state_and_refusals
@@ -3050,6 +3684,10 @@ run_test test_registry_rollback_switches_tcms_to_the_signed_target_pins
 run_test test_failed_rollback_restores_the_last_good_tcms_images
 run_test test_failed_rollback_recovers_each_extra_service_on_its_own
 run_test test_failed_rollback_recovery_survives_repeated_signals
+run_test test_signal_during_the_checkout_switch_restores_last_good
+run_test test_a_new_rollback_waits_until_the_killed_one_has_recovered
+run_test test_runs_that_touch_services_exclude_each_other
+run_test test_a_waiting_tcms_restore_does_not_count_as_running
 run_test test_tcms_backup_dumps_in_container_with_0600_and_checksum
 run_test test_tcms_backup_publishes_only_complete_pairs_and_preserves_collisions
 run_test test_tcms_backup_upload_passes_s3_secrets_only_by_name
@@ -3057,6 +3695,13 @@ run_test test_backup_update_and_full_backup_include_tcms
 run_test test_restart_after_full_backup_tries_every_service
 run_test test_full_backup_brings_the_console_back_without_a_healthy_extra_service
 run_test test_full_backup_restart_survives_repeated_signals_and_a_closed_terminal
+run_test test_second_ctrl_c_does_not_reach_the_restart
+run_test test_second_term_only_ends_the_waiting
+run_test test_unprepared_cleanup_stops_early_and_leaves_nothing_behind
+run_test test_cleanup_does_not_depend_on_the_interrupted_shell
+run_test test_only_the_run_itself_cleans_up
+run_test test_cleanup_script_reproduces_the_shell
+run_test test_signals_clean_up_without_the_exit_trap
 run_test test_full_backup_refuses_an_unusable_tcms_state_before_stopping_anything
 run_test test_full_backup_keeps_env_and_the_state_of_running_rotations
 run_test test_recovery_runbook_lists_every_root_file_of_the_full_backup
@@ -3064,9 +3709,11 @@ run_test test_full_backup_carries_the_tcms_backup_stamp_to_a_new_host
 run_test test_full_backup_omits_the_tcms_stamp_of_a_proven_empty_dump
 run_test test_tcms_restore_validates_before_side_effects
 run_test test_tcms_restore_restores_roles_then_data_then_migrates
+run_test test_tcms_restore_cleans_up_after_an_unexpected_end
 run_test test_tcms_restore_provides_release_and_images_first
 run_test test_tcms_restore_on_a_new_host_pulls_images_or_stops_before_any_change
 run_test test_open_restore_blocks_every_tcms_start_and_backup
+run_test test_only_the_cli_starts_the_tcms_migration
 run_test test_tcms_backup_schedule_installs_idempotently_and_keeps_other_entries
 run_test test_tcms_backup_schedule_preserves_crontab_on_read_or_marker_errors
 run_test test_setup_deploy_and_disable_manage_the_backup_schedule
@@ -3074,6 +3721,8 @@ run_test test_scheduled_tcms_backup_rotates_only_its_directory_and_stamps
 run_test test_unreachable_bucket_keeps_local_dumps_and_catches_up
 run_test test_rotation_never_removes_the_dump_of_this_run
 run_test test_tcms_backup_stamp_is_written_atomically_or_not_at_all
+run_test test_tcms_state_files_survive_write_errors
+run_test test_a_full_tmpdir_never_makes_a_tcms_dump_look_empty
 run_test test_doctor_checks_tcms_backup_schedule_and_age
 
 if (( TESTS_FAILED > 0 )); then

@@ -125,6 +125,25 @@ describe('CLIENT-ASSISTANCE-001 / DOC-UPLOAD-JOURNAL-001 reproducible output byt
       expect(text).not.toMatch(/SUBMITTED|2026-12-21/);
     }
   });
+  it.each([
+    ['1234.5', '1.234,50 €'],
+    ['1500', '1.500,00 €'],
+    ['2.500,00', '2.500,00 €'],
+    ['12,345', '12,345'],
+  ])('druckt den gespeicherten Betrag „%s“ als „%s“', async (amount, text) => {
+    const beleg: AssistanceReport = {
+      ...report,
+      kind: 'EIGENBELEG',
+      answers: { amount },
+      fields: [{ key: 'amount', label: 'Betrag in EUR', type: 'money' }],
+    };
+    const pdf = await extractText(new Uint8Array(await assistancePdf(beleg)), { mergePages: true });
+    const word = strFromU8(unzipSync(await assistanceDocx(beleg))['word/document.xml']!);
+    for (const ausgabe of [pdf.text, word]) {
+      expect(ausgabe.replace(/\s+/g, ' ')).toContain(text);
+      expect(ausgabe).not.toContain('1234.5');
+    }
+  });
   it('paginates long answers without dropping the final section', async () => {
     const bytes = await assistancePdf({
       ...report,

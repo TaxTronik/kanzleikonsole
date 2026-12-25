@@ -35,6 +35,7 @@ import {
 import type { ActionResult } from '@/server/actions/staff-action';
 import { useActionForm } from '@/components/action-form';
 import { callAction } from '@/lib/call-action';
+import { CLIENT_DONE_REMINDERS_CAP } from './done-limit';
 
 interface Reminder {
   id: string;
@@ -472,7 +473,9 @@ export function RemindersBlock({
       {done_items.length > 0 && (
         <details className="border-t border-default">
           <summary className="px-6 py-2 text-xs text-muted cursor-pointer">
-            {done_items.length} erledigt
+            {done_items.length < CLIENT_DONE_REMINDERS_CAP
+              ? `${done_items.length} erledigt`
+              : `Die ${CLIENT_DONE_REMINDERS_CAP} zuletzt erledigten, ältere in der Ticketübersicht`}
           </summary>
           <ul className="divide-y divide-border-subtle">
             {done_items.map((r) => (

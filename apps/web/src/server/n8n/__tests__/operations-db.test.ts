@@ -77,6 +77,7 @@ vi.mock('@/server/risk', () => ({ receiveResearchResult: vi.fn() }));
 vi.mock('@/server/settings/modules', () => ({ readModules: vi.fn() }));
 
 import * as db from '@taxtronik/db';
+import { ohneSchutztrigger } from '@taxtronik/db/testing/admin-verbindung';
 import {
   getCompletedN8nCallbackReceipt,
   N8N_CALLBACK_OPERATIONS,
@@ -244,6 +245,20 @@ describeDb('S-01 n8n callback reads via the app role', () => {
       expect(await getExpiringGwgChecks(a.tenant, 30, now)).toMatchObject({ count: 1 });
     },
   );
+
+  // Fachkatalog: GWG-RETENTION-DESTRUCTION-001 — sie behält ihren Status VERIFIED.
+  it('liefert keine vernichtete GwG-Prüfung', async () => {
+    const setDestroyed = (destroyedAt: Date | null) =>
+      ohneSchutztrigger((tx) =>
+        tx.gwgCheck.update({ where: { id: a.check }, data: { destroyedAt } }),
+      );
+    await setDestroyed(now);
+    try {
+      expect(await getExpiringGwgChecks(a.tenant, 30, now)).toEqual({ count: 0, checks: [] });
+    } finally {
+      await setDestroyed(null);
+    }
+  });
 
   // Fachkatalog: CLIENT-MANDATE-LIFECYCLE-001 — nach dem Mandatsende, ohne
   // Freischaltung und nach der Anonymisierung gibt es keine Erinnerung mehr.

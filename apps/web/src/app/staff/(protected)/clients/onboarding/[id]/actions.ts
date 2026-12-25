@@ -11,6 +11,7 @@ import { saveContactTx, type ExistingContact } from '@/server/clients/contacts';
 import { enqueueDirectMailTx, kickMailOutboxDelivery } from '@/server/mail/outbox';
 import { emitN8nEvent } from '@/server/n8n/emit';
 import { generateInviteToken, INVITE_TTL_DAYS } from '@/server/gwg-onboarding/service';
+import { INVITEE_FIELDS, inviteInputError } from '@/server/gwg-onboarding/invitee';
 import { prepareGwgInviteIssueTx } from '@/server/gwg-onboarding/invite-lifecycle';
 import { prepareGwgInviteBindingTx } from '@/server/gwg-onboarding/invite-binding';
 import { lockGwgCheckLifecycleTx } from '@/server/gwg/reverification';
@@ -98,8 +99,7 @@ export async function onboardingAddContactAction(
 
 const GwgSchema = z.object({
   clientId: z.string().uuid(),
-  inviteName: z.string().min(2).max(200),
-  inviteEmail: z.string().email().max(255),
+  ...INVITEE_FIELDS,
   expectedLatestInviteId: z.string().uuid().optional().or(z.literal('')).nullable(),
 });
 
@@ -111,7 +111,10 @@ export async function onboardingSendGwgAction(
     run: async (g) => {
       const { tenantId, staffId, ctx } = g;
 
-      const parsed = parseFormData(GwgSchema, formData, ONBOARDING_FORM);
+      const parsed = parseFormData(GwgSchema, formData, {
+        ...ONBOARDING_FORM,
+        errorMessage: inviteInputError,
+      });
       if (!parsed.ok) return parsed;
 
       const { raw, hash } = generateInviteToken();
@@ -128,7 +131,8 @@ export async function onboardingSendGwgAction(
         });
         if ((latestInvite?.id ?? '') !== (parsed.data.expectedLatestInviteId || '')) {
           throw new ActionError(
-            'Die Einladung wurde bereits geändert oder versendet. Bitte laden Sie den Schritt neu.',
+            'Die Einladung wurde inzwischen geändert oder versendet. Es wurde keine weitere Einladung versendet; der aktuelle Stand wird nachgeladen.',
+            'CONFLICT',
           );
         }
         const binding = await prepareGwgInviteBindingTx(tx, {
@@ -136,7 +140,7 @@ export async function onboardingSendGwgAction(
           clientId: parsed.data.clientId,
           bindLatestDraft: true,
         });
-        if (!binding.ok) throw new ActionError(binding.error);
+        if (!binding.ok) throw new ActionError(binding.error, binding.errorCode);
         const issue = await prepareGwgInviteIssueTx(tx, {
           tenantId,
           clientId: parsed.data.clientId,
@@ -309,6 +313,7 @@ export async function onboardingCompleteAction(
               verifiedBy: true,
               reviewSubmittedAt: true,
               reviewSubmittedBy: true,
+              destroyedAt: true,
             },
           }),
           tx.clientContact.count({ where: { clientId, active: true } }),

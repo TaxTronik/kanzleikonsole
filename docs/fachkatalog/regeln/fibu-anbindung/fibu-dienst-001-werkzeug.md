@@ -59,10 +59,13 @@ implementation:
     Wiederherstellung der fibu-Datenbank ersetzt die bisherige erst nach
     Einspielen und Prüfung der Siegelschlüssel. Ohne gültigen Stand sperrt ein
     Merker Start, Migration, Rotation und Sicherung von fibu. Eine leere Datenbank gilt
-    nur dann als erster Start, wenn weder Sicherungsstempel noch Dump
-    vorhanden ist (nachweislich leere Dumps zählen nicht); es entstehen keine
-    neuen Bücher neben gesicherten. Wiederherstellung, deploy, Rotation und
-    Sicherung laufen nie gleichzeitig. Signale beenden die Wiederherstellung an
+    nur dann als erster Start, wenn weder Sicherungsstempel noch Dump noch ein
+    Full-Backup mit fibu-Dump belegt ist (nachweislich leere Dumps zählen nicht); es entstehen keine
+    neuen Bücher neben gesicherten, auch nicht durch einen Neustart von Hand. Vorhandene Daten erkennt der Betrieb auch in
+    einem von Hand angelegten Volume; liegen sie unter anderem Namen, endet
+    jeder Lauf mit Fehler statt ohne Sicherung oder mit neuem Siegelschlüssel. Wiederherstellung, deploy, Rotation und
+    Sicherung laufen nie gleichzeitig; Anzeigen und Protokolle aus einem zweiten
+    Terminal stören sie nicht. Signale beenden die Wiederherstellung an
     jeder Stelle; Bücher, die sich nicht sichern lassen, ersetzt sie nur nach
     ausdrücklicher Bestätigung und hebt sie auf, und
     fibu-api startet erst, wenn der neue Stand geprüft und der Merker entfernt
@@ -71,9 +74,11 @@ implementation:
     keine leeren Bücher beginnt. Ein Stempel, der nachweislich nur eine leere
     Datenbank belegt, bleibt draußen. Verweigert die Datenbank fibu nur die
     Verbindung, gilt sie nicht als beschädigt. Mit dem Merker verlieren die
-    fibu-Dienste ihre Datenbankverbindung sofort. Die tägliche Sicherung
+    fibu-Dienste ihre Datenbankverbindung sofort; noch laufende stoppt der Abbruch. Die tägliche Sicherung
     (FP-L1-N10) entsteht lokal auch ohne Object Store, meldet dann einen Fehler
-    und lässt immer die eingestellte Zahl brauchbarer Dumps stehen.
+    und lässt immer die eingestellte Zahl brauchbarer Dumps stehen. Ein Schreibfehler,
+    etwa auf voller Platte, ersetzt nie Zugangsdaten oder Siegelschlüssel durch
+    unvollständige Dateien.
     Stand 22. Dezember 2026 (FP-A5-06, ungeprüfter Entwurf) – Fehler eines
     Mandanten sperren fibu nicht für andere: Aufrufe ohne Antwort pausieren nur ihn, alle erst, wenn fibu
     fünf verschiedenen Mandanten in Folge gar nicht antwortet. Auf Vorgänge mit PDF-Druck wartet die
@@ -863,38 +868,86 @@ Technische Absicherung im Betrieb, keine neue fachliche Aussage. Befunde:
   verlorengeht. Startet jemand `fibu-api` oder `fibu-worker` von Hand, endet der Restore vor dem Tausch.
   Eine Sicherung, die auf die Sperre wartet, liest danach die Konfiguration neu: Es gelten
   Aufbewahrungszahl und Ablage zu diesem Zeitpunkt, ein inzwischen abgeschaltetes fibu bleibt in Ruhe.
+  Jeder Compose-Aufruf der CLI, auch `logs` und `ps`, stellt die Laufzeitdateien bereit; das tut immer
+  nur einer zugleich, damit ein zweites Terminal weder Restore noch deploy abbricht. `fibu disable`
+  löscht sie unter derselben Sperre; ein Aufruf von vorher legt keine Zugangsdaten wieder an.
+- **Abgebrochener Start.** Endet ein Start vorzeitig (Strg-C, abgerissene Verbindung), während Compose
+  einen Container ersetzt, bleibt der neue ungestartet unter vorläufigem Namen zurück. Der
+  nächste startende Aufruf der CLI räumt ihn seit dem 23. Dezember 2026 auf. Zuvor hielt er den laufenden
+  Dienst an, startete keinen und meldete Erfolg, auch der Befehl, den ein abgebrochener Restore nennt.
+  Nach `start` oder `restart` liefen zwei `fibu-worker` oder zwei Datenbankserver auf denselben
+  Dateien, was die Bücher beschädigen kann. Erzeugt ein Aufruf in einem zweiten Terminal den Container
+  gerade erst, wartet die CLI höchstens zwei Minuten auf dessen Ende und endet sonst mit Fehler.
 - **Kein stiller Halbzustand.** Gibt es keinen gültigen Stand, sperrt der Merker `restore-offen` in
   der Ablage deploy, update, Rollback, Rotation und Sicherung, und die fibu-Dienste erhalten keine
-  Datenbankverbindung, auch nicht über Dateien aus dem abgebrochenen Lauf; doctor meldet `FEHLT`.
-  Jedes Ende, das die CLI noch bemerkt, nennt den geltenden Stand. `fibu-api` startet erst nach dem
+  Datenbankverbindung, auch nicht über Dateien aus dem abgebrochenen Lauf; doctor meldet `FEHLT`. Vom
+  Merker bis zum Abschluss bekommt sie nur `fibu-migrate`. Hat jemand inzwischen einen Dienst von Hand
+  gestartet, stoppt ihn das Ende mit offenem Merker: In die ungeprüfte Datenbank bucht niemand.
+  Jedes Ende, das die CLI noch bemerkt, nennt den geltenden Stand. Auch wenn SIGHUP (abgerissene
+  Verbindung) oder Strg-C zweimal kurz nacheinander eintrifft, entfällt das Aufräumen nicht mehr
+  (seit dem 23. Dezember 2026), ebenso bei Sicherung und Migrationsschritt. Ein zweites SIGTERM beendet
+  das Aufräumen von Restore und Migrationsschritt mit Absicht: Merker und Bücher stimmen, die Meldung
+  kann fehlen. `fibu-api` startet erst nach dem
   Entfernen des Merkers; ein verlangter zweiter Restore verwirft deshalb keine Buchungen.
-- **Keine leeren Bücher.** Eine Datenbank ohne Schema gilt nur ohne Sicherungsstempel und ohne Dump
-  in den Ablagen der CLI als erster Start und wird nie als Sicherung abgelegt. Lesbare Dumps ohne
-  jede Tabelle und ein Stempel, der einen solchen nennt, sind kein Beleg für frühere Bücher.
+- **Keine leeren Bücher.** Eine Datenbank ohne Schema gilt nur ohne Sicherungsstempel, ohne Dump
+  in den Ablagen der CLI und ohne Full-Backup mit fibu-Dump als erster Start und wird nie als
+  Sicherung abgelegt. Letzteres hält der Host seit dem 23. Dezember 2026 in einem eigenen Beleg fest:
+  Hatte er nur Full-Backups, begannen nach einem Volumeverlust leere Bücher. Lesbare Dumps ohne
+  jede Tabelle und ein Stempel, der einen solchen nennt, sind kein Beleg für frühere Bücher. Ein
+  volles temporäres Verzeichnis macht aus einem guten Dump keinen leeren (23. Dezember 2026). Migriert
+  wird nur, nachdem die CLI das geklärt hat: Compose startet `fibu-migrate` bei keinem Neustart mit,
+  auch nicht nach `restart fibu-db`, und außerhalb des Migrationsschritts findet er keine
+  Datenbankverbindung vor, auch nicht nach einem gescheiterten oder abgebrochenen Start. Sonst begännen nach einem Datenverlust leere Bücher, und deren Sicherungen
+  verdrängten die guten.
+- **Vorhandene Daten sind nie „noch keine Daten“.** Die CLI erkennt sie am Container und am Namen des
+  Volumes, das Compose verwendet, auch wenn es von Hand angelegt wurde. Liegen sie unter einem anderen
+  Projektnamen oder gibt Docker keine Auskunft, enden Sicherung, Start, Restore und das Anlegen des
+  Siegel-Schlüsselrings mit Fehler, bevor Compose ein leeres Volume daneben anlegt; ein laufendes
+  `fibu-db` wird weiter gesichert. Auch doctor nennt den Fund neben einer eigenen, leeren oder fehlenden
+  Datenbank und rät dort weder zu `deploy` noch zum Restore; läuft `fibu-db` nicht, steht er dort als
+  Hinweis. Fehlt die Datenbank fibu im eigenen Volume ganz, nennen ihn seit dem 23. Dezember 2026 auch
+  `deploy` und die Sicherungen statt des Restores: Der ältere Dump träte sonst an die Stelle der neueren
+  Bücher. Fehlt das Volume, obwohl es Sicherungen gibt, meldet auch die tägliche Sicherung den Verlust.
 - **Neuer Host.** Ohne Last-Good-Stand löst der Restore den signierten Release-Vertrag selbst auf;
   `deploy` und Restore sperren sich nicht gegenseitig. Das Full-Backup enthält den
   Sicherungsstempel; nach dem Zurücklegen hält `deploy` an der leeren Datenbank an, auch wenn noch
-  kein Dump in der Ablage liegt. Der Stempel fehlt im Archiv nur, wenn die laufende Datenbank kein
+  kein Dump in der Ablage liegt. Lief auf dem Quellhost nie eine fibu-Sicherung, entsteht der Stempel
+  aus dem Dump im Archiv. Trotz Stempels auf dem Quellhost fehlt er dort nur, wenn die laufende Datenbank kein
   Schema hat und er einen Dump ohne jede Tabelle nennt, der auf dem Quellhost liegt: Der neue Host
   verlangte sonst einen Restore ohne Dump. In jedem Zweifel bleibt er im Archiv. Nach dem `rollback`
   gehört ein zweites `deploy` zur Reihenfolge: Erst dieses plant die tägliche Sicherung und startet
   ein verwaltetes Signal.
-- **Full-Backup.** `./taxtronik backup-full` lehnt bei offenem Merker ab, bevor es Konsole und fibu
-  anhält; ohne fibu (`fibu disable`) läuft es weiter.
+- **Rückfall.** Kommt nach deploy, update oder rollback ein neuer Dienst nicht hoch, starten
+  `fibu-api` und `fibu-worker` in der bisherigen Version. Beide werden versucht, auch wenn einer
+  scheitert; die Meldung nennt jeden fehlenden.
+- **Full-Backup.** `./taxtronik backup-full` lehnt bei offenem Merker und ohne brauchbare
+  fibu-Datenbank ab, bevor es Konsole und fibu anhält; ohne fibu (`fibu disable`) läuft es weiter,
+  ebenso vor dem ersten Start von fibu. Dann startet es auch keinen fibu-Dienst: Ohne Schema würde er
+  nie gesund, und Compose legte ein leeres Volume an.
 - **Kein Zugriff ist kein Schaden.** Antwortet der Server, die Datenbank fibu aber nicht (voller
   Datenträger, Verbindungsgrenze, gesperrt), brechen deploy, Sicherung und doctor mit der Meldung des
   Servers ab und raten nicht zur Wiederherstellung.
-- **Sicherung ohne Object Store.** `fibu backup` und der Zeitplan legen den Dump zuerst lokal ab und
-  enden ohne Upload mit Fehler und ohne Stempel. Die Rotation schafft vor dem Dump Platz; die
+- **Sicherung ohne Object Store.** `./taxtronik backup`, `fibu backup` und der Zeitplan legen den Dump
+  zuerst lokal ab und enden ohne Upload mit Fehler und ohne Stempel. Die Rotation schafft Platz, bevor der
+  Lauf die Datenbank braucht (auf einer vollen gemeinsamen Platte antwortet sie sonst nie wieder); die
   `FIBU_BACKUP_KEEP` neuesten Dumps mit Prüfsumme und der des laufenden Laufs bleiben (FP-L1-N10).
+- **Schreibfehler.** Passt eine Datei nicht oder nur teilweise auf die Platte, endet der Befehl mit
+  Fehler; `.env`, Ablage, Siegel-Schlüsselring und Rotationszustand bleiben unverändert (23. Dezember
+  2026). Zuvor leerte etwa `fibu disable` auf voller Platte die `.env` mit allen Geheimnissen der
+  Konsole und meldete Erfolg. Lassen sich die Laufzeitdateien nicht schreiben, startet die CLI nichts;
+  Dienste ansehen und von Hand stoppen (`ps`, `logs`, `stop`) geht weiter. Umlaute in einer als ANSI
+  gespeicherten `.env` kosten beim Setzen eines Werts keine Zeilen mehr. Seit dem 23. Dezember
+  2026 gehen auch beim Laden keine Werte mehr verloren, und ein Geheimnis mit Umlaut gilt nicht mehr als
+  leer; zuvor schrieb `doctor --fix` ein neues darüber.
 - **Ohne Ring des Sicherungszeitpunkts** verlangt der Restore die Bestätigung
   `--confirm-siegel-unpruefbar`; die betroffenen Siegel bleiben unprüfbar und gemeldet.
 - **Nachweise.** `fibu-restore-postgres.test.sh` (echtes PostgreSQL 18, harter Abbruch und Signale
   an jeder Stelle, Absturz des Servers, verweigerte Verbindung, volle Ablage, leere Altsicherung; im
   CI-Job `restore`), `ops-fibu.test.sh` (neuer Host mit signiertem Release-Vertrag, Stempel im
-  Full-Backup, Full-Backup bei offenem Merker, Entzug der Verbindung, Rotation, Sicherung ohne Object
-  Store, Ablauf der beiden Disaster-Recovery-Anleitungen), `fibu-compose.test.mjs` (CI-Schritt,
-  Disaster-Recovery-Anleitung).
+  Full-Backup, Full-Backup als einziger Beleg, volles temporäres Verzeichnis, Full-Backup bei offenem Merker, Entzug der Verbindung, Verbindung für `fibu-migrate`
+  nur im Migrationsschritt, wiederholtes Signal, abgebrochenes Neuerzeugen, Rotation, Sicherung ohne Object Store, Schreibfehler, Ablauf der beiden
+  Disaster-Recovery-Anleitungen), `fibu-compose.test.mjs` (`fibu-migrate` nie als Folge eines anderen
+  Aufrufs, CI-Schritt, Disaster-Recovery-Anleitung).
 
 ## Fachliche Prüffragen
 

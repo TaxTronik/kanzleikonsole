@@ -266,6 +266,20 @@ describe('Portal-Inbox Download-Audit', () => {
     expect(h.audit).not.toHaveBeenCalled();
   });
 
+  it('liefert ohne Protokoll nichts aus und schließt die geöffnete Datei', async () => {
+    const cancel = vi.fn();
+    const body = new ReadableStream({ cancel });
+    h.streamVerifiedObject.mockResolvedValueOnce({ body, contentLength: 1 });
+    const fehler = new Error('Protokoll gestört');
+    h.audit.mockRejectedValueOnce(fehler);
+
+    const ergebnis = await buildInboxAttachmentDownloadResponse(request, source).catch(
+      (error: unknown) => error,
+    );
+    expect(ergebnis).toBe(fehler);
+    expect(cancel).toHaveBeenCalledWith(fehler);
+  });
+
   it('protokolliert erst den erfolgreich geöffneten Stream und keine Inhaltsmetadaten', async () => {
     h.streamVerifiedObject.mockResolvedValueOnce({ body: new Uint8Array([1]), contentLength: 1 });
 

@@ -5,8 +5,9 @@
 // Live-Wechsel nach Einreichung und Entscheidung sowie Aktualisierung der
 // Benachrichtigungsglocke. Ersetzt auch die entsprechenden Teile aus
 // ui-state.test.ts.
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { ACTION_UNCONFIRMED } from '@/lib/call-action';
 import { onNotificationsChanged } from '@/lib/live-events';
 
 const h = vi.hoisted(() => ({
@@ -17,7 +18,10 @@ const h = vi.hoisted(() => ({
 }));
 
 const router = { refresh: h.refresh };
-vi.mock('next/navigation', () => ({ useRouter: () => router }));
+vi.mock('next/navigation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('next/navigation')>()),
+  useRouter: () => router,
+}));
 vi.mock('../actions', () => ({
   submitCheckForReviewAction: h.submit,
   verifyCheckAction: h.verify,
@@ -26,6 +30,7 @@ vi.mock('../actions', () => ({
 
 import { GwgDecisionForms } from '../decision-forms';
 import { GwgEditStateProvider, GwgLiveStatusBadge } from '../edit-state-context';
+import { renderGwg as render } from './gwg-seite';
 
 type Props = Parameters<typeof GwgDecisionForms>[0];
 
@@ -76,6 +81,7 @@ describe('GwG-Entscheidungsanzeige', () => {
     expect(Object.fromEntries(h.submit.mock.calls[0]![1] as FormData)).toEqual({
       checkId: 'check-1',
       clientId: 'client-1',
+      shownClientKind: 'JURPERS',
     });
     await waitFor(() => expect(screen.getByText('In Prüfung')).toBeTruthy());
     expect(h.refresh).toHaveBeenCalledOnce();
@@ -84,14 +90,38 @@ describe('GwG-Entscheidungsanzeige', () => {
     expect(screen.queryByRole('button', { name: /Verifizieren/ })).toBeNull();
   });
 
-  it('zeigt Fehler der Einreichung, ohne den Status zu wechseln', async () => {
-    h.submit.mockResolvedValueOnce({ ok: false, error: 'Nachweise unvollständig.' });
+  it('zeigt Fehler der Einreichung zum aktuellen Stand, ohne den Status zu wechseln', async () => {
+    h.submit.mockResolvedValueOnce({
+      ok: false,
+      error: 'Nachweise unvollständig.',
+      errorCode: 'INCOMPLETE',
+    });
     renderForms({ status: 'DRAFT', reviewSubmittedAt: null, reviewSnapshotHash: null });
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Zur Freigabe einreichen' }));
     });
     expect((await screen.findByRole('alert')).textContent).toBe('Nachweise unvollständig.');
     expect(screen.getByText('Entwurf')).toBeTruthy();
+    // Der Server prüft den aktuellen Stand; die Seite zeigt ihn danach auch.
+    expect(h.refresh).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['eine fehlende Antwort', ACTION_UNCONFIRMED, () => Promise.reject(new TypeError('fetch'))],
+    [
+      'eine abgelaufene Anmeldung',
+      'Nicht eingeloggt.',
+      async () => ({ ok: false, error: 'Nicht eingeloggt.' }),
+    ],
+  ])('meldet %s und lädt dabei nichts nach', async (_fall, text, antwort) => {
+    // Nachladen ohne Antwort ersetzte die ganze Seite samt offenen Eingaben.
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    h.submit.mockImplementationOnce(antwort);
+    renderForms({ status: 'DRAFT', reviewSubmittedAt: null, reviewSnapshotHash: null });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Zur Freigabe einreichen' }));
+    });
+    expect((await screen.findByRole('alert')).textContent).toBe(text);
     expect(h.refresh).not.toHaveBeenCalled();
   });
 
@@ -105,6 +135,7 @@ describe('GwG-Entscheidungsanzeige', () => {
     expect(Object.fromEntries(h.verify.mock.calls[0]![1] as FormData)).toEqual({
       checkId: 'check-1',
       clientId: 'client-1',
+      shownClientKind: 'JURPERS',
       reviewSnapshotHash: 'hash-1',
       reviewSnapshotVersion: '3',
       professionalAttestation: 'confirmed',
@@ -127,6 +158,7 @@ describe('GwG-Entscheidungsanzeige', () => {
     expect(Object.fromEntries(h.reject.mock.calls[0]![1] as FormData)).toEqual({
       checkId: 'check-1',
       clientId: 'client-1',
+      shownClientKind: 'JURPERS',
       reason: 'Ausweis unleserlich',
     });
     await waitFor(() => expect(screen.getByText('Abgelehnt')).toBeTruthy());

@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module';
 import { describe, expect, it } from 'vitest';
 import nodemailer, { createTransport, type Transporter } from 'nodemailer';
 import { simpleParser, type EmailAddress } from 'mailparser';
@@ -129,5 +130,26 @@ describe('Nodemailer and mailparser runtime compatibility', () => {
     } finally {
       transport.close();
     }
+  });
+
+  // Override domutils in pnpm-workspace.yaml: htmlparser2 10 fragt noch 3.x an.
+  it('converts a mail that only holds HTML into text with the pinned domutils', async () => {
+    const parsed = await simpleParser(
+      'From: kanzlei@example.test\r\nTo: erika@example.test\r\nSubject: HTML\r\n' +
+        'Content-Type: text/html; charset=utf-8\r\n\r\n' +
+        '<h1>Frist</h1><p>Bitte <b>bis Freitag</b> antworten.</p><ul><li>Beleg &amp; Konto</li></ul>',
+    );
+    expect(parsed.text).toMatch(/FRIST|Frist/);
+    expect(parsed.text).toContain('Bitte bis Freitag antworten.');
+    expect(parsed.text).toContain('* Beleg & Konto');
+  });
+
+  it('reads deeply nested HTML without exhausting the stack (GHSA-f3vc-4w2g-4762)', () => {
+    // Die Kopie, die mailparser tatsächlich lädt.
+    const fromMailparser = createRequire(createRequire(import.meta.url).resolve('mailparser'));
+    const { parseDocument, DomUtils } = fromMailparser('htmlparser2');
+    const depth = 50_000;
+    const document = parseDocument(`${'<div>'.repeat(depth)}Text${'</div>'.repeat(depth)}`);
+    expect(DomUtils.textContent(document)).toBe('Text');
   });
 });

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { IdentityViewportSchema, distinctIdentityViews } from '@/lib/gwg/identity-viewport';
 import { validateIdentityDates } from '@/server/gwg/identity-date-validation';
+import { personNameSchema } from '@/server/gwg/person-name';
 import { GWG_ONBOARDING_PERSON_LIMITS as LIMITS } from '@/lib/text-limits';
 import { IdentityAssistedFieldsSchema } from './owner-submission';
 
@@ -9,7 +10,7 @@ export const GwgOnboardingLocalPersonIdSchema = z.string().min(1).max(100);
 export const GwgOnboardingRepresentativeSchema = z
   .object({
     localId: GwgOnboardingLocalPersonIdSchema,
-    fullName: z.string().trim().min(1).max(LIMITS.fullName),
+    fullName: personNameSchema(LIMITS.fullName),
     linkedOwnerLocalId: GwgOnboardingLocalPersonIdSchema.nullable(),
     idType: z.enum(['PERSONALAUSWEIS', 'REISEPASS']).default('PERSONALAUSWEIS'),
     idNumber: z.string().trim().max(LIMITS.idNumber).optional().or(z.literal('')),
@@ -68,20 +69,6 @@ export const GwgOnboardingRepresentativeSchema = z
   });
 
 export type GwgOnboardingRepresentativeInput = z.infer<typeof GwgOnboardingRepresentativeSchema>;
-
-function comparableName(value: string): string {
-  return value.normalize('NFC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('de-DE');
-}
-
-/**
- * GWG-REPRESENTATIVE-AUTHORITY-001: Das Formular kann unter derselben
- * Vertreter-ID eine andere Person nennen. Angaben, die es nicht abfragt
- * (Geburtsdaten, Wohnsitz, Staatsangehörigkeit, PEP), gelten nur weiter, wenn
- * der Name gleich bleibt; Schreibweise und Leerraum zählen nicht.
- */
-export function keepsRepresentativeGeneralData(storedName: string, submittedName: string) {
-  return comparableName(storedName) === comparableName(submittedName);
-}
 
 export function onboardingRepresentativeRoleError(
   clientKind: 'NATPERS' | 'JURPERS' | 'PERSGES',

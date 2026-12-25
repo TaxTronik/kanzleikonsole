@@ -1,7 +1,8 @@
 import { requireStaffPage } from '@/server/auth/staff-page';
 import { withTenantContext } from '@taxtronik/db';
 import { isUuid } from '@/lib/uuid';
-import { berlinYmd } from '@/lib/fmt';
+import { berlinYmd, fmtDateShort } from '@/lib/fmt';
+import { REQUEST_STATUS_LABELS } from '@/lib/domain-labels';
 import { clampListPage, listPageCount, parseListPage } from '@/lib/list-page';
 import { visibleMandateTx } from '@/server/mandate-expansion/service';
 import {
@@ -12,16 +13,18 @@ import { handoverPreparationHash } from '@/server/mandate-expansion/artifacts';
 import {
   HANDOVER_MAX_DOCUMENTS,
   HANDOVER_MAX_TOTAL_MIB,
+  handoverDeadlineText,
+  handoverGroupLabel,
   handoverNoticeText,
+  withDeadlineLabels,
+  withNoticeLabels,
 } from '@/server/mandate-expansion/handover-scope';
 import { expansionPage, ExpansionNavigation, ClientSelect } from '../common';
 import { ActionForm } from '@/components/action-form';
-import {
-  prepareOffboardingAction,
-  finishOffboardingAction,
-  archiveOffboardingAction,
-} from '../actions';
+import { SavedMessageScope } from '@/components/saved-message';
+import { prepareOffboardingAction, archiveOffboardingAction } from '../actions';
 import { DocumentSelection } from './document-selection';
+import { OffboardingFinish } from './offboarding-finish';
 
 /** Dokumentfassungen je Seite. */
 const SEITE = 50;
@@ -74,7 +77,6 @@ export default async function OffboardingPage({
           omit: { sourceSnapshot: true },
           include: { documents: true, artifacts: { orderBy: { createdAt: 'desc' } } },
           orderBy: { createdAt: 'desc' },
-          take: 20,
         }),
       }))
     : null;
@@ -96,16 +98,14 @@ export default async function OffboardingPage({
             <h2 className="font-semibold">Offene Vorgänge</h2>
             <ul className="list-disc pl-5 max-h-96 overflow-y-auto">
               {data.source.snapshot.deadlines.map((d) => (
-                <li key={d.id}>
-                  Steuertermin {d.kind} {d.period}: {d.dueDate.slice(0, 10)} ({d.status})
-                </li>
+                <li key={d.id}>Steuertermin {handoverDeadlineText(withDeadlineLabels(d))}</li>
               ))}
               {data.source.snapshot.notices.map((n) => (
-                <li key={n.id}>Bescheid {handoverNoticeText(n)}</li>
+                <li key={n.id}>Bescheid {handoverNoticeText(withNoticeLabels(n))}</li>
               ))}
               {data.source.snapshot.requests.map((r) => (
                 <li key={r.id}>
-                  Anforderung: {r.title} ({r.status})
+                  Anforderung: {r.title} ({REQUEST_STATUS_LABELS[r.status]})
                 </li>
               ))}
             </ul>
@@ -120,86 +120,92 @@ export default async function OffboardingPage({
             </p>
           </section>
           {!data.source.client.mandateEndedAt ? (
-            <ActionForm
-              // Bleibt beim Blättern gleich: Angaben und Auswahl stehen im Browser.
-              key={draft?.sourceHash ?? clientId}
-              action={prepareOffboardingAction}
-              successMessage="Gespeichert."
-              refreshOnSuccess
-              className="card p-5 space-y-4"
-            >
-              <input type="hidden" name="clientId" value={clientId} />
-              <h2 className="font-semibold">
-                1. Empfänger und einzelne Dokumentfassungen freigeben
-              </h2>
-              <label className="label">
-                Bestätigter Empfänger: Name und eindeutige Zustell-/Kontaktangabe
-                <input
-                  className="input"
-                  name="recipient"
-                  minLength={10}
-                  maxLength={800}
-                  defaultValue={draft?.recipient}
-                  required
+            <SavedMessageScope key={clientId}>
+              <ActionForm
+                // Bleibt beim Blättern gleich: Angaben und Auswahl stehen im Browser.
+                key={draft?.sourceHash ?? clientId}
+                action={prepareOffboardingAction}
+                successMessage="Gespeichert."
+                refreshOnSuccess
+                className="card p-5 space-y-4"
+              >
+                <input type="hidden" name="clientId" value={clientId} />
+                <h2 className="font-semibold">
+                  1. Empfänger und einzelne Dokumentfassungen freigeben
+                </h2>
+                <label className="label">
+                  Bestätigter Empfänger: Name und eindeutige Zustell-/Kontaktangabe
+                  <input
+                    className="input"
+                    name="recipient"
+                    minLength={10}
+                    maxLength={800}
+                    defaultValue={draft?.recipient}
+                    required
+                  />
+                </label>
+                <label className="label">
+                  Tatsächliches Mandatsende
+                  <input
+                    className="input max-w-xs"
+                    type="date"
+                    name="endDate"
+                    max={today}
+                    defaultValue={draft?.endDate.toISOString().slice(0, 10) ?? today}
+                    required
+                  />
+                </label>
+                <p className="text-sm">
+                  Die Auswahl ist eine eigene Herausgabefreigabe für den benannten Empfänger. Eine
+                  Portalfreigabe ersetzt diese Entscheidung nicht. Interne und geschützte Unterlagen
+                  erfordern je Fassung eine zusätzliche Bestätigung; Personalunterlagen außerdem das
+                  Einzelrecht „Lohn“. Nur saubere, verfügbare Fassungen sind auswählbar. Je Paket
+                  höchstens {HANDOVER_MAX_DOCUMENTS} Dokumente, zusammen {HANDOVER_MAX_TOTAL_MIB}{' '}
+                  MiB und je Fassung 24 MiB. Die Auswahl bleibt beim Blättern erhalten und wird erst
+                  mit dem Speichern übernommen.
+                </p>
+                <DocumentSelection
+                  clientId={clientId}
+                  quellstand={data.source.hash}
+                  {...dokumentseite(
+                    data.source.snapshot.documents,
+                    draft?.documents ?? [],
+                    sp.seite,
+                  )}
                 />
-              </label>
-              <label className="label">
-                Tatsächliches Mandatsende
-                <input
-                  className="input max-w-xs"
-                  type="date"
-                  name="endDate"
-                  max={today}
-                  defaultValue={draft?.endDate.toISOString().slice(0, 10) ?? today}
-                  required
-                />
-              </label>
-              <p className="text-sm">
-                Die Auswahl ist eine eigene Herausgabefreigabe für den benannten Empfänger. Eine
-                Portalfreigabe ersetzt diese Entscheidung nicht. Interne und geschützte Unterlagen
-                erfordern je Fassung eine zusätzliche Bestätigung; Personalunterlagen außerdem
-                PAYROLL_MANAGE. Nur saubere, verfügbare Fassungen sind auswählbar. Je Paket
-                höchstens {HANDOVER_MAX_DOCUMENTS} Dokumente, zusammen {HANDOVER_MAX_TOTAL_MIB} MiB
-                und je Fassung 24 MiB. Die Auswahl bleibt beim Blättern erhalten und wird erst mit
-                dem Speichern übernommen.
-              </p>
-              <DocumentSelection
-                clientId={clientId}
-                quellstand={data.source.hash}
-                {...dokumentseite(data.source.snapshot.documents, draft?.documents ?? [], sp.seite)}
-              />
-              <label className="label">
-                Übergabe offener Fristen / Nachfolgeberater / Verantwortlichkeit
-                <textarea
-                  className="input"
-                  name="handoverNote"
-                  minLength={10}
-                  maxLength={6000}
-                  required
-                  defaultValue={draft?.handoverNote}
-                />
-              </label>
-              <label className="label">
-                Aufbewahrungsprüfung und offene individuelle Ausnahmen
-                <textarea
-                  className="input"
-                  name="retentionNote"
-                  minLength={10}
-                  maxLength={6000}
-                  required
-                  defaultValue={draft?.retentionNote}
-                />
-              </label>
-              <label className="flex gap-2">
-                <input type="checkbox" name="confirmed" required />
-                Empfänger, jede ausgewählte Fassung, offene Fristen und Aufbewahrungsgründe wurden
-                geprüft; ungeklärte Ausnahmen sind im Vermerk festgehalten.
-              </label>
-              <button className="btn-primary">Freigaben und Prüfstand speichern</button>
-            </ActionForm>
+                <label className="label">
+                  Übergabe offener Fristen / Nachfolgeberater / Verantwortlichkeit
+                  <textarea
+                    className="input"
+                    name="handoverNote"
+                    minLength={10}
+                    maxLength={6000}
+                    required
+                    defaultValue={draft?.handoverNote}
+                  />
+                </label>
+                <label className="label">
+                  Aufbewahrungsprüfung und offene individuelle Ausnahmen
+                  <textarea
+                    className="input"
+                    name="retentionNote"
+                    minLength={10}
+                    maxLength={6000}
+                    required
+                    defaultValue={draft?.retentionNote}
+                  />
+                </label>
+                <label className="flex gap-2">
+                  <input type="checkbox" name="confirmed" required />
+                  Empfänger, jede ausgewählte Fassung, offene Fristen und Aufbewahrungsgründe wurden
+                  geprüft; ungeklärte Ausnahmen sind im Vermerk festgehalten.
+                </label>
+                <button className="btn-primary">Freigaben und Prüfstand speichern</button>
+              </ActionForm>
+            </SavedMessageScope>
           ) : (
             <p className="card p-4">
-              Mandat beendet seit {berlinYmd(data.source.client.mandateEndedAt)}. Eine
+              Mandat beendet seit {fmtDateShort(data.source.client.mandateEndedAt)}. Eine
               Wiederaufnahme ist eine separate administrative Entscheidung.
             </p>
           )}
@@ -218,15 +224,18 @@ export default async function OffboardingPage({
               return (
                 <article className="card p-5 space-y-3" key={run.id}>
                   <h3 className="font-semibold">
-                    {berlinYmd(run.createdAt)} · {run.completedAt ? 'Abgeschlossen' : 'Vorbereitet'}{' '}
-                    · {run.documents.length} freigegebene Fassungen
+                    {fmtDateShort(run.createdAt)} ·{' '}
+                    {run.completedAt ? 'Abgeschlossen' : 'Vorbereitet'} · {run.documents.length}{' '}
+                    freigegebene Fassungen
                   </h3>
                   <p>
                     Empfänger:{' '}
                     {run.recipient || 'Noch keine eigene Empfängerfreigabe – erneut vorbereiten.'}
                   </p>
                   <p className="text-xs break-all">Vorbereitungshash: {hash}</p>
+                  {/* „Gespeichert.“ gilt dem Freigabestand, dessen Ausgaben abgelegt wurden. */}
                   <ActionForm
+                    key={hash}
                     action={archiveOffboardingAction}
                     errorDisplay="inline"
                     successMessage="Gespeichert."
@@ -244,7 +253,7 @@ export default async function OffboardingPage({
                   <ul className="space-y-2">
                     {run.artifacts.map((artifact) => (
                       <li key={artifact.id} className="text-sm">
-                        {artifact.groupKey} · {artifact.generatorVersion} ·{' '}
+                        {handoverGroupLabel(artifact.groupKey)} · {artifact.generatorVersion} ·{' '}
                         {artifact.sourceHash === hash
                           ? 'aktueller Freigabestand'
                           : 'früherer Freigabestand'}{' '}
@@ -260,7 +269,7 @@ export default async function OffboardingPage({
                         ) : artifact.status === 'READY' ? (
                           'Frühere Datei nicht mehr verfügbar; keine Neuerzeugung'
                         ) : (
-                          `${artifact.status} – Ablage noch unvollständig`
+                          'Ablage noch unvollständig'
                         )}
                       </li>
                     ))}
@@ -269,29 +278,14 @@ export default async function OffboardingPage({
               );
             })}
           </section>
-          {draft && !data.source.client.mandateEndedAt && (
-            <section className="card p-5 space-y-4">
-              <h2 className="font-semibold">3. Gesondert abschließen</h2>
-              {/* key: Die Bestätigung gilt nur für den gespeicherten Prüfstand. */}
-              <ActionForm
-                key={handoverPreparationHash(draft)}
-                action={finishOffboardingAction}
-                successMessage="Gespeichert."
-                refreshOnSuccess
-                className="space-y-4"
-              >
-                <input type="hidden" name="id" value={draft.id} />
-                <input type="hidden" name="expectedHash" value={handoverPreparationHash(draft)} />
-                <label className="flex gap-2">
-                  <input type="checkbox" name="confirmed" required />
-                  Ich habe den gespeicherten Prüfstand und die abgelegten Übergabefassungen
-                  abschließend geprüft und bestätige das Mandatsende sowie die sofortige Sperrung
-                  aller Portalzugänge.
-                </label>
-                <button className="btn-primary">Mandat jetzt beenden und Portal sperren</button>
-              </ActionForm>
-            </section>
-          )}
+          <OffboardingFinish
+            key={`abschluss:${clientId}`}
+            draft={
+              draft && !data.source.client.mandateEndedAt
+                ? { id: draft.id, hash: handoverPreparationHash(draft) }
+                : null
+            }
+          />
         </>
       )}
     </div>

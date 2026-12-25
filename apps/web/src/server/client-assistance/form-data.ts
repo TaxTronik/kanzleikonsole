@@ -1,4 +1,4 @@
-import { normalizeNewlines } from '@/server/actions/form-data';
+import { normalizeNewlines } from '@/lib/newlines';
 import { type CaseKind } from './definitions';
 export function assistanceFormInput(form: FormData) {
   const kind = String(form.get('kind')) as CaseKind;

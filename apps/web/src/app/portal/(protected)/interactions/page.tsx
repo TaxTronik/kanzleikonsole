@@ -1,16 +1,25 @@
+import type { Prisma } from '@prisma/client';
 import { redirect } from 'next/navigation';
 import Link from 'next/link';
 import { loginPath } from '@/server/auth/login-path';
 import { portalAuth } from '@/server/auth/portal';
 import { readInstanzName } from '@/server/settings/instanz-name';
 import { withTenantContext } from '@taxtronik/db';
+import { loadOpenFirstPage, type ListParam } from '@/lib/list-page';
+import { PORTAL_LIST_PAGE_SIZE } from '@/server/portal/list-query';
+import { ListPageNav } from '@/components/offset-pagination';
 import { requireModulePage } from '@/server/settings/module-page';
 import { ActionForm } from '@/components/action-form';
 import { respondInteractionAction } from './actions';
 import { noticeDecisionSnapshot } from '@/server/workflows/interactions';
 import { portalPage } from '@/components/portal-page';
 import { fmtDateTimeShort, fmtDateShort } from '@/lib/fmt';
-async function PortalInteractionsPage() {
+
+async function PortalInteractionsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ page?: ListParam }>;
+}) {
   const session = await portalAuth();
   if (!session?.user) redirect(await loginPath('portal'));
   const { tenantId, contactId, clientId } = session.user;
@@ -19,21 +28,40 @@ async function PortalInteractionsPage() {
     requireModulePage('portal', 'interactions'),
     readInstanzName(ctx),
   ]);
-  const rows = await withTenantContext(ctx, (tx) =>
-    tx.clientInteraction.findMany({
-      where: {
-        clientId,
-        contactId,
-        kind: {
-          in: [
-            ...(modules.noticeDecisions && modules.taxNotices ? ['NOTICE'] : []),
-            ...(modules.feedbackSurveys ? ['FEEDBACK'] : []),
-          ],
+  const { page } = await searchParams;
+  const now = new Date();
+  const own = {
+    clientId,
+    contactId,
+    kind: {
+      in: [
+        ...(modules.noticeDecisions && modules.taxNotices ? ['NOTICE'] : []),
+        ...(modules.feedbackSurveys ? ['FEEDBACK'] : []),
+      ],
+    },
+  } satisfies Prisma.ClientInteractionWhereInput;
+  const answerable = { status: 'OPEN', expiresAt: { gt: now } };
+  const list = await withTenantContext(
+    ctx,
+    (tx) =>
+      loadOpenFirstPage(
+        page,
+        PORTAL_LIST_PAGE_SIZE,
+        {
+          open: { ...own, ...answerable },
+          rest: { ...own, NOT: answerable },
+        } satisfies Record<string, Prisma.ClientInteractionWhereInput>,
+        {
+          count: (where) => tx.clientInteraction.count({ where }),
+          load: (where, range) =>
+            tx.clientInteraction.findMany({
+              ...range,
+              where,
+              orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+            }),
         },
-      },
-      orderBy: { createdAt: 'desc' },
-      take: 100,
-    }),
+      ),
+    { isolationLevel: 'RepeatableRead' },
   );
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-3xl space-y-5">
@@ -41,10 +69,10 @@ async function PortalInteractionsPage() {
         <h1 className="text-2xl font-bold text-primary">Rückmeldungen</h1>
         <p className="text-sm text-muted">Persönliche Anfragen von {instanzName} beantworten.</p>
       </header>
-      {!rows.length && <p>Keine persönlichen Anfragen vorhanden.</p>}
-      {rows.map((row) => {
+      {!list.totalCount && <p>Keine persönlichen Anfragen vorhanden.</p>}
+      {list.rows.map((row) => {
         const snapshot = row.kind === 'NOTICE' ? noticeDecisionSnapshot.parse(row.snapshot) : null;
-        const open = row.status === 'OPEN' && row.expiresAt > new Date();
+        const open = row.status === 'OPEN' && row.expiresAt > now;
         return (
           <section key={row.id} className="card p-5 space-y-3">
             <h2 className="text-lg font-semibold">
@@ -126,6 +154,7 @@ async function PortalInteractionsPage() {
           </section>
         );
       })}
+      <ListPageNav card list={list} basePath="/portal/interactions" />
     </div>
   );
 }

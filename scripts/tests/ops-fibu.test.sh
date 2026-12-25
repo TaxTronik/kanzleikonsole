@@ -20,6 +20,9 @@ trap 'rm -rf "$TMP_DIR"' EXIT
 
 # shellcheck source=../ops-lib.sh
 source "$REPO_ROOT/scripts/ops-lib.sh"
+# Das Aufraeumen nach einem Abbruch laeuft in einer frischen bash: Die Attrappen
+# der Tests stehen nur im Speicher.
+notfall_funktionen() { declare -f; }
 
 TESTS_RUN=0
 TESTS_FAILED=0
@@ -276,14 +279,17 @@ fibu_isolated() {
     FIBU_RESTORE_STATE="${RESTORE_STATE:-$TMP_DIR/no-restore-state}"
     export BACKUP_HOST_DIR="${BACKUP_HOST_DIR:-$TMP_DIR/backups-host}"
     eval "$(fake_crontab_stubs)"
-    # Standard: noch keine fibu-Daten; FIBU_VOLUME=da simuliert ein Volume.
+    # Standard: noch keine fibu-Daten; FIBU_VOLUME=da simuliert das Volume,
+    # FIBU_VOLUME=echt fragt docker (Attrappe) wie im Betrieb.
     # fibu-worker ohne Healthcheck: Laufzustand standardmaessig stabil, ohne
     # Wartezeit; WORKER_ZUSTAND simuliert andere Zustaende.
     FIBU_WORKER_ANLAUF_SEKUNDEN=0
     fibu_worker_zustand() { printf '%s' "${WORKER_ZUSTAND-running 0}"; }
-    fibu_database_volume_exists() {
-      case "${FIBU_VOLUME:-}" in da) return 0 ;; kaputt) return 2 ;; *) return 1 ;; esac
-    }
+    if [[ "${FIBU_VOLUME:-}" != echt ]]; then
+      fibu_datenorte() {
+        case "${FIBU_VOLUME:-}" in da) printf 'compose_fibu-db-data\n' ;; kaputt) return 1 ;; esac
+      }
+    fi
     "$@"
   )
 }
@@ -727,6 +733,10 @@ test_external_keys_change_only_with_an_explicit_setup() {
   [[ "$(env_value "$env_file" FIBU_ACTOR_PRIVATE_KEY)" != "$privat" ]] || test_fail "setup kept a key pair without kid"
   assert_contains "$out" "$(env_value "$env_file" FIBU_ACTOR_KEY_ID)="
   assert_contains "$out" "gilt nicht mehr"
+  # Volle Platte unter dem Protokoll: Die .env nennt schon das externe fibu, der
+  # Lauf muss App und Worker noch neu starten. Im Hintergrund, damit set -e gilt.
+  fibu_isolated "$env_file" cmd_fibu_setup external --no-start </dev/null >/dev/full 2>"$out" &
+  wait "$!" || { cat "$out" >&2; test_fail "an unwritable message ends the external setup"; }
   pass "FP-L1-N09: deploy and update never replace or create the key pair of an external fibu, only an explicit setup does"
 }
 
@@ -936,8 +946,7 @@ test_runtime_files_have_reader_uid_mode_0400_and_exact_content() {
   cmp -s "$lz/fibu-db.superuser-passwort" <(geheim_value FIBU_DB_SUPERUSER_PASSWORD) || test_fail "superuser password differs"
   cmp -s "$lz/fibu-migrate.owner-passwort" <(geheim_value FIBU_DB_OWNER_PASSWORD) || test_fail "owner password differs"
   cmp -s "$lz/fibu-migrate.app-passwort" <(geheim_value FIBU_DB_APP_PASSWORD) || test_fail "app password differs"
-  cmp -s "$lz/fibu-migrate.superuser-url" <(printf 'postgresql://fibu:%s@fibu-db:5432/fibu' "$(geheim_value FIBU_DB_SUPERUSER_PASSWORD)") || test_fail "superuser url"
-  cmp -s "$lz/fibu-migrate.owner-url" <(printf 'postgresql://fibu_owner:%s@fibu-db:5432/fibu' "$(geheim_value FIBU_DB_OWNER_PASSWORD)") || test_fail "owner url"
+  # Die beiden Verbindungen von fibu-migrate: test_only_the_migration_step_gets_its_connection.
   cmp -s "$lz/fibu-api.db-url" <(printf 'postgresql://fibu_app:%s@fibu-db:5432/fibu' "$(geheim_value FIBU_DB_APP_PASSWORD)") || test_fail "api url"
   cmp -s "$lz/fibu-worker.db-url" "$lz/fibu-api.db-url" || test_fail "worker url"
   [[ ! -e "$lz/fibu-worker.tsa-ca" && ! -e "$lz/fibu-worker.tsa-kette" ]] || test_fail "TSA runtime files provided (E13)"
@@ -1169,6 +1178,57 @@ test_disable_keeps_volume_ring_and_passwords_and_restarts_writers_first() {
   pass "disable restarts the writers first and keeps volume, passwords and the seal ring"
 }
 
+# Nachpruefung FP-L1-N02: `fibu disable` auf voller Platte leerte die .env und
+# meldete Erfolg. Echte Schreibfehler des Kernels (ulimit -f in KiB, EFBIG) fuer
+# jede Datei, die fibu ersetzt: nichts passt bzw. nur der Anfang.
+test_write_errors_never_replace_fibu_files() {
+  local env_file="$TMP_DIR/schreibfehler.env" out="$TMP_DIR/schreibfehler.out" fall datei grenze code i rc
+  export SECRETS_DIR="$TMP_DIR/schreibfehler.geheim" ROTATION_STATE="$TMP_DIR/schreibfehler.rotation"
+  managed_env "$env_file"
+  fibu_isolated "$env_file" eval 'fibu_siegel_ring_schreiben neu
+    _FIBU_ROT_KIND=token _FIBU_ROT_PHASE=prepared _FIBU_ROT_OLD=a _FIBU_ROT_NEW=b _FIBU_ROT_CREATED=1700000000 _FIBU_ROT_SWITCHED=
+    fibu_write_rotation_state'
+  cp "$SECRETS_DIR/siegel-schluesselring.json" "$TMP_DIR/schreibfehler.ring"
+  fibu_isolated "$env_file" eval 'fibu_siegel_ring_schreiben rotieren'
+  # Altstand in der .env, darunter mehr als 4 KiB: Der Umzug entfernt die Zeile.
+  printf 'FIBU_SERVICE_TOKEN=altstand\n' >>"$env_file"
+  for i in {1..150}; do printf 'MUSTER_%s=wegwerf-%s-0123456789\n' "$i" "$i"; done >>"$env_file"
+  # <datei>|<KiB>|<befehl>
+  while IFS='|' read -r datei grenze code; do
+    fall="$code ($grenze KiB)"
+    cp "$datei" "$datei.vorher"
+    rc=0
+    { fibu_isolated "$env_file" eval "trap '' XFSZ; ulimit -f $grenze; $code" 2>&1 || exit; } | cat >"$out" || rc=$?
+    cmp -s "$datei" "$datei.vorher" || test_fail "a write error damaged $(basename "$datei"): $fall"
+    (( rc != 0 )) || test_fail "a write error was reported as success: $fall"
+    ! compgen -G "$datei.tmp.*" >/dev/null || test_fail "a partial $(basename "$datei") is left behind: $fall"
+    rm -f "$datei.vorher"
+  done <<EOF
+$env_file|0|fibu_env_zeile_entfernen FIBU_SERVICE_TOKEN
+$env_file|4|fibu_env_zeile_entfernen FIBU_SERVICE_TOKEN
+$SECRETS_DIR/dienst-token|0|fibu_geheimnis_schreiben FIBU_SERVICE_TOKEN neuer-wert
+$ROTATION_STATE|0|_FIBU_ROT_KIND=token _FIBU_ROT_PHASE=published _FIBU_ROT_OLD=a _FIBU_ROT_NEW=b _FIBU_ROT_CREATED=1700000000 _FIBU_ROT_SWITCHED=; fibu_write_rotation_state
+$SECRETS_DIR/siegel-schluesselring.json|0|fibu_siegel_ring_schreiben rotieren
+$SECRETS_DIR/siegel-schluesselring.json|0|fibu_material_speichern siegel-schluesselring $TMP_DIR/schreibfehler.ring
+$env_file|0|compose() { :; }; docker() { :; }; smoke_health() { :; }; fibu_sperren() { :; }; cmd_fibu_disable
+EOF
+  pass "a write error never replaces .env, store, seal ring or rotation state of fibu"
+}
+
+# Nachpruefung FP-L1-N02: Wie bei set_env verlor eine als ANSI gespeicherte .env
+# nach `\<Umlaut>\` alle folgenden Zeilen, wenn der Umzug eine Zeile entfernte.
+test_moving_a_secret_keeps_every_line_of_a_latin1_env() {
+  local env_file="$TMP_DIR/latin1.env" loc
+  export SECRETS_DIR="$TMP_DIR/latin1.geheim"
+  for loc in C C.UTF-8; do
+    printf 'ERSTE=1\nFIBU_SERVICE_TOKEN=altstand\nPFAD=C:\\\334\\Ablage\nLETZTE=ja\n' >"$env_file"
+    ( export LC_ALL="$loc"; fibu_isolated "$env_file" eval 'fibu_env_zeile_entfernen FIBU_SERVICE_TOKEN' )
+    cmp -s "$env_file" <(printf 'ERSTE=1\nPFAD=C:\\\334\\Ablage\nLETZTE=ja\n') || \
+      { od -c "$env_file" >&2; test_fail "$loc: moving a secret damages a Latin-1 .env"; }
+  done
+  pass "moving a secret out of .env keeps every line of a Latin-1 .env"
+}
+
 doctor_rows() {
   local env_file="$1" out="$2"
   shift 2
@@ -1284,7 +1344,7 @@ test_doctor_live_checks_networks_and_seal_keys() {
 # FP-L1-N02: Eine fehlende oder leere Datenbank und fehlende Siegeltabellen
 # sind Fehler, nie "FIBU_SIEGEL OK"; Reste einer Wiederherstellung nennt doctor.
 test_doctor_live_reports_missing_or_empty_database() {
-  local env_file="$TMP_DIR/live-db.env" out="$TMP_DIR/live-db.out"
+  local env_file="$TMP_DIR/live-db.env" out="$TMP_DIR/live-db.out" lage
   export SECRETS_DIR="$TMP_DIR/live-db.geheim"
   managed_env "$env_file"
   doctor_rows "$env_file" "$out" "$(live_docker_stub); DB_SCHEMA=f; DB_SIEGELTABELLEN=f"
@@ -1297,12 +1357,126 @@ test_doctor_live_reports_missing_or_empty_database() {
   doctor_rows "$env_file" "$out" "$(live_docker_stub); DB_RESTE='fibu_ungesichert_20260101t000000'"
   grep -Eq 'WARN +FIBU_DATENBANK_REST .*fibu_ungesichert_20260101t000000' "$out" || { cat "$out" >&2; test_fail "leftover database is not reported"; }
   assert_contains "$out" "ERRS=0"
-  pass "FP-L1-N02: doctor reports a missing or empty fibu database, missing seal tables and leftover databases"
+  # Daten unter anderem Projektnamen neben dem eigenen, leeren Volume: doctor riet
+  # zu deploy oder Restore und nannte das Volume mit den Buechern nicht.
+  for lage in DB_VORHANDEN=f DB_SCHEMA=f; do
+    # shellcheck disable=SC2016 # Expansion erst in doctor_rows
+    FIBU_VOLUME=echt doctor_rows "$env_file" "$out" "$(live_docker_stub); $lage; DB_SIEGELTABELLEN=f"'
+      eval "docker_live() $(declare -f docker | tail -n +2)"
+      docker() {
+        [[ "$1 $2" != "volume ls" ]] || { printf "%s fibu-db-data\n" compose_fibu-db-data kanzlei_fibu-db-data; return 0; }
+        docker_live "$@"
+      }'
+    grep -E 'FEHLT +FIBU_DATENBANK ' "$out" | grep -F "fibu-Daten liegen im Volume kanzlei_fibu-db-data, Compose verwendet aber compose_fibu-db-data" | \
+      grep -Eqv 'taxtronik (deploy|fibu restore)' || { cat "$out" >&2; test_fail "$lage: doctor does not name the volume that holds the data"; }
+  done
+  pass "FP-L1-N02: doctor reports a missing or empty fibu database, data under another project name, missing seal tables and leftover databases"
 }
 
 # ---------------------------------------------------------------------------
 # Lebenszyklus, deploy und rollback
 # ---------------------------------------------------------------------------
+# FP-L1-N02, FIBU-DIENST-001: Nach einem Datenverlust lehnt deploy die leere
+# Datenbank ab. Danach begann `compose restart fibu-db` leere Buecher, weil
+# fibu-migrate mitlief, und die Rotation verdraengte die guten Dumps. Die
+# Verbindung von fibu-migrate gibt es deshalb nur im Migrationsschritt der CLI,
+# der den ersten Start vorher klaert; jeder Start von Hand findet leere Dateien.
+test_only_the_migration_step_gets_its_connection() {
+  local env_file="$TMP_DIR/nur-migrate.env" out="$TMP_DIR/nur-migrate.out" gesehen="$TMP_DIR/nur-migrate.gesehen" fall stub
+  local lz="$TMP_DIR/nur-migrate.geheim.betrieb/fibu-laufzeit"
+  export SECRETS_DIR="$TMP_DIR/nur-migrate.geheim"
+  managed_env "$env_file"
+  # Beim Aufruf von docker compose festhalten, was ein Container jetzt einbaende.
+  # shellcheck disable=SC2016 # Expansion erst in fibu_run
+  stub='
+    S3_GENERATED="$TMP_DIR/nur-migrate.s3"
+    assert_writer_start_authorized() { :; }; reconcile_n8n_encryption_key_from_volume() { :; }
+    docker() {
+      case "$*" in "wait "*) printf 0 ;; esac
+      [[ "$1" != compose ]] || cp -- "$LZ/fibu-migrate.superuser-url" "$LZ/fibu-migrate.owner-url" "$LZ/fibu-api.db-url" "$GESEHEN/"
+    }
+    load_env; eval "$1"'
+  for fall in 'compose restart fibu-db' 'compose --profile fibu restart' 'compose --profile fibu up -d' 'COMPOSE_PROFILES="*" compose up -d' \
+    'compose restart fibu-migrate' 'compose --profile fibu up -d --no-deps fibu-migrate' 'compose --profile fibu-migrate up -dt 5' \
+    'compose run --rm fibu-migrate' 'compose run -t fibu-migrate' 'compose --profile fibu run --rm -it --user 0 fibu-migrate sh'; do
+    # Wie nach einem Migrationsschritt, der die Dateien gefuellt zurueckliess.
+    fibu_run "$env_file" 'load_env; fibu_geheimnisse_laden; _TAXTRONIK_INTERNAL_FIBU_MIGRATE=1 fibu_laufzeit_bereitstellen managed' >"$out" 2>&1
+    rm -rf -- "$gesehen"; mkdir -- "$gesehen"
+    LZ="$lz" GESEHEN="$gesehen" fibu_run "$env_file" "$stub" "$fall" >"$out" 2>&1 || { cat "$out" >&2; test_fail "compose failed: $fall"; }
+    [[ -s "$gesehen/fibu-api.db-url" ]] || test_fail "$fall: fibu-api lost its connection"
+    [[ ! -s "$gesehen/fibu-migrate.superuser-url" && ! -s "$gesehen/fibu-migrate.owner-url" ]] || \
+      test_fail "$fall: fibu-migrate gets its connection and would begin empty books after a data loss"
+  done
+  rm -rf -- "$gesehen"; mkdir -- "$gesehen"
+  LZ="$lz" GESEHEN="$gesehen" fibu_run "$env_file" "$stub" run_fibu_migrate >"$out" 2>&1 || { cat "$out" >&2; test_fail "migration step failed"; }
+  cmp -s "$gesehen/fibu-migrate.superuser-url" <(printf 'postgresql://fibu:%s@fibu-db:5432/fibu' "$(geheim_value FIBU_DB_SUPERUSER_PASSWORD)") || test_fail "superuser url"
+  cmp -s "$gesehen/fibu-migrate.owner-url" <(printf 'postgresql://fibu_owner:%s@fibu-db:5432/fibu' "$(geheim_value FIBU_DB_OWNER_PASSWORD)") || test_fail "owner url"
+  [[ ! -s "$lz/fibu-migrate.superuser-url" && ! -s "$lz/fibu-migrate.owner-url" ]] || test_fail "the connection of fibu-migrate stays behind after its start"
+  pass "FP-L1-N02: only the migration step of the CLI hands fibu-migrate its connection, no compose call by hand starts empty books"
+}
+
+# fibu_run im Hintergrund in eigener Prozessgruppe: Das Signal trifft wie im
+# Terminal alle Prozesse. Die aeussere Shell wartet das Aufraeumen ab.
+fibu_run_gruppe() {
+  set -m
+  ( trap : HUP INT TERM; fibu_run "$@" ) &
+  set +m
+}
+
+# Code fuer fibu_run: Dasselbe Signal ($FALL bis zum ersten "-") trifft noch
+# einmal ein, genau vor dem $2-ten Befehl der Aufraeumfunktion $1. Von selbst
+# geschieht das selten: Bei SIGHUP waehrend einer Befehlsersetzung sendet es deren
+# bash ein zweites Mal an die Prozessgruppe, etwa 0,1 ms nach dem ersten. Der
+# Befehl selbst wartet eine aufraeumende Subshell ab, damit der Test sie ansieht,
+# wenn sie fertig ist.
+zweites_signal() {
+  printf 'trap : HUP INT TERM; BEFEHL=0; set -T; trap '\''if [[ "${FUNCNAME[0]:-}" == %s ]] && (( ++BEFEHL == %s )); then : >"$MARKE.zweites"; kill -s "${FALL%%%%-*}" "$BASHPID"; fi'\'' DEBUG\n' "$1" "${2:-1}"
+}
+
+# FP-L1-N02, FIBU-DIENST-001: Scheiterte der Start von fibu-migrate (Image fehlt)
+# oder brach ihn Strg-C ab, blieben die Verbindungsdateien bis zum naechsten
+# Compose-Aufruf der CLI gefuellt; `docker start` von Hand haette sie gefunden.
+# Auch waehrend des Leerens nach einem gelungenen Start bricht Strg-C ab. Kam das
+# Signal zweimal kurz nacheinander, entfiel das Leeren ganz.
+test_failed_migration_start_leaves_no_connection_behind() {
+  local env_file="$TMP_DIR/fehlstart.env" out="$TMP_DIR/fehlstart.out" lz="$TMP_DIR/fehlstart.geheim.betrieb/fibu-laufzeit" marke="$TMP_DIR/fehlstart.gefuellt" fall rc doppelt
+  export SECRETS_DIR="$TMP_DIR/fehlstart.geheim"
+  managed_env "$env_file"
+  for fall in image HUP INT TERM INT-beim-Leeren HUP-doppelt INT-doppelt TERM-doppelt; do
+    rm -f -- "$marke" "$marke.leeren" "$marke.weiter" "$marke.zweites"
+    doppelt=""
+    [[ "$fall" != *-doppelt ]] || doppelt="$(zweites_signal fibu_migrate_verbindung_leeren)"
+    # shellcheck disable=SC2016 # Expansion erst in fibu_run
+    FALL="$fall" LZ="$lz" MARKE="$marke" fibu_run_gruppe "$env_file" '
+      S3_GENERATED="$TMP_DIR/fehlstart.s3"
+      docker() {
+        case "$*" in
+          "wait "*) : >"$MARKE.weiter"; printf 0 ;;
+          *" up "*fibu-migrate)
+            [[ -s "$LZ/fibu-migrate.superuser-url" && -s "$LZ/fibu-migrate.owner-url" ]] && : >"$MARKE"
+            [[ "$FALL" != INT-beim-Leeren ]] || { : >"$MARKE.leeren"; return 0; }
+            [[ "$FALL" != image ]] || { echo "No such image" >&2; return 1; }
+            kill -s "${FALL%-doppelt}" 0; sleep 10 ;;
+        esac
+      }
+      tar() { if [[ -e "$MARKE.leeren" ]]; then rm -f "$MARKE.leeren"; kill -s INT 0; fi; command tar "$@"; }
+      load_env; '"$doppelt"'
+      run_fibu_migrate' >"$out" 2>&1
+    rc=0
+    { wait "$!" || rc=$?; } 2>/dev/null # ohne "Hangup" der Test-Shell
+    (( rc != 0 )) || { cat "$out" >&2; test_fail "$fall: the migration step reports success"; }
+    [[ -e "$marke" && ! -e "$marke.leeren" ]] || { cat "$out" >&2; test_fail "Testaufbau $fall: fibu-migrate was started without its connection"; }
+    # HUP und TERM beenden den Befehl sofort; geleert wird kurz danach.
+    for _ in $(seq 100); do [[ -s "$lz/fibu-migrate.superuser-url" || -s "$lz/fibu-migrate.owner-url" ]] || break; sleep 0.1; done
+    [[ -z "$doppelt" || -e "$marke.zweites" ]] || test_fail "Testaufbau $fall: no second signal"
+    [[ ! -e "$marke.weiter" ]] || test_fail "$fall: the CLI goes on after the interrupt"
+    [[ ! -s "$lz/fibu-migrate.superuser-url" && ! -s "$lz/fibu-migrate.owner-url" ]] || \
+      { cat "$out" >&2; test_fail "$fall: the connection of fibu-migrate stays behind after a failed start"; }
+    [[ -s "$lz/fibu-api.db-url" && -f "$lz/fibu-migrate.superuser-url" ]] || test_fail "$fall: runtime files are incomplete"
+  done
+  pass "FP-L1-N02: a failed or interrupted start of fibu-migrate leaves no database connection behind"
+}
+
 test_deploy_start_order_and_fallback_to_previous_images() {
   local env_file="$TMP_DIR/deploy.env" calls="$TMP_DIR/deploy.calls" out="$TMP_DIR/deploy.out"
   export SECRETS_DIR="$TMP_DIR/deploy.geheim"
@@ -1337,7 +1511,49 @@ test_deploy_start_order_and_fallback_to_previous_images() {
   assert_contains "$calls" "fibu-api version=0.9.1-neu"
   assert_contains "$calls" "fibu-api version=0.9.0-dev"
   assert_contains "$calls" "fibu-worker version=0.9.0-dev"
+  # Der laufende Worker wechselt nicht auf eine Version, deren fibu-api scheitert.
+  assert_not_contains "$calls" "--force-recreate fibu-worker version=0.9.1-neu"
   pass "deploy starts db, migrate, api, worker in order and falls back to the last-good images"
+}
+
+# FP-G2-N02 (P12): Im Rueckfall lief fibu_restart_worker nur nach gelungenem
+# fibu-api. Kommt auch das bisherige fibu-api nicht hoch, blieb der neue, gerade
+# gescheiterte Worker stehen. Beide werden versucht, auch wenn der erste Start mit
+# `die` endet; der Fehler nennt jeden, der fehlt.
+test_fallback_tries_both_services_and_names_every_failure() {
+  local env_file="$TMP_DIR/rueckfall.env" calls="$TMP_DIR/rueckfall.calls" out="$TMP_DIR/rueckfall.out" weg kaputt soll rc
+  export SECRETS_DIR="$TMP_DIR/rueckfall.geheim" CALLS="$calls"
+  managed_env "$env_file"
+  # Dienste, die in der bisherigen Version scheitern | erwartete Meldung.
+  # shellcheck disable=SC2016 # Expansion erst in fibu_run
+  for weg in 'load_env; FIBU_VERSION=0.9.1-neu; start_fibu_for_deploy' \
+    'load_env; _TAXTRONIK_ROLLBACK_FIBU_CHANGED=1; _TAXTRONIK_ROLLBACK_LAST_GOOD_FIBU_VERSION=0.9.0-dev; fibu_rollback_recover'; do
+    for kaputt in 'fibu-api|fibu-api' 'fibu-worker|fibu-worker' 'fibu-api fibu-worker|fibu-api und fibu-worker' '|'; do
+      soll="${kaputt#*|}"; kaputt="${kaputt%|*}"; rc=0
+      : >"$calls"
+      KAPUTT=" $kaputt " fibu_run "$env_file" '
+        compose() {
+          printf "compose %s version=%s\n" "$*" "$FIBU_VERSION" >>"$CALLS"
+          [[ "$*" == *--force-recreate* ]] || return 0
+          case "$FIBU_VERSION ${*: -1}" in
+            "0.9.1-neu fibu-worker") return 1 ;;
+            "0.9.0-dev "*) [[ "$KAPUTT" != *" ${*: -1} "* ]] || die "Start verweigert" ;;
+          esac
+        }
+        docker() { case "$*" in *Health*) printf healthy ;; *pg_database*) printf t ;; *to_regclass*|*pg_class*) printf f ;; "wait "*) printf 0 ;; esac; return 0; }
+        fibu_worker_stabil() { :; }
+        eval "$1"' "$weg" >"$out" 2>&1 || rc=$?
+      assert_contains "$calls" "fibu-api version=0.9.0-dev"
+      grep -Fq -- "--force-recreate fibu-worker version=0.9.0-dev" "$calls" || \
+        { cat "$out" "$calls" >&2; test_fail "the failed new fibu-worker keeps running because the previous fibu-api does not start"; }
+      if [[ -n "$soll" ]]; then assert_contains "$out" "Mit fibu 0.9.0-dev nicht gestartet: $soll ("
+      else assert_not_contains "$out" "nicht gestartet"; fi
+      # deploy scheitert immer, der Rueckfall eines rollback endet mit Warnung.
+      if [[ "$weg" == *deploy ]]; then [[ "$rc" == 1 ]] || test_fail "deploy reported success after a fallback (Exit $rc)"
+      else [[ "$rc" == 0 ]] || { cat "$out" >&2; test_fail "the rollback recovery failed hard (Exit $rc)"; }; fi
+    done
+  done
+  pass "FP-G2-N02: a fallback tries the previous fibu-api and fibu-worker and names every service that is missing"
 }
 
 test_rollback_requires_a_target_that_knows_fibu() {
@@ -1801,8 +2017,8 @@ test_open_restore_marker_blocks_every_entry_point() {
     assert_writer_start_authorized() { :; }; reconcile_n8n_encryption_key_from_volume() { :; }
     load_env; eval "$1"'
   for fall in 'compose --profile fibu up -d --no-deps fibu-api' 'compose --profile fibu start fibu-worker' \
-    'COMPOSE_PROFILES=fibu compose up -d' 'compose up -d --no-deps app worker'; do
-    rm -rf -- "$laufzeit"
+    'COMPOSE_PROFILES=fibu compose up -d' 'compose up -d --no-deps app worker' 'compose restart fibu-db'; do
+    rm -rf -- "$laufzeit"; : >"$CALLS"
     fibu_run "$env_file" "$(backup_docker_stub)$stub" "$fall" >"$out" 2>&1 || { cat "$out" >&2; test_fail "compose failed: $fall"; }
     assert_contains "$out" "erhalten keine Datenbankverbindung und starten nicht"
     for datei in fibu-migrate.superuser-url fibu-migrate.owner-url fibu-api.db-url fibu-worker.db-url; do
@@ -1812,10 +2028,17 @@ test_open_restore_marker_blocks_every_entry_point() {
       [[ -s "$laufzeit/$datei" ]] || test_fail "$fall: $datei is empty"
     done
   done
-  # Nur der Restore selbst startet fibu nach dem Tausch mit Verbindung.
-  fibu_run "$env_file" "$(backup_docker_stub)$stub" \
-    '_TAXTRONIK_INTERNAL_FIBU_RESTORE=1; compose --profile fibu up -d --no-deps fibu-api' >"$out" 2>&1 || { cat "$out" >&2; test_fail "internal start failed"; }
+  # Nur der Restore selbst startet nach dem Tausch etwas mit Verbindung, und zwar
+  # allein fibu-migrate (R3): fibu-api bekommt sie erst, wenn der Merker weg ist.
+  LZ="$laufzeit" fibu_run "$env_file" "$(backup_docker_stub)"'
+    eval "docker_basis() $(declare -f docker | tail -n +2)"
+    docker() { [[ "$*" != *" up "*fibu-migrate ]] || cp -- "$LZ/fibu-migrate.owner-url" "$CALLS.eingebunden"; docker_basis "$@"; }'"$stub" run_fibu_migrate >"$out" 2>&1 || { cat "$out" >&2; test_fail "internal start failed"; }
+  [[ "$(<"$CALLS.eingebunden")" == postgresql://fibu_owner:* ]] || test_fail "restore starts fibu-migrate without connection"
+  [[ ! -s "$laufzeit/fibu-api.db-url" && ! -s "$laufzeit/fibu-worker.db-url" ]] || test_fail "fibu-api or fibu-worker gets the unverified database"
+  mv -- "$RESTORE_STATE" "$RESTORE_STATE.weg"
+  fibu_run "$env_file" "$(backup_docker_stub)$stub" 'compose --profile fibu up -d --no-deps fibu-api' >"$out" 2>&1 || { cat "$out" >&2; test_fail "internal start failed"; }
   [[ "$(<"$laufzeit/fibu-api.db-url")" == postgresql://fibu_app:* ]] || test_fail "restore starts fibu-api without connection"
+  mv -- "$RESTORE_STATE.weg" "$RESTORE_STATE"
   # Wiederanlauf nach einem Full-Backup: fibu bleibt gestoppt, die Konsole startet.
   : >"$CALLS"
   fibu_run "$env_file" "$(backup_docker_stub)"'
@@ -1889,6 +2112,162 @@ test_only_one_fibu_operation_at_a_time() {
   assert_contains "$out" "weiter gesperrt"
   ( exec 9>>"$SECRETS_DIR/sperre"; flock -n 9 ) || test_fail "lock outlives its process"
   pass "while a fibu operation runs every other one refuses before any effect, backups wait and update keeps its lock across exec"
+}
+
+# FP-L1-N02 (R1), FIBU-DIENST-001: Vorhandene fibu-Daten galten als "noch keine
+# Daten", wenn das Volume keine Kennzeichen von Compose trug (von Hand angelegt)
+# oder COMPOSE_PROJECT_NAME nur in der Anmelde-Umgebung stand (cron kennt es
+# nicht): Sicherungen entfielen still, deploy begann leere Buecher, und zum
+# vorhandenen Bestand entstand ein neuer Siegel-Ring.
+# VOLUMES: <name>:<projekt>:<kennzeichen> je Volume; CONTAINER=1: fibu-db
+# existiert und laeuft, STEHT=1: ist aber gestoppt; DOCKER_WEG=1: keine Antwort;
+# LEER=1: Datenbank ohne Tabelle, FEHLT=1: keine Datenbank fibu.
+datenorte_docker_stub() {
+  backup_docker_stub
+  cat <<'STUB'
+eval "docker_basis() $(declare -f docker | tail -n +2)"
+docker() {
+  local volume name projekt kennzeichen
+  case "$*" in
+    "ps -a"*|"volume ls"*)
+      if [[ "${DOCKER_WEG:-}" == 1 ]]; then echo "Cannot connect to the Docker daemon" >&2; return 1; fi ;;
+  esac
+  case "$*" in
+    "ps -a"*) [[ "${CONTAINER:-}" != 1 ]] || printf 'taxtronik-fibu-db\n' ;;
+    *"{{.State.Running}}"*fibu-db) if [[ -e "$CALLS.gestartet" || "${CONTAINER:-}" == 1 && "${STEHT:-}" != 1 ]]; then printf true; else printf false; fi ;;
+    "volume ls"*)
+      for volume in ${VOLUMES:-}; do
+        IFS=: read -r name projekt kennzeichen <<<"$volume"
+        [[ "$*" != *compose.project=* || "$* " == *"compose.project=$projekt "* ]] || continue
+        [[ "$*" != *label=com.docker.compose.volume=* || -n "$kennzeichen" ]] || continue
+        if [[ "$*" == *--format* ]]; then printf '%s %s\n' "$name" "$kennzeichen"; else printf '%s\n' "$name"; fi
+      done ;;
+    *_prisma_migrations*|*pg_class*) if [[ "${LEER:-}" == 1 ]]; then printf f; else docker_basis "$@"; fi ;;
+    *pg_database*) if [[ "${FEHLT:-}" == 1 ]]; then printf f; else docker_basis "$@"; fi ;;
+    *) docker_basis "$@" ;;
+  esac
+}
+compose() { printf 'compose %s\n' "$*" >>"$CALLS"; [[ "$*" != *" up "*fibu-db ]] || : >"$CALLS.gestartet"; }
+prepare_backup_host_dir() { mkdir -p "$BACKUP_HOST_DIR"; }; ensure_s3_ready_for_backup() { :; }
+eval "$1"
+STUB
+}
+test_existing_fibu_data_never_counts_as_none() {
+  local env_file="$TMP_DIR/daten.env" out="$TMP_DIR/daten.out" dump="$TMP_DIR/daten-dumps/fibu-db-20260101-000000-abc.dump" fall lage rc ring
+  local fremd="kanzlei_fibu-db-data:kanzlei:fibu-db-data"
+  export SECRETS_DIR="$TMP_DIR/daten.geheim" CALLS="$TMP_DIR/daten.calls" BACKUP_STAMP="$TMP_DIR/daten.stamp" \
+    RESTORE_STATE="$TMP_DIR/daten.merker" BACKUP_HOST_DIR="$TMP_DIR/daten.backups"
+  ring="$SECRETS_DIR/siegel-schluesselring.json"
+  managed_env "$env_file"
+  mkdir -p "${dump%/*}"; printf 'PGDMPx' >"$dump"
+  ( cd "${dump%/*}" && sha256sum -- "${dump##*/}" >"${dump##*/}.sha256" )
+  export FIBU_VOLUME=echt
+  lauf() { : >"$CALLS"; rm -f -- "$CALLS.gestartet"; rc=0; fibu_run "$env_file" "$(datenorte_docker_stub)" "$1" >"$out" 2>&1 || rc=$?; }
+
+  # Von Hand angelegt, Projektname wie Compose; nur der Container.
+  for lage in "0 compose_fibu-db-data::" "1 "; do
+    export CONTAINER="${lage%% *}" VOLUMES="${lage#* }"
+    for fall in 'cmd_fibu_backup' 'cmd_fibu_backup --zeitplan' 'load_env; start_fibu_for_deploy'; do
+      lauf "$fall"
+      [[ "$rc" == 0 ]] || { cat "$out" >&2; test_fail "$lage: $fall failed"; }
+      grep -Fq "pg_dump -U fibu" "$CALLS" || { cat "$out" >&2; test_fail "$lage: $fall silently skipped the backup of existing data"; }
+    done
+    mv -- "$ring" "$ring.weg"
+    lauf 'load_env; configure_fibu_for_env'
+    [[ "$rc" != 0 && ! -e "$ring" ]] || test_fail "$lage: a new seal ring appeared beside existing data"
+    assert_contains "$out" "Die fibu-Datenbank existiert, der Siegel-Schluesselring fehlt"
+    mv -- "$ring.weg" "$ring"
+  done
+
+  # fibu-db laeuft unter dem anderen Projektnamen: Die Sicherung erreicht den
+  # Container trotzdem. deploy dagegen legte ein leeres Volume daneben an und
+  # scheiterte am vergebenen Containernamen (so bei echtem Compose).
+  export CONTAINER=1 VOLUMES="$fremd"
+  for fall in 'cmd_fibu_backup' 'cmd_fibu_backup --zeitplan'; do
+    lauf "$fall"
+    [[ "$rc" == 0 ]] && grep -Fq "pg_dump -U fibu" "$CALLS" || { cat "$out" >&2; test_fail "$fall does not back up the running fibu-db of another project name"; }
+  done
+
+  # Nur unter einem anderen Projektnamen (ohne Container, laufend beim deploy,
+  # gestoppt), oder Docker antwortet nicht: Fehler vor jeder Wirkung, auch im
+  # Zeitplan.
+  for lage in "0 0 0 $fremd" "1 0 0 $fremd" "1 1 0 $fremd" "0 0 1 "; do
+    read -r CONTAINER STEHT DOCKER_WEG VOLUMES <<<"$lage"
+    export CONTAINER STEHT DOCKER_WEG VOLUMES
+    for fall in 'cmd_fibu_backup' 'cmd_fibu_backup --zeitplan' 'load_env; start_fibu_for_deploy' 'load_env; start_fibu_services' \
+      "cmd_fibu_restore --file '$dump' --confirm-overwrite RESTORE_FIBU_DATABASE"; do
+      [[ "$lage $fall" != "1 0 "*cmd_fibu_backup* ]] || continue # laeuft: oben
+      lauf "$fall"
+      [[ "$rc" != 0 ]] || { cat "$out" >&2; test_fail "$lage: $fall treats data elsewhere as no data"; }
+      if grep -Eq '^compose|pg_dump' "$CALLS"; then cat "$CALLS" >&2; test_fail "$lage: $fall started on an empty volume"; fi
+      if (( DOCKER_WEG == 1 )); then assert_contains "$out" "Docker nennt weder Container noch Volumes"
+      else assert_contains "$out" "fibu-Daten liegen im Volume kanzlei_fibu-db-data, Compose verwendet aber compose_fibu-db-data"; fi
+    done
+    mv -- "$ring" "$ring.weg"
+    for fall in 'load_env; configure_fibu_for_env' 'cmd_fibu_setup managed --no-start'; do
+      lauf "$fall"
+      [[ "$rc" != 0 && ! -e "$ring" ]] || { cat "$out" >&2; test_fail "$lage: $fall made a new seal ring"; }
+    done
+    mv -- "$ring.weg" "$ring"
+  done
+  # Neben dem eigenen, leeren Volume (z. B. von Hand gestartet): kein erster Start.
+  export CONTAINER=0 STEHT=0 DOCKER_WEG=0 VOLUMES="compose_fibu-db-data:compose:fibu-db-data $fremd"
+  mv -- "$BACKUP_STAMP" "$BACKUP_STAMP.weg"; mv -- "$BACKUP_HOST_DIR" "$BACKUP_HOST_DIR.weg"
+  for fall in 'cmd_fibu_backup --zeitplan' 'load_env; start_fibu_for_deploy'; do
+    LEER=1 lauf "$fall"
+    [[ "$rc" != 0 ]] || { cat "$out" >&2; test_fail "$fall began empty books beside existing data"; }
+    assert_contains "$out" "Die fibu-Datenbank ist leer oder fehlt. fibu-Daten liegen im Volume kanzlei_fibu-db-data"
+    assert_not_contains "$CALLS" "fibu-migrate"
+    # Fehlt im eigenen Volume die Datenbank ganz, riet die CLI zum Restore: Der
+    # aeltere Dump haette die Buecher im anderen Volume ersetzt.
+    FEHLT=1 lauf "$fall"
+    [[ "$rc" != 0 ]] || { cat "$out" >&2; test_fail "$fall goes on without the database fibu"; }
+    assert_contains "$out" "Die Datenbank fibu fehlt. fibu-Daten liegen im Volume kanzlei_fibu-db-data, Compose verwendet aber compose_fibu-db-data"
+    assert_not_contains "$out" "taxtronik fibu restore"
+    FEHLT=1 VOLUMES="${VOLUMES%% *}" lauf "$fall"
+    [[ "$rc" != 0 ]] || { cat "$out" >&2; test_fail "$fall goes on without the database fibu"; }
+    assert_contains "$out" "Die Datenbank fibu fehlt. Wiederherstellen: ./taxtronik fibu restore"
+    assert_not_contains "$CALLS" "fibu-migrate"
+  done
+  rm -rf -- "$BACKUP_HOST_DIR"; mv -- "$BACKUP_STAMP.weg" "$BACKUP_STAMP"; mv -- "$BACKUP_HOST_DIR.weg" "$BACKUP_HOST_DIR"
+  export VOLUMES="$fremd"
+  # shellcheck disable=SC2016 # Expansion erst in doctor_rows
+  doctor_rows "$env_file" "$out" "$(datenorte_docker_stub | sed '$d')"'
+    eval "docker_orte() $(declare -f docker | tail -n +2)"
+    docker() { [[ "$1" != inspect ]] || return 1; docker_orte "$@"; }'
+  grep -E 'FEHLT +FIBU_VOLUME' "$out" | grep -Fq kanzlei_fibu-db-data || { cat "$out" >&2; test_fail "doctor hides data under another project name"; }
+  # Ohne laufendes fibu-db (kein Container, gestoppt) ist offen, ob das eigene
+  # Volume leer ist: Hinweis statt Fehler, aber nie Schweigen.
+  rm -f -- "$CALLS.gestartet"
+  for fall in weg gestoppt; do
+    for lage in "compose_fibu-db-data:compose:fibu-db-data $fremd" "compose_fibu-db-data:compose:fibu-db-data"; do
+      # shellcheck disable=SC2016 # Expansion erst in doctor_rows
+      FALL="$fall" STEHT=1 VOLUMES="$lage" doctor_rows "$env_file" "$out" "$(datenorte_docker_stub | sed '$d')"'
+        eval "docker_orte() $(declare -f docker | tail -n +2)"
+        docker() { [[ "$1 $FALL" != "inspect weg" ]] || return 1; docker_orte "$@"; }'
+      if [[ "$lage" == *kanzlei* ]]; then
+        grep -E 'WARN +FIBU_VOLUME' "$out" | grep -Fq kanzlei_fibu-db-data || { cat "$out" >&2; test_fail "$fall: doctor hides data beside the own volume"; }
+      else
+        assert_not_contains "$out" "FIBU_VOLUME"
+      fi
+    done
+  done
+  # Mit dem Namen in der .env sind es die eigenen Daten.
+  printf 'COMPOSE_PROJECT_NAME=kanzlei\n' >>"$env_file"
+  lauf 'cmd_fibu_backup --zeitplan'
+  [[ "$rc" == 0 ]] && grep -Fq "pg_dump -U fibu" "$CALLS" || { cat "$out" >&2; test_fail "COMPOSE_PROJECT_NAME from .env ignored"; }
+
+  # Volume verschwunden, aber es gab Sicherungen: Verlust, nicht "noch keine Daten".
+  export VOLUMES=""
+  [[ -s "$BACKUP_STAMP" ]] || test_fail "Testaufbau: kein Stempel"
+  lauf 'cmd_fibu_backup --zeitplan'
+  [[ "$rc" != 0 ]] || test_fail "a lost volume counts as no data yet"
+  assert_contains "$out" "es gab schon Daten"
+  rm -rf -- "$BACKUP_STAMP" "$BACKUP_HOST_DIR"
+  lauf 'cmd_fibu_backup --zeitplan'
+  [[ "$rc" == 0 ]] || { cat "$out" >&2; test_fail "backup before the first start failed"; }
+  assert_contains "$out" "Noch keine fibu-Daten vorhanden"
+  pass "FP-L1-N02: a hand-made volume, a foreign project name, a lost volume or a silent docker never count as 'no fibu data yet'"
 }
 
 # FP-L1-N10: Scheitert der Upload, bleibt der lokale Dump liegen; die Rotation
@@ -2010,6 +2389,53 @@ test_schedule_makes_room_without_giving_up_good_backups() {
   pass "FP-L1-N10: rotation makes room before the dump, keeps FIBU_BACKUP_KEEP usable backups and never the running dump's"
 }
 
+# FP-L1-N10 (R2): Liegen Ablage, Protokoll und PostgreSQL auf derselben vollen
+# Platte, antwortet fibu-db erst wieder, wenn Platz frei ist. Rotiert wurde aber
+# erst nach der Datenbankpruefung, und schon die erste Zeile ins volle Protokoll
+# beendete den Lauf: Jede Nacht scheiterte erneut, die ueberzaehligen Dumps blieben.
+test_schedule_makes_room_before_the_database_must_answer() {
+  local env_file="$TMP_DIR/rot-pg.env" out="$TMP_DIR/rot-pg.out" ziel="$TMP_DIR/rot-pg.backups/fibu-zeitplan" stub protokoll tag
+  export SECRETS_DIR="$TMP_DIR/rot-pg.geheim" CALLS="$TMP_DIR/rot-pg.calls" BACKUP_STAMP="$TMP_DIR/rot-pg.stamp"
+  export BACKUP_HOST_DIR="$TMP_DIR/rot-pg.backups" RESTORE_STATE="$TMP_DIR/rot-pg.merker"
+  managed_env "$env_file"
+  export FIBU_VOLUME=da
+  printf 'FIBU_BACKUP_KEEP=2\n' >>"$env_file"
+  # Voll ist die Platte, solange mehr als PLATZ Dumps (auch unfertige) daliegen.
+  # shellcheck disable=SC2016 # Expansion erst in fibu_run
+  stub='
+    upload_fibu_backup() { :; }
+    fibu_wait_db_healthy() {
+      (( $(find "$BACKUP_HOST_DIR/fibu-zeitplan" -name "*.dump" | wc -l) <= PLATZ )) || die "fibu-db nach 120 s nicht bereit."
+    }
+    cmd_fibu_backup --zeitplan'
+  anlegen() {
+    rm -rf -- "$ziel"; mkdir -p "$ziel/.fibu-db-abcdEFGH"
+    printf 'PGDMPhalb' >"$ziel/.fibu-db-abcdEFGH/fibu-db-20260105-014500-abc.dump"
+    for tag in 20260101 20260102 20260103 20260104; do
+      printf 'PGDMPalt' >"$ziel/fibu-db-$tag-014500-abc.dump"; printf 'x\n' >"$ziel/fibu-db-$tag-014500-abc.dump.sha256"
+    done
+  }
+  vorhanden() { find "$ziel" -name '*.dump' -printf '%f\n' | LC_ALL=C sort | cut -c9-16 | tr '\n' ' '; }
+  # Bleibt das Protokoll dauerhaft voll, endet der Lauf mit Fehler, aber nach dem
+  # Dump. Im Hintergrund: In einer Bedingung waere set -e unwirksam.
+  for protokoll in "$out" /dev/full; do
+    anlegen; : >"$CALLS"
+    PLATZ=2 fibu_run "$env_file" "$(backup_docker_stub)$stub" >"$protokoll" 2>"$out.err" &
+    wait "$!" || [[ "$protokoll" == /dev/full ]] || { cat "$out.err" >&2; test_fail "the store stays full because the database is asked first"; }
+    [[ "$(vorhanden)" == "20260104 $(date -u +%Y%m%d) " ]] || { cat "$out.err" >&2; test_fail "log $protokoll: $(vorhanden)"; }
+  done
+  # Die Datenbank kommt trotzdem nicht zurueck: Fehler, die KEEP neuesten bleiben.
+  anlegen
+  if PLATZ=0 fibu_run "$env_file" "$(backup_docker_stub)$stub" >"$out" 2>&1; then test_fail "an unavailable database was reported as success"; fi
+  [[ "$(vorhanden)" == "20260103 20260104 " ]] || test_fail "without database: $(vorhanden)"
+  # Offener Merker: Jeder Dump kann der sein, den der Restore braucht.
+  anlegen
+  printf 'format=1\nphase=einspielen\n' >"$RESTORE_STATE"
+  if PLATZ=9 fibu_run "$env_file" "$(backup_docker_stub)$stub" >"$out" 2>&1; then test_fail "backup behind an open restore"; fi
+  [[ "$(vorhanden)" == "20260101 20260102 20260103 20260104 20260105 " ]] || test_fail "rotated behind an open restore: $(vorhanden)"
+  pass "FP-L1-N10: the schedule makes room before it needs the database or its log, keeps FIBU_BACKUP_KEEP dumps and nothing falls behind an open restore"
+}
+
 # Fuehrt $2 mit seinen Argumenten in fibu_run aus, waehrend ein anderer Vorgang
 # die fibu-Sperre haelt; sobald der Lauf wartet, aendert der sed-Ausdruck $1 die
 # .env, und die Sperre wird frei. Umgebung: ENV_DATEI, OUT, SECRETS_DIR. Im
@@ -2113,7 +2539,10 @@ test_aborted_restore_withdraws_the_database_connection_at_once() {
     eval "docker_basis() $(declare -f docker | tail -n +2)"
     docker() {
       case "$FALL $*" in
-        "migration wait "*) printf 1; return 0 ;;
+        # Waehrend der Migration startet jemand fibu-api von Hand.
+        "migration wait "*) : >"$CALLS.api-laeuft"; printf 1; return 0 ;;
+        *" stop "*fibu-api*) rm -f -- "$CALLS.api-laeuft" ;;
+        *State.Running*fibu-api) [[ ! -e "$CALLS.api-laeuft" ]] || printf true; return 0 ;;
         "leer exec "*"-d fibu "*_prisma_migrations*|"leer exec "*pg_class*) printf f; return 0 ;;
         "leer exec -i "*"--single-transaction") cat >/dev/null; return 1 ;;
       esac
@@ -2128,19 +2557,357 @@ test_aborted_restore_withdraws_the_database_connection_at_once() {
       [[ -f "$lz/$datei" && ! -s "$lz/$datei" ]] || { cat "$out" >&2; test_fail "$fall: $datei still carries the connection after the abort"; }
     done
     [[ -s "$lz/konsole.dienst-token" ]] || test_fail "$fall: the console lost its token"
+    [[ ! -e "$CALLS.api-laeuft" ]] || { cat "$out" >&2; test_fail "$fall: fibu-api started by hand keeps the unverified database behind the open marker"; }
   done
-  # Harter Abbruch: Die Dateien des Restores bleiben gefuellt.
-  fibu_run "$env_file" 'load_env; fibu_geheimnisse_laden; _TAXTRONIK_INTERNAL_FIBU_RESTORE=1 fibu_laufzeit_bereitstellen managed' >"$out" 2>&1
-  [[ -s "$lz/fibu-api.db-url" ]] || test_fail "Testaufbau: connection file is empty"
+  # Nach dem Tausch bekommt nur fibu-migrate die Verbindung; nach einem harten
+  # Abbruch bleiben seine Dateien gefuellt.
+  fibu_run "$env_file" 'load_env; fibu_geheimnisse_laden; _TAXTRONIK_INTERNAL_FIBU_MIGRATE=1 fibu_laufzeit_bereitstellen managed' >"$out" 2>&1
+  [[ -s "$lz/fibu-migrate.superuser-url" && -s "$lz/fibu-migrate.owner-url" ]] || test_fail "Testaufbau: connection file is empty"
+  [[ ! -s "$lz/fibu-api.db-url" && ! -s "$lz/fibu-worker.db-url" ]] || test_fail "the running restore hands the unverified database to fibu-api or fibu-worker"
   if [[ "$(id -u)" == "0" ]]; then
     doctor_rows "$env_file" "$out" "$(live_docker_stub)"
-    grep -E 'FEHLT +FIBU_LAUFZEIT' "$out" | grep -F "fibu-api.db-url" | grep -Fq "./taxtronik fibu restore" || \
+    grep -E 'FEHLT +FIBU_LAUFZEIT' "$out" | grep -F "fibu-migrate.superuser-url" | grep -Fq "./taxtronik fibu restore" || \
       { cat "$out" >&2; test_fail "doctor calls filled connection files up to date behind an open restore"; }
     fibu_run "$env_file" 'load_env; fibu_geheimnisse_laden; fibu_laufzeit_bereitstellen managed' >"$out" 2>&1
     doctor_rows "$env_file" "$out" "$(live_docker_stub)"
     grep -Eq 'OK +FIBU_LAUFZEIT' "$out" || { cat "$out" >&2; test_fail "doctor rejects withdrawn connections"; }
   fi
-  pass "FP-G2-N02: an aborted restore withdraws the database connection at once, and doctor reports files that still carry it"
+  pass "FP-G2-N02: an aborted restore stops services and withdraws the database connection at once, only fibu-migrate ever gets it, and doctor reports files that still carry it"
+}
+
+# FP-L1-N02, FIBU-DIENST-001: Trifft ein Signal die Sicherung zweimal kurz
+# nacheinander, bleibt trotzdem kein Dump im Klartext im Zwischenverzeichnis, und
+# ein fertiger Dump behaelt seine Pruefsumme, an welcher Stelle des Aufraeumens das
+# zweite auch kommt. Frueher entfiel oder endete das Aufraeumen damit.
+test_repeated_signal_leaves_no_plain_dump_behind() {
+  local env_file="$TMP_DIR/doppelsig.env" out="$TMP_DIR/doppelsig.out" dest="$TMP_DIR/doppelsig-ziel" fall stelle rc
+  export SECRETS_DIR="$TMP_DIR/doppelsig.geheim" CALLS="$TMP_DIR/doppelsig.calls" MARKE="$TMP_DIR/doppelsig.marke"
+  managed_env "$env_file"
+  for fall in HUP INT TERM INT-fertig; do
+    # 0: zwischen zwei Dateien, die ein Aufruf von rm loescht.
+    for stelle in 0 1 2 3 4 5; do
+      rm -rf -- "$dest"; mkdir -p "$dest"; rm -f -- "$MARKE.zweites"
+      # shellcheck disable=SC2016 # Expansion erst in fibu_run
+      FALL="$fall" STELLE="$stelle" fibu_run_gruppe "$env_file" "$(backup_docker_stub)"'
+        eval "docker_basis() $(declare -f docker | tail -n +2)"
+        docker() {
+          docker_basis "$@"
+          case "$FALL $*" in *-fertig*) ;; *" pg_dump "*) kill -s "$FALL" 0; sleep 10 ;; esac
+        }
+        rm() {
+          local datei
+          for datei in "$@"; do
+            [[ "$datei" != -* ]] || continue
+            command rm -f -- "$datei"
+            [[ "$STELLE" != 0 || -e "$MARKE.zweites" ]] || { : >"$MARKE.zweites"; kill -s "${FALL%%-*}" "$BASHPID"; }
+          done
+        }
+        load_env; '"$(zweites_signal cleanup_fibu_dump "$stelle")"'
+        fibu_publish_dump "$1" fibu-db-20260101-000000-abc.dump; exit "$?"' "$dest" >"$out" 2>&1
+      rc=0
+      { wait "$!" || rc=$?; } 2>/dev/null # ohne "Hangup" der Test-Shell
+      [[ -e "$MARKE.zweites" ]] || { cat "$out" >&2; test_fail "Testaufbau $fall/$stelle: no second signal"; }
+      (( rc != 0 )) || test_fail "$fall/$stelle: an interrupted backup reports success"
+      [[ -z "$(find "$dest" -mindepth 1 -maxdepth 1 -name '.fibu-db-*')" ]] || \
+        { cat "$out" >&2; find "$dest" >&2; test_fail "$fall/$stelle: the plain dump of the interrupted backup stays behind"; }
+      if [[ "$fall" == *-fertig ]]; then
+        ( cd "$dest" && sha256sum --check --quiet -- fibu-db-20260101-000000-abc.dump.sha256 ) || test_fail "$fall/$stelle: the finished dump lost its checksum"
+      else
+        [[ -z "$(ls -A "$dest")" ]] || test_fail "$fall/$stelle: the interrupted backup leaves files behind"
+      fi
+    done
+  done
+  pass "FP-L1-N02: a repeated signal leaves neither a plain dump nor a dump without checksum behind"
+}
+
+# FP-L1-N02, FP-G2-N02, FIBU-DIENST-001: Dasselbe beim Restore. Ohne Aufraeumen
+# blieben die eingespielte Datenbank, die Verbindungsdateien, ein von Hand
+# gestarteter Dienst und der Mensch ohne Auskunft zurueck, welcher Stand gilt.
+# Stellen: Befehlsersetzungen vor dem Einspielen, vor dem Tausch und danach, beim
+# Anlegen des Merkers (dessen Zwischendatei blieb liegen), sowie das Bereitstellen
+# dahinter (dessen Umleitung verschluckte die Hinweise).
+test_repeated_signal_ends_the_restore_like_any_other_abort() {
+  local env_file="$TMP_DIR/doppelrest.env" out="$TMP_DIR/doppelrest.out" dump="$TMP_DIR/doppelrest-dumps/fibu-db-20260101-000000-abc.dump"
+  local lz="$TMP_DIR/doppelrest.geheim.betrieb/fibu-laufzeit" fall signal stelle stub rc soll datei
+  export SECRETS_DIR="$TMP_DIR/doppelrest.geheim" CALLS="$TMP_DIR/doppelrest.calls" MARKE="$TMP_DIR/doppelrest.marke"
+  export RESTORE_STATE="$TMP_DIR/doppelrest.merker" BACKUP_HOST_DIR="$TMP_DIR/doppelrest.backups"
+  managed_env "$env_file"
+  mkdir -p "${dump%/*}"; printf 'PGDMPx' >"$dump"
+  ( cd "${dump%/*}" && sha256sum -- "${dump##*/}" >"${dump##*/}.sha256" )
+  # shellcheck disable=SC2016 # Expansion erst in fibu_run
+  stub='
+    S3_GENERATED="$TMP_DIR/doppelrest.s3"
+    signal() { : >"$MARKE.erstes"; rm -f -- "$CALLS.sql"; : >"$CALLS.api-laeuft"; kill -s "${FALL%%-*}" 0; sleep 10; }
+    eval "docker_basis() $(declare -f docker | tail -n +2)"
+    docker() {
+      case "${FALL#*-} $*" in
+        "vorbereiten exec "*" pg_restore --list"*|"einspielen exec "*"-d fibu_restore_neu "*fibu_journal_entry*|"eingesetzt exec "*fibu_audit_seal_timestamp*)
+          [[ -e "$MARKE.erstes" ]] || signal ;;
+        "merker exec "*"-d fibu "*_prisma_migrations*|"merker exec "*"-d fibu "*pg_class*) printf f; return 0 ;;
+        *" stop "*fibu-api*) rm -f -- "$CALLS.api-laeuft" ;;
+        *State.Running*fibu-api) [[ ! -e "$CALLS.api-laeuft" ]] || printf true; return 0 ;;
+        *" exec -i "*" psql "*) cat >>"$CALLS.sql"; return 0 ;;
+      esac
+      docker_basis "$@"
+    }
+    mktemp() { command mktemp "$@"; [[ "${FALL#*-} $*" != "zwischendatei "*merker.tmp.* || -e "$MARKE.erstes" ]] || signal; }
+    tar() { [[ "${FALL#*-}" != merker || -e "$MARKE.erstes" || ! -e "$RESTORE_STATE" ]] || signal; command tar "$@"; }
+    '"$(zweites_signal fibu_restore_beenden)"'
+    cmd_fibu_restore --file "$1" --confirm-overwrite RESTORE_FIBU_DATABASE'
+  for fall in HUP-vorbereiten HUP-einspielen HUP-zwischendatei HUP-merker HUP-eingesetzt INT-einspielen INT-eingesetzt TERM-merker TERM-eingesetzt; do
+    signal="${fall%%-*}"; stelle="${fall#*-}"
+    case "$signal" in HUP) soll=129 ;; INT) soll=130 ;; *) soll=143 ;; esac
+    rm -f -- "$RESTORE_STATE" "$MARKE.erstes" "$MARKE.zweites" "$CALLS.api-laeuft" "$CALLS.sql"; : >"$CALLS"
+    FALL="$fall" fibu_run_gruppe "$env_file" "$(backup_docker_stub)$stub" "$dump" >"$out" 2>&1
+    rc=0
+    { wait "$!" || rc=$?; } 2>/dev/null
+    [[ -e "$MARKE.erstes" ]] || { cat "$out" >&2; test_fail "Testaufbau $fall: no signal"; }
+    (( rc == soll )) || { cat "$out" >&2; test_fail "$fall: exit code $rc instead of $soll"; }
+    grep -Fq "fibu-Restore abgebrochen (SIG$signal). " "$out" || { cat "$out" >&2; test_fail "$fall: the restore ends without saying which state is valid"; }
+    [[ -e "$MARKE.zweites" ]] || test_fail "Testaufbau $fall: no second signal"
+    [[ -z "$(find "$BACKUP_HOST_DIR" "$TMP_DIR" -maxdepth 2 \( -name '.fibu-db-*' -o -name 'doppelrest.merker.tmp.*' \) 2>/dev/null)" ]] || test_fail "$fall: temporary files stay behind"
+    [[ ! "$stelle" =~ ^(einspielen|zwischendatei)$ ]] || grep -Fq "DROP DATABASE IF EXISTS fibu_restore_neu" "$CALLS.sql" || test_fail "$fall: the new database stays behind"
+    case "$stelle" in
+      merker|eingesetzt)
+        [[ -e "$RESTORE_STATE" ]] || { cat "$out" >&2; test_fail "$fall: no open marker"; }
+        for datei in fibu-migrate.superuser-url fibu-migrate.owner-url fibu-api.db-url fibu-worker.db-url; do
+          [[ -f "$lz/$datei" && ! -s "$lz/$datei" ]] || { cat "$out" >&2; test_fail "$fall: $datei still carries the connection after the abort"; }
+        done
+        [[ ! -e "$CALLS.api-laeuft" ]] || test_fail "$fall: fibu-api started by hand keeps running behind the open marker"
+        assert_contains "$out" "Von Hand gestartet: taxtronik-fibu-api."
+        ;;
+      *)
+        [[ ! -e "$RESTORE_STATE" && -s "$lz/fibu-api.db-url" ]] || { cat "$out" >&2; test_fail "$fall: fibu stays locked although its database is unchanged"; }
+        assert_contains "$out" "Die bisherige fibu-Datenbank ist unveraendert."
+        ;;
+    esac
+  done
+  pass "FP-L1-N02: a repeated signal ends the restore like any other abort, at every step"
+}
+
+# FP-L1-N02, FIBU-DIENST-001: Bricht ein Signal `compose up` beim Neuerzeugen ab,
+# bleibt der neue Container als <12 Hex>_<Name> zurueck. Das naechste `up` nahm ihn
+# statt des laufenden, startete ihn aber nicht und endete trotzdem mit rc 0; nach
+# `start` und `restart` liefen beide, auch zwei fibu-db (Compose 5.7.1). Jeder
+# startende Aufruf der CLI raeumt ihn vorher auf; auf einen laufenden wartet er.
+test_leftover_of_an_interrupted_recreate_never_replaces_a_service() {
+  local env_file="$TMP_DIR/rest.env" out="$TMP_DIR/rest.out" m="$TMP_DIR/rest-lauf" h=0123456789ab stub fall dienst vorher erster zweiter
+  local fremd="$h"_taxtronik-app$'\n'0123456789_taxtronik-fibu-api$'\n'"$h"_taxtronik-fibu-api-alt
+  export SECRETS_DIR="$TMP_DIR/rest.geheim" LISTE="$TMP_DIR/rest.liste" MARKE="$m"
+  managed_env "$env_file"
+  # Containernamen je Zeile in $LISTE; docker compose haelt fest, was es vorfindet.
+  # shellcheck disable=SC2016 # Expansion erst in fibu_run
+  stub='
+    S3_GENERATED="$TMP_DIR/rest.s3"
+    assert_writer_start_authorized() { :; }; reconcile_n8n_encryption_key_from_volume() { :; }
+    halt() { : >"$MARKE.da"; local i; for i in $(seq 200); do [[ ! -e "$MARKE.weiter" ]] || return 0; sleep 0.1; done; }
+    docker() {
+      case "$1" in
+        ps) cat -- "$LISTE" ;;
+        rename) ! grep -qxF -- "$3" "$LISTE" || return 1; sed -i "s/^$2\$/$3/" "$LISTE" ;;
+        rm) sed -i "/^${!#}\$/d" "$LISTE" ;;
+        # Mit HALT ersetzt es den Container erst, wenn der Test weiterschaltet.
+        compose) cp -- "$LISTE" "$MARKE.gesehen"; [[ -z "${HALT:-}" ]] || { halt; echo taxtronik-fibu-worker >"$LISTE"; } ;;
+      esac
+    }
+    load_env; eval "$1"'
+  for fall in 'db compose up -d' 'migrate compose --profile fibu up -d --no-deps fibu-migrate' \
+    'api compose --profile fibu up -d --force-recreate fibu-api fibu-worker' 'api fibu_restart_api' 'worker fibu_restart_worker' \
+    'worker compose create' 'worker compose --profile fibu start fibu-worker' 'worker compose restart fibu-worker' 'worker compose scale fibu-worker=1'; do
+    dienst="taxtronik-fibu-${fall%% *}"
+    # Der bisherige Container ist noch da, dann gilt er; sonst der neue, mit dem
+    # Namen, den Compose ihm noch geben wollte.
+    for vorher in "$dienst"$'\n'"${h}_$dienst" "${h}_$dienst"; do
+      printf '%s\n' "$fremd" "$vorher" >"$LISTE"
+      fibu_run "$env_file" "$stub" "${fall#* }" >"$out" 2>&1 || { cat "$out" >&2; test_fail "$fall failed"; }
+      cmp -s "$m.gesehen" <(printf '%s\n' "$fremd" "$dienst") || \
+        { cat "$m.gesehen" >&2; test_fail "$fall: compose finds the leftover of an interrupted recreate"; }
+      assert_contains "$out" "Rest eines abgebrochenen Starts aufgeraeumt: Container ${h}_$dienst."
+    done
+  done
+  # Wer nur ansieht oder stoppt, veraendert nichts.
+  for fall in 'compose ps' 'compose --profile fibu logs fibu-api' 'compose --profile fibu stop fibu-api'; do
+    fibu_run "$env_file" 'printf "%s\n" "$2" >"$LISTE"; '"$stub" "$fall" "${h}_taxtronik-fibu-api" >"$out" 2>&1 || { cat "$out" >&2; test_fail "$fall failed"; }
+    [[ "$(<"$m.gesehen")" == "${h}_taxtronik-fibu-api" ]] || test_fail "$fall changes containers"
+  done
+  # Im ersten Terminal erzeugt compose gerade fibu-worker neu: Der Aufruf im zweiten
+  # laesst ihm den Zwischencontainer und wartet; endet der erste nicht, scheitert er.
+  : >"$LISTE"
+  HALT=1 fibu_run "$env_file" "$stub" 'compose --profile fibu up -d --force-recreate fibu-worker' >"$m.1" 2>&1 &
+  erster=$!
+  until [[ -e "$m.da" ]]; do kill -0 "$erster" 2>/dev/null || { cat "$m.1" >&2; test_fail "Testaufbau: erster Lauf endete vor der Haltestelle"; }; sleep 0.05; done
+  printf '%s\n' taxtronik-fibu-worker "${h}_taxtronik-fibu-worker" | tee "$m.vorher" >"$LISTE"
+  rm -f -- "$m.gesehen"
+  # shellcheck disable=SC2016 # Expansion erst in fibu_run
+  if fibu_run "$env_file" 'UHR=0; tcms_now() { printf "%s" "$UHR"; }; tcms_sleep() { UHR=$((UHR + 30)); }; '"$stub" 'compose --profile fibu restart' >"$out" 2>&1; then
+    : >"$m.weiter"; test_fail "compose restart starts the new container of a running compose up"
+  fi
+  assert_contains "$out" "sein Ende abwarten, dann wiederholen."
+  fibu_run "$env_file" "$stub" 'compose up -d app' >"$m.2" 2>&1 &
+  zweiter=$!
+  sleep 1
+  [[ ! -e "$m.gesehen" ]] && cmp -s "$LISTE" "$m.vorher" || { : >"$m.weiter"; test_fail "a second terminal interferes with a running compose up"; }
+  : >"$m.weiter"
+  wait "$erster" || { cat "$m.1" >&2; test_fail "compose up failed"; }
+  wait "$zweiter" || { cat "$m.2" >&2; test_fail "compose up in a second terminal failed"; }
+  [[ "$(<"$m.gesehen")" == taxtronik-fibu-worker ]] || { cat "$m.gesehen" >&2; test_fail "the second terminal does not wait for the first"; }
+  assert_not_contains "$m.2" "aufgeraeumt"
+  # Auch fibu disable laesst keinen Rest zurueck.
+  printf '%s\n' "${h}_taxtronik-fibu-db" >>"$LISTE"
+  fibu_run "$env_file" "$stub" fibu_remove_containers >"$out" 2>&1 || { cat "$out" >&2; test_fail "removing the containers failed"; }
+  [[ ! -s "$LISTE" ]] || { cat "$LISTE" >&2; test_fail "fibu disable leaves containers behind"; }
+  pass "FP-L1-N02: the leftover of an interrupted compose up neither replaces nor doubles a fibu service"
+}
+
+# FP-G2-N02: Jeder Compose-Aufruf der CLI stellt die Laufzeitdateien bereit,
+# auch `logs` oder `ps` aus einem zweiten Terminal. Frueher loeschte er dabei das
+# Zwischenverzeichnis eines laufenden Restores oder deploy, und er leerte die
+# Verbindung, bevor fibu-migrate sie einband: Der Restore endete nach dem Tausch
+# mit gesperrtem fibu.
+test_second_terminal_does_not_disturb_the_runtime_files() {
+  local env_file="$TMP_DIR/zweites.env" m="$TMP_DIR/zweites-lauf" lz="$TMP_DIR/zweites.geheim.betrieb/fibu-laufzeit" erster zweiter alt neu stub fall
+  export SECRETS_DIR="$TMP_DIR/zweites.geheim" RESTORE_STATE="$TMP_DIR/zweites.merker" MARKE="$m"
+  managed_env "$env_file"
+  # An der Haltestelle: melden und warten, bis der Test weiterschaltet.
+  # shellcheck disable=SC2016 # Expansion erst in fibu_run
+  stub='
+    S3_GENERATED="$TMP_DIR/zweites.s3"
+    halt() { : >"$MARKE.da"; local i; for i in $(seq 200); do [[ ! -e "$MARKE.weiter" ]] || return 0; sleep 0.1; done; }
+    load_env; fibu_geheimnisse_laden
+  '
+  # Wartet, bis der erste Lauf haelt, startet den zweiten und laesst ihm Zeit.
+  zweites_terminal() {
+    until [[ -e "$m.da" ]]; do kill -0 "$erster" 2>/dev/null || { cat "$m.1" >&2; test_fail "Testaufbau: erster Lauf endete vor der Haltestelle"; }; sleep 0.05; done
+    fibu_run "$env_file" "$stub$1" >"$m.2" 2>&1 &
+    zweiter=$!
+    for _ in $(seq 20); do kill -0 "$zweiter" 2>/dev/null || break; sleep 0.1; done
+  }
+
+  # Der erste Lauf ist mitten im Bereitstellen, danach aendert sich die Ablage.
+  rm -f -- "$m".*; rm -f -- "${lz%/*}.stand"
+  # shellcheck disable=SC2016 # Expansion erst in fibu_run
+  fibu_run "$env_file" "$stub"'
+    eval "inhalt_basis() $(declare -f fibu_laufzeit_inhalt | tail -n +2)"
+    fibu_laufzeit_inhalt() { [[ -e "$MARKE.da" ]] || halt; inhalt_basis "$@"; }
+    fibu_laufzeit_bereitstellen managed' >"$m.1" 2>&1 &
+  erster=$!
+  zweites_terminal 'fibu_laufzeit_bereitstellen managed'
+  alt="$(<"$SECRETS_DIR/dienst-token")"; neu="wegwerf-neues-token-0123456789-abcdefghij"
+  printf '%s' "$neu" >"$SECRETS_DIR/dienst-token"
+  : >"$m.weiter"
+  wait "$erster" || { cat "$m.1" >&2; test_fail "a second call of the CLI removed the staging dir of the running one"; }
+  wait "$zweiter" || { cat "$m.2" >&2; test_fail "the second call failed"; }
+  [[ "$(<"$lz/konsole.dienst-token")" == "$neu" ]] || test_fail "the call that waited wrote back a value read before the wait"
+  [[ "$(find "$lz" -mindepth 1 -type f | wc -l)" == 18 ]] || test_fail "expected 18 runtime files"
+  [[ -z "$(find "${lz%/*}" -maxdepth 1 -name '.fibu-laufzeit*')" ]] || test_fail "staging dir left behind"
+  printf '%s' "$alt" >"$SECRETS_DIR/dienst-token"
+
+  # deploy, und Restore nach dem Tausch: fibu-migrate bindet eine gefuellte
+  # Verbindung ein; danach leert der zweite Aufruf sie.
+  for fall in deploy restore; do
+    rm -f -- "$m".*
+    [[ "$fall" == deploy ]] || printf 'format=1\nphase=pruefen\nbegonnen=2026-01-01T00:00:00Z\nquelle=/ablage/x.dump\nvorab=\n' >"$RESTORE_STATE"
+    # shellcheck disable=SC2016 # Expansion erst in fibu_run
+    LZ="$lz" fibu_run "$env_file" "$stub"'
+      docker() {
+        case "$*" in
+          "wait "*) printf 0 ;;
+          *" up "*fibu-migrate*) halt; wc -c <"$LZ/fibu-migrate.superuser-url" >"$MARKE.eingebunden" ;;
+        esac
+      }
+      run_fibu_migrate' >"$m.1" 2>&1 &
+    erster=$!
+    zweites_terminal 'docker() { :; }; compose ps'
+    : >"$m.weiter"
+    wait "$erster" || { cat "$m.1" >&2; test_fail "$fall: fibu-migrate not started"; }
+    wait "$zweiter" || { cat "$m.2" >&2; test_fail "$fall: compose ps failed"; }
+    (( $(<"$m.eingebunden") > 0 )) || test_fail "$fall: compose ps withdrew the connection before fibu-migrate mounted it"
+    [[ ! -s "$lz/fibu-migrate.superuser-url" ]] || test_fail "$fall: compose ps left the connection of fibu-migrate behind"
+  done
+  [[ ! -s "$lz/fibu-api.db-url" ]] || test_fail "compose ps left a connection behind the open marker"
+  rm -f -- "$RESTORE_STATE"
+
+  # Ein offenes `logs -f` haelt niemanden auf.
+  rm -f -- "$m".*
+  # shellcheck disable=SC2016 # Expansion erst in fibu_run
+  fibu_run "$env_file" "$stub"'docker() { halt; }; compose logs -f fibu-api' >"$m.1" 2>&1 &
+  erster=$!
+  # shellcheck disable=SC2016 # Expansion erst in fibu_run
+  zweites_terminal 'rm -f -- "$FIBU_LAUFZEIT_STAND"; fibu_laufzeit_bereitstellen managed; : >"$MARKE.fertig"'
+  for _ in $(seq 150); do [[ ! -e "$m.fertig" ]] || break; sleep 0.1; done
+  [[ -e "$m.fertig" ]] || { : >"$m.weiter"; test_fail "an open compose logs -f blocks every other call"; }
+  : >"$m.weiter"
+  wait "$erster" || { cat "$m.1" >&2; test_fail "compose logs failed"; }
+  pass "FP-G2-N02: a second terminal (logs, ps) neither breaks a running restore or deploy nor is blocked by an open logs -f"
+}
+
+# FIBU-DIENST-001, Nachpruefung FP-L1-N02: Auf voller Platte scheiterte jeder
+# Compose-Aufruf an den Laufzeitdateien, auch `ps`, `logs` und `stop`. Echter
+# Schreibfehler des Kernels wie in test_write_errors_never_replace_fibu_files.
+test_full_disk_still_shows_and_stops_services() {
+  local env_file="$TMP_DIR/voll-ps.env" out="$TMP_DIR/voll-ps.out" lz="$TMP_DIR/voll-ps.geheim.betrieb/fibu-laufzeit" fall rc vorher
+  export SECRETS_DIR="$TMP_DIR/voll-ps.geheim"
+  managed_env "$env_file"
+  vorher="$(cd "$lz" && sha256sum -- *)"
+  voll() {
+    rc=0
+    { fibu_run "$env_file" "$(sed -n '/^compose_passthrough() {$/,/^}$/p' "$REPO_ROOT/taxtronik")"'
+        S3_GENERATED="$TMP_DIR/voll-ps.s3"
+        assert_writer_start_authorized() { :; }; reconcile_n8n_encryption_key_from_volume() { :; }
+        docker() { printf "docker %s\n" "$*"; }
+        trap "" XFSZ; ulimit -f 0; '"$1" 2>&1 || exit; } | cat >"$out" || rc=$?
+  }
+  for fall in 'ps' 'logs --tail 1 fibu-api' 'top' 'images' 'port fibu-api 8080' 'stats --no-stream' 'stop' '--profile fibu stop fibu-worker fibu-api' 'kill fibu-api'; do
+    voll "compose_passthrough $fall"
+    [[ "$rc" == 0 ]] || { cat "$out" >&2; test_fail "full disk: $fall fails"; }
+    grep -E '^docker compose ' "$out" | grep -Fq -- " $fall" || { cat "$out" >&2; test_fail "full disk: $fall does not reach docker"; }
+    assert_contains "$out" "dieser Aufruf startet nichts und laeuft trotzdem"
+  done
+  # Alles, was startet, und ein Stopp vor einem Neustart (backup-full).
+  for fall in 'compose_passthrough up -d' 'compose_passthrough restart fibu-api' 'compose_passthrough start' \
+    'compose_passthrough --profile fibu run --rm fibu-migrate' 'compose stop app worker n8n' 'load_env; fibu_geheimnisse_laden; fibu_laufzeit_bereitstellen managed'; do
+    voll "$fall"
+    [[ "$rc" != 0 ]] || { cat "$out" >&2; test_fail "full disk: $fall goes on without runtime files"; }
+    ! grep -Eq '^docker compose ' "$out" || { cat "$out" >&2; test_fail "full disk: $fall reaches docker"; }
+    assert_contains "$out" "Compose wird nicht aufgerufen"
+  done
+  [[ "$(cd "$lz" && sha256sum -- *)" == "$vorher" ]] || test_fail "a write error changed the runtime files"
+  [[ -z "$(find "${lz%/*}" -maxdepth 1 -name '.fibu-laufzeit*')" ]] || test_fail "staging dir left behind"
+  pass "FIBU-DIENST-001: on a full disk ps, logs and stop still work, nothing starts without fresh runtime files"
+}
+
+# FP-G2-N02 (R4): `fibu disable` entfernte die Laufzeitdateien ohne deren Sperre.
+# Ein vorher begonnenes `ps` legte sie danach wieder an, mit Datenbankpasswoertern
+# und Tokens, obwohl fibu abgeschaltet ist: mitten im Bereitstellen oder, wenn es
+# erst danach an die Reihe kam, mit dem Modus von vorher.
+test_disable_leaves_no_runtime_files_beside_a_running_call() {
+  local env_file="$TMP_DIR/dis-lauf.env" m="$TMP_DIR/dis-marke" lz="$TMP_DIR/dis-lauf.geheim.betrieb/fibu-laufzeit" fall erster zweiter halt
+  export SECRETS_DIR="$TMP_DIR/dis-lauf.geheim" MARKE="$m"
+  for fall in mitten wartend; do
+    rm -rf -- "$SECRETS_DIR" "$m".*
+    managed_env "$env_file"
+    case "$fall" in mitten) halt=fibu_laufzeit_pruefen ;; wartend) halt=fibu_assert_env_ohne_geheimnisse ;; esac
+    # shellcheck disable=SC2016 # Expansion erst in fibu_run
+    HALTESTELLE="$halt" fibu_run "$env_file" '
+      S3_GENERATED="$TMP_DIR/dis-lauf.s3"; docker() { :; }
+      eval "halt_basis() $(declare -f "$HALTESTELLE" | tail -n +2)
+        $HALTESTELLE() { : >\"\$MARKE.da\"; for _ in \$(seq 200); do [[ ! -e \"\$MARKE.weiter\" ]] || break; sleep 0.1; done; halt_basis \"\$@\"; }"
+      rm -f -- "$FIBU_LAUFZEIT_STAND"
+      load_env; compose ps' >"$m.1" 2>&1 &
+    erster=$!
+    until [[ -e "$m.da" ]]; do kill -0 "$erster" 2>/dev/null || { cat "$m.1" >&2; test_fail "Testaufbau: $fall"; }; sleep 0.05; done
+    fibu_run "$env_file" 'docker() { return 1; }; load_env; cmd_fibu_disable' >"$m.2" 2>&1 &
+    zweiter=$!
+    for _ in $(seq 30); do kill -0 "$zweiter" 2>/dev/null || break; sleep 0.1; done
+    : >"$m.weiter"
+    wait "$zweiter" || { cat "$m.2" >&2; test_fail "$fall: disable failed"; }
+    wait "$erster" || [[ "$fall" == wartend ]] || { cat "$m.1" >&2; test_fail "$fall: ps failed"; }
+    [[ -z "$(find "${lz%/*}" -mindepth 1 2>/dev/null)" ]] || \
+      { find "${lz%/*}" >&2; test_fail "$fall: a call that began before fibu disable put the runtime files back"; }
+    [[ "$fall" != wartend ]] || assert_contains "$m.1" "fibu wurde inzwischen abgeschaltet"
+    assert_key_equals "$env_file" FIBU_DEPLOYMENT disabled
+  done
+  pass "FP-G2-N02: fibu disable leaves no runtime file with a secret behind, even beside a call that began before it"
 }
 
 test_backup_schedule_coexists_with_the_tcms_block() {
@@ -2160,32 +2927,37 @@ test_backup_schedule_coexists_with_the_tcms_block() {
   pass "fibu backup schedule is installed and removed without touching the tcms block or other jobs"
 }
 
+# cmd_backup_full mit Attrappen fuer alles ausser Ablauf, Trap, Staging und den
+# Pruefungen von fibu; $CALLS haelt die Reihenfolge fest.
+voll_stub() {
+  backup_docker_stub
+  cat <<'STUB'
+protokoll() { printf "%s\n" "$*" >>"$CALLS"; }
+preflight_common() { :; }; assert_production_env() { :; }; require_cmd() { :; }; flock() { :; }
+wait_postgres_healthy() { :; }; wait_seaweedfs_healthy() { :; }; sync_postgres_roles_from_env() { :; }
+full_backup_capacity_preflight() { :; }; offsite_backup_configured() { return 1; }
+start_infra() { protokoll start_infra; }
+compose() { protokoll "compose $*"; }
+run_backup() { protokoll run_backup; }; run_backup_n8n() { :; }; run_backup_files() { :; }
+run_cold_volume_snapshots() { :; }; encrypt_full_backup_payload() { :; }
+seal_full_backup() { protokoll versiegelt; }
+restart_backup_infra() { :; }; start_apps() { protokoll start_apps; }; smoke_health() { :; }
+STUB
+}
+
 # FP-L1-N02: Bei offenem Restore endet backup-full vor dem ersten Schritt.
 # Frueher hielt es Konsole und n8n an, sicherte deren Datenbanken und brach
 # erst am fibu-Dump ab. Ohne fibu (disabled) sichert es trotz Merker weiter.
 test_open_restore_marker_stops_the_full_backup_before_any_effect() {
-  local dir="$TMP_DIR/voll-merker" env_file out="$TMP_DIR/voll-merker.out" fall stubs
+  local dir="$TMP_DIR/voll-merker" env_file out="$TMP_DIR/voll-merker.out" fall
   env_file="$dir.env"
   mkdir -p "$dir"
   export SECRETS_DIR="$dir/geheim" CALLS="$dir/calls" RESTORE_STATE="$dir/restore-offen" BACKUP_HOST_DIR="$dir/ablage"
   managed_env "$env_file"
   export FIBU_VOLUME=da
-  # shellcheck disable=SC2016 # Expansion erst in fibu_run
-  stubs='
-    protokoll() { printf "%s\n" "$*" >>"$CALLS"; }
-    preflight_common() { :; }; assert_production_env() { :; }; require_cmd() { :; }; flock() { :; }
-    wait_postgres_healthy() { :; }; wait_seaweedfs_healthy() { :; }; sync_postgres_roles_from_env() { :; }
-    full_backup_capacity_preflight() { :; }; offsite_backup_configured() { return 1; }
-    start_infra() { protokoll start_infra; }
-    compose() { protokoll "compose $*"; }
-    run_backup() { protokoll run_backup; }; run_backup_n8n() { :; }; run_backup_files() { :; }
-    run_cold_volume_snapshots() { :; }; encrypt_full_backup_payload() { :; }
-    seal_full_backup() { protokoll versiegelt; }
-    restart_backup_infra() { :; }; start_apps() { protokoll start_apps; }; smoke_health() { :; }
-    cmd_backup_full'
   printf 'format=1\nphase=pruefen\nbegonnen=2026-01-01T00:00:00Z\nquelle=/ablage/x.dump\nvorab=\n' >"$RESTORE_STATE"
   : >"$CALLS"
-  if fibu_run "$env_file" "$(backup_docker_stub)$stubs" >"$out" 2>&1; then
+  if fibu_run "$env_file" "$(voll_stub); cmd_backup_full" >"$out" 2>&1; then
     cat "$out" >&2; test_fail "full backup succeeded despite an open fibu restore"
   fi
   [[ ! -s "$CALLS" ]] || { cat "$CALLS" >&2; test_fail "full backup had effects before the refusal"; }
@@ -2200,10 +2972,70 @@ test_open_restore_marker_stops_the_full_backup_before_any_effect() {
     else
       mv -f -- "$env_file.alt" "$env_file"; rm -f -- "$RESTORE_STATE"
     fi
-    fibu_run "$env_file" "$(backup_docker_stub)$stubs" >"$out" 2>&1 || { cat "$out" >&2; test_fail "$fall: full backup failed"; }
+    fibu_run "$env_file" "$(voll_stub); cmd_backup_full" >"$out" 2>&1 || { cat "$out" >&2; test_fail "$fall: full backup failed"; }
     assert_before "$CALLS" "versiegelt" "start_apps"
   done
   pass "FP-L1-N02: an open fibu restore stops backup-full before any effect, a disabled fibu does not"
+}
+
+# FP-L1-N02 (P13): backup-full pruefte die fibu-Datenbank erst nach dem Stoppen.
+# Antwortet sie nicht, ist sie verloren oder liegt sie woanders, scheiterte der
+# Lauf nach dem Ausfall von Konsole, n8n und fibu. Vor dem ersten Start von fibu
+# laeuft er durch, ohne fibu-Dump.
+test_full_backup_checks_the_fibu_database_before_stopping_anything() {
+  local dir="$TMP_DIR/voll-vorab" out="$TMP_DIR/voll-vorab.out" fall volume stoerung meldung
+  mkdir -p "$dir"
+  export SECRETS_DIR="$dir/geheim" CALLS="$dir/calls" BACKUP_HOST_DIR="$dir/ablage" BACKUP_STAMP="$dir/stempel"
+  managed_env "$dir/env"
+  while IFS='|' read -r fall volume stoerung meldung; do
+    : >"$CALLS"; rm -rf -- "$BACKUP_STAMP" "$BACKUP_HOST_DIR"
+    [[ "$fall" != verloren ]] || printf 'zeit=1767231900\ndatei=fibu-db-20260101-014500-abc.dump\n' >"$BACKUP_STAMP"
+    if FIBU_VOLUME="$volume" fibu_run "$dir/env" "$(voll_stub); $stoerung; cmd_backup_full" >"$out" 2>&1; then
+      cat "$out" >&2; test_fail "$fall: full backup succeeded without a usable fibu database"
+    fi
+    grep -Fq -- "$meldung" "$out" || { cat "$out" >&2; test_fail "$fall: reason missing"; }
+    assert_contains "$CALLS" "start_infra"
+    if grep -Eq '^compose .*stop|run_backup|start_apps' "$CALLS"; then
+      cat "$CALLS" >&2; test_fail "$fall: the console was stopped although the fibu database was already unusable"
+    fi
+    [[ ! -e "$BACKUP_HOST_DIR/full" ]] || test_fail "$fall: refused full backup left a directory behind"
+  done <<'FAELLE'
+antwortet-nicht|da|fibu_wait_db_healthy() { die "fibu-db nach 120 s nicht bereit"; }|fibu-db nach 120 s nicht bereit
+verloren|weg|:|kein erster Start
+unklar|kaputt|:|Kein fibu-Backup.
+FAELLE
+  # Nach `fibu setup managed --no-start` gibt es weder Container noch Volume,
+  # nach einem Start von fibu-db von Hand eine Datenbank ohne Schema. Vorher
+  # erzeugte der Wiederanlauf fibu-api und fibu-worker trotzdem und legte dabei ein
+  # leeres Volume an; der Lauf endete mit Fehler.
+  for fall in weg da; do
+    rm -rf -- "$BACKUP_STAMP" "$BACKUP_HOST_DIR"; : >"$CALLS"
+    FIBU_VOLUME="$fall" fibu_run "$dir/env" "$(voll_stub)"'
+      eval "docker_basis() $(declare -f docker | tail -n +2)"
+      docker() {
+        case "$*" in
+          "inspect taxtronik-fibu-api"|"inspect taxtronik-fibu-worker") return 1 ;;
+          *_prisma_migrations*|*pg_class*) printf f ;;
+          *) docker_basis "$@" ;;
+        esac
+      }
+      cmd_backup_full' >"$out" 2>&1 || { cat "$out" >&2; test_fail "full backup before the first start of fibu failed ($fall)"; }
+    assert_before "$CALLS" "compose stop app worker n8n" "versiegelt"
+    assert_before "$CALLS" "versiegelt" "start_apps"
+    assert_not_contains "$CALLS" "pg_dump"
+    if grep -Eq '^compose .*up .*fibu-(api|worker)' "$CALLS"; then
+      cat "$CALLS" >&2; test_fail "backup-full starts fibu services that have no database yet ($fall)"
+    fi
+    grep -Fq "fibu-worker bleibt gestoppt: Es gibt noch keine fibu-Datenbank mit Schema" "$out" || { cat "$out" >&2; test_fail "no reason given ($fall)"; }
+  done
+  # Fehlt nur der Container, die Buecher aber nicht, startet er wie bisher.
+  : >"$CALLS"
+  FIBU_VOLUME=da fibu_run "$dir/env" "$(voll_stub)"'
+    eval "docker_basis() $(declare -f docker | tail -n +2)"
+    docker() { [[ "$*" != "inspect taxtronik-fibu-"* ]] || return 1; docker_basis "$@"; }
+    load_env; fibu_restart_api' >"$out" 2>&1 || { cat "$out" >&2; test_fail "fibu-api without a container did not start"; }
+  assert_contains "$CALLS" "--wait-timeout 180 fibu-api"
+  pass "FP-L1-N02: backup-full checks the fibu database before it stops anything and starts no fibu service before the first start"
 }
 
 test_full_backup_payload_includes_the_secrets_dir() {
@@ -2233,9 +3065,11 @@ test_full_backup_payload_includes_the_secrets_dir() {
 # FP-L1-N02: Der Sicherungsstempel belegt, dass es fibu-Buecher gab. Mit ihm
 # haelt ein neuer Host die leere Datenbank auch dann nicht fuer den ersten
 # Start, wenn noch kein Dump in der Ablage liegt. Geprueft ueber den ganzen Weg:
-# verschluesseln, backup-decrypt, Stempel zuruecklegen.
+# verschluesseln, backup-decrypt, Stempel zuruecklegen. Lief auf dem Quellhost nie
+# eine fibu-Sicherung (Zeitplan aus), belegt der Dump im Archiv dasselbe (P10).
 test_full_backup_carries_the_backup_stamp_to_a_new_host() {
   local dir="$TMP_DIR/stempel-weg" out="$TMP_DIR/stempel-weg.out" stempel=.taxtronik.fibu-backup-stamp fall name ziel
+  local dump=fibu-db-20260102-030000-ab12c.dump
   export SECRETS_DIR="$dir/geheim" CALLS="$dir/calls" BACKUP_HOST_DIR="$dir/ablage"
   mkdir -p "$dir/payload/database" "$dir/payload/volumes"
   managed_env "$dir/env"
@@ -2246,8 +3080,9 @@ test_full_backup_carries_the_backup_stamp_to_a_new_host() {
   for name in seaweedfs redis n8n; do
     tar -czf "$dir/payload/volumes/$name-data.tar.gz" -C "$dir/payload" database
   done
-  for fall in mit ohne; do
+  for fall in mit ohne nur-dump; do
     ziel="$dir/$fall-ziel"
+    [[ "$fall" != nur-dump ]] || printf 'PGDMPwegwerf' >"$dir/payload/database/$dump"
     mkdir -p "$dir/$fall" "$dir/$fall-archiv"
     printf 'X=1\n' >"$dir/$fall/.env"
     if [[ "$fall" == mit ]]; then
@@ -2275,16 +3110,108 @@ test_full_backup_carries_the_backup_stamp_to_a_new_host() {
   done
   [[ ! -e "$dir/ohne-ziel/$stempel" ]] || test_fail "full backup invents a stamp"
   cmp -- "$dir/mit/$stempel" "$dir/mit-ziel/$stempel" || test_fail "backup stamp missing in the restored full backup"
-  [[ "$(file_mode "$dir/mit-ziel/$stempel")" == "600" ]] || test_fail "restored stamp is not 0600"
+  [[ ! -e "$dir/nur-dump/$stempel" ]] || test_fail "full backup wrote a stamp on the source host"
   # Neuer Host: leere Datenbank, Ablage noch ohne Dump.
-  if BACKUP_STAMP="$dir/mit-ziel/$stempel" fibu_run "$dir/env" "$(backup_docker_stub)"'
-      load_env; fibu_assert_erster_start' >"$out" 2>&1; then
-    test_fail "restored host starts empty books despite the stamp"
-  fi
-  assert_contains "$out" "kein erster Start"
+  for fall in mit nur-dump; do
+    [[ -f "$dir/$fall-ziel/$stempel" ]] || test_fail "$fall: archive with a fibu dump carries no stamp; a new host would start empty books"
+    [[ "$(file_mode "$dir/$fall-ziel/$stempel")" == "600" ]] || test_fail "$fall: restored stamp is not 0600"
+    if BACKUP_STAMP="$dir/$fall-ziel/$stempel" fibu_run "$dir/env" "$(backup_docker_stub)"'
+        load_env; fibu_assert_erster_start' >"$out" 2>&1; then
+      test_fail "$fall: restored host starts empty books despite the stamp"
+    fi
+    assert_contains "$out" "kein erster Start"
+  done
+  [[ "$(grep -c "^datei=$dump\$" "$dir/nur-dump-ziel/$stempel")" == "1" && "$(grep -c '^zeit=[0-9]*$' "$dir/nur-dump-ziel/$stempel")" == "1" ]] || \
+    test_fail "the stamp does not name the dump of the archive"
   BACKUP_STAMP="$dir/ohne-ziel/$stempel" fibu_run "$dir/env" "$(backup_docker_stub)"'
     load_env; fibu_assert_erster_start' >"$out" 2>&1 || { cat "$out" >&2; test_fail "first start without any stamp refused"; }
   pass "FP-L1-N02: the full backup carries the fibu backup stamp, and a restored host refuses a first start without its dump"
+}
+
+# FP-L1-N02: Ein Host mit nur Full-Backups (kein Zeitplan, kein zweites deploy) hat
+# weder Stempel noch lesbaren Dump. Nach einem Volumeverlust meldete der Zeitplan
+# "Noch keine fibu-Daten", und deploy begann leere Buecher neben dem Archiv.
+test_full_backup_alone_proves_earlier_books() {
+  local dir="$TMP_DIR/nur-voll" out="$TMP_DIR/nur-voll.out" beleg sichern rc
+  export SECRETS_DIR="$dir/geheim" CALLS="$dir/calls" BACKUP_HOST_DIR="$dir/ablage" BACKUP_STAMP="$dir/stempel"
+  beleg="$SECRETS_DIR/full-backup-beleg"
+  mkdir -p "$dir/payload/database" "$BACKUP_HOST_DIR/full/frueher" "$BACKUP_HOST_DIR/full/mit-fibu"
+  managed_env "$dir/.env"
+  # shellcheck disable=SC2016 # Expansion erst in fibu_run
+  sichern='set -e; load_env; ROOT="$1"; TCMS_CODE_KEY_ROTATION_STATE="$ROOT/none"; BACKUP_AGE_RECIPIENT=age1wegwerf
+    require_cmd() { :; }
+    age() { cat >"${!#}"; [[ "${AGE:-}" != kaputt ]]; }
+    encrypt_full_backup_payload "$ROOT/payload" "$2"'
+  verloren() { fibu_run "$dir/.env" "$(backup_docker_stub)"'; load_env; '"$1" >"$out" 2>&1; }
+  # Full-Backup vor dem ersten Start von fibu: kein Dump, kein Beleg.
+  fibu_run "$dir/.env" "$sichern" "$dir" "$BACKUP_HOST_DIR/full/frueher" >"$out" 2>&1 || { cat "$out" >&2; test_fail "full backup without fibu data failed"; }
+  verloren fibu_assert_erster_start || { cat "$out" >&2; test_fail "a full backup without fibu data blocks the first start"; }
+  printf 'PGDMPwegwerf' >"$dir/payload/database/fibu-db-20260102-030000-ab12c.dump"
+  # Scheitert die Verschluesselung, gibt es kein solches Archiv.
+  set +e
+  AGE=kaputt fibu_run "$dir/.env" "$sichern" "$dir" "$BACKUP_HOST_DIR/full/kaputt" >"$out" 2>&1
+  rc=$?
+  set -e
+  (( rc != 0 )) && [[ ! -e "$beleg" ]] || test_fail "a failed encryption leaves evidence of an archive"
+  fibu_run "$dir/.env" "$sichern" "$dir" "$BACKUP_HOST_DIR/full/mit-fibu" >"$out" 2>&1 || { cat "$out" >&2; test_fail "full backup failed"; }
+  [[ ! -e "$BACKUP_STAMP" ]] || test_fail "the full backup claims a fresh fibu backup on the source host"
+  ! verloren fibu_assert_erster_start || test_fail "empty books begin although a full backup holds the fibu dump"
+  assert_contains "$out" "kein erster Start"
+  assert_contains "$out" "fibu-Dump im Full-Backup $BACKUP_HOST_DIR/full/mit-fibu, Beleg $beleg"
+  # Volume weg: Auch der taegliche Lauf meldet den Verlust.
+  ! verloren 'cmd_fibu_backup --zeitplan' || test_fail "the schedule reports success although the volume is gone"
+  assert_not_contains "$out" "Noch keine fibu-Daten"
+  assert_contains "$out" "$BACKUP_HOST_DIR/full/mit-fibu"
+  # doctor warnt weiter, dass keine taegliche Sicherung lief.
+  doctor_rows "$dir/.env" "$out" "$(live_docker_stub)"
+  assert_contains "$out" "keine erfolgreiche fibu-Sicherung erfasst"
+  # Bewusster Neubeginn: der in der Meldung genannte Beleg ist weggeraeumt.
+  mv "$beleg" "$dir/beleg"
+  verloren fibu_assert_erster_start || { cat "$out" >&2; test_fail "a deliberate new start is impossible"; }
+  pass "FP-L1-N02: a full backup with a fibu dump proves earlier books on a host without any other backup"
+}
+
+# FP-L1-N02: Das Inhaltsverzeichnis eines echten fibu-Dumps ist groesser als
+# 64 KiB; bash legt einen Here-String dieser Laenge in TMPDIR ab. War das voll,
+# galt der gute Dump als leer: deploy begann leere Buecher, und der Restore
+# nannte denselben Dump "keine fibu-Datenbank". Schreibfehler wie oben (EFBIG).
+test_full_tmpdir_never_hides_a_good_dump() {
+  local dir="$TMP_DIR/tmp-voll" out="$TMP_DIR/tmp-voll.out" dump gross rc
+  dump="$dir/ablage/fibu-zeitplan/fibu-db-20260101-014500-abc.dump"
+  export SECRETS_DIR="$dir/geheim" BACKUP_HOST_DIR="$dir/ablage" BACKUP_STAMP="$dir/stempel" CALLS="$dir/calls" RESTORE_STATE="$dir/merker"
+  mkdir -p "${dump%/*}"
+  managed_env "$dir/.env"
+  printf 'PGDMPgut' >"$dump"
+  ( cd "${dump%/*}" && sha256sum -- "${dump##*/}" >"${dump##*/}.sha256" )
+  printf 'zeit=1767231900\ndatei=%s\n' "${dump##*/}" >"$BACKUP_STAMP"
+  # $TABELLEN Zeilen des Verzeichnisses nennen Tabellen, 2000 weitere nicht.
+  # shellcheck disable=SC2016 # Expansion erst in fibu_run
+  gross="$(backup_docker_stub)"'
+    eval "inhalt_basis() $(declare -f fibu_dump_inhalt | tail -n +2)"
+    fibu_dump_inhalt() {
+      if [[ "$TABELLEN" == ja ]]; then inhalt_basis; else inhalt_basis | sed "/ TABLE /d"; fi
+      local i; for i in {1..2000}; do printf "%s; 2606 16480 CONSTRAINT public fibu_wegwerf_%s_pkey fibu_owner\n" "$i" "$i"; done
+    }
+    tmp_voll() { trap "" XFSZ; ulimit -f 0; }'
+  lauf() { rc=0; { fibu_run "$dir/.env" "$gross; $1" "$dump" 2>&1 || exit; } | cat >"$out" || rc=$?; }
+  export TABELLEN=ja
+  lauf 'load_env; tmp_voll; fibu_assert_erster_start'
+  (( rc != 0 )) || { cat "$out" >&2; test_fail "a full TMPDIR hides the good dump: empty books begin"; }
+  assert_contains "$out" "es gab schon Daten ($dump): kein erster Start"
+  # Der Restore kommt ueber die Pruefung hinaus; die Sicherung davor scheitert dann.
+  lauf 'fibu_db_starten() { tmp_voll; }; cmd_fibu_restore --file "$1" --confirm-overwrite RESTORE_FIBU_DATABASE'
+  (( rc != 0 )) || test_fail "Testaufbau: der Restore bemerkt die volle Platte nicht"
+  assert_not_contains "$out" "enthaelt keine fibu-Datenbank"
+  assert_contains "$out" "Der bisherige fibu-Stand liess sich nicht sichern"
+  # Gegenprobe: Ohne Tabellen bleibt der Dump leer bzw. fremd, ob TMPDIR voll ist oder nicht.
+  export TABELLEN=nein
+  lauf 'load_env; tmp_voll; fibu_assert_erster_start'
+  (( rc == 0 )) || { cat "$out" >&2; test_fail "a dump without tables blocks the first start"; }
+  assert_contains "$out" "Sicherungen ohne Tabellen gelten nicht als fruehere fibu-Daten: $dump"
+  lauf 'cmd_fibu_restore --file "$1" --confirm-overwrite RESTORE_FIBU_DATABASE'
+  (( rc != 0 )) || test_fail "the restore accepts a dump without tables"
+  assert_contains "$out" "enthaelt keine fibu-Datenbank (Tabelle _prisma_migrations fehlt)"
+  pass "FP-L1-N02: a full TMPDIR never makes a good fibu dump count as empty or foreign"
 }
 
 # FP-L1-N02: Auf dem Quellhost ist ein Stempel, der einen Dump ohne jede Tabelle
@@ -2345,7 +3272,7 @@ test_worker_restart_checks_the_run_state_instead_of_a_healthcheck() {
   managed_env "$env_file"
   for fall in stabil neustart beendet; do
     : >"$calls"
-    if FALL="$fall" fibu_isolated "$env_file" eval '
+    if FALL="$fall" FIBU_VOLUME=da fibu_isolated "$env_file" eval '
       FIBU_WORKER_ANLAUF_SEKUNDEN=15
       FAKE_NOW=1700000000
       tcms_now() { printf "%s" "$FAKE_NOW"; }
@@ -2822,15 +3749,20 @@ run_test test_rotate_siegel_appends_and_keeps_every_old_key
 run_test test_material_is_validated_and_stored_privately
 run_test test_lesedienst_is_on_only_with_complete_configuration
 run_test test_runtime_files_have_reader_uid_mode_0400_and_exact_content
+run_test test_only_the_migration_step_gets_its_connection
+run_test test_failed_migration_start_leaves_no_connection_behind
 run_test test_external_setup_needs_https_origin_and_prints_public_key_only
 run_test test_setup_and_rotation_never_expose_secrets
 run_test test_token_rotation_overlaps_and_retires_the_old_token
 run_test test_key_rotation_waits_five_minutes_and_resumes
 run_test test_disable_keeps_volume_ring_and_passwords_and_restarts_writers_first
+run_test test_write_errors_never_replace_fibu_files
+run_test test_moving_a_secret_keeps_every_line_of_a_latin1_env
 run_test test_doctor_checks_modes_material_and_never_prints_values
 run_test test_doctor_live_checks_networks_and_seal_keys
 run_test test_doctor_live_reports_missing_or_empty_database
 run_test test_deploy_start_order_and_fallback_to_previous_images
+run_test test_fallback_tries_both_services_and_names_every_failure
 run_test test_rollback_requires_a_target_that_knows_fibu
 run_test test_backup_writes_checked_dump_with_checksum_and_uploads_both
 run_test test_restore_validates_arguments_before_any_effect
@@ -2841,15 +3773,26 @@ run_test test_dr_runbooks_end_with_schedule_and_signal_on_a_new_host
 run_test test_dr_runbooks_name_every_tool_deploy_only_checks
 run_test test_open_restore_marker_blocks_every_entry_point
 run_test test_open_restore_marker_stops_the_full_backup_before_any_effect
+run_test test_full_backup_checks_the_fibu_database_before_stopping_anything
+run_test test_existing_fibu_data_never_counts_as_none
 run_test test_schedule_rotates_although_the_upload_fails
 run_test test_backup_dumps_locally_before_it_needs_the_object_store
 run_test test_schedule_makes_room_without_giving_up_good_backups
+run_test test_schedule_makes_room_before_the_database_must_answer
 run_test test_backup_respects_a_disable_in_the_meantime
 run_test test_waiting_backup_uses_the_settings_of_the_time_it_runs
 run_test test_aborted_restore_withdraws_the_database_connection_at_once
+run_test test_repeated_signal_leaves_no_plain_dump_behind
+run_test test_repeated_signal_ends_the_restore_like_any_other_abort
+run_test test_leftover_of_an_interrupted_recreate_never_replaces_a_service
+run_test test_second_terminal_does_not_disturb_the_runtime_files
+run_test test_disable_leaves_no_runtime_files_beside_a_running_call
+run_test test_full_disk_still_shows_and_stops_services
 run_test test_backup_schedule_coexists_with_the_tcms_block
 run_test test_full_backup_payload_includes_the_secrets_dir
 run_test test_full_backup_carries_the_backup_stamp_to_a_new_host
+run_test test_full_backup_alone_proves_earlier_books
+run_test test_full_tmpdir_never_hides_a_good_dump
 run_test test_full_backup_omits_the_stamp_of_a_proven_empty_dump
 run_test test_worker_restart_checks_the_run_state_instead_of_a_healthcheck
 run_test test_managed_without_api_image_fails_closed_everywhere

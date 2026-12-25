@@ -22,7 +22,8 @@ vi.mock('react', async (importOriginal) => {
     ],
   };
 });
-vi.mock('next/navigation', () => ({
+vi.mock('next/navigation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('next/navigation')>()),
   useRouter: () => ({ refresh: () => harness.log.push('refresh') }),
 }));
 const actions = vi.hoisted(() => ({
@@ -103,6 +104,15 @@ describe('Quantenlos — Ziehungs-Hook', () => {
       'transition',
       `losZiehenAction:${payload}`,
     ]);
+  });
+
+  it('lässt die Seite ohne Antwort auf die Ziehung stehen', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    actions.losZiehenAction.mockRejectedValue(new TypeError('Failed to fetch'));
+    probe(() => useLosZiehung(INITIAL)).ziehen();
+    await settle();
+    expect(actions.losZiehenAction).toHaveBeenCalledOnce();
+    expect(harness.log).toEqual(['transition']);
   });
 
   it('fragt die Rahmen-Vorschau mit dem geänderten Feld ab', async () => {

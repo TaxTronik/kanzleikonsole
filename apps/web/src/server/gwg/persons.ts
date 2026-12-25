@@ -13,19 +13,27 @@ import type { TxClient } from '@taxtronik/db';
 import { ActionError } from '@/server/actions/action-error';
 import { evidenceService } from '@/server/container';
 import { withEditableGwgCheckTx, type GwgStaffActor } from './editable-check';
+import { personIdentityChanged } from './identity-subject';
+import { storedSpelling } from './person-name';
 import {
-  invalidatedIdentitySetRevisions,
+  activeIdentitySetRevisionsTx,
+  invalidatedIdentitySetsTx,
+  invalidatePersonIdentityDocumentsTx,
   type InvalidatedIdentitySet,
 } from './invalidated-identity-sets';
 import { syncGwgRepresentativeNamesTx } from './representatives';
 import { gwgPersonGeneralRevision } from './revisions';
+import { clientKindChanged, type ShownClientKind } from './shown-client-kind';
 
-/** Personenrollen sind nur bei juristischen Personen/Personengesellschaften vorgesehen. */
-export function assertLegalEntityClientKind(kind: string, message: string): void {
-  if (kind !== 'JURPERS' && kind !== 'PERSGES') throw new ActionError(message);
+/**
+ * Rollen, Vertretungen und Rechtsträger-Angaben gibt es nur bei juristischen Personen und
+ * Personengesellschaften, unabhängig davon, was die Seite zeigt (`assertShownClientKind`).
+ */
+export function assertLegalEntityClientKind(kind: string): void {
+  if (kind !== 'JURPERS' && kind !== 'PERSGES') throw clientKindChanged();
 }
 
-export interface NewGwgPersonInput {
+export interface NewGwgPersonInput extends ShownClientKind {
   checkId: string;
   clientId: string;
   fullName: string;
@@ -54,16 +62,13 @@ export async function addGwgPersonTx(
     {
       clientId: input.clientId,
       checkId: input.checkId,
+      shownClientKind: input.shownClientKind,
       select: {
         status: true,
         client: { select: { kind: true } },
         representatives: { select: { position: true }, orderBy: { position: 'asc' } },
       },
-      beforeEditable: (check) =>
-        assertLegalEntityClientKind(
-          check.client.kind,
-          'Zusätzliche Personenrollen sind nur bei Rechtsträgern vorgesehen.',
-        ),
+      beforeEditable: (check) => assertLegalEntityClientKind(check.client.kind),
     },
     async (check, mutation) => {
       await mutation.claim({ invalidateRisk: true });
@@ -144,10 +149,12 @@ export type GwgPersonGeneralMutationPayload = {
   revision?: string;
   conflict?: boolean;
   reviewReset?: boolean;
+  /** Die gespeicherte Risikobewertung wurde zurückgenommen. */
+  riskInvalidated?: boolean;
   invalidatedIdentitySets?: InvalidatedIdentitySet[];
 };
 
-export interface GwgPersonGeneralInput {
+export interface GwgPersonGeneralInput extends ShownClientKind {
   ownerId?: string;
   representativeId?: string;
   checkId: string;
@@ -186,22 +193,41 @@ const PERSON_GENERAL_SELECT = {
   isPep: true,
 } as const;
 
-/** Eine Person kann Owner-, Vertreter- oder Doppelrolle haben; beide müssen zusammengehören. */
+/** Rolle oder Person fehlt, weil jemand anderes sie seit dem Laden der Seite geändert hat. */
+export function personRolesChanged(): ActionError {
+  return new ActionError(
+    'Die Person oder ihre Rollen wurden zwischenzeitlich geändert. Es wurde nichts gespeichert; der aktuelle Stand wird nachgeladen.',
+    'CONFLICT',
+  );
+}
+
+interface PersonRoles {
+  owner: StoredPersonGeneral | null;
+  representative: StoredRepresentativeGeneral | null;
+  /** Maßgebliche Angaben: bei einer Doppelrolle die der wirtschaftlich berechtigten Person. */
+  source: StoredPersonGeneral;
+}
+
+/**
+ * Eine Person kann Owner-, Vertreter- oder Doppelrolle haben. Gespeichert wird nur, wenn sie
+ * genau die übermittelten Rollen hat: Eine fremd ergänzte bliebe sonst auf altem Stand.
+ */
 function resolvePersonRoles(
   input: GwgPersonGeneralInput,
-  owner: StoredPersonGeneral | null,
-  representative: StoredRepresentativeGeneral | null,
-): StoredPersonGeneral {
-  if (input.ownerId && !owner) throw new ActionError('Die Person wurde nicht gefunden.');
-  if (input.representativeId && !representative) {
-    throw new ActionError('Die Person wurde nicht gefunden.');
-  }
-  if (owner && representative && representative.linkedBeneficialOwnerId !== owner.id) {
-    throw new ActionError('Die Rollen gehören nicht zu derselben Person.');
-  }
+  owners: StoredPersonGeneral[],
+  representatives: StoredRepresentativeGeneral[],
+): PersonRoles {
+  const owner = owners.find((entry) => entry.id === input.ownerId) ?? null;
+  const representative =
+    representatives.find((entry) => entry.id === input.representativeId) ?? null;
   const source = owner ?? representative;
-  if (!source) throw new ActionError('Die Person wurde nicht gefunden.');
-  return source;
+  const complete =
+    Boolean(owner) === Boolean(input.ownerId) &&
+    Boolean(representative) === Boolean(input.representativeId) &&
+    (!representative || (representative.linkedBeneficialOwnerId ?? null) === (owner?.id ?? null)) &&
+    representatives.every((entry) => entry === representative);
+  if (!source || !complete) throw personRolesChanged();
+  return { owner, representative, source };
 }
 
 function storedPersonGeneral(source: StoredPersonGeneral) {
@@ -226,49 +252,6 @@ function latestPersonGeneral(source: StoredPersonGeneral): SavedGwgPersonGeneral
   };
 }
 
-function personIdentityChanged(source: StoredPersonGeneral, input: GwgPersonGeneralInput): boolean {
-  return (
-    source.fullName !== input.fullName ||
-    source.birthDate?.toISOString().slice(0, 10) !== input.birthDate ||
-    (source.birthPlace ?? '') !== input.birthPlace ||
-    (source.residence ?? '') !== input.residence ||
-    (source.nationality ?? '') !== input.nationality
-  );
-}
-
-/** Entbestätigt die aktiven Ausweise beider Rollen einer Person. */
-async function invalidatePersonIdentityDocumentsTx(
-  tx: TxClient,
-  checkId: string,
-  owner: StoredPersonGeneral | null,
-  representative: StoredRepresentativeGeneral | null,
-): Promise<Array<{ id: string; documentSetId: string }>> {
-  const affectedDocuments = await tx.gwgIdDocument.findMany({
-    where: {
-      gwgCheckId: checkId,
-      supersededAt: null,
-      OR: [
-        ...(owner ? [{ beneficialOwnerSubjectId: owner.id }] : []),
-        ...(representative ? [{ representativeSubjectId: representative.id }] : []),
-      ],
-    },
-    select: { id: true, documentSetId: true },
-  });
-  await tx.gwgIdDocument.updateMany({
-    where: {
-      gwgCheckId: checkId,
-      id: { in: affectedDocuments.map((document) => document.id) },
-      supersededAt: null,
-    },
-    data: {
-      identityAssignmentConfirmedAt: null,
-      identityAssignmentConfirmedBy: null,
-      verifiedAt: null,
-    },
-  });
-  return affectedDocuments;
-}
-
 /** Schreibt die allgemeinen Angaben in beide Rollensnapshots der Person. */
 async function writePersonGeneralTx(
   tx: TxClient,
@@ -277,7 +260,6 @@ async function writePersonGeneralTx(
   representative: StoredRepresentativeGeneral | null,
 ): Promise<void> {
   const commonData = {
-    fullName: input.fullName,
     birthDate: new Date(input.birthDate),
     birthPlace: input.birthPlace,
     residence: input.residence,
@@ -285,22 +267,27 @@ async function writePersonGeneralTx(
     isPep: input.isPep,
   };
   if (owner) {
-    await tx.gwgBeneficialOwner.update({ where: { id: owner.id }, data: commonData });
+    await tx.gwgBeneficialOwner.update({
+      where: { id: owner.id },
+      data: { ...commonData, fullName: storedSpelling(owner.fullName, input.fullName) },
+    });
   }
   if (!representative) return;
+  const fullName = storedSpelling(representative.fullName, input.fullName);
   await tx.gwgRepresentative.update({
     where: { id: representative.id },
-    data: commonData,
+    data: { ...commonData, fullName },
   });
-  if (representative.fullName !== input.fullName) {
+  if (representative.fullName !== fullName) {
     await syncGwgRepresentativeNamesTx(tx, input.checkId);
   }
 }
 
 /**
  * Speichert allgemeine Angaben einmal auf Personenebene. Bei einer Doppelrolle
- * werden die beiden bestehenden Rollensnapshots atomar synchronisiert. Eine
- * veraltete Revision liefert den aktuellen Stand (`conflict`) statt zu werfen.
+ * werden die beiden bestehenden Rollensnapshots atomar synchronisiert, auch wenn
+ * sie voneinander abwichen. Eine veraltete Revision liefert den aktuellen Stand
+ * (`conflict`) statt zu werfen.
  */
 export async function updateGwgPersonGeneralTx(
   tx: TxClient,
@@ -313,14 +300,21 @@ export async function updateGwgPersonGeneralTx(
     {
       clientId: input.clientId,
       checkId: input.checkId,
+      shownClientKind: input.shownClientKind,
       select: {
         status: true,
+        client: { select: { kind: true } },
         beneficialOwners: {
           where: input.ownerId ? { id: input.ownerId } : { id: { in: [] } },
           select: PERSON_GENERAL_SELECT,
         },
         representatives: {
-          where: input.representativeId ? { id: input.representativeId } : { id: { in: [] } },
+          where: {
+            OR: [
+              ...(input.representativeId ? [{ id: input.representativeId }] : []),
+              ...(input.ownerId ? [{ linkedBeneficialOwnerId: input.ownerId }] : []),
+            ],
+          },
           select: {
             ...PERSON_GENERAL_SELECT,
             position: true,
@@ -329,39 +323,52 @@ export async function updateGwgPersonGeneralTx(
           },
         },
       },
+      beforeEditable: (check) => assertLegalEntityClientKind(check.client.kind),
     },
     async (check, mutation): Promise<GwgPersonGeneralMutationPayload> => {
-      const owner = check.beneficialOwners[0] ?? null;
-      const representative = check.representatives[0] ?? null;
-      const source = resolvePersonRoles(input, owner, representative);
+      const { owner, representative, source } = resolvePersonRoles(
+        input,
+        check.beneficialOwners,
+        check.representatives,
+      );
+      const stored = [owner, representative].filter((role) => role !== null);
       const currentGeneral = storedPersonGeneral(source);
       const currentRevision = gwgPersonGeneralRevision(currentGeneral);
       if (currentRevision !== input.expectedRevision) {
         return { conflict: true, latest: latestPersonGeneral(source), revision: currentRevision };
       }
       const saved: SavedGwgPersonGeneral = {
-        fullName: input.fullName,
+        fullName: storedSpelling(source.fullName, input.fullName),
         birthDate: input.birthDate,
         birthPlace: input.birthPlace,
         residence: input.residence,
         nationality: input.nationality,
         isPep: input.isPep,
       };
-      const identityChanged = personIdentityChanged(source, input);
-      if (!identityChanged && source.isPep === input.isPep) {
+      const identityChanged = stored.some((role) => personIdentityChanged(role, input));
+      if (!identityChanged && stored.every((role) => role.isPep === input.isPep)) {
         await mutation.confirmUnchanged();
-        return { saved, revision: input.expectedRevision, reviewReset: false };
+        return {
+          saved,
+          revision: input.expectedRevision,
+          reviewReset: false,
+          riskInvalidated: false,
+        };
       }
 
       await mutation.claim({ invalidateRisk: true });
-      const affectedDocuments = identityChanged
-        ? await invalidatePersonIdentityDocumentsTx(tx, input.checkId, owner, representative)
-        : [];
+      const setsBefore = await activeIdentitySetRevisionsTx(tx, input.checkId);
+      const invalidatedIdentityDocuments = identityChanged
+        ? await invalidatePersonIdentityDocumentsTx(tx, input.checkId, {
+            ownerIds: owner ? [owner.id] : [],
+            representativeIds: representative ? [representative.id] : [],
+          })
+        : 0;
       await writePersonGeneralTx(tx, input, owner, representative);
-      const invalidatedIdentitySets = await invalidatedIdentitySetRevisions(
+      const invalidatedIdentitySets = await invalidatedIdentitySetsTx(
         tx,
         input.checkId,
-        affectedDocuments.map((document) => document.documentSetId),
+        setsBefore,
       );
       await evidenceService.record(tx, {
         tenantId: actor.tenantId,
@@ -374,7 +381,7 @@ export async function updateGwgPersonGeneralTx(
           ...currentGeneral,
           birthDate: currentGeneral.birthDate?.toISOString().slice(0, 10) ?? null,
         },
-        after: { ...saved, invalidatedIdentityDocuments: affectedDocuments.length },
+        after: { ...saved, invalidatedIdentityDocuments },
       });
       return {
         saved,
@@ -383,6 +390,7 @@ export async function updateGwgPersonGeneralTx(
           birthDate: input.birthDate,
         }),
         reviewReset: check.status === 'IN_REVIEW',
+        riskInvalidated: true,
         invalidatedIdentitySets,
       };
     },

@@ -139,13 +139,7 @@ export function TicketContext({
             </Link>
           )}
           {detail.phoneNote && (
-            <p className="text-xs text-muted">
-              Telefonnotiz:{' '}
-              <Link href="/staff/phone-notes" className="text-brand-600 hover:underline">
-                {detail.phoneNote.subject}
-              </Link>{' '}
-              · {fmtDateShort(new Date(detail.phoneNote.createdAt))}
-            </p>
+            <PhoneNoteOrigin note={detail.phoneNote} clientId={detail.clientId} />
           )}
         </section>
       )}
@@ -170,6 +164,27 @@ export function TicketContext({
         </details>
       )}
     </div>
+  );
+}
+
+function PhoneNoteOrigin({
+  note,
+  clientId,
+}: {
+  note: NonNullable<ReminderDetail['phoneNote']>;
+  clientId: ReminderDetail['clientId'];
+}) {
+  return (
+    <p className="text-xs text-muted">
+      Telefonnotiz:{' '}
+      <Link
+        href={`/staff/phone-notes${clientId ? `?clientId=${clientId}` : ''}`}
+        className="text-brand-600 hover:underline"
+      >
+        {note.subject}
+      </Link>{' '}
+      · {fmtDateShort(new Date(note.createdAt))}
+    </p>
   );
 }
 

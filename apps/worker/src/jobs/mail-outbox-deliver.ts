@@ -97,9 +97,10 @@ export const mailOutboxDeliverWorker = createWorker(
       totals.escalated += stats.escalated;
       totals.skipped += stats.skipped;
       totals.resendContentCleared += stats.resendContentCleared;
-      // Verworfene und gescheiterte Aufträge zählen zum Batch: auch dann können
-      // weitere fällig sein. Gescheiterte lässt der nächste Batch aus.
-      const handled = stats.processed + stats.skipped + failedIds.size - failedBefore;
+      // Verworfene, eskalierte und gescheiterte Aufträge zählen zum Batch: auch
+      // dann können weitere anstehen. Gescheiterte lässt der nächste Batch aus.
+      const handled =
+        stats.processed + stats.skipped + stats.escalated + failedIds.size - failedBefore;
       if (handled < BATCH_SIZE) break;
     }
     if (

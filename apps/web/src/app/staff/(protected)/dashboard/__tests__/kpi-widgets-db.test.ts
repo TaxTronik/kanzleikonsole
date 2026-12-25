@@ -7,6 +7,7 @@
 import { randomUUID } from 'node:crypto';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ohneSchutztrigger } from '@taxtronik/db/testing/admin-verbindung';
 import type { StaffSession } from '@/server/auth/staff';
 import type { WidgetType } from '@/server/dashboard/widgets';
 import type { RenderCtx } from '../widgets/_shared';
@@ -62,8 +63,7 @@ if (!enabled && process.env['CI'] === 'true') {
         },
       });
       // Nur die Zählung ist Gegenstand: Beleg ohne den GwG-Aktivierungsweg anlegen.
-      await db.prismaOwner.$transaction(async (tx) => {
-        await tx.$executeRaw`SET LOCAL session_replication_role = replica`;
+      await ohneSchutztrigger(async (tx) => {
         await tx.document.create({
           data: {
             tenantId,

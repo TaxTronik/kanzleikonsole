@@ -44,6 +44,7 @@ export async function saveEmployeeAction(data: FormData) {
     );
     if (!saved)
       throw new ActionError('Vorgang wurde geändert, abgegeben oder geschlossen. Bitte neu laden.');
+    return { revision: String(revision + 1) };
   });
 }
 export async function uploadEmployeeAction(data: FormData) {

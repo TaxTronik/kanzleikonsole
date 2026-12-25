@@ -31,6 +31,10 @@ const FILTER_WHERE: Record<ClientPickerFilter, Prisma.ClientWhereInput> = {
   notEnded: { mandateEndedAt: null },
   notAnonymized: { anonymizedAt: null },
   activeWorkflow: { workflowInstances: { some: { status: 'ACTIVE' } } },
+  reviewedNotice: { taxNotices: { some: { status: 'GEPRUEFT' } } },
+  feedbackWorkflow: {
+    workflowInstances: { some: { status: { in: ['ACTIVE', 'PAUSED', 'COMPLETED'] } } },
+  },
 };
 
 const OPTION_SELECT = {

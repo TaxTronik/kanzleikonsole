@@ -38,6 +38,7 @@ code_refs:
   - apps/web/src/server/n8n/operations.ts
   - apps/web/src/app/staff/(protected)/interactions/source-contact-fields.tsx
 test_refs:
+  - apps/web/src/server/requests/__tests__/close-db.test.ts
   - apps/web/src/server/workflows/__tests__/interaction-policy.test.ts
   - apps/web/src/lib/__tests__/fmt.test.ts
   - packages/db/src/__tests__/workflow-expansion.test.ts
@@ -45,6 +46,8 @@ test_refs:
   - apps/web/src/app/staff/(protected)/interactions/__tests__/bescheid-rueckfrage-db.test.ts
   - apps/web/src/app/api/portal/interactions/[id]/document/__tests__/route.test.ts
   - apps/web/src/app/staff/(protected)/interactions/__tests__/kontaktauswahl-db.test.tsx
+  - apps/web/src/app/staff/(protected)/interactions/__tests__/umfang-db.test.tsx
+  - apps/web/src/app/portal/(protected)/__tests__/listen-umfang-db.test.tsx
   - apps/web/src/app/staff/(protected)/interactions/__tests__/source-contact-fields.test.tsx
 feature_refs:
   - docs/development/module/workflow-expansion.md
@@ -85,7 +88,7 @@ Der gewählte Kontakt kann einmal „Einspruch beauftragen“ oder „Keine Einw
 
 Eine Antwort per E-Mail (n8n) lehnt TaxTronik ab, auch von der angeschriebenen Person: Der Absender einer E-Mail belegt sie nicht. Es entsteht kein Eintrag in der Anforderung.
 
-Die Kanzlei erhält einen gezielten, inhaltsarmen Hinweis und kann die Antwort als gesichtet markieren. Weder Antwort noch Sichtung setzen den Bescheidstatus, einen Einspruch, Bestandskraft oder eine gesetzliche Frist automatisch fort oder auf erledigt. „Keine Einwände“ wird nicht als Rechtsbehelfsverzicht interpretiert. Das Portal belegt auch keine Vertretungsmacht, Kenntnisnahme oder tatsächliche Rechtsbehelfseinlegung.
+Die Kanzlei erhält einen gezielten, inhaltsarmen Hinweis und kann die Antwort einmal als gesichtet markieren; Person und Zeitpunkt bleiben danach unverändert. Weder Antwort noch Sichtung setzen den Bescheidstatus, einen Einspruch, Bestandskraft oder eine gesetzliche Frist automatisch fort oder auf erledigt. „Keine Einwände“ wird nicht als Rechtsbehelfsverzicht interpretiert. Das Portal belegt auch keine Vertretungsmacht, Kenntnisnahme oder tatsächliche Rechtsbehelfseinlegung.
 
 ## Ausnahmen und Grenzfälle
 
@@ -97,9 +100,15 @@ Ein berechtigter Mitarbeiter bereitet den beschriebenen Vorgang vor und prüft s
 
 ## Umsetzung in TaxTronik
 
-Die Kontaktauswahl lädt erst nach Wahl des Bescheids und nennt nur aktive Kontakte
-dieses Mandanten. Der Server prüft dabei Mandantenzugriff und Modul und beim
-Absenden den Kontakt erneut.
+Die Auswahl beginnt mit dem Mandanten; vorgeschlagen werden nur Mandanten mit
+einem geprüften Bescheid. Danach stehen alle geprüften Bescheide dieses Mandanten und
+seine aktiven Kontakte zur Wahl. Die Auswahl nennt Steuerart, Zeitraum und
+Bescheiddatum, damit ein Änderungsbescheid vom ersten zu unterscheiden ist. Der Server
+prüft dabei Mandantenzugriff und Modul und beim Absenden den Kontakt erneut.
+
+Die Liste der Rückfragen ist vollständig und wird geblättert. In der Kanzlei stehen
+Antworten, die noch niemand als gesichtet markiert hat, auf den ersten Seiten, im
+Mandantenportal die noch offenen Rückfragen.
 
 Die eingegebene Antwortzeit bezieht sich auf die Berliner Uhr. In der fehlenden
 Frühjahrsstunde muss die Kanzlei eine gültige Zeit wählen. In der doppelten

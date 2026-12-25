@@ -35,7 +35,7 @@ import {
   type LosBackend,
   type LosPanelInitial,
 } from './quantenlos-state';
-import { callAction } from '@/lib/call-action';
+import { callAction, refreshAfterAnswer } from '@/lib/call-action';
 
 /** Rahmen-Vorschau, Ziehen, Abholen und Nachweisprüfung (eine gemeinsame Transition). */
 export function useLosZiehung(initial: LosPanelInitial) {
@@ -56,7 +56,7 @@ export function useLosZiehung(initial: LosPanelInitial) {
     start(async () => {
       const result = await callAction(() => losZiehenAction(ziehungInput(state)));
       dispatch({ type: 'gezogen', result });
-      if (!result.ok || !result.ergebnis) router.refresh();
+      if (!result.ok || !result.ergebnis) refreshAfterAnswer(router, result);
     });
   }
 

@@ -88,6 +88,11 @@ const CatalogFormSchema = z.object({
   expectedRevision: z.union([z.literal('missing'), z.string().datetime()]),
 });
 
+/** Stand des gespeicherten Katalogs, wie ihn die Seite dem Formular mitgibt. */
+function catalogRevision(stored: { updatedAt: Date } | null): string {
+  return stored?.updatedAt.toISOString() ?? 'missing';
+}
+
 function catalogAuditView(catalog: ConsentOptionsCatalog) {
   return catalog.options.map((option) => ({
     id: option.id,
@@ -103,11 +108,14 @@ function catalogAuditView(catalog: ConsentOptionsCatalog) {
   }));
 }
 
-/** Kanzlei-spezifischer Checkbox-Katalog; Entfernen bedeutet Deaktivieren. */
+/**
+ * Kanzlei-spezifischer Checkbox-Katalog; Entfernen bedeutet Deaktivieren. `revision`
+ * ist der gespeicherte Stand (`<FormRevision>`).
+ */
 export async function saveConsentOptionsAction(
   _prev: ActionResult | null,
   formData: FormData,
-): Promise<ActionResult> {
+): Promise<ActionResult & { revision?: string }> {
   return staffAction({
     guard: { requireAdmin: true },
     run: async ({ tenantId, staffId, ctx }) => {
@@ -121,14 +129,15 @@ export async function saveConsentOptionsAction(
         return { ok: false, error: 'Einwilligungskatalog enthält ungültige Angaben.' };
       }
 
-      await withTenantContext(ctx, async (tx) => {
+      const revision = await withTenantContext(ctx, async (tx) => {
         await lockConsentCatalogTx(tx, tenantId);
-        const stored = await tx.tenantSetting.findUnique({
-          where: { tenantId_key: { tenantId, key: CONSENT_OPTIONS_SETTING_KEY } },
-          select: { value: true, updatedAt: true },
-        });
-        const currentRevision = stored?.updatedAt.toISOString() ?? 'missing';
-        if (currentRevision !== form.data.expectedRevision) {
+        const readStored = () =>
+          tx.tenantSetting.findUnique({
+            where: { tenantId_key: { tenantId, key: CONSENT_OPTIONS_SETTING_KEY } },
+            select: { value: true, updatedAt: true },
+          });
+        const stored = await readStored();
+        if (catalogRevision(stored) !== form.data.expectedRevision) {
           throw new ActionError(
             'Der Einwilligungskatalog wurde zwischenzeitlich geändert. Bitte Seite neu laden und Änderungen erneut prüfen.',
           );
@@ -206,7 +215,9 @@ export async function saveConsentOptionsAction(
             : { version: before.version, options: catalogAuditView(before) },
           after: { version: next.version, options: catalogAuditView(next) },
         });
+        return catalogRevision(await readStored());
       });
+      return { revision };
     },
     revalidate: '/staff/admin/privacy',
   });

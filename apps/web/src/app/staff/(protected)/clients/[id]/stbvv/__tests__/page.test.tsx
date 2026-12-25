@@ -25,7 +25,13 @@ vi.mock('@taxtronik/db', () => ({
   withTenantContext: async (_ctx: unknown, run: (tx: unknown) => unknown) =>
     run({
       client: { findUnique: async () => ({ id: 'mandant', name: 'Max Beispiel GmbH' }) },
-      stbvvQuote: { findMany: m.quotes },
+      stbvvQuote: {
+        count: async () => (await m.quotes()).length,
+        findMany: m.quotes,
+        findFirst: async ({ where }: { where: { id: string } }) =>
+          (await m.quotes()).find((row: { id: string }) => row.id === where.id) ?? null,
+      },
+      staffUser: { findMany: async () => [{ id: 'person', fullName: 'Anna Muster' }] },
     }),
 }));
 vi.mock('@/server/auth/client-page-access', () => ({
@@ -43,6 +49,7 @@ vi.mock('../../../../stbvv/actions', () => ({
   createStbvvDraftAction: m.uebernehmen,
 }));
 
+import { STAFF_PERMISSIONS } from '@/lib/staff-permissions';
 import ClientStbvvPage from '../page';
 
 const QUOTE = '11111111-1111-4111-8111-111111111111';
@@ -128,6 +135,27 @@ describe('Gebührenkalkulationen eines Mandats', () => {
     expect(link.parentElement!.textContent).toContain(label);
     // Die einmalige Übernahme bleibt: kein zweites Übernahmeformular.
     expect(screen.queryByRole('button', { name: /Rechnungsentwurf übernehmen/ })).toBeNull();
+  });
+
+  it('nennt die bearbeitende Person mit Namen', async () => {
+    m.quotes.mockResolvedValue([quote(null), { ...quote(null), id: 'q-2', createdBy: 'fehlt' }]);
+    await seite();
+    const zeilen = screen.getAllByText(/^06\.09\.2026/).map((el) => el.textContent);
+    expect(zeilen).toEqual([
+      expect.stringMatching(/ · Bearbeitung: Anna Muster$/),
+      expect.stringMatching(/ · Bearbeitung: unbekannte Person$/),
+    ]);
+  });
+
+  it('nennt ohne Recht die Voraussetzungen der Übernahme in Worten', async () => {
+    m.quotes.mockResolvedValue([quote(null)]);
+    m.darf.mockReturnValue(false);
+    const { container } = await seite();
+    const recht = STAFF_PERMISSIONS.find((p) => p.key === 'INVOICE_MANAGE')!.short;
+    expect(container.textContent).toContain(
+      `Die Übernahme in eine Rechnung erfordert den Rechnungsmodus „In-App“ und das Einzelrecht „${recht}“.`,
+    );
+    expect(container.textContent).not.toMatch(/IN_APP|INVOICE_MANAGE/);
   });
 
   it('bietet die Kopie nur mit dem Recht zum Speichern an', async () => {

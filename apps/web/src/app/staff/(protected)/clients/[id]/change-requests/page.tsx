@@ -3,15 +3,18 @@
 //
 // Stammdaten-Änderungsanfragen des Mandanten genehmigen oder ablehnen.
 // Genehmigung schreibt die Felder atomar auf den Client; sind GwG-relevante
-// Felder (Name, Adresse) betroffen, wird der GwG-Check auf
-// IN_REVIEW zurückgesetzt — analog zur Staff-Edit-Logik.
+// Felder (Name, Adresse) betroffen, verfällt eine GwG-Freigabe und ein neuer
+// Entwurf entsteht — wie beim Bearbeiten durch die Kanzlei.
 // =============================================================================
 
+import type { Prisma } from '@prisma/client';
 import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft, CheckCircle2, Clock, XCircle } from 'lucide-react';
 import { requireClientPageAccess } from '@/server/auth/client-page-access';
 import { withTenantContext } from '@taxtronik/db';
+import { ListPageNav } from '@/components/offset-pagination';
+import { loadOpenFirstPage, type ListParam } from '@/lib/list-page';
 import { ChangeRequestRow } from './row';
 import { isUuid } from '@/lib/uuid';
 import { fmtDateTimeShort } from '@/lib/fmt';
@@ -30,16 +33,18 @@ const FIELD_LABELS: Record<string, string> = {
   invoiceEmail: 'Rechnungs-Mail',
 };
 
+const PAGE_SIZE = 25;
+
 export default async function ClientChangeRequestsPage({
   params,
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ request?: string }>;
+  searchParams: Promise<{ request?: string; page?: ListParam }>;
 }) {
   const { id: clientId } = await params;
   const session = await requireClientPageAccess(clientId);
-  const requestId = (await searchParams).request;
+  const { request: requestId, page } = await searchParams;
   if (requestId !== undefined && !isUuid(requestId)) notFound();
   const { tenantId, staffId } = session.user;
 
@@ -61,19 +66,31 @@ export default async function ClientChangeRequestsPage({
         },
       });
       if (!client) return null;
-      const requests = await tx.clientMasterChangeRequest.findMany({
-        where: { clientId, ...(requestId ? { id: requestId } : {}) },
-        orderBy: { createdAt: 'desc' },
-        include: {
-          contact: { select: { fullName: true, email: true } },
+      const shown = { clientId, ...(requestId ? { id: requestId } : {}) };
+      const list = await loadOpenFirstPage(
+        page,
+        PAGE_SIZE,
+        {
+          open: { ...shown, status: 'PENDING' },
+          rest: { ...shown, status: { not: 'PENDING' } },
+        } satisfies Record<string, Prisma.ClientMasterChangeRequestWhereInput>,
+        {
+          count: (where) => tx.clientMasterChangeRequest.count({ where }),
+          load: (where, range) =>
+            tx.clientMasterChangeRequest.findMany({
+              ...range,
+              where,
+              orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+              include: { contact: { select: { fullName: true, email: true } } },
+            }),
         },
-        take: 50,
-      });
-      return { client, requests, taxData: await loadTaxMasterDataTx(tx, tenantId, clientId) };
+      );
+      return { client, list, taxData: await loadTaxMasterDataTx(tx, tenantId, clientId) };
     },
+    { isolationLevel: 'RepeatableRead' },
   );
-  if (!result || (requestId && result.requests.length === 0)) notFound();
-  const { client, requests, taxData } = result;
+  if (!result || (requestId && result.list.totalCount === 0)) notFound();
+  const { client, list, taxData } = result;
 
   return (
     <div className="p-8 max-w-4xl">
@@ -87,82 +104,91 @@ export default async function ClientChangeRequestsPage({
       <h1 className="text-2xl font-bold text-primary mb-1">Stammdaten-Änderungen</h1>
       <p className="text-muted text-sm mb-6">{client.name}</p>
 
-      {requests.length === 0 ? (
+      {list.totalCount === 0 ? (
         <div className="card p-8 text-center text-sm text-muted">
           Keine Änderungsanfragen vorhanden.
         </div>
       ) : (
-        <ul className="space-y-3">
-          {requests.map((r) => {
-            const fields = (r.fields ?? {}) as Record<string, unknown>;
-            const taxRequest = TaxChangeRequestSchema.safeParse(fields.taxData);
-            const current = client as unknown as Record<string, string | null>;
-            const rows = taxRequest.success
-              ? [
-                  {
-                    key: 'taxData',
-                    label: 'Steuerliche Stammdaten',
-                    before: summarizeTaxMasterData(taxData.draft),
-                    after: summarizeTaxMasterData(taxRequest.data.draft),
-                  },
-                ]
-              : Object.entries(fields).map(([k, newVal]) => ({
-                  key: k,
-                  label: FIELD_LABELS[k] ?? k,
-                  before: current[k] ?? '',
-                  after: typeof newVal === 'string' ? newVal : 'Ungültiger Vorschlag',
-                }));
-            return (
-              <li key={r.id} className="card p-4">
-                <div className="flex items-start justify-between gap-3 mb-3">
-                  <div>
-                    <div className="flex items-center gap-2 mb-1">
-                      <StatusBadge status={r.status} />
-                      <span className="text-xs text-muted">{fmtDateTimeShort(r.createdAt)}</span>
+        <>
+          <ul className="space-y-3">
+            {list.rows.map((r) => {
+              const fields = (r.fields ?? {}) as Record<string, unknown>;
+              const taxRequest = TaxChangeRequestSchema.safeParse(fields.taxData);
+              const current = client as unknown as Record<string, string | null>;
+              const rows = taxRequest.success
+                ? [
+                    {
+                      key: 'taxData',
+                      label: 'Steuerliche Stammdaten',
+                      before: summarizeTaxMasterData(taxData.draft),
+                      after: summarizeTaxMasterData(taxRequest.data.draft),
+                    },
+                  ]
+                : Object.entries(fields).map(([k, newVal]) => ({
+                    key: k,
+                    label: FIELD_LABELS[k] ?? k,
+                    before: current[k] ?? '',
+                    after: typeof newVal === 'string' ? newVal : 'Ungültiger Vorschlag',
+                  }));
+              return (
+                <li key={r.id} className="card p-4">
+                  <div className="flex items-start justify-between gap-3 mb-3">
+                    <div>
+                      <div className="flex items-center gap-2 mb-1">
+                        <StatusBadge status={r.status} />
+                        <span className="text-xs text-muted">{fmtDateTimeShort(r.createdAt)}</span>
+                      </div>
+                      <p className="text-sm text-secondary">
+                        {r.contact.fullName}{' '}
+                        <span className="text-xs text-disabled">({r.contact.email})</span>
+                      </p>
+                      {r.note && <p className="text-xs text-secondary italic mt-1">„{r.note}"</p>}
                     </div>
-                    <p className="text-sm text-secondary">
-                      {r.contact.fullName}{' '}
-                      <span className="text-xs text-disabled">({r.contact.email})</span>
-                    </p>
-                    {r.note && <p className="text-xs text-secondary italic mt-1">„{r.note}"</p>}
                   </div>
-                </div>
 
-                <table className="w-full text-sm border-t border-subtle">
-                  <thead>
-                    <tr className="text-xs text-muted">
-                      <th className="text-left py-1 font-normal">Feld</th>
-                      <th className="text-left py-1 font-normal">Aktueller Stand</th>
-                      <th className="text-left py-1 font-normal">Neu</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {rows.map((row) => (
-                      <tr key={row.key} className="border-t border-gray-50">
-                        <td className="py-1 text-secondary">{row.label}</td>
-                        <td className="py-1 text-disabled whitespace-pre-line">
-                          {row.before || '—'}
-                        </td>
-                        <td className="py-1 font-medium text-primary whitespace-pre-line">
-                          {row.after}
-                        </td>
+                  <table className="w-full text-sm border-t border-subtle">
+                    <thead>
+                      <tr className="text-xs text-muted">
+                        <th className="text-left py-1 font-normal">Feld</th>
+                        <th className="text-left py-1 font-normal">Aktueller Stand</th>
+                        <th className="text-left py-1 font-normal">Neu</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {rows.map((row) => (
+                        <tr key={row.key} className="border-t border-gray-50">
+                          <td className="py-1 text-secondary">{row.label}</td>
+                          <td className="py-1 text-disabled whitespace-pre-line">
+                            {row.before || '—'}
+                          </td>
+                          <td className="py-1 font-medium text-primary whitespace-pre-line">
+                            {row.after}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
 
-                {r.status === 'PENDING' && (
-                  <ChangeRequestRow requestId={r.id} clientId={client.id} />
-                )}
-                {r.status !== 'PENDING' && r.decisionNote && (
-                  <p className="text-xs text-secondary italic mt-3 border-t pt-2 border-subtle">
-                    Entscheidung: „{r.decisionNote}"
-                  </p>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+                  {r.status === 'PENDING' && (
+                    <ChangeRequestRow requestId={r.id} clientId={client.id} />
+                  )}
+                  {r.status !== 'PENDING' && r.decisionNote && (
+                    <p className="text-xs text-secondary italic mt-3 border-t pt-2 border-subtle">
+                      Entscheidung: „{r.decisionNote}"
+                    </p>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          <div className="mt-3">
+            <ListPageNav
+              card
+              list={list}
+              basePath={`/staff/clients/${client.id}/change-requests`}
+            />
+          </div>
+        </>
       )}
     </div>
   );

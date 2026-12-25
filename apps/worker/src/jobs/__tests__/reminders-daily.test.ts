@@ -197,7 +197,7 @@ describe('reminders-daily Query- und Bulk-Dedupe', () => {
       },
       {
         id: 'notice-new',
-        kind: 'UMSATZSTEUER',
+        kind: 'GEWST_MESSBESCHEID',
         period: '2025',
         appealDeadline: new Date('2026-07-23T00:00:00.000Z'),
         reviewedBy: 'staff-1',
@@ -314,6 +314,11 @@ describe('reminders-daily Query- und Bulk-Dedupe', () => {
         expect.objectContaining({
           resourceId: 'reminder-1',
           title: 'Wiedervorlage fällig: ‹script>',
+          body: expect.stringMatching(/ · 16\.7\.2026$/),
+        }),
+        expect.objectContaining({
+          resourceId: 'notice-new',
+          body: expect.stringMatching(/^GewSt-Messbescheid 2025 — Frist \d{1,2}\.\d{1,2}\.\d{4}$/),
         }),
       ]),
     );

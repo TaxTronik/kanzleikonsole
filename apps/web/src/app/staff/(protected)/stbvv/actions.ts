@@ -69,7 +69,7 @@ export async function createStbvvDraftAction(
       );
       const modules = await readModulesTx(tx, g.tenantId);
       if (modules.invoiceMode !== 'IN_APP')
-        throw new ActionError('Übernahme ist nur im Rechnungsmodus IN_APP verfügbar.');
+        throw new ActionError('Die Übernahme ist nur im Rechnungsmodus „In-App“ verfügbar.');
       const dates = z
         .object({ issueDate: z.iso.date(), dueDate: z.iso.date() })
         .safeParse({ issueDate, dueDate });

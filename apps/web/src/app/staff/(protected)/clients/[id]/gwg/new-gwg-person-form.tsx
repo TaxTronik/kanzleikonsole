@@ -6,7 +6,8 @@ import { Plus, X } from 'lucide-react';
 import { addGwgPersonAction } from './owner-actions';
 import type { ActionResult } from './actions';
 import { useGwgEditState } from './edit-state-context';
-import { useActionForm } from '@/components/action-form';
+import { useGwgActionForm } from './conflict-notice';
+import { GwgCheckFields } from './shown-check';
 
 export function NewGwgPersonForm({ checkId, clientId }: { checkId: string; clientId: string }) {
   const router = useRouter();
@@ -14,7 +15,7 @@ export function NewGwgPersonForm({ checkId, clientId }: { checkId: string; clien
   const [open, setOpen] = useState(false);
   const [isBeneficialOwner, setIsBeneficialOwner] = useState(false);
   const [isRepresentative, setIsRepresentative] = useState(true);
-  const { state, pending, formProps } = useActionForm<ActionResult>(async (previous, data) => {
+  const { state, pending, formProps } = useGwgActionForm<ActionResult>(async (previous, data) => {
     const result = await addGwgPersonAction(previous, data);
     if (!result?.ok) return result;
     setIsBeneficialOwner(false);
@@ -47,6 +48,7 @@ export function NewGwgPersonForm({ checkId, clientId }: { checkId: string; clien
           type="button"
           className="modal-close"
           onClick={() => setOpen(false)}
+          disabled={pending}
           aria-label="Personenerfassung schließen"
         >
           <X className="h-4 w-4" />
@@ -54,8 +56,7 @@ export function NewGwgPersonForm({ checkId, clientId }: { checkId: string; clien
       </div>
 
       <form {...formProps} className="space-y-4">
-        <input type="hidden" name="checkId" value={checkId} />
-        <input type="hidden" name="clientId" value={clientId} />
+        <GwgCheckFields checkId={checkId} clientId={clientId} />
 
         <fieldset className="space-y-3">
           <legend className="label">Allgemeine Angaben</legend>

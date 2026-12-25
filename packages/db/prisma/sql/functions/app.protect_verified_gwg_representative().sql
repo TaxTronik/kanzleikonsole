@@ -8,6 +8,7 @@ DECLARE
   new_check_id UUID;
   new_check_kind public."client_kind";
   authorized_check_destruction BOOLEAN := FALSE;
+  only_releases_references BOOLEAN := FALSE;
 BEGIN
   IF TG_OP <> 'INSERT' THEN
     old_check_id := OLD."gwg_check_id";
@@ -47,7 +48,18 @@ BEGIN
       USING ERRCODE = 'restrict_violation';
   END IF;
 
-  IF TG_OP <> 'DELETE' THEN
+  -- Ein geloeschter wirtschaftlich Berechtigter oder Personenanker setzt nur seinen
+  -- Verweis zurueck. Das ordnet niemanden zu und gilt fuer jede Mandantenart.
+  IF TG_OP = 'UPDATE' THEN
+    only_releases_references :=
+      (NEW."linked_beneficial_owner_id" IS NULL
+        OR NEW."linked_beneficial_owner_id" = OLD."linked_beneficial_owner_id")
+      AND (NEW."person_anchor_id" IS NULL OR NEW."person_anchor_id" = OLD."person_anchor_id")
+      AND to_jsonb(NEW) - ARRAY['linked_beneficial_owner_id', 'person_anchor_id']
+        = to_jsonb(OLD) - ARRAY['linked_beneficial_owner_id', 'person_anchor_id'];
+  END IF;
+
+  IF TG_OP <> 'DELETE' AND NOT COALESCE(only_releases_references, FALSE) THEN
     SELECT c."kind" INTO new_check_kind
       FROM public."gwg_check" gc
       JOIN public."client" c ON c."id" = gc."client_id"

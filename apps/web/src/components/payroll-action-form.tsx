@@ -8,7 +8,11 @@
 import type { ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { useActionForm } from '@/components/action-form';
+import { FormRevision } from '@/components/form-revision';
 import { ACTION_UNCONFIRMED, callAction } from '@/lib/call-action';
+
+/** Zugangslink der beschäftigten Person, vom Server mit der Portal-Domain gebildet. */
+const EMPLOYEE_LINK = '/payroll/employee#invite=';
 
 export type PayrollActionResult = {
   ok: boolean;
@@ -16,6 +20,8 @@ export type PayrollActionResult = {
   message?: string;
   link?: string;
   pendingId?: string;
+  /** Stand nach dem Speichern. */
+  revision?: string;
 };
 
 export function PayrollActionForm({
@@ -23,6 +29,7 @@ export function PayrollActionForm({
   label,
   children,
   resumeId,
+  edits,
   afterSuccess,
   onSuccess,
 }: {
@@ -30,6 +37,11 @@ export function PayrollActionForm({
   label: string;
   children: ReactNode;
   resumeId?: string;
+  /**
+   * Stand des Vorgangs und die davon hier bearbeiteten Angaben. Jeder Beteiligte
+   * zählt den Stand hoch; ein Konflikt ist nur die Änderung derselben Angaben.
+   */
+  edits?: { revision: number; saved: unknown };
   /** `keep` nur, wenn jedes Feld einen gespeicherten Wert zeigt (components/action-form.tsx). */
   afterSuccess?: 'reset' | 'keep';
   onSuccess?: () => void;
@@ -48,8 +60,16 @@ export function PayrollActionForm({
     { afterSuccess, onSuccess: () => (onSuccess ? onSuccess() : router.refresh()) },
   );
   return (
-    <form className="space-y-3" {...formProps}>
+    <form className="space-y-3" {...(edits ? { autoComplete: 'off' } : {})} {...formProps}>
       <input type="hidden" name="resumeId" value={result?.pendingId ?? resumeId ?? ''} />
+      {edits && (
+        <FormRevision
+          name="revision"
+          revision={String(edits.revision)}
+          savedInput={JSON.stringify(edits.saved)}
+          result={result}
+        />
+      )}
       {children}
       <button className="btn btn-primary" disabled={pending} type="submit">
         {pending ? 'Wird verarbeitet …' : label}
@@ -60,19 +80,15 @@ export function PayrollActionForm({
           {result.link && (
             <p>
               <a className="underline break-all" href={result.link}>
-                {result.link.startsWith('/payroll/employee')
+                {result.link.includes(EMPLOYEE_LINK)
                   ? 'Persönlicher Arbeitnehmerlink (vertraulich weitergeben)'
                   : 'Ergebnis öffnen'}
               </a>
-              {result.link.startsWith('/payroll/employee') && (
+              {result.link.includes(EMPLOYEE_LINK) && (
                 <button
                   className="btn-secondary mt-2 sm:ml-2 sm:mt-0"
                   type="button"
-                  onClick={() =>
-                    navigator.clipboard.writeText(
-                      new URL(result.link!, window.location.origin).href,
-                    )
-                  }
+                  onClick={() => navigator.clipboard.writeText(result.link!)}
                 >
                   Link kopieren
                 </button>

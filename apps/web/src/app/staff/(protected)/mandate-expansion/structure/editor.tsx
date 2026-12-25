@@ -3,11 +3,11 @@ import { useState, useRef } from 'react';
 import type { StructureInput } from '@/server/mandate-expansion/model';
 import { ClientCombobox, type ClientComboboxValue } from '@/components/ui/client-combobox';
 import { ActionForm } from '@/components/action-form';
-import { useSavedMessage, withSavedMessage } from '@/components/saved-message';
+import { STRUCTURE_EDGE_LABELS, STRUCTURE_NODE_LABELS } from '@/lib/domain-labels';
+import { fmtDecimal } from '@/lib/fmt';
 import { saveStructureAction } from '../actions';
 export default function StructureEditor({ initial }: { initial: StructureInput }) {
   const [data, setData] = useState(initial);
-  const [savedMessage, setSavedMessage] = useSavedMessage();
   // Serversuche (sichtbar, nicht anonymisiert) statt der ersten 1.000 Mandanten.
   const [linked, setLinked] = useState<ClientComboboxValue | null>(null);
   const dragging = useRef<string | null>(null);
@@ -40,9 +40,9 @@ export default function StructureEditor({ initial }: { initial: StructureInput }
   };
   return (
     <ActionForm
-      action={withSavedMessage(saveStructureAction, setSavedMessage, () => 'Gespeichert.')}
+      action={saveStructureAction}
       afterSuccess="keep"
-      onSend={() => setSavedMessage(null)}
+      successMessage="Gespeichert."
       refreshOnSuccess
       submitLabel="Neue Version speichern"
       className="card p-5 space-y-6"
@@ -106,7 +106,9 @@ export default function StructureEditor({ initial }: { initial: StructureInput }
                   fontSize="12"
                   fill="rgb(var(--text-primary))"
                 >
-                  {edge.percentage === null ? edge.kind : `${edge.percentage}%`}
+                  {edge.percentage === null
+                    ? STRUCTURE_EDGE_LABELS[edge.kind]
+                    : `${fmtDecimal(edge.percentage, 6)} %`}
                 </text>
               </g>
             ) : null;
@@ -135,7 +137,7 @@ export default function StructureEditor({ initial }: { initial: StructureInput }
                 {n.label.length > 21 ? `${n.label.slice(0, 20)}…` : n.label}
               </text>
               <text x="8" y="40" fontSize="10" fill="rgb(var(--text-muted))">
-                {n.kind}
+                {STRUCTURE_NODE_LABELS[n.kind]}
               </text>
             </g>
           ))}
@@ -214,7 +216,7 @@ export default function StructureEditor({ initial }: { initial: StructureInput }
                       Mandantenakte öffnen
                     </a>
                   ) : (
-                    n.kind
+                    STRUCTURE_NODE_LABELS[n.kind]
                   )}
                 </td>
                 <td>
@@ -296,9 +298,11 @@ export default function StructureEditor({ initial }: { initial: StructureInput }
               }))
             }
           >
-            <option value="CAPITAL">Kapitalanteil</option>
-            <option value="VOTING">Stimmrechte</option>
-            <option value="CONTROL">Sonstige Kontrolle</option>
+            {Object.entries(STRUCTURE_EDGE_LABELS).map(([kind, label]) => (
+              <option key={kind} value={kind}>
+                {label}
+              </option>
+            ))}
           </select>
           <input
             className="input w-24"
@@ -373,9 +377,6 @@ export default function StructureEditor({ initial }: { initial: StructureInput }
           onChange={(e) => setData((d) => ({ ...d, note: e.target.value }))}
         />
       </label>
-      <p role="status" className="text-sm text-green-700 dark:text-green-400">
-        {savedMessage}
-      </p>
     </ActionForm>
   );
 }

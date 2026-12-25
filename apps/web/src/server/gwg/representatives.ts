@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import type { TxClient } from '@taxtronik/db';
+import { detachPersonIdentityDocumentsTx } from './invalidated-identity-sets';
 
 export interface GwgRepresentativeState {
   id: string;
@@ -10,11 +11,6 @@ export interface GwgRepresentativeState {
 
 export interface SubmittedGwgRepresentative extends GwgRepresentativeState {
   isNew: boolean;
-}
-
-export interface SyncGwgRepresentativesResult {
-  invalidatedIdentityDocuments: number;
-  invalidatedIdentityDocumentSetIds: string[];
 }
 
 /** Namensliste in der Reihenfolge der Vertretungen (`position`, dann `id`). */
@@ -47,6 +43,7 @@ export async function syncGwgRepresentativeNamesTx(tx: TxClient, checkId: string
  * Synchronisiert den stabil identifizierten Vertreter-Snapshot innerhalb der
  * bereits vom Aufrufer geoeffneten GwG-Transaktion. Der Check-CAS muss vor
  * diesem Helfer erfolgt sein; Evidence wird danach vom Aufrufer geschrieben.
+ * Liefert die Zahl der bisher bestätigten Ausweisdateien, die ihre Bestätigung verlieren.
  */
 export async function syncGwgRepresentativesTx(
   tx: TxClient,
@@ -55,7 +52,7 @@ export async function syncGwgRepresentativesTx(
     currentRepresentatives: GwgRepresentativeState[];
     submittedRepresentatives: SubmittedGwgRepresentative[];
   },
-): Promise<SyncGwgRepresentativesResult> {
+): Promise<number> {
   const currentById = new Map(
     input.currentRepresentatives.map((representative) => [representative.id, representative]),
   );
@@ -73,33 +70,12 @@ export async function syncGwgRepresentativesTx(
     })
     .map((representative) => representative.id);
 
-  let invalidatedIdentityDocuments = 0;
-  let invalidatedIdentityDocumentSetIds: string[] = [];
-  if (changedIdentityIds.length > 0) {
-    const assignedDocuments = await tx.gwgIdDocument.findMany({
-      where: {
-        gwgCheckId: input.checkId,
-        representativeSubjectId: { in: changedIdentityIds },
-        supersededAt: null,
-      },
-      select: { id: true, documentSetId: true },
-    });
-    const invalidated = await tx.gwgIdDocument.updateMany({
-      where: {
-        gwgCheckId: input.checkId,
-        id: { in: assignedDocuments.map((document) => document.id) },
-        supersededAt: null,
-      },
-      data: {
-        representativeSubjectId: null,
-        identityAssignmentConfirmedAt: null,
-        identityAssignmentConfirmedBy: null,
-        verifiedAt: null,
-      },
-    });
-    invalidatedIdentityDocuments = invalidated.count;
-    invalidatedIdentityDocumentSetIds = assignedDocuments.map((document) => document.documentSetId);
-  }
+  const invalidatedIdentityDocuments =
+    changedIdentityIds.length > 0
+      ? await detachPersonIdentityDocumentsTx(tx, input.checkId, {
+          representativeIds: changedIdentityIds,
+        })
+      : 0;
 
   const retainedIds = input.submittedRepresentatives
     .filter((representative) => !representative.isNew)
@@ -187,5 +163,5 @@ export async function syncGwgRepresentativesTx(
     });
   }
 
-  return { invalidatedIdentityDocuments, invalidatedIdentityDocumentSetIds };
+  return invalidatedIdentityDocuments;
 }

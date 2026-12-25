@@ -73,6 +73,7 @@ vi.mock('../ui/notification-alert-timing', () => ({
 }));
 
 import { buildNotificationSignal } from '@/lib/live-events';
+import { REACHABILITY_PROBES } from '@/lib/reachable-refresh';
 import { AccessibleDisplayProvider } from '../accessible-display';
 import { NotificationsBell } from '../notifications-bell';
 import type { NotificationItem } from '../notifications-bell-model';
@@ -233,6 +234,25 @@ describe('Zuwachs', () => {
     // Hinweis mit dem jüngsten ungelesenen Eintrag.
     expect(screen.getByText('Neue Benachrichtigung')).toBeTruthy();
     expect(screen.getByText('Aufgabe neu')).toBeTruthy();
+  });
+
+  it.each([
+    ['antwortet der Server nicht mehr, bleibt die Seite stehen', false],
+    ['scheitert nur die Kurzliste, lädt eine Live-Seite nach', true],
+  ])('%s', async (_fall, erreichbar) => {
+    m.pathname = '/staff/dashboard';
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === REACHABILITY_PROBES.staff && erreichbar) return Response.json({});
+      throw new TypeError('Failed to fetch');
+    });
+    render(bell());
+    await poll({ unread: 3, latestUnreadAt: T1 });
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(REACHABILITY_PROBES.staff, expect.anything()),
+    );
+    await act(async () => {});
+    expect(m.sound).toHaveBeenCalledOnce();
+    expect(m.refresh).toHaveBeenCalledTimes(erreichbar ? 1 : 0);
   });
 
   it('lädt eine nicht betroffene Seite nicht neu', async () => {

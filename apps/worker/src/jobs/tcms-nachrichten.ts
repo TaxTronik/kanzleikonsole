@@ -1029,13 +1029,15 @@ async function planeAbgerufeneEin(
 
 /**
  * kk-tcms-s11: offene Zeilen ohne Abruf nachführen (Endstatus des Auftrags,
- * ausstehende Meldungen), älteste zuerst, höchstens ein Abruf-Limit je Lauf.
+ * ausstehende Meldungen), am längsten nicht geprüfte zuerst, höchstens ein
+ * Abruf-Limit je Lauf. Jede gelesene Zeile gilt als geprüft: Wartende und nicht
+ * meldbare Zeilen verdrängen die übrigen so nicht aus jedem Lauf.
  * `false`, wenn die Lease verloren ging.
  */
 async function fuehreOffeneNach(t: TenantLauf, gesehen: ReadonlySet<string>): Promise<boolean> {
   const { deps, tenantId, ergebnis } = t;
-  const offen = await deps.runAtomic(tenantId, (tx) =>
-    tx.tcmsNachrichtZustellung.findMany({
+  const offen = await deps.runAtomic(tenantId, async (tx) => {
+    const zeilen = await tx.tcmsNachrichtZustellung.findMany({
       where: {
         tenantId,
         gemeldetAm: null,
@@ -1043,10 +1045,15 @@ async function fuehreOffeneNach(t: TenantLauf, gesehen: ReadonlySet<string>): Pr
         id: { notIn: [...gesehen] },
       },
       select: { id: true, nachrichtId: true },
-      orderBy: [{ erstmalsAm: 'asc' }, { id: 'asc' }],
+      orderBy: [{ geprueftAm: 'asc' }, { id: 'asc' }],
       take: TCMS_ZUSTELL_LIMIT,
-    }),
-  );
+    });
+    await tx.tcmsNachrichtZustellung.updateMany({
+      where: { tenantId, id: { in: zeilen.map((z) => z.id) } },
+      data: { geprueftAm: t.jetzt() },
+    });
+    return zeilen;
+  });
   for (const z of offen) {
     if (!(await t.lauf.bestaetigen())) {
       deps.log.warn({ tenantId }, 'tcms-nachrichten: Lease verloren, Lauf beendet');
@@ -1099,7 +1106,13 @@ export async function stelleTenantZu(
     if (!abruf.weiter || !(await fuehreOffeneNach(t, abruf.gesehen))) return;
     ergebnis.bereinigt += await bereinige(deps, tenantId, jetzt());
   } finally {
-    await lauf.freigeben().catch(() => undefined);
+    // Scheitert die Freigabe, bleibt die Kanzlei bis zum Ablauf der Sperre ohne Zustellung.
+    await lauf.freigeben().catch((fehler: unknown) => {
+      deps.log.warn(
+        { tenantId, ...fehlerFelder(fehler) },
+        'tcms-nachrichten: Sperre nicht freigegeben, sie läuft von selbst ab',
+      );
+    });
     if (neueMails) deps.kickMail();
   }
 }

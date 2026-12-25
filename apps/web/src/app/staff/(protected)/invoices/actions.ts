@@ -31,6 +31,7 @@ import { announceIssuedInvoice, enqueueInvoiceMailsTx } from '@/server/invoicing
 import { discardNeverSentDraftArchiveTx } from '@/server/invoicing/draft-archive';
 import { lockInvoiceArchiveTx } from '@/server/invoicing/archive-lock';
 import { readModules, type InvoiceMode } from '@/server/settings/modules';
+import { domainLabel, INVOICE_STATUS_LABELS, statusChangeError } from '@/lib/domain-labels';
 import { berlinTodayUtcMidnight } from '@/lib/fmt';
 import { withTimeout, TimeoutError } from '@/lib/with-timeout';
 import { log } from '@/server/logger';
@@ -199,7 +200,7 @@ async function cancelOriginalAfterDeliveredStornoTx(
   if (original.status === 'CANCELLED') return;
   if (!isValidInvoiceTransition(original.status, 'CANCELLED')) {
     throw new ActionError(
-      `Originalrechnung kann aus Status ${original.status} nicht storniert werden.`,
+      `Originalrechnung kann aus dem Status „${domainLabel(INVOICE_STATUS_LABELS, original.status)}“ nicht storniert werden.`,
     );
   }
 
@@ -332,7 +333,7 @@ function markSentCasResult(result: NonSentInvoiceResult): ActionResult {
         error:
           result.status === 'CANCELLED'
             ? 'Versand abgebrochen: Die Rechnung wurde zwischenzeitlich storniert.'
-            : `Versand abgebrochen: Die Rechnung hat inzwischen den Status ${result.status}.`,
+            : `Versand abgebrochen: Die Rechnung hat inzwischen den Status „${domainLabel(INVOICE_STATUS_LABELS, result.status)}“.`,
       };
   }
 }
@@ -379,7 +380,10 @@ export async function markSentAction(
       });
       if (!current) return { ok: false, error: 'Rechnung nicht gefunden.' };
       if (!isValidInvoiceTransition(current.status, 'SENT')) {
-        return { ok: false, error: `Statuswechsel ${current.status} → SENT ist nicht zulässig.` };
+        return {
+          ok: false,
+          error: statusChangeError(INVOICE_STATUS_LABELS, current.status, 'SENT'),
+        };
       }
 
       let archive;
@@ -456,7 +460,7 @@ export async function markPaidAction(
       if (!current) throw new ActionError('Rechnung nicht gefunden.');
       await assertClientAccessTx(tx, session, current.clientId);
       if (!isValidInvoiceTransition(current.status, 'PAID')) {
-        throw new ActionError(`Statuswechsel ${current.status} → PAID ist nicht zulässig.`);
+        throw new ActionError(statusChangeError(INVOICE_STATUS_LABELS, current.status, 'PAID'));
       }
       const updated = await claimInvoicePayment(tx, tenantId, parsed.data.invoiceId);
       if (!updated) {
@@ -530,7 +534,9 @@ async function cancelInvoice(
         );
       }
       if (!isValidInvoiceTransition(current.status, 'CANCELLED')) {
-        throw new ActionError(`Statuswechsel ${current.status} → CANCELLED ist nicht zulässig.`);
+        throw new ActionError(
+          statusChangeError(INVOICE_STATUS_LABELS, current.status, 'CANCELLED'),
+        );
       }
 
       const wasDelivered = ['SENT', 'OVERDUE', 'PAID'].includes(current.status);

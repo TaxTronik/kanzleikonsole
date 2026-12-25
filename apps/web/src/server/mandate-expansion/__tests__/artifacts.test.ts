@@ -2,6 +2,7 @@
 // Fachkatalog: CLIENT-OFFBOARDING-001
 // Fachkatalog: DOC-UPLOAD-JOURNAL-001
 import { beforeEach, describe, it, expect, vi } from 'vitest';
+import PdfKit from 'pdfkit';
 import type { MandateArtifact } from '@prisma/client';
 import type { TxClient } from '@taxtronik/db';
 import type { StaffSession } from '@/server/auth/staff';
@@ -191,7 +192,18 @@ describe('CLIENT-OFFBOARDING-001 archived releases and protection boundaries', (
       id: b,
       tenantId: 'tenant',
       clientId: a,
-      sourceSnapshot: { clientName: 'Mandat', deadlines: [], notices: [] },
+      sourceSnapshot: {
+        clientName: 'Mandat',
+        deadlines: [
+          {
+            kind: 'USTA_MONATLICH',
+            period: '2026-08',
+            dueDate: '2026-09-10T00:00:00.000Z',
+            status: 'PLANNED',
+          },
+        ],
+        notices: [{ kind: 'EST', period: '2024', status: 'NEU', fristen: [] }],
+      },
       documents: [
         {
           ...base.documents[0]!,
@@ -224,9 +236,27 @@ describe('CLIENT-OFFBOARDING-001 archived releases and protection boundaries', (
         })),
       },
       mandateArtifactSource: { createMany: vi.fn() },
+      staffUser: { findMany: vi.fn().mockResolvedValue([{ id: a, fullName: 'Anna Muster' }]) },
     };
     await archiveOffboarding({ id: b, expectedHash: handoverPreparationHash(run) });
     expect(mocks.persist).toHaveBeenCalledTimes(2);
+    // Schlussprüfung 2026-12-22: Namen und Bezeichnungen stehen im gebundenen Stand.
+    const create = (mocks.tx['mandateArtifact'] as { create: ReturnType<typeof vi.fn> }).create;
+    for (const [{ data }] of create.mock.calls)
+      expect(data.manifest.snapshot).toMatchObject({
+        version: 3,
+        deadlines: [
+          {
+            kind: 'USTA_MONATLICH',
+            kindLabel: 'USt-Voranmeldung (monatlich)',
+            statusLabel: 'Geplant',
+          },
+        ],
+        notices: [{ kind: 'EST', kindLabel: 'Einkommensteuer', statusLabel: 'Neu', fristen: [] }],
+        documents: [
+          { approvedBy: a, approvedByName: 'Anna Muster', classificationLabel: 'GwG-Nachweis' },
+        ],
+      });
     for (const [options] of mocks.persist.mock.calls)
       expect(options).toEqual(
         expect.objectContaining({
@@ -251,6 +281,7 @@ describe('CLIENT-OFFBOARDING-001 archived releases and protection boundaries', (
       sourceHash: hash,
       classification: 'STAFF_PRIVATE',
       requiresPayrollAccess: false,
+      manifest: { version: 1 },
     };
     mocks.structure.mockResolvedValue({ id: b, contentHash: hash, revision: 1 });
     mocks.tx = {
@@ -263,5 +294,39 @@ describe('CLIENT-OFFBOARDING-001 archived releases and protection boundaries', (
         documentData: expect.objectContaining({ sharedWithClientAt: null }),
       }),
     );
+  });
+
+  it.each([
+    ['einer begonnenen Ablage', { version: 1 }, '#01 Anna Muster (PERSON)'],
+    ['einer neuen Ablage', null, '#01 Anna Muster (Person)'],
+  ])('druckt die Struktur %s in deren Fassung', async (_fall, manifest, erwartet) => {
+    const knoten = { key: 'n', kind: 'PERSON', label: 'Anna Muster', linkedClientId: null };
+    mocks.structure.mockResolvedValue({
+      id: b,
+      contentHash: hash,
+      revision: 1,
+      createdAt: at.toISOString(),
+      input: { nodes: [{ ...knoten, x: 1, y: 1 }], edges: [], note: '' },
+    });
+    const create = vi.fn(async ({ data }: { data: object }) => ({ ...data, id: a }));
+    mocks.tx = {
+      mandateArtifact: {
+        findFirst: vi
+          .fn()
+          .mockResolvedValue(
+            manifest && { id: a, status: 'PENDING', kind: 'STRUCTURE', sourceHash: hash, manifest },
+          ),
+        create,
+      },
+    };
+    await archiveStructure({ clientId: a, versionId: b });
+    expect(create).toHaveBeenCalledTimes(manifest ? 0 : 1);
+    const text = vi.spyOn(PdfKit.prototype, 'text');
+    try {
+      await mocks.persist.mock.lastCall![0].readBytes();
+      expect(text.mock.calls.map(([zeile]) => zeile)).toContain(erwartet);
+    } finally {
+      text.mockRestore();
+    }
   });
 });

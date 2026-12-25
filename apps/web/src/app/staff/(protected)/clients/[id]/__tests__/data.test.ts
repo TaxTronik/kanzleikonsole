@@ -222,6 +222,14 @@ function lastTransaction(): Promise<unknown> {
   return results.at(-1)!.value as Promise<unknown>;
 }
 
+const NO_UPCOMING = {
+  taxDeadlines: [],
+  moreTaxDeadlines: false,
+  upcomingAppointments: [],
+  moreAppointments: false,
+  pendingAppointmentRequests: [],
+};
+
 describe('Loader je Cockpit-Block', () => {
   it('lädt Anforderungen mit Cap und schmalem Select', async () => {
     h.tx.request.findMany.mockResolvedValue([{ id: 'r1' }]);
@@ -253,18 +261,15 @@ describe('Loader je Cockpit-Block', () => {
         { taxNotices: true, appointments: false },
         now,
       ),
-    ).resolves.toEqual({
-      taxDeadlines: [],
-      upcomingAppointments: [],
-      pendingAppointmentRequests: [],
-    });
+    ).resolves.toEqual(NO_UPCOMING);
     expect(h.tx.taxDeadline.findMany).toHaveBeenCalledWith({
       where: {
         clientId: 'client-1',
         status: { in: ['PLANNED', 'REMINDED', 'IN_PROGRESS', 'OVERDUE'] },
       },
       orderBy: { dueDate: 'asc' },
-      take: 12,
+      // Eine über der Anzeige: Sie sagt, ob es weitere gibt.
+      take: 13,
     });
     expect(h.tx.appointment.findMany).not.toHaveBeenCalled();
     expect(h.tx.appointmentRequest.findMany).not.toHaveBeenCalled();
@@ -279,27 +284,35 @@ describe('Loader je Cockpit-Block', () => {
     expect(h.tx.appointment.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { clientId: 'client-1', status: { not: 'CANCELLED' }, endsAt: { gte: now } },
-        take: 5,
+        take: 6,
       }),
     );
-    expect(h.tx.appointmentRequest.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { clientId: 'client-1', status: 'PENDING' }, take: 10 }),
-    );
+    const [requests] = h.tx.appointmentRequest.findMany.mock.calls[0]!;
+    expect(requests).toMatchObject({ where: { clientId: 'client-1', status: 'PENDING' } });
+    expect(requests).not.toHaveProperty('take');
   });
 
   // Fachkatalog: REMINDER-TICKET-001
-  it('zeigt nur nicht archivierte Wiedervorlagen, offene zuerst', async () => {
-    h.tx.clientReminder.findMany.mockResolvedValue([]);
+  it('zeigt nicht archivierte Wiedervorlagen: alle offenen, dann die zuletzt erledigten', async () => {
+    h.tx.clientReminder.findMany.mockResolvedValueOnce([{ id: 'offen' }]);
+    h.tx.clientReminder.findMany.mockResolvedValueOnce([{ id: 'erledigt' }]);
 
-    await loadRemindersBlockTx(h.tx as never, 'client-1');
+    await expect(loadRemindersBlockTx(h.tx as never, 'client-1')).resolves.toEqual([
+      { id: 'offen' },
+      { id: 'erledigt' },
+    ]);
 
-    expect(h.tx.clientReminder.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { clientId: 'client-1', archivedAt: null },
-        orderBy: [{ doneAt: { sort: 'desc', nulls: 'first' } }, { dueDate: 'asc' }],
-        take: 50,
-      }),
-    );
+    const [open, done] = h.tx.clientReminder.findMany.mock.calls.map(([query]) => query);
+    expect(open).toMatchObject({
+      where: { clientId: 'client-1', archivedAt: null, doneAt: null },
+      orderBy: { dueDate: 'asc' },
+    });
+    expect(open).not.toHaveProperty('take');
+    expect(done).toMatchObject({
+      where: { clientId: 'client-1', archivedAt: null, doneAt: { not: null } },
+      orderBy: [{ doneAt: 'desc' }, { dueDate: 'asc' }],
+      take: 50,
+    });
   });
 
   it('lädt Telefonnotizen mit ihren Wiedervorlagen', async () => {
@@ -307,17 +320,17 @@ describe('Loader je Cockpit-Block', () => {
 
     await loadPhoneNotesBlockTx(h.tx as never, 'client-1');
 
-    expect(h.tx.phoneNote.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { clientId: 'client-1' },
-        take: 20,
-        include: {
-          reminders: expect.objectContaining({
-            select: { id: true, subject: true, dueDate: true, doneAt: true },
-          }),
-        },
-      }),
-    );
+    const [open, done] = h.tx.phoneNote.findMany.mock.calls.map(([query]) => query);
+    expect(open).toMatchObject({ where: { clientId: 'client-1', doneAt: null } });
+    expect(open).not.toHaveProperty('take');
+    expect(done).toMatchObject({
+      where: { clientId: 'client-1', doneAt: { not: null } },
+      take: 20,
+    });
+    for (const query of [open, done])
+      expect(query.include.reminders).toMatchObject({
+        select: { id: true, subject: true, dueDate: true, doneAt: true },
+      });
   });
 
   it('hängt jeder Anlieferung den Zustellstatus ihrer Abhol-Mail an (F-08)', async () => {
@@ -356,8 +369,8 @@ describe('startClientCockpitBlocks', () => {
     const staff = [{ id: 'staff-1', fullName: 'Anna' }];
     h.tx.request.findMany.mockResolvedValue([{ id: 'r1' }]);
     h.tx.staffUser.findMany.mockResolvedValue(staff);
-    h.tx.clientReminder.findMany.mockResolvedValue([ticket]);
-    h.tx.phoneNote.findMany.mockResolvedValue([{ id: 'note-1', forwardToStaff: 'staff-1' }]);
+    h.tx.clientReminder.findMany.mockResolvedValueOnce([ticket]);
+    h.tx.phoneNote.findMany.mockResolvedValueOnce([{ id: 'note-1', forwardToStaff: 'staff-1' }]);
     h.tx.workflowInstance.findMany.mockResolvedValue([{ id: 'wf-1' }]);
     h.tx.pendingBinder.findMany.mockResolvedValue([{ id: 'binder-1' }]);
     h.tx.taxDeadline.findMany.mockResolvedValue([{ id: 'deadline-1' }]);
@@ -372,9 +385,8 @@ describe('startClientCockpitBlocks', () => {
 
     await expect(loads.requests).resolves.toEqual([{ id: 'r1' }]);
     await expect(loads.upcoming).resolves.toEqual({
+      ...NO_UPCOMING,
       taxDeadlines: [{ id: 'deadline-1' }],
-      upcomingAppointments: [],
-      pendingAppointmentRequests: [],
       staffList: staff,
     });
     await expect(loads.workflows).resolves.toEqual([{ id: 'wf-1' }]);
@@ -391,7 +403,10 @@ describe('startClientCockpitBlocks', () => {
     });
     await expect(loads.binders).resolves.toEqual([{ id: 'binder-1' }]);
     await expect(loads.handovers).resolves.toEqual([]);
-    for (const query of BLOCK_QUERIES) expect(query).toHaveBeenCalledTimes(1);
+    // Offene und erledigte Einträge sind je eine Abfrage.
+    const twice = [h.tx.clientReminder.findMany, h.tx.phoneNote.findMany];
+    for (const query of BLOCK_QUERIES)
+      expect(query).toHaveBeenCalledTimes(twice.includes(query) ? 2 : 1);
     expect(h.tx.document.findMany).not.toHaveBeenCalled();
     await expect(lastTransaction()).resolves.toBeUndefined();
   });
@@ -429,12 +444,7 @@ describe('startClientCockpitBlocks', () => {
       formerStaff: [],
       staffList: [],
     });
-    await expect(loads.upcoming).resolves.toEqual({
-      taxDeadlines: [],
-      upcomingAppointments: [],
-      pendingAppointmentRequests: [],
-      staffList: [],
-    });
+    await expect(loads.upcoming).resolves.toEqual({ ...NO_UPCOMING, staffList: [] });
     expect(h.tx.request.findMany).toHaveBeenCalledTimes(1);
     for (const query of BLOCK_QUERIES.filter((q) => q !== h.tx.request.findMany)) {
       expect(query).not.toHaveBeenCalled();
@@ -444,7 +454,7 @@ describe('startClientCockpitBlocks', () => {
   it('streamt einen Block, sobald SEINE Daten da sind, auch wenn andere noch laden', async () => {
     prepareBlockRows();
     const reminders = deferred<unknown[]>();
-    h.tx.clientReminder.findMany.mockReturnValue(reminders.promise);
+    h.tx.clientReminder.findMany.mockReturnValueOnce(reminders.promise);
     h.tx.request.findMany.mockResolvedValue([{ id: 'r1' }]);
 
     const loads = startClientCockpitBlocks(ctx, session, 'client-1', ALL_MODULES);

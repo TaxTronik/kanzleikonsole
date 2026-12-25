@@ -20,7 +20,7 @@ const h = vi.hoisted(() => ({
   createPoa: vi.fn(),
   tx: {
     client: { findFirst: vi.fn(), findMany: vi.fn() },
-    powerOfAttorney: { findMany: vi.fn() },
+    powerOfAttorney: { findMany: vi.fn(), count: vi.fn() },
   },
 }));
 
@@ -121,6 +121,7 @@ beforeEach(() => {
   h.hasPickerOption.mockResolvedValue(true);
   h.createPoa.mockResolvedValue({ ok: false, error: 'nicht im Test' });
   h.tx.client.findFirst.mockResolvedValue(requestedClient);
+  h.tx.powerOfAttorney.count.mockResolvedValue(0);
   h.tx.powerOfAttorney.findMany.mockResolvedValue([]);
 });
 
@@ -220,7 +221,7 @@ describe('Vollmachten im Mandantenkontext', () => {
     expect((screen.getByLabelText('Mandant') as HTMLInputElement).disabled).toBe(true);
   });
 
-  it('öffnet vom Mandanten aus eine vollständig gefilterte Vollmachtenliste', async () => {
+  it('öffnet vom Mandanten aus die nach dem Mandanten gefilterte Vollmachtenliste', async () => {
     expect(
       resolveClientNavigation({ ...DEFAULT_MODULES, poaMode: 'MARKDOWN_OTP' }, 'client-1').poa,
     ).toBe('/staff/poa?clientId=client-1');
@@ -247,14 +248,14 @@ describe('Vollmachten im Mandantenkontext', () => {
     await renderServer(PoaListPage({ searchParams: Promise.resolve({ clientId: CLIENT_ID }) }));
     const [listArgs] = h.tx.powerOfAttorney.findMany.mock.calls[0]!;
     expect(listArgs.where).toEqual({ clientId: CLIENT_ID });
-    expect(listArgs.take).toBeUndefined();
+    expect(h.tx.powerOfAttorney.count).toHaveBeenCalledWith({ where: { clientId: CLIENT_ID } });
     expect(screen.getByText('Alle Vollmachten für Muster GmbH')).toBeTruthy();
   });
 
-  it('begrenzt die ungefilterte Liste und filtert sie nach Mandantenzugriff', async () => {
+  it('filtert Liste und Gesamtzahl ohne Mandantenfilter nach Mandantenzugriff', async () => {
     await renderServer(PoaListPage({ searchParams: Promise.resolve({}) }));
     const [listArgs] = h.tx.powerOfAttorney.findMany.mock.calls[0]!;
-    expect(listArgs.take).toBe(200);
+    expect(h.tx.powerOfAttorney.count).toHaveBeenCalledWith({ where: listArgs.where });
     expect(listArgs.where).not.toHaveProperty('clientId', expect.any(String));
   });
 });

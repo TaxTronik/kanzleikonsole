@@ -620,7 +620,7 @@ function Hauptspalte({
   const mandant = encodeURIComponent(d.mandantId);
   return (
     <DurchfuehrungEditor
-      key={JSON.stringify([d.stand, l.bearbeitbar, d.inhalt])}
+      fassung={JSON.stringify([d.stand, l.bearbeitbar, d.inhalt])}
       formId={FORM_ID}
       bearbeitbar={l.bearbeitbar}
       sperrGrund={l.bearbeitbar ? null : d.rechte.bearbeiten.grund}

@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 // Formulare, die die Seite mit dem gespeicherten Stand neu aufbaut, zeigen ihre
 // Erfolgsmeldung weiter. Zusatz zur Vollprüfung 2026-12-21. Über die Seiten gegen
-// PostgreSQL prüfen es speichermeldung-db, mandatsorganisation-db und
-// stammdaten-db.test.tsx.
+// PostgreSQL prüfen es speichermeldung-db, mandatsorganisation-db, erfolgsmeldung-db
+// und stammdaten-db.test.tsx. Der Fokus geht auf die Meldung über, weil der
+// Absendeknopf mit dem alten Formular verschwindet.
 import type { ReactElement } from 'react';
 import { act, render, screen } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
@@ -19,29 +20,33 @@ vi.mock('@/app/staff/(protected)/clients/[id]/gwg/actions', () => ({
 
 import { GwgEditStateProvider } from '@/app/staff/(protected)/clients/[id]/gwg/edit-state-context';
 import { LegalEntityDetailsForm } from '@/app/staff/(protected)/clients/[id]/gwg/legal-entity-details-form';
+import { GwgShownClientKind } from '@/app/staff/(protected)/clients/[id]/gwg/shown-check';
+import { ActionForm } from '../action-form';
 import { ClientAssistanceForm } from '../client-assistance-form';
 import { SavedMessageScope } from '../saved-message';
 
 const rechtstraeger = (stand: number) => (
-  <GwgEditStateProvider initialStatus="DRAFT">
-    <SavedMessageScope key="check-1">
-      <LegalEntityDetailsForm
-        key={stand}
-        checkId="check-1"
-        clientId="client-1"
-        current={{
-          legalForm: 'GmbH',
-          registerNumber: 'HRB 1',
-          registerAuthority: 'Amtsgericht Beispiel',
-          noRegisterEntry: false,
-          representatives: [],
-          ownershipStructureNotes: 'Stand laut Register',
-        }}
-        currentRevision={String(stand)}
-        disabled={false}
-      />
-    </SavedMessageScope>
-  </GwgEditStateProvider>
+  <GwgShownClientKind kind="JURPERS">
+    <GwgEditStateProvider initialStatus="DRAFT">
+      <SavedMessageScope key="check-1">
+        <LegalEntityDetailsForm
+          key={stand}
+          checkId="check-1"
+          clientId="client-1"
+          current={{
+            legalForm: 'GmbH',
+            registerNumber: 'HRB 1',
+            registerAuthority: 'Amtsgericht Beispiel',
+            noRegisterEntry: false,
+            representatives: [],
+            ownershipStructureNotes: 'Stand laut Register',
+          }}
+          currentRevision={String(stand)}
+          disabled={false}
+        />
+      </SavedMessageScope>
+    </GwgEditStateProvider>
+  </GwgShownClientKind>
 );
 const mandantenhilfe = (stand: number, id = 'vorgang-1') => (
   <SavedMessageScope key={id}>
@@ -54,6 +59,11 @@ const mandantenhilfe = (stand: number, id = 'vorgang-1') => (
     />
   </SavedMessageScope>
 );
+const actionForm = (stand: number) => (
+  <SavedMessageScope key="vorgang-1">
+    <ActionForm key={stand} action={h.speichern} successMessage="Gespeichert." submitLabel="Ja" />
+  </SavedMessageScope>
+);
 
 const absenden = (container: HTMLElement) =>
   act(async () => container.querySelector('form')!.requestSubmit());
@@ -63,11 +73,12 @@ beforeEach(() => void h.speichern.mockReset().mockResolvedValue({ ok: true }));
 it.each<[string, (stand: number) => ReactElement, RegExp]>([
   ['Rechtsträger-Angaben', rechtstraeger, /^Rechtsträger-Angaben gespeichert/],
   ['Mandantenhilfe', mandantenhilfe, /^Gespeichert\. Die Übersicht/],
+  ['ActionForm', actionForm, /^Gespeichert\.$/],
 ])('%s: die Meldung übersteht den Neuaufbau und weicht einem Fehler', async (_n, form, text) => {
   const { container, rerender } = render(form(1));
   await absenden(container);
   rerender(form(2));
-  expect(screen.getByText(text)).toBeTruthy();
+  expect(document.activeElement).toBe(screen.getByText(text));
 
   h.speichern.mockResolvedValue({ ok: false, error: 'Bitte die Seite neu laden.' });
   await absenden(container);

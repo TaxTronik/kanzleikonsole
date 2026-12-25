@@ -437,6 +437,7 @@ const OTHER = new TextEncoder().encode('anderer Inhalt');
       await archive(tenant.id, rows.slice(2, 4));
       const run = await verifyWithStore();
       expect(run.section(tenant)).toContain('Archiv-Segmente: 2');
+      expect(run.section(tenant)).toMatch(/✓ Archiv .*, \d+,\d KB\)/);
       expect(run.section(tenant)).not.toContain('✗');
     }, 60_000);
 

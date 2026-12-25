@@ -25,6 +25,7 @@ import {
 } from './reverification';
 import { gwgRiskRevision } from './revisions';
 import { computeRiskScore } from './risk-score';
+import type { ShownClientKind } from './shown-client-kind';
 
 const TERMINAL_GWG_STATUSES = ['VERIFIED', 'REJECTED', 'EXPIRED'] as const;
 
@@ -35,23 +36,36 @@ export interface GwgCheckCycleInput {
   changeScope: 'ROUTINE' | 'BENEFICIAL_OWNERS' | 'REPRESENTATIVES' | 'BOTH';
 }
 
-/** Ein neuer Zyklus folgt nur auf die erwartete, abgeschlossene Prüfung (Doppelklickschutz). */
+/**
+ * Ein neuer Zyklus folgt nur auf die erwartete, abgeschlossene oder vernichtete Prüfung
+ * (Doppelklickschutz).
+ */
 function assertCycleStartable(
-  latest: { id: string; status: string } | null,
+  latest: { id: string; status: string; destroyedAt: Date | null } | null,
   expectedLatestCheckId: string,
 ): void {
   if (expectedLatestCheckId) {
     if (!latest || latest.id !== expectedLatestCheckId) {
       throw new ActionError(
         'Der Prüfstatus hat sich zwischenzeitlich geändert. Bitte Seite neu laden.',
+        'CONFLICT',
       );
     }
-    if (!(TERMINAL_GWG_STATUSES as readonly string[]).includes(latest.status)) {
-      throw new ActionError('Für diesen Mandanten läuft bereits eine bearbeitbare GwG-Prüfung.');
+    // GWG-RETENTION-DESTRUCTION-001: Ein vernichteter Entwurf behält seinen Status,
+    // ist aber nicht mehr bearbeitbar.
+    if (
+      !latest.destroyedAt &&
+      !(TERMINAL_GWG_STATUSES as readonly string[]).includes(latest.status)
+    ) {
+      throw new ActionError(
+        'Für diesen Mandanten läuft bereits eine bearbeitbare GwG-Prüfung.',
+        'CONFLICT',
+      );
     }
   } else if (latest) {
     throw new ActionError(
       'Für diesen Mandanten existiert bereits eine GwG-Prüfung. Bitte Seite neu laden.',
+      'CONFLICT',
     );
   }
 }
@@ -129,7 +143,7 @@ export async function startGwgCheckCycleTx(
   return { checkId };
 }
 
-export interface GwgRiskAnswersInput {
+export interface GwgRiskAnswersInput extends ShownClientKind {
   checkId: string;
   clientId: string;
   answers: Record<string, number>;
@@ -153,15 +167,27 @@ export async function saveRiskAnswersTx(
     {
       clientId,
       checkId,
+      shownClientKind: input.shownClientKind,
       // Schmaler Select: die Zeile trägt große JSON-Spalten (Snapshots,
       // Breakdown), gebraucht werden nur Status + Risikofelder für CAS/Evidence.
       select: { status: true, riskAnswers: true, riskScore: true, riskLevel: true },
     },
-    async (before) => {
+    async (before, mutation) => {
       if (gwgRiskRevision(before) !== input.expectedRevision) {
         throw new ActionError(
-          'Die Risikobewertung wurde zwischenzeitlich geändert. Bitte Seite neu laden; Ihre Eingabe wurde nicht überschrieben.',
+          'Die Risikobewertung wurde zwischenzeitlich geändert. Es wurde nichts gespeichert; der aktuelle Stand wird nachgeladen.',
+          'CONFLICT',
         );
+      }
+      const revision = gwgRiskRevision({
+        riskAnswers: answers,
+        riskScore: result.score,
+        riskLevel: result.level,
+      });
+      // GWG-RISK-REVIEW-001: Nur eine inhaltliche Änderung nimmt die Einreichung zurück.
+      if (revision === input.expectedRevision) {
+        await mutation.confirmUnchanged();
+        return { reviewReset: false, revision };
       }
       // Status-CAS und fachliches Update in einem Statement. Der alte Pfad
       // schrieb zuerst nur den Review-Reset und danach die Bewertung; auf der
@@ -182,6 +208,7 @@ export async function saveRiskAnswersTx(
       if (updated.count === 0) {
         throw new ActionError(
           'Der Prüfstatus wurde parallel geändert. Ihre Eingabe wurde nicht gespeichert; bitte Seite neu laden.',
+          'CONFLICT',
         );
       }
       await evidenceService.record(tx, {
@@ -196,11 +223,7 @@ export async function saveRiskAnswersTx(
       });
       return {
         reviewReset: before.status === 'IN_REVIEW',
-        revision: gwgRiskRevision({
-          riskAnswers: answers,
-          riskScore: result.score,
-          riskLevel: result.level,
-        }),
+        revision,
       };
     },
   );

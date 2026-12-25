@@ -20,6 +20,7 @@ const h = vi.hoisted(() => ({
   s3Send: vi.fn(),
   findFirst: vi.fn(),
   spawn: vi.fn(),
+  hold: vi.fn(),
   /** Ziel-DB: leer und ohne eigene Standardrechte, sofern ein Test nichts anderes setzt. */
   target: { hasUserObjects: false, present: false },
 }));
@@ -67,9 +68,15 @@ vi.mock('@/server/db/prisma-owner', () => ({
   prismaOwner: { backupRecord: { findFirst: h.findFirst } },
 }));
 
+vi.mock('../restore-outgoing', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../restore-outgoing')>()),
+  holdWaitingDispatches: h.hold,
+}));
+
 import {
   applyCanonicalRoleSettings,
   assertRestoreRolesPresent,
+  assertRestoreTargetSecurity,
 } from '@taxtronik/db/restore-security';
 import { decideRestoreIntegrity, main, parseRestoreArgs } from '../restore';
 
@@ -132,6 +139,7 @@ beforeEach(() => {
     output += String(chunk);
     return true;
   });
+  h.hold.mockResolvedValue({ mails: 2, autoRequests: 0, n8nDeliveries: 0, n8nEvents: 0 });
   // pg_restore endet erfolgreich, sobald die Listener hängen.
   h.spawn.mockImplementation(() => {
     const child = Object.assign(new EventEmitter(), {
@@ -192,6 +200,23 @@ describe('restore --key: ohne verifizierbaren Hash kein pg_restore', () => {
     expect(output).toContain('Hash gegen BackupRecord verifiziert');
   });
 
+  it('hält wartenden Versand nach Einspielung und Rechteprüfung an und meldet ihn', async () => {
+    stage(ONE, { [KEY]: DUMP_SHA });
+    await runRestore('--key', KEY);
+    expect(h.hold).toHaveBeenCalledOnce();
+    const [held] = h.hold.mock.invocationCallOrder;
+    expect(held).toBeGreaterThan(h.spawn.mock.invocationCallOrder[0]!);
+    expect(held).toBeGreaterThan(
+      vi.mocked(assertRestoreTargetSecurity).mock.invocationCallOrder[0]!,
+    );
+    expect(output).toContain('Wartender Versand angehalten (Mandanten-E-Mails: 2).');
+
+    h.hold.mockRejectedValue(new Error('connection lost'));
+    stage(ONE, { [KEY]: DUMP_SHA });
+    await expect(runRestore('--key', KEY)).rejects.toThrow('connection lost');
+    expect(output.match(/✓ Restore abgeschlossen/g)).toHaveLength(1);
+  });
+
   it('abweichender BackupRecord → Abbruch, auch mit --allow-unverified', async () => {
     stage(ONE, { [KEY]: OTHER_SHA });
     await expect(runRestore('--key', KEY)).rejects.toThrow(/Hash-Mismatch: erwartet/);
@@ -229,6 +254,7 @@ describe('restore --check-source: Quelle prüfen, bevor Dienste stoppen', () => 
     expect(h.spawn.mock.calls[0]?.[1]).toEqual(['--file=/dev/null', expect.any(String)]);
     expect(assertRestoreRolesPresent).not.toHaveBeenCalled();
     expect(applyCanonicalRoleSettings).not.toHaveBeenCalled();
+    expect(h.hold).not.toHaveBeenCalled();
     expect(output).toContain('nichts verändert');
   });
 
@@ -436,6 +462,30 @@ describe('parseRestoreArgs: Integritäts-Optionen', () => {
     [[...base, '--allow-unverifed'], 'Unbekannte Restore-Option'],
   ])('weist ungültige Kombination %# ab', (argv, message) => {
     expect(() => parseRestoreArgs(argv)).toThrow(message);
+  });
+});
+
+describe('restore --list', () => {
+  it('nennt jedes Backup mit Größe in deutscher Schreibweise, neueste zuerst', async () => {
+    const objects = Array.from({ length: 53 }, (_, i) => ({
+      key: `pgdump/${String(i).padStart(2, '0')}.dump`,
+      modified: new Date(Date.UTC(2026, 10, 1 + i, 3)).toISOString(),
+      bytes: Buffer.alloc(1_363_149),
+    }));
+    stage(objects);
+    vi.spyOn(process, 'argv', 'get').mockReturnValue(['node', 'restore.ts', '--list']);
+    // Die Liste beendet den Prozess selbst.
+    vi.spyOn(process, 'exit').mockImplementation((code) => {
+      throw new Error(`exit ${code}`);
+    });
+    await expect(main()).rejects.toThrow('exit 0');
+
+    const lines = output.trimEnd().split('\n');
+    expect(lines[0]).toBe('Verfügbare Backups (53, neueste zuerst):');
+    expect(lines.slice(1).map((line) => line.split('  ').at(-1))).toEqual(
+      objects.map((o) => o.key).reverse(),
+    );
+    expect(lines[1]).toBe('  2026-12-23T03:00:00.000Z  1,3 MB  pgdump/52.dump');
   });
 });
 

@@ -167,8 +167,8 @@ Ausgabe (gekürzt):
 
 ```
 Verfügbare Backups (12, neueste zuerst):
-  2026-05-11T03:00:00.000Z  142.36 MB  pgdump/2026/05/11/taxtronik-20260511-0300.sql.gz
-  2026-05-10T03:00:00.000Z  141.91 MB  pgdump/2026/05/10/taxtronik-20260510-0300.sql.gz
+  2026-05-11T03:00:00.000Z  142,4 MB  pgdump/2026/05/11/taxtronik-20260511-0300.sql.gz
+  2026-05-10T03:00:00.000Z  141,9 MB  pgdump/2026/05/10/taxtronik-20260510-0300.sql.gz
   …
 ```
 
@@ -198,7 +198,8 @@ wird dann [ersetzt](#gefüllte-zieldatenbank):
 ### Schritt 3.4 — Lokale Kopie statt S3
 
 Wenn der lokale Dump aus `backups/` bzw. `BACKUP_LOCAL_DIR` genutzt werden
-soll, läuft der Restore bewusst ohne S3-Preflight:
+soll, läuft der Restore bewusst ohne S3-Preflight. Startet der Object Store
+nicht, meldet der Wrapper das und startet nur die Datenbank:
 
 ```bash
 ./taxtronik restore \
@@ -287,6 +288,35 @@ Erwartete Ausgabe:
 
 Bei Bruch zeigt die CLI die genaue Audit-ID und den Grund.
 
+### Wartender Versand
+
+Eine Sicherung enthält Aufträge, die damals noch auf ihren Versand warteten.
+Meist gingen sie kurz danach hinaus. Der Restore gibt sie deshalb nicht wieder
+frei, sondern hält sie nach dem Einspielen an und meldet die Anzahl:
+
+| Auftrag                                                   | Stand nach dem Restore                                                     |
+| --------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Mandanten-E-Mail (wartend, Wiederholung geplant)          | „Versandstatus unklar“ mit Hinweis an die Kanzlei                          |
+| Mail zu einer automatischen Anforderung (Steuertermin)    | Versand unklar, mit Hinweis an die Kanzlei                                 |
+| n8n-Zustellung (wartend, in Arbeit)                       | fehlgeschlagen; wiederholen oder quittieren unter Einstellungen → n8n      |
+| n8n-Ereignis ohne Zustellung, auch aus Workflow-Schritten | nicht zugeordnet; neu zustellen oder abschließen unter Einstellungen → n8n |
+
+Nach dem Start von App und Worker klärt die Kanzlei jeden Fall: Kam die Mail beim
+Mandanten an, ist nichts zu tun. Sonst sendet **Erneut senden** sie nach einer
+Rückfrage. Nichts davon geht von selbst hinaus. Mitteilungen des Tax-CMS sind
+dort neu anzufordern. Ein begonnener Versandversuch bleibt unverändert; der
+Worker meldet ihn nach 30 Minuten als unklar.
+
+Der Schritt läuft bei jedem `./taxtronik restore`, auch für Dumps älterer
+Schemastände, und lässt sich gefahrlos wiederholen. Der Restore-Drill des Workers
+braucht ihn nicht: Er arbeitet nur in seiner Wegwerf-Datenbank. Nicht abgedeckt
+sind ein `pg_restore` von Hand und Vorgänge, die erst nach der Sicherung
+entstanden. Fällige automatische Anforderungen legt TaxTronik neu an und
+benachrichtigt dazu erneut, denn die früheren Links führen ins Leere. Das
+Tax-CMS übergibt Mitteilungen erneut, die in seiner Sicherung noch auf Abholung
+warteten. n8n setzt Ausführungen, die in seiner eigenen Datenbank warteten
+(Wait-Schritte), nach dem Einspielen des n8n-Dumps beim Start fort.
+
 ### Schritt 3.7 — Tax-CMS-Datenbank (verwaltet)
 
 Die TCMS-Datenbank ist eine eigene Datenbank mit eigenen Rollen; ihr Dump
@@ -368,7 +398,9 @@ Das Archiv enthält zusätzlich, soweit vorhanden:
   fibu-Geheimnissen (Datenbankpasswörter, Dienst-Tokens, Akteursschlüssel; sie
   stehen nicht in der `.env`);
 - den Sicherungsstempel `.taxtronik.fibu-backup-stamp`. Er belegt, dass es
-  fibu-Bücher gab: Mit ihm beginnt `deploy` auf einem neuen Host keine leeren;
+  fibu-Bücher gab: Mit ihm beginnt `deploy` auf einem neuen Host keine leeren. Lief
+  auf dem gesicherten Host nie eine fibu-Sicherung, entsteht er aus dem Dump im
+  Archiv;
 - den Release-Stand `.taxtronik.state` und bei laufender Token- oder
   Schlüsselrotation `.taxtronik.fibu-rotation`.
 
@@ -421,8 +453,8 @@ unverändert; die Meldung nennt den Befehl, der die Dienste mit ihr wieder start
 Gab es keinen gültigen Stand oder endet der Restore zwischen Umbenennen und
 letzter Prüfung, bleibt der Merker `.taxtronik/fibu-geheim/restore-offen` stehen.
 Solange er steht, verweigern `deploy`, `update`, `rollback`, jede fibu-Sicherung
-und `backup-full` vor dem ersten Schritt, und die fibu-Dienste erhalten keine
-Datenbankverbindung. Den Restore wiederholen, bei
+und `backup-full` vor dem ersten Schritt. Die fibu-Dienste erhalten keine
+Datenbankverbindung; läuft noch einer, stoppt ihn der Restore beim Abbruch. Den Restore wiederholen, bei
 einem beschädigten Dump mit einem anderen.
 
 **Vollständiges DR.** Alle Dumps vom **selben** Sicherungszeitpunkt: fibu
@@ -525,10 +557,9 @@ Vor dem ersten `./taxtronik`-Aufruf mit Wirkung die Dateien mit Punkt am Anfang
 in das Checkout zurücklegen (Dateien `0600`, Verzeichnisse `0700`). Mit einem
 TCMS-Dump enthält das Archiv immer auch `.taxtronik.tcms-backup-stamp`. Fehlt er
 in einem älteren Archiv, den Dump aus `database/` vor dem ersten `deploy` nach
-`backups/` legen (Schritt 3.7). `.taxtronik.fibu-backup-stamp` fehlt, wenn auf
-dem gesicherten Host außer Full-Backups nie eine fibu-Sicherung lief. Den
-fibu-Dump deshalb immer vor dem ersten `deploy` nach `backups/` legen
-(Schritt 3.8).
+`backups/` legen (Schritt 3.7). Ebenso gehört zu einem fibu-Dump immer
+`.taxtronik.fibu-backup-stamp`; fehlt er in einem älteren Archiv, gilt dasselbe für
+diesen Dump (Schritt 3.8).
 
 Die Named Volumes ausschließlich in einer **leeren isolierten Installation**
 rehydrieren, bevor SeaweedFS, Redis oder n8n dort zum ersten Mal starten;
@@ -796,9 +827,10 @@ Siegel gegen den Ring (Artefakt `testbericht-restore-fibu.log`).
 Der Test spielt über denselben Weg wie `./taxtronik restore` einen Dump eines
 älteren Migrationsstands auf das aktuelle Schema ein. Er prüft die verlangte
 Bestätigung, einen harten Abbruch mitten im Einspielen mit Wiederanlauf, Daten
-und App-Rechte, den erhaltenen bisherigen Stand, das erneute Ausführen der
-späteren Migrationen, einen beschädigten Dump und die Datenbank einer
-Erstinstallation (Artefakt `testbericht-restore-altstand.log`).
+und App-Rechte, den angehaltenen [wartenden Versand](#wartender-versand), den
+erhaltenen bisherigen Stand, das erneute Ausführen der späteren Migrationen,
+einen beschädigten Dump und die Datenbank einer Erstinstallation (Artefakt
+`testbericht-restore-altstand.log`).
 
 > Hinweis: `pg_restore --clean --if-exists` in eine frische DB erzeugt
 > harmlose Notices (`DROP … IF EXISTS` auf noch nicht existente Objekte). Das
@@ -874,6 +906,8 @@ pnpm --filter @taxtronik/web exec tsx src/server/backup/runner.ts \
 - [ ] SeaweedFS-Cold-Snapshot gestartet; Byte-Export nur als Notfallalternative
 - [ ] `pnpm verify:chain` läuft sauber durch
 - [ ] App + Worker starten: `./taxtronik deploy`
+- [ ] Angehaltenen Versand laut Ausgabe des Restores mit der Kanzlei geklärt
+      ([Wartender Versand](#wartender-versand))
 - [ ] Manueller Passwort/TOTP-Login und ggf. Hardware-only-Login mit passender
       RP-ID/Origin, wiederhergestellter AAGUID-Allowlist (App und Worker),
       erfolgreichem FIDO-MDS-/CA-CRL-Egress und erfolgreichem Lauf von
@@ -913,6 +947,8 @@ N−1-Code.
 2. `./taxtronik rollback <vorherige-version>` explizit ausführen; die CLI prüft Tag,
    Commit sowie Web- und Worker-Digest gemeinsam und startet keine Migration
 3. `pnpm verify:chain` — Audit-Kette muss intakt sein
+4. Angehaltenen Versand mit der Kanzlei klären
+   ([Wartender Versand](#wartender-versand))
 
 > **Achtung:** Alle Daten, die nach dem Backup entstanden sind, gehen
 > verloren. Vorher prüfen, ob ein Fix-Forward (Patch-Release) der bessere Weg

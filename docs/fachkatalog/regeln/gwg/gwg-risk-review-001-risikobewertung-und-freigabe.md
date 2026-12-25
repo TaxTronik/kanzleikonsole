@@ -52,6 +52,7 @@ code_refs:
   - apps/web/src/server/gwg/risk-score.ts
   - apps/web/src/server/gwg/pep-representatives.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/risk-assessment-form.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/conflict-notice.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/use-risk-answers.ts
   - apps/web/src/server/gwg/verification.ts
   - apps/web/src/server/gwg/professional-review.ts
@@ -60,6 +61,7 @@ code_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/actions.ts
   - apps/web/src/server/gwg/check-cycle.ts
   - apps/web/src/server/gwg/check-decisions.ts
+  - apps/web/src/server/gwg/shown-client-kind.ts
   - apps/web/src/server/gwg/editable-check.ts
   - packages/gwg/src/check-lifecycle.ts
 test_refs:
@@ -70,6 +72,8 @@ test_refs:
   - apps/web/src/server/screening/__tests__/gwg-gate.test.ts
   - apps/web/src/server/gwg/__tests__/risk-score.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/risk-assessment-form.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/mandantenart-db.test.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/decision-forms.test.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/form-parsing.test.ts
   - apps/web/src/server/gwg/__tests__/revisions.test.ts
@@ -207,13 +211,21 @@ Antworten und erwartete Revision des Risikoformulars gehören zusammen und gelte
 Prüfung. Erreicht ein fremder Stand die offene Seite, übernimmt das Formular ihn
 nur, wenn noch nichts Eigenes gewählt ist. Andernfalls bleibt die eigene Auswahl
 stehen, Speichern ist gesperrt, und „Gespeicherten Stand übernehmen“ löst den
-Konflikt. Setzt eine Änderung an Personen oder Rechtsträger die Bewertung zurück,
+Konflikt. Weist der Server das Speichern wegen eines fremden Stands ab, lädt die
+Seite diesen nach. Die Erfolgsmeldung steht nur, solange der angezeigte Stand der
+eigene gespeicherte ist. Nach dem Abschluss der Prüfung zeigt das Formular allein die
+gespeicherte Bewertung. Auch die erste Bewertung, Einreichung und Entscheidung gelten nur für die
+Mandantenart, mit der die Seite geladen ist. Setzt eine Änderung an Personen oder Rechtsträger die Bewertung zurück,
 bleiben die gewählten Antworten wie bisher zur erneuten Prüfung stehen.
 
 Ist eine Vertretung als PEP angegeben und der PEP-Faktor verneint, nennt schon das
-Risikoformular die Person, und vor der Entscheidung steht ein Hinweis. Score, Stufe
-und Freigabegate ändern sich dadurch nicht. Bei wirtschaftlich Berechtigten
-blockiert derselbe Widerspruch weiterhin.
+Risikoformular einer offenen Prüfung die Person, und vor der Entscheidung steht ein Hinweis. Score, Stufe
+und Freigabegate ändern sich dadurch nicht. Ist der Mandant inzwischen eine natürliche Person,
+nennt der Hinweis die Vertretungen des früheren Rechtsträgers nicht mehr; die Seite zeigt sie
+auch sonst nicht. Bei wirtschaftlich Berechtigten
+blockiert derselbe Widerspruch weiterhin, auch bei natürlichen Personen als Mandant. Trifft eine
+von dort übernommene PEP-Angabe nicht auf den Mandanten zu, entfernt die Kanzlei die Person aus
+der Prüfung (GWG-IDENTIFICATION-EVIDENCE-001).
 
 Das einheitliche Entscheidungsgate prüft Risiko und Identifikation sowohl bei
 der Einreichung als auch bei der finalen Entscheidung. Verifizieren darf nur
@@ -267,6 +279,8 @@ Grenzen:
   werden?
 - Wie werden Länder-, PEP- und sonstige Risikoinformationen aktuell gehalten?
 - Sollen Gewichte tatsächlich tenantbezogen konfigurierbar sein?
+- Darf das Speichern einer unveränderten Risikobewertung die laufende Einreichung
+  bestehen lassen?
 
 ## Technische Nachweise
 
@@ -282,6 +296,19 @@ PostgreSQL-Tests prüfen konkurrierenden Merkmalsentzug und Zuordnungs-/Rollenl�
 gegen die tatsächlich verwendeten Lesesperren, ohne fachliche Freigaben zu erzeugen.
 Kein Test belegt die fachliche Eignung der Risikomatrix oder die Erfüllung
 verstärkter Sorgfaltspflichten.
+
+### Ergänzung: Speichern ohne Änderung
+
+Personen-, Rollen- und Rechtsträger-Angaben nehmen Einreichung und Risikobewertung nur
+bei einer inhaltlichen Änderung zurück. Unterschiedliche Zeilenumbrüche älterer Texte
+und Leerraum in einem gespeicherten Vertreternamen gelten nicht als Änderung.
+`rollenbereich-db.test.tsx` belegt das gegen PostgreSQL. `mandantenart-db.test.tsx` weist
+Bewertung, Einreichung und Entscheidung von einer Seite mit der früheren Mandantenart ab.
+
+Dasselbe gilt für die Risikobewertung und die Ausweisangaben: Gleiche Antworten
+beziehungsweise gleiche Angaben lassen Einreichung und Prüfbestätigung bestehen und
+erzeugen keinen Protokolleintrag. `services-db.test.ts` belegt beides gegen PostgreSQL.
+Das ist eine Produktannahme; die fachliche Bestätigung steht aus.
 
 ### Ergänzung: neue Strukturübernahme verlangt erneute Einreichung
 

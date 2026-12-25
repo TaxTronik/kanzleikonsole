@@ -29,7 +29,7 @@ import {
   type DashboardGeometry,
 } from './dashboard-layout-adjustment';
 import { DashboardViewGrid } from './dashboard-view-grid';
-import { callAction } from '@/lib/call-action';
+import { ACTION_UNCONFIRMED, callAction } from '@/lib/call-action';
 
 // Bis der Editor-Chunk geladen ist, bleibt die Leseansicht stehen (statt eines
 // leeren Bereichs). next/dynamic rendert `loading` an derselben Stelle im Baum,
@@ -53,6 +53,11 @@ function preloadEditor() {
 // IDs für neu hinzugefügte Widgets. Wird nur in Click-Handlern aufgerufen
 // (kein Render-Pfad → keine Hydration-Differenz möglich). crypto.randomUUID
 // statt Math.random — sauber, kollisionsfrei, ohne Workaround.
+// Gespeichert wird immer das ganze Layout: Nach einem Verbindungsabbruch genügt es,
+// die Änderung zu wiederholen; vorher nachzusehen ist nicht nötig.
+const LAYOUT_NOT_SAVED =
+  'Layout konnte nicht gespeichert werden. Bitte die Änderung erneut übernehmen.';
+
 function uid(): string {
   return 'w-' + crypto.randomUUID();
 }
@@ -124,14 +129,18 @@ export function DashboardGrid({
         );
         if (revision !== saveRevision.current) return;
         if (!r.ok) {
-          setError(r.error ?? 'Fehler beim Speichern.');
+          setError(
+            r.error === ACTION_UNCONFIRMED
+              ? LAYOUT_NOT_SAVED
+              : (r.error ?? 'Fehler beim Speichern.'),
+          );
           setLayoutStatus('');
         } else {
           setLayoutStatus(`${layoutDescription.current} Layout gespeichert.`.trim());
         }
       }).catch(() => {
         if (revision !== saveRevision.current) return;
-        setError('Layout konnte nicht gespeichert werden. Bitte die Änderung erneut übernehmen.');
+        setError(LAYOUT_NOT_SAVED);
         setLayoutStatus('');
       });
     }, 600);

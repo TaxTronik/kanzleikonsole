@@ -6,7 +6,9 @@
 // Rückfrage aus Bereich D. Verhalten der Hülle siehe dort; hier nur die Zuordnung:
 //   - `zuruecksetzen` (Standard: ja) leert das Formular nach Erfolg. Formulare,
 //     die nach Erfolg schließen oder weiterleiten, schalten es ab; ihre
-//     gespeicherten Werte bleiben dann stehen;
+//     gespeicherten Werte bleiben dann stehen. Mit `warnung` ist ein Teil noch
+//     offen und dasselbe Formular wird erneut gesendet: Gewählte Dateien bleiben
+//     dann ebenfalls im Feld;
 //   - `bestaetigung` fragt vorher über den Gefahrendialog der kanzleikonsole
 //     nach, auch abhängig vom auslösenden Knopf;
 //   - `nachLesen(form)` läuft unmittelbar vor dem Senden (z. B. ein Codefeld
@@ -38,12 +40,17 @@ export interface TcmsFormularOptionen {
   nachLesen?: (form: HTMLFormElement) => void;
 }
 
+function mitWarnung(ergebnis: TcmsAktionsErgebnis): boolean {
+  return Boolean(ergebnis.warnung);
+}
+
 export function useTcmsFormular<E extends TcmsAktionsErgebnis = TcmsAktionsErgebnis>(
   aktion: TcmsFormAktion<E>,
   { zuruecksetzen = true, bestaetigung, nachLesen }: TcmsFormularOptionen = {},
 ) {
   const { state, pending, formProps } = useActionForm<E>(aktion, {
     afterSuccess: zuruecksetzen ? 'reset' : 'keep',
+    keepFiles: mitWarnung,
     onSend: nachLesen,
     beforeSubmit: (_form, submitter) => {
       const b = typeof bestaetigung === 'function' ? bestaetigung(submitter) : bestaetigung;

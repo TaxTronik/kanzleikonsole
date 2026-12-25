@@ -11,7 +11,9 @@ export function GwgAssessment({ model, canVerify }: { model: GwgPageModel; canVe
   if (!check || model.destroyed) return null;
   const professionalReviewSnapshotHash =
     check.status === 'IN_REVIEW' ? gwgProfessionalReviewSnapshotHash({ ...check, client }) : null;
-  const pepRepresentatives = pepRepresentativeNames(check.representatives);
+  // Vertretungen aus der Zeit als Rechtsträger gehören nicht zu einer natürlichen Person.
+  const pepRepresentatives =
+    client.kind === 'NATPERS' ? [] : pepRepresentativeNames(check.representatives);
   return (
     <>
       {' '}

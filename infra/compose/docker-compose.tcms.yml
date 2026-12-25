@@ -17,6 +17,7 @@
 # (scripts/tests/tcms-compose.test.mjs prueft beides).
 #
 # Reihenfolge: tcms-db gesund -> tcms-migrate erfolgreich beendet -> tcms-api.
+# Sie haelt die Operator-CLI ein (deploy, tcms setup, tcms restore), nicht Compose.
 # Schnittstelle zu den Images: docs/operations/tcms-betrieb.md.
 # Start: ./taxtronik deploy bzw. ./taxtronik tcms setup (Profil `tcms`).
 # =============================================================================
@@ -102,8 +103,11 @@ services:
 
   # Kurzlebiger Schritt: Rollen-Bootstrap (Superuser), Migrationen (tcms_owner),
   # Pruefung der Laufzeitrolle. Ohne Argumente, idempotent, Exit != 0 bei jedem
-  # Fehler. Die Operator-CLI startet ihn ausdruecklich und wertet den Exit-Code
-  # aus (scripts/ops/tcms.sh); depends_on unten deckt direkte Compose-Starts ab.
+  # Fehler. Nur die Operator-CLI startet ihn, nachdem sie eine leere Datenbank als
+  # ersten Start erkannt oder den Bestand gesichert hat, und wertet den Exit-Code
+  # aus (scripts/ops/tcms.sh). Eigenes Profil, und niemand haengt von ihm ab: `up`
+  # und `restart` von Hand legten sonst nach einem Datenverlust ein leeres Schema
+  # an, das wie ein gesundes Tax-CMS aussieht und die guten Dumps verdraengt.
   tcms-migrate:
     <<: [*hardening, *logging]
     image: ${TAXTRONIK_IMAGE_PREFIX:-taxtronik}/tcms-migrate:${TCMS_VERSION:?TCMS_VERSION fehlt - ./taxtronik tcms setup bzw. deploy}${TCMS_MIGRATE_DIGEST_SUFFIX:-}
@@ -113,7 +117,7 @@ services:
     pull_policy: never
     container_name: taxtronik-tcms-migrate
     restart: 'no'
-    profiles: ['tcms']
+    profiles: ['tcms-migrate']
     # Image laeuft als postgres (UID/GID 70), ohne Node und Prisma-CLI.
     user: '70:70'
     read_only: true
@@ -127,11 +131,6 @@ services:
     depends_on:
       tcms-db:
         condition: service_healthy
-        # `compose restart` beachtet die Reihenfolge nur mit `restart: true`
-        # (Compose ab 2.17). Ohne startete der Schritt zugleich mit tcms-db,
-        # fand sie noch nicht bereit und blieb mit Exit 2 stehen. Folge:
-        # `restart tcms-db` wiederholt ihn auch (idempotent).
-        restart: true
     environment:
       # Datenbank tcms; `./taxtronik tcms restore` nennt fuer seinen Lauf die
       # noch nicht eingesetzte neue Datenbank (nur ein Name, kein Geheimnis).
@@ -160,8 +159,6 @@ services:
     depends_on:
       tcms-db:
         condition: service_healthy
-      tcms-migrate:
-        condition: service_completed_successfully
     environment:
       NODE_ENV: production
       # Komma-Liste; waehrend einer Rotation stehen altes und neues Token darin.

@@ -754,7 +754,7 @@ function versionsSchritte(v: Version, name: (id: string | null) => string): Verl
   return e;
 }
 
-/** Review- und Freigabeschritte über alle Versionen (neueste zuerst, Auswahl der Antwort). */
+/** Review- und Freigabeschritte über alle Versionen, neueste zuerst. */
 export function verlauf(
   b: BeschreibungView,
   name: (id: string | null) => string,
@@ -779,11 +779,33 @@ export function verlauf(
     });
   }
   const zeit = (iso: string) => alsDatum(iso)?.getTime() ?? 0;
-  return e.sort((a, c) => zeit(c.at) - zeit(a.at)).slice(0, 8);
+  return e.sort((a, c) => zeit(c.at) - zeit(a.at));
+}
+
+/** Zahl der Schritte, die der Freigabeverlauf ohne Aufklappen zeigt. */
+const NEUESTE_SCHRITTE = 8;
+
+function VerlaufListe({ eintraege }: { eintraege: VerlaufEintrag[] }) {
+  return (
+    <ol>
+      {eintraege.map(({ icon: Icon, titel, unter }, i) => (
+        <li key={i} className="flex items-start gap-3 border-t border-default px-4 py-2">
+          <span className="kpi-chip chip-gray shrink-0" aria-hidden="true">
+            <Icon className="h-4 w-4" />
+          </span>
+          <span className="grow">
+            <span className="block text-sm font-medium">{titel}</span>
+            <span className="block text-xs text-muted mt-0.5">{unter}</span>
+          </span>
+        </li>
+      ))}
+    </ol>
+  );
 }
 
 export function VerlaufKarte({ m }: { m: BeschreibungModell }) {
   const eintraege = verlauf(m.b, m.name);
+  const aeltere = eintraege.slice(NEUESTE_SCHRITTE);
   return (
     <section className="card" aria-labelledby="beschreibung-verlauf">
       <div className="card-header">
@@ -794,20 +816,16 @@ export function VerlaufKarte({ m }: { m: BeschreibungModell }) {
       {eintraege.length === 0 ? (
         <p className="p-4 text-sm text-muted">Noch keine Review- oder Freigabeschritte.</p>
       ) : (
-        <ol>
-          {eintraege.map(({ icon: Icon, titel, unter }, i) => (
-            <li key={i} className="flex items-start gap-3 border-t border-default px-4 py-2">
-              <span className="kpi-chip chip-gray shrink-0" aria-hidden="true">
-                <Icon className="h-4 w-4" />
-              </span>
-              <span className="grow">
-                <span className="block text-sm font-medium">{titel}</span>
-                <span className="block text-xs text-muted mt-0.5">{unter}</span>
-              </span>
-            </li>
-          ))}
-        </ol>
+        <VerlaufListe eintraege={eintraege.slice(0, NEUESTE_SCHRITTE)} />
       )}
+      {aeltere.length > 0 ? (
+        <details className="border-t border-default">
+          <summary className="cursor-pointer px-4 py-2 text-xs text-muted">
+            Ältere Schritte ({aeltere.length})
+          </summary>
+          <VerlaufListe eintraege={aeltere} />
+        </details>
+      ) : null}
     </section>
   );
 }

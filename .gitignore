@@ -16,6 +16,10 @@ out/
 .env
 .env.local
 .env.*.local
+# Zwischendateien beim Schreiben; bleiben nur nach einem harten Abbruch liegen.
+.env.tmp.*
+.env.*.tmp
+/.taxtronik.*.tmp.*
 
 # Logs
 logs/
@@ -46,6 +50,10 @@ infra/compose/.volumes/
 
 # Atomarer Last-Good-Releasevertrag der lokalen Installation.
 /.taxtronik.state
+# Sperrdatei: deploy, update, rollback, Sicherungen und Restores laufen nie gleichzeitig.
+/.taxtronik.state.lock
+/.taxtronik.build.lock
+/.taxtronik.signal-build.lock
 # Atomarer Marker zwischen Migrationsstart und bestandenem Readiness-Gate.
 /.taxtronik.migration-pending
 # Einmalige Autorisierung nach explizitem Produktions-DB-Restore.

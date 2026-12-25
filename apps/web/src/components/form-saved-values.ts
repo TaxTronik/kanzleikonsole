@@ -10,6 +10,8 @@
 // <select> nie: Eine Auswahl, die einem neuen Serverwert folgen soll, braucht ihn
 // zusätzlich als `key`.
 
+import { normalizeNewlines } from '@/lib/newlines';
+
 type EditableField = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
 type FieldValues = { value: string; initial: string };
 /** Eingabe und Vorbelegung je Feld zu einem Zeitpunkt. */
@@ -41,7 +43,8 @@ function read(field: EditableField): FieldValues {
   }
   return isToggle(field)
     ? { value: String(field.checked), initial: String(field.defaultChecked) }
-    : { value: field.value, initial: field.defaultValue };
+    : // Ein Textfeld liefert `value` mit LF, `defaultValue` behält das CRLF älterer Texte.
+      { value: field.value, initial: normalizeNewlines(field.defaultValue) };
 }
 
 export function snapshotFields(form: HTMLFormElement): FieldSnapshot {
@@ -66,12 +69,15 @@ function showInitial(field: EditableField): void {
   }
 }
 
-/** Dateien und Kennwörter gelten für genau eine Übermittlung. */
-export function clearOneTimeInputs(form: HTMLFormElement): void {
+/**
+ * Dateien und Kennwörter gelten für genau eine Übermittlung. `keepFiles`: Sie wird
+ * mit denselben Dateien wiederholt, die Auswahl bleibt stehen.
+ */
+export function clearOneTimeInputs(form: HTMLFormElement, keepFiles = false): void {
   for (const element of form.elements) {
-    if (element instanceof HTMLInputElement && ONE_TIME_INPUTS.has(element.type)) {
-      element.value = element.defaultValue;
-    }
+    if (!(element instanceof HTMLInputElement) || !ONE_TIME_INPUTS.has(element.type)) continue;
+    if (keepFiles && element.type === 'file') continue;
+    element.value = element.defaultValue;
   }
 }
 

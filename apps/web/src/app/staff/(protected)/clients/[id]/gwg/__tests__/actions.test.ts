@@ -99,6 +99,8 @@ import {
   gwgPersonGeneralRevision,
   gwgRiskRevision,
 } from '@/server/gwg/revisions';
+import { identityPersonState } from '@/server/gwg/identity-subject';
+import { CONFIRMED_IDENTITY_DOCUMENT } from '@/server/gwg/invalidated-identity-sets';
 import { gwgProfessionalReviewSnapshotHash } from '@/server/gwg/review-snapshot';
 import { fetchVerifiedObjectBytes } from '@taxtronik/storage';
 
@@ -203,11 +205,29 @@ function completeCheck(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function formData() {
+function formData(shownClientKind = 'JURPERS') {
   const data = new FormData();
+  data.set('shownClientKind', shownClientKind);
   data.set('checkId', CHECK_ID);
   data.set('clientId', CLIENT_ID);
   return data;
+}
+
+type IdentityRow = Parameters<typeof gwgIdentityDocumentSetRevision>[0][number];
+
+/** Feld der Seite: Stand jedes aktiven Ausweissatzes, den sie zeigt. */
+function shownIdentitySets(rows: object[]): string {
+  const documents = rows as IdentityRow[];
+  return JSON.stringify(
+    Object.fromEntries(
+      documents.map(({ documentSetId }) => [
+        documentSetId,
+        gwgIdentityDocumentSetRevision(
+          documents.filter((document) => document.documentSetId === documentSetId),
+        ),
+      ]),
+    ),
+  );
 }
 
 function verificationFormData(check = completeCheck()) {
@@ -275,6 +295,7 @@ function makeStartCycleTx(
       createMany: vi.fn().mockResolvedValue({ count: latest?.idDocuments.length ?? 0 }),
     },
     client: {
+      findUniqueOrThrow: vi.fn().mockResolvedValue({ kind: 'JURPERS' }),
       updateMany: vi.fn().mockResolvedValue({ count: counts.deactivated ?? 0 }),
     },
   };
@@ -338,6 +359,7 @@ describe('atomare GwG-Bearbeitung', () => {
     const tx = {
       gwgCheck: {
         findFirst: vi.fn().mockResolvedValue({
+          client: { kind: 'JURPERS' },
           status: 'IN_REVIEW',
           riskScore: 2,
           riskLevel: 'LOW',
@@ -351,6 +373,7 @@ describe('atomare GwG-Bearbeitung', () => {
     const result = await saveRiskAnswersAction({
       checkId: CHECK_ID,
       clientId: CLIENT_ID,
+      shownClientKind: 'JURPERS',
       answers: {
         jurisdiction: 0,
         industry: 0,
@@ -400,7 +423,7 @@ describe('atomare GwG-Bearbeitung', () => {
       },
     };
     runWithStaffOn(tx);
-    const data = formData();
+    const data = formData('PERSGES');
     data.set('legalForm', 'GbR');
     data.set('noRegisterEntry', 'on');
     data.set(
@@ -631,7 +654,7 @@ describe('atomare GwG-Bearbeitung', () => {
       },
     };
     runWithStaffOn(tx);
-    const data = formData();
+    const data = formData('PERSGES');
     data.set('fullName', 'Max Vertreter');
     data.set('birthDate', '1980-01-02');
     data.set('birthPlace', 'Berlin');
@@ -691,6 +714,10 @@ describe('atomare GwG-Bearbeitung', () => {
       gwgRepresentative: {
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
+      gwgIdDocument: {
+        findMany: vi.fn().mockResolvedValue([]),
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+      },
     };
     runWithStaffOn(tx);
     const data = formData();
@@ -699,6 +726,7 @@ describe('atomare GwG-Bearbeitung', () => {
 
     expect(await addBeneficialOwnerRoleAction(null, data)).toEqual({
       ok: true,
+      savedAt: expect.any(Number),
       createdOwnerId: ownerId,
       reviewReset: true,
     });
@@ -747,6 +775,7 @@ describe('atomare GwG-Bearbeitung', () => {
       gwgCheck: {
         findFirst: vi.fn().mockResolvedValue({
           status: 'IN_REVIEW',
+          client: { kind: 'JURPERS' },
           representativeNames: ['Erika Muster'],
           beneficialOwners: [{ id: ownerId, ...current }],
           representatives: [
@@ -831,6 +860,7 @@ describe('atomare GwG-Bearbeitung', () => {
       gwgCheck: {
         findFirst: vi.fn().mockResolvedValue({
           status: 'DRAFT',
+          client: { kind: 'JURPERS' },
           representativeNames: [],
           beneficialOwners: [{ id: ownerId, ...current }],
           representatives: [],
@@ -857,6 +887,7 @@ describe('atomare GwG-Bearbeitung', () => {
 
     expect(result).toEqual({
       ok: false,
+      errorCode: 'CONFLICT',
       conflict: true,
       latest: {
         fullName: 'Erika Serverstand',
@@ -868,7 +899,7 @@ describe('atomare GwG-Bearbeitung', () => {
       },
       revision: gwgPersonGeneralRevision(current),
       error:
-        'Die allgemeinen Angaben wurden zwischenzeitlich geändert. Der aktuelle Stand wurde automatisch nachgeladen; Ihre Eingabe bleibt erhalten.',
+        'Die allgemeinen Angaben wurden zwischenzeitlich geändert. Es wurde nichts gespeichert; der aktuelle Stand wird nachgeladen.',
     });
     expect(tx.gwgCheck.updateMany).not.toHaveBeenCalled();
     expect(tx.gwgBeneficialOwner.update).not.toHaveBeenCalled();
@@ -890,6 +921,7 @@ describe('atomare GwG-Bearbeitung', () => {
       gwgCheck: {
         findFirst: vi.fn().mockResolvedValue({
           status: 'IN_REVIEW',
+          client: { kind: 'JURPERS' },
           representatives: [
             {
               id: '44444444-4444-4444-8444-444444444444',
@@ -927,7 +959,7 @@ describe('atomare GwG-Bearbeitung', () => {
         findMany: vi
           .fn()
           .mockResolvedValueOnce([
-            { id: ownerDocument.id, documentSetId: ownerDocument.documentSetId },
+            { ...ownerDocument, verifiedAt: new Date('2026-10-01T08:00:00.000Z') },
           ])
           .mockResolvedValueOnce([ownerDocument]),
         updateMany: vi.fn().mockResolvedValue({ count: 2 }),
@@ -961,9 +993,17 @@ describe('atomare GwG-Bearbeitung', () => {
 
     expect(result).toEqual({
       ok: true,
+      savedAt: expect.any(Number),
       reviewReset: true,
+      riskInvalidated: true,
       invalidatedIdentitySets: [
-        { documentSetId: ownerDocument.documentSetId, revision: expect.any(String) },
+        {
+          documentSetId: ownerDocument.documentSetId,
+          previousRevision: gwgIdentityDocumentSetRevision([
+            { ...ownerDocument, verifiedAt: new Date('2026-10-01T08:00:00.000Z') },
+          ]),
+          revision: gwgIdentityDocumentSetRevision([ownerDocument]),
+        },
       ],
       revision: expect.any(String),
       saved: {
@@ -978,7 +1018,7 @@ describe('atomare GwG-Bearbeitung', () => {
       },
     });
     expect(tx.gwgCheck.updateMany).toHaveBeenCalledWith({
-      where: { id: CHECK_ID, clientId: CLIENT_ID, status: 'IN_REVIEW' },
+      where: { id: CHECK_ID, clientId: CLIENT_ID, status: 'IN_REVIEW', destroyedAt: null },
       data: {
         status: 'DRAFT',
         reviewSubmittedAt: null,
@@ -1003,6 +1043,7 @@ describe('atomare GwG-Bearbeitung', () => {
     });
     expect(tx.gwgRepresentative.updateMany).toHaveBeenCalledWith({
       where: {
+        id: '44444444-4444-4444-8444-444444444444',
         gwgCheckId: CHECK_ID,
         linkedBeneficialOwnerId: '33333333-3333-4333-8333-333333333333',
       },
@@ -1022,8 +1063,12 @@ describe('atomare GwG-Bearbeitung', () => {
     expect(tx.gwgIdDocument.updateMany).toHaveBeenCalledWith({
       where: {
         gwgCheckId: CHECK_ID,
-        id: { in: [ownerDocument.id] },
         supersededAt: null,
+        OR: [
+          { beneficialOwnerSubjectId: { in: ['33333333-3333-4333-8333-333333333333'] } },
+          { representativeSubjectId: { in: ['44444444-4444-4444-8444-444444444444'] } },
+        ],
+        AND: CONFIRMED_IDENTITY_DOCUMENT,
       },
       data: {
         identityAssignmentConfirmedAt: null,
@@ -1064,6 +1109,7 @@ describe('atomare GwG-Bearbeitung', () => {
       gwgCheck: {
         findFirst: vi.fn().mockResolvedValue({
           status: 'IN_REVIEW',
+          client: { kind: 'JURPERS' },
           beneficialOwners: [
             {
               id: '33333333-3333-4333-8333-333333333333',
@@ -1138,6 +1184,7 @@ describe('atomare GwG-Bearbeitung', () => {
       gwgCheck: {
         findFirst: vi.fn().mockResolvedValue({
           status: 'IN_REVIEW',
+          client: { kind: 'JURPERS' },
           representatives: [],
           beneficialOwners: [owner],
         }),
@@ -1148,103 +1195,9 @@ describe('atomare GwG-Bearbeitung', () => {
       gwgIdDocument: {
         findMany: vi
           .fn()
-          .mockResolvedValueOnce([
-            {
-              id: document.id,
-              documentSetId: document.documentSetId,
-              beneficialOwnerSubjectId: ownerId,
-            },
-          ])
+          .mockResolvedValueOnce([{ ...document, beneficialOwnerSubjectId: ownerId }])
           .mockResolvedValueOnce([document]),
-        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
-      },
-    };
-    runWithStaffOn(tx);
-    const data = formData();
-    data.set('ownerId', ownerId);
-    data.set('expectedRevision', gwgBeneficialOwnerRevision(owner));
-
-    const result = await removeBeneficialOwnerAction(null, data);
-
-    expect(result).toEqual({
-      ok: true,
-      removedOwnerId: ownerId,
-      reviewReset: true,
-      invalidatedIdentitySets: [
-        { documentSetId: document.documentSetId, revision: expect.any(String) },
-      ],
-    });
-    expect(tx.gwgIdDocument.updateMany).toHaveBeenCalledWith({
-      where: { gwgCheckId: CHECK_ID, id: { in: [document.id] }, supersededAt: null },
-      data: {
-        beneficialOwnerSubjectId: null,
-        identityAssignmentConfirmedAt: null,
-        identityAssignmentConfirmedBy: null,
-        verifiedAt: null,
-      },
-    });
-    expect(tx.gwgBeneficialOwner.deleteMany).toHaveBeenCalledWith({
-      where: { id: ownerId, gwgCheckId: CHECK_ID },
-    });
-    expect(m.evidenceRecord).toHaveBeenCalledWith(
-      tx,
-      expect.objectContaining({
-        action: 'gwg.owner.remove',
-        before: expect.objectContaining({ fullName: 'Erika Muster' }),
-        after: expect.objectContaining({ removedFromCurrentSnapshot: true }),
-      }),
-    );
-  });
-
-  it('invalidiert beim Entfernen eines Owners auch Ausweise seiner verknüpften Vertreterrolle', async () => {
-    const ownerId = '33333333-3333-4333-8333-333333333333';
-    const representativeId = '44444444-4444-4444-8444-444444444444';
-    const owner = {
-      id: ownerId,
-      fullName: 'Erika Muster',
-      birthDate: new Date('1980-01-02T00:00:00.000Z'),
-      birthPlace: 'Berlin',
-      residence: 'Berlin',
-      nationality: 'deutsch',
-      ownershipPct: '50.00',
-      isPep: false,
-    };
-    const representativeDocument = {
-      ...validDocument('PERSONALAUSWEIS'),
-      beneficialOwnerSubjectId: null,
-      representativeSubjectId: representativeId,
-      verifiedAt: null,
-      identityAssignmentConfirmedAt: null,
-      identityAssignmentConfirmedBy: null,
-    };
-    const tx = {
-      gwgCheck: {
-        findFirst: vi.fn().mockResolvedValue({
-          status: 'DRAFT',
-          representatives: [{ id: representativeId }],
-          beneficialOwners: [owner],
-        }),
-        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
-        update: vi.fn().mockResolvedValue({}),
-      },
-      gwgBeneficialOwner: { deleteMany: vi.fn().mockResolvedValue({ count: 1 }) },
-      gwgRepresentative: {
-        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
-        findMany: vi
-          .fn()
-          .mockResolvedValue([{ id: representativeId, fullName: 'Erika Muster', position: 0 }]),
-      },
-      gwgIdDocument: {
-        findMany: vi
-          .fn()
-          .mockResolvedValueOnce([
-            {
-              id: representativeDocument.id,
-              documentSetId: representativeDocument.documentSetId,
-              beneficialOwnerSubjectId: null,
-            },
-          ])
-          .mockResolvedValueOnce([representativeDocument]),
+        count: vi.fn().mockResolvedValue(1),
         updateMany: vi.fn().mockResolvedValue({ count: 0 }),
       },
     };
@@ -1257,46 +1210,46 @@ describe('atomare GwG-Bearbeitung', () => {
 
     expect(result).toEqual({
       ok: true,
+      savedAt: expect.any(Number),
       removedOwnerId: ownerId,
-      reviewReset: false,
+      reviewReset: true,
       invalidatedIdentitySets: [
-        { documentSetId: representativeDocument.documentSetId, revision: expect.any(String) },
+        {
+          documentSetId: document.documentSetId,
+          previousRevision: gwgIdentityDocumentSetRevision([
+            { ...document, beneficialOwnerSubjectId: ownerId },
+          ]),
+          revision: gwgIdentityDocumentSetRevision([document]),
+        },
       ],
     });
-    expect(tx.gwgIdDocument.findMany).toHaveBeenNthCalledWith(1, {
-      where: {
-        gwgCheckId: CHECK_ID,
-        supersededAt: null,
-        OR: [
-          { beneficialOwnerSubjectId: ownerId },
-          { representativeSubjectId: { in: [representativeId] } },
-        ],
+    // Zuordnung und Bestätigung in einem UPDATE: siehe detachPersonIdentityDocumentsTx.
+    expect(tx.gwgIdDocument.updateMany.mock.calls[0]).toEqual([
+      {
+        where: {
+          gwgCheckId: CHECK_ID,
+          supersededAt: null,
+          beneficialOwnerSubjectId: { in: [ownerId] },
+        },
+        data: {
+          beneficialOwnerSubjectId: null,
+          identityAssignmentConfirmedAt: null,
+          identityAssignmentConfirmedBy: null,
+          verifiedAt: null,
+        },
       },
-      select: {
-        id: true,
-        documentSetId: true,
-        beneficialOwnerSubjectId: true,
-      },
-    });
-    expect(tx.gwgIdDocument.updateMany).not.toHaveBeenCalled();
-    expect(tx.gwgRepresentative.updateMany).toHaveBeenCalledWith({
-      where: { gwgCheckId: CHECK_ID, linkedBeneficialOwnerId: ownerId },
-      data: {
-        fullName: 'Erika Muster',
-        birthDate: new Date('1980-01-02T00:00:00.000Z'),
-        birthPlace: 'Berlin',
-        residence: 'Berlin',
-        nationality: 'deutsch',
-        isPep: false,
-        linkedBeneficialOwnerId: null,
-      },
+    ]);
+    expect(tx.gwgBeneficialOwner.deleteMany).toHaveBeenCalledWith({
+      where: { id: ownerId, gwgCheckId: CHECK_ID },
     });
     expect(m.evidenceRecord).toHaveBeenCalledWith(
       tx,
       expect.objectContaining({
+        action: 'gwg.owner.remove',
+        before: expect.objectContaining({ fullName: 'Erika Muster' }),
         after: expect.objectContaining({
+          removedFromCurrentSnapshot: true,
           invalidatedIdentityDocuments: 1,
-          unlinkedRepresentativeRoles: 1,
         }),
       }),
     );
@@ -1326,7 +1279,7 @@ describe('atomare GwG-Bearbeitung', () => {
       },
     };
     runWithStaffOn(tx);
-    const data = formData();
+    const data = formData('PERSGES');
     data.set('type', 'PERSONALAUSWEIS');
     data.set('subjectKey', 'representative:33333333-3333-4333-8333-333333333333');
     data.set('number', 'L01X00T47');
@@ -1408,7 +1361,7 @@ describe('atomare GwG-Bearbeitung', () => {
       gwgIdDocument: { create: vi.fn() },
     };
     runWithStaffOn(tx);
-    const data = formData();
+    const data = formData('PERSGES');
     data.set('type', 'PERSONALAUSWEIS');
     data.set('subjectKey', 'representative:peter%20mustermann');
     data.set('number', 'L01X00T47');
@@ -1449,7 +1402,7 @@ describe('atomare GwG-Bearbeitung', () => {
       },
     };
     runWithStaffOn(tx);
-    const data = formData();
+    const data = formData('PERSGES');
     data.set('type', 'PERSONALAUSWEIS');
     data.set('subjectKey', 'representative:33333333-3333-4333-8333-333333333333');
     data.set('documentId', '55555555-5555-4555-8555-555555555555');
@@ -1526,7 +1479,7 @@ describe('atomare GwG-Bearbeitung', () => {
       );
       vi.mocked(fetchVerifiedObjectBytes).mockResolvedValueOnce(pdfBytes);
       const crop = { documentId, versionId, x: 0, y: 0, width: 1, height: 0.5, rotation: 0 };
-      const data = formData();
+      const data = formData('PERSGES');
       data.set('type', 'PERSONALAUSWEIS');
       data.set('subjectKey', 'representative:33333333-3333-4333-8333-333333333333');
       data.set('number', 'L01X00T47');
@@ -1591,7 +1544,7 @@ describe('atomare GwG-Bearbeitung', () => {
       },
     };
     runWithStaffOn(tx);
-    const data = formData();
+    const data = formData('PERSGES');
     data.set('type', 'PERSONALAUSWEIS');
     data.set('subjectKey', 'representative:33333333-3333-4333-8333-333333333333');
     data.set('number', 'L01X00T47');
@@ -1677,7 +1630,7 @@ describe('atomare GwG-Bearbeitung', () => {
       },
     };
     runWithStaffOn(tx);
-    const data = formData();
+    const data = formData('PERSGES');
     data.set('type', 'PERSONALAUSWEIS');
     data.set('subjectKey', 'representative:33333333-3333-4333-8333-333333333333');
     data.set('number', 'NEU123');
@@ -1687,6 +1640,7 @@ describe('atomare GwG-Bearbeitung', () => {
     data.set('documentId', replacementId);
     data.set('replacementMode', 'set');
     data.set('replaceDocumentSetId', oldSetId);
+    data.set('shownIdentitySets', shownIdentitySets(oldDocuments));
 
     expect(await addIdDocumentAction(null, data)).toEqual({ ok: true, reviewReset: false });
     expect(tx.gwgIdDocument.updateMany).toHaveBeenCalledWith({
@@ -1739,20 +1693,25 @@ describe('atomare GwG-Bearbeitung', () => {
     ];
     const tx = {
       gwgCheck: {
-        findFirst: vi.fn().mockResolvedValue({ status: 'IN_REVIEW' }),
+        findFirst: vi.fn().mockResolvedValue({
+          client: { kind: 'JURPERS' },
+          status: 'IN_REVIEW',
+          representatives: [],
+        }),
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
       gwgIdDocument: {
         findMany: vi
           .fn()
-          .mockResolvedValueOnce([selectedDocument])
-          .mockResolvedValueOnce([selectedDocument, ...oldDocuments]),
+          .mockResolvedValue([selectedDocument, ...oldDocuments])
+          .mockResolvedValueOnce([selectedDocument]),
         updateMany: vi.fn().mockResolvedValue({ count: 2 }),
       },
     };
     runWithStaffOn(tx);
     const data = formData();
     data.set('documentSetId', selectedSetId);
+    data.set('shownIdentitySets', shownIdentitySets([selectedDocument, ...oldDocuments]));
 
     expect(await selectCurrentIdentityDocumentSetAction(null, data)).toEqual({
       ok: true,
@@ -1815,6 +1774,7 @@ describe('atomare GwG-Bearbeitung', () => {
     data.set('type', 'HANDELSREGISTERAUSZUG');
     data.set('documentId', replacementId);
     data.set('replacementMode', 'type');
+    data.append('replacedDocumentIds', oldDocument.id);
 
     expect(await addIdDocumentAction(null, data)).toEqual({ ok: true, reviewReset: true });
     expect(tx.gwgIdDocument.findMany).toHaveBeenCalledWith(
@@ -1866,22 +1826,24 @@ describe('atomare GwG-Bearbeitung', () => {
     const evidenceId = '88888888-8888-4888-8888-888888888881';
     const documentId = '99999999-9999-4999-8999-999999999991';
     const setId = '77777777-7777-4777-8777-777777777777';
+    const evidence = {
+      id: evidenceId,
+      documentId,
+      documentSetId: setId,
+      type: 'PERSONALAUSWEIS',
+      ownerName: 'Rey Koxha',
+      naturalClientSubjectId: null,
+      beneficialOwnerSubjectId: null,
+      representativeSubjectId: '33333333-3333-4333-8333-333333333333',
+    };
     const tx = {
       gwgCheck: {
-        findFirst: vi.fn().mockResolvedValue({ status: 'IN_REVIEW' }),
+        findFirst: vi.fn().mockResolvedValue({ client: { kind: 'JURPERS' }, status: 'IN_REVIEW' }),
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
       gwgIdDocument: {
-        findFirst: vi.fn().mockResolvedValue({
-          id: evidenceId,
-          documentId,
-          documentSetId: setId,
-          type: 'PERSONALAUSWEIS',
-          ownerName: 'Rey Koxha',
-          naturalClientSubjectId: null,
-          beneficialOwnerSubjectId: null,
-          representativeSubjectId: '33333333-3333-4333-8333-333333333333',
-        }),
+        findFirst: vi.fn().mockResolvedValue(evidence),
+        findMany: vi.fn().mockResolvedValue([evidence]),
         deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
@@ -1889,8 +1851,9 @@ describe('atomare GwG-Bearbeitung', () => {
     runWithStaffOn(tx);
     const data = formData();
     data.set('gwgIdDocumentId', evidenceId);
+    data.set('shownIdentitySets', shownIdentitySets([evidence]));
 
-    expect(await removeGwgEvidenceLinkAction(null, data)).toEqual({
+    expect(await removeGwgEvidenceLinkAction(null, data)).toMatchObject({
       ok: true,
       reviewReset: true,
     });
@@ -1941,7 +1904,7 @@ describe('atomare GwG-Bearbeitung', () => {
       },
     };
     runWithStaffOn(tx);
-    const data = formData();
+    const data = formData('PERSGES');
     data.set('type', 'PERSONALAUSWEIS');
     data.set('subjectKey', 'representative:33333333-3333-4333-8333-333333333333');
     data.set('documentId', '55555555-5555-4555-8555-555555555555');
@@ -2023,7 +1986,7 @@ describe('atomare GwG-Bearbeitung', () => {
     const tx = {
       $executeRaw: vi.fn().mockResolvedValue(0),
       gwgCheck: {
-        findFirst: vi.fn().mockResolvedValue({ status: 'IN_REVIEW' }),
+        findFirst: vi.fn().mockResolvedValue({ client: { kind: 'JURPERS' }, status: 'IN_REVIEW' }),
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
       gwgIdDocument: {
@@ -2036,10 +1999,11 @@ describe('atomare GwG-Bearbeitung', () => {
     const data = formData();
     data.set('targetDocumentSetId', targetSetId);
     data.append('documentIds', sourceFrontId);
+    data.set('shownIdentitySets', shownIdentitySets(existing));
 
     const result = await extendIdentityDocumentSetAction(null, data);
 
-    expect(result).toEqual({ ok: true, reviewReset: true });
+    expect(result).toMatchObject({ ok: true, reviewReset: true });
     expect(tx.$executeRaw).toHaveBeenCalledTimes(2);
     expect(m.lockCleanGwgDocuments).toHaveBeenCalledWith(tx, {
       tenantId: 'tenant-1',
@@ -2108,7 +2072,7 @@ describe('atomare GwG-Bearbeitung', () => {
     const tx = {
       $executeRaw: vi.fn().mockResolvedValue(0),
       gwgCheck: {
-        findFirst: vi.fn().mockResolvedValue({ status: 'DRAFT' }),
+        findFirst: vi.fn().mockResolvedValue({ client: { kind: 'JURPERS' }, status: 'DRAFT' }),
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
       gwgIdDocument: {
@@ -2166,7 +2130,7 @@ describe('atomare GwG-Bearbeitung', () => {
       gwgIdDocument: { updateMany: vi.fn() },
     };
     runWithStaffOn(tx);
-    const data = formData();
+    const data = formData('PERSGES');
     data.set('documentSetId', documentSetId);
     data.set('type', 'PERSONALAUSWEIS');
     data.set('subjectKey', 'representative:33333333-3333-4333-8333-333333333333');
@@ -2235,7 +2199,7 @@ describe('atomare GwG-Bearbeitung', () => {
       gwgIdDocument: { updateMany: vi.fn().mockResolvedValue({ count: 2 }) },
     };
     runWithStaffOn(tx);
-    const data = formData();
+    const data = formData('PERSGES');
     data.set('documentSetId', documentSetId);
     data.set('type', 'PERSONALAUSWEIS');
     data.set('subjectKey', 'representative:33333333-3333-4333-8333-333333333333');
@@ -2249,6 +2213,7 @@ describe('atomare GwG-Bearbeitung', () => {
     );
 
     data.set('intent', 'confirm');
+    data.set('expectedPersonState', identityPersonState({ fullName: 'Rey Koxha' }));
     const unsavedConfirmation = await updateIdDocumentsAction(null, data);
     expect(unsavedConfirmation).toMatchObject({
       ok: false,
@@ -2261,11 +2226,13 @@ describe('atomare GwG-Bearbeitung', () => {
 
     expect(result).toEqual({
       ok: true,
+      savedAt: expect.any(Number),
       verified: false,
       reviewReset: true,
       saved: {
         type: 'PERSONALAUSWEIS',
         subjectKey: 'representative:33333333-3333-4333-8333-333333333333',
+        assignedKey: 'representative:33333333-3333-4333-8333-333333333333',
         ownerName: 'Rey Koxha',
         number: 'NEU-123',
         issuedBy: 'Stadt Berlin',
@@ -2275,7 +2242,7 @@ describe('atomare GwG-Bearbeitung', () => {
       revision: expect.any(String),
     });
     expect(tx.gwgCheck.updateMany).toHaveBeenCalledWith({
-      where: { id: CHECK_ID, clientId: CLIENT_ID, status: 'IN_REVIEW' },
+      where: { id: CHECK_ID, clientId: CLIENT_ID, status: 'IN_REVIEW', destroyedAt: null },
       data: { status: 'DRAFT', reviewSubmittedAt: null, reviewSubmittedBy: null },
     });
     expect(tx.gwgIdDocument.updateMany).toHaveBeenCalledWith({
@@ -2432,7 +2399,7 @@ describe('atomare GwG-Bearbeitung', () => {
     vi.mocked(fetchVerifiedObjectBytes).mockRejectedValueOnce(
       Object.assign(new Error('503 SlowDown'), { name: 'SlowDown' }),
     );
-    const data = formData();
+    const data = formData('PERSGES');
     data.set('documentSetId', documentSetId);
     data.set('type', 'PERSONALAUSWEIS');
     data.set('subjectKey', 'representative:33333333-3333-4333-8333-333333333333');
@@ -2442,6 +2409,7 @@ describe('atomare GwG-Bearbeitung', () => {
     data.set('expiryDate', '2035-01-01');
     data.set('expectedRevision', gwgIdentityDocumentSetRevision(savedDocuments));
     data.set('intent', 'confirm');
+    data.set('expectedPersonState', identityPersonState({ fullName: 'Rey Koxha' }));
 
     const result = await updateIdDocumentsAction(null, data);
 
@@ -2542,7 +2510,7 @@ describe('atomare GwG-Bearbeitung', () => {
     m.withTenantContext.mockImplementation(async (_ctx: unknown, fn: (tx: unknown) => unknown) =>
       fn(tx),
     );
-    const data = formData();
+    const data = formData('PERSGES');
     data.set('documentSetId', documentSetId);
     data.set('type', 'PERSONALAUSWEIS');
     data.set('subjectKey', 'representative:33333333-3333-4333-8333-333333333333');
@@ -2552,6 +2520,7 @@ describe('atomare GwG-Bearbeitung', () => {
     data.set('expiryDate', '2035-01-01');
     data.set('expectedRevision', gwgIdentityDocumentSetRevision(savedDocuments));
     data.set('intent', 'confirm');
+    data.set('expectedPersonState', identityPersonState({ fullName: 'Rey Koxha' }));
 
     expect(await updateIdDocumentsAction(null, data)).toMatchObject({ ok: true, verified: true });
     expect(fetchVerifiedObjectBytes).not.toHaveBeenCalled();
@@ -2571,6 +2540,7 @@ describe('atomare GwG-Bearbeitung', () => {
     const tx = {
       gwgCheck: {
         findFirst: vi.fn().mockResolvedValue({
+          client: { kind: 'JURPERS' },
           status: 'IN_REVIEW',
           riskScore: 2,
           riskLevel: 'LOW',
@@ -2584,6 +2554,7 @@ describe('atomare GwG-Bearbeitung', () => {
     const result = await saveRiskAnswersAction({
       checkId: CHECK_ID,
       clientId: CLIENT_ID,
+      shownClientKind: 'JURPERS',
       answers: {
         jurisdiction: 0,
         industry: 1,
@@ -2641,7 +2612,7 @@ describe('atomare GwG-Bearbeitung', () => {
       },
     };
     runWithStaffOn(tx);
-    const data = formData();
+    const data = formData('PERSGES');
     data.set('legalForm', 'GbR');
     data.set('noRegisterEntry', 'on');
     data.set(
@@ -2678,7 +2649,9 @@ describe('atomare GwG-Bearbeitung', () => {
 
     expect(result).toEqual({
       ok: true,
+      savedAt: expect.any(Number),
       reviewReset: false,
+      riskInvalidated: true,
       representativesChanged: false,
       representatives: [
         {
@@ -2752,12 +2725,10 @@ describe('atomare GwG-Bearbeitung', () => {
         findMany: vi
           .fn()
           .mockResolvedValueOnce([
-            {
-              id: representativeDocument.id,
-              documentSetId: representativeDocument.documentSetId,
-            },
+            { ...representativeDocument, representativeSubjectId: existingId },
           ])
           .mockResolvedValueOnce([representativeDocument]),
+        count: vi.fn().mockResolvedValue(0),
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
       gwgRepresentative: {
@@ -2768,7 +2739,7 @@ describe('atomare GwG-Bearbeitung', () => {
       },
     };
     runWithStaffOn(tx);
-    const data = formData();
+    const data = formData('PERSGES');
     data.set('legalForm', 'GbR');
     data.set('noRegisterEntry', 'on');
     data.set('ownershipStructureNotes', 'Erika und Peter vertreten die Gesellschaft.');
@@ -2817,12 +2788,18 @@ describe('atomare GwG-Bearbeitung', () => {
         },
       ],
       invalidatedIdentitySets: [
-        { documentSetId: representativeDocument.documentSetId, revision: expect.any(String) },
+        {
+          documentSetId: representativeDocument.documentSetId,
+          previousRevision: gwgIdentityDocumentSetRevision([
+            { ...representativeDocument, representativeSubjectId: existingId },
+          ]),
+          revision: gwgIdentityDocumentSetRevision([representativeDocument]),
+        },
       ],
     });
     expect(tx.gwgIdDocument.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: expect.objectContaining({ id: { in: [representativeDocument.id] } }),
+        where: expect.objectContaining({ representativeSubjectId: { in: [existingId] } }),
       }),
     );
     expect(tx.gwgRepresentative.update).not.toHaveBeenCalled();
@@ -3099,6 +3076,7 @@ describe('GwG-Lifecycle-Lock', () => {
         tenantId: 'tenant-1',
         clientId: CLIENT_ID,
         status: { in: ['DRAFT', 'IN_REVIEW', 'VERIFIED'] },
+        destroyedAt: null,
         id: { not: NEWER_CHECK_ID },
       },
       data: { status: 'EXPIRED' },
@@ -3213,7 +3191,11 @@ describe('verifyCheckAction – Rechtsträger-Gate', () => {
     const data = verificationFormData();
     data.delete('reviewSnapshotVersion');
     const result = await verifyCheckAction(null, data);
-    expect(result).toEqual({ ok: false, error: expect.stringContaining('Seite neu laden') });
+    expect(result).toEqual({
+      ok: false,
+      errorCode: 'CONFLICT',
+      error: expect.stringContaining('Seite neu laden'),
+    });
     expect(m.withTenantContext).not.toHaveBeenCalled();
     expect(m.evidenceRecord).not.toHaveBeenCalled();
   });

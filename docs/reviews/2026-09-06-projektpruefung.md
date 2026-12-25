@@ -307,3 +307,6 @@ Migrationen wurden in eine eigens angelegte leere Shadow-Datenbank deployt,
 anschließend wurde deren Live-Schema mit `schema.prisma` verglichen. Es wurden
 keine produktiven Datenbanken migriert oder zurückgesetzt. Live-Microsoft-365,
 vollständiges Browser-E2E und externe KoSIT-Validierung sind weiterhin offen.
+
+**Nachtrag vom 22. Dezember 2026:** Was von den offenen Punkten dieses Berichts inzwischen erledigt
+ist, steht im [Abgleich früherer Berichte](2026-12-21-vollpruefung-nachweise/fruehere-berichte.md).

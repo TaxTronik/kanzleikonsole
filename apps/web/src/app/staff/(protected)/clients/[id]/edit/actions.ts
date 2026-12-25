@@ -179,7 +179,7 @@ export async function saveGwgFieldsAction(
         let gwgReviewCheckId: string | null = null;
         let gwgInvalidatedIdentityDocuments = 0;
         if (changed.length > 0) {
-          // Bestehenden VERIFIED-Check auf IN_REVIEW zurücksetzen
+          // Eine Freigabe verfällt (EXPIRED); offen ist danach ein Entwurf.
           const reset = await requireGwgReverificationTx(tx, { tenantId, clientId });
           gwgReset = reset.reviewCheckId !== null;
           gwgReviewCheckId = reset.reviewCheckId;

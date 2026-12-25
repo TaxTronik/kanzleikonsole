@@ -69,6 +69,7 @@ export async function getExpiringGwgChecks(tenantId: string, withinDays: number,
       where: {
         tenantId,
         status: 'VERIFIED',
+        destroyedAt: null,
         validUntil: { not: null, lte: cutoff },
         // Beendete und anonymisierte Mandate laufen ohne Erinnerung aus.
         client: { mandateEndedAt: null, anonymizedAt: null },

@@ -89,3 +89,6 @@ Ausgewählt wurden Renovate 45 und die veralteten Release-Age-Ausnahmen.
       Rest von PR 12 (Reife ab 11. bis 15. Dezember, PostgreSQL mit gosu-Freigabe), xmlbuilder2 5
       ab 15. Dezember, PR 11, die Majors mit eigenem Auftrag (unpdf, pdfkit, Vitest, x509-Familie,
       SimpleWebAuthn, bullmq/ioredis, Actions), Node-Basis 24.24.0 und die n8n-Entscheidung.
+
+**Nachtrag vom 22. Dezember 2026:** Was von den offenen Punkten dieses Berichts inzwischen erledigt
+ist, steht im [Abgleich früherer Berichte](2026-12-21-vollpruefung-nachweise/fruehere-berichte.md).

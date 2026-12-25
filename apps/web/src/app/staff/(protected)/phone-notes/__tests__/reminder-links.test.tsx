@@ -7,7 +7,7 @@ import { fmtDateShort } from '@/lib/fmt';
 
 const h = vi.hoisted(() => ({
   tx: {
-    phoneNote: { findMany: vi.fn() },
+    phoneNote: { findMany: vi.fn(), count: async () => 1 },
     staffUser: { findMany: vi.fn() },
   },
 }));
@@ -125,35 +125,35 @@ describe('Wiedervorlagen an Telefonnotizen', () => {
   });
 
   it('lädt die Wiedervorlagen in der globalen Telefonzettel-Liste und zeigt sie an', async () => {
-    h.tx.phoneNote.findMany
-      .mockResolvedValueOnce([
-        {
-          id: 'note-1',
-          subject: 'Rückruf Umsatzsteuer',
-          callerName: 'Erika Muster',
-          callerPhone: null,
-          body: 'Bitte zurückrufen.',
-          forwardToStaff: null,
-          doneAt: null,
-          readAt: null,
-          createdAt: new Date('2026-10-01T08:00:00.000Z'),
-          takenByStaff: 'staff-1',
-          clientId: 'client-1',
-          client: { id: 'client-1', name: 'Muster GmbH' },
-          reminders: [
-            {
-              id: 'rem-1',
-              subject: 'Belege anfordern',
-              dueDate: new Date('2099-01-15T00:00:00.000Z'),
-              doneAt: null,
-            },
-          ],
-        },
-      ])
-      .mockResolvedValueOnce([]);
+    // Die Liste lädt Wiedervorlagen mit, der Anrufverlauf nicht.
+    const rows = [
+      {
+        id: 'note-1',
+        subject: 'Rückruf Umsatzsteuer',
+        callerName: 'Erika Muster',
+        callerPhone: null,
+        body: 'Bitte zurückrufen.',
+        forwardToStaff: null,
+        doneAt: null,
+        readAt: null,
+        createdAt: new Date('2026-10-01T08:00:00.000Z'),
+        takenByStaff: 'staff-1',
+        clientId: 'client-1',
+        client: { id: 'client-1', name: 'Muster GmbH' },
+        reminders: [
+          {
+            id: 'rem-1',
+            subject: 'Belege anfordern',
+            dueDate: new Date('2099-01-15T00:00:00.000Z'),
+            doneAt: null,
+          },
+        ],
+      },
+    ];
+    h.tx.phoneNote.findMany.mockImplementation(async ({ include }) => (include ? rows : []));
     h.tx.staffUser.findMany.mockResolvedValue([]);
 
-    const html = renderToStaticMarkup(await PhoneNotesPage());
+    const html = renderToStaticMarkup(await PhoneNotesPage({ searchParams: Promise.resolve({}) }));
 
     expect(h.tx.phoneNote.findMany).toHaveBeenCalledWith(
       expect.objectContaining({

@@ -275,10 +275,6 @@ _doctor_tcms_live() {
     "exited 0") _doctor_tcms_row "OK" "TCMS_MIGRATE" "erfolgreich beendet" ;;
     "") _doctor_tcms_row "WARN" "TCMS_MIGRATE" "kein Lauf sichtbar" ;;
     "running "*) _doctor_tcms_row "WARN" "TCMS_MIGRATE" "laeuft noch; doctor danach wiederholen" ;;
-    # Exit 2: Rollen-Bootstrap gescheitert, vor jeder Migration. `restart` nimmt
-    # denselben Container, `up` koennte ein neueres Image ohne Pflichtbackup
-    # migrieren lassen. Alles andere wiederholt nur deploy (sichert vorher).
-    "exited 2") _doctor_tcms_row "FEHLT" "TCMS_MIGRATE" "nicht erfolgreich ($code): nichts migriert, meist war tcms-db nach einem Neustart noch nicht erreichbar -> ./taxtronik compose --profile tcms restart tcms-migrate; bleibt es dabei, die Ursache nachsehen: ./taxtronik compose --profile tcms logs tcms-migrate" ;;
     *) _doctor_tcms_row "FEHLT" "TCMS_MIGRATE" "nicht erfolgreich ($code); Ursache: ./taxtronik compose --profile tcms logs tcms-migrate, danach ./taxtronik deploy" ;;
   esac
   status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$TCMS_API_CONTAINER" 2>/dev/null || true)"

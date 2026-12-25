@@ -127,7 +127,7 @@ export async function decideChangeRequestAction(
           data: applicable as Prisma.ClientUpdateInput,
         });
 
-        // GwG-relevante Änderung erkannt? VERIFIED → IN_REVIEW
+        // GwG-relevante Änderung? Die Freigabe verfällt (EXPIRED), offen ist danach ein Entwurf.
         const gwgChanged = changedGwgFields(before, applicable).length > 0;
         let gwgReset = false;
         let gwgReviewCheckId: string | null = null;

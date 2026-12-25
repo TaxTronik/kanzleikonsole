@@ -331,6 +331,16 @@ fibu_secrets_dir_ensure() {
   done
 }
 
+# Hat dieser Prozess $1 offen, auch vom Elternprozess geerbt? Sperren haengen am
+# offenen Deskriptor.
+fibu_deskriptor_offen() {
+  local fd
+  for fd in /proc/self/fd/*; do
+    [[ ! "$fd" -ef "$1" ]] || return 0
+  done
+  return 1
+}
+
 # Nur ein Vorgang zugleich startet, sichert, veraendert oder ersetzt fibu:
 # Buchungen einer waehrend des Restores gestarteten fibu-api gingen beim Tausch
 # verloren, und zwei Restores teilten sich FIBU_RESTORE_DB. Die Sperre haengt am
@@ -340,9 +350,7 @@ fibu_secrets_dir_ensure() {
 # darf, hat die .env lange vorher gelesen und liest sie mit der Sperre neu.
 fibu_sperren() {
   local warten="${1:-0}" datei="$FIBU_SECRETS_DIR/sperre" fd besetzt
-  for fd in /proc/self/fd/*; do
-    [[ ! "$fd" -ef "$datei" ]] || return 0
-  done
+  if fibu_deskriptor_offen "$datei"; then return 0; fi
   require_cmd flock
   fibu_secrets_dir_ensure
   exec {fd}>>"$datei" || die "fibu-Sperre $datei nicht beschreibbar."
@@ -570,7 +578,8 @@ fibu_material_speichern() {
   ziel="$(fibu_material_pfad "$name")"
   [[ ! -L "$ziel" ]] || die "fibu-Material $name ist ein Symlink; nichts gespeichert."
   tmp="$(mktemp "$ziel.tmp.XXXXXX")" || die "Temporaere Datei fuer fibu-Material $name nicht anlegbar."
-  if ! cat -- "$quelle" >"$tmp" || ! chmod 0600 -- "$tmp" || ! mv -f -- "$tmp" "$ziel"; then
+  if ! cat -- "$quelle" >"$tmp" || ! datei_wegschreiben "$tmp" || ! cmp -s -- "$quelle" "$tmp" || \
+     ! chmod 0600 -- "$tmp" || ! mv -f -- "$tmp" "$ziel"; then
     rm -f -- "$tmp"
     die "fibu-Material $name konnte nicht gespeichert werden."
   fi
@@ -600,7 +609,7 @@ fibu_siegel_ring_schreiben() {
   [[ "$modus" == "neu" ]] || quelle="$ziel"
   tmp="$(mktemp "$ziel.tmp.XXXXXX")" || die "Temporaere Datei fuer den Siegel-Schluesselring nicht anlegbar."
   if ! fibu_node "$FIBU_NODE_RING" "$modus" <"$quelle" >"$tmp" || ! chmod 0600 -- "$tmp" || \
-     ! fibu_node "$FIBU_NODE_RING" pruefen <"$tmp" >/dev/null || ! mv -f -- "$tmp" "$ziel"; then
+     ! datei_wegschreiben "$tmp" || ! fibu_node "$FIBU_NODE_RING" pruefen <"$tmp" >/dev/null || ! mv -f -- "$tmp" "$ziel"; then
     rm -f -- "$tmp"
     die "Siegel-Schluesselring konnte nicht geschrieben werden; der bisherige Stand bleibt."
   fi
@@ -628,24 +637,25 @@ fibu_ist_geheimnis() { fibu_geheimnis_datei "${1:-}" >/dev/null; }
 
 fibu_geheimnis_pfad() { printf '%s/%s' "$FIBU_SECRETS_DIR" "$(fibu_geheimnis_datei "$1")"; }
 
-# Entfernt die Zeile KEY= aus der .env (atomar, 0600). Werte laufen nur durch
-# awk (Datei als Eingabe), nie durch eine Kommandozeile.
+# Entfernt die Zeile KEY= aus der .env (datei_ersetzen). Werte laufen nur durch
+# awk (Datei als Eingabe), nie durch eine Kommandozeile. LC_ALL=C in einer
+# Subshell: siehe set_env.
 fibu_env_zeile_entfernen() {
-  local key="$1" tmp
+  local key="$1" inhalt
   [[ -f "$ENVFILE" ]] && grep -q -- "^${key}=" "$ENVFILE" || return 0
-  tmp="$(mktemp "${ENVFILE}.tmp.XXXXXX")" || die "Temporaere Datei fuer $ENVFILE nicht anlegbar; $key bleibt."
-  if ! awk -v k="${key}=" 'index($0, k) != 1' "$ENVFILE" >"$tmp" || ! chmod 0600 -- "$tmp" || \
-     ! mv -f -- "$tmp" "$ENVFILE"; then
-    rm -f -- "$tmp"
-    die "$key konnte nicht aus $ENVFILE entfernt werden."
+  # Der Punkt bewahrt abschliessende Zeilenumbrueche vor der Befehlsersetzung.
+  if ! ( LC_ALL=C
+         inhalt="$(awk -v k="${key}=" 'index($0, k) != 1' "$ENVFILE" && printf '.')" && \
+         datei_ersetzen "$ENVFILE" "${inhalt%.}" ); then
+    die "$key konnte nicht aus $ENVFILE entfernt werden; die Datei ist unveraendert."
   fi
 }
 
 # Schreibt ein Geheimnis atomar (0600) bzw. entfernt die Datei bei leerem Wert;
 # eine Zeile desselben Namens in der .env (Altstand) faellt dabei weg. Der Wert
-# geht nur ueber printf (Builtin) in die Datei.
+# geht nur ueber printf (Builtin in datei_ersetzen) in die Datei.
 fibu_geheimnis_schreiben() {
-  local key="$1" value="$2" ziel tmp
+  local key="$1" value="$2" ziel
   [[ "$value" != *$'\n'* && "$value" != *$'\r'* ]] || die "$key: Wert darf keinen Zeilenumbruch enthalten."
   fibu_secrets_dir_ensure
   ziel="$(fibu_geheimnis_pfad "$key")"
@@ -653,11 +663,7 @@ fibu_geheimnis_schreiben() {
   if [[ -z "$value" ]]; then
     rm -f -- "$ziel" || die "$key konnte nicht entfernt werden."
   else
-    tmp="$(mktemp "$ziel.tmp.XXXXXX")" || die "Temporaere Datei fuer $key nicht anlegbar."
-    if ! printf '%s' "$value" >"$tmp" || ! chmod 0600 -- "$tmp" || ! mv -f -- "$tmp" "$ziel"; then
-      rm -f -- "$tmp"
-      die "$key konnte nicht gespeichert werden."
-    fi
+    datei_ersetzen "$ziel" "$value" || die "$key konnte nicht gespeichert werden; der bisherige Wert bleibt."
   fi
   fibu_env_zeile_entfernen "$key"
 }
@@ -785,12 +791,18 @@ fibu_laufzeit_eintraege() {
 
 # Inhalt einer Laufzeitdatei auf stdout (printf ist ein Builtin, Material liest
 # cat aus der Datei; kein Wert in einer Kommandozeile). Fehlendes optionales
-# Material ergibt eine leere Datei, ebenso die Verbindungen bei gesperrtem
-# fibu: fibu-migrate, fibu-api und fibu-worker beenden sich dann beim Start
-# ("..._DATEI: Datei ist leer"), auch nach `compose up` oder `start` von Hand.
+# Material ergibt eine leere Datei, ebenso eine Verbindung, die gerade niemand
+# haben darf. Der Dienst beendet sich dann beim Start ("..._DATEI: Datei ist
+# leer"), auch nach `compose up` oder `docker start` von Hand:
+# - fibu-migrate, ausser in run_fibu_migrate. Nur davor ist geklaert, ob eine
+#   leere Datenbank der erste Start oder ein Verlust ist (FP-L1-N02).
+# - fibu-api und fibu-worker hinter einem offenen Restore-Merker.
 fibu_laufzeit_inhalt() {
   local quelle="$1" key name
-  if [[ "$quelle" == url:* ]] && fibu_restore_gesperrt; then return 0; fi
+  case "$quelle" in
+    url:superuser|url:owner) [[ "${_TAXTRONIK_INTERNAL_FIBU_MIGRATE:-0}" == "1" ]] || return 0 ;;
+    url:app) ! fibu_restore_offen || return 0 ;;
+  esac
   case "$quelle" in
     geheimnis:*) key="${quelle#geheimnis:}"; printf '%s' "${!key:-}" ;;
     url:superuser) printf 'postgresql://fibu:%s@fibu-db:5432/fibu' "${FIBU_DB_SUPERUSER_PASSWORD:-}" ;;
@@ -922,30 +934,68 @@ fibu_laufzeit_kennung() {
   stat -c '%i %y' -- "$FIBU_LAUFZEIT_DIR" 2>/dev/null || stat -f '%i %Fm' -- "$FIBU_LAUFZEIT_DIR"
 }
 
+# Die Laufzeitdateien fasst immer nur ein Aufruf an: Der Wrapper stellt sie vor
+# jedem Compose-Befehl bereit, auch vor `logs` oder `ps` in einem zweiten Terminal
+# neben Restore und deploy. Gesperrt ist ihr Elternverzeichnis selbst. Nur in einer
+# Subshell aufrufen: Die Sperre endet mit ihr, `compose logs -f` haelt sie nicht.
+fibu_laufzeit_sperren() {
+  local basis sperre
+  basis="$(dirname -- "$FIBU_LAUFZEIT_DIR")"
+  if fibu_deskriptor_offen "$basis"; then return 0; fi
+  [[ ! -L "$basis" && ! -L "$FIBU_LAUFZEIT_DIR" ]] || die "fibu-Laufzeitverzeichnis darf kein Symlink sein: $FIBU_LAUFZEIT_DIR"
+  require_cmd flock
+  mkdir -p -- "$basis" || die "Verzeichnis nicht anlegbar: $basis"
+  exec {sperre}<"$basis" || die "Verzeichnis nicht lesbar: $basis"
+  flock -w 120 "$sperre" || \
+    die "Ein anderer Aufruf der CLI stellt seit 2 min fibu-Laufzeitdateien bereit; sein Ende abwarten, dann wiederholen."
+}
+
+# Erst mit der Sperre lesen: Wer gewartet hat, truege sonst Werte von vor einer
+# Rotation oder von vor dem Merker ein. $2: siehe fibu_laufzeit_gescheitert.
+fibu_laufzeit_bereitstellen() {
+  (
+    fibu_laufzeit_sperren
+    # Der Aufruf kennt noch den Modus von vor dem Warten.
+    [[ "$(get_env FIBU_DEPLOYMENT)" != "disabled" ]] || die "fibu wurde inzwischen abgeschaltet; Befehl wiederholen."
+    fibu_geheimnisse_laden
+    fibu_laufzeit_erneuern "$1" "${2:-}"
+  ) || exit 1
+}
+
+# Volle Platte: Nur ein Aufruf, der die Dateien nicht braucht ($1 = entbehrlich,
+# fibu_compose_vorbereiten), laeuft mit Warnung weiter. $2: Meldung.
+fibu_laufzeit_gescheitert() {
+  [[ "$1" == entbehrlich ]] || die "$2; Compose wird nicht aufgerufen."
+  warn "$2; dieser Aufruf startet nichts und laeuft trotzdem." >&2
+}
+
 # Stellt die Laufzeitdateien fuer den Modus bereit (managed: alle Dienste,
 # external: nur app/worker). Eine Stand-Datei (Fingerabdruck aus Namen,
 # Eigentuemern und SHA-256 der Inhalte plus Kennung des Verzeichnisses, 0600)
 # erspart unveraenderte Laeufe; doctor prueft Eigentuemer, Modus und Inhalt
 # jeder Datei, ./taxtronik fibu setup erzwingt die Neubereitstellung. Inhalte entstehen in einem
 # Zwischenverzeichnis des Operators (0700/0600) und gehen nur per tar ueber
-# stdin an das Schreibskript.
-fibu_laufzeit_bereitstellen() {
-  local mode="$1" basis stage stand alt
+# stdin an das Schreibskript. Nur mit fibu_laufzeit_sperren: Was dann noch als
+# Zwischenverzeichnis daliegt, stammt von einem hart abgebrochenen Aufruf.
+fibu_laufzeit_erneuern() {
+  local mode="$1" bedarf="$2" basis stage stand alt
   fibu_laufzeit_pruefen "$mode"
   basis="$(dirname -- "$FIBU_LAUFZEIT_DIR")"
-  [[ ! -L "$basis" && ! -L "$FIBU_LAUFZEIT_DIR" ]] || die "fibu-Laufzeitverzeichnis darf kein Symlink sein: $FIBU_LAUFZEIT_DIR"
-  mkdir -p -- "$basis" || die "Verzeichnis nicht anlegbar: $basis"
   rm -rf -- "$basis"/.fibu-laufzeit.bereit.*
-  stage="$(mktemp -d "$basis/.fibu-laufzeit.bereit.XXXXXX")" || die "Zwischenverzeichnis fuer fibu-Laufzeitdateien nicht anlegbar."
+  if ! stage="$(mktemp -d "$basis/.fibu-laufzeit.bereit.XXXXXX")"; then
+    fibu_laufzeit_gescheitert "$bedarf" "Zwischenverzeichnis fuer fibu-Laufzeitdateien nicht anlegbar"
+    return 0
+  fi
   if ! (
     umask 077
     while read -r datei uid quelle; do
       fibu_laufzeit_inhalt "$quelle" >"$stage/$datei" || exit 1
-      printf '%s %s\n' "$datei" "$uid" >>"$stage/.manifest"
+      printf '%s %s\n' "$datei" "$uid" >>"$stage/.manifest" || exit 1
     done < <(fibu_laufzeit_eintraege "$mode")
   ); then
     rm -rf -- "$stage"
-    die "fibu-Laufzeitdateien konnten nicht vorbereitet werden."
+    fibu_laufzeit_gescheitert "$bedarf" "fibu-Laufzeitdateien konnten nicht vorbereitet werden"
+    return 0
   fi
   stand="$(cd -- "$stage" && LC_ALL=C sha256sum -- .manifest ./* | sha256sum | cut -c1-64)"
   alt="$(cat -- "$FIBU_LAUFZEIT_STAND" 2>/dev/null || true)"
@@ -956,7 +1006,8 @@ fibu_laufzeit_bereitstellen() {
   rm -f -- "$FIBU_LAUFZEIT_STAND"
   if ! tar -C "$stage" -cf - . | fibu_laufzeit_ausfuehren "$FIBU_LAUFZEIT_SKRIPT" schreiben; then
     rm -rf -- "$stage"
-    die "fibu-Laufzeitdateien konnten nicht bereitgestellt werden ($FIBU_LAUFZEIT_DIR); Compose wird nicht aufgerufen."
+    fibu_laufzeit_gescheitert "$bedarf" "fibu-Laufzeitdateien konnten nicht bereitgestellt werden ($FIBU_LAUFZEIT_DIR)"
+    return 0
   fi
   rm -rf -- "$stage"
   if ! { printf '%s %s\n' "$stand" "$(fibu_laufzeit_kennung)" >"$FIBU_LAUFZEIT_STAND.tmp" && \
@@ -968,13 +1019,16 @@ fibu_laufzeit_bereitstellen() {
   info "fibu-Laufzeitdateien bereitgestellt ($FIBU_LAUFZEIT_DIR, $(fibu_laufzeit_eintraege "$mode" | grep -c .) Dateien)."
 }
 
-# Entfernt die Laufzeitdateien (fibu disable); die Ablage bleibt.
-fibu_laufzeit_entfernen() {
-  rm -f -- "$FIBU_LAUFZEIT_STAND"
-  [[ -e "$FIBU_LAUFZEIT_DIR" || -L "$FIBU_LAUFZEIT_DIR" ]] || return 0
+# Entfernt die Laufzeitdateien (fibu disable); die Ablage bleibt. Mit der Sperre:
+# Ein vorher begonnener Aufruf (`ps` im zweiten Terminal) legte sie sonst danach
+# wieder an, samt Passwoertern und Tokens. In der .env steht dann schon `disabled`.
+fibu_laufzeit_entfernen() (
+  fibu_laufzeit_sperren
+  rm -rf -- "$FIBU_LAUFZEIT_STAND" "$(dirname -- "$FIBU_LAUFZEIT_DIR")"/.fibu-laufzeit.bereit.*
+  [[ -e "$FIBU_LAUFZEIT_DIR" || -L "$FIBU_LAUFZEIT_DIR" ]] || exit 0
   # shellcheck disable=SC2016 # sh-Skript, Expansion erst beim Ausfuehren
   fibu_laufzeit_ausfuehren 'set -eu; rm -rf "$1/$2" "$1/.$2.neu" "$1/.$2.alt"' schreiben </dev/null
-}
+)
 
 # Merker fuer optionales Material des Workers (nicht geheim): Pfad nur, wenn
 # die Datei in der Ablage liegt (docker-compose.fibu.yml, FIBU_MIT_*).
@@ -1041,21 +1095,64 @@ fibu_lesedienst_setzen() {
   fi
 }
 
+# Endet `compose up` vorzeitig (Strg-C, abgerissene Verbindung), waehrend es einen
+# Container ersetzt, bleibt der neue ungestartet als <12 Hex>_<Name> zurueck. Das
+# naechste `up` naehme ihn statt des laufenden, startete ihn nicht und meldete
+# Erfolg; nach `start` und `restart` liefen beide, bei fibu-db zwei Server auf
+# denselben Daten.
+fibu_compose_reste() {
+  docker ps -a --format '{{.Names}}' | grep -E '^[0-9a-f]{12}_taxtronik-fibu-(db|migrate|api|worker)$'
+}
+
+# Vor jedem Start: Der Rest bekommt den Namen, den Compose ihm geben wollte, oder
+# faellt weg, wenn es den Container noch gibt (die Daten liegen im Volume). Gehoert
+# er einem noch laufenden Aufruf, wartet dieser hier. Nur in einer Subshell aufrufen:
+# Sie haelt die Sperre, bis docker compose endet.
+fibu_compose_reste_aufraeumen() {
+  local sperre rest frist
+  exec {sperre}<"$FIBU_SECRETS_DIR" || return 0
+  frist=$(( $(tcms_now) + 120 ))
+  while fibu_compose_reste >/dev/null; do
+    if ! flock -n "$sperre"; then
+      (( $(tcms_now) < frist )) || \
+        die "Ein anderer Compose-Aufruf erzeugt seit 2 min einen fibu-Container neu; sein Ende abwarten, dann wiederholen."
+      tcms_sleep 1
+      continue
+    fi
+    while IFS= read -r rest; do
+      if docker rename "$rest" "${rest#*_}" 2>/dev/null || \
+        { docker stop --time 60 "$rest" && docker rm "$rest"; } >/dev/null; then
+        info "Rest eines abgebrochenen Starts aufgeraeumt: Container $rest."
+      else
+        die "Rest eines abgebrochenen Starts von Hand entfernen, dann wiederholen: docker rm -f $rest"
+      fi
+    done < <(fibu_compose_reste)
+    break
+  done
+  flock -s "$sperre"
+}
+
 # Vor jedem docker-compose-Aufruf mit fibu-Dateien (managed und external; in
 # der Subshell des Wrappers): kein Geheimnis in .env oder Prozessumgebung,
 # Laufzeitdateien bereit (sonst legte Docker Verzeichnisse an ihrer Stelle an),
-# Merker fuer optionales Material.
+# Merker fuer optionales Material, kein Rest eines abgebrochenen Starts.
 fibu_compose_vorbereiten() {
-  local mode="$1" key
+  local mode="$1" key bedarf=""
   fibu_assert_env_ohne_geheimnisse
   fibu_geheimnisse_laden
   while IFS= read -r key; do unset "$key"; done < <(compgen -e | grep -E '^FIBU_(MATERIAL|COMPOSE|MIT)_' || true)
-  if [[ "$mode" == "managed" ]] && fibu_restore_gesperrt; then
+  if [[ "$mode" == "managed" && "${_TAXTRONIK_INTERNAL_FIBU_MIGRATE:-0}" != "1" ]] && fibu_restore_offen; then
     warn "fibu-Wiederherstellung nicht abgeschlossen: fibu-migrate, fibu-api und fibu-worker erhalten keine Datenbankverbindung und starten nicht. $FIBU_RESTORE_HINWEIS" >&2
   fi
-  fibu_laufzeit_bereitstellen "$mode"
-  [[ "$mode" != "managed" ]] || fibu_lesedienst_setzen
-  if [[ "$mode" == "managed" ]]; then fibu_mit_merker_setzen; fi
+  # Was nur ansieht oder stoppt, muss auch auf voller Platte gehen; es liest die
+  # Dateien nicht (`subcommand` setzt compose). Nicht so ein Stopp in einem
+  # Ablauf der CLI: backup-full koennte die Dienste danach nicht starten.
+  if [[ "${FUNCNAME[2]:-}" == compose_passthrough && "${subcommand:-}" =~ ^(ps|logs|top|images|port|stats|stop|kill)$ ]]; then bedarf=entbehrlich; fi
+  fibu_laufzeit_bereitstellen "$mode" "$bedarf"
+  [[ "$mode" == "managed" ]] || return 0
+  fibu_lesedienst_setzen
+  fibu_mit_merker_setzen
+  if [[ "${subcommand:-}" =~ ^(up|create|start|restart|scale)$ ]]; then fibu_compose_reste_aufraeumen; fi
 }
 
 # ---------------------------------------------------------------------------
@@ -1126,13 +1223,34 @@ fibu_ensure_managed_credentials() {
   unset _TCMS_GEN_PRIVATE
 }
 
-# Gibt es schon fibu-Daten (Volume des Compose-Projekts)? rc 2, wenn Docker
-# keine Antwort gibt (nie als "keine Daten" werten).
+# Wo fibu-Daten liegen koennen, je Zeile ein Name: der Container fibu-db und die
+# Volumes fibu-db-data. Der Name zaehlt, nicht nur das Kennzeichen von Compose:
+# Ein von Hand angelegtes Volume (Umzug, Rueckspielen) traegt keines.
+fibu_datenorte() {
+  docker ps -a --filter "name=^/$FIBU_DB_CONTAINER\$" --format '{{.Names}}' &&
+    docker volume ls --format '{{.Name}} {{.Label "com.docker.compose.volume"}}' |
+    awk '$1 ~ /(^|[_-])fibu-db-data$/ || $2 == "fibu-db-data" { print $1 }'
+}
+
+# Gibt es schon fibu-Daten? rc 0: ja (das Volume, das Compose verwendet, oder nur
+# der Container), rc 1: nachweislich keine. Nie als "keine Daten" werten: rc 2,
+# Docker gibt keine Auskunft, und rc 3, es gibt sie nur unter anderem Namen; Compose
+# legte dann ein leeres Volume daneben an und scheiterte am Namen eines vorhandenen
+# Containers. _FIBU_DATEN_UNKLAR: Grund, auch bei rc 0, wenn es daneben ein Volume
+# unter anderem Namen gibt.
 fibu_database_volume_exists() {
-  local volumes
-  volumes="$(docker volume ls -q --filter "label=com.docker.compose.project=$(_compose_project_name)" \
-    --filter 'label=com.docker.compose.volume=fibu-db-data' 2>/dev/null)" || return 2
-  [[ -n "$volumes" ]]
+  local orte eigen fremd
+  _FIBU_DATEN_UNKLAR="Docker nennt weder Container noch Volumes (Ursache oben)."
+  orte="$(fibu_datenorte)" || return 2
+  _FIBU_DATEN_UNKLAR=""
+  eigen="$(_compose_project_name)_fibu-db-data"
+  fremd="$(grep -Fvx -e "$FIBU_DB_CONTAINER" -e "$eigen" <<<"$orte" || true)"
+  if [[ -n "$fremd" ]]; then
+    _FIBU_DATEN_UNKLAR="fibu-Daten liegen im Volume ${fremd//$'\n'/, }, Compose verwendet aber $eigen (COMPOSE_PROJECT_NAME; docs/operations/fibu-betrieb.md, Abschnitt 7)."
+  fi
+  if grep -Fqx -e "$eigen" <<<"$orte"; then return 0; fi
+  [[ -z "$fremd" ]] || return 3
+  [[ -n "$orte" ]]
 }
 
 # Siegel-Schluesselring genau einmal erzeugen. Ein vorhandener wird nie
@@ -1150,7 +1268,7 @@ fibu_ensure_siegel_ring() {
   case "$rc" in
     0) die "Die fibu-Datenbank existiert, der Siegel-Schluesselring fehlt ($(fibu_material_pfad siegel-schluesselring)). Ring aus dem Full-Backup zuruecklegen; ein neuer Ring nur bewusst: ./taxtronik fibu rotate-siegel --neuer-ring --confirm $FIBU_NEUER_RING_WORT (aeltere Siegel bleiben dann unpruefbar)." ;;
     1) ;;
-    *) die "fibu-Datenvolumes konnten nicht abgefragt werden; ohne Klarheit wird kein Siegel-Schluesselring erzeugt." ;;
+    *) die "$_FIBU_DATEN_UNKLAR Ohne Klarheit wird kein Siegel-Schluesselring erzeugt." ;;
   esac
   fibu_siegel_ring_schreiben neu
   ids="$(fibu_siegel_ring_ids)" || die "Neuer Siegel-Schluesselring ist ungueltig."
@@ -1203,8 +1321,9 @@ fibu_configure_managed() {
 fibu_print_public_key_entry() {
   local public
   public="$(tcms_public_key_for_private "${FIBU_ACTOR_PRIVATE_KEY:-}")" || return 0
-  printf '\nOeffentlicher Akteursschluessel fuer das externe fibu (an FIBU_ACTOR_PUBLIC_KEYS anhaengen):\n'
-  printf '  %s=%s\n\n' "${FIBU_ACTOR_KEY_ID:-}" "$public"
+  # Wie info: Nicht schreibbar (volle Platte) bricht die schon wirksame Einrichtung nicht ab.
+  printf '\nOeffentlicher Akteursschluessel fuer das externe fibu (an FIBU_ACTOR_PUBLIC_KEYS anhaengen):\n' || true
+  printf '  %s=%s\n\n' "${FIBU_ACTOR_KEY_ID:-}" "$public" || true
 }
 
 fibu_configure_external() {
@@ -1325,13 +1444,34 @@ fibu_wait_db_healthy() {
   done
 }
 
+# EXIT- und Signal-Trap in run_fibu_migrate (Signale siehe FIBU_RESTORE_PHASE).
+# Strg-C und ein geschlossenes Terminal unterbrechen das Leeren nicht. Nach einem
+# Signal laeuft es noch im Aufruf von compose; dessen Merker gilt dann weiter.
+fibu_migrate_verbindung_leeren() {
+  trap '' HUP INT PIPE
+  trap - TERM EXIT
+  ( _TAXTRONIK_INTERNAL_FIBU_MIGRATE=0 fibu_laufzeit_bereitstellen managed >/dev/null ) || \
+    warn "Verbindungsdateien von fibu-migrate moeglicherweise nicht geleert; der naechste gelungene Compose-Aufruf der CLI holt es nach (./taxtronik doctor: FIBU_LAUFZEIT)."
+}
+
 # Migrationsschritt ausdruecklich und mit ausgewertetem Exit-Code; der
 # beendete Container bleibt fuer doctor/status sichtbar.
 run_fibu_migrate() {
   local code
   info "fibu-Migrationsschritt (Rollen-Bootstrap, Migrationen, Pruefung)"
   docker rm -f "$FIBU_MIGRATE_CONTAINER" >/dev/null 2>&1 || true
-  compose --profile fibu up -d --no-deps fibu-migrate || die "fibu-migrate konnte nicht gestartet werden."
+  # Nur dieser Aufruf fuellt die Verbindungsdateien (fibu_laufzeit_inhalt), jeder
+  # andere leert sie: Sperre, bis der Container sie eingebunden hat. Danach liest
+  # er sie auch noch, wenn sie auf dem Host schon wieder leer sind. Leer sind sie
+  # auch nach einem Fehlstart (Image fehlt) oder Signal.
+  (
+    fibu_laufzeit_sperren
+    trap fibu_migrate_verbindung_leeren EXIT
+    trap 'fibu_migrate_verbindung_leeren; exit 1' HUP INT TERM
+    _TAXTRONIK_INTERNAL_FIBU_MIGRATE=1 compose --profile fibu up -d --no-deps fibu-migrate || exit 1
+    # Hier bricht Strg-C noch ab, im EXIT-Trap nicht mehr: deploy liefe weiter.
+    if ( fibu_laufzeit_bereitstellen managed >/dev/null 2>&1 ); then trap - EXIT; fi
+  ) || die "fibu-migrate konnte nicht gestartet werden."
   code="$(docker wait "$FIBU_MIGRATE_CONTAINER" 2>/dev/null || echo 1)"
   if [[ "$code" != "0" ]]; then
     compose --profile fibu logs --no-color --tail 80 fibu-migrate >&2 || true
@@ -1343,9 +1483,18 @@ run_fibu_migrate() {
 
 # Bei offenem Restore bleiben die Dienste mit Hinweis gestoppt, ohne Fehler:
 # Der Wiederanlauf nach einem Full-Backup startet danach noch die Konsole.
+# Ebenso ein Dienst, den es noch nicht gibt, solange die Datenbank nachweislich
+# fehlt oder kein Schema hat (setup --no-start): Er wuerde nie gesund.
 fibu_bleibt_gestoppt() {
-  fibu_restore_gesperrt || return 1
-  warn "$1 bleibt gestoppt: fibu-Wiederherstellung nicht abgeschlossen. $FIBU_RESTORE_HINWEIS"
+  local rc=0
+  if fibu_restore_offen; then
+    warn "$1 bleibt gestoppt: fibu-Wiederherstellung nicht abgeschlossen. $FIBU_RESTORE_HINWEIS"
+    return 0
+  fi
+  ! docker inspect "taxtronik-$1" >/dev/null 2>&1 || return 1
+  fibu_database_volume_exists || rc=$?
+  (( rc == 1 )) || [[ "$rc" == 0 && "$(fibu_schema_vorhanden 2>/dev/null || true)" == "f" ]] || return 1
+  warn "$1 bleibt gestoppt: Es gibt noch keine fibu-Datenbank mit Schema. Erster Start: ./taxtronik deploy"
 }
 
 fibu_restart_service() {
@@ -1401,7 +1550,13 @@ fibu_restart_worker() {
 fibu_restart_services_with() {
   local FIBU_VERSION="$1" FIBU_API_DIGEST_SUFFIX="$2" FIBU_WORKER_DIGEST_SUFFIX="$3" FIBU_MIGRATE_DIGEST_SUFFIX="$4"
   export FIBU_VERSION FIBU_API_DIGEST_SUFFIX FIBU_WORKER_DIGEST_SUFFIX FIBU_MIGRATE_DIGEST_SUFFIX
-  fibu_restart_api && fibu_restart_worker
+  # Rueckfall: immer beide. Scheiterte nur fibu-api, arbeitete sonst der neue
+  # fibu-worker weiter, wegen dem der Rueckfall vielleicht noetig wurde. Je eine
+  # Subshell, weil der Compose-Wrapper mit `die` enden kann.
+  local fehler=""
+  ( fibu_restart_api ) || fehler="fibu-api"
+  ( fibu_restart_worker ) || fehler+="${fehler:+ und }fibu-worker"
+  [[ -z "$fehler" ]] || { warn "Mit fibu ${FIBU_VERSION:-(ohne Version)} nicht gestartet: $fehler (Diagnose oben, ohne Werte)."; return 1; }
 }
 
 # App und Worker der Konsole mit der aktuellen Umgebung neu erzeugen.
@@ -1425,13 +1580,22 @@ fibu_backup_before_migration() {
   fi
 }
 
+# Compose legt ein fehlendes Volume leer an: nur, wenn klar ist, dass die Daten
+# nicht woanders liegen.
+fibu_db_starten() {
+  local rc=0
+  fibu_database_volume_exists || rc=$?
+  (( rc < 2 )) || die "fibu-db nicht gestartet. $_FIBU_DATEN_UNKLAR"
+  info "fibu-Datenbank starten"
+  compose --profile fibu up -d --no-deps fibu-db || die "fibu-db konnte nicht gestartet werden."
+  fibu_wait_db_healthy
+}
+
 # Datenbank -> Migration -> Dienst -> Worker. Fehler vor dem Dienstwechsel
 # lassen die laufenden fibu-Dienste unveraendert.
 start_fibu_services() {
   fibu_managed || return 0
-  info "fibu-Datenbank starten"
-  compose --profile fibu up -d --no-deps fibu-db || die "fibu-db konnte nicht gestartet werden."
-  fibu_wait_db_healthy
+  fibu_db_starten
   fibu_backup_before_migration
   run_fibu_migrate
   fibu_restart_api || die "fibu-api wurde nicht healthy (Diagnose oben, ohne Werte)."
@@ -1449,6 +1613,7 @@ fibu_activate() {
 # das Material unter FIBU_SECRETS_DIR bleiben immer erhalten.
 fibu_remove_containers() {
   local container network
+  ( fibu_compose_reste_aufraeumen ) || true
   for container in "$FIBU_WORKER_CONTAINER" "$FIBU_API_CONTAINER" "$FIBU_MIGRATE_CONTAINER" "$FIBU_DB_CONTAINER"; do
     docker inspect "$container" >/dev/null 2>&1 || continue
     info "Container $container stoppen und entfernen"
@@ -1495,11 +1660,11 @@ start_fibu_for_deploy() {
   previous_api="$(get_env FIBU_API_DIGEST_SUFFIX)"
   previous_worker="$(get_env FIBU_WORKER_DIGEST_SUFFIX)"
   previous_migrate="$(get_env FIBU_MIGRATE_DIGEST_SUFFIX)"
-  info "fibu-Datenbank starten"
-  compose --profile fibu up -d --no-deps fibu-db || die "fibu-db konnte nicht gestartet werden."
-  fibu_wait_db_healthy
+  fibu_db_starten
   fibu_backup_before_migration
   run_fibu_migrate
+  # Anders als im Rueckfall: Scheitert fibu-api, bleibt der laufende fibu-worker
+  # unangetastet, statt auf eine Version zu wechseln, die gerade scheitert.
   if fibu_restart_api && fibu_restart_worker; then
     fibu_ensure_backup_schedule
     return 0
@@ -1600,9 +1765,8 @@ fibu_read_rotation_state() {
 }
 
 fibu_write_rotation_state() {
-  local tmp
-  tmp="$(mktemp "${FIBU_ROTATION_STATE}.tmp.XXXXXX")" || die "fibu-Rotationszustand konnte nicht angelegt werden."
-  {
+  local inhalt
+  inhalt="$(
     printf 'format=1\n'
     printf 'kind=%s\n' "$_FIBU_ROT_KIND"
     printf 'phase=%s\n' "$_FIBU_ROT_PHASE"
@@ -1610,9 +1774,9 @@ fibu_write_rotation_state() {
     printf 'new_id=%s\n' "$_FIBU_ROT_NEW"
     printf 'created_at_epoch=%s\n' "$_FIBU_ROT_CREATED"
     printf 'switched_at_epoch=%s\n' "$_FIBU_ROT_SWITCHED"
-  } >"$tmp"
-  chmod 0600 "$tmp" || { rm -f -- "$tmp"; die "fibu-Rotationszustand konnte nicht auf 0600 gehaertet werden."; }
-  mv -f -- "$tmp" "$FIBU_ROTATION_STATE"
+  )"
+  datei_ersetzen "$FIBU_ROTATION_STATE" "$inhalt"$'\n' || \
+    die "fibu-Rotationszustand konnte nicht geschrieben werden; der bisherige bleibt. Denselben Befehl wiederholen."
 }
 
 fibu_rotation_next_id() {
@@ -1922,7 +2086,11 @@ fibu_schema_pruefen() {
   case "$(fibu_db_bestand || true)" in
     schema) return 0 ;;
     leer|fremd) return 1 ;;
-    fehlt) die "$1 Die Datenbank fibu fehlt. $FIBU_RESTORE_HINWEIS" ;;
+    fehlt)
+      # Der Restore ersetzte neuere Daten unter anderem Namen durch einen Dump.
+      fibu_database_volume_exists || true
+      die "$1 Die Datenbank fibu fehlt. ${_FIBU_DATEN_UNKLAR:-$FIBU_RESTORE_HINWEIS}"
+      ;;
     kein-zugriff) die "$1 $FIBU_KEIN_ZUGRIFF" ;;
     *) die "$1 Datenbankserver fibu-db nicht abfragbar (Ursache oben)." ;;
   esac
@@ -1989,22 +2157,29 @@ run_backup_fibu() {
   _FIBU_BACKUP_FILE="$dest/$name"
 }
 
+# Reste hart abgebrochener Laeufe belegen Platz; ein laufender haelt die Sperre.
+fibu_dump_reste_loeschen() {
+  [[ ! -d "$1" ]] || find "$1/" -mindepth 1 -maxdepth 1 -type d -name '.fibu-db-????????' -exec rm -r -- {} +
+}
+
 fibu_publish_dump() (
   local dest="$1" name="$2" stage
   umask 077
-  # Reste hart abgebrochener Laeufe belegen Platz; ein laufender haelt die Sperre.
-  find "${dest:?}/" -mindepth 1 -maxdepth 1 -type d -name '.fibu-db-????????' -exec rm -r -- {} + || return 1
+  fibu_dump_reste_loeschen "$dest" || return 1
   stage="$(mktemp -d -- "$dest/.fibu-db-XXXXXXXX")" || return 1
-  # shellcheck disable=SC2317 # Der EXIT-Trap ruft die Aufraeumfunktion auf.
+  # Jedes Signal raeumt selbst auf (siehe FIBU_RESTORE_PHASE), auch eines waehrend
+  # des Aufraeumens: Dann beginnt es von vorn. Deshalb faellt die Pruefsumme vor
+  # dem Dump weg; umgekehrt gaelte die im Ziel als verwaist.
+  # shellcheck disable=SC2317 # Die Traps rufen die Aufraeumfunktion auf.
   cleanup_fibu_dump() {
     if [[ "$stage/$name.sha256" -ef "$dest/$name.sha256" && ! "$stage/$name" -ef "$dest/$name" ]]; then
       rm -f -- "$dest/$name.sha256"
     fi
-    rm -f -- "$stage/$name" "$stage/$name.sha256"
-    rmdir -- "$stage"
+    rm -f -- "$stage/$name.sha256" "$stage/$name"
+    [[ ! -d "$stage" ]] || rmdir -- "$stage"
   }
   trap cleanup_fibu_dump EXIT
-  trap 'exit 1' HUP INT TERM
+  trap 'cleanup_fibu_dump; exit 1' HUP INT TERM
   if ! docker exec "$FIBU_DB_CONTAINER" pg_dump -U fibu -d fibu --format=custom --compress=6 >"$stage/$name"; then
     warn "pg_dump der fibu-Datenbank fehlgeschlagen."
     return 1
@@ -2043,17 +2218,30 @@ upload_fibu_backup() {
 }
 
 # rc 0: Der Dump ist lesbar und enthaelt keine einzige Tabelle. Frueher
-# sicherte der Zeitplan auch die leere Datenbank vor dem ersten Start.
+# sicherte der Zeitplan auch die leere Datenbank vor dem ersten Start. Kein
+# grep mit Here-String: Ab 64 KiB (so gross ist das Verzeichnis) legt bash ihn in
+# TMPDIR ab; war das voll, galt ein guter Dump als leer.
 fibu_dump_ist_leer() {
   local inhalt
   inhalt="$(docker exec -i "$FIBU_DB_CONTAINER" pg_restore --list <"$1" 2>/dev/null)" || return 1
-  [[ "$inhalt" == *"; Archive created at "* ]] && ! grep -Eq '^[0-9]+; [0-9]+ [0-9]+ TABLE ' <<<"$inhalt"
+  [[ "$inhalt" == *"; Archive created at "* && "$inhalt" != *" TABLE "* ]]
 }
 
-# Beleg, dass es schon fibu-Daten gab: ein Dump in den Ablagen der CLI oder
-# der Sicherungsstempel. Nachweislich leere Dumps zaehlen nicht, ebenso wenig
-# der Stempel, der einen solchen nennt. Gibt den ersten Fund aus; rc 1:
-# keiner, rc 2: Ablage nicht lesbar (nie als "keiner" werten). fibu-db laeuft.
+# Beleg fuer einen Host mit nur Full-Backups: Er hat weder Stempel noch lesbaren
+# Dump, die Buecher stecken im verschluesselten Archiv. Kein Stempel, denn der
+# behauptet eine frische Sicherung. Ein Dump entsteht nur aus einer Datenbank mit
+# Schema (fibu_prepare_db_for_backup). $1: Nutzlast, $2: Full-Backup.
+fibu_full_backup_belegen() {
+  compgen -G "$1/database/fibu-db-*.dump" >/dev/null || return 0
+  datei_ersetzen "$FIBU_SECRETS_DIR/full-backup-beleg" "$2"$'\n' || \
+    warn "Beleg fuer den fibu-Dump im Full-Backup nicht festgehalten ($FIBU_SECRETS_DIR/full-backup-beleg)."
+}
+
+# Beleg, dass es schon fibu-Daten gab: ein Dump in den Ablagen der CLI, der
+# Sicherungsstempel oder ein Full-Backup mit fibu-Dump. Nachweislich leere Dumps
+# zaehlen nicht, ebenso wenig der Stempel, der einen solchen nennt. Gibt den
+# ersten Fund aus; rc 1: keiner, rc 2: Ablage nicht lesbar (nie als "keiner"
+# werten). fibu-db laeuft.
 fibu_sicherungsbeleg() {
   local ablage dir datei stempel="" leere=""
   if [[ -e "$FIBU_BACKUP_STAMP" || -L "$FIBU_BACKUP_STAMP" ]]; then
@@ -2078,19 +2266,26 @@ fibu_sicherungsbeleg() {
     printf '%s' "$FIBU_BACKUP_STAMP"
     return 0
   fi
+  datei="$FIBU_SECRETS_DIR/full-backup-beleg"
+  if [[ -e "$datei" || -L "$datei" ]]; then
+    printf 'fibu-Dump im Full-Backup %s, Beleg %s' "$(head -n1 -- "$datei" 2>/dev/null || true)" "$datei"
+    return 0
+  fi
   [[ -z "$leere" ]] || warn "Sicherungen ohne Tabellen gelten nicht als fruehere fibu-Daten: $leere" >&2
   return 1
 }
 
-# Eine Datenbank ohne Schema ist nur ohne jeden Beleg frueherer Daten der
-# erste Start; sonst fehlen die Buecher, und sie gehoeren aus der Sicherung
-# zurueck statt neu begonnen zu werden.
+# Eine Datenbank ohne Schema ist nur ohne jeden Beleg frueherer Daten (Volume
+# unter anderem Namen, Dump, Stempel, Full-Backup) der erste Start; sonst fehlen die Buecher
+# und gehoeren aus der Sicherung zurueck, statt neu begonnen zu werden.
 fibu_assert_erster_start() {
   local beleg rc=0
+  fibu_database_volume_exists || true
+  [[ -z "$_FIBU_DATEN_UNKLAR" ]] || die "Die fibu-Datenbank ist leer oder fehlt. $_FIBU_DATEN_UNKLAR"
   beleg="$(fibu_sicherungsbeleg)" || rc=$?
   case "$rc" in
     1) return 0 ;;
-    0) die "Die fibu-Datenbank ist leer, aber es gab schon Daten ($beleg): kein erster Start. $FIBU_RESTORE_HINWEIS Nur fuer einen bewussten Neubeginn den Sicherungsstempel und die fibu-Dumps aus der Sicherungsablage wegraeumen (Abschnitt 7, Erster Start)." ;;
+    0) die "Die fibu-Datenbank ist leer oder fehlt, aber es gab schon Daten ($beleg): kein erster Start. $FIBU_RESTORE_HINWEIS Nur fuer einen bewussten Neubeginn Sicherungsstempel, Full-Backup-Beleg und die fibu-Dumps aus der Sicherungsablage wegraeumen (Abschnitt 7, Erster Start)." ;;
     *) die "Sicherungsablage nicht lesbar; ob dies der erste fibu-Start ist, laesst sich nicht feststellen." ;;
   esac
 }
@@ -2098,15 +2293,17 @@ fibu_assert_erster_start() {
 # fibu-db fuer eine Sicherung bereitstellen (aendert keine Daten). rc 1: noch
 # keine fibu-Daten (Volume fehlt oder Datenbank vor dem ersten Start).
 fibu_prepare_db_for_backup() {
-  local rc=0
+  local rc=0 laeuft
   fibu_assert_kein_offener_restore "Kein fibu-Backup."
   fibu_database_volume_exists || rc=$?
-  case "$rc" in
-    0) ;;
-    1) return 1 ;;
-    *) die "fibu-Datenvolumes konnten nicht abgefragt werden." ;;
+  laeuft="$(docker inspect --format '{{.State.Running}}' "$FIBU_DB_CONTAINER" 2>/dev/null || true)"
+  case "$rc:$laeuft" in
+    0:*) ;;
+    1:*) fibu_assert_erster_start; return 1 ;;
+    3:true) ;; # pg_dump erreicht den laufenden Container unter jedem Projektnamen
+    *) die "Kein fibu-Backup. $_FIBU_DATEN_UNKLAR" ;;
   esac
-  if [[ "$(docker inspect --format '{{.State.Running}}' "$FIBU_DB_CONTAINER" 2>/dev/null || true)" != "true" ]]; then
+  if [[ "$laeuft" != "true" ]]; then
     compose --profile fibu up -d --no-deps fibu-db || die "fibu-db konnte fuer das Backup nicht gestartet werden."
   fi
   fibu_wait_db_healthy
@@ -2129,14 +2326,18 @@ backup_fibu_with_upload() {
   local dest="${1:-}" keep="${2:-}" rc=0
   fibu_managed || return 0
   fibu_sperren_zum_sichern || return 0
+  # Hinter dem Merker faellt kein Dump: Der Restore braucht vielleicht gerade ihn.
+  fibu_assert_kein_offener_restore "Kein fibu-Backup."
+  [[ -n "$dest" ]] || dest="$(resolve_backup_host_dir)" || return 1
+  # Platz schaffen, bevor die Datenbank antworten muss: Auf einer gemeinsamen
+  # vollen Platte tut sie das erst danach. Nachher weicht der aelteste dem neuen
+  # Dump. Beides haengt nicht am Upload, sonst liefe die Ablage voll.
+  fibu_dump_reste_loeschen "$dest" || rc=1
+  [[ -z "$keep" ]] || fibu_backup_rotate "$dest" "$keep" || rc=1
   if ! fibu_prepare_db_for_backup; then
     info "Noch keine fibu-Daten vorhanden; fibu-Backup entfaellt."
-    return 0
+    return "$rc"
   fi
-  [[ -n "$dest" ]] || dest="$(resolve_backup_host_dir)" || return 1
-  # Vorher macht die Rotation Platz, nachher weicht der aelteste dem neuen Dump;
-  # sie haengt nicht am Upload, sonst liefe die Ablage voll.
-  [[ -z "$keep" ]] || fibu_backup_rotate "$dest" "$keep" || rc=1
   run_backup_fibu "$dest" || return 1
   [[ -z "$keep" ]] || fibu_backup_rotate "$dest" "$keep" "$_FIBU_BACKUP_FILE" || rc=1
   # Der Object Store wird erst jetzt gebraucht; seine Pruefung laedt veraltete
@@ -2290,7 +2491,7 @@ fibu_backup_rotate() {
   (( ${#namen[@]} > keep )) || return 0
   while read -r _ name; do
     if (( count < keep )); then
-      [[ ! -f "$dir/$name.sha256" ]] || count=$((count + 1))
+      [[ ! -s "$dir/$name" || ! -s "$dir/$name.sha256" ]] || count=$((count + 1))
       continue
     fi
     rm -f -- "$dir/$name" "$dir/$name.sha256" || return 1
@@ -2308,9 +2509,11 @@ cmd_fibu_backup() {
   # In einer Subshell: Vor dem Warten gelesene Werte blieben sonst gueltig, wenn
   # ihre Zeile inzwischen aus der .env entfernt wurde.
   ( load_env; fibu_managed || die "fibu-Backup gilt fuer FIBU_DEPLOYMENT=managed." ) || exit 1
-  (( zeitplan == 0 )) || info "Zeitplan-Lauf der fibu-Sicherung ($(date -u +'%Y-%m-%dT%H:%M:%SZ'))"
+  # Auf einer vollen Platte scheitert auch das Protokoll des Zeitplans; der Lauf
+  # soll trotzdem Platz schaffen und endet deshalb nicht an einer Ausgabe.
+  (( zeitplan == 0 )) || info "Zeitplan-Lauf der fibu-Sicherung ($(date -u +'%Y-%m-%dT%H:%M:%SZ'))" || true
   fibu_sperren_zum_sichern || return 0
-  prepare_backup_host_dir
+  prepare_backup_host_dir || true
   if (( zeitplan == 1 )); then
     keep="$(fibu_backup_keep)" || die "FIBU_BACKUP_KEEP muss eine Ganzzahl von 1 bis 365 sein."
     dest="$(resolve_backup_host_dir)/$FIBU_BACKUP_SCHEDULE_DIR"
@@ -2371,10 +2574,12 @@ cmd_fibu_backup_schedule() {
 # `einspielen`: vor dem Tausch gab es keinen gueltigen Stand; Phase `pruefen`:
 # getauscht, Migration und Pruefung stehen aus). Nur ein gelungener Restore
 # entfernt ihn, und zwar bevor fibu-api startet: Hinter einem offenen Merker
-# wird nie gebucht, ein wiederholter Restore verwirft also keine Belege.
+# wird nie gebucht, ein wiederholter Restore verwirft also keine Belege. Mit dem
+# Merker verlieren fibu-api und fibu-worker ihre Datenbankverbindung.
 #
 # Jedes vorzeitige Ende, das bash noch bemerkt (die, set -e, SIGINT, SIGTERM,
-# SIGHUP), raeumt auf und nennt den geltenden Stand (fibu_restore_beenden).
+# SIGHUP), raeumt auf, stoppt hinter dem Merker laufende Dienste und nennt den
+# geltenden Stand (fibu_restore_beenden).
 # ---------------------------------------------------------------------------
 FIBU_RESTORE_CONFIRMATION="RESTORE_FIBU_DATABASE"
 FIBU_RESTORE_OHNE_SICHERUNG_WORT="BISHERIGER_STAND_UNGESICHERT"
@@ -2390,9 +2595,6 @@ FIBU_RESTORE_OHNE_SICHERUNG=0
 
 fibu_restore_offen() { [[ -e "$FIBU_RESTORE_STATE" || -L "$FIBU_RESTORE_STATE" ]]; }
 
-# Offen, und nicht cmd_fibu_restore selbst, das fibu nach dem Tausch startet.
-fibu_restore_gesperrt() { [[ "${_TAXTRONIK_INTERNAL_FIBU_RESTORE:-0}" != "1" ]] && fibu_restore_offen; }
-
 fibu_restore_merker_wert() {
   if [[ -f "$FIBU_RESTORE_STATE" && ! -L "$FIBU_RESTORE_STATE" ]]; then
     sed -n "s/^$1=//p" "$FIBU_RESTORE_STATE" 2>/dev/null | head -n1 || true
@@ -2407,6 +2609,9 @@ fibu_restore_merker_schreiben() {
     chmod 0600 "$tmp" && mv -f -- "$tmp" "$FIBU_RESTORE_STATE"; then
     # Der Merker muss einen Stromausfall vor der Datenbank ueberstehen.
     sync -- "$FIBU_RESTORE_STATE" "$(dirname "$FIBU_RESTORE_STATE")" 2>/dev/null || true
+    # Ab jetzt findet `docker start` keine Verbindung mehr vor. In einer Subshell:
+    # Die Umleitung gaelte bei einem Abbruch auch fuer die Hinweise im Trap.
+    ( fibu_laufzeit_bereitstellen managed >/dev/null ) || exit 1
     return 0
   fi
   rm -f -- "$tmp"
@@ -2468,19 +2673,25 @@ fibu_restore_neue_loeschen() {
     docker exec -i "$FIBU_DB_CONTAINER" psql -X -q -U fibu -d postgres -v ON_ERROR_STOP=1 >/dev/null
 }
 
-# Stand von cmd_fibu_restore fuer den EXIT-Trap; global, weil bash lokale
-# Variablen bei einem Ende durch set -e vor dem Trap verwirft. Phase:
+# Stand von cmd_fibu_restore fuer das Aufraeumen; global, weil bash lokale
+# Variablen bei einem Ende durch set -e vor dem EXIT-Trap verwirft. Phase:
 # vorbereiten -> einspielen (FIBU_RESTORE_DB kann bestehen) -> tauschen (Ausgang
 # offen) -> eingesetzt. ALT: neuer Name der bisherigen Datenbank, OFFEN: Der
 # Merker stand schon vorher.
+#
+# Signal-Traps rufen das Aufraeumen selbst auf, statt es mit `exit` dem EXIT-Trap
+# zu ueberlassen: Kommt dasselbe Signal noch einmal, bevor dessen erster Befehl
+# laeuft, fuehrt bash dort wieder `exit` aus, und das Aufraeumen entfaellt ganz.
+# Ein SIGHUP waehrend einer Befehlsersetzung kommt von selbst zweimal: Deren bash
+# reicht es beim Beenden noch einmal an die Prozessgruppe weiter.
 FIBU_RESTORE_PHASE=""
 FIBU_RESTORE_SIGNAL=""
 FIBU_RESTORE_BESTAND=""
 FIBU_RESTORE_OFFEN=0
 FIBU_RESTORE_ALT=""
 
-# EXIT-Trap: jedes Ende vor dem Abschluss (die, set -e, Signal). Raeumt auf und
-# nennt den geltenden Stand. $1: Exit-Code.
+# EXIT- und Signal-Trap: jedes Ende vor dem Abschluss (die, set -e, Signal).
+# Raeumt auf und nennt den geltenden Stand. $1: Exit-Code.
 fibu_restore_beenden() {
   # Ein geschlossenes Terminal sendet SIGHUP meist zweimal (Kernel und
   # Login-Shell), Strg-C wird oft wiederholt: Beides unterbricht das kurze
@@ -2490,7 +2701,8 @@ fibu_restore_beenden() {
   trap '' HUP INT PIPE
   trap - TERM EXIT
   set +e
-  local rest=1 getauscht="" lage
+  local rest=1 getauscht="" lage container
+  local -a laufend=()
   case "$FIBU_RESTORE_PHASE" in einspielen|tauschen) fibu_restore_neue_loeschen; rest=$? ;; esac
   if [[ "$FIBU_RESTORE_PHASE" == "tauschen" ]]; then
     # Nach dem Loeschen oben laeuft keine Umbenennung mehr, und ohne
@@ -2498,18 +2710,31 @@ fibu_restore_beenden() {
     # Datenbank, ob getauscht wurde.
     (( rest != 0 )) || getauscht="$(fibu_db_query "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = '${FIBU_RESTORE_ALT:-fibu}')" postgres)"
     case "$getauscht" in
-      f)
-        FIBU_RESTORE_PHASE=einspielen
-        # Der Merker galt nur dem Tausch; einen aelteren laesst er stehen.
-        if (( FIBU_RESTORE_OFFEN == 0 )) && [[ "$FIBU_RESTORE_BESTAND" == "schema" || "$FIBU_RESTORE_BESTAND" == "kein-zugriff" ]]; then rm -f -- "$FIBU_RESTORE_STATE"; fi ;;
+      f) FIBU_RESTORE_PHASE=einspielen ;;
       t) FIBU_RESTORE_PHASE=eingesetzt ;;
       *) FIBU_RESTORE_PHASE=unklar ;;
     esac
   fi
-  # `docker start` naehme die vorhandenen Container samt Verbindung.
+  # Ohne Tausch gilt ein vorhandener Stand weiter; einen Merker, der schon vorher
+  # stand, laesst der Restore stehen.
+  if [[ "$FIBU_RESTORE_PHASE" == "einspielen" && "$FIBU_RESTORE_BESTAND" =~ ^(schema|kein-zugriff)$ ]] && (( FIBU_RESTORE_OFFEN == 0 )); then
+    rm -f -- "$FIBU_RESTORE_STATE"
+  fi
+  rm -f -- "$FIBU_RESTORE_STATE".tmp.*
+  # Dateien nach dem Merker: Offen naehme `docker start` die vorhandenen Container
+  # samt Verbindung; faellt er weg, bekommen die Dienste sie zurueck.
+  ( fibu_laufzeit_bereitstellen managed >/dev/null ) || ! fibu_restore_offen || \
+    warn "Die fibu-Dienste haben noch ihre Datenbankverbindung ($FIBU_LAUFZEIT_DIR); nicht von Hand starten."
   if fibu_restore_offen; then
-    ( _TAXTRONIK_INTERNAL_FIBU_RESTORE=0 fibu_laufzeit_bereitstellen managed >/dev/null ) || \
-      warn "Die fibu-Dienste haben noch ihre Datenbankverbindung ($FIBU_LAUFZEIT_DIR); nicht von Hand starten."
+    # Wer waehrend des Restores von Hand startete, hat seine Verbindung noch.
+    for container in "$FIBU_WORKER_CONTAINER" "$FIBU_API_CONTAINER" "$FIBU_MIGRATE_CONTAINER"; do
+      [[ "$(docker inspect --format '{{.State.Running}}' "$container" 2>/dev/null)" != "true" ]] || laufend+=("$container")
+    done
+    if (( ${#laufend[@]} > 0 )); then
+      docker stop --time 60 "${laufend[@]}" >/dev/null || warn "Nicht gestoppt, sofort von Hand stoppen: docker stop ${laufend[*]}"
+      [[ "${laufend[0]}" == "$FIBU_MIGRATE_CONTAINER" ]] || \
+        warn "Von Hand gestartet: ${laufend[*]}. Was seit dem Tausch gebucht wurde, verwirft der naechste Restore; vorher notieren und danach neu erfassen."
+    fi
   fi
   if [[ "$FIBU_RESTORE_PHASE" == "unklar" ]]; then
     lage="Ergebnis des Datenbanktauschs unklar; fibu bleibt gesperrt (Merker $FIBU_RESTORE_STATE). $FIBU_RESTORE_HINWEIS"
@@ -2620,17 +2845,17 @@ cmd_fibu_restore() {
   # sich dabei mit gewoehnlichem Exit-Code, und bash haelt das Signal dann fuer
   # erledigt; pg_dump saehe nur wie gescheitert aus.
   trap 'fibu_restore_beenden "$?"' EXIT
-  trap 'FIBU_RESTORE_SIGNAL=SIGHUP; exit 129' HUP
-  trap 'FIBU_RESTORE_SIGNAL=SIGINT; exit 130' INT
-  trap 'FIBU_RESTORE_SIGNAL=SIGTERM; exit 143' TERM
+  trap 'FIBU_RESTORE_SIGNAL=SIGHUP; fibu_restore_beenden 129' HUP
+  trap 'FIBU_RESTORE_SIGNAL=SIGINT; fibu_restore_beenden 130' INT
+  trap 'FIBU_RESTORE_SIGNAL=SIGTERM; fibu_restore_beenden 143' TERM
   fibu_restore_dienste_stoppen
-  compose --profile fibu up -d --no-deps fibu-db || die "fibu-db konnte nicht gestartet werden."
-  fibu_wait_db_healthy
-  # Inhalt vor dem Merker pruefen: Ein leerer oder fremder Dump sperrt nichts.
+  fibu_db_starten
+  # Inhalt vor dem Merker pruefen: Ein leerer oder fremder Dump sperrt nichts
+  # (ohne Here-String, siehe fibu_dump_ist_leer).
   inhalt="$(docker exec -i "$FIBU_DB_CONTAINER" pg_restore --list <"$file")" || \
     die "Kein lesbares pg_dump-Archiv: $file."
   for tabelle in _prisma_migrations fibu_journal_entry; do
-    grep -Eq "^[0-9]+; [0-9]+ [0-9]+ TABLE public $tabelle " <<<"$inhalt" || \
+    [[ "$inhalt" == *" TABLE public $tabelle "* ]] || \
       die "Der Dump enthaelt keine fibu-Datenbank (Tabelle $tabelle fehlt): $file."
   done
   FIBU_RESTORE_BESTAND="$(fibu_db_bestand)" || die "Datenbankserver fibu-db nicht abfragbar."
@@ -2673,19 +2898,19 @@ cmd_fibu_restore() {
   FIBU_RESTORE_PHASE=einspielen
   fibu_restore_einspielen "$file"
   fibu_restore_pruefen
+  fibu_restore_merker_schreiben pruefen "$begonnen" "$file" "$vorab" || die "Merker $FIBU_RESTORE_STATE nicht schreibbar."
   # Ein Start von Hand (docker start, ./taxtronik compose) kennt die Sperre nicht.
+  # Erst hinter dem Merker pruefen: Danach startet keiner mehr mit Verbindung.
   for container in "$FIBU_WORKER_CONTAINER" "$FIBU_API_CONTAINER"; do
     [[ "$(docker inspect --format '{{.State.Running}}' "$container" 2>/dev/null || true)" == "true" ]] || continue
     fibu_restore_dienste_stoppen
     die "$container wurde waehrend des Restores gestartet. Kein Tausch, damit keine Buchung seit der Sicherung verlorengeht."
   done
   FIBU_RESTORE_PHASE=tauschen
-  fibu_restore_merker_schreiben pruefen "$begonnen" "$file" "$vorab" || die "Merker $FIBU_RESTORE_STATE nicht schreibbar."
   fibu_restore_tauschen "$FIBU_RESTORE_ALT" || die "Datenbanken konnten nicht getauscht werden."
   FIBU_RESTORE_PHASE=eingesetzt
 
   info "Datenbank eingesetzt; bis zum Abschluss der Pruefung bleibt fibu gesperrt (Merker $FIBU_RESTORE_STATE${vorab:+, Stand vor der Wiederherstellung: $vorab})."
-  local _TAXTRONIK_INTERNAL_FIBU_RESTORE=1
   run_fibu_migrate
   fibu_siegel_lage || die "Siegel der wiederhergestellten Datenbank nicht abfragbar."
   # Ab hier gilt der neue Stand. Erst danach startet fibu-api (Kopf oben).
@@ -2873,20 +3098,35 @@ fibu_container_networks() {
 # Datenbank fibu: vorhanden, zugaenglich, mit Schema? Der Healthcheck von fibu-db
 # (pg_isready) sieht davon nichts. rc 1: Die Lage der Siegel ist nicht pruefbar.
 _doctor_fibu_datenbank() {
-  local bestand reste
+  local bestand reste rat="$FIBU_RESTORE_HINWEIS" erst="vor dem ersten Start: ./taxtronik deploy, sonst: $FIBU_RESTORE_HINWEIS"
   bestand="$(fibu_db_bestand 2>/dev/null)" || bestand=""
   reste="$(fibu_db_query "SELECT coalesce(string_agg(datname, ' ' ORDER BY datname), '') FROM pg_database WHERE datname ~ '^fibu_(restore_neu|vor_restore_|ungesichert_)'" postgres 2>/dev/null || true)"
   [[ -z "$reste" ]] || \
     _doctor_fibu_row "WARN" "FIBU_DATENBANK_REST" "aus einer Wiederherstellung uebrig: $reste (pruefen und loeschen, docs/operations/fibu-betrieb.md, Abschnitt 7)"
+  # Liegen Daten unter anderem Namen, sind weder deploy noch Restore richtig;
+  # dieselbe Auskunft wie fibu_assert_erster_start.
+  if [[ "$bestand" == fehlt || "$bestand" == leer || "$bestand" == fremd ]]; then
+    fibu_database_volume_exists || true
+    [[ -z "$_FIBU_DATEN_UNKLAR" ]] || { rat="$_FIBU_DATEN_UNKLAR"; erst="$rat"; }
+  fi
   case "$bestand" in
     schema) _doctor_fibu_row "OK" "FIBU_DATENBANK" "vorhanden, mit Schema"; return 0 ;;
-    fehlt) _doctor_fibu_row "FEHLT" "FIBU_DATENBANK" "Datenbank fibu fehlt. $FIBU_RESTORE_HINWEIS" ;;
-    leer) _doctor_fibu_row "FEHLT" "FIBU_DATENBANK" "Datenbank fibu ist ohne Tabellen; vor dem ersten Start: ./taxtronik deploy, sonst: $FIBU_RESTORE_HINWEIS" ;;
-    fremd) _doctor_fibu_row "FEHLT" "FIBU_DATENBANK" "Datenbank fibu ist ohne fibu-Schema. $FIBU_RESTORE_HINWEIS" ;;
+    fehlt) _doctor_fibu_row "FEHLT" "FIBU_DATENBANK" "Datenbank fibu fehlt. $rat" ;;
+    leer) _doctor_fibu_row "FEHLT" "FIBU_DATENBANK" "Datenbank fibu ist ohne Tabellen; $erst" ;;
+    fremd) _doctor_fibu_row "FEHLT" "FIBU_DATENBANK" "Datenbank fibu ist ohne fibu-Schema. $rat" ;;
     kein-zugriff) _doctor_fibu_row "FEHLT" "FIBU_DATENBANK" "$FIBU_KEIN_ZUGRIFF Meldung: $(fibu_schema_vorhanden 2>&1 >/dev/null | tail -n1)" ;;
     *) _doctor_fibu_row "WARN" "FIBU_DATENBANK" "Datenbankserver nicht abfragbar" ;;
   esac
   return 1
+}
+
+# Laeuft fibu-db nicht, ist offen, ob das eigene Volume leer ist: Daten unter
+# anderem Projektnamen sind neben ihm nur ein Hinweis, ohne es ein Fehler.
+_doctor_fibu_volume() {
+  local status=WARN rc=0
+  fibu_database_volume_exists || rc=$?
+  (( rc < 2 )) || status=FEHLT
+  [[ -z "$_FIBU_DATEN_UNKLAR" ]] || _doctor_fibu_row "$status" "FIBU_VOLUME" "$_FIBU_DATEN_UNKLAR"
 }
 
 _doctor_fibu_live() {
@@ -2896,6 +3136,7 @@ _doctor_fibu_live() {
   status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$FIBU_DB_CONTAINER" 2>/dev/null || true)"
   if [[ -z "$status" ]]; then
     _doctor_fibu_row "WARN" "FIBU_CONTAINER" "nicht gestartet (./taxtronik fibu setup managed bzw. deploy)"
+    _doctor_fibu_volume
     return 0
   fi
   if [[ "$status" == "healthy" ]]; then _doctor_fibu_row "OK" "FIBU_DB" "healthy"
@@ -2904,6 +3145,7 @@ _doctor_fibu_live() {
   case "$code" in
     "exited 0") _doctor_fibu_row "OK" "FIBU_MIGRATE" "erfolgreich beendet" ;;
     "") _doctor_fibu_row "WARN" "FIBU_MIGRATE" "kein Lauf sichtbar" ;;
+    "running "*) _doctor_fibu_row "WARN" "FIBU_MIGRATE" "laeuft noch; doctor danach wiederholen" ;;
     *) _doctor_fibu_row "FEHLT" "FIBU_MIGRATE" "nicht erfolgreich ($code); Logs: ./taxtronik compose --profile fibu logs fibu-migrate" ;;
   esac
   status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$FIBU_API_CONTAINER" 2>/dev/null || true)"
@@ -2957,7 +3199,10 @@ _doctor_fibu_live() {
       _doctor_fibu_row "OK" "FIBU_NETZ_${container#taxtronik-}" "nur Frontend-Netz"
     fi
   done
-  [[ "$(docker inspect --format '{{.State.Running}}' "$FIBU_DB_CONTAINER" 2>/dev/null || true)" == "true" ]] || return 0
+  if [[ "$(docker inspect --format '{{.State.Running}}' "$FIBU_DB_CONTAINER" 2>/dev/null || true)" != "true" ]]; then
+    _doctor_fibu_volume
+    return 0
+  fi
   _doctor_fibu_datenbank || return 0
   fibu_siegel_lage || rc=$?
   if (( rc == 2 )); then
@@ -3064,7 +3309,7 @@ _doctor_fibu_laufzeit() {
       _doctor_fibu_row "FEHLT" "FIBU_LAUFZEIT" "$datei ist keine regulaere Datei ($ist)"
     elif [[ "${ist% *}" != "$uid $uid 400" ]]; then
       _doctor_fibu_row "FEHLT" "FIBU_LAUFZEIT" "$datei: Eigentuemer/Modus ${ist% *} statt $uid $uid 400 -> ./taxtronik fibu setup $mode"
-    elif [[ "${ist##* }" != "$soll" && "$quelle" == url:* ]] && fibu_restore_gesperrt; then
+    elif [[ "${ist##* }" != "$soll" && "$quelle" == url:* ]] && fibu_restore_offen; then
       _doctor_fibu_row "FEHLT" "FIBU_LAUFZEIT" "$datei enthaelt trotz unvollstaendiger Wiederherstellung die Datenbankverbindung; fibu nicht von Hand starten. $FIBU_RESTORE_HINWEIS"
     elif [[ "${ist##* }" != "$soll" ]]; then
       _doctor_fibu_row "FEHLT" "FIBU_LAUFZEIT" "$datei ist veraltet (weicht von $FIBU_SECRETS_DIR ab) -> ./taxtronik fibu setup $mode stellt die Dateien neu bereit"

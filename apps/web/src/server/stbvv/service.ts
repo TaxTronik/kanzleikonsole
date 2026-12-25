@@ -9,6 +9,7 @@ import {
   type FeeCalculationInput,
 } from '@taxtronik/tax';
 import { screeningJson } from '@taxtronik/tax/screening/persistence';
+import { readableTrace } from '@/lib/stbvv-trace';
 import { ActionError } from '@/server/actions/staff-action';
 import {
   checkDraftInvoice,
@@ -105,20 +106,6 @@ const EXPENSE_LABELS: Record<ExpenseKind, string> = {
  *  „ergibt“, beide mit Dezimalpunkt. Daran werden Bestandsentwürfe erkannt. */
 type LegacyDescription = 'arrow' | 'decimal_point';
 
-/** Der Nachweis speichert Zahlen in Rohform; auf dem Beleg steht ein Dezimalkomma. */
-function decimalComma(text: string): string {
-  return text.replace(/(\d)\.(?=\d)/g, '$1,');
-}
-
-/** Interne Positionskennungen im Rechenweg durch die gedruckte Positionsnummer ersetzen. */
-function withPositionNumbers(trace: string, lines: readonly FeeLine[]): string {
-  return lines.reduce(
-    (text, line, index) =>
-      text.replaceAll(`Beratung ${line.id} nach`, `Beratung (Position ${index + 1}) nach`),
-    trace,
-  );
-}
-
 function feeLineDescription(
   l: FeeLine,
   lines: readonly FeeLine[],
@@ -127,10 +114,8 @@ function feeLineDescription(
   const rawTrace = l.trace.join(' ');
   const trace = legacy === 'arrow' ? rawTrace : rawTrace.replaceAll('→', 'ergibt');
   const amounts = `${l.value === null ? '' : `Gegenstandswert: ${l.value} EUR; `}${l.rate}/${l.denominator}; Anzahl ${l.quantity}; Gebühr vor Anrechnung ${(l.beforeCreditCents / 100).toFixed(2)} EUR; Anrechnung ${(l.creditCents / 100).toFixed(2)} EUR.`;
-  const calculation = legacy
-    ? `${amounts}\n${trace}`
-    : decimalComma(`${amounts}\n${withPositionNumbers(trace, lines)}`);
-  return `${l.description} · ${l.provision} · ${l.matter}\n${calculation}\n${l.source}`;
+  const calculation = `${amounts}\n${trace}`;
+  return `${l.description} · ${l.provision} · ${l.matter}\n${legacy ? calculation : readableTrace(calculation, lines)}\n${l.source}`;
 }
 
 interface FeePosition {

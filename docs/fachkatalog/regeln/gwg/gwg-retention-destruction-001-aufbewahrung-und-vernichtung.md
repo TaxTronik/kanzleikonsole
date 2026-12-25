@@ -49,6 +49,22 @@ code_refs:
   - packages/db/prisma/migrations/20260831101000_gwg_person_links/migration.sql
   - apps/web/src/server/gwg/identity-document-links.ts
   - packages/gwg/src/retention.ts
+  - packages/gwg/src/check-lifecycle.ts
+  - apps/web/src/server/gwg/check-mutation.ts
+  - apps/web/src/server/gwg/check-cycle.ts
+  - apps/web/src/server/gwg/check-decisions.ts
+  - apps/web/src/server/gwg/reverification.ts
+  - apps/web/src/server/gwg/professional-review.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/start-check-cycle-form.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/gwg-page-overview.tsx
+  - apps/web/src/app/staff/(protected)/clients/onboarding/[id]/page.tsx
+  - apps/web/src/server/gwg-onboarding/invite-availability.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/cockpit-cards.tsx
+  - apps/web/src/app/staff/(protected)/clients/onboarding/[id]/actions.ts
+  - apps/web/src/server/screening/gwg-gate.ts
+  - apps/web/src/server/n8n/operations.ts
+  - apps/web/src/app/staff/(protected)/dashboard/widgets/list-widgets.tsx
+  - packages/mail/src/outbox-relevance.ts
   - packages/gwg/src/review-queue.ts
   - packages/db/prisma/migrations/20261020100000_tcms_document_reference_gwg_destruction/migration.sql
   - packages/db/prisma/migrations/20261021150000_tcms_gwg_evidence_tax_retention/migration.sql
@@ -62,14 +78,31 @@ code_refs:
   - apps/worker/src/maintenance-backlog.ts
   - packages/config/src/job-queues.ts
   - packages/db/prisma/migrations/20261222121003_gwg_evidence_protected_copy/migration.sql
+  - packages/db/prisma/migrations/20261222132001_gwg_destroyed_document_folder/migration.sql
+  - packages/db/prisma/migrations/20261222134000_gwg_document_set_final_state/migration.sql
+  - packages/db/prisma/migrations/20261222135000_gwg_identity_confirmation_unchanged/migration.sql
+  - packages/db/prisma/migrations/20261222136000_gwg_client_kind_change/migration.sql
+  - packages/db/prisma/sql/functions/app.protect_verified_gwg_representative().sql
 test_refs:
   - packages/db/src/__tests__/gwg-open-first-check-retention.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/page-render.test.tsx
   - apps/web/src/server/mandate-expansion/__tests__/service-db.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/actions.test.ts
   - packages/db/src/__tests__/gwg-destruction.test.ts
+  - packages/db/src/__tests__/gwg-identity-assignment.test.ts
+  - apps/web/src/app/staff/(protected)/documents/__tests__/folder-hidden-documents-db.test.ts
   - packages/db/src/__tests__/gwg-person-links.test.ts
   - apps/web/src/server/gwg/__tests__/retention.test.ts
+  - apps/web/src/server/gwg/__tests__/vernichtete-pruefung-db.test.ts
+  - apps/web/src/app/staff/(protected)/clients/onboarding/__tests__/gwg-einladung-db.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/__tests__/gwg-expiry-warning.test.tsx
+  - apps/web/src/server/gwg/__tests__/professional-review.test.ts
+  - apps/web/src/server/gwg/__tests__/reverification.test.ts
+  - packages/gwg/src/__tests__/check-lifecycle.test.ts
+  - packages/mail/src/__tests__/outbox-relevance.test.ts
+  - apps/web/src/server/n8n/__tests__/operations-db.test.ts
+  - apps/web/src/app/staff/(protected)/dashboard/__tests__/gwg-expiring-widget-db.test.ts
+  - apps/worker/src/jobs/__tests__/gwg-expiry-mandate-end-db.test.ts
   - apps/web/src/app/staff/(protected)/admin/gwg-retention/__tests__/actions.test.ts
   - apps/worker/src/jobs/__tests__/gwg-expiry-check.test.ts
   - packages/gwg/src/__tests__/retention.test.ts
@@ -94,6 +127,7 @@ related_rules:
   - GWG-BENEFICIAL-OWNERS-001
   - GWG-SELF-ONBOARDING-001
   - GWG-PERSON-LINKS-001
+  - GWG-REVERIFICATION-VALIDITY-001
   - TCMS-NACHWEIS-001
 tags:
   - aufbewahrung
@@ -214,7 +248,17 @@ Code und einzelne Tests bereits um 23:00 UTC am deutschen Neujahrsbeginn
 noch das Vorjahr an. Satz 3 und 4 des § 8 Abs. 4 GwG benennen die beiden
 Fristanker. Die Prüfung zur Durchführung der Vernichtung bleibt manuell.
 
-Ein mit `destroyedAt` markiertes Prüfskelett erscheint in der Staff-Einzelprüfung ausdrücklich als vernichtet. Historische Status-/Verlaufsdaten begründen keinen grünen Freigabehinweis und keinen Onboarding-Fortsetzungslink. Personen-, Register-, Nachweis-, Risiko-, Einladungs- und Entscheidungsbereiche werden nicht aus dem Skelett oder aktuellen Mandantenstammdaten rekonstruiert. Der vorhandene Start eines neuen Zyklus bleibt für terminale Status erhalten; die bestehende Kopierlogik übernimmt aus vernichteten Quellen keine Identifizierungsdaten. Für nichtterminale vernichtete Skelette wird keine zusätzliche Wiederaufnahmeentscheidung eingeführt.
+Ein mit `destroyedAt` markiertes Prüfskelett erscheint in der Staff-Einzelprüfung ausdrücklich als vernichtet. Historische Status-/Verlaufsdaten begründen keinen grünen Freigabehinweis und keinen Onboarding-Fortsetzungslink. Personen-, Register-, Nachweis-, Risiko-, Einladungs- und Entscheidungsbereiche werden nicht aus dem Skelett oder aktuellen Mandantenstammdaten rekonstruiert. Die Kopierlogik übernimmt aus vernichteten Quellen keine Identifizierungsdaten.
+
+Ein vernichtetes Skelett behält seinen Status, auch `DRAFT`, `IN_REVIEW` oder `VERIFIED`, und lässt sich nicht mehr ändern oder entscheiden. Es gilt weder als offene noch als gültige Prüfung: nicht für den Start eines neuen Zyklus, die Selbstauskunft, Stammdatenänderungen, Übergabe und Freigabe, die Mandatsanlage, den Sanktionslistenabgleich, Ablaufwarnungen, Mails und n8n. Eine neue Prüfung beginnt leer (GWG-REVERIFICATION-VALIDITY-001). Die GwG-Karte der Mandantenakte zeigt „Vernichtet“ mit Datum statt des früheren Status. Auch der Prüfverlauf zeigt „Vernichtet“ und nennt den früheren Status nur im Text; bis zum 23.12.2026 stand dort bei einer freigegebenen Prüfung weiter ein grünes „Verifiziert“. Mandatsanlage und GwG-Seite nennen die Vernichtung als Grund, warum erst eine neue Prüfung zu beginnen ist.
+
+Die Vernichtung einer Prüfung scheiterte bis zur Migration `20261222134000` am Satzwächter (GWG-IDENTIFICATION-EVIDENCE-001), wenn der Ausweis einer wirtschaftlich berechtigten Person aus Vorder- und Rückseite bestand, bestätigt oder nicht. Bei einer Person in beiden Rollen galt das auch für einen bestätigten Ausweis an der Vertretung. `gwg-destruction.test.ts` prüft alle acht Fälle.
+
+Bis zur Migration `20261222135000` scheiterte auch die Vernichtung eines bestätigten Ausweises, wenn eine natürliche Person als Mandant seit der Bestätigung umbenannt oder in eine andere Mandantenart geändert worden war. Die Dateien waren dann schon gelöscht, Name und Ausweisnummer blieben gespeichert, und die Prüfung ließ sich nicht vernichten. Die Datenbank prüft den Namen seitdem nur noch beim Zuordnen, Umbenennen und Bestätigen. Nach dem Update lässt sich ein so hängen gebliebener Vorgang wiederholen. `actions-db.test.ts` vernichtet in beiden Fällen Beleg und Prüfung.
+
+Bis zur Migration `20261222136000` ließ sich eine Prüfung mit Doppelrolle nicht vernichten, wenn der Mandant inzwischen eine natürliche Person war. Die Vernichtung löscht zuerst die wirtschaftlich Berechtigten und löst damit den Verweis der Vertretung; der Wächter verlangte dafür einen Rechtsträger und brach ab. Er prüft die Mandantenart jetzt nur noch beim Erfassen und inhaltlichen Ändern einer Vertretung. `actions-db.test.ts` vernichtet solche Prüfungen mit Status VERIFIED, REJECTED und EXPIRED.
+
+Bis zum 22.12.2026 stand hier: „Für nichtterminale vernichtete Skelette wird keine zusätzliche Wiederaufnahmeentscheidung eingeführt.“ In der Umsetzung zählte ein solches Skelett aber als offene Prüfung, die sich nicht bearbeiten ließ. Neue Prüfung, GwG-relevante Stammdatenänderung und Selbstauskunft scheiterten für diesen Mandanten dauerhaft. Ob nach einer Vernichtung eine neue Prüfung beginnen darf, ist damit nur technisch beantwortet; die fachliche Bestätigung steht aus.
 
 `retention.ts` berechnet den regulären Stichtag als 1. Januar nach fünf vollen
 Kalenderjahren und eine entsprechende Zehnjahresgrenze. Beendete Mandate und
@@ -312,6 +356,12 @@ als historische `GwgIdDocument`-Zeile erhalten. Das Lösen einer irrtümlichen
 Zuordnung entfernt dagegen nur diese Verknüpfungszeile; das Dokument und seine
 Object-Store-Versionen verbleiben bis zum kontrollierten Vernichtungspfad in
 der Mandantenakte.
+
+Der Eintrag eines vernichteten Belegs bleibt unveränderlich. Ausgenommen sind der
+Änderungszeitpunkt und seit Migration `20261222132001` der Ablageordner: Er gehört
+nicht zum Nachweis der Vernichtung, und ein Ordner mit einem solchen Eintrag ließ
+sich sonst nicht löschen. `folder-hidden-documents-db.test.ts` belegt das Löschen,
+`gwg-destruction.test.ts` die übrige Sperre.
 
 Trägt ein zugeordneter Nachweis noch ungeschützte ältere Versionen, sichert die
 erneute Wahl des Datei-Typs sie unter Object-Lock (DOC-VERSION-IMMUTABILITY-001,

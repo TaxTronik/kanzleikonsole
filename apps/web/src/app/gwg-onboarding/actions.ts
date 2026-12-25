@@ -202,6 +202,12 @@ function logInviteLoadFailure(
   );
 }
 
+/** Abgelöste Nachweise gehören nicht mehr zum Formular des Mandanten. */
+const CURRENT_CHECK_DOCUMENT_IDS = {
+  where: { supersededAt: null },
+  select: { documentId: true },
+} as const;
+
 async function loadInviteForWrite(rawToken: string) {
   const tokenHash = hashInviteToken(rawToken);
   const inv = await prismaOwner.gwgOnboardingInvite.findFirst({
@@ -209,9 +215,7 @@ async function loadInviteForWrite(rawToken: string) {
     include: {
       client: true,
       gwgCheck: {
-        select: {
-          idDocuments: { select: { documentId: true } },
-        },
+        select: { idDocuments: CURRENT_CHECK_DOCUMENT_IDS },
       },
       // D-08: Uploads der Einladung allein über document.gwg_onboarding_invite_id.
       uploadedDocuments: FINALIZED_INVITE_UPLOAD_IDS,
@@ -528,7 +532,7 @@ export async function loadOnboardingIdentitySourceAction(input: {
         where: { id: invite.id, tenantId: invite.tenantId, tokenHash },
         select: {
           uploadedDocuments: FINALIZED_INVITE_UPLOAD_IDS,
-          gwgCheck: { select: { idDocuments: { select: { documentId: true } } } },
+          gwgCheck: { select: { idDocuments: CURRENT_CHECK_DOCUMENT_IDS } },
         },
       });
       const allowed = new Set([

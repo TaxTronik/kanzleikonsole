@@ -131,7 +131,10 @@ describe('GWG-SELF-ONBOARDING-001 / GWG-IDENTIFICATION-EVIDENCE-001: token-bound
         where: { versions: { some: { scanStatus: 'CLEAN' } } },
         select: { id: true },
       },
-      gwgCheck: { select: { idDocuments: { select: { documentId: true } } } },
+      // Abgelöste Nachweise gehören nicht mehr zum Formular.
+      gwgCheck: {
+        select: { idDocuments: { where: { supersededAt: null }, select: { documentId: true } } },
+      },
     });
     expect(m.revalidateInvite.mock.invocationCallOrder[0]).toBeLessThan(
       m.currentInvite.mock.invocationCallOrder[0]!,

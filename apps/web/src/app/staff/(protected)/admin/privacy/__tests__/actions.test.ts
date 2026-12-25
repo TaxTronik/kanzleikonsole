@@ -108,7 +108,10 @@ describe('saveConsentOptionsAction', () => {
     formData.set('catalogJson', JSON.stringify(catalog));
     formData.set('expectedRevision', revision.toISOString());
 
-    expect(await saveConsentOptionsAction(null, formData)).toEqual({ ok: true });
+    expect(await saveConsentOptionsAction(null, formData)).toEqual({
+      ok: true,
+      revision: revision.toISOString(),
+    });
     expect(mocks.staffActionGuard).toHaveBeenCalledWith({ requireAdmin: true });
     expect(tx.tenantSetting.updateMany).toHaveBeenCalledWith({
       where: {
@@ -168,7 +171,7 @@ describe('saveConsentOptionsAction', () => {
 
     const result = await saveConsentOptionsAction(null, formData);
 
-    expect(result).toEqual({ ok: true });
+    expect(result).toEqual({ ok: true, revision: revision.toISOString() });
     expect(tx.$executeRaw).toHaveBeenCalledOnce();
     expect(tx.tenantSetting.updateMany).toHaveBeenCalledWith({
       where: {

@@ -46,6 +46,7 @@ import {
 } from '@/components/tcms/programm/kontakte';
 import { mitPortalzugang } from '@/components/tcms/empfaenger';
 import { TcmsZustand } from '@/components/tcms/zustand';
+import { SavedMessageScope } from '@/components/saved-message';
 import { kontakteMitPortalzugangTx } from '@/server/tcms/personen';
 import { isStaffAdmin } from '@/server/auth/rbac';
 import { personIdsAus, type TcmsNamen } from '@/server/tcms/namen';
@@ -435,7 +436,9 @@ function Stufen({ m }: { m: EinrichtungModell }) {
         s.nr === m.schritt ? (
           <StufeOffen key={s.nr} nr={s.nr} titel={stufenTitel(s.nr, s.titel)}>
             <OffenePunkte m={m} />
-            <SchrittInhalt key={m.entwurf.stand ?? 0} m={m} />
+            <SavedMessageScope key={m.seite.mandantId}>
+              <SchrittInhalt key={m.entwurf.stand ?? 0} m={m} />
+            </SavedMessageScope>
           </StufeOffen>
         ) : (
           <StufeZu

@@ -211,19 +211,25 @@ export async function buildInboxAttachmentDownloadResponse(
   }
   // Erst ein erfolgreich geöffnetes Storage-Objekt wird protokolliert. Das
   // Ereignis behauptet bewusst keinen vollständig übertragenen Response-Body.
-  await withTenantContext(source.audit.context, (tx) =>
-    evidenceService.record(tx, {
-      tenantId: source.audit.context.tenantId,
-      actorType: source.audit.actorType,
-      actorId: source.audit.actorId,
-      action: 'portal_inbox.attachment_download_stream_opened',
-      resourceType: 'portal_inbox_attachment',
-      resourceId: source.audit.attachmentId,
-      after: { acceptedDocument: source.audit.acceptedDocument },
-      ip: getClientIp(request.headers),
-      userAgent: request.headers.get('user-agent'),
-    }),
-  );
+  try {
+    await withTenantContext(source.audit.context, (tx) =>
+      evidenceService.record(tx, {
+        tenantId: source.audit.context.tenantId,
+        actorType: source.audit.actorType,
+        actorId: source.audit.actorId,
+        action: 'portal_inbox.attachment_download_stream_opened',
+        resourceType: 'portal_inbox_attachment',
+        resourceId: source.audit.attachmentId,
+        after: { acceptedDocument: source.audit.acceptedDocument },
+        ip: getClientIp(request.headers),
+        userAgent: request.headers.get('user-agent'),
+      }),
+    );
+  } catch (error) {
+    // Ohne Protokoll keine Auslieferung; die Verbindung zum Object Store nicht offen lassen.
+    await object.body.cancel(error).catch(() => undefined);
+    throw error;
+  }
   const headers: Record<string, string> = {
     'content-type': source.mimeType || 'application/octet-stream',
     // Nach der Übernahme ist der Name der Dokumenttitel ohne Endung.

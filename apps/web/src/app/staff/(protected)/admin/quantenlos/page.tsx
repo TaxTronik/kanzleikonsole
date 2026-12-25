@@ -18,12 +18,19 @@ import { readModules } from '@/server/settings/modules';
 import { getIbmTokenStatus } from '@/server/settings/quantenlos';
 import { buildLosRahmen, getPendingLos, getLosStart, listLosZiehungen } from '@/server/risk';
 import { berlinYmd, berlinYmdAfterDays } from '@/lib/fmt';
+import { ListPageNav } from '@/components/offset-pagination';
+import type { ListParam } from '@/lib/list-page';
 import { QuantenlosPanel } from './quantenlos-panel';
 
-export default async function QuantenlosPage() {
+export default async function QuantenlosPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ page?: ListParam }>;
+}) {
   const session = await requireStaffPage({ admin: true });
   await requireModulePage('staff', 'risk');
 
+  const { page } = await searchParams;
   const { tenantId, staffId } = session.user;
   const ctx = { tenantId, actorId: staffId, actorType: 'STAFF' as const };
 
@@ -39,11 +46,11 @@ export default async function QuantenlosPage() {
     ? await Promise.all([
         buildLosRahmen(ctx, zeitraum),
         getPendingLos(ctx),
-        listLosZiehungen(ctx, 10),
+        listLosZiehungen(ctx, page),
         getIbmTokenStatus(ctx),
         getLosStart(ctx),
       ])
-    : [[], null, [], { hinterlegt: false, suffix: null, gesetztAm: null }, null];
+    : [[], null, null, { hinterlegt: false, suffix: null, gesetztAm: null }, null];
 
   return (
     <div className="p-8">
@@ -78,12 +85,16 @@ export default async function QuantenlosPage() {
         </div>
       ) : (
         <QuantenlosPanel
-          key={openStart?.attemptId ?? pending?.jobId ?? 'ready'}
+          // Je Seite neu: Das Panel übernimmt die Ziehungen nur beim ersten Rendern.
+          key={`${openStart?.attemptId ?? pending?.jobId ?? 'ready'}:${ziehungen?.page}`}
           initialStart={openStart}
           initialZeitraum={zeitraum}
           initialN={rahmen.length}
           initialPending={pending}
-          initialZiehungen={ziehungen}
+          initialZiehungen={ziehungen?.rows ?? []}
+          ziehungenNav={
+            ziehungen && <ListPageNav list={ziehungen} basePath="/staff/admin/quantenlos" />
+          }
           initialIbmToken={ibmToken}
         />
       )}

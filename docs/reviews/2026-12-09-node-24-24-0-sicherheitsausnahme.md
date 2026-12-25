@@ -95,3 +95,6 @@ Pin-Stellen ist der Wechsel auf 24.22.3 (Commit `5ab00a41`).
 
 Die Docker-Basis ist nachgezogen: Web und Worker laufen auf `node:24.24.0-alpine3.24` mit Digest.
 Nachweise im [Bericht vom 18. Dezember](2026-12-18-node-24-24-0-images.md).
+
+**Nachtrag vom 22. Dezember 2026:** Was von den offenen Punkten dieses Berichts inzwischen erledigt
+ist, steht im [Abgleich früherer Berichte](2026-12-21-vollpruefung-nachweise/fruehere-berichte.md).

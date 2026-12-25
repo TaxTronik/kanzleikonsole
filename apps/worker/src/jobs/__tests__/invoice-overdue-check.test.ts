@@ -183,7 +183,7 @@ describe('U-1/RF-8: Statuswechsel + Audit + Notification in einer Tx', () => {
         staffId: 'staff-1',
         kind: 'INVOICE_OVERDUE',
         title: 'Rechnung RE-2026-0001 überfällig (3 Tage)',
-        body: 'Mandant: Muster GmbH · Brutto: 119.00 €',
+        body: 'Mandant: Muster GmbH · Brutto: 119,00\u00a0€',
         href: '/staff/invoices/inv-1',
         resourceType: 'invoice',
         resourceId: 'inv-1',
@@ -193,6 +193,22 @@ describe('U-1/RF-8: Statuswechsel + Audit + Notification in einer Tx', () => {
     expect(h.filterStaffAccessClientTx).toHaveBeenCalledWith(h.tx, TENANT, ['staff-1'], 'client-1');
     expect(h.tx.staffUser.findMany).not.toHaveBeenCalled();
     expect(result).toEqual({ updated: 1, notified: 1 });
+  });
+
+  it.each([
+    ['1234.5', '1.234,50\u00a0€'],
+    ['0.5', '0,50\u00a0€'],
+    ['1234567.89', '1.234.567,89\u00a0€'],
+  ])('nennt den Bruttobetrag %s in deutscher Schreibweise', async (totalAmount, betrag) => {
+    h.tx.invoice.findMany.mockResolvedValue([
+      invoice({ totalAmount: { toString: () => totalAmount } }),
+    ]);
+
+    await run();
+
+    expect(h.notify).toHaveBeenCalledWith(h.tx, [
+      expect.objectContaining({ body: `Mandant: Muster GmbH · Brutto: ${betrag}` }),
+    ]);
   });
 
   it('Singular bei genau 1 Tag Verzug', async () => {

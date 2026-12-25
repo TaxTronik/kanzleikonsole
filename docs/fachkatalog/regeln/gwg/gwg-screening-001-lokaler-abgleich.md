@@ -44,6 +44,7 @@ test_refs:
   - packages/db/src/__tests__/screening-fees-rls.test.ts
   - packages/tax/src/screening/screening.test.ts
   - packages/tax/src/screening/persistence.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/screening/__tests__/page.test.tsx
   - apps/web/src/server/screening/__tests__/gwg-gate.test.ts
   - apps/web/src/server/screening/__tests__/gwg-gate-db.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/actions.test.ts
@@ -57,6 +58,7 @@ related_rules:
   - GWG-RISK-REVIEW-001
   - ACCESS-TENANT-RLS-001
   - ACCESS-CLIENT-MODE-001
+  - GWG-REPRESENTATIVE-AUTHORITY-001
 tags:
   - feature-erweiterung
   - ungepruefter-entwurf
@@ -81,7 +83,10 @@ gebundene Nachweise voraus. Bereits verifizierte Checks werden nicht verändert.
 Offizieller Datenstand mit Hash, Publikationsdatum und erfolgreichem Abruf;
 Person/Firma, Rolle, ggf. Geburtsdatum. Für freigaberelevante Nachweise sind
 GwG-Check-ID, Snapshot-Hash und stabile Ziel-ID Pflicht. Die Zielmenge umfasst
-Mandant/Gesellschaft, sämtliche Vertreter und wirtschaftlich Berechtigten.
+Mandant/Gesellschaft, sämtliche Vertreter und wirtschaftlich Berechtigten. Ist der
+Mandant eine natürliche Person, zählen Vertreter aus einer früheren Zeit als Rechtsträger
+nicht dazu, die sonst erfassten Personen weiterhin. Das ist eine Produktannahme und fachlich
+nicht bestätigt (GWG-REPRESENTATIVE-AUTHORITY-001).
 Bei natürlichen Personen zusätzlich PEP-Ergebnis, Begründung und Quellen-URL.
 
 ## Entscheidungslogik
@@ -170,12 +175,14 @@ Anwendungs-Freigabepfad; sie ersetzt keine organisatorische Kontrolle.
 Sind Datenquelle, Schwellen, Namensvarianten und Trefferbearbeitung angemessen?
 Welche Maßnahmen erfordern bestätigte Sanktionstreffer? Wie werden PEP-Quellen
 und notwendige Folgepflichten beurteilt? Welcher Aufbewahrungs-/Löschpfad ist für
-die neuen Nachweise freizugeben?
+die neuen Nachweise freizugeben? Sind nach dem Wechsel zur natürlichen Person auch die
+Vertreter des früheren Rechtsträgers abzugleichen?
 
 ## Technische Nachweise
 
 Parser-/Matcher-Tests, Quellschutz-/Idempotenztests, aktuelle Personen-/Fassungs-
 Gate-Tests und ein Action-Test zeigen die Sperre vor dem VERIFIED-Claim.
+`gwg-gate.test.ts` belegt auch, dass übrig gebliebene Vertreter einer natürlichen Person nicht zählen.
 `gwg-gate-db.test.ts` belegt gegen PostgreSQL, dass der Quellenstand auch für
 zugeordnete Berufsträger ohne Leitungsrolle bis zum Commit festgehalten wird.
 Echte PostgreSQL-Tests führen die Produktions-Quellenablage und idempotente

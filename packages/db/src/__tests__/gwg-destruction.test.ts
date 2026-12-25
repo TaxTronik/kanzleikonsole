@@ -235,6 +235,101 @@ async function attachConfirmedNaturalIdentity(
   });
 }
 
+/**
+ * Fällige Prüfung einer Person mit einem Ausweis aus Vorder- und Rückseite. Bei einer Person
+ * in beiden Rollen kann er an jeder der beiden IDs liegen.
+ */
+async function dueCheckWithTwoSidedIdentity(
+  person: { owner: boolean; representative: boolean; identityOn?: 'representative' },
+  confirmed: boolean,
+): Promise<{ checkId: string; documentIds: string[] }> {
+  return owner.$transaction(async (tx) => {
+    await tx.$queryRaw(Prisma.sql`SELECT set_config('app.current_tenant_id', ${tenantId}, true)`);
+    await tx.$queryRaw(Prisma.sql`SELECT set_config('app.current_actor_type', 'STAFF', true)`);
+    await tx.$queryRaw(Prisma.sql`SELECT set_config('app.current_actor_id', ${staffId}, true)`);
+    const client = await tx.client.create({
+      data: {
+        tenantId,
+        kind: 'JURPERS',
+        name: 'Zweiseitiger Ausweis GmbH',
+        allowActive: false,
+        mandateEndedAt: new Date('2010-01-01T00:00:00.000Z'),
+      },
+    });
+    const { id: gwgCheckId } = await tx.gwgCheck.create({
+      data: { tenantId, clientId: client.id, status: 'IN_REVIEW' },
+    });
+    const beneficialOwner = person.owner
+      ? await tx.gwgBeneficialOwner.create({ data: { gwgCheckId, fullName: 'Anna Muster' } })
+      : null;
+    const representative = person.representative
+      ? await tx.gwgRepresentative.create({
+          data: {
+            gwgCheckId,
+            fullName: 'Anna Muster',
+            position: 0,
+            linkedBeneficialOwnerId: beneficialOwner?.id ?? null,
+          },
+        })
+      : null;
+    const documentSetId = crypto.randomUUID();
+    const confirmedAt = confirmed ? new Date() : null;
+    const documentIds: string[] = [];
+    for (const side of ['Vorderseite', 'Rückseite']) {
+      const document = await tx.document.create({
+        data: {
+          tenantId,
+          clientId: client.id,
+          title: `Ausweis ${side}`,
+          classification: 'GWG_EVIDENCE',
+          mimeType: 'image/png',
+          retentionUntil: new Date('2015-01-01T00:00:00Z'),
+        },
+      });
+      documentIds.push(document.id);
+      await tx.documentVersion.create({
+        data: {
+          documentId: document.id,
+          versionNo: 1,
+          storageBucket: 'gwg-test',
+          storageKey: `gwg-test/${document.id}`,
+          storageVersionId: `version-${document.id}`,
+          sha256: Buffer.alloc(32, documentIds.length),
+          sizeBytes: 1n,
+          immutable: true,
+          scanStatus: 'CLEAN',
+          scanCompletedAt: new Date(),
+          createdById: staffId,
+        },
+      });
+      await tx.gwgIdDocument.create({
+        data: {
+          gwgCheckId,
+          documentSetId,
+          documentId: document.id,
+          type: 'PERSONALAUSWEIS',
+          ownerName: 'Anna Muster',
+          ...(beneficialOwner && person.identityOn !== 'representative'
+            ? { beneficialOwnerSubjectId: beneficialOwner.id }
+            : { representativeSubjectId: representative!.id }),
+          identityAssignmentConfirmedAt: confirmedAt,
+          identityAssignmentConfirmedBy: confirmed ? staffId : null,
+          verifiedAt: confirmedAt,
+          number: 'L01X00T47',
+          issuedBy: 'Stadt Berlin',
+          issueDate: new Date('2020-01-01'),
+          expiryDate: new Date('2030-01-01'),
+        },
+      });
+    }
+    await tx.document.updateMany({
+      where: { id: { in: documentIds } },
+      data: { gwgDestructionRequestedAt: new Date(), gwgDestructionRequestedBy: staffId },
+    });
+    return { checkId: gwgCheckId, documentIds };
+  });
+}
+
 describeWithDatabase('GwG-Vernichtung immutable DocumentVersion', () => {
   it('erzwingt für jede neue immutable Version eine konkrete Storage-VersionId', async () => {
     await dbAbgewiesen(
@@ -701,6 +796,57 @@ describeWithDatabase('GwG-Vernichtung immutable DocumentVersion', () => {
     });
   });
 
+  // GWG-IDENTIFICATION-EVIDENCE-001: Mit der Person verliert der Satz seine Zuordnung, danach
+  // leert die Vernichtung seine Angaben. Der Satzwächter darf nur den Endstand bewerten.
+  it.each([
+    ['wirtschaftlich berechtigten Person', { owner: true, representative: false }, true],
+    ['wirtschaftlich berechtigten Person', { owner: true, representative: false }, false],
+    ['Vertretung', { owner: false, representative: true }, true],
+    ['Vertretung', { owner: false, representative: true }, false],
+    ['Person in beiden Rollen', { owner: true, representative: true }, true],
+    ['Person in beiden Rollen', { owner: true, representative: true }, false],
+    [
+      'Person in beiden Rollen',
+      { owner: true, representative: true, identityOn: 'representative' },
+      true,
+    ],
+    [
+      'Person in beiden Rollen',
+      { owner: true, representative: true, identityOn: 'representative' },
+      false,
+    ],
+  ] as const)(
+    'vernichtet eine Prüfung mit dem zweiseitigen Ausweis einer %s (%o, bestätigt: %s)',
+    async (_name, person, confirmed) => {
+      const due = await dueCheckWithTwoSidedIdentity(person, confirmed);
+      for (const id of due.documentIds) await expectDestroyFunction(id);
+      await expectDestroyCheckFunction(due.checkId);
+
+      const check = await owner.gwgCheck.findUniqueOrThrow({
+        where: { id: due.checkId },
+        include: { idDocuments: true, beneficialOwners: true, representatives: true },
+      });
+      expect(check).toMatchObject({
+        destroyedAt: expect.any(Date),
+        beneficialOwners: [],
+        representatives: [],
+      });
+      expect(check.idDocuments).toHaveLength(2);
+      for (const document of check.idDocuments) {
+        expect(document).toMatchObject({
+          ownerName: 'VERNICHTET',
+          number: null,
+          issuedBy: null,
+          issueDate: null,
+          expiryDate: null,
+          documentId: null,
+          beneficialOwnerSubjectId: null,
+          representativeSubjectId: null,
+        });
+      }
+    },
+  );
+
   it('lässt keine Dokumentversion hinter einem laufenden PENDING-Claim nachrutschen', async () => {
     const dueClient = await owner.client.create({
       data: {
@@ -912,7 +1058,8 @@ describeWithDatabase('GwG-Vernichtung immutable DocumentVersion', () => {
       owner.document.update({ where: { id: documentId }, data: { deletedAt: null } }),
       {
         sqlState: '23001',
-        meldung: 'Endgültig vernichteter GwG-Beleg ist bis auf updated_at unveränderlich.',
+        meldung:
+          'Endgültig vernichteter GwG-Beleg ist bis auf Ablageordner und updated_at unveränderlich.',
       },
     );
     await dbAbgewiesen(owner.document.delete({ where: { id: documentId } }), {

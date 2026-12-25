@@ -5,7 +5,9 @@ import { Check, Loader2 } from 'lucide-react';
 import { selectCurrentIdentityDocumentSetAction } from './id-document-actions';
 import type { ActionResult } from './actions';
 import { confirmDialog } from '@/components/ui/modal';
-import { useActionForm } from '@/components/action-form';
+import { useGwgActionForm } from './conflict-notice';
+import { ShownIdentitySetsField } from './identity-subjects-context';
+import { GwgCheckFields } from './shown-check';
 
 export function SelectCurrentIdentitySetButton({
   checkId,
@@ -17,7 +19,7 @@ export function SelectCurrentIdentitySetButton({
   documentSetId: string;
 }) {
   const router = useRouter();
-  const { state, pending, formProps } = useActionForm<ActionResult & { reviewReset?: boolean }>(
+  const { state, pending, formProps } = useGwgActionForm<ActionResult & { reviewReset?: boolean }>(
     selectCurrentIdentityDocumentSetAction,
     {
       beforeSubmit: () =>
@@ -25,15 +27,18 @@ export function SelectCurrentIdentitySetButton({
           'Diesen Ausweissatz als aktuell festlegen? Alle anderen aktiven Ausweise dieser Person werden unter „Alte Ausweise“ abgelegt.',
           { title: 'Aktuellen Ausweissatz festlegen', confirmLabel: 'Festlegen' },
         ),
-      onSuccess: () => router.refresh(),
+      // Auch wenn „Abbrechen“ den Knopf inzwischen entfernt hat: Festgelegt ist der Satz.
+      onResult: (result) => {
+        if (result?.ok) router.refresh();
+      },
     },
   );
 
   return (
     <form {...formProps}>
-      <input type="hidden" name="checkId" value={checkId} />
-      <input type="hidden" name="clientId" value={clientId} />
+      <GwgCheckFields checkId={checkId} clientId={clientId} />
       <input type="hidden" name="documentSetId" value={documentSetId} />
+      <ShownIdentitySetsField />
       <button type="submit" className="btn-secondary text-xs" disabled={pending}>
         {pending ? (
           <Loader2 className="h-3.5 w-3.5 animate-spin" />

@@ -184,6 +184,27 @@ describe('Feststellungen – Liste', () => {
     expect(gesendet()).toEqual({ status: '', klasse: '', quelle: '' });
   });
 
+  it('Erfassen: jede Durchführung mit Handlungsbedarf ist als Quelle wählbar', async () => {
+    const [vorlage] = kontext.durchfuehrungen;
+    kontext.durchfuehrungen = Array.from({ length: 41 }, (_, i) => ({
+      ...vorlage!,
+      id: `durchfuehrung-${i}`,
+      periodeLabel: `Periode ${i + 1}`,
+      anzeige: 'UEBERFAELLIG' as const,
+      faelligAm: new Date(Date.UTC(2026, 0, 1 + i)).toISOString(),
+    }));
+    await liste(tcmsFixtures.feststellungenTalwind());
+    fireEvent.click(screen.getByRole('button', { name: /Feststellung erfassen/ }));
+    const auswahl = screen.getByLabelText(/Durchführung \(nur bei Quelle Kontrolle/);
+    const angebot = within(auswahl)
+      .getAllByRole('option')
+      .map((option) => option.textContent);
+    // Eine leere Vorgabe, dann die neuesten zuerst bis zur ältesten.
+    expect(angebot).toHaveLength(42);
+    expect(angebot[1]).toContain('Periode 41');
+    expect(angebot[41]).toMatch(/Periode 1$/);
+  });
+
   it('ohne Bearbeitungsrecht: Erfassen sichtbar gesperrt mit Grund', async () => {
     kontext.rechte = { bearbeiten: false, wuerdigen: false };
     await liste(tcmsFixtures.feststellungenTalwind());

@@ -37,14 +37,19 @@ vi.mock('@/server/gwg/check-cycle', () => ({
 }));
 vi.mock('@/server/gwg/check-decisions', () => ({
   submitCheckForReviewTx: m.service('submit'),
-  verifyCheckTx: m.service('verify', { sendActivationWelcome: false, validUntil: null }),
+  verifyCheckTx: m.service('verify', {
+    sendActivationWelcome: false,
+    validUntil: null,
+  }),
   rejectCheckTx: m.service('reject'),
 }));
 vi.mock('@/server/gwg/legal-entity', () => ({
   saveLegalEntityDetailsTx: m.service('legalEntity'),
 }));
 vi.mock('@/server/gwg/identity-document-sets', () => ({
-  addIdentityDocumentSetTx: m.service('addIdentitySet', { reviewReset: false }),
+  addIdentityDocumentSetTx: m.service('addIdentitySet', {
+    reviewReset: false,
+  }),
   extendIdentityDocumentSetTx: m.service('extendIdentitySet'),
   newIdentityViewsFor: (data: { viewports: Array<{ documentId: string }> }, id: string) =>
     data.viewports.filter((view) => view.documentId === id),
@@ -56,7 +61,9 @@ vi.mock('@/server/gwg/identity-source', () => ({
   loadIdentitySourcesForPageCheckTx: vi.fn(),
 }));
 vi.mock('@/server/gwg/identity-document-confirmation', () => ({
-  updateIdentityDocumentSetTx: m.service('updateIdentitySet', { verified: false }),
+  updateIdentityDocumentSetTx: m.service('updateIdentitySet', {
+    verified: false,
+  }),
 }));
 vi.mock('@/server/gwg/identity-document-links', () => ({
   removeGwgEvidenceLinkTx: m.service('removeLink'),
@@ -99,6 +106,7 @@ vi.mock('@/server/actions/staff-action', async () => {
   };
 });
 
+import { withSavedAt } from '../_action-helpers';
 import {
   saveLegalEntityDetailsAction,
   startNewCheckCycleAction,
@@ -116,9 +124,12 @@ const CLIENT_ID = '22222222-2222-4222-8222-222222222222';
 const DOC_A = '33333333-3333-4333-8333-333333333333';
 const DOC_B = '44444444-4444-4444-8444-444444444444';
 const SET_ID = '55555555-5555-4555-8555-555555555555';
+/** Actions, die Ausweissätze ändern, nennen den Zeitpunkt nach dem Speichern. */
+const SAVED = { ok: true, savedAt: expect.any(Number) };
 
 function form(entries: Array<[string, string | File]>): FormData {
   const data = new FormData();
+  data.append('shownClientKind', 'JURPERS');
   for (const [name, value] of entries) data.append(name, value);
   return data;
 }
@@ -131,6 +142,24 @@ function expectRejected(result: unknown, error: string, fields: string[]) {
   );
   expect(m.received).toEqual([]);
 }
+
+describe('withSavedAt', () => {
+  it('nennt den Zeitpunkt nach dem Abschluss, nicht den davor, und bei einer Ablehnung keinen', async () => {
+    let abschliessen!: (result: { ok: true }) => void;
+    const speichern = withSavedAt(
+      new Promise<{ ok: true }>((resolve) => {
+        abschliessen = resolve;
+      }),
+    );
+    const vorher = Date.now();
+    while (Date.now() === vorher) await new Promise((resolve) => setTimeout(resolve, 1));
+    const abschluss = Date.now();
+    abschliessen({ ok: true });
+    expect((await speichern).savedAt).toBeGreaterThanOrEqual(abschluss);
+    const abgelehnt = { ok: false, error: 'Abgelehnt.' };
+    expect(await withSavedAt(Promise.resolve(abgelehnt))).toBe(abgelehnt);
+  });
+});
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -196,11 +225,12 @@ describe('saveLegalEntityDetailsAction', () => {
       ['noRegisterEntry', 'on'],
     ]);
 
-    expect(await saveLegalEntityDetailsAction(null, withEntry)).toEqual({ ok: true });
+    expect(await saveLegalEntityDetailsAction(null, withEntry)).toEqual(SAVED);
     expect(m.received).toEqual([
       [
         'legalEntity',
         {
+          shownClientKind: 'JURPERS',
           checkId: CHECK_ID,
           clientId: CLIENT_ID,
           legalForm: 'GmbH',
@@ -243,6 +273,7 @@ describe('verifyCheckAction', () => {
 
     expect(result).toEqual({
       ok: false,
+      errorCode: 'CONFLICT',
       error:
         'Der Prüfsnapshot verwendet eine ältere Fassung. Bitte Seite neu laden und alle Angaben erneut prüfen.',
     });
@@ -287,6 +318,7 @@ describe('addIdDocumentAction', () => {
       [
         'addIdentitySet',
         {
+          shownClientKind: 'JURPERS',
           checkId: CHECK_ID,
           clientId: CLIENT_ID,
           type: 'HANDELSREGISTERAUSZUG',
@@ -297,10 +329,32 @@ describe('addIdDocumentAction', () => {
           expiryDate: '',
           replacementMode: 'none',
           replaceDocumentSetId: '',
+          replacedDocumentIds: [],
+          shownIdentitySets: {},
           viewports: [],
           documentIds: [DOC_A],
         },
       ],
+    ]);
+  });
+
+  it('verlangt zum Ersetzen eines Rechtsträgernachweises die gezeigten Nachweise', async () => {
+    const ersetzen: Array<[string, string]> = [
+      ...register,
+      ['documentIds', DOC_A],
+      ['replacementMode', 'type'],
+    ];
+    expectRejected(
+      await addIdDocumentAction(null, form(ersetzen)),
+      'Der zu ersetzende Nachweis fehlt.',
+      ['replacedDocumentIds'],
+    );
+    await addIdDocumentAction(
+      null,
+      form([...ersetzen, ['replacedDocumentIds', DOC_B], ['replacedDocumentIds', '']]),
+    );
+    expect(m.received).toEqual([
+      ['addIdentitySet', expect.objectContaining({ replacedDocumentIds: [DOC_B] })],
     ]);
   });
 
@@ -351,18 +405,46 @@ describe('extendIdentityDocumentSetAction', () => {
       ]),
     );
 
-    expect(result).toEqual({ ok: true });
+    expect(result).toEqual(SAVED);
     expect(m.received).toEqual([
       [
         'extendIdentitySet',
         {
+          shownClientKind: 'JURPERS',
           checkId: CHECK_ID,
           clientId: CLIENT_ID,
           targetDocumentSetId: SET_ID,
           documentIds: [DOC_A],
+          shownIdentitySets: {},
         },
       ],
     ]);
+  });
+
+  it('übergibt den gezeigten Ausweisstand und weist einen unlesbaren ab', async () => {
+    const felder: Array<[string, string]> = [
+      ['checkId', CHECK_ID],
+      ['clientId', CLIENT_ID],
+      ['targetDocumentSetId', SET_ID],
+      ['documentIds', DOC_A],
+    ];
+    const senden = (stand: string) =>
+      extendIdentityDocumentSetAction(null, form([...felder, ['shownIdentitySets', stand]]));
+    expect(await senden(JSON.stringify({ [SET_ID]: 'stand-1' }))).toEqual(SAVED);
+    expect(m.received).toEqual([
+      [
+        'extendIdentitySet',
+        expect.objectContaining({ shownIdentitySets: { [SET_ID]: 'stand-1' } }),
+      ],
+    ]);
+    m.received.length = 0;
+    for (const unlesbar of ['{', '[]', '"x"', '{"a":"b"}', `{"${SET_ID}":1}`]) {
+      expect(await senden(unlesbar), unlesbar).toMatchObject({
+        ok: false,
+        errorCode: 'VALIDATION_ERROR',
+      });
+    }
+    expect(m.received).toEqual([]);
   });
 
   it('verlangt mindestens eine Datei', async () => {
@@ -397,7 +479,7 @@ describe('updateIdDocumentsAction', () => {
 
   it('speichert ohne Absicht wie bisher als "save"', async () => {
     expect(await updateIdDocumentsAction(null, form(identity))).toEqual({
-      ok: true,
+      ...SAVED,
       verified: false,
     });
     expect(m.received).toEqual([
@@ -436,12 +518,13 @@ describe('updateBeneficialOwnerAction', () => {
 
   it('lässt einen leeren Anteil wie bisher weg', async () => {
     expect(await updateBeneficialOwnerAction(null, form([...owner, ['ownershipPct', '']]))).toEqual(
-      { ok: true },
+      SAVED,
     );
     expect(m.received).toEqual([
       [
         'updateOwner',
         {
+          shownClientKind: 'JURPERS',
           ownerId: DOC_B,
           checkId: CHECK_ID,
           clientId: CLIENT_ID,

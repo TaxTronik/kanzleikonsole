@@ -49,6 +49,9 @@ export const metadata = { title: 'Tax-CMS – Ereignis melden' };
 const MIN_TITEL = 5;
 const MIN_BESCHREIBUNG = 10;
 
+/** So viele Meldungen liefert der Dienst höchstens (portalMeldungenLesen), ohne Gesamtzahl. */
+const MELDUNGEN_JE_ANTWORT = 20;
+
 function Rahmen({ children }: { children: ReactNode }) {
   return (
     <div className="p-8">
@@ -58,6 +61,40 @@ function Rahmen({ children }: { children: ReactNode }) {
       <h1 className="text-2xl font-bold text-primary">Ereignis melden</h1>
       {children}
     </div>
+  );
+}
+
+/** Überschrift mit Zahl; ab der Höchstzahl je Antwort ist die Gesamtzahl unbekannt. */
+function MeldungenKopf({
+  anzahl,
+  nurEigene,
+  instanzName,
+}: {
+  anzahl: number;
+  nurEigene: boolean;
+  instanzName: string;
+}) {
+  const alle = anzahl < MELDUNGEN_JE_ANTWORT;
+  return (
+    <>
+      <div className="card-header">
+        <h2 id="tcms-meldungen-bisher" className="text-sm font-semibold text-primary">
+          Ihre bisherigen Meldungen
+        </h2>
+        {alle ? <span className="badge-gray">{anzahl}</span> : null}
+      </div>
+      {nurEigene ? (
+        <p className="px-6 pt-3 text-xs text-muted" role="note">
+          {NUR_EIGENE_MELDUNGEN}
+        </p>
+      ) : null}
+      {alle ? null : (
+        <p className="px-6 pt-3 text-xs text-muted" role="note">
+          Hier stehen höchstens die {MELDUNGEN_JE_ANTWORT} neuesten Meldungen. Zu älteren gibt{' '}
+          {instanzName} Auskunft.
+        </p>
+      )}
+    </>
   );
 }
 
@@ -236,17 +273,11 @@ async function PortalEreignisPage({
 
           <div className="xl:col-span-5 space-y-4">
             <section className="card" aria-labelledby="tcms-meldungen-bisher">
-              <div className="card-header">
-                <h2 id="tcms-meldungen-bisher" className="text-sm font-semibold text-primary">
-                  Ihre bisherigen Meldungen
-                </h2>
-                <span className="badge-gray">{m.meldungen.length}</span>
-              </div>
-              {u.rechte.portalLesen ? null : (
-                <p className="px-6 pt-3 text-xs text-muted" role="note">
-                  {NUR_EIGENE_MELDUNGEN}
-                </p>
-              )}
+              <MeldungenKopf
+                anzahl={m.meldungen.length}
+                nurEigene={!u.rechte.portalLesen}
+                instanzName={instanzName}
+              />
               {m.meldungen.length === 0 ? (
                 <TcmsLeer icon={Inbox} text="Sie haben noch keine Ereignisse gemeldet." />
               ) : (

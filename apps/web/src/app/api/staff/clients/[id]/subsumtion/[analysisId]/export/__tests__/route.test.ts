@@ -1,4 +1,4 @@
-// Fachkatalog: ACCESS-CLIENT-MODE-001, RISK-AI-SUGGESTION-001
+// Fachkatalog: RISK-AI-SUGGESTION-001, ACCESS-CLIENT-MODE-001
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 

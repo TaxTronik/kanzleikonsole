@@ -8,6 +8,7 @@ import { redirect } from 'next/navigation';
 import { Component, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { chooseFiles, filesIn, sentFiles } from '@/__tests__/file-input';
 import { ACTION_UNCONFIRMED } from '@/lib/call-action';
 import type { ActionResult } from '@/server/actions/types';
 import {
@@ -52,6 +53,7 @@ function deferred<T>() {
 }
 
 beforeEach(() => {
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -198,6 +200,38 @@ describe('nach Erfolg mit `keep`', () => {
     await act(async () => answer.resolve({ ok: true }));
     expect(field('Name').value).toBe('Zweite Fassung');
   });
+});
+
+it('leert nach Erfolg Dateien und Kennwörter, mit `keepFiles` nur die Kennwörter', async () => {
+  const results = [{ ok: true, partial: true }, { ok: true }];
+  const sent: string[][] = [];
+  render(
+    <Form
+      action={async (_previous, data) => {
+        sent.push(sentFiles(data, 'datei'));
+        return results[sent.length - 1]!;
+      }}
+      options={{ afterSuccess: 'keep', keepFiles: (result) => 'partial' in result }}
+    >
+      <label>
+        Datei
+        <input type="file" name="datei" />
+      </label>
+      <label>
+        Kennwort
+        <input type="password" name="kennwort" />
+      </label>
+    </Form>,
+  );
+  chooseFiles(field('Datei'), [new File(['a'], 'a.csv')]);
+  type('Kennwort', 'eins');
+  await save();
+  expect(filesIn(field('Datei'))).toEqual(['a.csv']);
+  expect(field('Kennwort').value).toBe('');
+
+  await save();
+  expect(sent).toEqual([['a.csv'], ['a.csv']]);
+  expect(filesIn(field('Datei'))).toEqual([]);
 });
 
 it('wirkt auch, wenn das Formular nur `onSubmit` übernimmt', async () => {

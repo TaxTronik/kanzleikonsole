@@ -413,14 +413,14 @@ const formular = (felder: Record<string, string>) => {
     // Löschen hält den Artikel und wartet auf den Schritt.
     const uebernommen = await withTenantContext(ctx, async (tx) => {
       await lockWorkflowItemTx(tx, itemId);
+      const [eigene] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
       loeschung = loeschen(weg);
       loeschung.catch(() => undefined);
       await vi.waitFor(async () => {
         const [stand] = await f.owner.$queryRaw<Array<{ wartet: boolean }>>`
           SELECT EXISTS (
             SELECT 1 FROM pg_stat_activity
-             WHERE datname = current_database() AND wait_event_type = 'Lock'
-               AND query LIKE '%UPDATE workflow_item i%') AS wartet`;
+             WHERE ${eigene!.pid}::int = ANY (pg_blocking_pids(pid))) AS wartet`;
         expect(stand!.wartet).toBe(true);
       });
       return availableArticleIdsTx(tx, [weg, bleibt]);

@@ -62,6 +62,10 @@ code_refs:
   - packages/db/prisma/migrations/20260801004900_gwg_cross_role_person_identity/migration.sql
   - packages/db/prisma/migrations/20260826010000_gwg_representative_general_person_data/migration.sql
   - apps/web/src/server/gwg/check-decisions.ts
+  - apps/web/src/server/gwg/shown-client-kind.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/shown-check.tsx
+  - apps/web/src/components/mandate-expansion/gwg-structure-form.tsx
+  - apps/web/src/server/mandate-expansion/gwg-structure.ts
   - apps/web/src/server/gwg/legal-entity.ts
   - apps/web/src/server/gwg/persons.ts
   - apps/web/src/server/gwg/beneficial-owners.ts
@@ -70,6 +74,10 @@ code_refs:
   - apps/web/src/server/gwg-onboarding/submission-transaction.ts
   - packages/db/prisma/migrations/20261222112000_gwg_confirmed_identity_parity/migration.sql
   - packages/db/prisma/sql/functions/app.gwg_check_has_confirmed_identity(uuid).sql
+  - packages/db/prisma/migrations/20261222136000_gwg_client_kind_change/migration.sql
+  - packages/db/prisma/sql/functions/app.protect_verified_gwg_representative().sql
+  - apps/web/src/app/gwg-onboarding/draft-sync.tsx
+  - apps/web/src/server/screening/gwg-gate.ts
 test_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/page-render.test.tsx
   - apps/web/src/server/gwg/__tests__/representatives.test.ts
@@ -79,10 +87,20 @@ test_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/actions.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/gwg-layout.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/ui-state.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx
+  - apps/web/src/server/gwg/__tests__/services-db.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/risk-assessment-form.test.tsx
   - apps/web/src/server/gwg/__tests__/freigabe-gleichstand-db.test.ts
   - apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts
   - apps/web/src/server/gwg/__tests__/snapshot-copy.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/edit/__tests__/stammdaten-db.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/mandantenart-db.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/shown-check.test.tsx
+  - apps/web/src/components/mandate-expansion/__tests__/gwg-structure-panel.test.tsx
+  - apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/mandatsorganisation-db.test.tsx
+  - apps/web/src/app/gwg-onboarding/__tests__/wizard-flow.test.tsx
+  - apps/web/src/server/screening/__tests__/gwg-gate.test.ts
+  - packages/db/src/__tests__/gwg-identity-assignment.test.ts
 feature_refs:
   - FEATURES.md
   - docs/compliance/gwg.md
@@ -91,6 +109,7 @@ related_rules:
   - GWG-BENEFICIAL-OWNERS-001
   - GWG-RISK-REVIEW-001
   - GWG-SELF-ONBOARDING-001
+  - MANDATE-STRUCTURE-001
 tags:
   - vertreter
   - vertretungsberechtigung
@@ -145,6 +164,7 @@ implementierten Wizard-Schemas.
 | Name oder Owner-Verknüpfung eines Vertreters ändert sich                                    | Frühere Identitätszuordnung entwerten                                                        | Geänderte Personengrundlage darf nicht fortgelten         |
 | Vertreter ist mit einem wirtschaftlich Berechtigten verknüpft, dessen Ausweis bestätigt ist | Nachweis in Anwendung und Datenbank gleich anerkennen                                        | Dieselbe Person, ausdrücklich verknüpft                   |
 | Neuer Prüfzyklus oder Einreichung des Mandanten übernimmt eine Vertretung                   | Geburtsdaten, Wohnsitz, Staatsangehörigkeit und PEP-Angabe mitnehmen; Ausweis neu bestätigen | Erfasste Angaben gehen nicht verloren                     |
+| Mandant ist inzwischen eine natürliche Person, eine neue Prüfung beginnt                    | Vertretungen nicht übernehmen; sie bleiben in der bisherigen Prüfung                         | Vertretungen werden nur bei Rechtsträgern erfasst         |
 | Mandant nennt unter derselben Vertreter-ID einen anderen Namen                              | Diese Angaben leeren; Freigabegate verlangt die Neuerfassung                                 | Sie gehören zur bisherigen Person                         |
 | Vertretung ist als PEP angegeben, der PEP-Faktor steht auf 0                                | Hinweis vor der Freigabe; Risikostufe unverändert                                            | Fachliche Einordnung ist offen                            |
 | Mindestens ein Vertreter-Ausweis ist bestätigt und übrige Prüfdaten vollständig             | Technisches Freigabegate kann passieren                                                      | Mindestnachweis im Produkt erfüllt                        |
@@ -163,6 +183,23 @@ implementierten Wizard-Schemas.
   zwingend einen strukturiert verknüpften Vollmachtsbeleg.
 - Bei mehreren Vertretern weist das Datenmodell nicht aus, wer im konkreten
   Kanzleikontakt tatsächlich aufgetreten ist.
+- Wechselt der Mandant während eines offenen Entwurfs zur natürlichen Person,
+  bleiben die dort erfassten Vertretungen stehen. Die Seite zeigt sie nicht, und
+  Freigabegate, PEP-Hinweis und Sanktionsabgleich lassen sie außer Betracht. Das
+  Formular der Selbstauskunft übernimmt sie nicht; mit dem Absenden entfallen sie.
+  Wechselt der Mandant zurück zum Rechtsträger, zählen sie wieder. Beginnt nach dem Wechsel eine neue
+  Prüfung, übernimmt sie keine Vertretung; deren Ausweise stehen dort als nicht
+  zugeordnete Nachweise. Bis zur Behebung vom 23.12.2026 lehnte die Datenbank die
+  Kopie ab, und nach einer abgeschlossenen Prüfung scheiterte der Wechsel mit einer
+  allgemeinen Fehlermeldung.
+- Die Datenbank verlangt einen Rechtsträger beim Erfassen und beim inhaltlichen Ändern
+  einer Vertretung. Einen Verweis auf einen gelöschten Berechtigten oder Personenanker löst
+  sie bei jeder Mandantenart (Migration `20261222136000`).
+- War die Prüfseite beim Wechsel der Mandantenart noch offen, weist der Server das nächste
+  Speichern, Einreichen oder Entscheiden darauf ab, und die Seite lädt den neuen Stand nach. Das
+  gilt für jedes Formular, das die gezeigte Prüfung ändert, auch zwischen juristischer Person und
+  Personengesellschaft und auch für die Übernahme einer Strukturversion (MANDATE-STRUCTURE-001).
+  Eine neue Prüfung und eine Einladung richten sich ohnehin nach dem gespeicherten Stand.
 
 ## Beispiele
 
@@ -225,7 +262,14 @@ Vertreterrolle aus einem vorhandenen Owner und spätere Owner-Korrekturen
 übernehmen dabei Name, Geburtsdatum, Geburtsort, Wohnsitz, Staatsangehörigkeit
 und PEP-Status vollständig. Ein bereits auf der Owner-ID gespeicherter Ausweis
 wird in der Personenansicht über dieselbe stabile Verknüpfung beim gemeinsamen
-Doppelrollen-Eintrag angezeigt. Ein eigener
+Doppelrollen-Eintrag angezeigt und lässt sich dort bestätigen. Er bleibt auch beim
+Speichern auf der Owner-ID und damit nach dem Ende der Vertretung zugeordnet. Beginnt
+oder endet die wirtschaftliche Berechtigung einer Vertretung, verliert ein auf der
+Vertreter-ID bestätigter Ausweis seine Bestätigung, wie es die Entscheidungstabelle für
+eine geänderte Owner-Verknüpfung vorsieht. Die Zuordnung bleibt; die Seite zeigt ihn sofort
+als neu zu bestätigen, und das Audit-Protokoll nennt die Zahl der entwerteten
+Ausweisdateien; ein noch unbestätigter Ausweis zählt nicht. Die Rollenpflege übernimmt gespeicherte Namen unverändert;
+unterschiedlicher Leerraum gilt nicht als Namensänderung. Ein eigener
 Stammdaten-Überblick oberhalb von
 Stepper und Mandanteneinladung nennt die gesetzlichen Vertreter zusammen mit
 den zentralen Rechtsträger- und Registerangaben. Der spätere Abschnitt
@@ -257,6 +301,8 @@ Der Implementierungsstatus ist deshalb **teilweise**.
   auftreten oder Gesamtvertretung besteht?
 - Wie werden Vertreter natürlicher Personen und ausländische Vollmachten
   aufgenommen?
+- Dürfen Vertretungen des früheren Rechtsträgers nach dem Wechsel zur natürlichen Person
+  außer Betracht bleiben, auch im PEP-Hinweis und im Sanktionsabgleich?
 
 ## Technische Nachweise
 
@@ -265,6 +311,21 @@ Anwendungsgate und Datenbankfunktion und vergleicht das Ergebnis. Die Abläufe
 späte Erfassung einer Vertretung, Namenskorrektur und nachträgliche Doppelrolle
 laufen über die Produktionsservices bis `VERIFIED`; freigegebene Prüfungen bleiben
 dabei unverändert.
+
+`rollenbereich-db.test.tsx` speichert Rollen und allgemeine Angaben über die Seite
+gegen PostgreSQL, auch mehrmals hintereinander und nach einer fremden Änderung.
+`services-db.test.ts` bestätigt den Ausweis einer nachträglichen Doppelrolle und prüft
+gegen PostgreSQL, dass Beginn und Ende der wirtschaftlichen Berechtigung einen bestätigten
+Ausweis entwerten, melden und im Protokoll zählen. `stammdaten-db.test.tsx` belegt den
+Wechsel zur natürlichen Person nach einer freigegebenen, abgelehnten oder abgelaufenen
+Prüfung, `services-db.test.ts` den Wechsel im offenen Entwurf und die nächste Prüfung danach.
+`mandantenart-db.test.tsx` handelt auf Seiten, die seit dem Wechsel offen stehen, und ruft
+jede ändernde Action in vier Wechselrichtungen mit der früheren Mandantenart auf;
+`shown-check.test.tsx` hält fest, dass jedes Formular die gezeigte Mandantenart mitsendet;
+für die Übernahme einer Strukturversion belegen das `gwg-structure-panel.test.tsx` und
+`mandatsorganisation-db.test.tsx`;
+`wizard-flow.test.tsx` und `einladung-db.test.ts` führen die Selbstauskunft danach bis zum
+Absenden, `gwg-gate.test.ts` prüft den Sanktionsabgleich.
 
 `page-render.test.tsx`: Der gerenderte Seitentest prüft die Abschnittsreihenfolge und die gemeinsame Vertreter-/WB-Person mit ihrem explizit zugeordneten Ausweis.
 

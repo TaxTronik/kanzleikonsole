@@ -15,6 +15,7 @@
 //     'src/app/staff/(protected)/admin/dsgvo-retention/__tests__/anonymisierung-db.test.ts'
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { ohneSchutztrigger } from '@taxtronik/db/testing/admin-verbindung';
 import type { PrismaClient, TxClient } from '@taxtronik/db';
 import { dbAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 
@@ -264,8 +265,7 @@ const SCHEMA = { version: 1, name: 'Steuererklärung', fields: [] };
       template: randomUUID(),
     };
     const { anonymizedAt } = options;
-    await owner.$transaction(async (tx) => {
-      await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica');
+    await ohneSchutztrigger(async (tx) => {
       await tx.client.create({
         data: {
           id: ids.client,
@@ -607,8 +607,7 @@ const SCHEMA = { version: 1, name: 'Steuererklärung', fields: [] };
     const { ids } = await endedMandate();
     const name = `Nachweis${randomUUID().slice(0, 8)}`;
     const scope = { tenantId, clientId: ids.client };
-    await owner.$transaction(async (tx) => {
-      await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica');
+    await ohneSchutztrigger(async (tx) => {
       const request = (status: 'OPEN' | 'CLOSED') =>
         tx.request.create({
           data: {
@@ -740,8 +739,7 @@ const SCHEMA = { version: 1, name: 'Steuererklärung', fields: [] };
       for (const column of entry.redacted) {
         const label = `${table}.${column}`;
         if (CANNOT_HOLD_NAME.has(label) || FOLLOWUP_EXCLUDED.has(label)) continue;
-        const changed = await owner.$transaction(async (tx) => {
-          await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica');
+        const changed = await ohneSchutztrigger(async (tx) => {
           const [meta] = await tx.$queryRaw<{ type: string }[]>`
             SELECT udt_name AS type FROM information_schema.columns
              WHERE table_schema = 'public' AND table_name = ${table} AND column_name = ${column}`;

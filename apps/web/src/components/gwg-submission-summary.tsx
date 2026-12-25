@@ -1,7 +1,7 @@
 import { ChevronRight, FileCheck, IdCard, UserRound } from 'lucide-react';
 import { GWG_ID_DOCUMENT_TYPE_LABELS } from '@taxtronik/gwg/id-document-labels';
 import { domainLabel, GWG_INVITE_STATUS_LABELS } from '@/lib/domain-labels';
-import { fmtDateShort, fmtDateTimeShort, isOverdueDay } from '@/lib/fmt';
+import { fmtDateShort, fmtDateTimeShort, fmtDecimal, isOverdueDay } from '@/lib/fmt';
 import { DocumentPreviewButton } from '@/components/document-preview';
 
 export interface GwgSummaryDocument {
@@ -165,7 +165,9 @@ export function GwgSubmissionSummary({
                   <Field label="Wohnadresse" value={owner.residence} />
                   <Field
                     label="Anteil"
-                    value={owner.ownershipPct ? `${owner.ownershipPct} %` : null}
+                    value={
+                      owner.ownershipPct ? `${fmtDecimal(Number(owner.ownershipPct))} %` : null
+                    }
                   />
                   <Field label="Notiz" value={owner.notes} />
                 </dl>
