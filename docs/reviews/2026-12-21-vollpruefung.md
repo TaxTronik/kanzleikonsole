@@ -91,6 +91,13 @@ Danach änderten sich nur noch ein Test der Betriebs-CLI und die Dokumentation. 
       noch keinen Schutz gegen einen Profilwechsel in einem anderen Tab. Zu prüfen ist dort auch, ob
       ELSTER-Übermittlungen und Abholungen nach einem Restore ein zweites Mal hinausgehen.
 
+### Zusammengeführter Stand vom 26. Dezember 2026
+
+Dieser Stand und die Behebung der fibu-Anbindung liegen zusammen auf
+`claude/pruefung-abschluss-2026-12-25`. Welche Prüfungen dort liefen und welche fehlen, steht im
+[Bericht zur fibu-Anbindung](2026-12-21-fibu-anbindung-pruefung.md#nachtrag-vom-26-dezember-2026). Die
+offenen Punkte oben gelten weiter.
+
 ### Vor dem nächsten Release
 
 - Dumps aus der Zeit vor der Migration `20261006160000` nimmt die Rücksicherung nicht an; sie nennt
