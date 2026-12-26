@@ -1750,6 +1750,9 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Behoben
 
+- CI: Typecheck von `db` und Worker läuft nicht mehr in die Speichergrenze von Node. Der
+  Secret-Scan hält Regelkennungen des Fachkatalogs in Kommentaren nicht mehr für Schlüssel. Zwei
+  Ops-Tests und der Test der Herstellerabfrage laufen auch auf Ubuntu 22.04.
 - Finanzbuchführung: Vermerkt die Kanzlei einen abgelehnten Beleg als erledigt, geht er nicht mehr
   an die Finanzbuchführung, auch wenn noch eine Wiederholung aussteht oder das Nachreichen gerade
   läuft. Bisher konnte er danach trotzdem übergeben und das Dokument wieder gesperrt werden
@@ -3648,6 +3651,9 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Sicherheit
 
+- `cron-parser` 5.10.7 statt 4.9.0 gegen Speicherüberlauf durch überlange Cron-Ausdrücke
+  (GHSA-r9w7-75q6-r884). Die Zeitpläne der Konsole stehen fest im Code und waren darüber nicht
+  angreifbar. bullmq 5.81.6 erhält dafür einen kleinen Patch, der mit bullmq 6 entfällt.
 - **[Scope]** Anmeldung bei erschöpftem Passwortkontingent: Bestehende und unbekannte Konten
   durchlaufen denselben Hashvergleich und sind an der Antwortzeit nicht zu unterscheiden.
 - **[Scope]** Rücksprungziele nach der Anmeldung prüft eine gemeinsame Funktion für Kanzlei und

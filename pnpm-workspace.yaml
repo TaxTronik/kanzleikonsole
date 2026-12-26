@@ -58,6 +58,9 @@ allowBuilds:
   'tesseract.js@7.0.0': false
   unrs-resolver: true
 
+patchedDependencies:
+  bullmq@5.81.6: patches/bullmq@5.81.6.patch
+
 peerDependencyRules:
   allowedVersions:
     eslint: '10'
@@ -140,6 +143,12 @@ overrides:
   # @xmldom/xmldom <=0.8.14 erlaubt beim Serialisieren ungueltiger Entity-
   # Referenzen XML-Fragment-Injection (GHSA-6gmq-8vp8-gcm6).
   '@xmldom/xmldom': '0.8.15'
+  # cron-parser <=5.10.0 laesst sich mit einem ueberlangen Cron-Feld zum
+  # Speicherueberlauf bringen (GHSA-r9w7-75q6-r884). bullmq 5.x pinnt 4.9.0 und
+  # ruft dessen alte Schnittstelle auf; patches/bullmq@5.81.6.patch stellt die
+  # Aufrufe um. Beides entfaellt mit bullmq 6. Die Zeitplaene prueft
+  # apps/worker/src/__tests__/schedule-timezones.test.ts.
+  'bullmq>cron-parser': '5.10.7'
   # Tiptap 3.35.1 benoetigt diese ProseMirror-Patchstaende. Eine zweite,
   # aeltere Kopie erzeugt inkompatible nominale Node-/View-Typen im Editor.
   prosemirror-model: '1.25.13'

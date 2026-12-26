@@ -46,7 +46,7 @@
     "./testing/db-fehler": "./src/testing/db-fehler.ts"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit",
+    "typecheck": "node --max-old-space-size=4096 ../../node_modules/typescript/bin/tsc --noEmit",
     "test": "node --env-file-if-exists=../../.env ../../node_modules/vitest/vitest.mjs run",
     "prisma": "prisma",
     "generate": "prisma generate",

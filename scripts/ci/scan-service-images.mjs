@@ -2,7 +2,8 @@
 // unveränderlichen Linux-amd64-Manifeste wie die produktive Compose-Konfiguration.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { applyAdvisories, nvdUrl } from './clamav-advisories.mjs';
@@ -271,28 +272,46 @@ export function serviceImageDecision(image, report, counts, readHash = readGosuH
 }
 
 // Zählerstände der GitHub-API; ohne sie bleibt offen, ob ein HTTP 403 das
-// Anfragelimit der Runner-Adresse ist.
+// Anfragelimit der Runner-Adresse ist. Über --dump-header statt über
+// %header{…} in --write-out: Das kennt erst curl 7.84, der Runner hat 7.81.
 const limitHeaders = ['x-ratelimit-remaining', 'x-ratelimit-reset', 'retry-after'];
 
+function limitStand(headerFile) {
+  const zeilen = existsSync(headerFile) ? readFileSync(headerFile, 'utf8').split(/\r?\n/) : [];
+  // Nach Wiederholungen stehen mehrere Antworten in der Datei; die letzte gilt.
+  const wert = (name) =>
+    zeilen.findLast((zeile) => zeile.toLowerCase().startsWith(`${name}:`))?.slice(name.length + 1);
+  return limitHeaders.map((name) => `${name}=${wert(name)?.trim() ?? ''}`).join(' ');
+}
+
 export function readSource(url) {
-  return execFileSync(
-    'curl',
-    [
-      '--fail',
-      '--silent',
-      '--show-error',
-      '--write-out',
-      `%{onerror}%{stderr}${limitHeaders.map((name) => `${name}=%header{${name}} `).join('')}\\n`,
-      '--retry',
-      '3',
-      '--max-time',
-      '30',
-      '--user-agent',
-      'TaxTronik-service-image-CI',
-      url,
-    ],
-    { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 },
-  );
+  const verzeichnis = mkdtempSync(join(tmpdir(), 'taxtronik-quelle-'));
+  const headerFile = join(verzeichnis, 'header');
+  try {
+    return execFileSync(
+      'curl',
+      [
+        '--fail',
+        '--silent',
+        '--show-error',
+        '--dump-header',
+        headerFile,
+        '--retry',
+        '3',
+        '--max-time',
+        '30',
+        '--user-agent',
+        'TaxTronik-service-image-CI',
+        url,
+      ],
+      { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 },
+    );
+  } catch (error) {
+    if (error instanceof Error) error.message += `\n${limitStand(headerFile)}`;
+    throw error;
+  } finally {
+    rmSync(verzeichnis, { recursive: true, force: true });
+  }
 }
 
 // Mitgebaute Bibliotheken ohne APK-Paket im ClamAV-Image (siehe clamav-libraries.mjs).

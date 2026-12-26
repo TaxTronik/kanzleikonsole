@@ -50,7 +50,7 @@ notfall_traps() {
   # Auch auf vollem Datentraeger bleibt nichts liegen.
   # shellcheck disable=SC2015 # die gilt fuer jeden gescheiterten Schritt davor
   datei="$(mktemp)" && exec {fd}<>"$datei" && rm -f -- "$datei" && \
-    notfall_skript "$funktion" >&"$fd" || \
+    notfall_skript "$funktion" >"/dev/fd/$fd" || \
     die "Aufraeumen fuer den Abbruchfall nicht vorbereitet (freier Speicherplatz in ${TMPDIR:-/tmp})."
   "${frisch[@]}" -n "/dev/fd/$fd" || \
     die "Aufraeumen fuer den Abbruchfall nicht ausfuehrbar (setsid aus util-linux, env aus coreutils ab 8.31, bash $BASH_VERSION)."

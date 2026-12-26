@@ -151,4 +151,36 @@ for scenario in known other-value; do
   fi
 done
 
-echo "10 gitleaks allowlist regression tests passed."
+# Regelkennungen des Fachkatalogs und der AUTH_SECRET-Dummy: genau diese Zeilen
+# bestehen; ein Wert hinter den Kennungen und ein anderes AUTH_SECRET nicht.
+for scenario in known extra-value other-secret; do
+  CASE_REPO="$TMP/kennung-$scenario"
+  mkdir -p "$CASE_REPO/apps/web/src" "$CASE_REPO/scripts/tests"
+  git -C "$CASE_REPO" init -q
+  git -C "$CASE_REPO" config user.email test@example.invalid
+  git -C "$CASE_REPO" config user.name 'Gitleaks Config Test'
+  kennungen="// Fachkatalog: %s-CLIENT-MODE-001, RISK-AI-SUGGESTION-001"
+  dummy="0123456789abcdef0123456789abcdef0123456789ab"
+  if [[ "$scenario" == extra-value ]]; then kennungen+=", apiKey = '$SYNTHETIC_VALUE'"; fi
+  if [[ "$scenario" == other-secret ]]; then dummy="$SYNTHETIC_VALUE"; fi
+  # shellcheck disable=SC2059 # Zeilen erst zur Laufzeit zusammensetzen (History-Scan)
+  printf "$kennungen\n" ACCESS > "$CASE_REPO/apps/web/src/kennung.test.ts"
+  printf '    export AUTH_%s=%s NEXTAUTH_URL=http://localhost:3000\n' SECRET "$dummy" > \
+    "$CASE_REPO/scripts/tests/ops-lib.test.sh"
+  git -C "$CASE_REPO" add .
+  git -C "$CASE_REPO" commit -qm "Kennungen $scenario"
+  set +e
+  "$GITLEAKS" git --config "$ROOT/.gitleaks.toml" --redact --no-banner "$CASE_REPO" \
+    --report-format json --report-path "$TMP/kennung-$scenario.json" >/dev/null 2>&1
+  case_rc=$?
+  set -e
+  if [[ "$scenario" == known ]]; then
+    [[ $case_rc -eq 0 ]] || { echo 'Bekannte Kennungs-/Dummy-Zeilen wurden blockiert.' >&2; exit 1; }
+    grep -qx '\[\]' "$TMP/kennung-$scenario.json"
+  else
+    [[ $case_rc -eq 1 ]] || { echo "Gegenbeispiel $scenario wurde nicht blockiert (Exit $case_rc)." >&2; exit 1; }
+    grep -q '"RuleID": "generic-api-key"' "$TMP/kennung-$scenario.json"
+  fi
+done
+
+echo "13 gitleaks allowlist regression tests passed."

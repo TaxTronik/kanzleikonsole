@@ -121,3 +121,21 @@ condition = "AND"
 regexTarget = "line"
 paths = ['''(^|/)packages/mail/src/dispatch\.ts$''']
 regexes = ['''^\n?    \? \{ tenantId: opts\.tenantId, dedupeKey: opts\.n8nDedupeKey \}$''']
+
+# generic-api-key liest „ACCESS“ bzw. „KEY“ in den Regelkennungen des
+# Fachkatalogs als Schlüsselnamen. Ausgenommen ist nur eine Kommentarzeile, die
+# ausschließlich aus solchen Kennungen besteht (GROSSBUCHSTABEN-NNN).
+[[rules.allowlists]]
+description = "Kommentarzeile mit Regelkennungen des Fachkatalogs"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^(apps|packages)/.+\.tsx?$''']
+regexes = ['''^\n?\s*// Fachkatalog: [A-Z]+(-[A-Z0-9]{1,16}){1,5}-[0-9]{3}(, [A-Z]+(-[A-Z0-9]{1,16}){1,5}-[0-9]{3})*$''']
+
+# Längen-Dummy der ENV-Prüfung (Hex-Ziffern in Reihenfolge), kein Secret.
+[[rules.allowlists]]
+description = "synthetisches AUTH_SECRET im Ops-Test"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^scripts/tests/ops-lib\.test\.sh$''']
+regexes = ['''^\n?    export AUTH_SECRET=(0123456789abcdef){2}0123456789ab NEXTAUTH_URL=http://localhost:3000$''']
