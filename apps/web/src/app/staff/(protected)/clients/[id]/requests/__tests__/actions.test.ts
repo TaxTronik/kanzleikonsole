@@ -377,7 +377,7 @@ describe('Anforderungsabschluss und Wiedereröffnung', () => {
       clientId: CLIENT_ID,
       status: 'CANCELLED',
       closedAt: null,
-      linkedGwgIdDocumentId: '44444444-4444-4444-8444-444444444444',
+      linkedGwgIdDocument: { documentSetId: '44444444-4444-4444-8444-444444444444' },
     });
     mocks.withTenantContext.mockImplementation(
       async (_ctx: unknown, fn: (transaction: ReturnType<typeof makeTx>) => unknown) => fn(tx),
@@ -437,7 +437,7 @@ describe('Anforderungsabschluss und Wiedereröffnung', () => {
       clientId: CLIENT_ID,
       status: 'CLOSED',
       closedAt: new Date('2026-08-23T12:00:00.000Z'),
-      linkedGwgIdDocumentId: '44444444-4444-4444-8444-444444444444',
+      linkedGwgIdDocument: { documentSetId: '44444444-4444-4444-8444-444444444444' },
     });
     tx.request.findFirst.mockResolvedValue({ id: '55555555-5555-4555-8555-555555555555' });
     mocks.withTenantContext.mockImplementation(
@@ -446,6 +446,14 @@ describe('Anforderungsabschluss und Wiedereröffnung', () => {
 
     await reopenRequestAction(null, lifecycleData());
 
+    // GWG-IDENTIFICATION-EVIDENCE-001: gesucht wird je Ausweissatz, nicht je Datei.
+    expect(tx.request.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          linkedGwgIdDocument: { documentSetId: '44444444-4444-4444-8444-444444444444' },
+        }),
+      }),
+    );
     expect(tx.request.updateMany).not.toHaveBeenCalled();
     expect(mocks.evidenceRecord).not.toHaveBeenCalled();
     expect(mocks.redirect).toHaveBeenCalledWith(`/staff/requests/${REQUEST_ID}?reopenConflict=1`);
@@ -457,7 +465,7 @@ describe('Anforderungsabschluss und Wiedereröffnung', () => {
       clientId: CLIENT_ID,
       status: 'CLOSED',
       closedAt: new Date('2026-08-23T12:00:00.000Z'),
-      linkedGwgIdDocumentId: '44444444-4444-4444-8444-444444444444',
+      linkedGwgIdDocument: { documentSetId: '44444444-4444-4444-8444-444444444444' },
     });
     tx.request.findFirst.mockResolvedValue(null);
     tx.request.updateMany.mockRejectedValue(

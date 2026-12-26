@@ -207,6 +207,8 @@ function gwgCheck(validUntil: Date, overrides: Record<string, unknown> = {}) {
 function idDoc(expiryDate: Date, overrides: Record<string, unknown> = {}) {
   return {
     id: 'doc-1',
+    // Ohne eigene Angabe ist jede Zeile ein eigener Ausweissatz.
+    documentSetId: `satz-${(overrides['id'] as string | undefined) ?? 'doc-1'}`,
     type: 'PERSONALAUSWEIS',
     ownerName: 'Max Muster',
     expiryDate,
@@ -753,9 +755,9 @@ describe('Personalausweis-Ablauf (U-5: Idempotenz per FK)', () => {
       where: {
         tenantId: TENANT,
         status: { in: ['OPEN', 'IN_PROGRESS', 'RESPONDED'] },
-        linkedGwgIdDocumentId: { in: ['doc-1'] },
+        linkedGwgIdDocument: { documentSetId: { in: ['satz-doc-1'] } },
       },
-      select: { linkedGwgIdDocumentId: true },
+      select: { linkedGwgIdDocument: { select: { documentSetId: true } } },
     });
     expect(h.tx.request.createMany).toHaveBeenCalledWith({
       data: [
@@ -850,7 +852,9 @@ describe('Personalausweis-Ablauf (U-5: Idempotenz per FK)', () => {
     h.tx.gwgIdDocument.findMany.mockResolvedValue([
       idDoc(new Date(FIXED_NOW.getTime() + 30 * DAY)),
     ]);
-    h.tx.request.findMany.mockResolvedValue([{ linkedGwgIdDocumentId: 'doc-1' }]);
+    h.tx.request.findMany.mockResolvedValue([
+      { linkedGwgIdDocument: { documentSetId: 'satz-doc-1' } },
+    ]);
 
     const result = await run();
 
@@ -864,7 +868,9 @@ describe('Personalausweis-Ablauf (U-5: Idempotenz per FK)', () => {
       idDoc(expiry),
       idDoc(expiry, { id: 'doc-2', ownerName: 'Erika Muster' }),
     ]);
-    h.tx.request.findMany.mockResolvedValue([{ linkedGwgIdDocumentId: 'doc-1' }]);
+    h.tx.request.findMany.mockResolvedValue([
+      { linkedGwgIdDocument: { documentSetId: 'satz-doc-1' } },
+    ]);
 
     const result = await run();
 
@@ -873,9 +879,9 @@ describe('Personalausweis-Ablauf (U-5: Idempotenz per FK)', () => {
       where: {
         tenantId: TENANT,
         status: { in: ['OPEN', 'IN_PROGRESS', 'RESPONDED'] },
-        linkedGwgIdDocumentId: { in: ['doc-1', 'doc-2'] },
+        linkedGwgIdDocument: { documentSetId: { in: ['satz-doc-1', 'satz-doc-2'] } },
       },
-      select: { linkedGwgIdDocumentId: true },
+      select: { linkedGwgIdDocument: { select: { documentSetId: true } } },
     });
     expect(h.tx.request.createMany).toHaveBeenCalledTimes(1);
     expect(h.tx.request.createMany).toHaveBeenCalledWith({
@@ -923,7 +929,9 @@ describe('Personalausweis-Ablauf (U-5: Idempotenz per FK)', () => {
     // Die Suche nach offenen Anforderungen und die Neuanlage folgen der Auswahl.
     expect(h.tx.request.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: expect.objectContaining({ linkedGwgIdDocumentId: { in: ['doc-neu'] } }),
+        where: expect.objectContaining({
+          linkedGwgIdDocument: { documentSetId: { in: ['satz-doc-neu'] } },
+        }),
       }),
     );
     expect(h.tx.request.createMany).toHaveBeenCalledTimes(1);

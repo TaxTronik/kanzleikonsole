@@ -89,6 +89,7 @@ Hinweise zu den Läufen: Die Datenbanktests liefen verteilt auf 43 eigene Postgr
 ### Weiter offen
 
 - [x] **Schema-Drift:** `pnpm verify:schema-drift` lief zweimal nacheinander an einer Wegwerf-Datenbank, beide Male ohne Drift.
+- **Nachprüfung vom selben Tag:** [2026-12-26-nachpruefung.md](2026-12-26-nachpruefung.md) belegt FP-L1-N01 und FP-L1-N07, findet eine Lücke in FP-L1-N04 und weitere Fehler.
 - [ ] **Nicht gelaufen:** E2E-Suite (`e2e-paranoid`), Upgrade-Pfad, Restore der Konsole, `deploy-readiness`, `e-rechnung`, `fibu-vertrag` sowie Bau und Scan der Images. Dafür fehlt vor allem der Docker-Zugriff.
 - [ ] **Forgejo-Lauf** des zusammengeführten Stands.
 - [ ] **Fachliche Freigabe** der geänderten Regeln durch einen Berufsträger.
@@ -198,7 +199,7 @@ Hinweise zu den Läufen: Die Datenbanktests liefen verteilt auf 43 eigene Postgr
 
 ### Portalmasken (taxone-ui)
 
-- [ ] **FP-L1-N01 (mittel) Neuschrift nach Storno: Eigener Preis brutto wird als netto übernommen, wenn die Kundenart inzwischen geändert ist** (`packages/taxone-ui/src/document-editor.tsx:429`).
+- [x] **FP-L1-N01 (mittel) Neuschrift nach Storno: Eigener Preis brutto wird als netto übernommen, wenn die Kundenart inzwischen geändert ist** (`packages/taxone-ui/src/document-editor.tsx:429`).
       Ändert sich die Kundenart (Privat/Firma) nach dem Anlegen eines Entwurfs, deutet der Beleg-Editor eigene Preise und freie Positionen beim Öffnen still im anderen Preismodus. Schon ein Speichern ohne jede Änderung macht aus 119,00 € brutto 141,61 €, in der Gegenrichtung aus 119,00 € nur noch 100,00 €. Ein Hinweis zur Umrechnung erscheint nicht.
       **Ursache:** document-editor.tsx:429 nimmt den Modus vom heutigen Kunden. Der Aufbau der Zeilen (Zeile 366 ff. und 388 ff.) übernimmt die Preise im gespeicherten existing.priceMode, ohne customPriceInMode anzuwenden. Umgerechnet wird nur in selectCustomer (Zeile 684 ff.). Auch das Zurückholen eines Browser-Stands (Zeile 579 ff.) rechnet vom heutigen Kundenmodus statt von existing.priceMode aus. Der Kern übernimmt den gesendeten Modus ungeprüft (service.ts, writeDraft).
       **Tritt ein:** Position mit eigenem Preis oder freie Position, und die Kundenart wurde nach Anlage des Entwurfs oder der kopierten Rechnung geändert. Der neue Betrag ist im Editor sichtbar, aber nicht als geändert gekennzeichnet.
@@ -210,7 +211,7 @@ Hinweise zu den Läufen: Die Datenbanktests liefen verteilt auf 43 eigene Postgr
       **Tritt ein:** Verbindung fehlt genau beim Absenden, am Handy naheliegend. Bereits gespeicherte Daten gehen nicht verloren.
       **Vorschlag:** Gemeinsamen Helfer in taxone-ui einführen, der abgewiesene Aufrufe in { ok: false, error } umwandelt, und alle Aufrufe in startTransition darauf umstellen; dazu einen Strukturtest gegen Aufrufe ohne diesen Helfer. Änderung in der taxone-Quelle. In der taxone-Quelle zu beheben.
       **Nachweis:** mit eigener Probe des Gegenprüfers wiederholt; [Einzelnachweis](2026-12-21-fibu-anbindung-pruefung-nachweise/einzelnachweise.md#fp-l1-n04).
-- [ ] **FP-L1-N07 (niedrig) Eingangsbeleg zeigt „Von taxone gelesen“ mit leeren Feldern; „Nur speichern“ löscht die gelesenen Werte** (`packages/taxone-ui/src/inbound-detail.tsx:151`).
+- [x] **FP-L1-N07 (niedrig) Eingangsbeleg zeigt „Von taxone gelesen“ mit leeren Feldern; „Nur speichern“ löscht die gelesenen Werte** (`packages/taxone-ui/src/inbound-detail.tsx:151`).
       Wird ein Beleg geöffnet, bevor der KI-Lesedienst fertig ist, behält das Formular seine leeren Felder. 'Nur speichern' überschreibt danach den inzwischen gelesenen Lieferanten, das Datum und den Betrag mit leeren Werten, und der Beleg wird nicht erneut gelesen.
       **Vorschlag:** updatedAt des Belegs in saveInbound mitgeben und bei Abweichung ablehnen, wie beim Entwurf (baseUpdatedAt). Felder nach dem Lesen neu vorbelegen, solange nichts geändert ist, und in der Einzelansicht zeigen, dass der Beleg noch gelesen wird. In der taxone-Quelle zu beheben.
       **Nachweis:** vom Gegenprüfer am Code nachvollzogen; [Einzelnachweis](2026-12-21-fibu-anbindung-pruefung-nachweise/einzelnachweise.md#fp-l1-n07).
@@ -285,7 +286,7 @@ Hinweise zu den Läufen: Die Datenbanktests liefen verteilt auf 43 eigene Postgr
 
 ## Offen
 
-- [ ] FP-L1-N01, FP-L1-N04 und FP-L1-N07: Regressionstest steht aus. Die übrigen Befunde sind seit dem [26. Dezember](#nachtrag-vom-26-dezember-2026) abgehakt.
+- [ ] FP-L1-N04: im Belegstapel nicht behoben ([Nachprüfung, NP-28](2026-12-26-nachpruefung.md#offene-befunde-aus-übernommenem-code)). FP-L1-N01 und FP-L1-N07 sind dort belegt. Die übrigen Befunde sind seit dem [26. Dezember](#nachtrag-vom-26-dezember-2026) abgehakt.
 - [ ] Nicht gelaufen: Browserbedienung, E2E, Web-Typecheck, Image-Bau, Restore und Deploy mit den echten Containern. Aussagen zur Oberfläche stammen aus dem Code oder aus Proben der Komponenten in jsdom.
 - [ ] `packages/taxone-ui` wurde nicht vollständig gelesen; offen sind vor allem Assistent, Einrichtung, Startseite, Gestaltung, Katalog, Hilfe und die Listen für Belege und Kunden.
 - [ ] Die Migration `20261218150100` (Schutz der Prüferkonten) weicht im Text von der kanonischen SQL-Datei ab. Ob sich das Verhalten unterscheidet, ist nicht geprüft.

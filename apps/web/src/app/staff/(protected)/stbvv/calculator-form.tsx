@@ -6,6 +6,7 @@ import {
   STBVV_GENERAL_RULES,
   STBVV_VERSION,
   calculateStbvv,
+  normalizeFeeMatter,
   type FeeLineInput,
   type FeeExpenseInput,
   type FeeCalculation,
@@ -417,13 +418,17 @@ export function FeeCalculatorForm({
               Angelegenheit
               <select
                 className={field}
-                value={e.matter}
+                value={normalizeFeeMatter(e.matter)}
                 onChange={(v) => updateExpense(i, { matter: v.target.value })}
               >
                 <option value="">Bitte wählen</option>
-                {[...new Set(lines.map((l) => l.matter).filter(Boolean))].map((m) => (
-                  <option key={m}>{m}</option>
-                ))}
+                {[...new Set(lines.map((l) => normalizeFeeMatter(l.matter)).filter(Boolean))].map(
+                  (m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ),
+                )}
               </select>
             </label>
             {['ACTUAL', 'POST_ACTUAL'].includes(e.kind) && (

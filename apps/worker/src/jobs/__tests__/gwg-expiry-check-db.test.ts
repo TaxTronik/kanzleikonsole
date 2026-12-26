@@ -1,4 +1,4 @@
-// Fachkatalog: GWG-REVERIFICATION-VALIDITY-001, GWG-RETENTION-DESTRUCTION-001, ACCESS-NOTIFICATION-RECIPIENT-001, ACCESS-TENANT-RLS-001
+// Fachkatalog: GWG-IDENTIFICATION-EVIDENCE-001, GWG-REVERIFICATION-VALIDITY-001, GWG-RETENTION-DESTRUCTION-001, ACCESS-NOTIFICATION-RECIPIENT-001, ACCESS-TENANT-RLS-001
 // =============================================================================
 // S-01 (Folgearbeit): gwg-expiry-check über die App-Rolle.
 //
@@ -10,7 +10,8 @@
 // Belegzählung der Lösch-Queue; jeder andere Owner-Zugriff ließe die Suite
 // scheitern. Belegt: dieselben Statuswechsel, Audit-Ereignisse, Hinweise und
 // Anforderungen wie zuvor, und die ablaufende Prüfung eines fremden Tenants
-// bleibt unsichtbar und unverändert.
+// bleibt unsichtbar und unverändert. Ein Ausweis aus Vorder- und Rückseite in
+// zwei Dateien ergibt eine Anforderung und je Empfänger einen Hinweis.
 //
 // Redis (Portal-Widerruf) ist eine Attrappe. Nur mit ausdrücklichem Opt-in im
 // db-Job (WORKER_DB_TEST=1). Die Tenants behalten ihre append-only Audit-Zeilen
@@ -75,6 +76,7 @@ describeDb('S-01 gwg-expiry-check via the app role', () => {
   const a = { tenant: '', admin: '', hb: '', stage1: '', stage3: '', contact: '', idDoc: '' };
   const checks = { stage1: '', stage3: '' };
   const b = { tenant: '', admin: '', client: '', check: '' };
+  const zweiseitig: string[] = [];
 
   async function verifiedCheckOf(clientId: string): Promise<string> {
     return (await owner.gwgCheck.findFirstOrThrow({ where: { clientId }, select: { id: true } }))
@@ -140,7 +142,7 @@ describeDb('S-01 gwg-expiry-check via the app role', () => {
   });
 
   afterAll(async () => {
-    if (owner) await deleteTenantFixtures(owner, [a.tenant, b.tenant]);
+    if (owner) await deleteTenantFixtures(owner, [a.tenant, b.tenant, ...zweiseitig]);
   });
 
   it('eskaliert, deaktiviert und erinnert wie bisher, ohne Owner-Zugriff auf Mandantendaten', async () => {
@@ -216,5 +218,106 @@ describeDb('S-01 gwg-expiry-check via the app role', () => {
     expect(
       await withSystemContext(a.tenant, (tx) => tx.gwgCheck.findMany({ where: { id: b.check } })),
     ).toEqual([]);
+  });
+
+  // GWG-IDENTIFICATION-EVIDENCE-001: Zwei Zeilen mit gleicher documentSetId sind ein Ausweis.
+  describe('Ausweis aus Vorder- und Rückseite in zwei Dateien', () => {
+    const run = (tenantId: string) =>
+      processors.get('gwg-expiry-check')!({ data: { tenantId } }) as Promise<
+        Record<string, number>
+      >;
+    const requestsOf = (tenantId: string) =>
+      owner.request.findMany({
+        where: { tenantId },
+        select: { id: true, clientId: true, status: true, linkedGwgIdDocumentId: true },
+      });
+    const openIdNotes = (tenantId: string) =>
+      owner.notification.findMany({
+        where: {
+          tenantId,
+          kind: { in: ['GWG_ID_EXPIRY_SOON', 'GWG_ID_EXPIRED'] },
+          readAt: null,
+        },
+        select: { kind: true, staffId: true, resourceId: true },
+      });
+
+    async function tenantWithTwoPages(label: string) {
+      const tenant = await createTenantFixture(owner, label);
+      zweiseitig.push(tenant);
+      const admin = await createStaffFixture(owner, tenant, { name: label, role: 'ADMIN' });
+      const client = await createActiveClientFixture(owner, tenant, admin, label, {
+        idExpiryDate: new Date(Date.now() + 30 * DAY_MS),
+        idPages: 2,
+      });
+      const pages = await owner.gwgIdDocument.findMany({
+        where: { check: { clientId: client } },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        select: { id: true, documentSetId: true },
+      });
+      expect(pages).toHaveLength(2);
+      expect(pages[0]!.documentSetId).toBe(pages[1]!.documentSetId);
+      return { tenant, admin, client, front: pages[0]!.id, back: pages[1]!.id };
+    }
+
+    it('erzeugt eine Anforderung und einen Hinweis, auch im zweiten Lauf', async () => {
+      const { tenant, admin, client, front } = await tenantWithTwoPages('gwg-zweiseitig');
+
+      await expect(run(tenant)).resolves.toMatchObject({ idDocReminders: 1, idDocRequests: 1 });
+      await expect(run(tenant)).resolves.toMatchObject({ idDocRequests: 0 });
+
+      expect(await requestsOf(tenant)).toEqual([
+        {
+          id: expect.any(String),
+          clientId: client,
+          status: 'OPEN',
+          linkedGwgIdDocumentId: front,
+        },
+      ]);
+      expect(await openIdNotes(tenant)).toEqual([
+        { kind: 'GWG_ID_EXPIRY_SOON', staffId: admin, resourceId: front },
+      ]);
+
+      // Ein weiterer Mandant hat einen eigenen Ausweis und eine eigene Anforderung.
+      const other = await createActiveClientFixture(owner, tenant, admin, 'gwg-zweiseitig-2', {
+        idExpiryDate: new Date(Date.now() + 30 * DAY_MS),
+        idPages: 2,
+      });
+      await expect(run(tenant)).resolves.toMatchObject({ idDocRequests: 1 });
+      expect((await requestsOf(tenant)).map((request) => request.clientId).sort()).toEqual(
+        [client, other].sort(),
+      );
+    });
+
+    it('erkennt die offene Anforderung an der anderen Seite und schließt deren Althinweis', async () => {
+      const { tenant, admin, client, front, back } = await tenantWithTwoPages('gwg-rueckseite');
+      const existing = await owner.request.create({
+        data: {
+          tenantId: tenant,
+          clientId: client,
+          title: 'Neuer Personalausweis erforderlich',
+          description: 'Stand vor der Zusammenfassung je Ausweissatz',
+          createdByStaff: admin,
+          linkedGwgIdDocumentId: back,
+        },
+        select: { id: true },
+      });
+      await owner.notification.create({
+        data: {
+          tenantId: tenant,
+          staffId: admin,
+          kind: 'GWG_ID_EXPIRY_SOON',
+          title: 'Ausweis läuft ab',
+          resourceType: 'gwg_id_document',
+          resourceId: back,
+        },
+      });
+
+      await expect(run(tenant)).resolves.toMatchObject({ idDocRequests: 0 });
+
+      expect((await requestsOf(tenant)).map((request) => request.id)).toEqual([existing.id]);
+      expect(await openIdNotes(tenant)).toEqual([
+        { kind: 'GWG_ID_EXPIRY_SOON', staffId: admin, resourceId: front },
+      ]);
+    });
   });
 });

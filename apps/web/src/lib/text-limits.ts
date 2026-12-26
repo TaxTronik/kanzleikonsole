@@ -64,6 +64,9 @@ export const SUBSUMTION_TEXT_LIMITS = {
   prompt: 8_000,
   templateTitle: 120,
   finalText: 40_000,
+  // Rechtsfrage, Normanker und Governance-Typ der Vorschau. Platzhalter können
+  // länger sein als das Original; die Grenze liegt deshalb über `begriff`/`norm`.
+  finalField: 2_000,
 } as const;
 
 /** Position einer selbst erstellten Rechnung. */

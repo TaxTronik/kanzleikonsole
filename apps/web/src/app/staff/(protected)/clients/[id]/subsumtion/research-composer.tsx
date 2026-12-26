@@ -23,6 +23,95 @@ import { FieldError, fieldErrorProps, type FieldErrors } from '@/components/form
 import { SUBSUMTION_TEXT_LIMITS } from '@/lib/text-limits';
 import { MarkingTextField } from './marking-text-field';
 
+const FIELD = 'w-full rounded border border-default bg-surface px-3 py-2 text-sm';
+
+/** Bearbeitbare Vorschau: jedes Freitextfeld, das an n8n geht. */
+interface PreviewDraft {
+  hits: number;
+  text: string;
+  prompt: string | null;
+  rechtsfrage: string;
+  /** Ein Normanker je Zeile; `null`, wenn die Markierung keinen hat. */
+  normAnker: string | null;
+  governanceTyp: string | null;
+}
+
+/** RISK-EXTERNAL-ANONYMIZATION-001: Was hier fehlt, könnte niemand schwärzen. */
+function PreviewFields({
+  draft,
+  onChange,
+  fieldErrors,
+}: {
+  draft: PreviewDraft;
+  onChange: (patch: Partial<PreviewDraft>) => void;
+  fieldErrors?: FieldErrors;
+}) {
+  return (
+    <>
+      <p className="text-xs text-amber-700 dark:text-amber-300">
+        Vorschau — diese anonymisierten Felder gehen getrennt an n8n.{' '}
+        {draft.hits > 0
+          ? `${draft.hits} heuristische Schwärzung(en) — bitte prüfen.`
+          : 'Editierbar.'}{' '}
+        Eine Schwärzung wirkt nur in dem Feld, in dem sie steht.
+      </p>
+      <MarkingTextField
+        name="finalRechtsfrage"
+        label="Anonymisierte Rechtsfrage"
+        value={draft.rechtsfrage}
+        onChange={(rechtsfrage) => onChange({ rechtsfrage })}
+        limit="finalField"
+        fieldErrors={fieldErrors}
+        className={'mt-0.5 ' + FIELD + ' font-mono'}
+      />
+      {draft.normAnker !== null && (
+        <MarkingTextField
+          name="finalNormAnker"
+          label="Anonymisierte Normanker (einer je Zeile)"
+          value={draft.normAnker}
+          onChange={(normAnker) => onChange({ normAnker })}
+          fieldErrors={fieldErrors}
+          rows={3}
+          className={'mt-0.5 ' + FIELD + ' font-mono'}
+        />
+      )}
+      {draft.governanceTyp !== null && (
+        <MarkingTextField
+          name="finalGovernanceTyp"
+          label="Anonymisierter Governance-Typ"
+          value={draft.governanceTyp}
+          onChange={(governanceTyp) => onChange({ governanceTyp })}
+          limit="finalField"
+          fieldErrors={fieldErrors}
+          className={'mt-0.5 ' + FIELD + ' font-mono'}
+        />
+      )}
+      <textarea
+        value={draft.text}
+        onChange={(e) => onChange({ text: e.target.value })}
+        rows={14}
+        maxLength={SUBSUMTION_TEXT_LIMITS.finalText}
+        aria-label="Anonymisierter Sachverhalt"
+        className={FIELD + ' font-mono'}
+        {...fieldErrorProps('finalText', fieldErrors, { prefix: 'recherche' })}
+      />
+      <FieldError name="finalText" errors={fieldErrors?.finalText} prefix="recherche" />
+      {draft.prompt !== null && (
+        <MarkingTextField
+          name="finalPrompt"
+          label="Anonymisierter Auftrag, Notizen und Hinweise"
+          value={draft.prompt}
+          onChange={(prompt) => onChange({ prompt })}
+          limit="prompt"
+          fieldErrors={fieldErrors}
+          rows={5}
+          className={'mt-0.5 ' + FIELD + ' font-mono'}
+        />
+      )}
+    </>
+  );
+}
+
 export function ResearchComposer(props: {
   clientId: string;
   analysisId: string;
@@ -39,13 +128,7 @@ export function ResearchComposer(props: {
   const [title, setTitle] = useState('');
   const [snippet, setSnippet] = useState('');
   const [prompt, setPrompt] = useState('');
-  const [preview, setPreview] = useState<{
-    text: string;
-    prompt: string | null;
-    hits: number;
-  } | null>(null);
-  const [finalText, setFinalText] = useState('');
-  const [finalPrompt, setFinalPrompt] = useState<string | null>(null);
+  const [preview, setPreview] = useState<PreviewDraft | null>(null);
   // Prompt-Vorlagen (kanzleiweit)
   const [templates, setTemplates] = useState<PromptTemplateDTO[]>([]);
   const [templatesError, setTemplatesError] = useState<string | null>(null);
@@ -70,8 +153,6 @@ export function ResearchComposer(props: {
   // (sonst zeigte/sendete die Box veralteten Text, z. B. den SV nach Toggle auf „nur Prompt").
   function resetPreview() {
     setPreview(null);
-    setFinalText('');
-    setFinalPrompt(null);
     setFieldErrors(undefined);
   }
 
@@ -153,18 +234,29 @@ export function ResearchComposer(props: {
       }
       setFieldErrors(undefined);
       setPreview({
+        hits: r.heuristicHits.length,
         text: r.anonymizedText,
         prompt: r.anonymizedPrompt,
-        hits: r.heuristicHits.length,
+        rechtsfrage: r.rechtsfrage,
+        normAnker:
+          r.normAnker.length > 0
+            ? r.normAnker.map((norm) => norm.replace(/\s+/g, ' ')).join('\n')
+            : null,
+        governanceTyp: r.governanceTyp,
       });
-      setFinalText(r.anonymizedText);
-      setFinalPrompt(r.anonymizedPrompt);
     });
   }
-  function doSend() {
+  function doSend(draft: PreviewDraft) {
     props.start(async () => {
       const r = await callAction(() =>
-        sendResearchAction({ ...baseInput(), finalText, finalPrompt }),
+        sendResearchAction({
+          ...baseInput(),
+          finalText: draft.text,
+          finalPrompt: draft.prompt,
+          finalRechtsfrage: draft.rechtsfrage,
+          finalNormAnker: (draft.normAnker ?? '').split('\n').filter((norm) => norm.trim()),
+          finalGovernanceTyp: draft.governanceTyp,
+        }),
       );
       if (!r.ok) {
         reject(r);
@@ -174,8 +266,6 @@ export function ResearchComposer(props: {
       props.onDone({ ok: true });
     });
   }
-
-  const field = 'w-full rounded border border-default bg-surface px-3 py-2 text-sm';
 
   const modal = (
     <Modal
@@ -209,7 +299,7 @@ export function ResearchComposer(props: {
         limit="title"
         fieldErrors={fieldErrors}
         placeholder="Leer lassen für „Recherche vom [Datum], [Uhrzeit]“"
-        className={'mt-0.5 ' + field}
+        className={'mt-0.5 ' + FIELD}
       />
 
       <label className="block text-xs">
@@ -220,7 +310,7 @@ export function ResearchComposer(props: {
             setSachverhalt(e.target.value as 'custom' | 'excerpt' | 'full');
             resetPreview();
           }}
-          className={'mt-0.5 ' + field}
+          className={'mt-0.5 ' + FIELD}
         >
           <option value="custom">
             Eigener Recherche-Sachverhalt — vollständigen Sachverhalt nicht senden
@@ -250,7 +340,7 @@ export function ResearchComposer(props: {
             fieldErrors={fieldErrors}
             rows={5}
             placeholder="Nur die für diese Recherche erforderlichen Fakten eingeben …"
-            className={'mt-0.5 ' + field}
+            className={'mt-0.5 ' + FIELD}
           />
           <p className="mt-1 text-xs text-disabled">
             Dieser Text ersetzt den vollständigen Sachverhalt und wird anonymisiert übermittelt.
@@ -265,7 +355,7 @@ export function ResearchComposer(props: {
           <select
             value={selectedTpl}
             onChange={(e) => applyTemplate(e.target.value)}
-            className={'flex-1 ' + field}
+            className={'flex-1 ' + FIELD}
             title="Gespeicherte Prompt-Vorlage wählen"
           >
             <option value="">— Prompt-Vorlage wählen —</option>
@@ -310,7 +400,7 @@ export function ResearchComposer(props: {
                 maxLength={SUBSUMTION_TEXT_LIMITS.templateTitle}
                 aria-label="Titel der Vorlage"
                 placeholder="Titel der Vorlage (z. B. „Verrechnungspreis-Angemessenheit“)"
-                className={field}
+                className={FIELD}
                 {...fieldErrorProps('templateTitle', fieldErrors, { prefix: 'recherche' })}
               />
               <FieldError
@@ -340,7 +430,7 @@ export function ResearchComposer(props: {
           maxLength={SUBSUMTION_TEXT_LIMITS.prompt}
           aria-label="Rechercheauftrag, Notizen und Hinweise"
           placeholder="Konkrete Recherchefrage sowie optionale Notizen und Hinweise …"
-          className={field}
+          className={FIELD}
           {...fieldErrorProps('prompt', fieldErrors, { prefix: 'recherche' })}
         />
         <FieldError name="prompt" errors={fieldErrors?.prompt} prefix="recherche" />
@@ -362,39 +452,16 @@ export function ResearchComposer(props: {
         </button>
       ) : (
         <div className="space-y-1.5">
-          <p className="text-xs text-amber-700 dark:text-amber-300">
-            Vorschau — diese anonymisierten Felder gehen getrennt an n8n.{' '}
-            {preview.hits > 0
-              ? `${preview.hits} heuristische Schwärzung(en) — bitte prüfen.`
-              : 'Editierbar.'}
-          </p>
-          <textarea
-            value={finalText}
-            onChange={(e) => setFinalText(e.target.value)}
-            rows={14}
-            maxLength={SUBSUMTION_TEXT_LIMITS.finalText}
-            aria-label="Anonymisierter Sachverhalt"
-            className={field + ' font-mono'}
-            {...fieldErrorProps('finalText', fieldErrors, { prefix: 'recherche' })}
+          <PreviewFields
+            draft={preview}
+            onChange={(patch) => setPreview({ ...preview, ...patch })}
+            fieldErrors={fieldErrors}
           />
-          <FieldError name="finalText" errors={fieldErrors?.finalText} prefix="recherche" />
-          {finalPrompt !== null && (
-            <MarkingTextField
-              name="finalPrompt"
-              label="Anonymisierter Auftrag, Notizen und Hinweise"
-              value={finalPrompt}
-              onChange={setFinalPrompt}
-              limit="prompt"
-              fieldErrors={fieldErrors}
-              rows={5}
-              className={'mt-0.5 ' + field + ' font-mono'}
-            />
-          )}
           <div className="flex gap-2">
             <button
               type="button"
-              onClick={doSend}
-              disabled={props.pending || !finalText.trim()}
+              onClick={() => doSend(preview)}
+              disabled={props.pending || !preview.text.trim() || !preview.rechtsfrage.trim()}
               className="btn-primary text-sm flex-1 justify-center"
             >
               <Send className="h-4 w-4" /> An n8n senden

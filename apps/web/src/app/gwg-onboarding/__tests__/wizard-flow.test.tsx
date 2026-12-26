@@ -858,3 +858,242 @@ describe('GwG-Onboarding – Ausweis- und Nachweis-Uploads', () => {
     expect(item.textContent).toContain('Handelsregisterauszug');
   });
 });
+
+// Prüfung 2026-12-25: Ein zweiter Upload auf dieselbe Seite oder eine entfernte Person ließ
+// eine Ausweiskopie ohne Zuordnung zurück.
+describe('GwG-Onboarding – laufende Ausweis-Uploads', () => {
+  const photo = (name: string) => new File([name], name, { type: 'image/jpeg' });
+  const FRONT = 'Personalausweis Vorderseite';
+  /** Hält Uploads an, bis der Test sie beantwortet. */
+  function holdUploads() {
+    const answers: Array<(n: number) => void> = [];
+    h.upload.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answers.push((n) => resolve({ ok: true, documentId: uuid(n), versionId: uuid(100 + n) }));
+        }),
+    );
+    return answers;
+  }
+  const inputs = (scope: HTMLElement) => [
+    ...uploadInput(scope, FRONT).closest('div')!.querySelectorAll<HTMLInputElement>('input'),
+  ];
+
+  it('sperrt die Seite und zeigt den Upload an, bis die Antwort da ist', async () => {
+    const answers = holdUploads();
+    renderWizard(null);
+    next();
+    selectFile(uploadInput(openPerson('Person 1'), FRONT), photo('a.jpg'));
+    const running = await within(editor('Person 1')).findByText('Wird hochgeladen …');
+    expect(running.getAttribute('role')).toBe('status');
+    expect(inputs(editor('Person 1')).map((input) => input.disabled)).toEqual([true, true]);
+    // Auch nach dem Wechsel in die Übersicht; eine zweite Auswahl startet nichts.
+    backToOverview();
+    selectFile(uploadInput(openPerson('Person 1'), FRONT), photo('b.jpg'));
+    expect(h.upload).toHaveBeenCalledTimes(1);
+
+    answers[0]!(11);
+    expect(await within(editor('Person 1')).findByText('a.jpg')).toBeTruthy();
+    expect(screen.queryByText('Wird hochgeladen …')).toBeNull();
+    expect(h.discard).not.toHaveBeenCalled();
+  });
+
+  it('gibt die Seite nach einem gescheiterten Upload wieder frei', async () => {
+    h.upload.mockResolvedValueOnce({ ok: false, error: 'Datei abgelehnt.' });
+    renderWizard(null);
+    next();
+    selectFile(uploadInput(openPerson('Person 1'), FRONT), photo('a.jpg'));
+    expect(await screen.findByText('Datei abgelehnt.')).toBeTruthy();
+    expect(inputs(editor('Person 1')).map((input) => input.disabled)).toEqual([false, false]);
+  });
+
+  it.each([
+    ['Person 2', /Weitere Person hinzufügen/],
+    ['Vertretung 2', /Weitere Vertretung hinzufügen/],
+  ])('verwirft die Datei, wenn %s inzwischen entfernt ist', async (title, add) => {
+    const answers = holdUploads();
+    renderWizard(null);
+    next();
+    fireEvent.click(screen.getByRole('button', { name: add }));
+    if (title.startsWith('Vertretung')) {
+      fireEvent.change(identitySelect(editor(title)), { target: { value: 'SEPARATE' } });
+      section(editor(title), 'Ausweis');
+    }
+    selectFile(uploadInput(editor(title), FRONT), photo('a.jpg'));
+    backToOverview();
+    fireEvent.click(screen.getByRole('button', { name: `${title} entfernen` }));
+    await waitFor(() =>
+      expect(screen.queryByRole('heading', { level: 3, name: title })).toBeNull(),
+    );
+    expect(h.discard).not.toHaveBeenCalled();
+
+    answers[0]!(11);
+    await waitFor(() => expect(h.discard).toHaveBeenCalledTimes(1));
+    expect(h.discard).toHaveBeenCalledWith({ token: 'token-1', documentId: uuid(11) });
+  });
+
+  it('verwirft die Datei, wenn die Vertretung inzwischen verknüpft ist', async () => {
+    const answers = holdUploads();
+    renderWizard(draft({ representatives: [representative({ fullName: 'Erika Beispiel' })] }));
+    next();
+    const person = openPerson('Vertretung 1');
+    section(person, 'Ausweis');
+    selectFile(uploadInput(person, FRONT), photo('a.jpg'));
+    section(editor('Vertretung 1'), 'Rolle');
+    fireEvent.change(identitySelect(editor('Vertretung 1')), { target: { value: OWNER.id } });
+    answers[0]!(11);
+    await waitFor(() => expect(h.discard).toHaveBeenCalledTimes(1));
+
+    // Wieder eigenständig: Die verworfene Datei taucht nicht auf.
+    fireEvent.change(identitySelect(editor('Vertretung 1')), { target: { value: 'SEPARATE' } });
+    await waitFor(() =>
+      expect(
+        within(editor('Vertretung 1')).getByRole('button', { name: /^2\. Ausweis/ }),
+      ).toBeTruthy(),
+    );
+    section(editor('Vertretung 1'), 'Ausweis');
+    expect(screen.queryByText('a.jpg')).toBeNull();
+  });
+});
+
+// Prüfung 2026-12-25: Ein ersetzter Reisepass wurde weiter als Reisepass gespeichert.
+describe('GwG-Onboarding – vorbelegter Reisepass', () => {
+  const PASS = {
+    idType: 'REISEPASS' as const,
+    idNumber: 'C01X00T47',
+    idIssuedBy: 'Stadt Gießen',
+    idIssueDate: '2021-03-01',
+    idExpiryDate: '2031-02-28',
+  };
+  const passOwner = { ...OWNER, ...PASS };
+  const passRepresentative = (files = true) =>
+    representative({
+      fullName: 'Erika Beispiel',
+      ...PASS,
+      idFront: files ? idFile(3, 'front') : null,
+      idBack: files ? idFile(4, 'back') : null,
+    });
+  const extraDocuments: LoadedInviteDraft['extraDocuments'] = [
+    { documentId: uuid(5), fileName: 'hr.pdf', type: 'HANDELSREGISTERAUSZUG' },
+  ];
+  const passDraft = () =>
+    draft({
+      noRegisterEntry: false,
+      owners: [passOwner],
+      representatives: [passRepresentative()],
+      extraDocuments,
+    });
+
+  async function submitFromPersons() {
+    next();
+    next();
+    fireEvent.click(
+      screen.getByRole('checkbox', {
+        name: 'Ich habe die Datenschutzhinweise zur Kenntnis genommen.',
+      }),
+    );
+    next();
+    fireEvent.click(screen.getByRole('button', { name: 'Jetzt übermitteln' }));
+    await waitFor(() => expect(h.submit).toHaveBeenCalledOnce());
+    return h.submit.mock.calls[0]![0];
+  }
+  async function remove(title: string, label: string) {
+    fireEvent.click(within(editor(title)).getByRole('button', { name: `${label} entfernen` }));
+    await waitFor(() =>
+      expect(
+        within(editor(title)).queryByRole('button', { name: `${label} entfernen` }),
+      ).toBeNull(),
+    );
+  }
+  async function add(title: string, label: string, name: string) {
+    selectFile(uploadInput(editor(title), label), new File([name], name, { type: 'image/jpeg' }));
+    await within(editor(title)).findByText(name);
+  }
+
+  it('nennt ihn beim Namen und übermittelt ihn unverändert, auch mit einer neuen Seite', async () => {
+    renderWizard(passDraft());
+    next();
+    const person = openPerson('Person 1');
+    expect(person.textContent).toContain('Für diese Person ist ein Reisepass erfasst.');
+    expect(person.textContent).not.toContain('Personalausweis Vorderseite');
+    await remove('Person 1', 'Reisepass Rückseite');
+    await add('Person 1', 'Reisepass Rückseite', 'neu-hinten.jpg');
+    backToOverview();
+    const sent = await submitFromPersons();
+    expect(sent.owners[0]).toMatchObject({ ...PASS, idBackDocumentId: uuid(11) });
+    expect(sent.representatives[0]).toMatchObject(PASS);
+  });
+
+  it.each([
+    ['Person 1', 'owners'],
+    ['Vertretung 1', 'representatives'],
+  ] as const)(
+    'beginnt ohne seine Dateien einen Personalausweis mit neuen Angaben (%s)',
+    async (title, group) => {
+      renderWizard(passDraft());
+      next();
+      openPerson(title);
+      if (group === 'representatives') section(editor(title), 'Ausweis');
+      await remove(title, 'Reisepass Vorderseite');
+      await remove(title, 'Reisepass Rückseite');
+      await add(title, 'Personalausweis Vorderseite', 'pa-vorne.jpg');
+      await add(title, 'Personalausweis Rückseite', 'pa-hinten.jpg');
+      section(editor(title), 'Angaben');
+      const values = {
+        Ausweisnummer: 'L01X00T48',
+        'Ausstellende Behörde': 'Stadt Alsfeld',
+        'Ausgestellt am': '2024-05-02',
+        'Gültig bis': '2034-05-01',
+      };
+      for (const [label, value] of Object.entries(values)) {
+        // Nummer, Behörde und Daten des Passes sind nicht mehr vorbelegt.
+        expect(field(editor(title), label).value).toBe('');
+        fireEvent.change(field(editor(title), label), { target: { value } });
+      }
+      backToOverview();
+      const sent = await submitFromPersons();
+      expect(sent[group][0]).toMatchObject({
+        idType: 'PERSONALAUSWEIS',
+        idNumber: 'L01X00T48',
+        idIssuedBy: 'Stadt Alsfeld',
+        idIssueDate: '2024-05-02',
+        idExpiryDate: '2034-05-01',
+        idFrontDocumentId: uuid(11),
+        idBackDocumentId: uuid(12),
+      });
+      const other = group === 'owners' ? 'representatives' : 'owners';
+      expect(sent[other][0]).toMatchObject(PASS);
+    },
+  );
+
+  it.each([
+    [true, 'Reisepass', PASS.idNumber],
+    [false, 'Personalausweis', ''],
+  ])('setzt einen Zwischenstand fort (Dateien vorhanden: %s)', (files, name, idNumber) => {
+    const { street, postalCode, city, countryIso } = CLIENT;
+    renderWizard(null, [], false, {
+      savedDraft: {
+        revision: 3,
+        updatedAt: '2026-10-22T08:15:00.000Z',
+        payload: {
+          version: 1,
+          step: 1,
+          reached: 1,
+          master: { companyName: CLIENT.name, street, postalCode, city, countryIso },
+          owners: [files ? passOwner : { ...passOwner, idFront: null, idBack: null }],
+          representatives: [passRepresentative(files)],
+          extraDocuments: [],
+          noRegisterEntry: false,
+        } as LoadedOnboardingDraft['payload'],
+      },
+    });
+    for (const title of ['Person 1', 'Vertretung 1']) {
+      openPerson(title);
+      section(editor(title), 'Ausweis');
+      expect(editor(title).textContent).toContain(`${name} Vorderseite`);
+      section(editor(title), 'Angaben');
+      expect(field(editor(title), 'Ausweisnummer').value).toBe(idNumber);
+      backToOverview();
+    }
+  });
+});

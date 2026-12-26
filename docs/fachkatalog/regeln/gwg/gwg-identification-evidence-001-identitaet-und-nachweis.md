@@ -109,6 +109,7 @@ code_refs:
   - packages/gwg/src/check-lifecycle.ts
   - apps/web/src/server/gwg/identity-pdf-pages.ts
   - apps/worker/src/jobs/gwg-expiry-check.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/requests/actions.ts
   - packages/gwg/src/id-document-labels.ts
 test_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/add-id-doc-form.test.tsx
@@ -143,6 +144,8 @@ test_refs:
   - apps/web/src/server/gwg/__tests__/stored-person-state.ts
   - packages/db/src/__tests__/gwg-identity-assignment.test.ts
   - apps/worker/src/jobs/__tests__/gwg-expiry-check.test.ts
+  - apps/worker/src/jobs/__tests__/gwg-expiry-check-db.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/requests/__tests__/actions.test.ts
 feature_refs:
   - FEATURES.md
   - docs/compliance/gwg.md
@@ -608,4 +611,6 @@ der gezeigten Dateien und den Namensvergleich mit dem Mandanten.
 übernimmt oder nennt, auch nach mehreren fremden Änderungen hinter derselben Eingabe.
 
 `gwg-expiry-check.test.ts` belegt, dass ein abgelöster Ausweis weder einen
-Hinweis noch eine Anforderung auslöst.
+Hinweis noch eine Anforderung auslöst. `gwg-expiry-check-db.test.ts` belegt gegen
+PostgreSQL, dass Vorder- und Rückseite in zwei Dateien auch beim Ablauf als ein
+Ausweis zählen (GWG-REVERIFICATION-VALIDITY-001).

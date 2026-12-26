@@ -53,6 +53,7 @@ code_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/change-requests/actions.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/actions.ts
   - apps/worker/src/jobs/gwg-expiry-check.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/requests/actions.ts
   - apps/web/src/server/gwg/check-cycle.ts
   - apps/web/src/server/gwg/check-decisions.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/start-check-cycle-form.tsx
@@ -83,6 +84,7 @@ test_refs:
   - apps/worker/src/jobs/__tests__/gwg-expiry-check.test.ts
   - apps/worker/src/jobs/__tests__/gwg-expiry-check-db.test.ts
   - apps/worker/src/jobs/__tests__/gwg-expiry-mandate-end-db.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/requests/__tests__/actions.test.ts
   - apps/web/src/app/staff/(protected)/dashboard/__tests__/gwg-expiring-widget-db.test.ts
   - apps/web/src/server/n8n/__tests__/operations-db.test.ts
   - packages/gwg/src/__tests__/expiry.test.ts
@@ -165,7 +167,7 @@ stattfinden, werden nicht automatisch erkannt.
 | Nur Leerraum oder Schreibweise weicht ab    | Keine Änderung; Prüfung und Freigabe bleiben                                           | Die identifizierte Angabe ist dieselbe                                   |
 | Nur steuerliche Stammdaten ändern sich      | Steuerdaten separat auditieren; GwG-Status und Freigabe unverändert lassen             | Eigener Steuerdatenbereich                                               |
 | Alter Snapshot wird kopiert                 | Nur Arbeitsdaten übernehmen; Risiko und Identitätsbestätigungen nicht übernehmen       | Neue Prüfung muss eigenständig bestätigt werden                          |
-| Ausweis läuft innerhalb von 60 Tagen ab     | Staff warnen; bei aktivem Mandanten idempotente Anforderung vorbereiten                | Dokumentaktualisierung                                                   |
+| Ausweis läuft innerhalb von 60 Tagen ab     | Staff warnen; bei aktivem Mandanten idempotente Anforderung je Ausweis vorbereiten     | Dokumentaktualisierung                                                   |
 | Mandat ist beendet oder anonymisiert        | Check bei Ablauf auf `EXPIRED`; keine Warnungen, Hinweise oder Anforderungen           | Keine Wiederholungsprüfung ohne Mandat                                   |
 | Letzte Prüfung ist vernichtet               | Neuer Zyklus ohne übernommene Angaben; der Status der vernichteten zählt nicht         | Vernichtete Aufzeichnungen tragen nichts (GWG-RETENTION-DESTRUCTION-001) |
 
@@ -229,6 +231,15 @@ Tage. Die Verifizierungs-Action speichert `validUntil`; der Worker gruppiert
 Warnungen in 90-, 30- und Ablaufstufe, auditiert Statuswechsel und berücksichtigt
 neuere gültige Checks. Er überwacht zusätzlich Ausweisabläufe und erzeugt
 idempotente Dokumentanforderungen nur für aktive Mandanten.
+
+Vorder- und Rückseite in zwei Dateien sind ein Ausweis mit gemeinsamer
+`documentSetId` (GWG-IDENTIFICATION-EVIDENCE-001): Je Satz entstehen eine
+Anforderung und ein Hinweis je Empfänger, verknüpft mit der zuerst angelegten
+Zeile. Eine offene Anforderung an der anderen Seite zählt, auch beim
+Wiederöffnen einer früheren. Bis zum 26. Dezember 2026 entstand beides je Datei.
+Offene Hinweise an der anderen Seite schließt der nächste Lauf; doppelt
+angelegte offene Anforderungen bleiben bestehen und sind von der Kanzlei zu
+schließen.
 
 Statuswechsel, Deaktivierung, Audit und Ablaufhinweis stehen in derselben
 Transaktion: Bricht der Lauf ab, bleibt entweder alles offen oder der Hinweis
@@ -327,7 +338,7 @@ Das nächste Speichern vereinheitlicht sie ohne neue Prüfung.
 Reverifikations-Tests belegen Lifecycle-Lock, Entwertung, Deaktivierung,
 Vorgängerlinie und das Kopieren ohne Bestätigungen. Worker-Tests prüfen
 90-/30-Tage-Stufen, Ablauf, neueren Check, Ausweisdatum und idempotente
-Anforderungen. Diese Tests bestätigen die Produktpolicy, nicht die fachliche
+Anforderungen, gegen PostgreSQL auch für einen Ausweis aus zwei Dateien. Diese Tests bestätigen die Produktpolicy, nicht die fachliche
 Angemessenheit des Zeitabstands.
 
 Für den Session-Widerruf belegen die Worker-Tests den Marker aus der

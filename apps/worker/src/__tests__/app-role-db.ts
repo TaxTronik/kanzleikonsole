@@ -149,13 +149,14 @@ export async function createClientFixture(
  * Nachweis, bestätigte 1:1-Zuordnung, VERIFIED). Der Import der Vorlage ist
  * wegen rootDir des Workers nicht möglich. `validUntil` (Prüfung) und
  * `idExpiryDate` (Ausweis) sind optional; ohne Angabe unbefristet bzw. 2099.
+ * `idPages: 2` legt Vorder- und Rückseite als zwei Dateien eines Ausweissatzes an.
  */
 export async function createActiveClientFixture(
   owner: Owner,
   tenantId: string,
   verifiedBy: string,
   name: string,
-  dates: { validUntil?: Date; idExpiryDate?: Date } = {},
+  options: { validUntil?: Date; idExpiryDate?: Date; idPages?: 1 | 2 } = {},
 ): Promise<string> {
   const clientId = await createClientFixture(owner, tenantId, name);
   const confirmedAt = new Date();
@@ -168,7 +169,7 @@ export async function createActiveClientFixture(
         tenantId,
         clientId,
         status: 'DRAFT',
-        validUntil: dates.validUntil ?? null,
+        validUntil: options.validUntil ?? null,
         legalForm: 'GmbH',
         registerNumber: 'HRB TEST',
         registerAuthority: 'Amtsgericht Teststadt',
@@ -180,45 +181,49 @@ export async function createActiveClientFixture(
       data: { gwgCheckId: check.id, fullName: 'Test-Vertretung', position: 0 },
       select: { id: true, fullName: true },
     });
-    const evidence = await tx.document.create({
-      data: {
-        tenantId,
-        clientId,
-        title: `Identitaetsnachweis ${check.id}`,
-        classification: 'GWG_EVIDENCE',
-        mimeType: 'image/jpeg',
-      },
-    });
-    await tx.documentVersion.create({
-      data: {
-        documentId: evidence.id,
-        versionNo: 1,
-        storageBucket: 'gwg-test',
-        storageKey: `gwg-test/${evidence.id}/v1`,
-        sha256: Buffer.alloc(32, 0x7a),
-        sizeBytes: 1n,
-        immutable: false,
-        scanStatus: 'CLEAN',
-        scanCompletedAt: confirmedAt,
-        createdById: verifiedBy,
-      },
-    });
-    await tx.gwgIdDocument.create({
-      data: {
-        gwgCheckId: check.id,
-        type: 'PERSONALAUSWEIS',
-        ownerName: representative.fullName,
-        documentId: evidence.id,
-        representativeSubjectId: representative.id,
-        identityAssignmentConfirmedAt: confirmedAt,
-        identityAssignmentConfirmedBy: verifiedBy,
-        number: `TEST-${check.id}`,
-        issuedBy: 'Testbehoerde',
-        issueDate: new Date('2020-01-01T00:00:00.000Z'),
-        expiryDate: dates.idExpiryDate ?? new Date('2099-12-31T00:00:00.000Z'),
-        verifiedAt: confirmedAt,
-      },
-    });
+    const documentSetId = randomUUID();
+    for (let page = 1; page <= (options.idPages ?? 1); page += 1) {
+      const evidence = await tx.document.create({
+        data: {
+          tenantId,
+          clientId,
+          title: `Identitaetsnachweis ${check.id}`,
+          classification: 'GWG_EVIDENCE',
+          mimeType: 'image/jpeg',
+        },
+      });
+      await tx.documentVersion.create({
+        data: {
+          documentId: evidence.id,
+          versionNo: 1,
+          storageBucket: 'gwg-test',
+          storageKey: `gwg-test/${evidence.id}/v1`,
+          sha256: Buffer.alloc(32, 0x7a),
+          sizeBytes: 1n,
+          immutable: false,
+          scanStatus: 'CLEAN',
+          scanCompletedAt: confirmedAt,
+          createdById: verifiedBy,
+        },
+      });
+      await tx.gwgIdDocument.create({
+        data: {
+          gwgCheckId: check.id,
+          type: 'PERSONALAUSWEIS',
+          ownerName: representative.fullName,
+          documentId: evidence.id,
+          documentSetId,
+          representativeSubjectId: representative.id,
+          identityAssignmentConfirmedAt: confirmedAt,
+          identityAssignmentConfirmedBy: verifiedBy,
+          number: `TEST-${check.id}`,
+          issuedBy: 'Testbehoerde',
+          issueDate: new Date('2020-01-01T00:00:00.000Z'),
+          expiryDate: options.idExpiryDate ?? new Date('2099-12-31T00:00:00.000Z'),
+          verifiedAt: confirmedAt,
+        },
+      });
+    }
     await tx.gwgCheck.update({
       where: { id: check.id },
       data: { status: 'VERIFIED', verifiedAt: confirmedAt, verifiedBy },

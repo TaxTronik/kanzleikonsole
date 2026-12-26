@@ -52,18 +52,13 @@ describe('dokumenteZuReferenzenTx (belege/dokumente.ts)', () => {
       {
         documentId: DOK,
         documentVersionId: V1,
-        document: { id: DOK, title: 'EXTF_Buchungsstapel_2027.zip', deletedAt: null },
+        document: { id: DOK, title: 'EXTF_Buchungsstapel_2027.zip' },
       },
       // Bindung an eine andere Version als die Referenz aus fibu.
       {
         documentId: DOK_ALT,
         documentVersionId: V2,
-        document: { id: DOK_ALT, title: 'falsche-version.pdf', deletedAt: null },
-      },
-      {
-        documentId: DOK_GELOESCHT,
-        documentVersionId: V1,
-        document: { id: DOK_GELOESCHT, title: 'geloescht.pdf', deletedAt: new Date() },
+        document: { id: DOK_ALT, title: 'falsche-version.pdf' },
       },
     ]);
     const tx = { fibuDocumentReference: { findMany } } as never;
@@ -87,17 +82,18 @@ describe('dokumenteZuReferenzenTx (belege/dokumente.ts)', () => {
           { documentId: { in: [DOK, DOK_ALT, DOK_GELOESCHT, DOK_OHNE] } },
           { fibuAbholungId: { in: [V1] } },
         ],
+        document: { deletedAt: null },
       },
       select: {
         documentId: true,
         documentVersionId: true,
         fibuAbholungId: true,
-        document: { select: { id: true, title: true, deletedAt: true } },
+        document: { select: { id: true, title: true } },
       },
     });
     expect([...ablage.keys()]).toEqual([referenzSchluessel({ dokumentId: DOK, versionId: V1 })]);
     const dokument = ablage.get(referenzSchluessel(referenzen[0]!))!;
-    expect(dokument).toEqual({ id: DOK, titel: 'EXTF_Buchungsstapel_2027.zip' });
+    expect(dokument).toEqual({ id: DOK, titel: 'EXTF_Buchungsstapel_2027.zip', versionId: V1 });
     expect(dokumentDownloadHref(dokument)).toBe(`/api/staff/documents/${DOK}/download`);
     expect(dokumentHref(dokument)).toBe(`/staff/documents/${DOK}`);
   });
@@ -109,7 +105,7 @@ describe('dokumenteZuReferenzenTx (belege/dokumente.ts)', () => {
       documentId: DOK,
       documentVersionId: V1,
       fibuAbholungId: abholung,
-      document: { id: DOK, title, deletedAt: null },
+      document: { id: DOK, title },
     });
     const findMany = vi
       .fn()
@@ -120,7 +116,7 @@ describe('dokumenteZuReferenzenTx (belege/dokumente.ts)', () => {
       [referenz],
     );
     expect([...ablage]).toEqual([
-      [referenzSchluessel(referenz), { id: DOK, titel: 'RE-2026-0001.pdf' }],
+      [referenzSchluessel(referenz), { id: DOK, titel: 'RE-2026-0001.pdf', versionId: V1 }],
     ]);
   });
 

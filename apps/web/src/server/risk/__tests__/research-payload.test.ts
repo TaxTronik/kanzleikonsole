@@ -35,6 +35,22 @@ import { deanonymize } from '../anonymize';
 
 const TENANT = { tenantId: 'tenant-1', actorId: 'staff-1', actorType: 'STAFF' as const };
 
+/** Vorschaufelder eines Auftrags ohne Markierung. */
+const OHNE_MARKIERUNG = {
+  finalRechtsfrage: 'Allgemeine Recherchefrage',
+  finalNormAnker: [],
+  finalGovernanceTyp: null,
+};
+
+/** Unveränderte Übernahme der Vorschau, wie sie der Dialog sendet. */
+const ausVorschau = (preview: Awaited<ReturnType<typeof previewResearch>>) => ({
+  finalText: preview.anonymizedText,
+  finalPrompt: preview.anonymizedPrompt,
+  finalRechtsfrage: preview.rechtsfrage,
+  finalNormAnker: preview.normAnker,
+  finalGovernanceTyp: preview.governanceTyp,
+});
+
 function makeTx() {
   return {
     riskAnalysis: {
@@ -88,6 +104,7 @@ describe('sendResearchToN8n — Payload-Vertrag', () => {
         sachverhalt: 'full',
         finalText: 'Recherche',
         finalPrompt: null,
+        ...OHNE_MARKIERUNG,
       }),
     ).rejects.toThrow(/archiviert/);
     expect(m.requireWritableRiskAnalysisTx).toHaveBeenCalledWith(tx, TENANT.tenantId, 'analysis-1');
@@ -115,8 +132,7 @@ describe('sendResearchToN8n — Payload-Vertrag', () => {
     const preview = await previewResearch(TENANT, input);
     await sendResearchToN8n(TENANT, {
       ...input,
-      finalText: preview.anonymizedText,
-      finalPrompt: null,
+      ...ausVorschau(preview),
     });
     const payload = m.enqueueN8nEvent.mock.calls[0]![1];
     expect(JSON.stringify(payload)).not.toContain('Muster GmbH');
@@ -155,8 +171,8 @@ describe('sendResearchToN8n — Payload-Vertrag', () => {
     const preview = await previewResearch(TENANT, input);
     await sendResearchToN8n(TENANT, {
       ...input,
+      ...ausVorschau(preview),
       finalText: preview.anonymizedText + ' Ergänzung gamma@example.test und 3.000 €.',
-      finalPrompt: preview.anonymizedPrompt,
     });
     const payload = m.enqueueN8nEvent.mock.calls[0]![1];
     const mapping = tx.riskResearchRequest.create.mock.calls[0]![0].data.mapping;
@@ -172,6 +188,54 @@ describe('sendResearchToN8n — Payload-Vertrag', () => {
     }
   });
 
+  it('RISK-EXTERNAL-ANONYMIZATION-001: Schwärzungen der Vorschau gelten in allen gesendeten Feldern', async () => {
+    const tx = makeTx();
+    tx.riskMarking.findFirst.mockResolvedValue({
+      id: 'marking-1',
+      begriff: 'Nießbrauch zugunsten Huberta Seltsam',
+      normAnker: ['§ 14 BewG (Fall Huberta Seltsam)', '§ 7 ErbStG'],
+      governanceTyp: 'Fall Huberta Seltsam',
+      start: 0,
+      end: 10,
+    });
+    m.withTenantContext.mockImplementation(async (_ctx, fn) => fn(tx));
+    const input = {
+      analysisId: 'analysis-1',
+      markingId: 'marking-1',
+      sachverhalt: 'full' as const,
+      prompt: 'Was gilt für Huberta Seltsam?',
+    };
+    const preview = await previewResearch(TENANT, input);
+    // Nicht erfasste Namen erkennt die Automatik nicht; der Berater schwärzt sie.
+    expect(preview.rechtsfrage).toContain('Huberta Seltsam');
+    const geschwaerzt = JSON.parse(
+      JSON.stringify(ausVorschau(preview)).replaceAll('Huberta Seltsam', '[SCHWARZ]'),
+    ) as ReturnType<typeof ausVorschau>;
+    await sendResearchToN8n(TENANT, {
+      ...input,
+      ...geschwaerzt,
+      // Wieder eingefügter Klartext wird auch in den Zusatzfeldern ersetzt.
+      finalNormAnker: [...geschwaerzt.finalNormAnker, '  ', 'neu@example.test'],
+      finalGovernanceTyp: `${geschwaerzt.finalGovernanceTyp}, Muster GmbH`,
+    });
+
+    const payload = m.enqueueN8nEvent.mock.calls[0]![1];
+    expect(payload).toMatchObject({
+      rechtsfrage: 'Nießbrauch zugunsten [SCHWARZ]',
+      normAnker: ['§ 14 BewG (Fall [SCHWARZ])', '§ 7 ErbStG', '[EMAIL_1]'],
+      governanceTyp: 'Fall [SCHWARZ], [MANDANT]',
+      auftrag: 'Was gilt für [SCHWARZ]?',
+    });
+    const { anonymizedPayload, mapping } = tx.riskResearchRequest.create.mock.calls[0]![0].data;
+    for (const gesendet of [payload, anonymizedPayload, m.evidenceRecord.mock.calls[0]![1].after]) {
+      expect(JSON.stringify(gesendet)).not.toMatch(/Huberta|Seltsam|Muster GmbH|neu@example/);
+    }
+    expect(mapping).toMatchObject({
+      '[EMAIL_1]': 'neu@example.test',
+      '[MANDANT]': 'Muster GmbH',
+    });
+  });
+
   it('sendet den Auftrag als eigenes, anonymisiertes Feld', async () => {
     await sendResearchToN8n(TENANT, {
       analysisId: 'analysis-1',
@@ -180,6 +244,7 @@ describe('sendResearchToN8n — Payload-Vertrag', () => {
       prompt: 'Recherchiere die Schätzungsbefugnis bei der Muster GmbH.',
       finalText: 'Sachverhalt: [MANDANT_1] hat Einnahmen nicht erfasst.',
       finalPrompt: 'Recherchiere die Schätzungsbefugnis bei [MANDANT_1].',
+      ...OHNE_MARKIERUNG,
     });
 
     expect(m.enqueueN8nEvent).toHaveBeenCalledWith(
@@ -204,6 +269,7 @@ describe('sendResearchToN8n — Payload-Vertrag', () => {
       prompt: '  ',
       finalText: 'Sachverhalt: [MANDANT_1].',
       finalPrompt: null,
+      ...OHNE_MARKIERUNG,
     });
 
     expect(m.enqueueN8nEvent).toHaveBeenCalledWith(

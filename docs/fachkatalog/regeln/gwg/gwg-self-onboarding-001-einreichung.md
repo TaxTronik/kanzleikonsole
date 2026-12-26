@@ -48,6 +48,7 @@ code_refs:
   - apps/web/src/app/gwg-onboarding/person-steps.tsx
   - apps/web/src/app/gwg-onboarding/wizard-shared.tsx
   - apps/web/src/app/gwg-onboarding/wizard.tsx
+  - apps/web/src/app/gwg-onboarding/wizard-uploads.ts
   - apps/web/src/app/gwg-onboarding/draft-sync.tsx
   - apps/web/src/app/gwg-onboarding/page.tsx
   - apps/web/src/server/gwg-onboarding/draft.ts
@@ -207,6 +208,8 @@ zulässig.
 | Pflichtangaben oder erforderliche Ausweisseiten fehlen                       | Submit ablehnen                                                                                                 | Unvollständiger Prüfentwurf                              |
 | Noch nicht eingereichter Upload wird bewusst verworfen                       | Exakte Objektversion und DB-Verknüpfung kontrolliert entfernen                                                  | Mandant darf Vorab-Fehler korrigieren                    |
 | Zwischenstand baut nicht auf der zuletzt gelesenen Revision auf              | Nicht speichern; Wizard bietet Neuladen an                                                                      | Zwei Geräte überschreiben sich nicht still               |
+| Einreichung baut nicht auf dem aktuellen Zwischenstand auf                   | Nicht einreichen; Einladung und Zwischenstand behalten; Wizard bietet Neuladen an                               | Neuere Angaben eines anderen Geräts gehen nicht verloren |
+| Derselbe Inhalt wird nach verlorener Antwort erneut gespeichert              | Erfolg mit der aktuellen Revision melden                                                                        | Eigener Stand ist keine fremde Änderung                  |
 | Alle Prüfungen bestehen                                                      | Einladung einmalig claimen und alle Phasen in einer Transaktion ausführen                                       | Atomarer Submit                                          |
 | Submit erfolgreich                                                           | Daten als `DRAFT` speichern, Risiko zurücksetzen, Audit/Einwilligung persistieren und Staff benachrichtigen     | Noch keine fachliche Entscheidung                        |
 
@@ -383,6 +386,39 @@ anderes Gerät inzwischen gespeichert, bleibt der fremde Stand erhalten und der
 Wizard bietet das Neuladen an. Der Zwischenstand ist kein Teil des
 Prüfentwurfs und für die Kanzlei nicht sichtbar.
 
+Auch die Einreichung nennt die Revision des Zwischenstands, auf dem sie aufbaut
+(0 = keiner). Der Server vergleicht sie in der Einreichungstransaktion unter
+derselben Sperre. Weicht sie ab, rollt er alles zurück: Die Einladung bleibt offen
+und der neuere Zwischenstand erhalten. Verweist die Einreichung auf eine Datei, die ein
+anderes Gerät inzwischen ersetzt oder entfernt hat, scheitert schon die Vorprüfung; der
+Server vergleicht dann ebenfalls die Revision und meldet den Konflikt. Der Wizard wartet vor dem Übermitteln ein
+laufendes Speichern ab, speichert währenddessen nicht und sperrt das Übermitteln,
+solange ein Konflikt besteht. Bis zur Behebung vom 26.12.2026 übermittelte ein
+veraltetes Fenster seinen alten Stand und löschte den neueren.
+
+Bleibt die Antwort auf ein Speichern aus, sendet der Wizard zuerst denselben Inhalt
+noch einmal und erst danach neuere Eingaben. Ist genau dieser Inhalt schon
+gespeichert, bestätigt der Server ihn mit der aktuellen Revision. Solange das nicht
+geklärt ist, übermittelt der Wizard nicht, auch wenn die Wiederholung nur an einem
+vorübergehenden Fehler scheitert. Bis zur Behebung
+vom 26.12.2026 meldete der Wizard dann eine Änderung auf einem anderen Gerät und
+speicherte nicht mehr. Ein ungültiger gespeicherter Stand zählt beim Speichern und
+Einreichen wie beim Laden als nicht vorhanden.
+
+Während eines Ausweis-Uploads ist die Auswahl für diese Seite gesperrt und „Wird
+hochgeladen …“ sichtbar. Entfällt das Ziel vor der Antwort, weil die Person entfernt,
+die Vertretung verknüpft oder die Seite anders belegt wurde, verwirft der Wizard die
+Datei. Bis zur Behebung vom 26.12.2026 blieb sie ohne Zuordnung beim Mandanten
+gespeichert.
+
+Neu verlangt der Wizard nur den Personalausweis. Ein von der Kanzlei erfasster
+Reisepass heißt im Ausweisabschnitt auch so und wird unverändert oder mit einer
+einzeln ersetzten Seite als Reisepass übermittelt. Entfernt der Mandant beide Dateien,
+gilt die Person als neuer Personalausweis; Nummer, Behörde und Daten des Passes sind
+dann leer. Das gilt auch für einen Reisepass ohne Dateien in Prüfentwurf oder
+Zwischenstand. Bis zur Behebung vom 26.12.2026 ging der neue Personalausweis mit den
+Passdaten als Reisepass an die Kanzlei.
+
 Lebensdauer (Produktentscheidungen vom 22.10.2026, fachliche und
 datenschutzrechtliche Prüfung offen): Es gibt keine Löschung nach Zeitablauf;
 eine abgelaufene, nie eingereichte Einladung bleibt samt Zwischenstand und
@@ -474,6 +510,8 @@ Grenzen:
 - Wie lange dürfen Zwischenstand und Uploads einer nie eingereichten oder
   abgelaufenen Einladung gespeichert bleiben, und gehört der Zwischenstand in
   eine Auskunft nach Art. 15 DSGVO?
+- Soll der Mandant statt des Personalausweises auch einen Reisepass einreichen und die
+  Ausweisart selbst wählen dürfen?
 
 ## Technische Nachweise
 
@@ -498,9 +536,11 @@ Einladungen, Wiederherstellen höchstens bis zum Datenschutz-Schritt und den
 QR-Code mit dem Link der Seite. `bound-draft-submit.test.ts` belegt das Löschen
 mit der Einreichung und die Meldung zu langer Angaben mit Person und Feld;
 `draft-sync.test.tsx` prüft auch, dass eine abgelehnte Eingabe nicht wiederholt
-gesendet wird. `gwg-onboarding-draft.test.ts` belegt gegen PostgreSQL die
-Mandantentrennung, die Grenzen des Inhalts und das Löschen bei Widerruf,
-Ablösung, Vernichtung und Löschung der Einladung, nicht aber bei Ablauf.
+gesendet wird, dass nach einer verlorenen Antwort zuerst derselbe Inhalt
+hinausgeht und dass ein Konflikt oder eine ungeklärte Antwort das Übermitteln verhindert.
+`gwg-onboarding-draft.test.ts` belegt gegen PostgreSQL die Mandantentrennung,
+die Grenzen des Inhalts und das Löschen bei Widerruf, Ablösung, Vernichtung und
+Löschung der Einladung, nicht aber bei Ablauf.
 
 `ownership-share.test.ts` und `residence.test.ts` prüfen Prozentangaben, Brüche,
 Beträge und Anschriften mit Komma in beide Richtungen. `gwg-einladung-db.test.tsx`
@@ -515,6 +555,12 @@ ausgetauschte Seiten je Rolle, eine andere Person unter derselben Kennung, den E
 die Kanzlei vor der Einladung, mehrere aktuelle Ausweise, einen Ausweis mit zu vielen Dateien
 und den Ausweis einer natürlichen Person als Mandant. `gwg-einladung-db.test.tsx`
 vergleicht auch die GwG-Seite mit dem Server.
+Sie belegt außerdem, dass eine Einreichung mit veralteter Revision Einladung und neueren
+Zwischenstand unberührt lässt, auch nach einem auf dem anderen Gerät ersetzten Ausweisfoto,
+und dass die Wiederholung desselben Inhalts keinen Konflikt
+ergibt. `wizard-flow.test.tsx` prüft für wirtschaftlich Berechtigte und Vertretungen die
+gesperrte Auswahl während eines Uploads, das Verwerfen nach dem Entfernen oder Verknüpfen
+und den Wechsel vom vorbelegten Reisepass zum Personalausweis.
 `actions-expiry.test.ts` belegt die Fälle, in
 denen der Dokumentsatz stehen bleibt, `identity-source.test.ts` das Lesen der
 Bytes nach dem Ende der Transaktion.

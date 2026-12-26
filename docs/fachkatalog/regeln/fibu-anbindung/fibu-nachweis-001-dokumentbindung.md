@@ -109,6 +109,15 @@ implementation:
     Mandantin nicht mehr, die Auswertung folge von selbst. Ist die Datei im
     Speicher nicht lesbar, soll sie ihr Original aufbewahren; die Kanzlei
     erfährt, dass die Datei aus der Sicherung zu holen ist.
+    Stand 26. Dezember 2026 (dritter Nachtrag zu FP-A9-10, ungeprüfter Entwurf)
+    – Vermerkt die Kanzlei einen abgelehnten Beleg als erledigt, geht er auch
+    dann nicht mehr an fibu, wenn noch ein Auftrag wartet oder ein Lauf des
+    Nachreichens ihn schon eingelesen hat. Als Tag der Einreichung nennt die
+    Arbeitsliste den Tag des Hochladens, nicht den der letzten Wiederholung.
+    Stand 26. Dezember 2026 (Nachtrag zu A5, ungeprüfter Entwurf) – Auch die
+    Prüferansicht zeigt Titel und Datei der Ausgangsrechnungen, die fibu selbst
+    ausstellt. Voraussetzung bleibt eine offene Bindung beim Mandanten der
+    Freigabe, die neueste Fassung und derselbe SHA-256.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidung 4 (Dateien)
@@ -186,6 +195,7 @@ code_refs:
   - 'apps/web/src/app/portal/(protected)/taxone/_components/eingangshinweise.tsx'
   - apps/web/src/server/fibu/taxone/dateien.ts
   - apps/web/src/app/staff/pruefer/_lib/datei.ts
+  - apps/web/src/app/staff/pruefer/_lib/seite.ts
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/belege/dokumente.ts'
   - apps/web/src/components/fibu/belegart.ts
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/buchungen/[batchId]/belegtitel.ts'
@@ -223,6 +233,8 @@ test_refs:
   - apps/web/src/app/api/portal/taxone/__tests__/eingang-route.test.ts
   - apps/web/src/app/api/portal/taxone/__tests__/dateien-routen.test.ts
   - apps/web/src/app/staff/pruefer/__tests__/datei.test.ts
+  - apps/web/src/app/staff/pruefer/__tests__/datei-db.test.ts
+  - apps/web/src/app/staff/pruefer/__tests__/seiten.test.tsx
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/buchungen-belegtitel.test.ts'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/anlagen-belegvorrat.test.ts'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/seiten-dokumente-freigaben.test.tsx'
@@ -439,6 +451,16 @@ offenen und abgelehnten, die niemand erledigt hat. Er nutzt denselben Ablauf wie
   bleibt gesperrt, weil fibu den Beleg haben könnte. Beides verlangt Zugriff auf den Mandanten und
   ein Recht der Finanzbuchführung und schreibt einen Prüfeintrag (`fibu.beleg.anfordern`,
   `fibu.beleg.erledigen`).
+- **„Erledigt“ hält wartende Versuche auf (26. Dezember 2026).** Der Vermerk nimmt keinen Auftrag aus
+  der Queue. Der Worker prüft deshalb zu Beginn und noch einmal beim Binden, ob die jüngste Bindung
+  dieser Version eine erledigte Ablehnung ist; dann endet der Versuch ohne Anfrage, ohne neue Bindung
+  und ohne Fehler (`ERLEDIGT`), auch bei gestörtem Speicher oder ruhendem Mandanten. Vorher sandte
+  eine Wiederholung nach einem Speicherausfall oder ein laufendes Nachreichen den Beleg trotzdem.
+  Lag der Beleg beim Vermerk schon bei fibu und nimmt fibu ihn an, zählt die Annahme: Sie steht an
+  einer neuen Bindung, und das Dokument ist gesperrt.
+- **Tag der Einreichung (26. Dezember 2026).** Beide Listen der Kanzlei nennen und ordnen nach dem Tag,
+  an dem das Dokument abgelegt wurde, wie das Portal. Vorher stand dort nach einer Wiederholung der
+  Tag der letzten Bindung.
 
 ### Kontoauszüge und Bankkonto (Nachtrag 23. Dezember 2026)
 
@@ -537,7 +559,12 @@ des fibu-Vertrags außerhalb der bekannten Stellen des Workers, auch den Einstie
   Abweichung von der gebundenen Fassung mit 502; die Ursache steht nur im Protokoll.
   Die Prüferansicht und die Seiten der Kanzlei (Belegtitel, Belege, Exporte) zeigen und liefern
   Dokumente nur zu Referenzen, die die Konsole selbst gebunden hat (gleicher Tenant, Mandant,
-  Dokument und Version, nicht gelöscht).
+  Dokument und Version, nicht gelöscht). Für Ausgangsrechnungen nennt fibu eine eigene Dokument-ID und
+  als Version die Abhol-ID; beide Ansichten lösen sie über die Bindung der Abholung auf
+  (`dokumenteZuReferenzenTx`, Prüferansicht seit dem 26. Dezember 2026). Für Prüfer muss die Bindung
+  offen sein, schon für den Titel. Ob ein Beleg im Umfang der Freigabe liegt, fragt der Download weiter
+  bei fibu mit dessen Dokument-ID; geliefert wird nur die gebundene, neueste Fassung mit dem SHA-256,
+  den fibu nennt.
 - **Nachrichten an das Portal-Postfach.** Die Abholung stellt sie weiter zurück
   (`NACHRICHT_NICHT_UNTERSTUETZT`) und prüft vorab Mandant und Thread; gehört der Thread nicht zum
   Mandanten der Nachricht, protokolliert sie das als Fehler und stellt nie zu.
@@ -611,6 +638,10 @@ Auswege und die Bindung beim Upload als Mandantenkontakt; `actions.test.ts` Zugr
 sofortigen Auftrag nach „Erneut übergeben“ und die Aktion ohne Redis,
 `arbeitsliste.test.tsx` die Anzeige und `eingang.test.ts` die Bindung mit der Ablage.
 
+Seit dem 26. Dezember 2026 (FP-A9-10): `fibu-belege-db.test.ts` prüft „Erledigt“ vor einer Wiederholung
+der Queue, während eines Laufs, zwischen Prüfung und Bindung und während des Sendens,
+`uebergabe-db.test.ts` den Tag der Einreichung und die Reihenfolge nach einer Wiederholung.
+
 Seit dem 23. Dezember 2026 (FP-A7-16): `fibu-belege-db.test.ts` prüft beide Gründe zum Bankkonto bis
 zur Annahme derselben Version, den schon übernommenen Auszug (samt der Fälle, in denen der Eintrag
 bleibt) und eine Anforderung während eines laufenden Versuchs, `uebergabe-db.test.ts` ihre Texte für die Kanzlei und, als
@@ -637,7 +668,9 @@ Ablage vor dem Auftrag, 202), `dateien-routen.test.ts`, `datei.test.ts` (Prüfer
 `buchungen-belegtitel.test.ts` und `seiten-dokumente-freigaben.test.tsx` Downloads und Titel nur
 über die Bindung. Ausgangsrechnungen stellt fibu selbst aus und nennt für sie eine eigene
 Dokument-ID; die Konsole findet Titel und Datei über die Abhol-ID, die fibu als Version nennt
-(Nachtrag A5, 23. Dezember 2026). Den Ursprungsbeleg eines Anlageguts nennt fibu nur mit der
+(Nachtrag A5, 23. Dezember 2026). Für die Prüferansicht prüft das `datei-db.test.ts` gegen PostgreSQL mit
+einem Prüferkonto, samt 404 für Belege außerhalb der Freigabe, eines fremden Mandanten oder Tenants,
+nach gelöster Bindung und für eine überholte Fassung (26. Dezember 2026). Den Ursprungsbeleg eines Anlageguts nennt fibu nur mit der
 Dokument-ID; Titel und Link gibt es auch dann nur für ein Dokument, das für diesen Mandanten gebunden
 und nicht gelöscht ist (`anlagen-belegvorrat.test.ts`, Nachtrag C2). `fibu-abholung-db.test.ts` prüft zusätzlich die Vorprüfung von Nachrichten
 (Thread eines anderen Mandanten), `rueckfragen-db.test.ts` Fragen der Mandantin und Antworten der

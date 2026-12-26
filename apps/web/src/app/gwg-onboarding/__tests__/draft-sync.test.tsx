@@ -15,13 +15,14 @@ import { z } from 'zod';
 
 const h = vi.hoisted(() => ({
   save: vi.fn(),
+  submit: vi.fn(),
   toDataURL: vi.fn(async () => 'data:image/png;base64,qr'),
 }));
 
 vi.mock('../actions', () => ({
   uploadIdImageAction: vi.fn(),
   discardOnboardingUploadAction: vi.fn(),
-  submitOnboardingAction: vi.fn(),
+  submitOnboardingAction: h.submit,
   loadOnboardingIdentitySourceAction: vi.fn(),
   saveOnboardingDraftAction: h.save,
 }));
@@ -29,7 +30,8 @@ vi.mock('@/components/gwg/identity-capture', () => ({ IdentityCapture: () => nul
 vi.mock('qrcode', () => ({ default: { toDataURL: h.toDataURL } }));
 
 import { OnboardingWizard } from '../wizard';
-import { buildDraftPayload } from '../draft-sync';
+import { DRAFT_UNCONFIRMED, buildDraftPayload } from '../draft-sync';
+import { fullIdentityViewport } from '@/lib/gwg/identity-viewport';
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
@@ -141,6 +143,7 @@ beforeAll(() => {
 beforeEach(() => {
   vi.clearAllMocks();
   vi.useFakeTimers({ shouldAdvanceTime: false });
+  h.submit.mockResolvedValue({ ok: true });
   h.save.mockImplementation(async (input: { revision: number }) => ({
     ok: true,
     revision: input.revision + 1,
@@ -324,6 +327,251 @@ describe('GwG-Onboarding – automatisch speichern', () => {
     fireEvent.change(city, { target: { value: CLIENT.city } });
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.getByRole('status').textContent).toContain('automatisch zwischengespeichert');
+  });
+});
+
+// Prüfung 2026-12-25: verlorene Antwort und Übermitteln aus einem veralteten Fenster.
+describe('GwG-Onboarding – unbestätigter Zwischenstand', () => {
+  type SaveInput = { revision: number; payload: OnboardingDraftPayload };
+  /** Vergleicht Revision und Inhalt wie saveOnboardingDraftTx. */
+  function server(revision: number) {
+    const state = { revision, content: '' };
+    h.save.mockImplementation(async (input: SaveInput) => {
+      const content = JSON.stringify(input.payload);
+      if (input.revision === state.revision) {
+        state.revision += 1;
+        state.content = content;
+      } else if (content !== state.content) {
+        return { ok: false, conflict: true, revision: state.revision };
+      }
+      return { ok: true, revision: state.revision, updatedAt: '2026-10-22T09:00:00.000Z' };
+    });
+    /** Der nächste Aufruf speichert, seine Antwort kommt aber nicht an. */
+    const loseNextAnswer = () => {
+      const answer = h.save.getMockImplementation()!;
+      h.save.mockImplementationOnce(async (input: SaveInput) => {
+        await answer(input);
+        throw new TypeError('Failed to fetch');
+      });
+    };
+    return { state, loseNextAnswer };
+  }
+  const cities = () =>
+    h.save.mock.calls.map(([input]) => {
+      const { revision, payload } = input as SaveInput;
+      return [revision, payload.master.city];
+    });
+  const city = () => screen.getByRole('textbox', { name: /Ort/ });
+  const type = (value: string) => fireEvent.change(city(), { target: { value } });
+  const statusText = () => screen.getByRole('status').textContent;
+
+  it('wiederholt denselben Inhalt und meldet kein anderes Gerät', async () => {
+    const { loseNextAnswer } = server(0);
+    renderWizard(null);
+    loseNextAnswer();
+    type('Fulda');
+    await flushSave();
+    expect(statusText()).toContain('konnte gerade nicht gespeichert');
+    await flushSave(10_100);
+    expect(cities()).toEqual([
+      [0, 'Fulda'],
+      [0, 'Fulda'],
+    ]);
+    expect(statusText()).toContain('Zwischenstand gespeichert');
+    expect(leave()).toBe(false);
+  });
+
+  it('sendet neuere Eingaben erst nach der Bestätigung des alten Inhalts', async () => {
+    const { state, loseNextAnswer } = server(0);
+    renderWizard(null);
+    loseNextAnswer();
+    type('Fulda');
+    await flushSave();
+    type('Kassel');
+    await flushSave(10_100);
+    await flushSave();
+    expect(cities()).toEqual([
+      [0, 'Fulda'],
+      [0, 'Fulda'],
+      [1, 'Kassel'],
+    ]);
+    expect(state.revision).toBe(2);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(leave()).toBe(false);
+  });
+
+  it('klärt den Stand auch, wenn die Eingabe inzwischen zurückgenommen ist', async () => {
+    const { state, loseNextAnswer } = server(0);
+    renderWizard(null);
+    loseNextAnswer();
+    type('Fulda');
+    await flushSave();
+    type(CLIENT.city);
+    expect(leave()).toBe(true);
+    await flushSave(10_100);
+    await flushSave();
+    expect(JSON.parse(state.content)).toMatchObject({ master: { city: CLIENT.city } });
+    expect(leave()).toBe(false);
+  });
+
+  describe('Übermitteln', () => {
+    const file = (n: number, side: 'front' | 'back') => ({
+      documentId: uuid(n),
+      fileName: `${side}.jpg`,
+      versionId: uuid(100 + n),
+      viewport: fullIdentityViewport(uuid(100 + n), side),
+    });
+    const complete = () =>
+      saved({
+        step: 3,
+        reached: 4,
+        owners: [
+          { ...savedPayload().owners[0]!, idFront: file(1, 'front'), idBack: file(2, 'back') },
+        ],
+        representatives: [
+          {
+            id: 'representative-1',
+            fullName: 'Erika Beispiel',
+            linkedOwnerId: 'owner-7',
+            idType: 'PERSONALAUSWEIS',
+            idNumber: '',
+            idIssuedBy: '',
+            idIssueDate: '',
+            idExpiryDate: '',
+            idFront: null,
+            idBack: null,
+          },
+        ],
+        extraDocuments: [
+          { documentId: uuid(5), fileName: 'hr.pdf', type: 'HANDELSREGISTERAUSZUG' },
+        ],
+      });
+    /** Datenschutz bestätigen; der Schrittwechsel selbst ist noch nicht gespeichert. */
+    function toSummary() {
+      renderWizard(complete());
+      fireEvent.click(
+        screen.getByRole('checkbox', {
+          name: 'Ich habe die Datenschutzhinweise zur Kenntnis genommen.',
+        }),
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Weiter' }));
+      expect(stepHeading('Zusammenfassung')).toBeTruthy();
+    }
+    const button = () =>
+      screen.getByRole<HTMLButtonElement>('button', { name: 'Jetzt übermitteln' });
+    const sentRevisions = () =>
+      h.submit.mock.calls.map(([input]) => (input as { draftRevision: number }).draftRevision);
+
+    it('sendet die zuletzt bestätigte Revision', async () => {
+      server(3);
+      toSummary();
+      await flushSave();
+      fireEvent.click(button());
+      await flushSave(0);
+      expect(sentRevisions()).toEqual([4]);
+      expect(screen.getByRole('heading', { name: 'Vielen Dank!' })).toBeTruthy();
+    });
+
+    it('ist bei einem Konflikt gesperrt', async () => {
+      server(5);
+      toSummary();
+      await flushSave();
+      expect(screen.getByRole('alert').textContent).toContain('auf einem anderen Gerät geändert');
+      expect(button().disabled).toBe(true);
+      expect(screen.getByText(/neu, bevor Sie übermitteln/)).toBeTruthy();
+      fireEvent.click(button());
+      await flushSave(0);
+      expect(h.submit).not.toHaveBeenCalled();
+    });
+
+    it('zeigt den Konflikt, den erst der Server beim Übermitteln erkennt', async () => {
+      server(3);
+      h.submit.mockResolvedValue({ ok: false, conflict: true, error: 'Konflikt' });
+      toSummary();
+      fireEvent.click(button());
+      await flushSave(0);
+      expect(sentRevisions()).toEqual([3]);
+      expect(screen.getByRole('button', { name: 'Neu laden' })).toBeTruthy();
+      expect(button().disabled).toBe(true);
+      await flushSave(20_000);
+      expect(h.save).not.toHaveBeenCalled();
+    });
+
+    it('wartet das laufende Speichern ab und speichert während des Übermittelns nicht', async () => {
+      server(3);
+      let answer!: (result: unknown) => void;
+      h.save.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+      let received!: (result: unknown) => void;
+      h.submit.mockImplementation(() => new Promise((resolve) => (received = resolve)));
+      toSummary();
+      await flushSave();
+      fireEvent.click(button());
+      await flushSave(0);
+      expect(h.submit).not.toHaveBeenCalled();
+      answer({ ok: true, revision: 4, updatedAt: '2026-10-22T09:00:00.000Z' });
+      await flushSave(0);
+      expect(sentRevisions()).toEqual([4]);
+      await flushSave(20_000);
+      expect(h.save).toHaveBeenCalledTimes(1);
+      received({ ok: true });
+      await flushSave(0);
+      expect(screen.getByRole('heading', { name: 'Vielen Dank!' })).toBeTruthy();
+    });
+
+    it('klärt vorher einen Stand, dessen Antwort verloren ging', async () => {
+      const { loseNextAnswer } = server(3);
+      toSummary();
+      loseNextAnswer();
+      await flushSave();
+      fireEvent.click(button());
+      await flushSave(0);
+      expect(h.save).toHaveBeenCalledTimes(2);
+      expect(sentRevisions()).toEqual([4]);
+    });
+
+    it('übermittelt nach einer verlorenen Antwort nicht, solange nur Fehler folgen', async () => {
+      const { state, loseNextAnswer } = server(3);
+      const refuseNext = () =>
+        h.save.mockResolvedValueOnce({ ok: false, error: 'Zu viele Speicherversuche.' });
+      toSummary();
+      loseNextAnswer();
+      await flushSave();
+      expect(state.revision).toBe(4);
+      // Auch der zweite Fehler in Folge klärt die verlorene Antwort nicht.
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        refuseNext();
+        fireEvent.click(button());
+        await flushSave(0);
+        expect(h.submit).not.toHaveBeenCalled();
+        expect(screen.getByText(DRAFT_UNCONFIRMED)).toBeTruthy();
+        expect(screen.queryByRole('button', { name: 'Neu laden' })).toBeNull();
+        expect(button().disabled).toBe(false);
+      }
+
+      fireEvent.click(button());
+      await flushSave(0);
+      expect(sentRevisions()).toEqual([4]);
+    });
+
+    it('übermittelt, wenn der Server das Speichern nur ablehnt', async () => {
+      h.save.mockResolvedValue({ ok: false, error: 'Zu viele Speicherversuche.' });
+      toSummary();
+      await flushSave();
+      fireEvent.click(button());
+      await flushSave(0);
+      expect(sentRevisions()).toEqual([3]);
+    });
+
+    it('übermittelt ohne Verbindung nichts und sagt es', async () => {
+      h.save.mockRejectedValue(new TypeError('Failed to fetch'));
+      toSummary();
+      await flushSave();
+      fireEvent.click(button());
+      await flushSave(0);
+      expect(h.submit).not.toHaveBeenCalled();
+      expect(screen.getByText(DRAFT_UNCONFIRMED)).toBeTruthy();
+      expect(button().disabled).toBe(false);
+    });
   });
 });
 

@@ -28,6 +28,12 @@ const DOK = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
 const DOK_FREMD = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
 const VERSION = '99999999-9999-4999-8999-999999999999';
 const SHA = 'a'.repeat(64);
+const bindung = (id: string, title: string, fibuAbholungId: string | null = null) => ({
+  documentId: id,
+  documentVersionId: VERSION,
+  fibuAbholungId,
+  document: { id, title },
+});
 
 const h = vi.hoisted(() => ({
   seite: vi.fn(),
@@ -36,7 +42,7 @@ const h = vi.hoisted(() => ({
   lesenOptional: vi.fn(),
   clientFindFirst: vi.fn(),
   clientFindMany: vi.fn(),
-  documentFindMany: vi.fn(),
+  bindungFindMany: vi.fn(),
 }));
 
 vi.mock('next/navigation', () => ({
@@ -55,7 +61,7 @@ vi.mock('@/server/fibu/seite', () => ({
   fibuTenantLesen: (_seite: unknown, lesen: (tx: unknown) => Promise<unknown>) =>
     lesen({
       client: { findFirst: h.clientFindFirst, findMany: h.clientFindMany },
-      document: { findMany: h.documentFindMany },
+      fibuDocumentReference: { findMany: h.bindungFindMany },
     }),
 }));
 
@@ -108,7 +114,7 @@ beforeEach(() => {
   h.seite.mockResolvedValue(seiteMitFreigabe());
   h.clientFindFirst.mockResolvedValue({ name: 'Beispiel GmbH' });
   h.clientFindMany.mockResolvedValue([]);
-  h.documentFindMany.mockResolvedValue([]);
+  h.bindungFindMany.mockResolvedValue([]);
 });
 
 describe('Liste der eigenen Freigaben', () => {
@@ -315,16 +321,49 @@ describe('Seiten einer Freigabe', () => {
         ],
       },
     });
-    h.documentFindMany.mockResolvedValue([{ id: DOK, title: 'Rechnung Muster' }]);
+    h.bindungFindMany.mockResolvedValue([bindung(DOK, 'Rechnung Muster')]);
     const html = await renderServerMarkup(BelegePage({ params: params(), searchParams: suche() }));
-    expect(h.documentFindMany).toHaveBeenCalledWith({
-      where: { tenantId: TENANT, clientId: MANDANT, id: { in: [DOK, DOK_FREMD] }, deletedAt: null },
-      select: { id: true, title: true },
+    expect(h.bindungFindMany.mock.calls[0]?.[0]).toMatchObject({
+      where: {
+        tenantId: TENANT,
+        clientId: MANDANT,
+        releasedAt: null,
+        document: { deletedAt: null },
+        OR: [{ documentId: { in: [DOK, DOK_FREMD] } }, { fibuAbholungId: { in: [VERSION] } }],
+      },
     });
     expect(html).toContain('Rechnung Muster');
     expect(html).toContain(`/staff/pruefer/${FREIGABE}/belege/${DOK}`);
     expect(html).not.toContain(`/belege/${DOK_FREMD}`);
     expect(html).toContain('Datei in der Konsole nicht abrufbar.');
+  });
+
+  it('Belege: eine Ausgangsrechnung findet die Konsole über die Abhol-ID', async () => {
+    // fibu nennt eine eigene Dokument-ID und als Version die Abhol-ID.
+    h.lesen.mockResolvedValue({
+      ok: true,
+      requestId: null,
+      daten: {
+        total: 1,
+        page: 1,
+        pages: 1,
+        documents: [
+          {
+            beleg: { dokumentId: DOK_FREMD, versionId: KONTO, sha256: SHA },
+            documentType: 'INVOICE',
+            logicalReference: 'RE-2026-0001',
+            allocations: [],
+          },
+        ],
+      },
+    });
+    h.bindungFindMany.mockResolvedValue([bindung(DOK, 'Ausgangsrechnung RE-2026-0001', KONTO)]);
+    const html = await renderServerMarkup(BelegePage({ params: params(), searchParams: suche() }));
+    expect(html).toContain('Ausgangsrechnung RE-2026-0001');
+    // Der Link behält die Dokument-ID von fibu: Danach fragt der Download den Dienst.
+    expect(html).toContain(`/staff/pruefer/${FREIGABE}/belege/${DOK_FREMD}`);
+    expect(html).not.toContain(DOK);
+    expect(html).not.toContain('nicht abrufbar');
   });
 
   it('Exporte: Art aus dem Vertrag, Download über den Export nur mit Dokument der Konsole', async () => {
@@ -359,7 +398,7 @@ describe('Seiten einer Freigabe', () => {
         ],
       },
     });
-    h.documentFindMany.mockResolvedValue([{ id: DOK, title: 'Z3-Archiv' }]);
+    h.bindungFindMany.mockResolvedValue([bindung(DOK, 'Z3-Archiv')]);
     const html = await renderServerMarkup(ExportePage({ params: params(), searchParams: suche() }));
     expect(html).toContain('Datenträgerüberlassung (Z3)');
     // Abschluss in Berliner Ortszeit: 31.12. 23:30 UTC ist in Berlin der 01.01.

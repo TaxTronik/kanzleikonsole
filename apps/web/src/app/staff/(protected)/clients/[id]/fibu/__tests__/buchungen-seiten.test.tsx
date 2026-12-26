@@ -302,6 +302,8 @@ describe('Stapelliste: Filter, Rechte, Einrichtung', () => {
     await listenseite({ status: 'GELOESCHT' });
     expect(aufrufeVon('stapelListeLesen').map((eingabe) => eingabe.query)).toEqual([
       { status: 'REVIEW' },
+      // Für die Erkennung eines Nachtrags, unabhängig vom Filter.
+      { status: 'POSTED' },
       {},
     ]);
   });

@@ -1750,6 +1750,80 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Behoben
 
+- Finanzbuchführung: Vermerkt die Kanzlei einen abgelehnten Beleg als erledigt, geht er nicht mehr
+  an die Finanzbuchführung, auch wenn noch eine Wiederholung aussteht oder das Nachreichen gerade
+  läuft. Bisher konnte er danach trotzdem übergeben und das Dokument wieder gesperrt werden
+  (FIBU-NACHWEIS-001).
+- Finanzbuchführung: „Eingereicht“ nennt bei nicht übergebenen Belegen und Hinweisen zu
+  Kontoauszügen den Tag des Hochladens statt den der letzten Wiederholung; beide Listen und die
+  Meldungen im Portal sind danach geordnet (FIBU-NACHWEIS-001).
+- Mails an Mandanten gehen nicht mehr hinaus, wenn der Termin begonnen hat oder die GwG-Einladung
+  beziehungsweise der Bestätigungscode abgelaufen ist, während der Worker noch frühere Mails
+  versendet. Bisher zählte die Uhrzeit des Laufbeginns, sodass bei langsamem Mailserver überholte
+  Mails versendet wurden (MAIL-OUTBOX-001).
+- Läuft ein Ausweis ab, dessen Vorder- und Rückseite als zwei Dateien vorliegen, erhält der Mandant
+  nur noch eine Anforderung und die Kanzlei je Person nur noch einen Hinweis statt zwei. Das gilt
+  auch, wenn eine frühere Anforderung wieder geöffnet wird. Bereits doppelt angelegte offene
+  Anforderungen bleiben bestehen und sind von der Kanzlei zu schließen
+  (GWG-REVERIFICATION-VALIDITY-001, GWG-IDENTIFICATION-EVIDENCE-001).
+- Buchungswerkbank: Nach dem Zurückstellen einer Transaktion und in einem anfangs leeren Stapel
+  bleibt die Maske bei der gezeigten Transaktion. Eingaben gehen nicht mehr ohne Rückfrage verloren,
+  wenn sie inzwischen gebucht wurde (FIBU-DIENST-001).
+- Belegsuche der Buchungswerkbank: „Weiter“ und „Zurück“ blättern in der angezeigten Suche, auch
+  wenn Suchtext oder Datum inzwischen geändert sind. Vorher erschien dann zu Unrecht „Keine Belege
+  gefunden“ (FIBU-DIENST-001).
+- Neuer Buchungsstapel: Der Hinweis auf einen schon festgeschriebenen Zeitraum und die Bezeichnung
+  „Nachtrag“ erscheinen auch bei gefilterter oder geblätterter Stapelliste (FIBU-DIENST-001,
+  FIBU-UNIT-001).
+- **[Scope]** Prüferansicht: Ausgangsrechnungen aus der Finanzbuchführung zeigen ihren Titel und
+  lassen sich herunterladen; bisher stand dort „Datei in der Konsole nicht abrufbar“
+  (FIBU-NACHWEIS-001).
+- Belegtitel der Finanzbuchführung: Ein Dokument, das dem angemeldeten Konto verborgen ist, lässt
+  die Anzeige der übrigen Titel nicht mehr scheitern (FIBU-NACHWEIS-001).
+- Titelsuche der Belege: Die Spalte heißt „Übernommen“, weil sie den Tag der Übernahme in die
+  Konsole nennt, und „Zuordnung ansehen“ führt auch bei einer Übernahme nach Mitternacht oder nach
+  einem Ausfall in eine Liste, die den Beleg enthält (FIBU-DIENST-001).
+- **[Scope]** Wissensdatenbank: Beim Bearbeiten eines Artikels wird eine Kategorie, die nicht zur
+  eigenen Kanzlei gehört, wie beim Anlegen mit „Kategorie nicht in diesem Tenant.“ abgewiesen. Zuvor
+  wurde sie gespeichert.
+- **[Scope]** StBVV-Rechner: Auslagen lassen sich auch einer Angelegenheit zuordnen, deren
+  Bezeichnung mehrfache Leerzeichen enthält. Schreibweisen, die sich nur in Leerzeichen
+  unterscheiden, gelten als dieselbe Angelegenheit, auch für Doppelprüfung, Abgeltung, Anrechnung
+  und Postpauschale (STBVV-CALCULATION-001).
+- Nach einem `./taxtronik update` oder `deploy` mit verwaltetem fibu blockiert das im Hintergrund
+  laufende Aufräumen von git den nächsten Lauf nicht mehr. Bisher endete er sofort mit „Ein anderer
+  fibu-Vorgang laeuft“, obwohl kein Betriebslauf mehr aktiv war.
+- **[Scope]** `./taxtronik backup-full` schließt auch ohne root ab (Benutzer in der Gruppe
+  `docker`). Bisher ließen sich die exportierten Kanzleidateien nicht löschen: Das Backup blieb ohne
+  Signatur und Offsite-Upload, die Dateien lagen unverschlüsselt auf dem Server, und jeder weitere
+  Lauf brach ab. Vorhandene Reste entfernt der nächste Lauf; Exporte aus `backup-files` gehören
+  jetzt dem aufrufenden Benutzer.
+- **[Scope]** `./taxtronik backup-offsite` nimmt Verzeichnisse mit abschließendem Schrägstrich und
+  relative Pfade richtig an. Bisher landete der Upload-Beleg mit Schrägstrich im signierten Backup,
+  und `backup-verify`, `backup-decrypt` und ein erneuter Upload lehnten das intakte Backup ab.
+- GwG-Selbstauskunft: Wer aus einem veralteten Fenster übermittelt, überschreibt keine neueren
+  Angaben von einem anderen Gerät mehr. Es wird nichts übermittelt, der neuere Zwischenstand bleibt
+  erhalten und das Formular bietet „Neu laden“ an, auch wenn auf dem anderen Gerät ein Ausweisfoto
+  ersetzt wurde (GWG-SELF-ONBOARDING-001).
+- GwG-Selbstauskunft: Geht beim automatischen Speichern nur die Antwort des Servers verloren, meldet
+  das Formular keine Änderung auf einem anderen Gerät mehr und speichert weiter. Lässt sich der
+  Zwischenstand vor dem Übermitteln noch nicht bestätigen, bittet es um einen erneuten Versuch
+  (GWG-SELF-ONBOARDING-001).
+- GwG-Selbstauskunft: Während ein Ausweisfoto hochgeladen wird, zeigt das Feld „Wird hochgeladen …“
+  und nimmt keine zweite Datei an. Wird die Person inzwischen entfernt oder verknüpft, bleibt keine
+  Ausweiskopie ohne Zuordnung zurück (GWG-SELF-ONBOARDING-001).
+- GwG-Selbstauskunft: Ein von der Kanzlei erfasster Reisepass wird als solcher angezeigt. Entfernt
+  der Mandant beide Dateien und lädt seinen Personalausweis hoch, wird dieser nicht mehr mit den
+  Passdaten als Reisepass gespeichert (GWG-SELF-ONBOARDING-001).
+- **[Scope]** KI-Recherche: Rechtsfrage, Normanker und Governance-Typ stehen jetzt als eigene
+  bearbeitbare Felder in der anonymisierten Vorschau. Von Hand geschwärzte Stellen gehen damit in
+  keinem dieser Felder mehr unverändert an n8n (RISK-EXTERNAL-ANONYMIZATION-001).
+- Anonymisierung: Namen und Firmen mit Apostroph werden auch dann ersetzt, wenn Stammdaten und Text
+  verschiedene Apostrophzeichen verwenden, etwa O'Brien und O’Brien
+  (RISK-EXTERNAL-ANONYMIZATION-001).
+- Anonymisierung: Bekannte Anschriften werden auch dann vollständig ersetzt, wenn der
+  Hausnummernzusatz mit oder ohne Leerzeichen geschrieben ist, etwa 12a und 12 a
+  (RISK-EXTERNAL-ANONYMIZATION-001).
 - **[Scope]** TOTP-Codes werden mit 30 Sekunden Toleranz angenommen. Ein bereits verwendeter Code
   bleibt für seine gesamte Gültigkeit gesperrt.
 - **[Scope]** Nach der Anmeldung führt der Rücksprung auf die aufgerufene Seite samt Filter und

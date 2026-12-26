@@ -45,6 +45,9 @@ Ersetzt werden die zum Mandanten erfassten Personen, Adressen und Kennnummern,
 auch gebeugt oder anders gruppiert. Einzeln stehende Namensteile sowie erkannte
 Beträge, Datumsangaben, Telefon- und Kennnummern Dritter hebt die Vorschau zur
 Prüfung hervor. Namen, die nicht zum Mandanten erfasst sind, erkennt sie nicht.
+Rechtsfrage, Normanker und Governance-Typ gehen zusätzlich als eigene Felder an
+n8n und stehen deshalb einzeln in der Vorschau. Eine Schwärzung wirkt nur in dem
+Feld, in dem sie vorgenommen wurde.
 
 Die Vorschau ist derzeit nicht serverseitig durch Token oder Hash an den
 Versand gebunden. Text, Rechtsfrage, Auftrag, Normanker und Governance-Typ

@@ -2319,7 +2319,7 @@ test_backup_update_and_full_backup_include_tcms() {
   body="$TMP_DIR/cmd-update.body"; declare -f cmd_update >"$body"
   assert_before "$body" 'run_backup ||' 'backup_tcms_with_upload ||'
   assert_before "$body" 'backup_tcms_with_upload ||' 'fetch_verified_release_tag'
-  assert_before "$body" 'backup_tcms_with_upload ||' 'git fetch'
+  assert_before "$body" 'backup_tcms_with_upload ||' 'git_ohne_sperren fetch'
 
   # Full-Backup: tcms-api quiesziert, Dump im verschluesselten Staging.
   body="$TMP_DIR/cmd-backup-full.body"; declare -f cmd_backup_full >"$body"

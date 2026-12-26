@@ -160,6 +160,13 @@ von einer Gebühr mit Anzahl dorthin, setzt das Formular die Anzahl auf 1. Zuvor
 rechnete die ausgeblendete Anzahl weiter mit oder sperrte die Berechnung ohne
 sichtbares Feld.
 
+Der Rechner fasst mehrfache Leerzeichen in der Bezeichnung der Angelegenheit
+zusammen und entfernt sie am Rand, für Gebührenpositionen und Auslagen gleich.
+„Einkommensteuer 2025“ mit einem und mit zwei Leerzeichen vor der Jahreszahl ist damit
+dieselbe Angelegenheit, auch für Doppelprüfung, Abgeltung, Anrechnung und
+Postpauschale. Zuvor galten beide Schreibweisen als verschieden, und eine Auslage zur
+zweiten wurde trotz gewählter Angelegenheit abgewiesen.
+
 Reine Rechenfunktionen im Tax-Paket, vollständiger UI-Katalog, serverseitige
 Validierung, append-only Quotes, expliziter JSON-Nachweis und idempotente
 DRAFT-Übernahme. Aus Tabellen-HTML importierte Zahlen enthalten Quellenhashes.
@@ -240,5 +247,9 @@ Der echte PDF-Test umfasst auch die Reparatur eines alten Zeitgebühren-
 Entwurfs mit ursprünglich nicht darstellbarem Pfeil im generierten Text.
 ein echter PostgreSQL-Test führt den Produktions-Lock mit dem Prisma-Adapter aus,
 ohne den PostgreSQL-Rückgabewert `void` zu deserialisieren.
+
+`calculator.test.ts` und `calculator-form.test.tsx` prüfen Bezeichnungen der
+Angelegenheit mit mehrfachen und Randleerzeichen für Auslagen, Doppelprüfung,
+Abgeltung und Postpauschale sowie die Auswahl im Formular.
 
 Am 20.11.2026 ergab der erneute Import aus den vier amtlichen HTML-Anlagen dieselben 277 Tabellenstufen und vier Quellenhashes. Vier und zwei Dateien in zwei getrennten Arbeitsgängen ergeben im Test 5,00 und 3,00 Euro. Sechs Dateien in einem Arbeitsgang ergeben 5,00 Euro vor einem gegebenenfalls höheren Papieräquivalent.

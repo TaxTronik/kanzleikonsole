@@ -169,7 +169,8 @@ Mandanten.
   Bearbeiter @ 90 Tage → +Berufsträger @ 30 Tage → alle Admins
   - Mandant deaktivieren bei Ablauf
 - Personalausweis-Ablauf-Check (60 Tage vor Expiry: Notification an
-  Bearbeiter + Auto-Anforderung an Mandant, idempotent)
+  Bearbeiter + Auto-Anforderung an Mandant, idempotent je Ausweis, auch bei
+  Vorder- und Rückseite in zwei Dateien)
 - Re-Verifikation nur bei GwG-relevanten Stammdaten-Änderungen (sowohl bei
   Staff-Edit als auch bei genehmigten Self-Service-Änderungen); reine
   Steuernummer- und USt-ID-Änderungen lösen keine erneute GwG-Prüfung aus

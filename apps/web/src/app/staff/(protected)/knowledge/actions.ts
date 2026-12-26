@@ -115,20 +115,23 @@ const ArticleSchema = z
 
 type ArticleInput = z.infer<typeof ArticleSchema>;
 
+/** categoryId Tenant-Sanity, falls gesetzt (symmetrisch zu Q-4). */
+async function assertCategoryTx(tx: TxClient, categoryId: string | undefined): Promise<void> {
+  if (!categoryId) return;
+  const cat = await tx.kbCategory.findFirst({
+    where: { id: categoryId },
+    select: { id: true },
+  });
+  if (!cat) throw new ActionError('Kategorie nicht in diesem Tenant.');
+}
+
 async function createArticleTx(
   tx: TxClient,
   g: StaffCtx,
   data: ArticleInput,
   slug: string,
 ): Promise<string> {
-  // categoryId Tenant-Sanity, falls gesetzt (symmetrisch zu Q-4).
-  if (data.categoryId) {
-    const cat = await tx.kbCategory.findFirst({
-      where: { id: data.categoryId },
-      select: { id: true },
-    });
-    if (!cat) throw new ActionError('Kategorie nicht in diesem Tenant.');
-  }
+  await assertCategoryTx(tx, data.categoryId);
   const article = await tx.kbArticle.create({
     data: {
       tenantId: g.tenantId,
@@ -228,6 +231,7 @@ export async function updateArticleAction(
       await withTenantContext(ctx, async (tx) => {
         const before = await tx.kbArticle.findUnique({ where: { id: data.id } });
         if (!before) throw new ActionError('Artikel nicht gefunden.');
+        await assertCategoryTx(tx, data.categoryId);
         // Nur auf dem geöffneten Stand speichern, sonst ginge die Fassung einer
         // anderen Person verloren.
         const updated = await tx.kbArticle.updateMany({

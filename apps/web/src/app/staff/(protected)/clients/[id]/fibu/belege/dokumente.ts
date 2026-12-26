@@ -27,6 +27,11 @@ export interface KonsoleDokument {
   readonly titel: string;
 }
 
+/** Dokument mit der Version der Konsole, die an die Referenz gebunden ist. */
+export interface GebundenesDokument extends KonsoleDokument {
+  readonly versionId: string;
+}
+
 export interface DokumentReferenz {
   readonly dokumentId: string;
   readonly versionId: string;
@@ -43,13 +48,14 @@ export function referenzSchluessel(referenz: DokumentReferenz): string {
 /**
  * Dokumente der Konsole zu den Referenzen, gebunden an den Mandanten. Ergebnis
  * je `referenzSchluessel`; fehlende Einträge haben keine Bindung (oder sind
- * gelöscht).
+ * gelöscht). `nurOffen` lässt gelöste Bindungen weg (Prüferansicht).
  */
 export async function dokumenteZuReferenzenTx(
   tx: TxClient,
   bezug: { readonly tenantId: string; readonly mandantId: string },
   referenzen: readonly DokumentReferenz[],
-): Promise<Map<string, KonsoleDokument>> {
+  { nurOffen = false }: { readonly nurOffen?: boolean } = {},
+): Promise<Map<string, GebundenesDokument>> {
   const gesucht = new Set(
     referenzen
       .filter((r) => UUID.test(r.dokumentId) && UUID.test(r.versionId))
@@ -66,17 +72,20 @@ export async function dokumenteZuReferenzenTx(
         { documentId: { in: [...new Set(teile.map(([dokumentId]) => dokumentId))] } },
         { fibuAbholungId: { in: [...nachAbholung.keys()] } },
       ],
+      ...(nurOffen ? { releasedAt: null } : {}),
+      // Als Bedingung, nicht erst am Ergebnis: Ein Dokument, das die RLS dem Konto nicht
+      // zeigt (Lohnunterlagen), ließe sonst die ganze Abfrage scheitern.
+      document: { deletedAt: null },
     },
     select: {
       documentId: true,
       documentVersionId: true,
       fibuAbholungId: true,
-      document: { select: { id: true, title: true, deletedAt: true } },
+      document: { select: { id: true, title: true } },
     },
   });
-  const ergebnis = new Map<string, KonsoleDokument>();
+  const ergebnis = new Map<string, GebundenesDokument>();
   for (const bindung of bindungen) {
-    if (bindung.document.deletedAt !== null) continue;
     const abholung = bindung.fibuAbholungId?.toLowerCase();
     const kandidaten = [
       { dokumentId: bindung.documentId, versionId: bindung.documentVersionId },
@@ -84,7 +93,11 @@ export async function dokumenteZuReferenzenTx(
     ];
     for (const schluessel of kandidaten.map(referenzSchluessel)) {
       if (!gesucht.has(schluessel)) continue;
-      ergebnis.set(schluessel, { id: bindung.document.id, titel: bindung.document.title });
+      ergebnis.set(schluessel, {
+        id: bindung.document.id,
+        titel: bindung.document.title,
+        versionId: bindung.documentVersionId,
+      });
     }
   }
   return ergebnis;
@@ -117,7 +130,7 @@ const TITELSUCHE_JE_SEITE = 500;
 
 export interface Titelsuche {
   readonly suche: string;
-  /** Eingangstage in Berlin, je einschließlich. */
+  /** Tage in Berlin, an denen die Konsole die Übernahme vermerkt hat, je einschließlich. */
   readonly von?: string | undefined;
   readonly bis?: string | undefined;
   readonly seite: number;

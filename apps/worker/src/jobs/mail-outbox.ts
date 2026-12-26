@@ -355,9 +355,7 @@ type ClaimOutcome =
 async function claimOrSkip(
   deps: MailOutboxDeliveryDeps,
   candidate: Candidate,
-  now: Date,
 ): Promise<ClaimOutcome> {
-  const attemptAt = new Date();
   const attemptNo = candidate.attemptCount + 1;
   const unchanged = {
     id: candidate.id,
@@ -365,7 +363,10 @@ async function claimOrSkip(
     attemptCount: candidate.attemptCount,
   };
   return deps.runAtomic(candidate.tenantId, async (tx): Promise<ClaimOutcome> => {
-    const relevance = await checkMailOutboxRelevanceTx(tx, candidate, now);
+    // Uhrzeit dieses Versuchs, nicht des Laufs: Vor den hinteren Aufträgen eines
+    // Stapels können Minuten liegen, in denen ein Termin beginnt oder ein Code abläuft.
+    const attemptAt = new Date();
+    const relevance = await checkMailOutboxRelevanceTx(tx, candidate, attemptAt);
     if (!relevance.wanted) {
       const skipped = await tx.mailOutbox.updateMany({
         where: unchanged,
@@ -739,7 +740,7 @@ export async function processMailOutbox(
     // In beiden Fällen sendet kein Lauf dieselbe Mail ein zweites Mal.
     const step = await run.step(
       { tenantId: candidate.tenantId, outboxId: candidate.id },
-      () => deliverCandidate(deps, candidate, now, stats),
+      () => deliverCandidate(deps, candidate, stats),
       'Versandauftrag nicht abgeschlossen',
     );
     if (!step.ok) failedIds.add(candidate.id);
@@ -751,10 +752,9 @@ export async function processMailOutbox(
 async function deliverCandidate(
   deps: MailOutboxDeliveryDeps,
   candidate: Candidate,
-  now: Date,
   stats: MailOutboxStats,
 ): Promise<void> {
-  const outcome = await claimOrSkip(deps, candidate, now);
+  const outcome = await claimOrSkip(deps, candidate);
   if (outcome.kind === 'skipped') {
     stats.skipped += 1;
     deps.log.info(

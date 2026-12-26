@@ -1,11 +1,14 @@
 // =============================================================================
-// Belege nach Titel und Eingangstag finden (FP-A9-09, ADR 0016)
+// Belege nach Titel und Tag der Übernahme finden (FP-A9-09, ADR 0016)
 // Fachkatalog: FIBU-DIENST-001, FIBU-NACHWEIS-001 (Konsole, ungeprüfte Entwürfe)
 //
 // Den Titel eines Belegs kennt nur die Konsole. Mit Suchtext kommen die Zeilen deshalb
 // aus der eigenen Bindung (`belegeNachTitelTx`) und nicht aus fibu. Wie ein Beleg auf
-// Buchungen verteilt ist, weiß nur fibu; dorthin führt „Zuordnung ansehen“ zum
-// Eingangstag in der Liste.
+// Buchungen verteilt ist, weiß nur fibu; dorthin führt „Zuordnung ansehen“ in die Liste.
+//
+// Den Eingangstag kennt nur fibu. Die Konsole weiß, wann sie die Übernahme vermerkt hat,
+// bei Mitternacht oder nach einem Ausfall einen oder mehrere Tage später. Anzeige und
+// Filter nennen deshalb diesen Tag, und der Link grenzt nur nach oben ein.
 // =============================================================================
 
 import Link from 'next/link';
@@ -76,6 +79,12 @@ export function DocumentFilter({ filter }: { filter: Belegfilter }) {
       <button type="submit" className="btn-secondary">
         Suchen
       </button>
+      {suche ? (
+        <p className="basis-full text-xs text-secondary">
+          Bei der Suche nach dem Titel gilt statt des Eingangs der Tag der Übernahme in die Konsole.
+          Er kann nach dem Eingang liegen.
+        </p>
+      ) : null}
     </FilterForm>
   );
 }
@@ -112,13 +121,15 @@ export function TitleMatches({
       <thead>
         <tr className="border-b border-default bg-gray-50">
           <th className="th">Beleg</th>
-          <th className="th">Eingang</th>
+          <th className="th">Übernommen</th>
           <th className="th">Zuordnung</th>
         </tr>
       </thead>
       <tbody className="divide-y divide-border-subtle">
         {treffer.map((dokument) => {
-          const eingang = dokument.angenommenAm ? berlinerKalendertag(dokument.angenommenAm) : null;
+          const uebernommen = dokument.angenommenAm
+            ? berlinerKalendertag(dokument.angenommenAm)
+            : null;
           return (
             <tr key={dokument.id}>
               <td className="px-3 py-2 text-primary">
@@ -133,13 +144,13 @@ export function TitleMatches({
                 </a>
               </td>
               <td className="px-3 py-2 tabular-nums text-secondary">
-                {eingang ? kalendertag(eingang) : '–'}
+                {uebernommen ? kalendertag(uebernommen) : '–'}
               </td>
               <td className="px-3 py-2">
-                {eingang ? (
+                {uebernommen ? (
                   <Link
                     className="underline"
-                    href={fibuHref(clientId, `belege?von=${eingang}&bis=${eingang}`)}
+                    href={fibuHref(clientId, `belege?bis=${uebernommen}`)}
                   >
                     Zuordnung ansehen
                   </Link>

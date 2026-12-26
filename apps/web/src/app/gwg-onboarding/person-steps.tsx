@@ -117,6 +117,24 @@ export function emptyRepresentative(name: string): Representative {
   };
 }
 
+/**
+ * Das Formular verlangt den Personalausweis. Ein von der Kanzlei erfasster Reisepass
+ * gilt nur, solange noch eine seiner Dateien da ist; ohne sie beginnt ein neuer
+ * Personalausweis, für den Nummer, Behörde und Daten des Passes nicht stimmen.
+ */
+export function withoutMissingPassport<T extends BeneficialOwner | Representative>(person: T): T {
+  if (person.idType !== 'REISEPASS' || person.idFront || person.idBack) return person;
+  const cleared = { idNumber: '', idIssuedBy: '', idIssueDate: '', idExpiryDate: '' };
+  return {
+    ...person,
+    ...cleared,
+    idType: 'PERSONALAUSWEIS',
+    ...(person.identityApplied && {
+      identityApplied: person.identityApplied.filter((field) => !(field in cleared)),
+    }),
+  };
+}
+
 type SectionKey = OnboardingPersonSection;
 interface PersonSection {
   key: SectionKey;
@@ -192,6 +210,8 @@ interface OwnersStepProps {
   openPerson: OpenPerson | null;
   issues: PersonIssues | null;
   idUploadErrors: Record<string, string | null>;
+  /** Laufende Ausweis-Uploads, Schlüssel wie bei den Fehlern. */
+  runningUploads: ReadonlySet<string>;
   discardingDocumentIds: ReadonlySet<string>;
   onOpenPerson: (person: OpenPerson | null) => void;
   onPatchOwner: (index: number, patch: Partial<BeneficialOwner>) => void;
@@ -211,7 +231,8 @@ interface OwnersStepProps {
 }
 
 export function OwnersStep(props: OwnersStepProps) {
-  const { openPerson, owners, representatives, idUploadErrors, onOpenPerson } = props;
+  const { openPerson, owners, representatives, idUploadErrors, runningUploads, onOpenPerson } =
+    props;
   const close = () => onOpenPerson(null);
   const missing = props.issues?.persons.find((issue) => issue.id === openPerson?.id)?.bySection;
   const ownerIndex =
@@ -230,6 +251,8 @@ export function OwnersStep(props: OwnersStepProps) {
         discardingDocumentIds={props.discardingDocumentIds}
         frontError={idUploadErrors[`${owner.id}:front`] ?? null}
         backError={idUploadErrors[`${owner.id}:back`] ?? null}
+        frontUploading={runningUploads.has(`${owner.id}:front`)}
+        backUploading={runningUploads.has(`${owner.id}:back`)}
         initialSection={openPerson?.section}
         missing={missing}
         onClose={close}
@@ -257,6 +280,8 @@ export function OwnersStep(props: OwnersStepProps) {
         discardingDocumentIds={props.discardingDocumentIds}
         frontError={idUploadErrors[`${representative.id}:front`] ?? null}
         backError={idUploadErrors[`${representative.id}:back`] ?? null}
+        frontUploading={runningUploads.has(`${representative.id}:front`)}
+        backUploading={runningUploads.has(`${representative.id}:back`)}
         initialSection={openPerson?.section}
         missing={missing}
         onClose={close}
@@ -556,6 +581,8 @@ interface IdentityUploadProps {
   discardingDocumentIds: ReadonlySet<string>;
   frontError: string | null;
   backError: string | null;
+  frontUploading: boolean;
+  backUploading: boolean;
 }
 
 /** Einstieg in die Bearbeitung: Startabschnitt und offene Angaben je Abschnitt. */
@@ -829,6 +856,8 @@ function IdentitySection({
   discardingDocumentIds,
   frontError,
   backError,
+  frontUploading,
+  backUploading,
 }: IdentityUploadProps & {
   person: IdentityPerson;
   onPatch: (patch: IdentityPatch) => void;
@@ -837,6 +866,8 @@ function IdentitySection({
   const deleting = (file: OnboardingIdentityFile | null) =>
     Boolean(file && discardingDocumentIds.has(file.documentId));
   const { idFront, idBack } = person;
+  const passport = person.idType === 'REISEPASS';
+  const documentName = passport ? 'Reisepass' : 'Personalausweis';
   // Vertauschte Fotos: Dateien und Seitenverweise wechseln die Seite.
   const swap = () =>
     idFront &&
@@ -848,26 +879,28 @@ function IdentitySection({
   return (
     <>
       <p className="text-sm text-muted">
-        Bitte fotografieren Sie Vorder- und Rückseite des Personalausweises oder laden Sie ein Foto
-        bzw. eine PDF hoch. Die Angaben lassen sich danach direkt vom Ausweis auslesen – oder Sie
-        tragen sie im nächsten Abschnitt selbst ein.
+        {passport
+          ? 'Für diese Person ist ein Reisepass erfasst. Eine einzelne Datei können Sie durch eine bessere Aufnahme desselben Passes ersetzen. Möchten Sie stattdessen einen Personalausweis einreichen, entfernen Sie zuerst beide Dateien; die Ausweisdaten tragen Sie dann neu ein.'
+          : 'Bitte fotografieren Sie Vorder- und Rückseite des Personalausweises oder laden Sie ein Foto bzw. eine PDF hoch. Die Angaben lassen sich danach direkt vom Ausweis auslesen – oder Sie tragen sie im nächsten Abschnitt selbst ein.'}
       </p>
       <PhotoTips />
       <div className="grid gap-4 sm:grid-cols-2">
         <IdUploadField
-          label="Personalausweis Vorderseite"
+          label={`${documentName} Vorderseite`}
           file={person.idFront}
           onUpload={(file) => onUpload('front', file)}
           onRemove={() => onUploadRemove('front', person.idFront!.documentId)}
           deleting={deleting(person.idFront)}
+          uploading={frontUploading}
           error={frontError}
         />
         <IdUploadField
-          label="Personalausweis Rückseite"
+          label={`${documentName} Rückseite`}
           file={person.idBack}
           onUpload={(file) => onUpload('back', file)}
           onRemove={() => onUploadRemove('back', person.idBack!.documentId)}
           deleting={deleting(person.idBack)}
+          uploading={backUploading}
           error={backError}
         />
       </div>
@@ -1060,6 +1093,7 @@ function IdUploadField({
   onUpload,
   onRemove,
   deleting,
+  uploading,
   error,
 }: {
   label: string;
@@ -1067,6 +1101,7 @@ function IdUploadField({
   onUpload: (file: File) => void;
   onRemove: () => void;
   deleting: boolean;
+  uploading: boolean;
   error: string | null;
 }) {
   const localFile = file?.localFile;
@@ -1126,7 +1161,7 @@ function IdUploadField({
           </div>
         </div>
       ) : (
-        <div className="flex flex-wrap gap-2">
+        <div className={`flex flex-wrap gap-2 ${uploading ? 'opacity-50' : ''}`}>
           <label className="hidden pointer-coarse:block">
             <span className="btn-primary cursor-pointer inline-flex">
               <Camera className="h-4 w-4" /> Foto aufnehmen
@@ -1136,6 +1171,7 @@ function IdUploadField({
               accept="image/jpeg"
               capture="environment"
               className="sr-only"
+              disabled={uploading}
               onChange={pick}
             />
           </label>
@@ -1151,10 +1187,16 @@ function IdUploadField({
               type="file"
               accept="image/jpeg,image/png,image/webp,application/pdf"
               className="sr-only"
+              disabled={uploading}
               onChange={pick}
             />
           </label>
         </div>
+      )}
+      {uploading && (
+        <p role="status" className="mt-1 inline-flex items-center gap-1 text-xs text-secondary">
+          <Loader className="h-3 w-3 animate-spin" aria-hidden="true" /> Wird hochgeladen …
+        </p>
       )}
       {error && <p className="text-xs text-red-700 mt-1">{error}</p>}
       <p className="text-xs text-muted mt-1">JPG / PNG / PDF, max. {MAX_UPLOAD_LABEL}</p>

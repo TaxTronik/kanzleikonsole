@@ -426,6 +426,9 @@ const ALLOWED_PRISMA_CLIENT_FILES = new Set<string>([
   // FIBU-NACHWEIS-001 (FP-A9-10): Owner legt Mandanten und Dokumente in einem frischen
   // Tenant an; die App-Rolle bindet und liest nicht übergebene Belege unter RLS.
   'apps/web/src/server/fibu/__tests__/uebergabe-db.test.ts',
+  // FIBU-NACHWEIS-001 (NP-09): Owner legt Mandanten, Dokumente, Bindungen und Prüferkonto in
+  // frischen Tenants an; Titel und Download der Prüferansicht laufen als App-Rolle unter RLS.
+  'apps/web/src/app/staff/pruefer/__tests__/datei-db.test.ts',
 ]);
 
 function walk(dir: string, acc: string[]): void {

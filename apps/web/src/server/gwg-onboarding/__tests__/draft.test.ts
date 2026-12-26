@@ -7,6 +7,7 @@ import {
   OnboardingDraftPayloadSchema,
   draftDocumentIds,
   loadOnboardingDraftTx,
+  onboardingDraftRevisionTx,
   sanitizeDraftDocuments,
   saveOnboardingDraftTx,
   type OnboardingDraftPayload,
@@ -146,7 +147,7 @@ describe('Zwischenstand – Speichern mit Revision', () => {
   });
 
   it('meldet einen Konflikt, wenn ein anderes Gerät den ersten Stand schon angelegt hat', async () => {
-    const { tx, draft } = fakeTx({ revision: 1, payload: payload() });
+    const { tx, draft } = fakeTx({ revision: 1, payload: { ...payload(), step: 0 } });
     draft.createMany.mockResolvedValue({ count: 0 });
     expect(await saveOnboardingDraftTx(tx, { ...base, expectedRevision: 0 })).toEqual({
       ok: false,
@@ -169,7 +170,7 @@ describe('Zwischenstand – Speichern mit Revision', () => {
     draft.updateMany.mockResolvedValue({ count: 0 });
     draft.findUnique.mockResolvedValue({
       revision: 5,
-      payload: payload(),
+      payload: { ...payload(), step: 0 },
       updatedAt: new Date(),
     });
     expect(await saveOnboardingDraftTx(tx, { ...base, expectedRevision: 3 })).toEqual({
@@ -177,5 +178,33 @@ describe('Zwischenstand – Speichern mit Revision', () => {
       conflict: true,
       revision: 5,
     });
+  });
+
+  // Prüfung 2026-12-25: Die Wiederholung nach einer verlorenen Antwort galt als fremde Änderung.
+  it.each([0, 3])(
+    'bestätigt denselben Inhalt nach verlorener Antwort (Ausgangsrevision %i)',
+    async (expectedRevision) => {
+      const { tx, draft } = fakeTx({ revision: expectedRevision + 1, payload: payload() });
+      draft.createMany.mockResolvedValue({ count: 0 });
+      draft.updateMany.mockResolvedValue({ count: 0 });
+      expect(await saveOnboardingDraftTx(tx, { ...base, expectedRevision })).toEqual({
+        ok: true,
+        revision: expectedRevision + 1,
+        updatedAt: '2026-10-22T08:00:00.000Z',
+      });
+    },
+  );
+
+  it('ersetzt einen ungültigen Stand, den das Laden als nicht vorhanden meldet', async () => {
+    const { tx, draft } = fakeTx({ revision: 4, payload: { version: 99 } });
+    draft.createMany.mockResolvedValue({ count: 0 });
+    expect(await onboardingDraftRevisionTx(tx, uuid(50))).toBe(0);
+    expect(await saveOnboardingDraftTx(tx, { ...base, expectedRevision: 0 })).toMatchObject({
+      ok: true,
+      revision: 5,
+    });
+    expect(draft.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { inviteId: uuid(50), revision: 4 } }),
+    );
   });
 });

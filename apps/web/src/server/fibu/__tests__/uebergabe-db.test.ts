@@ -624,6 +624,81 @@ type Stand = Prisma.FibuDocumentReferenceUncheckedUpdateInput;
     ).toBe(1);
   });
 
+  it('„Eingereicht“ nennt den Tag des Hochladens, auch nach einer Wiederholung mit neuer Bindung', async () => {
+    const m = await mandant('Muster M GmbH');
+    const kontakt = await kontaktVon(m);
+    const portal = { clientId: m, kontakt };
+    const abgelehnt: Stand = { ...gescheitert('BANKKONTO_FEHLT'), ...FREI() };
+    const hinweis: Stand = {
+      fibuAngenommenAm: new Date(),
+      uebergabeZweck: 'KONTOAUSZUG',
+      uebergabeHinweis: 'Konto ohne lesbare IBAN',
+    };
+    const am = async (documentId: string, tag: string) => {
+      const createdAt = new Date(`${tag}T09:00:00Z`);
+      await owner.document.update({ where: { id: documentId }, data: { createdAt } });
+      return createdAt;
+    };
+    /** Wiederholung des Workers: Die Ablehnung ist abgelöst, eine jüngere Bindung trägt den Stand. */
+    const wiederholt = async (documentId: string, stand: Stand) => {
+      const alt = await owner.fibuDocumentReference.findFirstOrThrow({ where: { documentId } });
+      await imTenant(async (tx) => {
+        await tx.fibuDocumentReference.update({
+          where: { id: alt.id },
+          data: { erledigtAm: new Date(), erledigtVon: staffId },
+        });
+        const { id } = await tx.fibuDocumentReference.create({
+          data: {
+            tenantId,
+            clientId: m,
+            documentId,
+            documentVersionId: alt.documentVersionId,
+            sha256: SHA,
+            fibuSubject: 'BELEG',
+            fibuBelegZweck: alt.fibuBelegZweck,
+            vonArt: alt.vonArt,
+            vonId: alt.vonId,
+            createdBy: staffId,
+          },
+        });
+        await tx.fibuDocumentReference.update({ where: { id }, data: stand });
+      });
+    };
+    const frueh = await bindung('frueh.csv', { ...portal, stand: abgelehnt });
+    const spaet = await bindung('spaet.csv', { ...portal, stand: abgelehnt });
+    const hinweisFrueh = await bindung('hinweis-frueh.csv', { ...portal, stand: abgelehnt });
+    const hinweisSpaet = await bindung('hinweis-spaet.csv', { ...portal, stand: hinweis });
+    const [ersterTag, zweiterTag] = [await am(frueh, '2026-12-01'), await am(spaet, '2026-12-02')];
+    const [dritterTag, vierterTag] = [
+      await am(hinweisFrueh, '2026-12-03'),
+      await am(hinweisSpaet, '2026-12-04'),
+    ];
+    await wiederholt(frueh, abgelehnt);
+    await wiederholt(hinweisFrueh, hinweis);
+
+    expect((await lies([m])).belege.map((b) => [b.dokument.id, b.eingereichtAm])).toEqual([
+      [frueh, ersterTag],
+      [spaet, zweiterTag],
+    ]);
+    const { hinweise } = await imTenant((tx) =>
+      auszugshinweiseTx(tx, { tenantId, mandantIds: [m] }),
+    );
+    expect(hinweise.map((h) => [h.dokument.id, h.eingereichtAm])).toEqual([
+      [hinweisFrueh, dritterTag],
+      [hinweisSpaet, vierterTag],
+    ]);
+    // Das Portal ordnet nach demselben Tag, neueste zuerst.
+    const { meldungen } = await alsKontakt(kontakt, (tx) =>
+      belegmeldungenTx(tx, { tenantId, mandantId: m }),
+    );
+    expect(meldungen.map((z) => z.hochgeladenAm)).toEqual([
+      vierterTag,
+      dritterTag,
+      zweiterTag,
+      ersterTag,
+    ]);
+  });
+
   it('nur Mandanten der Liste und nur der eigene Tenant', async () => {
     expect((await lies([mandantB], SPAETER())).belege.map((b) => b.mandant.id)).toEqual([mandantB]);
     expect(await lies([], SPAETER())).toEqual({ belege: [], gesamt: 0 });

@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 // Fachkatalog: STBVV-CALCULATION-001
 // Vollprüfung 2026-12-21 (H10): Zahlen des Gebührenrechners in deutscher Schreibweise.
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { STBVV_VERSION } from '@taxtronik/tax';
 import { tippe } from '@/components/ui/__tests__/tippen';
 
 const m = vi.hoisted(() => ({ speichern: vi.fn() }));
@@ -172,5 +173,74 @@ describe('Gebührenrechner: Angaben eines früheren Tatbestands', () => {
     expect(rechenweg).toContain('Gegenstandswert 10000,5.');
     expect(rechenweg).toContain('× 4,5/10');
     expect(rechenweg).not.toMatch(/\d\.\d/);
+  });
+});
+
+// Abschlussprüfung 2026-12-25: Mehrfache Leerzeichen sind in der Auswahl nicht erkennbar.
+describe('Gebührenrechner: Angelegenheit einer Auslage', () => {
+  it.each(['Einkommensteuer  2025', ' Einkommensteuer 2025 ', 'Einkommensteuer 2025'])(
+    'berechnet und speichert die angebotene Angelegenheit zu „%s“',
+    async (bezeichnung) => {
+      fireEvent.change(feld(/^Angelegenheit/), { target: { value: bezeichnung } });
+      tippe(feld(/^Ausgangswert/), '10.000');
+      fireEvent.click(screen.getByRole('button', { name: 'Auslage hinzufügen' }));
+      const auslage = within(screen.getByRole('group', { name: 'Auslage 1' }));
+      const auswahl = auslage.getByLabelText<HTMLSelectElement>('Angelegenheit');
+      expect([...auswahl.options].map((o) => o.text)).toEqual([
+        'Bitte wählen',
+        'Einkommensteuer 2025',
+      ]);
+      fireEvent.change(auswahl, { target: { value: auswahl.options[1]!.value } });
+      expect(auswahl.selectedIndex).toBe(1);
+      fireEvent.change(auslage.getByLabelText(/^Anspruchsvoraussetzung/), {
+        target: { value: 'Pauschale nach Aktenlage' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Berechnen' }));
+      expect(screen.getByRole('status').textContent).toBe('');
+      expect(screen.getByRole('heading', { name: /^Kalkulation · / })).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Im Mandat speichern' }));
+      await waitFor(() => expect(m.speichern).toHaveBeenCalledTimes(1));
+    },
+  );
+});
+
+describe('Gebührenrechner: Kopie mit mehrfachen Leerzeichen', () => {
+  it('zeigt die gespeicherte Angelegenheit der Auslage ausgewählt', () => {
+    cleanup();
+    render(
+      <FeeCalculatorForm
+        canSave
+        template={{
+          title: 'Kopie',
+          input: {
+            lawVersion: STBVV_VERSION,
+            currentLawConfirmed: true,
+            matterReviewConfirmed: true,
+            lines: [
+              {
+                id: 'gebuehr',
+                feeId: '24-1-1',
+                matter: 'Einkommensteuer  2025',
+                rate: 1,
+                rawValue: 10000,
+                quantity: 1,
+                justification: 'Summe der Einkünfte geprüft',
+              },
+            ],
+            expenses: [
+              {
+                id: 'post',
+                matter: 'Einkommensteuer  2025',
+                kind: 'POST_PERCENT',
+                justification: 'Pauschale nach Aktenlage',
+              },
+            ],
+            vatRate: 19,
+          },
+        }}
+      />,
+    );
+    const auslage = within(screen.getByRole('group', { name: 'Auslage 1' }));
+    expect(auslage.getByLabelText<HTMLSelectElement>('Angelegenheit').selectedIndex).toBe(1);
   });
 });

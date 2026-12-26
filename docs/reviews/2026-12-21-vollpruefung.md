@@ -97,6 +97,7 @@ Dieser Stand und die Behebung der fibu-Anbindung liegen zusammen auf
 `claude/pruefung-abschluss-2026-12-25`. Welche Prüfungen dort liefen und welche fehlen, steht im
 [Bericht zur fibu-Anbindung](2026-12-21-fibu-anbindung-pruefung.md#nachtrag-vom-26-dezember-2026). Die
 offenen Punkte oben gelten weiter.
+Eine [Nachprüfung vom selben Tag](2026-12-26-nachpruefung.md) fand und behob weitere Fehler.
 
 ### Vor dem nächsten Release
 

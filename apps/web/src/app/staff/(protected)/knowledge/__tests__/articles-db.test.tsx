@@ -283,6 +283,59 @@ const formular = (felder: Record<string, string>) => {
     });
   });
 
+  describe('Kategorie beim Bearbeiten', () => {
+    const kategorie = async (tenantId: string, name: string) =>
+      (await f.owner.kbCategory.create({ data: { tenantId, name, slug: crypto.randomUUID() } })).id;
+    const zuordnen = async (id: string, categoryId: string) =>
+      updateArticleAction(
+        null,
+        formular({
+          id,
+          expectedUpdatedAt: (await bearbeiten(id)).stand,
+          title: 'Geändert',
+          body: 'Neuer Text',
+          categoryId,
+        }),
+      );
+
+    it('weist fremde und unbekannte Kategorien gleich ab, wie beim Anlegen', async () => {
+      const eigene = await kategorie(f.tenantId, 'Eigene');
+      const { id: fremderTenant } = await f.owner.tenant.create({
+        data: { slug: `wissen-fremd-${crypto.randomUUID()}`, name: 'Andere Kanzlei' },
+      });
+      const fremde = await kategorie(fremderTenant, 'Fremde');
+      const { id } = await anlegen({ title: 'Zuordnung', categoryId: eigene });
+
+      const abgelehnt = { ok: false, error: 'Kategorie nicht in diesem Tenant.' };
+      for (const categoryId of [fremde, crypto.randomUUID()]) {
+        expect(await zuordnen(id, categoryId)).toEqual(abgelehnt);
+        expect(
+          await createArticleAction(
+            null,
+            formular({ title: 'Zuordnung', body: 'Text', categoryId }),
+          ),
+        ).toEqual(abgelehnt);
+      }
+      expect(await f.owner.kbArticle.findUniqueOrThrow({ where: { id } })).toMatchObject({
+        title: 'Zuordnung',
+        categoryId: eigene,
+      });
+      expect((await f.audits(id)).map((a) => a.action)).toEqual(['kb.article.create']);
+    });
+
+    it('übernimmt eine andere eigene Kategorie und das Entfernen', async () => {
+      const { id } = await anlegen({ title: 'Zuordnung' });
+      const eigene = await kategorie(f.tenantId, 'Andere eigene');
+      for (const categoryId of [eigene, '']) {
+        await anwendungAbgewiesen(zuordnen(id, categoryId), 'WEITERLEITUNG');
+        expect(await f.owner.kbArticle.findUniqueOrThrow({ where: { id } })).toMatchObject({
+          title: 'Geändert',
+          categoryId: categoryId || null,
+        });
+      }
+    });
+  });
+
   describe('gleichzeitige Bearbeitung', () => {
     const speichern = (id: string, expectedUpdatedAt: string, body: string) =>
       updateArticleAction(

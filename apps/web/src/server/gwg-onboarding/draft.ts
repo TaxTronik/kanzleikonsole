@@ -9,6 +9,7 @@
 // verhindert, dass zwei Geräte sich still überschreiben.
 // =============================================================================
 
+import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import type { TxClient } from '@taxtronik/db';
 import { IDENTITY_FIELD_LABELS, type IdentityField } from '@/lib/gwg/identity-ocr';
@@ -179,10 +180,30 @@ export type SaveOnboardingDraftResult =
   | { ok: true; revision: number; updatedAt: string }
   | { ok: false; conflict: true; revision: number };
 
+/** Gespeicherter Stand; ein ungültiger zählt wie beim Laden als nicht vorhanden. */
+async function readStoredDraftTx(tx: TxClient, inviteId: string) {
+  const row = await tx.gwgOnboardingDraft.findUnique({ where: { inviteId } });
+  const parsed = row && OnboardingDraftPayloadSchema.safeParse(row.payload);
+  return { row, payload: parsed?.success ? parsed.data : null };
+}
+
+/** Revision, auf der ein Gerät nach dem Laden aufbaut (0 = kein gültiger Zwischenstand). */
+export async function onboardingDraftRevisionTx(tx: TxClient, inviteId: string): Promise<number> {
+  const { row, payload } = await readStoredDraftTx(tx, inviteId);
+  return row && payload ? row.revision : 0;
+}
+
+/** Inhaltsgleich nach dem Weg durch JSONB (Schlüsselfolge und undefined zählen nicht). */
+function isSameDraft(stored: OnboardingDraftPayload, sent: OnboardingDraftPayload): boolean {
+  return isDeepStrictEqual(stored, JSON.parse(JSON.stringify(sent)));
+}
+
 /**
  * Speichert nur, wenn der Stand auf der zuletzt gelesenen Revision aufbaut
- * (0 = noch kein Zwischenstand). Sonst hat ein anderes Gerät inzwischen
- * gespeichert; der Wizard bietet dann das Neuladen an.
+ * (0 = noch kein Zwischenstand). Ist genau dieser Inhalt schon gespeichert, ging
+ * nur die Antwort des ersten Versuchs verloren: Erfolg mit der aktuellen Revision.
+ * Sonst hat ein anderes Gerät inzwischen gespeichert; der Wizard bietet dann das
+ * Neuladen an. Der Aufrufer hält die Einladungssperre.
  */
 export async function saveOnboardingDraftTx(
   tx: TxClient,
@@ -216,9 +237,13 @@ export async function saveOnboardingDraftTx(
     if (updated.count === 1)
       return { ok: true, revision: input.expectedRevision + 1, updatedAt: now.toISOString() };
   }
-  const current = await tx.gwgOnboardingDraft.findUnique({
-    where: { inviteId: input.inviteId },
-    select: { revision: true },
-  });
-  return { ok: false, conflict: true, revision: current?.revision ?? 0 };
+  const { row, payload } = await readStoredDraftTx(tx, input.inviteId);
+  if (row && payload && isSameDraft(payload, input.payload)) {
+    return { ok: true, revision: row.revision, updatedAt: row.updatedAt.toISOString() };
+  }
+  if (row && !payload && input.expectedRevision === 0) {
+    // Den ungültigen Stand hat kein Gerät geladen; er darf das Speichern nicht sperren.
+    return saveOnboardingDraftTx(tx, { ...input, expectedRevision: row.revision });
+  }
+  return { ok: false, conflict: true, revision: row?.revision ?? 0 };
 }

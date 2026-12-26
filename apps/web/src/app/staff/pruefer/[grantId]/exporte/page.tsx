@@ -13,6 +13,7 @@
 
 import { ENDPUNKTE } from '@taxtronik/fibu-contract';
 import { EXPORT_ART, text, zeitpunktBerlin, zeitraum } from '@taxtronik/fibu-contract/anzeige';
+import { referenzSchluessel } from '@/app/staff/(protected)/clients/[id]/fibu/belege/dokumente';
 import { FibuZustandHinweis } from '@/components/fibu/zustand';
 import { fibuLesen, fibuPrueferSeite } from '@/server/fibu/seite';
 import {
@@ -23,7 +24,12 @@ import {
   prueferDateiHref,
   prueferHref,
 } from '../../_components/pruefer-frame';
-import { dokumentTitel, mandantDerFreigabe, seiteAus, type Suchparameter } from '../../_lib/seite';
+import {
+  gebundeneDokumente,
+  mandantDerFreigabe,
+  seiteAus,
+  type Suchparameter,
+} from '../../_lib/seite';
 
 export default async function FibuPrueferExportePage({
   params,
@@ -53,9 +59,9 @@ export default async function FibuPrueferExportePage({
     );
   }
   const { exports } = gelesen.daten;
-  const titel = await dokumentTitel(
+  const ablage = await gebundeneDokumente(
     seite,
-    exports.flatMap((auftrag) => (auftrag.dokument ? [auftrag.dokument.dokumentId] : [])),
+    exports.flatMap((auftrag) => (auftrag.dokument ? [auftrag.dokument] : [])),
   );
   return (
     <PrueferFrame
@@ -70,8 +76,8 @@ export default async function FibuPrueferExportePage({
       ) : (
         <ul className="space-y-3">
           {exports.map((auftrag) => {
-            const dokumentId = auftrag.dokument?.dokumentId.toLowerCase() ?? null;
-            const abrufbar = dokumentId !== null && titel.has(dokumentId);
+            const { dokument } = auftrag;
+            const abrufbar = dokument !== null && ablage.has(referenzSchluessel(dokument));
             return (
               <li key={auftrag.id} className="card space-y-1 p-4 text-sm">
                 <p className="font-medium text-primary">
@@ -96,7 +102,7 @@ export default async function FibuPrueferExportePage({
                   </p>
                 ) : (
                   <p className="text-xs text-muted">
-                    {dokumentId === null
+                    {dokument === null
                       ? 'Das Archiv liegt noch nicht in der Ablage der Kanzlei. Bitte später erneut aufrufen.'
                       : 'Archiv in der Konsole nicht abrufbar.'}
                   </p>

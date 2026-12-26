@@ -48,11 +48,14 @@ code_refs:
   - apps/web/src/server/risk/anonymize-patterns.ts
   - apps/web/src/server/risk/reflow.ts
   - apps/web/src/server/risk/research.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/research-composer.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/research-actions.ts
 test_refs:
   - apps/web/src/server/risk/__tests__/anonymize.test.ts
   - apps/web/src/server/risk/__tests__/research-payload.test.ts
   - apps/web/src/server/risk/__tests__/research-stammdaten-db.test.ts
   - apps/web/src/server/risk/__tests__/research-vertraulich.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/eingabegrenzen.test.tsx
 feature_refs:
   - docs/anwenderdoku/subsumtion-tcms-quantenlos.md
   - docs/assurance/known-limits.md
@@ -103,7 +106,8 @@ auswählen.
   Registernummern, Mandantennummern und Rechnungsadresse; Namen, E-Mail-Adressen und
   Telefonnummern aktiver und früherer Kontakte; gesetzliche Vertretung,
   wirtschaftlich Berechtigte und Unterzeichnende von Vollmachten
-- editierbarer anonymisierter Text und separater Rechercheauftrag
+- editierbarer anonymisierter Text, separater Rechercheauftrag sowie Rechtsfrage,
+  Normanker und Governance-Typ als eigene editierbare Felder
 - manuelle Prüfung aller heuristischen Treffer und verbleibenden Geheimnisse
 - dokumentierte Freigabe des externen Empfängers und Übermittlungswegs
 
@@ -119,6 +123,7 @@ auswählen.
 | Vorschau erzeugt wird                                                                                                       | noch nichts persistieren oder senden                                        | Berater soll den tatsächlichen Outbound-Text prüfen können            |
 | finaler Text, Rechtsfrage, Auftrag, Normanker oder Governance-Typ versendet wird                                            | alle Freitextfelder im gemeinsamen Kontext anonymisieren                    | bekannte Klartextwerte auch in Zusatzfeldern reduzieren               |
 | verschiedene Felder verschiedene Originalwerte enthalten                                                                    | unterschiedliche Platzhalter reservieren und Wiederholungen wiederverwenden | Rückzuordnung darf keinen anderen Feldwert übernehmen                 |
+| der Berater ein Feld der Vorschau bearbeitet oder schwärzt                                                                  | die bearbeitete Fassung jedes Feldes senden, nicht den Stand der Markierung | eine Schwärzung darf in keinem gesendeten Feld wirkungslos bleiben    |
 | Analyse vertraulich und Nutzer nur einer Markierung zugewiesen ist                                                          | Auszug ohne Kontextpolster bilden und `full` verbieten                      | fremder Falltext darf nicht über den Rechercheweg hinausgelangen      |
 | n8n-Antwort korreliert zurückkommt                                                                                          | lokales Mapping zur De-Anonymisierung verwenden                             | Originalwerte müssen den Outbound-Kanal nicht verlassen               |
 | Heuristik keine Treffer zeigt                                                                                               | nicht als vollständige Anonymität werten                                    | Kontext und unbekannte Entitäten können weiterhin identifizieren      |
@@ -127,7 +132,9 @@ auswählen.
 
 Vor dem Abgleich werden Unicode-Zeichen vereinheitlicht (NFC), geschützte
 Leerzeichen und Bindestriche in einfache überführt, unsichtbare Zeichen
-entfernt und Silbentrennungen am Zeilenende aufgehoben. Beugungsendungen wie das
+entfernt und Silbentrennungen am Zeilenende aufgehoben. Gerade, typografische und
+ersatzweise getippte Apostrophe gelten in bekannten Namen als gleich, ebenso
+Hausnummernzusätze mit und ohne Leerzeichen („12a“, „12 a“). Beugungsendungen wie das
 Genitiv-s bleiben hinter dem Platzhalter stehen. Werte unter vier Zeichen werden
 nur unverändert ersetzt, zweibuchstabige Namen einzeln nur nach einer Anrede,
 weil sie sonst gewöhnliche Wörter träfen. Aus Funktionsbezeichnungen in
@@ -158,9 +165,13 @@ finalen Text und Auftrag ohne Vorschau-Token, Hashbindung oder persistierten
 Bestätigungsnachweis. Der normale UI-Ablauf beweist daher keine technisch
 erzwungene manuelle Vorschau.
 
+Rechtsfrage, Normanker und Governance-Typ stehen auch im zusammengesetzten Text.
+Eine Schwärzung wirkt nur in dem Feld, in dem sie vorgenommen wird; die Vorschau
+weist darauf hin und zeigt deshalb jedes gesendete Freitextfeld einzeln.
+
 Alle Felder eines Auftrags teilen denselben Platzhalternamensraum. Der Versand
 baut zunächst den Vorschaukontext in gleicher Reihenfolge auf; erst danach
-ergänzen bearbeiteter Text und Auftrag neue Werte. Bestehende Platzhalter
+ergänzen die bearbeiteten Felder neue Werte. Bestehende Platzhalter
 werden dabei nicht mit anderen Originalen überschrieben. Kontakte werden
 stabil nach ID gelesen. Ändern sich Stammdaten, Quelltext oder Eingaben zwischen
 Vorschau und Versand, fehlt weiterhin eine technische Bindung an den zuvor
@@ -191,9 +202,11 @@ Regel mehr verändert. Die Schreibweisen stehen in `anonymize-patterns.ts`.
 `research.ts` lädt die bekannten Daten in fester Reihenfolge und baut je Auswahl den
 Auftrag, begrenzt vertrauliche Auszüge anhand serverseitig geladener Rechte,
 liefert eine Vorschau und re-anonymisiert alle ausgehenden Freitextfelder vor
-dem Outbox-Event. Ein gemeinsamer Kontext vergibt kollisionsfreie Platzhalter
+dem Outbox-Event. Rechtsfrage, Normanker und Governance-Typ zeigt
+`research-composer.tsx` als eigene Felder; Payload, gespeicherter Auftrag und
+Auditeintrag enthalten deren bearbeitete Fassung. Ein gemeinsamer Kontext vergibt kollisionsfreie Platzhalter
 für Text, Rechtsfrage, Auftrag, Normanker und Governance-Typ. Neue Originale
-im bearbeiteten Text erweitern den Kontext; vorhandene Vorschau-Platzhalter
+in den bearbeiteten Feldern erweitern den Kontext; vorhandene Vorschau-Platzhalter
 bleiben erhalten. Die Rückzuordnung ersetzt nur Platzhalter im Antworttext,
 nicht erneut Platzhalterzeichen innerhalb eines eingesetzten Originals. Das
 Mapping wird am tenantgebundenen Request gespeichert, nicht in den
@@ -235,6 +248,10 @@ in beide Richtungen, Silbentrennung, zerlegte Unicode-Zeichen, geschützte
 Leerzeichen, Steuernummern der Länder, Telefonnummern, Beträge, Spannen und
 Datumsformate), der vor der Korrektur Klartext auswies, dazu eine
 Datenbankprüfung für frühere Kontakte, Vertretung, Berechtigte, Unterzeichnende,
-Registernummer und Steuerverbindungen sowie eine Prüfung der Auszugsgrenzen. Die Tests belegen keine erzwungene Vorschau, keine vollständige
+Registernummer und Steuerverbindungen sowie eine Prüfung der Auszugsgrenzen. Am 26. Dezember 2026 kamen Regressionen für
+Schwärzungen in Rechtsfrage, Normankern und Governance-Typ (Dialog und
+Payload), für Apostrophvarianten bekannter Namen und fremder Firmen und für
+Hausnummernzusätze mit und ohne Leerzeichen hinzu; vor der Korrektur blieb dort
+jeweils Klartext stehen. Die Tests belegen keine erzwungene Vorschau, keine vollständige
 Anonymität, keine rechtliche Übermittlungsbefugnis und keinen realen
 n8n-/Dienstleisterschutz.

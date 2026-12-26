@@ -140,6 +140,9 @@ export function Workbench({
     workItems.find((item) => item.status === 'OPEN') ??
     workItems[0] ??
     null;
+  // Die Ersatzwahl gilt wie eine eigene: Sonst spränge die Maske weiter, sobald diese
+  // Transaktion gebucht ist, und verwürfe Eingaben ohne Rückfrage.
+  if (selected !== null && selected.id !== selectedId) setSelectedId(selected.id);
   const selectedEntry = selected?.entryId
     ? entries.find((entry) => entry.id === selected.entryId)
     : undefined;

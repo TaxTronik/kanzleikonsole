@@ -132,6 +132,12 @@ und `tcms restore`; alle drei verlangen `setsid` aus `util-linux` und `env` aus
 `coreutils` ab Version 8.31. Fehlt eines davon oder ist das temporäre Verzeichnis
 voll, endet der Lauf, bevor er Dienste stoppt.
 
+Klartext-Reste eines abgebrochenen Laufs entfernt der nächste `backup-full`. Ohne
+root löscht er Dateien, die frühere Versionen als root angelegt haben, über einen
+kurzlebigen Hilfscontainer ohne Netz. Gelingt auch das nicht, nennt er das
+Verzeichnis und endet, bevor er Dienste stoppt. Neue Exporte aus `backup-files`
+und `backup-full` gehören dem Benutzer, der die CLI aufruft.
+
 In einer systemd-Unit gilt das nur für das erste `systemctl stop`: systemd sendet
 Signale an alle Prozesse der Unit, auch an das Aufräumen. Ein zweites
 `systemctl stop` oder `systemctl kill` und der Ablauf von `TimeoutStopSec`

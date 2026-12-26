@@ -21,9 +21,11 @@ import 'server-only';
 //   3. Die Konsole findet das Dokument im Tenant beim Mandanten der Freigabe,
 //      nicht gelöscht, mit offener eigener Bindung an fibu
 //      (`fibu_document_reference`, nicht freigegeben) auf die von fibu
-//      genannte Fassung.
-//   4. Die neueste Fassung des Dokuments ist genau die von fibu genannte
-//      Fassung mit demselben SHA-256 (solange die Bindung offen ist, sperrt
+//      genannte Fassung. Ausgangsrechnungen stellt fibu selbst aus und nennt
+//      dafür eine eigene Dokument-ID und als Fassung die Abhol-ID; die Bindung
+//      führt zu Dokument und Fassung der Konsole (`gebundeneDokumente`).
+//   4. Die neueste Fassung des Dokuments ist genau die gebundene Fassung mit
+//      dem von fibu genannten SHA-256 (solange die Bindung offen ist, sperrt
 //      die Datenbank neue Fassungen: `guard_fibu_referenced_document_version`).
 //      Eine ältere, gebundene Fassung liefert die Dokumentauslieferung nicht
 //      aus; dann 404.
@@ -36,12 +38,14 @@ import 'server-only';
 
 import type { NextRequest, NextResponse } from 'next/server';
 import { ENDPUNKTE } from '@taxtronik/fibu-contract';
+import { referenzSchluessel } from '@/app/staff/(protected)/clients/[id]/fibu/belege/dokumente';
 import { isUuid } from '@/lib/uuid';
 import { documentDownloadResponse, loadDocumentDelivery } from '@/server/documents/delivery';
 import { lesbarerFehler } from '@/server/fibu/fehlerseite';
 import { fibuRouteAntwort } from '@/server/fibu/route';
 import { fibuLesenOptional, fibuPrueferSeite, type FibuPrueferSeite } from '@/server/fibu/seite';
 import type { FibuSeitenZustand } from '@/server/fibu/zustand';
+import { gebundeneDokumente } from './seite';
 
 export type PrueferDateiQuelle = 'belege' | 'exporte';
 
@@ -123,22 +127,20 @@ async function prueferDatei(
   const gelesen = await referenzAusFibu(seite, eingabe.quelle, eingabe.id.toLowerCase());
   if (!gelesen.ok) return zustandsAntwort(gelesen.zustand);
   if (gelesen.referenz === null) return fibuRouteAntwort('NICHT_GEFUNDEN');
-  const dokumentId = gelesen.referenz.dokumentId.toLowerCase();
-  const fassung = {
-    versionId: gelesen.referenz.versionId.toLowerCase(),
-    sha256: gelesen.referenz.sha256.toLowerCase(),
-  };
+  const { referenz } = gelesen;
+  const gebunden = (await gebundeneDokumente(seite, [referenz])).get(referenzSchluessel(referenz));
+  if (!gebunden) return fibuRouteAntwort('NICHT_GEFUNDEN');
 
   const { tenantId, staffId } = seite.session.user;
   const dokument = await loadDocumentDelivery({
     tenantId,
     actorId: staffId,
     actorType: 'STAFF',
-    documentId: dokumentId,
+    documentId: gebunden.id,
     action: 'document.download',
     request,
     where: {
-      id: dokumentId,
+      id: gebunden.id,
       tenantId,
       clientId: freigabe.mandantId,
       deletedAt: null,
@@ -147,7 +149,7 @@ async function prueferDatei(
           tenantId,
           clientId: freigabe.mandantId,
           releasedAt: null,
-          documentVersionId: fassung.versionId,
+          documentVersionId: gebunden.versionId,
         },
       },
     },
@@ -160,7 +162,7 @@ async function prueferDatei(
       });
       if (!neueste) return false;
       const sha256 = Buffer.from(neueste.sha256).toString('hex');
-      return fassung.versionId === neueste.id && fassung.sha256 === sha256;
+      return gebunden.versionId === neueste.id && referenz.sha256.toLowerCase() === sha256;
     },
   });
   if (!dokument) return fibuRouteAntwort('NICHT_GEFUNDEN');

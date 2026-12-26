@@ -1124,7 +1124,8 @@ describe('Mail-Outbox: Mitteilungen des Tax-CMS (TCMS Stufe 4)', () => {
   it('verwirft den Code nach seinem Gültigkeitsende oder bei geänderter Adresse ohne Versand', async () => {
     const abgelaufen = await tcmsCodeRow();
     const h = tcmsHarness([abgelaufen]);
-    await processMailOutbox(h.deps, { now: new Date('2026-10-08T10:00:00.000Z') });
+    vi.setSystemTime(new Date('2026-10-08T10:00:00.000Z'));
+    await processMailOutbox(h.deps);
     expect(h.sendTemplateMail).not.toHaveBeenCalled();
     expect(h.updateMany.mock.calls[0]![0].data).toMatchObject({
       status: 'SKIPPED',
@@ -1133,6 +1134,7 @@ describe('Mail-Outbox: Mitteilungen des Tax-CMS (TCMS Stufe 4)', () => {
       secretVarsEnc: null,
     });
 
+    vi.setSystemTime(NOW);
     const umgezogen = tcmsHarness([await tcmsCodeRow()]);
     umgezogen.clientContact.findFirst.mockResolvedValue({
       active: true,
@@ -1145,6 +1147,28 @@ describe('Mail-Outbox: Mitteilungen des Tax-CMS (TCMS Stufe 4)', () => {
     expect(umgezogen.updateMany.mock.calls[0]![0].data).toMatchObject({
       status: 'SKIPPED',
       lastError: 'Nicht versendet: Die E-Mail-Adresse des Empfängers hat sich geändert.',
+    });
+  });
+
+  it('verwirft den Code, dessen Gültigkeit während des Stapels endet', async () => {
+    const zweiter = await tcmsCodeRow();
+    const h = tcmsHarness([await tcmsCodeRow(), zweiter]);
+    h.sendTemplateMail.mockImplementationOnce(async () => {
+      vi.setSystemTime(new Date('2026-10-08T10:00:00.000Z'));
+      return { ok: true, sentViaTemplate: false, uncertainFailure: false };
+    });
+
+    expect(await processMailOutbox(h.deps)).toMatchObject({ providerAccepted: 1, skipped: 1 });
+
+    expect(h.sendTemplateMail).toHaveBeenCalledOnce();
+    expect(h.updateMany.mock.calls.at(-1)![0]).toMatchObject({
+      where: { id: zweiter.id },
+      data: {
+        status: 'SKIPPED',
+        lastError: 'Nicht versendet: Die Mitteilung des Tax-CMS ist abgelaufen.',
+        payload: {},
+        secretVarsEnc: null,
+      },
     });
   });
 });

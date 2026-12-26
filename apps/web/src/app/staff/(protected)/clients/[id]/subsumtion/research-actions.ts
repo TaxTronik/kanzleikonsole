@@ -138,6 +138,13 @@ export async function deletePromptTemplateAction(
 const SendResearchSchema = ResearchSchema.safeExtend({
   finalText: z.string().min(1).max(LIMITS.finalText),
   finalPrompt: z.string().max(LIMITS.prompt).nullable(),
+  finalRechtsfrage: z
+    .string()
+    .trim()
+    .min(1, 'Bitte eine Rechtsfrage angeben.')
+    .max(LIMITS.finalField),
+  finalNormAnker: z.array(z.string().max(LIMITS.finalField)).max(200),
+  finalGovernanceTyp: z.string().max(LIMITS.finalField).nullable(),
 });
 
 /** Sendet den (geprüften) anonymisierten Auftrag an n8n. */

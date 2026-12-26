@@ -560,14 +560,18 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   Eingaben stehen. Hat inzwischen jemand dieselbe Buchung geändert, sperrt die Maske das Speichern, bis
   sich die Person für den gespeicherten Stand oder ihre Eingaben entscheidet (`entwurfsstand.ts`,
   `werkbank-eingaben.test.tsx`). Was während des Speicherns und bis zum Neuladen getippt wird, bleibt als
-  ungespeicherte Eingabe stehen und gilt nicht als fremde Änderung. Der nächste Schritt im Stapel nimmt
+  ungespeicherte Eingabe stehen und gilt nicht als fremde Änderung. Fehlt die gewählte Transaktion nach
+  dem Zurückstellen oder war der Stapel beim Öffnen leer, wählt die Maske die nächste offene; auch diese
+  Wahl bleibt nach dem Buchen bestehen (26. Dezember 2026). Der nächste Schritt im Stapel nimmt
   die Version der letzten eigenen Antwort, auch wenn die Seite noch nicht neu geladen ist.
 - **Belege zuordnen und suchen (FP-L1-N05 und Nachträge A4 und A5, 23. Dezember 2026).** „Zuordnen“
   wirkt sofort auf den Entwurf der Buchung; der frühere zweite Schritt „Übernehmen“ ist entfallen.
   Belege aus dem Kontoabgleich (`origin: SETTLEMENT`) sind mit der Rechnungsnummer gekennzeichnet,
   gelöste Belege sind nicht vorausgewählt. Der Stapel enthält die neuesten Belege; ältere findet
   `belegeSuchenAction`: fibu blättert nach Eingangstag und Referenz (`belegeLesen`), nach dem Titel
-  sucht die Konsole unter ihren angenommenen Bindungen, weil fibu keine Titel kennt. Solche Aktionen
+  sucht die Konsole unter ihren angenommenen Bindungen, weil fibu keine Titel kennt. Geblättert wird mit
+  dem Filter der angezeigten Treffer; geänderte Felder gelten erst für die nächste Suche
+  (`werkbank-belege.test.tsx`, 26. Dezember 2026). Solche Aktionen
   setzen `nurLesen`: Der Helfer lässt nur lesende Endpunkte zu und lädt die Seite nicht neu.
 - **Manuelle Buchung und Neubuchung (Nachtrag A1, 23. Dezember 2026).** Jede Zeile bietet neben dem
   Steuerschlüssel die Steuerregel (`taxRuleCode`) und, wo sie nötig ist, den Satz des Bestimmungslands
@@ -594,7 +598,9 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   Eingaben zu verwerfen. Angezeigt werden weiter nur feste Texte der Konsole.
 - **Transaktionen ohne Stapel (Nachtrag A3, 23. Dezember 2026).** `freeTransactions` steht in Übersicht,
   Arbeitsliste, Stapelliste und Werkbank. Der Monatslink wählt im Formular Wirtschaftsjahr und Zeitraum
-  vor; nach dem Festschreiben entsteht ein Nachtragsstapel desselben Betriebs und Zeitraums. Was eine
+  vor; nach dem Festschreiben entsteht ein Nachtragsstapel desselben Betriebs und Zeitraums. Ob der
+  Zeitraum festgeschrieben ist, liest die Seite unabhängig von Statusfilter und Seite der Liste
+  (`freie-umsaetze.test.tsx`, 26. Dezember 2026). Was eine
   Befüllung nicht übernommen hat (`skippedUnassigned`, `remaining`, `transfersWithPostedLeg`), nennt die
   Rückmeldung mit dem nächsten Schritt. `includeUnassigned` wird nur auf ausdrücklichen Wunsch gesendet.
   Vielleicht doppelt eingelesene Transaktionen (`possibleDuplicates`) stehen gesondert: Die Mandantin
@@ -605,7 +611,10 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   dem Ende zeigt die letzte (`vorhandeneSeiteLesen`), sonst sähe ein gefüllter Bestand leer aus. Das
   Kontoblatt nennt ab der zweiten Seite den Übertrag; Summen und Endsaldo gelten für das ganze
   Wirtschaftsjahr. Belege lassen sich nach Eingangstag eingrenzen; nach dem Titel sucht die Konsole
-  selbst (`belegeNachTitelTx`).
+  selbst (`belegeNachTitelTx`). Den Eingangstag kennt nur fibu: Bei der Titelsuche gelten Anzeige und
+  Filter für den Tag, an dem die Konsole die Übernahme vermerkt hat. Er liegt um Mitternacht oder nach
+  einem Ausfall später; die Seite sagt das, und „Zuordnung ansehen“ grenzt die Liste nur nach oben ein
+  (`listen-blaettern.test.tsx`, 26. Dezember 2026).
 - **Belegnummer eines Bankumsatzes (Nachtrag A5, 23. Dezember 2026).** Die Kennung eines Bankumsatzes ist
   keine Belegnummer. Ohne Rechnung aus dem Kontoabgleich bleibt das Feld leer, ist Pflicht und nennt, was
   einzutragen ist; Leerzeichen allein nimmt keine Maske an (`reference-field.tsx`).

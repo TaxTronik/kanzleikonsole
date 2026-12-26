@@ -8,7 +8,9 @@
 // nach erneuter Änderung geht nur die Mail mit dem aktuellen Stand hinaus, nach
 // einer Absage keine Änderungsmail mehr, die Absagemail schon. Dazu die
 // System-Vorlagen der Migration 20261012110100: je Kanzlei einmal, idempotent,
-// ohne Konflikt mit einer gleichnamigen eigenen Vorlage. Versand (SMTP) ist
+// ohne Konflikt mit einer gleichnamigen eigenen Vorlage. Beginnt ein Termin oder
+// endet eine GwG-Einladung, während der Stapel noch läuft, geht die Mail nicht
+// mehr hinaus. Versand (SMTP) ist
 // eine Attrappe. Nur mit Opt-in (WORKER_DB_TEST=1 bzw. DB_TESTS=1).
 // =============================================================================
 
@@ -265,6 +267,98 @@ describeDb('Welle 15 Terminmitteilungen über die Mail-Outbox (PostgreSQL)', () 
     expect(sendTemplateMail).toHaveBeenCalledWith(
       expect.objectContaining({ slug: 'appointment-cancelled', to: 'a@example.test' }),
     );
+  });
+
+  // MAIL-OUTBOX-001: Maßgeblich ist die Uhrzeit des einzelnen Versuchs, nicht der Laufbeginn.
+  it('verwirft Mails, deren Termin oder Einladung während des Stapels abläuft', async () => {
+    const grenze = new Date(Date.now() + 5 * 60_000);
+    const context = { tenantId, actorId: staffId, actorType: 'STAFF' } as const;
+    const enqueue = (
+      purpose: 'appointment-cancelled' | 'gwg-invite',
+      resource: { type: 'appointment' | 'gwg_onboarding_invite'; id: string },
+      to: string,
+    ) =>
+      withTenantContext(context, (tx) =>
+        enqueueDirectMailTx(
+          tx,
+          { tenantId, clientId, purpose, resource, staffHref: '/staff/calendar' },
+          { slug: purpose, to, vars: {}, fallback: { subject: 'Betreff', bodyMd: 'Text.' } },
+        ),
+      );
+    const cancelledAppointment = async (startsAt: Date) =>
+      (
+        await prismaOwner.appointment.create({
+          data: {
+            tenantId,
+            ownerStaffId: staffId,
+            createdByStaff: staffId,
+            clientId,
+            status: 'CANCELLED',
+            title: 'Jahresgespräch',
+            startsAt,
+            endsAt: new Date(startsAt.getTime() + 60 * 60_000),
+          },
+        })
+      ).id;
+    const invite = await prismaOwner.gwgOnboardingInvite.create({
+      data: {
+        tenantId,
+        clientId,
+        inviteEmail: 'c@example.test',
+        inviteName: 'W15 Einladung',
+        tokenHash: randomUUID(),
+        expiresAt: grenze,
+        boundClientRevision: 'synthetic',
+        createdByStaff: staffId,
+      },
+      select: { id: true },
+    });
+    const first = await enqueue(
+      'appointment-cancelled',
+      { type: 'appointment', id: await cancelledAppointment(FIRST.startsAt) },
+      'a@example.test',
+    );
+    const begonnen = await enqueue(
+      'appointment-cancelled',
+      { type: 'appointment', id: await cancelledAppointment(grenze) },
+      'b@example.test',
+    );
+    const abgelaufen = await enqueue(
+      'gwg-invite',
+      { type: 'gwg_onboarding_invite', id: invite.id },
+      'c@example.test',
+    );
+
+    // Nur die Uhr stellen; Timer braucht der Datenbanktreiber.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date() });
+    try {
+      sendTemplateMail.mockImplementationOnce(async () => {
+        vi.setSystemTime(new Date(grenze.getTime() + 1_000));
+        return { ok: true, sentViaTemplate: false, uncertainFailure: false };
+      });
+      expect(await processMailOutbox(deps, { tenantId })).toMatchObject({
+        providerAccepted: 1,
+        skipped: 2,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(sendTemplateMail).toHaveBeenCalledOnce();
+    const state = async (id: string) =>
+      prismaOwner.mailOutbox.findUniqueOrThrow({
+        where: { id },
+        select: { status: true, lastError: true },
+      });
+    expect((await state(first)).status).toBe('PROVIDER_ACCEPTED');
+    expect(await state(begonnen)).toEqual({
+      status: 'SKIPPED',
+      lastError: 'Nicht versendet: Der Termin hat bereits begonnen.',
+    });
+    expect(await state(abgelaufen)).toEqual({
+      status: 'SKIPPED',
+      lastError: 'Nicht versendet: Die GwG-Einladung ist abgelaufen.',
+    });
   });
 
   // Fachkatalog: APPT-CLIENT-VISIBILITY-001

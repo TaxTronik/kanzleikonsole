@@ -48,19 +48,13 @@ describe('Belegtitel der Werkbank', () => {
       {
         documentId: DOK_A.toLowerCase(),
         documentVersionId: VER_A,
-        document: { id: DOK_A.toLowerCase(), title: 'Rechnung Beispiel GmbH', deletedAt: null },
+        document: { id: DOK_A.toLowerCase(), title: 'Rechnung Beispiel GmbH' },
       },
       // Andere Version als die Referenz: keine Bindung dieser Referenz.
       {
         documentId: DOK_B,
         documentVersionId: VER_B2,
-        document: { id: DOK_B, title: 'Quittung Max Mustermann', deletedAt: null },
-      },
-      // Gelöscht: kein Titel.
-      {
-        documentId: DOK_C,
-        documentVersionId: VER_C,
-        document: { id: DOK_C, title: 'Beleg Erika Beispiel', deletedAt: new Date() },
+        document: { id: DOK_B, title: 'Quittung Max Mustermann' },
       },
     ]);
     const titel = await belegtitelLesen(seite, [
@@ -71,7 +65,11 @@ describe('Belegtitel der Werkbank', () => {
     expect(titel).toEqual({ [DOK_A.toLowerCase()]: 'Rechnung Beispiel GmbH' });
     expect(h.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: expect.objectContaining({ tenantId: 'tenant-a', clientId: MANDANT }),
+        where: expect.objectContaining({
+          tenantId: 'tenant-a',
+          clientId: MANDANT,
+          document: { deletedAt: null },
+        }),
       }),
     );
   });

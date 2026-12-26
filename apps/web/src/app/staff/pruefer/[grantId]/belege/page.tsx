@@ -17,6 +17,7 @@ import type { z } from 'zod';
 import { ENDPUNKTE } from '@taxtronik/fibu-contract';
 import { betrag, kalendertag } from '@taxtronik/fibu-contract/anzeige';
 import { belegartText } from '@/components/fibu/belegart';
+import { referenzSchluessel } from '@/app/staff/(protected)/clients/[id]/fibu/belege/dokumente';
 import { FibuZustandHinweis } from '@/components/fibu/zustand';
 import { fibuLesen, fibuPrueferSeite } from '@/server/fibu/seite';
 import {
@@ -29,7 +30,7 @@ import {
   prueferHref,
 } from '../../_components/pruefer-frame';
 import {
-  dokumentTitel,
+  gebundeneDokumente,
   mandantDerFreigabe,
   seitenAbfrageAus,
   type Suchparameter,
@@ -88,9 +89,9 @@ export default async function FibuPrueferBelegePage({
     );
   }
   const { documents } = gelesen.daten;
-  const titel = await dokumentTitel(
+  const ablage = await gebundeneDokumente(
     seite,
-    documents.map((beleg) => beleg.beleg.dokumentId),
+    documents.map((beleg) => beleg.beleg),
   );
   return (
     <PrueferFrame
@@ -107,7 +108,7 @@ export default async function FibuPrueferBelegePage({
         <ul className="space-y-3">
           {documents.map((eintrag) => {
             const dokumentId = eintrag.beleg.dokumentId.toLowerCase();
-            const name = titel.get(dokumentId);
+            const name = ablage.get(referenzSchluessel(eintrag.beleg))?.titel;
             return (
               <li
                 key={`${dokumentId}:${eintrag.beleg.versionId}`}

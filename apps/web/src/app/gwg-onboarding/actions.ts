@@ -61,6 +61,7 @@ import { validateOnboardingSubmission } from '@/server/gwg-onboarding/submission
 import {
   GwgOnboardingExtraDocumentTypeSchema,
   OnboardingDraftPayloadSchema,
+  onboardingDraftRevisionTx,
   saveOnboardingDraftTx,
 } from '@/server/gwg-onboarding/draft';
 import {
@@ -74,6 +75,7 @@ import {
 } from '@/server/gwg-onboarding/identity-persistence';
 import {
   BoundInviteDraftChangedError,
+  OnboardingDraftConflictError,
   runOnboardingSubmissionTransactionTx,
 } from '@/server/gwg-onboarding/submission-transaction';
 import { compensateFailedInviteUpload } from '@/server/gwg-onboarding/upload-compensation';
@@ -93,6 +95,8 @@ export interface ActionResult {
   error?: string;
   documentId?: string;
   versionId?: string;
+  /** Submit: Ein anderes Gerät hat den Zwischenstand inzwischen geändert. */
+  conflict?: true;
 }
 
 // F-05: Ein S3-Lesefehler ist vorübergehend und kein geänderter Datenstand.
@@ -160,6 +164,14 @@ function toAnonymousActionError(e: unknown): ActionResult {
       ok: false,
       error:
         'Der GwG-Datenstand wurde zwischenzeitlich geändert. Bitte fordern Sie bei der einladenden Stelle eine neue Einladung an.',
+    };
+  }
+  if (e instanceof OnboardingDraftConflictError) {
+    return {
+      ok: false,
+      conflict: true,
+      error:
+        'Ihre Angaben wurden inzwischen auf einem anderen Gerät geändert. Es wurde nichts übermittelt. Bitte laden Sie die Seite neu.',
     };
   }
   if (e instanceof OnboardingIdentitySetConflictError) {
@@ -874,6 +886,11 @@ export async function discardOnboardingUploadAction(input: {
 
 const SubmitSchema = z.object({
   token: z.string().min(10),
+  // Stand, den der Mandant vor sich hat; ein neuerer eines anderen Geräts geht vor.
+  draftRevision: z
+    .number({ error: 'Das Formular ist nicht mehr aktuell. Bitte laden Sie die Seite neu.' })
+    .int()
+    .min(0),
   master: z
     .object({
       companyName: z.string().trim().min(1).max(GWG_ONBOARDING_MASTER_LIMITS.companyName),
@@ -1001,7 +1018,19 @@ export async function submitOnboardingAction(
     extraDocuments: parsed.data.extraDocuments,
     legalEntity: parsed.data.legalEntity,
   });
-  if (!preflight.ok) return { ok: false, error: preflight.error };
+  if (!preflight.ok) {
+    // Hat ein anderes Gerät eine Datei ersetzt, verweist dieses Fenster auf die entfernte.
+    // Verbindlich vergleicht erst die Einreichungstransaktion unter der Sperre.
+    try {
+      const revision = await withSystemContext(invite.tenantId, (tx) =>
+        onboardingDraftRevisionTx(tx, invite.id),
+      );
+      if (revision !== parsed.data.draftRevision) throw new OnboardingDraftConflictError();
+    } catch (e) {
+      return toAnonymousActionError(e);
+    }
+    return { ok: false, error: preflight.error };
+  }
   const { linkedOwnerLocalIds } = preflight;
   const identityPdfPageCounts = await prepareOnboardingIdentityPageCounts(
     invite,
@@ -1024,6 +1053,7 @@ export async function submitOnboardingAction(
         submittedIp: ip,
         submittedUserAgent: ua,
         linkedOwnerLocalIds,
+        draftRevision: parsed.data.draftRevision,
         master,
         legalEntity: parsed.data.legalEntity,
         owners,

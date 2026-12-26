@@ -211,6 +211,42 @@ describe('A4: Suche in allen Belegen', () => {
     expect(zugeordnet()).toEqual([expect.stringContaining('Alte Rechnung 2')]);
   });
 
+  it('blättert mit dem Filter der Treffer, nicht mit inzwischen geänderten Feldern', async () => {
+    h.suchen.mockImplementation(async (_id: string, { seite }: { seite: string }) =>
+      treffer(Number(seite)),
+    );
+    render(<Maske gemeldet={vi.fn()} gekuerzt />);
+    const eingeben = (feld: string, value: string) =>
+      fireEvent.change(screen.getByLabelText(feld), { target: { value } });
+    const druecken = (name: string) =>
+      act(async () => {
+        fireEvent.click(knopf(name));
+      });
+    eingeben('Beleg suchen', 'Miete');
+    eingeben('Eingang von', '2026-01-01');
+    await druecken('In allen Belegen suchen');
+    eingeben('Beleg suchen', 'Strom');
+    eingeben('Eingang von', '2026-06-01');
+    eingeben('Eingang bis', '2026-06-30');
+    const miete = { suche: 'Miete', von: '2026-01-01' };
+    for (const [name, seite] of [
+      ['Weiter', '2'],
+      ['Weiter', '3'],
+      ['Zurück', '2'],
+    ] as const) {
+      await druecken(name);
+      expect(h.suchen.mock.lastCall?.[1]).toEqual({ ...miete, seite });
+    }
+    // Erst eine neue Suche übernimmt die Felder, wieder ab Seite 1.
+    await act(async () => {
+      fireEvent.keyDown(screen.getByLabelText('Beleg suchen'), { key: 'Enter' });
+    });
+    const strom = { suche: 'Strom', von: '2026-06-01', bis: '2026-06-30' };
+    expect(h.suchen.mock.lastCall?.[1]).toEqual({ ...strom, seite: '1' });
+    await druecken('Weiter');
+    expect(h.suchen.mock.lastCall?.[1]).toEqual({ ...strom, seite: '2' });
+  });
+
   it('zeigt Treffer, die schon in der Liste stehen, nicht doppelt', async () => {
     const geladen = {
       dokumentId: DOK_FREI,

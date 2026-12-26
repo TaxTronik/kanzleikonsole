@@ -5,7 +5,7 @@
 // Die Übergabe eines Belegs (./fibu-belege.ts) wiederholt BullMQ rund zwei
 // Stunden. Dieser Job schließt die beiden Lücken danach. Er liest nur die
 // Bindungen (fibu_document_reference, BELEG: offene und abgelehnte, die niemand
-// erledigt hat) und ruft denselben Kern wie der Auftrag; die Warteschlange nähme
+// erledigt hat; „Erledigt“ während des Laufs gilt auch) und ruft denselben Kern wie der Auftrag; die Warteschlange nähme
 // denselben Beleg nicht noch einmal an (gleiche Job-ID). fibu erkennt eine schon
 // übernommene Version und antwortet mit dem gespeicherten Ergebnis
 // (`neu: false`).
@@ -208,7 +208,8 @@ function lies(l: TenantLauf, where: Wo, take = l.limit): Promise<Bindung[]> {
 }
 
 /**
- * `erledigt`: nicht angenommen, aber dieselbe Datei ist schon übernommen (./fibu-belege.ts).
+ * `erledigt`: nicht angenommen, aber dieselbe Datei ist schon übernommen, oder die Kanzlei
+ * hat die Ablehnung während des Laufs erledigt (./fibu-belege.ts).
  * `abbruch`: Der Schritt endet (Kopf).
  */
 type Ausgang = 'neu' | 'vorhanden' | 'erledigt' | 'nicht' | 'abbruch';
@@ -252,7 +253,9 @@ async function uebergib(l: TenantLauf, b: Bindung, erneut: boolean): Promise<Aus
   if (antwort.ergebnis === 'UEBERSPRUNGEN') return 'abbruch';
   l.inFolge = 0;
   await entferneAuftrag(l, fibuBelegJobId(job.versionId, job.zweck));
-  if (antwort.ergebnis === 'SCHON_UEBERNOMMEN') return 'erledigt';
+  if (antwort.ergebnis === 'SCHON_UEBERNOMMEN' || antwort.ergebnis === 'ERLEDIGT') {
+    return 'erledigt';
+  }
   return antwort.ergebnis === 'UEBERGEBEN' && antwort.neu ? 'neu' : 'vorhanden';
 }
 

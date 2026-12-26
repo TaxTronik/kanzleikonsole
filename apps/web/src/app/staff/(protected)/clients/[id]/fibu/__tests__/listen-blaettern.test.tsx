@@ -8,6 +8,7 @@
 // sie gekürzt ist, das Blättern behält die übrige Adresse, und eine Seite hinter dem
 // Ende zeigt die letzte statt „Keine Einträge“.
 import { cleanup, render, screen, within } from '@testing-library/react';
+import { berlinerKalendertag } from '@taxtronik/fibu-contract/anzeige';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
@@ -160,6 +161,11 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe('Stapelliste', () => {
+  /** Ohne die Abfrage der festgeschriebenen Zeiträume für die Anlage (freie-umsaetze.test.tsx). */
+  const listenabfragen = () =>
+    abfragen('stapelListeLesen').filter(
+      (query) => (query as { status?: string } | undefined)?.status !== 'POSTED',
+    );
   const liste: Liste = (seite) => ({
     batches:
       seite <= 3
@@ -191,7 +197,7 @@ describe('Stapelliste', () => {
   it('liest die Seite der Adresse, nennt den Umfang und behält den Statusfilter', async () => {
     dienst('stapelListeLesen', liste);
     await zeige(FibuBatchesPage, { status: 'DRAFT', seite: '2' });
-    expect(abfragen('stapelListeLesen')).toEqual([{ status: 'DRAFT', seite: '2' }]);
+    expect(listenabfragen()).toEqual([{ status: 'DRAFT', seite: '2' }]);
     expect(screen.getByText('Stapel der Seite 2')).toBeTruthy();
     expect(screen.getByText(/201 bis 400 von 450 Buchungsstapeln/)).toBeTruthy();
     const nav = blaettern();
@@ -206,7 +212,7 @@ describe('Stapelliste', () => {
   it('zeigt hinter dem Ende die letzte Seite statt einer leeren Liste', async () => {
     dienst('stapelListeLesen', liste);
     await zeige(FibuBatchesPage, { seite: '9' });
-    expect(abfragen('stapelListeLesen')).toEqual([{ seite: '9' }, { seite: '3' }]);
+    expect(listenabfragen()).toEqual([{ seite: '9' }, { seite: '3' }]);
     expect(screen.getByText('Stapel der Seite 3')).toBeTruthy();
     expect(within(blaettern()).getByText('Seite 3 von 3')).toBeTruthy();
   });
@@ -217,7 +223,7 @@ describe('Stapelliste', () => {
       ...umfang(seite, 200, 1),
     }));
     await zeige(FibuBatchesPage);
-    expect(abfragen('stapelListeLesen')).toEqual([{}]);
+    expect(listenabfragen()).toEqual([{}]);
     expect(screen.queryByRole('navigation', { name: 'Seitennavigation' })).toBeNull();
     expect(screen.queryByText(/bis .* von .* Buchungsstapeln/)).toBeNull();
   });
@@ -225,13 +231,13 @@ describe('Stapelliste', () => {
   it.each(['0', '-1', 'x', '1.5'])('nimmt „%s“ als Seite 1', async (seite) => {
     dienst('stapelListeLesen', liste);
     await zeige(FibuBatchesPage, { seite });
-    expect(abfragen('stapelListeLesen')).toEqual([{}]);
+    expect(listenabfragen()).toEqual([{}]);
   });
 
   it('fragt bei einer Zahl über der Grenze des Vertrags nach der letzten Seite', async () => {
     dienst('stapelListeLesen', liste);
     await zeige(FibuBatchesPage, { seite: '999999999' });
-    expect(abfragen('stapelListeLesen')).toEqual([{ seite: '100000' }, { seite: '3' }]);
+    expect(listenabfragen()).toEqual([{ seite: '100000' }, { seite: '3' }]);
   });
 });
 
@@ -320,13 +326,45 @@ describe('Belege', () => {
     expect(screen.getByRole('link', { name: 'Tankquittung Beispiel' }).getAttribute('href')).toBe(
       `/staff/documents/${DOK}`,
     );
+    // Der Eingang in fibu kann davor liegen: Der Link grenzt nur nach oben ein.
     expect(screen.getByRole('link', { name: 'Zuordnung ansehen' }).getAttribute('href')).toBe(
-      `${BASIS}/belege?von=2026-07-01&bis=2026-07-01`,
+      `${BASIS}/belege?bis=2026-07-01`,
     );
+    expect(screen.getByRole('columnheader', { name: 'Übernommen' })).toBeTruthy();
+    expect(screen.queryByRole('columnheader', { name: 'Eingang' })).toBeNull();
+    expect(screen.getByText(/gilt statt des Eingangs der Tag der Übernahme/)).toBeTruthy();
     expect(screen.getByText(/1 bis 500 von 501 Belegen/)).toBeTruthy();
     expect(within(blaettern()).getByRole('link', { name: 'Weiter' }).getAttribute('href')).toBe(
       `${BASIS}/belege?suche=Tank&bis=2026-07-01&seite=2`,
     );
+  });
+
+  // Ausgestellt am 14.12.2026 um 23:58 Uhr in Berlin, Übernahme vermerkt am 15.12. um 00:03 Uhr.
+  it('führt bei Übernahme nach Mitternacht in eine Liste, die den Beleg enthält', async () => {
+    const eingang = '2026-12-14T22:58:00.000Z';
+    dienst('belegeLesen', liste);
+    h.count.mockResolvedValue(1);
+    h.findMany.mockResolvedValue([
+      {
+        fibuAngenommenAm: new Date('2026-12-14T23:03:00.000Z'),
+        document: { id: DOK, title: 'Rechnung RE-2026-0001' },
+      },
+    ]);
+    await zeige(FibuDocumentsPage, { suche: 'RE-2026' });
+    expect(screen.getByRole('cell', { name: '15.12.2026' })).toBeTruthy();
+    const link = screen.getByRole('link', { name: 'Zuordnung ansehen' }).getAttribute('href')!;
+    const adresse = Object.fromEntries(new URL(link, 'https://konsole.test').searchParams);
+    const eingangstag = berlinerKalendertag(new Date(eingang));
+    expect(eingangstag).toBe('2026-12-14');
+    expect((adresse['von'] ?? '') <= eingangstag && adresse['bis']! >= eingangstag).toBe(true);
+    cleanup();
+
+    // Ohne Suchtext ist es der Eingang in fibu; dort steht der Hinweis nicht.
+    h.findMany.mockResolvedValue([]);
+    await zeige(FibuDocumentsPage, adresse);
+    expect(abfragen('belegeLesen')).toEqual([{ bis: '2026-12-15' }]);
+    expect(screen.getByRole('columnheader', { name: 'Eingang' })).toBeTruthy();
+    expect(screen.queryByText(/Tag der Übernahme/)).toBeNull();
   });
 });
 

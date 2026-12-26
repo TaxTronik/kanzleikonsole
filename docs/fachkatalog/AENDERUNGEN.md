@@ -1,5 +1,19 @@
 ---
 exceptions:
+  - id: FK-EXC-20261226-001
+    date: '2026-12-26'
+    paths:
+      - apps/web/src/app/staff/(protected)/knowledge/actions.ts
+    rule_ids:
+      - ACCESS-TENANT-RLS-001
+    reason: >-
+      Beim Bearbeiten eines Wissensartikels prüft die Action die Kategorie
+      jetzt wie beim Anlegen gegen den eigenen Tenant. Die Regel zur
+      Tenant-Trennung ist unverändert, der Code hält sie an dieser Stelle
+      nun ein. Keine fachliche Freigabe.
+    tests:
+      - apps/web/src/app/staff/(protected)/knowledge/__tests__/articles-db.test.tsx
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
   - id: FK-EXC-20261222-501
     date: '2026-12-22'
     paths:

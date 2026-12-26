@@ -9,11 +9,13 @@
 // `uebersichtLesen` (Betriebe, Wirtschaftsjahre; `ledger: null` = nicht
 // eingerichtet) und `stapelListeLesen` (Filter `status`, Seite `seite`). Personen zeigt die
 // Seite mit dem Namen, den fibu beim Vorgang übernommen hat (PersonVerweis).
+// Ob ein neuer Stapel ein Nachtrag ist, hängt an allen festgeschriebenen Stapeln, nicht an
+// Filter und Seite der Liste (`festgeschriebeneZeitraeume`).
 // „Heute“ ist der Berliner Kalendertag des Servers (`berlinerKalendertag`).
 // =============================================================================
 
 import Link from 'next/link';
-import { ENDPUNKTE } from '@taxtronik/fibu-contract';
+import { ENDPUNKTE, type StapelListeAntwortSchema } from '@taxtronik/fibu-contract';
 import {
   berlinerKalendertag,
   LEER,
@@ -21,10 +23,18 @@ import {
   zeitraum,
   zustand,
 } from '@taxtronik/fibu-contract/anzeige';
+import type { z } from 'zod';
 import { TonBadge } from '@/components/fibu/zustand';
 import { Rollbereich } from '@/components/fibu/rollbereich';
+import { listPageCount } from '@/lib/list-page';
 import { listenSeite, seitenAbfrage, vorhandeneSeiteLesen } from '@/server/fibu/blaettern';
-import { fibuLesen, fibuMandantSeite } from '@/server/fibu/seite';
+import {
+  fibuLesen,
+  fibuMandantSeite,
+  type FibuLeseErgebnis,
+  type FibuMandantSeite,
+} from '@/server/fibu/seite';
+import type { FibuSeitenZustand } from '@/server/fibu/zustand';
 import {
   FibuDraftNotice,
   FibuFrame,
@@ -36,10 +46,11 @@ import {
 } from '../_components/fibu-frame';
 import { FreeTransactionsNotice } from '../_components/free-transactions';
 import { Kuerzungshinweis, ListenSeiten } from '../_components/listen-seiten';
-import { NewBatchForm, type NewBatchUnit } from './new-batch-form';
+import { NewBatchForm, type NewBatchUnit, type PostedPeriod } from './new-batch-form';
 
 const STATUSES = ['DRAFT', 'REVIEW', 'POSTED'] as const;
 type Stapelstatus = (typeof STATUSES)[number];
+type Stapelliste = z.output<typeof StapelListeAntwortSchema>;
 
 const TITEL = 'Buchungsstapel';
 const LEAD = 'Erfassen im Entwurf, zur Prüfung geben, nach dem Vier-Augen-Prinzip festschreiben.';
@@ -53,6 +64,40 @@ function statusFilter(value: string | string[] | undefined): Stapelstatus | unde
 /** Monat eines Links aus „Transaktionen ohne Stapel“ (`JJJJ-MM`). */
 function monatAus(value: string | string[] | undefined): string | undefined {
   return typeof value === 'string' && /^\d{4}-(?:0[1-9]|1[0-2])$/.test(value) ? value : undefined;
+}
+
+/**
+ * Zeiträume aller festgeschriebenen Stapel. Die angezeigte Liste genügt nur, wenn sie
+ * vollständig ist und festgeschriebene Stapel nicht ausschließt.
+ */
+async function festgeschriebeneZeitraeume(
+  seite: FibuMandantSeite,
+  liste: Stapelliste,
+  status: Stapelstatus | undefined,
+): Promise<FibuLeseErgebnis<PostedPeriod[]>> {
+  const zeitraeume = (batches: Stapelliste['batches']) =>
+    batches
+      .filter((batch) => batch.status === 'POSTED')
+      .map((batch) => ({
+        unitName: batch.businessUnitName,
+        from: batch.periodFrom,
+        to: batch.periodTo,
+      }));
+  if (!liste.truncated && (status === undefined || status === 'POSTED')) {
+    return { ok: true, daten: zeitraeume(liste.batches), requestId: null };
+  }
+  const posted: PostedPeriod[] = [];
+  for (let nr = 1; ; nr += 1) {
+    const teil = await fibuLesen(seite, ENDPUNKTE.stapelListeLesen, {
+      query: { status: 'POSTED', ...seitenAbfrage(nr) },
+    });
+    if (!teil.ok) return teil;
+    const { batches, total = 0, pageSize = 0 } = teil.daten;
+    posted.push(...zeitraeume(batches));
+    if (batches.length === 0 || nr >= listPageCount(total, pageSize)) {
+      return { ok: true, daten: posted, requestId: teil.requestId };
+    }
+  }
 }
 
 function StatusFilter({
@@ -121,17 +166,16 @@ export default async function FibuBatchesPage({
       }),
     ),
   ]);
-  if (!uebersicht.ok) {
-    return (
-      <FibuMandantZustand
-        clientId={id}
-        clientName={mandant.name}
-        section="buchungen"
-        title={TITEL}
-        zustand={uebersicht.zustand}
-      />
-    );
-  }
+  const zustandSeite = (zustand: FibuSeitenZustand) => (
+    <FibuMandantZustand
+      clientId={id}
+      clientName={mandant.name}
+      section="buchungen"
+      title={TITEL}
+      zustand={zustand}
+    />
+  );
+  if (!uebersicht.ok) return zustandSeite(uebersicht.zustand);
   if (uebersicht.daten.ledger === null) {
     return (
       <FibuFrame clientId={id} clientName={mandant.name} section="buchungen" title={TITEL}>
@@ -139,17 +183,10 @@ export default async function FibuBatchesPage({
       </FibuFrame>
     );
   }
-  if (!liste.ok) {
-    return (
-      <FibuMandantZustand
-        clientId={id}
-        clientName={mandant.name}
-        section="buchungen"
-        title={TITEL}
-        zustand={liste.zustand}
-      />
-    );
-  }
+  if (!liste.ok) return zustandSeite(liste.zustand);
+  // Nur die Anlage braucht sie.
+  const posted = rechte.book ? await festgeschriebeneZeitraeume(seite, liste.daten, status) : null;
+  if (posted?.ok === false) return zustandSeite(posted.zustand);
   const { units, fiscalYears } = uebersicht.daten;
   const betriebe: NewBatchUnit[] = units
     .filter((unit) => unit.active)
@@ -182,7 +219,7 @@ export default async function FibuBatchesPage({
         </p>
       ) : null}
       <FreeTransactionsNotice clientId={id} daten={liste.daten.freeTransactions} />
-      {rechte.book ? (
+      {posted ? (
         <NewBatchForm
           key={monat ?? ''}
           clientId={id}
@@ -190,13 +227,7 @@ export default async function FibuBatchesPage({
           today={berlinerKalendertag()}
           month={monat}
           unassigned={liste.daten.freeTransactions?.withoutBusinessUnit ?? 0}
-          posted={batches
-            .filter((batch) => batch.status === 'POSTED')
-            .map((batch) => ({
-              unitName: batch.businessUnitName,
-              from: batch.periodFrom,
-              to: batch.periodTo,
-            }))}
+          posted={posted.daten}
           buchungenHref={fibuHref(id, 'buchungen')}
         />
       ) : null}

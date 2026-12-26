@@ -35,7 +35,7 @@ vi.mock('@/server/fibu/seite', () => ({
   fibuTenantLesen: (_seite: unknown, lesen: (tx: unknown) => Promise<unknown>) =>
     lesen({
       client: { findFirst: async () => ({ name: 'Mustermann GmbH' }) },
-      document: { findMany: h.titel },
+      fibuDocumentReference: { findMany: h.titel },
     }),
 }));
 
@@ -47,6 +47,17 @@ import BelegePage from '../[grantId]/belege/page';
 import ExportePage from '../[grantId]/exporte/page';
 
 const { umsatzsteuer, euer } = aufzeichnung.antworten;
+
+type Bindungsfrage = { where: { OR: [{ documentId: { in: string[] } }, unknown] } };
+const gefragteDokumente = ({ where }: Bindungsfrage) => where.OR[0].documentId.in;
+const VERSION_ZU = new Map(
+  [umsatzsteuer, euer]
+    .flatMap(({ belege, exporte }) => [
+      ...belege.documents.map((d) => d.beleg),
+      ...exporte.exports.map((e) => e.dokument),
+    ])
+    .flatMap((r) => (r ? [[r.dokumentId.toLowerCase(), r.versionId.toLowerCase()] as const] : [])),
+);
 const KONTO = euer.konten.accounts.find((k) => k.code === '4360')!;
 
 /** Antworten einer Freigabe, wie sie der Client nach der Prüfung am Vertrag liefert. */
@@ -89,8 +100,13 @@ const kontoblatt = (kontoId: string, suche: Record<string, string> = {}) =>
 beforeEach(() => {
   vi.clearAllMocks();
   // Die Konsole kennt jedes Dokument, nach dem die Seite fragt.
-  h.titel.mockImplementation(async ({ where }: { where: { id: { in: string[] } } }) =>
-    where.id.in.map((id) => ({ id, title: `Dokument ${id.slice(-2)}` })),
+  h.titel.mockImplementation(async (frage: Bindungsfrage) =>
+    gefragteDokumente(frage).map((id) => ({
+      documentId: id,
+      documentVersionId: VERSION_ZU.get(id),
+      fibuAbholungId: null,
+      document: { id, title: `Dokument ${id.slice(-2)}` },
+    })),
   );
 });
 
@@ -135,8 +151,8 @@ describe('Prüferansicht mit Antworten des echten Dienstes', () => {
     }
     // Nach Titeln fragt die Konsole nur für gelieferte Dokumente.
     const geliefert = umsatzsteuer.belege.documents.map((d) => d.beleg.dokumentId);
-    const gefragt = h.titel.mock.calls.flatMap(
-      ([frage]) => (frage as { where: { id: { in: string[] } } }).where.id.in,
+    const gefragt = h.titel.mock.calls.flatMap(([frage]) =>
+      gefragteDokumente(frage as Bindungsfrage),
     );
     expect(new Set(gefragt)).toEqual(new Set(geliefert));
   });

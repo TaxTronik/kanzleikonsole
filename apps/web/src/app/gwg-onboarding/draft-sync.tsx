@@ -8,7 +8,7 @@
 // „Datenschutz“, damit nie ohne frische Erklärung übermittelt wird.
 // =============================================================================
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader, Smartphone, X } from 'lucide-react';
 import type { LoadedInviteDraft } from '@/server/gwg-onboarding/service';
 import type { LoadedOnboardingDraft, OnboardingDraftPayload } from '@/server/gwg-onboarding/draft';
@@ -21,6 +21,7 @@ import {
   emptyOwner,
   emptyRepresentative,
   reservePersonIds,
+  withoutMissingPassport,
   type BeneficialOwner,
   type EntityEvidenceDocument,
   type OnboardingClientKind,
@@ -65,10 +66,12 @@ export function initialWizardState(input: {
       step: Math.min(saved.step, PRIVACY_STEP),
       reached: Math.min(saved.reached, PRIVACY_STEP),
       master: saved.master as WizardMasterData,
-      owners: (saved.owners.length
-        ? saved.owners
-        : [emptyOwner(input.inviteName)]) as BeneficialOwner[],
-      representatives: natural ? [] : (saved.representatives as Representative[]),
+      owners: (
+        (saved.owners.length ? saved.owners : [emptyOwner(input.inviteName)]) as BeneficialOwner[]
+      ).map(withoutMissingPassport),
+      representatives: natural
+        ? []
+        : (saved.representatives as Representative[]).map(withoutMissingPassport),
       extraDocs: saved.extraDocuments as EntityEvidenceDocument[],
       noRegisterEntry: saved.noRegisterEntry,
     };
@@ -85,13 +88,13 @@ export function initialWizardState(input: {
       countryIso: normalizeCountryIso(client.countryIso) ?? 'DE',
     },
     owners: initialDraft?.owners.length
-      ? initialDraft.owners.map((owner) => ({ ...owner }) as BeneficialOwner)
+      ? initialDraft.owners.map((owner) => withoutMissingPassport({ ...owner } as BeneficialOwner))
       : [emptyOwner(inviteName)],
     representatives: natural
       ? []
       : initialDraft
-        ? initialDraft.representatives.map(
-            (representative) => ({ ...representative }) as Representative,
+        ? initialDraft.representatives.map((representative) =>
+            withoutMissingPassport({ ...representative } as Representative),
           )
         : [emptyRepresentative(inviteName)],
     extraDocs: initialDraft?.extraDocuments.map((document) => ({ ...document })) ?? [],
@@ -158,11 +161,23 @@ function failureStatus(result: Extract<SaveResult, { ok: false }>): DraftSyncSta
   return 'fieldErrors' in result ? 'invalid' : 'error';
 }
 
+/** Ausgang eines Speicherversuchs; `unconfirmed` ist gesendeter Inhalt ohne Bestätigung. */
+interface SaveOutcome {
+  status: DraftSyncStatus;
+  revision: number;
+  unconfirmed: string | null;
+  /** Eine Antwort blieb aus und ist noch ungeklärt; `unconfirmed` kann gespeichert sein. */
+  inDoubt: boolean;
+}
+
 /**
  * Speichert den Stand 1,5 s nach der letzten Änderung (nach einem Fehler erst
  * nach 10 s). Hat ein anderes Gerät inzwischen gespeichert, wird nichts mehr
  * überschrieben, bis der Mandant neu lädt. Eine abgelehnte Eingabe wird erst nach
  * einer Änderung erneut gesendet; `problems` nennt Feld und Grund.
+ *
+ * Bleibt die Antwort aus, geht zuerst derselbe Inhalt noch einmal hinaus: Nur daran
+ * erkennt der Server den eigenen Stand. Neuere Eingaben folgen danach.
  */
 export function useDraftSync(input: {
   token: string;
@@ -178,38 +193,89 @@ export function useDraftSync(input: {
   }));
   const [status, setStatus] = useState<DraftSyncStatus>(input.savedDraft ? 'restored' : 'idle');
   const [rejected, setRejected] = useState<{ serialized: string; problems: string[] } | null>(null);
-  const dirty = serialized !== base.serialized;
+  const [unconfirmed, setUnconfirmed] = useState<string | null>(null);
+  const lastSave = useRef<Promise<SaveOutcome> | null>(null);
+  const inDoubt = useRef(false);
+  const dirty = serialized !== base.serialized || unconfirmed !== null;
   const invalid = status === 'invalid' && rejected?.serialized === serialized;
   const { token, active } = input;
+  const save = useCallback(
+    (content: string, revision: number): Promise<SaveOutcome> => {
+      const attempt = async (): Promise<SaveOutcome> => {
+        setStatus('saving');
+        let outcome: SaveOutcome;
+        try {
+          const result = await saveOnboardingDraftAction({
+            token,
+            revision,
+            payload: JSON.parse(content) as OnboardingDraftPayload,
+          });
+          if (result.ok) {
+            setBase({
+              revision: result.revision,
+              serialized: content,
+              savedAt: result.updatedAt,
+            });
+            outcome = {
+              status: 'saved',
+              revision: result.revision,
+              unconfirmed: null,
+              inDoubt: false,
+            };
+          } else {
+            if ('fieldErrors' in result) {
+              setRejected({
+                serialized: content,
+                problems: onboardingInputProblems(result.fieldErrors),
+              });
+            }
+            const failed = failureStatus(result);
+            outcome = {
+              status: failed,
+              revision,
+              unconfirmed: failed === 'error' ? content : null,
+              // Ein vorübergehender Fehler klärt eine früher verlorene Antwort nicht.
+              inDoubt: failed === 'error' && inDoubt.current,
+            };
+          }
+        } catch {
+          outcome = { status: 'error', revision, unconfirmed: content, inDoubt: true };
+        }
+        inDoubt.current = outcome.inDoubt;
+        setUnconfirmed(outcome.unconfirmed);
+        setStatus(outcome.status);
+        return outcome;
+      };
+      lastSave.current = attempt();
+      return lastSave.current;
+    },
+    [token],
+  );
+  const outgoing = unconfirmed ?? serialized;
   useEffect(() => {
     if (!active || !dirty || invalid) return;
     if (status === 'conflict' || status === 'closed' || status === 'saving') return;
     const timer = window.setTimeout(
-      async () => {
-        setStatus('saving');
-        try {
-          const result = await saveOnboardingDraftAction({
-            token,
-            revision: base.revision,
-            payload: JSON.parse(serialized) as OnboardingDraftPayload,
-          });
-          if (result.ok) {
-            setBase({ revision: result.revision, serialized, savedAt: result.updatedAt });
-            setStatus('saved');
-            return;
-          }
-          if ('fieldErrors' in result) {
-            setRejected({ serialized, problems: onboardingInputProblems(result.fieldErrors) });
-          }
-          setStatus(failureStatus(result));
-        } catch {
-          setStatus('error');
-        }
-      },
+      () => void save(outgoing, base.revision),
       status === 'error' ? 10_000 : 1_500,
     );
     return () => window.clearTimeout(timer);
-  }, [active, dirty, invalid, status, serialized, token, base.revision]);
+  }, [active, dirty, invalid, status, outgoing, save, base.revision]);
+
+  /**
+   * Vor dem Übermitteln: laufendes Speichern abwarten und einen unbestätigten Stand
+   * klären, sonst hielte der Server den eigenen Stand für den eines anderen Geräts.
+   */
+  async function settle(): Promise<
+    { ok: true; revision: number } | { ok: false; reason: 'conflict' | 'unconfirmed' }
+  > {
+    let last = await lastSave.current;
+    if (!last) return { ok: true, revision: base.revision };
+    if (last.unconfirmed !== null) last = await save(last.unconfirmed, last.revision);
+    if (last.status === 'conflict') return { ok: false, reason: 'conflict' };
+    if (last.inDoubt) return { ok: false, reason: 'unconfirmed' };
+    return { ok: true, revision: last.revision };
+  }
   // Eine noch nicht gespeicherte Änderung nie als „gespeichert“ anzeigen.
   // Und keine Ablehnung, wenn die Angaben korrigiert oder zurückgenommen sind.
   const settled = status === 'restored' || status === 'saved' || status === 'idle';
@@ -222,6 +288,9 @@ export function useDraftSync(input: {
     savedAt: base.savedAt,
     problems: invalid ? rejected.problems : [],
     unsaved: dirty || status === 'conflict',
+    settle,
+    /** Der Server hat beim Übermitteln einen neueren Stand gemeldet. */
+    markConflict: () => setStatus('conflict'),
   };
 }
 
@@ -236,6 +305,10 @@ function clock(iso: string): string {
 
 const DRAFT_ALERT =
   'w-full rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100';
+
+/** Übermitteln ohne Klarheit über den Zwischenstand; es wurde noch nichts eingereicht. */
+export const DRAFT_UNCONFIRMED =
+  'Ihr Zwischenstand konnte gerade nicht bestätigt werden. Es wurde nichts übermittelt; bitte prüfen Sie Ihre Verbindung und versuchen Sie es gleich erneut.';
 
 /** Kurze Rückmeldung zum Zwischenstand; bei einem Konflikt mit Neu-Laden. */
 export function DraftStatus({

@@ -700,8 +700,8 @@ fibu einen angenommenen Stand nicht mehr hat, und überträgt alle Mandanten ern
 (Zeile `fibu-stammdaten: fibu hat den zuletzt angenommenen Stand nicht mehr`).
 Ein Neustart des Workers ist dafür nicht nötig. Belege, die nach dem Dump
 eingereicht wurden, gehen ebenfalls von selbst erneut an fibu: Der Job
-`fibu-belege-nachreichen` prüft stündlich den jüngsten Beleg und reicht nach,
-was fehlt, je Lauf bis zu 50 Belege (Zeile
+`fibu-belege-nachreichen` vergleicht alle 15 Minuten alle angenommenen Belege mit
+dem Bestand von fibu und reicht nach, was fehlt, je Lauf bis zu 50 Belege (Zeile
 `fibu-belege-nachreichen: fibu kennt angenommene Belege nicht mehr`).
 Auswertungen und Buchungen aus der Zwischenzeit stellt das nicht wieder her.
 Das Superuser-Passwort
@@ -918,9 +918,7 @@ Entwicklung möglich) bleiben die Siegel offen.
   DR“). Ein Test mit einer tatsächlich wiederhergestellten fibu-Datenbank fehlt.
   Ungeprüft ist auch der umgekehrte Fall: Konsole-Datenbank älter als fibu.
 - **Belege nach einem Restore:** Das Nachreichen ist gegen einen nachgebildeten
-  Dienst geprüft, nicht mit einer tatsächlich wiederhergestellten Datenbank. Ein
-  Dump, der während des Nachreichens entstand, kann Lücken haben, die der Job
-  nicht findet; fibu nennt keine Kennung seines Datenbestands.
+  Dienst geprüft, nicht mit einer tatsächlich wiederhergestellten Datenbank.
 - **Initialsetup** fragt fibu nicht ab; Kapazitäts-Preflight von `backup-full`
   rechnet die fibu-Datenbank nicht mit.
 

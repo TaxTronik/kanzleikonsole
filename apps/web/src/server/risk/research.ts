@@ -3,8 +3,8 @@
 //
 // previewResearch: baut den berater-gesteuerten Auftrag, anonymisiert ihn und
 //   gibt die Vorschau zurück — OHNE zu persistieren/senden.
-// sendResearchToN8n: re-anonymisiert den (ggf. editierten) Text noch einmal als
-//   Sicherheitsnetz, persistiert RiskResearchRequest (mit Mapping für die
+// sendResearchToN8n: re-anonymisiert alle (ggf. editierten) Vorschaufelder noch
+//   einmal als Sicherheitsnetz, persistiert RiskResearchRequest (mit Mapping für die
 //   spätere De-Anonymisierung) und reiht das n8n-Event ein.
 // receiveResearchResult / receiveTenantResearchResult: Inbound von n8n —
 //   Korrelation → automatische Zuordnung + De-Anonymisierung; sonst NEU in der
@@ -283,36 +283,50 @@ export async function previewResearch(
   });
 }
 
+/** Vom Berater geprüfte/editierte Vorschau — alle Freitextfelder des Payloads. */
+export interface ResearchFinalFields {
+  finalText: string;
+  finalPrompt: string | null;
+  finalRechtsfrage: string;
+  finalNormAnker: string[];
+  finalGovernanceTyp: string | null;
+}
+
 /**
  * Persistiert den Auftrag (anonymisiert) + Mapping und reiht das n8n-Event ein.
- * `finalText` ist der vom Berater geprüfte/editierte anonymisierte Text — er wird
- * VOR dem Senden nochmals durch die Anonymisierung geschickt (Sicherheitsnetz
- * gegen versehentlich wieder eingefügte Klartextdaten).
+ * Gesendet werden ausschließlich die `final…`-Felder, nie der Stand der Markierung:
+ * Sonst bliebe eine Schwärzung aus der Vorschau dort wirkungslos. Sie werden VOR
+ * dem Senden nochmals durch die Anonymisierung geschickt (Sicherheitsnetz gegen
+ * versehentlich wieder eingefügte Klartextdaten).
  */
 export async function sendResearchToN8n(
   ctx: TenantContext,
-  input: ResearchInput & { finalText: string; finalPrompt: string | null },
+  input: ResearchInput & ResearchFinalFields,
   scope: ResearchScope = OFFEN,
 ): Promise<{ requestId: string; sentText: string; delivery: N8nEnqueueResult }> {
   const prepared = await withTenantContext(ctx, async (tx) => {
     await requireWritableRiskAnalysisTx(tx, ctx.tenantId, input.analysisId);
     const raw = await buildRaw(tx, ctx.tenantId, input, scope);
-    const { analysis, marking, normAnker, governanceTyp } = raw;
+    const { analysis, marking } = raw;
     // RISK-EXTERNAL-ANONYMIZATION-001: Preserve preview tokens and allocate
     // new originals across every outbound field without overwriting mappings.
-    const { anonymizeField, preview } = anonymizeResearch(raw, input);
-    const safe = anonymizeField(input.finalText);
-    const promptText = input.finalPrompt?.trim() || null;
-    const safeAuftrag = promptText ? anonymizeField(promptText) : null;
-    const mapping = safeAuftrag?.mapping ?? safe.mapping;
+    const { anonymizeField } = anonymizeResearch(raw, input);
+    const optionalField = (value: string | null) =>
+      value?.trim() ? anonymizeField(value.trim()).text : null;
+    const anonymizedText = anonymizeField(input.finalText).text;
+    const auftrag = optionalField(input.finalPrompt);
+    const normAnker = input.finalNormAnker.map(optionalField).filter((norm) => norm !== null);
+    const governanceTyp = optionalField(input.finalGovernanceTyp);
+    // Das Mapping wächst mit jedem Feld; vollständig ist es erst beim letzten.
+    const { text: rechtsfrage, mapping } = anonymizeField(input.finalRechtsfrage.trim());
 
     const payload = {
-      rechtsfrage: preview.rechtsfrage,
-      normAnker: preview.normAnker,
-      governanceTyp: preview.governanceTyp,
+      rechtsfrage,
+      normAnker,
+      governanceTyp,
       /** Recherche-Frage des Beraters, separat und anonymisiert (null, wenn keine erfasst). */
-      auftrag: safeAuftrag?.text ?? null,
-      anonymizedText: safe.text,
+      auftrag,
+      anonymizedText,
       katalogVersion: analysis.katalogVersion,
     };
 
@@ -350,7 +364,7 @@ export async function sendResearchToN8n(
       },
     });
 
-    return { requestId: req.id, payload, sentText: safe.text };
+    return { requestId: req.id, payload, sentText: anonymizedText };
   });
 
   // Event NACH dem Commit einreihen. researchRequestId = opaker Korrelations-

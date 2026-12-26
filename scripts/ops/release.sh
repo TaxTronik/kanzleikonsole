@@ -243,7 +243,7 @@ fetch_verified_release_tag() {
   [[ "$expected_commit" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || die "Release-Commit ungueltig: $expected_commit"
   remote="$(deployment_git_remote)"
   target_ref="refs/tags/v${version}"
-  git -C "$ROOT" fetch --no-tags "$remote" "$target_ref:$target_ref" 6>&-
+  git_ohne_sperren -C "$ROOT" fetch --no-tags "$remote" "$target_ref:$target_ref"
   [[ "$(git -C "$ROOT" cat-file -t "$target_ref" 2>/dev/null || true)" == "tag" ]] || \
     die "Release-Tag v${version} fehlt oder ist nicht annotiert."
   [[ "$(git -C "$ROOT" rev-parse "${target_ref}^{commit}")" == "$expected_commit" ]] || \

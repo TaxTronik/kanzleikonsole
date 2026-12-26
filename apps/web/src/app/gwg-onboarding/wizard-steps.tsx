@@ -18,6 +18,7 @@ export {
   emptyOwner,
   emptyRepresentative,
   reservePersonIds,
+  withoutMissingPassport,
   type OpenPerson,
 } from './person-steps';
 
@@ -464,6 +465,8 @@ interface SubmitStepProps {
   extraDocs: EntityEvidenceDocument[];
   submitError: string | null;
   isPending: boolean;
+  /** Ein anderes Gerät hat neuere Angaben gespeichert; erst neu laden. */
+  outdated: boolean;
   onSubmit: () => void;
   /** Vergessene Person ergänzen; der Wizard kehrt danach hierher zurück. */
   onAddPerson: (role: OpenPerson['role']) => void;
@@ -482,6 +485,7 @@ export function SubmitStep({
   extraDocs,
   submitError,
   isPending,
+  outdated,
   onSubmit,
   onAddPerson,
 }: SubmitStepProps) {
@@ -551,7 +555,18 @@ export function SubmitStep({
         </div>
       </div>
       {submitError && <div className="alert-error-sm">{submitError}</div>}
-      <button type="button" onClick={onSubmit} disabled={isPending} className="btn-primary w-full">
+      {outdated && (
+        <div className="alert-error-sm">
+          Ihre Angaben wurden inzwischen auf einem anderen Gerät geändert. Bitte laden Sie die Seite
+          neu, bevor Sie übermitteln.
+        </div>
+      )}
+      <button
+        type="button"
+        onClick={onSubmit}
+        disabled={isPending || outdated}
+        className="btn-primary w-full"
+      >
         {isPending ? (
           <>
             <Loader className="h-4 w-4 animate-spin" /> Wird übermittelt…

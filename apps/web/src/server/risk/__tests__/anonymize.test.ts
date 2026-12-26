@@ -381,6 +381,63 @@ describe('RISK-EXTERNAL-ANONYMIZATION-001: gängige Schreibweisen bekannter Date
     });
   });
 
+  // Gerade, typografisch, Buchstaben-Apostroph, Strich, Akzent und Gravis.
+  const APOSTROPHE = [0x27, 0x2018, 0x2019, 0x02bc, 0x2032, 0xb4, 0x60].map((code) =>
+    String.fromCharCode(code),
+  );
+
+  it.each(APOSTROPHE.flatMap((gepflegt) => APOSTROPHE.map((text) => [gepflegt, text] as const)))(
+    'gleicht Namen mit Apostroph ab: Stammdaten %s, Text %s',
+    (gepflegt, imText) => {
+      const input = {
+        client: { name: `McDonald${gepflegt}s Muster GmbH` },
+        contacts: [{ fullName: `Sean O${gepflegt}Brien` }],
+      };
+      const satz =
+        `Sean O${imText}Brien, Herr O${imText}Brien und Sean${imText}s Haus; ` +
+        `McDonald${imText}s Muster GmbH, die McDonald${imText}s Muster.`;
+      expect(anonymize(satz, input).text).toMatch(
+        /^\[PERSON_1\], Herr \[PERSON_1_NACHNAME\] und \[PERSON_1_VORNAME\].s Haus; \[MANDANT\], die \[MANDANT_KURZ\]\.$/,
+      );
+    },
+  );
+
+  it('führt einen Nachnamen mit verschiedenen Apostrophen als einen Wert', () => {
+    const contacts = [{ fullName: "Sean O'Brien" }, { fullName: 'Mary O’Brien' }];
+    const input = { client: { name: 'X' }, contacts };
+    expect(anonymize("Mary O'Brien und Familie O’Brien", input)).toMatchObject({
+      text: '[PERSON_2] und Familie [NAME_1]',
+      mapping: { '[PERSON_2]': 'Mary O’Brien', '[NAME_1]': "O'Brien" },
+    });
+  });
+
+  it.each(APOSTROPHE)('erkennt die fremde Firma mit Apostroph %s vollständig', (apostroph) => {
+    expect(anonymize(`gegen McDonald${apostroph}s Muster GmbH`, bekannt).text).toBe(
+      'gegen [FIRMA_1]',
+    );
+  });
+
+  it.each([
+    ['Am Alten Markt 12a', 'Am alten Markt 12 a'],
+    ['Am Alten Markt 12 a', 'Am alten Markt 12a'],
+    ['Am Alten Markt 12a', 'Am Alten Markt 12 A'],
+    ['Musterstraße 12a', 'Musterstr. 12 a'],
+    ['Musterstraße 12 a', 'Musterstrasse 12a'],
+    ['Am Alten Markt 12a-c', 'Am Alten Markt 12 a-c'],
+  ])('gleicht den Hausnummernzusatz ab: Stammdaten %s, Text %s', (street, text) => {
+    const input = { client: { name: 'X', street }, contacts: [] };
+    expect(anonymize(`Haus ${text}, vermietet.`, input).text).toBe('Haus [STRASSE], vermietet.');
+  });
+
+  it.each([
+    ['Am Alten Markt 12a', 'Am Alten Markt 12 an Dritte', 'Am Alten Markt 12 an Dritte'],
+    ['Musterstraße 12a', 'Musterstraße 12 an Dritte', '[STRASSE_KURZ] 12 an Dritte'],
+    ['Musterstraße 12', 'Musterstraße 12 an Dritte', '[STRASSE] an Dritte'],
+  ])('nimmt hinter der Hausnummer kein Folgewort mit: %s, %s', (street, text, erwartet) => {
+    const input = { client: { name: 'X', street }, contacts: [] };
+    expect(anonymize(text, input).text).toBe(erwartet);
+  });
+
   it('übergeht Platzhalterwerte in den Stammdaten', () => {
     const text = 'Der Vertrag - geschlossen im Jahr 2026 - gilt 12 Monate.';
     const input = {

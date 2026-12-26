@@ -63,6 +63,10 @@ export function fullFeeCents(table: TableName, value: number): number {
   return cents(fee);
 }
 
+/** Schreibweise, unter der eine Angelegenheit gruppiert, verglichen und ausgegeben
+ *  wird: ohne Rand- und mehrfache Leerzeichen. In der Anzeige sind sie nicht erkennbar. */
+export const normalizeFeeMatter = (matter: string): string => matter.trim().replace(/\s+/g, ' ');
+
 export interface FeeLineInput {
   id: string;
   feeId: string;
@@ -152,10 +156,7 @@ function validateLineInput(input: FeeLineInput, definition: FeeDefinition): numb
     Number.isInteger(quantity) && quantity >= 1 && quantity <= 100000,
     'Anzahl muss eine positive ganze Zahl sein.',
   );
-  check(
-    input.matter.trim().length > 0 && input.matter.length <= 160,
-    'Angelegenheit / Zeitraum fehlt.',
-  );
+  check(input.matter.length > 0 && input.matter.length <= 160, 'Angelegenheit / Zeitraum fehlt.');
   check(
     input.justification.trim().length >= 10 && input.justification.length <= 4000,
     'Wert, Rahmenwahl und Voraussetzungen nachvollziehbar begründen (mind. 10 Zeichen).',
@@ -290,7 +291,7 @@ function calculateLine(input: FeeLineInput, definition: FeeDefinition): FeeCalcu
   check(Number.isSafeInteger(fee) && fee <= 9_999_999_999, 'Gebührenbetrag zu hoch.');
   return {
     id: input.id,
-    matter: input.matter.trim(),
+    matter: input.matter,
     feeId: definition.id,
     description: definition.label,
     provision: definition.provision,
@@ -349,7 +350,7 @@ function calculateUniqueLine(
   ids.add(input.id);
   const definition = STBVV_CATALOG.find((entry) => entry.id === input.feeId);
   check(definition, 'Unbekannter Gebührentatbestand.');
-  const occurrence = `${input.matter.trim()}:${input.feeId}`;
+  const occurrence = `${input.matter}:${input.feeId}`;
   check(!occurrences.has(occurrence), 'Dieselbe Gebühr je Angelegenheit einmal erfassen (§ 12).');
   occurrences.add(occurrence);
   return calculateLine(input, definition);
@@ -552,14 +553,21 @@ function calculationWarnings(lines: FeeCalculatedLine[]): string[] {
   return warnings;
 }
 
+const withNormalizedMatter = <T extends { matter: string }>(entry: T): T => ({
+  ...entry,
+  matter: normalizeFeeMatter(entry.matter),
+});
+
 export function calculateStbvv(input: FeeCalculationInput): FeeCalculation {
   validateCalculationInput(input);
+  const lineInputs = input.lines.map(withNormalizedMatter);
+  const expenseInputs = input.expenses.map(withNormalizedMatter);
   const ids = new Set<string>();
-  const lines = calculateFeeLines(input.lines, ids);
+  const lines = calculateFeeLines(lineInputs, ids);
   const byMatter = groupLinesByMatter(lines);
   applyMatterRules(byMatter);
-  applyExplicitCredits(input.lines, lines);
-  const expenses = calculateExpenses(input.expenses, ids, byMatter);
+  applyExplicitCredits(lineInputs, lines);
+  const expenses = calculateExpenses(expenseInputs, ids, byMatter);
   validateVat(input);
   const netCents =
     lines.reduce((sum, line) => sum + line.netCents, 0) +

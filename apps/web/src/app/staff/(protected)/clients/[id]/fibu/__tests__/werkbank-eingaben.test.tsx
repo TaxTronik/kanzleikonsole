@@ -410,6 +410,45 @@ describe('FP-L1-N06: neue Stapelversion', () => {
     });
   });
 
+  describe('Ersatzwahl, wenn die gewählte Transaktion fehlt', () => {
+    const DRITTER = '44444444-4444-4444-8444-444444444446';
+    const telefon = (version: number, gebucht?: string) =>
+      offen(version, {
+        workItems: [
+          posten(ZWEITER, 'Telefon', gebucht ? { status: 'BOOKED', entryId: ZWEITER } : {}),
+          posten(DRITTER, 'Strom'),
+        ],
+        entries: gebucht
+          ? [{ ...buchung(ZWEITER, 'RE-2'), description: gebucht, components: [komponente()] }]
+          : [],
+      });
+
+    it('bleibt nach dem Zurückstellen bei der gezeigten Transaktion, auch wenn sie gebucht ist', async () => {
+      const { rerender } = render(ansicht(offen(3)));
+      // „Internet“ ist zurückgestellt, die Maske zeigt die nächste offene.
+      rerender(ansicht(telefon(4)));
+      expect(text().value).toBe('Telefon');
+      h.aktionen.vorgangBuchenAction.mockResolvedValue({ ok: true, version: 5 });
+      await act(async () => {
+        fireEvent.submit(editor());
+      });
+      tippen('Telefon, noch getippt');
+      rerender(ansicht(telefon(5, 'Telefon')));
+      expect(text().value).toBe('Telefon, noch getippt');
+      await klick(/Strom/);
+      expect(h.bestaetigen).toHaveBeenCalledOnce();
+    });
+
+    it('behält im anfangs leeren Stapel Eingaben und meldet die fremde Buchung', () => {
+      const { rerender } = render(ansicht(offen(3, { workItems: [] })));
+      rerender(ansicht(telefon(4)));
+      tippen('Meine Eingabe');
+      rerender(ansicht(telefon(5, 'Text der Kollegin')));
+      expect(text().value).toBe('Meine Eingabe');
+      expect(screen.getByText(/inzwischen geändert/)).toBeTruthy();
+    });
+  });
+
   it('zeigt nach dem Festschreiben die festgeschriebene Buchung, nicht den Entwurf', () => {
     const { rerender } = render(ansicht(geladen(BUCHUNG, 'Internetkosten', 3)));
     tippen('Mein Text');

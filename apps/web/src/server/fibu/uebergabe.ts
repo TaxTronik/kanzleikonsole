@@ -44,6 +44,7 @@ export interface NichtUebergebenerBeleg {
   readonly id: string;
   readonly mandant: { readonly id: string; readonly name: string };
   readonly dokument: { readonly id: string; readonly titel: string };
+  /** Ablage des Dokuments; jede Wiederholung bindet neu. */
   readonly eingereichtAm: Date;
   readonly grund: string;
   /** Versuche in Folge mit diesem Grund. */
@@ -143,17 +144,16 @@ export async function nichtUebergebeneBelegeTx(
   if (gesamt === 0) return { belege: [], gesamt };
   const zeilen = await tx.fibuDocumentReference.findMany({
     where,
-    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    orderBy: [{ document: { createdAt: 'asc' } }, { id: 'asc' }],
     take: NICHT_UEBERGEBEN_ANZEIGE,
     select: {
       id: true,
-      createdAt: true,
       uebergabeGrund: true,
       uebergabeVersuche: true,
       uebergabeAngefordertAm: true,
       releasedAt: true,
       client: { select: { id: true, name: true, allowActive: true, anonymizedAt: true } },
-      document: { select: { id: true, title: true } },
+      document: { select: { id: true, title: true, createdAt: true } },
     },
   });
   return {
@@ -165,7 +165,7 @@ export async function nichtUebergebeneBelegeTx(
         id: z.id,
         mandant: { id: z.client.id, name: z.client.name },
         dokument: { id: z.document.id, titel: z.document.title },
-        eingereichtAm: z.createdAt,
+        eingereichtAm: z.document.createdAt,
         grund: uebergabeText(z.uebergabeGrund, zugelassen, abgelehnt),
         versuche: z.uebergabeVersuche,
         abgelehnt,
@@ -206,15 +206,14 @@ export async function auszugshinweiseTx(
   if (gesamt === 0) return { hinweise: [], gesamt };
   const zeilen = await tx.fibuDocumentReference.findMany({
     where,
-    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    orderBy: [{ document: { createdAt: 'asc' } }, { id: 'asc' }],
     take: NICHT_UEBERGEBEN_ANZEIGE,
     select: {
       id: true,
-      createdAt: true,
       uebergabeAbgewiesen: true,
       uebergabeHinweis: true,
       client: { select: { id: true, name: true } },
-      document: { select: { id: true, title: true } },
+      document: { select: { id: true, title: true, createdAt: true } },
     },
   });
   return {
@@ -223,7 +222,7 @@ export async function auszugshinweiseTx(
       id: z.id,
       mandant: { id: z.client.id, name: z.client.name },
       dokument: { id: z.document.id, titel: z.document.title },
-      eingereichtAm: z.createdAt,
+      eingereichtAm: z.document.createdAt,
       abgewiesen: z.uebergabeAbgewiesen !== null,
       text: auszugsergebnisText(z.uebergabeAbgewiesen, z.uebergabeHinweis) ?? '',
     })),

@@ -364,7 +364,7 @@ export async function reopenRequestAction(
               status: true,
               closedAt: true,
               formSubmissionId: true,
-              linkedGwgIdDocumentId: true,
+              linkedGwgIdDocument: { select: { documentSetId: true } },
             },
           });
           if (!before) throw new ActionError('Anforderung nicht gefunden.');
@@ -374,11 +374,13 @@ export async function reopenRequestAction(
             return { formSubmissionId: before.formSubmissionId, conflict: false };
           }
 
-          if (before.linkedGwgIdDocumentId) {
+          // Je Ausweissatz: Die Folgeanforderung kann an der anderen Seite hängen
+          // (GWG-IDENTIFICATION-EVIDENCE-001).
+          if (before.linkedGwgIdDocument) {
             const activeSuccessor = await tx.request.findFirst({
               where: {
                 id: { not: requestId },
-                linkedGwgIdDocumentId: before.linkedGwgIdDocumentId,
+                linkedGwgIdDocument: { documentSetId: before.linkedGwgIdDocument.documentSetId },
                 status: { in: [...ACTIVE_GWG_REQUEST_STATUSES] },
               },
               select: { id: true },

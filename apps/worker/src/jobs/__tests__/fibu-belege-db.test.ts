@@ -47,7 +47,7 @@ vi.mock('../../logger', () => ({
 
 import { fibuBelegAuftrag, type FibuBelegJob } from '@taxtronik/config/job-queues';
 import { withSystemContext } from '@taxtronik/db';
-import { nichtUebergebeneBelege } from '@taxtronik/db/fibu-bindung';
+import { FIBU_BELEG_ABGELEHNT, nichtUebergebeneBelege } from '@taxtronik/db/fibu-bindung';
 import { anwendungAbgewiesen, dbAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 import { EvidenceService, LocalTimestampAdapter } from '@taxtronik/evidence';
 import {
@@ -1430,6 +1430,103 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
       fibu.dauerhaft = null;
       expect(await nachreichen(30 * TAG)).toMatchObject({ nachgereicht: 0, rueckstand: 0 });
       expect(gesendet()).toEqual([]);
+    });
+
+    describe('FIBU-NACHWEIS-001: „Erledigt“, während noch ein Versuch aussteht', () => {
+      /** „Erledigt“ der Kanzlei, mit der Bedingung von ablehnungErledigenTx. */
+      const erledige = async (d: Dokument) => {
+        const { count } = await prismaOwner.fibuDocumentReference.updateMany({
+          where: { ...FIBU_BELEG_ABGELEHNT, id: (await bindung(d)).id },
+          data: { erledigtAm: new Date(), erledigtVon: k.staffId },
+        });
+        expect(count).toBe(1);
+      };
+      const versuch = (d: Dokument, ueber: FibuBelegDeps = deps()) =>
+        reicheBelegEin(ueber, auftragVon(d), { letzterVersuch: false });
+      async function abgelehnt(): Promise<Dokument> {
+        const d = await hochgeladen();
+        fibu.verhalten = ['409T'];
+        await endgueltig(versuch(d), 'TAXONE_ABGELEHNT');
+        gesendet();
+        return d;
+      }
+      /** Nichts gesendet, keine neue Bindung, der Vermerk der Person steht. */
+      const bleibtErledigt = async (d: Dokument) => {
+        expect(gesendet()).toEqual([]);
+        const alle = await bindungenVon(d);
+        expect(alle).toMatchObject([
+          { releaseReason: 'NICHT_ANGENOMMEN', erledigtVon: k.staffId, fibuAngenommenAm: null },
+        ]);
+      };
+
+      it('Wiederholung der Queue nach einem Speicherausfall: endet ohne Anfrage', async () => {
+        const d = await abgelehnt();
+        await fordereAn(d);
+        speicherFehler = new Error('S3 nicht erreichbar');
+        await anwendungAbgewiesen(versuch(d), { klasse: BelegWiederholbar, meldung: '(SPEICHER)' });
+        await erledige(d);
+        // Der Speicher ist weiter gestört: Der Beleg kommt nicht gesperrt in die Liste zurück.
+        expect(await versuch(d)).toEqual({ ergebnis: 'ERLEDIGT' });
+        await bleibtErledigt(d);
+        speicherFehler = null;
+        expect(await versuch(d)).toEqual({ ergebnis: 'ERLEDIGT' });
+        await bleibtErledigt(d);
+        // Auch ein Hindernis (Mandant ruht) bindet ihn nicht neu.
+        await setzeZulassung(k.mandantId, false);
+        expect(await versuch(d)).toEqual({ ergebnis: 'ERLEDIGT' });
+        await bleibtErledigt(d);
+      });
+
+      it('während eines Laufs des Nachreichens: Der schon eingelesene Beleg geht nicht hinaus', async () => {
+        const [erster, zweiter] = [await abgelehnt(), await abgelehnt()];
+        fibu.waehrend = [() => erledige(zweiter)];
+        expect(await tagSpaeter()).toMatchObject({
+          nachgereicht: 1,
+          nichtUebergeben: 0,
+          fehler: 0,
+          rueckstand: 0,
+        });
+        expect(gesendet()).toEqual(versionen(erster));
+        await bleibtErledigt(zweiter);
+      });
+
+      it.each([
+        ['lesbar', false],
+        ['nicht lesbar', true],
+      ])('zwischen Prüfung und Bindung, Datei %s: keine neue Bindung', async (_datei, gestoert) => {
+        const d = await abgelehnt();
+        const basis = deps();
+        const beimLesen: FibuBelegDeps = {
+          ...basis,
+          leseBytes: async (ref, erwartet) => {
+            await erledige(d);
+            if (gestoert) throw new Error('S3 nicht erreichbar');
+            return basis.leseBytes(ref, erwartet);
+          },
+        };
+        if (gestoert) {
+          await anwendungAbgewiesen(versuch(d, beimLesen), { klasse: BelegWiederholbar });
+        } else {
+          expect(await versuch(d, beimLesen)).toEqual({ ergebnis: 'ERLEDIGT' });
+        }
+        await bleibtErledigt(d);
+      });
+
+      it('während des Sendens: Nimmt fibu den Beleg an, steht die Annahme an einer neuen Bindung', async () => {
+        const d = await hochgeladen();
+        fibu.verhalten = ['409T', 'OK'];
+        fibu.waehrend = [
+          async () => {
+            await endgueltig(versuch(d), 'TAXONE_ABGELEHNT');
+            await erledige(d);
+          },
+        ];
+        expect(await versuch(d)).toMatchObject({ ergebnis: 'UEBERGEBEN', neu: true });
+        const ref = await bindung(d);
+        expect(ref).toMatchObject({ releasedAt: null, uebergabeGrund: null });
+        expect(ref.fibuAngenommenAm).not.toBeNull();
+        expect(await versuch(d)).toEqual({ ergebnis: 'BEREITS_ANGENOMMEN' });
+      });
     });
 
     it('abgelehnter Beleg: Ein Hindernis der Konsole sperrt das Dokument nicht wieder', async () => {

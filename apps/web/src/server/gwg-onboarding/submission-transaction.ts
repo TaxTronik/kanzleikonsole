@@ -24,6 +24,7 @@ import { resolveConsentSelectionsTx } from '@/server/privacy/consent-catalog';
 import { renderNoticeForTenantTx } from '@/server/privacy/service';
 
 import { canStartUnboundGwgInviteTx, resolveBoundGwgInviteDraftTx } from './bound-review';
+import { onboardingDraftRevisionTx } from './draft';
 import {
   OnboardingIdentitySetConflictError,
   persistOnboardingIdentitySetTx,
@@ -56,6 +57,9 @@ import { ensureGwgPersonFolderTx, ensureGwgRootFolderTx } from './document-folde
 
 export class BoundInviteDraftChangedError extends Error {}
 
+/** Ein anderes Gerät hat den Zwischenstand nach dem Laden dieses Fensters geändert. */
+export class OnboardingDraftConflictError extends Error {}
+
 /** Datenschutzhinweise der Kanzlei unvollständig — UI-taugliche Meldung (F-03). */
 export class PrivacyConfigIncompleteError extends ActionError {
   constructor() {
@@ -87,6 +91,8 @@ export interface OnboardingSubmissionTransactionInput {
   submittedIp: string | null;
   submittedUserAgent: string | null;
   linkedOwnerLocalIds: readonly string[];
+  /** Zwischenstand, auf dem die Angaben aufbauen (0 = keiner). */
+  draftRevision: number;
   master: OnboardingMasterDataInput;
   legalEntity: GwgOnboardingLegalEntityDeclaration;
   owners: OnboardingSubmissionOwner[];
@@ -807,6 +813,11 @@ export async function runOnboardingSubmissionTransactionTx(
     submittedUa: submission.submittedUserAgent,
   });
   if (!claim.ok) return claim;
+  // Unter der Sperre des Claims; der Fehler rollt ihn zurück. Einladung und
+  // Zwischenstand bleiben damit erhalten.
+  if ((await onboardingDraftRevisionTx(tx, submission.invite.id)) !== submission.draftRevision) {
+    throw new OnboardingDraftConflictError();
+  }
 
   // Phase 2: bind or create the review and revalidate the client snapshot.
   const review = await resolveSubmissionReviewTx(tx, submission.invite);

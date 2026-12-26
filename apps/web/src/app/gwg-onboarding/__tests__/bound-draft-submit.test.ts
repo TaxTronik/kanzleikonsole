@@ -135,6 +135,7 @@ function owner(
 function validSubmission(): Parameters<typeof submitOnboardingAction>[0] {
   return {
     token: 'valid-looking-token',
+    draftRevision: 2,
     master: {
       companyName: 'Muster GbR',
       street: 'Musterweg 1',
@@ -190,6 +191,18 @@ function validSubmission(): Parameters<typeof submitOnboardingAction>[0] {
     },
   };
 }
+
+/** Zwischenstand, auf dem die Einreichung aufbaut (Revision 2). */
+const DRAFT_PAYLOAD = {
+  version: 1,
+  step: 3,
+  reached: 4,
+  master: { companyName: '', street: '', postalCode: '', city: '', countryIso: 'DE' },
+  owners: [],
+  representatives: [],
+  extraDocuments: [],
+  noRegisterEntry: true,
+};
 
 type DocumentLookup = (args: { where: { id: string } }) => Promise<unknown>;
 
@@ -272,7 +285,10 @@ function submissionTx(findDocument: DocumentLookup = imageSource) {
       deleteMany: vi.fn(),
     },
     gwgOnboardingInvite: { update: vi.fn() },
-    gwgOnboardingDraft: { deleteMany: vi.fn().mockResolvedValue({ count: 1 }) },
+    gwgOnboardingDraft: {
+      findUnique: vi.fn().mockResolvedValue({ revision: 2, payload: DRAFT_PAYLOAD }),
+      deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
+    },
     document: {
       updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       findFirst: vi.fn().mockImplementation(findDocument),
@@ -303,7 +319,8 @@ describe('gebundener GwG-DRAFT Submit', () => {
 
   // D-08: Referenzierbar sind nur finalisierte Uploads der Einladung
   // (document.gwg_onboarding_invite_id); die JSON-Liste gewährt nichts mehr.
-  it('lehnt ein nicht über die Einladung hochgeladenes Dokument vor jeder Transaktion ab', async () => {
+  it('lehnt ein nicht über die Einladung hochgeladenes Dokument vor der Einreichungstransaktion ab', async () => {
+    m.withSystemContext.mockImplementation(async (_tenantId, callback) => callback(submissionTx()));
     m.inviteFindFirst.mockResolvedValue({
       id: 'invite-1',
       tenantId: 'tenant-1',
@@ -332,7 +349,14 @@ describe('gebundener GwG-DRAFT Submit', () => {
         }),
       }),
     );
-    expect(m.withSystemContext).not.toHaveBeenCalled();
+    expect(m.claimInvite).not.toHaveBeenCalled();
+
+    // Hat ein anderes Gerät die Datei ersetzt, ist das der Grund (GWG-SELF-ONBOARDING-001).
+    expect(await submitOnboardingAction({ ...validSubmission(), draftRevision: 1 })).toMatchObject({
+      ok: false,
+      conflict: true,
+    });
+    expect(m.claimInvite).not.toHaveBeenCalled();
   });
 
   it('erhält Owner-/Vertreter-IDs und Dokument-FKs bei Kenntnisnahme ohne freiwillige Einwilligungen', async () => {

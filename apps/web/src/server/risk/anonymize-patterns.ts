@@ -21,6 +21,12 @@ const DASHES = '–—−-';
 
 const NON_BREAKING_HYPHENS = new RegExp(`[${String.fromCharCode(0x2010, 0x2011)}]`, 'g');
 
+/** Gerade, typografisch und ersatzweise als Strich, Akzent oder Gravis getippt (für Zeichenklassen). */
+const APOSTROPHES = "'\\u2018\\u2019\\u2032\\u00B4`";
+const APOSTROPHE = new RegExp(`[${APOSTROPHES}]`, 'gu');
+/** U+02BC zählt in Unicode als Buchstabe und verdeckte sonst das Wortende. */
+const LETTER_APOSTROPHE = new RegExp(String.fromCharCode(0x02bc), 'g');
+
 /** NFC, ohne unsichtbare Zeichen und Silbentrennung, mit einfachen Leerzeichen und Bindestrichen. */
 export function normalizeText(text: string): string {
   return joinHyphenation(
@@ -28,8 +34,14 @@ export function normalizeText(text: string): string {
       .normalize('NFC')
       .replace(/\p{Cf}/gu, '')
       .replace(/\p{Zs}/gu, ' ')
-      .replace(NON_BREAKING_HYPHENS, '-'),
+      .replace(NON_BREAKING_HYPHENS, '-')
+      .replace(LETTER_APOSTROPHE, '’'),
   );
+}
+
+/** Vergleichsform: „O’Brien" und „O'Brien" sind derselbe Wert. */
+export function unifyApostrophes(value: string): string {
+  return value.replace(APOSTROPHE, "'");
 }
 
 function escapeRegExp(s: string): string {
@@ -38,10 +50,11 @@ function escapeRegExp(s: string): string {
 
 const UMLAUTS = ['ä|ae', 'ö|oe', 'ü|ue', 'Ä|Ae|AE', 'Ö|Oe|OE', 'Ü|Ue|UE', 'ß|ss|SS'];
 
-/** Beliebiger Leerraum zwischen den Wörtern; Umlaute auch als „ue" und umgekehrt. */
+/** Beliebiger Leerraum zwischen den Wörtern, jeder Apostroph; Umlaute auch als „ue" und umgekehrt. */
 function words(value: string): string {
   return escapeRegExp(value)
     .replace(/\s+/g, '\\s+')
+    .replace(APOSTROPHE, `[${APOSTROPHES}]`)
     .replace(
       new RegExp(UMLAUTS.join('|'), 'g'),
       (letter) => `(?:${UMLAUTS.find((group) => group.split('|').includes(letter))})`,
@@ -69,12 +82,16 @@ export function properNamePattern(value: string): RegExp {
   return new RegExp(`${start}${spellings}${wordEnd(value)}`, 'gu');
 }
 
+/** Hausnummernzusatz mit und ohne Leerraum: „12a" und „12 a". */
+const HOUSE_NUMBER_SUFFIX = new RegExp(`(?<=\\d)\\s*(?=\\p{L}${WORD_END})`, 'u');
+const addressWords = (value: string) => value.split(HOUSE_NUMBER_SUFFIX).map(words).join('\\s*');
+
 /** Straße mit „straße", „strasse" oder „str." in jeder Schreibweise. */
 export function streetPattern(value: string): RegExp {
   const [name = '', ...rest] = value.split(/stra(?:ß|ss)e|str\.|str(?=\s|$)/i);
   const suffix = rest.length > 0 ? '(?:stra(?:ß|ss)e|str\\.?)' : '';
-  const number = rest.map((part) => `\\s*${words(part.trimStart())}`).join(suffix);
-  return new RegExp(`${WORD_START}${words(name)}${suffix}${number}${WORD_END}`, 'giu');
+  const number = rest.map((part) => `\\s*${addressWords(part.trimStart())}`).join(suffix);
+  return new RegExp(`${WORD_START}${addressWords(name)}${suffix}${number}${WORD_END}`, 'giu');
 }
 
 const STREET_NAME =
@@ -225,7 +242,7 @@ export function companyCore(name: string): string | null {
 // --- Unbekannte Angaben (Heuristik) -------------------------------------------
 
 /** Begrenzt, sonst wäre die Suche in langen Ketten wie „A.B.C.…" quadratisch. */
-const NAME_WORD = "[\\p{L}\\p{N}_&.'-]{0,60}";
+const NAME_WORD = `[\\p{L}\\p{N}_&.${APOSTROPHES}-]{0,60}`;
 /** Ganze Zahl in jeder Gruppierung, auch „1500.-" und „1500,--". */
 const NUMBER = `\\d+(?:[.,'’]\\d+| \\d{3}(?!\\d))*(?:[.,]?[${DASHES}]{1,2})?`;
 /** Betrag oder Spanne: „1500–2000", „1500 bis 2000", „zwischen 1500 und 2000". */

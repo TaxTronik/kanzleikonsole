@@ -32,7 +32,8 @@
 // ID-Document-Ablauf:
 //   - 60 Tage vor expiry_date: Auto-Anforderung an Mandant erzeugen
 //     („Bitte neuen Personalausweis hochladen") + Notification an Bearbeiter
-//   - Nur einmal pro Dokument (idempotent über offene Request)
+//   - Nur einmal pro Ausweissatz (idempotent über offene Request): Vorder- und
+//     Rückseite in zwei Dateien sind ein Ausweis mit gemeinsamer documentSetId
 //
 // GwG-Lösch-Queue (§ 8 Abs. 1 und 4, DSGVO Art. 5 Abs. 1 lit. e):
 //   - Sobald Belege/Aufzeichnungen beendeter Mandate löschreif sind, geht
@@ -104,6 +105,20 @@ export function idDocumentExpiryTitleSuffix(daysLeft: number): string {
   return `läuft in ${daysLeft} Tagen ab`;
 }
 
+/**
+ * GWG-IDENTIFICATION-EVIDENCE-001: Zeilen mit gleicher documentSetId sind ein
+ * Ausweis. Die DB hält Prüfung, Person und Ausweisdaten je Satz einheitlich.
+ */
+function groupByDocumentSet<T extends { documentSetId: string }>(docs: readonly T[]): T[][] {
+  const sets = new Map<string, T[]>();
+  for (const doc of docs) {
+    const set = sets.get(doc.documentSetId);
+    if (set) set.push(doc);
+    else sets.set(doc.documentSetId, [doc]);
+  }
+  return [...sets.values()];
+}
+
 async function processExpiringIdDocuments(
   run: TenantRun,
   tenantId: string,
@@ -148,6 +163,8 @@ async function processExpiringIdDocuments(
           },
         },
       },
+      // Die erste Zeile eines Satzes trägt Hinweis und Anforderung: stabil über alle Läufe.
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     });
 
     const over = allDocs.filter((doc) => isMandateOver(doc.check.client));
@@ -165,20 +182,26 @@ async function processExpiringIdDocuments(
           where: {
             tenantId,
             status: { in: ['OPEN', 'IN_PROGRESS', 'RESPONDED'] },
-            linkedGwgIdDocumentId: { in: expiringDocs.map((doc) => doc.id) },
+            // Auch eine Anforderung an der anderen Seite des Satzes zählt.
+            linkedGwgIdDocument: {
+              documentSetId: { in: expiringDocs.map((doc) => doc.documentSetId) },
+            },
           },
-          select: { linkedGwgIdDocumentId: true },
+          select: { linkedGwgIdDocument: { select: { documentSetId: true } } },
         })
       : [];
     return { expiringDocs, existingIdDocRequests };
   });
-  const requestedIdDocumentIds = new Set(
+  const requestedDocumentSetIds = new Set(
     existingIdDocRequests.flatMap((request) =>
-      request.linkedGwgIdDocumentId ? [request.linkedGwgIdDocumentId] : [],
+      request.linkedGwgIdDocument ? [request.linkedGwgIdDocument.documentSetId] : [],
     ),
   );
 
-  const processDocument = async (doc: (typeof expiringDocs)[number]): Promise<void> => {
+  const processDocumentSet = async (
+    doc: (typeof expiringDocs)[number],
+    otherPages: typeof expiringDocs,
+  ): Promise<void> => {
     if (!doc.expiryDate) return;
     // expiry_date ist ein fachliches DATE und gilt einschließlich seines
     // Berliner Kalendertags. Ein Ausweis mit Ablaufdatum heute ist daher
@@ -196,6 +219,17 @@ async function processExpiringIdDocuments(
           tenantId,
           resources: [{ resourceType: 'gwg_id_document', resourceId: doc.id }],
           kinds: ['GWG_ID_EXPIRY_SOON'],
+        });
+      }
+      // Frühere Läufe legten je Seite einen eigenen Hinweis an.
+      if (otherPages.length > 0) {
+        await resolveNotificationsTx(tx, {
+          tenantId,
+          resources: otherPages.map((page) => ({
+            resourceType: 'gwg_id_document',
+            resourceId: page.id,
+          })),
+          kinds: ['GWG_ID_EXPIRY_SOON', 'GWG_ID_EXPIRED'],
         });
       }
       const staffIds = await resolveClientWarningRecipientsTx(tx, {
@@ -224,7 +258,7 @@ async function processExpiringIdDocuments(
     // statt Titel-Substring. Vorher: zwei BeneficialOwners „Muster" und
     // „Muster-Beispiel" teilten den `contains: ownerName`-Match — der
     // zweite Auto-Request wurde nie angelegt.
-    if (!requestedIdDocumentIds.has(doc.id) && doc.check.client.allowActive) {
+    if (!requestedDocumentSetIds.has(doc.documentSetId) && doc.check.client.allowActive) {
       const created = await withSystemContext(tenantId, (tx) =>
         tx.request.createMany({
           data: [
@@ -244,15 +278,16 @@ async function processExpiringIdDocuments(
           skipDuplicates: true,
         }),
       );
-      requestedIdDocumentIds.add(doc.id);
+      requestedDocumentSetIds.add(doc.documentSetId);
       idDocRequests += created.count;
     }
   };
 
-  for (const doc of expiringDocs) {
+  for (const [doc, ...otherPages] of groupByDocumentSet(expiringDocs)) {
+    if (!doc) continue;
     await run.step(
       { tenantId, gwgIdDocumentId: doc.id },
-      () => processDocument(doc),
+      () => processDocumentSet(doc, otherPages),
       'Ausweis-Erinnerung fehlgeschlagen',
     );
   }

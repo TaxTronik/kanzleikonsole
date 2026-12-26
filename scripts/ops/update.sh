@@ -458,9 +458,9 @@ cmd_update() {
     # Der globale umask 077 schuetzt Operator-Secrets, darf aber von Git neu
     # angelegte getrackte Quellen nicht auf 0600/0700 beschraenken: Docker COPY
     # wuerde diese Modi sonst in die non-root-Runtime-Images uebernehmen.
-    (umask 022; git merge --ff-only "$UPDATE_COMMIT_SHA" 6>&-)
+    (umask 022; git_ohne_sperren merge --ff-only "$UPDATE_COMMIT_SHA")
   else
-    git fetch "$remote" 6>&- || die "Git-Fetch von $remote fehlgeschlagen; Arbeitsbaum bleibt unveraendert."
+    git_ohne_sperren fetch "$remote" || die "Git-Fetch von $remote fehlgeschlagen; Arbeitsbaum bleibt unveraendert."
     target_ref="${TAXTRONIK_UPDATE_REF:-$remote/main}"
     target_commit="$(source_update_target_commit "$target_ref")" || \
       die "Update-Ziel '$target_ref' ist ungueltig oder nach dem Fetch kein eindeutiger Commit."
@@ -468,7 +468,7 @@ cmd_update() {
     # Fast-forward und damit vor jeder Ausfuehrung des neuen Operator-Codes.
     # Gemergt wird genau der gepruefte Commit, nicht erneut der bewegliche Ref.
     authorize_source_update_target "$checkout_source_commit" "$target_commit"
-    (umask 022; git merge --ff-only "$target_commit" 6>&-) || \
+    (umask 022; git_ohne_sperren merge --ff-only "$target_commit") || \
       die "Fast-forward auf ${target_commit} fehlgeschlagen (lokale Aenderungen oder kein Nachfolger); Operator bleibt unveraendert."
   fi
   checkout_target_commit="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || true)"

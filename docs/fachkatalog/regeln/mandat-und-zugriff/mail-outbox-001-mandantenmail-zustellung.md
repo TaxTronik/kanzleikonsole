@@ -394,7 +394,9 @@ Statuswechsel aus der Web-App, „Erneut senden“, kapselt die Funktion
 
 Der Worker beansprucht einen Auftrag per Compare-and-Swap, bevor er den
 Versanddienst kontaktiert, und prüft in derselben Tenant-Transaktion die
-Aktualität. Ein n8n-Ereignis der Mail trägt den Dedupe-Schlüssel des Auftrags,
+Aktualität. Terminbeginn, Ablauf der GwG-Einladung und Gültigkeitsende einer
+Tax-CMS-Mitteilung vergleicht er mit der Uhrzeit dieses Versuchs. Bis zum 26. Dezember 2026 galt der Beginn des Stapels, sodass bei langsamem Mailserver
+inzwischen überholte Mails noch hinausgingen. Ein n8n-Ereignis der Mail trägt den Dedupe-Schlüssel des Auftrags,
 sodass Wiederholungen kein zweites Ereignis erzeugen. Scheitert ein Auftrag
 unerwartet, bearbeitet der Lauf die übrigen trotzdem und endet danach als
 Fehler; ein nicht beanspruchter Auftrag bleibt fällig, ein begonnener bleibt
@@ -610,7 +612,9 @@ als Bezugszeitpunkt bei `FAILED`/`UNKNOWN`, mehrere Stapel, Idempotenz und die
 Tenant-Grenze. Die Terminmitteilungstests belegen Empfängerregeln und Gründe,
 die Actions mit und ohne Auswahl sowie ohne erreichbaren Kontakt, die
 Checkbox im Dialog und gegen PostgreSQL das Verwerfen überholter Änderungs-
-mails, den Versand der Absage und die idempotenten System-Vorlagen. Die
+mails, den Versand der Absage und die idempotenten System-Vorlagen. Dieselbe
+Suite und der Worker-Test belegen, dass ein Termin, eine Einladung oder ein Code,
+der während des Stapels beginnt oder abläuft, nicht mehr versendet wird. Die
 Web-Tests belegen Anstoß, Statusanzeige und
 „Erneut senden“ mit Gate, Rückfrage und Audit. Für die Mitteilungen des
 Tax-CMS belegen die Datenbanktests des Workers Empfängerprüfung je Grund,

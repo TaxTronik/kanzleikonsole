@@ -123,8 +123,14 @@ import { consentForNewDeclaration } from '@/server/privacy/consent';
 import { readResolvedConsentOptionsTx } from '@/server/privacy/consent-catalog';
 import { consentDisplayRevision, visibleConsentOptions } from '@/server/privacy/consent-display';
 import { renderNoticeForTenantTx } from '@/server/privacy/service';
-import { submitOnboardingAction, uploadIdImageAction } from '../actions';
-import { initialWizardState } from '../draft-sync';
+import {
+  discardOnboardingUploadAction,
+  saveOnboardingDraftAction,
+  submitOnboardingAction,
+  uploadIdImageAction,
+} from '../actions';
+import { buildDraftPayload, initialWizardState } from '../draft-sync';
+import { emptyOwner } from '../wizard-steps';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -290,6 +296,7 @@ type SubmittedRepresentative = SubmitInput['representatives'][number];
     owners: SubmittedOwner[],
     representatives: SubmittedRepresentative[],
     contractId?: string,
+    draftRevision = 0,
   ) {
     const contract = contractId
       ? { ok: true, documentId: contractId }
@@ -297,6 +304,7 @@ type SubmittedRepresentative = SubmitInput['representatives'][number];
     expect(contract).toMatchObject({ ok: true });
     return submitOnboardingAction({
       token,
+      draftRevision,
       master: { companyName: 'Max Beispiel GmbH', ...ADDRESS },
       legalEntity: { noRegisterEntry: true },
       owners,
@@ -315,6 +323,7 @@ type SubmittedRepresentative = SubmitInput['representatives'][number];
   ) =>
     submitOnboardingAction({
       token,
+      draftRevision: 0,
       master: { companyName: clientName, ...ADDRESS },
       legalEntity: null,
       owners,
@@ -1601,6 +1610,123 @@ type SubmittedRepresentative = SubmitInput['representatives'][number];
     ).resolves.toBe(0);
   });
 
+  // Prüfung 2026-12-25: Ein veraltetes Fenster übermittelte ohne die neueren Angaben und
+  // löschte sie; dieselbe Speicherung nach verlorener Antwort galt als fremde Änderung.
+  describe('Zwischenstand und zwei Geräte', () => {
+    const payload = (...names: string[]) =>
+      buildDraftPayload({
+        step: 3,
+        reached: 4,
+        master: { companyName: 'Max Beispiel GmbH', ...ADDRESS },
+        owners: names.map((name, index) => ({ ...emptyOwner(name), id: `owner-${index + 1}` })),
+        representatives: [],
+        extraDocs: [],
+        noRegisterEntry: true,
+      });
+    const save = (token: string, revision: number, ...names: string[]) =>
+      saveOnboardingDraftAction({ token, revision, payload: payload(...names) });
+    const storedDraft = async (clientId: string) =>
+      owner.gwgOnboardingDraft.findUnique({
+        where: { inviteId: (await latestInvite(clientId)).id },
+      });
+
+    it('nimmt eine Einreichung nur auf dem aktuellen Zwischenstand an', async () => {
+      const check = await newCheck();
+      const token = await invite(check);
+      const send = async (draftRevision: number) =>
+        submit(
+          token,
+          [await submittedOwner(token)],
+          [linkedRepresentative('neu-1')],
+          undefined,
+          draftRevision,
+        );
+      await expect(save(token, 0, 'Anna Muster')).resolves.toMatchObject({ ok: true, revision: 1 });
+      await expect(save(token, 1, 'Anna Muster', 'Berta Muster')).resolves.toMatchObject({
+        ok: true,
+        revision: 2,
+      });
+
+      for (const outdated of [1, 0]) {
+        await expect(send(outdated)).resolves.toEqual({
+          ok: false,
+          conflict: true,
+          error: expect.stringMatching(/anderen Gerät geändert.*nichts übermittelt/),
+        });
+      }
+      await expect(latestInvite(check.clientId)).resolves.toMatchObject({
+        status: 'STARTED',
+        submittedAt: null,
+      });
+      await expect(storedDraft(check.clientId)).resolves.toMatchObject({
+        revision: 2,
+        payload: { owners: [{ fullName: 'Anna Muster' }, { fullName: 'Berta Muster' }] },
+      });
+      await expect(
+        owner.gwgBeneficialOwner.count({ where: { gwgCheckId: check.checkId } }),
+      ).resolves.toBe(0);
+
+      await expect(send(2)).resolves.toEqual({ ok: true });
+      await expect(storedDraft(check.clientId)).resolves.toBeNull();
+    });
+
+    it('meldet den Konflikt auch, wenn das andere Gerät ein Ausweisfoto ersetzt hat', async () => {
+      const check = await newCheck();
+      const token = await invite(check);
+      const person = await submittedOwner(token);
+      const contract = await upload(token, 'EXTRA');
+      const send = (draftRevision: number, submitted = person) =>
+        submit(
+          token,
+          [submitted],
+          [linkedRepresentative('neu-1')],
+          contract.documentId,
+          draftRevision,
+        );
+      await expect(save(token, 0, 'Anna Muster')).resolves.toMatchObject({ revision: 1 });
+      await expect(
+        discardOnboardingUploadAction({ token, documentId: person.idFrontDocumentId }),
+      ).resolves.toEqual({ ok: true });
+      const front = await upload(token);
+      await expect(save(token, 1, 'Anna Beispiel')).resolves.toMatchObject({ revision: 2 });
+
+      await expect(send(1)).resolves.toMatchObject({ ok: false, conflict: true });
+      // Auf dem aktuellen Stand bleibt es bei der Meldung zum Dokument.
+      await expect(send(2)).resolves.toEqual({
+        ok: false,
+        error: 'Referenziertes Dokument wurde nicht über diesen Onboarding-Link hochgeladen.',
+      });
+      await expect(latestInvite(check.clientId)).resolves.toMatchObject({ submittedAt: null });
+      await expect(storedDraft(check.clientId)).resolves.toMatchObject({ revision: 2 });
+
+      await expect(
+        send(2, {
+          ...person,
+          idFrontDocumentId: front.documentId!,
+          idFrontViewport: fullIdentityViewport(front.versionId!, 'front'),
+        }),
+      ).resolves.toEqual({ ok: true });
+    });
+
+    it('bestätigt die Wiederholung desselben Standes und meldet nur fremden Inhalt', async () => {
+      const check = await newCheck();
+      const token = await invite(check);
+      const first = await save(token, 0, 'Anna Muster');
+      expect(first).toMatchObject({ ok: true, revision: 1 });
+      await expect(save(token, 0, 'Anna Muster')).resolves.toEqual(first);
+      await expect(save(token, 0, 'Berta Muster')).resolves.toMatchObject({ conflict: true });
+
+      const second = await save(token, 1, 'Anna Beispiel');
+      expect(second).toMatchObject({ ok: true, revision: 2 });
+      await expect(save(token, 1, 'Anna Beispiel')).resolves.toEqual(second);
+      await expect(save(token, 1, 'Berta Muster')).resolves.toMatchObject({ conflict: true });
+      await expect(storedDraft(check.clientId)).resolves.toMatchObject({
+        revision: 2,
+        payload: { owners: [{ fullName: 'Anna Beispiel' }] },
+      });
+    });
+  });
+
   describe('Mandatsende', () => {
     it('widerruft offene Einladungen und verweigert neue, bis das Mandat wieder läuft', async () => {
       const check = await newCheck();
@@ -1630,6 +1756,7 @@ type SubmittedRepresentative = SubmitInput['representatives'][number];
       await expect(
         submitOnboardingAction({
           token,
+          draftRevision: 0,
           master: { companyName: 'Max Beispiel GmbH', ...ADDRESS },
           legalEntity: { noRegisterEntry: true },
           owners,

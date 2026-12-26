@@ -31,6 +31,7 @@ import {
   properNamePattern,
   streetName,
   streetPattern,
+  unifyApostrophes,
   wordPattern,
 } from './anonymize-patterns';
 
@@ -104,6 +105,9 @@ function applyRule(segment: Segment, rule: Rule): Segment[] {
   return end === 0 ? [segment] : [...out, segment.slice(end)];
 }
 
+/** Gleiche Werte in anderer Groß-/Kleinschreibung oder mit anderem Apostroph. */
+const sameValueKey = (value: string) => unifyApostrophes(value).toLowerCase();
+
 /** Bekannte Werte mit ihren Platzhaltern; gleiche Werte teilen sich einen. */
 function knownValues(input: { client: AnonymizeClient; contacts: AnonymizeContact[] }) {
   /** Platzhalter → Original in der gepflegten Schreibweise. */
@@ -111,8 +115,8 @@ function knownValues(input: { client: AnonymizeClient; contacts: AnonymizeContac
   const rules: Array<Rule & { length: number }> = [];
   const seen = new Set<string>();
   const counts: Record<string, number> = {};
-  /** Namensteil → Platzhalter, zu denen er gehört, und sein Muster. */
-  const parts = new Map<string, { owners: Set<string>; pattern: RegExp }>();
+  /** Namensteil → gepflegte Schreibweise, Platzhalter, zu denen er gehört, und sein Muster. */
+  const parts = new Map<string, { value: string; owners: Set<string>; pattern: RegExp }>();
 
   const numbered = (category: string) => {
     counts[category] = (counts[category] ?? 0) + 1;
@@ -129,13 +133,13 @@ function knownValues(input: { client: AnonymizeClient; contacts: AnonymizeContac
       .map((value) => normalizeText(value ?? '').trim())
       .filter(
         (value) =>
-          (value.match(counted)?.length ?? 0) >= minLength && !seen.has(value.toLowerCase()),
+          (value.match(counted)?.length ?? 0) >= minLength && !seen.has(sameValueKey(value)),
       );
     if (spellings.length === 0) return null;
     const name = placeholder();
     originals.set(name, spellings[0]!);
     for (const value of spellings) {
-      seen.add(value.toLowerCase());
+      seen.add(sameValueKey(value));
       rules.push({
         pattern: toPattern(value),
         placeholder: () => name,
@@ -146,9 +150,10 @@ function knownValues(input: { client: AnonymizeClient; contacts: AnonymizeContac
     return name;
   };
   const addPart = (value: string, partOf: string, toPattern = properNamePattern) => {
-    if (seen.has(value.toLowerCase())) return;
-    const part = parts.get(value) ?? { owners: new Set(), pattern: toPattern(value) };
-    parts.set(value, { ...part, owners: part.owners.add(partOf) });
+    if (seen.has(sameValueKey(value))) return;
+    const key = unifyApostrophes(value);
+    const part = parts.get(key) ?? { value, owners: new Set(), pattern: toPattern(value) };
+    parts.set(key, { ...part, owners: part.owners.add(partOf) });
   };
   const addPerson = (fullName: string, placeholder: () => string) => {
     const person = parsePersonName(normalizeText(fullName));
@@ -187,7 +192,7 @@ function knownValues(input: { client: AnonymizeClient; contacts: AnonymizeContac
   if (street) addPart(street, '[STRASSE_KURZ]', streetPattern);
 
   const partRules: typeof rules = [];
-  for (const [value, { owners, pattern }] of parts) {
+  for (const { value, owners, pattern } of parts.values()) {
     // Ein gemeinsamer Nachname (Eheleute, Firma und Inhaber) gehört niemandem allein.
     const name = owners.size === 1 ? [...owners][0]! : numbered('NAME');
     // Zwei Vornamen einer Person brauchen eigene Platzhalter.

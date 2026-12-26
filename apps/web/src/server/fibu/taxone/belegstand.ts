@@ -140,7 +140,7 @@ export async function belegmeldungenTx(
   if (gesamt === 0) return { meldungen: [], gesamt };
   const zeilen = await tx.fibuDocumentReference.findMany({
     where,
-    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    orderBy: [{ document: { createdAt: 'desc' } }, { id: 'desc' }],
     take: BELEGMELDUNGEN_ANZEIGE,
     select: {
       id: true,

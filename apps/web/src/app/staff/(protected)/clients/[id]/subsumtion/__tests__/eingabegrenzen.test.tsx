@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-// Fachkatalog: RISK-AI-SUGGESTION-001 (reine Eingabegrenzen; Bewertung unverändert)
+// Fachkatalog: RISK-AI-SUGGESTION-001 (reine Eingabegrenzen; Bewertung unverändert),
+// RISK-EXTERNAL-ANONYMIZATION-001 (Vorschau zeigt und sendet dieselben Felder)
 // Eingabefelder der Subsumtion kennen dieselbe Höchstlänge wie die echten
 // Actions: Was das Feld annimmt, lehnt der Server nicht ab, und eine Ablehnung
 // steht am betroffenen Feld. Ersetzt sind nur Zugriffsprüfung und Dienst.
@@ -96,6 +97,14 @@ import { SubsumtionCompose } from '../subsumtion-compose';
 const CLIENT_ID = '11111111-1111-4111-8111-111111111111';
 const ANALYSIS_ID = '33333333-3333-4333-8333-333333333333';
 const MARKING_ID = '44444444-4444-4444-8444-444444444444';
+const VORSCHAU = {
+  rechtsfrage: 'Allgemeine Recherchefrage',
+  normAnker: [] as string[],
+  governanceTyp: null as string | null,
+  anonymizedText: 'Text',
+  anonymizedPrompt: null as string | null,
+  heuristicHits: [],
+};
 const start = (run: () => void) => void act(async () => run());
 
 const eingabe = (name: string | RegExp) =>
@@ -119,10 +128,10 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.addManualMarking.mockResolvedValue({ markingId: MARKING_ID });
   h.createPromptTemplate.mockResolvedValue({ id: 't-1', title: 'Vorlage', body: 'Auftrag' });
-  h.previewResearch.mockResolvedValue({
-    anonymizedText: 'Text',
-    anonymizedPrompt: null,
-    heuristicHits: [],
+  h.previewResearch.mockResolvedValue(VORSCHAU);
+  h.sendResearchToN8n.mockResolvedValue({
+    requestId: 'req-1',
+    delivery: { status: 'PENDING', eventId: 'event-1' },
   });
 });
 
@@ -264,9 +273,8 @@ describe('Rechercheauftrag', () => {
 
   it('nennt den zu langen anonymisierten Text im Dialog', async () => {
     h.previewResearch.mockResolvedValue({
+      ...VORSCHAU,
       anonymizedText: 'z'.repeat(40_001),
-      anonymizedPrompt: null,
-      heuristicHits: [],
     });
     await zeige();
     setze('Sachverhalt für diese Recherche', 'Fakten');
@@ -274,6 +282,52 @@ describe('Rechercheauftrag', () => {
     await klick('An n8n senden');
     expect(h.sendResearchToN8n).not.toHaveBeenCalled();
     expect(feldmeldung('Anonymisierter Sachverhalt')).toBe('Höchstens 40.000 Zeichen.');
+  });
+
+  it('RISK-EXTERNAL-ANONYMIZATION-001: zeigt alle Felder des Auftrags und sendet die Bearbeitung', async () => {
+    h.previewResearch.mockResolvedValue({
+      rechtsfrage: 'Nießbrauch für Huberta Seltsam',
+      normAnker: ['§ 14 BewG (Huberta Seltsam)', '§ 7 ErbStG'],
+      governanceTyp: 'Fall Huberta Seltsam',
+      anonymizedText: 'Rechtsfrage: Nießbrauch für Huberta Seltsam',
+      anonymizedPrompt: 'Was gilt für Huberta Seltsam?',
+      heuristicHits: [],
+    });
+    const onDone = await zeige();
+    setze('Sachverhalt für diese Recherche', 'Fakten');
+    await klick('Anonymisierte Vorschau');
+    // Jedes Freitextfeld des Payloads steht zur Schwärzung bereit.
+    for (const feld of screen.getAllByRole<HTMLInputElement>('textbox', {
+      name: /^Anonymisiert/,
+    })) {
+      fireEvent.change(feld, { target: { value: feld.value.replaceAll('Huberta Seltsam', 'X') } });
+    }
+    await klick('An n8n senden');
+    expect(h.sendResearchToN8n.mock.calls[0]![1]).toMatchObject({
+      finalRechtsfrage: 'Nießbrauch für X',
+      finalNormAnker: ['§ 14 BewG (X)', '§ 7 ErbStG'],
+      finalGovernanceTyp: 'Fall X',
+      finalText: 'Rechtsfrage: Nießbrauch für X',
+      finalPrompt: 'Was gilt für X?',
+    });
+    expect(JSON.stringify(h.sendResearchToN8n.mock.calls[0]![1])).not.toContain('Huberta');
+    expect(onDone).toHaveBeenCalledWith({ ok: true });
+  });
+
+  it('nennt zu lange Zusatzfelder der Vorschau am Feld', async () => {
+    h.previewResearch.mockResolvedValue({
+      ...VORSCHAU,
+      rechtsfrage: 'r'.repeat(2_001),
+      normAnker: ['§ 1 AO', 'n'.repeat(2_001)],
+      governanceTyp: 'g'.repeat(2_001),
+    });
+    await zeige();
+    setze('Sachverhalt für diese Recherche', 'Fakten');
+    await klick('Anonymisierte Vorschau');
+    await klick('An n8n senden');
+    expect(h.sendResearchToN8n).not.toHaveBeenCalled();
+    for (const feld of ['Anonymisierte Rechtsfrage', /^Anonymisierte Normanker/, /Governance-Typ$/])
+      expect(feldmeldung(feld)).toBe('Höchstens 2.000 Zeichen.');
   });
 });
 

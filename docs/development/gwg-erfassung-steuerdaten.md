@@ -154,9 +154,13 @@ Auswahl nie, deshalb beginnt ein wiederhergestellter Stand höchstens beim
 Datenschutz-Schritt. `reservePersonIds` verhindert doppelte lokale IDs nach
 dem Wiederherstellen. Die Action nimmt vor dem Schreiben denselben
 Lifecycle-Lock wie der Upload (`revalidateOpenGwgInviteRevisionTx`) und
-schreibt nur auf die erwartete Revision; sonst meldet der Wizard den Konflikt
-mit „Neu laden“. Die Einreichung löscht den Zwischenstand in ihrer
-Transaktion. Widerruf und Ablösung (`status` → `CANCELLED`, alle Pfade in
+schreibt nur auf die erwartete Revision. Ist derselbe Inhalt schon gespeichert,
+bestätigt sie ihn mit der aktuellen Revision; bei anderem Inhalt meldet der
+Wizard den Konflikt mit „Neu laden“. Nach einer verlorenen Antwort sendet er
+zuerst denselben Inhalt erneut und neuere Eingaben erst danach. Die Einreichung
+sendet die Revision als `draftRevision` mit und löscht den Zwischenstand in ihrer
+Transaktion. Weicht die Revision ab, wird alles zurückgerollt: Einladung und
+Zwischenstand bleiben, und der Wizard bietet ebenfalls „Neu laden“ an. Widerruf und Ablösung (`status` → `CANCELLED`, alle Pfade in
 `invite-lifecycle.ts` und `invite-actions.ts`) sowie die Vernichtung der
 Prüfung (`token_hash` „vernichtet-…“) löscht der Trigger
 `gwg_onboarding_draft_drop_on_invite_closed` (Migration 20261022203601), die

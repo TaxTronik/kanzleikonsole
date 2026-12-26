@@ -1,11 +1,7 @@
 ﻿'use client';
 
 import { useState, useTransition, type Dispatch, type SetStateAction } from 'react';
-import {
-  discardOnboardingUploadAction,
-  uploadIdImageAction,
-  submitOnboardingAction,
-} from './actions';
+import { submitOnboardingAction } from './actions';
 import {
   consentForNewDeclaration,
   missingRequiredConsentOptions,
@@ -24,8 +20,6 @@ import {
 import {
   DocumentsStep,
   MasterDataStep,
-  MAX_UPLOAD_BYTES,
-  MAX_UPLOAD_LABEL,
   ONBOARDING_STEPS,
   OnboardingSubmitted,
   OwnersStep,
@@ -35,6 +29,7 @@ import {
   SubmitStep,
   WizardNavigation,
   WizardStepper,
+  withoutMissingPassport,
   type BeneficialOwner,
   type EntityEvidenceDocument,
   type EntityEvidenceType,
@@ -43,8 +38,10 @@ import {
   type Representative,
 } from './wizard-steps';
 import { useLeaveWarning } from './wizard-shared';
+import { discardOnboardingFile, uploadOnboardingFile, useRunningUploads } from './wizard-uploads';
 import {
   ContinueOnPhone,
+  DRAFT_UNCONFIRMED,
   DraftStatus,
   buildDraftPayload,
   initialWizardState,
@@ -52,53 +49,7 @@ import {
 } from './draft-sync';
 import { callAction } from '@/lib/call-action';
 
-type OnboardingUploadResult =
-  { ok: true; documentId: string; versionId?: string } | { ok: false; error: string };
-
-async function uploadOnboardingFile(
-  token: string,
-  file: File,
-  kind: 'ID_DOCUMENT' | 'EXTRA',
-  personName?: string,
-): Promise<OnboardingUploadResult> {
-  if (file.size > MAX_UPLOAD_BYTES) {
-    return { ok: false, error: `Datei zu groß (max. ${MAX_UPLOAD_LABEL}).` };
-  }
-  try {
-    // F-09: binär als File in FormData statt base64 im Action-Body.
-    const upload = new FormData();
-    upload.set('file', file);
-    const result = await uploadIdImageAction({ token, kind, personName }, upload);
-    if (!result.ok || !result.documentId) {
-      return { ok: false, error: result.error ?? 'Upload fehlgeschlagen.' };
-    }
-    return { ok: true, documentId: result.documentId, versionId: result.versionId };
-  } catch {
-    return {
-      ok: false,
-      error: 'Upload fehlgeschlagen — bitte Verbindung prüfen und erneut versuchen.',
-    };
-  }
-}
-
-async function discardOnboardingFile(
-  token: string,
-  documentId: string,
-): Promise<{ ok: true } | { ok: false; error: string }> {
-  try {
-    const result = await discardOnboardingUploadAction({ token, documentId });
-    return result.ok
-      ? { ok: true }
-      : { ok: false, error: result.error ?? 'Datei konnte nicht entfernt werden.' };
-  } catch {
-    return {
-      ok: false,
-      error: 'Datei konnte nicht entfernt werden — bitte Verbindung prüfen.',
-    };
-  }
-}
-
-type IdentityUploadSubject = Pick<BeneficialOwner, 'id' | 'fullName' | 'idFront' | 'idBack'>;
+type IdentityUploadSubject = BeneficialOwner | Representative;
 
 interface ClientShape {
   id: string;
@@ -175,6 +126,7 @@ export function OnboardingWizard({
     () => new Set(),
   );
 
+  const identityUploads = useRunningUploads();
   // Ausweis-Upload-Fehler je Owner+Seite (Key: `${ownerId}:${side}`).
   const [idUploadErrors, setIdUploadErrors] = useState<Record<string, string | null>>({});
   function setIdError(ownerId: string, side: 'front' | 'back', msg: string | null) {
@@ -185,10 +137,12 @@ export function OnboardingWizard({
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [stepError, setStepError] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState(false);
+  const [isPending, start] = useTransition();
   const draftSync = useDraftSync({
     token,
     savedDraft,
-    active: !submitted,
+    // Während des Übermittelns ruht das Speichern, damit die gesendete Revision gilt.
+    active: !submitted && !isPending,
     payload: buildDraftPayload({
       step,
       reached,
@@ -201,9 +155,15 @@ export function OnboardingWizard({
   });
   // Gespeichertes bleibt erhalten; die Datenschutz-Erklärung wird nie gespeichert.
   useLeaveWarning(!submitted && (draftSync.unsaved || noticeAck));
-  const [isPending, start] = useTransition();
 
+  /** Eine auf anderem Weg belegte Seite (z. B. aus derselben PDF) nimmt keinen Upload mehr an. */
+  function cancelFilledSides(id: string | undefined, patch: Partial<IdentityUploadSubject>) {
+    if (!id) return;
+    if (patch.idFront) identityUploads.cancel(id, ['front']);
+    if (patch.idBack) identityUploads.cancel(id, ['back']);
+  }
   function patchOwner(i: number, patch: Partial<BeneficialOwner>) {
+    cancelFilledSides(owners[i]?.id, patch);
     setOwners((s) => s.map((o, idx) => (idx === i ? { ...o, ...patch } : o)));
   }
   function addOwner() {
@@ -230,6 +190,7 @@ export function OnboardingWizard({
     const owner = owners[i];
     if (!owner) return;
     setStepError(null);
+    identityUploads.cancel(owner.id);
     const discardError = await discardDocuments([
       owner.idFront?.documentId,
       owner.idBack?.documentId,
@@ -249,6 +210,8 @@ export function OnboardingWizard({
   async function patchRepresentative(i: number, patch: Partial<Representative>) {
     const representative = representatives[i];
     if (!representative) return;
+    if (typeof patch.linkedOwnerId === 'string') identityUploads.cancel(representative.id);
+    else cancelFilledSides(representative.id, patch);
     if (
       typeof patch.linkedOwnerId === 'string' &&
       (representative.idFront || representative.idBack)
@@ -266,7 +229,7 @@ export function OnboardingWizard({
     }
     setRepresentatives((current) =>
       current.map((representative, index) =>
-        index === i ? { ...representative, ...patch } : representative,
+        index === i ? withoutMissingPassport({ ...representative, ...patch }) : representative,
       ),
     );
   }
@@ -279,6 +242,7 @@ export function OnboardingWizard({
     const representative = representatives[i];
     if (!representative) return;
     setStepError(null);
+    identityUploads.cancel(representative.id);
     const discardError = await discardDocuments([
       representative.idFront?.documentId,
       representative.idBack?.documentId,
@@ -297,8 +261,15 @@ export function OnboardingWizard({
     personName: string,
     setSubjects: Dispatch<SetStateAction<T[]>>,
   ) {
+    const ticket = identityUploads.begin(subjectId, side);
+    if (!ticket) return;
     setIdError(subjectId, side, null);
     const result = await uploadOnboardingFile(token, file, 'ID_DOCUMENT', personName);
+    if (!identityUploads.finish(subjectId, side, ticket)) {
+      const discardError = result.ok ? await discardDocuments([result.documentId]) : null;
+      if (discardError) setStepError(discardError);
+      return;
+    }
     if (!result.ok) {
       setIdError(subjectId, side, result.error);
       return;
@@ -346,10 +317,15 @@ export function OnboardingWizard({
       setIdError(subjectId, side, discardError);
       return;
     }
+    // Mit der letzten Seite des Reisepasses beginnt der neue Ausweis von vorn.
+    if (person?.idType === 'REISEPASS' && !otherSide) identityUploads.cancel(subjectId);
     setSubjects((current) =>
       current.map((subject) =>
         subject.id === subjectId
-          ? ({ ...subject, [side === 'front' ? 'idFront' : 'idBack']: null } as T)
+          ? withoutMissingPassport({
+              ...subject,
+              [side === 'front' ? 'idFront' : 'idBack']: null,
+            } as T)
           : subject,
       ),
     );
@@ -441,9 +417,18 @@ export function OnboardingWizard({
       return;
     }
     start(async () => {
+      const draft = await draftSync
+        .settle()
+        .catch(() => ({ ok: false, reason: 'unconfirmed' }) as const);
+      if (!draft.ok) {
+        // Einen Konflikt meldet die Statuszeile mit „Neu laden“.
+        if (draft.reason === 'unconfirmed') setSubmitError(DRAFT_UNCONFIRMED);
+        return;
+      }
       const r = await callAction(() =>
         submitOnboardingAction({
           token,
+          draftRevision: draft.revision,
           master: { companyName, street, postalCode, city, countryIso },
           legalEntity: client.kind === 'NATPERS' ? null : { noRegisterEntry: noRegisterEntry! },
           owners: owners.map((o) => ({
@@ -499,7 +484,8 @@ export function OnboardingWizard({
         }),
       );
       if (!r.ok) {
-        setSubmitError(r.error ?? 'Übermittlung fehlgeschlagen.');
+        if ('conflict' in r && r.conflict) draftSync.markConflict();
+        else setSubmitError(r.error ?? 'Übermittlung fehlgeschlagen.');
         return;
       }
       setSubmitted(true);
@@ -547,6 +533,7 @@ export function OnboardingWizard({
           issues={personCheck ? onboardingPersonIssues(client.kind, owners, representatives) : null}
           onOpenPerson={setOpenPerson}
           idUploadErrors={idUploadErrors}
+          runningUploads={identityUploads.running}
           discardingDocumentIds={discardingDocumentIds}
           onPatchOwner={patchOwner}
           onRemoveOwner={removeOwner}
@@ -619,6 +606,7 @@ export function OnboardingWizard({
           extraDocs={extraDocs}
           submitError={submitError}
           isPending={isPending}
+          outdated={draftSync.status === 'conflict'}
           onSubmit={submit}
           onAddPerson={(role) => {
             setStep(ONBOARDING_STEPS.findIndex((entry) => entry.key === 'owners'));

@@ -21,7 +21,9 @@
 //      Dokuments und MIME-Typ der Version (documentVersionMime) als Dateiname
 //      und MIME des Vertrags. Eine offene, von fibu schon angenommene Bindung
 //      beendet ohne Anfrage, außer eine erneute Übergabe steht aus
-//      (offeneBindung).
+//      (offeneBindung). Ebenso endet ein Beleg, dessen Ablehnung erledigt ist
+//      (ablehnungErledigt): Die Kanzlei übergibt ihn nicht mehr, auch wenn ein
+//      Auftrag noch wartet oder ein Lauf des Nachreichens ihn schon eingelesen hat.
 //   4. Bytes aus dem Speicher der Konsole, geprüft gegen Größe und SHA-256 der
 //      Version (fetchVerifiedObjectBytes).
 //   5. Bindung in fibu_document_reference (BELEG, Zweck; Prüfeintrag
@@ -31,12 +33,14 @@
 //      Bindung je Version und Zweck (Advisory-Lock und eindeutiger Index).
 //      Ein Upload im Portal bindet seinen Beleg schon mit der Ablage
 //      (fibuBelegBindenTx in apps/web/src/server/fibu/belege.ts). Eine frühere
-//      Ablehnung derselben Version löst die neue Bindung ab.
+//      Ablehnung derselben Version löst die neue Bindung ab; ist sie seit der
+//      Prüfung erledigt, entsteht keine Bindung, und nichts wird gesendet.
 //   6. `POST /v1/system/belege` als Systemakteur (Bytes und Query):
 //        2xx → Bindung „von fibu angenommen“, Ergebnis nur als Zähler im Log.
 //        Hat ein paralleler Versuch die Bindung nach einer Ablehnung schon
-//        freigegeben, entsteht dafür eine neue (halteAnnahmeFest); eine Ablehnung
-//        nach der Annahme zählt nicht mehr (gibFrei).
+//        freigegeben, entsteht dafür eine neue (halteAnnahmeFest), auch wenn die
+//        Ablehnung inzwischen erledigt ist; eine Ablehnung nach der Annahme zählt
+//        nicht mehr (gibFrei).
 //        Zweck laut fibu, Abweisung und Hinweis (Kontoauszug nicht oder nicht
 //        ganz übernommen) stehen für Kanzlei und Mandantin an der Bindung
 //        (FP-A7-17, FIBU_BELEG_AUSZUGSHINWEIS).
@@ -183,6 +187,8 @@ export type FibuBelegErgebnis =
   | { ergebnis: 'BEREITS_ANGENOMMEN' }
   /** Nicht angenommen, aber dieselbe Datei steht schon als Kontoauszug in fibu. */
   | { ergebnis: 'SCHON_UEBERNOMMEN' }
+  /** Die Ablehnung ist erledigt: nichts gesendet, nichts gebunden. */
+  | { ergebnis: 'ERLEDIGT' }
   | ({ ergebnis: 'UEBERGEBEN'; zweck: FibuBelegJob['zweck'] } & Zaehler);
 
 type Zaehler = { neu: boolean } & Record<string, string | number | boolean>;
@@ -197,6 +203,7 @@ type Vorab =
   /** `bindbar`: Dokument, Version und Mandant lassen die Bindung zu (halteFest). */
   | { art: 'abgelehnt'; grund: BelegGrund; bindbar: boolean }
   | { art: 'angenommen' }
+  | { art: 'erledigt' }
   /** `erneut`: fibu hatte den Beleg schon angenommen; eine Ablehnung gibt ihn nicht frei. */
   | ({ art: 'bereit'; erneut: boolean } & Pruefstand);
 
@@ -325,8 +332,27 @@ async function offeneBindung(
   };
 }
 
+/**
+ * Die jüngste Bindung dieser Version ist eine erledigte Ablehnung (eine offene geht vor):
+ * Der Beleg soll nicht mehr an fibu. Eine nur abgelöste Ablehnung ist nie die jüngste.
+ */
+async function ablehnungErledigt(tx: Db, job: BelegKennung): Promise<boolean> {
+  const juengste = await tx.fibuDocumentReference.findFirst({
+    where: {
+      tenantId: job.tenantId,
+      documentVersionId: job.versionId,
+      fibuSubject: 'BELEG',
+      fibuBelegZweck: job.zweck,
+    },
+    orderBy: { releasedAt: { sort: 'desc', nulls: 'first' } },
+    select: { releaseReason: true, erledigtAm: true },
+  });
+  return juengste?.releaseReason === 'NICHT_ANGENOMMEN' && juengste.erledigtAm !== null;
+}
+
 /** Schritt 3: alle Prüfungen vor dem Lesen der Bytes, in einer Transaktion. */
 async function pruefe(tx: Db, job: FibuBelegJob, erneut: boolean): Promise<Vorab> {
+  if (await ablehnungErledigt(tx, job)) return { art: 'erledigt' };
   const geladen = await ladeVersion(tx, job);
   if (!geladen) return { art: 'abgelehnt', grund: 'VERSION_UNBEKANNT', bindbar: false };
   const { document: d, ...v } = geladen.version;
@@ -404,14 +430,16 @@ const sperre = (tx: Db, job: BelegKennung) =>
  * Schritt 5: Bindung anlegen oder die offene übernehmen (eine je Version und
  * Zweck). Eine frühere Ablehnung löst die neue Bindung ab und gibt ihr den Stand
  * der Versuche mit, damit die Zählung und ihre Grenze weiterlaufen, dazu eine
- * angeforderte Übergabe.
+ * angeforderte Übergabe. Vor dem Senden (`gesendet` falsch) bindet sie nicht, wenn
+ * die Ablehnung inzwischen erledigt ist (`null`); nach einer Annahme immer.
  */
 async function bindeTx(
   tx: Db,
   deps: FibuBelegDeps,
   job: FibuBelegJob,
   akteurId: string,
-): Promise<string> {
+  gesendet: boolean,
+): Promise<string | null> {
   await sperre(tx, job);
   const offen = await offeneBindung(tx, job);
   if (offen) return offen.id;
@@ -425,10 +453,12 @@ async function bindeTx(
       uebergabeAngefordertAm: true,
     },
   });
-  await tx.fibuDocumentReference.updateMany({
+  const { count: abgeloest } = await tx.fibuDocumentReference.updateMany({
     where: abgelehnteBindungen(job),
     data: { erledigtAm: new Date(), erledigtVon: akteurId },
   });
+  // Erst nach dem Ablösen: „Erledigt“ der Kanzlei nimmt die Sperre nicht, nur die Zeile.
+  if (!gesendet && abgeloest === 0 && (await ablehnungErledigt(tx, job))) return null;
   const referenz = await tx.fibuDocumentReference.create({
     data: {
       tenantId: job.tenantId,
@@ -474,14 +504,15 @@ async function mitBindung<T>(
   }
 }
 
-const binde = (deps: FibuBelegDeps, job: FibuBelegJob, akteurId: string): Promise<string> =>
-  mitBindung(deps, job, (tx) => bindeTx(tx, deps, job, akteurId));
+/** Bindung vor dem Senden; `null`, wenn die Ablehnung erledigt ist. */
+const binde = (deps: FibuBelegDeps, job: FibuBelegJob, akteurId: string): Promise<string | null> =>
+  mitBindung(deps, job, (tx) => bindeTx(tx, deps, job, akteurId, false));
 
 /**
  * Ein Beleg, dessen Übergabe vor der Bindung scheitert, bekommt sie trotzdem:
  * Nur an ihr sehen die Kanzlei und das Nachreichen den Beleg (FP-A9-10). Ein
- * schon abgelehnter ist sichtbar und bleibt frei. Weist die Datenbank die Bindung
- * ab, gilt der eigentliche Grund.
+ * schon abgelehnter ist sichtbar und bleibt frei, ein erledigter bleibt erledigt.
+ * Weist die Datenbank die Bindung ab, gilt der eigentliche Grund.
  */
 async function halteFest(deps: FibuBelegDeps, job: FibuBelegJob, akteurId: string): Promise<void> {
   const abgelehnt = await deps.runAtomic(job.tenantId, (tx) =>
@@ -744,7 +775,7 @@ async function weiseAb(
 /**
  * Hält die Annahme an der offenen Bindung fest. Hat ein paralleler Versuch sie
  * nach einer Ablehnung schon freigegeben, entsteht eine neue: fibu hat den Beleg,
- * also bleibt das Dokument gesperrt.
+ * also bleibt das Dokument gesperrt, auch wenn die Kanzlei die Ablehnung schon erledigt hat.
  */
 async function halteAnnahmeFest(
   deps: FibuBelegDeps,
@@ -756,7 +787,7 @@ async function halteAnnahmeFest(
   try {
     // „Erledigt“ gilt für das Ergebnis, das die Kanzlei gesehen hat; ein anderes öffnet neu.
     await mitBindung(deps, job, async (tx) => {
-      const referenzId = await bindeTx(tx, deps, job, akteurId);
+      const referenzId = await bindeTx(tx, deps, job, akteurId, true);
       const geaendert = await tx.$executeRaw`
         UPDATE fibu_document_reference
            SET fibu_angenommen_am = coalesce(fibu_angenommen_am, clock_timestamp()),
@@ -891,7 +922,12 @@ async function uebergib(
   if (!dienst) return uebersprungen('NICHT_KONFIGURIERT');
   if (!(await deps.istAktiv(job.tenantId))) return uebersprungen('MODUL_AUS');
   const { akteurId, akteur } = await systemakteurVon(deps.db, job.tenantId);
+  const erledigt = (): FibuBelegErgebnis => {
+    deps.log.info(felder, 'fibu-belege: Ablehnung erledigt, Beleg nicht mehr übergeben');
+    return { ergebnis: 'ERLEDIGT' };
+  };
   const vorab = await deps.runAtomic(job.tenantId, (tx) => pruefe(tx, job, erneut));
+  if (vorab.art === 'erledigt') return erledigt();
   if (vorab.art === 'abgelehnt') {
     deps.log.error({ ...felder, grund: vorab.grund }, 'fibu-belege: Beleg nicht übergeben');
     if (vorab.bindbar) await halteFest(deps, job, akteurId);
@@ -906,6 +942,7 @@ async function uebergib(
     throw fehler;
   }
   const referenzId = await binde(deps, job, akteurId);
+  if (referenzId === null) return erledigt();
   return sende(deps, dienst, {
     job,
     akteur,

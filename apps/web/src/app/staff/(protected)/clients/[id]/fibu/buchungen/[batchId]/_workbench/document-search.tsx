@@ -21,10 +21,14 @@ import { belegname, type Belegtreffer } from './typen';
 const OHNE_SUCHE = 5;
 const MIT_SUCHE = 20;
 
+type Suchfilter = Readonly<Record<'suche' | 'von' | 'bis', string>>;
+
 interface Fundseite {
   readonly belege: readonly Belegtreffer[];
   readonly seite: number;
   readonly seiten: number;
+  /** Filter dieser Treffer; die Felder können sich seither geändert haben. */
+  readonly filter: Suchfilter;
 }
 
 function DocumentChoices({
@@ -114,7 +118,7 @@ function useDocumentSearch(clientId: string) {
   const [page, setPage] = useState<Fundseite | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  async function search(filter: Readonly<Record<string, string>>, seite: number) {
+  async function search(filter: Suchfilter, seite: number) {
     if (busy) return;
     setBusy(true);
     setError(null);
@@ -122,7 +126,7 @@ function useDocumentSearch(clientId: string) {
     const result = await callAction(() =>
       belegeSuchenAction(clientId, { ...Object.fromEntries(angaben), seite: String(seite) }),
     );
-    if (result.ok) setPage(result);
+    if (result.ok) setPage({ ...result, filter });
     else setError(actionErrorText(result));
     setBusy(false);
   }
@@ -179,11 +183,11 @@ export function DocumentSearch({
   // Treffer, die schon in der Liste darüber stehen, kommen nicht doppelt.
   const shown = new Set(visible.map((beleg) => beleg.dokumentId));
   const found = (page?.belege ?? []).filter((beleg) => free(beleg) && !shown.has(beleg.dokumentId));
-  const searchAll = (seite: number) => void search({ suche: query, von, bis }, seite);
+  const searchAll = () => void search({ suche: query, von, bis }, 1);
   const onEnter = (all: boolean) => (event: KeyboardEvent) => {
     if (event.key !== 'Enter') return;
     event.preventDefault();
-    if (all) searchAll(1);
+    if (all) searchAll();
   };
   return (
     <div className="space-y-2">
@@ -243,12 +247,7 @@ export function DocumentSearch({
               onKeyDown={onEnter(true)}
             />
           </label>
-          <button
-            type="button"
-            className="btn-secondary"
-            disabled={busy}
-            onClick={() => searchAll(1)}
-          >
+          <button type="button" className="btn-secondary" disabled={busy} onClick={searchAll}>
             {busy ? 'Sucht…' : 'In allen Belegen suchen'}
           </button>
         </div>
@@ -276,7 +275,11 @@ export function DocumentSearch({
                 Die gefundenen Belege stehen schon in der Liste oben oder sind zugeordnet.
               </p>
             ) : null}
-            <SearchPages page={page} busy={busy} onPage={searchAll} />
+            <SearchPages
+              page={page}
+              busy={busy}
+              onPage={(seite) => void search(page.filter, seite)}
+            />
           </>
         ) : null}
       </details>

@@ -291,6 +291,94 @@ describe('A3: Anlage eines Nachtragsstapels', () => {
     expect(h.router.push).toHaveBeenCalledWith(`${BASIS}/buchungen/${STAPEL}`);
   });
 
+  // Der Dienst filtert nach Status und liefert höchstens `jeSeite` Stapel je Seite.
+  describe('unabhängig von Filter und Seite der Liste', () => {
+    const entwurf = { ...festgeschrieben, id: ZWEITER_BETRIEB, status: 'DRAFT' };
+    const januar = { ...festgeschrieben, periodFrom: '2026-01-01', periodTo: '2026-01-31' };
+    const andererBetrieb = { ...festgeschrieben, businessUnitName: 'Beispiel Laden' };
+
+    function seitenweise(alle: readonly { status: string }[], jeSeite: number, fehlerBei?: string) {
+      dienst({ frei: FREI });
+      const uebrige = h.lesen.getMockImplementation()!;
+      h.lesen.mockImplementation(
+        async (
+          seite: unknown,
+          endpunkt: { name: string },
+          eingabe?: { query?: { status?: string; seite?: string } },
+        ) => {
+          if (endpunkt.name !== 'stapelListeLesen') return uebrige(seite, endpunkt);
+          const { status, seite: nr = '1' } = eingabe?.query ?? {};
+          if (status !== undefined && status === fehlerBei) {
+            return { ok: false, zustand: { art: 'NICHT_ERREICHBAR', requestId: null } };
+          }
+          const passend = alle.filter((batch) => status === undefined || batch.status === status);
+          const batches = passend.slice((Number(nr) - 1) * jeSeite, Number(nr) * jeSeite);
+          return {
+            ok: true,
+            requestId: null,
+            daten: {
+              batches,
+              freeTransactions: FREI,
+              page: Number(nr),
+              pageSize: jeSeite,
+              total: passend.length,
+              truncated: batches.length < passend.length,
+            },
+          };
+        },
+      );
+    }
+
+    it.each([
+      ['Filter „Entwurf“', { status: 'DRAFT' }, [entwurf, festgeschrieben], 200],
+      ['Filter „In Prüfung“ ohne Treffer', { status: 'REVIEW' }, [festgeschrieben], 200],
+      ['festgeschrieben auf Seite 2', {}, [entwurf, festgeschrieben], 1],
+      [
+        'zweite Seite der festgeschriebenen',
+        { status: 'POSTED' },
+        [januar, andererBetrieb, festgeschrieben],
+        1,
+      ],
+    ])('erkennt den Nachtrag: %s', async (_name, adresse, alle, jeSeite) => {
+      seitenweise(alle, jeSeite);
+      h.aktionen.stapelAnlegenAction.mockResolvedValue({
+        ok: true,
+        batchId: STAPEL,
+        assignedWorkItems: 1,
+      });
+      await liste({ ...adresse, monat: '2026-12' });
+      expect(screen.getByText(/schon ein Stapel festgeschrieben/)).toBeTruthy();
+      await klick('Stapel anlegen');
+      expect(h.aktionen.stapelAnlegenAction.mock.lastCall?.[1]).toMatchObject({
+        label: 'Nachtrag Dezember 2026',
+      });
+    });
+
+    it('meldet ohne festgeschriebenen Stapel dieses Betriebs und Zeitraums keinen Nachtrag', async () => {
+      seitenweise([entwurf, januar, andererBetrieb], 1);
+      await liste({ status: 'DRAFT', monat: '2026-12' });
+      expect(screen.getByRole('button', { name: 'Stapel anlegen' })).toBeTruthy();
+      expect(screen.queryByText(/schon ein Stapel festgeschrieben/)).toBeNull();
+    });
+
+    it('fragt bei vollständiger Liste nicht zusätzlich', async () => {
+      h.lesen.mockClear();
+      seitenweise([entwurf, festgeschrieben], 200);
+      await liste({ monat: '2026-12' });
+      expect(screen.getByText(/schon ein Stapel festgeschrieben/)).toBeTruthy();
+      expect(h.lesen.mock.calls.filter(([, { name }]) => name === 'stapelListeLesen')).toHaveLength(
+        1,
+      );
+    });
+
+    it('rät nicht, wenn die festgeschriebenen Stapel nicht lesbar sind', async () => {
+      seitenweise([entwurf, festgeschrieben], 200, 'POSTED');
+      await liste({ status: 'DRAFT', monat: '2026-12' });
+      expect(screen.getByText('Zustand')).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'Stapel anlegen' })).toBeNull();
+    });
+  });
+
   it('bietet Umsätze ohne Betrieb nur bei mehreren Betrieben an, nicht vorausgewählt', async () => {
     dienst({ frei: { ...FREI, withoutBusinessUnit: 4 } });
     await liste();

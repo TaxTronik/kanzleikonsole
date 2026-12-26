@@ -29,6 +29,9 @@ const DOK_AUSSERHALB = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
 const VERSION = '99999999-9999-4999-8999-999999999999';
 const ANDERE_VERSION = '88888888-8888-4888-8888-888888888888';
 const EXPORT = '77777777-7777-4777-8777-777777777777';
+/** Ausgangsrechnung: fibu nennt eine eigene Dokument-ID und als Version die Abhol-ID. */
+const DOK_FIBU = '66666666-6666-4666-8666-666666666666';
+const ABHOLUNG = '55555555-5555-4555-8555-555555555555';
 const SHA_HEX = 'ab'.repeat(32);
 const SHA_BYTES = new Uint8Array(32).fill(0xab);
 
@@ -37,6 +40,7 @@ const h = vi.hoisted(() => ({
   lesen: vi.fn(),
   liste: vi.fn(),
   laden: vi.fn(),
+  bindungen: vi.fn(),
   antwort: vi.fn(),
 }));
 
@@ -52,6 +56,8 @@ vi.mock('@/server/fibu/seite', () => ({
   fibuPrueferSeite: h.seite,
   fibuLesen: h.liste,
   fibuLesenOptional: h.lesen,
+  fibuTenantLesen: (_seite: unknown, lesen: (tx: unknown) => Promise<unknown>) =>
+    lesen({ fibuDocumentReference: { findMany: h.bindungen } }),
 }));
 vi.mock('@/server/documents/delivery', () => ({
   loadDocumentDelivery: h.laden,
@@ -105,6 +111,13 @@ const exportAuftrag = (dokument: Referenz | null, id = EXPORT) =>
 /** 404 des Dienstes: unbekannt oder außerhalb des Umfangs. */
 const NICHT_IM_UMFANG = gelesen(null);
 
+const bindung = (fibuAbholungId: string | null = null) => ({
+  documentId: DOK,
+  documentVersionId: VERSION,
+  fibuAbholungId,
+  document: { id: DOK, title: 'Rechnung' },
+});
+
 const REFERENZ = { dokumentId: DOK, versionId: VERSION, sha256: SHA_HEX };
 
 async function status(antwort: Promise<Response>): Promise<number> {
@@ -136,6 +149,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.seite.mockResolvedValue(seite);
   h.lesen.mockResolvedValue(beleg(REFERENZ));
+  h.bindungen.mockResolvedValue([bindung()]);
   h.laden.mockResolvedValue({ title: 'Rechnung' });
   h.antwort.mockResolvedValue(new NextResponse('bytes', { status: 200 }));
 });
@@ -271,6 +285,42 @@ describe('Download für Prüfer: Auslieferung durch die Konsole', () => {
     expect(
       await autorisiert({ id: VERSION, sha256: SHA_BYTES }, { id: DOK, clientId: TENANT }),
     ).toBe(false);
+  });
+
+  it('Ausgangsrechnung: über die Abhol-ID zum Dokument und zur Fassung der Konsole', async () => {
+    const referenz = { dokumentId: DOK_FIBU, versionId: ABHOLUNG, sha256: SHA_HEX };
+    h.lesen.mockResolvedValue(beleg(referenz));
+    h.bindungen.mockResolvedValue([bindung(ABHOLUNG)]);
+    expect(await status(belegGET(anfrage(), aufruf(DOK_FIBU)))).toBe(200);
+    // fibu entscheidet weiter über den Umfang, und zwar für seine eigene Dokument-ID.
+    expect(h.lesen).toHaveBeenCalledWith(seite, ENDPUNKTE.prueferBelegLesen, {
+      params: { dokumentId: DOK_FIBU },
+    });
+    expect(h.bindungen.mock.calls[0]?.[0]).toMatchObject({
+      where: { tenantId: TENANT, clientId: MANDANT, releasedAt: null },
+    });
+    expect(h.laden.mock.calls[0]?.[0]).toMatchObject({
+      documentId: DOK,
+      where: {
+        id: DOK,
+        tenantId: TENANT,
+        clientId: MANDANT,
+        deletedAt: null,
+        fibuReferences: { some: { releasedAt: null, documentVersionId: VERSION } },
+      },
+    });
+    expect(await autorisiert({ id: VERSION, sha256: SHA_BYTES })).toBe(true);
+    expect(await autorisiert({ id: ANDERE_VERSION, sha256: SHA_BYTES })).toBe(false);
+    expect(await autorisiert({ id: VERSION, sha256: new Uint8Array(32) })).toBe(false);
+  });
+
+  it('ohne Bindung an genau diese Referenz: 404 ohne Auslieferung', async () => {
+    for (const zeilen of [[], [bindung(ABHOLUNG)]]) {
+      h.bindungen.mockResolvedValue(zeilen);
+      h.lesen.mockResolvedValue(beleg({ ...REFERENZ, versionId: ANDERE_VERSION }));
+      expect(await status(belegGET(anfrage(), aufruf(DOK)))).toBe(404);
+    }
+    expect(h.laden).not.toHaveBeenCalled();
   });
 
   it('findet die Konsole das Dokument nicht (Mandant, Bindung, Recht): 404', async () => {

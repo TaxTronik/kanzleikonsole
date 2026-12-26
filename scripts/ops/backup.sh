@@ -540,11 +540,14 @@ run_backup_files() {
     # P3-2: Secrets NICHT als `-e VAR=wert` (landet in der Container-argv, per
     # `docker inspect`/`ps` lesbar) — stattdessen im Prozess-Env setzen und per
     # `-e VAR` (ohne Wert) durchreichen. Docker liest den Wert dann aus dem Env.
+    # Mit der UID des Betreibers: Dateien von root koennte er ohne root nicht loeschen.
     AWS_ACCESS_KEY_ID="$S3_ACCESS_KEY" \
     AWS_SECRET_ACCESS_KEY="$S3_SECRET_KEY" \
     AWS_DEFAULT_REGION="${S3_REGION:-us-east-1}" \
     docker run --rm \
+      --user "$(id -u):$(id -g)" \
       --network taxtronik \
+      -e HOME=/tmp \
       -e AWS_ACCESS_KEY_ID \
       -e AWS_SECRET_ACCESS_KEY \
       -e AWS_DEFAULT_REGION \
@@ -701,6 +704,22 @@ full_backup_exit_cleanup() {
   exit "$original_rc"
 }
 
+# Loescht ein geprueftes .staging-Verzeichnis. Fruehere Exporte schrieb der
+# Container als root; ohne root loescht sie der Betreiber ueber einen
+# Hilfscontainer ohne Netz, der nur das Verzeichnis dieser Sicherung sieht.
+full_backup_staging_loeschen() {
+  local staging="$1"
+  if rm -rf -- "$staging" 2>/dev/null; then return 0; fi
+  info "Klartext-Staging laesst sich nicht direkt loeschen (Dateien eines anderen Benutzers?); zweiter Versuch ueber einen Hilfscontainer: $staging"
+  docker run --rm --network none --read-only --user 0:0 --cap-drop ALL --cap-add DAC_OVERRIDE \
+    --security-opt no-new-privileges:true --entrypoint rm -v "$(dirname -- "$staging"):/sicherung" \
+    "${TAXTRONIK_ALPINE_BACKUP_IMAGE:-$ALPINE_BACKUP_IMAGE_DEFAULT}" -rf -- /sicherung/.staging || true
+  [[ ! -e "$staging" ]] || {
+    warn "Klartext-Staging mit unverschluesselten Kanzleidateien laesst sich nicht loeschen; als root entfernen: $staging"
+    return 1
+  }
+}
+
 cleanup_abandoned_full_backup_staging() {
   local full_root candidate
   full_root="$(resolve_backup_host_dir)/full"
@@ -708,7 +727,7 @@ cleanup_abandoned_full_backup_staging() {
   while IFS= read -r candidate; do
     [[ "$candidate" == "$full_root"/*/.staging ]] || die "Unsicheres Staging-Cleanup verweigert: $candidate"
     warn "Verwaistes Plaintext-Staging eines abgebrochenen Full-Backups entfernen: $candidate"
-    rm -rf -- "$candidate"
+    full_backup_staging_loeschen "$candidate" || die "Kein Full-Backup, solange das verwaiste Klartext-Staging liegt."
   done < <(find "$full_root" -mindepth 2 -maxdepth 2 -type d -name .staging -print)
 }
 
@@ -804,7 +823,7 @@ remove_full_backup_staging() {
   local staging="$1" expected_parent
   expected_parent="$(resolve_backup_host_dir)/full/"
   case "$staging" in
-    "$expected_parent"*/.staging) rm -rf -- "$staging" ;;
+    "$expected_parent"*/.staging) full_backup_staging_loeschen "$staging" ;;
     *) die "Unsicheres Staging-Cleanup verweigert: $staging" ;;
   esac
 }
@@ -1172,6 +1191,9 @@ cmd_backup_decrypt() {
 cmd_backup_offsite() {
   local dest="${1:-}"
   [[ -n "$dest" && -d "$dest" ]] || die "Nutzung: ./taxtronik backup-offsite <full-backup-verzeichnis>"
+  # Mit "/" am Ende laege der Receipt im signierten Verzeichnis, dessen Inventar
+  # dann nicht mehr stimmt; docker braucht zudem einen absoluten Pfad.
+  dest="$(CDPATH='' cd -- "$dest" && pwd -P)" || die "Backup-Verzeichnis nicht lesbar: $1"
   load_env
   cmd_backup_verify "$dest"
   upload_full_backup_offsite "$dest"

@@ -3428,6 +3428,61 @@ test_object_export_has_a_complete_manifest_or_none() {
   pass "an object export has a complete manifest or none"
 }
 
+# Der aws-cli-Container schrieb als root: Ohne root scheiterte das Loeschen des
+# Klartext-Stagings, backup-full blieb unversiegelt und jeder weitere brach ab.
+test_full_backup_staging_is_removable_without_root() {
+  local ablage="$TMP_DIR/staging-fremd" calls="$TMP_DIR/staging-fremd.calls" out="$TMP_DIR/staging-fremd.out"
+  local sicherung="$TMP_DIR/staging-fremd/full/20261226T010000Z" weg fall
+  loeschen() (
+    BACKUP_HOST_DIR="$ablage"
+    # Ein Verzeichnis ohne Schreibrecht sperrt wie ein fremder Eigentuemer; root
+    # haelt das nicht auf.
+    if [[ "$(id -u)" == 0 ]]; then rm() { return 1; }; fi
+    docker() {
+      printf '%s\n' "$*" >>"$calls"
+      [[ "$fall" == loeschbar && " $* " == *" -v $sicherung:/sicherung "* && "${*: -1}" == /sicherung/.staging ]] || return 1
+      chmod -R u+w "$sicherung/.staging"
+      command rm -rf -- "$sicherung/.staging"
+    }
+    case "$weg" in
+      laufend) remove_full_backup_staging "$sicherung/.staging" ;;
+      verwaist) cleanup_abandoned_full_backup_staging ;;
+    esac
+    printf 'Ablauf fortgesetzt\n'
+  )
+  for weg in laufend verwaist; do
+    for fall in loeschbar gescheitert; do
+      mkdir -p "$sicherung/.staging/object-store-byte-export/gobd"
+      printf 'Klartext' >"$sicherung/.staging/object-store-byte-export/gobd/akte.pdf"
+      chmod 0555 "$sicherung/.staging/object-store-byte-export/gobd"
+      : >"$calls"
+      # Eigene bash-Optionen: Wie im Lauf beendet ein Fehler den Ablauf.
+      set +e; ( set -e; loeschen ) >"$out" 2>&1; set -e
+      assert_contains "$calls" "run --rm --network none --read-only --user 0:0 --cap-drop ALL"
+      if [[ "$fall" == loeschbar ]]; then
+        [[ ! -e "$sicherung/.staging" ]] || { cat "$out" >&2; test_fail "$weg: plaintext staging left behind"; }
+        [[ -d "$sicherung" ]] || test_fail "$weg: more than the staging was deleted"
+        assert_contains "$out" "Ablauf fortgesetzt"
+      else
+        assert_not_contains "$out" "Ablauf fortgesetzt"
+        assert_contains "$out" "als root entfernen: $sicherung/.staging"
+        chmod -R u+w "$ablage"
+      fi
+    done
+  done
+  # Neue Exporte gehoeren dem Betreiber.
+  : >"$calls"
+  (
+    require_cmd() { :; }
+    docker() { printf '%s\n' "$*" >>"$calls"; }
+    BACKUP_HOST_DIR="$ablage" S3_ACCESS_KEY=test S3_SECRET_KEY=test BACKUP_OBJECT_BUCKETS=gobd
+    run_backup_files "$ablage/export"
+  ) >"$out" 2>&1 || { cat "$out" >&2; test_fail "the export failed"; }
+  assert_contains "$calls" "--user $(id -u):$(id -g) "
+  assert_contains "$calls" "-e HOME=/tmp "
+  pass "plaintext staging is removable without root and new exports belong to the operator"
+}
+
 test_object_export_validates_bucket_paths_before_transfer() {
   local invalid calls="$TMP_DIR/invalid-bucket-calls" dest="$TMP_DIR/invalid-bucket-export"
   for invalid in '  ' '*' 'good ../bad' 'buckets.txt' 'manifest.txt'; do
@@ -3603,7 +3658,8 @@ stub_update_runtime() {
 
   record_step() { printf '%s\n' "$*" >>"$OPS_SEQUENCE"; }
   require_cmd() { :; }
-  prepare_env_interactive() { record_step prepare-env; }
+  # Bei verwaltetem fibu haelt der Lauf ab hier auch die fibu-Sperre.
+  prepare_env_interactive() { record_step prepare-env; [[ -z "${OPS_GIT_HINTERGRUND:-}" ]] || fibu_sperren; }
   load_env() { record_step load-env; }
   prepare_source_version_for_checkout() { record_step prepare-source-version; }
   preflight_common() { record_step preflight; }
@@ -3741,10 +3797,10 @@ test_update_schema_error_stops_before_migration() {
 # Repositorys die geerbte Sperre; der naechste Versuch wurde abgewiesen.
 test_background_git_cleanup_never_keeps_the_run_lock() {
   local sequence="$TMP_DIR/git-hintergrund.log" out="$TMP_DIR/git-hintergrund.out" root="$TMP_DIR/git-hintergrund-root"
-  local pids="$TMP_DIR/git-hintergrund.pids" fall erwartet pid befehl
+  local pids="$TMP_DIR/git-hintergrund.pids" fall erwartet pid befehl sperre FIBU_SECRETS_DIR="$root/fibu-geheim"
   mkdir -p "$root"; : >"$root/.state.lock"
   sperre_nach() {
-    : >"$pids"; : >"$sequence"; rm -rf -- "$TMP_DIR/git-hintergrund-signal"
+    : >"$pids"; : >"$sequence"; rm -rf -- "$TMP_DIR/git-hintergrund-signal" "$FIBU_SECRETS_DIR"
     if OPS_GIT_HINTERGRUND="$pids" OPS_SEQUENCE="$sequence" OPS_MOCK_ROOT="$root" "$1" >"$out" 2>&1; then
       cat "$out" >&2; test_fail "$1 did not fail"
     fi
@@ -3752,7 +3808,10 @@ test_background_git_cleanup_never_keeps_the_run_lock() {
     while read -r pid befehl; do
       kill -0 "$pid" 2>/dev/null || test_fail "$1: background process of git $befehl already ended"
     done <"$pids"
-    flock -n "$root/.state.lock" true || test_fail "$1: background git cleanup still holds the run lock"
+    [[ -s "$FIBU_SECRETS_DIR/sperre" ]] || test_fail "$1: the run never took the fibu lock"
+    for sperre in "$root/.state.lock" "$FIBU_SECRETS_DIR/sperre"; do
+      flock -n "$sperre" true || test_fail "$1: background git cleanup still holds ${sperre##*/}"
+    done
     while read -r pid befehl; do kill "$pid" 2>/dev/null || true; done <"$pids"
   }
   gescheitertes_update() { OPS_SCHEMA_STATUS=1 run_mock_update; }
@@ -3784,18 +3843,23 @@ test_background_git_cleanup_never_keeps_the_run_lock() {
       case "$*" in
         clone*) mkdir -p "${*: -1}/.git" ;;
         *"remote get-url"*) printf '%s\n' "$SIGNAL_GIT_URL" ;;
-        *checkout*) return 1 ;;
+        # Nach clone und fetch: Der Lauf selbst haelt beide Sperren weiter.
+        *checkout*)
+          if flock -n "$STATE.lock" true || flock -n "$FIBU_SECRETS_DIR/sperre" true; then : >"$root/frei"; fi
+          return 1 ;;
         *FETCH_HEAD*) printf '%s\n' "$MOCK_TARGET_COMMIT" ;;
       esac
     }
     dienstlauf_sperren
+    fibu_sperren
     build_signal_from_source deploy
   )
   for fall in "gescheitertes_update:fetch merge" "release_update:fetch merge" "signal_bau:clone fetch"; do
     erwartet="${fall#*:}"
     sperre_nach "${fall%%:*}" "$erwartet"
   done
-  pass "git cleanup in the background never keeps the lock of a failed run"
+  [[ ! -e "$root/frei" ]] || test_fail "a git call released a lock of the running command"
+  pass "git cleanup in the background never keeps a lock of a failed run"
 }
 
 test_update_backup_failure_leaves_checkout_untouched() {
@@ -6196,6 +6260,45 @@ test_failed_offsite_upload_keeps_the_receipt() {
   pass "a failed offsite upload keeps the receipt of an earlier one"
 }
 
+# Mit "/" am Ende (Tab-Vervollstaendigung) lag der Receipt im signierten
+# Verzeichnis; jede weitere Pruefung des intakten Backups scheiterte.
+test_offsite_upload_keeps_the_backup_verifiable() {
+  local ablage="$TMP_DIR/offsite-pfad" keys="$TMP_DIR/offsite-pfad-keys" out="$TMP_DIR/offsite-pfad.out"
+  local calls="$TMP_DIR/offsite-pfad.calls" pfad dest runde
+  mkdir -p "$ablage"
+  ablage="$(cd "$ablage" && pwd -P)"
+  node_host "$REPO_ROOT/scripts/backup/manifest.mjs" generate-key --out-dir "$keys" >/dev/null
+  offsite() (
+    cd "$ablage"
+    load_env() {
+      BACKUP_MANIFEST_PUBLIC_KEY_FILE="$keys/backup-manifest-public.pem"
+      BACKUP_OFFSITE_ENDPOINT=https://offsite.example.test BACKUP_OFFSITE_BUCKET=sicherung
+      BACKUP_OFFSITE_ACCESS_KEY=zugang BACKUP_OFFSITE_SECRET_KEY=geheim S3_ENDPOINT=http://seaweedfs:8333
+    }
+    node() { node_host "$@"; }
+    docker() {
+      printf '%s\n' "$*" >>"$calls"
+      printf 'full-backup.tar.age\t10\nmanifest.json\t20\nmanifest.json.sig\t30\n'
+    }
+    cmd_backup_offsite "$1"
+  )
+  for pfad in "$ablage/lauf-1/" lauf-2 lauf-3/; do
+    dest="$ablage/$(basename "$pfad")"
+    mkdir -p "$dest"
+    printf 'dump-bytes' >"$dest/full-backup.tar.age"
+    node_host "$REPO_ROOT/scripts/backup/manifest.mjs" create --root "$dest" \
+      --private-key "$keys/backup-manifest-private.pem" --version 1.2.3 --commit "$MOCK_SOURCE_COMMIT" >/dev/null
+    # Der zweite Lauf prueft das Backup erneut.
+    for runde in 1 2; do
+      : >"$calls"
+      offsite "$pfad" >"$out" 2>&1 || { cat "$out" >&2; test_fail "$pfad: upload $runde failed"; }
+      assert_contains "$calls" "-v $dest:/backup:ro"
+      [[ -s "$dest.offsite-receipt.txt" ]] || test_fail "$pfad: no receipt next to the backup"
+    done
+  done
+  pass "an offsite upload keeps the signed backup verifiable for every spelling of its path"
+}
+
 # Dieselbe Ursache in den Zustands- und Markerdateien: Ein leerer Stand verliert
 # den Rueckweg des Rollbacks, eine leere Traefik-Route das Portal.
 # Ein Abbruch mitten im Schreiben liess eine Kopie der .env mit allen Geheimnissen
@@ -6442,6 +6545,7 @@ run_test test_run_backup_uses_resolved_host_path
 run_test test_n8n_dump_publishes_only_a_complete_archive
 run_test test_object_export_propagates_bucket_failure
 run_test test_object_export_has_a_complete_manifest_or_none
+run_test test_full_backup_staging_is_removable_without_root
 run_test test_object_export_validates_bucket_paths_before_transfer
 run_test test_tcms_backup_rejects_unavailable_volume_inventory
 run_test test_tcms_backup_finds_a_volume_without_compose_labels
@@ -6504,6 +6608,7 @@ run_test test_set_env_keeps_every_line_of_a_latin1_env
 run_test test_latin1_env_is_read_completely
 run_test test_new_env_is_complete_or_absent
 run_test test_failed_offsite_upload_keeps_the_receipt
+run_test test_offsite_upload_keeps_the_backup_verifiable
 run_test test_interrupted_writes_leave_no_copy_of_secrets
 run_test test_state_files_survive_write_errors
 run_test test_ensure_secret_reports_known_dev_defaults

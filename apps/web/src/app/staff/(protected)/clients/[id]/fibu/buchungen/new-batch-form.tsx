@@ -45,7 +45,7 @@ export interface NewBatchUnit {
   }[];
 }
 
-/** Zeitraum eines festgeschriebenen Stapels der Liste. */
+/** Zeitraum eines festgeschriebenen Stapels. */
 export interface PostedPeriod {
   readonly unitName: string;
   readonly from: string | null;

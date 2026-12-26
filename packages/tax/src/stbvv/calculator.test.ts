@@ -204,6 +204,42 @@ describe('STBVV-CALCULATION-001: source tables and full fee inventory', () => {
       }),
     ).toThrow('nicht kombinieren');
   });
+  it('ordnet Auslagen und Gebühren unabhängig von mehrfachen Leerzeichen zu', () => {
+    const post = (matter: string, id = 'post') => ({
+      id,
+      matter,
+      kind: 'POST_PERCENT' as const,
+      justification: 'Postleistung im Auftrag erbracht.',
+    });
+    const gebuehr = line('24-1-1', { rate: 6 });
+    const soll = calc([gebuehr], { expenses: [post('Auftrag 2026')] });
+    for (const [position, auslage] of [
+      ['Auftrag  2026', 'Auftrag 2026'],
+      ['Auftrag 2026', 'Auftrag  2026'],
+      [' Auftrag\t2026 ', 'Auftrag 2026 '],
+    ] as const)
+      expect(calc([{ ...gebuehr, matter: position }], { expenses: [post(auslage)] })).toEqual(soll);
+
+    // Beide Schreibweisen sind eine Angelegenheit: für § 12, die Abgeltung und die
+    // Postpauschale, die aus der Summe beider Gebühren entsteht und einmal anfällt.
+    const zweite = line('13', { matter: 'Auftrag  2026', minutes: 15 });
+    const kleine = line('24-1-15', { rawValue: 0, rate: 1 });
+    const beide = calc([kleine, zweite], { expenses: [post('Auftrag 2026')] });
+    expect(beide.expenses[0]!.netCents).toBe(
+      Math.round((beide.lines[0]!.netCents + beide.lines[1]!.netCents) * 0.2),
+    );
+    expect(() => calc([gebuehr, { ...gebuehr, id: 'b', matter: 'Auftrag  2026' }])).toThrow('§ 12');
+    expect(() => calc([line('24-1-7'), line('33-1', { matter: 'Auftrag  2026' })])).toThrow(
+      'abgegolten',
+    );
+    expect(() =>
+      calc([gebuehr], { expenses: [post('Auftrag 2026'), post('Auftrag  2026', 'post2')] }),
+    ).toThrow('nur einmal');
+    expect(() => calc([gebuehr], { expenses: [post('Auftrag 2027')] })).toThrow(
+      'vorhandene Angelegenheit',
+    );
+    expect(() => calc([line('24-1-1', { matter: '  ' })])).toThrow('Zeitraum fehlt');
+  });
   it('berechnet die elektronische Überlassung nach VV 7000 Nr. 2 je dokumentiertem Arbeitsgang', () => {
     const fee = line('24-1-1');
     const first = {

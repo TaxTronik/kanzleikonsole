@@ -113,7 +113,7 @@ shield_exit_cleanup() {
 # Abbruch (notfall_traps) und im aktualisierten Operator, der ein Update
 # fortsetzt (reexec_updated_operator): Beide erben die Sperre. Git startet im
 # Hintergrund ein Aufraeumen des Repositorys, das einen gescheiterten Lauf
-# ueberlebt; clone, fetch und merge laufen deshalb mit 6>&-.
+# ueberlebt; clone, fetch und merge laufen deshalb ueber git_ohne_sperren.
 # $1: Wartezeit in Sekunden. Geplante Sicherungen warten laenger.
 dienstlauf_sperren() {
   local datei="$STATE.lock" frist="${1:-3}"
@@ -128,6 +128,20 @@ dienstlauf_sperren() {
 
 # Nach Erfolg und waehrend der Wartezeit von rotate-key.
 dienstlauf_freigeben() { flock -u 6; }
+
+# git ohne die Sperren dieses Laufs: Dateideskriptor 6 und die fibu-Sperre
+# (fibu_sperren). Deren Nummer vergibt bash, und nach reexec_updated_operator ist
+# sie nur geerbt; deshalb wird der Deskriptor an seiner Datei erkannt. Die
+# Subshell schliesst nur ihre Kopien, der Lauf behaelt beide Sperren.
+git_ohne_sperren() (
+  exec 6>&-
+  for fd in /proc/self/fd/*; do
+    [[ "$fd" -ef "$FIBU_SECRETS_DIR/sperre" ]] || continue
+    fd="${fd##*/}"
+    exec {fd}>&-
+  done
+  git "$@"
+)
 
 assert_production_env() {
   [[ "${NODE_ENV:-production}" == "production" ]] || \
