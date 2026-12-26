@@ -1785,6 +1785,11 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 - CI: Typecheck von `db` und Worker läuft nicht mehr in die Speichergrenze von Node. Der
   Secret-Scan hält Regelkennungen des Fachkatalogs in Kommentaren nicht mehr für Schlüssel. Zwei
   Ops-Tests und der Test der Herstellerabfrage laufen auch auf Ubuntu 22.04.
+- CI-Tests: Zwei Tests hingen vom Tempo des Rechners ab; das Produktverhalten bleibt gleich
+  ([Prüfbericht](docs/reviews/2026-12-26-ci-fehler.md#nachtrag-vom-26-dezember-2026-ci-lauf-1831)).
+  Der E2E-Test zum Betrieb am Bankkonto wechselt die Seite erst nach dem Speichern. Der Test zum
+  abgelaufenen Zeitstempel-Lease setzt den Ablauf selbst statt 300 ms abzuwarten
+  (AUDIT-RFC3161-ANCHOR-001).
 - Finanzbuchführung: Vermerkt die Kanzlei einen abgelehnten Beleg als erledigt, geht er nicht mehr
   an die Finanzbuchführung, auch wenn noch eine Wiederholung aussteht oder das Nachreichen gerade
   läuft. Bisher konnte er danach trotzdem übergeben und das Dokument wieder gesperrt werden

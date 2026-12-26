@@ -21,11 +21,13 @@ import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '@taxtronik/db/prisma-adapter';
 import { IMMEDIATE_ANCHOR_ACTIONS, tenantsDueForAnchoring } from '../anchor-schedule';
 import {
+  ANCHOR_LEASE_TTL_MS,
   anchorLatestWithLease,
   claimAnchorLease,
+  type AnchorAttempt,
   type SettledAnchorAttempt,
 } from '../anchor-lease';
-import { ANCHOR_LEASE_EXPIRED_REASON, EvidenceService } from '../service';
+import { ANCHOR_LEASE_EXPIRED_REASON, EvidenceService, type EvidenceTx } from '../service';
 import type { TimestampPort, TimestampResult } from '../ports/timestamp';
 
 // Wie verify-checkpoint-db.test.ts: nur mit ausdrücklichem Opt-in im db-Job.
@@ -99,6 +101,22 @@ class GatedTsa implements TimestampPort {
     const ok = await this.verify(payload, response);
     return { ok, trustAnchored: ok };
   }
+}
+
+/** Wartet auf die TSA-Anfrage. Endet der Lauf vorher, nennt der Fehler dessen Ergebnis. */
+async function tsaRequested(tsa: GatedTsa, run: Promise<AnchorAttempt>): Promise<void> {
+  const early = await Promise.race([tsa.entered.then(() => null), run]);
+  expect(early, 'Lauf endete vor der TSA-Anfrage').toBeNull();
+}
+
+/** Gilt der Lease ab Beginn mindestens und ab jetzt höchstens `ttlMs`? Unabhängig vom Tempo. */
+async function leaseLasts(db: EvidenceTx, tenantId: string, ttlMs: number): Promise<boolean> {
+  const rows = await db.$queryRaw<Array<{ ok: boolean }>>`
+    SELECT expires_at >= acquired_at + ${ttlMs}::int * interval '1 millisecond'
+       AND expires_at <= clock_timestamp() + ${ttlMs}::int * interval '1 millisecond' AS ok
+    FROM audit_anchor_lease WHERE tenant_id = ${tenantId}::uuid
+  `;
+  return rows.length === 1 && rows[0]!.ok;
 }
 
 const ROLLBACK = new Error('rollback');
@@ -309,7 +327,7 @@ const MIN_INTERVAL_MS = 60_000;
           settled.push(attempt);
         },
       );
-      await tsa.entered;
+      await tsaRequested(tsa, first);
 
       // Die einzige Pool-Verbindung ist während des TSA-Aufrufs frei.
       await expect(single.$queryRaw`SELECT 1::int AS one`).resolves.toEqual([{ one: 1 }]);
@@ -353,11 +371,18 @@ const MIN_INTERVAL_MS = 60_000;
     try {
       await entries(owner as unknown as Tx, expiredTenant, ['invoice.send']);
       slow.hold();
-      const first = anchorLatestWithLease(new EvidenceService(slow), owner, expiredTenant, {
-        leaseTtlMs: 300,
-      });
-      await slow.entered;
-      await new Promise((resolve) => setTimeout(resolve, 500));
+      const first = anchorLatestWithLease(new EvidenceService(slow), owner, expiredTenant);
+      await tsaRequested(slow, first);
+      expect(await leaseLasts(owner, expiredTenant, ANCHOR_LEASE_TTL_MS)).toBe(true);
+      // Den Ablauf setzt der Test selbst. Eine kurze Lease-Dauer wäre bei langsamer
+      // Datenbank schon vor der TSA-Anfrage um, und `entered` käme nie.
+      const expired = await owner.$executeRaw`
+        UPDATE audit_anchor_lease
+        SET acquired_at = clock_timestamp() - interval '10 minutes',
+            expires_at = clock_timestamp() - interval '1 second'
+        WHERE tenant_id = ${expiredTenant}::uuid
+      `;
+      expect(expired).toBe(1);
       // Der Lease ist abgelaufen: ein zweiter Lauf übernimmt und verankert.
       expect(
         await anchorLatestWithLease(new EvidenceService(new GatedTsa()), owner, expiredTenant),
@@ -392,6 +417,7 @@ const MIN_INTERVAL_MS = 60_000;
     await inRollback(async (tx) => {
       const first = await claimAnchorLease(tx, lockTenant, 60_000);
       expect(first).not.toBeNull();
+      expect(await leaseLasts(tx, lockTenant, 60_000)).toBe(true);
       expect(await claimAnchorLease(tx, lockTenant, 60_000)).toBeNull();
       await tx.$executeRaw`
         UPDATE audit_anchor_lease

@@ -499,7 +499,10 @@ test.describe('Finanzbuchführung gegen den fibu-Dienst (F6)', () => {
     await lead.getByRole('button', { name: 'Bankkonto anlegen' }).click();
     const betriebAmKonto = lead.getByRole('combobox', { name: 'Betrieb für Ladenkonto' });
     await betriebAmKonto.selectOption({ label: 'Hofladen' });
-    await expect(lead.getByText(/Ladenkonto.*Hofladen/).first()).toBeVisible();
+    // Das Feld zeigt den Stand des Servers: Erst nach dem Speichern steht dort der Betrieb.
+    // Ein früherer Seitenwechsel bricht die Server-Aktion ab.
+    await expect(betriebAmKonto.locator('option:checked')).toHaveText('Hofladen');
+    await expect(betriebAmKonto).toBeEnabled();
     await lead.goto(`${base}/einstellungen`);
     await expect(
       lead.getByRole('region', { name: 'Bankkonten' }).getByRole('listitem'),
