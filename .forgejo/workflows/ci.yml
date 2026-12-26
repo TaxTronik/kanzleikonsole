@@ -1611,12 +1611,13 @@ jobs:
           python3 --version
 
       # nginx-template.test.mjs prueft infra/nginx/taxtronik.conf.example mit
-      # echtem nginx und Echo-Backend; in CI Pflicht.
+      # echtem nginx und Echo-Backend; in CI Pflicht. nginx-core statt nginx-light:
+      # Ubuntu 22.04 baut nginx-light ohne limit_req.
       - name: nginx installieren
         run: |
           if ! command -v nginx >/dev/null 2>&1; then
             bash scripts/ci/apt.sh update
-            bash scripts/ci/apt.sh install -y --no-install-recommends nginx-light openssl
+            bash scripts/ci/apt.sh install -y --no-install-recommends nginx-core openssl
           fi
           nginx -v
 
