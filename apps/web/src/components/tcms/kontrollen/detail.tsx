@@ -50,6 +50,7 @@ import { Abschnitt, DetailBereich, DetailZustand, SperrHinweis } from '../bereic
 import type { TcmsAktion } from '../bereich-b/ergebnis';
 import { mitStand, selbstBeantragt } from '../bereich-b/seite';
 import { isoDatumText, isoZeitpunktText } from '../format';
+import { DurchfuehrungLink } from '../durchfuehrung/durchfuehrung-link';
 import { DesignBadge, DurchfuehrungBadge, SchluesselBadge } from './badges';
 import {
   BETRIEB_BADGE,
@@ -57,6 +58,8 @@ import {
   BETRIEB_LABEL,
   KONTROLL_AUDIT_LABEL,
   kontrolleAuditText,
+  PLAN_UNVOLLSTAENDIG,
+  turnusVerstrichenText,
 } from './labels';
 import { personKurz } from './liste';
 import { ZustaendigkeitFormular, type PersonOption } from './zustaendigkeit';
@@ -475,11 +478,17 @@ function AbweichungBedienung({ t }: { t: Teil }) {
       </p>
     );
   }
+  // Gesehene Mindestfrequenz: Eine Neubewertung kann sie seit dem Laden geändert haben.
+  const gesehen = {
+    ...felder,
+    mindestTurnus: k.ableitung.mindest.turnus,
+    mindestAnlass: String(k.ableitung.mindest.anlass),
+  };
   return (
     <>
       <AktionsKnopf
         aktion={aktionen.abweichungEntscheiden}
-        felder={{ ...felder, entscheidung: 'FREIGEBEN' }}
+        felder={{ ...gesehen, entscheidung: 'FREIGEBEN' }}
         beschriftung={
           <>
             <Check className="h-3.5 w-3.5" aria-hidden="true" /> Abweichung freigeben
@@ -491,7 +500,7 @@ function AbweichungBedienung({ t }: { t: Teil }) {
         ausloeser="Ablehnen …"
         titel={`${k.code} · Frequenzabweichung ablehnen`}
         aktion={aktionen.abweichungEntscheiden}
-        felder={{ ...felder, entscheidung: 'ABLEHNEN' }}
+        felder={{ ...gesehen, entscheidung: 'ABLEHNEN' }}
         bestaetigen="Ablehnen"
         vierAugen={false}
         gefahr
@@ -663,13 +672,14 @@ type Durchfuehrung = KontrolleDetail['durchfuehrungen'][number];
 function DurchfuehrungZeile({ t, d }: { t: Teil; d: Durchfuehrung }) {
   return (
     <li className="flex flex-wrap items-center justify-between gap-2">
-      <Link
+      <DurchfuehrungLink
+        entfernt={d.entfernt}
         href={t.link(`${t.basis}/durchfuehrungen/${encodeURIComponent(d.id)}`)}
         className="text-sm hover:underline"
       >
         <TcmsText>{d.periodeLabel}</TcmsText>
         {d.ausserplanmaessig ? <span className="text-xs text-muted"> · außerplanmäßig</span> : null}
-      </Link>
+      </DurchfuehrungLink>
       <span className="flex flex-wrap items-center gap-1.5">
         <span className="text-xs text-muted">fällig {isoDatumText(d.faelligAm)}</span>
         <DurchfuehrungBadge d={d} />
@@ -686,6 +696,36 @@ function DurchfuehrungZeile({ t, d }: { t: Teil; d: Durchfuehrung }) {
         ) : null}
       </span>
     </li>
+  );
+}
+
+/** Lücken der Planung laut Dienst: verstrichener Turnus und unvollständiger Rückblick. */
+function PlanHinweise({ t }: { t: Teil }) {
+  const { k } = t;
+  const ende = t.ctx.programm?.wirksamBis?.slice(0, 10);
+  return (
+    <>
+      {k.turnusVerstrichenSeit ? (
+        <p className="alert-warning text-xs" role="note">
+          {turnusVerstrichenText(k.turnusVerstrichenSeit)}
+          {ende && ende < t.ctx.stand ? (
+            <>
+              {' '}
+              Der Wirksamkeitszeitraum endete am {isoDatumText(ende)}; fortgesetzt wird er im{' '}
+              <Link className="underline" href={t.link(t.basis)}>
+                Cockpit
+              </Link>
+              .
+            </>
+          ) : null}
+        </p>
+      ) : null}
+      {k.planUnvollstaendig ? (
+        <p className="text-xs text-muted" role="note">
+          {PLAN_UNVOLLSTAENDIG}
+        </p>
+      ) : null}
+    </>
   );
 }
 
@@ -717,6 +757,7 @@ function DurchfuehrungenAbschnitt({ t }: { t: Teil }) {
         </span>
       }
     >
+      <PlanHinweise t={t} />
       {durchf.length === 0 ? (
         <p className="text-sm text-muted">{leer}</p>
       ) : (

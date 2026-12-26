@@ -173,6 +173,9 @@ describe('parseFormData-Migrationsrest', () => {
     // Versand eines Login-Links liest von Beginn an über parseFormData (+1).
     // FIBU-NACHWEIS-001: „Erneut übergeben“ und „Erledigt“ der Belegübergabe
     // (staff/fibu/actions.ts) lesen von Beginn an über parseFormData (+1).
-    expect(shared).toBe(182);
+    // TCMS-DIENST-001: Gesehener Stand beim Bestätigen im Portal, Gegenzeichnen,
+    // Beenden und Fortsetzen des Zeitraums, Frequenzabweichung und Ablehnen eines
+    // Risikovorschlags lesen von Beginn an über parseFormData (+6).
+    expect(shared).toBe(188);
   });
 });

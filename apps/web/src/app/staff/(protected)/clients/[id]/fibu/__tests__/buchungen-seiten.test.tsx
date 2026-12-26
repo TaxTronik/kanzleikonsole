@@ -851,6 +851,18 @@ describe('Neubuchung nach Storno (FIBU-POST-IMMUTABLE-001)', () => {
     expect(vorgabe.correctionOf?.reversalOfId).toBe('12121212-1212-4212-8212-121212121212');
   });
 
+  it('NP-30: übernimmt den Text des Originals, auch wenn Text und Grund „ – “ enthalten', () => {
+    const vorgabe = correctionPrefill(
+      {
+        ...storno(),
+        description: 'Storno: Internet – Dezember – Konto falsch – siehe Beleg',
+        reversalOfDescription: 'Internet – Dezember',
+      },
+      KATALOG,
+    );
+    expect(vorgabe.header.description).toBe('Neubuchung: Internet – Dezember');
+  });
+
   it('FP-S2-N05: übernimmt das Leistungsdatum des Originals, wenn es eines gibt', () => {
     // Fehlt es, fällt die Neubuchung in den Monat des Belegdatums statt in den
     // der Leistung; die Voranmeldung liefe auseinander.

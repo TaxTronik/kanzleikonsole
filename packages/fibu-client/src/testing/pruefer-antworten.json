@@ -1,6 +1,6 @@
 {
   "herkunft": "Antworten des echten fibu-Dienstes; packages/fibu-client/src/__tests__/vertrag-pruefer.test.ts",
-  "fibuCommit": "db92ce296a94d980a231dc97a9b4d5a6b031386f",
+  "fibuCommit": "4dfb2b340466bec7ff66e69856d69f2f48384008",
   "antworten": {
     "umsatzsteuer": {
       "freigabe": {
@@ -196,6 +196,7 @@
                 "reference": "RE-200",
                 "postingDate": "2026-09-10",
                 "position": 1,
+                "amountStatus": "MULTIPLE_DOCUMENTS",
                 "grossAmount": null,
                 "taxAmount": null,
                 "taxCode": "9"
@@ -215,6 +216,7 @@
                 "reference": "RE-200",
                 "postingDate": "2026-09-10",
                 "position": 1,
+                "amountStatus": "MULTIPLE_DOCUMENTS",
                 "grossAmount": null,
                 "taxAmount": null,
                 "taxCode": "9"
@@ -234,6 +236,7 @@
                 "reference": "RE-100",
                 "postingDate": "2026-08-14",
                 "position": 1,
+                "amountStatus": "RECORDED",
                 "grossAmount": "119.00",
                 "taxAmount": "19.00",
                 "taxCode": "9"
@@ -248,9 +251,10 @@
         "pages": 1,
         "exports": []
       },
-      "blattAusserhalb": {
-        "code": "4360",
-        "name": "Betriebliche Versicherungen",
+      "blattAusserhalb": null,
+      "blattOhneTreffer": {
+        "code": "1200",
+        "name": "Hauptgeschäftskonto bei der Bank",
         "total": 0,
         "page": 1,
         "pages": 1,
@@ -553,7 +557,8 @@
                 "reference": "VS-300",
                 "postingDate": "2026-09-15",
                 "position": 1,
-                "grossAmount": null,
+                "amountStatus": "LINE",
+                "grossAmount": "300.00",
                 "taxAmount": null,
                 "taxCode": null
               }
@@ -572,6 +577,7 @@
                 "reference": "RE-200",
                 "postingDate": "2026-09-10",
                 "position": 1,
+                "amountStatus": "MULTIPLE_DOCUMENTS",
                 "grossAmount": null,
                 "taxAmount": null,
                 "taxCode": "9"
@@ -591,6 +597,7 @@
                 "reference": "RE-200",
                 "postingDate": "2026-09-10",
                 "position": 1,
+                "amountStatus": "MULTIPLE_DOCUMENTS",
                 "grossAmount": null,
                 "taxAmount": null,
                 "taxCode": "9"
@@ -610,6 +617,7 @@
                 "reference": "RE-100",
                 "postingDate": "2026-08-14",
                 "position": 1,
+                "amountStatus": "RECORDED",
                 "grossAmount": "119.00",
                 "taxAmount": "19.00",
                 "taxCode": "9"

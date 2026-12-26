@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { createElement, type ReactNode } from 'react';
 import { expect, it } from 'vitest';
 import { within } from '@testing-library/dom';
 import { ENDPUNKTE } from '@taxtronik/tcms-contract';
@@ -8,6 +8,7 @@ import {
   neuerNachtrag,
 } from '../../../../../../packages/tcms-client/src/__tests__/durchfuehrung-fixture';
 import { DEMO } from '@/__tests__/tcms-fixtures';
+import { ShownClientProvider } from '@/components/shown-client';
 import { tcmsClient } from '../dienst';
 import { tcmsMandantSeite, tcmsPortalSeite } from '../seite';
 import { TCMS_AKTION_TEXTE } from '../zustand';
@@ -40,9 +41,13 @@ export function pruefeDurchfuehrungsformulare(als: (person: Person) => void, ren
   async function oeffnen(id: string, kanal: Kanal) {
     if (kanal === 'Portal') {
       const { default: Seite } = await import('@/app/portal/(protected)/tcms/aufgaben/[id]/page');
-      return (
-        await rendern(Seite({ params: Promise.resolve({ id }), searchParams: Promise.resolve({}) }))
-      ).container;
+      const inhalt = await Seite({
+        params: Promise.resolve({ id }),
+        searchParams: Promise.resolve({}),
+      });
+      // Wie im Portal-Layout: Die Seite gehört zum angezeigten Mandanten der Sitzung.
+      const angezeigt = { clientId: DEMO.talwind, contactId: DEMO.murat, children: inhalt };
+      return (await rendern(createElement(ShownClientProvider, angezeigt))).container;
     }
     const { default: Seite } =
       await import('@/app/staff/(protected)/clients/[id]/tcms/durchfuehrungen/[did]/page');
@@ -148,10 +153,16 @@ export function pruefeDurchfuehrungsformulare(als: (person: Person) => void, ren
         status: 'ZUR_GEGENZEICHNUNG',
         ergebnisKommentar: frisch.get('ergebnisKommentar'),
       });
+      // Gegengezeichnet wird die gelesene Fassung (Angaben und Nachweise).
+      const anna = await akteur('anna');
+      const { daten: gesehen } = await rufeEndpunkt(client, ENDPUNKTE.durchfuehrungLesen, {
+        params,
+        akteur: anna,
+      });
       await rufeEndpunkt(client, ENDPUNKTE.durchfuehrungGegenzeichnen, {
         params,
-        akteur: await akteur('anna'),
-        body: {},
+        akteur: anna,
+        body: { bisher: gesehen.fassung },
       });
     },
     60000,

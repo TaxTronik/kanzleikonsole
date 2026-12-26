@@ -237,6 +237,19 @@ describe('Berichtigen und Austritt', () => {
     );
   });
 
+  it('zeigt mit Ursache des Dienstes nur deren Text', async () => {
+    h.austragen.mockResolvedValue({
+      ok: false,
+      error: 'Fester Text der Ursache.',
+      konflikt: 'STATUS_UNPASSEND',
+      ursache: 'AUSTRITT_EINGETRAGEN',
+    });
+    await zeige([person(1, { inUse: true })]);
+    fireEvent.click(screen.getByRole('button', { name: /Austritt von/ }));
+    fireEvent.submit(feld('Letzter Tag der Beteiligung').form!);
+    expect((await screen.findByRole('alert')).textContent).toBe('Fester Text der Ursache.');
+  });
+
   it('erklärt die Ablehnung eines Austritts vor der letzten Buchung', async () => {
     h.austragen.mockResolvedValue({ ok: false, error: '…', konflikt: 'STATUS_UNPASSEND' });
     await zeige([person(1, { inUse: true })]);

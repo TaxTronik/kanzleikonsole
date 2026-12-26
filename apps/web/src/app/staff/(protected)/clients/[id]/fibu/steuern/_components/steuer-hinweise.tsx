@@ -3,8 +3,11 @@
 // Fachkatalog: FIBU-DIENST-001; im Dienst FIBU-USTVA-001 (ungeprüfte Entwürfe)
 //
 // - Überholte Fassung (`entriesSinceCutoff`, FP-S1-N05): seit der Berechnung
-//   festgeschriebene Buchungen; kein Prüfvermerk und kein ELSTER bis zur
-//   Neuberechnung.
+//   festgeschriebene oder durch eine geänderte Gestattung der Ist-Versteuerung
+//   verschobene Buchungen (`entriesMovedSinceCutoff`), oder die Gestattung endete
+//   (`cashVatEndedSinceCutoff`); kein Prüfvermerk und kein ELSTER bis zur
+//   Neuberechnung. Die Sondervorauszahlung bleibt übermittelbar, wenn sich das Vorjahr
+//   ändert; dort nur ein Hinweis.
 // - Nicht festgeschriebene Transaktionen (`unpostedTransactions`, FP-S2-N02): Hinweis,
 //   keine Sperre. Ob und in welchem Zeitraum eine zählt, steht erst mit ihrer Buchung
 //   fest; der Buchungstag des Kontos ist nur ein Anhaltspunkt.
@@ -25,6 +28,7 @@ import { transaktionen } from '../../_components/free-transactions';
 import { fibuHref } from '../../_components/pfade';
 import { umsatzsteuerjahrHref } from '../../_components/uebersicht-hinweise';
 import { mitSondervorauszahlung } from '../../_components/umsatzsteuerjahr';
+import type { SeitDerBerechnung } from './vat-return-state';
 import { abgabeBezeichnung } from './vorgaben';
 
 type Voranmeldungen = z.output<typeof VoranmeldungenAntwortSchema>;
@@ -36,19 +40,67 @@ function buchungen(zahl: number): string {
   return `${fmtNumber(zahl)} Buchung${zahl === 1 ? '' : 'en'}`;
 }
 
-/** Kurzform in der Zeile eines Zeitraums. */
-export function ueberholtKurz(zahl: number): string {
-  return `überholt, bitte neu berechnen (${buchungen(zahl)} seit der Berechnung)`;
+/** Neu festgeschriebene und nur verschobene Buchungen einer Fassung. */
+function zahlen(fassung: SeitDerBerechnung): { neu: number; verschoben: number } {
+  const gesamt = fassung.entriesSinceCutoff ?? 0;
+  const verschoben = Math.min(fassung.entriesMovedSinceCutoff ?? 0, gesamt);
+  return { neu: gesamt - verschoben, verschoben };
 }
 
-/** Oben im Detail: Die Werte darunter stimmen nicht mehr mit den Büchern überein. */
-export function UeberholteFassung({ zahl }: { zahl: number }) {
+/** Kurzform in der Zeile eines Zeitraums. */
+export function ueberholtKurz(fassung: SeitDerBerechnung): string {
+  const { neu, verschoben } = zahlen(fassung);
+  const gruende = [
+    ...(neu > 0 ? [`${buchungen(neu)} seit der Berechnung`] : []),
+    ...(verschoben > 0 ? [`${buchungen(verschoben)} durch geänderte Gestattung verschoben`] : []),
+    ...(fassung.cashVatEndedSinceCutoff ? ['Gestattung der Ist-Versteuerung beendet'] : []),
+  ];
+  return `überholt, bitte neu berechnen (${gruende.join(', ')})`;
+}
+
+/** Sondervorauszahlung: Das Vorjahr, aus dem sie gerechnet ist, hat sich geändert. */
+export function vorjahrGeaendertText(zahl: number): string {
+  return `Vorjahr seit der Berechnung geändert (${buchungen(zahl)}), Neuberechnung prüfen`;
+}
+
+/** Oben im Detail: warum die Fassung nicht mehr gilt und ob ihre Werte noch stimmen. */
+export function UeberholteFassung({ fassung }: { fassung: SeitDerBerechnung }) {
+  const { neu, verschoben } = zahlen(fassung);
+  const wurden = (zahl: number) => (zahl === 1 ? 'wurde' : 'wurden');
+  const saetze = [
+    ...(neu > 0
+      ? [
+          `Seit der Berechnung ${wurden(neu)} ${buchungen(neu)} für diesen Zeitraum festgeschrieben.`,
+        ]
+      : []),
+    ...(verschoben > 0
+      ? [
+          `Durch eine geänderte Gestattung der Ist-Versteuerung ${verschoben === 1 ? 'zählt' : 'zählen'} ${buchungen(verschoben)} in einem anderen Zeitraum.`,
+        ]
+      : []),
+    ...(neu + verschoben > 0 ? ['Die Werte unten entsprechen nicht mehr den Büchern.'] : []),
+    ...(fassung.cashVatEndedSinceCutoff
+      ? [
+          'Die Gestattung der Ist-Versteuerung endete seither und deckt den Zeitraum nicht mehr ganz ab. Erst die Neuberechnung nennt Ausgangsrechnungen, die noch nicht gebucht sind.',
+        ]
+      : []),
+  ];
   return (
     <section className="alert-warning" role="alert" aria-label="Überholte Fassung">
-      <strong className="font-semibold">Diese Fassung ist überholt.</strong> Seit der Berechnung{' '}
-      {zahl === 1 ? 'wurde' : 'wurden'} {buchungen(zahl)} für diesen Zeitraum festgeschrieben. Die
-      Werte unten entsprechen nicht mehr den Büchern. Prüfvermerk und ELSTER sind erst nach einer
-      Neuberechnung wieder möglich.
+      <strong className="font-semibold">Diese Fassung ist überholt.</strong> {saetze.join(' ')}{' '}
+      Prüfvermerk und ELSTER sind erst nach einer Neuberechnung wieder möglich.
+    </section>
+  );
+}
+
+/** Hinweis ohne Sperre an der Sondervorauszahlung. */
+export function VorjahrGeaendert({ zahl }: { zahl: number }) {
+  if (zahl === 0) return null;
+  return (
+    <section className="alert-warning" role="note" aria-label="Vorjahr geändert">
+      Seit der Berechnung {zahl === 1 ? 'hat' : 'haben'} sich in den Voranmeldungen des Vorjahres{' '}
+      {buchungen(zahl)} geändert. Gesperrt ist dadurch nichts; bitte prüfen Sie, ob die
+      Sondervorauszahlung neu zu berechnen ist.
     </section>
   );
 }

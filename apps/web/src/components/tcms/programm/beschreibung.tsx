@@ -432,7 +432,14 @@ function LaenderInhalt({ satz, label }: InhaltProps) {
               </span>
             </td>
             <td className={`${ZELLE} td-num font-mono text-xs`}>
-              {fmtEurGanz(x.fernverkaeufeLfdEur)}
+              {/* Fehlt in Inhalten, die vor dem Kennzeichen eingefroren wurden. */}
+              {x.nichtAktuell ? (
+                <span title="Kein Stand im Kalenderjahr des Stichtags; der Betrag gilt einem früheren Jahr">
+                  {fmtEurGanz(x.fernverkaeufeLfdEur)} (nicht aktuell)
+                </span>
+              ) : (
+                fmtEurGanz(x.fernverkaeufeLfdEur)
+              )}
             </td>
             <td className={`${ZELLE} text-xs`}>{x.lagerSeit ? fmtMonatJahr(x.lagerSeit) : '–'}</td>
             <td className={ZELLE}>

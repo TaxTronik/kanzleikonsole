@@ -2,9 +2,9 @@
 // Gesellschafter bzw. Inhaber: Vorgabe des Kürzels und Texte der Ablehnungen (C1)
 // Fachkatalog: im Dienst FIBU-EUER-001 (ungeprüfter Entwurf)
 //
-// Ein Konflikt (409) nennt nur seinen Grund; was er beim Berichtigen oder beim
-// Austritt heißt und was zu tun ist, sagen die Texte hier. Der Text des Dienstes
-// bleibt im Dienst.
+// Nennt ein Konflikt (409 STATUS_UNPASSEND) seine Ursache, gilt deren fester Text
+// (server/fibu/ursache-texte.ts); ohne sie nennen die Texte hier, was er beim
+// Berichtigen oder beim Austritt heißen kann. Der Text des Dienstes bleibt im Dienst.
 // =============================================================================
 
 import type { ActionResult } from '@/server/actions/types';
@@ -28,15 +28,16 @@ const BESCHRIFTUNG = { validFrom: 'Beteiligt ab', validTo: 'Letzter Tag der Bete
 export const kuerzelVergeben = (result: ActionResult): boolean =>
   (result as FibuFehlschlag).konflikt === 'BEREITS_VORHANDEN';
 
+const unpassendOhneUrsache = (result: ActionResult): boolean => {
+  const { konflikt, ursache } = result as FibuFehlschlag;
+  return konflikt === 'STATUS_UNPASSEND' && ursache === undefined;
+};
+
 export function personFehlerText(result: ActionResult): string {
   if (kuerzelVergeben(result)) return KUERZEL_VERGEBEN;
-  return (result as FibuFehlschlag).konflikt === 'STATUS_UNPASSEND'
-    ? STEHT_FEST
-    : actionErrorText(result, BESCHRIFTUNG);
+  return unpassendOhneUrsache(result) ? STEHT_FEST : actionErrorText(result, BESCHRIFTUNG);
 }
 
 export function austrittFehlerText(result: ActionResult): string {
-  return (result as FibuFehlschlag).konflikt === 'STATUS_UNPASSEND'
-    ? AUSTRITT_UNMOEGLICH
-    : actionErrorText(result, BESCHRIFTUNG);
+  return unpassendOhneUrsache(result) ? AUSTRITT_UNMOEGLICH : actionErrorText(result, BESCHRIFTUNG);
 }

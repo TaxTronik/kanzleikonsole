@@ -3,7 +3,7 @@
 // Fachkatalog: im Dienst FIBU-USTVA-001, FIBU-UNIT-001 (ungeprüfte Entwürfe)
 //
 // Die Vorjahressumme gilt nur für Monatszahler mit Dauerfristverlängerung; fibu
-// nimmt sie sonst nicht an und nennt sie nur in `voranmeldungenLesen`.
+// nimmt sie sonst nicht an.
 // =============================================================================
 
 import { betrag, text, VORANMELDUNG_TURNUS } from '@taxtronik/fibu-contract/anzeige';

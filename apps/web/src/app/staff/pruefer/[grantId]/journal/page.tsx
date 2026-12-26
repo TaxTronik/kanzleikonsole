@@ -24,6 +24,7 @@ import {
   prueferHref,
 } from '../../_components/pruefer-frame';
 import { mandantDerFreigabe, seitenAbfrageAus, type Suchparameter } from '../../_lib/seite';
+import { steuerangabe } from '../../_lib/steuerangabe';
 
 /** Betrag einer Seite (Soll/Haben); 0,00 € bleibt leer wie im Quellstand. */
 function seitenbetrag(wert: string): string {
@@ -142,7 +143,9 @@ export default async function FibuPrueferJournalPage({
                     <td className="px-3 py-1 text-right tabular-nums">
                       {seitenbetrag(zeile.credit)}
                     </td>
-                    <td className="px-3 py-1">{zeile.taxCode ?? ''}</td>
+                    <td className="px-3 py-1">
+                      {zeile.taxCode ? steuerangabe(zeile.taxCode) : ''}
+                    </td>
                   </tr>
                 )),
               )}

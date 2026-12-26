@@ -371,10 +371,15 @@ async function fehlerVon(p: Promise<unknown>): Promise<TcmsFehler> {
           body: { bisher: aktuell.inhalt },
         });
         expect(erfolg).toMatchObject({ status: 200, daten: { status: 'ZUR_GEGENZEICHNUNG' } });
+        // Die zweite Person zeichnet die Fassung ab, die sie gelesen hat (Angaben und Nachweise).
+        const { daten: gesehen } = await rufeEndpunkt(client, ENDPUNKTE.durchfuehrungLesen, {
+          params,
+          akteur: anna,
+        });
         const abgeschlossen = await rufeEndpunkt(client, ENDPUNKTE.durchfuehrungGegenzeichnen, {
           params,
           akteur: anna,
-          body: {},
+          body: { bisher: gesehen.fassung },
         });
         expect(abgeschlossen.daten.status).toBe('OHNE_BEFUND');
       },

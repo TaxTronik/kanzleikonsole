@@ -7,3 +7,6 @@ export const BEFUND_FELD = {
   auswirkung: 'fAuswirkung',
   risikoIds: 'fRisiko',
 } as const;
+
+/** Markierung des Dialogs: Mit der Kontrolle ist kein Risiko verknüpft, es gibt nichts zu wählen. */
+export const BEFUND_OHNE_RISIKO = 'fOhneRisiko';

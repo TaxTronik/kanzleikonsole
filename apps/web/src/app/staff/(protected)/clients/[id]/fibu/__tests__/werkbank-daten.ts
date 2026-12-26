@@ -49,6 +49,7 @@ export function stapel(
       requiresReview: false,
       entryCount: 1,
       openWorkItems: 0,
+      autoPopulate: false,
       workItems: 0,
       createdBy: PERSON,
       submittedBy: PERSON,
@@ -125,6 +126,7 @@ export function storno(): StapelDetail['entries'][number] {
     euerRecognitionRule: 'REGULAR_CASH_DATE',
     journalNumber: null,
     reversalOfId: '12121212-1212-4212-8212-121212121212',
+    reversalOfDescription: 'Internetkosten',
     reversedById: null,
     correctionOfId: null,
     systemTransit: false,
@@ -136,7 +138,14 @@ export function storno(): StapelDetail['entries'][number] {
 }
 
 export function buchung(id: string, reference: string): StapelDetail['entries'][number] {
-  return { ...storno(), id, reference, reversalOfId: null, description: 'Internetkosten' };
+  return {
+    ...storno(),
+    id,
+    reference,
+    reversalOfId: null,
+    reversalOfDescription: null,
+    description: 'Internetkosten',
+  };
 }
 
 /** Gespeicherte Komponente einer Vorgangsbuchung: 119,00 EUR an 4925. */

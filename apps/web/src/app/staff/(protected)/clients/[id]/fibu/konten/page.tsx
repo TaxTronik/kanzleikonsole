@@ -31,6 +31,7 @@ import { Rollbereich } from '@/components/fibu/rollbereich';
 import { listenAusschnitt, listenSeite, vorhandeneSeiteLesen } from '@/server/fibu/blaettern';
 import { fibuLesen, fibuLesenOptional, fibuMandantSeite } from '@/server/fibu/seite';
 import type { FibuSeitenZustand } from '@/server/fibu/zustand';
+import { fmtNumber } from '@/lib/fmt';
 import { KONTO_ART } from '../_components/bezeichnungen';
 import {
   FibuFrame,
@@ -182,6 +183,12 @@ function Kontenliste({
       <div className="px-4 pt-2 empty:hidden">
         <Kuerzungshinweis umfang={umfang} einheit="Konten" />
       </div>
+      {konten.truncated ? (
+        <p className="alert-warning-sm mx-4 mt-2" role="status">
+          Die Finanzbuchführung führt {fmtNumber(konten.total)} Konten in diesem Jahr und liefert
+          davon {fmtNumber(konten.accounts.length)}. Suche und Liste sind deshalb unvollständig.
+        </p>
+      ) : null}
       {eintraege.length === 0 ? (
         <p className="px-4 py-6 text-sm text-muted">
           Kein Konto passt zu dieser Auswahl. Ändern Sie die Suche oder zeigen Sie auch Konten ohne

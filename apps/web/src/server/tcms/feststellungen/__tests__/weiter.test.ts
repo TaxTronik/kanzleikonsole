@@ -10,18 +10,20 @@ import {
 } from '../weiter';
 
 describe('weiterGesperrtText', () => {
-  it('zählt die vier Sperrgründe der Domain auf', () => {
+  it('zählt die Sperrgründe der Domain und den offenen Antrag auf Verwerfen auf', () => {
     expect([...WEITER_SPERRGRUENDE_FUER_TESTS].sort()).toEqual(
       [
         '§-153-Würdigung durch Berufsträger steht aus',
         'mindestens eine Maßnahme anlegen',
         'Nachkontrolle ohne Befund und gegengezeichnet fehlt',
         'offene Maßnahmen erledigen',
+        'erneute Nachkontrolle fehlt (nach der letzten Nachkontrolle wurde eine Maßnahme angelegt oder erledigt)',
+        'Das Verwerfen ist beantragt – zuerst bestätigen oder ablehnen',
       ].sort(),
     );
   });
 
-  it('bildet jeden bekannten Grund auf den Text der Domain ab', () => {
+  it('bildet jeden bekannten Grund auf den festen Text ab', () => {
     for (const g of WEITER_SPERRGRUENDE_FUER_TESTS) {
       expect(weiterGesperrtText({ von: [`Noch nicht möglich: ${g}.`] })).toBe(
         `Noch nicht möglich: ${g}.`,

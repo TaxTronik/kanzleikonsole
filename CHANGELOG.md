@@ -599,6 +599,13 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 - Ein zentraler Dokumentationsindex, eine aktuelle Übergabe, ein historisches
   Handoff-Archiv sowie auszufüllende Vorlagen für PS-880-Prüfumgebung und
   Release-Evidence ordnen die Nachweise nach Zielgruppe und Dokumenttyp.
+- Tax-CMS: Offene Risikovorschläge lassen sich im Geschäftsprofil begründet ablehnen; Vorschläge aus
+  einem im Voraus erfassten Profilstand erscheinen in einem eigenen Abschnitt (TCMS-DIENST-001).
+- Tax-CMS: Der Wirksamkeitszeitraum lässt sich im Cockpit fortsetzen; das Tax-CMS plant die
+  Kontrollen weiter (TCMS-DIENST-001).
+- Übersicht, Arbeitsliste und Steuerseite weisen auf Gestattungen der Ist-Versteuerung ohne Nachweis
+  hin; die Arbeitsliste nennt vielleicht doppelte Umsätze, die Kontenliste eine Kürzung durch den
+  Dienst (FIBU-DIENST-001).
 
 ### Geändert
 
@@ -1747,6 +1754,31 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
   Statusbewertungen, offene Action-Level-Tests, zeitlich begrenzte
   CI-Artefakte und fehlende Fachfreigaben nun ausdrücklich ab. Vorlagen gelten
   nicht länger als bereits erbrachte Nachweise.
+- Tax-CMS: Kontrollen und Risiken weisen auf einen verstrichenen Turnus hin, Kontrollen zusätzlich
+  auf einen unvollständig dokumentierten Plan (TCMS-DIENST-001).
+- Tax-CMS: Beim Speichern eines Beschreibungsabschnitts und der Würdigungsangaben einer Feststellung
+  sendet die kanzleikonsole den angezeigten Stand mit; das Tax-CMS vergleicht ihn unter seiner
+  Sperre. Das bisherige Nachlesen vor dem Speichern und sein Zeitfenster entfallen
+  (TCMS-DIENST-001).
+- Tax-CMS: Das Land einer betroffenen Erklärung wird als Ländercode aus einer Liste gewählt; früher
+  ausgeschrieben gespeicherte Länder bleiben sichtbar (TCMS-DIENST-001).
+- Tax-CMS: Schließen und Ersetzen einer Nachkontrolle folgen den Kennzeichen des Dienstes; ein
+  Nachtrag ist verlinkt, eine überholte Nachkontrolle gekennzeichnet (TCMS-DIENST-001).
+- Finanzbuchführung: Passt ein Schritt nicht zum Bearbeitungsstand, nennt die Oberfläche die Ursache
+  und den nächsten Schritt statt einer Aufzählung möglicher Gründe, beim Festschreiben auch die
+  betroffenen Buchungen (FIBU-DIENST-001).
+- AfA buchen: AfA-Konto und Anlagekonto sind mit den Konten vorbelegt, die fibu am Anlagegut nennt.
+  Der AfA-Plan zeigt je Monat, ob die Buchung im Entwurf, in Prüfung oder festgeschrieben ist, mit
+  Link zum Stapel (FIBU-DIENST-001).
+- Anlagegüter: Die Seite nennt abweichende Anlagekonten älterer Buchungen, die Zeiträume einer
+  nötigen Berichtigung und nach dem Löschen, ob das Anlagegut entfernt oder stillgelegt ist
+  (FIBU-DIENST-001).
+- Prüferansicht: Bei Belegen steht, woher der Betrag stammt oder warum er fehlt; Steuerschlüssel
+  stehen in Worten (FIBU-AKTEUR-001).
+- Prüfungsfälle nennen die Zahl der gelesenen Datensätze je Bestand und die Steuerwirkung der
+  offenen Hinweise getrennt von den erledigten (FIBU-DIENST-001).
+- Anlagegut ändern: Sperren vorhandene Buchungen die Änderung, sagt die Meldung, dass nur der
+  Wechsel in den oder aus dem Sammelposten betroffen ist (FIBU-DIENST-001).
 
 ### Behoben
 
@@ -3648,6 +3680,44 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
   `Sec-Fetch-Site: same-origin`. Cross-Site- und headerlose Requests bleiben
   gesperrt; der reale Logout-E2E-Fall prüft zusätzlich den 303-Redirect und
   die Cookie-Löschung (`0c1f8174`).
+- Tax-CMS: Gegenzeichnen (auch mit Befund), Bestätigen im Mandanten-Portal und die Entscheidung über
+  Frequenzabweichungen übermitteln den angezeigten Stand. Hat er sich geändert, wird nichts
+  übernommen und die Seite bittet um Neuladen (TCMS-DIENST-001).
+- Tax-CMS: Beim Gegenzeichnen lässt sich eine Feststellung auch zu einer Kontrolle ohne verknüpftes
+  Risiko erfassen (TCMS-DIENST-001).
+- Tax-CMS: Durchführungen, die eine Neuplanung nach dem Stichtag entfernt hat, erscheinen in
+  früheren Ständen ohne ins Leere führenden Verweis (TCMS-DIENST-001).
+- Tax-CMS: Ist die einzige Feststellung zu einer Durchführung mit Befund verworfen, lässt sich beim
+  Gegenzeichnen eine neue erfassen; bisher wies der Dienst die Gegenzeichnung ab (TCMS-DIENST-001).
+- Tax-CMS: Zu §-153-Entscheidungen ohne Frist sendet das Formular kein Datum mehr; ein trotzdem
+  übermitteltes Datum ist ein Feldfehler (TCMS-DIENST-001).
+- Tax-CMS: Länder ohne Stand für das Jahr des Stichtags sind im Länder-Monitor und in der
+  Beschreibung als „nicht aktuell“ gekennzeichnet; die Jahresangaben der Lieferschwelle folgen dem
+  Stichtag (TCMS-DIENST-001).
+- Tax-CMS: Offene Mitteilungen ohne Rückmeldung verdecken keine neueren mehr: Der Worker blättert je
+  Lauf durch den Postausgang, höchstens 20 Seiten mit je 50 Mitteilungen (MAIL-OUTBOX-001).
+- Tax-CMS: Die Karte zur EU-Lieferschwelle nennt auch einzelne Länder ohne Stand für das laufende
+  Jahr, deren Beträge in der Summe fehlen; bisher erschien der Hinweis nur, wenn alle Länder
+  betroffen waren (TCMS-DIENST-001).
+- Tax-CMS: Nach einem Jahreswechsel belegt die Ländererfassung das laufende Jahr nicht mehr mit dem
+  Betrag des alten Jahres vor; als Vorjahr wird er nur aus dem direkten Vorjahr übernommen
+  (TCMS-DIENST-001).
+- Tax-CMS: Solange das Verwerfen einer Feststellung beantragt ist, ist das Schließen mit Angabe des
+  Grundes gesperrt, statt mit einer allgemeinen Meldung zu scheitern (TCMS-DIENST-001).
+- Tax-CMS: Unplausibel frühe Tage und Monate in der Ländererfassung werden am betroffenen Feld
+  gemeldet (TCMS-DIENST-001).
+- Tax-CMS: Antwortet der Dienst auf Rückmeldungen zu Mitteilungen nicht, hält das die Zustellung für
+  andere Kanzleien nicht mehr stundenlang auf: Je Lauf und Kanzlei dauern die Rückmeldungen zusammen
+  höchstens etwa 60 Sekunden, der Rest folgt im nächsten Lauf (MAIL-OUTBOX-001).
+- Eine Neubuchung nach Storno übernimmt den Text des Originals auch dann richtig, wenn Text oder
+  Stornogrund ' – ' enthält (NP-30).
+- Eine Sondervorauszahlung galt als überholt und gesperrt, sobald sich das Vorjahr änderte; sie
+  bleibt übermittelbar und bekommt einen Hinweis. Eine Voranmeldung, deren Gestattung der
+  Ist-Versteuerung endete, heißt überholt statt 'sperrende Abweichung' (FIBU-ELSTER-USTVA-001).
+- Große Buchungsstapel mit Antworten über 8 MiB lassen sich wieder öffnen (FIBU-DIENST-001).
+- Prüferansicht: Liegt im gewählten Zeitraum keine Buchung eines freigegebenen Kontos, nennt das
+  Kontoblatt das Konto und „Im gewählten Zeitraum keine Buchungen“ statt „Konto nicht im Umfang“
+  (FIBU-AKTEUR-001).
 
 ### Sicherheit
 

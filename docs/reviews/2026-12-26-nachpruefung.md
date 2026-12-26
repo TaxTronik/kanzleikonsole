@@ -119,6 +119,9 @@ Die Nachprüfung fand 30 weitere Fehler: 9 mittlere und 21 niedrige, keinen hohe
       Weitere Stellen: `travel-view.tsx:104`, `document-detail.tsx:1131`, `reading-poll.ts:55`. Vorschlag: nur nachladen, wenn der Server geantwortet hat.
 - [ ] **NP-30 (niedrig, schon auf `main`) Neubuchung übernimmt einen Teil der Stornobegründung in den Buchungstext** (`packages/fibu-contract/src/anzeige/stapel.ts:91`).
       Tritt ein, wenn die Begründung einen Gedankenstrich enthält. Vorschlag: fibu liefert Originaltext oder Grund als eigenes Feld.
+      **Nachtrag vom 26. Dezember 2026:** behoben mit dem Vertrag von fibu `4dfb2b3`, Nachweis in der
+      [Checkliste zur Vertragsanpassung](2026-12-26-vertragsanpassung.md). NP-23 bis NP-29 sind in fibu behoben;
+      in den Kopien der Konsole fehlen sie weiter.
 
 ## Nachgeholte Nachweise zu FP-L1-N01, FP-L1-N04 und FP-L1-N07
 

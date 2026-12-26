@@ -85,6 +85,15 @@ describe('Kontrollkalender', () => {
     expect(link.getAttribute('href')).toBe(`${BASIS}/durchfuehrungen/${encodeURIComponent(d.id)}`);
   });
 
+  it('durch Neuplanung entfernte Durchführung: Symbol mit Grund, kein Link', async () => {
+    const d = kontext.durchfuehrungen.find((x) => x.anzeige === 'UEBERFAELLIG')!;
+    d.entfernt = true;
+    await renderServer(TcmsKalenderPage(mit({})));
+    const name = new RegExp(`^${d.code} ${d.periodeLabel}.*durch eine Neuplanung entfernt$`);
+    expect(within(kalender()).getByRole('img', { name })).toBeTruthy();
+    expect(kalender().querySelector(`a[href*="${d.id}"]`)).toBeNull();
+  });
+
   it('Filter Partei und Schlüsselkontrollen aus festen Auswahlen; fremde Werte zählen nicht', async () => {
     await renderServer(TcmsKalenderPage(mit({ partei: 'MANDANT' })));
     const mandant = kontext.kontrollen.filter((k) => k.partei === 'MANDANT').length;

@@ -73,6 +73,8 @@ export const UNGUELTIG_JE_GRUND = {
     'Ein Sammelposten wird nur auf seinem eigenen Konto gebucht, jedes andere Anlagegut nie auf diesem Konto. Bitte prüfen Sie das Konto.',
   ANLAGEKONTO_HABEN_UNZULAESSIG:
     'Im Haben eines Anlagekontos sind nur Abschreibungen und Stornos zulässig. Einen Verkauf buchen Sie als Einnahme und erfassen den Abgang am Anlagegut.',
+  ANLAGEKONTO_ABWEICHEND:
+    'Das Anlagegut ist schon auf einem anderen Anlagekonto gebucht. Zugang, AfA und Abgang eines Anlageguts gehören auf dasselbe Konto. Bitte prüfen Sie das Konto.',
   ZUGANG_UEBER_ANSCHAFFUNGSKOSTEN:
     'Die gebuchten Zugänge wären höher als die Anschaffungskosten des Anlageguts.',
   STEUERSCHLUESSEL_UNBEKANNT:

@@ -47,7 +47,12 @@ import type { TcmsAktion } from '../bereich-b/ergebnis';
 import { mitStand, selbstBeantragt } from '../bereich-b/seite';
 import { isoDatumText, isoZeitpunktText } from '../format';
 import { DesignBadge, DurchfuehrungBadge } from '../kontrollen/badges';
-import { BETRIEB_BADGE, BETRIEB_KURZ, BETRIEB_LABEL } from '../kontrollen/labels';
+import {
+  BETRIEB_BADGE,
+  BETRIEB_KURZ,
+  BETRIEB_LABEL,
+  turnusVerstrichenText,
+} from '../kontrollen/labels';
 import { badgeKlasse } from '../ton';
 import { zustellungGescheitert, ZustellungAnzeige, zustellungText } from '../zustellung';
 import {
@@ -561,6 +566,14 @@ function HerleitungAbschnitt({ t }: { t: Teil }) {
                   <span className={BETRIEB_BADGE[k.betrieb]} title={BETRIEB_LABEL[k.betrieb]}>
                     Betrieb: {BETRIEB_KURZ[k.betrieb]}
                   </span>
+                  {voll?.turnusVerstrichenSeit ? (
+                    <span
+                      className="badge-yellow"
+                      title={turnusVerstrichenText(voll.turnusVerstrichenSeit)}
+                    >
+                      Turnus verstrichen
+                    </span>
+                  ) : null}
                   {voll?.letzte ? <DurchfuehrungBadge d={voll.letzte} /> : null}
                 </span>
               </li>

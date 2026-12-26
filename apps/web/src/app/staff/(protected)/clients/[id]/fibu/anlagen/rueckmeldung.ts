@@ -2,15 +2,17 @@
 // Ablehnungen zu Anlagegütern: was sie bei diesem Schritt heißen (C2, C4)
 // Fachkatalog: im Dienst FIBU-AFA-001, FIBU-PERIOD-LOCK-001 (ungeprüfte Entwürfe)
 //
-// Ein Konflikt (409) nennt nur seinen Grund. Derselbe Grund hat je Schritt eine
-// andere Ursache und einen anderen Ausweg; die Texte hier nennen beides. Der Text des
-// Dienstes bleibt im Dienst, Feldfehler haben ihre Texte in `ungueltig-texte.ts`.
+// Nennt ein Konflikt (409 STATUS_UNPASSEND) seine Ursache, gilt deren fester Text
+// (`ursache-texte.ts`). Ohne sie hat derselbe Grund je Schritt eine andere Ursache und
+// einen anderen Ausweg; die Texte hier nennen beides. Der Text des Dienstes bleibt im
+// Dienst, Feldfehler haben ihre Texte in `ungueltig-texte.ts`.
 // =============================================================================
 
 import type { ActionResult } from '@/server/actions/types';
 import type { FibuFehlschlag } from '@/server/fibu/zustand';
 import { feldfehlerVon, type FieldErrors } from '../_components/feld';
 import { actionErrorText } from '../_components/use-fibu-action';
+import { berichtigungszeitraum } from '../buchungen/[batchId]/_workbench/rueckmeldung';
 import { INZWISCHEN_GEAENDERT } from './anlage-angaben';
 
 export type AnlageVorgang = 'anlegen' | 'aendern' | 'loeschen' | 'abgang' | 'widerruf';
@@ -21,7 +23,7 @@ export const INVENTARNUMMER_VERGEBEN =
 const GEBUCHTE_AFA =
   'Dadurch änderte sich AfA, die schon gebucht ist. Stornieren Sie zuerst die AfA-Buchung oder löschen Sie ihren Entwurf.';
 
-/** Was `STATUS_UNPASSEND` beim jeweiligen Schritt heißt. */
+/** Was `STATUS_UNPASSEND` ohne genannte Ursache beim jeweiligen Schritt heißt. */
 const UNPASSEND: Readonly<Record<AnlageVorgang, string>> = {
   anlegen:
     'Der Ursprungsbeleg ist schon als Aufwand gebucht; mit AfA wäre er doppelt abgezogen. Stornieren Sie zuerst diese Buchung. Beim Sammelposten kann auch schon AfA des Jahres gebucht sein; dann ist zuerst eine AfA-Buchung des Sammelpostens zu stornieren.',
@@ -62,6 +64,35 @@ const BESCHRIFTUNG: Readonly<Record<string, string>> = {
 
 const konfliktVon = (result: ActionResult) => (result as FibuFehlschlag).konflikt;
 
+/** Zeiträume, die der Dienst zur nötigen Berichtigung nennt. */
+function betroffen(result: ActionResult): string {
+  const schluessel = (result as FibuFehlschlag).conflictKeys ?? [];
+  return schluessel.length === 0
+    ? ''
+    : ` Betroffen: ${schluessel.map(berichtigungszeitraum).join(', ')}.`;
+}
+
+const AUSGESCHIEDEN =
+  'Ist das Anlagegut tatsächlich ausgeschieden, erfassen Sie stattdessen den Abgang.';
+
+/** Beim Ändern sperren Buchungen nur diesen Wechsel; ein Storno ist sonst nicht nötig. */
+const NUR_SAMMELPOSTENWECHSEL =
+  'Das betrifft nur den Wechsel in den oder aus dem Sammelposten. Behalten Sie die bisherige Abschreibungsmethode bei, ist dafür kein Storno nötig.';
+
+/** Was die Ursache beim jeweiligen Schritt zusätzlich heißt. */
+const ZUSATZ_ANLAGE_GEBUCHT: Readonly<Partial<Record<AnlageVorgang, string>>> = {
+  aendern: NUR_SAMMELPOSTENWECHSEL,
+  loeschen: AUSGESCHIEDEN,
+};
+
+function unpassendText(vorgang: AnlageVorgang, result: ActionResult): string {
+  const { ursache } = result as FibuFehlschlag;
+  if (ursache === undefined) return UNPASSEND[vorgang];
+  const text = actionErrorText(result);
+  const zusatz = ursache === 'ANLAGE_GEBUCHT' ? ZUSATZ_ANLAGE_GEBUCHT[vorgang] : undefined;
+  return zusatz === undefined ? text : `${text} ${zusatz}`;
+}
+
 /** Fehlertext eines Schritts; `leitung`: Die Person darf eine Berichtigung begründen. */
 export function anlageFehlerText(
   vorgang: AnlageVorgang,
@@ -72,13 +103,13 @@ export function anlageFehlerText(
       case 'BEREITS_VORHANDEN':
         return INVENTARNUMMER_VERGEBEN;
       case 'STATUS_UNPASSEND':
-        return UNPASSEND[vorgang];
+        return unpassendText(vorgang, result);
       case 'ZEITRAUM_GESPERRT':
         return GESPERRT[vorgang];
       case 'ZWISCHENZEITLICH_GEAENDERT':
         return vorgang === 'aendern' ? INZWISCHEN_GEAENDERT : actionErrorText(result);
       case 'BERICHTIGUNG_NOETIG':
-        return leitung ? BERICHTIGUNG_BEGRUENDEN : BERICHTIGUNG_NUR_LEITUNG;
+        return `${leitung ? BERICHTIGUNG_BEGRUENDEN : BERICHTIGUNG_NUR_LEITUNG}${betroffen(result)}`;
       default:
         return actionErrorText(result, BESCHRIFTUNG);
     }

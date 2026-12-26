@@ -78,6 +78,10 @@ Unternavigation darunter enthält alle Bereiche des Tax-CMS.
   Grundelemente, Risikolage (Heatmap), laufender Wirksamkeitszeitraum, in
   14 Tagen fällige oder überfällige Durchführungen, offene Feststellungen,
   neue Ereignisse und Länder.
+- **Wirksamkeitszeitraum fortsetzen:** Mit dem Ende des Zeitraums endet die
+  Planung der Kontrollen. „Zeitraum fortsetzen …“ im Cockpit legt ein neues
+  Ende fest (höchstens drei Jahre je Fortsetzung); das Tax-CMS plant die
+  aktiven Kontrollen weiter.
 - **Stichtag:** Über das Datumsfeld im Kopf lässt sich ein früherer Stand
   ansehen. Die Anzeige übernimmt die Angaben des Tax-CMS zu diesem Tag.
 - **Vertrauliche Feststellungen:** Wer an einer vertraulichen Feststellung
@@ -169,6 +173,11 @@ abgelehnte, deaktivierte und nicht mehr vorgeschlagene Risiken.
   Die Meldung nennt dann Frage und Feld (z. B. „P1 Verkaufskanäle ·
   Shopsystem: Unzulässige Zeichen“) – den Text dort neu eintippen. Dasselbe
   gilt im Einrichtungsassistenten (Schritt 2).
+- **Ablehnen** entscheidet über einen offenen Vorschlag mit Begründung
+  (mindestens 30 Zeichen); Kernrisiken lassen sich nicht ablehnen. Solange
+  Vorschläge offen sind, steht das Programm in Phase 2. Vorschläge aus einem
+  im Voraus erfassten Profilstand erscheinen eigens mit dessen Beginn; auch
+  abgelehnte bleiben dort mit Begründung stehen (**Doch aufnehmen**).
 - **Risiko aufnehmen** legt ein vorgeschlagenes Risiko mit Brutto-Startwerten
   und den fehlenden Katalogkontrollen an. Verantwortlich werden
   Berufsträgerin bzw. Berufsträger und Hauptbearbeitung aus der
@@ -289,6 +298,9 @@ Stände und Historie.
 - **Frequenzabweichung** beantragen (Turnus, zusätzlich bei jeder
   Auslösung, Begründung); eine zweite Person gibt sie frei oder lehnt sie
   begründet ab. Eine freigegebene Abweichung lässt sich aufheben.
+- **Turnus verstrichen:** Die nächste Durchführung wäre fällig gewesen, ist
+  aber nicht geplant, etwa nach dem Ende des Wirksamkeitszeitraums. Ein
+  früheres „ohne Befund“ zählt dann nicht mehr für Netto (Betrieb).
 - **Designbeurteilung** „angemessen“ oder „Mangel“ mit Begründung; sie legt
   einen neuen Kontrollstand an.
 - **Pflichtattribute:** Fehlt einer Kontrolle ein Pflichtattribut (Ziel,
@@ -310,7 +322,9 @@ _Tax-CMS → Kalender_ zeigt die Durchführungen je Kontrolle und
 Fälligkeitsmonat für zwölf Monate; Monate im Wirksamkeitszeitraum sind
 hinterlegt, jeder Status hat ein eigenes Symbol (Legende unter der Tabelle).
 Filter: Partei und „nur Schlüsselkontrollen“. Darunter steht die Prüflast je
-Monat nach Governance-Typ. Ein Symbol öffnet die Durchführung.
+Monat nach Governance-Typ. Ein Symbol öffnet die Durchführung. In einem
+früheren Stand bleiben Durchführungen ohne Verweis, die eine spätere
+Neuplanung entfernt hat.
 
 ### Prüfungsvorbereitung
 
@@ -341,6 +355,12 @@ zugeordnet vom Tax-CMS, mit Links in die Bereiche.
   zehntausend. Uneindeutige Schreibweisen wie „1,234.56“ werden abgelehnt.
 - Ein neues Lagerland oder ein Wechsel der Schwelle legt das Tax-CMS als
   Ereignis im Ereigniseingang an. Der CSV-Import folgt.
+- **nicht aktuell:** Für das Jahr des Stichtags ist zu diesem Land noch kein
+  Stand erfasst; der Betrag stammt aus einem früheren Jahr. Die Karte zur
+  Lieferschwelle nennt diese Länder, weil ihre Beträge in der Summe des
+  laufenden Jahres fehlen. Beim Erfassen bleibt das laufende Jahr dann leer; als
+  Vorjahr ist der letzte Betrag nur vorbelegt, wenn er aus dem direkten Vorjahr
+  stammt. Prüfen Sie, ob er das ganze Jahr umfasst.
 
 ## 8. Durchführungen, Feststellungen und Arbeitskorb
 
@@ -360,7 +380,9 @@ Nachweise an und wählen das Ergebnis. „Entwurf speichern“ sichert den Stand
 „Zur Gegenzeichnung einreichen“ speichert und reicht ein. Fehlt noch etwas,
 bleibt der Entwurf gespeichert und die Meldung nennt die offenen Punkte. Eine
 zweite Person zeichnet gegen oder weist mit Begründung zurück; bei einem
-Befund wird dabei die Feststellung erfasst. Wer durchgeführt hat, kann nicht
+Befund wird dabei die Feststellung erfasst. Wurden Angaben oder Nachweise seit
+dem Laden geändert, weist das Tax-CMS die Gegenzeichnung ab; laden Sie die Seite
+dann neu. Wer durchgeführt hat, kann nicht
 selbst gegenzeichnen. Entfallen beantragen (mit Begründung) gibt eine zweite
 Person frei; abgeschlossene Durchführungen ändern Sie nur über einen
 Nachtrag. Welche Schaltflächen Sie nutzen können, entscheidet das Tax-CMS;
@@ -420,8 +442,13 @@ Tax-CMS-Rolle), Nachkontrolle und schalten den Status weiter.
 
 - **§-153-Würdigung:** vier gleichrangige Optionen ohne Vorauswahl,
   Begründung mit mindestens 30 Zeichen, Frist bei „Berichtigung erforderlich“
-  und „Weitere Klärung“. Würdigen dürfen nur zuständige Berufsträgerinnen und
+  und „Weitere Klärung“; bei den anderen beiden ist das Fristfeld gesperrt.
+  Würdigen dürfen nur zuständige Berufsträgerinnen und
   Berufsträger.
+- **Betroffene Erklärung:** Das Land wählen Sie aus der Liste. Früher
+  ausgeschrieben gespeicherte Länder bleiben sichtbar.
+- **Nachkontrolle:** Ob sie zum Schließen genügt oder eine neue nötig bzw.
+  möglich ist, gibt das Tax-CMS vor; ein Nachtrag ist verlinkt.
 - **Verwerfen:** mit Begründung beantragen; eine zweite Person bestätigt.
 - **Vertraulich:** markiert die zuständige Berufsträgerin bzw. der zuständige
   Berufsträger; Nicht-Beteiligte sehen dann nur „<Nummer> · Vertrauliche
@@ -435,17 +462,18 @@ Vier-Augen-Bestätigungen, §-153-Würdigungen, neue Ereignisse und
 Beschreibungen im Kanzlei-Review. Ein Klick führt in den Bereich des
 Mandanten.
 
-| Meldung                                                        | Bedeutung und was zu tun ist                                                                                                                           |
-| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Entwurf gespeichert, aber noch nicht eingereicht: …            | Die genannten Punkte fehlen noch. Ergänzen und erneut einreichen.                                                                                      |
-| Entwurf gespeichert. Ob er auch eingereicht wurde …            | Das Tax-CMS hat das Einreichen nicht bestätigt. Seite neu laden und den Status prüfen.                                                                 |
-| … gespeichert. Ob sie auch als Nachweis angehängt ist …        | Das Tax-CMS hat das Anhängen nicht bestätigt. Durchführung neu laden und die Nachweise prüfen, bevor Sie erneut anhängen.                              |
-| … in der Dokumentablage gespeichert, aber nicht als Nachweis … | Die Datei liegt in der Ablage; als Nachweis später über „Vorhandenes Dokument“ erneut anhängen.                                                        |
-| Dieses Dokument ist als Nachweis … verknüpft                   | Erst den Nachweis in der Durchführung entfernen, dann löschen bzw. eine neue Version hochladen.                                                        |
-| Dieses Dokument ist im Tax-CMS verknüpft … (Umklassifizierung) | Für GwG-, Personal- und private Unterlagen gesperrt. Erst den Nachweis entfernen bzw. die Meldung verwerfen; sonst eine andere Klasse wählen.          |
-| Noch nicht möglich: … (am Knopf „Weiter zu …“)                 | Der nächste Schritt der Feststellung ist gesperrt, z. B. weil die §-153-Würdigung oder eine Maßnahme fehlt. Erst die genannte Voraussetzung erledigen. |
-| Die Feststellung wurde zwischenzeitlich geändert.              | Jemand hat den Status gleichzeitig geändert. Seite neu laden.                                                                                          |
-| Die Würdigungsangaben wurden inzwischen geändert …             | Jemand hat Schwere, Auswirkung oder Ursache gleichzeitig geändert. Seite neu laden und die eigene Änderung erneut eintragen.                           |
+| Meldung                                                        | Bedeutung und was zu tun ist                                                                                                                               |
+| -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Entwurf gespeichert, aber noch nicht eingereicht: …            | Die genannten Punkte fehlen noch. Ergänzen und erneut einreichen.                                                                                          |
+| Entwurf gespeichert. Ob er auch eingereicht wurde …            | Das Tax-CMS hat das Einreichen nicht bestätigt. Seite neu laden und den Status prüfen.                                                                     |
+| … gespeichert. Ob sie auch als Nachweis angehängt ist …        | Das Tax-CMS hat das Anhängen nicht bestätigt. Durchführung neu laden und die Nachweise prüfen, bevor Sie erneut anhängen.                                  |
+| … in der Dokumentablage gespeichert, aber nicht als Nachweis … | Die Datei liegt in der Ablage; als Nachweis später über „Vorhandenes Dokument“ erneut anhängen.                                                            |
+| Dieses Dokument ist als Nachweis … verknüpft                   | Erst den Nachweis in der Durchführung entfernen, dann löschen bzw. eine neue Version hochladen.                                                            |
+| Dieses Dokument ist im Tax-CMS verknüpft … (Umklassifizierung) | Für GwG-, Personal- und private Unterlagen gesperrt. Erst den Nachweis entfernen bzw. die Meldung verwerfen; sonst eine andere Klasse wählen.              |
+| Noch nicht möglich: … (am Knopf „Weiter zu …“)                 | Der nächste Schritt der Feststellung ist gesperrt, z. B. weil die §-153-Würdigung oder eine Maßnahme fehlt. Erst die genannte Voraussetzung erledigen.     |
+| Die Feststellung wurde zwischenzeitlich geändert.              | Jemand hat den Status gleichzeitig geändert. Seite neu laden.                                                                                              |
+| Der Abschnitt wurde inzwischen geändert …                      | Jemand hat den Abschnitt der Beschreibung gleichzeitig geändert oder die Version eingereicht. Eigenen Text kopieren, Seite neu laden und erneut eintragen. |
+| Die Würdigungsangaben wurden inzwischen geändert …             | Jemand hat Schwere, Auswirkung oder Ursache gleichzeitig geändert. Seite neu laden und die eigene Änderung erneut eintragen.                               |
 
 ## 9. Mandanten-Portal
 

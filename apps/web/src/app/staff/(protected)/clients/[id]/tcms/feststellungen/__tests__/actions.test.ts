@@ -28,12 +28,12 @@ vi.mock('@/server/tcms/personen', () => ({
   mandantKontakteTx: h.kontakte,
 }));
 
-import { formRevision } from '@/server/actions/form-revision';
 import * as aktionen from '../actions';
 
 const MANDANT = 'a1000000-0000-4000-8000-000000004711';
 const TENANT = '7a1e0000-0000-4000-8000-00000000d3e0';
 const FID = 'cmvf9q0c40082fu7dh1ef2q31';
+const LAND_MELDUNG = 'Bitte das Land als Ländercode angeben (z. B. FR).';
 const K = { g: { tenantId: TENANT }, akteur: {}, mandantId: MANDANT };
 const BEGRUENDUNG = 'Registrierungspflicht in CZ wird mit der Beraterin vor Ort geklärt.';
 
@@ -167,6 +167,37 @@ describe('§-153-Würdigung', () => {
       params: { feststellungId: FID },
       body: { entscheidung: 'KEINE_PFLICHT', begruendung: BEGRUENDUNG, bisher: 'WEITERE_KLAERUNG' },
     });
+  });
+
+  // Befund 62 des Tax-CMS: Eine Frist ohne Wirkung wird abgewiesen, nicht still verworfen.
+  it('Frist: Pflicht bei Berichtigung und weiterer Klärung, sonst unzulässig', async () => {
+    const mit = async (entscheidung: string, frist: string) => {
+      await aktionen.p153EntscheidenAction(
+        MANDANT,
+        FID,
+        null,
+        formular([
+          ['entscheidung', entscheidung],
+          ['begruendung', 'Ausführliche Begründung der Entscheidung im Einzelfall.'],
+          ['frist', frist],
+          ['bisher', ''],
+        ]),
+      );
+    };
+    for (const ohne of ['KEINE_PFLICHT', 'UEBERGABE']) {
+      await mit(ohne, '2026-11-15');
+      expect(fehler().frist, ohne).toEqual([
+        'Diese Entscheidung hat keine Frist. Bitte das Datum entfernen.',
+      ]);
+      await mit(ohne, '');
+      expect(geparst(), ohne).toMatchObject({ entscheidung: ohne });
+    }
+    for (const pflicht of ['BERICHTIGUNG', 'WEITERE_KLAERUNG']) {
+      await mit(pflicht, '');
+      expect(fehler().frist, pflicht).toEqual(['Bitte eine Frist angeben.']);
+      await mit(pflicht, '0202-11-15');
+      expect(fehler().frist, pflicht).toEqual(['Bitte ein Datum ab dem 01.01.1990 angeben.']);
+    }
   });
 });
 
@@ -521,11 +552,33 @@ describe('Erfassen, Würdigung, Erklärung, Nachkontrolle', () => {
             ['auswirkungEur', ''],
           ] as Array<[string, string]>),
         );
+        // Das Land ist ein Ländercode (Tax-CMS 84fc031): eigener Text des Vertrags.
         expect(fehler(), `${feld} ${JSON.stringify(schlecht)}`).toEqual({
-          [feld]: ['Unzulässige Zeichen'],
+          [feld]: [feld === 'land' ? LAND_MELDUNG : 'Unzulässige Zeichen'],
         });
       }
     }
+  });
+
+  it('Erklärung: Land nur als Ländercode, ausgeschrieben = Feldfehler', async () => {
+    const mit = (land: string) =>
+      aktionen.erklaerungAction(
+        MANDANT,
+        FID,
+        null,
+        formular([
+          ['steuerart', 'USt (OSS)'],
+          ['land', land],
+          ['zeitraum', 'Q3 2026'],
+          ['auswirkungEur', ''],
+        ]),
+      );
+    for (const schlecht of ['Frankreich', '', 'F1']) {
+      await mit(schlecht);
+      expect(fehler(), schlecht).toEqual({ land: [LAND_MELDUNG] });
+    }
+    await mit('FR');
+    expect(geparst()).toMatchObject({ land: 'FR' });
   });
 
   it('Erklärung: deutscher Betrag, leer = zu klären, unlesbar = Feldfehler', async () => {
@@ -560,9 +613,9 @@ describe('Erfassen, Würdigung, Erklärung, Nachkontrolle', () => {
     }
   });
 
-  // Vollprüfung 2026-12-21 (S2): Der Dienst kennt hier keinen gesehenen Stand.
+  // Vollprüfung 2026-12-21 (S2): Den Vergleich macht der Dienst unter der Zeilensperre.
   it('überschreibt keine inzwischen geänderten Würdigungsangaben', async () => {
-    const geladen = { schwere: 'MITTEL', auswirkung: 'UNKLAR', ursache: null };
+    const gesehen = { schwere: 'MITTEL', auswirkung: 'UNKLAR', ursache: 'Zeile 1\nZeile 2' };
     await aktionen.wuerdigungAction(
       MANDANT,
       FID,
@@ -571,27 +624,42 @@ describe('Erfassen, Würdigung, Erklärung, Nachkontrolle', () => {
         ['schwere', 'HOCH'],
         ['auswirkung', 'UNKLAR'],
         ['ursache', ''],
-        ['expectedRevision', formRevision(geladen)],
+        ['bisher', JSON.stringify(gesehen)],
       ]),
     );
     const daten = geparst();
-    const fremd = dienst({ id: FID, ...geladen, ursache: 'Stammdaten nicht gepflegt.' });
-    await expect(spec().aufruf(fremd, daten, undefined)).rejects.toMatchObject({
+    const veraltet = { rufe: vi.fn().mockRejectedValue(new TcmsKonflikt({ status: 409 })) };
+    await expect(spec().aufruf(veraltet, daten, undefined)).resolves.toEqual({
+      ok: false,
       errorCode: 'CONFLICT',
-      message: expect.stringMatching(/^Die Würdigungsangaben wurden inzwischen geändert/),
+      error: expect.stringMatching(/^Die Würdigungsangaben wurden inzwischen geändert/),
     });
-    expect(fremd.rufe).toHaveBeenCalledOnce();
-    expect(fremd.rufe.mock.calls[0]![0]).toBe(ENDPUNKTE.feststellungLesen);
-
-    const gleich = dienst({ id: FID, ...geladen });
-    await expect(spec().aufruf(gleich, daten, undefined)).resolves.toEqual({
-      meldung: 'Würdigungsangaben gespeichert.',
-    });
-    expect(gleich.rufe).toHaveBeenLastCalledWith(ENDPUNKTE.wuerdigungAktualisieren, {
+    // Gesendet wird der gesehene Stand; nichts wird nachgelesen.
+    expect(veraltet.rufe).toHaveBeenCalledExactlyOnceWith(ENDPUNKTE.wuerdigungAktualisieren, {
       params: { feststellungId: FID },
-      body: { schwere: 'HOCH', auswirkung: 'UNKLAR', ursache: null },
+      body: { schwere: 'HOCH', auswirkung: 'UNKLAR', ursache: null, bisher: gesehen },
     });
   });
+
+  it.each([null, '', '{}', '{"schwere":"HOCH","auswirkung":"JA"}'])(
+    'Würdigungsangaben ohne gesehenen Stand (%j): Hinweis zum Neuladen, kein Dienstaufruf',
+    async (bisher) => {
+      await aktionen.wuerdigungAction(
+        MANDANT,
+        FID,
+        null,
+        formular([
+          ['schwere', 'HOCH'],
+          ['auswirkung', 'JA'],
+          ['ursache', ''],
+          ...(bisher === null ? [] : [['bisher', bisher] as [string, string]]),
+        ]),
+      );
+      expect(fehler().bisher).toEqual([
+        'Der angezeigte Stand fehlt. Bitte laden Sie die Seite neu.',
+      ]);
+    },
+  );
 
   it('Würdigung und Nachkontrolle: Body nach Vertrag', async () => {
     await aktionen.wuerdigungAction(
@@ -602,13 +670,19 @@ describe('Erfassen, Würdigung, Erklärung, Nachkontrolle', () => {
         ['schwere', 'HOCH'],
         ['auswirkung', 'JA'],
         ['ursache', ''],
+        ['bisher', '{"schwere":"MITTEL","auswirkung":"UNKLAR","ursache":null}'],
       ]),
     );
     let d = dienst({ id: FID, nummer: 'F', status: 'IN_WUERDIGUNG' });
     await spec().aufruf(d, geparst(), undefined);
     expect(d.rufe.mock.calls[0]![1]).toEqual({
       params: { feststellungId: FID },
-      body: { schwere: 'HOCH', auswirkung: 'JA', ursache: null },
+      body: {
+        schwere: 'HOCH',
+        auswirkung: 'JA',
+        ursache: null,
+        bisher: { schwere: 'MITTEL', auswirkung: 'UNKLAR', ursache: null },
+      },
     });
     await aktionen.nachkontrolleAction(
       MANDANT,

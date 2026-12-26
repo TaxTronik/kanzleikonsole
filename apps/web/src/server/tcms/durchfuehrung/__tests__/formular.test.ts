@@ -103,4 +103,22 @@ describe('speichernAusFormular', () => {
     );
     expect(befundAusFormular(fd)).toMatchObject({ ok: true, feststellung: { sachverhalt } });
   });
+
+  it('Feststellung ohne Risiko nur, wenn der Dialog keines anbieten konnte (Befund 42)', () => {
+    const felder = {
+      fTitel: 'Kenntnisnahme fehlt',
+      fSachverhalt: 'Zwei Personen haben die Richtlinie nicht bestätigt.',
+      fKlasse: 'DURCHFUEHRUNGSMANGEL',
+      fSchwere: 'MITTEL',
+      fAuswirkung: 'UNKLAR',
+    };
+    expect(befundAusFormular(formular(felder))).toMatchObject({
+      ok: false,
+      fieldErrors: { fRisiko: ['Bitte mindestens ein betroffenes Risiko wählen.'] },
+    });
+    expect(befundAusFormular(formular({ ...felder, fOhneRisiko: '1' }))).toMatchObject({
+      ok: true,
+      feststellung: { risikoIds: [] },
+    });
+  });
 });

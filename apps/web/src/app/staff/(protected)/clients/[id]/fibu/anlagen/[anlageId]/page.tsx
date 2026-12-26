@@ -151,7 +151,7 @@ export default async function FibuAssetPage({
           <AnlageAktionen clientId={id} anlage={anlage} heute={heute} leitung={rechte.lead} />
         </div>
       ) : null}
-      {anlage.retiredAt === null ? <AfaPlan plan={plan} /> : null}
+      {anlage.retiredAt === null ? <AfaPlan clientId={id} plan={plan} /> : null}
       {afa.jahre.length > 0 ? (
         <AfaBuchen clientId={id} anlage={anlage} jahre={afa.jahre} heute={heute} />
       ) : null}

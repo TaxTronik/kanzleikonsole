@@ -4,6 +4,7 @@
 // =============================================================================
 
 import type { KontrolleEintrag } from '@taxtronik/tcms-contract';
+import { isoDatumText } from '../format';
 import type { BadgeKlasse } from '../ton';
 
 export type BetriebsStand = KontrolleEintrag['betrieb'];
@@ -12,7 +13,7 @@ export const BETRIEB_LABEL: Readonly<Record<BetriebsStand, string>> = {
   OK: 'letzte fällige Durchführung ohne Befund, gegengezeichnet',
   MIT_BEFUND: 'letzte fällige Durchführung mit Befund',
   UEBERFAELLIG: 'Durchführung überfällig',
-  KEINE: 'noch keine fällige Durchführung',
+  KEINE: 'keine aktuelle Durchführung: noch keine fällig oder Turnus verstrichen',
 };
 
 export const BETRIEB_KURZ: Readonly<Record<BetriebsStand, string>> = {
@@ -29,6 +30,15 @@ export const BETRIEB_BADGE: Readonly<Record<BetriebsStand, BadgeKlasse>> = {
   KEINE: 'badge-gray',
 };
 
+/** `planUnvollstaendig` des Dienstes (nur historische Stände). */
+export const PLAN_UNVOLLSTAENDIG =
+  'Der Plan wurde nach dem Stichtag geändert; die damals geplanten Perioden sind nicht vollständig dokumentiert.';
+
+/** `turnusVerstrichenSeit` des Dienstes: Fälligkeit der ersten nicht geplanten Durchführung. */
+export function turnusVerstrichenText(seit: string): string {
+  return `Turnus verstrichen: Die nächste Durchführung wäre am ${isoDatumText(seit)} fällig gewesen, ist aber nicht geplant. Ein früheres Ergebnis „ohne Befund“ zählt deshalb nicht mehr für Netto (Betrieb).`;
+}
+
 /** Audit-Aktionen zu Kontrollen (Historie im Detailbereich). */
 export const KONTROLL_AUDIT_LABEL: Readonly<Record<string, string>> = {
   'tcms.kontrolle.design': 'Designbeurteilung erfasst',
@@ -38,6 +48,8 @@ export const KONTROLL_AUDIT_LABEL: Readonly<Record<string, string>> = {
   'tcms.kontrolle.abweichung_aufgehoben': 'Frequenzabweichung aufgehoben',
   'tcms.kontrolle.frequenz_geaendert': 'Frequenz geändert (Ableitung)',
   'tcms.kontrolle.neu_geplant': 'Künftige Durchführungen neu geplant',
+  'tcms.kontrolle.angelegt': 'Kontrolle angelegt',
+  'tcms.kontrolle.risiko_verknuepft': 'Risiko verknüpft',
   'tcms.kontrolle.zustaendigkeit': 'Zuständigkeiten geändert',
 };
 

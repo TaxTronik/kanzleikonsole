@@ -231,8 +231,10 @@ describeDienst('Prüferansicht gegen den echten fibu-Dienst', () => {
   let umsatzsteuer = '';
   let euer = '';
   const antworten: Record<string, Awaited<ReturnType<typeof ansichten>>> = {};
-  /** Blatt eines Kontos ohne Buchung im Umfang: leer oder, bei 404, `null`. */
+  /** Blatt eines Kontos ohne Buchung im Umfang: 404, hier `null`. */
   let blattAusserhalb: z.output<typeof ENDPUNKTE.prueferKontoblattLesen.antwortSchema> | null;
+  /** Blatt eines Kontos im Umfang, dessen Buchungen alle vor dem gefilterten Zeitraum liegen. */
+  let blattOhneTreffer: z.output<typeof ENDPUNKTE.prueferKontoblattLesen.antwortSchema>;
 
   beforeAll(async () => {
     personen = client();
@@ -317,6 +319,11 @@ describeDienst('Prüferansicht gegen den echten fibu-Dienst', () => {
       if (fehler instanceof FibuNichtGefunden) return null;
       throw fehler;
     });
+    const bank = antworten['umsatzsteuer'].konten.accounts.find((k) => k.code === '1200')!;
+    blattOhneTreffer = await lies(umsatzsteuer, ENDPUNKTE.prueferKontoblattLesen, {
+      params: { kontoId: bank.id },
+      query: { von: '2026-10-01' },
+    });
   }, 180_000);
 
   it('Umsatzsteuer, zweites Halbjahr: nichts außerhalb des Umfangs, auch nicht als Zahl', () => {
@@ -343,19 +350,19 @@ describeDienst('Prüferansicht gegen den echten fibu-Dienst', () => {
     }
   });
 
-  it('null statt eines Betrags: Sammelzahlung mit, Zeile ohne Steuerregel ohne Steuerschlüssel', () => {
+  it('nennt je Zuordnung, woher der Betrag stammt oder warum er fehlt', () => {
     const zuordnungen = antworten['euer']!.belege.documents.flatMap((d) => d.allocations);
     const je = (reference: string) =>
       zuordnungen
         .filter((z) => z.reference === reference)
-        .map((z) => [z.grossAmount, z.taxAmount, z.taxCode]);
-    expect(je('RE-100')).toEqual([['119.00', '19.00', '9']]);
+        .map((z) => [z.amountStatus, z.grossAmount, z.taxAmount, z.taxCode]);
+    expect(je('RE-100')).toEqual([['RECORDED', '119.00', '19.00', '9']]);
     expect(je('RE-200')).toEqual([
-      [null, null, '9'],
-      [null, null, '9'],
+      ['MULTIPLE_DOCUMENTS', null, null, '9'],
+      ['MULTIPLE_DOCUMENTS', null, null, '9'],
     ]);
-    // Ein einziger Beleg, trotzdem kein Betrag: Das ist keine Sammelzahlung.
-    expect(je('VS-300')).toEqual([[null, null, null]]);
+    // Ein einziger Beleg an einer Zeile ohne Steuerregel: der Betrag der Zeile.
+    expect(je('VS-300')).toEqual([['LINE', '300.00', null, null]]);
   });
 
   it('EÜR, ganzes Jahr: auch Buchungen ohne Umsatzsteuer und der Export, keine Entwürfe', () => {
@@ -386,11 +393,11 @@ describeDienst('Prüferansicht gegen den echten fibu-Dienst', () => {
     await expect(
       lies(umsatzsteuer, ENDPUNKTE.prueferExportLesen, { params: { exportId } }),
     ).rejects.toBeInstanceOf(FibuNichtGefunden);
-    // Ein Blatt ohne Zeilen nennt trotzdem Nummer und Namen des Kontos; die Seite der
-    // Konsole lässt sie weg (dienstantworten.test.tsx).
-    if (blattAusserhalb !== null) {
-      expect(blattAusserhalb).toMatchObject({ total: 0, lines: [], balance: '0.00' });
-    }
+    expect(blattAusserhalb).toBeNull();
+  });
+
+  it('Konto im Umfang, Zeitraum ohne Buchung: leeres Blatt mit Nummer und Namen', () => {
+    expect(blattOhneTreffer).toMatchObject({ code: '1200', total: 0, lines: [], balance: '0.00' });
   });
 
   it('Widerruf wirkt ab der nächsten Anfrage; die Freigabe eines anderen Mandanten bleibt', async () => {
@@ -420,7 +427,7 @@ describeDienst('Prüferansicht gegen den echten fibu-Dienst', () => {
 
   it('die aufgezeichneten Antworten der Prüferseiten entsprechen dem Dienst', () => {
     const gelesen = ohneZufall({
-      umsatzsteuer: { ...antworten['umsatzsteuer'], blattAusserhalb },
+      umsatzsteuer: { ...antworten['umsatzsteuer'], blattAusserhalb, blattOhneTreffer },
       euer: antworten['euer'],
     });
     if (AUFZEICHNEN) {

@@ -4,7 +4,7 @@
 // Die Seiten-Helfer sind gemockt; ihre Prüfkette testet
 // server/tcms/__tests__/seite.test.ts.
 // Fachkatalog: TCMS-DIENST-001
-import { screen, within } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
@@ -107,6 +107,32 @@ describe('Cockpit', () => {
     expect(h.namen).toHaveBeenCalledOnce();
     const faellig = screen.getByRole('region', { name: 'Fällige Kontrollen' });
     expect(within(faellig).getAllByRole('row').length).toBeGreaterThan(1);
+  });
+
+  it('Wirksamkeitszeitraum: beendet mit Hinweis; Fortsetzen sendet das gesehene Ende', async () => {
+    const kontext = tcmsFixtures.kontextTalwind();
+    kontext.programm!.wirksamBis = '2026-09-30T00:00:00.000Z';
+    h.lesenOptional.mockResolvedValue({ ok: true, daten: kontext, requestId: 'r' });
+    await renderServer(TcmsCockpitPage({ params, searchParams: Promise.resolve({}) }));
+    const karte = screen.getByRole('region', { name: 'Wirksamkeitszeitraum' });
+    expect(within(karte).getByRole('note').textContent).toContain('Der Zeitraum ist beendet');
+    fireEvent.click(within(karte).getByRole('button', { name: /Zeitraum fortsetzen/ }));
+    const dialog = screen.getByRole('dialog');
+    const ende = within(dialog).getByLabelText<HTMLInputElement>('Neues Ende');
+    expect([ende.value, ende.min, ende.max]).toEqual(['', '2026-10-01', '2029-10-02']);
+    expect(new FormData(ende.form!).get('bisher')).toBe('2026-09-30');
+  });
+
+  it.each([
+    ['ohne Bearbeitungsrecht', { bearbeiten: false, historisch: false }],
+    ['im historischen Stand', { bearbeiten: true, historisch: true }],
+  ])('Wirksamkeitszeitraum %s: kein Fortsetzen', async (_n, lage) => {
+    const kontext = tcmsFixtures.kontextTalwind();
+    kontext.rechte.bearbeiten = lage.bearbeiten;
+    kontext.historisch = lage.historisch;
+    h.lesenOptional.mockResolvedValue({ ok: true, daten: kontext, requestId: 'r' });
+    await renderServer(TcmsCockpitPage({ params, searchParams: Promise.resolve({}) }));
+    expect(screen.queryByRole('button', { name: /Zeitraum fortsetzen/ })).toBeNull();
   });
 
   it('Fällige Kontrollen: gekürzte Karte führt zu den Durchführungen', async () => {

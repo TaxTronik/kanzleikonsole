@@ -402,6 +402,45 @@ describe('FP-S1-N05: überholte Fassung', () => {
     );
   });
 
+  it('nennt eine beendete Gestattung statt einer sperrenden Abweichung', async () => {
+    const teil = {
+      transmittable: false,
+      entriesSinceCutoff: 0,
+      cashVatEndedSinceCutoff: true,
+    };
+    jahr(2026, {
+      rows: [zeile('2026-11', true, { latest: entwurf(teil), revisions: 1 })],
+    });
+    await zeige({ year: '2026' });
+    const inListe = screen.getByTestId('vat-row-VAT_ADVANCE-2026-11').textContent;
+    expect(inListe).toContain('Gestattung der Ist-Versteuerung beendet');
+    expect(inListe).not.toContain('sperrende Abweichung');
+    cleanup();
+    await zeigeDetail(detail(teil));
+    expect(meldung()?.textContent).toContain('Die Gestattung der Ist-Versteuerung endete seither');
+    // Die Beträge stimmen in diesem Fall noch.
+    expect(meldung()?.textContent).not.toContain('entsprechen nicht mehr den Büchern');
+  });
+
+  it('trennt neu festgeschriebene von nur verschobenen Buchungen', async () => {
+    await zeigeDetail(
+      detail({ transmittable: false, entriesSinceCutoff: 3, entriesMovedSinceCutoff: 2 }),
+    );
+    expect(meldung()?.textContent).toContain('wurde 1 Buchung für diesen Zeitraum festgeschrieben');
+    expect(meldung()?.textContent).toContain('zählen 2 Buchungen in einem anderen Zeitraum');
+  });
+
+  it('eine Sondervorauszahlung mit geändertem Vorjahr bekommt nur einen Hinweis', async () => {
+    await zeigeDetail(
+      detail({ returnType: 'VAT_SPECIAL_PREPAYMENT', period: '2026', entriesSinceCutoff: 4 }),
+    );
+    expect(meldung()).toBeNull();
+    expect(screen.getByRole('note', { name: 'Vorjahr geändert' }).textContent).toContain(
+      '4 Buchungen',
+    );
+    expect(document.body.textContent).not.toContain('Der Entwurf ist überholt');
+  });
+
   it('nicht bei aktueller Fassung und nicht bei einer älteren Revision', async () => {
     await zeigeDetail(detail({}));
     expect(meldung()).toBeNull();
@@ -409,6 +448,40 @@ describe('FP-S1-N05: überholte Fassung', () => {
     cleanup();
     await zeigeDetail(detail({ entriesSinceCutoff: 3 }, { latestRevision: false }));
     expect(meldung()).toBeNull();
+  });
+});
+
+describe('Steuerdaten in Worten', () => {
+  it('nennt Steuerarten und eine Gestattung ohne Nachweis', async () => {
+    jahr(
+      2026,
+      {},
+      {
+        facts: [
+          {
+            reportingPeriod: '2026-11',
+            taxKind: 'DOMESTIC_INPUT',
+            formField: '66',
+            jurisdiction: 'DE',
+            netAmount: '100.00',
+            taxAmount: '19.00',
+            count: 1,
+          },
+        ],
+        cashVatApprovals: [
+          {
+            validFrom: '2026-01-01',
+            validTo: null,
+            authorityReference: '',
+            grantedOn: '2025-12-15',
+          },
+        ],
+      },
+    );
+    await zeige({ year: '2026' });
+    expect(screen.getByRole('cell', { name: 'Vorsteuer im Inland' })).toBeTruthy();
+    expect(screen.getByText(/Gestattung ohne Nachweis vom/)).toBeTruthy();
+    expect(screen.getByText(/lassen sich erst/)).toBeTruthy();
   });
 });
 

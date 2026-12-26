@@ -10,6 +10,9 @@
 //     Verantwortliche (Berufsträger:in, Hauptbearbeitung, Vertretung) mit
 //     Namen aus der kanzleikonsole, nie aus dem Formular; nur Vorbelegung
 //     neuer Kontrollen, keine Rechte.
+//   - Offenen Vorschlag begründet ablehnen (`POST …/profil/risiko-ablehnen`):
+//     auf dem gesehenen Profilstand (`profilStandId`, sonst Konflikt). Ohne
+//     Entscheidung bliebe das Programm nach einer Profiländerung in Phase 2.
 // Nach Erfolg zurück aufs Profil mit einer festen Meldung (Zahlen bzw. Codes
 // aus der Antwort, auf der Seite erneut geprüft).
 // =============================================================================
@@ -29,6 +32,7 @@ import {
   profilFehlerZeilen,
 } from '@/components/tcms/programm/profil-fehler';
 import type { ActionParseResult } from '@/server/actions/action-runner';
+import { BegruendungFeld, ObjektIdFeld } from '@/server/tcms/bereich-b/formular';
 import { formFlag, parseActionInput, parseFormData } from '@/server/actions/form-data';
 import { tcmsKanzleiAktion } from '@/server/tcms/aktion';
 import {
@@ -171,5 +175,30 @@ export async function risikoAufnehmenAction(
       ),
     );
   }
+  return ergebnis;
+}
+
+const AblehnenFormular = z.object({
+  code: z.string().regex(RISIKO_CODE, 'Ungültige Auswahl.'),
+  profilStandId: ObjektIdFeld,
+  begruendung: BegruendungFeld,
+});
+
+export async function risikoAblehnenAction(
+  mandantId: string,
+  _vorher: TcmsAktionsErgebnis | null,
+  formData: FormData,
+): Promise<TcmsAktionsErgebnis> {
+  const ergebnis = await tcmsKanzleiAktion({
+    mandantId,
+    keinRecht: 'BEARBEITEN',
+    felder: { code: 'code', begruendung: 'begruendung' },
+    parse: () => parseFormData(AblehnenFormular, formData),
+    aufruf: async (dienst, body) => {
+      const { daten } = await dienst.rufe(ENDPUNKTE.profilRisikoAblehnen, { body });
+      return { code: daten.code };
+    },
+  });
+  if (ergebnis.ok) redirect(profilHref(mandantId, { abgelehnt: ergebnis.code }, 'vorschlaege'));
   return ergebnis;
 }

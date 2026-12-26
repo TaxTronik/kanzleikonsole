@@ -12,7 +12,7 @@
 
 import { useId, useState, type ReactNode } from 'react';
 import { useActionForm } from '@/components/action-form';
-import { FormErrorSummary } from '@/components/form-errors';
+import { FieldErrorsProvider, FormErrorSummary } from '@/components/form-errors';
 import { Modal } from '@/components/ui/modal';
 import type { TcmsFormAktion } from '../ergebnis';
 
@@ -140,6 +140,9 @@ function DialogFormular({
     pending: busy,
     formProps,
   } = useActionForm(aktion, { onSuccess: (r) => onErfolg(r.meldung) });
+  const fieldErrors = ergebnis && !ergebnis.ok ? ergebnis.fieldErrors : undefined;
+  // Gesehener Stand vom Öffnen: Ein Neuaufbau der Seite unter dem Dialog ersetzt ihn nicht.
+  const [gesehen] = useState(versteckt);
 
   return (
     <Modal title={titel} onClose={onClose} maxWidth="max-w-lg" closeDisabled={busy}>
@@ -148,7 +151,7 @@ function DialogFormular({
         <div id={beschreibungId} className="text-sm text-secondary mb-4 space-y-2">
           {beschreibung}
         </div>
-        {Object.entries(versteckt).map(([name, wert]) => (
+        {Object.entries(gesehen).map(([name, wert]) => (
           <input key={name} type="hidden" name={name} value={wert} />
         ))}
         {ergebnis && !ergebnis.ok ? (
@@ -161,7 +164,11 @@ function DialogFormular({
             />
           </div>
         ) : null}
-        {children ? <div className="space-y-3 mb-4">{children}</div> : null}
+        {children ? (
+          <FieldErrorsProvider fieldErrors={fieldErrors}>
+            <div className="space-y-3 mb-4">{children}</div>
+          </FieldErrorsProvider>
+        ) : null}
         <div className="flex gap-2">
           <button type="button" className="btn-secondary flex-1" disabled={busy} onClick={onClose}>
             Abbrechen

@@ -24,6 +24,7 @@ import { GtBadge, KlasseBadge } from '../badges';
 import { isoDatumText } from '../format';
 import { kurzName } from '../risiken/labels';
 import { DesignBadge, DurchfuehrungBadge, SchluesselBadge } from './badges';
+import { PLAN_UNVOLLSTAENDIG, turnusVerstrichenText } from './labels';
 import { TcmsText } from '@/components/tcms/text';
 
 type Risiko = KontextAntwort['risiken'][number];
@@ -198,12 +199,27 @@ function NaechsteZelle({ k, wirksamAb }: { k: KontrolleEintrag; wirksamAb: strin
     );
   } else {
     inhalt = (
-      <span className="text-muted" title="keine geplante Durchführung">
+      <span
+        className="text-muted"
+        title={k.planUnvollstaendig ? PLAN_UNVOLLSTAENDIG : 'keine geplante Durchführung'}
+      >
         —
       </span>
     );
   }
-  return <td className="px-3 py-2 whitespace-nowrap">{inhalt}</td>;
+  return (
+    <td className="px-3 py-2 whitespace-nowrap">
+      {inhalt}
+      {k.turnusVerstrichenSeit ? (
+        <span
+          className="badge-yellow mt-1 block w-fit"
+          title={turnusVerstrichenText(k.turnusVerstrichenSeit)}
+        >
+          Turnus verstrichen
+        </span>
+      ) : null}
+    </td>
+  );
 }
 
 function KontrollZeile({

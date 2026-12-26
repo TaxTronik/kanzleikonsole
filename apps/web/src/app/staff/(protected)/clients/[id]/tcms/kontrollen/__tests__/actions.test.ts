@@ -7,6 +7,7 @@
 // antwortet er 409 und die Aktion zeigt eine feste Meldung (kein Vorab-Read).
 // Fachkatalog: TCMS-AKTEUR-001, TCMS-DIENST-001
 import { TcmsKonflikt } from '@taxtronik/tcms-client';
+import { GESEHEN_FEHLT } from '@/server/tcms/gesehen';
 import { ENDPUNKTE } from '@taxtronik/tcms-contract';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -163,6 +164,8 @@ describe('Frequenzabweichung', () => {
         ['kontrolleId', 'K-EC-08'],
         ['standId', 'ks_8'],
         ['entscheidung', 'ABLEHNEN'],
+        ['mindestTurnus', 'MONATLICH'],
+        ['mindestAnlass', 'false'],
         ['begruendung', ''],
       ]),
     );
@@ -178,6 +181,8 @@ describe('Frequenzabweichung', () => {
         ['kontrolleId', 'K-EC-08'],
         ['standId', 'ks_8'],
         ['entscheidung', 'FREIGEBEN'],
+        ['mindestTurnus', 'MONATLICH'],
+        ['mindestAnlass', 'false'],
       ]),
     );
     const s = spec();
@@ -185,7 +190,28 @@ describe('Frequenzabweichung', () => {
     await s.aufruf({ rufe }, s.parse!().data, undefined);
     expect(rufe).toHaveBeenCalledWith(ENDPUNKTE.frequenzAbweichungEntscheiden, {
       params: { kontrolleId: 'K-EC-08' },
-      body: { standId: 'ks_8', entscheidung: 'FREIGEBEN' },
+      body: {
+        standId: 'ks_8',
+        entscheidung: 'FREIGEBEN',
+        mindestBisher: { turnus: 'MONATLICH', anlass: false },
+      },
+    });
+  });
+
+  it('Entscheidung ohne gesehene Mindestfrequenz: klare Meldung, kein Dienstaufruf', async () => {
+    await frequenzAbweichungEntscheidenAction(
+      MANDANT,
+      null,
+      formular([
+        ['kontrolleId', 'K-EC-08'],
+        ['standId', 'ks_8'],
+        ['entscheidung', 'FREIGEBEN'],
+      ]),
+    );
+    expect(spec().parse!()).toEqual({
+      ok: false,
+      error: GESEHEN_FEHLT,
+      errorCode: 'VALIDATION_ERROR',
     });
   });
 

@@ -37,7 +37,7 @@ import { DEMO, tcmsFixtures } from '@/__tests__/tcms-fixtures';
 import { ActionError } from '@/server/actions/action-error';
 import { AUFNAHME_TEXTE } from '@/server/tcms/programm/zustaendigkeit';
 import { PROFIL_ALTBESTAND_HINWEIS } from '@/components/tcms/programm/profil-fehler';
-import { profilAendernAction, risikoAufnehmenAction } from '../actions';
+import { profilAendernAction, risikoAblehnenAction, risikoAufnehmenAction } from '../actions';
 
 const MANDANT = DEMO.talwind;
 const TX = { tx: true };
@@ -304,5 +304,71 @@ describe('risikoAufnehmenAction', () => {
     expect(h.redirect).toHaveBeenCalledWith(
       `/staff/clients/${MANDANT}/tcms/profil?aufgenommen=EC-UST-05&kn=K-EC-03&d=0#vorschlaege`,
     );
+  });
+});
+
+describe('risikoAblehnenAction', () => {
+  const BEGRUENDUNG = 'Der Mandant importiert nicht selbst; Einfuhr nur über den Händler.';
+  const ablehnen = (werte: Record<string, string>) =>
+    risikoAblehnenAction(MANDANT, null, aendernFormular(werte));
+
+  it('sendet Code, Begründung und den gesehenen Profilstand', async () => {
+    const body = { code: 'EC-UST-11', profilStandId: 'cmv-stand_1', begruendung: BEGRUENDUNG };
+    await ablehnen(body);
+    const s = spec();
+    expect(s.mandantId).toBe(MANDANT);
+    expect(s.keinRecht).toBe('BEARBEITEN');
+    const d = dienst({ risikoId: 'r', code: 'EC-UST-11' });
+    await expect(s.aufruf(d, s.parse().data, undefined)).resolves.toEqual({ code: 'EC-UST-11' });
+    expect(d.rufe).toHaveBeenCalledWith(ENDPUNKTE.profilRisikoAblehnen, { body });
+  });
+
+  it('kurze Begründung bzw. fehlender Profilstand: kein Dienstaufruf', async () => {
+    await ablehnen({ code: 'EC-UST-11', profilStandId: 'x', begruendung: 'zu kurz' });
+    expect(spec().parse()).toMatchObject({
+      ok: false,
+      fieldErrors: { begruendung: ['Mindestens 30 Zeichen.'] },
+    });
+    await ablehnen({ code: 'EC-UST-11', begruendung: BEGRUENDUNG });
+    expect(spec().parse().ok).toBe(false);
+  });
+
+  it('nach Erfolg zum Vorschlag', async () => {
+    h.ergebnis = { ok: true, code: 'EC-UST-11' };
+    await expect(ablehnen({})).rejects.toThrow('NEXT_REDIRECT');
+    expect(h.redirect).toHaveBeenCalledWith(
+      `/staff/clients/${MANDANT}/tcms/profil?abgelehnt=EC-UST-11#vorschlaege`,
+    );
+  });
+});
+
+describe('Untergrenzen für Datum und Monat (Vendoring 84fc031)', () => {
+  it('„Gültig ab“ vor 1990: Fehler am Feld', async () => {
+    await profilAendernAction(
+      MANDANT,
+      null,
+      aendernFormular({
+        profilStandId: 'x',
+        profil: JSON.stringify(profil()),
+        gueltigAb: '0202-11-01',
+      }),
+    );
+    expect(spec().parse()).toMatchObject({
+      ok: false,
+      fieldErrors: { gueltigAb: ['Bitte ein Datum ab dem 01.01.1990 angeben.'] },
+    });
+  });
+
+  it('OSS-Registrierung vor 1900: Meldung nennt Frage und Feld', async () => {
+    const p = structuredClone(profil()) as { p9: { ossSeit: string | null } };
+    p.p9.ossSeit = '0202-07';
+    await profilAendernAction(
+      MANDANT,
+      null,
+      aendernFormular({ profilStandId: 'x', profil: JSON.stringify(p), gueltigAb: '2026-11-01' }),
+    );
+    const r = spec().parse() as { ok: boolean; fieldErrors: { profil: string[] } };
+    expect(r.ok).toBe(false);
+    expect(r.fieldErrors.profil.join(' ')).toMatch(/P9 .*Bitte einen Monat ab Januar 1900 angeben/);
   });
 });

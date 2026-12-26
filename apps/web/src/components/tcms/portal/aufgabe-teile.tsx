@@ -317,6 +317,7 @@ export function BestaetigungKarte({
           />
           <TcmsAktionsKnopf
             aktion={bestaetigen}
+            felder={{ bisher: d.fassung }}
             className="btn-primary"
             gesperrt={
               r.mandantBestaetigen.erlaubt ? null : (r.mandantBestaetigen.grund ?? 'Nicht möglich.')

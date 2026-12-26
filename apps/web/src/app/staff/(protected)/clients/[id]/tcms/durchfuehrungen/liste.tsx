@@ -16,6 +16,7 @@ import {
 } from '@taxtronik/tcms-domain';
 import { AnzeigeBadge } from '@/components/tcms/badges';
 import { TcmsPflichthinweis } from '@/components/tcms/disclaimer';
+import { DurchfuehrungLink } from '@/components/tcms/durchfuehrung/durchfuehrung-link';
 import { isoDatumText } from '@/components/tcms/format';
 import { TcmsKopf } from '@/components/tcms/kopf';
 import { TcmsLeer } from '@/components/tcms/leer';
@@ -280,7 +281,8 @@ export function DurchfuehrungenListe({
                   return (
                     <tr key={d.id} className="border-t border-default align-top">
                       <th scope="row" className="px-6 py-3 text-left font-normal">
-                        <Link
+                        <DurchfuehrungLink
+                          entfernt={d.entfernt}
                           href={detail(d.id)}
                           className="font-medium text-primary hover:underline"
                         >
@@ -289,7 +291,7 @@ export function DurchfuehrungenListe({
                             {' '}
                             <TcmsText>{d.periodeLabel}</TcmsText>
                           </span>
-                        </Link>
+                        </DurchfuehrungLink>
                         {d.schluessel ? (
                           <span className="ml-1 inline-flex text-muted" title="Schlüsselkontrolle">
                             <KeyRound className="h-3 w-3" aria-hidden="true" />

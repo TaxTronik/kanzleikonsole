@@ -46,8 +46,16 @@ import {
   fibuRechte,
 } from '../../../_components/fibu-frame';
 import { ElsterRueckmeldungNachholen, VatReturnPanel } from '../../_components/vat-advance-forms';
-import { NichtFestgeschrieben, UeberholteFassung } from '../../_components/steuer-hinweise';
-import { istUeberholt, type ElsterState } from '../../_components/vat-return-state';
+import {
+  NichtFestgeschrieben,
+  UeberholteFassung,
+  VorjahrGeaendert,
+} from '../../_components/steuer-hinweise';
+import {
+  istUeberholt,
+  vorjahrGeaendert,
+  type ElsterState,
+} from '../../_components/vat-return-state';
 import { abgabeBezeichnung } from '../../_components/vorgaben';
 
 type Detail = z.output<typeof VoranmeldungDetailAntwortSchema>;
@@ -475,8 +483,9 @@ export default async function FibuVoranmeldungPage({
     >
       <Kopf clientId={id} detail={detail} />
       {detail.latestRevision && istUeberholt(detail.snapshot) ? (
-        <UeberholteFassung zahl={detail.snapshot.entriesSinceCutoff ?? 0} />
+        <UeberholteFassung fassung={detail.snapshot} />
       ) : null}
+      {detail.latestRevision ? <VorjahrGeaendert zahl={vorjahrGeaendert(detail.snapshot)} /> : null}
       <NichtFestgeschrieben
         clientId={id}
         offen={detail.unpostedTransactions}

@@ -35,6 +35,7 @@ import { FreeTransactionsNotice } from './_components/free-transactions';
 import { SetupForm } from './_components/setup-form';
 import {
   FehlendeUmsatzsteuerjahre,
+  GestattungOhneNachweis,
   PruefketteGestoert,
   PruefketteStand,
 } from './_components/uebersicht-hinweise';
@@ -136,6 +137,10 @@ export default async function FibuOverviewPage({ params }: { params: Promise<{ i
               />
             </div>
             <FreeTransactionsNotice clientId={id} daten={overview.freeTransactions} />
+            <GestattungOhneNachweis
+              clientId={id}
+              anzahl={overview.cashVatApprovalsWithoutEvidence}
+            />
             {overview.failedJobs > 0 ? (
               <p className="alert-error-sm" role="alert">
                 {overview.failedJobs} Export(e) fehlgeschlagen.{' '}

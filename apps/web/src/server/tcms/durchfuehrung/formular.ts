@@ -18,7 +18,7 @@ import {
 } from '@taxtronik/tcms-contract';
 import type { z } from 'zod';
 import { BETRAG_FORMAT, leseZahl } from '@/lib/betrag';
-import { BEFUND_FELD } from '@/lib/tcms-befund-felder';
+import { BEFUND_FELD, BEFUND_OHNE_RISIKO } from '@/lib/tcms-befund-felder';
 import { formText, germanFieldError, validationFailure } from '@/server/actions/form-data';
 import type { ActionResult } from '@/server/actions/types';
 import { freitextFehler } from '@/server/tcms/zeichen';
@@ -110,7 +110,9 @@ export type BefundEingabe = z.output<typeof GegenzeichnungFeststellungSchema>;
 
 /**
  * Inline-Feststellung beim Gegenzeichnen (nur wenn das Formular sie enthält).
- * Geprüft mit dem Schema des Vertrags; Fehler landen am Formularfeld.
+ * Geprüft mit dem Schema des Vertrags; Fehler landen am Formularfeld. Ohne
+ * Risiko geht es nur, wenn der Dialog keines anbieten konnte; ob wirklich keines
+ * verknüpft ist, prüft der Dienst.
  */
 export function befundAusFormular(
   formData: FormData,
@@ -129,13 +131,16 @@ export function befundAusFormular(
     ],
   };
   const geprueft = GegenzeichnungFeststellungSchema.safeParse(roh, { error: germanFieldError });
-  if (!geprueft.success) {
-    return validationFailure(
-      geprueft.error.issues.map((i) => ({
-        path: [BEFUND_FELD[String(i.path[0]) as keyof typeof BEFUND_FELD] ?? '_form'],
-        message: i.message,
-      })),
-    );
+  const fehler = (geprueft.error?.issues ?? []).map((i) => ({
+    path: [BEFUND_FELD[String(i.path[0]) as keyof typeof BEFUND_FELD] ?? '_form'],
+    message: i.message,
+  }));
+  if (roh.risikoIds.length === 0 && !formData.has(BEFUND_OHNE_RISIKO)) {
+    fehler.push({
+      path: [BEFUND_FELD.risikoIds],
+      message: 'Bitte mindestens ein betroffenes Risiko wählen.',
+    });
   }
+  if (!geprueft.success || fehler.length > 0) return validationFailure(fehler);
   return { ok: true, feststellung: geprueft.data };
 }

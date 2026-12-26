@@ -49,8 +49,14 @@ function juengsteRevisionen(snapshots: readonly SnapshotZeile[]): ReadonlySet<st
   return new Set([...juengste.values()].map((snapshot) => snapshot.id));
 }
 
-/** „Bezeichnung: Wert“; Geldwerte aus fibu („119.00 EUR“) in deutscher Schreibweise. */
-function summe({ key, value }: SnapshotZeile['totals'][number]): string {
+/**
+ * „Bezeichnung: Wert“; Eurobeträge in deutscher Schreibweise, aus `amount` und `currency`
+ * oder, ohne diese Angaben, aus dem Text („119.00 EUR“).
+ */
+function summe({ key, value, amount, currency }: SnapshotZeile['totals'][number]): string {
+  if (amount !== undefined && currency === 'EUR') {
+    return summeText({ key, value: betrag(amount) });
+  }
   const geld = /^(-?\d+\.\d{2}) EUR$/.exec(value);
   return summeText({ key, value: geld ? betrag(geld[1]) : value });
 }

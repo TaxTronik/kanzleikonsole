@@ -7,9 +7,9 @@
 // Referenzen auf Dokumente der Konsole (Dokument, Fassung, SHA-256) mit ihren
 // Zuordnungen. Titel und Datei kommen aus der Konsole, nur für Dokumente, die
 // fibu für diese Freigabe gerade liefert (Download: `belege/[dokumentId]`). Je
-// Seite kommen höchstens 500 Belege (FP-A9-08). Nennt fibu zu einer Zuordnung
-// keinen Betrag, sagt die Seite das, statt einen leeren Betrag zu zeigen
-// (`zuordnungsbetrag`).
+// Seite kommen höchstens 500 Belege (FP-A9-08). Woher der Betrag einer Zuordnung
+// stammt oder warum er fehlt, nennt fibu (`amountStatus`); die Seite sagt es, statt
+// einen leeren Betrag zu zeigen (`zuordnungsbetrag`).
 // Quellstand: `pruefer/[grantId]/belege/page.tsx` (feat/fibu-modul @ 76ca3380).
 // =============================================================================
 
@@ -35,24 +35,23 @@ import {
   seitenAbfrageAus,
   type Suchparameter,
 } from '../../_lib/seite';
+import { steuerangabe } from '../../_lib/steuerangabe';
 
 type Zuordnung = z.output<
   typeof ENDPUNKTE.prueferBelegeLesen.antwortSchema
 >['documents'][number]['allocations'][number];
 
-/**
- * Betrag einer Zuordnung. Ohne Betrag kommt sie bei einer Zahlung für mehrere Belege
- * (Zeile mit Steuerschlüssel) und an Zeilen ohne Steuerregel, dort auch bei einem
- * einzigen Beleg; fibu trennt beides nur über den Schlüssel.
- */
-function zuordnungsbetrag({ grossAmount, taxAmount, taxCode }: Zuordnung): string {
-  if (grossAmount !== null) {
-    return `brutto ${betrag(grossAmount)}, Steuer ${betrag(taxAmount)}`;
-  }
-  return taxCode === null
-    ? 'Betrag je Beleg nicht erfasst'
-    : 'Sammelzahlung für mehrere Belege, Betrag je Beleg nicht erfasst';
-}
+const BETRAG_JE_STATUS = {
+  RECORDED: ({ grossAmount, taxAmount }) =>
+    `brutto ${betrag(grossAmount)}, Steuer ${betrag(taxAmount)}`,
+  LINE: ({ grossAmount }) => `Betrag der Zeile ${betrag(grossAmount)}, Steuer nicht erfasst`,
+  MULTIPLE_DOCUMENTS: () => 'Sammelzahlung für mehrere Belege, Betrag je Beleg nicht erfasst',
+  UNDETERMINED: () => 'Betrag nicht bestimmbar: brutto oder netto ist offen',
+} as const satisfies Readonly<Record<Zuordnung['amountStatus'], (zuordnung: Zuordnung) => string>>;
+
+/** Betrag einer Zuordnung oder warum er fehlt. */
+const zuordnungsbetrag = (zuordnung: Zuordnung): string =>
+  BETRAG_JE_STATUS[zuordnung.amountStatus](zuordnung);
 
 export default async function FibuPrueferBelegePage({
   params,
@@ -141,7 +140,7 @@ export default async function FibuPrueferBelegePage({
                     <li key={`${zuordnung.reference}:${zuordnung.position}:${index}`}>
                       {kalendertag(zuordnung.postingDate)} · {zuordnung.reference} · Zeile{' '}
                       {zuordnung.position} · {zuordnungsbetrag(zuordnung)}
-                      {zuordnung.taxCode ? ` · Steuerschlüssel ${zuordnung.taxCode}` : ''}
+                      {zuordnung.taxCode ? ` · Steuer: ${steuerangabe(zuordnung.taxCode)}` : ''}
                     </li>
                   ))}
                 </ul>

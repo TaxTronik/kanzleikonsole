@@ -5,11 +5,17 @@
 // Präfix `<Land>.`. Beträge in deutscher Schreibweise („12.345,67 €“).
 //
 // Geprüft wird nur die Form wie im Vertrag (`LandEingabeSchema`, Stand als
-// Kalendertag). Ob ein Stand in der Zukunft liegt, „Lager seit“ zum Stand
+// Kalendertag; Untergrenzen für Tage und Monate aus dem Vertrag, damit der
+// Fehler am Feld steht). Ob ein Stand in der Zukunft liegt, „Lager seit“ zum Stand
 // passt oder ein Land im Monitor ist, prüft der Dienst.
 // =============================================================================
 
-import { LandStaendeBodySchema, MAX_LAND_EUR } from '@taxtronik/tcms-contract';
+import {
+  KalendertagSchema,
+  LandStaendeBodySchema,
+  MAX_LAND_EUR,
+  MonatSchema,
+} from '@taxtronik/tcms-contract';
 import { z } from 'zod';
 import type { ActionParseResult } from '@/server/actions/action-runner';
 import { betragOptional } from '@/server/actions/betrag-schema';
@@ -29,14 +35,14 @@ const LandFelder = z.object({
   fernverkaeufeVorjahrEur: Betrag,
   lagerSeit: z.preprocess(
     (v) => (typeof v === 'string' && v.trim() !== '' ? v.trim() : null),
-    z.string().regex(MONAT, 'Bitte einen Monat angeben.').nullable(),
+    z.string().regex(MONAT, 'Bitte einen Monat angeben.').pipe(MonatSchema).nullable(),
   ),
   oss: z.preprocess((v) => v === 'on', z.boolean()),
   lokaleUstNr: z.preprocess((v) => v === 'on', z.boolean()),
   zmRelevant: z.preprocess((v) => v === 'on', z.boolean()),
   steuersaetzeGeprueftAm: z.preprocess(
     (v) => (typeof v === 'string' && v.trim() !== '' ? v.trim() : null),
-    z.iso.date().nullable(),
+    KalendertagSchema.nullable(),
   ),
 });
 
@@ -83,11 +89,11 @@ function liesLand(
 
 function datenstandAus(formData: FormData, issues: Issue[]): string | null {
   const roh = formData.get('datenstand');
-  const ergebnis = z.iso.date().safeParse(typeof roh === 'string' ? roh.trim() : roh, {
+  const ergebnis = KalendertagSchema.safeParse(typeof roh === 'string' ? roh.trim() : roh, {
     error: germanFieldError,
   });
   if (!ergebnis.success) {
-    issues.push({ path: ['datenstand'], message: 'Bitte ein gültiges Datum angeben.' });
+    issues.push({ path: ['datenstand'], message: ergebnis.error.issues[0]!.message });
     return null;
   }
   return ergebnis.data;

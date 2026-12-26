@@ -25,15 +25,23 @@ import {
   MONATE,
   P153_LABEL,
   PARTEI_LABEL,
+  addTage,
   ereignistyp,
   fmtEurGanz,
   frequenzLabel,
+  isoDatum,
   relativTage,
 } from '@taxtronik/tcms-domain';
 import { AnzeigeBadge } from '@/components/tcms/badges';
 import { TcmsPflichthinweis } from '@/components/tcms/disclaimer';
+import { DurchfuehrungLink } from '@/components/tcms/durchfuehrung/durchfuehrung-link';
 import { FeststellungBezeichnung, VERTRAULICH_HINWEIS } from '@/components/tcms/feststellung';
-import { isoDatumKurzText, isoDatumText, isoTageZwischen } from '@/components/tcms/format';
+import {
+  alsDatum,
+  isoDatumKurzText,
+  isoDatumText,
+  isoTageZwischen,
+} from '@/components/tcms/format';
 import { RisikoHeatmap } from '@/components/tcms/heatmap';
 import { KatalogIcon } from '@/components/tcms/icon';
 import { KartenKopf } from '@/components/tcms/karten-kopf';
@@ -53,6 +61,7 @@ import type { TcmsNamen } from '@/server/tcms/namen';
 import type { TcmsMandantSeite } from '@/server/tcms/seite';
 import { TCMS_KEIN_RECHT } from '@/server/tcms/zustand';
 import { MandantAnlegenFormular } from './mandant-anlegen';
+import { ZeitraumFortsetzen } from './zeitraum-fortsetzen';
 import { TcmsText } from '@/components/tcms/text';
 
 type Durchfuehrung = KontextAntwort['durchfuehrungen'][number];
@@ -141,6 +150,7 @@ function phasenUnterzeilen(ctx: KontextAntwort): Record<number, string> {
 
 /** Gemeinsame Angaben der Karten: Antwort, Linkbasis und Stichtag-Erhalt. */
 interface KartenKontext {
+  mandantId: string;
   ctx: KontextAntwort;
   basis: string;
   mitStand: (href: string) => string;
@@ -167,6 +177,7 @@ export function Cockpit({
     );
   }
   const k: KartenKontext = {
+    mandantId: seite.mandantId,
     ctx,
     basis: seite.basis,
     mitStand: (href) =>
@@ -376,6 +387,39 @@ function zeitraumText(ctx: KontextAntwort): string {
   return `Monat ${zr.monat} von ${zr.monate}`;
 }
 
+/** Höchstdauer einer Fortsetzung wie im Tax-CMS (drei Jahre); maßgeblich prüft der Dienst. */
+const MAX_FORTSETZUNG_TAGE = 3 * 366;
+
+/** Fortsetzen nur im aktuellen Stand und mit Bearbeitungsrecht; nach dem Ende mit Hinweis. */
+function Fortsetzung({ k, wirksamBis }: { k: KartenKontext; wirksamBis: string }) {
+  const { ctx } = k;
+  const bisher = wirksamBis.slice(0, 10);
+  const tag = alsDatum(bisher);
+  const beendet = ctx.stand > bisher;
+  return (
+    <>
+      {beendet ? (
+        <p className="alert-warning text-xs" role="note">
+          Der Zeitraum ist beendet; für danach sind keine Durchführungen geplant. Ein früheres
+          Ergebnis „ohne Befund“ zählt nur, bis die nächste Durchführung des Turnus überfällig wäre.
+        </p>
+      ) : null}
+      {tag && !ctx.historisch && ctx.rechte.bearbeiten ? (
+        <ZeitraumFortsetzen
+          mandantId={k.mandantId}
+          bisher={bisher}
+          bisherText={isoDatumText(bisher)}
+          min={isoDatum(addTage(tag, 1))}
+          max={isoDatum(addTage(tag, MAX_FORTSETZUNG_TAGE))}
+        />
+      ) : null}
+      {beendet && !ctx.historisch && !ctx.rechte.bearbeiten ? (
+        <p className="text-xs text-muted">{TCMS_KEIN_RECHT.BEARBEITEN}</p>
+      ) : null}
+    </>
+  );
+}
+
 function ZeitraumKarte({ k }: { k: KartenKontext }) {
   const zr = k.ctx.zeitraum;
   const p = k.ctx.programm;
@@ -406,6 +450,7 @@ function ZeitraumKarte({ k }: { k: KartenKontext }) {
             <li>{zr.ueberfaellig} überfällig</li>
             <li>{zr.fehlendeNachweise} fehlende Nachweise</li>
           </ul>
+          <Fortsetzung k={k} wirksamBis={p.wirksamBis} />
         </div>
       ) : (
         <p className="p-6 text-sm text-muted">
@@ -487,12 +532,13 @@ function FaelligZeile({ k, d, namen }: { k: KartenKontext; d: Durchfuehrung; nam
   return (
     <tr className="border-t border-default">
       <td className="px-6 py-2">
-        <Link
+        <DurchfuehrungLink
+          entfernt={d.entfernt}
           href={k.mitStand(`${k.basis}/durchfuehrungen/${encodeURIComponent(d.id)}`)}
           className="font-medium text-primary hover:underline"
         >
           {d.code} · <TcmsText>{d.titel}</TcmsText>
-        </Link>
+        </DurchfuehrungLink>
       </td>
       <td className="px-6 py-2 text-secondary">
         <TcmsText>{d.periodeLabel}</TcmsText>

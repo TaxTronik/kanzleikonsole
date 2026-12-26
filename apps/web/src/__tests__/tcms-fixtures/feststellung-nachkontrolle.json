@@ -38,7 +38,11 @@
     "periodeLabel": "Q3 2026",
     "faelligAm": "2026-10-24",
     "anzeige": "FAELLIG",
-    "ausserplanmaessig": false
+    "ausserplanmaessig": false,
+    "nachtrag": null,
+    "ueberholt": false,
+    "ohneBefund": false,
+    "ersetzbar": false
   },
   "verwerfen": null,
   "erfasstVon": "b1000000-0000-4000-8000-000000000002",

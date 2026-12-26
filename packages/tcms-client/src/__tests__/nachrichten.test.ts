@@ -78,6 +78,31 @@ describe('Postausgang über den Systemakteur', () => {
     expect(pruefeEmpfangen(anfrage!, s)).toMatchObject({ ok: true });
   });
 
+  it('setzt mit nach hinter der letzten Nachricht fort; ohne nach steht es nicht in der Anfrage', async () => {
+    const s = neueSchluessel();
+    const srv = await starteServer((a, res) =>
+      json(res, 200, {
+        ok: true,
+        daten: { nachrichten: a.target.includes('nach=') ? [] : [NACHRICHT] },
+      }),
+    );
+    server.push(srv);
+    const client = new TcmsClient(clientOptionen(srv.url, s, { akteurArten: NUR_SYSTEMAKTEUR }));
+    const erste = await holeOffeneNachrichten(client, { akteur: SYSTEM, limit: 50 });
+    const nach = erste.daten.nachrichten.at(-1)!.id;
+    const zweite = await holeOffeneNachrichten(client, { akteur: SYSTEM, limit: 50, nach });
+    expect(zweite.daten.nachrichten).toEqual([]);
+    expect(srv.empfangen.map((a) => a.target)).toEqual([
+      '/v1/nachrichten/offen?limit=50',
+      `/v1/nachrichten/offen?limit=50&nach=${NACHRICHT.id}`,
+    ]);
+    expect(pruefeEmpfangen(srv.empfangen[1]!, s)).toMatchObject({ ok: true });
+    expect(
+      await fehlerVon(holeOffeneNachrichten(client, { akteur: SYSTEM, limit: 50, nach: '../x' })),
+    ).toBeInstanceOf(TcmsUngueltig);
+    expect(srv.empfangen).toHaveLength(2);
+  });
+
   it('eine Nachricht außerhalb des Vertrags ist ein Protokollfehler', async () => {
     const srv = await starteServer((_a, res) =>
       json(res, 200, {

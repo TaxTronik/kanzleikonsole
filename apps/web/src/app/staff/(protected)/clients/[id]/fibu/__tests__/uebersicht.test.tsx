@@ -85,6 +85,18 @@ describe('FP-A2-09: Kalenderjahre ohne Umsatzsteuerjahr', () => {
   });
 });
 
+describe('Gestattung der Ist-Versteuerung ohne Nachweis', () => {
+  it('sagt, dass sie das Festschreiben aufhält, und führt zu den Steuern', async () => {
+    await zeige({ cashVatApprovalsWithoutEvidence: 1 });
+    const link = screen.getByRole('link', { name: 'Zur Ist-Versteuerung' });
+    expect(link.getAttribute('href')).toBe(`/staff/clients/${MANDANT}/fibu/steuern`);
+    expect(link.closest('p')?.textContent).toContain('erst festschreiben, wenn');
+    cleanup();
+    await zeige({ cashVatApprovalsWithoutEvidence: 0 });
+    expect(screen.queryByRole('link', { name: 'Zur Ist-Versteuerung' })).toBeNull();
+  });
+});
+
 describe('FP-A4-06: Stand der Prüfkette', () => {
   const stand = {
     // 23:30 UTC ist in Berlin schon der nächste Tag.

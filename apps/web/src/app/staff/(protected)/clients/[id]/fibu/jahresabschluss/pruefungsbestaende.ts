@@ -5,8 +5,8 @@ import 'server-only';
 // Fachkatalog: FIBU-NACHWEIS-001 (Konsole); im Dienst FIBU-BP-SIM-001
 // (ungeprüfte Entwürfe)
 //
-// `pruefungenLesen` nennt je Prüfung nur die Zahl der Bestände, keine Kennung. Die
-// Kennung steht in der Konsole: Jeder Bestand kommt als Datei der Klasse
+// Die Auswahl liest die Ablage der Konsole, nicht `snapshotList` aus `pruefungenLesen`
+// (je Fall höchstens 50 Bestände, seitenweise): Jeder Bestand kommt als Datei der Klasse
 // PRUEFMANIFEST über die Abholung und ist in `fibu_document_reference` mit seinem
 // Bezug (Art PRUEFUNG, Kennung des Bestands) an den Mandanten gebunden. Zeitraum und
 // Umfang der Prüfung stehen dort nicht; ob ein Bestand in den Exportzeitraum passt und

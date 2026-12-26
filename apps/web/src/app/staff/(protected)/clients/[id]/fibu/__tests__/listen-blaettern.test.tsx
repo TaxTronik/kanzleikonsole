@@ -458,7 +458,7 @@ describe('Kontenliste (FP-A2-14, FP-A9-09)', () => {
   }));
 
   /** fibu nennt in der Antwort Jahr und Betrieb der Summen. */
-  function kontenDienst(stamm: typeof UEBERSICHT, liste = konten) {
+  function kontenDienst(stamm: typeof UEBERSICHT, liste = konten, gesamt = liste.length) {
     h.lesen.mockImplementation(
       async (_seite, endpunkt: { name: string }, eingabe?: { query?: Record<string, string> }) => {
         const gewaehlt = stamm.fiscalYears.find(
@@ -483,6 +483,8 @@ describe('Kontenliste (FP-A2-14, FP-A9-09)', () => {
                       }
                     : null,
                   accounts: liste,
+                  total: gesamt,
+                  truncated: gesamt > liste.length,
                 },
         };
       },
@@ -513,6 +515,18 @@ describe('Kontenliste (FP-A2-14, FP-A9-09)', () => {
     expect(zeilen.map((zeile) => within(zeile).getAllByRole('cell')[2]!.textContent)).toEqual(
       ARTEN.map(([, wort]) => wort),
     );
+  });
+
+  it('sagt es, wenn der Dienst nicht alle Konten liefert', async () => {
+    kontenDienst(ZWEI, konten, 20_001);
+    await zeige(FibuAccountsPage, {});
+    expect(screen.getByText(/führt 20\.001 Konten in diesem Jahr/).textContent).toContain(
+      'unvollständig',
+    );
+    cleanup();
+    kontenDienst(ZWEI);
+    await zeige(FibuAccountsPage, {});
+    expect(screen.queryByText(/unvollständig/)).toBeNull();
   });
 
   it('liest das gewählte Wirtschaftsjahr und nennt es mit seinem Betrieb', async () => {
@@ -590,7 +604,9 @@ describe('Prüfungen', () => {
           createdAt: '2026-12-01T09:00:00.000Z',
           snapshots: 1,
           findings: [],
+          snapshotList: [],
           potentialTaxTotal: '0.00',
+          openPotentialTaxTotal: '0.00',
         },
       ],
     }));

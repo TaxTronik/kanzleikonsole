@@ -41,7 +41,8 @@
           "createdAt": "2026-07-03T09:00:00.000Z",
           "registrierung": "VOLLSTAENDIG"
         }
-      ]
+      ],
+      "nichtAktuell": false
     },
     {
       "land": "FR",
@@ -78,7 +79,8 @@
           "createdAt": "2026-07-03T09:00:00.000Z",
           "registrierung": "VOLLSTAENDIG"
         }
-      ]
+      ],
+      "nichtAktuell": false
     },
     {
       "land": "CZ",
@@ -115,7 +117,8 @@
           "createdAt": "2026-07-03T09:00:00.000Z",
           "registrierung": "VOLLSTAENDIG"
         }
-      ]
+      ],
+      "nichtAktuell": false
     },
     {
       "land": "IT",
@@ -152,7 +155,8 @@
           "createdAt": "2026-07-03T09:00:00.000Z",
           "registrierung": "VOLLSTAENDIG"
         }
-      ]
+      ],
+      "nichtAktuell": false
     },
     {
       "land": "BE",
@@ -189,7 +193,8 @@
           "createdAt": "2026-07-03T09:00:00.000Z",
           "registrierung": "VOLLSTAENDIG"
         }
-      ]
+      ],
+      "nichtAktuell": false
     },
     {
       "land": "NL",
@@ -226,7 +231,8 @@
           "createdAt": "2026-07-03T09:00:00.000Z",
           "registrierung": "VOLLSTAENDIG"
         }
-      ]
+      ],
+      "nichtAktuell": false
     },
     {
       "land": "ES",
@@ -263,7 +269,8 @@
           "createdAt": "2026-07-03T09:00:00.000Z",
           "registrierung": "PRUEFEN"
         }
-      ]
+      ],
+      "nichtAktuell": false
     },
     {
       "land": "PL",
@@ -300,7 +307,8 @@
           "createdAt": "2026-07-03T09:00:00.000Z",
           "registrierung": "VOLLSTAENDIG"
         }
-      ]
+      ],
+      "nichtAktuell": false
     }
   ],
   "feststellungen": [

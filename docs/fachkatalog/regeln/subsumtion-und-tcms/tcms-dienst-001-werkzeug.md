@@ -70,11 +70,14 @@ code_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/tcms/feststellungen/liste.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/tcms/feststellungen/[fid]/ansicht.tsx
   - apps/web/src/components/tcms/feststellungen/formulare.tsx
+  - apps/web/src/server/tcms/feststellungen/weiter.ts
+  - apps/web/src/components/tcms/laender/ansicht.tsx
   - apps/web/src/app/staff/(protected)/tcms/arbeitskorb/ansicht.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/tcms/einrichtung/page.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/tcms/profil/page.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/tcms/beschreibung/page.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/tcms/beschreibung/teile.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/tcms/beschreibung/editor.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/tcms/kommunikation/page.tsx
   - apps/web/src/components/tcms/programm/beschreibung.tsx
   - apps/web/src/components/tcms/bereich-b/seite.ts
@@ -99,6 +102,14 @@ code_refs:
   - apps/web/src/app/portal/(protected)/tcms/freigaben/actions.ts
   - apps/web/src/components/tcms/portal/freigabe-formulare.tsx
   - apps/web/src/app/staff/(protected)/tcms/audit/actions.ts
+  - apps/web/src/server/tcms/gesehen.ts
+  - apps/web/src/server/tcms/durchfuehrung/formular.ts
+  - apps/web/src/components/tcms/durchfuehrung/formulare.tsx
+  - apps/web/src/components/tcms/durchfuehrung/durchfuehrung-link.tsx
+  - apps/web/src/components/tcms/kontrollen/detail.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/tcms/actions.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/tcms/zeitraum-fortsetzen.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/tcms/profil/actions.ts
 test_refs:
   - apps/web/src/server/tcms/__tests__/bereich-b-live.test.tsx
   - apps/web/src/server/tcms/__tests__/bereich-c-live.test.tsx
@@ -123,6 +134,9 @@ test_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/__tests__/page-streaming.test.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/tcms/durchfuehrungen/__tests__/seiten.test.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/tcms/feststellungen/__tests__/seiten.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/tcms/feststellungen/__tests__/actions.test.ts
+  - apps/web/src/server/tcms/feststellungen/__tests__/weiter.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/tcms/beschreibung/__tests__/aktionen.test.ts
   - apps/web/src/app/staff/(protected)/tcms/arbeitskorb/__tests__/seite.test.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/tcms/einrichtung/__tests__/seite.test.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/tcms/profil/__tests__/seite.test.tsx
@@ -154,6 +168,10 @@ test_refs:
   - apps/web/src/server/tcms/__tests__/bereich-d-db.test.ts
   - apps/web/src/app/portal/(protected)/tcms/__tests__/portal-seiten.test.tsx
   - apps/web/src/app/staff/(protected)/tcms/__tests__/audit.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/tcms/__tests__/actions.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/tcms/durchfuehrungen/__tests__/actions.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/tcms/profil/__tests__/aktionen.test.ts
+  - apps/web/src/app/portal/(protected)/tcms/__tests__/portal-aktionen.test.ts
 feature_refs:
   - FEATURES.md
   - docs/anwenderdoku/tax-cms.md
@@ -298,15 +316,57 @@ beim unmittelbaren Einreichen den neuen Hash der eigenen Speicherantwort.
 Freigaben übertragen die angezeigte Antragskennung, bei Feststellungen auch
 die Auswirkung, im Review den Abschnittshash. Länder und Risiken übermitteln
 die angezeigte Stand-ID je Eintrag. Der Assistent sendet die vor der
-Bearbeitung gelesene Revisionsnummer. Abschnitte der Beschreibung,
-Kontaktrollen und Würdigungsangaben einer Feststellung nimmt der Dienst ohne
-gesehenen Stand an. Die kanzleikonsole liest ihn deshalb vor dem Speichern neu
-und weist ab, wenn er nicht mehr dem Formular entspricht; zwischen Lesen und
-Speichern bleibt ein kurzes Zeitfenster. Die Risikohistorie kennzeichnet
+Bearbeitung gelesene Revisionsnummer. Abschnitte der Beschreibung senden den
+SHA-256 des angezeigten Abschnitts (nach dem Speichern den der eigenen
+Speicherantwort), Würdigungsangaben einer Feststellung die angezeigten Werte
+von Schwere, Auswirkung und Ursache. Der Dienst vergleicht beides unter seiner
+Sperre; die kanzleikonsole liest dafür nichts mehr nach. Kontaktrollen
+nimmt der Dienst ohne gesehenen Stand an. Die kanzleikonsole liest ihn deshalb
+vor dem Speichern neu und weist ab, wenn er nicht mehr dem Formular
+entspricht; zwischen Lesen und Speichern bleibt ein kurzes Zeitfenster.
+
+Bei der §-153-Würdigung gibt es ein Fristfeld für alle vier Optionen, ohne
+Vorauswahl. Zu Entscheidungen ohne Frist sendet das Formular keine; ein
+trotzdem übermitteltes Datum ist ein Feldfehler. Welche Entscheidungen eine
+Frist haben, folgt aus `p153HatFrist` des Vertrags. Das Land einer betroffenen
+Erklärung wird als Ländercode ausgewählt; früher ausgeschrieben gespeicherte
+Länder bleiben unverändert sichtbar. Ob eine Nachkontrolle das Schließen trägt
+(`ohneBefund`), überholt ist oder ersetzt werden darf (`ersetzbar`), liefert
+der Dienst; die Oberfläche leitet es nicht aus dem Status ab. Im Länder-Monitor
+und in der Beschreibung ist ein Land ohne Stand für das Jahr des Stichtags als
+„nicht aktuell“ gekennzeichnet. Die Karte zur Lieferschwelle nennt solche
+Länder, weil der Dienst sie für das laufende Jahr mit 0 zählt. In der Erfassung
+bleibt ihr laufendes Jahr leer; der letzte laufende Betrag ist nur dann als
+Vorjahr vorbelegt, wenn sein Stand aus dem direkten Vorjahr stammt, mit dem
+Hinweis, das ganze Jahr zu prüfen. Das Schließen einer Feststellung ist
+gesperrt, solange ein Antrag auf Verwerfen offen ist.
+
+Die Risikohistorie kennzeichnet
 Übersteuerungen und Akzeptanzen, die der Dienst als überholt zurückgibt.
 Formulare in Seitenleisten (Risiko, Kontrolle, Ereignis, Land) sind je Objekt
 und Stand eigene Formulare: Nach dem Wechsel des Objekts oder einem neuen
 Stand zeigen sie dessen Werte, nie die Eingaben zu einem anderen Objekt.
+
+Gegenzeichnen und Bestätigen beim Mandanten übertragen die angezeigte `fassung`
+(Inhalt und Nachweise), die Entscheidung über eine Frequenzabweichung die
+angezeigte Mindestfrequenz (`mindestBisher`). Offene Dialoge behalten den Stand
+vom Öffnen. Fehlt der gesehene Stand, ruft die Konsole den Dienst nicht und
+bittet um Neuladen (`server/tcms/gesehen.ts`). Eine Feststellung beim
+Gegenzeichnen braucht ein Risiko; ohne Risiko geht sie nur, wenn der Dienst
+keines zur Auswahl geliefert hat. Eine verworfene Feststellung deckt den Befund
+nicht ab; dann ist wie im Dienst eine neue zu erfassen.
+
+Offene Risikovorschläge halten das Programm in Phase 2. Im Geschäftsprofil
+lassen sie sich deshalb aufnehmen oder begründet ablehnen, bezogen auf den
+angezeigten Profilstand; Kernrisiken lassen sich nicht ablehnen. Vorschläge aus
+einem im Voraus erfassten Profilstand leitet die Seite zur Anzeige mit den
+Regeln des vendorten Domain-Pakets ab, die Entscheidung prüft der Dienst.
+Abgelehnte bleiben dort mit Begründung stehen und lassen sich doch aufnehmen. Das
+Cockpit setzt den Wirksamkeitszeitraum vom angezeigten Ende aus fort. Ist der
+Turnus einer Kontrolle ohne weitere Planung verstrichen
+(`turnusVerstrichenSeit`) oder der Plan eines Rückblicks unvollständig
+(`planUnvollstaendig`), sagt die Kontrollmatrix das. Durchführungen, die eine
+Neuplanung nach dem Stichtag entfernt hat, erscheinen ohne Verweis.
 
 Freitexte kürzt die kanzleikonsole nie. Zeilenumbrüche der Formularübertragung
 zählen wie im Eingabefeld als ein Zeichen (`server/actions/form-data.ts`); ein
@@ -359,8 +419,25 @@ Formulare; `formular.test.ts` und `form-data.test.ts` belegen Längenprüfung
 ohne Kürzung und die Zählung der Zeilenumbrüche, `audit.test.tsx` das
 Fortsetzen der Kettenprüfung.
 
+`aktionen.test.ts` (Beschreibung) und `actions.test.ts` (Feststellungen)
+belegen den gesendeten gesehenen Stand, die Abweisung ohne ihn, die Meldung
+bei einem Konflikt ohne Nachlesen, die Frist je §-153-Entscheidung und das
+Land als Ländercode; `seiten.test.tsx` und `weiter.test.ts` das gesperrte
+Fristfeld, die Kennzeichen der Nachkontrolle und das gesperrte Schließen bei
+beantragtem Verwerfen. `laender/__tests__/seite.test.tsx` belegt den Hinweis der
+Schwellenkarte und die Vorbelegung nach einem Jahreswechsel.
+
 Die Aktions- und Rendertests der TCMS-Bereiche prüfen die Bindung an die
 Formulardaten und die Kennzeichnung überholter Bewertungen. Die Live-Tests
 in `bereich-b-live.test.tsx`, `bereich-c-live.test.tsx`,
 `bereich-d-live.test.tsx` und `programm-live.test.tsx` verwenden den
 signierten Transport und die Antwort des echten Dienstes.
+
+Die Aktionstests der Durchführungen, Kontrollen und Kontrollaufgaben prüfen die
+gesendete Fassung bzw. Mindestfrequenz und die Meldung ohne gesehenen Stand,
+`durchfuehrungen/__tests__/seiten.test.tsx` den Dialog bei neu geladener Seite
+und bei verworfener Feststellung.
+Die Tests des Cockpits und des Geschäftsprofils belegen Fortsetzen und Ablehnen
+(auch aus einem im Voraus erfassten Stand),
+die Tests von Liste, Kalender und Kontrollmatrix entfernte Durchführungen ohne
+Verweis.

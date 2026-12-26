@@ -21,6 +21,7 @@ import {
   DurchfuehrungEinreichenBodySchema,
   DurchfuehrungIdSchema,
   EntfallenFreigebenBodySchema,
+  GegenzeichnenBodySchema,
   ENDPUNKTE,
   NachweisIdSchema,
 } from '@taxtronik/tcms-contract';
@@ -44,6 +45,7 @@ import {
   vorhandenerNachweis,
 } from '@/server/tcms/durchfuehrung/nachweis-aktion';
 import { nachweisQuelleTx } from '@/server/tcms/durchfuehrung/verweis';
+import { gesehenFehlt } from '@/server/tcms/gesehen';
 import { entwurfOhneFolgeschritt } from '@/server/tcms/zustand';
 
 /** Ergebnis eines Dienstaufrufs: feste Erfolgsmeldung oder eigenes Fehlerergebnis. */
@@ -311,6 +313,9 @@ export async function durchfuehrungZurueckweisenAction(
   });
 }
 
+/** `bisher`: Fassung (Inhalt und Nachweise), die die Seite bzw. der Dialog gezeigt hat. */
+const GegenzeichnenFormular = z.object({ bisher: GegenzeichnenBodySchema.shape.bisher });
+
 /** Gegenzeichnen; bei Befund ohne verknüpfte Feststellung mit Inline-Erfassung (Dialog). */
 export async function durchfuehrungGegenzeichnenAction(
   mandantId: string,
@@ -323,13 +328,19 @@ export async function durchfuehrungGegenzeichnenAction(
     keinRecht: 'GEGENZEICHNEN',
     felder: {},
     parse: () => {
+      const gesehen = parseFormData(GegenzeichnenFormular, formData);
+      if (!gesehen.ok) return gesehenFehlt();
       const befund = befundAusFormular(formData);
-      return befund.ok ? { ok: true as const, data: befund.feststellung } : befund;
+      if (!befund.ok) return befund;
+      return {
+        ok: true as const,
+        data: { bisher: gesehen.data.bisher, feststellung: befund.feststellung },
+      };
     },
-    aufruf: async (dienst, feststellung) => {
+    aufruf: async (dienst, { bisher, feststellung }) => {
       const { daten } = await dienst.rufe(ENDPUNKTE.durchfuehrungGegenzeichnen, {
         params: { durchfuehrungId: durchfuehrung(durchfuehrungId) },
-        body: feststellung ? { feststellung } : {},
+        body: { bisher, ...(feststellung ? { feststellung } : {}) },
       });
       return {
         meldung:

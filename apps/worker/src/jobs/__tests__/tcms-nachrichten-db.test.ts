@@ -126,9 +126,10 @@ class Postausgang implements TcmsPostausgang {
   meldenFehler: Error | null = null;
   unzustellbarFehler: Error | null = null;
   beimMelden: ((id: string) => Promise<void>) | null = null;
-  holen = vi.fn(async (akteur: TcmsAkteurAngaben, limit: number) => {
+  holen = vi.fn(async (akteur: TcmsAkteurAngaben, limit: number, nach?: string) => {
     this.akteure.push(akteur);
     return this.nachrichten
+      .slice(this.nachrichten.findIndex((n) => n.id === nach) + 1)
       .filter((n) => !this.gemeldet.has(n.id) && !this.unzustellbarMit.has(n.id))
       .slice(0, limit);
   });
@@ -1060,7 +1061,11 @@ describeDb('TCMS Stufe 4: tcms-nachrichten-zustellen gegen PostgreSQL', () => {
         bodies.push(Buffer.concat(teile).toString('utf8'));
         res.setHeader('content-type', 'application/json');
         if (req.method === 'GET') {
-          const offen = [n, abgelaufen].filter((x) => !gemeldet.has(x.id));
+          const nach = new URL(req.url!, 'http://dienst').searchParams.get('nach');
+          const alle = [n, abgelaufen];
+          const offen = alle
+            .slice(alle.findIndex((x) => x.id === nach) + 1)
+            .filter((x) => !gemeldet.has(x.id));
           res.end(JSON.stringify({ ok: true, daten: { nachrichten: offen } }));
         } else if (req.url?.endsWith('/unzustellbar')) {
           gemeldet.add(abgelaufen.id);
@@ -1103,10 +1108,12 @@ describeDb('TCMS Stufe 4: tcms-nachrichten-zustellen gegen PostgreSQL', () => {
     expect(targets).toEqual([
       'GET /v1/nachrichten/offen?limit=50',
       `POST /v1/nachrichten/${abgelaufen.id}/unzustellbar`,
+      `GET /v1/nachrichten/offen?limit=50&nach=${abgelaufen.id}`,
       'GET /v1/nachrichten/offen?limit=50',
       `POST /v1/nachrichten/${n.id}/zugestellt`,
+      `GET /v1/nachrichten/offen?limit=50&nach=${n.id}`,
     ]);
-    expect([bodies[1], bodies[3]]).toEqual([JSON.stringify({ grund: 'ABGELAUFEN' }), '']);
+    expect([bodies[1], bodies[4]]).toEqual([JSON.stringify({ grund: 'ABGELAUFEN' }), '']);
     const akteur = await prismaOwner.tcmsSystemakteur.findUniqueOrThrow({ where: { tenantId } });
     for (const c of claims) {
       expect(c).toMatchObject({ knd: 'SYSTEM', tnt: tenantId, sub: akteur.akteurId });

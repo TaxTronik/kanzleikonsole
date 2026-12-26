@@ -22,6 +22,7 @@ import {
   AUSWIRKUNG_LABEL,
   FESTSTELLUNG_KLASSE_LABEL,
   KLASSE_LABEL,
+  LAND_NAME,
   QUELLE_LABEL,
   type Paragraph153Entscheidung,
 } from '@taxtronik/tcms-domain';
@@ -227,6 +228,10 @@ const AUSWIRKUNGEN = (['JA', 'NEIN', 'UNKLAR'] as const).map(
 );
 const KLASSEN = Object.entries(FESTSTELLUNG_KLASSE_LABEL) as Array<[string, string]>;
 const QUELLEN = Object.entries(QUELLE_LABEL) as Array<[string, string]>;
+/** Ländercodes des Vertrags mit deutschem Namen, nach Namen sortiert. */
+const LAENDER = Object.entries(LAND_NAME)
+  .sort(([, a], [, b]) => a.localeCompare(b, 'de'))
+  .map(([code, name]) => [code, `${name} (${code})`] as const);
 
 // ----------------------------------------------------------------------------
 // Feststellung erfassen
@@ -399,7 +404,7 @@ export function WuerdigungDialog({
   auswirkung,
   auswirkungFest,
   ursache,
-  revision,
+  bisher,
 }: {
   action: TcmsFormAktion;
   sperre: string | null;
@@ -408,8 +413,8 @@ export function WuerdigungDialog({
   /** Nach dokumentierter §-153-Würdigung ist die Auswirkung nicht mehr änderbar. */
   auswirkungFest: boolean;
   ursache: string | null;
-  /** Stand der drei Angaben (`formRevision`). */
-  revision: string;
+  /** Gesehene Angaben als JSON `{schwere, auswirkung, ursache}` (Vertrag: `bisher`). */
+  bisher: string;
 }) {
   return (
     <DialogFormular
@@ -422,7 +427,7 @@ export function WuerdigungDialog({
       felder={(fe, id) => (
         <>
           {/* Der Schlüssel zeigt einen neuen Serverstand auch in der Auswahl. */}
-          <FormRevision revision={revision} result={null} />
+          <FormRevision name="bisher" revision={bisher} result={null} />
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Feld id={id} name="schwere" label="Schwere" fe={fe}>
               <select
@@ -500,16 +505,16 @@ export function ErklaerungDialog({
           </Feld>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <Feld id={id} name="land" label="Land" fe={fe}>
-              <input
+              <select
                 id={`${id}-land`}
                 name="land"
                 className="input"
+                defaultValue=""
                 required
-                minLength={2}
-                maxLength={40}
-                placeholder="DE"
                 {...fieldErrorProps('land', fe, { prefix: id })}
-              />
+              >
+                <Auswahl werte={LAENDER} leer="Land wählen …" />
+              </select>
             </Feld>
             <Feld id={id} name="zeitraum" label="Zeitraum" fe={fe}>
               <input
@@ -789,6 +794,8 @@ export interface P153Option {
   wert: Paragraph153Entscheidung;
   titel: string;
   text: string;
+  /** Regel des Vertrags (`p153HatFrist`): Frist Pflicht oder unzulässig. */
+  mitFrist: boolean;
 }
 
 export interface P153Ergebnis {
@@ -921,18 +928,21 @@ function P153Felder({
   id,
   text,
   setzeText,
-  wahl,
+  mitFrist,
   heute,
   fe,
 }: {
   id: string;
   text: string;
   setzeText: (t: string) => void;
-  wahl: Paragraph153Entscheidung | null;
+  /** `null`: noch keine Option gewählt. */
+  mitFrist: boolean | null;
   heute: string;
   fe: FieldErrors | undefined;
 }) {
-  const fristNoetig = wahl === 'BERICHTIGUNG' || wahl === 'WEITERE_KLAERUNG';
+  const [frist, setFrist] = useState('');
+  // Gesperrt wird ein schon eingetragenes Datum weder gezeigt noch gesendet.
+  const ohneFrist = mitFrist === false;
   return (
     <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-3">
       <div className="md:col-span-2">
@@ -958,9 +968,9 @@ function P153Felder({
         </p>
         <FieldError name="begruendung" errors={fe?.begruendung} prefix={id} />
       </div>
-      <div>
+      <div title={ohneFrist ? 'Die gewählte Entscheidung hat keine Frist.' : undefined}>
         <label className="label-sm" htmlFor={`${id}-frist`}>
-          {wahl === 'WEITERE_KLAERUNG' ? 'Klärung bis' : 'Frist für Berichtigung'}
+          Frist
         </label>
         <input
           id={`${id}-frist`}
@@ -968,12 +978,15 @@ function P153Felder({
           name="frist"
           className="input"
           min={heute}
-          required={fristNoetig}
+          value={ohneFrist ? '' : frist}
+          onChange={(e) => setFrist(e.target.value)}
+          disabled={ohneFrist}
+          required={mitFrist === true}
           {...fieldErrorProps('frist', fe, { prefix: id, describedBy: `${id}-frist-hinweis` })}
         />
         <p id={`${id}-frist-hinweis`} className="hint">
           erforderlich bei „Berichtigung erforderlich“ und „Weitere Klärung“; erzeugt eine
-          Wiedervorlage
+          Wiedervorlage; die anderen Entscheidungen haben keine Frist
         </p>
         <FieldError name="frist" errors={fe?.frist} prefix={id} />
       </div>
@@ -1026,7 +1039,14 @@ function P153Eingabe({
         gesperrt={gesperrt}
         fe={fe}
       />
-      <P153Felder id={id} text={text} setzeText={setText} wahl={wahl} heute={heute} fe={fe} />
+      <P153Felder
+        id={id}
+        text={text}
+        setzeText={setText}
+        mitFrist={optionen.find((o) => o.wert === wahl)?.mitFrist ?? null}
+        heute={heute}
+        fe={fe}
+      />
       <div className="form-actions mt-3">
         {absendenGrund ? <span className="text-xs text-muted">{absendenGrund}</span> : null}
         <Absenden disabled={absendenGrund !== null} laeuft={laeuft}>

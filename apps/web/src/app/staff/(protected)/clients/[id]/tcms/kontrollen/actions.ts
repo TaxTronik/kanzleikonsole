@@ -19,7 +19,7 @@
 // =============================================================================
 
 import { TcmsKonflikt } from '@taxtronik/tcms-client';
-import { ENDPUNKTE } from '@taxtronik/tcms-contract';
+import { AbweichungEntscheidenBodySchema, ENDPUNKTE } from '@taxtronik/tcms-contract';
 import { frequenzLabel } from '@taxtronik/tcms-domain';
 import { z } from 'zod';
 import { formEmpty, parseFormData } from '@/server/actions/form-data';
@@ -31,6 +31,7 @@ import {
   ObjektIdFeld,
   OptionaleBegruendungFeld,
 } from '@/server/tcms/bereich-b/formular';
+import { gesehenFehlt } from '@/server/tcms/gesehen';
 import { kanzleiPersonenFuerMandantTx, mandantKontakteTx } from '@/server/tcms/personen';
 
 const FELDER = {
@@ -139,6 +140,12 @@ export async function frequenzAbweichungBeantragenAction(
   });
 }
 
+/** Mindestfrequenz, die neben dem Antrag stand; durch Neubewertung geändert → 409. */
+const GesehenMindest = z.object({
+  mindestTurnus: AbweichungEntscheidenBodySchema.shape.mindestBisher.shape.turnus,
+  mindestAnlass: z.enum(['true', 'false']).transform((w) => w === 'true'),
+});
+
 const EntscheidenFormular = z
   .object({
     ...Kontrolle,
@@ -161,13 +168,21 @@ export async function frequenzAbweichungEntscheidenAction(
     mandantId,
     keinRecht: 'VIER_AUGEN',
     felder: FELDER,
-    parse: () => parseFormData(EntscheidenFormular, formData, { absentAsNull: true }),
+    parse: () => {
+      const mindest = parseFormData(GesehenMindest, formData);
+      if (!mindest.ok) return gesehenFehlt();
+      const f = parseFormData(EntscheidenFormular, formData, { absentAsNull: true });
+      if (!f.ok) return f;
+      const { mindestTurnus: turnus, mindestAnlass: anlass } = mindest.data;
+      return { ok: true, data: { ...f.data, mindestBisher: { turnus, anlass } } };
+    },
     aufruf: async (dienst, d) => {
       const { daten } = await dienst.rufe(ENDPUNKTE.frequenzAbweichungEntscheiden, {
         params: { kontrolleId: d.kontrolleId },
         body: {
           standId: d.standId,
           entscheidung: d.entscheidung,
+          mindestBisher: d.mindestBisher,
           ...(d.begruendung ? { begruendung: d.begruendung } : {}),
         },
       });

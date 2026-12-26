@@ -40,6 +40,7 @@ import {
 } from '@/components/tcms/bereich-b/seite';
 import { TcmsPflichthinweis } from '@/components/tcms/disclaimer';
 import { alsDatum, isoDatumText } from '@/components/tcms/format';
+import { DurchfuehrungLink } from '@/components/tcms/durchfuehrung/durchfuehrung-link';
 import { AnzeigeSymbol } from '@/components/tcms/kalender/symbol';
 import {
   imZeitraum,
@@ -276,15 +277,16 @@ function MonatsZelle({
         </span>
       ) : (
         liste.map((d) => (
-          <Link
+          <DurchfuehrungLink
             key={d.id}
+            entfernt={d.entfernt}
             href={href(d)}
             className="inline-flex p-0.5"
-            aria-label={durchfuehrungLabel(d)}
+            label={durchfuehrungLabel(d)}
             title={durchfuehrungTitel(d)}
           >
             <AnzeigeSymbol status={d.anzeige} ausserplanmaessig={d.ausserplanmaessig} />
-          </Link>
+          </DurchfuehrungLink>
         ))
       )}
     </td>

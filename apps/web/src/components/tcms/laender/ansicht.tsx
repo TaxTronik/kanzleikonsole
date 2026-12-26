@@ -18,6 +18,7 @@ import {
   FESTSTELLUNG_STATUS_LABEL,
   fmtEurGanz,
   fmtMonatJahr,
+  istEuAusland,
   LAND_NAME,
   WARNSTUFE,
 } from '@taxtronik/tcms-domain';
@@ -39,7 +40,29 @@ import { TcmsText } from '@/components/tcms/text';
 type Land = KontextAntwort['laender'][number];
 type Feststellung = Laender['feststellungen'][number]['eintraege'][number];
 
+const jahrVon = (tag: string) => tag.slice(0, 4);
+
 const prozent = (anteil: number) => `${Math.round(Math.max(0, anteil) * 100)} %`;
+
+/** Warum ein Betrag nicht dem laufenden Jahr gilt (`nichtAktuell` des Dienstes). */
+const nichtAktuellText = (l: Land, stichtag: string) =>
+  `Für ${jahrVon(stichtag)} ist noch kein Stand erfasst; der Betrag gilt dem Jahr ${jahrVon(l.stand)}.`;
+
+/**
+ * Hinweis der Schwellenkarte: Länder der Lieferschwelle ohne Stand für das Jahr des
+ * Stichtags (`nichtAktuell` des Dienstes) zählen in der Summe des laufenden Jahres nicht.
+ */
+function fehlendeStaendeText(laender: readonly Land[], jahr: number): string | null {
+  const relevant = laender.filter((l) => istEuAusland(l.land));
+  const fehlend = relevant.filter((l) => l.nichtAktuell).map((l) => l.land);
+  if (fehlend.length === 0) return null;
+  if (fehlend.length === relevant.length) {
+    return `Für ${jahr} ist noch kein Stand erfasst; die Summe des laufenden Jahres enthält deshalb keine Beträge.`;
+  }
+  return fehlend.length === 1
+    ? `Für ein Land (${fehlend[0]}) ist ${jahr} noch kein Stand erfasst; die Summe des laufenden Jahres enthält dessen Beträge nicht.`
+    : `Für ${fehlend.length} Länder (${fehlend.join(', ')}) ist ${jahr} noch kein Stand erfasst; die Summe des laufenden Jahres enthält deren Beträge nicht.`;
+}
 
 /** Kopfkarte EU-Lieferschwelle (laufendes Jahr und Vorjahr, Fachkonzept S12). */
 export function SchwellenKarte({
@@ -52,7 +75,9 @@ export function SchwellenKarte({
   namen: TcmsNamen;
 }) {
   const s = ctx.schwelle;
-  const jahr = Number((ctx.laenderStand ?? ctx.stand).slice(0, 4));
+  // Die Summen gelten immer dem Kalenderjahr des Stichtags, auch ohne Stand aus diesem Jahr.
+  const jahr = Number(jahrVon(ctx.stand));
+  const fehlend = fehlendeStaendeText(ctx.laender, jahr);
   return (
     <section className="card mt-4" aria-labelledby="tcms-schwelle">
       <div className="card-header flex-wrap gap-2">
@@ -92,6 +117,7 @@ export function SchwellenKarte({
           </p>
           <SchwellenAnzeige anteil={s.anteilLfd} label="Anteil an der EU-Lieferschwelle" />
         </div>
+        {fehlend ? <p className="alert-warning-sm">{fehlend}</p> : null}
         <p className="text-xs text-muted">
           {ctx.laenderStand ? `Stand ${isoDatumText(ctx.laenderStand)} · ` : ''}
           Schwelle vgl. § 3c Abs. 4 UStG (Normanker ungeprüft). Status und Anteile berechnet das
@@ -110,11 +136,44 @@ export function SchwellenKarte({
   );
 }
 
+function LaufendeFernverkaeufe({
+  land: l,
+  stichtag,
+  maxLfd,
+  fehlt,
+}: {
+  land: Land;
+  stichtag: string;
+  maxLfd: number;
+  fehlt: boolean;
+}) {
+  return (
+    <>
+      {l.nichtAktuell ? (
+        <span className="badge-yellow mr-2" title={nichtAktuellText(l, stichtag)}>
+          nicht aktuell
+        </span>
+      ) : null}
+      <span className="font-mono">{fmtEurGanz(l.fernverkaeufeLfdEur)}</span>
+      <span
+        className="mt-1 block h-1.5 rounded-full bg-surface-sunken overflow-hidden"
+        aria-hidden="true"
+      >
+        <span
+          className={`block h-full rounded-full ${fehlt ? 'dot-amber' : 'bg-brand-600'}`}
+          style={{ width: `${(Math.max(0, l.fernverkaeufeLfdEur) / maxLfd) * 100}%` }}
+        />
+      </span>
+    </>
+  );
+}
+
 export function LaenderTabelle({
   laender,
   feststellungen,
   profil,
   laenderStand,
+  stichtag,
   landHref,
   feststellungHref,
   ausgewaehlt,
@@ -123,6 +182,8 @@ export function LaenderTabelle({
   feststellungen: ReadonlyMap<string, readonly Feststellung[]>;
   profil: KontextAntwort['profil'];
   laenderStand: string | null;
+  /** Stichtag des Kontexts: Sein Jahr ist das „laufende Jahr“ der Tabelle. */
+  stichtag: string;
   landHref: (land: string) => string;
   feststellungHref: (id: string) => string;
   ausgewaehlt: string | null;
@@ -197,23 +258,19 @@ export function LaenderTabelle({
                         </>
                       ) : null}
                     </span>
-                  ) : laenderStand && l.stand !== laenderStand ? (
+                  ) : l.nichtAktuell || (laenderStand && l.stand !== laenderStand) ? (
                     <span className="block text-xs text-muted whitespace-nowrap">
                       Stand {isoDatumText(l.stand)}
                     </span>
                   ) : null}
                 </td>
                 <td className="px-3 py-2 text-right">
-                  <span className="font-mono">{fmtEurGanz(l.fernverkaeufeLfdEur)}</span>
-                  <span
-                    className="mt-1 block h-1.5 rounded-full bg-surface-sunken overflow-hidden"
-                    aria-hidden="true"
-                  >
-                    <span
-                      className={`block h-full rounded-full ${fehlt ? 'dot-amber' : 'bg-brand-600'}`}
-                      style={{ width: `${(Math.max(0, l.fernverkaeufeLfdEur) / maxLfd) * 100}%` }}
-                    />
-                  </span>
+                  <LaufendeFernverkaeufe
+                    land={l}
+                    stichtag={stichtag}
+                    maxLfd={maxLfd}
+                    fehlt={fehlt}
+                  />
                 </td>
                 <td className="px-3 py-2 text-secondary">
                   {l.lagerSeit ? (
@@ -553,6 +610,7 @@ function BezuegeAbschnitt({ bezug }: { bezug: LandBezugAnzeige | null }) {
 
 export function LandDetailBereich({
   l,
+  stichtag,
   historie,
   feststellungen,
   bezug,
@@ -564,6 +622,7 @@ export function LandDetailBereich({
   formular,
 }: {
   l: Land;
+  stichtag: string;
   historie: readonly LandStand[];
   feststellungen: readonly Feststellung[];
   /** Bezüge laut Dienst (`bezuege`), null wenn der Dienst keine führt. */
@@ -577,6 +636,7 @@ export function LandDetailBereich({
   formular: ReactNode;
 }) {
   const art = lagerArt(profil, l.land);
+  const jahr = Number(jahrVon(l.stand));
   const lager = l.lagerSeit
     ? ` · Lager seit ${fmtMonatJahr(l.lagerSeit)}${art ? ` (${art})` : ''}`
     : ' · kein Lager';
@@ -593,11 +653,18 @@ export function LandDetailBereich({
         </>
       }
     >
+      {l.nichtAktuell ? <p className="alert-warning-sm">{nichtAktuellText(l, stichtag)}</p> : null}
       <dl className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         {(
           [
-            [fmtEurGanz(l.fernverkaeufeLfdEur), 'Fernverkäufe lfd. Jahr'],
-            [fmtEurGanz(l.fernverkaeufeVorjahrEur), 'Vorjahr'],
+            [
+              fmtEurGanz(l.fernverkaeufeLfdEur),
+              l.nichtAktuell ? `Fernverkäufe ${jahr}` : 'Fernverkäufe lfd. Jahr',
+            ],
+            [
+              fmtEurGanz(l.fernverkaeufeVorjahrEur),
+              l.nichtAktuell ? `Fernverkäufe ${jahr - 1}` : 'Vorjahr',
+            ],
             [l.zmRelevant ? 'ja' : 'nein', 'ZM-relevante Bewegungen'],
           ] as const
         ).map(([wert, label]) => (

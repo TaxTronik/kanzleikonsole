@@ -9,9 +9,9 @@
 // aufgeführten Hinweise als erledigten Eintrag; das sind Angaben zum Fall, keine
 // Hinweise. Eine ungültige Prüfkette steht abgesetzt voran (FP-A4-06).
 //
-// Was eine Prüfung nicht gelesen hat, sagt der Fall ausdrücklich (FP-A3-06): Die
-// Schnellprüfung liest nur Quelldatensätze und Buchungen. Die Zahlen je Bestand
-// (`sourceCoverage`) nennt fibu in dieser Antwort nicht; maßgeblich ist deshalb die Art.
+// Was eine Prüfung nicht gelesen hat, sagt der Fall ausdrücklich (FP-A3-06). Maßgeblich
+// sind die Zahlen des jüngsten Bestands (`sourceCoverage`; `null`: nicht gelesen); fehlen
+// sie, die Art: Die Schnellprüfung liest nur Quelldatensätze und Buchungen.
 // =============================================================================
 
 import type { PruefungenAntwortSchema } from '@taxtronik/fibu-contract';
@@ -27,6 +27,7 @@ import {
 } from '@taxtronik/fibu-contract/anzeige';
 import type { z } from 'zod';
 import { TonBadge } from '@/components/fibu/ton';
+import { fmtNumber } from '@/lib/fmt';
 
 type Fall = z.output<typeof PruefungenAntwortSchema>['cases'][number];
 type Hinweis = Fall['findings'][number];
@@ -37,8 +38,41 @@ const PRUEFKETTE = 'audit-trail-integrity';
 const SAMMELEINTRAEGE: ReadonlySet<string> = new Set(['nicht-aufgefuehrt', 'fortgefuehrt']);
 const LAEUFT_NOCH: ReadonlySet<string> = new Set(['DRAFT', 'FROZEN', 'RUNNING']);
 
+type Abdeckung = NonNullable<Fall['snapshotList'][number]['sourceCoverage']>;
+
+const QUELLEN = {
+  sourceRecords: 'Quelldatensätze',
+  journalEntries: 'Buchungen',
+  documents: 'Belege',
+  taxFacts: 'Steuerdaten',
+  returnSnapshots: 'Meldungen',
+  assets: 'Anlagen',
+} as const satisfies Readonly<Record<keyof Abdeckung, string>>;
+
+const aufzaehlung = new Intl.ListFormat('de-DE', { type: 'conjunction' });
+
+/** Gelesene Bestände mit ihrer Zahl und die nicht gelesenen. */
+function abdeckungText(abdeckung: Abdeckung): string {
+  const quellen = Object.keys(QUELLEN) as (keyof Abdeckung)[];
+  const gelesen = quellen.filter((quelle) => abdeckung[quelle] !== null);
+  const offen = quellen.filter((quelle) => abdeckung[quelle] === null);
+  const saetze = [
+    gelesen.length === 0
+      ? 'Gelesen wurde kein Bestand.'
+      : `Gelesen wurden ${aufzaehlung.format(gelesen.map((quelle) => `${QUELLEN[quelle]} (${fmtNumber(abdeckung[quelle]!)})`))}.`,
+  ];
+  if (offen.length > 0) {
+    const namen = aufzaehlung.format(offen.map((quelle) => QUELLEN[quelle]));
+    saetze.push(`Nicht gelesen: ${namen}; dazu sagt diese Prüfung nichts.`);
+  }
+  return saetze.join(' ');
+}
+
 /** Welche Bestände die Prüfung gelesen hat. */
-function gelesenText(mode: string | null): string {
+function gelesenText({ mode, snapshotList }: Fall): string {
+  // Neueste zuerst.
+  const abdeckung = snapshotList[0]?.sourceCoverage ?? null;
+  if (abdeckung !== null) return abdeckungText(abdeckung);
   if (mode === 'QUICK') {
     return 'Gelesen wurden nur Quelldatensätze und Buchungen. Zu Belegen, Steuerdaten, Meldungen und Anlagen sagt diese Prüfung nichts; sie liest erst die Vollprüfung.';
   }
@@ -117,10 +151,13 @@ export function Pruefungsfall({ fall }: { fall: Fall }) {
         {fall.mode ? text(PRUEFUNG_ART, fall.mode) : 'Prüfungsart nicht vermerkt'} ·{' '}
         {kalendertag(fall.periodFrom)}–{kalendertag(fall.periodTo)} · angelegt am{' '}
         {zeitpunktBerlin(fall.createdAt)} · {fall.snapshots}{' '}
-        {fall.snapshots === 1 ? 'Bestand' : 'Bestände'} · mögliche Steuerwirkung aller Hinweise{' '}
-        {betrag(fall.potentialTaxTotal)}
+        {fall.snapshots === 1 ? 'Bestand' : 'Bestände'} · mögliche Steuerwirkung der offenen
+        Hinweise {betrag(fall.openPotentialTaxTotal)}
+        {fall.potentialTaxTotal === fall.openPotentialTaxTotal
+          ? ''
+          : `, mit erledigten ${betrag(fall.potentialTaxTotal)}`}
       </p>
-      {fertig ? <p className="text-xs text-muted">{gelesenText(fall.mode)}</p> : null}
+      {fertig ? <p className="text-xs text-muted">{gelesenText(fall)}</p> : null}
       {kette.map((hinweis) => (
         <Pruefkettenbefund key={hinweis.id} hinweis={hinweis} />
       ))}

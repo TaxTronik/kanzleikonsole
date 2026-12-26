@@ -123,12 +123,14 @@ describe('AfA buchen', () => {
   let entwuerfe: unknown[];
   let zeilen: ReturnType<typeof zeile>[];
   let katalogOk: boolean;
+  let kontenDesDienstes: Parameters<typeof anlagegut>[0];
 
   beforeEach(() => {
     h.rechte = ['buchen'];
     entwuerfe = [];
     zeilen = [zeile(2026, 5, 'gebucht'), zeile(2026, 6), zeile(2026, 7), zeile(2026, 8)];
     katalogOk = true;
+    kontenDesDienstes = {};
     h.buchen.mockResolvedValue({ ok: true, batchId: STAPEL });
     h.lesen.mockImplementation(async (_seite: unknown, endpunkt: { name: string }) => {
       if (endpunkt.name === 'buchungskatalogLesen' && !katalogOk) {
@@ -140,7 +142,7 @@ describe('AfA buchen', () => {
           units: [{ id: BETRIEB, fiscalYearStartMonth: 1 }],
           fiscalYears: [JAHR_2026],
         },
-        anlageLesen: anlagegut({ lines: zeilen }),
+        anlageLesen: anlagegut({ lines: zeilen, ...kontenDesDienstes }),
         stapelListeLesen: { batches: entwuerfe },
         buchungskatalogLesen: { accounts: konten },
       };
@@ -175,7 +177,7 @@ describe('AfA buchen', () => {
     expect(screen.getByText(/2 AfA-Zeilen/).textContent).toContain('Juni 2026 bis Juli 2026');
     expect(screen.getByText(/2 AfA-Zeilen/).textContent).toContain('20,00');
     expect(feld('Belegnummer').value).toBe('AfA-INV-1-2026-07');
-    // Konten nennt fibu nicht; die Seite rät keine.
+    // Ohne Konten des Dienstes rät die Seite keine.
     expect(feld('AfA-Konto (Soll)').value).toBe('');
     expect(feld('Anlagekonto (Haben)').value).toBe('');
     expect(optionen('Anlagekonto (Haben)')).toEqual(['bitte wählen', '0410 Betriebsausstattung']);
@@ -184,6 +186,27 @@ describe('AfA buchen', () => {
       '4830 Abschreibung auf Sachanlagen',
       '4930 Büromaterial',
     ]);
+  });
+
+  it('belegt die Konten vor, die fibu am Anlagegut nennt, und bucht darauf', async () => {
+    kontenDesDienstes = { assetAccountCode: '0410', depreciationAccountCode: '4830' };
+    await zeige();
+    expect(feld('AfA-Konto (Soll)').value).toBe('4830');
+    expect(feld('Anlagekonto (Haben)').value).toBe('0410');
+    fireEvent.click(screen.getByRole('button', { name: 'AfA buchen' }));
+    await waitFor(() => expect(h.buchen).toHaveBeenCalled());
+    expect(
+      h.buchen.mock.calls[0]![1].lines.map(
+        ({ accountCode }: { accountCode: string }) => accountCode,
+      ),
+    ).toEqual(['4830', '0410']);
+  });
+
+  it('lässt ein Konto offen, das im gewählten Jahr nicht zur Auswahl steht', async () => {
+    kontenDesDienstes = { assetAccountCode: '0999', depreciationAccountCode: '4999' };
+    await zeige();
+    expect(feld('AfA-Konto (Soll)').value).toBe('');
+    expect(feld('Anlagekonto (Haben)').value).toBe('');
   });
 
   it('bucht die Zeilen unbar mit ihrer Summe in einen neuen Stapel', async () => {

@@ -1,7 +1,7 @@
 // =============================================================================
 // Teile der Seite „Geschäftsprofil“ (TCMS Stufe 3, Bereich A): Profilstand,
 // Teilbereich & Ziele, Historie und Risikovorschlag. Reine Darstellung des
-// Modells aus page.tsx; „Risiko aufnehmen“ läuft über ./actions.ts.
+// Modells aus page.tsx; „Risiko aufnehmen“ und „Ablehnen“ laufen über ./actions.ts.
 // =============================================================================
 
 import Link from 'next/link';
@@ -15,15 +15,17 @@ import {
   katalogRisiko,
   KLASSE_LABEL,
   profilDiff,
+  schlageRisikenVor,
   type Geschaeftsprofil,
 } from '@taxtronik/tcms-domain';
 import { GtBadge } from '@/components/tcms/badges';
 import { alsDatum, isoDatumText, isoZeitText } from '@/components/tcms/format';
 import { TcmsLeer } from '@/components/tcms/leer';
+import { BegruendungsDialog } from '@/components/tcms/bereich-b/aktion';
 import { TcmsKnopfAktion } from '@/components/tcms/programm/knopf';
 import { ProfilAnzeige, ProfilDiffListe } from '@/components/tcms/programm/profil-anzeige';
 import type { TcmsNamen } from '@/server/tcms/namen';
-import { risikoAufnehmenAction } from './actions';
+import { risikoAblehnenAction, risikoAufnehmenAction } from './actions';
 import { TCMS_TEXT_ISOLIERT, TcmsText } from '@/components/tcms/text';
 
 export type Stand = ProfilDaten['staende'][number];
@@ -49,6 +51,8 @@ export interface ProfilModell {
   juengster: Stand | null;
   /** Grund, warum „Risiko aufnehmen“ nicht angeboten wird (null: angeboten). */
   aufnehmenGesperrt: string | null;
+  /** Grund, warum „Ablehnen“ nicht angeboten wird (null: angeboten). */
+  ablehnenGesperrt: string | null;
 }
 
 export function vorgaenger(staende: readonly Stand[], s: Stand): Stand | null {
@@ -310,7 +314,7 @@ function Abschnitt({
   );
 }
 
-function VorschlagKopf({ v }: { v: Vorschlag }) {
+function VorschlagKopf({ v }: { v: Pick<Vorschlag, 'code' | 'grund' | 'frage' | 'kern'> }) {
   const kat = katalogRisiko(v.code);
   return (
     <div className="min-w-0 grow">
@@ -346,6 +350,86 @@ function Aufnehmen({ m, code, label }: { m: ProfilModell; code: string; label: s
   );
 }
 
+/** Begründet ablehnen; `profilStandId` ist der Stand, aus dem der gezeigte Vorschlag stammt. */
+function Ablehnen({ m, code, standId }: { m: ProfilModell; code: string; standId: string }) {
+  return (
+    <BegruendungsDialog
+      ausloeser={
+        <>
+          Ablehnen …<span className="sr-only"> ({code})</span>
+        </>
+      }
+      titel={`${code} begründet ablehnen`}
+      hinweis="Das Risiko kommt nicht ins Risikoinventar. Vorschlag und Begründung bleiben sichtbar; es lässt sich später doch aufnehmen."
+      aktion={risikoAblehnenAction.bind(null, m.mandantId)}
+      felder={{ code, profilStandId: standId }}
+      bestaetigen="Ablehnen"
+      vierAugen={false}
+      gefahr
+      gesperrt={m.ablehnenGesperrt}
+    />
+  );
+}
+
+/** Begründet abgelehnter Vorschlag; er lässt sich weiter aufnehmen. */
+function AbgelehntZeile({
+  m,
+  v,
+  grund,
+}: {
+  m: ProfilModell;
+  v: Pick<Vorschlag, 'code' | 'grund' | 'frage' | 'kern'>;
+  grund: string | null | undefined;
+}) {
+  return (
+    <li className="flex flex-wrap items-start gap-3 px-6 py-2">
+      <div className="min-w-0 grow">
+        <VorschlagKopf v={v} />
+        <p className="text-xs text-muted mt-1">
+          Ablehnung: <TcmsText>{grund ?? '—'}</TcmsText>
+        </p>
+      </div>
+      <Aufnehmen m={m} code={v.code} label="Doch aufnehmen" />
+    </li>
+  );
+}
+
+/**
+ * Zusätzliche Vorschläge des im Voraus erfassten Stands; sie zählen erst ab seinem Beginn.
+ * Abgelehnte bleiben hier stehen: `p.vorschlaege` nennt bis dahin nur die des gültigen Stands.
+ */
+function Geplant({ m }: { m: ProfilModell }) {
+  const s = m.juengster;
+  if (m.ctx.historisch || !s || s === m.angezeigt || tag(s.gueltigAb) <= m.ctx.stand) return null;
+  const zeile = new Map(m.p.risiken.map((r) => [r.code, r]));
+  const gezeigt = new Set(m.p.vorschlaege.map((v) => v.code));
+  const zusaetzlich = schlageRisikenVor(antworten(s)).filter(
+    (v) => !gezeigt.has(v.code) && zeile.get(v.code)?.entscheidung !== 'UEBERNOMMEN',
+  );
+  if (zusaetzlich.length === 0) return null;
+  return (
+    <Abschnitt
+      id="profil-geplant"
+      titel={`Ab ${isoDatumText(s.gueltigAb)} zusätzlich vorgeschlagen`}
+      anzahl={zusaetzlich.length}
+      hinweis="Aus dem im Voraus erfassten Profilstand; darüber lässt sich schon jetzt entscheiden."
+    >
+      {zusaetzlich.map((v) => {
+        const r = zeile.get(v.code);
+        return r?.entscheidung === 'ABGELEHNT' ? (
+          <AbgelehntZeile key={v.code} m={m} v={v} grund={r.ablehnungsgrund} />
+        ) : (
+          <li key={v.code} className="flex flex-wrap items-start gap-3 px-6 py-2">
+            <VorschlagKopf v={v} />
+            <Aufnehmen m={m} code={v.code} label="Risiko aufnehmen" />
+            {v.kern ? null : <Ablehnen m={m} code={v.code} standId={s.id} />}
+          </li>
+        );
+      })}
+    </Abschnitt>
+  );
+}
+
 function NeuUndAbgelehnt({ m }: { m: ProfilModell }) {
   const neu = m.p.vorschlaege.filter((v) => v.entscheidung === 'OFFEN');
   const abgelehnt = m.p.vorschlaege.filter((v) => v.entscheidung === 'ABGELEHNT');
@@ -364,10 +448,14 @@ function NeuUndAbgelehnt({ m }: { m: ProfilModell }) {
             <li key={v.code} className="flex flex-wrap items-start gap-3 px-6 py-2">
               <VorschlagKopf v={v} />
               <Aufnehmen m={m} code={v.code} label="Risiko aufnehmen" />
+              {v.kern || !m.angezeigt ? null : (
+                <Ablehnen m={m} code={v.code} standId={m.angezeigt.id} />
+              )}
             </li>
           ))}
         </Abschnitt>
       ) : null}
+      <Geplant m={m} />
       {abgelehnt.length ? (
         <Abschnitt
           id="profil-abgelehnt"
@@ -375,15 +463,12 @@ function NeuUndAbgelehnt({ m }: { m: ProfilModell }) {
           anzahl={abgelehnt.length}
         >
           {abgelehnt.map((v) => (
-            <li key={v.code} className="flex flex-wrap items-start gap-3 px-6 py-2">
-              <div className="min-w-0 grow">
-                <VorschlagKopf v={v} />
-                <p className="text-xs text-muted mt-1">
-                  Ablehnung: {(v.risikoId ? grund.get(v.risikoId) : null) ?? '—'}
-                </p>
-              </div>
-              <Aufnehmen m={m} code={v.code} label="Doch aufnehmen" />
-            </li>
+            <AbgelehntZeile
+              key={v.code}
+              m={m}
+              v={v}
+              grund={v.risikoId ? grund.get(v.risikoId) : null}
+            />
           ))}
         </Abschnitt>
       ) : null}
@@ -487,9 +572,12 @@ function Aufgenommen({ a }: { a: AufnahmeMeldung }) {
 export function Vorschlaege({
   m,
   aufgenommen,
+  abgelehnt,
 }: {
   m: ProfilModell;
   aufgenommen: AufnahmeMeldung | null;
+  /** Code nach „Ablehnen“ (aus der Weiterleitung, auf der Seite geprüft). */
+  abgelehnt: string | null;
 }) {
   const v = m.p.vorschlaege;
   const zaehle = (e: Vorschlag['entscheidung']) => v.filter((x) => x.entscheidung === e).length;
@@ -513,6 +601,11 @@ export function Vorschlaege({
       </div>
       <div className="p-4">
         {aufgenommen && !m.ctx.historisch ? <Aufgenommen a={aufgenommen} /> : null}
+        {abgelehnt && !m.ctx.historisch ? (
+          <p className="alert-success mb-3 text-sm" role="status">
+            {abgelehnt} begründet abgelehnt.
+          </p>
+        ) : null}
         <ul className="mini-kpis">
           <li className="mini-kpi">
             <div className="v">{v.length}</div>

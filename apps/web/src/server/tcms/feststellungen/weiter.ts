@@ -3,14 +3,14 @@
 // `POST …/feststellungen/:id/weiter` mit `400 UNGUELTIG` und dem Grund als
 // Feldfehler `von`, wenn der Schritt auf dem gesehenen Stand fachlich gesperrt
 // ist (§-153-Würdigung offen, Maßnahme fehlt oder offen, Nachkontrolle fehlt,
-// geschlossen bzw. verworfen); `409` bleibt der gleichzeitigen Änderung
+// Verwerfen beantragt, geschlossen bzw. verworfen); `409` bleibt der gleichzeitigen Änderung
 // vorbehalten.
 //
 // Der Text des Dienstes erreicht die Oberfläche nie (Leitfaden Abschnitt 6).
 // Angezeigt wird ein Text der kanzleikonsole, ausgewählt über eine feste
 // Klassifikation: Nennt der Feldfehler einen der Sperrgründe der vendorten
 // Domain (`naechsterFeststellungsschritt`, dieselben Texte, mit denen der
-// Dienst begründet), erscheint „Noch nicht möglich: <Grund der Domain>.“, sonst
+// Dienst begründet) oder den offenen Antrag auf Verwerfen, erscheint „Noch nicht möglich: <Grund>.“, sonst
 // ein fester Rückfall. Entschieden wird nichts: ob der Schritt geht, sagt
 // allein die Antwort des Dienstes.
 // =============================================================================
@@ -25,6 +25,10 @@ import {
 export const WEITER_GESPERRT_RUECKFALL =
   'Dieser Schritt ist auf dem aktuellen Stand nicht möglich. Bitte prüfen Sie die Voraussetzungen unter „Nächster Schritt“ und laden Sie die Seite neu.';
 
+/** Schließen bei offenem Antrag auf Verwerfen: Sperrgrund des Dienstes außerhalb der Domain. */
+export const WEITER_VERWERFEN_OFFEN =
+  'Das Verwerfen ist beantragt – zuerst bestätigen oder ablehnen';
+
 /** 409: Der Status ist inzwischen ein anderer als der gesehene. */
 export const WEITER_KONFLIKT =
   'Die Feststellung wurde zwischenzeitlich geändert. Bitte laden Sie die Seite neu.';
@@ -32,7 +36,7 @@ export const WEITER_KONFLIKT =
 function grund(
   status: FeststellungStatus,
   auswirkung: Auswirkung,
-  fakten: { p153?: boolean; massnahmen?: number; offen?: number },
+  fakten: { p153?: boolean; massnahmen?: number; offen?: number; ueberholt?: boolean },
 ): string | null {
   return naechsterFeststellungsschritt({
     status,
@@ -41,12 +45,13 @@ function grund(
     massnahmen: fakten.massnahmen ?? 1,
     massnahmenOffen: fakten.offen ?? 0,
     nachkontrolleOhneBefund: false,
+    nachkontrolleUeberholt: fakten.ueberholt ?? false,
   }).blockiert;
 }
 
 /**
  * Sperrgründe der Domain, einmal beim Laden aufgezählt (je Status die
- * Bedingung, die den Schritt sperrt). Längere zuerst, damit kein Grund einen
+ * Bedingung, die den Schritt sperrt), und der offene Antrag auf Verwerfen. Längere zuerst, damit kein Grund einen
  * anderen als Teilstring überdeckt.
  */
 const SPERRGRUENDE: readonly string[] = [
@@ -54,6 +59,8 @@ const SPERRGRUENDE: readonly string[] = [
   grund('IN_WUERDIGUNG', 'NEIN', { massnahmen: 0 }),
   grund('MASSNAHMEN_OFFEN', 'NEIN', { offen: 1 }),
   grund('NACHKONTROLLE', 'NEIN', {}),
+  grund('NACHKONTROLLE', 'NEIN', { ueberholt: true }),
+  WEITER_VERWERFEN_OFFEN,
 ]
   .filter((g): g is string => typeof g === 'string' && g.length > 0)
   .sort((a, b) => b.length - a.length);

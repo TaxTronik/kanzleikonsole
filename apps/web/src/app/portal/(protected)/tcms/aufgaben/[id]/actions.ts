@@ -18,6 +18,7 @@
 import { z } from 'zod';
 import {
   DurchfuehrungBegruendungBodySchema,
+  DurchfuehrungBestaetigenBodySchema,
   DurchfuehrungIdSchema,
   DurchfuehrungEinreichenBodySchema,
   ENDPUNKTE,
@@ -27,6 +28,7 @@ import { parseActionInput, parseFormData } from '@/server/actions/form-data';
 import type { ActionFailure } from '@/server/actions/action-runner';
 import type { ActionResult } from '@/server/actions/types';
 import { tcmsPortalAktion } from '@/server/tcms/aktion';
+import { gesehenFehlt } from '@/server/tcms/gesehen';
 import { readInstanzNameTx } from '@/server/settings/instanz-name';
 import { entwurfOhneFolgeschritt, keinRechtText } from '@/server/tcms/zustand';
 import { nachweisEntfernenUndFreigeben } from '@/server/tcms/durchfuehrung/nachweis-aktion';
@@ -244,17 +246,28 @@ export async function portalAufgabeZurueckgebenAction(
   });
 }
 
+/** `bisher`: Fassung (Inhalt und Anlagen), die die Seite gezeigt hat; geändert → 409. */
+const BestaetigenFormular = z.object({ ...DurchfuehrungBestaetigenBodySchema.shape });
+
 export async function portalAufgabeBestaetigenAction(
   durchfuehrungId: string,
   _vorher: Ergebnis | null,
-  _formData: FormData,
+  formData: FormData,
 ): Promise<Ergebnis> {
   return tcmsPortalAktion({
     keinRecht: 'STANDARD',
-    parse: () => parseActionInput(Aufgabe, { durchfuehrungId }, NICHT_GEFUNDEN),
+    parse: () => {
+      const p = parseActionInput(Aufgabe, { durchfuehrungId }, NICHT_GEFUNDEN);
+      if (!p.ok) return p;
+      const f = parseFormData(BestaetigenFormular, formData);
+      return f.ok ? { ok: true, data: { ...p.data, body: f.data } } : gesehenFehlt();
+    },
     vorbereiten: async (tx, k) => ({ instanzName: await readInstanzNameTx(tx, k.g.tenantId) }),
     aufruf: async (dienst, p, v): Promise<Lauf> => {
-      await dienst.rufe(ENDPUNKTE.portalAufgabeBestaetigen, { params: p });
+      await dienst.rufe(ENDPUNKTE.portalAufgabeBestaetigen, {
+        params: { durchfuehrungId: p.durchfuehrungId },
+        body: p.body,
+      });
       return {
         meldung: `Vollständigkeit bestätigt. ${v.instanzName} prüft nun und schließt die Aufgabe ab.`,
       };

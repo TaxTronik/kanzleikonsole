@@ -75,18 +75,24 @@ function NettoZelle({
 
 /**
  * Erklärung, warum Netto (Betrieb) über Netto (Design) liegt: angemessen
- * beurteilte Kontrollen, deren Betrieb überfällig oder mit Befund ist (beides
- * Angaben des Dienstes). Nur Anzeige – die Klasse rechnet der Dienst.
+ * beurteilte Kontrollen, deren Betrieb überfällig oder mit Befund ist oder
+ * deren Turnus ohne weitere Planung verstrichen ist (Angaben des Dienstes). Nur Anzeige – die Klasse rechnet der Dienst.
  */
 export function klasseErhoehtNotiz(r: RisikoEintrag, kontrollen: readonly Kontrolle[]) {
   const b = r.bewertung;
   if (KLASSE_RANG[b.nettoBetrieb.klasse] <= KLASSE_RANG[b.nettoDesign.klasse]) return null;
-  const ausfall = kontrollen
-    .filter(
-      (k) =>
-        k.design === 'ANGEMESSEN' && (k.betrieb === 'UEBERFAELLIG' || k.betrieb === 'MIT_BEFUND'),
-    )
-    .map((k) => `${k.code} ${k.betrieb === 'UEBERFAELLIG' ? 'überfällig' : 'mit Befund'}`);
+  const grund = (k: Kontrolle) =>
+    k.betrieb === 'UEBERFAELLIG'
+      ? 'überfällig'
+      : k.betrieb === 'MIT_BEFUND'
+        ? 'mit Befund'
+        : k.betrieb === 'KEINE' && k.turnusVerstrichenSeit
+          ? 'Turnus verstrichen'
+          : null;
+  const ausfall = kontrollen.flatMap((k) => {
+    const g = k.design === 'ANGEMESSEN' ? grund(k) : null;
+    return g ? [`${k.code} ${g}`] : [];
+  });
   return ausfall.length ? `Klasse erhöht: ${ausfall.join(', ')}` : null;
 }
 

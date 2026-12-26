@@ -20,10 +20,13 @@ import {
   FeststellungQuelleSchema,
   FeststellungStatusSchema,
   freitext,
+  KalendertagSchema,
   ObjektIdSchema,
   P153EntscheidungSchema,
+  p153HatFrist,
+  parseJsonStrikt,
   SchwereSchema,
-  TagSchema,
+  WuerdigungBodySchema,
 } from '@taxtronik/tcms-contract';
 import { FESTSTELLUNG_STATUS_LABEL, P153_LABEL } from '@taxtronik/tcms-domain';
 import { z } from 'zod';
@@ -31,12 +34,10 @@ import { betragOptional } from '@/server/actions/betrag-schema';
 import type { TcmsErgebnis } from '@/components/tcms/durchfuehrung/formulare';
 import { ActionError } from '@/server/actions/action-error';
 import type { ActionFailure } from '@/server/actions/action-runner';
-import { formOptional, parseFormData } from '@/server/actions/form-data';
-import { assertFormRevision } from '@/server/actions/form-revision';
+import { parseFormData } from '@/server/actions/form-data';
 import { tcmsKanzleiAktion } from '@/server/tcms/aktion';
 import { personAusWert } from '@/server/tcms/feststellungen/personen';
 import { WEITER_KONFLIKT, weiterGesperrtText } from '@/server/tcms/feststellungen/weiter';
-import { wuerdigungStand } from '@/server/tcms/feststellungen/wuerdigung';
 import { kanzleiPersonenFuerMandantTx, mandantKontakteTx } from '@/server/tcms/personen';
 
 type Ausgang = { meldung: string } | ActionFailure;
@@ -163,18 +164,31 @@ export async function feststellungWeiterAction(
 // §-153-Würdigung
 // ---------------------------------------------------------------------------
 
-const P153Formular = z.object({
-  // Keine Vorauswahl: ohne gewählte Option kein Dienstaufruf.
-  entscheidung: z.unknown().transform((wert, ctx) => {
-    const geprueft = P153EntscheidungSchema.safeParse(wert);
-    if (geprueft.success) return geprueft.data;
-    ctx.addIssue({ code: 'custom', message: 'Bitte eine der vier Optionen wählen.' });
-    return z.NEVER;
-  }),
-  begruendung: freitext(30, 4000),
-  frist: z.preprocess(leerAlsUndefined, TagSchema.optional()),
-  bisher: z.preprocess(leerAlsNull, P153EntscheidungSchema.nullable()),
-});
+const P153Formular = z
+  .object({
+    // Keine Vorauswahl: ohne gewählte Option kein Dienstaufruf.
+    entscheidung: z.unknown().transform((wert, ctx) => {
+      const geprueft = P153EntscheidungSchema.safeParse(wert);
+      if (geprueft.success) return geprueft.data;
+      ctx.addIssue({ code: 'custom', message: 'Bitte eine der vier Optionen wählen.' });
+      return z.NEVER;
+    }),
+    begruendung: freitext(30, 4000),
+    frist: z.preprocess(leerAlsUndefined, KalendertagSchema.optional()),
+    bisher: z.preprocess(leerAlsNull, P153EntscheidungSchema.nullable()),
+  })
+  // Regel des Vertrags: Frist Pflicht oder unzulässig. Ein Datum zu einer Entscheidung
+  // ohne Frist wird nie still verworfen, sondern am Feld gemeldet.
+  .superRefine((e, ctx) => {
+    if (p153HatFrist(e.entscheidung) === (e.frist !== undefined)) return;
+    ctx.addIssue({
+      code: 'custom',
+      path: ['frist'],
+      message: e.frist
+        ? 'Diese Entscheidung hat keine Frist. Bitte das Datum entfernen.'
+        : 'Bitte eine Frist angeben.',
+    });
+  });
 
 export async function p153EntscheidenAction(
   mandantId: string,
@@ -212,9 +226,21 @@ const WuerdigungFormular = z.object({
   schwere: SchwereSchema,
   auswirkung: AuswirkungSchema,
   ursache: z.preprocess(leerAlsNull, freitext(0, 2000).nullable()),
-  /** Stand, aus dem die Eingaben stammen; ohne Angabe kein Vergleich. */
-  expectedRevision: formOptional(z.string().optional()),
+  /** Gesehene Angaben als JSON (Zeilenenden bleiben erhalten); nie nachgelesen. */
+  bisher: z.unknown().transform((wert, ctx) => {
+    const json = typeof wert === 'string' ? parseJsonStrikt(new TextEncoder().encode(wert)) : null;
+    const gesehen = json?.ok ? WuerdigungBodySchema.shape.bisher.safeParse(json.wert) : null;
+    if (gesehen?.success) return gesehen.data;
+    ctx.addIssue({
+      code: 'custom',
+      message: 'Der angezeigte Stand fehlt. Bitte laden Sie die Seite neu.',
+    });
+    return z.NEVER;
+  }),
 });
+
+const WUERDIGUNG_VERALTET =
+  'Die Würdigungsangaben wurden inzwischen geändert. Bitte die Seite neu laden und die eigene Änderung erneut eintragen.';
 
 export async function wuerdigungAction(
   mandantId: string,
@@ -227,14 +253,15 @@ export async function wuerdigungAction(
     keinRecht: 'BEARBEITEN',
     felder: { schwere: 'schwere', auswirkung: 'auswirkung', ursache: 'ursache' },
     parse: () => parseFormData(WuerdigungFormular, formData, { absentAsNull: true }),
-    aufruf: async (dienst, { expectedRevision, ...body }) => {
+    aufruf: async (dienst, body): Promise<Ausgang> => {
       const params = { feststellungId: objekt(feststellungId) };
-      // Der Dienst kennt hier keinen gesehenen Stand; den Vergleich macht die Konsole.
-      if (expectedRevision) {
-        const { daten } = await dienst.rufe(ENDPUNKTE.feststellungLesen, { params, query: {} });
-        assertFormRevision(expectedRevision, wuerdigungStand(daten), 'Die Würdigungsangaben');
+      try {
+        await dienst.rufe(ENDPUNKTE.wuerdigungAktualisieren, { params, body });
+      } catch (fehler) {
+        // Der Dienst vergleicht den gesehenen Stand unter der Zeilensperre.
+        if (!(fehler instanceof TcmsKonflikt)) throw fehler;
+        return { ok: false, error: WUERDIGUNG_VERALTET, errorCode: 'CONFLICT' };
       }
-      await dienst.rufe(ENDPUNKTE.wuerdigungAktualisieren, { params, body });
       return { meldung: 'Würdigungsangaben gespeichert.' };
     },
   });
@@ -289,7 +316,7 @@ const MassnahmeFormular = z.object({
     }
     return person;
   }),
-  frist: TagSchema,
+  frist: KalendertagSchema,
 });
 
 export async function massnahmeAnlegenAction(
@@ -350,7 +377,10 @@ export async function massnahmeErledigenAction(
   });
 }
 
-const NachkontrolleFormular = z.object({ kontrolleId: ObjektIdSchema, faelligAm: TagSchema });
+const NachkontrolleFormular = z.object({
+  kontrolleId: ObjektIdSchema,
+  faelligAm: KalendertagSchema,
+});
 
 export async function nachkontrolleAction(
   mandantId: string,

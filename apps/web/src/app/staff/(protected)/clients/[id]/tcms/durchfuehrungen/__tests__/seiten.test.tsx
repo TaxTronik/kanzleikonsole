@@ -163,6 +163,23 @@ describe('Durchführungen – Liste', () => {
     expect(h.namen).toHaveBeenCalledOnce();
   });
 
+  it('durch Neuplanung entfernte Durchführung: ohne Link, mit Grund', async () => {
+    const ctx = tcmsFixtures.kontextTalwind();
+    const d = ctx.durchfuehrungen.find((x) => x.anzeige === 'FAELLIG')!;
+    Object.assign(d, { entfernt: true, periodeLabel: 'Periode entfernt' });
+    ctx.durchfuehrungen = [d];
+    h.lesenOptional.mockResolvedValue({ ok: true, daten: ctx, requestId: 'r' });
+    await renderServer(
+      TcmsDurchfuehrungenPage({
+        params: Promise.resolve({ id: DEMO.talwind }),
+        searchParams: Promise.resolve({}),
+      }),
+    );
+    const zeile = within(screen.getByRole('table')).getAllByRole('row')[1]!;
+    expect(within(zeile).queryByRole('link')).toBeNull();
+    expect(zeile.textContent).toContain('nach dem Stichtag durch eine Neuplanung entfernt');
+  });
+
   it('filtert per Query und gibt nur einen gültigen Stichtag an den Dienst', async () => {
     await renderServer(
       TcmsDurchfuehrungenPage({
@@ -372,6 +389,52 @@ describe('Kontrolldurchführung', () => {
     expect(
       (within(dialog).getByRole('button', { name: 'Zurückweisen' }) as HTMLButtonElement).disabled,
     ).toBe(false);
+  });
+
+  it('Gegenzeichnen sendet die gezeigte Fassung', async () => {
+    h.seite.mockResolvedValue(seiteVon(DEMO.anna));
+    const d = tcmsFixtures.durchfuehrungGegenzeichnung();
+    d.ergebnis = 'OHNE_BEFUND';
+    d.rechte.gegenzeichnen = { erlaubt: true, grund: null, verweigerung: null };
+    durchfuehrung(d);
+    await detail(d.id);
+    const form = screen.getByRole('button', { name: 'Gegenzeichnen' }).closest('form')!;
+    expect(new FormData(form).get('bisher')).toBe(d.fassung);
+  });
+
+  it('Gegenzeichnen mit Befund: Der offene Dialog behält die beim Öffnen gesehene Fassung', async () => {
+    h.seite.mockResolvedValue(seiteVon(DEMO.anna));
+    const d = tcmsFixtures.durchfuehrungGegenzeichnung();
+    Object.assign(d, { ergebnis: 'MIT_BEFUND', feststellungen: [], risiken: [] });
+    d.rechte.gegenzeichnen = { erlaubt: true, grund: null, verweigerung: null };
+    durchfuehrung(d);
+    const { rerender } = await detail(d.id);
+    fireEvent.click(screen.getByRole('button', { name: /Gegenzeichnen …/ }));
+    const daten = () => new FormData(screen.getByRole('dialog').querySelector('form')!);
+    expect(daten().get('bisher')).toBe(d.fassung);
+    // Kontrolle ohne übernommenes Risiko: Hinweis statt Auswahl, Markierung für die Prüfung.
+    expect(screen.getByRole('dialog').textContent).toContain('entsteht ohne Risikobezug');
+    expect(daten().get('fOhneRisiko')).toBe('1');
+    durchfuehrung({ ...d, fassung: '0'.repeat(64) });
+    rerender(<>{await resolveServerTree(detailSeite(d.id))}</>);
+    expect(daten().get('bisher')).toBe(d.fassung);
+  });
+
+  it.each([
+    ['VERWORFEN', true],
+    ['IN_KLAERUNG', false],
+  ])('Gegenzeichnen mit Befund, Feststellung %s: Dialog nötig %s', async (status, dialog) => {
+    h.seite.mockResolvedValue(seiteVon(DEMO.anna));
+    const d = tcmsFixtures.durchfuehrungGegenzeichnung();
+    d.ergebnis = 'MIT_BEFUND';
+    d.feststellungen = [
+      { maskiert: true, id: 'cmfeststellung', nummer: 'F-2026-009', status, vertraulich: true },
+    ];
+    d.rechte.gegenzeichnen = { erlaubt: true, grund: null, verweigerung: null };
+    durchfuehrung(d);
+    await detail(d.id);
+    expect(screen.queryByRole('button', { name: /Gegenzeichnen …/ }) !== null).toBe(dialog);
+    expect(screen.queryByRole('button', { name: 'Gegenzeichnen' }) !== null).toBe(!dialog);
   });
 
   it('gesperrte Handlungen zeigen den Grund des Dienstes', async () => {

@@ -24,6 +24,7 @@ import {
   kalendertag,
   LEER,
   SNAPSHOT_STATUS,
+  STEUERART,
   text,
   VORANMELDUNG_TURNUS,
   zustand,
@@ -151,7 +152,7 @@ function FactsTable({ tax }: { tax: SteuerUebersicht }) {
             key={`${fact.reportingPeriod}:${fact.taxKind}:${fact.formField}:${fact.jurisdiction}`}
           >
             <td className="px-3 py-1 tabular-nums">{fact.reportingPeriod}</td>
-            <td className="px-3 py-1">{fact.taxKind}</td>
+            <td className="px-3 py-1">{text(STEUERART, fact.taxKind)}</td>
             <td className="px-3 py-1 font-mono">{fact.formField ?? LEER}</td>
             <td className="px-3 py-1">{fact.jurisdiction}</td>
             <td className="px-3 py-1 text-right tabular-nums">{betrag(fact.netAmount)}</td>
@@ -177,10 +178,16 @@ function CashVat({ tax }: { tax: SteuerUebersicht }) {
       ) : (
         <ul className="text-sm">
           {tax.cashVatApprovals.map((approval) => (
-            <li key={`${approval.validFrom}:${approval.authorityReference}`}>
-              Gestattung {approval.authorityReference} vom {kalendertag(approval.grantedOn)}, gültig
-              ab {kalendertag(approval.validFrom)}
+            <li key={approval.id ?? `${approval.validFrom}:${approval.authorityReference}`}>
+              Gestattung {approval.authorityReference || 'ohne Nachweis'} vom{' '}
+              {kalendertag(approval.grantedOn)}, gültig ab {kalendertag(approval.validFrom)}
               {approval.validTo ? ` bis ${kalendertag(approval.validTo)}` : ''}
+              {approval.authorityReference ? null : (
+                <span className="block text-amber-800 dark:text-amber-200">
+                  Bescheid oder Aktenzeichen fehlt: Umsätze in diesem Zeitraum lassen sich erst
+                  festschreiben, wenn der Nachweis ergänzt ist.
+                </span>
+              )}
             </li>
           ))}
         </ul>

@@ -1743,6 +1743,7 @@
       },
       "gt": "FF",
       "betrieb": "OK",
+      "turnusVerstrichenSeit": null,
       "letzte": {
         "id": "cmvf6ep4j002xs87d0qk0fw8n",
         "kontrolleId": "cmvf6eow8001hs87dp43sah7c",
@@ -1767,7 +1768,8 @@
         "nachweise": 1,
         "mindestNachweise": 1,
         "gt": "FF",
-        "schluessel": true
+        "schluessel": true,
+        "entfernt": false
       },
       "naechste": {
         "id": "cmvf6ep4u002zs87d0sj4zv5h",
@@ -1793,8 +1795,10 @@
         "nachweise": 0,
         "mindestNachweise": 1,
         "gt": "FF",
-        "schluessel": true
+        "schluessel": true,
+        "entfernt": false
       },
+      "planUnvollstaendig": false,
       "pflichtattributeOk": true,
       "pflichtattributeLuecken": []
     },
@@ -1867,6 +1871,7 @@
       },
       "gt": "FF",
       "betrieb": "OK",
+      "turnusVerstrichenSeit": null,
       "letzte": {
         "id": "cmvf6ep5b0037s87d0xm2qam6",
         "kontrolleId": "cmvf6eowp001js87dc5n4j3cq",
@@ -1891,7 +1896,8 @@
         "nachweise": 1,
         "mindestNachweise": 1,
         "gt": "FF",
-        "schluessel": false
+        "schluessel": false,
+        "entfernt": false
       },
       "naechste": {
         "id": "cmvf6ep5e0039s87dlf8xbgif",
@@ -1917,8 +1923,10 @@
         "nachweise": 0,
         "mindestNachweise": 1,
         "gt": "FF",
-        "schluessel": false
+        "schluessel": false,
+        "entfernt": false
       },
+      "planUnvollstaendig": false,
       "pflichtattributeOk": true,
       "pflichtattributeLuecken": []
     }
@@ -1948,7 +1956,8 @@
       "nachweise": 0,
       "mindestNachweise": 1,
       "gt": "FF",
-      "schluessel": true
+      "schluessel": true,
+      "entfernt": false
     },
     {
       "id": "cmvf6ep5e0039s87dlf8xbgif",
@@ -1974,7 +1983,8 @@
       "nachweise": 0,
       "mindestNachweise": 1,
       "gt": "FF",
-      "schluessel": false
+      "schluessel": false,
+      "entfernt": false
     },
     {
       "id": "cmvf6ep5x003js87dzi6fhb96",
@@ -2000,7 +2010,8 @@
       "nachweise": 0,
       "mindestNachweise": 1,
       "gt": "FF",
-      "schluessel": false
+      "schluessel": false,
+      "entfernt": false
     },
     {
       "id": "cmvf6ep6c003ps87dwyaqod5u",
@@ -2026,7 +2037,8 @@
       "nachweise": 0,
       "mindestNachweise": 1,
       "gt": "FP",
-      "schluessel": true
+      "schluessel": true,
+      "entfernt": false
     },
     {
       "id": "cmvf6ep7c0048s87djcgz026g",
@@ -2052,7 +2064,8 @@
       "nachweise": 0,
       "mindestNachweise": 1,
       "gt": "FP",
-      "schluessel": false
+      "schluessel": false,
+      "entfernt": false
     },
     {
       "id": "cmvf6ep8p004ts87dp0vpg2ho",
@@ -2078,7 +2091,8 @@
       "nachweise": 1,
       "mindestNachweise": 1,
       "gt": "FP",
-      "schluessel": false
+      "schluessel": false,
+      "entfernt": false
     },
     {
       "id": "cmvf6ep9k0059s87d9laondq0",
@@ -2104,7 +2118,8 @@
       "nachweise": 0,
       "mindestNachweise": 1,
       "gt": "FP",
-      "schluessel": false
+      "schluessel": false,
+      "entfernt": false
     },
     {
       "id": "cmvf6epaf005ns87d2xbj9b26",
@@ -2130,7 +2145,8 @@
       "nachweise": 2,
       "mindestNachweise": 2,
       "gt": "FP",
-      "schluessel": true
+      "schluessel": true,
+      "entfernt": false
     },
     {
       "id": "cmvf6epb3005zs87d7ds6smva",
@@ -2156,7 +2172,8 @@
       "nachweise": 1,
       "mindestNachweise": 1,
       "gt": "FP",
-      "schluessel": true
+      "schluessel": true,
+      "entfernt": false
     },
     {
       "id": "cmvf6epbq006ds87djvfscezo",
@@ -2182,7 +2199,8 @@
       "nachweise": 0,
       "mindestNachweise": 1,
       "gt": "FP",
-      "schluessel": false
+      "schluessel": false,
+      "entfernt": false
     },
     {
       "id": "cmvf6epbz006hs87di1a7u2ih",
@@ -2208,7 +2226,8 @@
       "nachweise": 0,
       "mindestNachweise": 1,
       "gt": "FF",
-      "schluessel": false
+      "schluessel": false,
+      "entfernt": false
     },
     {
       "id": "cmvf6epcy006ws87dp9f7y2mc",
@@ -2234,7 +2253,8 @@
       "nachweise": 0,
       "mindestNachweise": 1,
       "gt": "FP",
-      "schluessel": false
+      "schluessel": false,
+      "entfernt": false
     },
     {
       "id": "cmvf6ep4d002vs87dqvqj08u2",
@@ -2260,7 +2280,8 @@
       "nachweise": 1,
       "mindestNachweise": 1,
       "gt": "FF",
-      "schluessel": true
+      "schluessel": true,
+      "entfernt": false
     },
     {
       "id": "cmvf6ep4j002xs87d0qk0fw8n",
@@ -2286,7 +2307,8 @@
       "nachweise": 1,
       "mindestNachweise": 1,
       "gt": "FF",
-      "schluessel": true
+      "schluessel": true,
+      "entfernt": false
     },
     {
       "id": "cmvf6ep3s002ts87d0z91maey",
@@ -2312,7 +2334,8 @@
       "nachweise": 1,
       "mindestNachweise": 1,
       "gt": "FF",
-      "schluessel": true
+      "schluessel": true,
+      "entfernt": false
     },
     {
       "id": "cmvf6ep4w0030s87dqub6esc8",
@@ -2338,7 +2361,8 @@
       "nachweise": 0,
       "mindestNachweise": 1,
       "gt": "FF",
-      "schluessel": true
+      "schluessel": true,
+      "entfernt": false
     },
     {
       "id": "cmvf6ep500032s87db6fv36kb",
@@ -2364,7 +2388,8 @@
       "nachweise": 0,
       "mindestNachweise": 1,
       "gt": "FF",
-      "schluessel": true
+      "schluessel": true,
+      "entfernt": false
     },
     {
       "id": "cmvf6ep4y0031s87dhbyrseew",
@@ -2390,7 +2415,8 @@
       "nachweise": 0,
       "mindestNachweise": 1,
       "gt": "FF",
-      "schluessel": true
+      "schluessel": true,
+      "entfernt": false
     }
   ],
   "feststellungen": [
@@ -2612,7 +2638,8 @@
       "stand": "2026-09-30T00:00:00.000Z",
       "quelle": "MANUELL",
       "erfasstVon": "b1000000-0000-4000-8000-000000000002",
-      "registrierung": "VOLLSTAENDIG"
+      "registrierung": "VOLLSTAENDIG",
+      "nichtAktuell": false
     },
     {
       "id": "cmvf6epiu008os87dn4kuk8e7",
@@ -2627,7 +2654,8 @@
       "stand": "2026-09-30T00:00:00.000Z",
       "quelle": "MANUELL",
       "erfasstVon": "b1000000-0000-4000-8000-000000000002",
-      "registrierung": "VOLLSTAENDIG"
+      "registrierung": "VOLLSTAENDIG",
+      "nichtAktuell": false
     },
     {
       "id": "cmvf6epiz008qs87d2kou0oxe",
@@ -2642,7 +2670,8 @@
       "stand": "2026-09-30T00:00:00.000Z",
       "quelle": "MANUELL",
       "erfasstVon": "b1000000-0000-4000-8000-000000000002",
-      "registrierung": "VOLLSTAENDIG"
+      "registrierung": "VOLLSTAENDIG",
+      "nichtAktuell": false
     },
     {
       "id": "cmvf6epj7008ss87dzdsejq3j",
@@ -2657,7 +2686,8 @@
       "stand": "2026-09-30T00:00:00.000Z",
       "quelle": "MANUELL",
       "erfasstVon": "b1000000-0000-4000-8000-000000000002",
-      "registrierung": "VOLLSTAENDIG"
+      "registrierung": "VOLLSTAENDIG",
+      "nichtAktuell": false
     },
     {
       "id": "cmvf6epjl008us87deq6n8tyo",
@@ -2672,7 +2702,8 @@
       "stand": "2026-09-30T00:00:00.000Z",
       "quelle": "MANUELL",
       "erfasstVon": "b1000000-0000-4000-8000-000000000002",
-      "registrierung": "VOLLSTAENDIG"
+      "registrierung": "VOLLSTAENDIG",
+      "nichtAktuell": false
     },
     {
       "id": "cmvf6epjz008ws87dbgpvstnf",
@@ -2687,7 +2718,8 @@
       "stand": "2026-09-30T00:00:00.000Z",
       "quelle": "MANUELL",
       "erfasstVon": "b1000000-0000-4000-8000-000000000002",
-      "registrierung": "PRUEFEN"
+      "registrierung": "PRUEFEN",
+      "nichtAktuell": false
     },
     {
       "id": "cmvf6epk8008ys87ddc25oj2k",
@@ -2702,7 +2734,8 @@
       "stand": "2026-09-30T00:00:00.000Z",
       "quelle": "MANUELL",
       "erfasstVon": "b1000000-0000-4000-8000-000000000002",
-      "registrierung": "FEHLT"
+      "registrierung": "FEHLT",
+      "nichtAktuell": false
     },
     {
       "id": "cmvf6epkh0090s87dwbps3z3n",
@@ -2717,7 +2750,8 @@
       "stand": "2026-09-30T00:00:00.000Z",
       "quelle": "MANUELL",
       "erfasstVon": "b1000000-0000-4000-8000-000000000002",
-      "registrierung": "VOLLSTAENDIG"
+      "registrierung": "VOLLSTAENDIG",
+      "nichtAktuell": false
     }
   ],
   "schwelle": {

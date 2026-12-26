@@ -20,7 +20,7 @@ import { AUSWIRKUNG_LABEL, FESTSTELLUNG_KLASSE_LABEL, KLASSE_LABEL } from '@taxt
 import { FieldError, fieldErrorProps, FormErrorSummary } from '@/components/form-errors';
 import { Modal } from '@/components/ui/modal';
 import { fmtBytes } from '@/lib/fmt';
-import { BEFUND_FELD } from '@/lib/tcms-befund-felder';
+import { BEFUND_FELD, BEFUND_OHNE_RISIKO } from '@/lib/tcms-befund-felder';
 import type { TcmsAktionsErgebnis, TcmsFormAktion } from '../ergebnis';
 import { useTcmsFormular, type TcmsBestaetigung } from '../formular';
 import { entwurfFeldId } from './werte';
@@ -361,6 +361,7 @@ export function EntwurfFormular({
 
 export function GegenzeichnenMitBefundDialog({
   action,
+  felder,
   disabled,
   title,
   risiken,
@@ -368,6 +369,8 @@ export function GegenzeichnenMitBefundDialog({
   vorschlagTitel,
 }: {
   action: TcmsFormAktion;
+  /** Gesehene Fassung (`bisher`); der Dialog behält den Stand vom Öffnen. */
+  felder: Readonly<Record<string, string>>;
   disabled?: boolean;
   title?: string | undefined;
   risiken: ReadonlyArray<{ id: string; code: string; titel: string }>;
@@ -389,6 +392,7 @@ export function GegenzeichnenMitBefundDialog({
       {offen ? (
         <BefundDialog
           action={action}
+          felder={felder}
           risiken={risiken}
           vorschlagSachverhalt={vorschlagSachverhalt}
           vorschlagTitel={vorschlagTitel}
@@ -401,18 +405,23 @@ export function GegenzeichnenMitBefundDialog({
 
 function BefundDialog({
   action,
-  risiken,
+  felder,
+  risiken: risikenAktuell,
   vorschlagSachverhalt,
   vorschlagTitel,
   schliessen,
 }: {
   action: TcmsFormAktion;
+  felder: Readonly<Record<string, string>>;
   risiken: ReadonlyArray<{ id: string; code: string; titel: string }>;
   vorschlagSachverhalt: string;
   vorschlagTitel: string;
   schliessen: () => void;
 }) {
   const id = useId();
+  // Baut sich die Seite unter dem offenen Dialog neu auf, gilt weiter der Stand,
+  // den die Person beim Öffnen gesehen hat (sonst zeichnete sie Ungesehenes ab).
+  const [{ gesehen, risiken }] = useState({ gesehen: felder, risiken: risikenAktuell });
   const { ergebnis, laeuft, formular } = useTcmsFormular(action, { zuruecksetzen: false });
   useEffect(() => {
     if (ergebnis?.ok) schliessen();
@@ -428,6 +437,7 @@ function BefundDialog({
         verknüpfte Feststellung erfasst (Status „Erfasst“).
       </p>
       <form {...formular} className="mt-4 space-y-3">
+        <Versteckt felder={gesehen} />
         {ergebnis && !ergebnis.ok ? <Meldung ergebnis={ergebnis} /> : null}
         <div>
           <label className="label" htmlFor={`${id}-titel`}>
@@ -536,6 +546,15 @@ function BefundDialog({
         </fieldset>
         <fieldset {...feld(BEFUND_FELD.risikoIds)}>
           <legend className="label">Betroffene Risiken</legend>
+          {risiken.length === 0 ? (
+            <>
+              <input type="hidden" name={BEFUND_OHNE_RISIKO} value="1" />
+              <p className="text-sm text-muted">
+                Mit dieser Kontrolle ist kein übernommenes Risiko verknüpft; die Feststellung
+                entsteht ohne Risikobezug.
+              </p>
+            </>
+          ) : null}
           <div className="flex flex-col gap-1">
             {risiken.map((r) => (
               <label key={r.id} className="inline-flex items-center gap-2 text-sm">

@@ -558,7 +558,9 @@ test.describe('Finanzbuchführung gegen den fibu-Dienst (F6)', () => {
       return fall;
     };
     const schnell = await pruefen('QUICK', 'Schnellprüfung');
-    await expect(schnell).toContainText('Gelesen wurden nur Quelldatensätze und Buchungen.');
+    await expect(schnell).toContainText(
+      /Gelesen wurden Quelldatensätze \([\d.]+\) und Buchungen \([\d.]+\)\. Nicht gelesen: Belege/,
+    );
     await expect(schnell).toContainText('Keine Hinweise.');
     const voll = await pruefen('FULL', 'Vollprüfung');
     await expect(voll).toContainText('Anlagegut ohne Ursprungsbeleg');

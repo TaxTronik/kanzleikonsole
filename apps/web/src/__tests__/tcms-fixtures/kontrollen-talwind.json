@@ -89,6 +89,7 @@
       },
       "gt": "FF",
       "betrieb": "OK",
+      "turnusVerstrichenSeit": null,
       "letzte": {
         "id": "cmvf9kz99002xwb7dxxino9jt",
         "periodeLabel": "August 2026",
@@ -106,7 +107,8 @@
         "abgeschlossenAm": "2026-09-19T10:05:00.000Z",
         "nachweise": 1,
         "mindestNachweise": 1,
-        "feststellung": null
+        "feststellung": null,
+        "entfernt": false
       },
       "naechste": {
         "id": "cmvf9kz9r002zwb7dwy1k2kxp",
@@ -125,8 +127,10 @@
         "abgeschlossenAm": null,
         "nachweise": 0,
         "mindestNachweise": 1,
-        "feststellung": null
+        "feststellung": null,
+        "entfernt": false
       },
+      "planUnvollstaendig": false,
       "pflichtattributeOk": true,
       "pflichtattributeLuecken": []
     },
@@ -208,6 +212,7 @@
       },
       "gt": "FF",
       "betrieb": "OK",
+      "turnusVerstrichenSeit": null,
       "letzte": {
         "id": "cmvf9kzb90037wb7dpluumbu3",
         "periodeLabel": "August 2026",
@@ -225,7 +230,8 @@
         "abgeschlossenAm": "2026-09-29T10:05:00.000Z",
         "nachweise": 1,
         "mindestNachweise": 1,
-        "feststellung": null
+        "feststellung": null,
+        "entfernt": false
       },
       "naechste": {
         "id": "cmvf9kzbp0039wb7dqc8pq5ke",
@@ -244,8 +250,10 @@
         "abgeschlossenAm": null,
         "nachweise": 0,
         "mindestNachweise": 1,
-        "feststellung": null
+        "feststellung": null,
+        "entfernt": false
       },
+      "planUnvollstaendig": false,
       "pflichtattributeOk": true,
       "pflichtattributeLuecken": []
     },
@@ -343,6 +351,7 @@
       },
       "gt": "FP",
       "betrieb": "MIT_BEFUND",
+      "turnusVerstrichenSeit": null,
       "letzte": {
         "id": "cmvf9kzda003nwb7dvk4e22fl",
         "periodeLabel": "Q2 2026",
@@ -364,7 +373,8 @@
           "maskiert": true,
           "id": "cmvf9kzpn007xwb7d4pgjnvxi",
           "nummer": "F-2026-006"
-        }
+        },
+        "entfernt": false
       },
       "naechste": {
         "id": "cmvf9kzdf003pwb7ddfzsb16p",
@@ -383,8 +393,10 @@
         "abgeschlossenAm": null,
         "nachweise": 0,
         "mindestNachweise": 1,
-        "feststellung": null
+        "feststellung": null,
+        "entfernt": false
       },
+      "planUnvollstaendig": false,
       "pflichtattributeOk": true,
       "pflichtattributeLuecken": []
     },
@@ -457,6 +469,7 @@
       },
       "gt": "FF",
       "betrieb": "MIT_BEFUND",
+      "turnusVerstrichenSeit": null,
       "letzte": {
         "id": "cmvf9kzec003xwb7d8r3dv63x",
         "periodeLabel": "September 2026",
@@ -479,7 +492,8 @@
           "id": "cmvf9kzq00082wb7dviryib4x",
           "nummer": "F-2026-007",
           "p153Offen": true
-        }
+        },
+        "entfernt": false
       },
       "naechste": {
         "id": "cmvf9kzej003zwb7dyekrclhp",
@@ -498,8 +512,10 @@
         "abgeschlossenAm": null,
         "nachweise": 0,
         "mindestNachweise": 1,
-        "feststellung": null
+        "feststellung": null,
+        "entfernt": false
       },
+      "planUnvollstaendig": false,
       "pflichtattributeOk": true,
       "pflichtattributeLuecken": []
     },
@@ -577,6 +593,7 @@
       },
       "gt": "FP",
       "betrieb": "OK",
+      "turnusVerstrichenSeit": null,
       "letzte": {
         "id": "cmvf9kzgi004twb7dkrypqfb4",
         "periodeLabel": "September 2026",
@@ -594,7 +611,8 @@
         "abgeschlossenAm": null,
         "nachweise": 1,
         "mindestNachweise": 1,
-        "feststellung": null
+        "feststellung": null,
+        "entfernt": false
       },
       "naechste": {
         "id": "cmvf9oafn000cfd7dyi458kdx",
@@ -613,8 +631,10 @@
         "abgeschlossenAm": null,
         "nachweise": 0,
         "mindestNachweise": 1,
-        "feststellung": null
+        "feststellung": null,
+        "entfernt": false
       },
+      "planUnvollstaendig": false,
       "pflichtattributeOk": true,
       "pflichtattributeLuecken": []
     },
@@ -700,6 +720,7 @@
       },
       "gt": "FP",
       "betrieb": "UEBERFAELLIG",
+      "turnusVerstrichenSeit": null,
       "letzte": {
         "id": "cmvf9kzhm0057wb7dyif9y6kc",
         "periodeLabel": "August 2026",
@@ -717,7 +738,8 @@
         "abgeschlossenAm": "2026-09-09T10:05:00.000Z",
         "nachweise": 1,
         "mindestNachweise": 1,
-        "feststellung": null
+        "feststellung": null,
+        "entfernt": false
       },
       "naechste": {
         "id": "cmvf9kzhq0059wb7dj7cn788n",
@@ -736,8 +758,10 @@
         "abgeschlossenAm": null,
         "nachweise": 0,
         "mindestNachweise": 1,
-        "feststellung": null
+        "feststellung": null,
+        "entfernt": false
       },
+      "planUnvollstaendig": false,
       "pflichtattributeOk": true,
       "pflichtattributeLuecken": []
     },
@@ -802,6 +826,7 @@
       },
       "gt": null,
       "betrieb": "KEINE",
+      "turnusVerstrichenSeit": null,
       "letzte": null,
       "naechste": {
         "id": "cmvf9kzm4007hwb7dn5v0t9c4",
@@ -820,8 +845,10 @@
         "abgeschlossenAm": null,
         "nachweise": 0,
         "mindestNachweise": 1,
-        "feststellung": null
+        "feststellung": null,
+        "entfernt": false
       },
+      "planUnvollstaendig": false,
       "pflichtattributeOk": true,
       "pflichtattributeLuecken": []
     },
@@ -890,6 +917,7 @@
       },
       "gt": "FP",
       "betrieb": "UEBERFAELLIG",
+      "turnusVerstrichenSeit": null,
       "letzte": {
         "id": "cmvf9kzm7007iwb7dca7difet",
         "periodeLabel": "Q2 2026",
@@ -907,7 +935,8 @@
         "abgeschlossenAm": "2026-07-14T10:05:00.000Z",
         "nachweise": 1,
         "mindestNachweise": 1,
-        "feststellung": null
+        "feststellung": null,
+        "entfernt": false
       },
       "naechste": {
         "id": "cmvf9kzmb007kwb7ddu9a2hcx",
@@ -926,8 +955,10 @@
         "abgeschlossenAm": null,
         "nachweise": 2,
         "mindestNachweise": 1,
-        "feststellung": null
+        "feststellung": null,
+        "entfernt": false
       },
+      "planUnvollstaendig": false,
       "pflichtattributeOk": true,
       "pflichtattributeLuecken": []
     }

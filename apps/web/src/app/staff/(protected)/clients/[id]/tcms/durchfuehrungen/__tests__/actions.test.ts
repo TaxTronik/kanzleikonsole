@@ -3,6 +3,7 @@
 // hier: Mandant und Durchführung aus den gebundenen Argumenten, Endpunkt und
 // Body des Dienstaufrufs, Nachweise nur über die Bausteine der kanzleikonsole.
 // Fachkatalog: TCMS-NACHWEIS-001
+import { GESEHEN_FEHLT } from '@/server/tcms/gesehen';
 import { ENDPUNKTE } from '@taxtronik/tcms-contract';
 import { TcmsKonflikt, TcmsNichtVerfuegbar, TcmsUngueltig } from '@taxtronik/tcms-client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -112,6 +113,8 @@ beforeEach(() => {
   h.ergebnis = { ok: true };
 });
 
+const FASSUNG = 'f'.repeat(64);
+
 describe('Beginnen, Entfallen, Zurückweisen, Gegenzeichnen', () => {
   it('beginnen: Mandant und Durchführung aus den gebundenen Argumenten', async () => {
     await aktionen.durchfuehrungBeginnenAction(MANDANT, DID, null, formular([['mandantId', 'x']]));
@@ -203,8 +206,13 @@ describe('Beginnen, Entfallen, Zurückweisen, Gegenzeichnen', () => {
     expect(spec().keinRecht).toBe('VIER_AUGEN');
   });
 
-  it('gegenzeichnen ohne Befund: leerer Body; mit Befund: Feststellung nach Vertrag', async () => {
-    await aktionen.durchfuehrungGegenzeichnenAction(MANDANT, DID, null, formular([]));
+  it('gegenzeichnen: gesehene Fassung im Body; mit Befund: Feststellung nach Vertrag', async () => {
+    await aktionen.durchfuehrungGegenzeichnenAction(
+      MANDANT,
+      DID,
+      null,
+      formular([['bisher', FASSUNG]]),
+    );
     let d = dienst({
       durchfuehrungGegenzeichnen: {
         durchfuehrungId: DID,
@@ -217,7 +225,7 @@ describe('Beginnen, Entfallen, Zurückweisen, Gegenzeichnen', () => {
     });
     expect(d.rufe).toHaveBeenCalledWith(ENDPUNKTE.durchfuehrungGegenzeichnen, {
       params: { durchfuehrungId: DID },
-      body: {},
+      body: { bisher: FASSUNG },
     });
 
     await aktionen.durchfuehrungGegenzeichnenAction(
@@ -225,6 +233,7 @@ describe('Beginnen, Entfallen, Zurückweisen, Gegenzeichnen', () => {
       DID,
       null,
       formular([
+        ['bisher', FASSUNG],
         ['fTitel', 'Restsaldo Klarna'],
         ['fSachverhalt', 'Clearingkonto mit Restsaldo zum Monatsende.'],
         ['fKlasse', 'DURCHFUEHRUNGSMANGEL'],
@@ -247,6 +256,7 @@ describe('Beginnen, Entfallen, Zurückweisen, Gegenzeichnen', () => {
     expect(d.rufe.mock.calls[0]![1]).toEqual({
       params: { durchfuehrungId: DID },
       body: {
+        bisher: FASSUNG,
         feststellung: {
           titel: 'Restsaldo Klarna',
           sachverhalt: 'Clearingkonto mit Restsaldo zum Monatsende.',
@@ -265,6 +275,7 @@ describe('Beginnen, Entfallen, Zurückweisen, Gegenzeichnen', () => {
       DID,
       null,
       formular([
+        ['bisher', FASSUNG],
         ['fTitel', 'Rest'],
         ['fSachverhalt', 'kurz'],
       ]),
@@ -281,6 +292,17 @@ describe('Beginnen, Entfallen, Zurückweisen, Gegenzeichnen', () => {
         'fRisiko',
       ]),
     );
+  });
+
+  it('gegenzeichnen ohne gesehene Fassung: klare Meldung, kein Dienstaufruf', async () => {
+    for (const felder of [[], [['bisher', 'kaputt']]] as Array<Array<[string, string]>>) {
+      await aktionen.durchfuehrungGegenzeichnenAction(MANDANT, DID, null, formular(felder));
+      expect(spec().parse!()).toEqual({
+        ok: false,
+        error: GESEHEN_FEHLT,
+        errorCode: 'VALIDATION_ERROR',
+      });
+    }
   });
 
   it('Nachtrag: nach Erfolg zur neuen Durchführung, ohne Erfolg keine Weiterleitung', async () => {

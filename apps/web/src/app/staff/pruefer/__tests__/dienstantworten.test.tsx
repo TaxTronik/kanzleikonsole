@@ -121,6 +121,7 @@ describe('Prüferansicht mit Antworten des echten Dienstes', () => {
         [ENDPUNKTE.prueferKontoblattLesen, antworten.kontoblatt],
         [ENDPUNKTE.prueferBelegeLesen, antworten.belege],
         [ENDPUNKTE.prueferExporteLesen, antworten.exporte],
+        [ENDPUNKTE.prueferKontoblattLesen, umsatzsteuer.blattOhneTreffer],
       ] as const) {
         expect(endpunkt.antwortSchema.safeParse(antwort).success, endpunkt.name).toBe(true);
       }
@@ -158,21 +159,28 @@ describe('Prüferansicht mit Antworten des echten Dienstes', () => {
   });
 
   it('Kontoblatt: ein Konto ohne Buchung im Umfang sieht aus wie ein unbekanntes', async () => {
+    // Der Dienst antwortet auf beide mit 404, auch mit Zeitraumfilter.
+    expect(umsatzsteuer.blattAusserhalb).toBeNull();
     freigabe(umsatzsteuer, umsatzsteuer.blattAusserhalb);
-    const ausserhalb = await kontoblatt(KONTO.id);
-    expect(ausserhalb).toContain('Konto nicht im Umfang.');
-    freigabe(umsatzsteuer, null);
-    expect(await kontoblatt(KONTO.id)).toBe(ausserhalb);
-
-    // Mit Zeitraumfilter kann es auch am Filter liegen.
-    freigabe(umsatzsteuer, umsatzsteuer.blattAusserhalb);
-    expect(await kontoblatt(KONTO.id, { von: '2026-10-01' })).toContain('gewählte Zeitraum');
+    expect(await kontoblatt(KONTO.id)).toContain('Konto nicht im Umfang.');
+    // Am Filter liegt es nie: Der Umfang gilt ohne ihn.
+    const gefiltert = await kontoblatt(KONTO.id, { von: '2026-10-01' });
+    expect(gefiltert).toContain('Konto nicht im Umfang.');
+    expect(gefiltert).not.toContain('Zeitraum seine Buchungen');
 
     freigabe(umsatzsteuer, umsatzsteuer.kontoblatt);
     const bank = await kontoblatt(umsatzsteuer.konten.accounts[0]!.id);
     expect(bank).toContain('1200 Hauptgeschäftskonto bei der Bank');
     expect(bank).toContain('-357,00 €');
     expect(bank).not.toContain('Konto nicht im Umfang.');
+  });
+
+  it('Kontoblatt: Trifft nur der Zeitraum nichts, bleibt das Konto mit Nummer und Namen stehen', async () => {
+    freigabe(umsatzsteuer, umsatzsteuer.blattOhneTreffer);
+    const html = await kontoblatt(umsatzsteuer.konten.accounts[0]!.id, { von: '2026-10-01' });
+    expect(html).toContain('1200 Hauptgeschäftskonto bei der Bank');
+    expect(html).toContain('Im gewählten Zeitraum keine Buchungen.');
+    expect(html).not.toContain('nicht im Umfang');
   });
 
   it('Belege: Betrag, Sammelzahlung und Zeile ohne Steuerregel sind zu unterscheiden', async () => {
@@ -183,13 +191,15 @@ describe('Prüferansicht mit Antworten des echten Dienstes', () => {
     );
     const zu = (referenz: string) => zeilen.filter((z) => z.includes(referenz));
     expect(zu('RE-100')).toEqual([
-      '14.08.2026 · RE-100 · Zeile 1 · brutto 119,00 €, Steuer 19,00 € · Steuerschlüssel 9',
+      '14.08.2026 · RE-100 · Zeile 1 · brutto 119,00 €, Steuer 19,00 € · Steuer: 9 (Vorsteuer 19 %)',
     ]);
     const sammel =
-      '10.09.2026 · RE-200 · Zeile 1 · Sammelzahlung für mehrere Belege, Betrag je Beleg nicht erfasst · Steuerschlüssel 9';
+      '10.09.2026 · RE-200 · Zeile 1 · Sammelzahlung für mehrere Belege, Betrag je Beleg nicht erfasst · Steuer: 9 (Vorsteuer 19 %)';
     expect(zu('RE-200')).toEqual([sammel, sammel]);
-    // Ein einzelner Beleg ohne Steuerregel ist keine Sammelzahlung.
-    expect(zu('VS-300')).toEqual(['15.09.2026 · VS-300 · Zeile 1 · Betrag je Beleg nicht erfasst']);
+    // Ein einzelner Beleg ohne Steuerregel ist keine Sammelzahlung: Es gilt der Betrag der Zeile.
+    expect(zu('VS-300')).toEqual([
+      '15.09.2026 · VS-300 · Zeile 1 · Betrag der Zeile 300,00 €, Steuer nicht erfasst',
+    ]);
     // Belegart in Worten statt als Code des Dienstes.
     expect(html).not.toContain('PDF_OR_ZUGFERD');
     expect(html).toContain('>PDF<');

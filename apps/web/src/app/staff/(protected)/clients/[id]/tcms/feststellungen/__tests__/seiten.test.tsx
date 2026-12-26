@@ -56,7 +56,6 @@ import { DEMO, tcmsFixtures } from '@/__tests__/tcms-fixtures';
 import { renderServer, resolveServerTree } from '@/__tests__/render-helpers';
 import { erwarteIsoliert, markiert } from '@/__tests__/tcms-isolation';
 import { ENDPUNKTE } from '@taxtronik/tcms-contract';
-import { formRevision } from '@/server/actions/form-revision';
 import { KEINE_PERSON, UNBEKANNTE_PERSON } from '@/server/tcms/namen';
 import { TCMS_KEIN_RECHT } from '@/server/tcms/zustand';
 import TcmsFeststellungenPage from '../page';
@@ -228,20 +227,32 @@ describe('Feststellung – Detail', () => {
       'UEBERGABE',
     ]);
     expect(optionen.some((o) => o.checked)).toBe(false);
+    const leer = within(block).getByLabelText('Frist') as HTMLInputElement;
+    expect([leer.required, leer.disabled, leer.parentElement!.title]).toEqual([false, false, '']);
     const absenden = within(block).getByRole('button', { name: 'Entscheidung dokumentieren' });
     expect((absenden as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(optionen[2]!);
-    expect((within(block).getByLabelText(/Klärung bis/) as HTMLInputElement).required).toBe(true);
+    // Ein Feld für alle Optionen, vor der Auswahl weder Pflicht noch gesperrt (keine Lenkung).
+    const frist = within(block).getByLabelText('Frist') as HTMLInputElement;
+    expect(frist.required).toBe(true);
+    fireEvent.change(frist, { target: { value: '2026-12-31' } });
     fireEvent.change(within(block).getByLabelText(/^Begründung/), { target: { value: 'zu kurz' } });
     expect((absenden as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(within(block).getByLabelText(/^Begründung/), {
       target: { value: 'Registrierungspflicht in CZ wird mit der Beraterin vor Ort geklärt.' },
     });
     expect((absenden as HTMLButtonElement).disabled).toBe(false);
-    fireEvent.click(optionen[1]!);
-    expect(
-      (within(block).getByLabelText(/Frist für Berichtigung/) as HTMLInputElement).required,
-    ).toBe(false);
+    // Ohne Frist gesperrt mit Grund: Ein schon eingetragenes Datum wird nicht gesendet.
+    const gesendet = () => new FormData(block.querySelector('form')!).get('frist');
+    expect(gesendet()).toBe('2026-12-31');
+    for (const ohne of [optionen[1]!, optionen[3]!]) {
+      fireEvent.click(ohne);
+      expect([frist.required, frist.disabled, frist.value]).toEqual([false, true, '']);
+      expect(frist.parentElement!.title).toBe('Die gewählte Entscheidung hat keine Frist.');
+      expect(gesendet()).toBeNull();
+    }
+    fireEvent.click(optionen[0]!);
+    expect([frist.required, frist.disabled, frist.value]).toEqual([true, false, '2026-12-31']);
   });
 
   it('§ 153 nach „Weitere Klärung“: Folgeentscheidung ohne Vorauswahl, Rückmeldung bleibt stehen', async () => {
@@ -254,13 +265,13 @@ describe('Feststellung – Detail', () => {
       fireEvent.change(feld(/^Begründung/), {
         target: { value: 'Die Lagerbewegungen des dritten Quartals sind noch zu klären.' },
       });
-      fireEvent.change(feld(/^Klärung bis/), { target: { value: '2026-12-31' } });
+      fireEvent.change(feld(/^Frist$/), { target: { value: '2026-12-31' } });
     };
     const leer = () => {
       const optionen = within(block()).getAllByRole('radio') as HTMLInputElement[];
       expect(optionen.map((o) => o.checked)).toEqual([false, false, false, false]);
       expect(feld(/^Begründung/).value).toBe('');
-      expect(feld(/^Frist für Berichtigung/).value).toBe('');
+      expect(feld(/^Frist$/).value).toBe('');
       const absenden = within(block()).getByRole('button', { name: 'Entscheidung dokumentieren' });
       expect((absenden as HTMLButtonElement).disabled).toBe(true);
     };
@@ -328,7 +339,63 @@ describe('Feststellung – Detail', () => {
     await waitFor(() => expect(wuerdigungAction).toHaveBeenCalledOnce());
     const gesendet = Object.fromEntries(vi.mocked(wuerdigungAction).mock.calls[0]![3]);
     const angezeigt = { schwere: 'HOCH', auswirkung: 'UNKLAR', ursache: 'Stammdaten' };
-    expect(gesendet).toEqual({ ...angezeigt, expectedRevision: formRevision(angezeigt) });
+    expect(gesendet).toEqual({ ...angezeigt, bisher: JSON.stringify(angezeigt) });
+  });
+
+  it('Würdigungsangaben: bei offenen Eingaben bleibt der gesehene Stand der geöffnete', async () => {
+    const mit = (schwere: string) => ({
+      ...tcmsFixtures.feststellungP153(),
+      status: 'IN_WUERDIGUNG',
+      p153: null,
+      schwere,
+      auswirkung: 'UNKLAR',
+      ursache: 'Stammdaten',
+    });
+    const { rerender } = await detail(mit('MITTEL'));
+    fireEvent.click(screen.getByRole('button', { name: 'Würdigung bearbeiten' }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Ursache'), {
+      target: { value: 'Eigener Text' },
+    });
+    h.lesen.mockResolvedValue({ ok: true, daten: mit('HOCH'), requestId: 'r' });
+    const seite = TcmsFeststellungPage({
+      params: Promise.resolve({ id: DEMO.talwind, fid: mit('HOCH').id }),
+      searchParams: Promise.resolve({}),
+    });
+    rerender(<>{await resolveServerTree(seite)}</>);
+    vi.mocked(wuerdigungAction).mockResolvedValue({
+      ok: false,
+      errorCode: 'CONFLICT',
+      error: 'Die Würdigungsangaben wurden inzwischen geändert.',
+    });
+    fireEvent.submit(dialog.querySelector('form')!);
+    expect(await within(dialog).findByText(/wurden inzwischen geändert/)).toBeTruthy();
+    const gesendet = vi.mocked(wuerdigungAction).mock.calls[0]![3];
+    expect(JSON.parse(gesendet.get('bisher') as string)).toMatchObject({ schwere: 'MITTEL' });
+    // 409 verliert die Eingabe nicht.
+    expect((within(dialog).getByLabelText('Ursache') as HTMLTextAreaElement).value).toBe(
+      'Eigener Text',
+    );
+  });
+
+  it('Erklärung: Land als Auswahl mit Ländercode ohne Vorauswahl; ausgeschriebener Altbestand bleibt sichtbar', async () => {
+    const f = tcmsFixtures.feststellungP153();
+    if (f.maskiert) throw new Error('Fixture');
+    f.erklaerungen = [
+      { ...f.erklaerungen[0]!, id: 'e-alt', land: 'Frankreich' },
+      { ...f.erklaerungen[0]!, id: 'e-neu', land: 'CZ' },
+    ];
+    await detail(f);
+    const karte = screen.getByRole('region', { name: 'Betroffene Erklärungen' });
+    expect(within(karte).getByRole('cell', { name: 'Frankreich' })).toBeTruthy();
+    expect(within(karte).getByRole('cell', { name: 'CZ' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '+ Erklärung' }));
+    const land = within(screen.getByRole('dialog')).getByLabelText('Land') as HTMLSelectElement;
+    expect([land.value, land.required]).toEqual(['', true]);
+    const optionen = [...land.options].map((o) => [o.value, o.textContent]);
+    expect(optionen[0]).toEqual(['', 'Land wählen …']);
+    expect(optionen).toContainEqual(['FR', 'Frankreich (FR)']);
+    expect(optionen.slice(1).every(([code]) => /^[A-Z]{2}$/.test(code!))).toBe(true);
   });
 
   it('§ 153 ohne Würdigungsrecht: sichtbar gesperrt mit Hinweis, Entscheidung beim Dienst', async () => {
@@ -384,6 +451,57 @@ describe('Feststellung – Detail', () => {
     expect(container.textContent).toContain('StB Dr. Anna Muster');
     // Keine Personendaten aus dem Dienst: unbekannte IDs bleiben „Unbekannte Person“.
     expect(container.textContent).not.toContain('b1000000-0000-4000-8000');
+  });
+
+  // Regeln des Dienstes (Tax-CMS 84fc031): Schließen und Ersetzen folgen nur seinen
+  // Kennzeichen, nie dem angezeigten Status der Durchführung.
+  it.each([
+    // Eigene Durchführung ohne Befund, danach neue Maßnahme: nicht schließen, ersetzen.
+    ['OHNE_BEFUND', { ueberholt: true, ohneBefund: false, ersetzbar: true }],
+    // Nachtrag mit Befund offen: nicht ersetzen, obwohl der Status „mit Befund“ lautet.
+    ['MIT_BEFUND', { ueberholt: false, ohneBefund: false, ersetzbar: false }],
+    ['OHNE_BEFUND', { ueberholt: false, ohneBefund: true, ersetzbar: false }],
+  ] as const)('Nachkontrolle %s mit %j', async (anzeige, regeln) => {
+    const f = tcmsFixtures.feststellungNachkontrolle();
+    if (f.maskiert || !f.nachkontrolle) throw new Error('Fixture');
+    const nachtrag = { id: 'cmnachtrag0001', periodeLabel: 'Q3 2026 – Nachtrag 1' };
+    Object.assign(f.nachkontrolle, { anzeige, nachtrag, ...regeln });
+    await detail(f, 'cmvf9q0bi007xfu7dqkshgfrc');
+    const weiter = screen.getByRole('button', {
+      name: /Weiter zu „Geschlossen“/,
+    }) as HTMLButtonElement;
+    expect(weiter.disabled).toBe(!regeln.ohneBefund);
+    if (regeln.ueberholt) expect(weiter.title).toContain('erneute Nachkontrolle fehlt');
+    const nk = screen.getByRole('region', { name: 'Nachkontrolle' });
+    expect(within(nk).queryByRole('button', { name: 'Neue Nachkontrolle anlegen' }) !== null).toBe(
+      regeln.ersetzbar,
+    );
+    expect(nk.textContent!.includes('ist eine erneute Nachkontrolle nötig')).toBe(regeln.ueberholt);
+    expect(within(nk).getByRole('link', { name: nachtrag.periodeLabel }).getAttribute('href')).toBe(
+      `${BASIS}/durchfuehrungen/${nachtrag.id}`,
+    );
+  });
+
+  it('Verwerfen beantragt: Schließen gesperrt mit Grund, bis der Antrag entschieden ist', async () => {
+    const f = tcmsFixtures.feststellungNachkontrolle();
+    if (f.maskiert || !f.nachkontrolle) throw new Error('Fixture');
+    Object.assign(f.nachkontrolle, { ohneBefund: true, ueberholt: false });
+    f.verwerfen = {
+      antragId: '01234567-aaaa-4444-8444-0123456789ab',
+      begruendung: 'Doppelt erfasst, siehe F-2026-005 mit demselben Sachverhalt.',
+      beantragtVon: DEMO.anna,
+      bestaetigtVon: null,
+    };
+    await detail(f, 'cmvf9q0bi007xfu7dqkshgfrc');
+    const weiter = screen.getByRole('button', {
+      name: /Weiter zu „Geschlossen“/,
+    }) as HTMLButtonElement;
+    expect(weiter.disabled).toBe(true);
+    const text = 'Das Verwerfen ist beantragt – zuerst bestätigen oder ablehnen';
+    expect(weiter.title).toContain(text);
+    expect(screen.getByRole('region', { name: 'Status der Feststellung' }).textContent).toContain(
+      text,
+    );
   });
 
   it('Verwerfen beantragt: antragstellende Person bestätigt nicht (Vier-Augen-Anzeige)', async () => {

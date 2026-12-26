@@ -23,7 +23,11 @@ import {
 
 /** Die drei Aufrufe des Zustelljobs (für Tests austauschbar). */
 export interface TcmsPostausgang {
-  holen(akteur: TcmsAkteurAngaben, limit: number): Promise<OffeneNachricht[]>;
+  /**
+   * Eine Seite offener Mitteilungen; `nach` (ID der letzten Mitteilung der
+   * vorigen Seite) setzt dahinter fort. Eine leere Liste ist das Ende.
+   */
+  holen(akteur: TcmsAkteurAngaben, limit: number, nach?: string): Promise<OffeneNachricht[]>;
   /** Wirft TcmsNichtGefunden bei 404 (unbekannt oder fremd = erledigt). */
   melden(akteur: TcmsAkteurAngaben, nachrichtId: string): Promise<void>;
   /**
@@ -41,8 +45,8 @@ export interface TcmsPostausgang {
 /** Postausgang über einen Client, der nur den Systemakteur bestätigt. */
 export function postausgangUeber(client: TcmsClient): TcmsPostausgang {
   return {
-    holen: async (akteur, limit) => {
-      const { nachrichten } = (await holeOffeneNachrichten(client, { akteur, limit })).daten;
+    holen: async (akteur, limit, nach) => {
+      const { nachrichten } = (await holeOffeneNachrichten(client, { akteur, limit, nach })).daten;
       // Hinweis aus RT3B: Der Vertrag erlaubt bis zu 100 Mitteilungen je Antwort,
       // der Worker fragt TCMS_ZUSTELL_LIMIT (50) an. Mehr als angefragt ist eine
       // Verletzung des Abrufs durch den Dienst: fail closed, nichts übernehmen.

@@ -717,7 +717,9 @@ function FussGesperrt({ l }: { l: Lage }) {
 function FussGegenzeichnung({ l }: { l: Lage }) {
   const { d } = l;
   const r = d.rechte;
-  const befundOhneFeststellung = d.ergebnis === 'MIT_BEFUND' && d.feststellungen.length === 0;
+  // Wie im Dienst: Eine verworfene Feststellung deckt den Befund nicht ab.
+  const befundOhneFeststellung =
+    d.ergebnis === 'MIT_BEFUND' && !d.feststellungen.some((f) => f.status !== 'VERWORFEN');
   return (
     <div className="form-actions flex-wrap items-start">
       <button
@@ -747,6 +749,7 @@ function FussGegenzeichnung({ l }: { l: Lage }) {
       {befundOhneFeststellung ? (
         <GegenzeichnenMitBefundDialog
           action={l.binden(durchfuehrungGegenzeichnenAction)}
+          felder={{ bisher: d.fassung }}
           disabled={!r.gegenzeichnen.erlaubt}
           title={r.gegenzeichnen.grund ?? 'Feststellung inline erfassen und gegenzeichnen'}
           risiken={d.risiken}
@@ -756,6 +759,7 @@ function FussGegenzeichnung({ l }: { l: Lage }) {
       ) : (
         <AktionsKnopf
           action={l.binden(durchfuehrungGegenzeichnenAction)}
+          felder={{ bisher: d.fassung }}
           disabled={!r.gegenzeichnen.erlaubt}
           title={
             r.gegenzeichnen.grund ?? 'Gegenzeichnung durch eine zweite Person (Vier-Augen-Prinzip)'

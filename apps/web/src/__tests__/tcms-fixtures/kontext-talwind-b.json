@@ -1062,6 +1062,7 @@
       },
       "gt": "FF",
       "betrieb": "OK",
+      "turnusVerstrichenSeit": null,
       "letzte": {
         "id": "cmvf9kz99002xwb7dxxino9jt",
         "kontrolleId": "cmvf9kyzn001hwb7dkydlujfv",
@@ -1086,7 +1087,8 @@
         "nachweise": 1,
         "mindestNachweise": 1,
         "gt": "FF",
-        "schluessel": true
+        "schluessel": true,
+        "entfernt": false
       },
       "naechste": {
         "id": "cmvf9kz9r002zwb7dwy1k2kxp",
@@ -1112,8 +1114,10 @@
         "nachweise": 0,
         "mindestNachweise": 1,
         "gt": "FF",
-        "schluessel": true
+        "schluessel": true,
+        "entfernt": false
       },
+      "planUnvollstaendig": false,
       "pflichtattributeOk": true,
       "pflichtattributeLuecken": []
     },
@@ -1193,6 +1197,7 @@
       },
       "gt": "FF",
       "betrieb": "OK",
+      "turnusVerstrichenSeit": null,
       "letzte": {
         "id": "cmvf9kzb90037wb7dpluumbu3",
         "kontrolleId": "cmvf9kz04001jwb7diau9fqxc",
@@ -1217,7 +1222,8 @@
         "nachweise": 1,
         "mindestNachweise": 1,
         "gt": "FF",
-        "schluessel": false
+        "schluessel": false,
+        "entfernt": false
       },
       "naechste": {
         "id": "cmvf9kzbp0039wb7dqc8pq5ke",
@@ -1243,8 +1249,10 @@
         "nachweise": 0,
         "mindestNachweise": 1,
         "gt": "FF",
-        "schluessel": false
+        "schluessel": false,
+        "entfernt": false
       },
+      "planUnvollstaendig": false,
       "pflichtattributeOk": true,
       "pflichtattributeLuecken": []
     },
@@ -1342,6 +1350,7 @@
       },
       "gt": "FP",
       "betrieb": "MIT_BEFUND",
+      "turnusVerstrichenSeit": null,
       "letzte": {
         "id": "cmvf9kzda003nwb7dvk4e22fl",
         "kontrolleId": "cmvf9kz11001nwb7ddf9nyqrh",
@@ -1366,7 +1375,8 @@
         "nachweise": 1,
         "mindestNachweise": 1,
         "gt": "FP",
-        "schluessel": true
+        "schluessel": true,
+        "entfernt": false
       },
       "naechste": {
         "id": "cmvf9kzdf003pwb7ddfzsb16p",
@@ -1392,8 +1402,10 @@
         "nachweise": 0,
         "mindestNachweise": 1,
         "gt": "FP",
-        "schluessel": true
+        "schluessel": true,
+        "entfernt": false
       },
+      "planUnvollstaendig": false,
       "pflichtattributeOk": true,
       "pflichtattributeLuecken": []
     },
@@ -1466,6 +1478,7 @@
       },
       "gt": "FF",
       "betrieb": "MIT_BEFUND",
+      "turnusVerstrichenSeit": null,
       "letzte": {
         "id": "cmvf9kzec003xwb7d8r3dv63x",
         "kontrolleId": "cmvf9kz1g001pwb7d7ins1vky",
@@ -1490,7 +1503,8 @@
         "nachweise": 1,
         "mindestNachweise": 1,
         "gt": "FF",
-        "schluessel": true
+        "schluessel": true,
+        "entfernt": false
       },
       "naechste": {
         "id": "cmvf9kzej003zwb7dyekrclhp",
@@ -1516,8 +1530,10 @@
         "nachweise": 0,
         "mindestNachweise": 1,
         "gt": "FF",
-        "schluessel": true
+        "schluessel": true,
+        "entfernt": false
       },
+      "planUnvollstaendig": false,
       "pflichtattributeOk": true,
       "pflichtattributeLuecken": []
     },
@@ -1593,6 +1609,7 @@
       },
       "gt": "FP",
       "betrieb": "OK",
+      "turnusVerstrichenSeit": null,
       "letzte": {
         "id": "cmvf9kzgi004twb7dkrypqfb4",
         "kontrolleId": "cmvf9kz2f001vwb7d3gt5lb60",
@@ -1617,7 +1634,8 @@
         "nachweise": 1,
         "mindestNachweise": 1,
         "gt": "FP",
-        "schluessel": false
+        "schluessel": false,
+        "entfernt": false
       },
       "naechste": {
         "id": "cmvf9oafn000cfd7dyi458kdx",
@@ -1643,8 +1661,10 @@
         "nachweise": 0,
         "mindestNachweise": 1,
         "gt": "FP",
-        "schluessel": false
+        "schluessel": false,
+        "entfernt": false
       },
+      "planUnvollstaendig": false,
       "pflichtattributeOk": true,
       "pflichtattributeLuecken": []
     },
@@ -1730,6 +1750,7 @@
       },
       "gt": "FP",
       "betrieb": "UEBERFAELLIG",
+      "turnusVerstrichenSeit": null,
       "letzte": {
         "id": "cmvf9kzhm0057wb7dyif9y6kc",
         "kontrolleId": "cmvf9kz3a001zwb7dbt5eay4q",
@@ -1754,7 +1775,8 @@
         "nachweise": 1,
         "mindestNachweise": 1,
         "gt": "FP",
-        "schluessel": false
+        "schluessel": false,
+        "entfernt": false
       },
       "naechste": {
         "id": "cmvf9kzhq0059wb7dj7cn788n",
@@ -1780,8 +1802,10 @@
         "nachweise": 0,
         "mindestNachweise": 1,
         "gt": "FP",
-        "schluessel": false
+        "schluessel": false,
+        "entfernt": false
       },
+      "planUnvollstaendig": false,
       "pflichtattributeOk": true,
       "pflichtattributeLuecken": []
     },
@@ -1846,6 +1870,7 @@
       },
       "gt": null,
       "betrieb": "KEINE",
+      "turnusVerstrichenSeit": null,
       "letzte": null,
       "naechste": {
         "id": "cmvf9kzm4007hwb7dn5v0t9c4",
@@ -1871,8 +1896,10 @@
         "nachweise": 0,
         "mindestNachweise": 1,
         "gt": null,
-        "schluessel": false
+        "schluessel": false,
+        "entfernt": false
       },
+      "planUnvollstaendig": false,
       "pflichtattributeOk": true,
       "pflichtattributeLuecken": []
     },
@@ -1941,6 +1968,7 @@
       },
       "gt": "FP",
       "betrieb": "UEBERFAELLIG",
+      "turnusVerstrichenSeit": null,
       "letzte": {
         "id": "cmvf9kzm7007iwb7dca7difet",
         "kontrolleId": "cmvf9kz78002pwb7duxzds5en",
@@ -1965,7 +1993,8 @@
         "nachweise": 1,
         "mindestNachweise": 1,
         "gt": "FP",
-        "schluessel": false
+        "schluessel": false,
+        "entfernt": false
       },
       "naechste": {
         "id": "cmvf9kzmb007kwb7ddu9a2hcx",
@@ -1991,8 +2020,10 @@
         "nachweise": 2,
         "mindestNachweise": 1,
         "gt": "FP",
-        "schluessel": false
+        "schluessel": false,
+        "entfernt": false
       },
+      "planUnvollstaendig": false,
       "pflichtattributeOk": true,
       "pflichtattributeLuecken": []
     }
@@ -2022,7 +2053,8 @@
       "nachweise": 1,
       "mindestNachweise": 1,
       "gt": "FF",
-      "schluessel": true
+      "schluessel": true,
+      "entfernt": false
     },
     {
       "id": "cmvf9kzg2004nwb7dlhnxo7gz",
@@ -2048,7 +2080,8 @@
       "nachweise": 1,
       "mindestNachweise": 1,
       "gt": "FP",
-      "schluessel": false
+      "schluessel": false,
+      "entfernt": false
     },
     {
       "id": "cmvf9kzhf0053wb7dd1xhunam",
@@ -2074,7 +2107,8 @@
       "nachweise": 1,
       "mindestNachweise": 1,
       "gt": "FP",
-      "schluessel": false
+      "schluessel": false,
+      "entfernt": false
     },
     {
       "id": "cmvf9kzm7007iwb7dca7difet",
@@ -2100,7 +2134,8 @@
       "nachweise": 1,
       "mindestNachweise": 1,
       "gt": "FP",
-      "schluessel": false
+      "schluessel": false,
+      "entfernt": false
     },
     {
       "id": "cmvf9kz89002twb7degsqw8ma",
@@ -2126,7 +2161,8 @@
       "nachweise": 1,
       "mindestNachweise": 1,
       "gt": "FF",
-      "schluessel": true
+      "schluessel": true,
+      "entfernt": false
     },
     {
       "id": "cmvf9kzda003nwb7dvk4e22fl",
@@ -2152,7 +2188,8 @@
       "nachweise": 1,
       "mindestNachweise": 1,
       "gt": "FP",
-      "schluessel": true
+      "schluessel": true,
+      "entfernt": false
     },
     {
       "id": "cmvf9kzag0033wb7drl40eo03",
@@ -2178,7 +2215,8 @@
       "nachweise": 1,
       "mindestNachweise": 1,
       "gt": "FF",
-      "schluessel": false
+      "schluessel": false,
+      "entfernt": false
     },
     {
       "id": "cmvf9kzdx003twb7ddjjxb77f",
@@ -2204,7 +2242,8 @@
       "nachweise": 1,
       "mindestNachweise": 1,
       "gt": "FF",
-      "schluessel": true
+      "schluessel": true,
+      "entfernt": false
     },
     {
       "id": "cmvf9kzg5004pwb7dwaojdrlv",
@@ -2230,7 +2269,8 @@
       "nachweise": 1,
       "mindestNachweise": 1,
       "gt": "FP",
-      "schluessel": false
+      "schluessel": false,
+      "entfernt": false
     },
     {
       "id": "cmvf9kzhj0055wb7dlppg5d1t",
@@ -2256,7 +2296,8 @@
       "nachweise": 1,
       "mindestNachweise": 1,
       "gt": "FP",
-      "schluessel": false
+      "schluessel": false,
+      "entfernt": false
     },
     {
       "id": "cmvf9kz8u002vwb7dnbj1cc4b",
@@ -2282,7 +2323,8 @@
       "nachweise": 1,
       "mindestNachweise": 1,
       "gt": "FF",
-      "schluessel": true
+      "schluessel": true,
+      "entfernt": false
     },
     {
       "id": "cmvf9kzat0035wb7dm7am8039",
@@ -2308,7 +2350,8 @@
       "nachweise": 1,
       "mindestNachweise": 1,
       "gt": "FF",
-      "schluessel": false
+      "schluessel": false,
+      "entfernt": false
     },
     {
       "id": "cmvf9kze5003vwb7d8xlx2gb0",
@@ -2334,7 +2377,8 @@
       "nachweise": 1,
       "mindestNachweise": 1,
       "gt": "FF",
-      "schluessel": true
+      "schluessel": true,
+      "entfernt": false
     },
     {
       "id": "cmvf9kzga004rwb7d4gzfzp2m",
@@ -2360,7 +2404,8 @@
       "nachweise": 1,
       "mindestNachweise": 1,
       "gt": "FP",
-      "schluessel": false
+      "schluessel": false,
+      "entfernt": false
     },
     {
       "id": "cmvf9kzhm0057wb7dyif9y6kc",
@@ -2386,7 +2431,8 @@
       "nachweise": 1,
       "mindestNachweise": 1,
       "gt": "FP",
-      "schluessel": false
+      "schluessel": false,
+      "entfernt": false
     },
     {
       "id": "cmvf9kz99002xwb7dxxino9jt",
@@ -2412,7 +2458,8 @@
       "nachweise": 1,
       "mindestNachweise": 1,
       "gt": "FF",
-      "schluessel": true
+      "schluessel": true,
+      "entfernt": false
     },
     {
       "id": "cmvf9kzb90037wb7dpluumbu3",
@@ -2438,7 +2485,8 @@
       "nachweise": 1,
       "mindestNachweise": 1,
       "gt": "FF",
-      "schluessel": false
+      "schluessel": false,
+      "entfernt": false
     },
     {
       "id": "cmvf9kzec003xwb7d8r3dv63x",
@@ -2464,7 +2512,8 @@
       "nachweise": 1,
       "mindestNachweise": 1,
       "gt": "FF",
-      "schluessel": true
+      "schluessel": true,
+      "entfernt": false
     },
     {
       "id": "cmvf9kzgi004twb7dkrypqfb4",
@@ -2490,7 +2539,8 @@
       "nachweise": 1,
       "mindestNachweise": 1,
       "gt": "FP",
-      "schluessel": false
+      "schluessel": false,
+      "entfernt": false
     },
     {
       "id": "cmvf9kzhq0059wb7dj7cn788n",
@@ -2516,7 +2566,8 @@
       "nachweise": 0,
       "mindestNachweise": 1,
       "gt": "FP",
-      "schluessel": false
+      "schluessel": false,
+      "entfernt": false
     },
     {
       "id": "cmvf9kzmb007kwb7ddu9a2hcx",
@@ -2542,7 +2593,8 @@
       "nachweise": 2,
       "mindestNachweise": 1,
       "gt": "FP",
-      "schluessel": false
+      "schluessel": false,
+      "entfernt": false
     },
     {
       "id": "cmvf9kz9r002zwb7dwy1k2kxp",
@@ -2568,7 +2620,8 @@
       "nachweise": 0,
       "mindestNachweise": 1,
       "gt": "FF",
-      "schluessel": true
+      "schluessel": true,
+      "entfernt": false
     },
     {
       "id": "cmvf9kzdf003pwb7ddfzsb16p",
@@ -2594,7 +2647,8 @@
       "nachweise": 0,
       "mindestNachweise": 1,
       "gt": "FP",
-      "schluessel": true
+      "schluessel": true,
+      "entfernt": false
     },
     {
       "id": "cmvf9kzbp0039wb7dqc8pq5ke",
@@ -2620,7 +2674,8 @@
       "nachweise": 0,
       "mindestNachweise": 1,
       "gt": "FF",
-      "schluessel": false
+      "schluessel": false,
+      "entfernt": false
     },
     {
       "id": "cmvf9kzej003zwb7dyekrclhp",
@@ -2646,7 +2701,8 @@
       "nachweise": 0,
       "mindestNachweise": 1,
       "gt": "FF",
-      "schluessel": true
+      "schluessel": true,
+      "entfernt": false
     },
     {
       "id": "cmvf9kzhw005bwb7dxdm8ouhw",
@@ -2672,7 +2728,8 @@
       "nachweise": 0,
       "mindestNachweise": 1,
       "gt": "FP",
-      "schluessel": false
+      "schluessel": false,
+      "entfernt": false
     },
     {
       "id": "cmvf9kz9t0030wb7dq8srqclm",
@@ -2698,7 +2755,8 @@
       "nachweise": 0,
       "mindestNachweise": 1,
       "gt": "FF",
-      "schluessel": true
+      "schluessel": true,
+      "entfernt": false
     },
     {
       "id": "cmvf9kzbt003awb7dyfoqlsvq",
@@ -2724,7 +2782,8 @@
       "nachweise": 0,
       "mindestNachweise": 1,
       "gt": "FF",
-      "schluessel": false
+      "schluessel": false,
+      "entfernt": false
     },
     {
       "id": "cmvf9kzel0040wb7d1jgtc6tz",
@@ -2750,7 +2809,8 @@
       "nachweise": 0,
       "mindestNachweise": 1,
       "gt": "FF",
-      "schluessel": true
+      "schluessel": true,
+      "entfernt": false
     },
     {
       "id": "cmvf9kzhx005cwb7dh2jwx2as",
@@ -2776,7 +2836,8 @@
       "nachweise": 0,
       "mindestNachweise": 1,
       "gt": "FP",
-      "schluessel": false
+      "schluessel": false,
+      "entfernt": false
     },
     {
       "id": "cmvf9kz9u0031wb7d2ynzqxy6",
@@ -2802,7 +2863,8 @@
       "nachweise": 0,
       "mindestNachweise": 1,
       "gt": "FF",
-      "schluessel": true
+      "schluessel": true,
+      "entfernt": false
     },
     {
       "id": "cmvf9kzbx003bwb7dnummu2xe",
@@ -2828,7 +2890,8 @@
       "nachweise": 0,
       "mindestNachweise": 1,
       "gt": "FF",
-      "schluessel": false
+      "schluessel": false,
+      "entfernt": false
     },
     {
       "id": "cmvf9oafn000cfd7dyi458kdx",
@@ -2854,7 +2917,8 @@
       "nachweise": 0,
       "mindestNachweise": 1,
       "gt": "FP",
-      "schluessel": false
+      "schluessel": false,
+      "entfernt": false
     },
     {
       "id": "cmvf9kzme007mwb7d65dtasfs",
@@ -2880,7 +2944,8 @@
       "nachweise": 0,
       "mindestNachweise": 1,
       "gt": "FP",
-      "schluessel": false
+      "schluessel": false,
+      "entfernt": false
     },
     {
       "id": "cmvf9kzdl003qwb7da5u81q75",
@@ -2906,7 +2971,8 @@
       "nachweise": 0,
       "mindestNachweise": 1,
       "gt": "FP",
-      "schluessel": true
+      "schluessel": true,
+      "entfernt": false
     },
     {
       "id": "cmvf9kzm4007hwb7dn5v0t9c4",
@@ -2932,7 +2998,8 @@
       "nachweise": 0,
       "mindestNachweise": 1,
       "gt": null,
-      "schluessel": false
+      "schluessel": false,
+      "entfernt": false
     }
   ],
   "feststellungen": [
@@ -3154,7 +3221,8 @@
       "stand": "2026-09-30T00:00:00.000Z",
       "quelle": "MANUELL",
       "erfasstVon": "b1000000-0000-4000-8000-000000000002",
-      "registrierung": "VOLLSTAENDIG"
+      "registrierung": "VOLLSTAENDIG",
+      "nichtAktuell": false
     },
     {
       "id": "cmvf9kzr5008owb7dxo8k1a7i",
@@ -3169,7 +3237,8 @@
       "stand": "2026-09-30T00:00:00.000Z",
       "quelle": "MANUELL",
       "erfasstVon": "b1000000-0000-4000-8000-000000000002",
-      "registrierung": "VOLLSTAENDIG"
+      "registrierung": "VOLLSTAENDIG",
+      "nichtAktuell": false
     },
     {
       "id": "cmvf9kzr8008qwb7d31cvmjur",
@@ -3184,7 +3253,8 @@
       "stand": "2026-09-30T00:00:00.000Z",
       "quelle": "MANUELL",
       "erfasstVon": "b1000000-0000-4000-8000-000000000002",
-      "registrierung": "VOLLSTAENDIG"
+      "registrierung": "VOLLSTAENDIG",
+      "nichtAktuell": false
     },
     {
       "id": "cmvf9kzrc008swb7d1krra10r",
@@ -3199,7 +3269,8 @@
       "stand": "2026-09-30T00:00:00.000Z",
       "quelle": "MANUELL",
       "erfasstVon": "b1000000-0000-4000-8000-000000000002",
-      "registrierung": "VOLLSTAENDIG"
+      "registrierung": "VOLLSTAENDIG",
+      "nichtAktuell": false
     },
     {
       "id": "cmvf9kzrn008uwb7d8aqmkpt3",
@@ -3214,7 +3285,8 @@
       "stand": "2026-09-30T00:00:00.000Z",
       "quelle": "MANUELL",
       "erfasstVon": "b1000000-0000-4000-8000-000000000002",
-      "registrierung": "VOLLSTAENDIG"
+      "registrierung": "VOLLSTAENDIG",
+      "nichtAktuell": false
     },
     {
       "id": "cmvf9kzru008wwb7dyupikxh6",
@@ -3229,7 +3301,8 @@
       "stand": "2026-09-30T00:00:00.000Z",
       "quelle": "MANUELL",
       "erfasstVon": "b1000000-0000-4000-8000-000000000002",
-      "registrierung": "PRUEFEN"
+      "registrierung": "PRUEFEN",
+      "nichtAktuell": false
     },
     {
       "id": "cmvf9kzs8008ywb7dzlv9bz3l",
@@ -3244,7 +3317,8 @@
       "stand": "2026-09-30T00:00:00.000Z",
       "quelle": "MANUELL",
       "erfasstVon": "b1000000-0000-4000-8000-000000000002",
-      "registrierung": "FEHLT"
+      "registrierung": "FEHLT",
+      "nichtAktuell": false
     },
     {
       "id": "cmvf9kzsj0090wb7dnb0vewrr",
@@ -3259,7 +3333,8 @@
       "stand": "2026-09-30T00:00:00.000Z",
       "quelle": "MANUELL",
       "erfasstVon": "b1000000-0000-4000-8000-000000000002",
-      "registrierung": "VOLLSTAENDIG"
+      "registrierung": "VOLLSTAENDIG",
+      "nichtAktuell": false
     }
   ],
   "schwelle": {

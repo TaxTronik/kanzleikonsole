@@ -66,7 +66,7 @@ function VorgangDialog({
   /** Eingaben, die schon die Maske abweist. */
   pruefen?: (form: FormData) => FieldErrors;
   senden: (form: FormData, berichtigung: Berichtigungsangabe) => Promise<ActionResult>;
-  nachErfolg: () => void;
+  nachErfolg: (ergebnis: ActionResult) => void;
   children: (feld: { prefix: string; fehler: FieldErrors }) => ReactNode;
 }) {
   const prefix = useId();
@@ -88,9 +88,9 @@ function VorgangDialog({
         setzen(anlageFeldfehler(result));
         berichtigung.pruefen(result);
       },
-      onSuccess: () => {
+      onSuccess: (ergebnis) => {
         berichtigung.erledigt();
-        nachErfolg();
+        nachErfolg(ergebnis);
       },
       refresh: neuLaden,
     });
@@ -300,8 +300,8 @@ export function LoeschenDialog(angaben: Dialogangaben) {
       angaben={angaben}
       knopf="Anlagegut löschen"
       gefahr
-      erfolg={`${bezeichnung(anlage)} ist entfernt.`}
-      // Danach gibt es diese Seite nicht mehr; die Liste bestätigt das Entfernen.
+      erfolg={`${bezeichnung(anlage)} ist nicht mehr im Bestand.`}
+      // Ohne Buchungen gibt es diese Seite danach nicht mehr; die Liste bestätigt den Ausgang.
       neuLaden={false}
       senden={(form, berichtigung) =>
         callAction(() =>
@@ -311,7 +311,10 @@ export function LoeschenDialog(angaben: Dialogangaben) {
           }),
         )
       }
-      nachErfolg={() => router.push(fibuHref(clientId, 'anlagen?entfernt=1'))}
+      nachErfolg={(ergebnis) => {
+        const stillgelegt = 'outcome' in ergebnis && ergebnis.outcome === 'RETIRED';
+        router.push(fibuHref(clientId, `anlagen?${stillgelegt ? 'stillgelegt' : 'entfernt'}=1`));
+      }}
     >
       {({ prefix, fehler }) => (
         <>

@@ -141,6 +141,23 @@ describe('Arbeitsliste /staff/fibu', () => {
     );
   });
 
+  it('nennt vielleicht doppelte Umsätze und fehlende Nachweise der Ist-Versteuerung', async () => {
+    h.lesen.mockResolvedValue({
+      ok: true,
+      requestId: 'r',
+      daten: {
+        rows: [zeile(M1, { possibleDuplicates: 3, cashVatApprovalsWithoutEvidence: 1 }), zeile(M2)],
+      },
+    });
+    render(await FibuWorklistPage());
+    expect(screen.getByText('3 vielleicht doppelt')).toBeTruthy();
+    expect(
+      screen
+        .getAllByRole('link', { name: 'Nachweis der Ist-Versteuerung fehlt' })
+        .map((link) => link.getAttribute('href')),
+    ).toEqual([`/staff/clients/${M1}/fibu/steuern`]);
+  });
+
   it('ohne fibu-Recht kein Aufruf; Zustände des Einstiegs und des Lesens als Hinweis', async () => {
     h.seite.mockResolvedValue({ ...SEITE, akteur: { rechte: [] } });
     render(await FibuWorklistPage());

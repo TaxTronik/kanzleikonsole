@@ -267,6 +267,23 @@ describe('FP-V4-N02: Prüfungsbestand für das Dossier', () => {
     expect(h.exportieren.mock.calls[1]?.[1]).not.toHaveProperty('snapshotId');
   });
 
+  it('schreibt eine andere Ursache nicht dem gewählten Bestand zu', async () => {
+    h.exportieren.mockResolvedValue({
+      ok: false,
+      error: 'Der Betrieb ist nicht aktiv.',
+      konflikt: 'STATUS_UNPASSEND',
+      ursache: 'BETRIEB_INAKTIV',
+    });
+    await zeige({ bestaende });
+    waehle('Export', 'AUDIT_DOSSIER');
+    waehle('Von', '2026-01-01');
+    waehle('Bis', '2026-12-31');
+    waehle('Prüfungsbestand', BESTAND);
+    await anfordern();
+    expect(screen.getByText('Der Betrieb ist nicht aktiv.')).toBeTruthy();
+    expect(screen.queryByText(/nach der Aufbewahrungsfrist/)).toBeNull();
+  });
+
   it.each([
     [{ gruende: ['ZEITRAUM_UNGUELTIG'] }, /liegt nicht ganz im Zeitraum des Exports/],
     [{ konflikt: 'STATUS_UNPASSEND' }, /nach der Aufbewahrungsfrist/],

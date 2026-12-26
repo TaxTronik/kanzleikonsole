@@ -77,8 +77,10 @@ async function zeige(teil: { findings?: object[] } & Record<string, unknown>) {
           // 23:30 UTC ist in Berlin schon der nächste Tag.
           createdAt: '2026-12-31T23:30:00.000Z',
           snapshots: 1,
+          snapshotList: [],
           findings: [],
           potentialTaxTotal: '0.00',
+          openPotentialTaxTotal: '0.00',
           ...teil,
         },
       ],
@@ -187,6 +189,37 @@ describe('Umfang und Stand einer Prüfung', () => {
     expect(kopf).toContain(art);
     expect(kopf).toContain('01.01.2027');
     expect(fall.getByText('Keine Hinweise.')).toBeTruthy();
+  });
+
+  it('nennt die Zahlen des jüngsten Bestands und was er nicht gelesen hat', async () => {
+    const bestand = (n: number, sourceCoverage: object | null) => ({
+      id: uuid(n),
+      createdAt: '2026-12-31T10:00:00.000Z',
+      asOf: '2026-12-31T10:00:00.000Z',
+      effectiveTo: '2026-12-31',
+      content: 'AVAILABLE',
+      sourceCoverage,
+    });
+    const leer = { documents: null, taxFacts: null, returnSnapshots: null, assets: null };
+    const fall = await zeige({
+      // Die Art allein versprach auch Belege und Anlagen.
+      mode: 'FULL',
+      snapshots: 2,
+      snapshotList: [
+        bestand(801, { ...leer, sourceRecords: 1200, journalEntries: 0 }),
+        bestand(800, { ...leer, sourceRecords: 1, journalEntries: 1 }),
+      ],
+    });
+    expect(fall.getByText(/^Gelesen wurden/).textContent).toBe(
+      'Gelesen wurden Quelldatensätze (1.200) und Buchungen (0). Nicht gelesen: Belege, Steuerdaten, Meldungen und Anlagen; dazu sagt diese Prüfung nichts.',
+    );
+  });
+
+  it('nennt die Steuerwirkung der offenen Hinweise, erledigte getrennt', async () => {
+    const fall = await zeige({ potentialTaxTotal: '500.00', openPotentialTaxTotal: '120.00' });
+    expect(fall.getByText(/angelegt am/).textContent).toMatch(
+      /der offenen Hinweise 120,00\s€, mit erledigten 500,00\s€/,
+    );
   });
 
   it.each([

@@ -58,6 +58,7 @@ type SP = Record<string, string | string[] | undefined>;
 const eins = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? '';
 const UEBERSCHRIFT = <h2 className="text-lg font-semibold text-primary mr-2">Geschäftsprofil</h2>;
 const ZAHL = /^\d{1,5}$/;
+const RISIKO = /^EC-[A-Z]{3}-\d{2}$/;
 const KONTROLLE = /^K-EC-\d{2}$/;
 
 function zahl(sp: SP, k: string): number {
@@ -74,8 +75,14 @@ function codes(sp: SP, k: string): string[] {
 /** Erfolgsmeldung „Risiko aufgenommen“ aus der Weiterleitung (streng geprüft). */
 function aufnahmeMeldung(sp: SP): AufnahmeMeldung | null {
   const code = eins(sp['aufgenommen']);
-  if (!/^EC-[A-Z]{3}-\d{2}$/.test(code)) return null;
+  if (!RISIKO.test(code)) return null;
   return { code, kn: codes(sp, 'kn'), vk: codes(sp, 'vk'), ng: codes(sp, 'ng'), d: zahl(sp, 'd') };
+}
+
+/** Code aus der Weiterleitung nach „Ablehnen“ (streng geprüft). */
+function abgelehntCode(sp: SP): string | null {
+  const code = eins(sp['abgelehnt']);
+  return RISIKO.test(code) ? code : null;
 }
 
 function kopfDaten(ctx: KontextAntwort): TcmsKopfDaten {
@@ -190,6 +197,7 @@ function modell(
     angezeigt: rueckwaerts.find((s) => gueltigAm(s, ctx.stand)) ?? null,
     juengster: rueckwaerts.find((s) => s.gueltigBis === null) ?? p.staende.at(-1) ?? null,
     aufnehmenGesperrt: sperrgrund(ctx, zust),
+    ablehnenGesperrt: sperrgrund(ctx, null),
   };
 }
 
@@ -220,7 +228,7 @@ function ProfilInhalt({ m, sp }: { m: ProfilModell; sp: SP }) {
           <Historie m={m} />
         </div>
       </div>
-      <Vorschlaege m={m} aufgenommen={aufnahmeMeldung(sp)} />
+      <Vorschlaege m={m} aufgenommen={aufnahmeMeldung(sp)} abgelehnt={abgelehntCode(sp)} />
       <div className="mt-4">
         <TcmsPflichthinweis />
       </div>

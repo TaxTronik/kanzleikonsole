@@ -301,6 +301,19 @@ describe('Kontrollaufgabe im Portal', () => {
     expect(screen.getAllByText(/Nur die zugewiesene Person\./).length).toBeGreaterThan(0);
   });
 
+  it('Bestätigen sendet die Fassung, die die Seite gezeigt hat', async () => {
+    aufgabe = tcmsFixtures.portalAufgabeK23Murat();
+    aufgabe.status = 'ZUR_GEGENZEICHNUNG';
+    aufgabe.kontrolle.gegenzeichnungMandant = true;
+    aufgabe.rechte.mandantBestaetigen = { erlaubt: true, grund: null, verweigerung: null };
+    const { container } = await renderServer(inhalt());
+    const knopf = within(container).getByRole('button', { name: /Vollständigkeit bestätigen/ });
+    expect(knopf).toHaveProperty('disabled', false);
+    expect(knopf.closest('form')!.querySelector<HTMLInputElement>('[name="bisher"]')?.value).toBe(
+      aufgabe.fassung,
+    );
+  });
+
   it('Portal-Uploads in der Kanzlei aus: Hinweis statt Upload', async () => {
     h.upload = false;
     await seite();

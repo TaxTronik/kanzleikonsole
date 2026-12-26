@@ -141,7 +141,8 @@ async function boeserDienst(abruf: () => Abruf): Promise<Stub> {
         );
         return;
       }
-      const a = abruf();
+      // Folgeseiten sind leer: Der Angriff steckt in der ersten Seite.
+      const a: Abruf = req.url?.includes('nach=') ? { art: 'json', nachrichten: [] } : abruf();
       if (a.art === 'roh') {
         res.writeHead(a.status, a.headers);
         res.end(a.body);
@@ -502,8 +503,8 @@ describeDb('Red Team: Zustellung mit bösartigem Dienst', () => {
             ...deps(stub),
             postausgang: () => ({
               ...postausgang,
-              holen: (akteur, limit) =>
-                postausgang.holen(akteur, limit).catch((fehler: unknown) => {
+              holen: (akteur, limit, nach) =>
+                postausgang.holen(akteur, limit, nach).catch((fehler: unknown) => {
                   abgewiesen.push(fehler);
                   throw fehler;
                 }),

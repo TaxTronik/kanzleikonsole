@@ -11,8 +11,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   elsterMeldung,
+  istUeberholt,
   RUECKMELDUNG_TEXT,
   vatReturnBlockers,
+  vorjahrGeaendert,
   type ElsterState,
   type VatReturnPanelSnapshot,
 } from '../steuern/_components/vat-return-state';
@@ -92,6 +94,20 @@ describe('Sperrgründe am Voranmeldungs-Entwurf', () => {
     // Der Ausweg bleibt offen.
     expect(review.correction).toBeNull();
     expect(validate.correction).toBeNull();
+  });
+
+  it('überholt ist auch eine Fassung, deren Gestattung der Ist-Versteuerung endete', () => {
+    const fassung = { returnType: 'VAT_ADVANCE', entriesSinceCutoff: 0 };
+    expect(istUeberholt(fassung)).toBe(false);
+    expect(istUeberholt({ ...fassung, cashVatEndedSinceCutoff: true })).toBe(true);
+    expect(istUeberholt({ ...fassung, entriesSinceCutoff: 1 })).toBe(true);
+  });
+
+  it('eine Sondervorauszahlung bleibt übermittelbar, wenn sich das Vorjahr ändert', () => {
+    const fassung = { returnType: 'VAT_SPECIAL_PREPAYMENT', entriesSinceCutoff: 3 };
+    expect(istUeberholt(fassung)).toBe(false);
+    expect(vorjahrGeaendert(fassung)).toBe(3);
+    expect(vorjahrGeaendert({ ...fassung, returnType: 'VAT_ADVANCE' })).toBe(0);
   });
 
   it('ohne Bridge oder ohne hinterlegten Hinweis keine lokale Prüfung', () => {

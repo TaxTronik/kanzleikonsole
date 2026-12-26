@@ -130,6 +130,8 @@ function DialogFormular({
 }) {
   const id = useId();
   const [text, setText] = useState('');
+  // Baut sich die Seite unter dem offenen Dialog neu auf, gilt weiter der Stand vom Öffnen.
+  const [gesehen] = useState(felder);
   const { ergebnis, laeuft, formular } = useTcmsFormular(aktion);
   const erfolgGemeldet = useRef(false);
   useEffect(() => {
@@ -152,7 +154,7 @@ function DialogFormular({
           {...(fieldErrors ? { fieldErrors } : {})}
         />
       ) : null}
-      <VerborgeneFelder felder={felder} />
+      <VerborgeneFelder felder={gesehen} />
       <FieldErrorsProvider fieldErrors={fieldErrors}>{children}</FieldErrorsProvider>
       <div>
         <label htmlFor={`${id}-begruendung`} className="label">

@@ -21,7 +21,8 @@
 //      Vorgabe des Clients, FP-A4-02; es gilt für alle Versuche zusammen);
 //      geprüft wird, dass `pathname + search` der gesendeten URL dem signierten
 //      Target entspricht.
-//   5. Antwort mit Größenlimit gegen den Vertrag (antwort.ts).
+//   5. Antwort mit Größenlimit (Aufruf vor Registereintrag vor Standard) gegen den
+//      Vertrag (antwort.ts).
 // Wiederholt wird nur GET bei Transportfehler oder 503, mit neuer Bestätigung
 // je Versuch (der Dienst nimmt jedes jti nur einmal an); POST/PUT/PATCH/DELETE
 // nie. Ein Schutzschalter (schutzschalter.ts) pausiert Aufrufe eines Mandanten,
@@ -92,6 +93,7 @@ export interface FibuEingabe<E extends Endpunkt = Endpunkt> {
   akteur: FibuAkteurAngaben;
   /** Vor dem Zeitlimit des Endpunkts im Register und der Vorgabe des Clients; für alle Versuche. */
   zeitlimitMs?: number;
+  /** Vor der Antwortgröße des Endpunkts im Register und dem Standard der Antwortart. */
   maxAntwortBytes?: number;
 }
 
@@ -129,6 +131,7 @@ export const PERSONEN_AKTEURE: readonly AkteurArt[] = Object.freeze([
 /** Nur der Systemakteur (Worker der kanzleikonsole: Belege, Abholung). */
 export const NUR_SYSTEMAKTEUR: readonly AkteurArt[] = Object.freeze(['SYSTEM']);
 
+/** Standard für JSON; größere Antworten erlaubt nur das Register (`antwortMaxBytes`). */
 export const STANDARD_MAX_ANTWORT_BYTES = 8 * 1024 * 1024;
 /** Obergrenze je Antwort; zugleich Standard für Datei-Antworten. */
 export const OBERGRENZE_ANTWORT_BYTES = 64 * 1024 * 1024;
@@ -519,7 +522,9 @@ export class FibuClient {
       zeitlimitMs: this.#zeitlimit(eingabe.zeitlimitMs ?? endpunkt.zeitlimitMs ?? undefined),
       maxBytes: this.#maxBytes(
         eingabe.maxAntwortBytes,
-        art === 'datei' ? OBERGRENZE_ANTWORT_BYTES : STANDARD_MAX_ANTWORT_BYTES,
+        art === 'datei'
+          ? OBERGRENZE_ANTWORT_BYTES
+          : (endpunkt.antwortMaxBytes ?? STANDARD_MAX_ANTWORT_BYTES),
       ),
     };
   }

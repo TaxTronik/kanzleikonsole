@@ -18,7 +18,7 @@ import {
 import { Rollbereich } from '@/components/fibu/rollbereich';
 import { fibuHref } from '../../_components/pfade';
 import { dokumentHref, type KonsoleDokument } from '../../belege/dokumente';
-import { monatText, type Planjahr } from '../afa-plan';
+import { monatText, type AfaZeile, type Planjahr } from '../afa-plan';
 import { methodeText, nichtAbgezogen, type Anlagegut } from '../anlage-angaben';
 import { istPruefpflichtig } from '../bestand';
 
@@ -48,6 +48,21 @@ function abschreibungText(anlage: Anlagegut): string {
       : text(DIGITALE_KATEGORIE, anlage.digitalAssetCategory),
   ].filter((teil) => teil !== null);
   return [methodeText(anlage.method), ...zusatz].join(', ');
+}
+
+/** Alle Buchungen eines Anlageguts gehören auf ein Anlagekonto; ältere können abweichen. */
+function AbweichendeKonten({ anlage }: { anlage: Anlagegut }) {
+  if (anlage.deviatingAccountCodes.length === 0) return null;
+  return (
+    <p className="alert-warning" role="status">
+      Dieses Anlagegut ist auf mehreren Anlagekonten gebucht
+      {anlage.assetAccountCode === null
+        ? ': '
+        : `. Maßgeblich ist ${anlage.assetAccountCode}, abweichend gebucht ist auf `}
+      {anlage.deviatingAccountCodes.join(', ')}. Berichtigen Sie die abweichenden Buchungen durch
+      Storno und Neubuchung auf das richtige Konto.
+    </p>
+  );
 }
 
 /** Was an diesem Anlagegut noch zu tun oder zu wissen ist. */
@@ -88,6 +103,7 @@ export function Hinweise({
           Abgang. Ob und wie er nachzuholen ist, entscheidet der Berufsträger.
         </p>
       ) : null}
+      <AbweichendeKonten anlage={anlage} />
     </>
   );
 }
@@ -166,7 +182,26 @@ function jahresstand({ jahr, offen }: Planjahr): string {
   return jahr.lockedAt === null ? 'offen' : 'Wirtschaftsjahr gesperrt';
 }
 
-export function AfaPlan({ plan }: { plan: readonly Planjahr[] }) {
+const BUCHUNGSSTAND = {
+  DRAFT: 'gebucht (im Entwurf)',
+  REVIEW: 'gebucht (in Prüfung)',
+  POSTED: 'gebucht (festgeschrieben)',
+} as const satisfies Readonly<Record<NonNullable<AfaZeile['bookingStatus']>, string>>;
+
+/** Stand der Buchung einer Zeile mit dem Weg zu ihrem Stapel; ohne Buchung nichts. */
+function Zeilenstand({ clientId, zeile }: { clientId: string; zeile: AfaZeile }) {
+  if (zeile.bookingBatchId === null || zeile.bookingStatus === null) return null;
+  return (
+    <>
+      {', '}
+      <Link className="underline" href={fibuHref(clientId, `buchungen/${zeile.bookingBatchId}`)}>
+        {BUCHUNGSSTAND[zeile.bookingStatus]}
+      </Link>
+    </>
+  );
+}
+
+export function AfaPlan({ clientId, plan }: { clientId: string; plan: readonly Planjahr[] }) {
   if (plan.length === 0) {
     return (
       <p className="card px-6 py-6 text-sm text-muted">
@@ -200,6 +235,7 @@ export function AfaPlan({ plan }: { plan: readonly Planjahr[] }) {
                     {eintrag.titel}
                     <span className="block text-xs text-muted">
                       {monatText(eintrag.zeilen[0]!)}
+                      <Zeilenstand clientId={clientId} zeile={eintrag.zeilen[0]!} />
                     </span>
                   </>
                 ) : (
@@ -215,7 +251,7 @@ export function AfaPlan({ plan }: { plan: readonly Planjahr[] }) {
                         <li key={zeile.id} className="flex justify-between gap-4 tabular-nums">
                           <span>
                             {monatText(zeile)}
-                            {zeile.bookingEntryId ? ', gebucht' : ''}
+                            <Zeilenstand clientId={clientId} zeile={zeile} />
                           </span>
                           <span>{betrag(zeile.amount)}</span>
                         </li>

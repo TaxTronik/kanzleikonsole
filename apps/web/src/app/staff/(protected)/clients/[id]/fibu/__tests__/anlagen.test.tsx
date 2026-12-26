@@ -9,7 +9,16 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ANLAGE, anlagegut, BELEG, BETRIEB, JAHR_2026, MANDANT, zeile } from './anlagen-daten';
+import {
+  AFA_STAPEL,
+  ANLAGE,
+  anlagegut,
+  BELEG,
+  BETRIEB,
+  JAHR_2026,
+  MANDANT,
+  zeile,
+} from './anlagen-daten';
 
 const h = vi.hoisted(() => ({
   lesen: vi.fn(),
@@ -66,6 +75,8 @@ vi.mock('../_aktionen/anlagen', () => ({
 vi.mock('../_aktionen/buchen', () => ({ buchungErfassenAction: vi.fn() }));
 vi.mock('../_aktionen/belege', () => ({ belegeSuchenAction: vi.fn() }));
 
+import { TEXT_JE_URSACHE } from '@/server/fibu/ursache-texte';
+import { anlageFehlerText } from '../anlagen/rueckmeldung';
 import FibuEditAssetPage from '../anlagen/[anlageId]/aendern/page';
 import FibuAssetPage from '../anlagen/[anlageId]/page';
 import FibuNewAssetPage from '../anlagen/neu/page';
@@ -666,6 +677,7 @@ describe('Ein Anlagegut', () => {
       'stornieren Sie festgeschriebene Buchungen',
     );
     expect(h.push).not.toHaveBeenCalled();
+    h.loeschen.mockResolvedValueOnce({ ok: true, outcome: 'DELETED' });
     fireEvent.click(dialog.getByRole('button', { name: 'Anlagegut löschen' }));
     await waitFor(() => expect(h.push).toHaveBeenCalledWith(pfad('?entfernt=1')));
     expect(h.loeschen).toHaveBeenLastCalledWith(MANDANT, {
@@ -674,7 +686,89 @@ describe('Ein Anlagegut', () => {
     });
     cleanup();
     await verzeichnis({ entfernt: '1' });
-    expect(screen.getByText(/Das Anlagegut ist entfernt/)).toBeTruthy();
+    expect(screen.getByText('Das Anlagegut ist entfernt.')).toBeTruthy();
+  });
+
+  it('sagt nach dem Löschen, wenn das Anlagegut nur stillgelegt wurde', async () => {
+    await einAnlagegut();
+    klick('Löschen');
+    const dialog = within(screen.getByRole('dialog', { name: 'Anlagegut löschen' }));
+    fireEvent.change(dialog.getByLabelText('Begründung'), {
+      target: { value: 'Doppelt erfasst.' },
+    });
+    h.loeschen.mockResolvedValueOnce({ ok: true, outcome: 'RETIRED' });
+    fireEvent.click(dialog.getByRole('button', { name: 'Anlagegut löschen' }));
+    await waitFor(() => expect(h.push).toHaveBeenCalledWith(pfad('?stillgelegt=1')));
+    cleanup();
+    await verzeichnis({ stillgelegt: '1' });
+    expect(screen.getByText(/Das Anlagegut ist stillgelegt/)).toBeTruthy();
+    expect(screen.queryByText('Das Anlagegut ist entfernt.')).toBeNull();
+  });
+
+  it('zeigt je Monat, ob die AfA festgeschrieben ist, mit dem Weg zum Stapel', async () => {
+    antworten['anlageLesen'] = anlagegut({
+      lines: [zeile(2026, 11, 'a', 'POSTED'), zeile(2026, 12, 'b', 'DRAFT')],
+    });
+    await einAnlagegut();
+    const plan = within(screen.getByRole('region', { name: 'AfA-Plan' }));
+    expect(plan.getByRole('link', { name: 'gebucht (festgeschrieben)' }).getAttribute('href')).toBe(
+      `/staff/clients/${MANDANT}/fibu/buchungen/${AFA_STAPEL}`,
+    );
+    expect(plan.getByRole('link', { name: 'gebucht (im Entwurf)' })).toBeTruthy();
+  });
+
+  it('nennt Anlagekonten älterer Buchungen, die abweichen', async () => {
+    antworten['anlageLesen'] = anlagegut({
+      assetAccountCode: '0410',
+      deviatingAccountCodes: ['0420'],
+    });
+    await einAnlagegut();
+    const hinweis = screen.getByText(/auf mehreren Anlagekonten gebucht/).textContent!;
+    expect(hinweis).toContain('Maßgeblich ist 0410, abweichend gebucht ist auf 0420.');
+    expect(hinweis).toContain('Storno und Neubuchung');
+  });
+
+  it('nennt mit Ursache des Dienstes nur diese, beim Löschen mit dem Weg zum Abgang', () => {
+    const abgelehnt = (ursache: string) => ({
+      ok: false,
+      error: `Text ${ursache}.`,
+      konflikt: 'STATUS_UNPASSEND',
+      ursache,
+    });
+    expect(anlageFehlerText('aendern', true)(abgelehnt('BELEG_ALS_AUFWAND_GEBUCHT'))).toBe(
+      'Text BELEG_ALS_AUFWAND_GEBUCHT.',
+    );
+    expect(anlageFehlerText('loeschen', true)(abgelehnt('ANLAGE_GEBUCHT'))).toMatch(
+      /^Text ANLAGE_GEBUCHT\. .*erfassen Sie stattdessen den Abgang/,
+    );
+  });
+
+  it('sagt beim Ändern, dass Buchungen nur den Wechsel in den oder aus dem Sammelposten sperren', () => {
+    const text = anlageFehlerText(
+      'aendern',
+      true,
+    )({
+      ok: false,
+      error: TEXT_JE_URSACHE.ANLAGE_GEBUCHT,
+      konflikt: 'STATUS_UNPASSEND',
+      ursache: 'ANLAGE_GEBUCHT',
+    } as never);
+    expect(text).toMatch(/^Buchungen nennen das Anlagegut\./);
+    expect(text).toContain('nur den Wechsel in den oder aus dem Sammelposten');
+    expect(text).toContain('Abschreibungsmethode');
+  });
+
+  it('nennt die Jahre einer nötigen Berichtigung', () => {
+    const text = anlageFehlerText(
+      'aendern',
+      true,
+    )({
+      ok: false,
+      error: 'x',
+      konflikt: 'BERICHTIGUNG_NOETIG',
+      conflictKeys: ['EUER:2025'],
+    } as never);
+    expect(text).toMatch(/Betroffen: .*2025\.$/);
   });
 
   it('beantwortet eine ungültige Kennung mit „nicht gefunden“', async () => {

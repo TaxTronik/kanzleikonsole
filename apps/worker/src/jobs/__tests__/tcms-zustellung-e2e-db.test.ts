@@ -261,8 +261,9 @@ class Postausgang implements TcmsPostausgang {
   nachrichten: OffeneNachricht[] = [];
   zugestellt = new Set<string>();
   unzustellbarMit = new Map<string, NachrichtUnzustellbarGrund>();
-  holen = vi.fn(async (_akteur: TcmsAkteurAngaben, limit: number) =>
+  holen = vi.fn(async (_akteur: TcmsAkteurAngaben, limit: number, nach?: string) =>
     this.nachrichten
+      .slice(this.nachrichten.findIndex((n) => n.id === nach) + 1)
       .filter((n) => !this.zugestellt.has(n.id) && !this.unzustellbarMit.has(n.id))
       .slice(0, limit),
   );

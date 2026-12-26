@@ -6,10 +6,10 @@
 // (ungeprüfte Entwürfe)
 //
 // Eine Buchung verknüpft die Zeilen des Plans und lautet genau auf ihre Summe: AfA-Konto
-// im Soll, Anlagekonto im Haben, unbar. Welche Konten das sind, nennt fibu nicht; die
-// Person wählt sie, die Seite schlägt keines vor. Für die EÜR zählt der Plan, ob gebucht
-// oder nicht. Vorbelegt sind das älteste offene Jahr und der letzte offene Monat bis
-// heute (Berliner Tag).
+// im Soll, Anlagekonto im Haben, unbar. Vorbelegt sind die Konten, die fibu am Anlagegut
+// nennt (`depreciationAccountCode`, `assetAccountCode`); ohne Angabe wählt die Person sie,
+// die Seite rät keines. Für die EÜR zählt der Plan, ob gebucht oder nicht. Vorbelegt sind
+// außerdem das älteste offene Jahr und der letzte offene Monat bis heute (Berliner Tag).
 // =============================================================================
 
 import { useId, useState, type FormEvent } from 'react';
@@ -84,12 +84,18 @@ function Aufwandskonten({ konten }: { konten: readonly Konto[] }) {
   );
 }
 
+/** Konto des Dienstes als Vorgabe, sofern es im gewählten Jahr zur Auswahl steht. */
+const vorgabe = (konten: readonly Konto[], code: string | null): string =>
+  konten.some((konto) => konto.code === code) ? (code ?? '') : '';
+
 function Kontowahl({
   prefix,
+  anlage,
   auswahl,
   fehler,
 }: {
   prefix: string;
+  anlage: Anlagegut;
   auswahl: Jahresauswahl;
   fehler: FieldErrors;
 }) {
@@ -97,7 +103,12 @@ function Kontowahl({
     <div className="grid gap-3 sm:grid-cols-2">
       <Feld prefix={prefix} name="lines.0.accountCode" label="AfA-Konto (Soll)" fehler={fehler}>
         {(bezug) => (
-          <select {...bezug} className="input mt-1" required defaultValue="">
+          <select
+            {...bezug}
+            className="input mt-1"
+            required
+            defaultValue={vorgabe(auswahl.aufwandskonten, anlage.depreciationAccountCode)}
+          >
             <Aufwandskonten konten={auswahl.aufwandskonten} />
           </select>
         )}
@@ -110,7 +121,12 @@ function Kontowahl({
         fehler={fehler}
       >
         {(bezug) => (
-          <select {...bezug} className="input mt-1" required defaultValue="">
+          <select
+            {...bezug}
+            className="input mt-1"
+            required
+            defaultValue={vorgabe(auswahl.anlagekonten, anlage.assetAccountCode)}
+          >
             <option value="">bitte wählen</option>
             <KontoOptionen konten={auswahl.anlagekonten} />
           </select>
@@ -192,7 +208,7 @@ function BuchungForm({
         {zeilen.length > 1 ? ` bis ${monatText(zeilen.at(-1)!)}` : ''}), zusammen{' '}
         <strong>{betrag(summeDer(zeilen))}</strong>
       </p>
-      <Kontowahl prefix={prefix} auswahl={auswahl} fehler={fehler} />
+      <Kontowahl prefix={prefix} anlage={anlage} auswahl={auswahl} fehler={fehler} />
       <div className="grid gap-3 sm:grid-cols-3">
         <Feld
           prefix={prefix}

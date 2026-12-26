@@ -25,11 +25,17 @@ import {
   FibuProtokollFehler,
   FibuUngueltig,
 } from '@taxtronik/fibu-client';
-import { ENDPUNKTE, KONFLIKT_GRUENDE, VERWEIGERUNG_GRUENDE } from '@taxtronik/fibu-contract';
+import {
+  ENDPUNKTE,
+  KONFLIKT_GRUENDE,
+  STATUS_URSACHEN,
+  VERWEIGERUNG_GRUENDE,
+} from '@taxtronik/fibu-contract';
 import { StepUpRequiredError } from '@/server/auth/step-up-grant';
 import { FibuAkteurVerweigert } from '../akteur';
 import { FibuInaktivError } from '../dienst';
 import { UNGUELTIG_JE_GRUND } from '../ungueltig-texte';
+import { TEXT_JE_URSACHE } from '../ursache-texte';
 import {
   FIBU_AKTION_TEXTE,
   FIBU_AUFTRAG_FEHLER_TEXTE,
@@ -221,6 +227,66 @@ describe('aktionsFehlerAus', () => {
     ).toMatchObject({ gruende: ['WEITERE_NEUBUCHUNG_BESTAETIGEN'] });
     // „Zwischenzeitlich geändert“ kann auch eine laufende Änderung sein.
     expect(FIBU_KONFLIKT_TEXTE.ZWISCHENZEITLICH_GEAENDERT).toMatch(/läuft noch.*erneut/);
+  });
+
+  describe('Ursache eines 409 STATUS_UNPASSEND', () => {
+    const unpassend = (felder: Record<string, string[]>) =>
+      abbilden(
+        new FibuKonflikt({
+          status: 409,
+          konflikt: 'STATUS_UNPASSEND',
+          meldung: DIENST_TEXT,
+          felder,
+        }),
+      );
+
+    it.each(STATUS_URSACHEN)('%s hat einen eigenen festen Text', (ursache) => {
+      expect(unpassend({ ursache: [ursache] })).toEqual({
+        ok: false,
+        error: TEXT_JE_URSACHE[ursache],
+        errorCode: 'CONFLICT',
+        konflikt: 'STATUS_UNPASSEND',
+        ursache,
+      });
+      expect(TEXT_JE_URSACHE[ursache]).toMatch(/^\S.{20,}\.$/);
+      expect(TEXT_JE_URSACHE[ursache]).not.toBe(FIBU_KONFLIKT_TEXTE.STATUS_UNPASSEND);
+    });
+
+    it('ohne oder mit unbekannter Ursache bleibt der allgemeine Text', () => {
+      for (const felder of [{}, { ursache: [] }, { ursache: [DIENST_TEXT] }] as const) {
+        expect(unpassend(felder as unknown as Record<string, string[]>)).toEqual({
+          ok: false,
+          error: FIBU_KONFLIKT_TEXTE.STATUS_UNPASSEND,
+          errorCode: 'CONFLICT',
+          konflikt: 'STATUS_UNPASSEND',
+        });
+      }
+    });
+
+    it('nennt betroffene Buchungen mit dem Text der Ursache', () => {
+      const id = '11111111-1111-4111-8111-111111111111';
+      expect(
+        unpassend({
+          ursache: ['STEUERSCHLUESSEL_NEU_BELEGT'],
+          [`buchungen.${id}`]: ['STEUERSCHLUESSEL_NEU_BELEGT'],
+        }),
+      ).toMatchObject({
+        buchungen: { [id]: [TEXT_JE_URSACHE.STEUERSCHLUESSEL_NEU_BELEGT] },
+      });
+    });
+
+    it('protokolliert nur den Code der festen Liste', () => {
+      const felder = (ursache: string) =>
+        fibuLogFelder(
+          new FibuKonflikt({
+            status: 409,
+            konflikt: 'STATUS_UNPASSEND',
+            felder: { ursache: [ursache] },
+          }),
+        );
+      expect(felder('BETRIEB_INAKTIV')).toMatchObject({ ursache: 'BETRIEB_INAKTIV' });
+      expect(felder(DIENST_TEXT)).not.toHaveProperty('ursache');
+    });
   });
 
   it('A2: Fehler der Buchungsmaske nennen die Komponente, Fehler der Zeilen die Zeile', () => {

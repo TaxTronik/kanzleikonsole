@@ -29,8 +29,8 @@ import type { z } from 'zod';
 import { TonBadge } from '@/components/fibu/ton';
 import { transaktionen } from '../../_components/free-transactions';
 import { fibuHref } from '../../_components/pfade';
-import { OhneUmsatzsteuerjahr, ueberholtKurz } from './steuer-hinweise';
-import { istUeberholt } from './vat-return-state';
+import { OhneUmsatzsteuerjahr, ueberholtKurz, vorjahrGeaendertText } from './steuer-hinweise';
+import { istUeberholt, vorjahrGeaendert } from './vat-return-state';
 import { abgabeBezeichnung } from './vorgaben';
 
 export type Voranmeldungen = z.output<typeof VoranmeldungenAntwortSchema>;
@@ -67,11 +67,14 @@ function Entwurf({ row }: { row: Zeile }) {
       </span>
       {latest.transmittable ? null : (
         <span className="block text-xs text-red-700 dark:text-red-300">
-          {istUeberholt(latest)
-            ? ueberholtKurz(latest.entriesSinceCutoff ?? 0)
-            : 'sperrende Abweichung'}
+          {istUeberholt(latest) ? ueberholtKurz(latest) : 'sperrende Abweichung'}
         </span>
       )}
+      {vorjahrGeaendert(latest) > 0 ? (
+        <span className="block text-xs text-amber-800 dark:text-amber-200">
+          {vorjahrGeaendertText(vorjahrGeaendert(latest))}
+        </span>
+      ) : null}
     </>
   );
 }

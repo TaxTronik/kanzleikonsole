@@ -256,6 +256,38 @@ describe('BausteinBlock VERANTWORTUNG', () => {
   });
 });
 
+describe('BausteinBlock LAENDER', () => {
+  it('kennzeichnet Beträge früherer Jahre; ältere eingefrorene Inhalte ohne Kennzeichen bleiben lesbar', () => {
+    const land = {
+      land: 'FR',
+      name: 'Frankreich',
+      fernverkaeufeLfdEur: 1200,
+      lagerSeit: null,
+      oss: true,
+      lokaleUstNr: false,
+      registrierung: 'VOLLSTAENDIG',
+    };
+    const satz = {
+      LAENDER: {
+        laender: [
+          { ...land, nichtAktuell: true },
+          { ...land, land: 'IT', name: 'Italien' },
+        ],
+        summeLfd: 0,
+        summeVorjahr: 2400,
+        schwelle: 'unter der Schwelle',
+      },
+    } as unknown as BausteinSatzSnapshotDaten;
+    const { container } = render(
+      <BausteinBlock art="LAENDER" quelle={{ modus: 'snapshot', stand: '2027-01-15', satz }} />,
+    );
+    const zeilen = [...container.querySelectorAll('tbody tr')].map((z) => z.textContent);
+    expect(zeilen[0]).toContain('(nicht aktuell)');
+    expect(zeilen[1]).toContain('Italien');
+    expect(zeilen[1]).not.toContain('nicht aktuell');
+  });
+});
+
 describe('BeschreibungFassung (Kanzlei und Portal, Integration Stufe 3)', () => {
   const abschnitte = [
     {

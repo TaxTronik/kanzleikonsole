@@ -35,8 +35,8 @@ export interface BestandOption {
 
 /** Texte zu einem abgelehnten Prüfungsbestand; sonst die der Aktion. */
 function fehlerText(result: ActionResult, mitBestand: boolean): string {
-  const { konflikt, gruende } = result as FibuFehlschlag;
-  if (mitBestand && konflikt === 'STATUS_UNPASSEND') {
+  const { konflikt, ursache, gruende } = result as FibuFehlschlag;
+  if (mitBestand && konflikt === 'STATUS_UNPASSEND' && ursache === undefined) {
     return 'Der gewählte Prüfungsbestand ist noch nicht abgeschlossen, oder sein Inhalt wurde nach der Aufbewahrungsfrist aus der Finanzbuchführung entfernt. Bitte wählen Sie einen anderen Bestand oder fordern Sie das Dossier ohne Auswahl an.';
   }
   if (mitBestand && gruende?.includes('ZEITRAUM_UNGUELTIG')) {

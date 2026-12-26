@@ -1,5 +1,6 @@
 // =============================================================================
-// Hinweise der Übersicht: fehlende Umsatzsteuerjahre, Stand der Prüfkette
+// Hinweise der Übersicht: fehlende Umsatzsteuerjahre, Gestattungen ohne Nachweis, Stand
+// der Prüfkette
 // Fachkatalog: FIBU-DIENST-001; im Dienst FIBU-UNIT-001, FIBU-USTVA-001,
 // FIBU-AUDIT-TRAIL-001 (ungeprüfte Entwürfe)
 //
@@ -60,6 +61,29 @@ export function FehlendeUmsatzsteuerjahre({
         <p>Anlegen darf es, wer das Recht „Verwalten“ hat.</p>
       )}
     </section>
+  );
+}
+
+/** Gestattungen der Ist-Versteuerung ohne Nachweis; sie sperren das Festschreiben. */
+export function GestattungOhneNachweis({
+  clientId,
+  anzahl = 0,
+}: {
+  clientId: string;
+  anzahl: number | undefined;
+}) {
+  if (anzahl === 0) return null;
+  return (
+    <p className="alert-warning-sm" role="status">
+      {anzahl === 1
+        ? 'Bei einer Gestattung der Ist-Versteuerung fehlt der Nachweis.'
+        : `Bei ${String(anzahl)} Gestattungen der Ist-Versteuerung fehlt der Nachweis.`}{' '}
+      Umsätze in ihrem Zeitraum lassen sich erst festschreiben, wenn er in der Finanzbuchführung
+      ergänzt ist.{' '}
+      <Link className="underline" href={fibuHref(clientId, 'steuern')}>
+        Zur Ist-Versteuerung
+      </Link>
+    </p>
   );
 }
 

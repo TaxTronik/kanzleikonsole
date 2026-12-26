@@ -7,7 +7,11 @@
 // Modul (isWorkerTcmsActive) und je Lauf höchstens einmal gleichzeitig
 // (Lease in tcms_systemakteur):
 //
-//   1. Abruf `GET /v1/nachrichten/offen?limit=50` mit dem Systemakteur.
+//   1. Abruf `GET /v1/nachrichten/offen?limit=50` mit dem Systemakteur, Seite
+//      für Seite mit `nach` (letzte Mitteilung der vorigen Seite). Jeder Lauf
+//      beginnt ohne `nach` und endet mit einer leeren Liste, spätestens nach
+//      TCMS_ZUSTELL_SEITEN_JE_LAUF: Mitteilungen ohne Rückmeldung verdecken
+//      so keine neueren.
 //   2. Je Mitteilung EINE Tenant-Transaktion: Zustellzeile sperren bzw.
 //      eindeutig anlegen (tcms_nachricht_zustellung, Tenant + Nachrichten-ID),
 //      Empfänger allein aus den Daten der kanzleikonsole prüfen und einplanen:
@@ -51,8 +55,8 @@
 // ein In-App-Hinweis an die ADMIN/PARTNER (ohne Inhalt und Code), Log ohne
 // personenbezogene Daten. Jeder Lauf prüft erneut; nach
 // TCMS_UNZUSTELLBAR_NACH_TAGEN als UNZUSTELLBAR abschließen und dem Tax-CMS
-// als unzustellbar melden (sonst blockierte die Mitteilung den
-// ältesten-zuerst-Abruf dauerhaft). Der gemeldete Grund folgt fest aus dem
+// als unzustellbar melden (sonst bliebe die Mitteilung dort dauerhaft offen
+// und belegte jeden Lauf). Der gemeldete Grund folgt fest aus dem
 // gespeicherten Grund der Zeile (TCMS_MELDEGRUND) und steht damit vor dem
 // ersten Senden fest; eine Wiederholung sendet denselben Grund. Das Tax-CMS
 // zeigt der Kanzlei daraufhin „unzustellbar“ an der Freigabe (Neuadressierung).
@@ -101,11 +105,25 @@ import { beanspruche, type LeaseDb } from '../tcms/systemakteur';
 /**
  * Mitteilungen je Abruf (Vertrag: 1–100, Standard 50). Entscheidung zum
  * Hinweis aus RT3B: bei 50 bleiben – ein Lauf je Minute und Tenant mit je
- * Mitteilung einer Transaktion und einem Dienstaufruf hält die Lease kurz;
- * der Rest folgt im nächsten Lauf. Eine Antwort mit mehr Mitteilungen als
+ * Mitteilung einer Transaktion und einem Dienstaufruf hält die Seite klein;
+ * weitere Seiten folgen im selben Lauf (`nach`). Eine Antwort mit mehr Mitteilungen als
  * angefragt weist der Postausgang ab (tcms/dienst.ts).
  */
 export const TCMS_ZUSTELL_LIMIT = 50;
+/**
+ * Höchstzahl der Abrufe je Lauf und Tenant (20 × 50 = 1000 Mitteilungen), damit
+ * ein Lauf auch bei einem großen Rückstau oder einem fehlerhaften Dienst endet.
+ * Wird sie erreicht, steht eine Warnung im Log; der nächste Lauf beginnt vorn.
+ */
+export const TCMS_ZUSTELL_SEITEN_JE_LAUF = 20;
+/**
+ * Höchstdauer aller Meldungen an das Tax-CMS je Lauf und Tenant. Die Tenants
+ * laufen nacheinander: Ohne Grenze hielte ein Dienst, der bei jeder Meldung ins
+ * Zeitlimit läuft, mit einem großen Rückstau alle anderen Kanzleien stundenlang
+ * auf. Danach plant der Lauf weiter ein, meldet aber nicht mehr; ausstehende
+ * Meldungen holt der nächste Lauf nach.
+ */
+export const TCMS_MELDEZEIT_JE_LAUF_MS = 60_000;
 /**
  * Gültigkeitsfenster einer Anforderung bzw. Neuadressierung ab Anlage im
  * Tax-CMS: so lange wie ein Bestätigungscode gilt (CODE_GUELTIG_TAGE im
@@ -119,8 +137,7 @@ export const TCMS_NACHRICHT_FENSTER_TAGE = 7;
  * ist jeder Code ungültig und jede Anforderung außerhalb ihres Fensters; die
  * Frist deckt ein Wochenende plus Abwesenheit ab, um Kontaktdaten zu
  * korrigieren (der Hinweis an die Admins nennt sie). Länger offen gehaltene
- * Mitteilungen belegten den ältesten-zuerst-Abruf (Limit 50) und verdrängten
- * neue.
+ * Mitteilungen würden in jedem Lauf erneut abgerufen und geprüft.
  */
 export const TCMS_UNZUSTELLBAR_NACH_TAGEN = 7;
 /** Gemeldete bzw. lange nicht mehr gesehene Zustellzeilen werden danach gelöscht. */
@@ -950,15 +967,19 @@ interface TenantLauf {
   lauf: NonNullable<Awaited<ReturnType<typeof beanspruche>>>;
   ergebnis: TcmsZustellErgebnis;
   jetzt: () => Date;
+  /** Bisher mit Meldungen verbrachte Zeit (TCMS_MELDEZEIT_JE_LAUF_MS). */
+  meldezeitMs: number;
 }
 
-/** Meldet nach dem Commit und zählt das Ergebnis. */
+/** Meldet nach dem Commit und zählt das Ergebnis; nach verbrauchter Meldezeit erst der nächste Lauf. */
 async function meldeUndZaehle(
   t: TenantLauf,
   zeileId: string,
   nachrichtId: string,
   meldung: Meldung,
 ): Promise<void> {
+  if (t.meldezeitMs >= TCMS_MELDEZEIT_JE_LAUF_MS) return;
+  const beginn = performance.now();
   const ok = await melde(
     t.deps,
     t.postausgang,
@@ -971,66 +992,106 @@ async function meldeUndZaehle(
   );
   if (ok) t.ergebnis.gemeldet += 1;
   else t.ergebnis.fehler += 1;
+  t.meldezeitMs += performance.now() - beginn;
+  if (t.meldezeitMs >= TCMS_MELDEZEIT_JE_LAUF_MS) {
+    t.deps.log.warn(
+      { tenantId: t.tenantId, meldezeitMs: Math.round(t.meldezeitMs) },
+      'tcms-nachrichten: Meldezeit je Lauf verbraucht, übrige Meldungen im nächsten Lauf',
+    );
+  }
+}
+
+/** Was der Abruf für den Rest des Laufs ergibt. */
+interface Abruf {
+  /** Geführte Zeilen (die Nachführung lässt sie aus). */
+  gesehen: Set<string>;
+  /** Neue Mails stehen in der Outbox (Versand anstoßen). */
+  neueMails: boolean;
+}
+
+/** Eine abgerufene Mitteilung: Einplanung bzw. Nachführung samt Meldung; ein Fehler betrifft nur sie. */
+async function planeAbgerufeneEin(t: TenantLauf, n: OffeneNachricht, abruf: Abruf): Promise<void> {
+  const { deps, tenantId, ergebnis } = t;
+  let einplanung: Einplanung;
+  try {
+    einplanung = await planeTcmsNachrichtEin(deps, tenantId, n, t.jetzt());
+  } catch (fehler) {
+    // Rollback: nichts eingeplant, nichts gemeldet; der nächste Lauf prüft erneut.
+    ergebnis.fehler += 1;
+    deps.log.error(
+      { tenantId, nachrichtId: n.id, zweck: n.zweck, ...fehlerFelder(fehler) },
+      'tcms-nachrichten: Einplanung gescheitert',
+    );
+    return;
+  }
+  zaehle(ergebnis, einplanung);
+  if (einplanung.art === 'eingeplant' && !einplanung.meldung) abruf.neueMails = true;
+  if (!('zeileId' in einplanung)) return;
+  abruf.gesehen.add(einplanung.zeileId);
+  if (einplanung.meldung) await meldeUndZaehle(t, einplanung.zeileId, n.id, einplanung.meldung);
 }
 
 /**
- * Abruf und je Mitteilung Einplanung bzw. Nachführung samt Meldung. Liefert
- * die geführten Zeilen (für die Nachführung), ob neue Mails anstehen und ob
- * der Lauf weitergeht (nicht nach gescheitertem Abruf oder verlorener Lease).
+ * Blättert durch die offenen Mitteilungen und ruft `verarbeite` je Mitteilung
+ * einmal auf. Beginnt ohne `nach`, setzt hinter der letzten Mitteilung jeder
+ * Seite fort und endet mit einer leeren Liste – nicht mit einer kurzen Seite,
+ * weil das Tax-CMS verworfene Mitteilungen auslässt. Bringt eine Seite nur
+ * schon verarbeitete Mitteilungen, rückt der Abruf nicht vor: Ende mit Warnung.
+ * Liefert, ob der Lauf weitergeht (Nachführung): nicht nach verlorener Lease
+ * oder gescheitertem erstem Abruf; scheitert erst eine Folgeseite, schon.
  */
-async function planeAbgerufeneEin(
-  t: TenantLauf,
-): Promise<{ gesehen: Set<string>; neueMails: boolean; weiter: boolean }> {
+export async function blaettereOffene(
+  t: Pick<TenantLauf, 'tenantId' | 'postausgang' | 'lauf' | 'ergebnis'> & {
+    deps: Pick<TcmsZustellDeps, 'log'>;
+  },
+  verarbeite: (n: OffeneNachricht) => Promise<void>,
+): Promise<boolean> {
   const { deps, tenantId, ergebnis } = t;
-  const gesehen = new Set<string>();
-  let neueMails = false;
-  let nachrichten: OffeneNachricht[];
-  try {
-    nachrichten = await t.postausgang.holen(t.lauf.akteur, TCMS_ZUSTELL_LIMIT);
-  } catch (fehler) {
-    ergebnis.fehler += 1;
-    deps.log.warn({ tenantId, ...fehlerFelder(fehler) }, 'tcms-nachrichten: Abruf gescheitert');
-    return { gesehen, neueMails, weiter: false };
-  }
-  ergebnis.abgerufen += nachrichten.length;
-  let fortschritt = 0;
-  for (const n of nachrichten) {
-    if (!(await t.lauf.bestaetigen())) {
-      deps.log.warn({ tenantId }, 'tcms-nachrichten: Lease verloren, Lauf beendet');
-      return { gesehen, neueMails, weiter: false };
-    }
-    let einplanung: Einplanung;
+  const verarbeitet = new Set<string>();
+  let nach: string | undefined;
+  for (let seite = 0; seite < TCMS_ZUSTELL_SEITEN_JE_LAUF; seite += 1) {
+    let nachrichten: OffeneNachricht[];
     try {
-      einplanung = await planeTcmsNachrichtEin(deps, tenantId, n, t.jetzt());
+      nachrichten = await t.postausgang.holen(t.lauf.akteur, TCMS_ZUSTELL_LIMIT, nach);
     } catch (fehler) {
-      // Rollback: nichts eingeplant, nichts gemeldet; der nächste Lauf prüft erneut.
       ergebnis.fehler += 1;
-      deps.log.error(
-        { tenantId, nachrichtId: n.id, zweck: n.zweck, ...fehlerFelder(fehler) },
-        'tcms-nachrichten: Einplanung gescheitert',
+      deps.log.warn(
+        { tenantId, seite: seite + 1, ...fehlerFelder(fehler) },
+        'tcms-nachrichten: Abruf gescheitert',
       );
-      continue;
+      return seite > 0;
     }
-    zaehle(ergebnis, einplanung);
-    if (['eingeplant', 'angenommen', 'gescheitert'].includes(einplanung.art)) fortschritt += 1;
-    if (einplanung.art === 'eingeplant' && !einplanung.meldung) neueMails = true;
-    if (!('zeileId' in einplanung)) continue;
-    gesehen.add(einplanung.zeileId);
-    if (einplanung.meldung) await meldeUndZaehle(t, einplanung.zeileId, n.id, einplanung.meldung);
+    if (nachrichten.length === 0) return true;
+    const neue = nachrichten.filter((n) => !verarbeitet.has(n.id));
+    if (neue.length === 0) {
+      deps.log.warn(
+        { tenantId, seite: seite + 1 },
+        'tcms-nachrichten: Abruf rückt nicht vor, Blättern beendet',
+      );
+      return true;
+    }
+    ergebnis.abgerufen += neue.length;
+    for (const n of neue) {
+      if (!(await t.lauf.bestaetigen())) {
+        deps.log.warn({ tenantId }, 'tcms-nachrichten: Lease verloren, Lauf beendet');
+        return false;
+      }
+      verarbeitet.add(n.id);
+      await verarbeite(n);
+    }
+    nach = nachrichten.at(-1)!.id;
   }
-  if (nachrichten.length >= TCMS_ZUSTELL_LIMIT && fortschritt === 0) {
-    deps.log.warn(
-      { tenantId, anzahl: nachrichten.length },
-      'tcms-nachrichten: voller Abruf ohne Einplanung – zurückgestellte oder noch nicht versendete Mitteilungen belegen den Postausgang',
-    );
-  }
-  return { gesehen, neueMails, weiter: true };
+  deps.log.warn(
+    { tenantId, anzahl: verarbeitet.size },
+    'tcms-nachrichten: Höchstzahl der Abrufe je Lauf erreicht – weitere offene Mitteilungen bleiben liegen, bis frühere abgeschlossen sind',
+  );
+  return true;
 }
 
 /**
  * kk-tcms-s11: offene Zeilen ohne Abruf nachführen (Endstatus des Auftrags,
- * ausstehende Meldungen), am längsten nicht geprüfte zuerst, höchstens ein
- * Abruf-Limit je Lauf. Jede gelesene Zeile gilt als geprüft: Wartende und nicht
+ * ausstehende Meldungen), am längsten nicht geprüfte zuerst, höchstens
+ * TCMS_ZUSTELL_LIMIT Zeilen je Lauf. Jede gelesene Zeile gilt als geprüft: Wartende und nicht
  * meldbare Zeilen verdrängen die übrigen so nicht aus jedem Lauf.
  * `false`, wenn die Lease verloren ging.
  */
@@ -1098,12 +1159,11 @@ export async function stelleTenantZu(
     ergebnis.gesperrt += 1;
     return;
   }
-  const t: TenantLauf = { deps, tenantId, postausgang, lauf, ergebnis, jetzt };
-  let neueMails = false;
+  const t: TenantLauf = { deps, tenantId, postausgang, lauf, ergebnis, jetzt, meldezeitMs: 0 };
+  const abruf: Abruf = { gesehen: new Set(), neueMails: false };
   try {
-    const abruf = await planeAbgerufeneEin(t);
-    neueMails = abruf.neueMails;
-    if (!abruf.weiter || !(await fuehreOffeneNach(t, abruf.gesehen))) return;
+    const weiter = await blaettereOffene(t, (n) => planeAbgerufeneEin(t, n, abruf));
+    if (!weiter || !(await fuehreOffeneNach(t, abruf.gesehen))) return;
     ergebnis.bereinigt += await bereinige(deps, tenantId, jetzt());
   } finally {
     // Scheitert die Freigabe, bleibt die Kanzlei bis zum Ablauf der Sperre ohne Zustellung.
@@ -1113,7 +1173,7 @@ export async function stelleTenantZu(
         'tcms-nachrichten: Sperre nicht freigegeben, sie läuft von selbst ab',
       );
     });
-    if (neueMails) deps.kickMail();
+    if (abruf.neueMails) deps.kickMail();
   }
 }
 

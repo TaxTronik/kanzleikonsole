@@ -5,10 +5,10 @@
 //
 // Zeilen, Summen und Saldo rechnet fibu nur über die Buchungszeilen im Umfang
 // der Freigabe (`prueferKontoblattLesen`). Lange Kontoblätter kommen seitenweise
-// (2000 Zeilen, FP-A9-08); Summen und Saldo gelten für alle Seiten. Zu einem Konto
-// des Mandanten ohne Zeile im Umfang liefert fibu ein leeres Blatt mit Nummer und
-// Namen. Beides gehört nicht zum Umfang: Die Seite zeigt es nicht, sondern
-// „Konto nicht im Umfang“ wie zu einem unbekannten Konto (404).
+// (2000 Zeilen, FP-A9-08); Summen und Saldo gelten für alle Seiten. Ein Konto des
+// Mandanten ohne Zeile im Umfang beantwortet fibu wie ein unbekanntes mit 404:
+// „Konto nicht im Umfang“. Trifft nur der Zeitraumfilter keine Zeile, kommt ein
+// leeres Blatt mit Nummer und Namen; das Konto gehört dann zum Umfang.
 // Quellstand: `pruefer/[grantId]/konten/page.tsx` (feat/fibu-modul @ 76ca3380).
 // =============================================================================
 
@@ -74,7 +74,7 @@ export default async function FibuPrueferKontoblattPage({
       </PrueferFrame>
     );
   }
-  const blatt = gelesen.daten?.total ? gelesen.daten : null;
+  const blatt = gelesen.daten;
   return (
     <PrueferFrame
       freigabeId={freigabe.id}
@@ -84,12 +84,14 @@ export default async function FibuPrueferKontoblattPage({
     >
       {kopf}
       {blatt === null ? (
-        <p className="card p-6 text-sm text-muted">
-          Konto nicht im Umfang.
-          {abfrage.von || abfrage.bis
-            ? ' Vielleicht blendet der gewählte Zeitraum seine Buchungen aus.'
-            : ''}
-        </p>
+        <p className="card p-6 text-sm text-muted">Konto nicht im Umfang.</p>
+      ) : blatt.total === 0 ? (
+        <section className="card space-y-2 p-6">
+          <h2 className="font-semibold text-primary">
+            {blatt.code} {blatt.name}
+          </h2>
+          <p className="text-sm text-muted">Im gewählten Zeitraum keine Buchungen.</p>
+        </section>
       ) : (
         <>
           <Seitenzahl liste={blatt} einheit={['Buchungszeile', 'Buchungszeilen']} />

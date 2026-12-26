@@ -146,8 +146,13 @@ export default async function FibuAssetsPage({
     <>
       {firstListParam(adresse['entfernt']) === '1' ? (
         <p className="alert-success-sm" role="status">
-          Das Anlagegut ist entfernt. Gab es dazu stornierte Buchungen, steht es noch als
-          stillgelegt in der Liste.
+          Das Anlagegut ist entfernt.
+        </p>
+      ) : null}
+      {firstListParam(adresse['stillgelegt']) === '1' ? (
+        <p className="alert-success-sm" role="status">
+          Das Anlagegut ist stillgelegt. Es bleibt wegen seiner stornierten Buchungen in der Liste,
+          hat aber keinen AfA-Plan und ist nicht mehr buchbar.
         </p>
       ) : null}
       <Pruefhinweis clientId={id} anzahl={assets.filter(istPruefpflichtig).length} />

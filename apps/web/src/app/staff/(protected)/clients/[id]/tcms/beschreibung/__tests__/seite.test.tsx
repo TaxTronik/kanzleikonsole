@@ -9,7 +9,7 @@
 // Freigabe nur gesetzliche Vertretungen dieses Mandanten; ohne aktiven
 // Portalzugang nicht wählbar, mit Hinweis (kk-tcms-s11).
 // Fachkatalog: TCMS-DIENST-001, TCMS-AKTEUR-001
-import { fireEvent, screen, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
@@ -44,15 +44,19 @@ vi.mock('@/server/tcms/seite', () => ({
   tcmsNamenLesen: h.namen,
   tcmsTenantLesen: h.tenantLesen,
 }));
+vi.mock('../actions', async (original) => ({
+  ...(await original<typeof import('../actions')>()),
+  abschnittSpeichernAction: vi.fn(),
+}));
 
 import { DEMO, tcmsFixtures } from '@/__tests__/tcms-fixtures';
 import { renderServer } from '@/__tests__/render-helpers';
 import { erwarteIsoliert, markiert } from '@/__tests__/tcms-isolation';
 import { ENDPUNKTE } from '@taxtronik/tcms-contract';
-import { formRevision } from '@/server/actions/form-revision';
 import { KEINE_PERSON, UNBEKANNTE_PERSON } from '@/server/tcms/namen';
 import { TCMS_KEIN_RECHT } from '@/server/tcms/zustand';
 import TcmsBeschreibungPage from '../page';
+import { abschnittSpeichernAction } from '../actions';
 import { KEIN_EMPFAENGER_MIT_PORTALZUGANG, OHNE_PORTALZUGANG } from '@/components/tcms/empfaenger';
 
 const BASIS = `/staff/clients/${DEMO.talwind}/tcms`;
@@ -286,14 +290,30 @@ describe('CMS-Beschreibung', () => {
     const { b } = daten();
     await rendern({ bearbeiten: '1' });
     const karte = abschnitt();
-    const teilbereich = b.versionen
-      .find((v) => v.id === V13)!
-      .abschnitte.find((a) => a.key === 'teilbereich')!;
-    expect(karte.querySelector<HTMLInputElement>('input[name="expectedRevision"]')!.value).toBe(
-      formRevision(teilbereich.bloecke),
-    );
+    const v13 = b.versionen.find((v) => v.id === V13)!;
+    // Gesehener Stand: das Merkmal des Dienstes zum gezeigten Abschnitt (TCMS-DIENST-001).
+    const gesehen = v13.abschnittMerkmale!.find((x) => x.key === 'teilbereich')!.sha256;
+    const bisher = () => karte.querySelector<HTMLInputElement>('input[name="bisher"]')!.value;
+    expect(bisher()).toBe(gesehen);
     expect(karte.querySelectorAll('textarea[name="text"]').length).toBeGreaterThan(0);
     expect((karte.querySelector('input[name="versionId"]') as HTMLInputElement).value).toBe(V13);
+
+    // Nach dem Speichern nennt derselbe Editor den gespeicherten Stand als gesehen.
+    vi.mocked(abschnittSpeichernAction).mockResolvedValue({
+      ok: true,
+      revision: 'b'.repeat(64),
+      meldung: 'Abschnitt in Version 1.3 gespeichert.',
+    });
+    const formular = karte.querySelector('form')!;
+    fireEvent.submit(formular);
+    expect(await within(karte).findByText('Abschnitt in Version 1.3 gespeichert.')).toBeTruthy();
+    expect(bisher()).toBe('b'.repeat(64));
+    fireEvent.submit(formular);
+    await waitFor(() => expect(abschnittSpeichernAction).toHaveBeenCalledTimes(2));
+    const gesendet = vi
+      .mocked(abschnittSpeichernAction)
+      .mock.calls.map((c) => (c.at(-1) as FormData).get('bisher'));
+    expect(gesendet).toEqual([gesehen, 'b'.repeat(64)]);
   });
 
   it.each([

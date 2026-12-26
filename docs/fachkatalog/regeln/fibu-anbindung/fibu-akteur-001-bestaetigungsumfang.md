@@ -84,6 +84,9 @@ implementation:
     ohne Buchung im Umfang zeigt sie weder Nummer noch Namen. Nennt fibu zu
     einem Beleg keinen Betrag, steht dort, dass er nicht erfasst ist, bei einer
     Zahlung für mehrere Belege als Sammelzahlung.
+    Stand 26. Dezember 2026 (ungeprüfter Entwurf) – Woher der Betrag eines
+    Belegs stammt oder warum er fehlt, nennt jetzt fibu; die Seite leitet es
+    nicht mehr aus dem Steuerschlüssel ab.
     Stand 23. Dezember 2026 (Nachtrag zu K-N01, ungeprüfter Entwurf) – Scheitert
     der Abruf einer Datei, die das Portal oder die Prüferansicht im eigenen Tab
     öffnet, steht dort eine lesbare Seite mit demselben Text und Statuscode
@@ -128,6 +131,7 @@ code_refs:
   - 'apps/web/src/app/staff/(protected)/admin/users/page.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/_aktionen/prueferzugang.ts'
   - apps/web/src/app/staff/pruefer/_lib/seite.ts
+  - apps/web/src/app/staff/pruefer/_lib/steuerangabe.ts
   - apps/web/src/app/staff/pruefer/_components/pruefer-frame.tsx
   - apps/web/src/app/staff/pruefer/_lib/datei.ts
   - apps/web/src/server/fibu/taxone/aktion.ts
@@ -330,13 +334,17 @@ Einzelrechte erhalten.
   (FP-A3-08). Die Adresse eines Archivs trägt deshalb die ID des Exports. Namen kommen aus der
   Konsole, nie aus fibu. Journal, Kontoblatt, Belege und Exporte zeigen je Seite, was fibu liefert
   (100, 2000, 500, 100), dazu Gesamtzahl und Seite, und behalten beim Blättern den Zeitraumfilter;
-  Summe und Saldo des Kontoblatts gelten für alle Seiten (FP-A9-08). Zu einem Konto des Mandanten
-  ohne Buchung im Umfang liefert fibu ein leeres Kontoblatt mit Nummer und Namen. Beide liegen
-  außerhalb der Freigabe; die Seite zeigt deshalb „Konto nicht im Umfang“ wie zu einem unbekannten
-  Konto (23. Dezember 2026). Eine Belegzuordnung ohne Betrag heißt „Sammelzahlung für mehrere
-  Belege“, wenn sie einen Steuerschlüssel trägt; ohne Schlüssel hat die Zeile keine Steuerregel, und
-  es steht nur, dass der Betrag nicht erfasst ist. Die Seitentests rendern Antworten, die der
-  Vertragstest beim echten Dienst aufzeichnet und vergleicht.
+  Summe und Saldo des Kontoblatts gelten für alle Seiten (FP-A9-08). Ein Konto des Mandanten
+  ohne Buchung im Umfang beantwortet fibu wie ein unbekanntes mit 404, weil Nummer und Name nicht zur
+  Freigabe gehören; die Seite zeigt „Konto nicht im Umfang“. Trifft nur der Zeitraumfilter keine
+  Buchung, liefert fibu ein leeres Kontoblatt; die Seite nennt dann Nummer und Namen und „Im gewählten
+  Zeitraum keine Buchungen“ (26. Dezember 2026, `dienstantworten.test.tsx`; bis dahin kam auch zu einem
+  Konto außerhalb des Umfangs ein leeres Blatt). Woher der Betrag einer Belegzuordnung stammt, nennt fibu
+  (`amountStatus`, 26. Dezember 2026): mit der Buchung erfasst, Betrag der Zeile ohne Steuerangabe,
+  Sammelzahlung für mehrere Belege oder nicht bestimmbar. Steuerschlüssel und Steuerregeln stehen in
+  Worten daneben. Die Seitentests rendern Antworten, die der
+  Vertragstest beim echten Dienst aufzeichnet und vergleicht (zuletzt am 26. Dezember 2026 gegen
+  fibu 4dfb2b3).
 - **Benutzerverwaltung.** Prüferkonten erscheinen gekennzeichnet, ohne Formulare für Rollen,
   Einzelrechte, Tätigkeiten und Berufsträger-Angaben; die Aktionen weisen solche Änderungen für
   Prüferkonten mit fester Meldung ab, bevor die Datenbank (Trigger) es täte.

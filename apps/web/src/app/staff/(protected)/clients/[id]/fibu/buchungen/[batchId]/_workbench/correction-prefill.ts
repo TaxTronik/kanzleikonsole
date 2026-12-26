@@ -2,8 +2,8 @@
 // Neubuchung nach Storno: Vorgaben aus dem Storno
 // Fachkatalog: FIBU-POST-IMMUTABLE-001, FIBU-TAX-KEY-001 (ungeprüfte Entwürfe)
 //
-// Kopf: Belegnummer und Text ohne die Kennzeichen, die fibu beim Storno setzt, dazu
-// das Leistungsdatum des Originals (`neubuchungNachStorno`; Quellstand
+// Kopf: Belegnummer ohne das Kennzeichen des Stornos, dazu Text (`reversalOfDescription`)
+// und Leistungsdatum des Originals (`neubuchungNachStorno`; Quellstand
 // `correctionPrefill`). Die Zeilen bleiben leer, das Original steht zum Vergleich
 // daneben und lässt sich samt Steuer übernehmen: Wer die Zeilen neu tippt, vergisst
 // sonst leicht den Steuerschlüssel, und der Betrag fehlte in der Voranmeldung (A1).

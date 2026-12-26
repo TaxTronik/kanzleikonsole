@@ -9,7 +9,8 @@
 // - Texte des Dienstes (`meldung`, `felder`-Meldungen) erreichen die Oberfläche
 //   nie. Angezeigt werden nur feste Texte aus den Tabellen unten; die Gründe
 //   eines 403 (`grund`) und 409 (`konflikt`) wählen nur einen festen Text aus
-//   den Listen des Vertrags (VERWEIGERUNG_GRUENDE, KONFLIKT_GRUENDE). Einzige
+//   den Listen des Vertrags (VERWEIGERUNG_GRUENDE, KONFLIKT_GRUENDE), ebenso die
+//   Ursache eines STATUS_UNPASSEND (STATUS_URSACHEN, ./ursache-texte.ts). Einzige
 //   Ausnahme (Entscheidung F6, zur Bestätigung durch Rey): Bei
 //   TAXONE_ABGELEHNT, dessen `meldung` der Vertrag als Text für die Mandantin
 //   beschreibt, zeigen die taxone-Bereiche diese Meldung bereinigt
@@ -34,13 +35,16 @@ import {
   FibuUngueltig,
   type FibuAusfallGrund,
 } from '@taxtronik/fibu-client';
-import type {
-  AuftragFehlercode,
-  KonfliktGrund,
-  UngueltigGrund,
-  VerweigerungGrund,
+import {
+  statusUrsache,
+  type AuftragFehlercode,
+  type KonfliktGrund,
+  type StatusUrsache,
+  type UngueltigGrund,
+  type VerweigerungGrund,
 } from '@taxtronik/fibu-contract';
 import { UNGUELTIG_JE_GRUND } from './ungueltig-texte';
+import { TEXT_JE_URSACHE } from './ursache-texte';
 import type { ActionFailure } from '@/server/actions/action-runner';
 import { log } from '@/server/logger';
 import { FibuAkteurVerweigert } from './akteur';
@@ -271,6 +275,16 @@ export function konfliktText(konflikt: KonfliktGrund | null | undefined): string
     : FIBU_AKTION_TEXTE.konflikt;
 }
 
+/**
+ * Fester Text zur Ursache eines 409 STATUS_UNPASSEND; ohne oder mit unbekannter Ursache
+ * der allgemeine Text des Konflikts.
+ */
+export function ursacheText(ursache: string | undefined): string {
+  return ursache !== undefined && Object.hasOwn(TEXT_JE_URSACHE, ursache)
+    ? TEXT_JE_URSACHE[ursache as StatusUrsache]
+    : KONFLIKT_JE_GRUND.STATUS_UNPASSEND;
+}
+
 export interface FibuAktionsAbbildung {
   /**
    * Feldpfad des Dienstes (erstes Segment, ohne `body.`/`query.`) → Feldname
@@ -293,6 +307,8 @@ export type FibuFehlschlag = ActionFailure & {
   readonly buchungen?: Readonly<Record<string, readonly string[]>>;
   /** Konfliktgrund eines 409. */
   readonly konflikt?: KonfliktGrund;
+  /** Ursache eines 409 STATUS_UNPASSEND; fehlt, wenn der Dienst keine bekannte nennt. */
+  readonly ursache?: StatusUrsache;
   /** Prüfcodes eines 400, etwa WEITERE_NEUBUCHUNG_BESTAETIGEN. */
   readonly gruende?: readonly UngueltigGrund[];
   /** Zeiträume einer nötigen Berichtigung (409 BERICHTIGUNG_NOETIG), Form geprüft. */
@@ -323,9 +339,13 @@ function zeileAus(pfad: string): string | null {
   return `${treffer[1] === 'components' ? 'Komponente' : 'Zeile'} ${Number(treffer[2]) + 1}`;
 }
 
-/** Feste Texte zu den Prüfcodes eines Feldes (E3); fremde Werte werden der Standard. */
-function texteZu(codes: readonly string[], zeile: string | null): string[] {
-  const texte = [...new Set(codes.map((code) => ungueltigText(code)))];
+/** Feste Texte zu den Codes eines Feldes (E3); fremde Werte werden der Standard. */
+function texteZu(
+  codes: readonly string[],
+  zeile: string | null,
+  textZu: (code: string) => string = ungueltigText,
+): string[] {
+  const texte = [...new Set(codes.map((code) => textZu(code)))];
   return zeile === null ? texte : texte.map((text) => `${zeile}: ${text}`);
 }
 
@@ -373,11 +393,12 @@ function ungueltigMeldung(
 
 function betroffeneBuchungen(
   felder: Readonly<Record<string, readonly string[]>>,
+  textZu: (code: string) => string = ungueltigText,
 ): Record<string, string[]> {
   return Object.fromEntries(
     Object.entries(felder).flatMap(([pfad, codes]) => {
       const id = BUCHUNG_PFAD.exec(pfad)?.[1];
-      return id === undefined ? [] : [[id.toLowerCase(), texteZu(codes, null)]];
+      return id === undefined ? [] : [[id.toLowerCase(), texteZu(codes, null, textZu)]];
     }),
   );
 }
@@ -404,15 +425,23 @@ function ungueltigErgebnis(fehler: FibuUngueltig, abbildung: FibuAktionsAbbildun
   };
 }
 
+/** Ursache eines STATUS_UNPASSEND, sofern der Vertrag sie kennt. */
+const ursacheVon = (fehler: FibuKonflikt): StatusUrsache | undefined =>
+  statusUrsache({ konflikt: fehler.konflikt ?? undefined, felder: fehler.felder });
+
 function konfliktErgebnis(fehler: FibuKonflikt): FibuFehlschlag {
   const schluessel = (fehler.felder.conflictKeys ?? [])
     .filter((wert) => KONFLIKTSCHLUESSEL.test(wert))
     .slice(0, MAX_KONFLIKTSCHLUESSEL);
+  const ursache = ursacheVon(fehler);
+  const buchungen = ursache === undefined ? {} : betroffeneBuchungen(fehler.felder, ursacheText);
   return {
     ok: false,
-    error: konfliktText(fehler.konflikt),
+    error: ursache === undefined ? konfliktText(fehler.konflikt) : ursacheText(ursache),
     errorCode: 'CONFLICT',
     ...(fehler.konflikt === null ? {} : { konflikt: fehler.konflikt }),
+    ...(ursache === undefined ? {} : { ursache }),
+    ...(Object.keys(buchungen).length > 0 ? { buchungen } : {}),
     ...(schluessel.length > 0 ? { conflictKeys: schluessel } : {}),
   };
 }
@@ -504,6 +533,11 @@ export function aktionsFehlerAus(
 // Protokoll
 // ---------------------------------------------------------------------------
 
+function konfliktLogFelder(fehler: FibuKonflikt): Record<string, string | null> {
+  const ursache = ursacheVon(fehler);
+  return { konflikt: fehler.konflikt, ...(ursache === undefined ? {} : { ursache }) };
+}
+
 /** Log-Felder eines fibu-Fehlers: nur Klassifikation, nie Inhalte des Dienstes. */
 export function fibuLogFelder(fehler: unknown): Record<string, string | number | null> {
   if (fehler instanceof FibuAkteurVerweigert) return { fehler: fehler.name, grund: fehler.grund };
@@ -519,7 +553,7 @@ export function fibuLogFelder(fehler: unknown): Record<string, string | number |
     ...(fehler instanceof FibuUngueltig ? { lokal: fehler.lokal ? 1 : 0 } : {}),
     // Gründe nur als Wert der festen Listen des Vertrags (nie Text des Dienstes).
     ...(fehler instanceof FibuNichtBerechtigt ? { verweigerung: fehler.grund } : {}),
-    ...(fehler instanceof FibuKonflikt ? { konflikt: fehler.konflikt } : {}),
+    ...(fehler instanceof FibuKonflikt ? konfliktLogFelder(fehler) : {}),
   };
 }
 

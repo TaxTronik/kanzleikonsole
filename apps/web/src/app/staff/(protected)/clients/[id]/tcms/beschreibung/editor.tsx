@@ -25,7 +25,7 @@ export function AbschnittEditor({
   mandantId,
   versionId,
   abschnitt,
-  revision,
+  bisher,
   titel,
   bausteine,
   fertigHref,
@@ -33,8 +33,8 @@ export function AbschnittEditor({
   mandantId: string;
   versionId: string;
   abschnitt: BeschreibungAbschnitt;
-  /** Stand der Blöcke (`formRevision`). */
-  revision: string;
+  /** Gesehener Stand des Abschnitts (SHA-256 des Dienstes, `abschnittMerkmale`). */
+  bisher: string;
   titel: string;
   /** Darstellung der Bausteine (Server), in Reihenfolge der Blöcke vom Typ „baustein“. */
   bausteine: Readonly<Record<string, ReactNode>>;
@@ -70,7 +70,7 @@ export function AbschnittEditor({
       className="space-y-3"
       autoComplete="off"
     >
-      <FormRevision revision={revision} result={ergebnis} />
+      <FormRevision name="bisher" revision={bisher} result={ergebnis} />
       <input type="hidden" name="versionId" value={versionId} />
       <input type="hidden" name="key" value={abschnitt.key} />
       <input type="hidden" name="struktur" value={struktur} />

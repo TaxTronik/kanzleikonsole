@@ -61,7 +61,6 @@ import {
   versionAnlegenAction,
   zurReviewAction,
 } from './actions';
-import { formRevision } from '@/server/actions/form-revision';
 import { AbschnittEditor } from './editor';
 import { TCMS_TEXT_ISOLIERT } from '@/components/tcms/text';
 
@@ -520,7 +519,7 @@ function Inhalt({ m }: { m: BeschreibungModell }) {
       mandantId={m.mandantId}
       versionId={m.v.id}
       abschnitt={m.abschnitt}
-      revision={formRevision(m.abschnitt.bloecke)}
+      bisher={m.v.abschnittMerkmale?.find((x) => x.key === m.abschnitt.key)?.sha256 ?? ''}
       titel={titelVon(m.vorlage)}
       bausteine={bausteine}
       fertigHref={m.href({})}

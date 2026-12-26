@@ -33,14 +33,32 @@ export interface VatReturnPanelSnapshot {
   readonly status: string;
   readonly latestRevision: boolean;
   readonly transmittable: boolean;
-  /** Seit der Berechnung festgeschriebene Buchungen; fibu nimmt die Fassung nicht mehr an. */
+  /** Überholt (`istUeberholt`); fibu nimmt die Fassung nicht mehr an. */
   readonly outdated: boolean;
   readonly periodEnded: boolean;
 }
 
-/** Überholt, sobald nach dem Stichtag weitere Buchungen des Zeitraums festgeschrieben sind. */
-export function istUeberholt(fassung: { readonly entriesSinceCutoff?: number }): boolean {
-  return (fassung.entriesSinceCutoff ?? 0) > 0;
+/** Was sich seit der Berechnung einer Fassung geändert hat (`VoranmeldungSnapshotSchema`). */
+export interface SeitDerBerechnung {
+  readonly returnType: string;
+  readonly entriesSinceCutoff?: number | undefined;
+  readonly entriesMovedSinceCutoff?: number | undefined;
+  readonly cashVatEndedSinceCutoff?: true | undefined;
+}
+
+/**
+ * Überholt, sobald sich Buchungen des Zeitraums geändert haben oder die Gestattung der
+ * Ist-Versteuerung endete. Bei der Sondervorauszahlung zählt fibu Buchungen des Vorjahres;
+ * sie bleibt übermittelbar (`vorjahrGeaendert`).
+ */
+export function istUeberholt(fassung: SeitDerBerechnung): boolean {
+  if (fassung.returnType === 'VAT_SPECIAL_PREPAYMENT') return false;
+  return (fassung.entriesSinceCutoff ?? 0) > 0 || fassung.cashVatEndedSinceCutoff === true;
+}
+
+/** Buchungen des Vorjahres, die seit der Berechnung der Sondervorauszahlung dazukamen. */
+export function vorjahrGeaendert(fassung: SeitDerBerechnung): number {
+  return fassung.returnType === 'VAT_SPECIAL_PREPAYMENT' ? (fassung.entriesSinceCutoff ?? 0) : 0;
 }
 
 export interface VatReturnPanelPermissions {
@@ -60,7 +78,7 @@ function gemeinsam(snapshot: VatReturnPanelSnapshot): string | null {
   if (!snapshot.latestRevision) return 'Nur die jüngste Revision des Zeitraums.';
   // Vor den Abweichungen: Überholt ist auch „nicht übermittelbar“, hilft aber nur neu zu rechnen.
   if (snapshot.outdated) {
-    return 'Der Entwurf ist überholt: Seit der Berechnung wurden Buchungen für diesen Zeitraum festgeschrieben. Bitte fordern Sie eine neue Revision an.';
+    return 'Der Entwurf ist überholt: Seit der Berechnung haben sich die Buchungen dieses Zeitraums oder die Gestattung der Ist-Versteuerung geändert. Bitte fordern Sie eine neue Revision an.';
   }
   if (!snapshot.transmittable) return 'Der Entwurf hat sperrende Abweichungen.';
   if (!snapshot.periodEnded) {

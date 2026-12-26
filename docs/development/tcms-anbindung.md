@@ -74,7 +74,7 @@ Quell-Commit und je Datei den SHA-256 fest.
   [Domain](../../packages/tcms-domain/VENDOR.json). Beide Pakete und die
   eingesetzte Dienstversion müssen zusammenpassen. Die hier beschriebenen
   Formulare integrieren die Vertragsänderungen bis zum Quellstand
-  `de4c489e`. Eine Dienstbereitstellung benötigt ein aus demselben Stand
+  `84fc0315`. Eine Dienstbereitstellung benötigt ein aus demselben Stand
   gebautes und gemeinsam geprüftes Image. Der Quellstand bezeichnet keine
   freigegebene Image-Version. Stufe 4: Akteursarten `KANZLEI`, `MANDANT`, `SYSTEM` mit
   `akteure` je Endpunkt, strukturierter Postausgang; Härtungen s5/s6:
@@ -118,7 +118,9 @@ Inhaltshash. Beim anschließenden Einreichen senden sie den Hash aus der
 erfolgreichen Speicherantwort. Die Freigabe des Entfallens bestätigt den
 konkreten Antrag. Das Verwerfen bestätigt die Antrags-ID und bei
 Feststellungen zusätzlich die gesehene Auswirkung. Der Beschreibungsreview
-bestätigt den Hash der geprüften Abschnitte. Der Länder-Monitor gibt die
+bestätigt den Hash der geprüften Abschnitte. Das Speichern eines Abschnitts
+sendet dessen angezeigten SHA-256, das Speichern der Würdigungsangaben die
+angezeigten Werte (`bisher`). Der Länder-Monitor gibt die
 betrachtete Stand-ID je Land mit, die Risikofreigabe die Bewertungs-ID je
 ausgewähltem Risiko und der Assistent die angezeigte Entwurfsrevision. Der
 Dienst entscheidet über den Konflikt. Das Formular darf einen veralteten
@@ -456,12 +458,16 @@ noch signieren (Abschnitt 3, Guards in Web und Worker).
 `tcms_systemakteur` hält (`lauf_halter`/`lauf_bis`, 2 Minuten, vor jeder
 Mitteilung verlängert):
 
-1. `GET /v1/nachrichten/offen?limit=50` (älteste zuerst). Der Vertrag
+1. `GET /v1/nachrichten/offen?limit=50` (Codes zuerst, dann die übrigen,
+   jeweils älteste zuerst), danach Seite für Seite mit `nach` = ID der letzten
+   Mitteilung der vorigen Seite. Jeder Lauf beginnt ohne `nach` und endet mit
+   einer leeren Liste: Mitteilungen ohne Rückmeldung verdecken so keine
+   neueren. Nach 20 Seiten (`TCMS_ZUSTELL_SEITEN_JE_LAUF`) endet er mit einer
+   Warnung, ebenso, wenn eine Seite nur schon Gesehenes bringt. Der Vertrag
    erlaubt bis zu 100 je Antwort; eine Antwort mit mehr Mitteilungen als
    angefragt gilt als Protokollfehler (`SCHEMA`), nichts wird übernommen
-   (`apps/worker/src/tcms/dienst.ts`, Hinweis aus RT3B). Bei 50 bleibt es
-   bewusst: Ein Lauf je Minute und Tenant hält die Lease kurz, der Rest folgt
-   im nächsten Lauf.
+   (`apps/worker/src/tcms/dienst.ts`, Hinweis aus RT3B). Bei 50 je Seite
+   bleibt es bewusst; die Lease wird vor jeder Mitteilung verlängert.
 2. Je Mitteilung eine Tenant-Transaktion: Zustellzeile
    `tcms_nachricht_zustellung` (eindeutig je Tenant und Nachrichten-ID) sperren
    bzw. mit `ON CONFLICT DO NOTHING` anlegen, Empfänger prüfen, einplanen.
@@ -471,7 +477,10 @@ Mitteilung verlängert):
    `POST /v1/nachrichten/:id/unzustellbar` mit `{ grund }` (TCMS s6). 404 und
    409 (dort bereits zugestellt bzw. unzustellbar, auch mit anderem Grund)
    gelten als erledigt; jeder andere Fehler lässt die Zeile ungemeldet – jeder
-   Lauf führt offene Zeilen nach und meldet nur, mit demselben Grund.
+   Lauf führt offene Zeilen nach und meldet nur, mit demselben Grund. Haben die
+   Meldungen eines Laufs zusammen 60 Sekunden gedauert
+   (`TCMS_MELDEZEIT_JE_LAUF_MS`), plant der Lauf nur noch ein; die übrigen
+   Meldungen folgen im nächsten.
 4. Nachführen (kk-tcms-s11): Nach dem Abruf geht der Lauf die übrigen
    Zeilen ohne Meldung durch (höchstens 50, am längsten nicht geprüfte zuerst,
    damit dauerhaft offene die übrigen nicht verdrängen): Eine eingeplante

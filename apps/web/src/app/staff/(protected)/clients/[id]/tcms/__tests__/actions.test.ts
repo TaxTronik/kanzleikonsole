@@ -25,7 +25,8 @@ vi.mock('@/server/tcms/mandant', () => ({ mandantAnkerTx: h.anker }));
 
 import { formRevision } from '@/server/actions/form-revision';
 import { kontaktRollenStand } from '@/server/tcms/kontakt-rollen';
-import { mandantImTcmsAnlegenAction } from '../actions';
+import { GESEHEN_FEHLT } from '@/server/tcms/gesehen';
+import { mandantImTcmsAnlegenAction, wirksamkeitszeitraumFortsetzenAction } from '../actions';
 import { kontaktRollenSetzenAction } from '../kontakte/actions';
 
 const MANDANT = 'a1000000-0000-4000-8000-000000004711';
@@ -90,6 +91,44 @@ describe('mandantImTcmsAnlegenAction', () => {
       geaendert: true,
     });
     expect(d.rufe).toHaveBeenCalledWith(ENDPUNKTE.mandantAnkerSetzen, { body: anker });
+  });
+});
+
+describe('wirksamkeitszeitraumFortsetzenAction', () => {
+  const fortsetzen = (felder: Array<[string, string]>) =>
+    wirksamkeitszeitraumFortsetzenAction(MANDANT, null, formular(felder));
+
+  it('sendet gesehenes und neues Ende; Meldung aus der Antwort', async () => {
+    await fortsetzen([
+      ['bisher', '2026-12-31'],
+      ['wirksamBis', '2027-12-31'],
+    ]);
+    const s = spec();
+    expect(s.mandantId).toBe(MANDANT);
+    expect(s.keinRecht).toBe('BEARBEITEN');
+    const d = dienst({ wirksamBis: '2027-12-31', neuplanungen: [{ angelegt: ['a', 'b'] }] });
+    await expect(s.aufruf(d, s.parse!().data, undefined)).resolves.toEqual({
+      meldung: 'Wirksamkeitszeitraum bis 31.12.2027 fortgesetzt. 2 Durchführungen geplant.',
+    });
+    expect(d.rufe).toHaveBeenCalledWith(ENDPUNKTE.wirksamkeitszeitraumFortsetzen, {
+      body: { bisher: '2026-12-31', wirksamBis: '2027-12-31' },
+    });
+  });
+
+  it.each([
+    ['0202-12-31', 'Bitte ein Datum ab dem 01.01.1990 angeben.'],
+    ['2026-12-31', 'Das neue Ende liegt nach dem bisherigen (31.12.2026).'],
+  ])('neues Ende %s: Fehler am Feld', async (wirksamBis, meldung) => {
+    await fortsetzen([
+      ['bisher', '2026-12-31'],
+      ['wirksamBis', wirksamBis],
+    ]);
+    expect(spec().parse!()).toMatchObject({ ok: false, fieldErrors: { wirksamBis: [meldung] } });
+  });
+
+  it('ohne gesehenes Ende: klare Meldung, kein Dienstaufruf', async () => {
+    await fortsetzen([['wirksamBis', '2027-12-31']]);
+    expect(spec().parse!()).toMatchObject({ ok: false, error: GESEHEN_FEHLT });
   });
 });
 

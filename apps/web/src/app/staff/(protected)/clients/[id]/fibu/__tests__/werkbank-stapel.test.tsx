@@ -7,9 +7,11 @@
 // Berichtigung aus der Ablehnung des Festschreibens heraus bestätigen. Texte zu
 // Konflikten nennen den nächsten Schritt; Texte des Dienstes erscheinen nicht.
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { FibuKonflikt } from '@taxtronik/fibu-client';
 import { ManuelleBuchungBodySchema } from '@taxtronik/fibu-contract';
 import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ActionResult } from '@/server/actions/types';
 import type { StapelDetail } from '../buchungen/[batchId]/_workbench/typen';
 
 const h = vi.hoisted(() => ({
@@ -38,10 +40,25 @@ vi.mock('@/components/ui/modal', async (original) => ({
   ...(await original<typeof import('@/components/ui/modal')>()),
   confirmDialog: h.bestaetigen,
 }));
+// Nur für den Import von server/fibu/zustand.ts.
+vi.mock('@/server/logger', () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
+vi.mock('@/server/auth/staff', () => ({
+  staffAuth: async () => null,
+  fibuAuditorAuth: async () => null,
+}));
+vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));
 vi.mock('../_aktionen/buchen', () => h.aktionen);
 vi.mock('../_aktionen/belege', () => ({ belegeSuchenAction: vi.fn() }));
 
+import { TEXT_JE_URSACHE } from '@/server/fibu/ursache-texte';
+import { aktionsFehlerAus } from '@/server/fibu/zustand';
 import { Workbench } from '../buchungen/[batchId]/_workbench/workbench';
+import {
+  auslagernFehlerText,
+  festschreibFehlerText,
+  loeschFehlerText,
+  stapelLoeschFehlerText,
+} from '../buchungen/[batchId]/_workbench/rueckmeldung';
 import { FibuFeedbackScope } from '../_components/feedback-scope';
 import {
   arbeitsposten,
@@ -182,6 +199,57 @@ describe('A2: Transaktion zurückstellen', () => {
     render(ansicht(mitUmsatz()));
     await klick('Zurückstellen …');
     expect(screen.getByRole('alert').textContent).toContain('Geldtransit');
+  });
+});
+
+describe('Ablehnung mit genannter Ursache', () => {
+  const abgelehnt = {
+    ok: false,
+    error: 'Fester Text der Ursache.',
+    errorCode: 'CONFLICT',
+    konflikt: 'STATUS_UNPASSEND',
+  } as ActionResult;
+
+  it('zeigt den Text der Ursache statt der Aufzählung möglicher Gründe', () => {
+    const mit = (ursache: string): ActionResult => ({ ...abgelehnt, ursache }) as ActionResult;
+    expect(auslagernFehlerText(mit('POSITION_GEBUCHT'))).toBe(abgelehnt.error);
+    expect(stapelLoeschFehlerText(mit('GELDTRANSIT_FESTGESCHRIEBEN'))).toBe(abgelehnt.error);
+    expect(loeschFehlerText(mit('STAPEL_FESTGESCHRIEBEN'), storno(), [])).toBe(abgelehnt.error);
+    expect(loeschFehlerText(mit('STORNO_HAT_NEUBUCHUNG'), storno(), [])).toContain(
+      'Neubuchung in einem anderen Stapel',
+    );
+    expect(festschreibFehlerText(abgelehnt, [])).toContain('Entweder ist er inzwischen');
+  });
+
+  it('nennt beim Festschreiben die betroffenen Buchungen', () => {
+    const text = festschreibFehlerText(
+      {
+        ...abgelehnt,
+        ursache: 'STEUERSCHLUESSEL_NEU_BELEGT',
+        buchungen: { [BUCHUNG]: ['Steuerschlüssel prüfen.'] },
+      } as ActionResult,
+      [buchung(BUCHUNG, 'RE-1')],
+    );
+    expect(text).toBe(
+      'Fester Text der Ursache.\nBetroffene Buchungen:\nRE-1 vom 15.12.2026: Steuerschlüssel prüfen.',
+    );
+  });
+
+  it('wiederholt die Ursache nicht je Buchung, wenn die Meldung sie schon nennt', () => {
+    const ergebnis = aktionsFehlerAus(
+      new FibuKonflikt({
+        status: 409,
+        konflikt: 'STATUS_UNPASSEND',
+        felder: {
+          ursache: ['STEUERSCHLUESSEL_NEU_BELEGT'],
+          [`buchungen.${BUCHUNG}`]: ['STEUERSCHLUESSEL_NEU_BELEGT'],
+        },
+      }),
+      { schreibend: true },
+    )!;
+    expect(festschreibFehlerText(ergebnis, [buchung(BUCHUNG, 'RE-1')])).toBe(
+      `${TEXT_JE_URSACHE.STEUERSCHLUESSEL_NEU_BELEGT}\nBetroffene Buchungen:\nRE-1 vom 15.12.2026`,
+    );
   });
 });
 

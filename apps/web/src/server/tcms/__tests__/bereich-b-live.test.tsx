@@ -272,7 +272,14 @@ const BEGRUENDUNG = 'Live-Test Bereich B: Bewertung und Frequenz mit der Kanzlei
         aktionen.frequenzAbweichungEntscheidenAction(
           DEMO.talwind,
           null,
-          formular({ kontrolleId: k.id, standId, entscheidung, begruendung: BEGRUENDUNG }),
+          formular({
+            kontrolleId: k.id,
+            standId,
+            entscheidung,
+            mindestTurnus: offen.ableitung.mindest.turnus,
+            mindestAnlass: String(offen.ableitung.mindest.anlass),
+            begruendung: BEGRUENDUNG,
+          }),
         );
       // Dieselbe Person darf nicht entscheiden: Grund VIER_AUGEN des Dienstes.
       expect(await entscheiden('FREIGEBEN', offen.standId)).toEqual({

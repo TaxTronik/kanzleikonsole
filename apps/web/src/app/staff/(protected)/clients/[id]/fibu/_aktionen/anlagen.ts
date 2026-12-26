@@ -76,15 +76,17 @@ export async function anlageAendernAction(mandantId: string, input: unknown) {
 
 const LoeschenEingabe = z.object({ anlageId: z.uuid(), body: AnlageLoeschenBodySchema }).strict();
 
-/** Irrtümlich erfasstes Anlagegut entfernen; ein tatsächlicher Abgang ist ein eigener Schritt. */
+/**
+ * Irrtümlich erfasstes Anlagegut entfernen; ein tatsächlicher Abgang ist ein eigener Schritt.
+ * `outcome`: ganz entfernt (`DELETED`) oder wegen stornierter Buchungen stillgelegt (`RETIRED`).
+ */
 export async function anlageLoeschenAction(mandantId: string, input: unknown) {
   return fibuKanzleiAktion({
     mandantId,
     erneuteAnmeldung: ({ body }) => anmeldungFuer(body),
     parse: () => parseActionInput(LoeschenEingabe, input),
-    aufruf: async (dienst, { anlageId, body }) => {
-      await dienst.rufe(ENDPUNKTE.anlageLoeschen, { params: { anlageId }, body });
-    },
+    aufruf: async (dienst, { anlageId, body }) =>
+      (await dienst.rufe(ENDPUNKTE.anlageLoeschen, { params: { anlageId }, body })).daten,
   });
 }
 

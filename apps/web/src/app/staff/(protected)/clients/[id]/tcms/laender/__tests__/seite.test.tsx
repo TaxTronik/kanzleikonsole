@@ -113,6 +113,84 @@ describe('Länder-Monitor', () => {
     ).toBe(`${BASIS}/feststellungen/${monitor.feststellungen[0]!.eintraege[0]!.id}`);
   });
 
+  it('Stände aus einem früheren Jahr sind gekennzeichnet; Summen gelten dem Jahr des Stichtags', async () => {
+    await renderServer(TcmsLaenderPage(mit({ land: 'FR' })));
+    expect(document.body.textContent).not.toContain('nicht aktuell');
+    document.body.innerHTML = '';
+    // Jahreswechsel: Für 2027 hat noch kein Land einen Stand.
+    kontext.stand = '2027-01-15';
+    for (const l of kontext.laender) l.nichtAktuell = true;
+    antworten();
+    await renderServer(TcmsLaenderPage(mit({ land: 'FR' })));
+    const schwelle = screen.getByRole('region', { name: /^EU-Fernverkäufe – Schwelle/ });
+    expect(schwelle.textContent).toContain('Laufendes Jahr 2027');
+    expect(schwelle.textContent).toContain('Vorjahr 2026');
+    expect(schwelle.textContent).toContain('Für 2027 ist noch kein Stand erfasst');
+    const text = 'Für 2027 ist noch kein Stand erfasst; der Betrag gilt dem Jahr 2026.';
+    const badges = within(tabelle()).getAllByText('nicht aktuell');
+    expect(badges).toHaveLength(kontext.laender.length);
+    expect(badges[0]!.title).toBe(text);
+    const detail = screen.getByRole('region', { name: 'FR – Registrierungen und Fristen' });
+    expect(detail.textContent).toContain(text);
+    expect(within(detail).getByText('Fernverkäufe 2026')).toBeTruthy();
+    expect(within(detail).getByText('Fernverkäufe 2025')).toBeTruthy();
+  });
+
+  it('nur einzelne Länder ohne Stand für das laufende Jahr: Die Schwellenkarte nennt sie', async () => {
+    kontext.stand = '2027-01-15';
+    kontext.laenderStand = '2027-01-10';
+    for (const l of kontext.laender) l.nichtAktuell = l.land === 'FR' || l.land === 'AT';
+    antworten();
+    await renderServer(TcmsLaenderPage(mit({})));
+    const karte = () =>
+      screen.getByRole('region', { name: /^EU-Fernverkäufe – Schwelle/ }).textContent;
+    const laender = kontext.laender.filter((l) => l.nichtAktuell).map((l) => l.land);
+    expect(laender).toHaveLength(2);
+    expect(karte()).toContain(
+      `Für 2 Länder (${laender.join(', ')}) ist 2027 noch kein Stand erfasst; die Summe des laufenden Jahres enthält deren Beträge nicht.`,
+    );
+    document.body.innerHTML = '';
+    for (const l of kontext.laender) l.nichtAktuell = l.land === 'FR';
+    antworten();
+    await renderServer(TcmsLaenderPage(mit({})));
+    expect(karte()).toContain('Für ein Land (FR) ist 2027 noch kein Stand erfasst');
+  });
+
+  it('Vorbelegung ohne Stand für das laufende Jahr: lfd. Jahr leer, Vorjahr nur aus dem direkten Vorjahr', async () => {
+    kontext.heute = '2027-01-15';
+    kontext.stand = '2027-01-15';
+    const fr = monitor.historie.find((x) => x.land === 'FR')!;
+    const cz = monitor.historie.find((x) => x.land === 'CZ')!;
+    fr.nichtAktuell = true;
+    cz.nichtAktuell = true;
+    cz.staende[0]!.stand = '2025-09-30';
+    antworten();
+    const { container } = await renderServer(TcmsLaenderPage(mit({ land: 'FR', erfassen: '1' })));
+    const feld = (form: Element, name: string) =>
+      form.querySelector<HTMLInputElement>(`input[name="${name}"]`)!;
+    const einzel = screen.getByRole('form', { name: 'Neuen Stand für FR erfassen' });
+    const sammel = container.querySelector('input[name="sammel"]')!.closest('form')!;
+    const frLfd = String(fr.staende[0]!.fernverkaeufeLfdEur);
+    for (const [form, p] of [
+      [einzel, ''],
+      [sammel, 'FR.'],
+    ] as const) {
+      const lfd = feld(form, `${p}fernverkaeufeLfdEur`);
+      expect([lfd.value, lfd.required]).toEqual(['', true]);
+      expect(feld(form, `${p}fernverkaeufeVorjahrEur`).value).toBe(frLfd);
+    }
+    expect(einzel.textContent).toContain('Betrag für 2026 aus dem Stand vom 30.09.2026');
+    // Zwei Jahre alter Stand: für keines der beiden Jahre ein Betrag.
+    expect(feld(sammel, 'CZ.fernverkaeufeLfdEur').value).toBe('');
+    const czVorjahr = feld(sammel, 'CZ.fernverkaeufeVorjahrEur');
+    expect([czVorjahr.value, czVorjahr.required]).toEqual(['', true]);
+    // Übrige Länder mit aktuellem Stand unverändert.
+    const it = monitor.historie.find((x) => x.land === 'IT')!.staende[0]!;
+    expect(feld(sammel, 'IT.fernverkaeufeLfdEur').value).toBe(
+      String(it.fernverkaeufeLfdEur).replace('.', ','),
+    );
+  });
+
   it('öffnet ein Land nur mit gültigem Code aus dem Monitor', async () => {
     for (const land of ['fr', 'DE', 'FR<', 'XX']) {
       document.body.innerHTML = '';

@@ -28,8 +28,11 @@ export type LandHinzufuegenAktion = (
 export interface LandWerte {
   id: string;
   land: string;
-  fernverkaeufeLfdEur: number;
-  fernverkaeufeVorjahrEur: number;
+  /** `null`: kein Betrag für dieses Jahr bekannt, das Pflichtfeld bleibt leer. */
+  fernverkaeufeLfdEur: number | null;
+  fernverkaeufeVorjahrEur: number | null;
+  /** Hinweise an den Beträgen, wenn der letzte Stand einem früheren Jahr gilt. */
+  hinweise?: { lfd: string; vorjahr: string };
   lagerSeit: string | null;
   oss: boolean;
   lokaleUstNr: boolean;
@@ -138,6 +141,7 @@ function LandFelder({
         label="Fernverkäufe lfd. Jahr (€)"
         regel={{ min: 0 }}
         defaultValue={alsZahltext(w.fernverkaeufeLfdEur)}
+        {...(w.hinweise ? { hinweis: w.hinweise.lfd } : {})}
         fehler={fehler}
         required
       />
@@ -147,6 +151,7 @@ function LandFelder({
         label="Fernverkäufe Vorjahr (€)"
         regel={{ min: 0 }}
         defaultValue={alsZahltext(w.fernverkaeufeVorjahrEur)}
+        {...(w.hinweise ? { hinweis: w.hinweise.vorjahr } : {})}
         fehler={fehler}
         required
       />

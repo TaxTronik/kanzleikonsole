@@ -152,4 +152,27 @@ describe('laenderAusFormular', () => {
       ]);
     }
   });
+
+  it.each([
+    [false, ''],
+    [true, 'FR.'],
+  ])('Untergrenzen des Vertrags am betroffenen Feld (Präfix: %s)', (praefix, p) => {
+    const r = laenderAusFormular(
+      formular([
+        ['datenstand', '0202-09-30'],
+        ['land', 'FR'],
+        [`${p}lagerSeit`, '0202-03'],
+        [`${p}steuersaetzeGeprueftAm`, '0202-11-15'],
+      ]),
+      { praefix },
+    );
+    expect(r).toMatchObject({
+      ok: false,
+      fieldErrors: {
+        datenstand: ['Bitte ein Datum ab dem 01.01.1990 angeben.'],
+        [`${p}lagerSeit`]: ['Bitte einen Monat ab Januar 1900 angeben.'],
+        [`${p}steuersaetzeGeprueftAm`]: ['Bitte ein Datum ab dem 01.01.1990 angeben.'],
+      },
+    });
+  });
 });

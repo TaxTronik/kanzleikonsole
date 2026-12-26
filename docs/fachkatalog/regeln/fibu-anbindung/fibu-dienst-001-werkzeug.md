@@ -113,6 +113,11 @@ implementation:
     Stand 24. Dezember 2026 (Prüfung der Runde 2, ungeprüfter Entwurf) – Die
     manuelle Buchung nimmt Privatnutzung, Entnahmen und privat bezahlte
     Ausgaben mit Art, Tag und Nachweis der Bewertung an.
+    Stand 26. Dezember 2026 (Vertragsstand fibu 4dfb2b3, ungeprüfter Entwurf) –
+    Passt ein Schritt nicht zum Bearbeitungsstand, nennt die Oberfläche die
+    Ursache des Dienstes mit festem Text statt einer Liste möglicher Gründe.
+    Eine Neubuchung übernimmt den Text des Originals unverändert, die
+    AfA-Buchung schlägt die Konten vor, die fibu am Anlagegut nennt.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidungen 1, 2 und 6
@@ -125,9 +130,11 @@ sources:
     checked_at: '2026-12-16'
     primary: false
 code_refs:
+  - 'apps/web/src/app/staff/(protected)/fibu/page.tsx'
   - apps/web/src/server/fibu/dienst.ts
   - apps/web/src/server/fibu/zustand.ts
   - apps/web/src/server/fibu/ungueltig-texte.ts
+  - apps/web/src/server/fibu/ursache-texte.ts
   - apps/web/src/server/fibu/taxone/rueckfragen.ts
   - apps/web/src/server/fibu/taxone/fragen.ts
   - apps/web/src/server/fibu/taxone/fragenstand.ts
@@ -297,6 +304,7 @@ test_refs:
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/werkbank-zuordnung.test.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/umsatzsteuerjahr-formular.test.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/uebersicht.test.tsx'
+  - 'apps/web/src/app/staff/(protected)/fibu/__tests__/arbeitsliste.test.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/steuern-seite.test.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/jahresabschluss-seite.test.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/taxone/__tests__/portal-settings.test.tsx'
@@ -644,8 +652,9 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   bis zu einem gewählten Monat: unbar, genau auf ihre Summe und mit ihren Kennungen
   (`depreciationLineIds`). Vorbelegt sind das älteste offene Wirtschaftsjahr und der letzte offene
   Monat bis heute (Berliner Tag), der laufende Monat eingeschlossen; das vorgeschlagene Buchungsdatum ist
-  dessen Monatsende und kann noch bevorstehen. AfA-Konto und Anlagekonto wählt die Person; fibu nennt sie nicht, und
-  die Seite rät keines. Die EÜR nimmt die AfA aus dem Plan, auch ohne Buchung (`anlagen-afa.test.tsx`).
+  dessen Monatsende und kann noch bevorstehen. AfA-Konto und Anlagekonto sind mit den
+  Konten vorbelegt, die fibu am Anlagegut nennt; ohne Angabe wählt die Person sie, und die Seite rät keines
+  (Nachtrag 26. Dezember 2026). Die EÜR nimmt die AfA aus dem Plan, auch ohne Buchung (`anlagen-afa.test.tsx`).
 - **Berichtigung an Anlagegütern (Nachtrag C4, 23. Dezember 2026).** Berührt ein Schritt am Anlagegut eine
   geprüfte oder abgegebene EÜR (409 `BERICHTIGUNG_NOETIG`), fragt derselbe Dialog die Leitung nach
   einer Begründung und wiederholt ihn mit erneuter Anmeldung (`FIBU_PERIOD_CORRECTION`). Das gilt für
@@ -705,13 +714,13 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   Kontoblatt gelten für dasselbe gewählte Wirtschaftsjahr und nennen es mit seinem Betrieb; ohne Auswahl ist
   es das Jahr des Berliner Tags, Jahre aktiver Betriebe zuerst. Die Konsole übergibt es als
   `wirtschaftsjahrId`. Statt nach 400 Konten abzuschneiden, blättert die Liste zu 200 Konten; `kontenLesen`
-  liefert den Kontenrahmen ganz, ohne Kennzeichen für eine Kürzung (`listen-blaettern.test.tsx`, im Dienst
+  liefert höchstens 20.000 Konten und kennzeichnet eine Kürzung (`truncated`, 26. Dezember 2026; `listen-blaettern.test.tsx`, im Dienst
   FIBU-CHART-001).
 - **Prüfungsfälle (FP-V4-N01, FP-A3-06, FP-A4-06, 23. Dezember 2026).** Erledigte Hinweise stehen zugeklappt
   unter den offenen; die Zahl gewechselter oder nicht aufgeführter Hinweise steht als Angabe zum Fall, nicht
   als Hinweis. Eine ungültige Prüfkette steht voran. Bei einer Schnellprüfung sagt der Fall, dass Belege,
-  Steuerdaten, Meldungen und Anlagen nicht gelesen wurden; ohne vermerkte Art sagt er auch das. Die Zahlen
-  je Bestand (`sourceCoverage`) nennt `pruefungenLesen` nicht. Eine laufende oder gescheiterte Prüfung heißt
+  Steuerdaten, Meldungen und Anlagen nicht gelesen wurden; ohne vermerkte Art sagt er auch das. Maßgeblich
+  sind seit dem 26. Dezember 2026 die Zahlen je Bestand (`sourceCoverage`). Eine laufende oder gescheiterte Prüfung heißt
   nicht mehr „Keine Befunde“ (`pruefungsfall.test.tsx`, im Dienst FIBU-BP-SIM-001).
 - **Offener Ausgang nach 500 (FP-A4-02, 23. Dezember 2026).** Nennt fibu bei `500 INTERN` eine Meldung, riss
   die Datenbankverbindung beim Speichern. Ohne Meldung sagt der Code über den Ausgang nichts: Der Fehler kann
@@ -823,6 +832,39 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   Frist des Vertrags (120 Sekunden) gemeldet oder liegt gar kein Lebenszeichen vor, steht dort „Worker
   meldet sich nicht“ mit der letzten Meldung (23. Dezember 2026): Ein stehender Worker meldet keine
   Störung und erschien bis dahin als „Erreichbar“. Die Bereitschaft in `/api/health` ändert sich nicht.
+
+### Nachtrag 26. Dezember 2026: Vertragsstand fibu 4dfb2b3
+
+Ungeprüfter Entwurf.
+
+- **Ursache eines unpassenden Stands.** Ein 409 `STATUS_UNPASSEND` nennt in `felder.ursache` einen Code
+  aus `STATUS_URSACHEN`, bei einzelnen Buchungen des Stapels zusätzlich je Buchung. `ursache-texte.ts`
+  hat je Code einen festen Text (vollständig über alle Codes, `satisfies`). Die Texte je Schritt, die
+  mehrere mögliche Gründe aufzählen, gelten nur noch ohne bekannte Ursache (älterer Dienst). Beim
+  Ändern eines Anlageguts sagt der Text zusätzlich, dass Buchungen nur den Wechsel in den oder aus dem
+  Sammelposten sperren. Je Buchung steht der Grund nur, wenn ihn die Meldung nicht schon nennt. Im Log
+  steht nur der Code (`zustand.test.ts`, `werkbank-stapel.test.tsx`, `anlagen.test.tsx`,
+  `gesellschafter.test.tsx`, `jahresabschluss-seite.test.tsx`).
+- **Neubuchung.** Der Text kommt aus `reversalOfDescription`, nicht mehr aus dem Text des Stornos: Text
+  oder Grund mit „ – “ ergaben sonst einen falschen Text (`buchungen-seiten.test.tsx`).
+- **Anlagegüter.** Der Plan zeigt je Monat, ob die AfA im Entwurf, in Prüfung oder festgeschrieben ist,
+  mit dem Weg zum Stapel. Stehen ältere Buchungen auf einem anderen Anlagekonto, sagt es die Seite. Nach
+  dem Löschen unterscheidet die Liste „entfernt“ und „stillgelegt“. Eine nötige Berichtigung nennt ihre
+  Zeiträume (`anlagen.test.tsx`, `anlagen-afa.test.tsx`).
+- **Steuern.** Überholt ist eine Voranmeldung auch, wenn die Gestattung der Ist-Versteuerung nach der
+  Berechnung endete; durch eine geänderte Gestattung verschobene Buchungen heißen nicht mehr „neu
+  festgeschrieben“. Eine Sondervorauszahlung bleibt übermittelbar, wenn sich das Vorjahr ändert, und
+  bekommt nur einen Hinweis. Fehlt einer Gestattung der Nachweis, sagen es Übersicht, Arbeitsliste und
+  Steuerseite, weil Umsätze ihres Zeitraums bis dahin nicht festzuschreiben sind (`steuern-seite.test.tsx`,
+  `vat-return-state.test.ts`, `uebersicht.test.tsx`, `arbeitsliste.test.tsx`).
+- **Prüfungsfall.** Welche Bestände gelesen wurden, folgt aus den Zahlen des jüngsten Bestands
+  (`sourceCoverage`), ohne sie aus der Art. Die Steuerwirkung nennt zuerst die der offenen Hinweise
+  (`pruefungsfall.test.tsx`).
+- **Große Stapel und Kontenlisten.** Der Client nimmt JSON-Antworten über 8 MiB nur an, wo das
+  Endpunktregister es erlaubt (`antwortMaxBytes`, `client.test.ts`). Liefert fibu nicht alle Konten eines
+  Jahres, sagt es die Kontenliste (`listen-blaettern.test.tsx`).
+- **Offen.** Gestattungen erfassen, beenden und mit Nachweis ergänzen sowie DATEV-Nummern eines
+  bestehenden Betriebs ändern kann der Dienst; die Konsole bietet dafür noch keine Masken.
 
 ### Nachtrag E13 (18. Dezember 2026): Zeitstempel der Tagessiegel
 

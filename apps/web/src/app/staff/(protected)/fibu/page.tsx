@@ -150,6 +150,14 @@ export default async function FibuWorklistPage() {
                       {row.name}
                     </Link>
                     <span className="block text-xs text-muted">{row.businessUnits} Betrieb(e)</span>
+                    {row.cashVatApprovalsWithoutEvidence ? (
+                      <Link
+                        className="block text-xs text-amber-800 hover:underline dark:text-amber-200"
+                        href={mandantHref(row.mandantId, '/steuern')}
+                      >
+                        Nachweis der Ist-Versteuerung fehlt
+                      </Link>
+                    ) : null}
                   </td>
                   <td className="px-3 py-2 text-right">
                     <Link
@@ -175,6 +183,11 @@ export default async function FibuWorklistPage() {
                     >
                       <Count value={row.freeTransactions ?? 0} tone="yellow" />
                     </Link>
+                    {row.possibleDuplicates ? (
+                      <span className="block text-xs text-muted">
+                        {row.possibleDuplicates} vielleicht doppelt
+                      </span>
+                    ) : null}
                   </td>
                   <td className="px-3 py-2 text-right">
                     <Count value={row.failedExports} tone="red" />
@@ -200,8 +213,10 @@ export default async function FibuWorklistPage() {
       <p className="text-xs text-muted">
         „Zur Freigabe“: Stapel in Prüfung, die Sie weder erstellt noch zur Prüfung gegeben haben
         (Vier-Augen-Prinzip). „Ohne Stapel“: eingelesene Transaktionen, die noch kein Stapel
-        übernommen hat; sie fehlen in Büchern und Meldungen. Die Regeln der Finanzbuchführung sind
-        ungeprüfte fachliche Entwürfe.
+        übernommen hat; sie fehlen in Büchern und Meldungen. „Vielleicht doppelt“: Transaktionen,
+        die schon in einem anderen Auszug gestanden haben können und auf die Antwort der Mandantin
+        warten; sie zählen nicht zu „Ohne Stapel“. Die Regeln der Finanzbuchführung sind ungeprüfte
+        fachliche Entwürfe.
       </p>
     </Rahmen>
   );

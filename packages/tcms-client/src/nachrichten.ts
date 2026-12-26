@@ -24,14 +24,22 @@ import { rufeEndpunkt } from './endpunkt';
 export type { NachrichtUnzustellbarGrund, OffeneNachricht } from '@taxtronik/tcms-contract';
 export { MAX_NACHRICHTEN_JE_ABRUF, NACHRICHT_UNZUSTELLBAR_GRUENDE } from '@taxtronik/tcms-contract';
 
-/** `GET /v1/nachrichten/offen?limit=` (1–100, älteste zuerst). */
+/**
+ * `GET /v1/nachrichten/offen?limit=&nach=` (1–100 je Abruf; Bestätigungscodes
+ * zuerst, dann die übrigen, jeweils älteste zuerst). `nach` ist die ID der
+ * letzten Nachricht des vorigen Abrufs und setzt dahinter fort; jeder Lauf
+ * beginnt ohne `nach`, eine leere Liste ist sein Ende.
+ */
 export async function holeOffeneNachrichten(
   client: TcmsClient,
-  eingabe: { akteur: TcmsAkteurAngaben; limit: number },
+  eingabe: { akteur: TcmsAkteurAngaben; limit: number; nach?: string },
 ): Promise<TcmsErgebnis<{ nachrichten: OffeneNachricht[] }>> {
   return rufeEndpunkt(client, ENDPUNKTE.nachrichtenOffenLesen, {
     params: {},
-    query: { limit: String(eingabe.limit) },
+    query: {
+      limit: String(eingabe.limit),
+      ...(eingabe.nach === undefined ? {} : { nach: eingabe.nach }),
+    },
     akteur: eingabe.akteur,
   });
 }

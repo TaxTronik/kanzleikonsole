@@ -43,7 +43,7 @@ vi.mock('@/server/tcms/programm/zustaendigkeit', () => ({
 }));
 
 import { DEMO } from '@/__tests__/tcms-fixtures';
-import { formRevision } from '@/server/actions/form-revision';
+import { TcmsKonflikt } from '@taxtronik/tcms-client';
 import {
   abschnittSpeichernAction,
   freigabeAnfordernAction,
@@ -122,8 +122,15 @@ describe('abschnittSpeichernAction', () => {
     { typ: 'baustein', art: 'ZIELE' },
   ]);
 
-  async function parse(felder: Array<[string, string]>) {
-    await abschnittSpeichernAction(MANDANT, null, formular(felder));
+  const GESEHEN = 'a'.repeat(64);
+
+  /** Formular des Editors: `bisher` ist das Merkmal des gezeigten Abschnitts. */
+  async function parse(felder: Array<[string, string]>, bisher: string | null = GESEHEN) {
+    await abschnittSpeichernAction(
+      MANDANT,
+      null,
+      formular(bisher === null ? felder : [...felder, ['bisher', bisher]]),
+    );
     return spec().parse!();
   }
 
@@ -142,6 +149,7 @@ describe('abschnittSpeichernAction', () => {
       data: {
         versionId: VERSION,
         key: 'teilbereich',
+        bisher: GESEHEN,
         bloecke: [
           { typ: 'text', text: 'Erster Absatz' },
           { typ: 'baustein', art: 'TEILBEREICH' },
@@ -154,7 +162,7 @@ describe('abschnittSpeichernAction', () => {
     expect(s.mandantId).toBe(MANDANT);
     expect(s.keinRecht).toBe('BEARBEITEN');
     expect(s.felder).toEqual({ bloecke: 'text', key: 'text' });
-    const d = dienst({ nummer: '1.3', geaendert: true });
+    const d = dienst({ nummer: '1.3', geaendert: true, sha256: 'b'.repeat(64) });
     await expect(s.aufruf(d, r.data, undefined)).resolves.toMatchObject({
       meldung: 'Abschnitt in Version 1.3 gespeichert.',
     });
@@ -162,48 +170,63 @@ describe('abschnittSpeichernAction', () => {
       params: { versionId: VERSION },
       body: {
         key: 'teilbereich',
+        bisher: GESEHEN,
         bloecke: (r.data as { bloecke: unknown }).bloecke,
       },
     });
   });
 
+  // Vollprüfung 2026-12-21 (S2): Den Vergleich macht der Dienst unter der Sperre der Version.
   it('überschreibt keinen Text, den inzwischen eine andere Person gespeichert hat', async () => {
-    const block = (text: string) => ({ typ: 'text' as const, text });
     const r = await parse([
       ['versionId', VERSION],
       ['key', 'kultur'],
       ['struktur', '[{"typ":"text"}]'],
       ['text', 'Eigene Fassung'],
-      ['expectedRevision', formRevision([block('Geladener Text')])],
     ]);
-    const lauf = (...bloecke: Array<ReturnType<typeof block>>) => {
-      const rufe = vi.fn(async (endpunkt: unknown) => ({
-        daten:
-          endpunkt === ENDPUNKTE.beschreibungLesen
-            ? { versionen: [{ id: VERSION, abschnitte: [{ key: 'kultur', bloecke }] }] }
-            : { nummer: '1.3', geaendert: true },
-        requestId: 'r',
-      }));
-      return { rufe, ergebnis: spec().aufruf({ rufe }, r.data, undefined) };
+    const body = {
+      key: 'kultur',
+      bloecke: [{ typ: 'text', text: 'Eigene Fassung' }],
+      bisher: GESEHEN,
     };
-
-    const fremd = lauf(block('Fremde Fassung'));
-    await expect(fremd.ergebnis).rejects.toMatchObject({
+    const veraltet = { rufe: vi.fn().mockRejectedValue(new TcmsKonflikt({ status: 409 })) };
+    await expect(spec().aufruf(veraltet, r.data, undefined)).resolves.toEqual({
+      ok: false,
       errorCode: 'CONFLICT',
-      message: expect.stringMatching(/^Die Angaben des Abschnitts wurden inzwischen geändert/),
+      error: expect.stringMatching(/^Der Abschnitt wurde inzwischen geändert.*nicht gespeichert/),
     });
-    expect(fremd.rufe).toHaveBeenCalledOnce();
+    // Nur der gesehene Stand, kein Nachlesen vor dem Speichern.
+    expect(veraltet.rufe).toHaveBeenCalledExactlyOnceWith(
+      ENDPUNKTE.beschreibungsabschnittSpeichern,
+      { params: { versionId: VERSION }, body },
+    );
 
-    const gleich = lauf(block('Geladener Text'));
-    await expect(gleich.ergebnis).resolves.toEqual({
-      revision: formRevision([block('Eigene Fassung')]),
+    // Der gespeicherte Stand gilt im offenen Editor als gesehen.
+    const gleich = dienst({ nummer: '1.3', geaendert: true, sha256: 'b'.repeat(64) });
+    await expect(spec().aufruf(gleich, r.data, undefined)).resolves.toEqual({
+      revision: 'b'.repeat(64),
       meldung: 'Abschnitt in Version 1.3 gespeichert.',
     });
-    expect(gleich.rufe).toHaveBeenLastCalledWith(ENDPUNKTE.beschreibungsabschnittSpeichern, {
-      params: { versionId: VERSION },
-      body: { key: 'kultur', bloecke: [block('Eigene Fassung')] },
-    });
   });
+
+  it.each([null, '', 'kein-hash'])(
+    'ohne gesehenen Stand (%j): kein Speichern, Hinweis zum Neuladen',
+    async (bisher) => {
+      const r = await parse(
+        [
+          ['versionId', VERSION],
+          ['key', 'kultur'],
+          ['struktur', '[{"typ":"text"}]'],
+          ['text', 'Eigene Fassung'],
+        ],
+        bisher,
+      );
+      expect(r).toMatchObject({
+        ok: false,
+        error: 'Der Abschnitt konnte nicht gelesen werden. Bitte laden Sie die Seite neu.',
+      });
+    },
+  );
 
   it('Textblock mit NUL (TCMS s8): Feldfehler mit dem Text des Vertrags, nicht „kürzen“', async () => {
     const r = await parse([

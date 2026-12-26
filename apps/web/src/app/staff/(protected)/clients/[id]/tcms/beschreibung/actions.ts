@@ -14,12 +14,14 @@
 //   - Zuständigkeit (Baustein VERANTWORTUNG) und Namen für den eingefrorenen
 //     Inhalt aus ihren eigenen Daten (server/tcms/programm/zustaendigkeit.ts),
 //     nie aus dem Formular,
-//   - den Vergleich beim Speichern eines Abschnitts: Der Vertrag kennt dort
-//     keinen gesehenen Stand, ein länger offener Editor überschriebe sonst den
-//     inzwischen gespeicherten Text einer anderen Person.
+//   - den gesehenen Stand eines Abschnitts (`bisher`, SHA-256 aus dem Lesen)
+//     aus dem Editor, nie nachgelesen: Der Dienst vergleicht ihn unter der
+//     Sperre der Version und weist einen veralteten Editor mit 409 ab, statt den
+//     inzwischen gespeicherten Text einer anderen Person zu überschreiben.
 // =============================================================================
 
 import { redirect } from 'next/navigation';
+import { TcmsKonflikt } from '@taxtronik/tcms-client';
 import { z } from 'zod';
 import {
   AbschnittSpeichernBodySchema,
@@ -32,8 +34,7 @@ import {
 } from '@taxtronik/tcms-contract';
 import { BAUSTEIN_LABEL, type BausteinArt } from '@taxtronik/tcms-domain';
 import type { TcmsAktionsErgebnis } from '@/components/tcms/programm/dialog';
-import type { ActionParseResult } from '@/server/actions/action-runner';
-import { assertFormRevision, formRevision } from '@/server/actions/form-revision';
+import type { ActionFailure, ActionParseResult } from '@/server/actions/action-runner';
 import { formList, formOptional, parseFormData } from '@/server/actions/form-data';
 import { tcmsKanzleiAktion } from '@/server/tcms/aktion';
 import { vertragsZeichenMeldung } from '@/server/tcms/zeichen';
@@ -93,13 +94,14 @@ const AbschnittFormular = z.object({
   entfernen: formList(z.array(z.string().regex(/^\d{1,2}$/)).max(40)),
   textNeu: formOptional(z.string().optional()),
   neuerBaustein: formOptional(z.enum(BAUSTEINE).or(z.literal('')).optional()),
-  expectedRevision: formOptional(z.string().optional()),
+  bisher: formOptional(z.string().optional()),
 });
+
+const ABSCHNITT_VERALTET =
+  'Der Abschnitt wurde inzwischen geändert oder die Version ist kein Entwurf mehr. Ihre Eingaben sind nicht gespeichert. Bitte kopieren Sie Ihren Text, laden Sie die Seite neu und tragen Sie ihn dort erneut ein.';
 
 type Abschnitt = z.output<typeof AbschnittSpeichernBodySchema> & {
   versionId: string;
-  /** Stand der Blöcke, aus dem die Eingaben stammen; ohne Angabe kein Vergleich. */
-  expectedRevision?: string | undefined;
 };
 
 function abschnittAus(formData: FormData): ActionParseResult<Abschnitt> {
@@ -108,9 +110,11 @@ function abschnittAus(formData: FormData): ActionParseResult<Abschnitt> {
     absentAsNull: true,
   });
   if (!f.ok) return f;
+  // Ohne gesehenen Stand kein Speichern: Nachlesen höbe den Vergleich auf.
+  const bisher = AbschnittSpeichernBodySchema.shape.bisher.safeParse(f.data.bisher);
   const json = parseJsonStrikt(new TextEncoder().encode(f.data.struktur));
   const struktur = json.ok ? StrukturSchema.safeParse(json.wert) : null;
-  if (!struktur?.success) {
+  if (!struktur?.success || !bisher.success) {
     return {
       ok: false,
       error: 'Der Abschnitt konnte nicht gelesen werden. Bitte laden Sie die Seite neu.',
@@ -140,7 +144,11 @@ function abschnittAus(formData: FormData): ActionParseResult<Abschnitt> {
     bloecke.push({ typ: 'baustein', art });
   }
   if (bloecke.length === 0) bloecke.push({ typ: 'text', text: '' });
-  const body = AbschnittSpeichernBodySchema.safeParse({ key: f.data.key, bloecke });
+  const body = AbschnittSpeichernBodySchema.safeParse({
+    key: f.data.key,
+    bloecke,
+    bisher: bisher.data,
+  });
   if (!body.success) {
     // Basisregel der Freitexte (TCMS s8): Text des Vertrags am Textfeld.
     const zeichen = body.error.issues
@@ -162,8 +170,7 @@ function abschnittAus(formData: FormData): ActionParseResult<Abschnitt> {
       fieldErrors: { text: ['Bitte kürzen Sie den Text.'] },
     };
   }
-  const { versionId, expectedRevision } = f.data;
-  return { ok: true, data: { ...body.data, versionId, expectedRevision } };
+  return { ok: true, data: { ...body.data, versionId: f.data.versionId } };
 }
 
 export async function abschnittSpeichernAction(
@@ -176,30 +183,26 @@ export async function abschnittSpeichernAction(
     keinRecht: 'BEARBEITEN',
     felder: { bloecke: 'text', key: 'text' },
     parse: () => abschnittAus(formData),
-    aufruf: async (dienst, a) => {
-      if (a.expectedRevision) {
-        const { daten: stand } = await dienst.rufe(ENDPUNKTE.beschreibungLesen, { query: {} });
-        // Eine unbekannte Version weist der Dienst beim Speichern ab.
-        const version = stand.versionen.find((v) => v.id === a.versionId);
-        if (version) {
-          const gespeichert = version.abschnitte.find((x) => x.key === a.key);
-          assertFormRevision(
-            a.expectedRevision,
-            gespeichert?.bloecke ?? [],
-            'Die Angaben des Abschnitts',
-          );
-        }
+    aufruf: async (
+      dienst,
+      { versionId, ...body },
+    ): Promise<{ revision: string; meldung: string } | ActionFailure> => {
+      try {
+        const { daten } = await dienst.rufe(ENDPUNKTE.beschreibungsabschnittSpeichern, {
+          params: { versionId },
+          body,
+        });
+        return {
+          // Gespeicherter Stand: Der nächste Versuch aus demselben Editor nennt ihn als gesehen.
+          revision: daten.sha256,
+          meldung: daten.geaendert
+            ? `Abschnitt in Version ${daten.nummer} gespeichert.`
+            : 'Keine Änderungen.',
+        };
+      } catch (fehler) {
+        if (!(fehler instanceof TcmsKonflikt)) throw fehler;
+        return { ok: false, error: ABSCHNITT_VERALTET, errorCode: 'CONFLICT' };
       }
-      const { daten } = await dienst.rufe(ENDPUNKTE.beschreibungsabschnittSpeichern, {
-        params: { versionId: a.versionId },
-        body: { key: a.key, bloecke: a.bloecke },
-      });
-      return {
-        revision: formRevision(a.bloecke),
-        meldung: daten.geaendert
-          ? `Abschnitt in Version ${daten.nummer} gespeichert.`
-          : 'Keine Änderungen.',
-      };
     },
   });
 }

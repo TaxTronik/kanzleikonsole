@@ -7,7 +7,7 @@
 // „Risiko aufnehmen“ nur mit Recht und passender Zuständigkeit, Meldungen aus
 // der Weiterleitung nur nach strenger Prüfung.
 // Fachkatalog: TCMS-DIENST-001
-import { screen, within } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
@@ -156,6 +156,83 @@ describe('Geschäftsprofil', () => {
       within(abgelehnt).getByRole('button', { name: /Doch aufnehmen\s?\(EC-UST-12\)/ }),
     ).toBeTruthy();
     expect(screen.queryByText(/deckungsgleich/)).toBeNull();
+  });
+
+  it('offener Vorschlag lässt sich auf dem gezeigten Profilstand begründet ablehnen', async () => {
+    const d = daten();
+    mitOffenenVorschlaegen(d);
+    h.tenantLesen.mockResolvedValue({ ...ZUST, berufstraeger: null });
+    await rendern();
+    const neu = screen.getByRole('region', { name: 'Neu vorgeschlagen' });
+    // Ohne Zuständigkeit ist nur das Aufnehmen gesperrt.
+    fireEvent.click(within(neu).getByRole('button', { name: /Ablehnen …\s?\(EC-UST-11\)/ }));
+    const form = screen.getByRole('dialog').querySelector('form')!;
+    expect(Object.fromEntries(new FormData(form))).toMatchObject({
+      code: 'EC-UST-11',
+      profilStandId: 'cmvf9k8fl007og87dilm7agso',
+    });
+  });
+
+  it('Kernrisiko: kein Ablehnen', async () => {
+    const d = daten();
+    mitOffenenVorschlaegen(d);
+    d.profil.vorschlaege.find((v) => v.code === 'EC-UST-11')!.kern = true;
+    await rendern();
+    expect(screen.queryByRole('button', { name: /Ablehnen …/ })).toBeNull();
+  });
+
+  /** Stand ab 01.01.2027 im Voraus erfasst; nur er schlägt EC-UST-11 vor. */
+  function mitGeplantemStand(d: ReturnType<typeof daten>) {
+    const offen = d.profil.staende.find((s) => s.gueltigBis === null)!;
+    offen.gueltigBis = '2027-01-01';
+    d.profil.staende.push({
+      ...offen,
+      id: 'cmgeplanterstand',
+      gueltigAb: '2027-01-01',
+      gueltigBis: null,
+    });
+    // Zum Stichtag gilt EC-UST-11 noch nicht als vorgeschlagen und hat keine Zeile.
+    d.profil.vorschlaege = d.profil.vorschlaege.filter((v) => v.code !== 'EC-UST-11');
+    d.profil.risiken = d.profil.risiken.filter((r) => r.code !== 'EC-UST-11');
+    d.kontext.risiken = d.kontext.risiken.filter((r) => r.code !== 'EC-UST-11');
+  }
+
+  it('im Voraus erfasster Stand: zusätzliche Vorschläge mit dessen Stand entscheidbar', async () => {
+    mitGeplantemStand(daten());
+    await rendern();
+    const geplant = screen.getByRole('region', { name: 'Ab 01.01.2027 zusätzlich vorgeschlagen' });
+    expect(within(geplant).getByRole('button', { name: /Risiko aufnehmen/ })).toBeTruthy();
+    fireEvent.click(within(geplant).getByRole('button', { name: /Ablehnen …/ }));
+    const form = screen.getByRole('dialog').querySelector('form')!;
+    expect(new FormData(form).get('profilStandId')).toBe('cmgeplanterstand');
+  });
+
+  it('im Voraus erfasster Stand: Ablehnung bleibt mit Begründung und Aufnahme sichtbar', async () => {
+    const d = daten();
+    const zeile = d.profil.risiken.find((r) => r.code === 'EC-UST-11')!;
+    mitGeplantemStand(d);
+    d.profil.risiken.push({
+      ...zeile,
+      entscheidung: 'ABGELEHNT',
+      ablehnungsgrund: 'Der Kanal startet doch nicht',
+    });
+    await rendern();
+    const geplant = screen.getByRole('region', { name: 'Ab 01.01.2027 zusätzlich vorgeschlagen' });
+    expect(geplant.textContent).toContain('Ablehnung: Der Kanal startet doch nicht');
+    expect(
+      within(geplant).getByRole('button', { name: /Doch aufnehmen\s?\(EC-UST-11\)/ }),
+    ).toHaveProperty('disabled', false);
+    expect(within(geplant).queryByRole('button', { name: /Ablehnen …/ })).toBeNull();
+  });
+
+  it('im Voraus erfasster Stand: bereits übernommenes Risiko erscheint nicht erneut', async () => {
+    const d = daten();
+    const zeile = d.profil.risiken.find((r) => r.code === 'EC-UST-11')!;
+    expect(zeile.entscheidung).toBe('UEBERNOMMEN');
+    mitGeplantemStand(d);
+    d.profil.risiken.push(zeile);
+    await rendern();
+    expect(screen.queryByRole('region', { name: /zusätzlich vorgeschlagen/ })).toBeNull();
   });
 
   it.each([

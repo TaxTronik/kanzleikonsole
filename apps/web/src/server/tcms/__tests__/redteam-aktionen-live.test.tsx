@@ -612,7 +612,12 @@ const ERSATZ_FREIGABE = 'freigabe0000000000000001';
     alsPortal(janaAnders, ANDERER);
     const aufgaben = await import('@/app/portal/(protected)/tcms/aufgaben/[id]/actions');
     expect(
-      await aufgaben.portalAufgabeBestaetigenAction(dfTalwind, null, new FormData()),
+      await aufgaben.portalAufgabeBestaetigenAction(
+        dfTalwind,
+        null,
+        // Gültige Form: Der Angriff erreicht den Dienst, nicht nur `parse`.
+        formular({ bisher: 'f'.repeat(64) }),
+      ),
     ).toMatchObject({ ok: false });
     expect(
       await aufgaben.portalAnlageEntfernenAction(dfTalwind, 'nachweisaaa1', null, new FormData()),

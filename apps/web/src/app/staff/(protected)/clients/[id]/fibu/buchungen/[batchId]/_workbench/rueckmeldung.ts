@@ -7,9 +7,9 @@
 // `taxWarnings` sind Hinweise einer erfolgreichen Antwort und zur Anzeige
 // bestimmt (FP-S2-N05), anders als `meldung` eines Fehlers. Fehler zeigen nur
 // feste Texte: `buchungen` liefert server/fibu/zustand.ts je Buchungs-ID
-// (FP-V2-N01); hier kommen Belegnummer und Datum aus dem Stapel dazu. Ein Konflikt
-// (409) nennt nur seinen Grund; was er im jeweiligen Schritt heißt und was zu tun
-// ist, sagen die Texte unten.
+// (FP-V2-N01); hier kommen Belegnummer und Datum aus dem Stapel dazu. Nennt ein
+// Konflikt (409 STATUS_UNPASSEND) seine Ursache, gilt deren fester Text; ohne sie
+// (älterer Dienst) zählen die Texte unten die möglichen Ursachen des Schritts auf.
 // =============================================================================
 
 import {
@@ -86,7 +86,10 @@ export function afaFehlerText(ergebnis: ActionResult): string {
 const BUCHUNG_UNGENANNT =
   'Mindestens eine Buchung des Stapels erfüllt die fachlichen Voraussetzungen nicht; welche, ist nicht bekannt. Bitte prüfen Sie vor allem Buchungen auf diesen Konten: Bewirtung (abziehbarer und nicht abziehbarer Teil gehören auf getrennte Konten), AfA (nur am Anlagegut buchen), Privatnutzung und Entnahmen (nur als manuelle Buchung mit der EÜR-Wirkung „unbar, angesetzt“), Forderungen und Verbindlichkeiten (Zahlungen direkt auf das Erlös- oder Aufwandskonto buchen), Anlagekonten (Zugänge höchstens bis zu den Anschaffungskosten) und Privatkonten.';
 
-/** Fehlertext samt betroffenen Buchungen mit Belegnummer und Datum. */
+/**
+ * Fehlertext samt betroffenen Buchungen mit Belegnummer und Datum. Den Grund je Buchung
+ * nennt eine Zeile nur, wenn ihn nicht schon die Meldung darüber nennt.
+ */
 export function stapelFehlerText(
   ergebnis: ActionResult,
   buchungen: readonly Pick<BuchungSicht, 'id' | 'reference' | 'postingDate'>[],
@@ -96,15 +99,15 @@ export function stapelFehlerText(
   if (betroffen.length === 0) {
     return nennt(ergebnis, 'BUCHUNG_UNGUELTIG') ? BUCHUNG_UNGENANNT : actionErrorText(ergebnis);
   }
-  const zeilen = betroffen
-    .slice(0, MAX_BETROFFENE)
-    .map(
-      (buchung) =>
-        `${buchung.reference} vom ${kalendertag(buchung.postingDate)}: ${gruende[buchung.id]!.join(' ')}`,
-    );
+  const meldung = actionErrorText(ergebnis);
+  const zeilen = betroffen.slice(0, MAX_BETROFFENE).map((buchung) => {
+    const zeile = `${buchung.reference} vom ${kalendertag(buchung.postingDate)}`;
+    const eigene = gruende[buchung.id]!.filter((grund) => grund !== meldung);
+    return eigene.length === 0 ? zeile : `${zeile}: ${eigene.join(' ')}`;
+  });
   const weitere = betroffen.length - zeilen.length;
   return [
-    actionErrorText(ergebnis),
+    meldung,
     'Betroffene Buchungen:',
     ...zeilen,
     ...(weitere > 0 ? [`und ${String(weitere)} weitere`] : []),
@@ -177,29 +180,29 @@ const NICHT_ZURUECKSTELLBAR =
 const STAPEL_NICHT_LOESCHBAR =
   'Der Stapel lässt sich nicht löschen: Er ist kein Entwurf mehr, enthält inzwischen Buchungen, oder das Gegenstück eines Geldtransits ist schon festgeschrieben. Bitte laden Sie die Seite neu.';
 
-const konfliktVon = (ergebnis: ActionResult) => (ergebnis as FibuFehlschlag).konflikt;
+/** STATUS_UNPASSEND ohne Ursache; mit Ursache nennt schon die Meldung den Grund. */
+const unpassendOhneUrsache = (ergebnis: ActionResult): boolean => {
+  const { konflikt, ursache } = ergebnis as FibuFehlschlag;
+  return konflikt === 'STATUS_UNPASSEND' && ursache === undefined;
+};
 
 /** Ablehnung des Festschreibens; eine nötige Berichtigung nennt ihre Zeiträume. */
 export function festschreibFehlerText(
   ergebnis: ActionResult,
   buchungen: readonly Pick<BuchungSicht, 'id' | 'reference' | 'postingDate'>[],
 ): string {
-  if (konfliktVon(ergebnis) === 'STATUS_UNPASSEND') return NICHT_FESTSCHREIBBAR;
+  if (unpassendOhneUrsache(ergebnis)) return NICHT_FESTSCHREIBBAR;
   const zeitraeume = (ergebnis as FibuFehlschlag).conflictKeys ?? [];
   if (zeitraeume.length === 0) return stapelFehlerText(ergebnis, buchungen);
   return `Geprüfte oder abgegebene Zeiträume sind betroffen: ${zeitraeume.map(berichtigungszeitraum).join(', ')}. Vor dem Festschreiben bestätigt die Leitung die Berichtigung.`;
 }
 
 export function auslagernFehlerText(ergebnis: ActionResult): string {
-  return konfliktVon(ergebnis) === 'STATUS_UNPASSEND'
-    ? NICHT_ZURUECKSTELLBAR
-    : actionErrorText(ergebnis);
+  return unpassendOhneUrsache(ergebnis) ? NICHT_ZURUECKSTELLBAR : actionErrorText(ergebnis);
 }
 
 export function stapelLoeschFehlerText(ergebnis: ActionResult): string {
-  return konfliktVon(ergebnis) === 'STATUS_UNPASSEND'
-    ? STAPEL_NICHT_LOESCHBAR
-    : actionErrorText(ergebnis);
+  return unpassendOhneUrsache(ergebnis) ? STAPEL_NICHT_LOESCHBAR : actionErrorText(ergebnis);
 }
 
 /** Ein Stornoentwurf bleibt, solange eine Neubuchung auf ihn baut. */
@@ -208,9 +211,10 @@ export function loeschFehlerText(
   buchung: Pick<BuchungSicht, 'reversalOfId'>,
   buchungen: readonly Pick<BuchungSicht, 'reference' | 'correctionOfId'>[],
 ): string {
-  if (konfliktVon(ergebnis) !== 'STATUS_UNPASSEND' || buchung.reversalOfId === null) {
-    return actionErrorText(ergebnis);
-  }
+  const wegenNeubuchung =
+    unpassendOhneUrsache(ergebnis) ||
+    (ergebnis as FibuFehlschlag).ursache === 'STORNO_HAT_NEUBUCHUNG';
+  if (!wegenNeubuchung || buchung.reversalOfId === null) return actionErrorText(ergebnis);
   const neubuchung = buchungen.find((eintrag) => eintrag.correctionOfId === buchung.reversalOfId);
   return neubuchung
     ? `Zu diesem Storno gibt es die Neubuchung ${neubuchung.reference}. Löschen Sie zuerst die Neubuchung, danach das Storno.`

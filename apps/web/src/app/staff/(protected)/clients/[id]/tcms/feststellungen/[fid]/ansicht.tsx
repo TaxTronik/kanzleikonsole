@@ -10,7 +10,11 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { ArrowLeft, CalendarClock, EyeOff, Info } from 'lucide-react';
-import type { FeststellungDetailSchema, KontextAntwort } from '@taxtronik/tcms-contract';
+import {
+  p153HatFrist,
+  type FeststellungDetailSchema,
+  type KontextAntwort,
+} from '@taxtronik/tcms-contract';
 import {
   ANZEIGE_LABEL,
   AUSWIRKUNG_BADGE,
@@ -63,8 +67,7 @@ import {
 import { TcmsKopf, type TcmsKopfDaten } from '@/components/tcms/kopf';
 import { TcmsLeer } from '@/components/tcms/leer';
 import { badgeKlasse } from '@/components/tcms/ton';
-import { formRevision } from '@/server/actions/form-revision';
-import { wuerdigungStand } from '@/server/tcms/feststellungen/wuerdigung';
+import { WEITER_VERWERFEN_OFFEN } from '@/server/tcms/feststellungen/weiter';
 import type { TcmsNamen } from '@/server/tcms/namen';
 import type { TcmsMandantSeite } from '@/server/tcms/seite';
 import { TCMS_KEIN_RECHT } from '@/server/tcms/zustand';
@@ -305,6 +308,11 @@ function unterzeilen(l: Lage): Partial<Record<FeststellungStatus, string>> {
   };
 }
 
+/** Offener Antrag auf Verwerfen: zuerst bestätigen oder ablehnen. */
+function verwerfenOffen(f: Lage['f']): boolean {
+  return f.verwerfen !== null && f.status !== 'VERWORFEN';
+}
+
 function StatusKarte({ l }: { l: Lage }) {
   const { f } = l;
   // Vorschau aus der Domain; ob weitergeschaltet wird, entscheidet der Dienst.
@@ -314,9 +322,14 @@ function StatusKarte({ l }: { l: Lage }) {
     p153Entschieden: p153Abschliessend(f.p153?.entscheidung),
     massnahmen: f.massnahmen.length,
     massnahmenOffen: f.massnahmen.filter((m) => m.status === 'OFFEN').length,
-    nachkontrolleOhneBefund: f.nachkontrolle?.anzeige === 'OHNE_BEFUND',
+    nachkontrolleOhneBefund: f.nachkontrolle?.ohneBefund ?? false,
+    nachkontrolleUeberholt: f.nachkontrolle?.ueberholt ?? false,
   });
-  const grund = l.sperre ?? (schritt.blockiert ? `Noch nicht möglich: ${schritt.blockiert}` : null);
+  // Diese Sperre des Dienstes steht nicht in der Domain.
+  const blockiert =
+    schritt.blockiert ??
+    (schritt.ziel === 'GESCHLOSSEN' && verwerfenOffen(f) ? WEITER_VERWERFEN_OFFEN : null);
+  const grund = l.sperre ?? (blockiert ? `Noch nicht möglich: ${blockiert}` : null);
   return (
     <section className="card mt-4 mb-4 px-6 py-5" aria-label="Status der Feststellung">
       <FeststellungStepper status={f.status} unterzeilen={unterzeilen(l)} />
@@ -324,8 +337,8 @@ function StatusKarte({ l }: { l: Lage }) {
         <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-default pt-3">
           <span className="text-sm text-secondary">
             Nächster Schritt: <strong>{FESTSTELLUNG_STATUS_LABEL[schritt.ziel]}</strong>
-            {schritt.blockiert ? (
-              <span className="text-muted"> — noch nicht möglich: {schritt.blockiert}</span>
+            {blockiert ? (
+              <span className="text-muted"> — noch nicht möglich: {blockiert}</span>
             ) : null}
           </span>
           <AktionsKnopf
@@ -386,7 +399,12 @@ function Sachverhalt({ l }: { l: Lage }) {
             auswirkung={f.auswirkung}
             auswirkungFest={f.p153 !== null}
             ursache={f.ursache}
-            revision={formRevision(wuerdigungStand(f))}
+            // Gesehener Stand; als JSON, damit Zeilenenden erhalten bleiben.
+            bisher={JSON.stringify({
+              schwere: f.schwere,
+              auswirkung: f.auswirkung,
+              ursache: f.ursache,
+            })}
           />
         ) : null
       }
@@ -682,6 +700,7 @@ function P153Karte({ l }: { l: Lage }) {
         wert: o,
         titel: p153OptionTitel(o),
         text: P153_ERLAEUTERUNG[o],
+        mitFrist: p153HatFrist(o),
       }))}
       sperrGrund={l.p153Sperre}
       sperrHinweis={p153Hinweis(l)}
@@ -704,7 +723,8 @@ function P153Karte({ l }: { l: Lage }) {
 function Nachkontrolle({ l }: { l: Lage }) {
   const { f, ctx } = l;
   const nk = f.nachkontrolle;
-  const ersetzbar = !nk || nk.anzeige === 'MIT_BEFUND' || nk.anzeige === 'ENTFALLEN';
+  // Regel des Dienstes (maßgeblicher Stand samt Nachträgen, letzte Maßnahme).
+  const ersetzbar = !nk || nk.ersetzbar;
   const moeglich = f.status === 'MASSNAHMEN_OFFEN' || f.status === 'NACHKONTROLLE';
   const quelleCode = f.durchfuehrung?.code ?? kontrollCode(f.quelleText);
   return (
@@ -733,6 +753,25 @@ function Nachkontrolle({ l }: { l: Lage }) {
                 <TcmsText>{nk.periodeLabel}</TcmsText> · fällig {isoDatumText(nk.faelligAm)}
                 {nk.ausserplanmaessig ? ' · außerplanmäßig' : ''}
               </p>
+              {nk.nachtrag ? (
+                <p className="text-xs text-muted mt-1">
+                  maßgeblich:{' '}
+                  <Link
+                    href={l.mitStand(
+                      `${l.basis}/durchfuehrungen/${encodeURIComponent(nk.nachtrag.id)}`,
+                    )}
+                    className="underline"
+                  >
+                    <TcmsText>{nk.nachtrag.periodeLabel}</TcmsText>
+                  </Link>
+                </p>
+              ) : null}
+              {nk.ueberholt ? (
+                <p className="text-xs text-secondary mt-1">
+                  Nach dieser Nachkontrolle wurde eine Maßnahme angelegt oder erledigt – zum
+                  Schließen ist eine erneute Nachkontrolle nötig.
+                </p>
+              ) : null}
             </div>
             <span className="text-xs text-muted">
               Wirksamkeit der Maßnahmen wird mit dieser Durchführung belegt.
@@ -908,11 +947,10 @@ function VerwerfenAntrag({ l }: { l: Lage }) {
 
 function WeitereAktionen({ l }: { l: Lage }) {
   const { f, ctx } = l;
-  const verwerfenOffen = f.verwerfen !== null && f.status !== 'VERWORFEN';
   return (
     <Karte id="fs-weitere" titel="Weitere Aktionen">
       <div className="flex flex-col gap-3 px-6 py-4">
-        {verwerfenOffen ? (
+        {verwerfenOffen(f) ? (
           <VerwerfenAntrag l={l} />
         ) : f.status !== 'VERWORFEN' ? (
           <VerwerfenDialog

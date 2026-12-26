@@ -48,6 +48,9 @@ implementation:
     wurden, meldet fibu als überholt und nimmt weder Prüfvermerk noch
     ELSTER-Vorgang an. Die Oberfläche nennt diesen Grund und verweist auf
     eine neue Revision, statt von sperrenden Abweichungen zu sprechen.
+    Stand 26. Dezember 2026 (ungeprüfter Entwurf) – Überholt ist eine Fassung
+    auch, wenn die Gestattung der Ist-Versteuerung nach der Berechnung endete.
+    Die Sondervorauszahlung bleibt übermittelbar, wenn sich das Vorjahr ändert.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidung 5 (ELSTER)
@@ -207,9 +210,12 @@ F6 auch für einen Arbeitsstand (DRAFT), den fibu inzwischen annimmt; den Testve
 der Quellstand nicht an (Portalzertifikat und PIN fehlen), die Aktion kennt ihn. Der Knopf für die
 Übermittlung an das Finanzamt ist sichtbar, aber gesperrt.
 
-Überholt fibu eine Fassung (`entriesSinceCutoff` größer null, FP-S1-N05), sperrt die Oberfläche
+Überholt fibu eine Fassung (`entriesSinceCutoff` größer null, FP-S1-N05, oder
+`cashVatEndedSinceCutoff`), sperrt die Oberfläche
 Prüfvermerk und lokale Prüfung mit diesem Grund und nennt den Ausweg, eine neue Revision; die Liste
-der Voranmeldungen zeigt „überholt, bitte neu berechnen“. Maßgeblich bleibt die Prüfung in fibu.
+der Voranmeldungen zeigt „überholt, bitte neu berechnen“. Bei der Sondervorauszahlung zählt
+`entriesSinceCutoff` Buchungen des Vorjahres; fibu nimmt sie weiter an, die Oberfläche zeigt nur einen
+Hinweis (26. Dezember 2026). Maßgeblich bleibt die Prüfung in fibu.
 
 ## Bekannte Abweichungen und Grenzen
 

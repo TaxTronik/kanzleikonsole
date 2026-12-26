@@ -6,7 +6,7 @@
 // Zuständigen nur aus der kanzleikonsole (Seite der Kontrolle bestimmt die
 // Liste), maskierte Feststellung ohne Inhalt, Sperre, Zustände.
 // Fachkatalog: TCMS-DIENST-001, TCMS-AKTEUR-001
-import { screen, within } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
@@ -237,6 +237,54 @@ describe('Kontrollmatrix – Detail', () => {
       expect(detail.textContent).toContain('beantragt von Leon Akte');
     },
   );
+
+  it('Entscheidung sendet die gezeigte Mindestfrequenz, Freigeben wie Ablehnen', async () => {
+    const daten = tcmsFixtures.kontrolleKEc02();
+    daten.kontrolle.ableitung.mindest = { turnus: 'QUARTALSWEISE', anlass: true };
+    antworten({ detail: ok(daten) });
+    await renderServer(TcmsKontrollenPage(mit({ kontrolle: idVon('K-EC-02') })));
+    const gesehen = (form: HTMLFormElement) => {
+      const fd = new FormData(form);
+      return [fd.get('entscheidung'), fd.get('mindestTurnus'), fd.get('mindestAnlass')];
+    };
+    const detail = screen.getByRole('region', { name: /^K-EC-02 · / });
+    const frei = within(detail).getByRole('button', { name: /Abweichung freigeben/ });
+    expect(gesehen(frei.closest('form')!)).toEqual(['FREIGEBEN', 'QUARTALSWEISE', 'true']);
+    fireEvent.click(within(detail).getByRole('button', { name: 'Ablehnen …' }));
+    expect(gesehen(screen.getByRole('dialog').querySelector('form')!)).toEqual([
+      'ABLEHNEN',
+      'QUARTALSWEISE',
+      'true',
+    ]);
+  });
+
+  it('Turnus verstrichen, Plan unvollständig, entfernte Durchführung: verständlich, ohne toten Link', async () => {
+    const daten = tcmsFixtures.kontrolleKEc08();
+    const eintrag = liste.kontrollen.find((k) => k.code === 'K-EC-08')!;
+    for (const k of [daten.kontrolle, eintrag]) {
+      Object.assign(k, {
+        betrieb: 'KEINE',
+        turnusVerstrichenSeit: '2026-09-10T00:00:00.000Z',
+        planUnvollstaendig: true,
+      });
+    }
+    const [erste] = daten.durchfuehrungen;
+    daten.durchfuehrungen = [{ ...erste!, entfernt: true }];
+    kontext.programm!.wirksamBis = '2026-07-31T00:00:00.000Z';
+    antworten({ detail: ok(daten) });
+    await renderServer(TcmsKontrollenPage(mit({ kontrolle: eintrag.id })));
+    expect(
+      within(screen.getByRole('region', { name: 'Liste der Kontrollen' })).getAllByText(
+        'Turnus verstrichen',
+      ),
+    ).toHaveLength(1);
+    const detail = screen.getByRole('region', { name: /^K-EC-08 · / });
+    expect(detail.textContent).toContain('wäre am 10.09.2026 fällig gewesen');
+    expect(detail.textContent).toContain('nicht vollständig dokumentiert');
+    expect(within(detail).getByRole('link', { name: 'Cockpit' }).getAttribute('href')).toBe(BASIS);
+    expect(detail.querySelector('a[href*="/durchfuehrungen/"]')).toBeNull();
+    expect(detail.textContent).toContain('nach dem Stichtag durch eine Neuplanung entfernt');
+  });
 
   it('freigegebene Abweichung: Aufheben statt Entscheiden', async () => {
     await renderServer(TcmsKontrollenPage(mit({ kontrolle: idVon('K-EC-08') })));

@@ -369,12 +369,25 @@ function formular(felder: Record<string, string | string[]>): FormData {
     }
     const versionId = v.id;
 
+    // Gesehener Stand des Abschnitts wie im versteckten Feld des Formulars (TCMS-DIENST-001).
+    const bisher = async () => {
+      const version = (await lesen()).versionen.find((x) => x.id === versionId);
+      const stand = version?.abschnittMerkmale?.find((x) => x.key === 'kultur')?.sha256;
+      expect(stand).toMatch(/^[0-9a-f]{64}$/);
+      return stand!;
+    };
     const text = `Live-Test ${new Date().toISOString()}`;
     expect(
       await aktionen.abschnittSpeichernAction(
         DEMO.talwind,
         null,
-        formular({ versionId, key: 'kultur', struktur: '[{"typ":"text"}]', text }),
+        formular({
+          versionId,
+          key: 'kultur',
+          struktur: '[{"typ":"text"}]',
+          bisher: await bisher(),
+          text,
+        }),
       ),
     ).toMatchObject({ ok: true, meldung: expect.stringContaining('gespeichert') });
     expect(
@@ -431,6 +444,7 @@ function formular(felder: Record<string, string | string[]>): FormData {
           versionId,
           key: 'kultur',
           struktur: '[{"typ":"text"}]',
+          bisher: await bisher(),
           text: text + ' Nachtrag zur Review.',
         }),
       ),

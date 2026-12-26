@@ -89,6 +89,7 @@ vi.mock('@/server/tcms/portal/meldevorgang', async (original) => ({
   offeneMeldungenKlaeren: h.klaeren,
 }));
 
+import { GESEHEN_FEHLT } from '@/server/tcms/gesehen';
 import { DEMO, tcmsFixtures } from '@/__tests__/tcms-fixtures';
 import { TCMS_AKTION_TEXTE, TCMS_KEIN_RECHT, TCMS_KONFLIKT_TEXTE } from '@/server/tcms/zustand';
 import { CODE_ANFORDERN_KONFLIKT, CODE_NICHT_MEHR_GUELTIG } from '@/components/tcms/portal/texte';
@@ -670,7 +671,7 @@ describe('portalAnlagenHochladenAction', () => {
 });
 
 describe('Bestätigen und Zurückgeben (zweite Person beim Mandanten)', () => {
-  it('Vier-Augen prüft der Dienst; die Aktion sendet nur ID und Begründung', async () => {
+  it('Vier-Augen prüft der Dienst; die Aktion sendet ID, Begründung bzw. gesehene Fassung', async () => {
     const begruendung = 'Die Bankbelege für September fehlen noch vollständig in der Ablage.';
     await portalAufgabeZurueckgebenAction(AUFGABE, null, formular([['begruendung', begruendung]]));
     expect(spec().keinRecht).toBe('STANDARD');
@@ -679,12 +680,26 @@ describe('Bestätigen und Zurückgeben (zweite Person beim Mandanten)', () => {
       params: { durchfuehrungId: AUFGABE },
       body: { begruendung },
     });
-    await portalAufgabeBestaetigenAction(AUFGABE, null, new FormData());
+    const bisher = 'f'.repeat(64);
+    await portalAufgabeBestaetigenAction(AUFGABE, null, formular([['bisher', bisher]]));
     ({ d } = await lauf({}));
     expect(d.rufe).toHaveBeenCalledWith(ENDPUNKTE.portalAufgabeBestaetigen, {
       params: { durchfuehrungId: AUFGABE },
+      body: { bisher },
     });
   });
+
+  it.each([[[]], [[['bisher', 'kaputt']]]] as Array<[Array<[string, string]>]>)(
+    'Bestätigen ohne gültige gesehene Fassung: klare Meldung, kein Dienstaufruf (%j)',
+    async (felder) => {
+      await portalAufgabeBestaetigenAction(AUFGABE, null, formular(felder));
+      expect(spec().parse!()).toEqual({
+        ok: false,
+        error: GESEHEN_FEHLT,
+        errorCode: 'VALIDATION_ERROR',
+      });
+    },
+  );
 });
 
 describe('portalEreignisMeldenAction', () => {

@@ -63,13 +63,48 @@ import { TcmsTextListe } from '@/components/tcms/text';
 
 export const metadata = { title: 'Tax-CMS – Länder-Monitor' };
 
+type LandHistorie = LaenderMonitor['historie'][number];
+
+/**
+ * Beträge für die Vorbelegung. Hat das Land für das laufende Jahr noch keinen
+ * Stand (`nichtAktuell` des Dienstes), gelten seine Beträge früheren Jahren: Das
+ * laufende Jahr bleibt leer (Pflichtfeld); der bisherige laufende Betrag wird
+ * nur dann Vorjahr, wenn der Stand aus dem direkten Vorjahr stammt.
+ */
+function betraegeAus(
+  stand: LandStand,
+  nichtAktuell: boolean,
+  heute: string,
+): Pick<LandWerte, 'fernverkaeufeLfdEur' | 'fernverkaeufeVorjahrEur' | 'hinweise'> {
+  if (!nichtAktuell) {
+    return {
+      fernverkaeufeLfdEur: stand.fernverkaeufeLfdEur,
+      fernverkaeufeVorjahrEur: stand.fernverkaeufeVorjahrEur,
+    };
+  }
+  const jahr = Number(heute.slice(0, 4));
+  const ausVorjahr = Number(stand.stand.slice(0, 4)) === jahr - 1;
+  const standText = isoDatumText(stand.stand);
+  return {
+    fernverkaeufeLfdEur: null,
+    fernverkaeufeVorjahrEur: ausVorjahr ? stand.fernverkaeufeLfdEur : null,
+    hinweise: {
+      lfd: `Betrag für ${jahr} eintragen; der letzte Stand (${standText}) gilt einem früheren Jahr.`,
+      vorjahr: ausVorjahr
+        ? `Betrag für ${jahr - 1} aus dem Stand vom ${standText}; bitte prüfen, ob er das ganze Jahr umfasst.`
+        : `Betrag für ${jahr - 1} eintragen; dafür liegt kein Stand vor.`,
+    },
+  };
+}
+
 /** Formularwerte aus dem jüngsten Stand der Historie (Kalendertage wie im Vertrag). */
-function werteAus(stand: LandStand): LandWerte {
+function werteAus(historie: LandHistorie | undefined, heute: string): LandWerte | null {
+  const stand = historie?.staende[0];
+  if (!stand) return null;
   return {
     id: stand.id,
     land: stand.land,
-    fernverkaeufeLfdEur: stand.fernverkaeufeLfdEur,
-    fernverkaeufeVorjahrEur: stand.fernverkaeufeVorjahrEur,
+    ...betraegeAus(stand, historie.nichtAktuell, heute),
     lagerSeit: stand.lagerSeit,
     oss: stand.oss,
     lokaleUstNr: stand.lokaleUstNr,
@@ -99,15 +134,15 @@ function kanaeleText(kanaele: readonly string[]): ReactNode {
 
 function LandFormular({
   aktion,
-  stand,
+  werte,
   heute,
 }: {
   aktion: TcmsAktion;
-  stand: LandStand | null;
+  werte: LandWerte | null;
   heute: string;
 }) {
-  return stand ? (
-    <LandStandFormular aktion={aktion} land={werteAus(stand)} heute={heute} />
+  return werte ? (
+    <LandStandFormular aktion={aktion} land={werte} heute={heute} />
   ) : (
     <p className="text-sm text-muted">Für dieses Land liegt noch kein Stand vor.</p>
   );
@@ -216,6 +251,7 @@ function LaenderListe({
             feststellungen={feststellungen}
             profil={ctx.profil}
             laenderStand={ctx.laenderStand}
+            stichtag={ctx.stand}
             landHref={landHref}
             feststellungHref={feststellungHref}
             ausgewaehlt={ausgewaehlt}
@@ -302,7 +338,7 @@ export default async function TcmsLaenderPage({
   // Nur ein Land, das der Dienst im Monitor führt.
   const landParam = param(sp, 'land');
   const auswahl = ctx.laender.find((l) => l.land === landParam) ?? null;
-  const historie = new Map(daten.historie.map((h) => [h.land, h.staende]));
+  const historie = new Map(daten.historie.map((h) => [h.land, h] as const));
   const feststellungen = new Map(daten.feststellungen.map((f) => [f.land, f.eintraege]));
   const juengster =
     daten.historie
@@ -344,8 +380,8 @@ export default async function TcmsLaenderPage({
           speichern={speichern}
           hinzufuegen={landHinzufuegenAction.bind(null, seite.mandantId)}
           werte={ctx.laender.flatMap((l) => {
-            const letzter = historie.get(l.land)?.[0];
-            return letzter ? [werteAus(letzter)] : [];
+            const werte = werteAus(historie.get(l.land), ctx.heute);
+            return werte ? [werte] : [];
           })}
           frei={EU_LAENDER.filter((l) => l !== 'DE' && !vorhanden.has(l))}
           heute={ctx.heute}
@@ -369,7 +405,8 @@ export default async function TcmsLaenderPage({
           <LandDetailBereich
             key={auswahl.land}
             l={auswahl}
-            historie={historie.get(auswahl.land) ?? []}
+            stichtag={ctx.stand}
+            historie={historie.get(auswahl.land)?.staende ?? []}
             feststellungen={feststellungen.get(auswahl.land) ?? []}
             bezug={bezug}
             profil={ctx.profil}
@@ -380,7 +417,7 @@ export default async function TcmsLaenderPage({
             formular={
               <LandFormular
                 aktion={speichern}
-                stand={historie.get(auswahl.land)?.[0] ?? null}
+                werte={werteAus(historie.get(auswahl.land), ctx.heute)}
                 heute={ctx.heute}
               />
             }

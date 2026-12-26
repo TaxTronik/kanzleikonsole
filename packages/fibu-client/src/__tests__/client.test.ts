@@ -509,6 +509,25 @@ describe('Antwortgrenzen', () => {
     expect(Date.now() - beginn).toBeLessThan(4_000);
   });
 
+  it('liest größere Antworten nur, wo das Register sie erlaubt', async () => {
+    expect(ENDPUNKTE.stapelLesen.antwortMaxBytes).toBeGreaterThan(9 * 1024 * 1024);
+    const srv = await mitServer((_a, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(`{"ok":true,"daten":${' '.repeat(9 * 1024 * 1024)}{}}`);
+    });
+    const client = new FibuClient(clientOptionen(srv.url, neueSchluessel()));
+    expect(await fehlerVon(ich(client))).toMatchObject({ grund: 'ANTWORT_ZU_GROSS' });
+    // Ganz gelesen; erst danach scheitert der leere Inhalt am Schema.
+    expect(
+      await fehlerVon(
+        client.rufe(ENDPUNKTE.stapelLesen, {
+          params: { mandantId: MANDANT, stapelId: STAPEL },
+          akteur: KANZLEI,
+        }),
+      ),
+    ).toMatchObject({ name: 'FibuProtokollFehler', grund: 'SCHEMA' });
+  });
+
   it('akzeptiert nur application/json und nur den Erfolgsstatus des Eintrags', async () => {
     const srv = await mitServer((_a, res) => {
       res.writeHead(200, { 'content-type': 'text/html' });
@@ -974,7 +993,7 @@ describe('Wiederholung, Zeitlimit, Schutzschalter', () => {
     // Stapelvorgänge laufen im Dienst länger als die Vorgabe des Clients: Bricht
     // der Client vorher ab, bleibt der Ausgang der Schreibanfrage unklar.
     expect(ENDPUNKTE.stapelFestschreiben.zeitlimitMs).toBe(60_000);
-    expect(ENDPUNKTE.stapelLesen.zeitlimitMs).toBeNull();
+    expect(ENDPUNKTE.buchungskatalogLesen.zeitlimitMs).toBeNull();
     const srv = await mitServer(async (_a, res) => {
       await new Promise((fertig) => setTimeout(fertig, 400));
       json(res, 200, ok(FESTGESCHRIEBEN));
@@ -988,7 +1007,13 @@ describe('Wiederholung, Zeitlimit, Schutzschalter', () => {
     const params = { mandantId: MANDANT, stapelId: STAPEL };
     // Ohne eigenen Wert im Register gilt die Vorgabe des Clients.
     expect(
-      await fehlerVon(client.rufe(ENDPUNKTE.stapelLesen, { params, akteur: KANZLEI })),
+      await fehlerVon(
+        client.rufe(ENDPUNKTE.buchungskatalogLesen, {
+          params: { mandantId: MANDANT },
+          query: { jahr: '2026' },
+          akteur: KANZLEI,
+        }),
+      ),
     ).toMatchObject(abgelaufen);
     expect(
       await fehlerVon(

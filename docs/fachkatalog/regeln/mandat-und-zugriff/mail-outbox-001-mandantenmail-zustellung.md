@@ -134,6 +134,7 @@ test_refs:
   - apps/worker/src/jobs/__tests__/mail-outbox-appointment-db.test.ts
   - apps/web/src/app/staff/(protected)/calendar/__tests__/appointment-mails.test.tsx
   - apps/worker/src/jobs/__tests__/tcms-nachrichten-db.test.ts
+  - apps/worker/src/jobs/__tests__/tcms-nachrichten-blaettern.test.ts
   - apps/worker/src/jobs/__tests__/tcms-nachrichten-meldegrund.test.ts
   - apps/worker/src/jobs/__tests__/tcms-zustellung-e2e-db.test.ts
   - packages/db/src/__tests__/tcms-db-regeln.test.ts
@@ -558,8 +559,12 @@ Tax-CMS in dieser Zeit ersetzt, kann noch versendet werden (er gilt dann nicht
 mehr). Zustellzeilen werden 30 Tage nach der
 Meldung gelöscht; liefert das Tax-CMS danach (etwa nach einer
 Wiederherstellung) eine gemeldete Mitteilung erneut, würde sie erneut
-zugestellt. Zurückgestellte Mitteilungen belegen den ältesten-zuerst-Abruf
-(50 je Lauf) bis zur Korrektur oder zum Abschluss.
+zugestellt. Zurückgestellte Mitteilungen bleiben bis zur Korrektur oder
+zum Abschluss im Abruf. Sie verdecken keine neueren: Jeder Lauf blättert von
+vorn bis zur leeren Liste, höchstens 20 Seiten zu 50 Mitteilungen; darüber
+hinaus wartende Mitteilungen meldet nur eine Warnung im Worker-Log. Dauern die
+Rückmeldungen eines Laufs zusammen länger als 60 Sekunden, plant er nur noch
+ein; die übrigen Rückmeldungen folgen im nächsten Lauf.
 
 ## Fachliche Prüffragen
 

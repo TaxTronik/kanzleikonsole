@@ -49,6 +49,10 @@
 //     (Jana Beispiel), `gegenzeichnungMandant` der lebenden Bausteine (K-EC-23
 //     dabei ohne die frühere Endung „ (Mandant)“ im Namen, wie der Dienst sie
 //     seit s7 lebend liefert).
+//   - Felder aus dem Vendoring 84fc031 in den Antworten zu Kontext, Kontrollen,
+//     Durchführungen und Kontrollaufgabe von Hand ergänzt, nicht abgerufen:
+//     `fassung` synthetisch, `entfernt` und `planUnvollstaendig` false,
+//     `turnusVerstrichenSeit` null, `nichtAktuell` false (aktueller Stand).
 // Für die älteren Antwortbeispiele dienen synthetische SHA-256-Werte als
 // Merkmale des gesehenen Stands. Bei den damaligen Risiko- und Beschreibungs-
 // Beispielen wird ein Stand ohne nachträgliche Aufhebung oder Änderung angenommen.

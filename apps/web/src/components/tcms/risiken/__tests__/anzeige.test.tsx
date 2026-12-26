@@ -20,6 +20,7 @@ import {
   risikoFilterParameter,
 } from '../filter';
 import { FreigabeAuswahl } from '../freigabe-auswahl';
+import { klasseErhoehtNotiz } from '../inventar';
 import { freigabeAuswahl, kurzName, risikoAuditPersonen, risikoAuditText } from '../labels';
 
 type Aktion = (vorher: TcmsAktionsErgebnis | null, fd: FormData) => Promise<TcmsAktionsErgebnis>;
@@ -167,5 +168,21 @@ describe('Audit-Texte und Namen', () => {
     expect(kurzName('StB Dr. Anna Muster')).toBe('Dr. Muster');
     expect(kurzName('Leon Mustermann')).toBe('L. Mustermann');
     expect(kurzName('Jana')).toBe('Jana');
+  });
+});
+
+describe('Hinweis „Klasse erhöht“', () => {
+  it('nennt auch Kontrollen, deren Turnus ohne weitere Planung verstrichen ist', () => {
+    const r = tcmsFixtures.risikenTalwind().risiken[0]!;
+    r.bewertung.nettoDesign.klasse = 'GERING';
+    r.bewertung.nettoBetrieb.klasse = 'MITTEL';
+    const k = { ...tcmsFixtures.kontextTalwindB().kontrollen[0]!, design: 'ANGEMESSEN' as const };
+    const seit = '2026-09-10T00:00:00.000Z';
+    expect(klasseErhoehtNotiz(r, [{ ...k, betrieb: 'KEINE', turnusVerstrichenSeit: seit }])).toBe(
+      `Klasse erhöht: ${k.code} Turnus verstrichen`,
+    );
+    expect(
+      klasseErhoehtNotiz(r, [{ ...k, betrieb: 'KEINE', turnusVerstrichenSeit: null }]),
+    ).toBeNull();
   });
 });
