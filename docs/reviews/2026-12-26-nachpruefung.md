@@ -164,7 +164,8 @@ Migrationen, Schema und Abhängigkeiten sind unverändert. Schema-Drift, Frischi
 - [ ] **Produktfrage (NP-16):** Soll der Mandant die Ausweisart selbst wählen dürfen?
 - [ ] **Nicht nachgestellte Verdachtsfälle:** eine `.env` mit CRLF in `get_env`; stillliegende `tcms-db` oder `fibu-db` beim Release-Update; die Auswahl der Entwürfe für die AfA-Buchung bei mehr als 200 Stapeln.
 - [ ] **Nicht geprüft:** Bedienung im echten Browser, echte Dienste (fibu, Redis, Objektspeicher, Mailserver, n8n), Sperrkonflikte während der Migrationen und die fachliche Richtigkeit der Steuerregeln.
-- [ ] **E2E-Suite, Upgrade-Pfad, Restore, Image-Bau und Forgejo-Lauf** stehen weiter aus.
+- [x] **E2E-Suite, Upgrade-Pfad, Restore und Image-Bau:** am 26. Dezember lokal nachgeholt, alle grün ([Läufe](2026-12-23-bullmq-6.md#läufe-am-übertragenen-stand)).
+- [ ] **Forgejo-Lauf** mit diesen Jobs steht weiter aus, bis der Runner Docker hat.
 - [ ] **Fachliche Freigabe** der geänderten Regeln durch einen Berufsträger.
 
 Lesende Abfrage für doppelte offene Anforderungen (nicht ausgeführt):

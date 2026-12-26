@@ -842,6 +842,8 @@ describe('n8n delivery reconciliation', () => {
     ['manual-retry-d-laeuft-1', 'delayed'],
     ['recovery-delivery-d-laeuft-7', 'waiting'],
     ['manual-retry-d-laeuft-2', 'active'],
+    // Von BullMQ 5 in einer pausierten Queue abgelegt.
+    ['recovery-delivery-d-laeuft-8', 'paused'],
   ])('lässt einen wartenden Job (%s, %s) in seinem Backoff', async (jobId, state) => {
     queueJobs.push(
       { id: 'delivery-d-laeuft', data: { deliveryId: 'd-laeuft' }, state: 'failed' },

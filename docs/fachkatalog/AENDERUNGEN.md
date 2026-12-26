@@ -1,5 +1,23 @@
 ---
 exceptions:
+  - id: FK-EXC-20261226-003
+    date: '2026-12-26'
+    paths:
+      - .forgejo/workflows/ci.yml
+    rule_ids:
+      - ASSURANCE-RELEASE-EVIDENCE-001
+    reason: >-
+      Der Job e2e-paranoid spielt zusätzlich einen Queue-Bestand aus BullMQ 5
+      in eine eigene Redis-Datenbank ein und prüft seine Übernahme. Der Job
+      ops installiert seit 4f5f78b5 nginx-core statt nginx-light, weil
+      Ubuntu 22.04 nginx-light ohne limit_req baut; der Eintrag dazu fehlte.
+      Übrige Schritte, Dienste, Zeitlimits und Pflichtjobs sind unverändert.
+      Keine fachliche Freigabe.
+    tests:
+      - apps/worker/src/__tests__/queue-bestand.redis.test.ts
+      - scripts/tests/testaufrufe-ci.test.mjs
+      - scripts/tests/nginx-template.test.mjs
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
   - id: FK-EXC-20261226-002
     date: '2026-12-26'
     paths:

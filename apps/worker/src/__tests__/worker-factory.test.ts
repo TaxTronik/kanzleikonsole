@@ -24,7 +24,7 @@ vi.mock('bullmq', () => ({
 vi.mock('../logger', () => ({ log: h.log }));
 
 import { currentJobLogContext } from '../log-context';
-import { createWorker, logJobFailure, logWorkerError } from '../worker-factory';
+import { createWorker, logJobFailure, logWorkerError, runningJobCount } from '../worker-factory';
 
 function job(overrides: Record<string, unknown> = {}) {
   return {
@@ -69,6 +69,37 @@ describe('F-05 createWorker', () => {
       expect.objectContaining({ queue: 'queue-a', err: 'lock lost' }),
       'worker: error',
     );
+  });
+});
+
+describe('runningJobCount', () => {
+  it('zählt gleichzeitige Jobs, auch wenn sie scheitern oder sofort werfen', async () => {
+    const enden = new Map<string, (fehler?: Error) => void>();
+    createWorker(
+      'queue-z',
+      (current) => {
+        if (current.id === 'wirft') throw new Error('sofort');
+        return new Promise<void>((resolve, reject) => {
+          enden.set(current.id!, (fehler) => (fehler ? reject(fehler) : resolve()));
+        });
+      },
+      { connection: {} as never },
+    );
+    const wrapped = h.constructed[0]!.processor as (...args: unknown[]) => Promise<unknown>;
+
+    expect(runningJobCount()).toBe(0);
+    const erster = wrapped(job({ id: 'gelingt' }));
+    expect(runningJobCount()).toBe(1);
+    const zweiter = wrapped(job({ id: 'scheitert' }));
+    expect(runningJobCount()).toBe(2);
+    await expect(wrapped(job({ id: 'wirft' }))).rejects.toThrow('sofort');
+    expect(runningJobCount()).toBe(2);
+    enden.get('scheitert')!(new Error('später'));
+    await expect(zweiter).rejects.toThrow('später');
+    expect(runningJobCount()).toBe(1);
+    enden.get('gelingt')!();
+    await erster;
+    expect(runningJobCount()).toBe(0);
   });
 });
 

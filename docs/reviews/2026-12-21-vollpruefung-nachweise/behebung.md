@@ -13289,8 +13289,7 @@ einen Herkunftsnachweis und sind älter als sieben Tage.
   HTML into text with the pinned domutils. Vorher grün (sichert die Verträglichkeit); nachher
   grün.
 
-**Rest:** Eine siebte Meldung (mittel) betrifft `cron-parser` über `bullmq` 5 und braucht `bullmq`
-6, siehe Offen im Bericht.
+**Rest:** Eine siebte Meldung (mittel) betraf `cron-parser` über `bullmq` 5. Sie ist seit dem 23. Dezember mit `bullmq` 6 behoben: [Bericht](../2026-12-23-bullmq-6.md).
 
 ### Z250: Posteingang zeigt nur die letzten 100 Nachrichten
 

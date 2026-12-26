@@ -22,6 +22,8 @@ import { log } from './logger';
 // leitet sich aus JOB_QUEUES ab; `.name` ist der Queue-Name.
 import { ALL_WORKERS } from './worker-registry';
 import { trimReminderDoneJobHistory, trimRiskAnalyseJobHistory } from './job-retention';
+import { runningJobCount } from './worker-factory';
+import { closeWorkers } from './worker-shutdown';
 import { WORKER_LEBENSZEICHEN } from '@taxtronik/config/job-queues';
 import { schreibeLebenszeichen, workerKennung } from './lebenszeichen';
 import { registerWorkerMailIntegrations } from './mail';
@@ -99,13 +101,16 @@ async function shutdown(reason: string) {
   log.warn({ reason }, 'worker: shutting down');
   if (heartbeatTimer) clearInterval(heartbeatTimer);
   try {
-    await Promise.all(ALL_WORKERS.map((w) => w.close()));
+    if (!(await closeWorkers(ALL_WORKERS, connection, runningJobCount))) {
+      log.warn('worker: Redis nicht erreichbar, beendet ohne Abmeldung');
+    }
     // RF-13: auch die Prisma-Pools sauber schließen — vorher blieben offene
     // Postgres-Connections bis zum Prozess-Ende stehen. S-01: Die Jobs arbeiten
     // überwiegend über den App-Pool; der Owner-Pool dient nur noch Wartung und
     // mandantenübergreifenden Listen.
     await Promise.all([prisma.$disconnect(), prismaOwner.$disconnect()]);
-    await connection.quit();
+    if (connection.status === 'ready') await connection.quit();
+    else connection.disconnect();
     log.info('worker: shutdown complete');
     process.exit(0);
   } catch (e) {

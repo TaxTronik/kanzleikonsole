@@ -1880,7 +1880,7 @@ bleibt das Modul inaktiv (gleiches Muster wie der Risk-Layer).
   gehören dabei auf die Staff/API-Seite oder eine interne App-URL
 - SeaweedFS für Document-Storage mit Object-Lock-Buckets
 - Reproduzierbare Release-Pins: SeaweedFS 4.54 und n8n 3.7.4 jeweils per
-  Image-Digest, BullMQ 5.81.6 im pnpm-Lockfile
+  Image-Digest, BullMQ 6.7.15 im pnpm-Lockfile
 - ClamAV-Synchron-Scan vor jedem Upload (`prepareBytesCommitWithTier`)
 - Eigenständige Packages: `@taxtronik/db`, `@taxtronik/config`,
   `@taxtronik/evidence`, `@taxtronik/storage`, `@taxtronik/tax`,

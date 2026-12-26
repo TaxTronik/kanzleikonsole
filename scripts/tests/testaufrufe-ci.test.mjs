@@ -6,6 +6,9 @@
 // vorhanden, aber wirkungslos. Der Guard sammelt die Befehle aller
 // Workflow-Schritte, löst `pnpm <skript>` über package.json auf und meldet jede
 // Testdatei, die in keinem davon vorkommt.
+//
+// Der Test des Queue-Bestands wird ohne seine Redis-Adresse still ausgelassen.
+// Der Guard verlangt deshalb, dass ein Schritt ihn mit gesetzter Adresse aufruft.
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -27,13 +30,13 @@ function dateien(verzeichnis) {
 
 const istTest = (pfad) => /(?:\.test\.(?:mjs|sh|ps1)|\/test_[^/]+\.py)$/.test(pfad);
 
-/** Befehle der Workflow-Schritte ohne Kommentarzeilen. */
-function workflowBefehle() {
+/** Workflow-Schritte mit ihrem Befehl ohne Kommentarzeilen. */
+function workflowSchritte() {
   return readdirSync(WORKFLOWS).flatMap((datei) => {
     const { jobs = {} } = yaml.load(readFileSync(join(WORKFLOWS, datei), 'utf8'));
     return Object.values(jobs)
       .flatMap((job) => job.steps ?? [])
-      .map((schritt) => (schritt.run ?? '').replace(/^\s*#.*$/gm, ''));
+      .map(({ run = '', env = {} }) => ({ env, befehl: run.replace(/^\s*#.*$/gm, '') }));
   });
 }
 
@@ -76,7 +79,11 @@ function wirdGenannt(befehle) {
   return (pfad) => worte.has(pfad) || muster.some((regel) => regel.test(pfad));
 }
 
-const befehle = erreichteBefehle(workflowBefehle(), paketSkripte());
+const schritte = workflowSchritte();
+const befehle = erreichteBefehle(
+  schritte.map(({ befehl }) => befehl),
+  paketSkripte(),
+);
 
 test('jede Testdatei unter scripts/ hat einen Aufruf in der CI', () => {
   const tests = dateien('scripts').filter(istTest);
@@ -122,4 +129,16 @@ test('der Abgleich erkennt fehlende, kommentierte und verschachtelte Aufrufe', (
   for (const pfad of ['c.test.mjs', 'tief/x.test.ps1', 'a.test.mjs.bak']) {
     assert.ok(!genannt(`scripts/tests/${pfad}`), pfad);
   }
+});
+
+test('der Queue-Bestand aus BullMQ 5 läuft in der CI gegen ein echtes Redis', () => {
+  const datei = 'src/__tests__/queue-bestand.redis.test.ts';
+  const quelle = readFileSync(join(ROOT, 'apps/worker', datei), 'utf8');
+  const variable = /const redisUrl = process\.env\['(\w+)'\]/.exec(quelle)?.[1];
+  assert.ok(variable, 'Variable mit der Redis-Adresse nicht gefunden');
+  const aufrufe = schritte.filter(({ befehl }) =>
+    befehl.includes(`@taxtronik/worker exec vitest run ${datei}`),
+  );
+  assert.equal(aufrufe.length, 1);
+  assert.match(aufrufe[0].env[variable] ?? '', /^redis:\/\/localhost:6379\/[1-9]\d*$/);
 });

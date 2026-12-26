@@ -403,6 +403,15 @@ gespeicherter Übergang darf alten Code starten; Legacy-/Fehlerzustände gelten
 als `unknown` und werden blockiert. Ein beliebiger älterer Tag ist ohne vorher
 verifizierten Produktions-DB-Restore kein gültiger Rollback-Vertrag.
 
+Redis bleibt beim Rollback, wie es ist. BullMQ 5 und 6 lesen Aufträge und
+Zeitpläne der jeweils anderen Version, auch bei einem Rollback auf ein Release
+mit BullMQ 5. Einzige Ausnahme: Hat jemand eine Queue von Hand pausiert (die
+Kanzleikonsole tut das nie), muss sie **vor** dem Rollback fortgesetzt werden.
+Sonst kann BullMQ 5 beim späteren Fortsetzen wartende Aufträge verwerfen. Auch
+vor dem Update auf BullMQ 6 sollte keine Queue pausiert sein: Mit jedem
+Neustart des Workers sammelt sie sonst weitere Läufe ihres Zeitplans an
+([Messung](../reviews/2026-12-23-bullmq-6.md#update-rollback-und-mischbetrieb)).
+
 **Rollback über Migrationen hinweg:** Prisma-Migrationen sind forward-only.
 `./taxtronik deploy`/`update` legen deshalb **vor** jeder Migration ein Backup an.
 Vor `migrate deploy` schreibt die CLI atomar

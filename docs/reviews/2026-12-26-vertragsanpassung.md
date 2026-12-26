@@ -54,8 +54,9 @@ Dienste liefen als gebaute bzw. direkt gestartete Node-Prozesse aus den genannte
       taxone-Oberfläche gegen fibu fehlt.
 - [ ] **Gemeinsam ausrollen:** Konsole, fibu ab `4dfb2b3` und Tax-CMS ab `84fc031`. Ein älterer fibu-Stand
       zeigte in der Prüferansicht Nummer und Namen von Konten außerhalb des Umfangs.
-- [ ] **E2E-Suite, Image-Bau und Upgrade-Pfad:** lokal kein Docker, in der CI fehlt dem Runner der Zugriff
-      auf Docker.
+- [x] **E2E-Suite, Image-Bau und Upgrade-Pfad:** am 26. Dezember lokal nachgeholt, alle grün, ebenso der
+      Vertragstest gegen fibu ([Läufe](2026-12-23-bullmq-6.md#läufe-am-übertragenen-stand)). In der CI fehlt dem
+      Runner weiter der Zugriff auf Docker.
 - [ ] **Bedienprobe im Browser** für die neuen Dialoge.
 - [ ] **Keine Masken** für Gestattungen der Ist-Versteuerung und das Nachtragen von DATEV-Nummern; die
       Hinweise von fibu zum Bankkonto erscheinen in taxone nicht.

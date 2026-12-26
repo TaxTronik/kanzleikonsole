@@ -60,6 +60,10 @@ export class Queue {
     _opts?: unknown,
   ) {}
 
+  on(): this {
+    return this;
+  }
+
   async add(jobName: string, data: any, opts?: any): Promise<void> {
     queueAdds.push({ queue: this.name, jobName, data, opts });
   }

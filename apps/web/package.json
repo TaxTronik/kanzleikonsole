@@ -54,7 +54,7 @@
     "@tiptap/react": "3.35.1",
     "@tiptap/starter-kit": "3.35.1",
     "bcryptjs": "^3.0.3",
-    "bullmq": "^5.81.5",
+    "bullmq": "^6.7.15",
     "date-fns": "^4.3.0",
     "docx": "^9.15.3",
     "fflate": "^0.8.3",

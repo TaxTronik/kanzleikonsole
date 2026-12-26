@@ -1859,6 +1859,8 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 - Anonymisierung: Bekannte Anschriften werden auch dann vollständig ersetzt, wenn der
   Hausnummernzusatz mit oder ohne Leerzeichen geschrieben ist, etwa 12a und 12 a
   (RISK-EXTERNAL-ANONYMIZATION-001).
+- Der Worker beendet sich auch dann, wenn Redis fehlt. Bisher wartete er auf die Verbindung, bis Docker
+  ihn nach drei Minuten abbrach. Laufende Jobs arbeiten vorher weiterhin zu Ende.
 - **[Scope]** TOTP-Codes werden mit 30 Sekunden Toleranz angenommen. Ein bereits verwendeter Code
   bleibt für seine gesamte Gültigkeit gesperrt.
 - **[Scope]** Nach der Anmeldung führt der Rücksprung auf die aufgerufene Seite samt Filter und
@@ -3721,9 +3723,6 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Sicherheit
 
-- `cron-parser` 5.10.7 statt 4.9.0 gegen Speicherüberlauf durch überlange Cron-Ausdrücke
-  (GHSA-r9w7-75q6-r884). Die Zeitpläne der Konsole stehen fest im Code und waren darüber nicht
-  angreifbar. bullmq 5.81.6 erhält dafür einen kleinen Patch, der mit bullmq 6 entfällt.
 - **[Scope]** Anmeldung bei erschöpftem Passwortkontingent: Bestehende und unbekannte Konten
   durchlaufen denselben Hashvergleich und sind an der Antwortzeit nicht zu unterscheiden.
 - **[Scope]** Rücksprungziele nach der Anmeldung prüft eine gemeinsame Funktion für Kanzlei und
@@ -3799,6 +3798,12 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
   `N8N_SSRF_ALLOWED_IP_RANGES`.
 - Die CI-Prüfung auf gepinnte Actions und Images erkennt alle Schreibweisen und nennt die Anzahl.
   Ein weiterer Guard meldet Testdateien und Shell-Skripte, die kein CI-Job aufruft.
+- `bullmq` 6.7.15 statt 5.81.6 und damit `cron-parser` 5.10.7 statt 4.9.0 gegen Speicherüberlauf durch
+  überlange Cron-Ausdrücke (GHSA-r9w7-75q6-r884). Die Zeitpläne der Konsole stehen fest im Code und
+  waren darüber nicht angreifbar. Wartende Aufträge und Zeitpläne laufen nach Update und
+  Rollback weiter; ein CI-Test übernimmt dafür einen Bestand aus BullMQ 5. Wer eine Queue von Hand
+  pausiert hat, setzt sie vor Update und Rollback fort
+  ([Prüfbericht](docs/reviews/2026-12-23-bullmq-6.md)).
 - `domutils` (über `mailparser`) auf 4.1.2 angehoben. Ältere Fassungen erschöpft tief
   verschachteltes HTML (u. a. GHSA-42h4-gpjh-8xhf). TaxTronik ruft die betroffenen Funktionen nicht
   auf.

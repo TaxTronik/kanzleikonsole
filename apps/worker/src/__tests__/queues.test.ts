@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
+  logWorkerError: vi.fn(),
   queues: [] as Array<{
     name: string;
+    on: ReturnType<typeof vi.fn>;
     options: {
       defaultJobOptions?: {
         removeOnComplete?: { age?: number; count?: number };
@@ -16,17 +18,21 @@ vi.mock('@taxtronik/config', () => ({
   env: { REDIS_URL: 'redis://queue.test:6379' },
 }));
 
+vi.mock('../worker-factory', () => ({ logWorkerError: mocks.logWorkerError }));
+
 vi.mock('ioredis', () => ({
   default: class RedisMock {},
 }));
 
 vi.mock('bullmq', () => ({
   Queue: class QueueMock {
+    readonly on = vi.fn();
+
     constructor(
       public name: string,
       options: (typeof mocks.queues)[number]['options'],
     ) {
-      mocks.queues.push({ name, options });
+      mocks.queues.push({ name, options, on: this.on });
     }
   },
 }));
@@ -58,6 +64,18 @@ describe('R-13 generated worker queues', () => {
     expect(Object.keys(queues)).toEqual([...JOB_QUEUE_KEYS]);
     for (const key of JOB_QUEUE_KEYS) {
       expect((queues[key] as unknown as { name: string }).name).toBe(JOB_QUEUES[key].name);
+    }
+  });
+});
+
+describe('Verbindungsfehler der Queues', () => {
+  it('gehen je Queue an die gedrosselte Protokollierung', () => {
+    for (const { name, on } of mocks.queues) {
+      const handler = on.mock.calls.find(([event]) => event === 'error')?.[1];
+      expect(handler, name).toBeTypeOf('function');
+      const fehler = new Error('ECONNREFUSED');
+      handler(fehler);
+      expect(mocks.logWorkerError).toHaveBeenLastCalledWith(name, fehler);
     }
   });
 });

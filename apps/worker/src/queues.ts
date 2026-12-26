@@ -15,6 +15,7 @@
 import { Queue } from 'bullmq';
 import IORedis from 'ioredis';
 import { env } from './env';
+import { logWorkerError } from './worker-factory';
 import {
   JOB_QUEUES,
   JOB_QUEUE_KEYS,
@@ -57,10 +58,11 @@ export type WorkerQueues = { readonly [K in JobQueueKey]: WorkerQueue<K> };
 function createQueues(): WorkerQueues {
   const created: Partial<Record<JobQueueKey, Queue<unknown, void, string>>> = {};
   for (const key of JOB_QUEUE_KEYS) {
-    created[key] = new Queue<unknown, void, string>(JOB_QUEUES[key].name, {
-      connection,
-      defaultJobOptions,
-    });
+    const { name } = JOB_QUEUES[key];
+    const queue = new Queue<unknown, void, string>(name, { connection, defaultJobOptions });
+    // Ohne Handler schreibt BullMQ 6 jeden Verbindungsfehler ungedrosselt auf stderr.
+    queue.on('error', (err) => logWorkerError(name, err));
+    created[key] = queue;
   }
   return Object.freeze(created) as WorkerQueues;
 }

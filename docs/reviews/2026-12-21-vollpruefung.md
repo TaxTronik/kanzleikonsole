@@ -23,8 +23,10 @@ gibt es einen ausgeführten Test oder eine Bedienprobe und eine zweite, unabhän
 19 Runden am Gesamtstand nach Wechselwirkungen, übersehenen Stellen und Fehlern in den Behebungen;
 ihre Funde sind darin enthalten.
 
-Der Stand ist ein lokaler Arbeitsstand auf Basis von `743580e6`. In der Forgejo-CI ist er noch nicht
-gelaufen.
+Der Stand war ein lokaler Arbeitsstand auf Basis von `743580e6`. Seit dem 26. Dezember ist er auf
+`main`, zusammengeführt mit dem fibu-Stand
+([Nachtrag](2026-12-21-fibu-anbindung-pruefung.md#nachtrag-vom-26-dezember-2026)). In der Forgejo-CI
+fehlen weiter die Jobs, die Docker brauchen.
 
 Weitere Nachweise: [Widersprüche](2026-12-21-vollpruefung-nachweise/widersprueche.md) zwischen Regel,
 Code, Test und Dokumentation · [Abgleich früherer
@@ -54,6 +56,9 @@ Diensten und Datenbankrollen der Workflow-Datei. Lange Jobs waren auf mehrere Co
 Danach änderten sich nur noch ein Test der Betriebs-CLI und die Dokumentation. `quality`, `lint` und
 `ops` liefen deshalb am endgültigen Stand noch einmal, ebenfalls grün.
 
+Diese Läufe gelten für den Stand mit BullMQ 5. Danach kam das Update auf BullMQ 6 hinzu; seine Läufe
+stehen im [Bericht dazu](2026-12-23-bullmq-6.md#läufe).
+
 - **Außerhalb von `ci.yml`:** Der Secret-Scan aus `security.yml` (gitleaks 8.29.0) meldet nichts. Die
   sechs Redis-Tests, die `unit-tests` auslässt, und die drei Skripttests unter Windows PowerShell 5.1
   bestehen.
@@ -66,13 +71,15 @@ Danach änderten sich nur noch ein Test der Betriebs-CLI und die Dokumentation. 
 
 ### Offen
 
-- [ ] **Forgejo-Lauf** des gesamten Stands einschließlich der geänderten Jobs und Zeitlimits.
+- [ ] **Forgejo-Lauf** der Jobs mit Docker und PostgreSQL. Lint, Typecheck, Unit-, UI- und
+      Ops-Tests, KoSIT, Dependency-Audit und Secret-Scan sind dort am 26. Dezember grün gelaufen, die
+      übrigen lokal ([Läufe](2026-12-23-bullmq-6.md#läufe-am-übertragenen-stand)).
 - [ ] **Image-Scan und Renovate:** Der neue Runner hat weiter keinen Docker-Zugang, siehe
       [CI und Betrieb](#ci-und-betrieb). Das kann nur der Betrieb beheben.
-- [ ] **Dependency-Audit:** bleibt rot, auf `main` ebenso. Die Meldung zu `cron-parser`
+- [x] **Dependency-Audit:** war rot. Die Meldung zu `cron-parser`
       (GHSA-r9w7-75q6-r884, mittel) erschien am 21. Dezember um 23:41 Uhr. Korrigiert ist sie nur
       über `bullmq` 6; Hauptversionen brauchen laut `renovate.json` eine eigene Freigabe. Erreichbar
-      ist die Lücke hier nicht: Alle Zeitpläne stehen fest im Code.
+      war die Lücke hier nicht: Alle Zeitpläne stehen fest im Code. Nach dieser Freigabe am 23. Dezember behoben: [BullMQ 6](2026-12-23-bullmq-6.md).
 - [ ] **Fachliche Freigabe:** Alle geänderten Regeln sind ungeprüfte Entwürfe. Die Fragen an
       Berufsträger stehen unter
       [Widersprüche](2026-12-21-vollpruefung-nachweise/widersprueche.md#entscheidung-eines-berufsträgers-nötig),

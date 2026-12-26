@@ -25,6 +25,8 @@ vi.mock('ioredis', () => ({
 
 vi.mock('bullmq', () => ({
   Queue: class QueueMock {
+    readonly on = vi.fn();
+
     constructor(
       readonly name: string,
       readonly options: { connection: unknown },

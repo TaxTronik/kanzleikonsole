@@ -112,3 +112,6 @@ Veröffentlicht wurde 24.24.0 am 9. Dezember, nicht am 7.; die Reife wäre am 16
 
 **Nachtrag vom 22. Dezember 2026:** Was von den offenen Punkten dieses Berichts inzwischen erledigt
 ist, steht im [Abgleich früherer Berichte](2026-12-21-vollpruefung-nachweise/fruehere-berichte.md).
+
+**Nachtrag vom 23. Dezember 2026:** `bullmq` 6 ist mit 6.7.15 übernommen, das Verbindungsmodell
+geprüft. `ioredis` 6 bleibt offen. [Bericht zu BullMQ 6](2026-12-23-bullmq-6.md)

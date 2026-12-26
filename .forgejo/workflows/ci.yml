@@ -875,6 +875,13 @@ jobs:
       - name: Setup (Abhängigkeiten, Prisma-Client, PostgreSQL-Client, Bootstrap)
         run: bash scripts/ci/setup.sh install prisma pg-client pg-bootstrap
 
+      # Aufträge und Zeitpläne aus BullMQ 5 unter der installierten Version.
+      # Datenbank 15 gehört dem Test; Anwendung und Specs nutzen Datenbank 0.
+      - name: Queue-Bestand aus BullMQ 5 übernehmen
+        env:
+          QUEUE_TEST_REDIS_URL: redis://localhost:6379/15
+        run: pnpm --filter @taxtronik/worker exec vitest run src/__tests__/queue-bestand.redis.test.ts
+
       # F6: Die fibu-Specs laufen gegen einen echten fibu-Dienst aus genau dem
       # Commit des vendorten Vertrags (Quellkanal wie Job fibu-vertrag); Skip-
       # Marker sind in der Suite verboten.

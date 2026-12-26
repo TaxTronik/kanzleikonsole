@@ -1,0 +1,1733 @@
+{
+  "bullmq": "5.81.6",
+  "erzeugtAm": "2026-12-23T17:26:23.535Z",
+  "schluessel": {
+    "bull:audit-anchor:completed": {
+      "zset": {
+        "repeat:rolling-audit-anchor:1798046781311": "1798046781449"
+      }
+    },
+    "bull:audit-anchor:delayed": {
+      "zset": {
+        "repeat:rolling-audit-anchor:1798046783311": "7364799624441856"
+      }
+    },
+    "bull:audit-anchor:id": {
+      "string": "2"
+    },
+    "bull:audit-anchor:marker": {
+      "zset": {
+        "0": "0",
+        "1": "1798046783311"
+      }
+    },
+    "bull:audit-anchor:meta": {
+      "hash": {
+        "opts.maxLenEvents": "10000",
+        "version": "bullmq:5.81.6"
+      }
+    },
+    "bull:audit-anchor:repeat": {
+      "zset": {
+        "rolling-audit-anchor": "1798046783311"
+      }
+    },
+    "bull:audit-anchor:repeat:rolling-audit-anchor": {
+      "hash": {
+        "name": "audit-anchor",
+        "every": "2000",
+        "offset": "1311",
+        "ic": "2"
+      }
+    },
+    "bull:audit-anchor:repeat:rolling-audit-anchor:1798046781311": {
+      "hash": {
+        "data": "{}",
+        "name": "audit-anchor",
+        "timestamp": "1798046781311",
+        "processedOn": "1798046781445",
+        "atm": "1",
+        "opts": "{\"repeatJobKey\":\"rolling-audit-anchor\",\"jobId\":\"repeat:rolling-audit-anchor:1798046781311\",\"timestamp\":1798046781310,\"delay\":0,\"repeat\":{\"every\":2000,\"count\":1}}",
+        "nrjid": "repeat:rolling-audit-anchor:1798046783311",
+        "rjk": "rolling-audit-anchor",
+        "finishedOn": "1798046781449",
+        "ats": "1",
+        "returnvalue": "null",
+        "priority": "0",
+        "delay": "0"
+      }
+    },
+    "bull:audit-anchor:repeat:rolling-audit-anchor:1798046783311": {
+      "hash": {
+        "name": "audit-anchor",
+        "data": "{}",
+        "opts": "{\"repeat\":{\"every\":2000,\"count\":2},\"repeatJobKey\":\"rolling-audit-anchor\",\"jobId\":\"repeat:rolling-audit-anchor:1798046783311\",\"timestamp\":1798046781446,\"delay\":1864,\"attempts\":0}",
+        "rjk": "rolling-audit-anchor",
+        "timestamp": "1798046781447",
+        "priority": "0",
+        "delay": "1864"
+      }
+    },
+    "bull:audit-rotate:delayed": {
+      "zset": {
+        "repeat:weekly-audit-rotate:1798340400000": "7366002278400000"
+      }
+    },
+    "bull:audit-rotate:id": {
+      "string": "1"
+    },
+    "bull:audit-rotate:marker": {
+      "zset": {
+        "1": "1798340400000"
+      }
+    },
+    "bull:audit-rotate:meta": {
+      "hash": {
+        "opts.maxLenEvents": "10000",
+        "version": "bullmq:5.81.6"
+      }
+    },
+    "bull:audit-rotate:repeat": {
+      "zset": {
+        "weekly-audit-rotate": "1798340400000"
+      }
+    },
+    "bull:audit-rotate:repeat:weekly-audit-rotate": {
+      "hash": {
+        "name": "audit-rotate",
+        "tz": "UTC",
+        "pattern": "0 3 * * 0",
+        "offset": "0",
+        "opts": "{\"backoff\":{\"delay\":300000,\"type\":\"exponential\"},\"attempts\":3}",
+        "ic": "1"
+      }
+    },
+    "bull:audit-rotate:repeat:weekly-audit-rotate:1798340400000": {
+      "hash": {
+        "name": "audit-rotate",
+        "data": "{}",
+        "opts": "{\"delay\":293618672,\"prevMillis\":1798340400000,\"timestamp\":1798046781328,\"repeatJobKey\":\"weekly-audit-rotate\",\"jobId\":\"repeat:weekly-audit-rotate:1798340400000\",\"repeat\":{\"tz\":\"UTC\",\"count\":1,\"pattern\":\"0 3 * * 0\"},\"backoff\":{\"delay\":300000,\"type\":\"exponential\"},\"attempts\":3}",
+        "rjk": "weekly-audit-rotate",
+        "timestamp": "1798046781328",
+        "priority": "0",
+        "delay": "293618672"
+      }
+    },
+    "bull:audit-verify-check:delayed": {
+      "zset": {
+        "repeat:daily-audit-verify:1798080300000": "7364936908800000"
+      }
+    },
+    "bull:audit-verify-check:id": {
+      "string": "1"
+    },
+    "bull:audit-verify-check:marker": {
+      "zset": {
+        "1": "1798080300000"
+      }
+    },
+    "bull:audit-verify-check:meta": {
+      "hash": {
+        "opts.maxLenEvents": "10000",
+        "version": "bullmq:5.81.6"
+      }
+    },
+    "bull:audit-verify-check:repeat": {
+      "zset": {
+        "daily-audit-verify": "1798080300000"
+      }
+    },
+    "bull:audit-verify-check:repeat:daily-audit-verify": {
+      "hash": {
+        "name": "audit-verify-check",
+        "tz": "UTC",
+        "pattern": "45 2 * * *",
+        "offset": "0",
+        "opts": "{\"backoff\":{\"delay\":300000,\"type\":\"exponential\"},\"attempts\":3}",
+        "ic": "1"
+      }
+    },
+    "bull:audit-verify-check:repeat:daily-audit-verify:1798080300000": {
+      "hash": {
+        "name": "audit-verify-check",
+        "data": "{}",
+        "opts": "{\"delay\":33518676,\"prevMillis\":1798080300000,\"timestamp\":1798046781324,\"repeatJobKey\":\"daily-audit-verify\",\"jobId\":\"repeat:daily-audit-verify:1798080300000\",\"repeat\":{\"tz\":\"UTC\",\"count\":1,\"pattern\":\"45 2 * * *\"},\"backoff\":{\"delay\":300000,\"type\":\"exponential\"},\"attempts\":3}",
+        "rjk": "daily-audit-verify",
+        "timestamp": "1798046781324",
+        "priority": "0",
+        "delay": "33518676"
+      }
+    },
+    "bull:backup-drill:delayed": {
+      "zset": {
+        "repeat:monthly-backup-drill:1798779600000": "7367801241600000"
+      }
+    },
+    "bull:backup-drill:id": {
+      "string": "1"
+    },
+    "bull:backup-drill:marker": {
+      "zset": {
+        "1": "1798779600000"
+      }
+    },
+    "bull:backup-drill:meta": {
+      "hash": {
+        "opts.maxLenEvents": "10000",
+        "version": "bullmq:5.81.6"
+      }
+    },
+    "bull:backup-drill:repeat": {
+      "zset": {
+        "monthly-backup-drill": "1798779600000"
+      }
+    },
+    "bull:backup-drill:repeat:monthly-backup-drill": {
+      "hash": {
+        "name": "backup-drill",
+        "tz": "UTC",
+        "pattern": "0 5 1 * *",
+        "offset": "0",
+        "opts": "{\"backoff\":{\"delay\":1800000,\"type\":\"exponential\"},\"attempts\":2}",
+        "ic": "1"
+      }
+    },
+    "bull:backup-drill:repeat:monthly-backup-drill:1798779600000": {
+      "hash": {
+        "name": "backup-drill",
+        "data": "{}",
+        "opts": "{\"delay\":732818626,\"prevMillis\":1798779600000,\"timestamp\":1798046781374,\"repeatJobKey\":\"monthly-backup-drill\",\"jobId\":\"repeat:monthly-backup-drill:1798779600000\",\"repeat\":{\"tz\":\"UTC\",\"count\":1,\"pattern\":\"0 5 1 * *\"},\"backoff\":{\"delay\":1800000,\"type\":\"exponential\"},\"attempts\":2}",
+        "rjk": "monthly-backup-drill",
+        "timestamp": "1798046781374",
+        "priority": "0",
+        "delay": "732818626"
+      }
+    },
+    "bull:backup-run:delayed": {
+      "zset": {
+        "repeat:daily-backup-run:1798074000000": "7364911104000000"
+      }
+    },
+    "bull:backup-run:id": {
+      "string": "1"
+    },
+    "bull:backup-run:marker": {
+      "zset": {
+        "1": "1798074000000"
+      }
+    },
+    "bull:backup-run:meta": {
+      "hash": {
+        "opts.maxLenEvents": "10000",
+        "version": "bullmq:5.81.6"
+      }
+    },
+    "bull:backup-run:repeat": {
+      "zset": {
+        "daily-backup-run": "1798074000000"
+      }
+    },
+    "bull:backup-run:repeat:daily-backup-run": {
+      "hash": {
+        "name": "backup-run",
+        "tz": "UTC",
+        "pattern": "0 1 * * *",
+        "offset": "0",
+        "opts": "{\"backoff\":{\"delay\":1800000,\"type\":\"exponential\"},\"attempts\":2}",
+        "ic": "1"
+      }
+    },
+    "bull:backup-run:repeat:daily-backup-run:1798074000000": {
+      "hash": {
+        "name": "backup-run",
+        "data": "{}",
+        "opts": "{\"delay\":27218629,\"prevMillis\":1798074000000,\"timestamp\":1798046781371,\"repeatJobKey\":\"daily-backup-run\",\"jobId\":\"repeat:daily-backup-run:1798074000000\",\"repeat\":{\"tz\":\"UTC\",\"count\":1,\"pattern\":\"0 1 * * *\"},\"backoff\":{\"delay\":1800000,\"type\":\"exponential\"},\"attempts\":2}",
+        "rjk": "daily-backup-run",
+        "timestamp": "1798046781371",
+        "priority": "0",
+        "delay": "27218629"
+      }
+    },
+    "bull:document-version-mime-backfill:delayed": {
+      "zset": {
+        "repeat:daily-document-version-mime-backfill:1798082100000": "7364944281600000"
+      }
+    },
+    "bull:document-version-mime-backfill:id": {
+      "string": "1"
+    },
+    "bull:document-version-mime-backfill:marker": {
+      "zset": {
+        "1": "1798082100000"
+      }
+    },
+    "bull:document-version-mime-backfill:meta": {
+      "hash": {
+        "opts.maxLenEvents": "10000",
+        "version": "bullmq:5.81.6"
+      }
+    },
+    "bull:document-version-mime-backfill:repeat": {
+      "zset": {
+        "daily-document-version-mime-backfill": "1798082100000"
+      }
+    },
+    "bull:document-version-mime-backfill:repeat:daily-document-version-mime-backfill": {
+      "hash": {
+        "name": "document-version-mime-backfill",
+        "tz": "UTC",
+        "pattern": "15 3 * * *",
+        "offset": "0",
+        "opts": "{\"backoff\":{\"delay\":300000,\"type\":\"exponential\"},\"attempts\":3}",
+        "ic": "1"
+      }
+    },
+    "bull:document-version-mime-backfill:repeat:daily-document-version-mime-backfill:1798082100000": {
+      "hash": {
+        "name": "document-version-mime-backfill",
+        "data": "{}",
+        "opts": "{\"delay\":35318594,\"prevMillis\":1798082100000,\"timestamp\":1798046781406,\"repeatJobKey\":\"daily-document-version-mime-backfill\",\"jobId\":\"repeat:daily-document-version-mime-backfill:1798082100000\",\"repeat\":{\"tz\":\"UTC\",\"count\":1,\"pattern\":\"15 3 * * *\"},\"backoff\":{\"delay\":300000,\"type\":\"exponential\"},\"attempts\":3}",
+        "rjk": "daily-document-version-mime-backfill",
+        "timestamp": "1798046781406",
+        "priority": "0",
+        "delay": "35318594"
+      }
+    },
+    "bull:dsgvo-export:meta": {
+      "hash": {
+        "opts.maxLenEvents": "10000",
+        "version": "bullmq:5.81.6"
+      }
+    },
+    "bull:dsgvo-retention:delayed": {
+      "zset": {
+        "repeat:daily-dsgvo-retention:1798084800000": "7364955340800000"
+      }
+    },
+    "bull:dsgvo-retention:id": {
+      "string": "1"
+    },
+    "bull:dsgvo-retention:marker": {
+      "zset": {
+        "1": "1798084800000"
+      }
+    },
+    "bull:dsgvo-retention:meta": {
+      "hash": {
+        "opts.maxLenEvents": "10000",
+        "version": "bullmq:5.81.6"
+      }
+    },
+    "bull:dsgvo-retention:repeat": {
+      "zset": {
+        "daily-dsgvo-retention": "1798084800000"
+      }
+    },
+    "bull:dsgvo-retention:repeat:daily-dsgvo-retention": {
+      "hash": {
+        "name": "dsgvo-retention",
+        "tz": "UTC",
+        "pattern": "0 4 * * *",
+        "offset": "0",
+        "opts": "{\"backoff\":{\"delay\":300000,\"type\":\"exponential\"},\"attempts\":3}",
+        "ic": "1"
+      }
+    },
+    "bull:dsgvo-retention:repeat:daily-dsgvo-retention:1798084800000": {
+      "hash": {
+        "name": "dsgvo-retention",
+        "data": "{}",
+        "opts": "{\"delay\":38018635,\"prevMillis\":1798084800000,\"timestamp\":1798046781364,\"repeatJobKey\":\"daily-dsgvo-retention\",\"jobId\":\"repeat:daily-dsgvo-retention:1798084800000\",\"repeat\":{\"tz\":\"UTC\",\"count\":1,\"pattern\":\"0 4 * * *\"},\"backoff\":{\"delay\":300000,\"type\":\"exponential\"},\"attempts\":3}",
+        "rjk": "daily-dsgvo-retention",
+        "timestamp": "1798046781365",
+        "priority": "0",
+        "delay": "38018635"
+      }
+    },
+    "bull:evidence-seal:delayed": {
+      "zset": {
+        "repeat:daily-seal:1798079400000": "7364933222400000"
+      }
+    },
+    "bull:evidence-seal:id": {
+      "string": "1"
+    },
+    "bull:evidence-seal:marker": {
+      "zset": {
+        "1": "1798079400000"
+      }
+    },
+    "bull:evidence-seal:meta": {
+      "hash": {
+        "opts.maxLenEvents": "10000",
+        "version": "bullmq:5.81.6"
+      }
+    },
+    "bull:evidence-seal:repeat": {
+      "zset": {
+        "daily-seal": "1798079400000"
+      }
+    },
+    "bull:evidence-seal:repeat:daily-seal": {
+      "hash": {
+        "name": "evidence-seal",
+        "tz": "UTC",
+        "pattern": "30 2 * * *",
+        "offset": "0",
+        "opts": "{\"backoff\":{\"delay\":300000,\"type\":\"exponential\"},\"attempts\":3}",
+        "ic": "1"
+      }
+    },
+    "bull:evidence-seal:repeat:daily-seal:1798079400000": {
+      "hash": {
+        "name": "evidence-seal",
+        "data": "{}",
+        "opts": "{\"delay\":32618682,\"prevMillis\":1798079400000,\"timestamp\":1798046781318,\"repeatJobKey\":\"daily-seal\",\"jobId\":\"repeat:daily-seal:1798079400000\",\"repeat\":{\"tz\":\"UTC\",\"count\":1,\"pattern\":\"30 2 * * *\"},\"backoff\":{\"delay\":300000,\"type\":\"exponential\"},\"attempts\":3}",
+        "rjk": "daily-seal",
+        "timestamp": "1798046781318",
+        "priority": "0",
+        "delay": "32618682"
+      }
+    },
+    "bull:fibu-abholung:id": {
+      "string": "1"
+    },
+    "bull:fibu-abholung:marker": {
+      "zset": {
+        "0": "0"
+      }
+    },
+    "bull:fibu-abholung:meta": {
+      "hash": {
+        "opts.maxLenEvents": "10000",
+        "version": "bullmq:5.81.6"
+      }
+    },
+    "bull:fibu-abholung:repeat": {
+      "zset": {
+        "fibu-abholung": "1798046781431"
+      }
+    },
+    "bull:fibu-abholung:repeat:fibu-abholung": {
+      "hash": {
+        "name": "fibu-abholung",
+        "every": "60000",
+        "offset": "21431",
+        "ic": "1"
+      }
+    },
+    "bull:fibu-abholung:repeat:fibu-abholung:1798046781431": {
+      "hash": {
+        "name": "fibu-abholung",
+        "data": "{}",
+        "opts": "{\"repeatJobKey\":\"fibu-abholung\",\"jobId\":\"repeat:fibu-abholung:1798046781431\",\"timestamp\":1798046781430,\"delay\":0,\"repeat\":{\"every\":60000,\"count\":1}}",
+        "rjk": "fibu-abholung",
+        "timestamp": "1798046781431",
+        "priority": "0",
+        "delay": "0"
+      }
+    },
+    "bull:fibu-abholung:wait": {
+      "list": ["repeat:fibu-abholung:1798046781431"]
+    },
+    "bull:fibu-belege:meta": {
+      "hash": {
+        "opts.maxLenEvents": "10000",
+        "version": "bullmq:5.81.6"
+      }
+    },
+    "bull:fibu-stammdaten:id": {
+      "string": "1"
+    },
+    "bull:fibu-stammdaten:marker": {
+      "zset": {
+        "0": "0"
+      }
+    },
+    "bull:fibu-stammdaten:meta": {
+      "hash": {
+        "opts.maxLenEvents": "10000",
+        "version": "bullmq:5.81.6"
+      }
+    },
+    "bull:fibu-stammdaten:repeat": {
+      "zset": {
+        "fibu-stammdaten": "1798046781433"
+      }
+    },
+    "bull:fibu-stammdaten:repeat:fibu-stammdaten": {
+      "hash": {
+        "name": "fibu-stammdaten",
+        "every": "900000",
+        "offset": "681433",
+        "ic": "1"
+      }
+    },
+    "bull:fibu-stammdaten:repeat:fibu-stammdaten:1798046781433": {
+      "hash": {
+        "name": "fibu-stammdaten",
+        "data": "{}",
+        "opts": "{\"repeatJobKey\":\"fibu-stammdaten\",\"jobId\":\"repeat:fibu-stammdaten:1798046781433\",\"timestamp\":1798046781432,\"delay\":0,\"repeat\":{\"every\":900000,\"count\":1}}",
+        "rjk": "fibu-stammdaten",
+        "timestamp": "1798046781433",
+        "priority": "0",
+        "delay": "0"
+      }
+    },
+    "bull:fibu-stammdaten:wait": {
+      "list": ["repeat:fibu-stammdaten:1798046781433"]
+    },
+    "bull:fibu-zeitstempel:id": {
+      "string": "1"
+    },
+    "bull:fibu-zeitstempel:marker": {
+      "zset": {
+        "0": "0"
+      }
+    },
+    "bull:fibu-zeitstempel:meta": {
+      "hash": {
+        "opts.maxLenEvents": "10000",
+        "version": "bullmq:5.81.6"
+      }
+    },
+    "bull:fibu-zeitstempel:repeat": {
+      "zset": {
+        "fibu-zeitstempel": "1798046781436"
+      }
+    },
+    "bull:fibu-zeitstempel:repeat:fibu-zeitstempel": {
+      "hash": {
+        "name": "fibu-zeitstempel",
+        "every": "900000",
+        "offset": "681436",
+        "ic": "1"
+      }
+    },
+    "bull:fibu-zeitstempel:repeat:fibu-zeitstempel:1798046781436": {
+      "hash": {
+        "name": "fibu-zeitstempel",
+        "data": "{}",
+        "opts": "{\"repeatJobKey\":\"fibu-zeitstempel\",\"jobId\":\"repeat:fibu-zeitstempel:1798046781436\",\"timestamp\":1798046781435,\"delay\":0,\"repeat\":{\"every\":900000,\"count\":1}}",
+        "rjk": "fibu-zeitstempel",
+        "timestamp": "1798046781436",
+        "priority": "0",
+        "delay": "0"
+      }
+    },
+    "bull:fibu-zeitstempel:wait": {
+      "list": ["repeat:fibu-zeitstempel:1798046781436"]
+    },
+    "bull:fido-mds-refresh:id": {
+      "string": "1"
+    },
+    "bull:fido-mds-refresh:marker": {
+      "zset": {
+        "0": "0"
+      }
+    },
+    "bull:fido-mds-refresh:meta": {
+      "hash": {
+        "opts.maxLenEvents": "10000",
+        "version": "bullmq:5.81.6"
+      }
+    },
+    "bull:fido-mds-refresh:repeat": {
+      "zset": {
+        "fido-mds-refresh": "1798046781383"
+      }
+    },
+    "bull:fido-mds-refresh:repeat:fido-mds-refresh": {
+      "hash": {
+        "name": "fido-mds-refresh",
+        "every": "1200000",
+        "offset": "381383",
+        "ic": "1"
+      }
+    },
+    "bull:fido-mds-refresh:repeat:fido-mds-refresh:1798046781383": {
+      "hash": {
+        "name": "fido-mds-refresh",
+        "data": "{}",
+        "opts": "{\"repeatJobKey\":\"fido-mds-refresh\",\"jobId\":\"repeat:fido-mds-refresh:1798046781383\",\"timestamp\":1798046781382,\"delay\":0,\"repeat\":{\"every\":1200000,\"count\":1}}",
+        "rjk": "fido-mds-refresh",
+        "timestamp": "1798046781383",
+        "priority": "0",
+        "delay": "0"
+      }
+    },
+    "bull:fido-mds-refresh:wait": {
+      "list": ["repeat:fido-mds-refresh:1798046781383"]
+    },
+    "bull:gwg-expiry-check:delayed": {
+      "zset": {
+        "repeat:daily-gwg-expiry:1798092000000": "7364984832000000"
+      }
+    },
+    "bull:gwg-expiry-check:id": {
+      "string": "1"
+    },
+    "bull:gwg-expiry-check:marker": {
+      "zset": {
+        "1": "1798092000000"
+      }
+    },
+    "bull:gwg-expiry-check:meta": {
+      "hash": {
+        "opts.maxLenEvents": "10000",
+        "version": "bullmq:5.81.6"
+      }
+    },
+    "bull:gwg-expiry-check:repeat": {
+      "zset": {
+        "daily-gwg-expiry": "1798092000000"
+      }
+    },
+    "bull:gwg-expiry-check:repeat:daily-gwg-expiry": {
+      "hash": {
+        "name": "gwg-expiry-check",
+        "tz": "Europe/Berlin",
+        "pattern": "0 7 * * *",
+        "offset": "0",
+        "opts": "{\"backoff\":{\"delay\":300000,\"type\":\"exponential\"},\"attempts\":3}",
+        "ic": "1"
+      }
+    },
+    "bull:gwg-expiry-check:repeat:daily-gwg-expiry:1798092000000": {
+      "hash": {
+        "name": "gwg-expiry-check",
+        "data": "{}",
+        "opts": "{\"delay\":45218668,\"prevMillis\":1798092000000,\"timestamp\":1798046781332,\"repeatJobKey\":\"daily-gwg-expiry\",\"jobId\":\"repeat:daily-gwg-expiry:1798092000000\",\"repeat\":{\"tz\":\"Europe\\/Berlin\",\"count\":1,\"pattern\":\"0 7 * * *\"},\"backoff\":{\"delay\":300000,\"type\":\"exponential\"},\"attempts\":3}",
+        "rjk": "daily-gwg-expiry",
+        "timestamp": "1798046781332",
+        "priority": "0",
+        "delay": "45218668"
+      }
+    },
+    "bull:gwg-object-lock-extend:id": {
+      "string": "1"
+    },
+    "bull:gwg-object-lock-extend:marker": {
+      "zset": {
+        "0": "0"
+      }
+    },
+    "bull:gwg-object-lock-extend:meta": {
+      "hash": {
+        "opts.maxLenEvents": "10000",
+        "version": "bullmq:5.81.6"
+      }
+    },
+    "bull:gwg-object-lock-extend:repeat": {
+      "zset": {
+        "gwg-object-lock-extend": "1798046781412"
+      }
+    },
+    "bull:gwg-object-lock-extend:repeat:gwg-object-lock-extend": {
+      "hash": {
+        "name": "gwg-object-lock-extend",
+        "every": "3600000",
+        "offset": "1581412",
+        "ic": "1"
+      }
+    },
+    "bull:gwg-object-lock-extend:repeat:gwg-object-lock-extend:1798046781412": {
+      "hash": {
+        "name": "gwg-object-lock-extend",
+        "data": "{}",
+        "opts": "{\"repeatJobKey\":\"gwg-object-lock-extend\",\"jobId\":\"repeat:gwg-object-lock-extend:1798046781412\",\"timestamp\":1798046781412,\"delay\":0,\"repeat\":{\"every\":3600000,\"count\":1}}",
+        "rjk": "gwg-object-lock-extend",
+        "timestamp": "1798046781412",
+        "priority": "0",
+        "delay": "0"
+      }
+    },
+    "bull:gwg-object-lock-extend:wait": {
+      "list": ["repeat:gwg-object-lock-extend:1798046781412"]
+    },
+    "bull:health-alert:id": {
+      "string": "1"
+    },
+    "bull:health-alert:marker": {
+      "zset": {
+        "0": "0"
+      }
+    },
+    "bull:health-alert:meta": {
+      "hash": {
+        "opts.maxLenEvents": "10000",
+        "version": "bullmq:5.81.6"
+      }
+    },
+    "bull:health-alert:repeat": {
+      "zset": {
+        "health-alert": "1798046781377"
+      }
+    },
+    "bull:health-alert:repeat:health-alert": {
+      "hash": {
+        "name": "health-alert",
+        "every": "300000",
+        "offset": "81377",
+        "ic": "1"
+      }
+    },
+    "bull:health-alert:repeat:health-alert:1798046781377": {
+      "hash": {
+        "name": "health-alert",
+        "data": "{}",
+        "opts": "{\"repeatJobKey\":\"health-alert\",\"jobId\":\"repeat:health-alert:1798046781377\",\"timestamp\":1798046781376,\"delay\":0,\"repeat\":{\"every\":300000,\"count\":1}}",
+        "rjk": "health-alert",
+        "timestamp": "1798046781377",
+        "priority": "0",
+        "delay": "0"
+      }
+    },
+    "bull:health-alert:wait": {
+      "list": ["repeat:health-alert:1798046781377"]
+    },
+    "bull:invoice-overdue-check:delayed": {
+      "zset": {
+        "repeat:daily-invoice-overdue:1798092900000": "7364988518400000"
+      }
+    },
+    "bull:invoice-overdue-check:id": {
+      "string": "1"
+    },
+    "bull:invoice-overdue-check:marker": {
+      "zset": {
+        "1": "1798092900000"
+      }
+    },
+    "bull:invoice-overdue-check:meta": {
+      "hash": {
+        "opts.maxLenEvents": "10000",
+        "version": "bullmq:5.81.6"
+      }
+    },
+    "bull:invoice-overdue-check:repeat": {
+      "zset": {
+        "daily-invoice-overdue": "1798092900000"
+      }
+    },
+    "bull:invoice-overdue-check:repeat:daily-invoice-overdue": {
+      "hash": {
+        "name": "invoice-overdue-check",
+        "tz": "Europe/Berlin",
+        "pattern": "15 7 * * *",
+        "offset": "0",
+        "opts": "{\"backoff\":{\"delay\":300000,\"type\":\"exponential\"},\"attempts\":3}",
+        "ic": "1"
+      }
+    },
+    "bull:invoice-overdue-check:repeat:daily-invoice-overdue:1798092900000": {
+      "hash": {
+        "name": "invoice-overdue-check",
+        "data": "{}",
+        "opts": "{\"delay\":46118662,\"prevMillis\":1798092900000,\"timestamp\":1798046781338,\"repeatJobKey\":\"daily-invoice-overdue\",\"jobId\":\"repeat:daily-invoice-overdue:1798092900000\",\"repeat\":{\"tz\":\"Europe\\/Berlin\",\"count\":1,\"pattern\":\"15 7 * * *\"},\"backoff\":{\"delay\":300000,\"type\":\"exponential\"},\"attempts\":3}",
+        "rjk": "daily-invoice-overdue",
+        "timestamp": "1798046781338",
+        "priority": "0",
+        "delay": "46118662"
+      }
+    },
+    "bull:magic-link-cleanup:delayed": {
+      "zset": {
+        "repeat:daily-magic-link-cleanup:1798083000000": "7364947968000000"
+      }
+    },
+    "bull:magic-link-cleanup:id": {
+      "string": "1"
+    },
+    "bull:magic-link-cleanup:marker": {
+      "zset": {
+        "1": "1798083000000"
+      }
+    },
+    "bull:magic-link-cleanup:meta": {
+      "hash": {
+        "opts.maxLenEvents": "10000",
+        "version": "bullmq:5.81.6"
+      }
+    },
+    "bull:magic-link-cleanup:repeat": {
+      "zset": {
+        "daily-magic-link-cleanup": "1798083000000"
+      }
+    },
+    "bull:magic-link-cleanup:repeat:daily-magic-link-cleanup": {
+      "hash": {
+        "name": "magic-link-cleanup",
+        "tz": "UTC",
+        "pattern": "30 3 * * *",
+        "offset": "0",
+        "opts": "{\"backoff\":{\"delay\":300000,\"type\":\"exponential\"},\"attempts\":3}",
+        "ic": "1"
+      }
+    },
+    "bull:magic-link-cleanup:repeat:daily-magic-link-cleanup:1798083000000": {
+      "hash": {
+        "name": "magic-link-cleanup",
+        "data": "{}",
+        "opts": "{\"delay\":36218639,\"prevMillis\":1798083000000,\"timestamp\":1798046781361,\"repeatJobKey\":\"daily-magic-link-cleanup\",\"jobId\":\"repeat:daily-magic-link-cleanup:1798083000000\",\"repeat\":{\"tz\":\"UTC\",\"count\":1,\"pattern\":\"30 3 * * *\"},\"backoff\":{\"delay\":300000,\"type\":\"exponential\"},\"attempts\":3}",
+        "rjk": "daily-magic-link-cleanup",
+        "timestamp": "1798046781361",
+        "priority": "0",
+        "delay": "36218639"
+      }
+    },
+    "bull:mail-outbox-deliver:id": {
+      "string": "1"
+    },
+    "bull:mail-outbox-deliver:marker": {
+      "zset": {
+        "0": "0"
+      }
+    },
+    "bull:mail-outbox-deliver:meta": {
+      "hash": {
+        "opts.maxLenEvents": "10000",
+        "version": "bullmq:5.81.6"
+      }
+    },
+    "bull:mail-outbox-deliver:repeat": {
+      "zset": {
+        "mail-outbox-deliver": "1798046781421"
+      }
+    },
+    "bull:mail-outbox-deliver:repeat:mail-outbox-deliver": {
+      "hash": {
+        "name": "mail-outbox-deliver",
+        "every": "60000",
+        "offset": "21421",
+        "ic": "1"
+      }
+    },
+    "bull:mail-outbox-deliver:repeat:mail-outbox-deliver:1798046781421": {
+      "hash": {
+        "name": "mail-outbox-deliver",
+        "data": "{}",
+        "opts": "{\"repeatJobKey\":\"mail-outbox-deliver\",\"jobId\":\"repeat:mail-outbox-deliver:1798046781421\",\"timestamp\":1798046781420,\"delay\":0,\"repeat\":{\"every\":60000,\"count\":1}}",
+        "rjk": "mail-outbox-deliver",
+        "timestamp": "1798046781421",
+        "priority": "0",
+        "delay": "0"
+      }
+    },
+    "bull:mail-outbox-deliver:wait": {
+      "list": ["repeat:mail-outbox-deliver:1798046781421"]
+    },
+    "bull:mail-outbox-retention:delayed": {
+      "zset": {
+        "repeat:daily-mail-outbox-retention:1798085700000": "7364959027200000"
+      }
+    },
+    "bull:mail-outbox-retention:id": {
+      "string": "1"
+    },
+    "bull:mail-outbox-retention:marker": {
+      "zset": {
+        "1": "1798085700000"
+      }
+    },
+    "bull:mail-outbox-retention:meta": {
+      "hash": {
+        "opts.maxLenEvents": "10000",
+        "version": "bullmq:5.81.6"
+      }
+    },
+    "bull:mail-outbox-retention:repeat": {
+      "zset": {
+        "daily-mail-outbox-retention": "1798085700000"
+      }
+    },
+    "bull:mail-outbox-retention:repeat:daily-mail-outbox-retention": {
+      "hash": {
+        "name": "mail-outbox-retention",
+        "tz": "UTC",
+        "pattern": "15 4 * * *",
+        "offset": "0",
+        "opts": "{\"backoff\":{\"delay\":300000,\"type\":\"exponential\"},\"attempts\":3}",
+        "ic": "1"
+      }
+    },
+    "bull:mail-outbox-retention:repeat:daily-mail-outbox-retention:1798085700000": {
+      "hash": {
+        "name": "mail-outbox-retention",
+        "data": "{}",
+        "opts": "{\"delay\":38918576,\"prevMillis\":1798085700000,\"timestamp\":1798046781424,\"repeatJobKey\":\"daily-mail-outbox-retention\",\"jobId\":\"repeat:daily-mail-outbox-retention:1798085700000\",\"repeat\":{\"tz\":\"UTC\",\"count\":1,\"pattern\":\"15 4 * * *\"},\"backoff\":{\"delay\":300000,\"type\":\"exponential\"},\"attempts\":3}",
+        "rjk": "daily-mail-outbox-retention",
+        "timestamp": "1798046781424",
+        "priority": "0",
+        "delay": "38918576"
+      }
+    },
+    "bull:mailbox-poll:id": {
+      "string": "1"
+    },
+    "bull:mailbox-poll:marker": {
+      "zset": {
+        "0": "0"
+      }
+    },
+    "bull:mailbox-poll:meta": {
+      "hash": {
+        "opts.maxLenEvents": "10000",
+        "version": "bullmq:5.81.6"
+      }
+    },
+    "bull:mailbox-poll:repeat": {
+      "zset": {
+        "periodic-mailbox-poll": "1798046781268"
+      }
+    },
+    "bull:mailbox-poll:repeat:periodic-mailbox-poll": {
+      "hash": {
+        "name": "mailbox-poll",
+        "every": "300000",
+        "offset": "81268",
+        "ic": "1"
+      }
+    },
+    "bull:mailbox-poll:repeat:periodic-mailbox-poll:1798046781268": {
+      "hash": {
+        "name": "mailbox-poll",
+        "data": "{}",
+        "opts": "{\"repeatJobKey\":\"periodic-mailbox-poll\",\"jobId\":\"repeat:periodic-mailbox-poll:1798046781268\",\"timestamp\":1798046781267,\"delay\":0,\"repeat\":{\"every\":300000,\"count\":1}}",
+        "rjk": "periodic-mailbox-poll",
+        "timestamp": "1798046781268",
+        "priority": "0",
+        "delay": "0"
+      }
+    },
+    "bull:mailbox-poll:wait": {
+      "list": ["repeat:periodic-mailbox-poll:1798046781268"]
+    },
+    "bull:n8n-connection-probe:id": {
+      "string": "1"
+    },
+    "bull:n8n-connection-probe:marker": {
+      "zset": {
+        "0": "0"
+      }
+    },
+    "bull:n8n-connection-probe:meta": {
+      "hash": {
+        "opts.maxLenEvents": "10000",
+        "version": "bullmq:5.81.6"
+      }
+    },
+    "bull:n8n-connection-probe:repeat": {
+      "zset": {
+        "n8n-connection-probe": "1798046781389"
+      }
+    },
+    "bull:n8n-connection-probe:repeat:n8n-connection-probe": {
+      "hash": {
+        "name": "n8n-connection-probe",
+        "every": "900000",
+        "offset": "681389",
+        "ic": "1"
+      }
+    },
+    "bull:n8n-connection-probe:repeat:n8n-connection-probe:1798046781389": {
+      "hash": {
+        "name": "n8n-connection-probe",
+        "data": "{}",
+        "opts": "{\"repeatJobKey\":\"n8n-connection-probe\",\"jobId\":\"repeat:n8n-connection-probe:1798046781389\",\"timestamp\":1798046781388,\"delay\":0,\"repeat\":{\"every\":900000,\"count\":1}}",
+        "rjk": "n8n-connection-probe",
+        "timestamp": "1798046781389",
+        "priority": "0",
+        "delay": "0"
+      }
+    },
+    "bull:n8n-connection-probe:wait": {
+      "list": ["repeat:n8n-connection-probe:1798046781389"]
+    },
+    "bull:n8n-deliver:active": {
+      "list": ["delivery-00000000-0000-4000-8000-000000000004"]
+    },
+    "bull:n8n-deliver:completed": {
+      "zset": {
+        "delivery-00000000-0000-4000-8000-000000000001": "1798046781463"
+      }
+    },
+    "bull:n8n-deliver:delayed": {
+      "zset": {
+        "delivery-00000000-0000-4000-8000-000000000002": "7364799862640640"
+      }
+    },
+    "bull:n8n-deliver:delivery-00000000-0000-4000-8000-000000000001": {
+      "hash": {
+        "name": "deliver",
+        "data": "{\"deliveryId\":\"00000000-0000-4000-8000-000000000001\"}",
+        "opts": "{\"removeOnFail\":{\"age\":604800},\"jobId\":\"delivery-00000000-0000-4000-8000-000000000001\",\"removeOnComplete\":{\"age\":86400},\"backoff\":{\"delay\":60000,\"type\":\"exponential\"},\"attempts\":6}",
+        "ats": "1",
+        "processedOn": "1798046781462",
+        "delay": "0",
+        "timestamp": "1798046781453",
+        "atm": "1",
+        "finishedOn": "1798046781463",
+        "returnvalue": "null",
+        "priority": "0"
+      }
+    },
+    "bull:n8n-deliver:delivery-00000000-0000-4000-8000-000000000002": {
+      "hash": {
+        "priority": "0",
+        "data": "{\"deliveryId\":\"00000000-0000-4000-8000-000000000002\"}",
+        "name": "deliver",
+        "stacktrace": "[\"Error: HTTP 503\"]",
+        "timestamp": "1798046781455",
+        "failedReason": "HTTP 503",
+        "processedOn": "1798046781463",
+        "atm": "1",
+        "opts": "{\"removeOnFail\":{\"age\":604800},\"jobId\":\"delivery-00000000-0000-4000-8000-000000000002\",\"removeOnComplete\":{\"age\":86400},\"backoff\":{\"delay\":60000,\"type\":\"exponential\"},\"attempts\":6}",
+        "ats": "1",
+        "delay": "60000"
+      }
+    },
+    "bull:n8n-deliver:delivery-00000000-0000-4000-8000-000000000003": {
+      "hash": {
+        "data": "{\"deliveryId\":\"00000000-0000-4000-8000-000000000003\"}",
+        "name": "deliver",
+        "stacktrace": "[\"UnrecoverableError: Ziel fehlt\"]",
+        "timestamp": "1798046781456",
+        "failedReason": "Ziel fehlt",
+        "processedOn": "1798046781465",
+        "atm": "1",
+        "opts": "{\"removeOnFail\":{\"age\":604800},\"jobId\":\"delivery-00000000-0000-4000-8000-000000000003\",\"removeOnComplete\":{\"age\":86400},\"backoff\":{\"delay\":60000,\"type\":\"exponential\"},\"attempts\":6}",
+        "finishedOn": "1798046781467",
+        "ats": "1",
+        "priority": "0",
+        "delay": "0"
+      }
+    },
+    "bull:n8n-deliver:delivery-00000000-0000-4000-8000-000000000004": {
+      "hash": {
+        "name": "deliver",
+        "data": "{\"deliveryId\":\"00000000-0000-4000-8000-000000000004\"}",
+        "opts": "{\"removeOnFail\":{\"age\":604800},\"jobId\":\"delivery-00000000-0000-4000-8000-000000000004\",\"removeOnComplete\":{\"age\":86400},\"backoff\":{\"delay\":60000,\"type\":\"exponential\"},\"attempts\":6}",
+        "timestamp": "1798046781456",
+        "ats": "1",
+        "priority": "0",
+        "processedOn": "1798046781467",
+        "delay": "0"
+      }
+    },
+    "bull:n8n-deliver:delivery-00000000-0000-4000-8000-000000000005": {
+      "hash": {
+        "opts": "{\"removeOnFail\":{\"age\":604800},\"jobId\":\"delivery-00000000-0000-4000-8000-000000000005\",\"removeOnComplete\":{\"age\":86400},\"backoff\":{\"delay\":60000,\"type\":\"exponential\"},\"attempts\":6}",
+        "data": "{\"deliveryId\":\"00000000-0000-4000-8000-000000000005\"}",
+        "name": "deliver",
+        "timestamp": "1798046781514",
+        "priority": "0",
+        "delay": "0"
+      }
+    },
+    "bull:n8n-deliver:delivery-00000000-0000-4000-8000-000000000006": {
+      "hash": {
+        "opts": "{\"removeOnFail\":{\"age\":604800},\"jobId\":\"delivery-00000000-0000-4000-8000-000000000006\",\"removeOnComplete\":{\"age\":86400},\"backoff\":{\"delay\":60000,\"type\":\"exponential\"},\"attempts\":6}",
+        "data": "{\"deliveryId\":\"00000000-0000-4000-8000-000000000006\"}",
+        "name": "deliver",
+        "timestamp": "1798046781515",
+        "priority": "0",
+        "delay": "0"
+      }
+    },
+    "bull:n8n-deliver:failed": {
+      "zset": {
+        "delivery-00000000-0000-4000-8000-000000000003": "1798046781467"
+      }
+    },
+    "bull:n8n-deliver:id": {
+      "string": "7"
+    },
+    "bull:n8n-deliver:marker": {
+      "zset": {
+        "0": "0"
+      }
+    },
+    "bull:n8n-deliver:meta": {
+      "hash": {
+        "opts.maxLenEvents": "10000",
+        "version": "bullmq:5.81.6"
+      }
+    },
+    "bull:n8n-deliver:outbox-00000000-0000-4000-8000-000000000007": {
+      "hash": {
+        "opts": "{\"removeOnFail\":{\"age\":604800},\"jobId\":\"outbox-00000000-0000-4000-8000-000000000007\",\"removeOnComplete\":{\"age\":86400},\"backoff\":{\"delay\":60000,\"type\":\"exponential\"},\"attempts\":6}",
+        "data": "{\"outboxId\":\"00000000-0000-4000-8000-000000000007\"}",
+        "name": "deliver",
+        "timestamp": "1798046781516",
+        "priority": "0",
+        "delay": "0"
+      }
+    },
+    "bull:n8n-deliver:wait": {
+      "list": [
+        "outbox-00000000-0000-4000-8000-000000000007",
+        "delivery-00000000-0000-4000-8000-000000000006",
+        "delivery-00000000-0000-4000-8000-000000000005"
+      ]
+    },
+    "bull:n8n-outbox-reconcile:id": {
+      "string": "1"
+    },
+    "bull:n8n-outbox-reconcile:marker": {
+      "zset": {
+        "0": "0"
+      }
+    },
+    "bull:n8n-outbox-reconcile:meta": {
+      "hash": {
+        "opts.maxLenEvents": "10000",
+        "version": "bullmq:5.81.6"
+      }
+    },
+    "bull:n8n-outbox-reconcile:repeat": {
+      "zset": {
+        "n8n-outbox-reconcile": "1798046781386"
+      }
+    },
+    "bull:n8n-outbox-reconcile:repeat:n8n-outbox-reconcile": {
+      "hash": {
+        "name": "n8n-outbox-reconcile",
+        "every": "300000",
+        "offset": "81386",
+        "ic": "1"
+      }
+    },
+    "bull:n8n-outbox-reconcile:repeat:n8n-outbox-reconcile:1798046781386": {
+      "hash": {
+        "name": "n8n-outbox-reconcile",
+        "data": "{}",
+        "opts": "{\"repeatJobKey\":\"n8n-outbox-reconcile\",\"jobId\":\"repeat:n8n-outbox-reconcile:1798046781386\",\"timestamp\":1798046781386,\"delay\":0,\"repeat\":{\"every\":300000,\"count\":1}}",
+        "rjk": "n8n-outbox-reconcile",
+        "timestamp": "1798046781386",
+        "priority": "0",
+        "delay": "0"
+      }
+    },
+    "bull:n8n-outbox-reconcile:wait": {
+      "list": ["repeat:n8n-outbox-reconcile:1798046781386"]
+    },
+    "bull:n8n-retention:delayed": {
+      "zset": {
+        "repeat:daily-n8n-retention:1798083900000": "7364951654400000"
+      }
+    },
+    "bull:n8n-retention:id": {
+      "string": "1"
+    },
+    "bull:n8n-retention:marker": {
+      "zset": {
+        "1": "1798083900000"
+      }
+    },
+    "bull:n8n-retention:meta": {
+      "hash": {
+        "opts.maxLenEvents": "10000",
+        "version": "bullmq:5.81.6"
+      }
+    },
+    "bull:n8n-retention:repeat": {
+      "zset": {
+        "daily-n8n-retention": "1798083900000"
+      }
+    },
+    "bull:n8n-retention:repeat:daily-n8n-retention": {
+      "hash": {
+        "name": "n8n-retention",
+        "tz": "UTC",
+        "pattern": "45 3 * * *",
+        "offset": "0",
+        "opts": "{\"backoff\":{\"delay\":300000,\"type\":\"exponential\"},\"attempts\":3}",
+        "ic": "1"
+      }
+    },
+    "bull:n8n-retention:repeat:daily-n8n-retention:1798083900000": {
+      "hash": {
+        "name": "n8n-retention",
+        "data": "{}",
+        "opts": "{\"delay\":37118584,\"prevMillis\":1798083900000,\"timestamp\":1798046781416,\"repeatJobKey\":\"daily-n8n-retention\",\"jobId\":\"repeat:daily-n8n-retention:1798083900000\",\"repeat\":{\"tz\":\"UTC\",\"count\":1,\"pattern\":\"45 3 * * *\"},\"backoff\":{\"delay\":300000,\"type\":\"exponential\"},\"attempts\":3}",
+        "rjk": "daily-n8n-retention",
+        "timestamp": "1798046781416",
+        "priority": "0",
+        "delay": "37118584"
+      }
+    },
+    "bull:pdf-page-count-backfill:delayed": {
+      "zset": {
+        "repeat:daily-pdf-page-count-backfill:1798086600000": "7364962713600000"
+      }
+    },
+    "bull:pdf-page-count-backfill:id": {
+      "string": "1"
+    },
+    "bull:pdf-page-count-backfill:marker": {
+      "zset": {
+        "1": "1798086600000"
+      }
+    },
+    "bull:pdf-page-count-backfill:meta": {
+      "hash": {
+        "opts.maxLenEvents": "10000",
+        "version": "bullmq:5.81.6"
+      }
+    },
+    "bull:pdf-page-count-backfill:repeat": {
+      "zset": {
+        "daily-pdf-page-count-backfill": "1798086600000"
+      }
+    },
+    "bull:pdf-page-count-backfill:repeat:daily-pdf-page-count-backfill": {
+      "hash": {
+        "name": "pdf-page-count-backfill",
+        "tz": "UTC",
+        "pattern": "30 4 * * *",
+        "offset": "0",
+        "opts": "{\"backoff\":{\"delay\":300000,\"type\":\"exponential\"},\"attempts\":3}",
+        "ic": "1"
+      }
+    },
+    "bull:pdf-page-count-backfill:repeat:daily-pdf-page-count-backfill:1798086600000": {
+      "hash": {
+        "name": "pdf-page-count-backfill",
+        "data": "{}",
+        "opts": "{\"delay\":39818590,\"prevMillis\":1798086600000,\"timestamp\":1798046781409,\"repeatJobKey\":\"daily-pdf-page-count-backfill\",\"jobId\":\"repeat:daily-pdf-page-count-backfill:1798086600000\",\"repeat\":{\"tz\":\"UTC\",\"count\":1,\"pattern\":\"30 4 * * *\"},\"backoff\":{\"delay\":300000,\"type\":\"exponential\"},\"attempts\":3}",
+        "rjk": "daily-pdf-page-count-backfill",
+        "timestamp": "1798046781410",
+        "priority": "0",
+        "delay": "39818590"
+      }
+    },
+    "bull:poa-expiry-check:delayed": {
+      "zset": {
+        "repeat:daily-poa-expiry:1798093200000": "7364989747200000"
+      }
+    },
+    "bull:poa-expiry-check:id": {
+      "string": "1"
+    },
+    "bull:poa-expiry-check:marker": {
+      "zset": {
+        "1": "1798093200000"
+      }
+    },
+    "bull:poa-expiry-check:meta": {
+      "hash": {
+        "opts.maxLenEvents": "10000",
+        "version": "bullmq:5.81.6"
+      }
+    },
+    "bull:poa-expiry-check:repeat": {
+      "zset": {
+        "daily-poa-expiry": "1798093200000"
+      }
+    },
+    "bull:poa-expiry-check:repeat:daily-poa-expiry": {
+      "hash": {
+        "name": "poa-expiry-check",
+        "tz": "Europe/Berlin",
+        "pattern": "20 7 * * *",
+        "offset": "0",
+        "opts": "{\"backoff\":{\"delay\":300000,\"type\":\"exponential\"},\"attempts\":3}",
+        "ic": "1"
+      }
+    },
+    "bull:poa-expiry-check:repeat:daily-poa-expiry:1798093200000": {
+      "hash": {
+        "name": "poa-expiry-check",
+        "data": "{}",
+        "opts": "{\"delay\":46418632,\"prevMillis\":1798093200000,\"timestamp\":1798046781368,\"repeatJobKey\":\"daily-poa-expiry\",\"jobId\":\"repeat:daily-poa-expiry:1798093200000\",\"repeat\":{\"tz\":\"Europe\\/Berlin\",\"count\":1,\"pattern\":\"20 7 * * *\"},\"backoff\":{\"delay\":300000,\"type\":\"exponential\"},\"attempts\":3}",
+        "rjk": "daily-poa-expiry",
+        "timestamp": "1798046781368",
+        "priority": "0",
+        "delay": "46418632"
+      }
+    },
+    "bull:portal-inbox-cleanup:id": {
+      "string": "1"
+    },
+    "bull:portal-inbox-cleanup:marker": {
+      "zset": {
+        "0": "0"
+      }
+    },
+    "bull:portal-inbox-cleanup:meta": {
+      "hash": {
+        "opts.maxLenEvents": "10000",
+        "version": "bullmq:5.81.6"
+      }
+    },
+    "bull:portal-inbox-cleanup:repeat": {
+      "zset": {
+        "portal-inbox-cleanup": "1798046781403"
+      }
+    },
+    "bull:portal-inbox-cleanup:repeat:portal-inbox-cleanup": {
+      "hash": {
+        "name": "portal-inbox-cleanup",
+        "every": "21600000",
+        "offset": "19581403",
+        "opts": "{\"backoff\":{\"delay\":300000,\"type\":\"exponential\"},\"attempts\":3}",
+        "ic": "1"
+      }
+    },
+    "bull:portal-inbox-cleanup:repeat:portal-inbox-cleanup:1798046781403": {
+      "hash": {
+        "name": "portal-inbox-cleanup",
+        "data": "{}",
+        "opts": "{\"delay\":0,\"timestamp\":1798046781402,\"repeatJobKey\":\"portal-inbox-cleanup\",\"jobId\":\"repeat:portal-inbox-cleanup:1798046781403\",\"repeat\":{\"every\":21600000,\"count\":1},\"backoff\":{\"delay\":300000,\"type\":\"exponential\"},\"attempts\":3}",
+        "rjk": "portal-inbox-cleanup",
+        "timestamp": "1798046781403",
+        "priority": "0",
+        "delay": "0"
+      }
+    },
+    "bull:portal-inbox-cleanup:wait": {
+      "list": ["repeat:portal-inbox-cleanup:1798046781403"]
+    },
+    "bull:reminder-done-notify:meta": {
+      "hash": {
+        "opts.maxLenEvents": "10000",
+        "version": "bullmq:5.81.6"
+      }
+    },
+    "bull:reminders-daily:delayed": {
+      "zset": {
+        "repeat:daily-reminders:1798094700000": "7364995891200000"
+      }
+    },
+    "bull:reminders-daily:id": {
+      "string": "1"
+    },
+    "bull:reminders-daily:marker": {
+      "zset": {
+        "1": "1798094700000"
+      }
+    },
+    "bull:reminders-daily:meta": {
+      "hash": {
+        "opts.maxLenEvents": "10000",
+        "version": "bullmq:5.81.6"
+      }
+    },
+    "bull:reminders-daily:repeat": {
+      "zset": {
+        "daily-reminders": "1798094700000"
+      }
+    },
+    "bull:reminders-daily:repeat:daily-reminders": {
+      "hash": {
+        "name": "reminders-daily",
+        "tz": "Europe/Berlin",
+        "pattern": "45 7 * * *",
+        "offset": "0",
+        "opts": "{\"backoff\":{\"delay\":300000,\"type\":\"exponential\"},\"attempts\":3}",
+        "ic": "1"
+      }
+    },
+    "bull:reminders-daily:repeat:daily-reminders:1798094700000": {
+      "hash": {
+        "name": "reminders-daily",
+        "data": "{}",
+        "opts": "{\"delay\":47918643,\"prevMillis\":1798094700000,\"timestamp\":1798046781357,\"repeatJobKey\":\"daily-reminders\",\"jobId\":\"repeat:daily-reminders:1798094700000\",\"repeat\":{\"tz\":\"Europe\\/Berlin\",\"count\":1,\"pattern\":\"45 7 * * *\"},\"backoff\":{\"delay\":300000,\"type\":\"exponential\"},\"attempts\":3}",
+        "rjk": "daily-reminders",
+        "timestamp": "1798046781357",
+        "priority": "0",
+        "delay": "47918643"
+      }
+    },
+    "bull:risk-analyse-llm:meta": {
+      "hash": {
+        "opts.maxLenEvents": "10000",
+        "version": "bullmq:5.81.6"
+      }
+    },
+    "bull:sanctions-refresh:delayed": {
+      "zset": {
+        "repeat:daily-sanctions-refresh:1798085700000": "7364959027200000"
+      }
+    },
+    "bull:sanctions-refresh:id": {
+      "string": "1"
+    },
+    "bull:sanctions-refresh:marker": {
+      "zset": {
+        "1": "1798085700000"
+      }
+    },
+    "bull:sanctions-refresh:meta": {
+      "hash": {
+        "opts.maxLenEvents": "10000",
+        "version": "bullmq:5.81.6"
+      }
+    },
+    "bull:sanctions-refresh:repeat": {
+      "zset": {
+        "daily-sanctions-refresh": "1798085700000"
+      }
+    },
+    "bull:sanctions-refresh:repeat:daily-sanctions-refresh": {
+      "hash": {
+        "name": "sanctions-refresh",
+        "tz": "Europe/Berlin",
+        "pattern": "15 5 * * *",
+        "offset": "0",
+        "opts": "{\"backoff\":{\"delay\":300000,\"type\":\"exponential\"},\"attempts\":3}",
+        "ic": "1"
+      }
+    },
+    "bull:sanctions-refresh:repeat:daily-sanctions-refresh:1798085700000": {
+      "hash": {
+        "name": "sanctions-refresh",
+        "data": "{}",
+        "opts": "{\"delay\":38918696,\"prevMillis\":1798085700000,\"timestamp\":1798046781303,\"repeatJobKey\":\"daily-sanctions-refresh\",\"jobId\":\"repeat:daily-sanctions-refresh:1798085700000\",\"repeat\":{\"tz\":\"Europe\\/Berlin\",\"count\":1,\"pattern\":\"15 5 * * *\"},\"backoff\":{\"delay\":300000,\"type\":\"exponential\"},\"attempts\":3}",
+        "rjk": "daily-sanctions-refresh",
+        "timestamp": "1798046781304",
+        "priority": "0",
+        "delay": "38918696"
+      }
+    },
+    "bull:storage-orphan-cleanup:id": {
+      "string": "1"
+    },
+    "bull:storage-orphan-cleanup:marker": {
+      "zset": {
+        "0": "0"
+      }
+    },
+    "bull:storage-orphan-cleanup:meta": {
+      "hash": {
+        "opts.maxLenEvents": "10000",
+        "version": "bullmq:5.81.6"
+      }
+    },
+    "bull:storage-orphan-cleanup:repeat": {
+      "zset": {
+        "storage-orphan-cleanup": "1798046781400"
+      }
+    },
+    "bull:storage-orphan-cleanup:repeat:storage-orphan-cleanup": {
+      "hash": {
+        "name": "storage-orphan-cleanup",
+        "every": "21600000",
+        "offset": "19581400",
+        "opts": "{\"backoff\":{\"delay\":300000,\"type\":\"exponential\"},\"attempts\":3}",
+        "ic": "1"
+      }
+    },
+    "bull:storage-orphan-cleanup:repeat:storage-orphan-cleanup:1798046781400": {
+      "hash": {
+        "name": "storage-orphan-cleanup",
+        "data": "{}",
+        "opts": "{\"delay\":0,\"timestamp\":1798046781400,\"repeatJobKey\":\"storage-orphan-cleanup\",\"jobId\":\"repeat:storage-orphan-cleanup:1798046781400\",\"repeat\":{\"every\":21600000,\"count\":1},\"backoff\":{\"delay\":300000,\"type\":\"exponential\"},\"attempts\":3}",
+        "rjk": "storage-orphan-cleanup",
+        "timestamp": "1798046781400",
+        "priority": "0",
+        "delay": "0"
+      }
+    },
+    "bull:storage-orphan-cleanup:wait": {
+      "list": ["repeat:storage-orphan-cleanup:1798046781400"]
+    },
+    "bull:tax-deadline-materialize:delayed": {
+      "zset": {
+        "repeat:daily-tax-deadline-materialize:1798093800000": "7364992204800000"
+      }
+    },
+    "bull:tax-deadline-materialize:id": {
+      "string": "1"
+    },
+    "bull:tax-deadline-materialize:marker": {
+      "zset": {
+        "1": "1798093800000"
+      }
+    },
+    "bull:tax-deadline-materialize:meta": {
+      "hash": {
+        "opts.maxLenEvents": "10000",
+        "version": "bullmq:5.81.6"
+      }
+    },
+    "bull:tax-deadline-materialize:repeat": {
+      "zset": {
+        "daily-tax-deadline-materialize": "1798093800000"
+      }
+    },
+    "bull:tax-deadline-materialize:repeat:daily-tax-deadline-materialize": {
+      "hash": {
+        "name": "tax-deadline-materialize",
+        "tz": "Europe/Berlin",
+        "pattern": "30 7 * * *",
+        "offset": "0",
+        "opts": "{\"backoff\":{\"delay\":300000,\"type\":\"exponential\"},\"attempts\":3}",
+        "ic": "1"
+      }
+    },
+    "bull:tax-deadline-materialize:repeat:daily-tax-deadline-materialize:1798093800000": {
+      "hash": {
+        "name": "tax-deadline-materialize",
+        "data": "{}",
+        "opts": "{\"delay\":47018654,\"prevMillis\":1798093800000,\"timestamp\":1798046781345,\"repeatJobKey\":\"daily-tax-deadline-materialize\",\"jobId\":\"repeat:daily-tax-deadline-materialize:1798093800000\",\"repeat\":{\"tz\":\"Europe\\/Berlin\",\"count\":1,\"pattern\":\"30 7 * * *\"},\"backoff\":{\"delay\":300000,\"type\":\"exponential\"},\"attempts\":3}",
+        "rjk": "daily-tax-deadline-materialize",
+        "timestamp": "1798046781346",
+        "priority": "0",
+        "delay": "47018654"
+      }
+    },
+    "bull:tax-news-fetch:delayed": {
+      "zset": {
+        "repeat:daily-tax-news-fetch:1798047000000": "7364800512000000"
+      }
+    },
+    "bull:tax-news-fetch:id": {
+      "string": "1"
+    },
+    "bull:tax-news-fetch:marker": {
+      "zset": {
+        "1": "1798047000000"
+      }
+    },
+    "bull:tax-news-fetch:meta": {
+      "hash": {
+        "opts.maxLenEvents": "10000",
+        "version": "bullmq:5.81.6"
+      }
+    },
+    "bull:tax-news-fetch:repeat": {
+      "zset": {
+        "daily-tax-news-fetch": "1798047000000"
+      }
+    },
+    "bull:tax-news-fetch:repeat:daily-tax-news-fetch": {
+      "hash": {
+        "name": "tax-news-fetch",
+        "tz": "Europe/Berlin",
+        "pattern": "30 6-20/2 * * *",
+        "offset": "0",
+        "opts": "{\"backoff\":{\"delay\":300000,\"type\":\"exponential\"},\"attempts\":3}",
+        "ic": "1"
+      }
+    },
+    "bull:tax-news-fetch:repeat:daily-tax-news-fetch:1798047000000": {
+      "hash": {
+        "name": "tax-news-fetch",
+        "data": "{}",
+        "opts": "{\"delay\":218650,\"prevMillis\":1798047000000,\"timestamp\":1798046781349,\"repeatJobKey\":\"daily-tax-news-fetch\",\"jobId\":\"repeat:daily-tax-news-fetch:1798047000000\",\"repeat\":{\"tz\":\"Europe\\/Berlin\",\"count\":1,\"pattern\":\"30 6-20\\/2 * * *\"},\"backoff\":{\"delay\":300000,\"type\":\"exponential\"},\"attempts\":3}",
+        "rjk": "daily-tax-news-fetch",
+        "timestamp": "1798046781350",
+        "priority": "0",
+        "delay": "218650"
+      }
+    },
+    "bull:tcms-nachrichten-zustellen:id": {
+      "string": "1"
+    },
+    "bull:tcms-nachrichten-zustellen:marker": {
+      "zset": {
+        "0": "0"
+      }
+    },
+    "bull:tcms-nachrichten-zustellen:meta": {
+      "hash": {
+        "opts.maxLenEvents": "10000",
+        "version": "bullmq:5.81.6"
+      }
+    },
+    "bull:tcms-nachrichten-zustellen:repeat": {
+      "zset": {
+        "tcms-nachrichten-zustellen": "1798046781428"
+      }
+    },
+    "bull:tcms-nachrichten-zustellen:repeat:tcms-nachrichten-zustellen": {
+      "hash": {
+        "name": "tcms-nachrichten-zustellen",
+        "every": "60000",
+        "offset": "21428",
+        "ic": "1"
+      }
+    },
+    "bull:tcms-nachrichten-zustellen:repeat:tcms-nachrichten-zustellen:1798046781428": {
+      "hash": {
+        "name": "tcms-nachrichten-zustellen",
+        "data": "{}",
+        "opts": "{\"repeatJobKey\":\"tcms-nachrichten-zustellen\",\"jobId\":\"repeat:tcms-nachrichten-zustellen:1798046781428\",\"timestamp\":1798046781427,\"delay\":0,\"repeat\":{\"every\":60000,\"count\":1}}",
+        "rjk": "tcms-nachrichten-zustellen",
+        "timestamp": "1798046781428",
+        "priority": "0",
+        "delay": "0"
+      }
+    },
+    "bull:tcms-nachrichten-zustellen:wait": {
+      "list": ["repeat:tcms-nachrichten-zustellen:1798046781428"]
+    },
+    "bull:update-check:id": {
+      "string": "1"
+    },
+    "bull:update-check:marker": {
+      "zset": {
+        "0": "0"
+      }
+    },
+    "bull:update-check:meta": {
+      "hash": {
+        "opts.maxLenEvents": "10000",
+        "version": "bullmq:5.81.6"
+      }
+    },
+    "bull:update-check:repeat": {
+      "zset": {
+        "update-check": "1798046781379"
+      }
+    },
+    "bull:update-check:repeat:update-check": {
+      "hash": {
+        "name": "update-check",
+        "every": "21600000",
+        "offset": "19581379",
+        "opts": "{\"backoff\":{\"delay\":300000,\"type\":\"exponential\"},\"attempts\":3}",
+        "ic": "1"
+      }
+    },
+    "bull:update-check:repeat:update-check:1798046781379": {
+      "hash": {
+        "name": "update-check",
+        "data": "{}",
+        "opts": "{\"delay\":0,\"timestamp\":1798046781379,\"repeatJobKey\":\"update-check\",\"jobId\":\"repeat:update-check:1798046781379\",\"repeat\":{\"every\":21600000,\"count\":1},\"backoff\":{\"delay\":300000,\"type\":\"exponential\"},\"attempts\":3}",
+        "rjk": "update-check",
+        "timestamp": "1798046781379",
+        "priority": "0",
+        "delay": "0"
+      }
+    },
+    "bull:update-check:wait": {
+      "list": ["repeat:update-check:1798046781379"]
+    },
+    "bull:workflow-auto-resume:id": {
+      "string": "1"
+    },
+    "bull:workflow-auto-resume:marker": {
+      "zset": {
+        "0": "0"
+      }
+    },
+    "bull:workflow-auto-resume:meta": {
+      "hash": {
+        "opts.maxLenEvents": "10000",
+        "version": "bullmq:5.81.6"
+      }
+    },
+    "bull:workflow-auto-resume:repeat": {
+      "zset": {
+        "workflow-auto-resume": "1798046781398"
+      }
+    },
+    "bull:workflow-auto-resume:repeat:workflow-auto-resume": {
+      "hash": {
+        "name": "workflow-auto-resume",
+        "every": "300000",
+        "offset": "81398",
+        "ic": "1"
+      }
+    },
+    "bull:workflow-auto-resume:repeat:workflow-auto-resume:1798046781398": {
+      "hash": {
+        "name": "workflow-auto-resume",
+        "data": "{}",
+        "opts": "{\"repeatJobKey\":\"workflow-auto-resume\",\"jobId\":\"repeat:workflow-auto-resume:1798046781398\",\"timestamp\":1798046781397,\"delay\":0,\"repeat\":{\"every\":300000,\"count\":1}}",
+        "rjk": "workflow-auto-resume",
+        "timestamp": "1798046781398",
+        "priority": "0",
+        "delay": "0"
+      }
+    },
+    "bull:workflow-auto-resume:wait": {
+      "list": ["repeat:workflow-auto-resume:1798046781398"]
+    },
+    "bull:workflow-feedback:id": {
+      "string": "1"
+    },
+    "bull:workflow-feedback:marker": {
+      "zset": {
+        "0": "0"
+      }
+    },
+    "bull:workflow-feedback:meta": {
+      "hash": {
+        "opts.maxLenEvents": "10000",
+        "version": "bullmq:5.81.6"
+      }
+    },
+    "bull:workflow-feedback:repeat": {
+      "zset": {
+        "workflow-feedback": "1798046781395"
+      }
+    },
+    "bull:workflow-feedback:repeat:workflow-feedback": {
+      "hash": {
+        "name": "workflow-feedback",
+        "every": "60000",
+        "offset": "21395",
+        "ic": "1"
+      }
+    },
+    "bull:workflow-feedback:repeat:workflow-feedback:1798046781395": {
+      "hash": {
+        "name": "workflow-feedback",
+        "data": "{}",
+        "opts": "{\"repeatJobKey\":\"workflow-feedback\",\"jobId\":\"repeat:workflow-feedback:1798046781395\",\"timestamp\":1798046781394,\"delay\":0,\"repeat\":{\"every\":60000,\"count\":1}}",
+        "rjk": "workflow-feedback",
+        "timestamp": "1798046781395",
+        "priority": "0",
+        "delay": "0"
+      }
+    },
+    "bull:workflow-feedback:wait": {
+      "list": ["repeat:workflow-feedback:1798046781395"]
+    },
+    "bull:workflow-n8n-dispatch:id": {
+      "string": "1"
+    },
+    "bull:workflow-n8n-dispatch:marker": {
+      "zset": {
+        "0": "0"
+      }
+    },
+    "bull:workflow-n8n-dispatch:meta": {
+      "hash": {
+        "opts.maxLenEvents": "10000",
+        "version": "bullmq:5.81.6"
+      }
+    },
+    "bull:workflow-n8n-dispatch:repeat": {
+      "zset": {
+        "workflow-n8n-dispatch-reconcile": "1798046781392"
+      }
+    },
+    "bull:workflow-n8n-dispatch:repeat:workflow-n8n-dispatch-reconcile": {
+      "hash": {
+        "name": "workflow-n8n-dispatch",
+        "every": "60000",
+        "offset": "21392",
+        "ic": "1"
+      }
+    },
+    "bull:workflow-n8n-dispatch:repeat:workflow-n8n-dispatch-reconcile:1798046781392": {
+      "hash": {
+        "name": "workflow-n8n-dispatch",
+        "data": "{}",
+        "opts": "{\"repeatJobKey\":\"workflow-n8n-dispatch-reconcile\",\"jobId\":\"repeat:workflow-n8n-dispatch-reconcile:1798046781392\",\"timestamp\":1798046781391,\"delay\":0,\"repeat\":{\"every\":60000,\"count\":1}}",
+        "rjk": "workflow-n8n-dispatch-reconcile",
+        "timestamp": "1798046781392",
+        "priority": "0",
+        "delay": "0"
+      }
+    },
+    "bull:workflow-n8n-dispatch:wait": {
+      "list": ["repeat:workflow-n8n-dispatch-reconcile:1798046781392"]
+    }
+  }
+}

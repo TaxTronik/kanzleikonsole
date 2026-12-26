@@ -13,6 +13,7 @@
 // =============================================================================
 
 import { randomUUID } from 'node:crypto';
+import { OPEN_JOB_STATES } from '../job-states';
 import { createWorker } from '../worker-factory';
 import { n8nDeliveryMode } from '@taxtronik/config';
 import { JOB_QUEUES } from '@taxtronik/config/job-queues';
@@ -528,7 +529,7 @@ export const n8nDeliverWorker = createWorker<N8nDeliverJob>(
 async function waitingJobTargets(): Promise<ReadonlySet<string>> {
   // R-01: die langlebige Producer-Queue des Workers statt einer je Lauf neu
   // erzeugten und wieder geschlossenen Queue-Instanz.
-  const jobs = await queues.n8nDeliver.getJobs(['active', 'waiting', 'delayed', 'paused']);
+  const jobs = await queues.n8nDeliver.getJobs(OPEN_JOB_STATES);
   const targets = new Set<string>();
   for (const { data } of jobs) {
     const target = deliveryIdFrom(data) ?? data.outboxId;

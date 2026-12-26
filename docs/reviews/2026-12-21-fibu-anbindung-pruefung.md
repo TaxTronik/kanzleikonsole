@@ -90,7 +90,8 @@ Hinweise zu den Läufen: Die Datenbanktests liefen verteilt auf 43 eigene Postgr
 
 - [x] **Schema-Drift:** `pnpm verify:schema-drift` lief zweimal nacheinander an einer Wegwerf-Datenbank, beide Male ohne Drift.
 - **Nachprüfung vom selben Tag:** [2026-12-26-nachpruefung.md](2026-12-26-nachpruefung.md) belegt FP-L1-N01 und FP-L1-N07, findet eine Lücke in FP-L1-N04 und weitere Fehler.
-- [ ] **Nicht gelaufen:** E2E-Suite (`e2e-paranoid`), Upgrade-Pfad, Restore der Konsole, `deploy-readiness`, `e-rechnung`, `fibu-vertrag` sowie Bau und Scan der Images. Dafür fehlt vor allem der Docker-Zugriff.
+- [x] **Nachgeholt am 26. Dezember** auf `4f5f78b5` mit BullMQ 6: E2E-Suite (`e2e-paranoid`), Upgrade-Pfad, Restore der Konsole, `deploy-readiness`, `e-rechnung`, `fibu-vertrag` und der Bau der Images, alle grün ([Läufe](2026-12-23-bullmq-6.md#läufe-am-übertragenen-stand)).
+- [ ] **Scan der Fremdimages** (`security.yml`): nicht gelaufen, der Runner hat keinen Docker-Zugriff.
 - [ ] **Forgejo-Lauf** des zusammengeführten Stands.
 - [ ] **Fachliche Freigabe** der geänderten Regeln durch einen Berufsträger.
 

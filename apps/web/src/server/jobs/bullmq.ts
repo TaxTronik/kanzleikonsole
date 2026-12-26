@@ -64,6 +64,9 @@ export function getWebQueue<Name extends QueueName>(
   const queue = new Queue<QueueJobDataByName[Name], void, string>(name, {
     connection: registry.connection,
   });
+  // Die gemeinsame Verbindung meldet Fehler schon selbst (createRegistry). Ohne
+  // Handler schreibt BullMQ 6 jeden zusätzlich je Queue auf stderr.
+  queue.on('error', () => {});
   registry.queues.set(name, queue as unknown as CachedQueue);
   return queue;
 }

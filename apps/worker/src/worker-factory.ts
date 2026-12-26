@@ -26,8 +26,8 @@ function errorFields(err: unknown, withStack: boolean): Record<string, unknown> 
 /**
  * BullMQ emits `failed` after every failed attempt; `attemptsMade` already counts
  * it. `finishedOn` is only set when the job will not be retried (last attempt,
- * UnrecoverableError, discarded), so a pending retry is a warning, the final
- * failure an error.
+ * UnrecoverableError), so a pending retry is a warning, the final failure an
+ * error.
  */
 export function logJobFailure(queue: string, job: Job | undefined, err: unknown): void {
   const attempts = job?.opts?.attempts ?? 1;
@@ -72,9 +72,10 @@ function connectionErrorKey(err: unknown): string | null {
 }
 
 /**
- * Worker-/Verbindungsfehler außerhalb eines Jobs (Redis, Lock-Verlängerung, ...).
- * Alle Worker teilen sich Redis: ein Ausfall meldet jeder Worker bei jedem
- * Reconnect-Versuch. Verbindungsfehler werden deshalb prozessweit höchstens
+ * Worker-, Queue- und Verbindungsfehler außerhalb eines Jobs (Redis,
+ * Lock-Verlängerung, ...). Alle teilen sich Redis: ein Ausfall meldet jeder Worker
+ * und seit BullMQ 6 auch jede Queue bei jedem Reconnect-Versuch.
+ * Verbindungsfehler werden deshalb prozessweit höchstens
  * einmal pro Minute und Fehlercode geloggt (mit Anzahl unterdrückter Meldungen);
  * alle anderen Fehler immer.
  */
@@ -94,6 +95,13 @@ export function logWorkerError(queue: string, err: unknown, now: number = Date.n
     { queue, ...errorFields(err, false), suppressedSinceLastLog: previous?.suppressed ?? 0 },
     'worker: redis connection error',
   );
+}
+
+let runningJobs = 0;
+
+/** Zahl der Jobs, die dieser Prozess gerade bearbeitet (für das Beenden ohne Redis). */
+export function runningJobCount(): number {
+  return runningJobs;
 }
 
 /** F-06: Processor im Log-Kontext seines Jobs (Queue + Job-ID) ausführen. */
@@ -120,9 +128,17 @@ export function createWorker<
   processor: Processor<DataType, ResultType, NameType>,
   opts: WorkerOptions,
 ): Worker<DataType, ResultType, NameType> {
+  const processInContext = withJobLogContext(queueName, processor);
   const worker = new Worker<DataType, ResultType, NameType>(
     queueName,
-    withJobLogContext(queueName, processor),
+    async (job, token, signal) => {
+      runningJobs += 1;
+      try {
+        return await processInContext(job, token, signal);
+      } finally {
+        runningJobs -= 1;
+      }
+    },
     opts,
   );
   worker.on('failed', (job, err) => logJobFailure(queueName, job as Job | undefined, err));
