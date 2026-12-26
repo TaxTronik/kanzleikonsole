@@ -33,6 +33,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import type { PrismaClient, TxClient } from '@taxtronik/db';
 import { databaseErrorInfo } from '@taxtronik/db/database-error';
 import { erwarteDbFehler } from '@taxtronik/db/testing/db-fehler';
+import { sitzung, wartetAufSperre } from '@taxtronik/db/testing/sperren';
 import { createVerifiedLegalEntityGwgFixture } from '../../../../../../packages/db/src/__tests__/gwg-test-fixture';
 
 const m = vi.hoisted(() => ({ staff: null as unknown, speicher: [] as string[] }));
@@ -476,31 +477,18 @@ async function erwarteBindungssperre(aufruf: PromiseLike<unknown>, was: string, 
     }
   });
 
-  /** Wartet, bis eine Sitzung dieser Datenbank auf eine Sperre wartet (höchstens 5 s). */
-  async function aufSperreWarten() {
-    const start = Date.now();
-    for (;;) {
-      const [z] = await owner.$queryRaw<Array<{ n: number }>>`
-        SELECT count(*)::int AS n FROM pg_locks l
-          JOIN pg_stat_activity a ON a.pid = l.pid
-         WHERE NOT l.granted AND a.datname = current_database()`;
-      if ((z?.n ?? 0) > 0 || Date.now() - start > 5000) return;
-      await new Promise((r) => setTimeout(r, 20));
-    }
-  }
-
   it('nebenläufig: Umklassifizieren zuerst – das Verknüpfen wartet und scheitert', async () => {
     const d = await dokument();
     let freigeben!: () => void;
     const halten = new Promise<void>((r) => (freigeben = r));
-    let gesperrt!: () => void;
-    const gehalten = new Promise<void>((r) => (gesperrt = r));
+    let gesperrt!: (pid: number) => void;
+    const gehalten = new Promise<number>((r) => (gesperrt = r));
     const umklassifizieren = imTenant(async (tx) => {
       await tx.document.update({ where: { id: d.id }, data: { classification: 'GWG_EVIDENCE' } });
-      gesperrt();
+      gesperrt(await sitzung(tx));
       await halten;
     });
-    await gehalten;
+    const halter = await gehalten;
     // Fehler sofort abfangen: Er kann eintreten, bevor dieser Test ihn erwartet.
     const verknuepfen = imTenant((tx) =>
       nachweisVerknuepfenTx(tx, { tenantId, mandantId: mandant, staffId: admin }, d.id, DURCHF),
@@ -508,7 +496,7 @@ async function erwarteBindungssperre(aufruf: PromiseLike<unknown>, was: string, 
       () => null,
       (e: unknown) => e,
     );
-    await aufSperreWarten();
+    await wartetAufSperre(owner, halter, verknuepfen);
     freigeben();
     await umklassifizieren;
     expect(await verknuepfen).toBeInstanceOf(NachweisDokumentUnzulaessig);
@@ -519,8 +507,8 @@ async function erwarteBindungssperre(aufruf: PromiseLike<unknown>, was: string, 
     const d = await dokument();
     let freigeben!: () => void;
     const halten = new Promise<void>((r) => (freigeben = r));
-    let gesperrt!: () => void;
-    const gehalten = new Promise<void>((r) => (gesperrt = r));
+    let gesperrt!: (pid: number) => void;
+    const gehalten = new Promise<number>((r) => (gesperrt = r));
     const verknuepfen = imTenant(async (tx) => {
       await nachweisVerknuepfenTx(
         tx,
@@ -528,17 +516,17 @@ async function erwarteBindungssperre(aufruf: PromiseLike<unknown>, was: string, 
         d.id,
         DURCHF,
       );
-      gesperrt();
+      gesperrt(await sitzung(tx));
       await halten;
     });
-    await gehalten;
+    const halter = await gehalten;
     // erwarteBindungssperre() startet die (sonst erst beim Await ausgeführte) Prisma-Abfrage sofort.
     const umklassifizieren = erwarteBindungssperre(
       owner.document.update({ where: { id: d.id }, data: { classification: 'GWG_EVIDENCE' } }),
       'Umklassifizieren gesperrt',
       'Umklassifizieren nach dem Verknüpfen',
     );
-    await aufSperreWarten();
+    await wartetAufSperre(owner, halter, umklassifizieren);
     freigeben();
     await verknuepfen;
     await umklassifizieren;
@@ -582,14 +570,14 @@ async function erwarteBindungssperre(aufruf: PromiseLike<unknown>, was: string, 
     const d = await dokument();
     let freigeben!: () => void;
     const halten = new Promise<void>((r) => (freigeben = r));
-    let gesperrt!: () => void;
-    const gehalten = new Promise<void>((r) => (gesperrt = r));
+    let gesperrt!: (pid: number) => void;
+    const gehalten = new Promise<number>((r) => (gesperrt = r));
     const version = imTenant(async (tx) => {
       await tx.documentVersion.create(neueVersion(d.id));
-      gesperrt();
+      gesperrt(await sitzung(tx));
       await halten;
     });
-    await gehalten;
+    const halter = await gehalten;
     // Das Verknüpfen sperrt die Dokumentzeile geteilt, bevor es den Verweis aus
     // der neuesten Version bildet; es wartet auf die Sperre der neuen Version
     // und verweist danach auf Version 2 – nie auf die überholte Version 1.
@@ -599,7 +587,7 @@ async function erwarteBindungssperre(aufruf: PromiseLike<unknown>, was: string, 
       () => null,
       (e: unknown) => e,
     );
-    await aufSperreWarten();
+    await wartetAufSperre(owner, halter, verknuepfen);
     freigeben();
     await version;
     expect(await verknuepfen).toBeNull();
@@ -616,8 +604,8 @@ async function erwarteBindungssperre(aufruf: PromiseLike<unknown>, was: string, 
     const d = await dokument();
     let freigeben!: () => void;
     const halten = new Promise<void>((r) => (freigeben = r));
-    let gesperrt!: () => void;
-    const gehalten = new Promise<void>((r) => (gesperrt = r));
+    let gesperrt!: (pid: number) => void;
+    const gehalten = new Promise<number>((r) => (gesperrt = r));
     const verknuepfen = imTenant(async (tx) => {
       await nachweisVerknuepfenTx(
         tx,
@@ -625,16 +613,16 @@ async function erwarteBindungssperre(aufruf: PromiseLike<unknown>, was: string, 
         d.id,
         DURCHF,
       );
-      gesperrt();
+      gesperrt(await sitzung(tx));
       await halten;
     });
-    await gehalten;
+    const halter = await gehalten;
     const version = erwarteBindungssperre(
       owner.documentVersion.create(neueVersion(d.id)),
       'neue Version gesperrt',
       'neue Version nach dem Verknüpfen',
     );
-    await aufSperreWarten();
+    await wartetAufSperre(owner, halter, version);
     freigeben();
     await verknuepfen;
     await version;

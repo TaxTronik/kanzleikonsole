@@ -81,6 +81,9 @@ const ALLOWED_PRISMA_CLIENT_FILES = new Set<string>([
   // ACCESS-TENANT-RLS-001 (kk-tcms-qual): Prüfhilfen für Datenbankfehler gegen echte
   // Fehler des Owner-Clients; ein Tenant nur in einer zurückgerollten Transaktion.
   'packages/db/src/__tests__/db-fehler.test.ts',
+  // Prüfhilfe für Sperrtests: Zwei Owner-Verbindungen warten aufeinander über eine
+  // Advisory-Sperre; keine Tabelle, kein Tenant.
+  'packages/db/src/__tests__/sperren.test.ts',
   // ACCESS-CLIENT-MODE-001 (TCMS Stufe 2): Owner-Fixtures in frischen Tenants; die
   // App-Rolle bildet Sitzungen unter echter RLS auf TCMS-Akteure ab.
   'apps/web/src/server/tcms/__tests__/akteur-db.test.ts',

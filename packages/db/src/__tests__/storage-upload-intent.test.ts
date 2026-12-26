@@ -12,6 +12,7 @@ import { PrismaClient } from '../prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '../prisma-adapter';
 import type { ActorType, TxClient } from '../tenant-context';
 import { anwendungAbgewiesen, dbAbgewiesen } from '../testing/db-fehler';
+import { sitzung, wartetAufSperre } from '../testing/sperren';
 
 const migration = readFileSync(
   new URL(
@@ -414,30 +415,24 @@ describeWithDatabase('Speicherabsicht: Datenbank', () => {
     const commitGate = new Promise<void>((resolve) => {
       releaseCommit = resolve;
     });
-    let settled!: () => void;
-    const settledSignal = new Promise<void>((resolve) => {
+    let settled!: (pid: number) => void;
+    const settledSignal = new Promise<number>((resolve) => {
       settled = resolve;
     });
     const domain = inContext('STAFF', async (tx) => {
       await insertVersion(tx, key, nextVersionNo++);
       await settle(tx, intent.id, key);
-      settled();
+      settled(await sitzung(tx));
       await commitGate;
     });
-    await settledSignal;
+    const halter = await settledSignal;
 
     // Gleiche Bedingung wie der Claim des Cleanup-Workers: nur offene Zeilen.
-    let claimDone = false;
-    const claim = owner.storageOrphan
-      .updateMany({
-        where: { id: intent.id, cleanedAt: null, cleanupClaimedAt: null },
-        data: { cleanupClaimedAt: new Date() },
-      })
-      .finally(() => {
-        claimDone = true;
-      });
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    expect(claimDone).toBe(false);
+    const claim = owner.storageOrphan.updateMany({
+      where: { id: intent.id, cleanedAt: null, cleanupClaimedAt: null },
+      data: { cleanupClaimedAt: new Date() },
+    });
+    await wartetAufSperre(owner, halter, claim);
 
     releaseCommit();
     await domain;

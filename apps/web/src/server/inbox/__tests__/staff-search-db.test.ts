@@ -14,6 +14,7 @@ import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '@taxtronik/db/prisma-adapter';
 import type { TxClient } from '@taxtronik/db';
 import { analysiere } from '@taxtronik/db/testing/admin-verbindung';
+import { mitZugriffen } from '@taxtronik/db/testing/zugriffe';
 import type { StaffSession } from '@/server/auth/staff';
 import { createVerifiedLegalEntityGwgFixture } from '../../../../../../packages/db/src/__tests__/gwg-test-fixture';
 
@@ -34,8 +35,13 @@ if (!enabled && process.env.CI === 'true') {
 
 /** Threads im Tenant; jeder fünfte passt nicht, 12.000 passen (über der früheren Grenze 10.000). */
 const TOTAL = 15_000;
-/** Zeitgrenze je Suchaufruf; vorher dauerte derselbe Aufruf über 15 s. */
-const MAX_MS = 3_000;
+/**
+ * Höchstzahl der Zugriffe auf staff_user je Suchaufruf. Die Staff-Policy liest die
+ * Kanzleiperson zweimal je geprüfter Thread-Zeile, bei 500 Kandidaten also rund
+ * 1.000-mal. Früher prüfte die Suche alle Threads (30.000); prüft die
+ * Kandidatenfunktion den Mandantenzugriff je Treffer statt je Mandant, sind es 13.000.
+ */
+const MAX_ZUGRIFFE = TOTAL / 5;
 
 (enabled ? describe : describe.skip)('P-10: Staff-Posteingangssuche mit vielen Treffern', () => {
   const owner = new PrismaClient({
@@ -161,24 +167,26 @@ const MAX_MS = 3_000;
     return { user: { tenantId, staffId, roles: [role], permissions: [] } } as never;
   }
 
-  async function search(
-    staffId: string,
-    role: 'ADMIN' | 'EMPLOYEE',
-    filters: { query: string; scope: 'mine' | 'team' | 'all'; cursor?: string },
-  ): Promise<{ result: InboxListResult; ms: number }> {
-    const start = performance.now();
-    const result = await app.$transaction(
+  /** Führt `work` als Kanzleiperson über die App-Rolle aus und zählt die Zugriffe auf staff_user. */
+  function alsPerson<T>(staffId: string, work: (tx: TxClient) => Promise<T>) {
+    return app.$transaction(
       async (tx) => {
         await tx.$queryRaw`SELECT set_config('app.current_tenant_id', ${tenantId}, true),
           set_config('app.current_actor_id', ${staffId}, true),
           set_config('app.current_actor_type', 'STAFF', true)`;
-        return listStaffInboxThreadsTx(tx as TxClient, session(staffId, role), filters);
+        return mitZugriffen(tx, 'public.staff_user', () => work(tx as TxClient));
       },
-      // Großzügig, damit der alte Pfad an der Zeitgrenze statt am Abbruch scheitert.
+      // Großzügig, damit der alte Pfad an der Zählung statt am Abbruch scheitert.
       { timeout: 300_000, maxWait: 10_000 },
     );
-    return { result, ms: performance.now() - start };
   }
+
+  const search = (
+    staffId: string,
+    role: 'ADMIN' | 'EMPLOYEE',
+    filters: { query: string; scope: 'mine' | 'team' | 'all'; cursor?: string },
+  ): Promise<{ result: InboxListResult; zugriffe: number }> =>
+    alsPerson(staffId, (tx) => listStaffInboxThreadsTx(tx, session(staffId, role), filters));
 
   /** Erwartete Trefferreihenfolge über die Owner-Verbindung (Fixture-Wissen: nur `vertraulich` ist für den Mitarbeiter gesperrt). */
   async function expectedIds(options: { hideConfidential: boolean; mineOf?: string }) {
@@ -199,12 +207,23 @@ const MAX_MS = 3_000;
     'antwortet bei über 10.000 Treffern begrenzt und schnell, mit Hinweis auf weitere',
     { timeout: 600_000 },
     async () => {
+      // Gegenmessung: Unter der Policy kostet jede geprüfte Zeile mindestens einen Zugriff.
+      const stichprobe = (await expectedIds({ hideConfidential: true })).slice(0, 1_000);
+      const geprueft = await alsPerson(adminId, (tx) =>
+        tx.portalInboxThread.count({ where: { tenantId, id: { in: stichprobe } } }),
+      );
+      expect(geprueft.result).toBe(1_000);
+      expect(geprueft.zugriffe).toBeGreaterThanOrEqual(1_000);
+
       for (const [staffId, role] of [
         [adminId, 'ADMIN'],
         [employeeId, 'EMPLOYEE'],
       ] as const) {
-        const { result, ms } = await search(staffId, role, { query: 'fahrtenbuch', scope: 'all' });
-        expect(ms, `${role}: ${Math.round(ms)} ms`).toBeLessThan(MAX_MS);
+        const { result, zugriffe } = await search(staffId, role, {
+          query: 'fahrtenbuch',
+          scope: 'all',
+        });
+        expect(zugriffe, role).toBeLessThan(MAX_ZUGRIFFE);
         const expected = await expectedIds({ hideConfidential: role === 'EMPLOYEE' });
         expect(expected.length).toBeGreaterThan(STAFF_INBOX_SEARCH_CANDIDATE_LIMIT);
         expect(result.search).toMatchObject({
@@ -228,12 +247,12 @@ const MAX_MS = 3_000;
       let cursor: string | undefined;
       let pages = 0;
       do {
-        const { result, ms } = await search(employeeId, 'EMPLOYEE', {
+        const { result, zugriffe } = await search(employeeId, 'EMPLOYEE', {
           query: 'fahrtenbuch',
           scope: 'all',
           ...(cursor ? { cursor } : {}),
         });
-        expect(ms).toBeLessThan(MAX_MS);
+        expect(zugriffe).toBeLessThan(MAX_ZUGRIFFE);
         for (const item of result.items) {
           expect(item.clientId).not.toBe(confidentialClientId);
           expect(item.id).not.toBe(foreignThreadId);
@@ -253,11 +272,11 @@ const MAX_MS = 3_000;
   );
 
   it('wendet den Arbeitsbereich vor der Grenze an', { timeout: 600_000 }, async () => {
-    const { result, ms } = await search(employeeId, 'EMPLOYEE', {
+    const { result, zugriffe } = await search(employeeId, 'EMPLOYEE', {
       query: 'fahrtenbuch',
       scope: 'mine',
     });
-    expect(ms).toBeLessThan(MAX_MS);
+    expect(zugriffe).toBeLessThan(MAX_ZUGRIFFE);
     expect(result.search?.truncated).toBe(true);
     expect(result.items.map((item) => item.id)).toEqual(
       (await expectedIds({ hideConfidential: true, mineOf: employeeId })).slice(

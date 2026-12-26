@@ -1,5 +1,21 @@
 ---
 exceptions:
+  - id: FK-EXC-20261226-006
+    date: '2026-12-26'
+    paths:
+      - .forgejo/workflows/ci.yml
+    rule_ids:
+      - ASSURANCE-RELEASE-EVIDENCE-001
+    reason: >-
+      Der Job e2e-paranoid startet SeaweedFS mit -volume.max=500 wie die
+      Produktion statt mit 0. Mit 0 hängt die Zahl der Volumes vom freien
+      Plattenplatz des Runners ab, und Uploads können mit HTTP 500 scheitern.
+      Lokal mit 20 GB Platz nachgestellt; der E2E-Lauf in der CI steht aus.
+      Buckets, Object-Lock, übrige Schritte, Zeitlimits und Pflichtjobs sind
+      unverändert. Keine fachliche Freigabe.
+    tests:
+      - apps/e2e/tests/08-differential.spec.ts
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
   - id: FK-EXC-20261226-005
     date: '2026-12-26'
     paths:

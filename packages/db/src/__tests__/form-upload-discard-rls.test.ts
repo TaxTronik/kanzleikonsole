@@ -4,6 +4,7 @@ import { Prisma, PrismaClient } from '../prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '../prisma-adapter';
 import { createVerifiedLegalEntityGwgFixture } from './gwg-test-fixture';
 import { dbAbgewiesen } from '../testing/db-fehler';
+import { sitzung, wartetAufSperre } from '../testing/sperren';
 
 const hasDatabase = Boolean(process.env['DATABASE_URL'] && process.env['DATABASE_APP_URL']);
 const describeWithDatabase = hasDatabase ? describe : describe.skip;
@@ -219,11 +220,11 @@ describeWithDatabase('Formular-Upload-Journal ueber die echte App-Rolle', () => 
 
   it('wartet auf einen parallelen Request-Close und verwirft danach fail-closed', async () => {
     let releaseClose!: () => void;
-    let closeHasRowLock!: () => void;
+    let closeHasRowLock!: (pid: number) => void;
     const release = new Promise<void>((resolve) => {
       releaseClose = resolve;
     });
-    const locked = new Promise<void>((resolve) => {
+    const locked = new Promise<number>((resolve) => {
       closeHasRowLock = resolve;
     });
 
@@ -232,20 +233,13 @@ describeWithDatabase('Formular-Upload-Journal ueber die echte App-Rolle', () => 
         where: { id: requestId },
         data: { status: 'CLOSED', closedAt: new Date() },
       });
-      closeHasRowLock();
+      closeHasRowLock(await sitzung(tx));
       await release;
     });
-    await locked;
+    const halter = await locked;
 
     const discard = journalAs(contactId);
-    const earlyState = await Promise.race([
-      discard.then(
-        () => 'resolved',
-        () => 'rejected',
-      ),
-      new Promise<'blocked'>((resolve) => setTimeout(() => resolve('blocked'), 100)),
-    ]);
-    expect(earlyState).toBe('blocked');
+    await wartetAufSperre(owner, halter, discard);
 
     releaseClose();
     await close;

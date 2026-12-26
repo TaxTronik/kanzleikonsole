@@ -1796,6 +1796,14 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
   Sie warten auf das tatsächliche Ereignis, setzen den Zustand selbst oder haben eine längere Frist.
   Der E2E-Test zur Terminanfrage im Portal erkennt jetzt, wenn nichts gespeichert wurde, und der Test
   des fibu-Clients, wenn dieser eine Anfrage nach 404, 500 oder 502 zu Unrecht wiederholt.
+- DB-Tests: Elf Testdateien bemerken auch auf langsamen Rechnern, wenn ein Vorgang nicht wie
+  vorgesehen auf eine Sperre oder einen anderen Lauf wartet. Bisher nahmen sie das nach einer festen
+  Zeit an. Der Test zur Kanzleisuche zählt Datenbankzugriffe statt Sekunden. Das Produktverhalten
+  bleibt gleich
+  ([Prüfbericht](docs/reviews/2026-12-26-ci-fehler.md#nachtrag-vom-26-dezember-2026-sperrtests-und-kanzleisuche)).
+- CI: Der E2E-Job startet SeaweedFS mit derselben Volume-Grenze wie die Produktion. Bisher hing sie
+  vom freien Plattenplatz des Runners ab; reichte er nicht, scheiterten Uploads mit HTTP 500
+  ([Prüfbericht](docs/reviews/2026-12-26-ci-fehler.md#nachtrag-vom-26-dezember-2026-sperrtests-und-kanzleisuche)).
 - Finanzbuchführung: Vermerkt die Kanzlei einen abgelehnten Beleg als erledigt, geht er nicht mehr
   an die Finanzbuchführung, auch wenn noch eine Wiederholung aussteht oder das Nachreichen gerade
   läuft. Bisher konnte er danach trotzdem übergeben und das Dokument wieder gesperrt werden

@@ -5,6 +5,7 @@ import { PrismaClient } from '../prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '../prisma-adapter';
 import { createVerifiedLegalEntityGwgFixture } from './gwg-test-fixture';
 import { dbAbgewiesen } from '../testing/db-fehler';
+import { sitzung, wartetAufSperre } from '../testing/sperren';
 
 const schema = readFileSync(new URL('../../prisma/schema.prisma', import.meta.url), 'utf8');
 const migration = readFileSync(
@@ -227,11 +228,11 @@ describeWithDatabase('XRechnung-FK unter echter Owner- und App-Rolle', () => {
     );
 
     let releaseMutation!: () => void;
-    let mutationHasRowLock!: () => void;
+    let mutationHasRowLock!: (pid: number) => void;
     const release = new Promise<void>((resolve) => {
       releaseMutation = resolve;
     });
-    const locked = new Promise<void>((resolve) => {
+    const locked = new Promise<number>((resolve) => {
       mutationHasRowLock = resolve;
     });
     const mutate = owner.$transaction(async (tx) => {
@@ -239,10 +240,10 @@ describeWithDatabase('XRechnung-FK unter echter Owner- und App-Rolle', () => {
         where: { id: raceDocumentId },
         data: { mimeType: 'text/xml' },
       });
-      mutationHasRowLock();
+      mutationHasRowLock(await sitzung(tx));
       await release;
     });
-    await locked;
+    const halter = await locked;
 
     const concurrentLink = asStaff((tx) =>
       tx.invoice.update({
@@ -250,14 +251,7 @@ describeWithDatabase('XRechnung-FK unter echter Owner- und App-Rolle', () => {
         data: { xrechnungDocumentId: raceDocumentId },
       }),
     );
-    const earlyState = await Promise.race([
-      concurrentLink.then(
-        () => 'resolved',
-        () => 'rejected',
-      ),
-      new Promise<'blocked'>((resolve) => setTimeout(() => resolve('blocked'), 100)),
-    ]);
-    expect(earlyState).toBe('blocked');
+    await wartetAufSperre(owner, halter, concurrentLink);
     releaseMutation();
     await mutate;
     await dbAbgewiesen(concurrentLink, /Foreign key constraint|Archivgrenze/);

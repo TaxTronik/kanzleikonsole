@@ -7,6 +7,7 @@ import { createVerifiedLegalEntityGwgFixture } from './gwg-test-fixture';
 import { withTenantContext } from '../tenant-context';
 import { prisma as appPrisma } from '../client';
 import { anwendungAbgewiesen, dbAbgewiesen, erwarteDbFehler } from '../testing/db-fehler';
+import { sitzung, wartetAufSperre } from '../testing/sperren';
 
 const owner = new PrismaClient({
   adapter: createPostgresAdapter(optionalDatabaseUrl(process.env['DATABASE_URL'])),
@@ -475,9 +476,9 @@ describe('TaxDeadline/Request-Pointer-Invariante', () => {
       });
     });
 
-    let signalClaimed!: () => void;
+    let signalClaimed!: (pid: number) => void;
     let releaseClaim!: () => void;
-    const claimed = new Promise<void>((resolve) => {
+    const claimed = new Promise<number>((resolve) => {
       signalClaimed = resolve;
     });
     const release = new Promise<void>((resolve) => {
@@ -495,20 +496,16 @@ describe('TaxDeadline/Request-Pointer-Invariante', () => {
           autoRequestNotificationLastError: 'Versandversuch gestartet.',
         },
       });
-      signalClaimed();
+      signalClaimed(await sitzung(tx));
       await release;
     });
-    await claimed;
+    const halter = await claimed;
 
     const deleteOutcome = owner.taxDeadline.delete({ where: { id: deadline.id } }).then(
       () => ({ ok: true as const, error: null }),
       (error: unknown) => ({ ok: false as const, error }),
     );
-    const beforeClaimCommit = await Promise.race([
-      deleteOutcome,
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), 100)),
-    ]);
-    expect(beforeClaimCommit).toBeNull();
+    await wartetAufSperre(owner, halter, deleteOutcome);
 
     releaseClaim();
     await claimTransaction;

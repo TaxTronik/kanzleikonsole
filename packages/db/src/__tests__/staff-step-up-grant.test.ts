@@ -15,6 +15,7 @@ import type { Prisma } from '@prisma/client';
 import { PrismaClient } from '../prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '../prisma-adapter';
 import { dbAbgewiesen } from '../testing/db-fehler';
+import { sitzung, wartetAufSperre } from '../testing/sperren';
 import {
   consumeStaffStepUpGrant,
   insertStaffStepUpGrant,
@@ -215,19 +216,19 @@ describe('staff_step_up_grant (Vertragsregel FIBU-POST-STEPUP-001)', () => {
     await issue(b);
     let releaseFirst!: () => void;
     const firstHolds = new Promise<void>((resolve) => (releaseFirst = resolve));
-    let firstConsumed!: () => void;
-    const consumedSignal = new Promise<void>((resolve) => (firstConsumed = resolve));
+    let firstConsumed!: (pid: number) => void;
+    const consumedSignal = new Promise<number>((resolve) => (firstConsumed = resolve));
 
     const first = as(tenantA, alice, async (tx) => {
       const grant = await consumeStaffStepUpGrant(tx, b);
-      firstConsumed();
+      firstConsumed(await sitzung(tx));
       await firstHolds;
       return grant;
     });
-    await consumedSignal;
+    const halter = await consumedSignal;
     const second = consume(alice, b);
     // Die zweite Transaktion wartet auf die Zeilensperre der ersten.
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await wartetAufSperre(owner, halter, second);
     releaseFirst();
     const [a, c] = await Promise.all([first, second]);
     expect(a).not.toBeNull();

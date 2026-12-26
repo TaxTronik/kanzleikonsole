@@ -441,9 +441,26 @@ describeDb('fibu-stammdaten gegen PostgreSQL und einen Fake-fibu-Server', () => 
       { tenantId: mitEinstellung, wartenMs: 100 },
       'fibu-stammdaten: Lauf übersprungen, ein anderer fibu-Job arbeitet noch',
     );
-    const wartend = lauf(mitEinstellung);
-    setTimeout(() => void anderer!.freigeben(), 200);
-    expect(await wartend).toMatchObject({ gesperrt: 0, gesendet: 3 });
+
+    // Frei wird der Lease erst, wenn der Lauf ihn belegt vorgefunden hat.
+    let abgewiesen = 0;
+    const db = new Proxy(prismaOwner, {
+      get(ziel, name) {
+        if (name !== '$queryRaw') return Reflect.get(ziel, name);
+        return async (sql: TemplateStringsArray, ...werte: unknown[]) => {
+          const zeilen = await ziel.$queryRaw<unknown[]>(sql, ...werte);
+          if (sql.join('?').includes('INTO fibu_systemakteur') && zeilen.length === 0) {
+            abgewiesen += 1;
+            await anderer!.freigeben();
+          }
+          return zeilen;
+        };
+      },
+    });
+    expect(
+      await gleicheFibuStammdatenAb({ ...deps(), db }, { tenantId: mitEinstellung }),
+    ).toMatchObject({ gesperrt: 0, gesendet: 3 });
+    expect(abgewiesen).toBe(1);
   });
 
   it('Gate: ohne aktives Modul keine Anfrage an fibu', async () => {

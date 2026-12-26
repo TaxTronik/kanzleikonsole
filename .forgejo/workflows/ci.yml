@@ -935,11 +935,16 @@ jobs:
           # Container-Schicht schreiben (wandert als tar ueber den Engine-API,
           # liegt also am Client-FS, nicht am Daemon-Host) und erst dann
           # `start`en. Topologie-unabhaengig (DinD/Socket/act-runner).
+          #
+          # -volume.max wie in infra/compose/docker-compose.yml: Mit 0 richtet
+          # sich die Zahl der Volumes nach dem freien Plattenplatz des Runners.
+          # Reicht er nicht, endet der erste Upload in einen weiteren Bucket mit
+          # HTTP 500 („Not enough data nodes found“), vermutlich so in Lauf 1837.
           docker create --name seaweedfs-ci \
             -p 8333:8333 -p 9333:9333 \
             chrislusf/seaweedfs:4.54@sha256:4b42c212543a0acd4c0e675215ecdcaf62a186ef98def76c7e12701871222d15 \
             server -dir=/data -master.volumeSizeLimitMB=2048 \
-            -volume.max=0 -s3 -s3.config=/etc/seaweedfs/s3.json \
+            -volume.max=500 -s3 -s3.config=/etc/seaweedfs/s3.json \
             -s3.port=8333 -master.port=9333 -filer
           docker cp /tmp/seaweedfs-s3.json seaweedfs-ci:/etc/seaweedfs/s3.json
           docker start seaweedfs-ci

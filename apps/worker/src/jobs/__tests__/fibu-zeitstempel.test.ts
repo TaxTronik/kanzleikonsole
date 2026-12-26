@@ -246,13 +246,18 @@ function leaseDb(zustand: {
   frei: boolean;
   freigaben: number;
   freigabeFehler?: Error;
+  /** Der andere Lauf gibt den Lease frei, nachdem dieser ihn einmal belegt vorfand. */
+  freiNachAbweisung?: boolean;
 }): FibuZeitstempelDeps['db'] {
   const akteurId = randomUUID();
   return {
     tenant: { findMany: async () => [{ id: TENANT }] },
     // beanspruche: Werte tenantId, halter, ttl; den eigenen Halter zurückgeben, wenn frei.
-    $queryRaw: async (_s: TemplateStringsArray, ...werte: unknown[]) =>
-      zustand.frei ? [{ akteurId, halter: werte[1] }] : [{ akteurId, halter: randomUUID() }],
+    $queryRaw: async (_s: TemplateStringsArray, ...werte: unknown[]) => {
+      if (zustand.frei) return [{ akteurId, halter: werte[1] }];
+      if (zustand.freiNachAbweisung) zustand.frei = true;
+      return [{ akteurId, halter: randomUUID() }];
+    },
     $executeRaw: async (s: TemplateStringsArray) => {
       if (s.join('?').includes('lauf_halter = NULL')) {
         if (zustand.freigabeFehler) throw zustand.freigabeFehler;
@@ -518,12 +523,11 @@ describe('fibu-zeitstempel (E13)', () => {
   });
 
   it('FP-G2-N01: wartet auf den Lease; übersprungener Lauf und gescheiterte Freigabe stehen im Log', async () => {
-    lease.frei = false;
-    setTimeout(() => (lease.frei = true), 200);
+    lease = { frei: false, freigaben: 0, freiNachAbweisung: true };
     expect(await stempleFibuSiegel(deps())).toMatchObject({ gesperrt: 0, gestempelt: 3 });
     expect(log.warn).not.toHaveBeenCalled();
 
-    lease.frei = false;
+    lease = { frei: false, freigaben: 0 };
     await stempleFibuSiegel(deps({ leaseWartenMs: 20 }));
     expect(log.warn).toHaveBeenCalledWith(
       { tenantId: TENANT, wartenMs: 20 },

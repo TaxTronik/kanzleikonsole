@@ -10,6 +10,7 @@ import { PrismaClient } from '../prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '../prisma-adapter';
 import { createVerifiedLegalEntityGwgFixture } from './gwg-test-fixture';
 import { dbAbgewiesen } from '../testing/db-fehler';
+import { sitzung, wartetAufSperre } from '../testing/sperren';
 
 const hasDatabase = Boolean(process.env['DATABASE_URL'] && process.env['DATABASE_APP_URL']);
 const describeWithDatabase = hasDatabase ? describe : describe.skip;
@@ -725,11 +726,11 @@ describeWithDatabase('portal inbox staging, RLS and notification scope', () => {
   it('PORTAL-INBOX-SUBMISSION-001 serialisiert Commit gegen parallele Ablehnung', async () => {
     const fixture = await createPendingAcceptanceFixture({ hashByte: 0x77 });
     let releaseCommit!: () => void;
-    let markLocked!: () => void;
+    let markLocked!: (pid: number) => void;
     const commitRelease = new Promise<void>((resolve) => {
       releaseCommit = resolve;
     });
-    const rowLocked = new Promise<void>((resolve) => {
+    const rowLocked = new Promise<number>((resolve) => {
       markLocked = resolve;
     });
 
@@ -747,7 +748,7 @@ describeWithDatabase('portal inbox staging, RLS and notification scope', () => {
            AND "client_id" = ${clientId}::uuid
          FOR UPDATE
       `;
-      markLocked();
+      markLocked(await sitzung(tx));
       await commitRelease;
       await tx.documentVersion.update({
         where: { id: fixture.versionId },
@@ -771,7 +772,7 @@ describeWithDatabase('portal inbox staging, RLS and notification scope', () => {
         data: { sharedWithClientAt: decidedAt, sharedByStaff: staffId },
       });
     });
-    await rowLocked;
+    const halter = await rowLocked;
 
     const rejectAttempt = asActor(
       tenantId,
@@ -788,12 +789,7 @@ describeWithDatabase('portal inbox staging, RLS and notification scope', () => {
       () => ({ status: 'fulfilled' as const }),
       (error: unknown) => ({ status: 'rejected' as const, error }),
     );
-    expect(
-      await Promise.race([
-        rejectAttempt.then((result) => result.status),
-        new Promise<'blocked'>((resolve) => setTimeout(() => resolve('blocked'), 25)),
-      ]),
-    ).toBe('blocked');
+    await wartetAufSperre(owner, halter, rejectAttempt);
 
     releaseCommit();
     await commit;

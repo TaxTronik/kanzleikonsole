@@ -14,6 +14,7 @@ import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '@taxtronik/db/prisma-adapter';
 import type { TxClient } from '@taxtronik/db';
 import { analysiere } from '@taxtronik/db/testing/admin-verbindung';
+import { mitZugriffen } from '@taxtronik/db/testing/zugriffe';
 import { createVerifiedLegalEntityGwgFixture } from '../../../../../../packages/db/src/__tests__/gwg-test-fixture';
 
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
@@ -139,23 +140,11 @@ const MAX_ZUGRIFFE = LARGE / 10;
     }
   });
 
-  /** Scans auf client_contact in dieser Sitzung: Die Kontakt-Policy löst je Zeile einen aus. */
-  async function kontaktScans(tx: TxClient): Promise<number> {
-    const [zeile] = await tx.$queryRaw<Array<{ n: number }>>`
-      SELECT (pg_stat_get_xact_numscans('public.client_contact'::regclass)
-              + sum(pg_stat_get_xact_numscans(indexrelid)))::int AS n
-        FROM pg_index WHERE indrelid = 'public.client_contact'::regclass`;
-    return zeile!.n;
-  }
-
-  /** Ergänzt `work` um die Zahl seiner Kontaktzugriffe. */
-  function gezaehlt<T>(work: (tx: TxClient) => Promise<T>) {
-    return async (tx: TxClient): Promise<{ result: T; zugriffe: number }> => {
-      const vorher = await kontaktScans(tx);
-      const result = await work(tx);
-      return { result, zugriffe: (await kontaktScans(tx)) - vorher };
-    };
-  }
+  /** Die Kontakt-Policy liest je geprüfter Zeile den Kontakt. */
+  const gezaehlt =
+    <T>(work: (tx: TxClient) => Promise<T>) =>
+    (tx: TxClient) =>
+      mitZugriffen(tx, 'public.client_contact', () => work(tx));
 
   /** Führt `work` als Kontakt über die App-Rolle aus. */
   function alsKontakt<T>(

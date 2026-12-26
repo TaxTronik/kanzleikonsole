@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@taxtronik/db';
+import { sitzung, wartetAufSperre } from '@taxtronik/db/testing/sperren';
 
 const m = vi.hoisted(() => ({ session: null as unknown }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
@@ -254,28 +255,20 @@ const GESPERRT = 'Kein Zugriff auf diesen Mandanten.';
       freigeben = resolve;
     });
     // Der andere Start hat seinen Eintrag angelegt, aber noch nicht festgeschrieben.
-    let angelegt = () => {};
-    const bereit = new Promise<void>((resolve) => {
+    let angelegt: (pid: number) => void = () => {};
+    const bereit = new Promise<number>((resolve) => {
       angelegt = resolve;
     });
     const anderer = owner.$transaction(async (tx) => {
       await tx.timeEntry.create({
         data: { tenantId, staffId, description: 'Anderer Tab', startedAt: new Date() },
       });
-      angelegt();
+      angelegt(await sitzung(tx));
       await frei;
     });
-    await bereit;
+    const halter = await bereit;
     const start = startTimerAction(null, form({ description: 'Zu spät' }));
-    for (let versuch = 0; versuch < 400; versuch++) {
-      const [zeile] = await owner.$queryRaw<Array<{ wartet: boolean }>>`
-        SELECT EXISTS(
-          SELECT 1 FROM pg_stat_activity
-           WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0
-        ) AS wartet`;
-      if (zeile?.wartet) break;
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    }
+    await wartetAufSperre(owner, halter, start);
     freigeben();
     await anderer;
 

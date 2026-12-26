@@ -43,7 +43,9 @@
     "./fibu-bindung": "./src/fibu-bindung.ts",
     "./testing/admin-verbindung": "./src/testing/admin-verbindung.ts",
     "./testing/audit-aufraeumen": "./src/testing/audit-aufraeumen.ts",
-    "./testing/db-fehler": "./src/testing/db-fehler.ts"
+    "./testing/db-fehler": "./src/testing/db-fehler.ts",
+    "./testing/sperren": "./src/testing/sperren.ts",
+    "./testing/zugriffe": "./src/testing/zugriffe.ts"
   },
   "scripts": {
     "typecheck": "node --max-old-space-size=4096 ../../node_modules/typescript/bin/tsc --noEmit",

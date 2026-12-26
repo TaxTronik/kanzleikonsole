@@ -36,6 +36,7 @@ import {
 import { istNachweisDokumentTx } from '../durchfuehrung/sperre';
 import { abgleichEntscheidung, offeneVerknuepfungenTx } from '../durchfuehrung/abgleich';
 import { dbAbgewiesen } from '@taxtronik/db/testing/db-fehler';
+import { sitzung, wartetAufSperre } from '@taxtronik/db/testing/sperren';
 
 const enabled = process.env.TCMS_SEITE_DB_TEST === '1' || process.env.DB_TESTS === '1';
 if (!enabled && process.env.CI === 'true') {
@@ -560,8 +561,8 @@ const DURCHF = 'cmvf9pzy3003jfu7d4oo44g6s';
     const d = await dokument();
     let freigeben!: () => void;
     const halten = new Promise<void>((resolve) => (freigeben = resolve));
-    let gesperrt!: () => void;
-    const sperreGehalten = new Promise<void>((resolve) => (gesperrt = resolve));
+    let gesperrt!: (pid: number) => void;
+    const sperreGehalten = new Promise<number>((resolve) => (gesperrt = resolve));
     // Löschaktion: Dokumentzeile sperren und ausblenden, Commit erst später.
     const loeschung = imTenant(async (tx) => {
       await tx.$queryRaw`SELECT d.id FROM document d WHERE d.id = ${d.id}::uuid FOR UPDATE OF d`;
@@ -569,22 +570,14 @@ const DURCHF = 'cmvf9pzy3003jfu7d4oo44g6s';
         where: { id: d.id },
         data: { deletedAt: new Date(), deletedByStaff: staffId },
       });
-      gesperrt();
+      gesperrt(await sitzung(tx));
       await halten;
     });
     // Erst wenn die Löschaktion die Zeile hält (sonst entscheidet der Zufall die
     // Reihenfolge): Verknüpfen wartet auf die Sperre und scheitert nach dem Commit.
-    await sperreGehalten;
+    const halter = await sperreGehalten;
     const verknuepfung = imTenant((tx) => nachweisVerknuepfenTx(tx, bezug(), d.id, DURCHF));
-    const started = Date.now();
-    for (;;) {
-      const [zeile] = await owner.$queryRaw<Array<{ waiting: number }>>`
-        SELECT count(*)::int AS waiting FROM pg_locks l
-          JOIN pg_stat_activity a ON a.pid = l.pid
-         WHERE NOT l.granted AND a.datname = current_database()`;
-      if ((zeile?.waiting ?? 0) > 0 || Date.now() - started > 5000) break;
-      await new Promise((r) => setTimeout(r, 20));
-    }
+    await wartetAufSperre(owner, halter, verknuepfung);
     freigeben();
     await loeschung;
     await expect(verknuepfung).rejects.toBeInstanceOf(NachweisDokumentUnzulaessig);
