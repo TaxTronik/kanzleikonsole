@@ -224,7 +224,7 @@ bestand_anlegen() {
 CREATE TABLE public._prisma_migrations (migration_name text PRIMARY KEY, finished_at timestamptz, rolled_back_at timestamptz);
 INSERT INTO public._prisma_migrations VALUES ('20261019000000_init', now(), NULL);
 CREATE TABLE public."TcmsProgramm" (id int PRIMARY KEY);
-CREATE TABLE public."AuditEvent" (id int PRIMARY KEY, text text);
+CREATE TABLE public."AuditEvent" (id int PRIMARY KEY, text text) WITH (autovacuum_enabled = false);
 INSERT INTO public."AuditEvent" SELECT n, md5(n::text) || repeat(md5((n * 7)::text), 6) FROM generate_series(1, $zeilen) n;
 SQL
 }
@@ -444,6 +444,9 @@ test_pg_damaged_database_does_not_prevent_the_restore() {
   bestand_anlegen tcms_vorlage 2000
   # Seite 5 auf der Platte ueberschreiben, dann als Dateien kopieren: Die
   # Kopie hat keine Seiten im Puffer, der Schaden wird beim Lesen sichtbar.
+  # Autovacuum ist fuer die Tabelle aus: Es aenderte die Seite im Puffer, der
+  # naechste Checkpoint schriebe sie heil zurueck, und count(*) laese danach
+  # nur noch den Index.
   sql tcms_vorlage 'CHECKPOINT'
   datei="$(sql tcms_vorlage "SELECT pg_relation_filepath('public.\"AuditEvent\"')")"
   sql postgres "COPY (SELECT 1) TO PROGRAM 'cat >/dev/null; dd if=/dev/urandom of=$datei bs=8192 seek=5 count=1 conv=notrunc 2>/dev/null'"

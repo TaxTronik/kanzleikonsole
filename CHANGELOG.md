@@ -1814,6 +1814,9 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
   haben eine längere Frist, darunter 15 Sperrtests der Datenbank; das Produktverhalten bleibt gleich
   ([Prüfbericht](docs/reviews/2026-12-26-ci-fehler.md#nachtrag-vom-26-dezember-2026-gleichartige-stellen-in-weiteren-tests)).
   In zehn Dateien dürfen die Transaktionen der Sperrtests länger offen bleiben.
+- CI: Der Test zum TCMS-Restore mit beschädigter Datenbank scheitert nicht mehr, wenn PostgreSQL die
+  Testtabelle im selben Moment aufräumt; das Produktverhalten bleibt gleich
+  ([Prüfbericht](docs/reviews/2026-12-26-ci-fehler.md#nachtrag-vom-27-dezember-2026-ci-lauf-1843)).
 - Finanzbuchführung: Vermerkt die Kanzlei einen abgelehnten Beleg als erledigt, geht er nicht mehr
   an die Finanzbuchführung, auch wenn noch eine Wiederholung aussteht oder das Nachreichen gerade
   läuft. Bisher konnte er danach trotzdem übergeben und das Dokument wieder gesperrt werden
