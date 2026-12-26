@@ -39,20 +39,24 @@ describe('wartetAufSperre', () => {
   });
 
   it.each([
-    ['gelingt', () => owner.$queryRaw`SELECT 1`],
-    ['abgewiesen wird', () => owner.$queryRaw`SELECT 1 / 0`],
-  ])('scheitert, wenn der Vorgang ohne Warten %s', async (_name, vorgang) => {
-    await unterSperre((halter) =>
-      anwendungAbgewiesen(
-        wartetAufSperre(owner, halter, vorgang()),
-        'Der Vorgang endete, ohne auf die Sperre zu warten.',
-      ),
-    );
-  });
+    ['gelingt', () => owner.$queryRaw`SELECT 1 AS eins`, [{ eins: 1 }]],
+    ['abgewiesen wird', () => owner.$queryRaw`SELECT 1 / 0`, expect.any(Error)],
+  ])(
+    'scheitert, wenn der Vorgang ohne Warten %s, und nennt den Grund',
+    async (_name, vorgang, grund) => {
+      await unterSperre(async (halter) => {
+        const fehler = await anwendungAbgewiesen(
+          wartetAufSperre(owner, halter, vorgang()),
+          'Der Vorgang endete, ohne auf die Sperre zu warten.',
+        );
+        expect(fehler.cause).toEqual(grund);
+      });
+    },
+  );
 
   it('scheitert nach der Frist, wenn niemand wartet', async () => {
     await unterSperre(async (halter) => {
-      const uhr = vi.spyOn(performance, 'now').mockReturnValueOnce(0).mockReturnValue(4_001);
+      const uhr = vi.spyOn(performance, 'now').mockReturnValueOnce(0).mockReturnValue(8_001);
       try {
         await anwendungAbgewiesen(
           wartetAufSperre(owner, halter, new Promise(() => {})),

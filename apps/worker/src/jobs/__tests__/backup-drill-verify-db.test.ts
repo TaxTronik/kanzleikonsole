@@ -2,8 +2,8 @@
 //
 // Kettenprüfung des Restore-Drills gegen PostgreSQL: Rolling-Anker werden nie
 // gelöscht, die Prüfung aller Token darf deshalb nicht in eine einzelne
-// Transaktion passen müssen. Belegt mit einem verkürzten Transaktionslimit statt
-// der 120 s des Jobs; Gegenprobe mit einem untergeschobenen Anker.
+// Transaktion passen müssen. Gezählt wird, wie viele Token je Transaktion geprüft
+// werden; Gegenprobe mit einem untergeschobenen Anker.
 //
 // Die Prüfung öffnet eigene Transaktionen, die Fixtures müssen deshalb
 // committen. Die Suite entfernt sie am Ende (auditFixturesEntfernen).
@@ -35,6 +35,7 @@ import { prisma, prismaOwner } from '@taxtronik/db';
 import { auditFixturesEntfernen } from '@taxtronik/db/testing/audit-aufraeumen';
 import {
   EvidenceService,
+  FULL_VERIFY_SEGMENT_LIMITS,
   anchorGenesisHash,
   anchorPayload,
   anchorTokenHash,
@@ -44,26 +45,26 @@ import {
 import { verifyRestoredChain } from '../backup-drill';
 
 const ANCHORS = 160;
-const TOKEN_CHECK_MS = 25;
-/** Kürzer als die Prüfung aller Token, länger als ein Abschnitt. */
-const TX_LIMIT = { timeout: 3_000, maxWait: 5_000 };
+const TX_LIMIT = { timeout: 30_000, maxWait: 5_000 };
 
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest();
 
-/** TSA-Attrappe: Token = sha256(Payload), Prüfung mit fester Mindestdauer. */
-class SlowTsa implements TimestampPort {
+/** TSA-Attrappe: Token = sha256(Payload); zählt die Prüfungen. */
+class CountingTsa implements TimestampPort {
   readonly mode = 'rfc3161' as const;
+  checks = 0;
   async timestamp(): Promise<TimestampResult> {
     throw new Error('Der Drill stempelt nicht.');
   }
   async verify(payload: Uint8Array, response: Uint8Array | null): Promise<boolean> {
-    await new Promise((resolve) => setTimeout(resolve, TOKEN_CHECK_MS));
+    this.checks += 1;
     return !!response && sha256(payload).equals(Buffer.from(response));
   }
 }
 
 (enabled ? describe : describe.skip)('Restore-Drill prüft eine Kette mit vielen Ankern', () => {
-  const service = new EvidenceService(new SlowTsa());
+  const tsa = new CountingTsa();
+  const service = new EvidenceService(tsa);
   let tenantId: string;
 
   beforeAll(async () => {
@@ -119,11 +120,23 @@ class SlowTsa implements TimestampPort {
     return anchorHash;
   }
 
-  it('besteht, obwohl alle Token zusammen das Transaktionslimit überschreiten', async () => {
-    const started = Date.now();
-    const result = await verifyRestoredChain(prismaOwner, service, tenantId, TX_LIMIT);
+  it('prüft die Token abschnittsweise, jeden Abschnitt in eigener Transaktion', async () => {
+    const checksPerTx: number[] = [];
+    const run = vi.fn(async (...args: Parameters<typeof prismaOwner.$transaction>) => {
+      const before = tsa.checks;
+      const result = await prismaOwner.$transaction(...args);
+      checksPerTx.push(tsa.checks - before);
+      return result;
+    });
+    const client = { $transaction: run } as unknown as Pick<typeof prismaOwner, '$transaction'>;
+
+    const result = await verifyRestoredChain(client, service, tenantId, TX_LIMIT);
+
     expect(result).toMatchObject({ ok: true, checked: ANCHORS, anchorsChecked: ANCHORS });
-    expect(Date.now() - started).toBeGreaterThan(TX_LIMIT.timeout);
+    expect(checksPerTx.reduce((sum, checks) => sum + checks, 0)).toBe(ANCHORS);
+    expect(checksPerTx.filter((checks) => checks > 0).length).toBeGreaterThan(1);
+    expect(Math.max(...checksPerTx)).toBeLessThanOrEqual(FULL_VERIFY_SEGMENT_LIMITS.maxAnchors);
+    for (const [, limit] of run.mock.calls) expect(limit).toEqual(TX_LIMIT);
   }, 60_000);
 
   it('Gegenprobe: ein Anker mit fremdem Token macht den Drill weiter rot', async () => {

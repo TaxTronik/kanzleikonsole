@@ -15,6 +15,7 @@ import { createPostgresAdapter, optionalDatabaseUrl } from '../prisma-adapter';
 import { withTenantContext } from '../tenant-context';
 import { createVerifiedLegalEntityGwgFixture } from './gwg-test-fixture';
 import { dbAbgewiesen } from '../testing/db-fehler';
+import { sitzung, wartetAufSperre } from '../testing/sperren';
 
 const hasDatabase = Boolean(process.env['DATABASE_URL'] && process.env['DATABASE_APP_URL']);
 
@@ -596,16 +597,12 @@ describeWithDatabase('Cross-Tenant RLS', () => {
 
   it('Test 27: Parent-Lock serialisiert Kind-INSERT ohne Deadlock', async () => {
     let releaseParent!: () => void;
-    let parentLocked!: () => void;
-    let reportPid!: (pid: number) => void;
+    let parentLocked!: (pid: number) => void;
     const release = new Promise<void>((resolve) => {
       releaseParent = resolve;
     });
-    const locked = new Promise<void>((resolve) => {
+    const locked = new Promise<number>((resolve) => {
       parentLocked = resolve;
-    });
-    const pidReady = new Promise<number>((resolve) => {
-      reportPid = resolve;
     });
 
     const parent = owner.$transaction(
@@ -615,21 +612,18 @@ describeWithDatabase('Cross-Tenant RLS', () => {
              WHERE "id" = ${clientAId}::uuid
              FOR UPDATE
           `;
-        parentLocked();
+        parentLocked(await sitzung(tx));
         await release;
       },
       { timeout: 10_000 },
     );
 
-    await locked;
+    // Scheitert der Halter vor dem Signal, endet der Test mit dessen Fehler.
+    const halter = await Promise.race([locked, parent.then(() => -1)]);
     const child = withTenantContext(
       { tenantId: tenantAId, actorId: staffAId, actorType: 'STAFF' },
-      async (tx) => {
-        const [backend] = await tx.$queryRaw<Array<{ pid: number }>>`
-            SELECT pg_backend_pid()::integer AS pid
-          `;
-        reportPid(backend!.pid);
-        return tx.phoneNote.create({
+      (tx) =>
+        tx.phoneNote.create({
           data: {
             tenantId: tenantAId,
             clientId: clientAId,
@@ -638,14 +632,14 @@ describeWithDatabase('Cross-Tenant RLS', () => {
             body: 'Muss nach Freigabe des Parent-Locks erfolgreich sein.',
             takenByStaff: staffAId,
           },
-        });
-      },
+        }),
     );
 
     try {
-      expect(await waitForBackendLock(await pidReady)).toBe(true);
+      await wartetAufSperre(owner, halter, child);
     } finally {
       releaseParent();
+      await Promise.allSettled([parent, child]);
     }
 
     await expect(parent).resolves.toBeUndefined();
@@ -797,16 +791,3 @@ describeWithDatabase('Cross-Tenant RLS', () => {
     }
   });
 });
-
-async function waitForBackendLock(pid: number): Promise<boolean> {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    const [activity] = await owner.$queryRaw<Array<{ waiting: boolean }>>`
-      SELECT COALESCE(wait_event_type = 'Lock', FALSE) AS waiting
-        FROM pg_stat_activity
-       WHERE pid = ${pid}
-    `;
-    if (activity?.waiting) return true;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  return false;
-}

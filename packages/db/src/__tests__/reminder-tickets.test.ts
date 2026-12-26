@@ -5,6 +5,7 @@ import type { Prisma } from '@prisma/client';
 import { PrismaClient } from '../prisma-client';
 import { createPostgresAdapter, requireDatabaseUrl } from '../prisma-adapter';
 import { dbAbgewiesen, dbFehler } from '../testing/db-fehler';
+import { sitzung, wartetAufSperre } from '../testing/sperren';
 
 const owner = new PrismaClient({
   adapter: createPostgresAdapter(requireDatabaseUrl(process.env.DATABASE_URL, 'DATABASE_URL')),
@@ -223,16 +224,12 @@ describe('REMINDER-TICKET-001 archive and permanent directed references', () => 
   it('makes a waiting writer observe the committed archive state after its row lock', async () => {
     const ticket = await create();
     let release!: () => void;
-    let locked!: () => void;
-    let started!: (pid: number) => void;
+    let locked!: (pid: number) => void;
     const hold = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const archiveWritten = new Promise<void>((resolve) => {
+    const archiveWritten = new Promise<number>((resolve) => {
       locked = resolve;
-    });
-    const waitingPid = new Promise<number>((resolve) => {
-      started = resolve;
     });
     const archive = context(tenants[0]!, async (tx) => {
       await tx.$queryRaw`SELECT id FROM public.client_reminder WHERE id=${ticket.id}::uuid FOR NO KEY UPDATE`;
@@ -245,38 +242,28 @@ describe('REMINDER-TICKET-001 archive and permanent directed references', () => 
           archivedByStaff: staffId,
         },
       });
-      locked();
+      locked(await sitzung(tx));
       await hold;
     });
-    await archiveWritten;
+    // Scheitert der Halter vor dem Signal, endet der Test mit dessen Fehler.
+    const halter = await Promise.race([archiveWritten, archive.then(() => -1)]);
     let reachedRead = false;
     const waiting = context(tenants[0]!, async (tx) => {
-      const [connection] = await tx.$queryRaw<
-        Array<{ pid: number }>
-      >`SELECT pg_backend_pid() AS pid`;
-      started(connection!.pid);
       await tx.$queryRaw`SELECT id FROM public.client_reminder WHERE id=${ticket.id}::uuid FOR NO KEY UPDATE`;
       reachedRead = true;
       return tx.clientReminder.findUniqueOrThrow({ where: { id: ticket.id } });
     });
     try {
-      const pid = await waitingPid;
-      let blocked = false;
-      for (let i = 0; i < 100 && !blocked; i++) {
-        const [state] = await owner.$queryRaw<Array<{ blocked: boolean }>>`
-          SELECT cardinality(pg_blocking_pids(${pid}::int)) > 0 AS blocked`;
-        blocked = state!.blocked;
-        if (!blocked) await new Promise((resolve) => setTimeout(resolve, 10));
-      }
-      expect(blocked).toBe(true);
+      await wartetAufSperre(owner, halter, waiting);
       expect(reachedRead).toBe(false);
     } finally {
       release();
-      const [, observed] = await Promise.all([archive, waiting]);
-      expect(observed.archivedAt).not.toBeNull();
-      expect(observed.doneAt).not.toBeNull();
-      expect(observed.doneByStaff).toBe(staffId);
+      await Promise.allSettled([archive, waiting]);
     }
+    const [, observed] = await Promise.all([archive, waiting]);
+    expect(observed.archivedAt).not.toBeNull();
+    expect(observed.doneAt).not.toBeNull();
+    expect(observed.doneByStaff).toBe(staffId);
   });
 
   it('preserves both identities and the backlink through archive and restore', async () => {

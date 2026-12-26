@@ -119,6 +119,7 @@ async function mitServer(...args: Parameters<typeof starteServer>): Promise<Test
 afterEach(async () => {
   await Promise.all(server.splice(0).map((s) => s.schliessen()));
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 async function fehlerVon(p: Promise<unknown>): Promise<FibuFehler> {
@@ -501,12 +502,8 @@ describe('Antwortgrenzen', () => {
       res.write('{"ok":true');
       // Der Rest kommt nie: Ein Client, der läse, liefe ins Zeitlimit.
     });
-    const client = new FibuClient(
-      clientOptionen(srv.url, neueSchluessel(), { zeitlimitMs: 5_000 }),
-    );
-    const beginn = Date.now();
+    const client = new FibuClient(clientOptionen(srv.url, neueSchluessel()));
     expect(await fehlerVon(ich(client))).toMatchObject({ grund: 'ANTWORT_ZU_GROSS' });
-    expect(Date.now() - beginn).toBeLessThan(4_000);
   });
 
   it('liest größere Antworten nur, wo das Register sie erlaubt', async () => {
@@ -928,8 +925,9 @@ describe('Wiederholung, Zeitlimit, Schutzschalter', () => {
   it('FP-A4-02: alle Versuche teilen sich das Zeitlimit', async () => {
     // Die Uhr des Clients geht nur mit dem ersten 503 weiter: Der Rest für den zweiten Versuch
     // hängt so nicht am Tempo des Rechners.
-    let uhr = performance.now();
+    let uhr = Math.round(performance.now());
     vi.spyOn(performance, 'now').mockImplementation(() => uhr);
+    const zeitgeber = vi.spyOn(globalThis, 'setTimeout');
     const lies = async (ersteAntwortNachMs: number) => {
       let anfragen = 0;
       const srv = await mitServer((_a, res) => {
@@ -938,25 +936,28 @@ describe('Wiederholung, Zeitlimit, Schutzschalter', () => {
         uhr += ersteAntwortNachMs;
         json(res, 503, {});
       });
-      const fetchImpl = vi.fn((url: string, init: RequestInit) => fetch(url, init));
+      // Der Client stellt sein Zeitlimit unmittelbar vor jedem Versuch.
+      const fristen: unknown[] = [];
+      const fetchImpl = (url: string, init: RequestInit) => {
+        fristen.push(zeitgeber.mock.lastCall?.[1]);
+        return fetch(url, init);
+      };
       const client = new FibuClient(
         clientOptionen(srv.url, neueSchluessel(), { fetchImpl, schutzschalter: ohnePause() }),
       );
-      const beginn = Date.now();
       const fehler = await fehlerVon(
         client.rufe(ENDPUNKTE.ich, { params: {}, akteur: KANZLEI, zeitlimitMs: 6_000 }),
       );
-      return { fehler, versuche: fetchImpl.mock.calls.length, dauerMs: Date.now() - beginn };
+      return { fehler, fristen };
     };
     // Der zweite Versuch bekommt nur noch, was der erste übrig ließ: 1 s statt wieder 6 s.
     const zweimal = await lies(5_000);
     expect(zweimal.fehler).toMatchObject({ name: 'FibuNichtVerfuegbar', grund: 'ZEITLIMIT' });
-    expect(zweimal.versuche).toBe(2);
-    expect(zweimal.dauerMs).toBeLessThan(5_000);
+    expect(zweimal.fristen).toEqual([6_000, 1_000]);
     // Kurz vor dem Ende lohnt keine Wiederholung: Die Antwort des Dienstes gilt.
     const einmal = await lies(5_700);
     expect(einmal.fehler).toMatchObject({ grund: 'STATUS', status: 503 });
-    expect(einmal.versuche).toBe(1);
+    expect(einmal.fristen).toEqual([6_000]);
   });
 
   it('FP-A5-01: 503 ZEITLIMIT des Dienstes trägt seinen Code, jedes andere 503 nicht', async () => {
@@ -996,13 +997,14 @@ describe('Wiederholung, Zeitlimit, Schutzschalter', () => {
 
   it('bricht nach dem Zeitlimit je Aufruf ab', async () => {
     const srv = await mitServer(() => undefined);
-    const client = new FibuClient(clientOptionen(srv.url, neueSchluessel()));
-    const beginn = Date.now();
+    // Gälte die Vorgabe des Clients, liefe der Test in sein eigenes Limit.
+    const client = new FibuClient(
+      clientOptionen(srv.url, neueSchluessel(), { zeitlimitMs: 120_000 }),
+    );
     const f = await fehlerVon(
       client.rufe(ENDPUNKTE.ich, { params: {}, akteur: KANZLEI, zeitlimitMs: 100 }),
     );
     expect(f).toMatchObject({ name: 'FibuNichtVerfuegbar', grund: 'ZEITLIMIT' });
-    expect(Date.now() - beginn).toBeLessThan(2_000);
   });
 
   it('FP-A4-02: Zeitlimit des Endpunkts vor der Vorgabe des Clients, der Aufruf vor beiden', async () => {
@@ -1072,12 +1074,12 @@ describe('Wiederholung, Zeitlimit, Schutzschalter', () => {
   // FP-A5-06: Fünf Serverfehler eines einzigen Portalbenutzers sperrten fibu für
   // alle Kanzleien, weil der Schalter jeden 5xx des Prozesses zusammenzählte.
   const mandantNr = (nr: number) => `a1000000-0000-4000-8000-${String(nr).padStart(12, '0')}`;
-  const stapelVon = (client: FibuClient, mandantId: string) =>
+  const stapelVon = (client: FibuClient, mandantId: string, zeitlimitMs?: number) =>
     client.rufe(ENDPUNKTE.stapelLoeschen, {
       params: { mandantId, stapelId: STAPEL },
       body: { expectedVersion: 3 },
       akteur: { ...KANZLEI, cli: { id: mandantId } },
-      zeitlimitMs: 100,
+      zeitlimitMs,
     });
   const GESPERRT = { name: 'FibuNichtVerfuegbar', grund: 'BREAKER' };
   /** Antwortet je Mandant des Pfads; ohne Eintrag mit Erfolg. */
@@ -1101,23 +1103,34 @@ describe('Wiederholung, Zeitlimit, Schutzschalter', () => {
   });
 
   it.each([
-    ['Zeitlimit des Clients', () => undefined, { grund: 'ZEITLIMIT' }],
+    ['Zeitlimit des Clients', () => undefined, { grund: 'ZEITLIMIT' }, 100],
     [
       '503 des Dienstes',
       (res: ServerResponse) => json(res, 503, { ok: false, fehler: { code: 'ZEITLIMIT' } }),
       { grund: 'STATUS', status: 503 },
+      undefined,
     ],
-    ['abgerissene Verbindung', (res: ServerResponse) => res.destroy(), { grund: 'TRANSPORT' }],
-  ])('FP-A5-06: %s sperrt nur den Mandanten, der darauf wartet', async (_name, antwort, art) => {
-    const srv = await mitServer(jeMandant({ [MANDANT]: antwort }));
-    const client = new FibuClient(clientOptionen(srv.url, neueSchluessel()));
-    for (let i = 0; i < 5; i++) {
-      expect(await fehlerVon(stapelVon(client, MANDANT))).toMatchObject(art);
-    }
-    expect(await fehlerVon(stapelVon(client, MANDANT))).toMatchObject(GESPERRT);
-    expect(srv.empfangen).toHaveLength(5);
-    await expect(stapelVon(client, ANDERER_MANDANT)).resolves.toMatchObject({ status: 200 });
-  });
+    [
+      'abgerissene Verbindung',
+      (res: ServerResponse) => res.destroy(),
+      { grund: 'TRANSPORT' },
+      undefined,
+    ],
+  ])(
+    'FP-A5-06: %s sperrt nur den Mandanten, der darauf wartet',
+    async (_name, antwort, art, zeitlimitMs) => {
+      const srv = await mitServer(jeMandant({ [MANDANT]: antwort }));
+      const fetchImpl = vi.fn((url: string, init: RequestInit) => fetch(url, init));
+      const client = new FibuClient(clientOptionen(srv.url, neueSchluessel(), { fetchImpl }));
+      for (let i = 0; i < 5; i++) {
+        expect(await fehlerVon(stapelVon(client, MANDANT, zeitlimitMs))).toMatchObject(art);
+      }
+      expect(await fehlerVon(stapelVon(client, MANDANT))).toMatchObject(GESPERRT);
+      // Gezählt am Aufruf: Ob die Anfrage vor dem Abbruch ankommt, hängt am Tempo.
+      expect(fetchImpl).toHaveBeenCalledTimes(5);
+      await expect(stapelVon(client, ANDERER_MANDANT)).resolves.toMatchObject({ status: 200 });
+    },
+  );
 
   it.each([
     ['500', INTERN],
@@ -1202,14 +1215,26 @@ describe('health()', () => {
     expect(await fehlerVon(client.health())).toMatchObject({ grund: 'SCHEMA' });
   });
 
-  it('hat ein kurzes Standard-Zeitlimit', async () => {
-    const srv = await mitServer(() => undefined);
-    const client = new FibuClient(clientOptionen(srv.url, neueSchluessel()));
-    const beginn = Date.now();
-    expect(await fehlerVon(client.health({ zeitlimitMs: 100 }))).toMatchObject({
-      grund: 'ZEITLIMIT',
-    });
-    expect(Date.now() - beginn).toBeLessThan(2_000);
+  it('hat ein kurzes Standard-Zeitlimit, das der Aufruf ändern kann', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const ohneAntwort = (_url: string, init: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init.signal!.addEventListener('abort', () => reject(new Error('abgebrochen')));
+      });
+    const client = new FibuClient(
+      clientOptionen('http://127.0.0.1:1', neueSchluessel(), { fetchImpl: ohneAntwort }),
+    );
+    for (const [zeitlimitMs, endeMs] of [
+      [undefined, 3_000],
+      [100, 100],
+    ] as const) {
+      let beendet = false;
+      const lauf = fehlerVon(client.health({ zeitlimitMs })).finally(() => (beendet = true));
+      await vi.advanceTimersByTimeAsync(endeMs - 1);
+      expect(beendet).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await lauf).toMatchObject({ grund: 'ZEITLIMIT' });
+    }
   });
 });
 

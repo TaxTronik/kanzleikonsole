@@ -97,7 +97,7 @@ zweites_signal() {
   SIGNAL="SIG${UNTERBRECHUNG%%:*}" GRUPPE="$(<"$CALLS.unterbrochen")" node -e '
     process.on(process.env.SIGNAL, () => process.exit(1));
     process.kill(-process.env.GRUPPE, process.env.SIGNAL);
-    setTimeout(() => process.exit(0), 300);'
+    setTimeout(() => setImmediate(() => process.exit(0)), 300);'
 }
 docker() {
   local eingabe=/dev/null rc=0 text
@@ -742,7 +742,7 @@ test_pg_running_restore_excludes_restore_and_deploy() {
   local halter
   testumgebung parallel
   bestand_anlegen tcms 6
-  ( exec 8>>"$RESTORE_STATE.lock"; flock 8; exec sleep 60 ) &
+  ( exec 8>>"$RESTORE_STATE.lock"; flock 8; exec sleep 600 ) >/dev/null 2>&1 &
   halter=$!
   until ! flock -n "$RESTORE_STATE.lock" true; do sleep 0.1; done
   if restore "$GUT"; then test_fail "zweiter Restore lief neben dem ersten"; fi

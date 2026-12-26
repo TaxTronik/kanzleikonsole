@@ -2087,10 +2087,12 @@ test_runs_that_touch_services_exclude_each_other() {
     prepare_env_interactive() { load_env; }
     TCMS_ROTATION_STATE="$state.rotation"; TCMS_CODE_KEY_ROTATION_STATE="$state.code-rotation"
     start_infra() { protokoll "infra $(flock -n "$state.halter" echo allein)"; exit 0; }
+    flock() { [[ "$1" != -w ]] || : >"$state.wartet"; command flock "$@"; }
     $1
   )
   printf 'PGDMP' >"$TMP_DIR/dienstlauf.dump"
-  flock "$state.lock" sleep 60 &
+  # Jeder der 14 Befehle wartet 3 s; der Halter muss alle ueberdauern.
+  flock "$state.lock" sleep 600 >/dev/null 2>&1 &
   halter=$!
   until ! flock -n "$state.lock" true; do sleep 0.05; done
   for befehl in cmd_deploy cmd_update cmd_rollback cmd_backup_full cmd_tcms_restore \
@@ -2105,16 +2107,22 @@ test_runs_that_touch_services_exclude_each_other() {
   done
   pkill -P "$halter" || true
   wait "$halter" 2>/dev/null || true
-  # Geplante Sicherungen fallen nicht aus, sie warten.
+  # Geplante Sicherungen fallen nicht aus, sie warten. Der andere Lauf endet erst,
+  # wenn die Sicherung an der Sperre steht.
   for befehl in cmd_backup cmd_backup_files; do
-    : >"$calls"
-    flock "$state.lock" flock "$state.halter" sleep 2 &
+    : >"$calls"; rm -f -- "$state.wartet"
+    # shellcheck disable=SC2016 # laeuft in der eigenen bash
+    flock "$state.lock" flock "$state.halter" \
+      bash -c 'for _ in $(seq 1200); do [[ ! -e "$1" ]] || exit 0; sleep 0.05; done; exit 1' _ "$state.wartet" >/dev/null 2>&1 &
     halter=$!
-    until ! flock -n "$state.halter" true; do sleep 0.05; done
+    until ! flock -n "$state.halter" true; do
+      kill -0 "$halter" 2>/dev/null || test_fail "Testaufbau: der andere Lauf endete vor $befehl"
+      sleep 0.05
+    done
     fremder_dienstlauf "$befehl" >"$out" 2>&1 || { cat "$out" >&2; test_fail "$befehl did not wait"; }
     assert_contains "$out" "bis zu 60 Minuten"
     [[ "$(<"$calls")" == $'env allein\ninfra allein' ]] || { cat "$calls" >&2; test_fail "$befehl started services next to another run"; }
-    wait "$halter"
+    wait "$halter" || test_fail "$befehl never waited for the other run"
   done
   (
     STATE="$state"
@@ -2136,24 +2144,35 @@ test_runs_that_touch_services_exclude_each_other() {
 test_a_waiting_tcms_restore_does_not_count_as_running() {
   local state="$TMP_DIR/wartend.state" out="$TMP_DIR/wartend.out" calls="$TMP_DIR/wartend.calls" halter restore rc=0
   : >"$state.tcms"; : >"$calls"
-  flock "$state.lock" sleep 60 &
+  flock "$state.lock" sleep 600 >/dev/null 2>&1 &
   halter=$!
   until ! flock -n "$state.lock" true; do sleep 0.05; done
   (
     STATE="$state"; TCMS_RESTORE_LOCK="$state.tcms"
     load_env() { :; }; require_env() { :; }; tcms_assert_code_key_ready() { :; }; resolve_backup_host_dir() { printf '%s' "$TMP_DIR"; }
     tcms_deployment_mode() { printf 'managed'; }; validate_tcms_restore_args() { TCMS_RESTORE_FILE=/ein/dump; }
-    flock() { [[ "$*" != "-w 3 6" ]] || : >"$state.wartet"; command flock "$@"; }
+    # Die 3 s an der Sperre beginnen erst, wenn der Test den Neustart geprueft hat.
+    flock() {
+      if [[ "$*" == "-w 3 6" ]]; then
+        : >"$state.wartet"
+        for _ in $(seq 1200); do [[ ! -e "$state.weiter" ]] || break; sleep 0.05; done
+      fi
+      command flock "$@"
+    }
     cmd_tcms_restore
   ) >"$out" 2>&1 &
   restore=$!
-  until [[ -e "$state.wartet" ]]; do sleep 0.05; done
+  until [[ -e "$state.wartet" ]]; do
+    kill -0 "$restore" 2>/dev/null || { cat "$out" >&2; test_fail "the restore ended before it reached the lock"; }
+    sleep 0.05
+  done
   (
     TCMS_RESTORE_LOCK="$state.tcms"; TCMS_RESTORE_STATE="$state.merker"
     compose() { printf 'compose %s\n' "$*" >>"$calls"; }
     tcms_restart_api
   ) >"$out.api" 2>&1 || test_fail "tcms-api restart failed"
   kill -0 "$restore" 2>/dev/null || test_fail "the restore no longer waited; nothing was tested"
+  : >"$state.weiter"
   assert_contains "$calls" "compose --profile tcms up -d --no-deps --force-recreate"
   assert_not_contains "$out.api" "bleibt gestoppt"
   wait "$restore" || rc=$?
@@ -2484,8 +2503,12 @@ test_full_backup_restart_survives_repeated_signals_and_a_closed_terminal() {
             info "niemand liest mehr"
           else
             # Das Signal kommt mitten im Dump: Erst endet dieser, dann startet etwas.
-            ( sleep 0.3; kill -s "$SIGNAL_ERST" "$SIGNAL_ZIEL" ) &
-            bash -c "sleep 1; echo dump-beendet >>\"\$CALLS\""
+            # Er laeuft danach noch 1 s, damit ein verfruehter Wiederanlauf auffiele.
+            ( until [[ -e "$SIGNAL_DIR/dump" ]]; do sleep 0.05; done
+              kill -s "$SIGNAL_ERST" "$SIGNAL_ZIEL"; : >"$SIGNAL_DIR/gesendet" ) &
+            bash -c ": >\"\$SIGNAL_DIR/dump\"
+              for _ in \$(seq 1200); do [[ ! -e \"\$SIGNAL_DIR/gesendet\" ]] || break; sleep 0.05; done
+              sleep 1; echo dump-beendet >>\"\$CALLS\""
           fi
         }
         tcms_restart_api() { protokoll anlauf-tcms; kill -s "$SIGNAL_DANN" "$SIGNAL_ZIEL"; info "tcms-api startet"; protokoll tcms-fertig; }
@@ -2520,17 +2543,21 @@ test_second_ctrl_c_does_not_reach_the_restart() {
     full_backup_run "$STRGC_ENV" '
       run_backup() {
         printf klartext >"$1/x"
-        ( sleep 0.3; kill -s INT -- "-$STRGC_GRUPPE" ) &
-        bash -c "sleep 5"
+        rm -f -- "$STRGC_LAEUFT.dump"
+        ( until [[ -e "$STRGC_LAEUFT.dump" ]]; do sleep 0.05; done; kill -s INT -- "-$STRGC_GRUPPE" ) &
+        bash -c ": >\"\$STRGC_LAEUFT.dump\"; sleep 60"
         protokoll weiter
       }
       restart_backup_infra() {
-        rm -f -- "$STRGC_LAEUFT"
-        ( until [[ -e "$STRGC_LAEUFT" ]]; do sleep 0.05; done; kill -s INT -- "-$STRGC_GRUPPE" ) &
+        rm -f -- "$STRGC_LAEUFT" "$STRGC_LAEUFT.gesendet"
+        ( until [[ -e "$STRGC_LAEUFT" ]]; do sleep 0.05; done; kill -s INT -- "-$STRGC_GRUPPE"; : >"$STRGC_LAEUFT.gesendet" ) &
+        # Endet erst nach dem zweiten Druck, sonst haette der ihn nicht mehr treffen koennen.
         node -e "
+          const fs = require(\"node:fs\");
           process.on(\"SIGINT\", () => process.exit(130));
-          require(\"node:fs\").writeFileSync(process.env.STRGC_LAEUFT, \"\");
-          setTimeout(() => process.exit(0), 1000);" || return 1
+          fs.writeFileSync(process.env.STRGC_LAEUFT, \"\");
+          setTimeout(() => process.exit(3), 60000);
+          setInterval(() => fs.existsSync(process.env.STRGC_LAEUFT + \".gesendet\") && setTimeout(() => process.exit(0), 200), 50);" || return 1
         protokoll infra-laeuft
       }'
   }
@@ -2560,10 +2587,18 @@ test_second_term_only_ends_the_waiting() {
       kill -s TERM "$LAUF_PID"
       protokoll weiter
     }
-    restart_backup_infra() { sleep 0.4; kill -s TERM "$LAUF_PID"; sleep 0.5; protokoll infra-laeuft; }' >"$out" 2>&1 || rc=$?
+    restart_backup_infra() {
+      sleep 0.4
+      # TERM wirkt erst, wenn der Lauf auf das Aufraeumen wartet.
+      for _ in {1..300}; do kill -s TERM "$LAUF_PID" 2>/dev/null || break; sleep 0.1; done
+      for _ in {1..300}; do [[ ! -e "$CALLS.zurueck" ]] || break; sleep 0.1; done
+      protokoll infra-laeuft
+    }' >"$out" 2>&1 || rc=$?
   (( rc == 143 )) || { cat "$out" >&2; test_fail "exit code $rc"; }
-  # Der Aufrufer kehrt sofort zurueck; das Aufraeumen laeuft fuer sich weiter.
-  for versuch in {1..100}; do
+  # Der Aufrufer ist zurueck, bevor das Aufraeumen fertig ist; das laeuft fuer sich weiter.
+  assert_not_contains "$CALLS" "infra-laeuft"
+  : >"$CALLS.zurueck"
+  for versuch in {1..600}; do
     ! grep -qx start_apps "$CALLS" || [[ -n "$(find "$BACKUP_HOST_DIR" -name .staging)" ]] || break
     sleep 0.1
   done

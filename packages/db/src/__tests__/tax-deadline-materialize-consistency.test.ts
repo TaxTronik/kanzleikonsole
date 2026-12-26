@@ -6,6 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { PrismaClient } from '../prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '../prisma-adapter';
 import type { TxClient } from '../tenant-context';
+import { sitzung, wartetAufSperre } from '../testing/sperren';
 import { createVerifiedLegalEntityGwgFixture } from './gwg-test-fixture';
 
 const owner = new PrismaClient({
@@ -43,20 +44,6 @@ const transaction: RunAtomic = (fn) =>
     },
     { timeout: 15_000 },
   );
-async function backendId(tx: TxClient) {
-  const [row] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::integer AS pid`;
-  return row!.pid;
-}
-async function waitsFor(pid: number, blocker: number) {
-  for (let i = 0; i < 200; i++) {
-    const [row] = await owner.$queryRaw<
-      Array<{ blockers: number[] }>
-    >`SELECT pg_blocking_pids(${pid}::integer) AS blockers`;
-    if (row?.blockers.includes(blocker)) return true;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  return false;
-}
 function run(runAtomic: RunAtomic = transaction) {
   return materialize(
     {
@@ -147,25 +134,20 @@ describe('schedule edits and materialization share one transaction gate', () => 
     async (active) => {
       const editing = barrier<number>();
       const release = barrier();
-      const producing = barrier<number>();
       const mutation = transaction(async (tx) => {
         await edit(tx, active);
-        editing.resolve(await backendId(tx));
+        editing.resolve(await sitzung(tx));
         await release.promise;
       });
       const editPid = await Promise.race([editing.promise, mutation.then(() => -1)]);
-      const production = run((fn) =>
-        transaction(async (tx) => {
-          producing.resolve(await backendId(tx));
-          return fn(tx);
-        }),
-      );
+      const production = run();
       try {
-        expect(await waitsFor(await producing.promise, editPid)).toBe(true);
+        await wartetAufSperre(owner, editPid, production);
       } finally {
         release.resolve();
-        await Promise.all([mutation, production]);
+        await Promise.allSettled([mutation, production]);
       }
+      await Promise.all([mutation, production]);
       await run(); // repeat remains idempotent and cannot preserve the old date
       if (active)
         expect((await mayDeadline())?.dueDate.toISOString()).toBe('2026-07-10T00:00:00.000Z');
@@ -176,10 +158,9 @@ describe('schedule edits and materialization share one transaction gate', () => 
   it('lets a running producer commit before the edit removes its old candidates', async () => {
     const read = barrier<number>();
     const release = barrier();
-    const editing = barrier<number>();
     const production = run((fn) =>
       transaction(async (tx) => {
-        const pid = await backendId(tx);
+        const pid = await sitzung(tx);
         const paused = new Proxy(tx, {
           get(target, key) {
             if (key === 'taxScheduleConfig')
@@ -200,16 +181,14 @@ describe('schedule edits and materialization share one transaction gate', () => 
       }),
     );
     const producerPid = await Promise.race([read.promise, production.then(() => -1)]);
-    const mutation = transaction(async (tx) => {
-      editing.resolve(await backendId(tx));
-      await edit(tx, true);
-    });
+    const mutation = transaction((tx) => edit(tx, true));
     try {
-      expect(await waitsFor(await editing.promise, producerPid)).toBe(true);
+      await wartetAufSperre(owner, producerPid, mutation);
     } finally {
       release.resolve();
-      await Promise.all([production, mutation]);
+      await Promise.allSettled([production, mutation]);
     }
+    await Promise.all([production, mutation]);
     await run();
     expect((await mayDeadline())?.dueDate.toISOString()).toBe('2026-07-10T00:00:00.000Z');
     expect(await owner.taxDeadline.count({ where: { tenantId, period: '2026-05' } })).toBe(1);
@@ -247,29 +226,28 @@ describe('schedule edits and materialization share one transaction gate', () => 
         },
       );
     const holding = barrier<number>(),
-      release = barrier(),
-      writing = barrier<number>();
+      release = barrier();
     // Start with a candidate-generation transaction. The region writer must
     // wait until this snapshot has inserted its August 15 candidate.
     const production = runAugust((fn) =>
       transaction(async (tx) => {
         await lockSchedule(tx, tenantId);
-        holding.resolve(await backendId(tx));
+        holding.resolve(await sitzung(tx));
         await release.promise;
         return fn(tx);
       }),
     );
     const producerPid = await Promise.race([holding.promise, production.then(() => -1)]);
     const mutation = transaction(async (tx) => {
-      writing.resolve(await backendId(tx));
       await writeTaxRegionTx(tx, { tenantId, actorType: 'STAFF', actorId: staffId }, 'DE-BY', true);
     });
     try {
-      expect(await waitsFor(await writing.promise, producerPid)).toBe(true);
+      await wartetAufSperre(owner, producerPid, mutation);
     } finally {
       release.resolve();
-      await Promise.all([production, mutation]);
+      await Promise.allSettled([production, mutation]);
     }
+    await Promise.all([production, mutation]);
     await runAugust();
     const existing = await owner.taxDeadline.findFirstOrThrow({
       where: { tenantId, period: '2028-Q3' },

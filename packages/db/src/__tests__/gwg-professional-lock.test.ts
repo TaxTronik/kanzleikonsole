@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { PrismaClient } from '../prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '../prisma-adapter';
 import type { TxClient } from '../tenant-context';
+import { sitzung, wartetAufSperre } from '../testing/sperren';
 
 const owner = new PrismaClient({
   adapter: createPostgresAdapter(optionalDatabaseUrl(process.env.DATABASE_URL)),
@@ -28,24 +29,6 @@ function deferred<T>() {
     resolve = done;
   });
   return { promise, resolve };
-}
-
-async function backendId(tx: TxClient) {
-  const [backend] = await tx.$queryRaw<
-    Array<{ pid: number }>
-  >`SELECT pg_backend_pid()::integer AS pid`;
-  return backend!.pid;
-}
-
-async function waitsFor(pid: number, blockerPid: number) {
-  for (let attempt = 0; attempt < 200; attempt += 1) {
-    const [state] = await owner.$queryRaw<
-      Array<{ blockers: number[] }>
-    >`SELECT pg_blocking_pids(${pid}::integer) AS blockers`;
-    if (state?.blockers.includes(blockerPid)) return true;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  return false;
 }
 
 async function reviewerContext(tx: TxClient) {
@@ -139,12 +122,11 @@ describe('GWG-RISK-REVIEW-001 reviewer locks through transaction commit', () => 
     async ({ mutate }) => {
       const ready = deferred<{ eligible: boolean; pid: number }>();
       const release = deferred<void>();
-      const mutationPid = deferred<number>();
       const decision = app.$transaction(
         async (tx) => {
           await reviewerContext(tx);
           const eligible = await lockStaffGwgReviewerTx(tx, { tenantId, clientId, staffId });
-          ready.resolve({ eligible, pid: await backendId(tx) });
+          ready.resolve({ eligible, pid: await sitzung(tx) });
           await release.promise;
           return eligible;
         },
@@ -162,18 +144,11 @@ describe('GWG-RISK-REVIEW-001 reviewer locks through transaction commit', () => 
         mutation = racer.$transaction(
           async (tx) => {
             await tx.$executeRawUnsafe("SET LOCAL lock_timeout = '8s'");
-            mutationPid.resolve(await backendId(tx));
             return mutate(tx);
           },
           { timeout: 12_000 },
         );
-        const pid = await Promise.race([
-          mutationPid.promise,
-          mutation.then(() => {
-            throw new Error('Revocation completed before lock observation');
-          }),
-        ]);
-        expect(await waitsFor(pid, locked.pid)).toBe(true);
+        await wartetAufSperre(owner, locked.pid, mutation);
       } finally {
         release.resolve();
         await Promise.allSettled([decision, ...(mutation ? [mutation] : [])]);
@@ -187,11 +162,10 @@ describe('GWG-RISK-REVIEW-001 reviewer locks through transaction commit', () => 
   it('waits for an earlier revocation and denies eligibility after that commit', async () => {
     const revoked = deferred<number>();
     const release = deferred<void>();
-    const reviewerPid = deferred<number>();
     const revocation = racer.$transaction(
       async (tx) => {
         await tx.staffUser.update({ where: { id: staffId }, data: { isProfessional: false } });
-        revoked.resolve(await backendId(tx));
+        revoked.resolve(await sitzung(tx));
         await release.promise;
       },
       { timeout: 12_000 },
@@ -207,18 +181,11 @@ describe('GWG-RISK-REVIEW-001 reviewer locks through transaction commit', () => 
       decision = app.$transaction(
         async (tx) => {
           await reviewerContext(tx);
-          reviewerPid.resolve(await backendId(tx));
           return lockStaffGwgReviewerTx(tx, { tenantId, clientId, staffId });
         },
         { timeout: 12_000 },
       );
-      const pid = await Promise.race([
-        reviewerPid.promise,
-        decision.then(() => {
-          throw new Error('Decision ended before lock observation');
-        }),
-      ]);
-      expect(await waitsFor(pid, blocker)).toBe(true);
+      await wartetAufSperre(owner, blocker, decision);
     } finally {
       release.resolve();
       await Promise.allSettled([revocation, ...(decision ? [decision] : [])]);

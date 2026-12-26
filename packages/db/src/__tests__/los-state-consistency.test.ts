@@ -5,6 +5,7 @@ import { PrismaClient } from '../prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '../prisma-adapter';
 import type { TxClient } from '../tenant-context';
 import { anwendungAbgewiesen, erwarteAnwendungsfehler } from '../testing/db-fehler';
+import { sitzung, wartetAufSperre } from '../testing/sperren';
 
 const owner = new PrismaClient({
   adapter: createPostgresAdapter(optionalDatabaseUrl(process.env.DATABASE_URL)),
@@ -45,20 +46,6 @@ function transaction<T>(fn: (tx: TxClient) => Promise<T>) {
     },
     { timeout: 12_000 },
   );
-}
-async function pid(tx: TxClient) {
-  const rows = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
-  return rows[0]!.pid;
-}
-async function waitsFor(waiter: number, blocker: number) {
-  for (let i = 0; i < 200; i++) {
-    const rows = await owner.$queryRaw<
-      Array<{ blockers: number[] }>
-    >`SELECT pg_blocking_pids(${waiter}::int) AS blockers`;
-    if (rows[0]?.blockers.includes(blocker)) return true;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  return false;
 }
 const read = (key: string) =>
   owner.tenantSetting.findUnique({ where: { tenantId_key: { tenantId, key } } });
@@ -116,27 +103,25 @@ describe('TCMS-SAMPLE-PROOF-001 real database CAS', () => {
     const release = deferred<void>();
     const first = transaction(async (tx) => {
       await state.reserveLosStartTx(tx, tenantId, start, staffId);
-      held.resolve(await pid(tx));
+      held.resolve(await sitzung(tx));
       await release.promise;
     });
-    const blocker = await held.promise;
-    const entered = deferred<number>();
-    const second = transaction(async (tx) => {
-      entered.resolve(await pid(tx));
-      await state.reserveLosStartTx(tx, tenantId, { ...start, attemptId: randomUUID() }, staffId);
-    }).then(
+    // Scheitert der Halter vor dem Signal, endet der Test mit dessen Fehler.
+    const blocker = await Promise.race([held.promise, first.then(() => -1)]);
+    const second = transaction((tx) =>
+      state.reserveLosStartTx(tx, tenantId, { ...start, attemptId: randomUUID() }, staffId),
+    ).then(
       () => null,
       (error: unknown) => error,
     );
-    let blocked: boolean;
     try {
-      blocked = await waitsFor(await entered.promise, blocker);
+      await wartetAufSperre(owner, blocker, second);
     } finally {
       release.resolve();
+      await Promise.allSettled([first, second]);
     }
     await first;
     erwarteAnwendungsfehler(await second, /anderer Auftrag/);
-    expect(blocked).toBe(true);
     expect((await read('quantenlos.start'))?.value).toEqual(start);
   });
 
@@ -147,28 +132,25 @@ describe('TCMS-SAMPLE-PROOF-001 real database CAS', () => {
     const first = transaction(async (tx) => {
       await state.claimLosPendingTx(tx, tenantId, pending);
       await reminder(tx);
-      held.resolve(await pid(tx));
+      held.resolve(await sitzung(tx));
       await release.promise;
     });
-    const blocker = await held.promise;
-    const entered = deferred<number>();
+    const blocker = await Promise.race([held.promise, first.then(() => -1)]);
     const second = transaction(async (tx) => {
-      entered.resolve(await pid(tx));
       await state.claimLosPendingTx(tx, tenantId, pending);
       await reminder(tx);
     }).then(
       () => null,
       (error: unknown) => error,
     );
-    let blocked: boolean;
     try {
-      blocked = await waitsFor(await entered.promise, blocker);
+      await wartetAufSperre(owner, blocker, second);
     } finally {
       release.resolve();
+      await Promise.allSettled([first, second]);
     }
     await first;
     erwarteAnwendungsfehler(await second, /bereits bearbeitet/);
-    expect(blocked).toBe(true);
     expect(await read('quantenlos.pending')).toBeNull();
     expect(await owner.clientReminder.count({ where: { tenantId } })).toBe(1);
   });

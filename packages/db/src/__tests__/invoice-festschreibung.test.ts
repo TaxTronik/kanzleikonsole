@@ -24,6 +24,7 @@ import { createPostgresAdapter, optionalDatabaseUrl } from '../prisma-adapter';
 import { createVerifiedLegalEntityGwgFixture } from './gwg-test-fixture';
 import type { TxClient } from '../tenant-context';
 import { anwendungAbgewiesen, dbAbgewiesen, erwarteDbFehler } from '../testing/db-fehler';
+import { sitzung, wartetAufSperre } from '../testing/sperren';
 
 const hasDatabase = Boolean(process.env['DATABASE_URL']);
 
@@ -46,20 +47,6 @@ function deferred<T>() {
     resolve = done;
   });
   return { promise, resolve };
-}
-async function backendId(tx: TxClient) {
-  const [row] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::integer AS pid`;
-  return row!.pid;
-}
-async function waitsFor(pid: number, blocker: number) {
-  for (let i = 0; i < 200; i++) {
-    const [row] = await owner.$queryRaw<
-      Array<{ blockers: number[] }>
-    >`SELECT pg_blocking_pids(${pid}::integer) AS blockers`;
-    if (row?.blockers.includes(blocker)) return true;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  return false;
 }
 function appTransaction<T>(fn: (tx: TxClient) => Promise<T>) {
   return app.$transaction(
@@ -319,15 +306,14 @@ describeWithDatabase(
         const sending = owner.$transaction(
           async (tx) => {
             await tx.invoice.update({ where: { id }, data: { status: 'SENT' } });
-            held.resolve(await backendId(tx));
+            held.resolve(await sitzung(tx));
             await release.promise;
           },
           { timeout: 12_000 },
         );
-        const blocker = await held.promise;
-        const started = deferred<number>();
+        // Scheitert der Halter vor dem Signal, endet der Test mit dessen Fehler.
+        const blocker = await Promise.race([held.promise, sending.then(() => -1)]);
         const mutation = appTransaction(async (tx) => {
-          started.resolve(await backendId(tx));
           if (operation === 'UPDATE')
             return tx.$executeRaw`UPDATE invoice_position SET net_amount = 1 WHERE id = ${position.id}::uuid`;
           if (operation === 'DELETE')
@@ -348,15 +334,14 @@ describeWithDatabase(
           () => ({ ok: true as const }),
           (error: unknown) => ({ ok: false as const, error }),
         );
-        let blocked: boolean;
         try {
-          blocked = await waitsFor(await started.promise, blocker);
+          await wartetAufSperre(owner, blocker, mutation);
         } finally {
           release.resolve();
+          await Promise.allSettled([sending, mutation]);
         }
         await sending;
         const result = await mutation;
-        expect(blocked).toBe(true);
         expect(result.ok).toBe(false);
         if (!result.ok) erwarteDbFehler(result.error, /Festschreibung/);
         expect(await owner.invoicePosition.count({ where: { invoiceId: id } })).toBe(1);
@@ -378,26 +363,21 @@ describeWithDatabase(
           where: { id: position.id },
           data: { description: 'Vor Versand' },
         });
-        held.resolve(await backendId(tx));
+        held.resolve(await sitzung(tx));
         await release.promise;
       });
-      const blocker = await held.promise;
-      const started = deferred<number>();
+      const blocker = await Promise.race([held.promise, editing.then(() => -1)]);
       const sending = owner.$transaction(
-        async (tx) => {
-          started.resolve(await backendId(tx));
-          return tx.invoice.update({ where: { id }, data: { status: 'SENT' } });
-        },
+        (tx) => tx.invoice.update({ where: { id }, data: { status: 'SENT' } }),
         { timeout: 12_000 },
       );
-      let blocked: boolean;
       try {
-        blocked = await waitsFor(await started.promise, blocker);
+        await wartetAufSperre(owner, blocker, sending);
       } finally {
         release.resolve();
+        await Promise.allSettled([editing, sending]);
       }
       await Promise.all([editing, sending]);
-      expect(blocked).toBe(true);
       expect(
         (await owner.invoicePosition.findUniqueOrThrow({ where: { id: position.id } })).description,
       ).toBe('Vor Versand');
@@ -411,24 +391,21 @@ describeWithDatabase(
       const release = deferred<void>();
       const winner = appTransaction(async (tx) => {
         const paid = await claimPayment(tx, tenantId, id, firstAt);
-        held.resolve(await backendId(tx));
+        held.resolve(await sitzung(tx));
         await release.promise;
         return paid;
       });
-      const blocker = await held.promise;
-      const started = deferred<number>();
-      const loser = appTransaction(async (tx) => {
-        started.resolve(await backendId(tx));
-        return claimPayment(tx, tenantId, id, new Date('2026-06-02T09:00:00Z'));
-      });
-      let blocked: boolean;
+      const blocker = await Promise.race([held.promise, winner.then(() => -1)]);
+      const loser = appTransaction((tx) =>
+        claimPayment(tx, tenantId, id, new Date('2026-06-02T09:00:00Z')),
+      );
       try {
-        blocked = await waitsFor(await started.promise, blocker);
+        await wartetAufSperre(owner, blocker, loser);
       } finally {
         release.resolve();
+        await Promise.allSettled([winner, loser]);
       }
       const results = await Promise.all([winner, loser]);
-      expect(blocked).toBe(true);
       expect(results[0]?.paidAt).toEqual(firstAt);
       expect(results[1]).toBeNull();
       expect((await owner.invoice.findUniqueOrThrow({ where: { id } })).paidAt).toEqual(firstAt);
@@ -453,26 +430,21 @@ describeWithDatabase(
       const cancellation = owner.$transaction(
         async (tx) => {
           await tx.invoice.update({ where: { id: cancelled }, data: { status: 'CANCELLED' } });
-          held.resolve(await backendId(tx));
+          held.resolve(await sitzung(tx));
           await release.promise;
         },
         { timeout: 12_000 },
       );
-      const blocker = await held.promise;
-      const started = deferred<number>();
-      const payment = appTransaction(async (tx) => {
-        started.resolve(await backendId(tx));
-        return claimPayment(tx, tenantId, cancelled, new Date());
-      });
-      let blocked: boolean;
+      const blocker = await Promise.race([held.promise, cancellation.then(() => -1)]);
+      const payment = appTransaction((tx) => claimPayment(tx, tenantId, cancelled, new Date()));
       try {
-        blocked = await waitsFor(await started.promise, blocker);
+        await wartetAufSperre(owner, blocker, payment);
       } finally {
         release.resolve();
+        await Promise.allSettled([cancellation, payment]);
       }
       await cancellation;
       const result = await payment;
-      expect(blocked).toBe(true);
       expect(result).toBeNull();
       expect(
         (await owner.invoice.findUniqueOrThrow({ where: { id: cancelled } })).paidAt,

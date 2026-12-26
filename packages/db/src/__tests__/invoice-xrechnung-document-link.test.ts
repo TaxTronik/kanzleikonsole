@@ -43,9 +43,12 @@ const describeWithDatabase = hasDatabase ? describe : describe.skip;
 describeWithDatabase('XRechnung-FK unter echter Owner- und App-Rolle', () => {
   const owner = new PrismaClient({
     adapter: createPostgresAdapter(optionalDatabaseUrl(process.env['DATABASE_URL'])),
+    // Die Sperrtests halten Transaktionen offen; die Vorgabe von Prisma sind 5 s.
+    transactionOptions: { timeout: 15_000 },
   });
   const app = new PrismaClient({
     adapter: createPostgresAdapter(optionalDatabaseUrl(process.env['DATABASE_APP_URL'])),
+    transactionOptions: { timeout: 15_000 },
   });
 
   const tenantIds: string[] = [];

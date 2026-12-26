@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createPostgresAdapter, optionalDatabaseUrl } from '../prisma-adapter';
 import { PrismaClient } from '../prisma-client';
 import { anwendungAbgewiesen, dbAbgewiesen } from '../testing/db-fehler';
+import { sitzung, wartetAufSperre } from '../testing/sperren';
 
 const hasDatabase = Boolean(process.env['DATABASE_URL'] && process.env['DATABASE_APP_URL']);
 
@@ -45,15 +46,19 @@ async function asActor<T>(
   actorType: 'STAFF' | 'CLIENT_CONTACT' | 'SYSTEM',
   operation: (tx: Prisma.TransactionClient) => Promise<T>,
 ): Promise<T> {
-  return app.$transaction(async (tx) => {
-    await tx.$queryRaw`
-      SELECT
-        set_config('app.current_tenant_id', ${tenantId}, true),
-        set_config('app.current_actor_id', ${actorId}, true),
-        set_config('app.current_actor_type', ${actorType}, true)
-    `;
-    return operation(tx);
-  });
+  return app.$transaction(
+    async (tx) => {
+      await tx.$queryRaw`
+        SELECT
+          set_config('app.current_tenant_id', ${tenantId}, true),
+          set_config('app.current_actor_id', ${actorId}, true),
+          set_config('app.current_actor_type', ${actorType}, true)
+      `;
+      return operation(tx);
+    },
+    // Über der Frist von wartetAufSperre: Manche Aufrufe halten eine Sperre oder warten darauf.
+    { timeout: 15_000 },
+  );
 }
 
 async function insertCredential(
@@ -138,18 +143,8 @@ async function createHardwareOnlyStaff(role?: 'EMPLOYEE' | 'PARTNER' | 'ADMIN'):
   return { id: staff.id, credentialIds };
 }
 
-async function recoverCredentialsAs(
-  actorId: string,
-  targetStaffUserId: string,
-  reportBackendPid?: (pid: number) => void,
-): Promise<number> {
+async function recoverCredentialsAs(actorId: string, targetStaffUserId: string): Promise<number> {
   return asActor(tenantAId, actorId, 'STAFF', async (tx) => {
-    if (reportBackendPid) {
-      const [backend] = await tx.$queryRaw<Array<{ pid: number }>>`
-        SELECT pg_catalog.pg_backend_pid()::INTEGER AS "pid"
-      `;
-      reportBackendPid(backend!.pid);
-    }
     const [result] = await tx.$queryRaw<Array<{ revokedCount: number }>>`
       SELECT app.revoke_staff_webauthn_credentials_for_recovery(
         ${targetStaffUserId}::UUID
@@ -180,19 +175,6 @@ async function securityResetCredentialsAs(
     `;
     return result?.revokedCount ?? 0;
   });
-}
-
-async function waitForBackendLock(pid: number): Promise<boolean> {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    const [activity] = await owner.$queryRaw<Array<{ waiting: boolean }>>`
-      SELECT COALESCE("wait_event_type" = 'Lock', FALSE) AS "waiting"
-        FROM pg_catalog.pg_stat_activity
-       WHERE "pid" = ${pid}
-    `;
-    if (activity?.waiting) return true;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  return false;
 }
 
 describeWithDatabase('Staff-WebAuthn RLS und Hardware-only-Invariante', () => {
@@ -724,16 +706,12 @@ describeWithDatabase('Staff-WebAuthn RLS und Hardware-only-Invariante', () => {
     const expectedPolicyHash = state!.policyHash;
 
     let releaseGuard!: () => void;
-    let guardLocked!: () => void;
-    let reportUpdaterPid!: (pid: number) => void;
+    let guardLocked!: (pid: number) => void;
     const release = new Promise<void>((resolve) => {
       releaseGuard = resolve;
     });
-    const locked = new Promise<void>((resolve) => {
+    const locked = new Promise<number>((resolve) => {
       guardLocked = resolve;
-    });
-    const updaterPid = new Promise<number>((resolve) => {
-      reportUpdaterPid = resolve;
     });
 
     const guardedCommit = asActor(tenantAId, staffAId, 'STAFF', async (tx) => {
@@ -744,18 +722,15 @@ describeWithDatabase('Staff-WebAuthn RLS und Hardware-only-Invariante', () => {
           ${expectedPolicyHash}
         ) AS "matches"
       `;
-      guardLocked();
+      guardLocked(await sitzung(tx));
       await release;
       return result?.matches;
     });
-    await locked;
+    // Scheitert der Halter vor dem Signal, endet der Test mit dessen Fehler.
+    const halter = await Promise.race([locked, guardedCommit.then(() => -1)]);
 
     const concurrentRefresh = owner.$transaction(
       async (tx) => {
-        const [backend] = await tx.$queryRaw<Array<{ pid: number }>>`
-          SELECT pg_catalog.pg_backend_pid()::INTEGER AS "pid"
-        `;
-        reportUpdaterPid(backend!.pid);
         await tx.$executeRaw`
           UPDATE public."fido_mds_trust_state"
              SET "verified_at" = CURRENT_TIMESTAMP
@@ -766,9 +741,10 @@ describeWithDatabase('Staff-WebAuthn RLS und Hardware-only-Invariante', () => {
     );
 
     try {
-      expect(await waitForBackendLock(await updaterPid)).toBe(true);
+      await wartetAufSperre(owner, halter, concurrentRefresh);
     } finally {
       releaseGuard();
+      await Promise.allSettled([guardedCommit, concurrentRefresh]);
     }
     await expect(guardedCommit).resolves.toBe(true);
     await expect(concurrentRefresh).resolves.toBeUndefined();
@@ -1048,16 +1024,12 @@ describeWithDatabase('Staff-WebAuthn RLS und Hardware-only-Invariante', () => {
     });
 
     let releaseFirst!: () => void;
-    let firstUpdated!: () => void;
-    let reportSecondPid!: (pid: number) => void;
+    let firstUpdated!: (pid: number) => void;
     const release = new Promise<void>((resolve) => {
       releaseFirst = resolve;
     });
-    const updated = new Promise<void>((resolve) => {
+    const updated = new Promise<number>((resolve) => {
       firstUpdated = resolve;
-    });
-    const secondPid = new Promise<number>((resolve) => {
-      reportSecondPid = resolve;
     });
 
     const firstRevocation = owner.$transaction(
@@ -1067,19 +1039,15 @@ describeWithDatabase('Staff-WebAuthn RLS und Hardware-only-Invariante', () => {
              SET "revoked_at" = CURRENT_TIMESTAMP
            WHERE "credential_id" = ${raceCredentials[0]!}
         `;
-        firstUpdated();
+        firstUpdated(await sitzung(tx));
         await release;
       },
       { timeout: 10_000 },
     );
 
-    await updated;
+    const halter = await Promise.race([updated, firstRevocation.then(() => -1)]);
     const secondRevocation = owner.$transaction(
       async (tx) => {
-        const [backend] = await tx.$queryRaw<Array<{ pid: number }>>`
-          SELECT pg_catalog.pg_backend_pid()::INTEGER AS "pid"
-        `;
-        reportSecondPid(backend!.pid);
         await tx.$executeRaw`
           UPDATE public."staff_webauthn_credential"
              SET "revoked_at" = CURRENT_TIMESTAMP
@@ -1090,9 +1058,10 @@ describeWithDatabase('Staff-WebAuthn RLS und Hardware-only-Invariante', () => {
     );
 
     try {
-      expect(await waitForBackendLock(await secondPid)).toBe(true);
+      await wartetAufSperre(owner, halter, secondRevocation);
     } finally {
       releaseFirst();
+      await Promise.allSettled([firstRevocation, secondRevocation]);
     }
 
     await expect(firstRevocation).resolves.toBeUndefined();
@@ -1129,16 +1098,12 @@ describeWithDatabase('Staff-WebAuthn RLS und Hardware-only-Invariante', () => {
     });
 
     let releaseRoleInsert!: () => void;
-    let roleInserted!: () => void;
-    let reportRecoveryPid!: (pid: number) => void;
+    let roleInserted!: (pid: number) => void;
     const release = new Promise<void>((resolve) => {
       releaseRoleInsert = resolve;
     });
-    const inserted = new Promise<void>((resolve) => {
+    const inserted = new Promise<number>((resolve) => {
       roleInserted = resolve;
-    });
-    const recoveryPid = new Promise<number>((resolve) => {
-      reportRecoveryPid = resolve;
     });
 
     const roleChange = owner.$transaction(
@@ -1146,13 +1111,13 @@ describeWithDatabase('Staff-WebAuthn RLS und Hardware-only-Invariante', () => {
         await tx.staffRole.create({
           data: { staffUserId: target.id, role: 'PARTNER' },
         });
-        roleInserted();
+        roleInserted(await sitzung(tx));
         await release;
       },
       { timeout: 10_000 },
     );
 
-    await inserted;
+    const halter = await Promise.race([inserted, roleChange.then(() => -1)]);
     const recoveryRead = app.$transaction(
       async (tx) => {
         await tx.$queryRaw`
@@ -1161,10 +1126,6 @@ describeWithDatabase('Staff-WebAuthn RLS und Hardware-only-Invariante', () => {
             set_config('app.current_actor_id', ${adminAId}, true),
             set_config('app.current_actor_type', 'STAFF', true)
         `;
-        const [backend] = await tx.$queryRaw<Array<{ pid: number }>>`
-          SELECT pg_catalog.pg_backend_pid()::INTEGER AS "pid"
-        `;
-        reportRecoveryPid(backend!.pid);
         await tx.$queryRaw`
           SELECT app.lock_staff_account_recovery(${target.id}::UUID)::TEXT AS "locked"
         `;
@@ -1177,9 +1138,10 @@ describeWithDatabase('Staff-WebAuthn RLS und Hardware-only-Invariante', () => {
     );
 
     try {
-      expect(await waitForBackendLock(await recoveryPid)).toBe(true);
+      await wartetAufSperre(owner, halter, recoveryRead);
     } finally {
       releaseRoleInsert();
+      await Promise.allSettled([roleChange, recoveryRead]);
     }
 
     await expect(roleChange).resolves.toBeUndefined();
@@ -1191,16 +1153,12 @@ describeWithDatabase('Staff-WebAuthn RLS und Hardware-only-Invariante', () => {
   it('entscheidet die Recovery-Hierarchie erst nach einem parallelen Ziel-Rollenwechsel', async () => {
     const target = await createHardwareOnlyStaff('EMPLOYEE');
     let releaseRoleInsert!: () => void;
-    let roleInserted!: () => void;
-    let reportRecoveryPid!: (pid: number) => void;
+    let roleInserted!: (pid: number) => void;
     const release = new Promise<void>((resolve) => {
       releaseRoleInsert = resolve;
     });
-    const inserted = new Promise<void>((resolve) => {
+    const inserted = new Promise<number>((resolve) => {
       roleInserted = resolve;
-    });
-    const recoveryPid = new Promise<number>((resolve) => {
-      reportRecoveryPid = resolve;
     });
 
     const roleChange = owner.$transaction(
@@ -1208,19 +1166,20 @@ describeWithDatabase('Staff-WebAuthn RLS und Hardware-only-Invariante', () => {
         await tx.staffRole.create({
           data: { staffUserId: target.id, role: 'PARTNER' },
         });
-        roleInserted();
+        roleInserted(await sitzung(tx));
         await release;
       },
       { timeout: 10_000 },
     );
 
-    await inserted;
-    const recovery = recoverCredentialsAs(partnerAId, target.id, reportRecoveryPid);
+    const halter = await Promise.race([inserted, roleChange.then(() => -1)]);
+    const recovery = recoverCredentialsAs(partnerAId, target.id);
 
     try {
-      expect(await waitForBackendLock(await recoveryPid)).toBe(true);
+      await wartetAufSperre(owner, halter, recovery);
     } finally {
       releaseRoleInsert();
+      await Promise.allSettled([roleChange, recovery]);
     }
 
     await expect(roleChange).resolves.toBeUndefined();
@@ -1245,16 +1204,12 @@ describeWithDatabase('Staff-WebAuthn RLS und Hardware-only-Invariante', () => {
     });
     const target = await createHardwareOnlyStaff('EMPLOYEE');
     let releaseDeactivation!: () => void;
-    let actorDeactivated!: () => void;
-    let reportRecoveryPid!: (pid: number) => void;
+    let actorDeactivated!: (pid: number) => void;
     const release = new Promise<void>((resolve) => {
       releaseDeactivation = resolve;
     });
-    const deactivated = new Promise<void>((resolve) => {
+    const deactivated = new Promise<number>((resolve) => {
       actorDeactivated = resolve;
-    });
-    const recoveryPid = new Promise<number>((resolve) => {
-      reportRecoveryPid = resolve;
     });
 
     const deactivation = owner.$transaction(
@@ -1263,19 +1218,20 @@ describeWithDatabase('Staff-WebAuthn RLS und Hardware-only-Invariante', () => {
           where: { id: actor.id },
           data: { active: false },
         });
-        actorDeactivated();
+        actorDeactivated(await sitzung(tx));
         await release;
       },
       { timeout: 10_000 },
     );
 
-    await deactivated;
-    const recovery = recoverCredentialsAs(actor.id, target.id, reportRecoveryPid);
+    const halter = await Promise.race([deactivated, deactivation.then(() => -1)]);
+    const recovery = recoverCredentialsAs(actor.id, target.id);
 
     try {
-      expect(await waitForBackendLock(await recoveryPid)).toBe(true);
+      await wartetAufSperre(owner, halter, recovery);
     } finally {
       releaseDeactivation();
+      await Promise.allSettled([deactivation, recovery]);
     }
 
     await expect(deactivation).resolves.toBeUndefined();

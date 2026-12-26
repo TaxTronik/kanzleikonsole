@@ -259,13 +259,16 @@ const GESPERRT = 'Kein Zugriff auf diesen Mandanten.';
     const bereit = new Promise<number>((resolve) => {
       angelegt = resolve;
     });
-    const anderer = owner.$transaction(async (tx) => {
-      await tx.timeEntry.create({
-        data: { tenantId, staffId, description: 'Anderer Tab', startedAt: new Date() },
-      });
-      angelegt(await sitzung(tx));
-      await frei;
-    });
+    const anderer = owner.$transaction(
+      async (tx) => {
+        await tx.timeEntry.create({
+          data: { tenantId, staffId, description: 'Anderer Tab', startedAt: new Date() },
+        });
+        angelegt(await sitzung(tx));
+        await frei;
+      },
+      { timeout: 15_000 },
+    );
     const halter = await bereit;
     const start = startTimerAction(null, form({ description: 'Zu spät' }));
     await wartetAufSperre(owner, halter, start);

@@ -3,8 +3,8 @@
 // Gleichzeitige Änderungen am Ordnerbaum gegen echtes PostgreSQL als
 // taxtronik_app. Jeder Fall hält die erste Aktion unmittelbar vor ihrem
 // Audit-Eintrag an (alle Writes sind erfolgt, der Commit steht aus), startet die
-// zweite, bis sie fertig ist oder auf eine Sperre wartet, und lässt dann beide zu
-// Ende laufen. Ersetzt werden nur Sitzung, Cache und Log.
+// zweite, bis sie auf eine Sperre der ersten wartet, und lässt dann beide zu Ende
+// laufen. Ersetzt werden nur Sitzung, Cache und Log.
 import { createHash, randomUUID } from 'node:crypto';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -25,7 +25,7 @@ if (enabled) assertLoopbackDatabase('DOCUMENT_FOLDER_DB_TEST');
 const h = vi.hoisted(() => ({
   session: null as unknown,
   /** Hält die nächste Aktion vor ihrem Audit-Eintrag an. */
-  beforeAudit: null as null | (() => Promise<void>),
+  beforeAudit: null as null | ((tx: Pick<TxClient, '$queryRaw'>) => Promise<void>),
 }));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => h.session }));
 vi.mock('@/server/logger', () => ({ log: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
@@ -36,13 +36,14 @@ vi.mock('@/server/container', async () => {
   const record: typeof service.record = async (tx, event) => {
     const pause = h.beforeAudit;
     h.beforeAudit = null;
-    await pause?.();
+    await pause?.(tx);
     return service.record(tx, event);
   };
   return { evidenceService: { record } };
 });
 
-import { prisma, prismaOwner as owner, withTenantContext } from '@taxtronik/db';
+import { prisma, prismaOwner as owner, withTenantContext, type TxClient } from '@taxtronik/db';
+import { sitzung, wartetAufSperre } from '@taxtronik/db/testing/sperren';
 import { lockUploadFolderTx } from '@/server/documents/folder-lock';
 import { ensureGwgPersonFolderTx } from '@/server/gwg-onboarding/document-folders';
 import {
@@ -53,9 +54,9 @@ import {
   setDocumentFolderAction,
 } from '../folder-actions';
 
-function gate() {
-  let open = () => {};
-  const promise = new Promise<void>((resolve) => {
+function gate<T = void>() {
+  let open!: (value: T) => void;
+  const promise = new Promise<T>((resolve) => {
     open = resolve;
   });
   return { promise, open };
@@ -108,40 +109,34 @@ function gate() {
   const parentOf = async (id: string) =>
     owner.documentFolder.findUnique({ where: { id }, select: { parentId: true } });
 
-  /** Wartet, bis die zweite Aktion fertig ist oder in der Datenbank auf eine Sperre wartet. */
-  async function settledOrWaiting(second: Promise<unknown>): Promise<'fertig' | 'wartet'> {
-    let done = false;
-    const finish = () => {
-      done = true;
-    };
-    second.then(finish, finish);
-    for (let attempt = 0; attempt < 400; attempt++) {
-      if (done) return 'fertig';
-      const [row] = await owner.$queryRaw<Array<{ waiting: boolean }>>`
-        SELECT EXISTS(
-          SELECT 1 FROM pg_stat_activity
-           WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0
-        ) AS waiting`;
-      if (row?.waiting) return 'wartet';
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    }
-    throw new Error('Die zweite Aktion kommt weder zum Ende noch zum Warten.');
-  }
-
-  /** Erste Aktion bis kurz vor den Commit, dann die zweite, dann beide zu Ende. */
+  /**
+   * Erste Aktion bis kurz vor den Commit, dann die zweite bis an die Sperre der ersten,
+   * dann beide zu Ende. Jede zweite Aktion muss warten: auf die Baumsperre oder auf die
+   * Ordnerzeile. Käme sie vorher zum Ende, scheitert wartetAufSperre.
+   */
   async function interleave<A, B>(first: () => Promise<A>, second: () => Promise<B>) {
-    const reached = gate();
+    const reached = gate<number>();
     const release = gate();
-    h.beforeAudit = async () => {
-      reached.open();
+    h.beforeAudit = async (tx) => {
+      reached.open(await sitzung(tx));
       await release.promise;
     };
     const a = first();
-    await reached.promise;
+    // Actions melden Fehler als Ergebnis. Endet die erste vor ihrem Audit-Eintrag, hält sie nichts.
+    const halter = await Promise.race([
+      reached.promise,
+      a.then((ergebnis) => {
+        throw new Error('Die erste Aktion endete vor ihrem Audit-Eintrag.', { cause: ergebnis });
+      }),
+    ]);
     const b = second();
-    const state = await settledOrWaiting(b);
-    release.open();
-    return { a: await a, b: await b, state };
+    try {
+      await wartetAufSperre(owner, halter, b);
+    } finally {
+      release.open();
+      await Promise.allSettled([a, b]);
+    }
+    return { a: await a, b: await b };
   }
 
   it('A nach B1 und zugleich B nach A1: kein Zyklus, der zweite wird abgewiesen', async () => {
@@ -161,7 +156,6 @@ function gate() {
         done: 0,
         rejected: [{ id: b, error: 'Zielordner liegt im eigenen Unterbaum.' }],
       },
-      state: 'wartet',
     });
     expect(await parentOf(a)).toEqual({ parentId: b1 });
     expect(await parentOf(b)).toEqual({ parentId: top });
@@ -253,7 +247,7 @@ function gate() {
   it('ein offener Upload und eine GwG-Ablage wandern beim Löschen in den übergeordneten Ordner', async () => {
     const top = await root();
     const doomed = await folder('Eingang', top);
-    const reached = gate();
+    const reached = gate<number>();
     const release = gate();
     const upload = withTenantContext(context(), async (tx) => {
       const folderId = await lockUploadFolderTx(tx, {
@@ -269,14 +263,18 @@ function gate() {
         personName: 'Anna Muster',
         createdByStaff: f.adminId,
       });
-      reached.open();
+      reached.open(await sitzung(tx));
       await release.promise;
       return { documentId: document.id, person };
     });
-    await reached.promise;
+    const halter = await Promise.race([reached.promise, upload.then(() => -1)]);
     const deletion = deleteFolderAction({ folderId: doomed });
-    expect(await settledOrWaiting(deletion)).toBe('wartet');
-    release.open();
+    try {
+      await wartetAufSperre(owner, halter, deletion);
+    } finally {
+      release.open();
+      await Promise.allSettled([upload, deletion]);
+    }
     const { documentId, person } = await upload;
 
     expect(await deletion).toMatchObject({ ok: true });
@@ -319,6 +317,6 @@ function gate() {
       () => deleteFolderAction({ folderId: doomed }),
       () => lock(doomed, f.clientId),
     );
-    expect(result).toMatchObject({ a: { ok: true }, b: null, state: 'wartet' });
+    expect(result).toMatchObject({ a: { ok: true }, b: null });
   });
 });

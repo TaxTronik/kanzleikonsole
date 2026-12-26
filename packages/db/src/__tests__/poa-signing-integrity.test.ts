@@ -13,6 +13,7 @@ import { Prisma, PrismaClient } from '../prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '../prisma-adapter';
 import { createVerifiedLegalEntityGwgFixture } from './gwg-test-fixture';
 import { dbAbgewiesen } from '../testing/db-fehler';
+import { sitzung, wartetAufSperre } from '../testing/sperren';
 
 const hasDatabase = Boolean(process.env['DATABASE_URL']);
 
@@ -800,11 +801,11 @@ describeWithDatabase('PoA-DB-Invarianten: Signatur und Terminalstatus', () => {
   it('serialisiert eine NATPERS-Retention mit paralleler PoA-Neuanlage', async () => {
     const dueClient = await makeNaturalPersonForRetention('2010-06-30T00:00:00.000Z');
     let releaseRetention!: () => void;
-    let retentionLocked!: () => void;
+    let retentionLocked!: (pid: number) => void;
     const release = new Promise<void>((resolve) => {
       releaseRetention = resolve;
     });
-    const locked = new Promise<void>((resolve) => {
+    const locked = new Promise<number>((resolve) => {
       retentionLocked = resolve;
     });
 
@@ -818,24 +819,17 @@ describeWithDatabase('PoA-DB-Invarianten: Signatur und Terminalstatus', () => {
           where: { id: dueClient.id },
           data: { anonymizedAt: new Date() },
         });
-        retentionLocked();
+        retentionLocked(await sitzung(tx));
         await release;
       },
       { timeout: 10_000 },
     );
 
-    await locked;
-    let reportPid!: (pid: number) => void;
-    const pidReady = new Promise<number>((resolve) => {
-      reportPid = resolve;
-    });
+    // Scheitert der Halter vor dem Signal, endet der Test mit dessen Fehler.
+    const halter = await Promise.race([locked, retentionTx.then(() => -1)]);
     const insert = contender.$transaction(
-      async (tx) => {
-        const [backend] = await tx.$queryRaw<Array<{ pid: number }>>(
-          Prisma.sql`SELECT pg_backend_pid()::integer AS pid`,
-        );
-        reportPid(backend!.pid);
-        return tx.powerOfAttorney.create({
+      (tx) =>
+        tx.powerOfAttorney.create({
           data: {
             tenantId,
             clientId: dueClient.id,
@@ -847,28 +841,15 @@ describeWithDatabase('PoA-DB-Invarianten: Signatur und Terminalstatus', () => {
             status: 'DRAFT',
             createdByStaff: staffId,
           },
-        });
-      },
+        }),
       { timeout: 10_000 },
     );
 
     try {
-      const pid = await pidReady;
-      let observedLockWait = false;
-      for (let attempt = 0; attempt < 100; attempt += 1) {
-        const [activity] = await owner.$queryRaw<Array<{ waiting: boolean }>>(
-          Prisma.sql`SELECT COALESCE(wait_event_type = 'Lock', FALSE) AS waiting
-                       FROM pg_stat_activity WHERE pid = ${pid}`,
-        );
-        if (activity?.waiting) {
-          observedLockWait = true;
-          break;
-        }
-        await new Promise((resolve) => setTimeout(resolve, 10));
-      }
-      expect(observedLockWait).toBe(true);
+      await wartetAufSperre(owner, halter, insert);
     } finally {
       releaseRetention();
+      await Promise.allSettled([retentionTx, insert]);
     }
 
     await retentionTx;

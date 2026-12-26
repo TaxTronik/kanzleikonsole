@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '@taxtronik/db/prisma-adapter';
+import { sitzung, wartetAufSperre } from '@taxtronik/db/testing/sperren';
 import type { TenantContext, TxClient } from '@taxtronik/db';
 import { EvidenceService, LocalTimestampAdapter, type AuditEventInput } from '@taxtronik/evidence';
 import type { StaffSession } from '@/server/auth/staff';
@@ -167,10 +168,14 @@ if (enabled) {
       fixture.transactions++;
       fixture.inTransaction = true;
       try {
-        return await app.$transaction(async (tx) => {
-          await tx.$queryRaw`SELECT set_config('app.current_tenant_id',${tenantId},true), set_config('app.current_actor_id',${staffId},true), set_config('app.current_actor_type','STAFF',true)`;
-          return run(tx);
-        });
+        return await app.$transaction(
+          async (tx) => {
+            await tx.$queryRaw`SELECT set_config('app.current_tenant_id',${tenantId},true), set_config('app.current_actor_id',${staffId},true), set_config('app.current_actor_type','STAFF',true)`;
+            return run(tx);
+          },
+          // Wie withTenantContext; die Vorgabe von Prisma sind 5 s.
+          { timeout: 15_000 },
+        );
       } finally {
         fixture.inTransaction = false;
       }
@@ -315,43 +320,21 @@ if (enabled) {
     await expectIntactChainTail();
   });
 
-  /**
-   * Wartet, bis eine Verbindung dieser Datenbank auf eine Sperre wartet.
-   * S-01: Die Owner-Rolle ist kein Superuser und sieht in pg_stat_activity den
-   * Wartezustand fremder Rollen (hier taxtronik_app) nicht; pg_locks und die
-   * pid-/datname-Spalten bleiben für jede Rolle sichtbar.
-   */
-  async function waitForLockWait(timeoutMs = 5000) {
-    const started = Date.now();
-    while (Date.now() - started < timeoutMs) {
-      const [row] = await owner.$queryRaw<Array<{ waiting: number }>>`
-        SELECT count(*)::int AS waiting
-          FROM pg_locks AS waiting_lock
-          JOIN pg_stat_activity AS activity ON activity.pid = waiting_lock.pid
-         WHERE NOT waiting_lock.granted
-           AND activity.datname = current_database()
-      `;
-      if (row && row.waiting > 0) return;
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-    throw new Error('Keine Verbindung wartet auf eine Sperre.');
-  }
-
   it('sperrt alle Zeilen vor dem Audit-Lock: eine parallele Einzeländerung führt nicht zum Deadlock', async () => {
     // Einzel-Actions sperren erst ihre Dokumentzeile und nehmen danach mit dem
     // Audit-Event den tenantweiten Audit-Lock. Nähme der Block den Audit-Lock
     // schon beim ersten Dokument und sperrte das zweite erst danach, warteten
     // beide aufeinander.
     const [low, high] = [await document('Parallel A'), await document('Parallel B')].sort();
-    let lockedHigh!: () => void;
-    const highLocked = new Promise<void>((resolve) => (lockedHigh = resolve));
+    let lockedHigh!: (pid: number) => void;
+    const highLocked = new Promise<number>((resolve) => (lockedHigh = resolve));
     let finishSingle!: () => void;
     const singleMayFinish = new Promise<void>((resolve) => (finishSingle = resolve));
 
     const single = owner.$transaction(
       async (tx) => {
         await tx.$queryRaw`SELECT id FROM document WHERE id = ${high}::uuid FOR UPDATE`;
-        lockedHigh();
+        lockedHigh(await sitzung(tx));
         await singleMayFinish;
         await evidence.record(tx as unknown as TxClient, {
           tenantId,
@@ -365,11 +348,16 @@ if (enabled) {
       },
       { timeout: 15_000 },
     );
-    await highLocked;
+    // Scheitert der Halter vor dem Signal, endet der Test mit dessen Fehler.
+    const halter = await Promise.race([highLocked, single.then(() => -1)]);
 
     const bulk = setDocumentsShareAction({ documentIds: [low!, high!], share: true });
-    await waitForLockWait();
-    finishSingle();
+    try {
+      await wartetAufSperre(owner, halter, bulk);
+    } finally {
+      finishSingle();
+      await Promise.allSettled([single, bulk]);
+    }
 
     await expect(single).resolves.toBeUndefined();
     await expect(bulk).resolves.toEqual({ ok: true, done: 2, rejected: [] });

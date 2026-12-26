@@ -11,6 +11,8 @@ import { sitzung, wartetAufSperre } from '../testing/sperren';
 
 const owner = new PrismaClient({
   adapter: createPostgresAdapter(optionalDatabaseUrl(process.env['DATABASE_URL'])),
+  // Die Sperrtests halten Transaktionen offen; die Vorgabe von Prisma sind 5 s.
+  transactionOptions: { timeout: 15_000 },
 });
 
 let tenantId: string;

@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '@taxtronik/db/prisma-adapter';
+import { sitzung, wartetAufSperre } from '@taxtronik/db/testing/sperren';
 import type { TenantContext, TxClient } from '@taxtronik/db';
 import { EvidenceService, LocalTimestampAdapter, type AuditEventInput } from '@taxtronik/evidence';
 import { createVerifiedLegalEntityGwgFixture } from '../../../../../../packages/db/src/__tests__/gwg-test-fixture';
@@ -127,10 +128,10 @@ function deferred<T>() {
     resolve: (value: T) => resolve(value),
   };
 }
-async function backendId(tx: TxClient) {
-  const [row] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::integer AS pid`;
-  return row!.pid;
-}
+/** Actions melden Fehler als Ergebnis: Endet die haltende vor ihrem Signal, hält sie nichts. */
+const zuFrueh = (ergebnis: unknown): never => {
+  throw new Error('Die haltende Action endete vor ihrem Signal.', { cause: ergebnis });
+};
 function form(invoiceId: string) {
   const data = new FormData();
   data.set('invoiceId', invoiceId);
@@ -148,7 +149,6 @@ function form(invoiceId: string) {
     });
     const evidence = new EvidenceService(new LocalTimestampAdapter());
     let clientId: string;
-    let onTransaction = async (_tx: TxClient) => {};
 
     beforeAll(async () => {
       const suffix = randomUUID();
@@ -192,7 +192,6 @@ function form(invoiceId: string) {
           async (tx) => {
             await tx.$executeRawUnsafe("SET LOCAL lock_timeout = '8s'");
             await tx.$queryRaw`SELECT set_config('app.current_tenant_id',${h.tenantId},true), set_config('app.current_actor_id',${h.staffId},true), set_config('app.current_actor_type','STAFF',true)`;
-            await onTransaction(tx);
             return run(tx);
           },
           { timeout: 12_000 },
@@ -235,26 +234,14 @@ function form(invoiceId: string) {
       });
       return { original, correction };
     }
-    async function waitsFor(waiter: number, blocker: number) {
-      for (let i = 0; i < 200; i++) {
-        const [row] = await owner.$queryRaw<
-          Array<{ blockers: number[] }>
-        >`SELECT pg_blocking_pids(${waiter}::integer) AS blockers`;
-        if (row?.blockers.includes(blocker)) return true;
-        await new Promise((resolve) => setTimeout(resolve, 10));
-      }
-      return false;
-    }
 
     it('lets a claimed payment commit before correction without an audit/parent-row deadlock', async () => {
       const { original, correction } = await makePair();
       const paymentReady = deferred<number>();
-      const sendReady = deferred<number>();
       const releasePayment = deferred<void>();
-      let sendTransactions = 0;
       h.record = async (tx, event) => {
         if (event.action === 'invoice.paid') {
-          paymentReady.resolve(await backendId(tx));
+          paymentReady.resolve(await sitzung(tx));
           await releasePayment.promise;
         }
         return evidence.record(tx, event);
@@ -262,21 +249,16 @@ function form(invoiceId: string) {
       const payment = markPaidAction(null, form(original.id));
       // Attach rejection handlers immediately while the controlled interleaving runs.
       const paymentResult = Promise.allSettled([payment]);
-      const paymentPid = await paymentReady.promise;
-      onTransaction = async (tx) => {
-        // markSentAction first reads the draft, then enters the actual send Tx.
-        if (++sendTransactions === 2) sendReady.resolve(await backendId(tx));
-      };
+      const paymentPid = await Promise.race([paymentReady.promise, payment.then(zuFrueh)]);
       const sending = markSentAction(null, form(correction.id));
       const sendResult = Promise.allSettled([sending]);
-      let blocked: boolean;
       try {
-        blocked = await waitsFor(await sendReady.promise, paymentPid);
+        await wartetAufSperre(owner, paymentPid, sending);
       } finally {
         releasePayment.resolve();
+        await Promise.all([paymentResult, sendResult]);
       }
       const [paid, sent] = await Promise.all([paymentResult, sendResult]);
-      expect(blocked).toBe(true);
       expect(paid[0]).toMatchObject({ status: 'fulfilled', value: { ok: true } });
       expect(
         sent[0],
@@ -314,32 +296,27 @@ function form(invoiceId: string) {
     it('lets a correction holding the original win over a subsequent payment claim', async () => {
       const { original, correction } = await makePair();
       const sendReady = deferred<number>();
-      const paymentReady = deferred<number>();
       const releaseSend = deferred<void>();
-      onTransaction = async () => {};
       h.record = async (tx, event) => {
         const result = await evidence.record(tx, event);
         if (event.action === 'invoice.send') {
-          sendReady.resolve(await backendId(tx));
+          sendReady.resolve(await sitzung(tx));
           await releaseSend.promise;
         }
         return result;
       };
       const sending = markSentAction(null, form(correction.id));
       const sendResult = Promise.allSettled([sending]);
-      const sendPid = await sendReady.promise;
-      onTransaction = async (tx) => {
-        paymentReady.resolve(await backendId(tx));
-      };
-      const paymentResult = Promise.allSettled([markPaidAction(null, form(original.id))]);
-      let blocked: boolean;
+      const sendPid = await Promise.race([sendReady.promise, sending.then(zuFrueh)]);
+      const payment = markPaidAction(null, form(original.id));
+      const paymentResult = Promise.allSettled([payment]);
       try {
-        blocked = await waitsFor(await paymentReady.promise, sendPid);
+        await wartetAufSperre(owner, sendPid, payment);
       } finally {
         releaseSend.resolve();
+        await Promise.all([paymentResult, sendResult]);
       }
       const [paid, sent] = await Promise.all([paymentResult, sendResult]);
-      expect(blocked).toBe(true);
       expect(
         sent[0],
         sent[0]?.status === 'rejected' ? String(sent[0].reason) : undefined,

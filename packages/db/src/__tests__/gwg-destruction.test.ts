@@ -5,6 +5,7 @@ import { Prisma } from '../prisma-client';
 import { PrismaClient } from '../prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '../prisma-adapter';
 import { dbAbgewiesen, erwarteDbFehler } from '../testing/db-fehler';
+import { sitzung, wartetAufSperre } from '../testing/sperren';
 
 const hasDatabase = Boolean(process.env['DATABASE_URL']);
 if (process.env['CI'] === 'true' && !hasDatabase) {
@@ -638,16 +639,12 @@ describeWithDatabase('GwG-Vernichtung immutable DocumentVersion', () => {
     });
 
     let releaseDestroy!: () => void;
-    let checkLocked!: () => void;
-    let reportPid!: (pid: number) => void;
+    let checkLocked!: (pid: number) => void;
     const release = new Promise<void>((resolve) => {
       releaseDestroy = resolve;
     });
-    const locked = new Promise<void>((resolve) => {
+    const locked = new Promise<number>((resolve) => {
       checkLocked = resolve;
-    });
-    const pidReady = new Promise<number>((resolve) => {
-      reportPid = resolve;
     });
 
     const destroy = owner.$transaction(
@@ -662,31 +659,28 @@ describeWithDatabase('GwG-Vernichtung immutable DocumentVersion', () => {
         );
         await tx.$queryRaw(Prisma.sql`SELECT set_config('app.current_actor_type', 'STAFF', true)`);
         await tx.$queryRaw(Prisma.sql`SELECT set_config('app.current_actor_id', ${staffId}, true)`);
-        checkLocked();
+        checkLocked(await sitzung(tx));
         await release;
         return tx.$queryRaw(Prisma.sql`SELECT app.destroy_gwg_check(${dueCheck.id}::uuid)`);
       },
       { timeout: 10_000 },
     );
 
-    await locked;
+    // Scheitert der Halter vor dem Signal, endet der Test mit dessen Fehler.
+    const halter = await Promise.race([locked, destroy.then(() => -1)]);
     const insert = racer.$transaction(
-      async (tx) => {
-        const [backend] = await tx.$queryRaw<Array<{ pid: number }>>(
-          Prisma.sql`SELECT pg_backend_pid()::integer AS pid`,
-        );
-        reportPid(backend!.pid);
-        return tx.gwgBeneficialOwner.create({
+      (tx) =>
+        tx.gwgBeneficialOwner.create({
           data: { gwgCheckId: dueCheck.id, fullName: 'Nachrutschender Berechtigter' },
-        });
-      },
+        }),
       { timeout: 10_000 },
     );
 
     try {
-      expect(await waitForBackendLock(await pidReady)).toBe(true);
+      await wartetAufSperre(owner, halter, insert);
     } finally {
       releaseDestroy();
+      await Promise.allSettled([destroy, insert]);
     }
 
     await expect(destroy).resolves.toBeTruthy();
@@ -877,16 +871,12 @@ describeWithDatabase('GwG-Vernichtung immutable DocumentVersion', () => {
     });
 
     let releaseClaim!: () => void;
-    let documentLocked!: () => void;
-    let reportPid!: (pid: number) => void;
+    let documentLocked!: (pid: number) => void;
     const release = new Promise<void>((resolve) => {
       releaseClaim = resolve;
     });
-    const locked = new Promise<void>((resolve) => {
+    const locked = new Promise<number>((resolve) => {
       documentLocked = resolve;
-    });
-    const pidReady = new Promise<number>((resolve) => {
-      reportPid = resolve;
     });
 
     const claim = owner.$transaction(
@@ -899,20 +889,16 @@ describeWithDatabase('GwG-Vernichtung immutable DocumentVersion', () => {
           where: { id: document.id },
           data: { gwgDestructionRequestedAt: new Date(), gwgDestructionRequestedBy: staffId },
         });
-        documentLocked();
+        documentLocked(await sitzung(tx));
         await release;
       },
       { timeout: 10_000 },
     );
 
-    await locked;
+    const halter = await Promise.race([locked, claim.then(() => -1)]);
     const insert = racer.$transaction(
-      async (tx) => {
-        const [backend] = await tx.$queryRaw<Array<{ pid: number }>>(
-          Prisma.sql`SELECT pg_backend_pid()::integer AS pid`,
-        );
-        reportPid(backend!.pid);
-        return tx.documentVersion.create({
+      (tx) =>
+        tx.documentVersion.create({
           data: {
             documentId: document.id,
             versionNo: 1,
@@ -924,15 +910,15 @@ describeWithDatabase('GwG-Vernichtung immutable DocumentVersion', () => {
             immutable: true,
             createdById: staffId,
           },
-        });
-      },
+        }),
       { timeout: 10_000 },
     );
 
     try {
-      expect(await waitForBackendLock(await pidReady)).toBe(true);
+      await wartetAufSperre(owner, halter, insert);
     } finally {
       releaseClaim();
+      await Promise.allSettled([claim, insert]);
     }
 
     await expect(claim).resolves.toBeUndefined();
@@ -1154,16 +1140,4 @@ function expectDestroyCheckFunction(targetCheckId = checkId): Promise<unknown> {
     await tx.$queryRaw(Prisma.sql`SELECT set_config('app.current_actor_id', ${staffId}, true)`);
     return tx.$queryRaw(Prisma.sql`SELECT app.destroy_gwg_check(${targetCheckId}::uuid)`);
   });
-}
-
-async function waitForBackendLock(pid: number): Promise<boolean> {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    const [activity] = await owner.$queryRaw<Array<{ waiting: boolean }>>(
-      Prisma.sql`SELECT COALESCE(wait_event_type = 'Lock', FALSE) AS waiting
-                 FROM pg_stat_activity WHERE pid = ${pid}`,
-    );
-    if (activity?.waiting) return true;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  return false;
 }

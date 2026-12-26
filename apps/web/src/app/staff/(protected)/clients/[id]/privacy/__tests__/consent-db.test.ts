@@ -18,6 +18,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@taxtronik/db';
+import { sitzung, wartetAufSperre } from '@taxtronik/db/testing/sperren';
 import { emptyConsent, parseConsent, type ConsentSelections } from '@/server/privacy/consent';
 
 const m = vi.hoisted(() => ({ staff: null as unknown }));
@@ -175,44 +176,32 @@ function phoneConsent(): ConsentSelections {
     action: () => Promise<T>,
   ): Promise<T> {
     let running!: Promise<T>;
-    await owner.$transaction(async (tx) => {
-      await lockClientConsentTx(tx, clientId);
-      await tx.clientConsent.create({
-        data: {
-          tenantId,
-          clientId,
-          noticeVersion: 1,
-          noticeSnapshot: 'Datenschutzhinweise',
-          source: 'PORTAL',
-          signedByName: 'Anna Muster',
-          isRevocation: pending.isRevocation,
-          consents: pending.consents,
+    try {
+      await owner.$transaction(
+        async (tx) => {
+          await lockClientConsentTx(tx, clientId);
+          await tx.clientConsent.create({
+            data: {
+              tenantId,
+              clientId,
+              noticeVersion: 1,
+              noticeSnapshot: 'Datenschutzhinweise',
+              source: 'PORTAL',
+              signedByName: 'Anna Muster',
+              isRevocation: pending.isRevocation,
+              consents: pending.consents,
+            },
+          });
+          const halter = await sitzung(tx);
+          running = action();
+          await wartetAufSperre(owner, halter, running);
         },
-      });
-      running = action();
-      const state = await Promise.race([
-        running.then(() => 'fertig' as const),
-        waitForBlockedBackend(tx),
-      ]);
-      expect(state).toBe('wartet');
-    });
-    return running;
-  }
-
-  /** Wartet, bis eine andere Verbindung auf eine Sperre dieser Transaktion wartet. */
-  async function waitForBlockedBackend(
-    tx: Pick<PrismaClient, '$queryRaw'>,
-  ): Promise<'wartet' | 'wartet nicht'> {
-    for (let attempt = 0; attempt < 100; attempt += 1) {
-      const [row] = await tx.$queryRaw<{ blocked: boolean }[]>`
-        SELECT EXISTS (
-          SELECT 1 FROM pg_stat_activity
-           WHERE pg_backend_pid() = ANY (pg_blocking_pids(pid))
-        ) AS blocked`;
-      if (row!.blocked) return 'wartet';
-      await new Promise((resolve) => setTimeout(resolve, 20));
+        { timeout: 15_000 },
+      );
+    } finally {
+      await Promise.allSettled([running]);
     }
-    return 'wartet nicht';
+    return running;
   }
 
   it('übergeht beim Speichern keinen Widerruf, der gerade geschrieben wird', async () => {

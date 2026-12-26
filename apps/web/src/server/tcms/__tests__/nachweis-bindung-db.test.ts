@@ -108,10 +108,13 @@ async function erwarteBindungssperre(aufruf: PromiseLike<unknown>, was: string, 
   let typ = '';
 
   function imTenant<T>(fn: (tx: TxClient) => Promise<T>): Promise<T> {
-    return app.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT set_config('app.current_tenant_id',${tenantId},true), set_config('app.current_actor_id',${admin},true), set_config('app.current_actor_type','STAFF',true)`;
-      return fn(tx as unknown as TxClient);
-    }) as Promise<T>;
+    return app.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT set_config('app.current_tenant_id',${tenantId},true), set_config('app.current_actor_id',${admin},true), set_config('app.current_actor_type','STAFF',true)`;
+        return fn(tx as unknown as TxClient);
+      },
+      { timeout: 15_000 },
+    ) as Promise<T>;
   }
 
   async function dokument(o: { immutable?: boolean } = {}) {

@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { Prisma, PrismaClient } from '../prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '../prisma-adapter';
+import { sitzung, wartetAufSperre } from '../testing/sperren';
 
 const hasDatabase = Boolean(process.env['DATABASE_URL']);
 if (process.env['CI'] === 'true' && !hasDatabase) {
@@ -55,33 +56,16 @@ afterAll(async () => {
   await Promise.all([owner.$disconnect(), racer.$disconnect()]);
 });
 
-async function waitForBackendLock(pid: number): Promise<boolean> {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    const [activity] = await owner.$queryRaw<Array<{ waiting: boolean }>>(
-      Prisma.sql`SELECT COALESCE(wait_event_type = 'Lock', FALSE) AS waiting
-                   FROM pg_stat_activity
-                  WHERE pid = ${pid}`,
-    );
-    if (activity?.waiting) return true;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  return false;
-}
-
 describeWithDatabase('reminders-daily Source-Row-Lock', () => {
   // Fachkatalog: TAX-CONTROL-STATUS-001
   it('wartet auf eine laufende Erledigung und verwirft danach den stale Kandidaten', async () => {
     let releaseUpdate!: () => void;
-    let updateReady!: () => void;
-    let reportWorkerPid!: (pid: number) => void;
+    let updateReady!: (pid: number) => void;
     const release = new Promise<void>((resolve) => {
       releaseUpdate = resolve;
     });
-    const updated = new Promise<void>((resolve) => {
+    const updated = new Promise<number>((resolve) => {
       updateReady = resolve;
-    });
-    const workerPid = new Promise<number>((resolve) => {
-      reportWorkerPid = resolve;
     });
 
     const completingTransaction = racer.$transaction(
@@ -98,20 +82,17 @@ describeWithDatabase('reminders-daily Source-Row-Lock', () => {
           where: { id: reminderId },
           data: { doneAt: new Date('2026-08-24T08:00:00.000Z'), doneByStaff: staffId },
         });
-        updateReady();
+        updateReady(await sitzung(tx));
         await release;
       },
       { timeout: 10_000 },
     );
 
-    await updated;
+    // Scheitert der Halter vor dem Signal, endet der Test mit dessen Fehler.
+    const halter = await Promise.race([updated, completingTransaction.then(() => -1)]);
     const workerTransaction = owner.$transaction(
       async (tx) => {
         await tx.$executeRawUnsafe("SET LOCAL lock_timeout = '4s'");
-        const [backend] = await tx.$queryRaw<Array<{ pid: number }>>(
-          Prisma.sql`SELECT pg_backend_pid()::integer AS pid`,
-        );
-        reportWorkerPid(backend!.pid);
 
         // Dieselbe feste Lock-/Recheck-/Insert-Sequenz wie im Worker. Der
         // zugehörige Worker-Unit-Test bindet diese Regression an die konkrete
@@ -145,9 +126,10 @@ describeWithDatabase('reminders-daily Source-Row-Lock', () => {
     );
 
     try {
-      expect(await waitForBackendLock(await workerPid)).toBe(true);
+      await wartetAufSperre(owner, halter, workerTransaction);
     } finally {
       releaseUpdate();
+      await Promise.allSettled([completingTransaction, workerTransaction]);
     }
 
     await expect(completingTransaction).resolves.toBeUndefined();

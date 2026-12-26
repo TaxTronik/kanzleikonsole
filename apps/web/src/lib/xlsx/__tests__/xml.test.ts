@@ -56,13 +56,13 @@ describe('XML-Attributscanner', () => {
       process.execPath,
       ['--input-type=module', '-e', script],
       {
-        timeout: 5000,
+        timeout: 20_000,
         windowsHide: true,
         env: { ...process.env, NODE_OPTIONS: '' },
       },
     );
     expect(JSON.parse(result.stdout)).toEqual([{ name: 'row', attrs: { good: 'yes' } }]);
-  }, 15_000);
+  }, 30_000);
 
   it('bewahrt Namespace-Attribute, Entitäten und zitierte Gleichheitszeichen', () => {
     const events: unknown[] = [];

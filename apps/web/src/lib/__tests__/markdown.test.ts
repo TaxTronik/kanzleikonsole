@@ -6,7 +6,8 @@ import { renderMarkdown } from '../markdown';
 
 describe('renderMarkdown robuste Textverarbeitung', () => {
   it('beendet auch unvollständige Tabellen ohne blockierende Endlosschleife', () => {
-    // Der Prozess-Timeout bleibt wirksam, wenn eine Regression den JS-Thread blockiert.
+    // Der Prozess-Timeout bleibt wirksam, wenn eine Regression den JS-Thread blockiert. Er
+    // umfasst auch den Start von Node und das Übersetzen durch tsx.
     const input = ['| Text', 'Vorher\n| a | b |\nkein Trenner', '|', '   | unfertig\n\n# Danach'];
     const child = spawnSync(
       process.execPath,
@@ -19,7 +20,7 @@ describe('renderMarkdown robuste Textverarbeitung', () => {
          import { renderMarkdown } from ${JSON.stringify(new URL('../markdown.ts', import.meta.url).href)};
          process.stdout.write(JSON.stringify(JSON.parse(readFileSync(0, 'utf8')).map(renderMarkdown)));`,
       ],
-      { input: JSON.stringify(input), encoding: 'utf8', timeout: 5000, windowsHide: true },
+      { input: JSON.stringify(input), encoding: 'utf8', timeout: 20_000, windowsHide: true },
     );
 
     expect(child.error, child.stderr).toBeUndefined();
@@ -30,7 +31,7 @@ describe('renderMarkdown robuste Textverarbeitung', () => {
       '<p>|</p>',
       '<p>| unfertig</p>\n<h1>Danach</h1>',
     ]);
-  });
+  }, 30_000);
 
   it('zeigt Inline-Code einschließlich Markdown und Editor-HTML wortgetreu an', () => {
     expect(renderMarkdown('`**fett** [Link](https://example.test) <u>Text</u>`')).toBe(

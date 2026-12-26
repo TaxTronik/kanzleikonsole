@@ -10,6 +10,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ignoreReceiverPauses, S3_BACKUP_TIMEOUTS, S3_TIMEOUTS } from '../s3-timeouts';
 
 const ROOT = join(import.meta.dirname, '../../../..');
+/** Begrenzt nur den Fehlerfall. */
+const FRIST = { timeout: 15_000 };
 const sockets = new Set<Socket>();
 let server: Server | undefined;
 
@@ -27,6 +29,21 @@ async function s3Gegen(antwort: (socket: Socket) => void, limits: { socketTimeou
     maxAttempts: 1,
     requestHandler: { ...S3_TIMEOUTS, ...limits },
   });
+}
+
+/**
+ * Antwort mit großzügigem Limit, erst danach das kurze: Sonst bräche auf einem langsamen
+ * Rechner schon das Warten auf die Antwort ab. Unter 6 s setzt das SDK das Limit sofort beim
+ * Verbinden; darüber erst nach 3 s, und das kurze bliebe ohne Wirkung.
+ */
+async function antwortMitLimit(antwort: (socket: Socket) => void, socketTimeout: number) {
+  const s3 = await s3Gegen(antwort, { socketTimeout: 5_000 });
+  const { Body } = await s3.send(new GetObjectCommand({ Bucket: 'gobd', Key: 'dokument' }));
+  const body = Body as Readable & { socket: Socket };
+  // Das Limit aus der Konfiguration gilt auch nach dem Antwortkopf.
+  expect(body.socket.timeout).toBe(5_000);
+  body.socket.setTimeout(socketTimeout);
+  return body.on('error', () => undefined);
 }
 
 afterEach(async () => {
@@ -47,12 +64,11 @@ describe('Zeitlimits der S3-Verbindungen', () => {
   });
 
   it('bricht auch eine Übertragung ab, die mittendrin stehen bleibt', async () => {
-    const s3 = await s3Gegen(
+    const body = await antwortMitLimit(
       (socket) => socket.write('HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\nAnfang'),
-      { socketTimeout: 200 },
+      200,
     );
-    const { Body } = await s3.send(new GetObjectCommand({ Bucket: 'backups', Key: 'dump' }));
-    const ergebnis = await Body!.transformToByteArray().then(
+    const ergebnis = await body.toArray().then(
       () => 'vollständig',
       () => 'abgebrochen',
     );
@@ -70,11 +86,7 @@ describe('Zeitlimits der S3-Verbindungen', () => {
         socket.write(kopf(groesse));
         socket.write(Buffer.alloc(groesse));
       };
-    async function objekt(antwort: (socket: Socket) => void) {
-      const s3 = await s3Gegen(antwort, { socketTimeout: 300 });
-      const { Body } = await s3.send(new GetObjectCommand({ Bucket: 'gobd', Key: 'dokument' }));
-      return (Body as Readable).on('error', () => undefined);
-    }
+    const objekt = (antwort: (socket: Socket) => void) => antwortMitLimit(antwort, 300);
     async function rest(body: Readable): Promise<number | string> {
       let bytes = 0;
       try {
@@ -90,16 +102,19 @@ describe('Zeitlimits der S3-Verbindungen', () => {
       ['bricht nach einer zu langen Pause ab', { abnehmen: true, pauseLimit: 100 }, 'TimeoutError'],
       // HEAD-Anfragen und früh getrennte Browser lesen die Antwort nie: Nach 50 davon hatte
       // der Client keine freie Verbindung mehr, bis die Anwendung neu startete.
+      // Das Pausenlimit liegt über FRIST: Es darf hier nicht gelten.
       [
         'gibt eine nie gelesene Antwort frei',
-        { abnehmen: false, pauseLimit: 5_000 },
+        { abnehmen: false, pauseLimit: 60_000 },
         'TimeoutError',
       ],
     ])('%s', async (_fall, { abnehmen, pauseLimit }, ergebnis) => {
       const body = await objekt(vollstaendig());
       const receiverTook = ignoreReceiverPauses(body, { socketTimeout: 300, pauseLimit });
       if (abnehmen) receiverTook();
-      await sleep(1_500);
+      if (ergebnis === 'TimeoutError')
+        await vi.waitFor(() => expect(body.destroyed).toBe(true), FRIST);
+      else await sleep(1_500);
       expect(body.destroyed).toBe(ergebnis === 'TimeoutError');
       expect(await rest(body)).toBe(ergebnis);
     });
@@ -125,8 +140,7 @@ describe('Zeitlimits der S3-Verbindungen', () => {
           // So reicht streamVerifiedObject den Body weiter; niemand liest ihn.
           if (weitergabe === 'als Web-Stream') Readable.toWeb(body);
           const zeitgeber = setzen.mock.results[0]!.value as NodeJS.Timeout;
-          await sleep(1_500);
-          expect(loeschen).toHaveBeenCalledWith(zeitgeber);
+          await vi.waitFor(() => expect(loeschen).toHaveBeenCalledWith(zeitgeber), FRIST);
         } finally {
           setzen.mockRestore();
           loeschen.mockRestore();

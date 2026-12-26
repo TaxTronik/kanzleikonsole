@@ -14,6 +14,7 @@ import {
   lockClientRiskAnalysesTx,
 } from '../risk-analysis';
 import { anwendungAbgewiesen, dbAbgewiesen, erwarteAnwendungsfehler } from '../testing/db-fehler';
+import { sitzung, wartetAufSperre } from '../testing/sperren';
 
 const connection = (url: string | undefined) =>
   new PrismaClient({
@@ -84,19 +85,6 @@ function deferred<T>() {
     resolve = done;
   });
   return { promise, resolve };
-}
-async function backendId(tx: TxClient) {
-  const [row] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::integer AS pid`;
-  return row!.pid;
-}
-async function waitsFor(pid: number, blocker: number) {
-  for (let i = 0; i < 200; i++) {
-    const [row] = await owner.$queryRaw<Array<{ blockers: number[] }>>`
-      SELECT pg_blocking_pids(${pid}::integer) AS blockers`;
-    if (row?.blockers.includes(blocker)) return true;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  return false;
 }
 async function pendingArchive(key = 'unique-attempt-1') {
   const state = await transaction((tx) => readRiskArchiveStateTx(tx, tenantId, analysisId));
@@ -288,13 +276,11 @@ describe('RISK-ARCHIVE-SNAPSHOT-001 real concurrent writers', () => {
     const input = await pendingArchive();
     const locked = deferred<number>();
     const release = deferred<void>();
-    const writerPid = deferred<number>();
     const archiving = transaction(async (tx) => {
       await commitRiskArchiveTx(tx, input);
-      locked.resolve(await backendId(tx));
+      locked.resolve(await sitzung(tx));
       await release.promise;
     });
-    let writing: Promise<unknown> | undefined;
     let writingResult: Promise<PromiseSettledResult<unknown>[]> | undefined;
     try {
       const blocker = await Promise.race([
@@ -303,16 +289,14 @@ describe('RISK-ARCHIVE-SNAPSHOT-001 real concurrent writers', () => {
           throw new Error('archive lock absent');
         }),
       ]);
-      writing = transaction(async (tx) => {
-        writerPid.resolve(await backendId(tx));
-        return write(tx);
-      }, racer);
+      const writing = transaction<unknown>(write, racer);
       writingResult = Promise.allSettled([writing]);
-      expect(await waitsFor(await writerPid.promise, blocker)).toBe(true);
+      await wartetAufSperre(owner, blocker, writing);
     } finally {
       release.resolve();
-      await archiving;
+      await Promise.allSettled([archiving, writingResult]);
     }
+    await archiving;
     expect((await writingResult!)[0]!.status).toBe('rejected');
     const live = await owner.riskAnalysis.findUniqueOrThrow({
       where: { id: analysisId },
@@ -327,10 +311,9 @@ describe('RISK-ARCHIVE-SNAPSHOT-001 real concurrent writers', () => {
     const input = await pendingArchive();
     const locked = deferred<number>();
     const release = deferred<void>();
-    const archivePid = deferred<number>();
     const writing = transaction(async (tx) => {
       await tx.$executeRaw`UPDATE public.risk_marking SET notiz = 'new committed note' WHERE id = ${markingId}::uuid`;
-      locked.resolve(await backendId(tx));
+      locked.resolve(await sitzung(tx));
       await release.promise;
     });
     let archivingResult: Promise<PromiseSettledResult<unknown>[]> | undefined;
@@ -341,16 +324,14 @@ describe('RISK-ARCHIVE-SNAPSHOT-001 real concurrent writers', () => {
           throw new Error('writer lock absent');
         }),
       ]);
-      const archiving = transaction(async (tx) => {
-        archivePid.resolve(await backendId(tx));
-        await commitRiskArchiveTx(tx, input);
-      }, racer);
+      const archiving = transaction((tx) => commitRiskArchiveTx(tx, input), racer);
       archivingResult = Promise.allSettled([archiving]);
-      expect(await waitsFor(await archivePid.promise, blocker)).toBe(true);
+      await wartetAufSperre(owner, blocker, archiving);
     } finally {
       release.resolve();
-      await writing;
+      await Promise.allSettled([writing, archivingResult]);
     }
+    await writing;
     const result = (await archivingResult!)[0]!;
     expect(result.status).toBe('rejected');
     if (result.status === 'rejected')
@@ -362,10 +343,9 @@ describe('RISK-ARCHIVE-SNAPSHOT-001 real concurrent writers', () => {
     const second = await pendingArchive('attempt-two');
     const locked = deferred<number>();
     const release = deferred<void>();
-    const secondPid = deferred<number>();
     const winning = transaction(async (tx) => {
       await commitRiskArchiveTx(tx, first);
-      locked.resolve(await backendId(tx));
+      locked.resolve(await sitzung(tx));
       await release.promise;
     });
     let losingResult: Promise<PromiseSettledResult<unknown>[]> | undefined;
@@ -376,16 +356,14 @@ describe('RISK-ARCHIVE-SNAPSHOT-001 real concurrent writers', () => {
           throw new Error('archive lock absent');
         }),
       ]);
-      const losing = transaction(async (tx) => {
-        secondPid.resolve(await backendId(tx));
-        await commitRiskArchiveTx(tx, second);
-      }, racer);
+      const losing = transaction((tx) => commitRiskArchiveTx(tx, second), racer);
       losingResult = Promise.allSettled([losing]);
-      expect(await waitsFor(await secondPid.promise, blocker)).toBe(true);
+      await wartetAufSperre(owner, blocker, losing);
     } finally {
       release.resolve();
-      await winning;
+      await Promise.allSettled([winning, losingResult]);
     }
+    await winning;
     expect((await losingResult!)[0]!.status).toBe('rejected');
     expect(
       (await owner.riskAnalysis.findUniqueOrThrow({ where: { id: analysisId } })).archiveKey,
@@ -404,11 +382,10 @@ describe('RISK-ARCHIVE-SNAPSHOT-001 / DSGVO-MANDATE-ANONYMIZATION-001 cross-work
       const input = await pendingArchive();
       const locked = deferred<number>();
       const release = deferred<void>();
-      const redactionPid = deferred<number>();
       let redactionHasClient = false;
       const writing = rollbackTransaction(async (tx) => {
         await requireWritableRiskMarkingTx(tx, tenantId, markingId);
-        locked.resolve(await backendId(tx));
+        locked.resolve(await sitzung(tx));
         await release.promise;
         if (workflow === 'archive') {
           await commitRiskArchiveTx(tx, input);
@@ -430,7 +407,6 @@ describe('RISK-ARCHIVE-SNAPSHOT-001 / DSGVO-MANDATE-ANONYMIZATION-001 cross-work
         }
         await record(tx, `synthetic.${workflow}`);
       });
-      let redacting: Promise<unknown> | undefined;
       let result: Promise<PromiseSettledResult<unknown>[]> | undefined;
       try {
         const blocker = await Promise.race([
@@ -439,8 +415,7 @@ describe('RISK-ARCHIVE-SNAPSHOT-001 / DSGVO-MANDATE-ANONYMIZATION-001 cross-work
             throw new Error('writer lock absent');
           }),
         ]);
-        redacting = rollbackTransaction(async (tx) => {
-          redactionPid.resolve(await backendId(tx));
+        const redacting = rollbackTransaction(async (tx) => {
           await tx.$queryRaw`SELECT id FROM public.client WHERE id = ${clientId}::uuid FOR UPDATE`;
           redactionHasClient = true;
           await lockClientRiskAnalysesTx(tx, clientId);
@@ -462,13 +437,14 @@ describe('RISK-ARCHIVE-SNAPSHOT-001 / DSGVO-MANDATE-ANONYMIZATION-001 cross-work
           await record(tx, 'synthetic.client.redacted');
         }, racer);
         result = Promise.allSettled([redacting]);
-        expect(await waitsFor(await redactionPid.promise, blocker)).toBe(true);
+        await wartetAufSperre(owner, blocker, redacting);
         // Retention must block on Client, before taking the audit lock or Risk.
         expect(redactionHasClient).toBe(false);
       } finally {
         release.resolve();
-        await writing;
+        await Promise.allSettled([writing, result]);
       }
+      await writing;
       expect((await result!)[0]!.status).toBe('fulfilled');
       expect(
         (await owner.riskAnalysis.findUniqueOrThrow({ where: { id: analysisId } })).sourceText,
@@ -480,12 +456,11 @@ describe('RISK-ARCHIVE-SNAPSHOT-001 / DSGVO-MANDATE-ANONYMIZATION-001 cross-work
     const input = await pendingArchive();
     const locked = deferred<number>();
     const release = deferred<void>();
-    const archivePid = deferred<number>();
     const redacting = rollbackTransaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM public.client WHERE id = ${clientId}::uuid FOR UPDATE`;
       await lockClientRiskAnalysesTx(tx, clientId);
       await record(tx, 'synthetic.contact.redacted');
-      locked.resolve(await backendId(tx));
+      locked.resolve(await sitzung(tx));
       await release.promise;
       await tx.riskAnalysis.update({
         where: { id: analysisId },
@@ -505,16 +480,16 @@ describe('RISK-ARCHIVE-SNAPSHOT-001 / DSGVO-MANDATE-ANONYMIZATION-001 cross-work
         }),
       ]);
       const archiving = rollbackTransaction(async (tx) => {
-        archivePid.resolve(await backendId(tx));
         await commitRiskArchiveTx(tx, input);
         await record(tx, 'synthetic.archive');
       }, racer);
       result = Promise.allSettled([archiving]);
-      expect(await waitsFor(await archivePid.promise, blocker)).toBe(true);
+      await wartetAufSperre(owner, blocker, archiving);
     } finally {
       release.resolve();
-      await redacting;
+      await Promise.allSettled([redacting, result]);
     }
+    await redacting;
     const outcome = (await result!)[0]!;
     expect(outcome.status).toBe('fulfilled');
   });

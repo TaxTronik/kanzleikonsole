@@ -1810,6 +1810,10 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
   Betroffen sind die Laufzeitsperre und der Restore der Finanzbuchführung, der TCMS-Client, der
   Passwort-Hash und die Mandantenauswahl. Die E2E-Tests prüfen jetzt die Suche mit Treffern und mit
   Markup im Mandantennamen, dazu Rechnungen in beiden Betriebsarten.
+- Tests: 22 weitere Testdateien warten auf das tatsächliche Ereignis statt auf eine feste Zeit oder
+  haben eine längere Frist, darunter 15 Sperrtests der Datenbank; das Produktverhalten bleibt gleich
+  ([Prüfbericht](docs/reviews/2026-12-26-ci-fehler.md#nachtrag-vom-26-dezember-2026-gleichartige-stellen-in-weiteren-tests)).
+  In zehn Dateien dürfen die Transaktionen der Sperrtests länger offen bleiben.
 - Finanzbuchführung: Vermerkt die Kanzlei einen abgelehnten Beleg als erledigt, geht er nicht mehr
   an die Finanzbuchführung, auch wenn noch eine Wiederholung aussteht oder das Nachreichen gerade
   läuft. Bisher konnte er danach trotzdem übergeben und das Dokument wieder gesperrt werden
