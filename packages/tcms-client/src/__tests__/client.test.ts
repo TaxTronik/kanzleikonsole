@@ -62,6 +62,7 @@ async function mitServer(...args: Parameters<typeof starteServer>): Promise<Test
 afterEach(async () => {
   await Promise.all(server.splice(0).map((s) => s.schliessen()));
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 async function fehlerVon(p: Promise<unknown>): Promise<TcmsFehler> {
@@ -289,15 +290,11 @@ describe('Antwortgrenzen', () => {
       res.write('{"ok":true');
       // Der Rest kommt nie: Ein Client, der läse, liefe ins Zeitlimit.
     });
-    const client = new TcmsClient(
-      clientOptionen(srv.url, neueSchluessel(), { zeitlimitMs: 5_000 }),
-    );
-    const beginn = Date.now();
+    const client = new TcmsClient(clientOptionen(srv.url, neueSchluessel()));
     const fehler = await fehlerVon(
       client.aufruf({ methode: 'GET', pfad: '/v1/audit', antwortSchema: Daten, akteur: OHNE_CLI }),
     );
     expect(fehler).toMatchObject({ grund: 'ANTWORT_ZU_GROSS' });
-    expect(Date.now() - beginn).toBeLessThan(4_000);
   });
 
   it('akzeptiert nur application/json', async () => {
@@ -549,7 +546,7 @@ describe('Wiederholung, Zeitlimit, Schutzschalter', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
 
     const srv = await mitServer(() => undefined);
-    const client = new TcmsClient(clientOptionen(srv.url, neueSchluessel(), { zeitlimitMs: 200 }));
+    const client = new TcmsClient(clientOptionen(srv.url, neueSchluessel()));
     const faelle: Array<[string, (res: import('node:http').ServerResponse) => void, string]> = [
       ['POST 503', (res) => json(res, 503, {}), 'POST'],
       [
@@ -559,7 +556,6 @@ describe('Wiederholung, Zeitlimit, Schutzschalter', () => {
       ],
       ['GET 500', (res) => json(res, 500, { ok: false, fehler: { code: 'INTERN' } }), 'GET'],
       ['GET 502', (res) => json(res, 502, {}), 'GET'],
-      ['GET Zeitlimit', () => undefined, 'GET'],
     ];
     for (const [name, antwort, methode] of faelle) {
       srv.empfangen.length = 0;
@@ -575,12 +571,27 @@ describe('Wiederholung, Zeitlimit, Schutzschalter', () => {
       );
       expect(srv.empfangen, name).toHaveLength(1);
     }
+
+    // Gezählt am Aufruf: Ob die Anfrage vor dem Abbruch ankommt, hängt am Tempo.
+    fetchImpl.mockClear();
+    srv.setze(() => undefined);
+    const knapp = new TcmsClient(
+      clientOptionen(srv.url, neueSchluessel(), { fetchImpl, zeitlimitMs: 200 }),
+    );
+    expect(
+      await fehlerVon(
+        knapp.aufruf({ methode: 'GET', pfad: '/v1/audit', antwortSchema: Daten, akteur: OHNE_CLI }),
+      ),
+    ).toMatchObject({ grund: 'ZEITLIMIT' });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
   it('bricht nach dem Zeitlimit je Aufruf ab', async () => {
     const srv = await mitServer(() => undefined);
-    const client = new TcmsClient(clientOptionen(srv.url, neueSchluessel()));
-    const beginn = Date.now();
+    // Gälte die Vorgabe des Clients, liefe der Test in sein eigenes Limit.
+    const client = new TcmsClient(
+      clientOptionen(srv.url, neueSchluessel(), { zeitlimitMs: 120_000 }),
+    );
     const f = await fehlerVon(
       client.aufruf({
         methode: 'GET',
@@ -591,7 +602,6 @@ describe('Wiederholung, Zeitlimit, Schutzschalter', () => {
       }),
     );
     expect(f).toMatchObject({ name: 'TcmsNichtVerfuegbar', grund: 'ZEITLIMIT' });
-    expect(Date.now() - beginn).toBeLessThan(2_000);
   });
 
   it('401 mit Connection: close vor dem Body: typisiert, kein Retry, Verbindung danach neu', async () => {
@@ -752,14 +762,26 @@ describe('health()', () => {
     expect(await fehlerVon(client.health())).toMatchObject({ grund: 'SCHEMA' });
   });
 
-  it('hat ein kurzes Standard-Zeitlimit', async () => {
-    const srv = await mitServer(() => undefined);
-    const client = new TcmsClient(clientOptionen(srv.url, neueSchluessel()));
-    const beginn = Date.now();
-    expect(await fehlerVon(client.health({ zeitlimitMs: 100 }))).toMatchObject({
-      grund: 'ZEITLIMIT',
-    });
-    expect(Date.now() - beginn).toBeLessThan(2_000);
+  it('hat ein kurzes Standard-Zeitlimit, das der Aufruf ändern kann', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const ohneAntwort = (_url: string, init: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init.signal!.addEventListener('abort', () => reject(new Error('abgebrochen')));
+      });
+    const client = new TcmsClient(
+      clientOptionen('http://127.0.0.1:1', neueSchluessel(), { fetchImpl: ohneAntwort }),
+    );
+    for (const [zeitlimitMs, endeMs] of [
+      [undefined, 3_000],
+      [100, 100],
+    ] as const) {
+      let beendet = false;
+      const lauf = fehlerVon(client.health({ zeitlimitMs })).finally(() => (beendet = true));
+      await vi.advanceTimersByTimeAsync(endeMs - 1);
+      expect(beendet).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await lauf).toMatchObject({ grund: 'ZEITLIMIT' });
+    }
   });
 });
 

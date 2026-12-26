@@ -9,10 +9,18 @@
 //
 // Jeder describe.serial-Block teilt eine Login-Session via storageState.
 // =============================================================================
-import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
-import { loginAsAdmin } from './helpers/auth';
+import {
+  test,
+  expect,
+  type APIRequestContext,
+  type Browser,
+  type Locator,
+  type Page,
+  type Response,
+} from '@playwright/test';
+import { ADMIN_EMAIL, loginAsAdmin } from './helpers/auth';
 import { chooseClient } from './helpers/client-combobox';
-import { expectServerActionResponse } from './helpers/page-ready';
+import { expectServerActionResponse, gotoReady } from './helpers/page-ready';
 import {
   clearMailhogMessages,
   expectPortalDashboardReady,
@@ -28,6 +36,7 @@ import {
   PAGE_READY_TIMEOUT,
 } from './helpers/visibility';
 import { psql } from './helpers/postgres';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -47,6 +56,16 @@ async function expectClientPageDenied(page: Page, id: string) {
 }
 const STAFF_AUTH = path.join(AUTH_DIR, 'staff.json');
 const MANDANT_AUTH = path.join(AUTH_DIR, 'mandant.json');
+
+/** Neue Seite mit der Sitzung, die der Login-Test am Anfang dieser Datei ablegt. */
+async function openStaffPage(browser: Browser): Promise<Page> {
+  expect(fs.existsSync(STAFF_AUTH), 'Staff-Sitzung fehlt: Login-Test dieser Datei prüfen').toBe(
+    true,
+  );
+  const ctx = await browser.newContext({ storageState: STAFF_AUTH });
+  return ctx.newPage();
+}
+
 let complianceDocumentTitle = '';
 let complianceDocumentId = '';
 let securityDocumentId = '';
@@ -205,18 +224,15 @@ test.describe.serial('GoBD §147 AO — Dokumenten-Compliance', () => {
       );
     }
     await uploadTrigger.click();
-    await page.waitForTimeout(1000);
 
     complianceDocumentTitle = `E2E Compliance Test Dokument ${Date.now()}`;
     const typeSelect = page.locator('#upload-type');
-    await expect(typeSelect, 'Upload-Dialog muss die fachliche Dokumentart abfragen').toBeVisible({
-      timeout: 4000,
-    });
+    await expect(typeSelect, 'Upload-Dialog muss die fachliche Dokumentart abfragen').toBeVisible();
     const gobdInvoiceOption = typeSelect.getByRole('option', { name: /^GoBD Rechnung\b/ });
     await expect(
       gobdInvoiceOption,
       'GoBD Rechnung muss als unveränderbarer Kerntyp verfügbar sein',
-    ).toBeAttached({ timeout: 5000 });
+    ).toBeAttached();
     const gobdInvoiceTypeId = await gobdInvoiceOption.getAttribute('value');
     expect(gobdInvoiceTypeId, 'GoBD Rechnung muss eine Dokumenttyp-ID besitzen').toMatch(
       /^[a-f0-9-]{36}$/i,
@@ -239,12 +255,9 @@ test.describe.serial('GoBD §147 AO — Dokumenten-Compliance', () => {
       mimeType: 'application/pdf',
       buffer: createMinimalPdf(),
     });
-    await page.waitForTimeout(500);
 
     const titleInput = page.locator('#upload-title, input[name="title"]');
-    await expect(titleInput, 'Upload-Dialog muss ein Titel-Feld enthalten').toBeVisible({
-      timeout: 2000,
-    });
+    await expect(titleInput, 'Upload-Dialog muss ein Titel-Feld enthalten').toBeVisible();
     await titleInput.fill(complianceDocumentTitle);
 
     const submitBtn = page.locator('button[type="submit"]').filter({ hasText: /Hochladen/ });
@@ -266,7 +279,6 @@ test.describe.serial('GoBD §147 AO — Dokumenten-Compliance', () => {
     complianceDocumentId = String(uploadBody.documentId ?? '');
     expect(complianceDocumentId, 'Commit-Response muss die Dokument-ID enthalten').toBeTruthy();
 
-    await page.waitForTimeout(2000);
     // FIX 2: Statt body-visible — der Upload MUSS das Dokument in der Liste
     // erzeugen. Sonst ist der Upload-Vorgang (GoBD §147 AO) fehlgeschlagen.
     await page.goto(scopedDocumentsUrl);
@@ -543,9 +555,7 @@ test.describe.serial('GwG §10-12 — Geldwäschegesetz-Compliance', () => {
     const ctx = await browser.newContext({ storageState: STAFF_AUTH });
     const page = await ctx.newPage();
 
-    await page.goto('/staff/admin/gwg-retention');
-    await page.waitForLoadState('domcontentloaded');
-    await page.waitForTimeout(3000);
+    await gotoReady(page, '/staff/admin/gwg-retention');
 
     // Die TaxTronik-GwG-Retention-Funktion muss für Administratoren erreichbar
     // sein; § 8 GwG gibt die Aufbewahrung vor, nicht die konkrete UI.
@@ -608,7 +618,6 @@ test.describe.serial('GwG §10-12 — Geldwäschegesetz-Compliance', () => {
 
   test('2.3 GwG-Onboarding public page loads', async ({ page }) => {
     await page.goto('/gwg-onboarding');
-    await page.waitForTimeout(2000);
     // FIX 2: Kein body-visible — die öffentliche GwG-Onboarding-Seite muss
     // GwG-relevanten Inhalt (Identifizierung/Geldwäsche) rendern.
     const gwgContent = page.getByText(/GwG|Geldwäsche|Identifizierung|identifizieren/i);
@@ -624,9 +633,7 @@ test.describe.serial('GwG §10-12 — Geldwäschegesetz-Compliance', () => {
     const ctx = await browser.newContext({ storageState: STAFF_AUTH });
     const page = await ctx.newPage();
 
-    await page.goto('/staff/admin');
-    await page.waitForLoadState('domcontentloaded');
-    await page.waitForTimeout(3000);
+    await gotoReady(page, '/staff/admin');
 
     // FIX 1: Admin-Seite — Umleitung ist ein Fehler, kein Skip.
     if (page.url().includes('/staff/dashboard') || page.url().includes('/staff/login')) {
@@ -657,9 +664,7 @@ test.describe.serial('DSGVO — Datenschutz-Grundverordnung', () => {
     const ctx = await browser.newContext({ storageState: STAFF_AUTH });
     const page = await ctx.newPage();
 
-    await page.goto('/staff/admin/dsgvo');
-    await page.waitForLoadState('domcontentloaded');
-    await page.waitForTimeout(3000);
+    await gotoReady(page, '/staff/admin/dsgvo');
 
     // FIX 1: DSGVO-Admin-Seite — Umleitung = RBAC/Session-Fehler → FAIL.
     if (page.url().includes('/staff/dashboard') || page.url().includes('/staff/login')) {
@@ -691,9 +696,7 @@ test.describe.serial('DSGVO — Datenschutz-Grundverordnung', () => {
     const ctx = await browser.newContext({ storageState: STAFF_AUTH });
     const page = await ctx.newPage();
 
-    await page.goto('/staff/admin/dsgvo-retention');
-    await page.waitForLoadState('domcontentloaded');
-    await page.waitForTimeout(3000);
+    await gotoReady(page, '/staff/admin/dsgvo-retention');
 
     // Die konfigurierte TaxTronik-Anonymisierungsfunktion muss für
     // Administratoren erreichbar sein; Art. 17 DSGVO schreibt keine konkrete UI vor.
@@ -733,9 +736,7 @@ test.describe.serial('DSGVO — Datenschutz-Grundverordnung', () => {
     const ctx = await browser.newContext({ storageState: STAFF_AUTH });
     const page = await ctx.newPage();
 
-    await page.goto('/staff/admin');
-    await page.waitForLoadState('domcontentloaded');
-    await page.waitForTimeout(2000);
+    await gotoReady(page, '/staff/admin');
 
     // FIX 1: Admin-Seite — Umleitung = Fehler.
     if (page.url().includes('/staff/dashboard') || page.url().includes('/staff/login')) {
@@ -772,9 +773,7 @@ test.describe.serial('Audit Trail — GoBD-Revisionssicherheit', () => {
     const ctx = await browser.newContext({ storageState: STAFF_AUTH });
     const page = await ctx.newPage();
 
-    await page.goto('/staff/admin/audit');
-    await page.waitForLoadState('domcontentloaded');
-    await page.waitForTimeout(3000);
+    await gotoReady(page, '/staff/admin/audit');
 
     // Das Audit-Log ist ein TaxTronik-Kontrollmechanismus zur Unterstützung der
     // GoBD-Nachvollziehbarkeit; der Admin-Zugriff ist eine Produktinvariante.
@@ -802,32 +801,19 @@ test.describe.serial('Audit Trail — GoBD-Revisionssicherheit', () => {
     const ctx = await browser.newContext({ storageState: STAFF_AUTH });
     const page = await ctx.newPage();
 
-    await page.goto('/staff/admin/audit');
-    await page.waitForLoadState('domcontentloaded');
-    await page.waitForTimeout(3000);
+    await gotoReady(page, '/staff/admin/audit');
     if (page.url().includes('/staff/dashboard') || page.url().includes('/staff/login')) {
       await ctx.close();
       throw new Error('Admin cannot access audit log page — RBAC or session issue');
     }
 
-    const thElements = page.locator('thead th');
-    const thCount = await thElements.count().catch(() => 0);
-
-    if (thCount > 0) {
-      const headerTexts = await thElements.allInnerTexts().catch(() => [] as string[]);
-      const hasTimestamp = headerTexts.some((h: string) => /Zeit|Datum/i.test(h));
-      const hasAction = headerTexts.some((h: string) => /Action|Akteur/i.test(h));
-      if (!hasTimestamp && !hasAction) {
-        await ctx.close();
-        throw new Error('Audit table missing Zeit/Action/Akteur columns — schema regression');
-      }
+    // Der Login am Anfang dieser Datei hat mindestens einen Eintrag erzeugt.
+    for (const name of ['Zeit', 'Akteur', 'Action']) {
+      await expect(page.getByRole('columnheader', { name, exact: true })).toBeVisible();
     }
-
-    const rows = page.locator('table tbody tr');
-    const count = await rows.count().catch(() => 0);
-    if (count > 0) {
-      await expect(rows.first()).toBeVisible();
-    }
+    const cells = page.locator('table tbody tr').first().getByRole('cell');
+    await expect(cells.nth(1)).toHaveText(/^\d{2}\.\d{2}\.\d{2}, \d{2}:\d{2}:\d{2}$/);
+    await expect(cells.nth(2)).toHaveText(/\S/);
 
     await ctx.close();
   });
@@ -885,13 +871,14 @@ test.describe.serial('Audit Trail — GoBD-Revisionssicherheit', () => {
     const ctx = await browser.newContext({ storageState: STAFF_AUTH });
     const page = await ctx.newPage();
 
-    await page.goto('/staff/admin/audit');
-    await page.waitForLoadState('domcontentloaded');
-    await page.waitForTimeout(3000);
+    await gotoReady(page, '/staff/admin/audit');
     if (page.url().includes('/staff/dashboard') || page.url().includes('/staff/login')) {
       await ctx.close();
       throw new Error('Admin cannot access audit log page — RBAC or session issue');
     }
+
+    // Erst die Einträge, dann das Fehlen der Knöpfe: Eine leere Seite hat auch keine.
+    await expect(page.locator('table tbody tr').first()).toBeVisible();
 
     const editButtons = page
       .locator('table tbody')
@@ -900,10 +887,8 @@ test.describe.serial('Audit Trail — GoBD-Revisionssicherheit', () => {
       .locator('table tbody')
       .getByRole('button', { name: /Löschen|Delete|Trash/i });
 
-    const editCount = await editButtons.count().catch(() => 0);
-    const deleteCount = await deleteButtons.count().catch(() => 0);
-    expect(editCount).toBe(0);
-    expect(deleteCount).toBe(0);
+    await expect(editButtons).toHaveCount(0);
+    await expect(deleteButtons).toHaveCount(0);
 
     await ctx.close();
   });
@@ -917,9 +902,7 @@ test.describe.serial('Audit Trail — GoBD-Revisionssicherheit', () => {
     const ctx = await browser.newContext({ storageState: STAFF_AUTH });
     const page = await ctx.newPage();
 
-    await page.goto('/staff/admin/audit');
-    await page.waitForLoadState('domcontentloaded');
-    await page.waitForTimeout(3000);
+    await gotoReady(page, '/staff/admin/audit');
     if (page.url().includes('/staff/dashboard') || page.url().includes('/staff/login')) {
       await ctx.close();
       throw new Error('Admin cannot access audit log page — RBAC or session issue');
@@ -945,9 +928,7 @@ test.describe.serial('Audit Trail — GoBD-Revisionssicherheit', () => {
     const ctx = await browser.newContext({ storageState: STAFF_AUTH });
     const page = await ctx.newPage();
 
-    await page.goto('/staff/admin/audit');
-    await page.waitForLoadState('domcontentloaded');
-    await page.waitForTimeout(3000);
+    await gotoReady(page, '/staff/admin/audit');
     if (page.url().includes('/staff/dashboard') || page.url().includes('/staff/login')) {
       await ctx.close();
       throw new Error('Admin cannot access audit log page — RBAC or session issue');
@@ -1185,16 +1166,14 @@ test.describe('Session & Cookie Security', () => {
 
     if (logoutVisible) {
       await logoutBtn.click();
-      await page.waitForTimeout(2000);
     } else {
       await page.goto('/staff/logout');
-      await page.waitForTimeout(2000);
     }
+    await expect(page).toHaveURL(/\/staff\/login/, { timeout: 15_000 });
 
     // FIX 4: Nach Logout MUSS das konkrete Session-Cookie weg sein — nicht nur
     // „body visible". Wir prüfen beim exakten Namen, dass Wert leer/Setup-Cookie
     // entfernt wurde.
-    expect(page.url()).toContain('/staff/login');
     const cookiesAfter = await page.context().cookies();
     const after = cookiesAfter.find((c) => c.name === cookieName);
     expect(
@@ -1252,344 +1231,170 @@ test.describe('Session & Cookie Security', () => {
 // =============================================================================
 // SECTION 7: Rechnungs/GoBD-Compliance (XRechnung)
 // =============================================================================
-type InvoiceModeUnderTest = 'IN_APP' | 'EXTERNAL';
-let invoiceModeUnderTest: InvoiceModeUnderTest | null = null;
-let complianceInvoiceHref: string | null = null;
+const STAFF_TENANT_ID = `(SELECT tenant_id FROM staff_user WHERE email = '${ADMIN_EMAIL}')`;
 
-test.describe.serial('Rechnungs-Compliance — XRechnung & GoBD', () => {
-  test('7.1 New invoice page loads', async ({ browser }) => {
-    if (!fs.existsSync(STAFF_AUTH)) {
-      throw new Error(
-        'Staff-Login fehlgeschlagen — StorageState nicht vorhanden. Login-Test im selben serial-Block prüfen.',
+/** Rechnungsmodus der Testkanzlei; die übrigen Moduleinstellungen bleiben. */
+function setInvoiceMode(mode: string): void {
+  psql(`
+    INSERT INTO tenant_setting (tenant_id, key, value, updated_at)
+    VALUES (${STAFF_TENANT_ID}, 'modules', '{"invoiceMode":"${mode}"}'::jsonb, now())
+    ON CONFLICT (tenant_id, key) DO UPDATE
+      SET value = tenant_setting.value || EXCLUDED.value, updated_at = now()`);
+}
+
+/**
+ * Pflichtangaben einer E-Rechnung, die der Dev-Seed offen lässt: Kanzlei und
+ * Empfänger. Vorhandene Angaben bleiben.
+ */
+function ensureInvoiceAddresses(): void {
+  const seller = {
+    name: 'Musterkanzlei GmbH',
+    street: 'Musterstraße 1',
+    postalCode: '10115',
+    city: 'Berlin',
+    email: 'rechnung@example.test',
+    phone: '030 000000',
+    vatId: 'DE123456789',
+  };
+  psql(`
+    INSERT INTO tenant_setting (tenant_id, key, value, updated_at)
+    VALUES (${STAFF_TENANT_ID}, 'invoicing.seller', '${JSON.stringify(seller)}'::jsonb, now())
+    ON CONFLICT (tenant_id, key) DO UPDATE
+      SET value = EXCLUDED.value || jsonb_strip_nulls(tenant_setting.value), updated_at = now();
+    UPDATE client
+       SET street = COALESCE(street, 'Beispielweg 2'), postal_code = COALESCE(postal_code, '10115'),
+           city = COALESCE(city, 'Berlin'), updated_at = now()
+     WHERE tenant_id = ${STAFF_TENANT_ID} AND name = 'Mustermann GmbH'`);
+}
+
+// Beide Rechnungsmodi nacheinander: Im Dev-Seed gilt die Vorgabe EXTERNAL, die
+// In-App-Rechnung liefe sonst in keinem CI-Lauf.
+for (const mode of ['EXTERNAL', 'IN_APP'] as const) {
+  test.describe.serial(`Rechnungs-Compliance — XRechnung & GoBD (${mode})`, () => {
+    let previousMode = '';
+    let invoiceHref = '';
+
+    test.beforeAll(() => {
+      previousMode = psql(
+        `SELECT value->>'invoiceMode' FROM tenant_setting
+          WHERE tenant_id = ${STAFF_TENANT_ID} AND key = 'modules'`,
       );
-    }
-    const ctx = await browser.newContext({ storageState: STAFF_AUTH });
-    const page = await ctx.newPage();
-
-    await page.goto('/staff/invoices/new');
-    await page.waitForLoadState('domcontentloaded');
-    await expect(page).not.toHaveURL(/\/staff\/login/);
-
-    // Wie 06-actions: erst auf die Seitenüberschrift (beide Modi) warten, weil
-    // staff/(protected)/loading.tsx zuerst ein Skelett streamt; die Sidebar
-    // enthält ebenfalls „Rechnungen" und taugt nicht als Anker.
-    const heading = page.getByRole('heading', {
-      level: 1,
-      name: /Neue Rechnung|PDF-Rechnung hochladen/,
+      setInvoiceMode(mode);
+      if (mode === 'IN_APP') ensureInvoiceAddresses();
     });
-    const headingVisible = await becomesVisible(heading, PAGE_READY_TIMEOUT);
 
-    if (headingVisible) {
-      await expect(heading).toBeVisible();
+    test.afterAll(() => {
+      if (previousMode) setInvoiceMode(previousMode);
+      else
+        psql(`UPDATE tenant_setting SET value = value - 'invoiceMode'
+               WHERE tenant_id = ${STAFF_TENANT_ID} AND key = 'modules'`);
+    });
 
-      const external = await page
-        .getByText(/zentraler Rechnungssoftware/)
-        .isVisible()
-        .catch(() => false);
-      if (external) {
-        invoiceModeUnderTest = 'EXTERNAL';
-        await expect(
-          page.locator('#pdf'),
-          'EXTERNAL-Modus muss den PDF-Upload anzeigen',
-        ).toBeVisible({ timeout: 5000 });
-      } else {
-        invoiceModeUnderTest = 'IN_APP';
-        await expect(
-          page
-            .locator('#subject')
-            .or(page.getByText(/Keine aktiven Mandanten/i))
-            .first(),
-          'IN_APP-Modus muss Formular oder harte GwG-Precondition anzeigen',
-        ).toBeVisible({ timeout: 5000 });
-      }
-    } else {
-      await ctx.close();
-      throw new Error(
-        'Invoice creation page not accessible for admin and not in EXTERNAL mode — page broken or RBAC issue',
-      );
-    }
+    test('7.1 New invoice page loads', async ({ browser }) => {
+      const page = await openStaffPage(browser);
+      const external = mode === 'EXTERNAL';
+      await gotoReady(page, '/staff/invoices/new', page.locator(external ? '#pdf' : '#subject'));
+      await expect(
+        page.getByRole('heading', {
+          level: 1,
+          name: external ? 'PDF-Rechnung hochladen' : 'Neue Rechnung',
+          exact: true,
+        }),
+      ).toBeVisible();
+      await page.context().close();
+    });
 
-    await ctx.close();
-  });
-
-  test('7.2 Create invoice with line items', async ({ browser }) => {
-    if (!fs.existsSync(STAFF_AUTH)) {
-      throw new Error(
-        'Staff-Login fehlgeschlagen — StorageState nicht vorhanden. Login-Test im selben serial-Block prüfen.',
-      );
-    }
-    const ctx = await browser.newContext({ storageState: STAFF_AUTH });
-    const page = await ctx.newPage();
-
-    await page.goto('/staff/invoices/new');
-    await page.waitForLoadState('domcontentloaded');
-    await page.waitForTimeout(3000);
-
-    // FIX 1: Redirect auf Login (Session kaputt) oder Dashboard (Feature für
-    // admin gesperrt) ist ein Fehler — kein Skip. EXTERNAL wird unten geprüft.
-    if (page.url().includes('/staff/login') || page.url().includes('/staff/dashboard')) {
-      await ctx.close();
-      throw new Error(
-        'Admin cannot access invoice creation page — RBAC/session/feature-flag issue',
-      );
-    }
-
-    // Modus erst bestimmen, wenn die Seitenüberschrift (beide Modi) gestreamt ist.
-    await expect(
-      page.getByRole('heading', { level: 1, name: /Neue Rechnung|PDF-Rechnung hochladen/ }),
-      'Rechnungsanlage muss laden (Überschrift fehlt)',
-    ).toBeVisible({ timeout: PAGE_READY_TIMEOUT });
-    const isExternal =
-      (await page
-        .getByText(/zentraler Rechnungssoftware/)
-        .isVisible()
-        .catch(() => false)) ||
-      (await page
-        .getByText(/PDF-Rechnung hochladen/)
-        .isVisible()
-        .catch(() => false));
-    if (isExternal) {
-      invoiceModeUnderTest = 'EXTERNAL';
-      const clientInput = page.locator('#clientId');
-      await expect(clientInput, 'EXTERNAL-Rechnungsupload braucht aktive Mandanten').toBeVisible({
-        timeout: 5000,
-      });
+    test('7.2 Create invoice with line items', async ({ browser }) => {
+      const page = await openStaffPage(browser);
+      const subject = page.locator('#subject');
+      await gotoReady(page, '/staff/invoices/new', subject);
       // Serversuche (ClientCombobox) statt eines vorgeladenen <select>.
-      await chooseClient(page, clientInput, 'Mustermann GmbH');
+      await chooseClient(page, page.locator('#clientId'), 'Mustermann GmbH');
+      await subject.fill('E2E Compliance Test Rechnung');
 
-      const externalNumber = `E2E-EXT-${Date.now()}`;
-      await page.locator('#number').fill(externalNumber);
-      await page.locator('#totalAmount').fill('550.00');
-      await page.locator('#subject').fill('E2E Compliance Test Rechnung');
-      await page.locator('#pdf').setInputFiles({
-        name: 'e2e-compliance-invoice.pdf',
-        mimeType: 'application/pdf',
-        buffer: createMinimalPdf(),
-      });
-      await page.getByRole('button', { name: /Rechnung speichern.*Mandant senden/i }).click();
-      await page.waitForURL(/\/staff\/invoices\/[a-f0-9-]+/, { timeout: 15_000 });
-      complianceInvoiceHref = new URL(page.url()).pathname;
-      await expect(page.getByRole('heading', { name: new RegExp(externalNumber) })).toBeVisible({
-        timeout: 5000,
-      });
-      await expect(page.getByText(/Versendet/i).first()).toBeVisible({ timeout: 5000 });
+      if (mode === 'EXTERNAL') {
+        const externalNumber = `E2E-EXT-${Date.now()}`;
+        await page.locator('#number').fill(externalNumber);
+        await page.locator('#totalAmount').fill('550,00');
+        await page.locator('#pdf').setInputFiles({
+          name: 'e2e-compliance-invoice.pdf',
+          mimeType: 'application/pdf',
+          buffer: createMinimalPdf(),
+        });
+        await page.getByRole('button', { name: /Rechnung speichern.*Mandant senden/i }).click();
+        await page.waitForURL(/\/staff\/invoices\/[a-f0-9-]{36}$/, { timeout: 15_000 });
+        await expect(page.getByRole('heading', { name: externalNumber })).toBeVisible();
+      } else {
+        await page.locator('#pos-0-description').fill('Compliance Beratung Q1');
+        await page.locator('#pos-0-unitPrice').fill('200,00');
+        await page.getByRole('button', { name: 'Position', exact: true }).click();
+        await page.locator('#pos-1-description').fill('Compliance Prüfung Q1');
+        await page.locator('#pos-1-unitPrice').fill('350,00');
+        await page.getByRole('button', { name: 'Rechnung anlegen', exact: true }).click();
+        await page.waitForURL(/\/staff\/invoices\/[a-f0-9-]{36}$/, { timeout: 15_000 });
+        await expect(page.getByText('Entwurf', { exact: true })).toBeVisible();
 
-      await ctx.close();
-      return;
-    }
-
-    const noClients = await page
-      .getByText(/Keine aktiven Mandanten/)
-      .isVisible()
-      .catch(() => false);
-    if (noClients) {
-      await ctx.close();
-      throw new Error(
-        'No active clients for invoice creation — paranoid E2E seed must include a GwG-verified client',
-      );
-    }
-
-    const subjectInput = page.locator('#subject');
-    // FIX 1: Weder EXTERNAL noch „keine Mandanten", aber #subject fehlt → Bug.
-    await expect(
-      subjectInput,
-      'Invoice form #subject field not found (not EXTERNAL, clients exist) — form regression',
-    ).toBeVisible();
-
-    await chooseClient(page, page.locator('#clientId'), 'Mustermann GmbH');
-    await subjectInput.fill('E2E Compliance Test Rechnung');
-
-    // Positionsfelder und Positionsknopf gehören zum selben Formular wie
-    // #subject (oben sichtbar): ohne Wartezeit verzweigen.
-    const descInput = page.locator('[id^="pos-0-description"]');
-    if (await descInput.isVisible().catch(() => false)) {
-      await descInput.fill('Compliance Beratung Q1');
-    }
-    const unitPriceInput = page.locator('[id^="pos-0-unitPrice"]');
-    if (await unitPriceInput.isVisible().catch(() => false)) {
-      await unitPriceInput.fill('200.00');
-    }
-
-    const addPosBtn = page.getByRole('button', { name: /Position hinzufügen|weitere Position/i });
-    if (await addPosBtn.isVisible().catch(() => false)) {
-      await addPosBtn.click();
-      await page.waitForTimeout(500);
-      // Die zweite Positionszeile entsteht clientseitig nach dem Klick: bis zu
-      // 2 s darauf warten, wie zuvor beabsichtigt.
-      const desc2 = page.locator('[id^="pos-1-description"]');
-      if (await becomesVisible(desc2, 2000)) {
-        await desc2.fill('Compliance Prüfung Q1');
+        const row = (text: string) => page.getByRole('row').filter({ hasText: text });
+        await expect(row('Compliance Beratung Q1')).toContainText('200,00 €');
+        await expect(row('Compliance Prüfung Q1')).toContainText('350,00 €');
+        await expect(row('USt (19 %)')).toContainText('104,50 €');
+        await expect(row('Brutto')).toContainText('654,50 €');
       }
-      const price2 = page.locator('[id^="pos-1-unitPrice"]');
-      if (await becomesVisible(price2, 2000)) {
-        await price2.fill('350.00');
-      }
-    }
-
-    const submitBtn = page.getByRole('button', { name: /Rechnung anlegen/i });
-    await expect(submitBtn).toBeVisible({ timeout: 5000 });
-    await submitBtn.click();
-    await page.waitForURL(/\/staff\/invoices\/[a-f0-9-]+/, { timeout: 15_000 });
-    complianceInvoiceHref = new URL(page.url()).pathname;
-    invoiceModeUnderTest = 'IN_APP';
-    expect(page.url()).toContain('/staff/invoices/');
-    await expect(page.getByText(/Entwurf/i).first()).toBeVisible({ timeout: 5000 });
-
-    await ctx.close();
-  });
-
-  test('7.3 Invoice list shows sequential numbers', async ({ browser }) => {
-    if (!fs.existsSync(STAFF_AUTH)) {
-      throw new Error(
-        'Staff-Login fehlgeschlagen — StorageState nicht vorhanden. Login-Test im selben serial-Block prüfen.',
-      );
-    }
-    const ctx = await browser.newContext({ storageState: STAFF_AUTH });
-    const page = await ctx.newPage();
-
-    await page.goto('/staff/invoices');
-    await page.waitForLoadState('domcontentloaded');
-    await expect(page).not.toHaveURL(/\/staff\/login/);
-
-    const tableRows = page.locator('table tbody tr');
-    const count = await tableRows.count().catch(() => 0);
-
-    if (count > 0) {
-      await expect(page.locator('table').first()).toBeVisible();
-      if (complianceInvoiceHref) {
-        await expect(
-          page.locator(`a[href="${complianceInvoiceHref}"]`),
-          'Die im E2E erzeugte Rechnung muss in der Rechnungsliste auftauchen',
-        ).toBeVisible({ timeout: 5000 });
-      }
-    } else {
-      await ctx.close();
-      throw new Error(
-        'Keine Rechnungen vorhanden — Test 7.2 muss deterministisch eine Rechnung anlegen',
-      );
-    }
-
-    await ctx.close();
-  });
-
-  test('7.4 Configured invoice export/archive is verifiable', async ({ browser }) => {
-    if (!fs.existsSync(STAFF_AUTH)) {
-      throw new Error(
-        'Staff-Login fehlgeschlagen — StorageState nicht vorhanden. Login-Test im selben serial-Block prüfen.',
-      );
-    }
-    const ctx = await browser.newContext({ storageState: STAFF_AUTH });
-    const page = await ctx.newPage();
-    const request = ctx.request;
-
-    await page.goto('/staff/invoices');
-    await page.waitForLoadState('domcontentloaded');
-    await page.waitForTimeout(3000);
-    if (page.url().includes('/staff/login')) {
-      await ctx.close();
-      throw new Error('Invoice list redirected to login — staff storageState/session broken');
-    }
-
-    const firstInvLink = complianceInvoiceHref
-      ? page.locator(`a[href="${complianceInvoiceHref}"]`).first()
-      : page.locator('table tbody tr a').first();
-    await expect(
-      firstInvLink,
-      'Keine Rechnung für Export-/Archivprüfung gefunden — Test 7.2 muss deterministisch eine Rechnung anlegen',
-    ).toBeVisible();
-
-    const href = await firstInvLink.getAttribute('href').catch(() => null);
-    expect(href, 'Rechnungslink muss eine Detail-URL enthalten').toBeTruthy();
-    const idMatch = href!.match(/\/staff\/invoices\/([a-f0-9-]+)/);
-    expect(idMatch, `Rechnungslink muss eine UUID enthalten: ${href}`).toBeTruthy();
-    const invId = idMatch![1]!;
-
-    if (invoiceModeUnderTest === 'EXTERNAL') {
-      await firstInvLink.click();
-      await expect(
-        page.getByText(/application\/pdf/i),
-        'EXTERNAL-Rechnung muss eine GoBD-archivierte PDF anzeigen',
-      ).toBeVisible({ timeout: 5000 });
-      await expect(
-        page.getByText(/Versendet/i).first(),
-        'EXTERNAL-Rechnung muss nach Upload als versendet gelten',
-      ).toBeVisible({ timeout: 5000 });
-      await ctx.close();
-      return;
-    }
-
-    const res = await request.get(`/api/staff/invoices/${invId}/xrechnung`);
-    expect(res.status(), 'XRechnung-Endpoint darf keine Auth-/Server-/Setup-Fehler liefern').toBe(
-      200,
-    );
-    const xml = await res.text();
-    expect(xml).toContain('<?xml');
-    expect(xml).toContain('<rsm:CrossIndustryInvoice');
-    expect(xml).toContain('E2E Compliance Test Rechnung');
-    await ctx.close();
-  });
-
-  test('7.5 Mark invoice as sent and verify', async ({ browser }) => {
-    if (!fs.existsSync(STAFF_AUTH)) {
-      throw new Error(
-        'Staff-Login fehlgeschlagen — StorageState nicht vorhanden. Login-Test im selben serial-Block prüfen.',
-      );
-    }
-    const ctx = await browser.newContext({ storageState: STAFF_AUTH });
-    const page = await ctx.newPage();
-
-    await page.goto('/staff/invoices');
-    await page.waitForLoadState('domcontentloaded');
-    await expect(page).not.toHaveURL(/\/staff\/login/);
-
-    if (complianceInvoiceHref) {
-      await page.goto(complianceInvoiceHref);
-      await page.waitForLoadState('domcontentloaded');
-    }
-
-    if (invoiceModeUnderTest === 'EXTERNAL') {
-      await expect(
-        page.getByText(/Versendet/i).first(),
-        'EXTERNAL-Rechnung muss bereits als versendet gelten',
-      ).toBeVisible({ timeout: 5000 });
-      await ctx.close();
-      return;
-    }
-
-    let onDetail =
-      page.url().includes('/staff/invoices/') && !page.url().endsWith('/staff/invoices');
-    if (!onDetail) {
-      const draftBadge = page.locator('.badge-gray').filter({ hasText: /Entwurf/ });
-      const draftCount = await draftBadge.count().catch(() => 0);
-      if (draftCount === 0) {
-        await ctx.close();
-        throw new Error(
-          'No DRAFT invoice to test sending — Test 7.2 must create a draft invoice in IN_APP mode',
-        );
-      }
-      const draftRow = draftBadge.first().locator('..');
-      const link = draftRow.locator('a').first();
-      await expect(link, 'DRAFT invoice row must contain a detail link').toBeVisible({
-        timeout: 3000,
-      });
-      await link.click();
-      await page.waitForURL(/\/staff\/invoices\/[a-f0-9-]+/, { timeout: 10_000 });
-      onDetail = true;
-    }
-
-    expect(onDetail, 'Rechnungsdetailseite muss erreichbar sein').toBe(true);
-    const sendBtn = page.getByRole('button', { name: /an mandant übergeben/i });
-    await expect(sendBtn, 'DRAFT-Rechnung muss einen Versand-Button anzeigen').toBeVisible({
-      timeout: 5000,
+      invoiceHref = new URL(page.url()).pathname;
+      await page.context().close();
     });
-    await sendBtn.click();
-    await page.waitForTimeout(3000);
-    const sentBadge = page.locator('.badge-yellow').filter({ hasText: /Versendet/i });
-    await expect(sentBadge.first()).toBeVisible({ timeout: 5000 });
 
-    await ctx.close();
+    test('7.3 Invoice list contains the new invoice', async ({ browser }) => {
+      const page = await openStaffPage(browser);
+      await gotoReady(page, '/staff/invoices');
+      await expect(
+        page.locator(`table a[href="${invoiceHref}"]`).first(),
+        'Die im E2E erzeugte Rechnung muss in der Rechnungsliste auftauchen',
+      ).toBeVisible();
+      await page.context().close();
+    });
+
+    test('7.4 Configured invoice export/archive is verifiable', async ({ browser }) => {
+      const page = await openStaffPage(browser);
+      if (mode === 'EXTERNAL') {
+        await gotoReady(page, invoiceHref);
+        await expect(
+          page.getByText(/application\/pdf/i),
+          'EXTERNAL-Rechnung muss eine GoBD-archivierte PDF anzeigen',
+        ).toBeVisible();
+      } else {
+        const res = await page.request.get(`/api${invoiceHref}/xrechnung`);
+        const xml = await res.text();
+        expect(res.status(), `XRechnung-Endpoint: ${xml.slice(0, 300)}`).toBe(200);
+        expect(xml).toContain('<rsm:CrossIndustryInvoice');
+        for (const text of [
+          'E2E Compliance Test Rechnung',
+          'Compliance Beratung Q1',
+          'Compliance Prüfung Q1',
+          '<ram:GrandTotalAmount>654.50</ram:GrandTotalAmount>',
+        ]) {
+          expect(xml).toContain(text);
+        }
+      }
+      await page.context().close();
+    });
+
+    test('7.5 Mark invoice as sent and verify', async ({ browser }) => {
+      test.setTimeout(120_000);
+      const page = await openStaffPage(browser);
+      await gotoReady(page, invoiceHref);
+      const sent = page.locator('.badge-yellow').filter({ hasText: /^Versendet$/ });
+      // Eine hochgeladene Rechnung geht schon beim Speichern an den Mandanten.
+      if (mode === 'IN_APP') {
+        await expect(sent).toHaveCount(0);
+        await page.getByRole('button', { name: 'An Mandant übergeben', exact: true }).click();
+      }
+      // Das Archiv der E-Rechnung darf beim Versand bis zu 45 s dauern.
+      await expect(sent).toBeVisible({ timeout: 60_000 });
+      await page.context().close();
+    });
   });
-});
+}
 
 // =============================================================================
 // SECTION 8: Magic Link Security
@@ -1598,6 +1403,13 @@ test.describe.serial('Rechnungs-Compliance — XRechnung & GoBD', () => {
 interface MailhogMessage {
   Content?: { Headers?: Record<string, string[]>; Body?: string };
 }
+
+/** Text der Mail ohne die Umbrüche und Escapes von Quoted-Printable. */
+const mailText = (msg: MailhogMessage) =>
+  (msg.Content?.Body ?? '')
+    .replace(/=\r?\n/g, '')
+    .replace(/=3D/g, '=')
+    .replace(/=EE=80=85/g, '');
 
 /**
  * Der Portal-Login wartet den Versand absichtlich nicht ab (gleiche
@@ -1661,7 +1473,8 @@ test.describe('Magic Link Security', () => {
       (msg) => {
         const headers = msg.Content?.Headers ?? {};
         const to = Array.isArray(headers['To']) ? headers['To'].join(' ') : (headers['To'] ?? '');
-        return to.includes(PORTAL_EMAIL);
+        // An dieselbe Adresse geht auch die Mail zur Rechnung aus Abschnitt 7.
+        return to.includes(PORTAL_EMAIL) && mailText(msg).includes('/portal/login/verify');
       },
       'Magic-Link-Mail muss in MailHog für PORTAL_EMAIL ankommen',
     );
@@ -1681,13 +1494,7 @@ test.describe('Magic Link Security', () => {
     await expectMailhogMessage(
       request,
       mailhogUrl,
-      (msg) => {
-        let body = msg.Content?.Body ?? '';
-        body = body.replace(/=\r?\n/g, '');
-        body = body.replace(/=3D/g, '=');
-        body = body.replace(/=EE=80=85/g, '');
-        return body.includes('token=');
-      },
+      (msg) => mailText(msg).includes('token='),
       'Magic-Link-Mail muss einen Token-Parameter enthalten',
     );
   });
@@ -1753,120 +1560,92 @@ test.describe('Magic Link Security', () => {
 // =============================================================================
 // SECTION 9: Input Validation & Injection Prevention
 // =============================================================================
+
+/** Sucht im Kopf der Seite und liefert die Antwort des Servers auf genau diesen Begriff. */
+async function searchGlobally(page: Page, query: string): Promise<Response> {
+  const [response] = await Promise.all([
+    page.waitForResponse((candidate) => {
+      const url = new URL(candidate.url());
+      return url.pathname === '/api/staff/search' && url.searchParams.get('q') === query;
+    }),
+    page.getByRole('combobox', { name: 'Globale Suche' }).fill(query),
+  ]);
+  return response;
+}
+
+/** Sucht über das Filterfeld der Mandantenliste (GET, lädt das Dokument neu). */
+async function searchClientList(page: Page, query: string): Promise<void> {
+  const input = page.getByRole('searchbox', { name: 'Mandanten durchsuchen' });
+  await gotoReady(page, '/staff/clients', input);
+  await input.fill(query);
+  const [response] = await Promise.all([
+    page.waitForResponse((candidate) => {
+      const url = new URL(candidate.url());
+      return url.pathname === '/staff/clients' && url.searchParams.get('q') === query;
+    }),
+    input.press('Enter'),
+  ]);
+  expect(response.status(), 'Mandantenliste muss die Suche beantworten').toBe(200);
+}
+
+/** Beide Suchen behandeln die Eingabe als Text: beantwortet, kein Treffer, weiter benutzbar. */
+async function expectSearchedAsText(page: Page, query: string): Promise<void> {
+  await searchClientList(page, query);
+  await expect(page.getByRole('heading', { name: 'Keine Treffer', exact: true })).toBeVisible();
+
+  const panel = page.getByRole('listbox', { name: 'Suchergebnisse' });
+  await gotoReady(page, '/staff/clients', page.getByRole('combobox', { name: 'Globale Suche' }));
+  const response = await searchGlobally(page, query);
+  expect(response.status(), 'Globale Suche muss antworten').toBe(200);
+  expect((await response.json()).results).toEqual([]);
+  await expect(panel).toHaveText('Keine Treffer.');
+
+  await searchGlobally(page, 'Mustermann');
+  await expect(panel.getByRole('option', { name: /^Mustermann GmbH(?:\s|$)/ })).toBeVisible();
+}
+
 test.describe.serial('Input Validation — XSS/SQL Injection', () => {
   test('9.1 XSS in client name field is escaped', async ({ browser }) => {
-    if (!fs.existsSync(STAFF_AUTH)) {
-      throw new Error(
-        'Staff-Login fehlgeschlagen — StorageState nicht vorhanden. Login-Test im selben serial-Block prüfen.',
-      );
-    }
-    const ctx = await browser.newContext({ storageState: STAFF_AUTH });
-    const page = await ctx.newPage();
+    const page = await openStaffPage(browser);
+    const id = randomUUID();
+    const marker = id.slice(0, 8);
+    const name = `Probe ${marker} <img src=x onerror=alert(1)> GmbH`;
+    // allow_active=false: aktiv verlangt einen verifizierten GwG-Check.
+    psql(`INSERT INTO client (id, tenant_id, kind, name, allow_active, updated_at)
+          VALUES ('${id}', ${STAFF_TENANT_ID}, 'JURPERS', '${name}', false, now())`);
+    // Wörtlich sichtbar heißt maskiert: Als Markup verschwände der Text und ein
+    // <img> stünde im Dokument.
+    const expectLiteral = async (output: Locator) => {
+      await expect(output).toBeVisible();
+      await expect(page.locator('img[src="x"]')).toHaveCount(0);
+    };
 
-    await page.goto('/staff/clients');
-    await page.waitForLoadState('domcontentloaded');
-    await expect(page).not.toHaveURL(/\/staff\/login/);
+    await gotoReady(page, `/staff/clients/${id}`);
+    await expectLiteral(page.getByRole('heading', { level: 1, name, exact: true }));
 
-    const searchInput = page.getByPlaceholder(/Mandanten|Suche|Suchen/i).first();
-    await expect(searchInput).toBeVisible({ timeout: 5000 });
+    await searchClientList(page, marker);
+    await expectLiteral(page.getByRole('table').getByRole('link', { name, exact: true }));
 
-    // Register dialog handler BEFORE injecting XSS payload
-    let dialogTriggered = false;
-    page.on('dialog', async (dialog) => {
-      dialogTriggered = true;
-      await dialog.dismiss();
-    });
-
-    const xssPayload = '<script>alert(1)</script>';
-    await searchInput.fill(xssPayload);
-    await page.waitForTimeout(500);
-
-    await searchInput.press('Enter');
-    await page.waitForTimeout(2000);
-
-    // No alert dialog should have appeared
-    expect(dialogTriggered).toBe(false);
-
-    // After search, the DOM must NOT contain raw <script> tags in rendered content.
-    // Note: bodyHTML may contain Next.js state/scripts — only check rendered text.
-    const bodyText = await page
-      .locator('body')
-      .innerText()
-      .catch(() => '');
-    // The raw XSS payload should not appear in visible text
-    expect(bodyText).not.toContain('<script>alert(1)</script>');
-    expect(bodyText).not.toContain('alert(1)');
-
-    await ctx.close();
+    await gotoReady(page, '/staff/clients', page.getByRole('combobox', { name: 'Globale Suche' }));
+    await searchGlobally(page, marker);
+    await expectLiteral(
+      page.getByRole('listbox', { name: 'Suchergebnisse' }).getByText(name, { exact: true }),
+    );
+    await page.context().close();
   });
 
   test('9.2 SQL injection patterns in search are escaped', async ({ browser }) => {
-    if (!fs.existsSync(STAFF_AUTH)) {
-      throw new Error(
-        'Staff-Login fehlgeschlagen — StorageState nicht vorhanden. Login-Test im selben serial-Block prüfen.',
-      );
+    const page = await openStaffPage(browser);
+    for (const pattern of ["' OR '1'='1", "'; DROP TABLE client; --"]) {
+      await expectSearchedAsText(page, pattern);
     }
-    const ctx = await browser.newContext({ storageState: STAFF_AUTH });
-    const page = await ctx.newPage();
-
-    await page.goto('/staff/clients');
-    await page.waitForLoadState('domcontentloaded');
-    await expect(page).not.toHaveURL(/\/staff\/login/);
-
-    const searchInput = page.getByPlaceholder(/Mandanten|Suche|Suchen/i).first();
-    await expect(searchInput).toBeVisible({ timeout: 5000 });
-
-    await searchInput.fill("' OR '1'='1");
-    await page.waitForTimeout(1000);
-    await searchInput.press('Enter');
-    await page.waitForTimeout(2000);
-
-    // Negativprüfung: 2 s Beobachtungsfenster für eine sichtbare DB-Fehlermeldung.
-    const dbError = page.getByText(/SQL|syntax error|pg_|database error/i);
-    const dbErrVisible = await becomesVisible(dbError, 2000);
-    expect(dbErrVisible).toBe(false);
-
-    await searchInput.fill("'; DROP TABLE clients; --");
-    await searchInput.press('Enter');
-    await page.waitForTimeout(1500);
-    const dbErr2 = await becomesVisible(page.getByText(/SQL|syntax error/i), 2000);
-    expect(dbErr2).toBe(false);
-
-    await ctx.close();
+    await page.context().close();
   });
 
   test('9.3 Very long inputs are handled gracefully', async ({ browser }) => {
-    if (!fs.existsSync(STAFF_AUTH)) {
-      throw new Error(
-        'Staff-Login fehlgeschlagen — StorageState nicht vorhanden. Login-Test im selben serial-Block prüfen.',
-      );
-    }
-    const ctx = await browser.newContext({ storageState: STAFF_AUTH });
-    const page = await ctx.newPage();
-
-    await page.goto('/staff/clients');
-    await page.waitForLoadState('domcontentloaded');
-    await expect(page).not.toHaveURL(/\/staff\/login/);
-
-    const searchInput = page.getByPlaceholder(/Mandanten|Suche|Suchen/i).first();
-    await expect(searchInput).toBeVisible({ timeout: 5000 });
-
-    const longStr = 'A'.repeat(10000);
-    await searchInput.fill(longStr);
-    await page.waitForTimeout(1000);
-    await searchInput.press('Enter');
-    await page.waitForTimeout(2000);
-
-    // FIX 2: Statt body-visible — die Suche darf keinen Server-Fehler auslösen
-    // und die Mandanten-Seite muss funktionsfähig bleiben (keine Leerseite).
-    const crashError = page.getByText(/SQL|syntax error|pg_|Something went wrong|Internal Server/i);
-    const crashed = await becomesVisible(crashError, 2000);
-    expect(crashed, 'Sehr lange Eingabe darf keinen Server-Fehler auslösen').toBe(false);
-    await expect(page.getByRole('heading', { name: /Mandanten|Clients/i }).first()).toBeVisible({
-      timeout: 5000,
-    });
-
-    await ctx.close();
+    const page = await openStaffPage(browser);
+    await expectSearchedAsText(page, 'A'.repeat(5000));
+    await page.context().close();
   });
 });
 
@@ -2003,9 +1782,7 @@ test.describe('Authorization & RBAC', () => {
     await loginAsAdmin(page);
     await expect(page).toHaveURL(/\/staff\/dashboard/, { timeout: 15_000 });
 
-    await page.goto('/staff/admin');
-    await page.waitForLoadState('domcontentloaded');
-    await page.waitForTimeout(2000);
+    await gotoReady(page, '/staff/admin');
 
     // FIX 1: admin@… MUSS die Admin-Rolle haben. Redirect = RBAC-Bug → FAIL.
     if (page.url().includes('/staff/dashboard') || page.url().includes('/staff/login')) {
@@ -2065,9 +1842,7 @@ test.describe.serial('Backup & Restore — betriebliche Aufbewahrungskontrollen'
     const ctx = await browser.newContext({ storageState: STAFF_AUTH });
     const page = await ctx.newPage();
 
-    await page.goto('/staff/admin');
-    await page.waitForLoadState('domcontentloaded');
-    await page.waitForTimeout(3000);
+    await gotoReady(page, '/staff/admin');
 
     // Die konfigurierte Backup-Übersicht muss für Administratoren erreichbar sein.
     if (page.url().includes('/staff/dashboard') || page.url().includes('/staff/login')) {
@@ -2095,9 +1870,7 @@ test.describe.serial('Backup & Restore — betriebliche Aufbewahrungskontrollen'
     const ctx = await browser.newContext({ storageState: STAFF_AUTH });
     const page = await ctx.newPage();
 
-    await page.goto('/staff/admin/archive');
-    await page.waitForLoadState('domcontentloaded');
-    await page.waitForTimeout(3000);
+    await gotoReady(page, '/staff/admin/archive');
 
     // Das konfigurierte Audit-Archiv muss für Administratoren erreichbar sein.
     if (page.url().includes('/staff/dashboard') || page.url().includes('/staff/login')) {
@@ -2197,9 +1970,7 @@ test.describe.serial('Portal Compliance — DSGVO Export & Consent', () => {
     const ctx = await browser.newContext({ storageState: MANDANT_AUTH });
     const page = await ctx.newPage();
 
-    await page.goto('/portal/settings');
-    await page.waitForLoadState('domcontentloaded');
-    await page.waitForTimeout(3000);
+    await gotoReady(page, '/portal/settings');
 
     const settingsContent = page.getByText(/Einstellung|Benachrichtigung|DSGVO/i);
     await expect(
@@ -2217,9 +1988,7 @@ test.describe.serial('Portal Compliance — DSGVO Export & Consent', () => {
     const ctx = await browser.newContext({ storageState: MANDANT_AUTH });
     const page = await ctx.newPage();
 
-    await page.goto('/portal/documents');
-    await page.waitForLoadState('domcontentloaded');
-    await page.waitForTimeout(3000);
+    await gotoReady(page, '/portal/documents');
 
     // Die Portal-Dokumentenseite rendert ihre Überschrift immer.
     const heading = page.getByRole('heading', { name: /Dokumente/i });

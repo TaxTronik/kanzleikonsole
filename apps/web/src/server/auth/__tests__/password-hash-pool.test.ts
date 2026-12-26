@@ -3,7 +3,6 @@
 // worker_threads-Pool: identische Ergebnisse wie bcryptjs, echte Parallelität,
 // sofortige Abweisung bei voller Warteschlange, Neustart nach Thread-Ausfall
 // und eine reaktionsfähige Event-Loop bei Produktionskosten.
-import { monitorEventLoopDelay } from 'node:perf_hooks';
 import type { Worker } from 'node:worker_threads';
 import bcrypt from 'bcryptjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -365,19 +364,23 @@ describe('Passwort-Pool: Auslieferung', () => {
 
 describe('Passwort-Pool: Event-Loop bleibt reaktionsfähig', () => {
   it('blockiert den Haupt-Thread nicht, während Vergleiche und Hashes mit Kosten 12 laufen', async () => {
-    // Vergleichsmaß: ein einziger Vergleich im Haupt-Thread blockiert ihn so lange.
-    const started = performance.now();
+    // Rechenzeit des Haupt-Threads statt verstrichener Zeit: Verdrängt ein anderer
+    // Prozess den Thread, vergeht Zeit, ohne dass hier etwas blockiert.
+    const cpuMs = (since?: NodeJS.CpuUsage) => {
+      const usage = process.threadCpuUsage(since);
+      return (usage.user + usage.system) / 1_000;
+    };
+    // Vergleichsmaß: ein einziger Vergleich im Haupt-Thread.
+    const beforeSingle = process.threadCpuUsage();
     expect(bcrypt.compareSync('richtiges-passwort', SLOW_HASH)).toBe(false);
-    const blockingMs = performance.now() - started;
+    const singleMs = cpuMs(beforeSingle);
 
     const { pool: created } = pool({ size: 2 });
-    const delay = monitorEventLoopDelay({ resolution: 10 });
-    delay.enable();
     let ticks = 0;
     const ticker = setInterval(() => {
       ticks += 1;
     }, 10);
-    const startedAll = performance.now();
+    const beforeAll = process.threadCpuUsage();
     try {
       // Zwei Anmeldeversuche und acht neue Backup-Codes.
       const [results, hashes] = await Promise.all([
@@ -391,14 +394,13 @@ describe('Passwort-Pool: Event-Loop bleibt reaktionsfähig', () => {
       expect(new Set(hashes).size).toBe(8);
     } finally {
       clearInterval(ticker);
-      delay.disable();
     }
-    const totalMs = performance.now() - startedAll;
-    const maxDelayMs = delay.max / 1e6;
 
-    // Im Haupt-Thread hätten zehn Berechnungen ihn ~10 × blockingMs belegt; im
-    // Pool bleibt jede Verzögerung weit unter einem einzigen Vergleich.
-    expect(maxDelayMs).toBeLessThan(blockingMs / 2);
-    expect(ticks).toBeGreaterThan(totalMs / 10 / 3);
+    // Im Haupt-Thread hätten zehn Berechnungen ~10 × singleMs gekostet; im Pool
+    // rechnet er weniger als für einen halben Vergleich.
+    expect(cpuMs(beforeAll)).toBeLessThan(singleMs / 2);
+    // Er wartet auch nicht synchron auf die Threads: Dann liefe der Takt höchstens
+    // zwischen den zehn Berechnungen.
+    expect(ticks).toBeGreaterThan(20);
   }, 60_000);
 });

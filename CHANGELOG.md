@@ -1804,6 +1804,12 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 - CI: Der E2E-Job startet SeaweedFS mit derselben Volume-Grenze wie die Produktion. Bisher hing sie
   vom freien Plattenplatz des Runners ab; reichte er nicht, scheiterten Uploads mit HTTP 500
   ([Prüfbericht](docs/reviews/2026-12-26-ci-fehler.md#nachtrag-vom-26-dezember-2026-sperrtests-und-kanzleisuche)).
+- Tests: Zwölf Teststellen übersahen Fehler oder scheiterten auf langsamen Rechnern zu Unrecht; das
+  Produktverhalten bleibt gleich
+  ([Prüfbericht](docs/reviews/2026-12-26-ci-fehler.md#nachtrag-vom-26-dezember-2026-die-zwölf-offenen-teststellen)).
+  Betroffen sind die Laufzeitsperre und der Restore der Finanzbuchführung, der TCMS-Client, der
+  Passwort-Hash und die Mandantenauswahl. Die E2E-Tests prüfen jetzt die Suche mit Treffern und mit
+  Markup im Mandantennamen, dazu Rechnungen in beiden Betriebsarten.
 - Finanzbuchführung: Vermerkt die Kanzlei einen abgelehnten Beleg als erledigt, geht er nicht mehr
   an die Finanzbuchführung, auch wenn noch eine Wiederholung aussteht oder das Nachreichen gerade
   läuft. Bisher konnte er danach trotzdem übergeben und das Dokument wieder gesperrt werden

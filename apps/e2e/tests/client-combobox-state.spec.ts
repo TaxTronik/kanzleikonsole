@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module';
 import { dirname } from 'node:path';
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page, type Request } from '@playwright/test';
 
 // Fachkatalog: ACCESS-SEARCH-SCOPE-001
 // Echte ClientCombobox im Browser; GET /api/staff/clients/search wird als
@@ -57,11 +57,13 @@ import {createRoot} from 'react-dom/client';
 import {ClientCombobox} from './src/components/ui/client-combobox';
 function Fixture(){
  const [submitted,setSubmitted]=useState('');
- return <form aria-label="Testformular" onSubmit={e=>{e.preventDefault();setSubmitted(JSON.stringify(Object.fromEntries(new FormData(e.currentTarget))));}}>
+ const [count,setCount]=useState(0);
+ return <form aria-label="Testformular" onSubmit={e=>{e.preventDefault();setCount(n=>n+1);setSubmitted(JSON.stringify(Object.fromEntries(new FormData(e.currentTarget))));}}>
   <label htmlFor="client">Mandant</label>
   <ClientCombobox id="client" name="clientId" {...globalThis.__props}/>
   <button type="submit">Absenden</button>
   <output aria-label="Ergebnis">{submitted}</output>
+  <output aria-label="Absendungen">{count}</output>
  </form>;
 }
 createRoot(document.getElementById('root')).render(<Fixture/>);`,
@@ -122,6 +124,7 @@ const FIXTURE_CSS = [
   '.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}',
 ].join('');
 
+const isStaleRequest = (request: Request) => new URL(request.url()).search === '?q=mu';
 const hidden = (page: Page) => page.locator('input[type="hidden"][name="clientId"]');
 const result = (page: Page) => page.getByLabel('Ergebnis');
 
@@ -220,19 +223,31 @@ test('schließt mit Escape nur die Liste und öffnet sie mit Pfeil ab erneut', a
 test('zeigt nur Treffer zum aktuellen Begriff und bricht veraltete Anfragen ab', async ({
   page,
 }) => {
+  // Die Antwort zum alten Begriff kommt erst, wenn der Test sie freigibt.
+  let releaseStale!: () => void;
+  const staleReleased = new Promise<void>((resolve) => (releaseStale = resolve));
   const { input, requests } = await mount(page, {}, async (url) => {
     if (url.searchParams.get('q') === 'mu') {
-      await new Promise((resolve) => setTimeout(resolve, 1500));
+      await staleReleased;
       return { clients: [STALE], limited: false, mode: 'search' };
     }
     return defaultResponse(url);
   });
+  // Ohne eigenes Limit: Es liefe schon während der Eingaben unten.
+  const stale = { predicate: isStaleRequest, timeout: 0 };
+  const staleSettled = Promise.race([
+    page.waitForEvent('requestfailed', stale).then((request) => request.failure()),
+    page.waitForEvent('requestfinished', stale).then(() => 'beantwortet'),
+  ]);
+  staleSettled.catch(() => undefined);
   await input.fill('mu');
   await expect.poll(() => requests.includes('?q=mu')).toBe(true);
   await input.pressSequentially('s');
   await expect(page.getByRole('option', { name: /^Muster GmbH/ })).toBeVisible();
-  // Die langsame Antwort zum alten Begriff darf die Liste nie ersetzen.
-  await page.waitForTimeout(1800);
+  // Der neue Begriff steht schon in der Liste. Der Browser hat die alte Anfrage
+  // abgebrochen; ihre Antwort kann die Liste deshalb nicht mehr ersetzen.
+  releaseStale();
+  expect(await staleSettled).toEqual({ errorText: 'net::ERR_ABORTED' });
   await expect(page.getByText('Veraltet GmbH')).toHaveCount(0);
   await expect(page.getByRole('option', { name: /^Muster GmbH/ })).toBeVisible();
 });
@@ -248,8 +263,11 @@ for (const blockEnterSubmit of [false, true]) {
     await input.focus();
     await input.press('Enter');
     if (blockEnterSubmit) {
-      await page.waitForTimeout(300);
-      await expect(result(page)).toHaveText('');
+      // Der Knopf sendet nach Enter ab. Zählt das Formular nur eine Absendung, war
+      // es diese.
+      await page.getByRole('button', { name: 'Absenden' }).click();
+      await expect(result(page)).toHaveText(JSON.stringify({ clientId: MUSTER.id }));
+      await expect(page.getByLabel('Absendungen')).toHaveText('1');
     } else {
       await expect(result(page)).toHaveText(JSON.stringify({ clientId: MUSTER.id }));
     }

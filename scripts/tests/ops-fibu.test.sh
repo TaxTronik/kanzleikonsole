@@ -1433,6 +1433,23 @@ zweites_signal() {
   printf 'trap : HUP INT TERM; BEFEHL=0; set -T; trap '\''if [[ "${FUNCNAME[0]:-}" == %s ]] && (( ++BEFEHL == %s )); then : >"$MARKE.zweites"; kill -s "${FALL%%%%-*}" "$BASHPID"; fi'\'' DEBUG\n' "$1" "${2:-1}"
 }
 
+# Code fuer fibu_run: legt $MARKE.wartet an, sobald der Aufruf eine Sperre besetzt
+# findet und auf sie wartet (flock -w).
+# shellcheck disable=SC2016 # Expansion erst in fibu_run
+WARTEN_MELDEN='flock() { if [[ "$1" == -w ]] && ! command flock -n "$3"; then : >"$MARKE.wartet"; fi; command flock "$@"; }; '
+
+# Kehrt zurueck, sobald Prozess $2 seine Meldung $1.wartet anlegt; Fehler, wenn er
+# vorher endet. Eine feste Pause belegte beides nicht: Auf einem langsamen Rechner
+# ist der Aufruf dann noch gar nicht bei der Sperre.
+wartet_auf_sperre() {
+  local frist=$((SECONDS + 60))
+  until [[ -e "$1.wartet" ]]; do
+    kill -0 "$2" 2>/dev/null || { [[ -e "$1.wartet" ]]; return; }
+    (( SECONDS < frist )) || return 1
+    sleep 0.05
+  done
+}
+
 # FP-L1-N02, FIBU-DIENST-001: Scheiterte der Start von fibu-migrate (Image fehlt)
 # oder brach ihn Strg-C ab, blieben die Verbindungsdateien bis zum naechsten
 # Compose-Aufruf der CLI gefuellt; `docker start` von Hand haette sie gefunden.
@@ -2700,7 +2717,7 @@ test_leftover_of_an_interrupted_recreate_never_replaces_a_service() {
   stub='
     S3_GENERATED="$TMP_DIR/rest.s3"
     assert_writer_start_authorized() { :; }; reconcile_n8n_encryption_key_from_volume() { :; }
-    halt() { : >"$MARKE.da"; local i; for i in $(seq 200); do [[ ! -e "$MARKE.weiter" ]] || return 0; sleep 0.1; done; }
+    halt() { : >"$MARKE.da"; local i; for i in $(seq 1200); do [[ ! -e "$MARKE.weiter" ]] || return 0; sleep 0.1; done; }
     docker() {
       case "$1" in
         ps) cat -- "$LISTE" ;;
@@ -2743,10 +2760,11 @@ test_leftover_of_an_interrupted_recreate_never_replaces_a_service() {
     : >"$m.weiter"; test_fail "compose restart starts the new container of a running compose up"
   fi
   assert_contains "$out" "sein Ende abwarten, dann wiederholen."
-  fibu_run "$env_file" "$stub" 'compose up -d app' >"$m.2" 2>&1 &
+  # shellcheck disable=SC2016 # Expansion erst in fibu_run
+  fibu_run "$env_file" 'tcms_sleep() { : >"$MARKE.wartet"; sleep "$1"; }; '"$stub" 'compose up -d app' >"$m.2" 2>&1 &
   zweiter=$!
-  sleep 1
-  [[ ! -e "$m.gesehen" ]] && cmp -s "$LISTE" "$m.vorher" || { : >"$m.weiter"; test_fail "a second terminal interferes with a running compose up"; }
+  wartet_auf_sperre "$m" "$zweiter" && [[ ! -e "$m.gesehen" ]] && cmp -s "$LISTE" "$m.vorher" || \
+    { : >"$m.weiter"; cat "$m.2" >&2; test_fail "a second terminal interferes with a running compose up"; }
   : >"$m.weiter"
   wait "$erster" || { cat "$m.1" >&2; test_fail "compose up failed"; }
   wait "$zweiter" || { cat "$m.2" >&2; test_fail "compose up in a second terminal failed"; }
@@ -2772,15 +2790,17 @@ test_second_terminal_does_not_disturb_the_runtime_files() {
   # shellcheck disable=SC2016 # Expansion erst in fibu_run
   stub='
     S3_GENERATED="$TMP_DIR/zweites.s3"
-    halt() { : >"$MARKE.da"; local i; for i in $(seq 200); do [[ ! -e "$MARKE.weiter" ]] || return 0; sleep 0.1; done; }
+    halt() { : >"$MARKE.da"; local i; for i in $(seq 1200); do [[ ! -e "$MARKE.weiter" ]] || return 0; sleep 0.1; done; }
     load_env; fibu_geheimnisse_laden
   '
-  # Wartet, bis der erste Lauf haelt, startet den zweiten und laesst ihm Zeit.
+  # Wartet, bis der erste Lauf haelt, und startet den zweiten.
   zweites_terminal() {
     until [[ -e "$m.da" ]]; do kill -0 "$erster" 2>/dev/null || { cat "$m.1" >&2; test_fail "Testaufbau: erster Lauf endete vor der Haltestelle"; }; sleep 0.05; done
-    fibu_run "$env_file" "$stub$1" >"$m.2" 2>&1 &
+    fibu_run "$env_file" "$WARTEN_MELDEN$stub$1" >"$m.2" 2>&1 &
     zweiter=$!
-    for _ in $(seq 20); do kill -0 "$zweiter" 2>/dev/null || break; sleep 0.1; done
+  }
+  zweites_terminal_wartet() {
+    wartet_auf_sperre "$m" "$zweiter" || { : >"$m.weiter"; cat "$m.2" >&2; test_fail "$1: the second call does not wait for the running one"; }
   }
 
   # Der erste Lauf ist mitten im Bereitstellen, danach aendert sich die Ablage.
@@ -2792,6 +2812,7 @@ test_second_terminal_does_not_disturb_the_runtime_files() {
     fibu_laufzeit_bereitstellen managed' >"$m.1" 2>&1 &
   erster=$!
   zweites_terminal 'fibu_laufzeit_bereitstellen managed'
+  zweites_terminal_wartet staging
   alt="$(<"$SECRETS_DIR/dienst-token")"; neu="wegwerf-neues-token-0123456789-abcdefghij"
   printf '%s' "$neu" >"$SECRETS_DIR/dienst-token"
   : >"$m.weiter"
@@ -2818,6 +2839,7 @@ test_second_terminal_does_not_disturb_the_runtime_files() {
       run_fibu_migrate' >"$m.1" 2>&1 &
     erster=$!
     zweites_terminal 'docker() { :; }; compose ps'
+    zweites_terminal_wartet "$fall"
     : >"$m.weiter"
     wait "$erster" || { cat "$m.1" >&2; test_fail "$fall: fibu-migrate not started"; }
     wait "$zweiter" || { cat "$m.2" >&2; test_fail "$fall: compose ps failed"; }
@@ -2833,9 +2855,10 @@ test_second_terminal_does_not_disturb_the_runtime_files() {
   fibu_run "$env_file" "$stub"'docker() { halt; }; compose logs -f fibu-api' >"$m.1" 2>&1 &
   erster=$!
   # shellcheck disable=SC2016 # Expansion erst in fibu_run
-  zweites_terminal 'rm -f -- "$FIBU_LAUFZEIT_STAND"; fibu_laufzeit_bereitstellen managed; : >"$MARKE.fertig"'
-  for _ in $(seq 150); do [[ ! -e "$m.fertig" ]] || break; sleep 0.1; done
-  [[ -e "$m.fertig" ]] || { : >"$m.weiter"; test_fail "an open compose logs -f blocks every other call"; }
+  zweites_terminal 'rm -f -- "$FIBU_LAUFZEIT_STAND"; fibu_laufzeit_bereitstellen managed'
+  if wartet_auf_sperre "$m" "$zweiter"; then : >"$m.weiter"; test_fail "an open compose logs -f blocks every other call"; fi
+  wait "$zweiter" || { : >"$m.weiter"; cat "$m.2" >&2; test_fail "a call beside an open compose logs -f failed"; }
+  kill -0 "$erster" 2>/dev/null || test_fail "Testaufbau: compose logs -f endete vor dem zweiten Aufruf"
   : >"$m.weiter"
   wait "$erster" || { cat "$m.1" >&2; test_fail "compose logs failed"; }
   pass "FP-G2-N02: a second terminal (logs, ps) neither breaks a running restore or deploy nor is blocked by an open logs -f"
@@ -2891,16 +2914,21 @@ test_disable_leaves_no_runtime_files_beside_a_running_call() {
     HALTESTELLE="$halt" fibu_run "$env_file" '
       S3_GENERATED="$TMP_DIR/dis-lauf.s3"; docker() { :; }
       eval "halt_basis() $(declare -f "$HALTESTELLE" | tail -n +2)
-        $HALTESTELLE() { : >\"\$MARKE.da\"; for _ in \$(seq 200); do [[ ! -e \"\$MARKE.weiter\" ]] || break; sleep 0.1; done; halt_basis \"\$@\"; }"
+        $HALTESTELLE() { : >\"\$MARKE.da\"; for _ in \$(seq 1200); do [[ ! -e \"\$MARKE.weiter\" ]] || break; sleep 0.1; done; halt_basis \"\$@\"; }"
       rm -f -- "$FIBU_LAUFZEIT_STAND"
       load_env; compose ps' >"$m.1" 2>&1 &
     erster=$!
     until [[ -e "$m.da" ]]; do kill -0 "$erster" 2>/dev/null || { cat "$m.1" >&2; test_fail "Testaufbau: $fall"; }; sleep 0.05; done
-    fibu_run "$env_file" 'docker() { return 1; }; load_env; cmd_fibu_disable' >"$m.2" 2>&1 &
+    fibu_run "$env_file" "$WARTEN_MELDEN"'docker() { return 1; }; load_env; cmd_fibu_disable' >"$m.2" 2>&1 &
     zweiter=$!
-    for _ in $(seq 30); do kill -0 "$zweiter" 2>/dev/null || break; sleep 0.1; done
+    # mitten: disable wartet auf den laufenden Aufruf. wartend: Der haelt noch keine
+    # Sperre; er darf erst weiter, wenn disable fertig ist.
+    if [[ "$fall" == mitten ]]; then
+      wartet_auf_sperre "$m" "$zweiter" || { : >"$m.weiter"; cat "$m.2" >&2; test_fail "$fall: disable does not wait for the running call"; }
+      : >"$m.weiter"
+    fi
+    wait "$zweiter" || { : >"$m.weiter"; cat "$m.2" >&2; test_fail "$fall: disable failed"; }
     : >"$m.weiter"
-    wait "$zweiter" || { cat "$m.2" >&2; test_fail "$fall: disable failed"; }
     wait "$erster" || [[ "$fall" == wartend ]] || { cat "$m.1" >&2; test_fail "$fall: ps failed"; }
     [[ -z "$(find "${lz%/*}" -mindepth 1 2>/dev/null)" ]] || \
       { find "${lz%/*}" >&2; test_fail "$fall: a call that began before fibu disable put the runtime files back"; }

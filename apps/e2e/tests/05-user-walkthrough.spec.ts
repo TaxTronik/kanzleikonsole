@@ -42,24 +42,21 @@ test.describe.serial('Staff: Core-Flows', () => {
   });
 
   test('Globale Suche findet Mandant', async ({ page }) => {
-    // Suche via Tastatur-Shortcut oder Klick auf Such-Icon öffnen
-    await page.keyboard.press('Control+k');
-    const searchInput = page.getByPlaceholder(/Mandanten, Anforderungen/);
-    // Deterministisch statt fixem Sleep: kurz auf das Palette-Input warten;
-    // greift der Shortcut nicht, fällt der Block unten auf die Clients-Seite zurück.
-    await searchInput.waitFor({ state: 'visible', timeout: 2000 }).catch(() => {});
-    // Fallback: manuell Input suchen falls Shortcut nicht greift
-    if (!(await searchInput.isVisible().catch(() => false))) {
-      await page.goto('/staff/clients'); // Clients-Seite hat immer Such-Input
-    }
-    const input = page.getByPlaceholder(/Mandanten|Suche|Suchen/i).first();
-    await expect(
-      input,
-      'Globale Suche oder Mandanten-Suche muss nach Login verfuegbar sein',
-    ).toBeVisible({ timeout: 10_000 });
-    await input.click().catch(() => {});
-    await input.fill('Mustermann');
-    await expect(page.getByText('Mustermann GmbH').first()).toBeVisible({ timeout: 5000 });
+    // Bedienung nur mit der Tastatur; den Klickweg prüft 03-search-reports.
+    const input = page.getByRole('combobox', { name: 'Globale Suche' });
+    // Strg+K greift erst, wenn die Kopfleiste hydriert ist.
+    await expect(async () => {
+      await page.keyboard.press('Control+k');
+      await expect(input).toBeFocused({ timeout: 500 });
+    }).toPass({ timeout: 15_000 });
+    await page.keyboard.type('Mustermann');
+    const option = page
+      .getByRole('listbox', { name: 'Suchergebnisse' })
+      .getByRole('option', { name: /^Mustermann GmbH(?:\s|$)/ });
+    await expect(option).toHaveAttribute('aria-selected', 'true');
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(/\/staff\/clients\/[a-f0-9-]{36}$/);
+    await expect(page.getByRole('heading', { name: 'Mustermann GmbH', exact: true })).toBeVisible();
   });
 
   test('Mandanten-Liste mit Test-Mandant', async ({ page }) => {

@@ -110,9 +110,12 @@ unterbrechung() {
   : >"$CALLS.unterbrochen"
   printf 'UNTERBRECHUNG %s\n' "$UNTERBRECHUNG" >>"$CALLS"
   if [[ "$stelle" == "vor:CREATE DATABASE" ]]; then
-    # Das psql im Container laeuft weiter und legt die Datenbank etwas spaeter an.
-    setsid psql -X -q -U fibu -d postgres -c 'SELECT pg_sleep(1) /* fibu_restore_neu */' -c 'CREATE DATABASE fibu_restore_neu' </dev/null >/dev/null 2>&1 &
-    until [[ "$(sql postgres "SELECT count(*) FROM pg_stat_activity WHERE query LIKE 'SELECT pg_sleep(1) /*%'")" == 1 ]]; do sleep 0.05; done
+    # Das psql im Container laeuft weiter und legt die Datenbank an, sobald der
+    # Test es freigibt (nachzuegler_abwarten).
+    PGAPPNAME=nachzuegler setsid psql -X -q -U fibu -d postgres \
+      -c "DO \$\$ BEGIN WHILE NOT EXISTS (SELECT 1 FROM pg_class WHERE relname = 'nachzuegler_frei') AND clock_timestamp() < now() + interval '5 min' LOOP PERFORM pg_sleep(0.05); END LOOP; END \$\$ /* fibu_restore_neu */" \
+      -c 'CREATE DATABASE fibu_restore_neu' </dev/null >/dev/null 2>&1 &
+    until [[ "$(sql postgres "SELECT count(*) FROM pg_stat_activity WHERE application_name = 'nachzuegler' AND query LIKE 'DO %'")" == 1 ]]; do sleep 0.05; done
   fi
   bash -c 'trap "exit 1" HUP INT TERM; kill -s "$1" 0; sleep 10' _ "$signal"
   return 0
@@ -318,6 +321,17 @@ unterbrochener_restore() {
     HUP/*"CREATE DATABASE"|HUP/*"pg_restore -U fibu"|HUP/*RENAME|INT/*"CREATE DATABASE"|INT/*"pg_restore -U fibu"|INT/*RENAME)
       assert_contains "$CALLS" "ZWEITES SIGNAL" ;;
   esac
+}
+
+# Gibt das psql frei, das nach dem Abbruch im Container weiterlief, und wartet auf
+# sein Ende. Hat der Restore es beendet, ist seine Sitzung schon weg; sonst legt es
+# fibu_restore_neu jetzt an, gleich wie lange das Aufraeumen gedauert hat. Die Sperre
+# des Restores hat es geerbt: Erst wenn sie frei ist, laeuft auch das Programm nicht mehr.
+nachzuegler_abwarten() {
+  sql postgres 'CREATE TABLE public.nachzuegler_frei ()'
+  until [[ "$(sql postgres "SELECT count(*) FROM pg_stat_activity WHERE application_name = 'nachzuegler'")" == 0 ]]; do sleep 0.05; done
+  sql postgres 'DROP TABLE public.nachzuegler_frei'
+  flock -w 60 "$SECRETS_DIR/sperre" true || test_fail "Testaufbau: das unterbrochene psql endet nicht"
 }
 
 assert_deploy_und_sicherung_gesperrt() {
@@ -851,7 +865,7 @@ test_pg_signal_ends_the_restore_at_every_step() {
         [[ "$stand" == "2000" && -e "$RESTORE_STATE" ]] || test_fail "$fall: getauscht, aber Stand $stand ohne Merker"
         assert_deploy_und_sicherung_gesperrt "$fall" ;;
       bestand/*)
-        [[ "$stelle" != "vor:CREATE DATABASE" ]] || sleep 1.5
+        [[ "$stelle" != "vor:CREATE DATABASE" ]] || nachzuegler_abwarten
         [[ "$stand" == "6" && "$(datenbanken)" == "fibu" && ! -e "$RESTORE_STATE" ]] || \
           { cat "$OUT" >&2; test_fail "$fall: bisheriger Stand nicht unversehrt: $stand Buchungen, $(datenbanken)"; }
         assert_contains "$OUT" "Die bisherige fibu-Datenbank ist unveraendert"
