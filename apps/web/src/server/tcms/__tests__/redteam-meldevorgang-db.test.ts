@@ -247,17 +247,18 @@ class TaxCmsAttrappe {
     // erst nach dem Commit greift – genau der Grenzfall der langen Ablage.
     let commitSend!: () => void;
     const sendDarfCommitten = new Promise<void>((r) => (commitSend = r));
-    let sperreGesetzt!: () => void;
-    const sperreBereit = new Promise<void>((r) => (sperreGesetzt = r));
+    let sperreGesetzt!: (pid: number) => void;
+    const sperreBereit = new Promise<number>((r) => (sperreGesetzt = r));
 
     const sendTx = owner
       .$transaction(
         async (tx) => {
+          const [own] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
           await tx.$executeRaw`
             UPDATE tcms_portal_report
                SET sent_at = now(), payload_enc = ${payloadEnc}
              WHERE id = ${v!.id}::uuid`;
-          sperreGesetzt();
+          sperreGesetzt(own!.pid);
           await sendDarfCommitten;
         },
         { timeout: 30_000, maxWait: 30_000 },
@@ -266,14 +267,28 @@ class TaxCmsAttrappe {
         throw e;
       });
 
-    await sperreBereit; // sent_at/payload gesetzt, Zeile gesperrt, noch nicht committet.
+    // sent_at/payload gesetzt, Zeile gesperrt, noch nicht committet.
+    const sendePid = await sperreBereit;
 
     // Klärung starten: findMany sieht die committete Fassung (nie gesendet),
     // das Beanspruchen blockiert an der Zeilensperre.
     const klarPromise = offeneMeldungenKlaeren(tcms.als, ctxFuer(kontakt), bezug(kontakt));
-    await new Promise((r) => setTimeout(r, 400)); // Zeit für findMany + blockierendes Update.
-    commitSend(); // „Senden“ committet → Zeile ist jetzt gesendet.
-    await sendTx;
+    try {
+      // Wartet das Update, hat findMany den alten Stand gelesen. Die Frist begrenzt nur den
+      // Fehlerfall; sie liegt unter lock_timeout der App-Rolle (5 s).
+      await vi.waitFor(
+        async () => {
+          const [blockiert] = await owner.$queryRaw<Array<{ count: number }>>`
+            SELECT count(*)::int AS count FROM pg_stat_activity
+             WHERE ${sendePid}::int = ANY (pg_blocking_pids(pid))`;
+          expect(blockiert?.count).toBeGreaterThan(0);
+        },
+        { timeout: 4_000, interval: 25 },
+      );
+    } finally {
+      commitSend(); // „Senden“ committet → Zeile ist jetzt gesendet.
+      await sendTx;
+    }
     const k = await klarPromise;
 
     // Der Dienst wurde im Freigabe-Zweig nie gerufen (Klärung hielt ihn für nie gesendet).

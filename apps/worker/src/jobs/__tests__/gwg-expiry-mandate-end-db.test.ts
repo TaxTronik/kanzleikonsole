@@ -69,6 +69,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 describeDb('gwg-expiry-check: Mandatsende und Hinweis der Stufe 3', () => {
   const owner: Owner = prismaOwner;
   const tenants: string[] = [];
+  // Im Fenster der Stufe 1.
+  const soon = { validUntil: new Date(Date.now() + 60 * DAY_MS) };
 
   async function tenantWithAdmin(label: string): Promise<{ tenant: string; admin: string }> {
     const tenant = await createTenantFixture(owner, label);
@@ -94,8 +96,15 @@ describeDb('gwg-expiry-check: Mandatsende und Hinweis der Stufe 3', () => {
   const statusOf = async (id: string) =>
     (await owner.gwgCheck.findUniqueOrThrow({ where: { id }, select: { status: true } })).status;
 
-  const waitUntilAfter = (time: Date) =>
-    new Promise((resolve) => setTimeout(resolve, Math.max(0, time.getTime() - Date.now() + 200)));
+  // Gerade abgelaufen, erst nach dem Aufbau: Die Aktivierung verlangt eine gültige Prüfung.
+  // Mit Triggern deaktivierte schon dieses UPDATE den Mandanten, nicht erst der Lauf.
+  // Einzeln in Anlagereihenfolge: Der Lauf sortiert nicht, liest „defekt“ so aber in der Regel
+  // zuerst.
+  const letExpire = (...checkIds: string[]) =>
+    ohneSchutztrigger(async (tx) => {
+      const validUntil = new Date(Date.now() - 1_000);
+      for (const id of checkIds) await tx.gwgCheck.update({ where: { id }, data: { validUntil } });
+    });
 
   const run = (tenantId: string) =>
     processors.get('gwg-expiry-check')!({ data: { tenantId } }) as Promise<Record<string, number>>;
@@ -114,11 +123,9 @@ describeDb('gwg-expiry-check: Mandatsende und Hinweis der Stufe 3', () => {
 
   it('mahnt beendete und anonymisierte Mandate nicht, schreibt den Status aber fort', async () => {
     const { tenant, admin } = await tenantWithAdmin('gwg-mandatsende');
-    const soon = { validUntil: new Date(Date.now() + 60 * DAY_MS) };
-    const expiring = { validUntil: new Date(Date.now() + 1_500) };
     const idExpiryDate = new Date(Date.now() + 30 * DAY_MS);
     const ended = await clientWithCheck(tenant, admin, 'beendet', { ...soon, idExpiryDate });
-    const endedExpired = await clientWithCheck(tenant, admin, 'beendet-abgelaufen', expiring);
+    const endedExpired = await clientWithCheck(tenant, admin, 'beendet-abgelaufen', soon);
     const anonymized = await clientWithCheck(tenant, admin, 'anonymisiert', {
       ...soon,
       idExpiryDate,
@@ -142,7 +149,7 @@ describeDb('gwg-expiry-check: Mandatsende und Hinweis der Stufe 3', () => {
         resourceId: ended.check,
       },
     });
-    await waitUntilAfter(expiring.validUntil);
+    await letExpire(endedExpired.check);
 
     await expect(run(tenant)).resolves.toMatchObject({
       stage1: 0,
@@ -175,13 +182,12 @@ describeDb('gwg-expiry-check: Mandatsende und Hinweis der Stufe 3', () => {
 
   it('übergeht eine vernichtete Prüfung, die ihren Status behalten hat', async () => {
     const { tenant, admin } = await tenantWithAdmin('gwg-vernichtet');
-    const abgelaufen = { validUntil: new Date(Date.now() + 1_500) };
-    const vernichtet = await clientWithCheck(tenant, admin, 'vernichtet', abgelaufen);
-    const laufend = await clientWithCheck(tenant, admin, 'laufend', abgelaufen);
+    const vernichtet = await clientWithCheck(tenant, admin, 'vernichtet', soon);
+    const laufend = await clientWithCheck(tenant, admin, 'laufend', soon);
     await ohneSchutztrigger((tx) =>
       tx.gwgCheck.update({ where: { id: vernichtet.check }, data: { destroyedAt: new Date() } }),
     );
-    await waitUntilAfter(abgelaufen.validUntil);
+    await letExpire(vernichtet.check, laufend.check);
 
     await expect(run(tenant)).resolves.toMatchObject({ stage3: 1 });
 
@@ -194,10 +200,9 @@ describeDb('gwg-expiry-check: Mandatsende und Hinweis der Stufe 3', () => {
 
   it('holt Statuswechsel und Hinweis der Stufe 3 gemeinsam nach, wenn der Hinweis scheitert', async () => {
     const { tenant, admin } = await tenantWithAdmin('gwg-hinweis');
-    const expiring = { validUntil: new Date(Date.now() + 1_500) };
-    const defekt = await clientWithCheck(tenant, admin, 'defekt', expiring);
-    const gesund = await clientWithCheck(tenant, admin, 'gesund', expiring);
-    await waitUntilAfter(expiring.validUntil);
+    const defekt = await clientWithCheck(tenant, admin, 'defekt', soon);
+    const gesund = await clientWithCheck(tenant, admin, 'gesund', soon);
+    await letExpire(defekt.check, gesund.check);
     h.failNotice = defekt.check;
 
     await anwendungAbgewiesen(run(tenant), `${tenant}: connection terminated`);

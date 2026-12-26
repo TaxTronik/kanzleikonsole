@@ -9,7 +9,7 @@
 // Bestätigungsdialog.
 import { randomUUID } from 'node:crypto';
 import { startTransition, use, useLayoutEffect, useState, type ReactNode } from 'react';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   assertLoopbackDatabase,
@@ -125,7 +125,9 @@ if (enabled) assertLoopbackDatabase('DB_TESTS');
   const absenden = async (button: HTMLElement) => {
     const form = button.closest('form')!;
     await klicken(button);
-    await vi.waitFor(() =>
+    // Nicht vi.waitFor: Dessen 1 s reicht unter Last nicht für eine Action gegen PostgreSQL.
+    // Die Frist aus dom-setup.ts begrenzt nur den Fehlerfall.
+    await waitFor(() =>
       expect(form.isConnected && form.getAttribute('aria-busy') === 'true').toBe(false),
     );
     // Schließt sich das Formular schon in der Action, steht ihr Ergebnis noch aus; der
@@ -1401,7 +1403,7 @@ if (enabled) assertLoopbackDatabase('DB_TESTS');
         expect(h.router.refresh).not.toHaveBeenCalled();
         h.session = session;
         await act(async () => weiter());
-        await vi.waitFor(() => expect(h.router.refresh).toHaveBeenCalledTimes(1));
+        await waitFor(() => expect(h.router.refresh).toHaveBeenCalledTimes(1));
         await act(async () => {});
       }
 
@@ -1532,8 +1534,10 @@ if (enabled) assertLoopbackDatabase('DB_TESTS');
         } else {
           fireEvent.click(speichern);
           rerender(ueberholt);
-          await vi.waitFor(async () => expect((await zeile()).number).toBe('L03X00T49'));
-          await vi.waitFor(ohneOffeneEingaben);
+          // Die Antwort ist da, wenn auch das zweite Speichern die Seite neu anfordert.
+          await waitFor(() => expect(h.router.refresh).toHaveBeenCalledTimes(2));
+          await act(async () => {});
+          expect((await zeile()).number).toBe('L03X00T49');
         }
         for (const stand of ['überholt', 'frisch']) {
           if (stand === 'frisch') rerender(await seite());
@@ -1601,7 +1605,7 @@ if (enabled) assertLoopbackDatabase('DB_TESTS');
       fireEvent.change(wahl, { target: { value: wahl.options[1]!.value } });
       fireEvent.click(speichern);
       rerender(await seite());
-      await vi.waitFor(() =>
+      await waitFor(() =>
         expect(nummer().closest('details.details-box')?.textContent).toMatch(/^Nicht zugeordnete/),
       );
       const grund = await screen.findByText(/^Das Ausstellungsdatum darf nicht in der Zukunft/);
@@ -1647,7 +1651,7 @@ if (enabled) assertLoopbackDatabase('DB_TESTS');
         aufklappen(speichernKnopf());
         fireEvent.click(speichernKnopf());
         await zuklappen(personenbereich(ausgestellt()));
-        await vi.waitFor(() => expect(sichtbareMeldungen(), `Versuch ${versuch}`).toHaveLength(1));
+        await waitFor(() => expect(sichtbareMeldungen(), `Versuch ${versuch}`).toHaveLength(1));
         expect(sichtbareMeldungen()[0]).toMatch(ZUKUNFT);
       }
     }, 30_000);
@@ -2079,7 +2083,7 @@ if (enabled) assertLoopbackDatabase('DB_TESTS');
 
           await fremdeAenderung();
           await speichern('HRB 4');
-          await vi.waitFor(() => expect(grund().length).toBeGreaterThan(0));
+          await waitFor(() => expect(grund().length).toBeGreaterThan(0));
           await act(async () => zeigen(await seite()));
           expect(await gespeichert()).toBe(false);
 
@@ -2087,11 +2091,16 @@ if (enabled) assertLoopbackDatabase('DB_TESTS');
           const angefordert = new Promise<ReactNode>((resolve) => (eintreffen = resolve));
           h.router.refresh.mockImplementation(() => zeigen(angefordert));
           await speichern('HRB 5');
-          await vi.waitFor(async () => {
-            await act(async () => {});
-            expect(await gespeichert()).toBe(true);
-            expect(h.router.refresh).toHaveBeenCalled();
-          });
+          // vi.waitFor kennt die Frist aus dom-setup.ts nicht; auch hier begrenzt sie nur den
+          // Fehlerfall.
+          await vi.waitFor(
+            async () => {
+              await act(async () => {});
+              expect(await gespeichert()).toBe(true);
+              expect(h.router.refresh).toHaveBeenCalled();
+            },
+            { timeout: 10_000 },
+          );
           await act(async () => {});
           expect(grund()).toEqual([]);
           const neueSeite = await seite();
@@ -2132,7 +2141,7 @@ if (enabled) assertLoopbackDatabase('DB_TESTS');
       expect(behoerde('L02X00T48').value).toBe('Stadt Hamburg');
       fireEvent.change(behoerde('L02X00T48'), { target: { value: 'Stadt Bremen' } });
       expect(behoerde('L02X00T48').value).toBe('Stadt Bremen');
-      await vi.waitFor(async () => expect((await zeile()).issuedBy).toBe('Stadt Kiel'));
+      await waitFor(async () => expect((await zeile()).issuedBy).toBe('Stadt Kiel'));
       await act(async () => {});
       expect(behoerde('L02X00T48').value).toBe('Stadt Bremen');
       rerender(await seite());
@@ -2203,7 +2212,7 @@ if (enabled) assertLoopbackDatabase('DB_TESTS');
         if (abwarten) await absenden(speichern);
         else fireEvent.click(speichern);
         rerender(ueberholt);
-        await vi.waitFor(() =>
+        await waitFor(() =>
           expect(bereich('Allgemeine Angaben').getByText('Hamburg')).toBeTruthy(),
         );
         expect(bereich('Allgemeine Angaben').queryByText('Berlin')).toBeNull();

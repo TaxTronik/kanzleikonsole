@@ -537,12 +537,18 @@ import type { RouteDraft } from '../n8n-form-types';
       const { id } = await owner.n8nOutbox.create({
         data: { tenantId, event, payload: {}, status: 'UNROUTED' },
       });
-      const beginn = Date.now();
+      // Eine Wartezeit endet 2 s nach dem ersten Auftrag, drei nacheinander erst nach 6 s. Der
+      // Wecker läuft ab diesem Auftrag, damit die Datenbankzeit davor nicht mitzählt.
+      let zweiteWartezeitVorbei = false;
+      h.add.mockImplementationOnce(() => {
+        setTimeout(() => (zweiteWartezeitVorbei = true), 4_000);
+        return new Promise(() => undefined);
+      });
       await expect(replayUnroutedN8nEventAction(id)).resolves.toEqual({
         ok: true,
         message: '3 Ziel(e) zugeordnet; 3 warten auf automatische Queue-Reconciliation.',
       });
-      expect(Date.now() - beginn).toBeLessThan(4_000);
+      expect(zweiteWartezeitVorbei).toBe(false);
       expect((await ereignis(id)).status).toBe('PENDING');
     });
   });

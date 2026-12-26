@@ -29,7 +29,7 @@ vi.mock('@/server/container', async () => {
   return { evidenceService: new EvidenceService(new LocalTimestampAdapter()) };
 });
 
-import { withTenantContext } from '@taxtronik/db';
+import { withTenantContext, type TxClient } from '@taxtronik/db';
 import { anwendungAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 import { lockWorkflowItemTx } from '@taxtronik/db/workflow-lifecycle';
 import { createRequestAction } from '@/app/staff/(protected)/clients/[id]/requests/actions';
@@ -100,6 +100,22 @@ const formular = (felder: Record<string, string>) => {
     await anwendungAbgewiesen(deleteArticleAction(null, formular({ id })), 'WEITERLEITUNG');
     expect(m.ziel).toBe('/staff/knowledge');
   };
+  const sitzung = async (tx: TxClient) => {
+    const [eigene] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+    return eigene!.pid;
+  };
+  // Die Frist begrenzt nur den Fehlerfall; sie liegt unter lock_timeout der App-Rolle (5 s).
+  const jemandWartetAuf = (pid: number) =>
+    vi.waitFor(
+      async () => {
+        const [stand] = await f.owner.$queryRaw<Array<{ wartet: boolean }>>`
+          SELECT EXISTS (
+            SELECT 1 FROM pg_stat_activity WHERE ${pid}::int = ANY (pg_blocking_pids(pid))
+          ) AS wartet`;
+        expect(stand!.wartet).toBe(true);
+      },
+      { timeout: 4_000, interval: 25 },
+    );
   const anfordern = async (templateId: string) => {
     const requestId = crypto.randomUUID();
     await anwendungAbgewiesen(
@@ -377,10 +393,12 @@ const formular = (felder: Record<string, string>) => {
     // Der Start hat die IDs geprüft und noch nicht festgeschrieben.
     await withTenantContext(ctx, async (tx) => {
       const wikiArticleIds = await availableArticleIdsTx(tx, wf.steps[0]!.wikiArticleIds);
+      const start = await sitzung(tx);
       loeschung = loeschen(id).then(() => {
         fertig = true;
       });
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      loeschung.catch(() => undefined);
+      await jemandWartetAuf(start);
       expect(fertig).toBe(false);
       await tx.workflowInstance.create({
         data: {
@@ -413,16 +431,10 @@ const formular = (felder: Record<string, string>) => {
     // Löschen hält den Artikel und wartet auf den Schritt.
     const uebernommen = await withTenantContext(ctx, async (tx) => {
       await lockWorkflowItemTx(tx, itemId);
-      const [eigene] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+      const anstoss = await sitzung(tx);
       loeschung = loeschen(weg);
       loeschung.catch(() => undefined);
-      await vi.waitFor(async () => {
-        const [stand] = await f.owner.$queryRaw<Array<{ wartet: boolean }>>`
-          SELECT EXISTS (
-            SELECT 1 FROM pg_stat_activity
-             WHERE ${eigene!.pid}::int = ANY (pg_blocking_pids(pid))) AS wartet`;
-        expect(stand!.wartet).toBe(true);
-      });
+      await jemandWartetAuf(anstoss);
       return availableArticleIdsTx(tx, [weg, bleibt]);
     });
     await loeschung;

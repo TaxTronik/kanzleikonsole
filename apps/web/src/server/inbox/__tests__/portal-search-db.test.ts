@@ -3,8 +3,8 @@
 // Review-Finding P-10, Folgepunkt Welle 15: Die Suche im Posteingang des
 // Mandantenportals filterte per ILIKE unter RLS. Jede Thread-Zeile des
 // Mandanten durchlief zuerst die Kontakt-Policy; bei einem Mandanten mit
-// 30.000 Threads dauerte eine Suche über 2 s. Diese Suite verlangt eine
-// begrenzte, schnelle Antwort, dieselben Treffer wie die bisherige Abfrage,
+// 30.000 Threads dauerte eine Suche über 2 s. Diese Suite verlangt, dass die
+// Policy nur die Treffer prüft, dieselben Treffer wie die bisherige Abfrage,
 // den Hinweis bei mehr als 500 Treffern und dass ein Portalnutzer nie
 // Nachrichten anderer Mandanten oder Tenants erhält. Echtes PostgreSQL über die
 // App-Rolle (RLS).
@@ -21,6 +21,7 @@ vi.mock('@/server/logger', () => ({ log: { error: vi.fn(), warn: vi.fn(), info: 
 
 import { listPortalInboxThreadsTx, type InboxListResult } from '../queries';
 import { INBOX_PAGE_SIZE } from '../constants';
+import { inboxMetadataSearch } from '../search';
 
 // B-02: lokal per PORTAL_INBOX_SEARCH_DB_TEST=1, im db-CI-Job per DB_TESTS=1.
 const enabled = process.env.PORTAL_INBOX_SEARCH_DB_TEST === '1' || process.env.DB_TESTS === '1';
@@ -32,8 +33,11 @@ if (!enabled && process.env.CI === 'true') {
 
 /** Threads des großen Mandanten; vorher kostete jede Zeile die Kontakt-Policy. */
 const LARGE = 30_000;
-/** Zeitgrenze je Suchaufruf; vorher dauerte derselbe Aufruf über 2 s. */
-const MAX_MS = 1_000;
+/**
+ * Grenze der Kontaktzugriffe je Suchaufruf: Raum für 500 Treffer und ihre Seite, nicht für
+ * jeden Thread. Gezählt statt gestoppt, damit das Tempo des Rechners nicht mitentscheidet.
+ */
+const MAX_ZUGRIFFE = LARGE / 10;
 
 (enabled ? describe : describe.skip)('P-10: Suche im Mandantenportal-Posteingang', () => {
   const owner = new PrismaClient({
@@ -135,28 +139,55 @@ const MAX_MS = 1_000;
     }
   });
 
-  async function search(
-    who: { clientId: string; contactId: string },
-    filters: { query: string; page?: number },
-    tenant = tenantId,
-  ): Promise<{ result: InboxListResult; ms: number }> {
-    const start = performance.now();
-    const result = await app.$transaction(
+  /** Scans auf client_contact in dieser Sitzung: Die Kontakt-Policy löst je Zeile einen aus. */
+  async function kontaktScans(tx: TxClient): Promise<number> {
+    const [zeile] = await tx.$queryRaw<Array<{ n: number }>>`
+      SELECT (pg_stat_get_xact_numscans('public.client_contact'::regclass)
+              + sum(pg_stat_get_xact_numscans(indexrelid)))::int AS n
+        FROM pg_index WHERE indrelid = 'public.client_contact'::regclass`;
+    return zeile!.n;
+  }
+
+  /** Ergänzt `work` um die Zahl seiner Kontaktzugriffe. */
+  function gezaehlt<T>(work: (tx: TxClient) => Promise<T>) {
+    return async (tx: TxClient): Promise<{ result: T; zugriffe: number }> => {
+      const vorher = await kontaktScans(tx);
+      const result = await work(tx);
+      return { result, zugriffe: (await kontaktScans(tx)) - vorher };
+    };
+  }
+
+  /** Führt `work` als Kontakt über die App-Rolle aus. */
+  function alsKontakt<T>(
+    contactId: string,
+    tenant: string,
+    work: (tx: TxClient) => Promise<T>,
+  ): Promise<T> {
+    return app.$transaction(
       async (tx) => {
         await tx.$queryRaw`SELECT set_config('app.current_tenant_id', ${tenant}, true),
-          set_config('app.current_actor_id', ${who.contactId}, true),
+          set_config('app.current_actor_id', ${contactId}, true),
           set_config('app.current_actor_type', 'CLIENT_CONTACT', true)`;
-        return listPortalInboxThreadsTx(
-          tx as TxClient,
-          { tenantId: tenant, clientId: who.clientId, contactId: who.contactId },
-          filters,
-        );
+        return work(tx as TxClient);
       },
-      // Großzügig, damit der alte Pfad an der Zeitgrenze statt am Abbruch scheitert.
+      // Großzügig, damit der alte Pfad an der Zählung statt am Abbruch scheitert.
       { timeout: 300_000, maxWait: 10_000 },
     );
-    return { result, ms: performance.now() - start };
   }
+
+  type Wer = { clientId: string; contactId: string };
+  type Filter = { query: string; page?: number };
+
+  const suche =
+    (who: Wer, filters: Filter, tenant = tenantId) =>
+    (tx: TxClient): Promise<InboxListResult> =>
+      listPortalInboxThreadsTx(
+        tx,
+        { tenantId: tenant, clientId: who.clientId, contactId: who.contactId },
+        filters,
+      );
+  const search = (who: Wer, filters: Filter, tenant = tenantId) =>
+    alsKontakt(who.contactId, tenant, suche(who, filters, tenant));
 
   /** Erwartete Reihenfolge über die Owner-Verbindung (nur Threads des Mandanten). */
   async function expectedIds(clientId: string, term: string) {
@@ -168,24 +199,42 @@ const MAX_MS = 1_000;
     return rows.map((row) => row.id);
   }
 
-  it('antwortet beim großen Mandanten schnell und begrenzt', { timeout: 600_000 }, async () => {
-    const selten = await search(gross, { query: 'zylinderkopf' });
-    expect(selten.ms, `selten: ${Math.round(selten.ms)} ms`).toBeLessThan(MAX_MS);
+  it('prüft beim großen Mandanten nur die Treffer', { timeout: 600_000 }, async () => {
+    // Gegenmessung: Die frühere Abfrage liest den Kontakt für jeden Thread des Mandanten.
+    const frueher = await alsKontakt(
+      gross.contactId,
+      tenantId,
+      gezaehlt((tx) =>
+        tx.portalInboxThread.count({
+          where: {
+            tenantId,
+            clientId: gross.clientId,
+            OR: inboxMetadataSearch('zylinderkopf', 'portal'),
+          },
+        }),
+      ),
+    );
+    expect(frueher.zugriffe).toBeGreaterThanOrEqual(LARGE);
+
+    const zaehle = (filters: Filter) =>
+      alsKontakt(gross.contactId, tenantId, gezaehlt(suche(gross, filters)));
+    const selten = await zaehle({ query: 'zylinderkopf' });
+    expect(selten.zugriffe, 'selten').toBeLessThan(MAX_ZUGRIFFE);
     expect(selten.result.items.map((item) => item.id)).toEqual(
       await expectedIds(gross.clientId, 'zylinderkopf'),
     );
     expect(selten.result.portalSearch).toEqual({ truncated: false, limit: 500 });
 
-    const haeufig = await search(gross, { query: 'belege' });
-    expect(haeufig.ms, `häufig: ${Math.round(haeufig.ms)} ms`).toBeLessThan(MAX_MS);
+    const haeufig = await zaehle({ query: 'belege' });
+    expect(haeufig.zugriffe, 'häufig').toBeLessThan(MAX_ZUGRIFFE);
     expect(haeufig.result.portalSearch).toEqual({ truncated: true, limit: 500 });
     expect(haeufig.result.total).toBe(500);
     expect(haeufig.result.totalPages).toBe(500 / INBOX_PAGE_SIZE);
     const erwartet = await expectedIds(gross.clientId, 'belege');
     expect(haeufig.result.items.map((item) => item.id)).toEqual(erwartet.slice(0, INBOX_PAGE_SIZE));
     // Letzte Seite innerhalb der Grenze; eine Seite dahinter fällt auf sie zurück.
-    const letzte = await search(gross, { query: 'belege', page: 999 });
-    expect(letzte.ms).toBeLessThan(MAX_MS);
+    const letzte = await zaehle({ query: 'belege', page: 999 });
+    expect(letzte.zugriffe, 'letzte Seite').toBeLessThan(MAX_ZUGRIFFE);
     expect(letzte.result.page).toBe(500 / INBOX_PAGE_SIZE);
     expect(letzte.result.items.map((item) => item.id)).toEqual(
       erwartet.slice(500 - INBOX_PAGE_SIZE, 500),
@@ -198,7 +247,7 @@ const MAX_MS = 1_000;
     expect(erwartet.length).toBeGreaterThan(INBOX_PAGE_SIZE);
     const seen: string[] = [];
     for (let page = 1; page <= Math.ceil(erwartet.length / INBOX_PAGE_SIZE); page++) {
-      const { result } = await search(klein, { query: 'belege', page });
+      const result = await search(klein, { query: 'belege', page });
       expect(result.total).toBe(erwartet.length);
       expect(result.portalSearch?.truncated).toBe(false);
       for (const item of result.items) expect(item.clientId).toBe(klein.clientId);
@@ -208,10 +257,10 @@ const MAX_MS = 1_000;
 
     // Großer Mandant: die jüngeren gleichnamigen Threads des kleinen Mandanten
     // und des fremden Tenants erscheinen nie.
-    const { result } = await search(gross, { query: 'belege quartal 1' });
+    const result = await search(gross, { query: 'belege quartal 1' });
     for (const item of result.items) expect(item.clientId).toBe(gross.clientId);
     const fremde = await search(fremd, { query: 'belege' }, foreignTenantId);
-    for (const item of fremde.result.items) expect(item.clientId).toBe(fremd.clientId);
-    expect(fremde.result.total).toBe(47);
+    for (const item of fremde.items) expect(item.clientId).toBe(fremd.clientId);
+    expect(fremde.total).toBe(47);
   });
 });

@@ -50,6 +50,7 @@ import {
   stapelAnlegen,
   stapelFestschreiben,
 } from './helpers/fibu';
+import { gotoReady } from './helpers/page-ready';
 import { ensurePortalContact, loginAsContact } from './helpers/portal-auth';
 import { psql } from './helpers/postgres';
 import { bankCsv, chooseFiles, eInvoice, openInbound, unlockTaxone } from './helpers/taxone';
@@ -318,6 +319,8 @@ test.describe
           WHERE d.title LIKE ${sqlText(`RE-${run}-%`)} AND r.fibu_angenommen_am IS NOT NULL`,
       );
     await expect.poll(accepted, { timeout: 90_000, intervals: [2_000] }).toBe('11');
+    // Vor dem Ende der ersten Sendung käme der Auszug in die Warteschlange der Seite.
+    await expect(page.getByText(/^11 Dateien sind angekommen\./)).toBeVisible();
     await chooseFiles(page, [
       {
         name: `umsaetze-${run}.csv`,
@@ -338,6 +341,8 @@ test.describe
         ]),
       },
     ]);
+    // Erst jetzt ist der Auszug abgelegt; ein Neuladen davor kann die Sendung abbrechen.
+    await expect(page.getByText(`„umsaetze-${run}.csv“ ist angekommen.`)).toBeVisible();
 
     // Zehn Belege stehen zur Wahl, den elften nennt der Hinweis; „Keine davon“ führt zu ihm.
     const question = page.getByRole('region', { name: 'Frage zum Kontoauszug' });
@@ -420,6 +425,10 @@ test.describe
     await expect(lead.getByText('Diese Fassung ist überholt.')).toBeVisible();
     await lead.getByLabel(`Ich bestätige die Korrektur des Zeitraums ${label}.`).check();
     await lead.getByRole('button', { name: 'Berichtigung beauftragen' }).click();
+    // Erst die Meldung belegt den Auftrag; ein Seitenwechsel davor kann die Sendung abbrechen.
+    await expect(
+      lead.getByRole('status').filter({ hasText: `${label}: neue Revision beauftragt` }),
+    ).toBeVisible();
     await expect(async () => {
       await lead.goto(`${base}/steuern?year=${ended.year}`);
       await expect(row).toContainText('Revision 3 von 3', { timeout: 2_000 });
@@ -489,6 +498,7 @@ test.describe
   }, testInfo) => {
     const base = `/staff/clients/${fixtureClientId('voranmeldung')}/fibu`;
     const lead = await loginAs(browser, ADMIN_EMAIL);
+    const label = `${MONTHS[ended.month - 1]} ${ended.year}`;
     const liste = `${base}/steuern?year=${ended.year}`;
     const row = lead.getByTestId(`vat-row-VAT_ADVANCE-${ended.period}`);
 
@@ -518,8 +528,13 @@ test.describe
     await snapshot(lead, testInfo, '7-ueberholt');
 
     // Neu berechnet gilt sie wieder.
-    await lead.goto(liste);
-    await lead.getByRole('button', { name: 'Entwurf berechnen' }).click();
+    const berechnen = lead.getByRole('button', { name: 'Entwurf berechnen' });
+    await gotoReady(lead, liste, berechnen);
+    await berechnen.click();
+    // Erst die Meldung belegt den Auftrag; ein Neuladen davor kann die Sendung abbrechen.
+    await expect(
+      lead.getByRole('status').filter({ hasText: `Entwurf ${label} beauftragt` }),
+    ).toBeVisible();
     await expect(async () => {
       await lead.reload();
       await expect(row).toContainText('Revision 4 von 4', { timeout: 2_000 });
@@ -543,7 +558,7 @@ test.describe
     await snapshot(lead, testInfo, '8-wechsel-auf-vierteljahre');
     await lead.goto(liste);
     const fruehere = lead.getByRole('region', { name: 'Entwürfe einer früheren Einstellung' });
-    await expect(fruehere).toContainText(`${MONTHS[ended.month - 1]} ${ended.year}`);
+    await expect(fruehere).toContainText(label);
     await expect(fruehere).toContainText('4 Revisionen');
     await snapshot(lead, testInfo, '9-fruehere-entwuerfe');
     await lead.context().close();

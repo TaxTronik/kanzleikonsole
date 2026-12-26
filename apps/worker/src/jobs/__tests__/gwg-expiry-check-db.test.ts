@@ -65,6 +65,7 @@ vi.mock('@taxtronik/db', async (importOriginal) => {
 });
 
 import { prisma, withSystemContext } from '@taxtronik/db';
+import { ohneSchutztrigger } from '@taxtronik/db/testing/admin-verbindung';
 import { processors } from './mocks/bullmq';
 import '../gwg-expiry-check';
 
@@ -95,10 +96,9 @@ describeDb('S-01 gwg-expiry-check via the app role', () => {
       validUntil: new Date(now + 60 * DAY_MS),
       idExpiryDate: new Date(now + 30 * DAY_MS),
     });
-    // Stufe 3: Prüfung läuft in Sekunden ab (Aktivierung verlangt eine gültige Prüfung).
-    const stage3ValidUntil = new Date(now + 1_500);
+    // Stufe 3: Die Aktivierung verlangt eine gültige Prüfung; sie läuft erst am Ende ab.
     a.stage3 = await createActiveClientFixture(owner, a.tenant, a.admin, 'gwg-a-stage3', {
-      validUntil: stage3ValidUntil,
+      validUntil: new Date(now + 60 * DAY_MS),
     });
     await owner.clientResponsibility.createMany({
       data: [a.stage1, a.stage3].map((clientId) => ({
@@ -135,9 +135,13 @@ describeDb('S-01 gwg-expiry-check via the app role', () => {
     });
     b.check = await verifiedCheckOf(b.client);
 
-    // Bis zum Lauf ist die Stufe-3-Prüfung abgelaufen.
-    await new Promise((resolve) =>
-      setTimeout(resolve, Math.max(0, stage3ValidUntil.getTime() - Date.now() + 200)),
+    // Gerade abgelaufen, nicht seit Tagen: Grenze der Stufe 3. Mit Triggern deaktivierte
+    // schon dieses UPDATE den Mandanten, nicht erst der Lauf.
+    await ohneSchutztrigger((tx) =>
+      tx.gwgCheck.update({
+        where: { id: checks.stage3 },
+        data: { validUntil: new Date(Date.now() - 1_000) },
+      }),
     );
   });
 

@@ -8,7 +8,7 @@
 // next/cache, Router, Navigation und Sitzungswiderruf.
 import { randomUUID } from 'node:crypto';
 import type { ReactElement } from 'react';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   assertLoopbackDatabase,
@@ -105,7 +105,9 @@ if (enabled) assertLoopbackDatabase('DB_TESTS');
     const button = screen.getByRole('button', { name: knopf });
     button.focus();
     await act(async () => void fireEvent.click(button));
-    await vi.waitFor(() => expect(button.closest('form')!.getAttribute('aria-busy')).toBeNull());
+    // Nicht vi.waitFor: Dessen 1 s reicht unter Last nicht für eine Action gegen PostgreSQL.
+    // Die Frist aus dom-setup.ts begrenzt nur den Fehlerfall.
+    await waitFor(() => expect(button.closest('form')!.getAttribute('aria-busy')).toBeNull());
     rerender(await seite());
   }
 

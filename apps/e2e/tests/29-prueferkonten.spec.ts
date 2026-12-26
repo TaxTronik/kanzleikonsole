@@ -45,6 +45,7 @@ import {
   stapelAnlegen,
   stapelFestschreiben,
 } from './helpers/fibu';
+import { expectServerActionResponse } from './helpers/page-ready';
 import { psql } from './helpers/postgres';
 
 const RECHT = 'FIBU_AUDITOR_MANAGE';
@@ -121,8 +122,12 @@ test.describe('Prüferkonten nur mit dem Recht „Prüferkonten“ (E18)', () =>
       await expect(prueferZeile.getByRole('button', { name: 'Deaktivieren' })).toHaveCount(0);
       const zeile = leitung.getByRole('row').filter({ hasText: BOOKER_EMAIL });
       await zeile.getByRole('button', { name: 'Prüferkonten', exact: true }).click();
-      await zeile.getByRole('button', { name: 'Speichern' }).click();
-      await expect(zeile.getByRole('button', { name: 'Speichern' })).toHaveCount(0);
+      // Während der Übermittlung heißt der Knopf „…“; gespeichert ist erst mit der Antwort,
+      // und fertig ist das Formular ohne beide Beschriftungen.
+      await expectServerActionResponse(leitung, () =>
+        zeile.getByRole('button', { name: 'Speichern' }).click(),
+      );
+      await expect(zeile.getByRole('button', { name: /^(Speichern|…)$/ })).toHaveCount(0);
       expect(
         psql(
           `SELECT count(*) FROM staff_permission WHERE staff_user_id = ${sqlText(erfasserin)} AND permission = ${sqlText(RECHT)};`,

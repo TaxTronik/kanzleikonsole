@@ -200,7 +200,9 @@ type FormAction = (previous: null, data: FormData) => Promise<ActionResult>;
       box.open = true;
     const form = button.closest('form')!;
     await act(async () => void fireEvent.click(button));
-    await vi.waitFor(() =>
+    // Nicht vi.waitFor: Dessen 1 s reicht unter Last nicht für eine Action gegen PostgreSQL.
+    // Die Frist aus dom-setup.ts begrenzt nur den Fehlerfall.
+    await waitFor(() =>
       expect(form.isConnected && form.getAttribute('aria-busy') === 'true').toBe(false),
     );
     await act(async () => {});

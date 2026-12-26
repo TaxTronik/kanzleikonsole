@@ -894,8 +894,9 @@ describe('Wiederholung, Zeitlimit, Schutzschalter', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
 
     const srv = await mitServer(() => undefined);
+    // Volles Zeitlimit: Mit weniger als 500 ms Rest wiederholte der Client ohnehin nichts.
     const client = new FibuClient(
-      clientOptionen(srv.url, neueSchluessel(), { zeitlimitMs: 200, schutzschalter: ohnePause() }),
+      clientOptionen(srv.url, neueSchluessel(), { schutzschalter: ohnePause() }),
     );
     const faelle: Array<[string, (res: ServerResponse) => void, 'GET' | 'POST']> = [
       ['POST 503', (res) => json(res, 503, {}), 'POST'],
@@ -906,7 +907,6 @@ describe('Wiederholung, Zeitlimit, Schutzschalter', () => {
       ],
       ['GET 500', (res) => json(res, 500, { ok: false, fehler: { code: 'INTERN' } }), 'GET'],
       ['GET 502', (res) => json(res, 502, {}), 'GET'],
-      ['GET Zeitlimit', () => undefined, 'GET'],
     ];
     for (const [name, antwort, methode] of faelle) {
       srv.empfangen.length = 0;
@@ -914,33 +914,49 @@ describe('Wiederholung, Zeitlimit, Schutzschalter', () => {
       await fehlerVon(methode === 'GET' ? ich(client) : festschreiben(client));
       expect(srv.empfangen, name).toHaveLength(1);
     }
+
+    // Gezählt am Aufruf: Ob die Anfrage vor dem Abbruch ankommt, hängt am Tempo.
+    fetchImpl.mockClear();
+    srv.setze(() => undefined);
+    const knapp = new FibuClient(
+      clientOptionen(srv.url, neueSchluessel(), { fetchImpl, zeitlimitMs: 200 }),
+    );
+    expect(await fehlerVon(ich(knapp))).toMatchObject({ grund: 'ZEITLIMIT' });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
   it('FP-A4-02: alle Versuche teilen sich das Zeitlimit', async () => {
-    const spaetes503 = (ms: number) =>
-      mitServer((_a, res) => {
-        setTimeout(() => json(res, 503, {}), ms);
+    // Die Uhr des Clients geht nur mit dem ersten 503 weiter: Der Rest für den zweiten Versuch
+    // hängt so nicht am Tempo des Rechners.
+    let uhr = performance.now();
+    vi.spyOn(performance, 'now').mockImplementation(() => uhr);
+    const lies = async (ersteAntwortNachMs: number) => {
+      let anfragen = 0;
+      const srv = await mitServer((_a, res) => {
+        anfragen += 1;
+        if (anfragen > 1) return; // Der zweite Versuch bleibt ohne Antwort.
+        uhr += ersteAntwortNachMs;
+        json(res, 503, {});
       });
-    const lies = async (origin: string) => {
+      const fetchImpl = vi.fn((url: string, init: RequestInit) => fetch(url, init));
       const client = new FibuClient(
-        clientOptionen(origin, neueSchluessel(), { schutzschalter: ohnePause() }),
+        clientOptionen(srv.url, neueSchluessel(), { fetchImpl, schutzschalter: ohnePause() }),
       );
-      const beginn = performance.now();
+      const beginn = Date.now();
       const fehler = await fehlerVon(
-        client.rufe(ENDPUNKTE.ich, { params: {}, akteur: KANZLEI, zeitlimitMs: 1_500 }),
+        client.rufe(ENDPUNKTE.ich, { params: {}, akteur: KANZLEI, zeitlimitMs: 6_000 }),
       );
-      return { fehler, dauerMs: performance.now() - beginn };
+      return { fehler, versuche: fetchImpl.mock.calls.length, dauerMs: Date.now() - beginn };
     };
-    // Der zweite Versuch bekommt nur noch, was der erste übrig ließ.
-    const zweimal = await spaetes503(800);
-    const { fehler, dauerMs } = await lies(zweimal.url);
-    expect(fehler).toMatchObject({ name: 'FibuNichtVerfuegbar', grund: 'ZEITLIMIT' });
-    expect(zweimal.empfangen).toHaveLength(2);
-    expect(dauerMs).toBeLessThan(2_000);
+    // Der zweite Versuch bekommt nur noch, was der erste übrig ließ: 1 s statt wieder 6 s.
+    const zweimal = await lies(5_000);
+    expect(zweimal.fehler).toMatchObject({ name: 'FibuNichtVerfuegbar', grund: 'ZEITLIMIT' });
+    expect(zweimal.versuche).toBe(2);
+    expect(zweimal.dauerMs).toBeLessThan(5_000);
     // Kurz vor dem Ende lohnt keine Wiederholung: Die Antwort des Dienstes gilt.
-    const einmal = await spaetes503(1_200);
-    expect((await lies(einmal.url)).fehler).toMatchObject({ grund: 'STATUS', status: 503 });
-    expect(einmal.empfangen).toHaveLength(1);
+    const einmal = await lies(5_700);
+    expect(einmal.fehler).toMatchObject({ grund: 'STATUS', status: 503 });
+    expect(einmal.versuche).toBe(1);
   });
 
   it('FP-A5-01: 503 ZEITLIMIT des Dienstes trägt seinen Code, jedes andere 503 nicht', async () => {

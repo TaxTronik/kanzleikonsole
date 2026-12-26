@@ -39,7 +39,7 @@ vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => m.staff }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 
-import type { PrismaClient, TenantContext } from '@taxtronik/db';
+import type { PrismaClient, TenantContext, TxClient } from '@taxtronik/db';
 import { dbAbgewiesen } from '../../../../../../packages/db/src/testing/db-fehler';
 import { createVerifiedLegalEntityGwgFixture } from '../../../../../../packages/db/src/__tests__/gwg-test-fixture';
 
@@ -511,7 +511,6 @@ interface Antwort {
   it('S11-F-08: Wettlauf unter der Zeilensperre – genau einer gewinnt, in beiden Richtungen', async () => {
     const { ungeklaerteAnlageFreigeben, ungeklaerteAnlageZuordnen } =
       await import('../portal/meldevorgang');
-    const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
     const freigabe = (a: { verknuepfungId: string; dokumentId: string }) =>
       ungeklaerteAnlageFreigeben(staffCtx(), {
         tenantId,
@@ -521,18 +520,44 @@ interface Antwort {
         begruendung: BEGRUENDUNG,
         requestId: 'r-1',
       });
+    /** Hält die Zeile nach `sperre` offen, bis `gegenspieler` nachweislich auf sie wartet. */
+    const unterSperre = async <T>(
+      sperre: (tx: TxClient) => Promise<unknown>,
+      gegenspieler: () => Promise<T>,
+    ): Promise<T> => {
+      let wartend!: Promise<T>;
+      await owner.$transaction(
+        async (tx) => {
+          const [own] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+          await sperre(tx);
+          wartend = gegenspieler();
+          // Die Frist begrenzt nur den Fehlerfall; sie liegt unter lock_timeout der App-Rolle
+          // (5 s).
+          await vi.waitFor(
+            async () => {
+              const [blockiert] = await owner.$queryRaw<Array<{ count: number }>>`
+                SELECT count(*)::int AS count FROM pg_stat_activity
+                 WHERE ${own!.pid}::int = ANY (pg_blocking_pids(pid))`;
+              expect(blockiert?.count).toBeGreaterThan(0);
+            },
+            { timeout: 4_000, interval: 25 },
+          );
+        },
+        { timeout: 15_000 },
+      );
+      return wartend;
+    };
 
     // (1) Zuordnung hält die Zeile (offene Transaktion), die Freigabe wartet und verliert.
     const a = await ungeklaerteAnlage();
-    const zuordnung = owner.$transaction(async (tx) => {
-      await tx.tcmsDocumentReference.update({
-        where: { id: a.verknuepfungId },
-        data: { tcmsEventId: EREIGNIS },
-      });
-      await pause(400);
-    });
-    await pause(100);
-    const [, f] = await Promise.all([zuordnung, freigabe(a)]);
+    const f = await unterSperre(
+      (tx) =>
+        tx.tcmsDocumentReference.update({
+          where: { id: a.verknuepfungId },
+          data: { tcmsEventId: EREIGNIS },
+        }),
+      () => freigabe(a),
+    );
     expect(f).toEqual({ art: 'nichtOffen' });
     expect(await zeile(a.verknuepfungId)).toMatchObject({
       releasedAt: null,
@@ -542,23 +567,20 @@ interface Antwort {
 
     // (2) Freigabe hält die Zeile, die Zuordnung wartet und verliert.
     const b = await ungeklaerteAnlage();
-    const halten = owner.$transaction(async (tx) => {
-      await tx.tcmsDocumentReference.update({
-        where: { id: b.verknuepfungId },
-        data: { releasedAt: new Date(), releasedBy: admin, releaseReason: 'NOT_ATTACHED' },
-      });
-      await pause(400);
-    });
-    await pause(100);
-    const [, z] = await Promise.all([
-      halten,
-      ungeklaerteAnlageZuordnen(staffCtx(), {
-        tenantId,
-        mandantId: mandantA,
-        verknuepfungId: b.verknuepfungId,
-        ereignisId: EREIGNIS,
-      }),
-    ]);
+    const z = await unterSperre(
+      (tx) =>
+        tx.tcmsDocumentReference.update({
+          where: { id: b.verknuepfungId },
+          data: { releasedAt: new Date(), releasedBy: admin, releaseReason: 'NOT_ATTACHED' },
+        }),
+      () =>
+        ungeklaerteAnlageZuordnen(staffCtx(), {
+          tenantId,
+          mandantId: mandantA,
+          verknuepfungId: b.verknuepfungId,
+          ereignisId: EREIGNIS,
+        }),
+    );
     expect(z).toBe(false);
     expect(await zeile(b.verknuepfungId)).toMatchObject({ tcmsEventId: null });
 

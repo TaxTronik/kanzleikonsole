@@ -1790,6 +1790,12 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
   Der E2E-Test zum Betrieb am Bankkonto wechselt die Seite erst nach dem Speichern. Der Test zum
   abgelaufenen Zeitstempel-Lease setzt den Ablauf selbst statt 300 ms abzuwarten
   (AUDIT-RFC3161-ANCHOR-001).
+- CI-Tests: 14 weitere Testdateien scheitern auf langsamen Rechnern nicht mehr an kurzen festen
+  Zeiten; das Produktverhalten bleibt gleich
+  ([Prüfbericht](docs/reviews/2026-12-26-ci-fehler.md#nachtrag-vom-26-dezember-2026-weitere-zeitabhängige-tests)).
+  Sie warten auf das tatsächliche Ereignis, setzen den Zustand selbst oder haben eine längere Frist.
+  Der E2E-Test zur Terminanfrage im Portal erkennt jetzt, wenn nichts gespeichert wurde, und der Test
+  des fibu-Clients, wenn dieser eine Anfrage nach 404, 500 oder 502 zu Unrecht wiederholt.
 - Finanzbuchführung: Vermerkt die Kanzlei einen abgelehnten Beleg als erledigt, geht er nicht mehr
   an die Finanzbuchführung, auch wenn noch eine Wiederholung aussteht oder das Nachreichen gerade
   läuft. Bisher konnte er danach trotzdem übergeben und das Dokument wieder gesperrt werden

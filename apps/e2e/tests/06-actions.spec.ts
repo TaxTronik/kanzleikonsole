@@ -862,24 +862,24 @@ test.describe.serial('Portal Actions', () => {
     await expect(anfragenBtn).toBeVisible({ timeout: 5000 });
     await anfragenBtn.click();
 
+    // Eindeutiger Betreff: Eine Anfrage aus einem früheren Lauf darf diese nicht bestätigen.
+    const subject = `E2E Test Terminanfrage ${randomUUID().slice(0, 8)}`;
     const subjectInput = page.locator('input[name="subject"]');
     await expect(subjectInput).toBeVisible({ timeout: 5000 });
-    await subjectInput.fill('E2E Test Terminanfrage');
+    await subjectInput.fill(subject);
     await page.locator('textarea[name="notes"]').fill('Bitte um einen Termin.');
     await expect(page.locator('[name="slot0_starts"]')).toHaveValue(/T\d{2}:\d{2}/);
     await expect(page.locator('[name="slot0_ends"]')).toHaveValue(/T\d{2}:\d{2}/);
 
     const s = page.getByRole('button', { name: /Anfrage senden/ });
     await expect(s).toBeVisible({ timeout: 5000 });
-    await s.click();
+    await expectServerActionResponse(page, () => s.click());
 
-    // FIX 2: Statt body-visible — die Terminanfrage MUSS bestätigt werden
-    // (Erfolgs-Meldung oder der Betreff erscheint in der Anfrage-Liste).
-    const confirmation = page.getByText(/E2E Test Terminanfrage|erfolgreich|versendet|angefragt/i);
+    // „Meine Anfragen“ kommt aus der Datenbank und zeigt genau diese Anfrage als offen.
     await expect(
-      confirmation.first(),
-      'Terminanfrage muss bestätigt oder gelistet werden',
-    ).toBeVisible({ timeout: 5000 });
+      page.getByRole('listitem').filter({ hasText: subject }),
+      `Terminanfrage „${subject}“ muss gelistet werden`,
+    ).toContainText('Wird geprüft');
     await ctx.close();
   });
 });
