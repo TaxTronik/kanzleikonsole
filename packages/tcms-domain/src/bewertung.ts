@@ -89,7 +89,7 @@ export type BetriebsStand =
   | 'OK'
   | 'MIT_BEFUND'
   | 'UEBERFAELLIG'
-  /** noch keine fällige oder abgeschlossene Durchführung */
+  /** keine aktuelle Durchführung: noch keine fällige oder der Turnus ist seither verstrichen */
   | 'KEINE';
 
 export interface KontrolleFuerNetto {
@@ -147,8 +147,9 @@ export function nettoDesign(b: Klasse, kontrollen: readonly KontrolleFuerNetto[]
 
 /**
  * Netto (Betrieb): wie Design, aber der Abschlag einer Kontrolle zählt nur,
- * wenn ihre letzte fällige Durchführung ohne Befund abgeschlossen und
- * gegengezeichnet ist. Überfällig oder mit Befund → Abschlag entfällt.
+ * wenn ihre letzte fällige planmäßige Durchführung ohne Befund abgeschlossen und
+ * gegengezeichnet ist (`betriebsStand`). Überfällig oder mit Befund → Abschlag
+ * entfällt.
  */
 export function nettoBetrieb(b: Klasse, kontrollen: readonly KontrolleFuerNetto[]): NettoErgebnis {
   const zaehlend = kontrollen.filter((k) => k.design === 'ANGEMESSEN' && k.betrieb === 'OK');
@@ -158,7 +159,7 @@ export function nettoBetrieb(b: Klasse, kontrollen: readonly KontrolleFuerNetto[
     .filter((k) => k.design === 'ANGEMESSEN' && k.betrieb !== 'OK')
     .map(
       (k) =>
-        `${k.code} ${k.betrieb === 'UEBERFAELLIG' ? 'überfällig' : k.betrieb === 'MIT_BEFUND' ? 'mit Befund' : 'ohne Durchführung'}`,
+        `${k.code} ${k.betrieb === 'UEBERFAELLIG' ? 'überfällig' : k.betrieb === 'MIT_BEFUND' ? 'mit Befund' : 'ohne aktuelle Durchführung'}`,
     );
   const basis = abschlag === 0 ? `kein Abschlag: ${grund}` : `−${abschlag}: ${grund}`;
   return {
@@ -208,9 +209,8 @@ export function bewerte(
   };
 }
 
-/** Mindestlänge einer Begründung (Übersteuerung, Zurückweisung, Verwerfen). */
+/**
+ * Mindestlänge einer Begründung (Übersteuerung, Zurückweisung, Verwerfen) in sichtbaren
+ * Zeichen; gezählt wird nur mit `sichtbareLaenge` aus `@tcms/contract`.
+ */
 export const MIN_BEGRUENDUNG = 30;
-
-export function begruendungGueltig(text: string | null | undefined): boolean {
-  return (text ?? '').trim().length >= MIN_BEGRUENDUNG;
-}

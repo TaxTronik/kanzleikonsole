@@ -1,28 +1,22 @@
 // =============================================================================
 // Antwortumschlag und Fehlercodes des HTTP-Vertrags (ADR 0001, Abschnitt 7).
+//
+// Die Grundlisten des Tax-CMS und die daran gebundenen Schemas. Statuscodes,
+// Fehlerobjekt, Umschlag und die Basisklasse des Dienstfehlers sind
+// unabhängig vom Dienst und liegen in `fehler-basis.ts`; dieses Modul gibt
+// sie unverändert weiter.
 // =============================================================================
 
-import { z } from 'zod';
+import type { z } from 'zod';
+import {
+  DienstFehlerBasis,
+  fehlerSchemaMit,
+  umschlagSchema,
+  type FehlerCode,
+  type FehlerGruende,
+} from './fehler-basis';
 
-export const FEHLER_STATUS = {
-  UNGUELTIG: 400,
-  NICHT_AUTHENTIFIZIERT: 401,
-  NICHT_BERECHTIGT: 403,
-  NICHT_GEFUNDEN: 404,
-  /** Pfad bekannt, Methode nicht (auch OPTIONS/HEAD); Antwort mit `Allow`. */
-  METHODE_NICHT_ERLAUBT: 405,
-  KONFLIKT: 409,
-  ZU_GROSS: 413,
-  INTERN: 500,
-  /**
-   * Die Datenbank hat die Anfrage nach ihrem Zeitlimit abgebrochen (zu lange
-   * auf eine Sperre gewartet oder Anweisung zu lange; ADR 0001 §4). Nichts
-   * wurde geändert (Rollback); später erneut versuchen.
-   */
-  ZEITLIMIT: 503,
-} as const;
-
-export type FehlerCode = keyof typeof FEHLER_STATUS;
+export * from './fehler-basis';
 
 /**
  * Maschinenlesbarer Grund eines `403 NICHT_BERECHTIGT` (feste Liste, nie
@@ -116,15 +110,11 @@ export const KONFLIKT_GRUENDE = [
 
 export type KonfliktGrund = (typeof KONFLIKT_GRUENDE)[number];
 
-const FehlerObjektSchema = z
-  .object({
-    code: z.enum(Object.keys(FEHLER_STATUS) as [FehlerCode, ...FehlerCode[]]),
-    meldung: z.string().max(500).optional(),
-    felder: z.record(z.string(), z.array(z.string().max(300)).max(20)).optional(),
-    grund: z.enum(VERWEIGERUNG_GRUENDE).optional(),
-    konflikt: z.enum(KONFLIKT_GRUENDE).optional(),
-  })
-  .strict();
+/** Die beiden Grundlisten des Tax-CMS. */
+const GRUENDE: FehlerGruende<VerweigerungGrund, KonfliktGrund> = {
+  verweigerungen: VERWEIGERUNG_GRUENDE,
+  konflikte: KONFLIKT_GRUENDE,
+};
 
 /**
  * Fehler im Antwortumschlag. `grund` steht genau bei `NICHT_BERECHTIGT`
@@ -132,23 +122,14 @@ const FehlerObjektSchema = z
  * bei `KONFLIKT` (Pflicht genau an den Endpunkten mit `konflikte`, siehe
  * `fehlerSchemaFuer` im Endpunktregister).
  */
-export const FehlerSchema = FehlerObjektSchema.refine(
-  (f) => (f.code === 'NICHT_BERECHTIGT') === (f.grund !== undefined),
-  { message: 'grund genau bei NICHT_BERECHTIGT', path: ['grund'] },
-).refine((f) => f.konflikt === undefined || f.code === 'KONFLIKT', {
-  message: 'konflikt nur bei KONFLIKT',
-  path: ['konflikt'],
-});
+export const FehlerSchema = fehlerSchemaMit(GRUENDE);
 
 export type Fehler = z.infer<typeof FehlerSchema>;
 
 export type Antwort<T> = { ok: true; daten: T } | { ok: false; fehler: Fehler };
 
 export function antwortSchema<T extends z.ZodType>(daten: T) {
-  return z.discriminatedUnion('ok', [
-    z.object({ ok: z.literal(true), daten }).strict(),
-    z.object({ ok: z.literal(false), fehler: FehlerSchema }).strict(),
-  ]);
+  return umschlagSchema(FehlerSchema, daten);
 }
 
 /** Höchste Größe eines Anfrage-Bodys in Bytes. */
@@ -172,16 +153,9 @@ export const MAX_LISTENEINTRAEGE_JE_ANFRAGE = 6700;
  * Typ lässt den Code ohne Grund nicht zu, und der Konstruktor weist zur
  * Laufzeit jeden Code ohne passenden Grund ab (`TypeError`, im Dienst
  * `500 INTERN` – fail closed, nie ein 403 ohne Grund und nie ein Grund an
- * einem anderen Code).
+ * einem anderen Code). Die Prüfung steht in `DienstFehlerBasis`.
  */
-export class DienstFehler extends Error {
-  readonly code: FehlerCode;
-  readonly felder: Record<string, string[]> | undefined;
-  /** Maschinenlesbarer Grund; genau bei `NICHT_BERECHTIGT` gesetzt. */
-  readonly grund: VerweigerungGrund | undefined;
-  /** Maschinenlesbarer Konfliktgrund; nur bei `KONFLIKT` (über `konfliktMitGrund(grund, meldung)`). */
-  readonly konflikt: KonfliktGrund | undefined;
-
+export class DienstFehler extends DienstFehlerBasis<VerweigerungGrund, KonfliktGrund> {
   constructor(
     code: Exclude<FehlerCode, 'NICHT_BERECHTIGT'>,
     meldung?: string,
@@ -207,29 +181,7 @@ export class DienstFehler extends Error {
     grund?: VerweigerungGrund,
     konflikt?: KonfliktGrund,
   ) {
-    super(meldung ?? code);
-    const mitGrund = grund !== undefined;
-    if (
-      (code === 'NICHT_BERECHTIGT') !== mitGrund ||
-      (mitGrund && !(VERWEIGERUNG_GRUENDE as readonly unknown[]).includes(grund))
-    ) {
-      throw new TypeError('DienstFehler: Verweigerungsgrund genau bei NICHT_BERECHTIGT');
-    }
-    if (
-      konflikt !== undefined &&
-      (code !== 'KONFLIKT' || !(KONFLIKT_GRUENDE as readonly unknown[]).includes(konflikt))
-    ) {
-      throw new TypeError('DienstFehler: Konfliktgrund nur bei KONFLIKT, aus der festen Liste');
-    }
-    this.name = 'DienstFehler';
-    this.code = code;
-    this.felder = felder;
-    this.grund = grund;
-    this.konflikt = konflikt;
-  }
-
-  get status(): number {
-    return FEHLER_STATUS[this.code];
+    super(GRUENDE, code, meldung, felder, grund, konflikt);
   }
 }
 

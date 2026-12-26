@@ -36,11 +36,14 @@ import { STP_AKTION_SCHLUESSEL, type StpAktion } from './erneute-anmeldung';
 import {
   FehlerSchema,
   KONFLIKT_GRUENDE,
+  STATUS_URSACHEN,
+  URSACHE_FELD,
   MAX_BELEG_BYTES,
   MAX_BODY_BYTES,
   MAX_LOGO_BYTES,
   VERWEIGERUNG_GRUENDE,
   type KonfliktGrund,
+  type StatusUrsache,
   type VerweigerungGrund,
 } from './fehler';
 import {
@@ -49,6 +52,10 @@ import {
   ElsterErgebnisBodySchema,
   ElsterVorgangAntwortSchema,
   ElsterVorgangBodySchema,
+  GestattungBodySchema,
+  GestattungEndeBodySchema,
+  GestattungNachweisBodySchema,
+  GestattungSichtSchema,
   JahrQuerySchema,
   PruefvermerkAntwortSchema,
   SteuerUebersichtAntwortSchema,
@@ -72,6 +79,7 @@ import {
   AnlageAendernBodySchema,
   AnlageAnlegenBodySchema,
   AnlageDetailSchema,
+  AnlageLoeschenAntwortSchema,
   AnlageLoeschenBodySchema,
   AnlagenAntwortSchema,
   berichtigtZeitraum,
@@ -109,6 +117,7 @@ import {
 import {
   BetriebAntwortSchema,
   BetriebBodySchema,
+  BetriebDatevBodySchema,
   EinrichtungAntwortSchema,
   EinrichtungBodySchema,
   KontenstammAntwortSchema,
@@ -201,6 +210,7 @@ import {
   AngebotsstatusBodySchema,
   AuszugskontoAntwortSchema,
   BankkontenAntwortSchema,
+  BankkontoAntwortSchema,
   BankkontoBodySchema,
   BankkontoPfadSchema,
   BelegartQuerySchema,
@@ -313,11 +323,21 @@ export interface Endpunkt {
    */
   readonly konflikte: readonly KonfliktGrund[];
   /**
+   * Ursachen eines 409 STATUS_UNPASSEND dieses Endpunkts; die Antwort nennt genau eine
+   * davon in `felder.ursache`. Leer genau dort, wo `konflikte` den Grund nicht führt.
+   */
+  readonly statusUrsachen: readonly StatusUrsache[];
+  /**
    * So lange wartet der Client in Millisekunden auf die Antwort; `null` heißt:
    * die Vorgabe des Clients (10 s). Bricht er früher ab, als der Dienst fertig
    * sein kann, bleibt der Ausgang einer Schreibanfrage unklar (FP-A4-02).
    */
   readonly zeitlimitMs: number | null;
+  /**
+   * So viele Bytes nimmt der Client als JSON-Antwort höchstens an; `null` heißt: seine
+   * Vorgabe (8 MiB). Eine größere Antwort weist er als Störung ab.
+   */
+  readonly antwortMaxBytes: number | null;
 }
 
 interface Definition {
@@ -346,14 +366,18 @@ interface Definition {
   status?: 200 | 201;
   verweigerungen?: readonly VerweigerungGrund[];
   konflikte?: readonly KonfliktGrund[];
+  /** Pflicht mit STATUS_UNPASSEND in `konflikte` (`pruefeStatusUrsachen`). */
+  statusUrsachen?: readonly StatusUrsache[];
   /** Nur wo die Vorgabe des Clients nicht reicht (`pruefeZeitlimit`). */
   zeitlimitMs?: number;
+  /** Nur wo die Vorgabe des Clients nicht reicht (`pruefeAntwortgroesse`). */
+  antwortMaxBytes?: number;
 }
 
 /**
  * Zeitlimit aller Endpunkte, die länger dauern können als die 10 s der Vorgabe:
  *
- *   ganze Stapel (bis 2 000 Umsätze, 10 000 Zeilen), das Einreichen eines Belegs
+ *   ganze Stapel, auch ihr Lesen (bis 2 000 Umsätze, 10 000 Zeilen), das Einreichen eines Belegs
  *     (Kontoauszug mit 5 000 Zeilen, FP-A5-03), Monatslauf mit zehn Belegen (FP-A8-01)
  *   jeder Druck einer PDF, auch das Speichern der Gestaltung (Probedruck): je Beleg
  *     bis zu 35 s (`DRUCK_START_ZEITLIMIT_MS`, `DRUCK_ZEITLIMIT_MS` in @fibu/service)
@@ -368,6 +392,14 @@ interface Definition {
 export const LANGES_ZEITLIMIT_MS = 60_000;
 /** Mehr nimmt der Client der Konsole nicht an. */
 const MAX_ZEITLIMIT_MS = 120_000;
+
+/**
+ * Größte JSON-Antwort des Dienstes; mehr nimmt der Client der Konsole nicht an. Sie gilt
+ * nur für einen ganzen Stapel: An der Höchstzahl von 10 000 Zeilen und 2 000 Umsätzen sind
+ * es mit üblichen Texten 13 MiB, mit den längsten 28 MiB. Alle übrigen Sichten liefern
+ * Seiten oder Ausschnitte unter der Vorgabe des Clients.
+ */
+export const MAX_ANTWORT_BYTES = 64 * 1024 * 1024;
 
 export const MANDANT_PFAD = '/v1/mandanten/:mandantId';
 export const PORTAL_PFAD = `${MANDANT_PFAD}/portal/`;
@@ -549,6 +581,26 @@ export function pruefeKonflikte(
   return Object.freeze([...(liste as KonfliktGrund[])]);
 }
 
+/** Ursachen genau dort, wo `konflikte` STATUS_UNPASSEND führt: bekannt, ohne Doppelte. */
+export function pruefeStatusUrsachen(
+  name: string,
+  konflikte: readonly KonfliktGrund[],
+  ursachen: readonly unknown[] | undefined,
+): readonly StatusUrsache[] {
+  const liste = ursachen ?? [];
+  if (!Array.isArray(liste)) throw new Error(`Endpunkt ${name}: statusUrsachen ist keine Liste`);
+  if (konflikte.includes('STATUS_UNPASSEND') !== liste.length > 0) {
+    throw new Error(`Endpunkt ${name}: Ursachen genau mit STATUS_UNPASSEND`);
+  }
+  if (liste.some((u) => !(STATUS_URSACHEN as readonly unknown[]).includes(u))) {
+    throw new Error(`Endpunkt ${name}: unbekannte Statusursache`);
+  }
+  if (new Set(liste).size !== liste.length) {
+    throw new Error(`Endpunkt ${name}: Statusursache doppelt`);
+  }
+  return Object.freeze([...(liste as StatusUrsache[])]);
+}
+
 /** Zeitlimit des Clients: ganze Millisekunden bis zwei Minuten oder die Vorgabe (`null`). */
 export function pruefeZeitlimit(name: string, zeitlimitMs: number | undefined): number | null {
   if (zeitlimitMs === undefined) return null;
@@ -556,6 +608,25 @@ export function pruefeZeitlimit(name: string, zeitlimitMs: number | undefined): 
     throw new Error(`Endpunkt ${name}: Zeitlimit außerhalb von 1 bis ${MAX_ZEITLIMIT_MS} ms`);
   }
   return zeitlimitMs;
+}
+
+/** Antwortgröße des Clients: ganze Bytes bis `MAX_ANTWORT_BYTES` oder die Vorgabe (`null`). */
+export function pruefeAntwortgroesse(
+  name: string,
+  antwortMaxBytes: number | undefined,
+  antwortArt: Inhaltsart,
+): number | null {
+  if (antwortMaxBytes === undefined) return null;
+  // Für Dateien gilt im Client ohnehin die Obergrenze.
+  if (antwortArt !== 'json') throw new Error(`Endpunkt ${name}: Antwortgröße nur für JSON`);
+  if (
+    !Number.isInteger(antwortMaxBytes) ||
+    antwortMaxBytes < 1 ||
+    antwortMaxBytes > MAX_ANTWORT_BYTES
+  ) {
+    throw new Error(`Endpunkt ${name}: Antwortgröße außerhalb von 1 bis ${MAX_ANTWORT_BYTES}`);
+  }
+  return antwortMaxBytes;
 }
 
 /**
@@ -618,20 +689,33 @@ export function pruefeInhalt(
 }
 
 /**
- * Fehlerantwort eines Endpunkts: `FehlerSchema` und dazu `grund` bzw.
- * `konflikt` aus genau den Listen des Eintrags. Ein 403 oder 409 an einem
- * Endpunkt ohne Gründe ist ein Protokollfehler.
+ * Fehlerantwort eines Endpunkts: `FehlerSchema` und dazu `grund`, `konflikt` und die
+ * Ursache eines STATUS_UNPASSEND aus genau den Listen des Eintrags. Ein 403 oder 409 an
+ * einem Endpunkt ohne Gründe ist ein Protokollfehler. Eine fehlende Ursache nimmt das
+ * Schema an: Ein Dienst vor dem 23.12.2026 nannte keine.
  */
-export function fehlerSchemaFuer(e: Pick<Endpunkt, 'name' | 'verweigerungen' | 'konflikte'>) {
+export function fehlerSchemaFuer(
+  e: Pick<Endpunkt, 'name' | 'verweigerungen' | 'konflikte' | 'statusUrsachen'>,
+) {
   const gruende = new Set<string>(e.verweigerungen);
   const konflikte = new Set<string>(e.konflikte);
+  const ursachen = new Set<string>(e.statusUrsachen);
   return FehlerSchema.refine((f) => f.grund === undefined || gruende.has(f.grund), {
     message: `grund passt nicht zu ${e.name}`,
     path: ['grund'],
-  }).refine((f) => f.konflikt === undefined || konflikte.has(f.konflikt), {
-    message: `konflikt passt nicht zu ${e.name}`,
-    path: ['konflikt'],
-  });
+  })
+    .refine((f) => f.konflikt === undefined || konflikte.has(f.konflikt), {
+      message: `konflikt passt nicht zu ${e.name}`,
+      path: ['konflikt'],
+    })
+    .refine(
+      ({ konflikt, felder }) => {
+        const genannt = felder?.[URSACHE_FELD];
+        if (konflikt !== 'STATUS_UNPASSEND' || genannt === undefined) return true;
+        return genannt.length === 1 && ursachen.has(genannt[0]!);
+      },
+      { message: `ursache passt nicht zu ${e.name}`, path: ['felder', URSACHE_FELD] },
+    );
 }
 
 /**
@@ -692,6 +776,8 @@ function register<const D extends Record<string, Definition>>(
     const portal = d.pfad.startsWith(PORTAL_PFAD);
     const freigabeGebunden =
       d.pfad === PRUEFER_FREIGABE_PFAD || d.pfad.startsWith(`${PRUEFER_FREIGABE_PFAD}/`);
+    const konflikte = pruefeKonflikte(name, akteur, d.konflikte);
+    const inhalt = pruefeInhalt(name, d.methode, d);
     const eintrag: Endpunkt = {
       name,
       methode: d.methode,
@@ -706,19 +792,17 @@ function register<const D extends Record<string, Definition>>(
       stpBedingung: d.stpBedingung ?? null,
       paramsSchema: d.params,
       querySchema: d.query ?? null,
-      ...pruefeInhalt(name, d.methode, d),
+      ...inhalt,
       erfolgStatus: d.status ?? 200,
       verweigerungen: pruefeVerweigerungen(
         name,
         { recht, stp, portal, freigabeGebunden, akteure },
         d.verweigerungen,
       ),
-      konflikte: mitGleichzeitigkeit(
-        d.methode,
-        akteure,
-        pruefeKonflikte(name, akteur, d.konflikte),
-      ),
+      konflikte: mitGleichzeitigkeit(d.methode, akteure, konflikte),
+      statusUrsachen: pruefeStatusUrsachen(name, konflikte, d.statusUrsachen),
       zeitlimitMs: pruefeZeitlimit(name, d.zeitlimitMs),
+      antwortMaxBytes: pruefeAntwortgroesse(name, d.antwortMaxBytes, inhalt.antwortArt),
     };
     return [name, Object.freeze(eintrag)] as const;
   });
@@ -868,6 +952,7 @@ export const ENDPUNKTE = register({
     antwort: MandantStammdatenAntwortSchema,
     verweigerungen: ['RECHT_FEHLT'],
     konflikte: ['STATUS_UNPASSEND'],
+    statusUrsachen: ['MANDANT_ANONYMISIERT'],
   },
   buchhaltungEinrichten: {
     methode: 'POST',
@@ -881,6 +966,7 @@ export const ENDPUNKTE = register({
     antwort: EinrichtungAntwortSchema,
     status: 201,
     konflikte: ['BEREITS_VORHANDEN', 'STATUS_UNPASSEND'],
+    statusUrsachen: ['STEUERSCHLUESSEL_ANDERE_REGEL'],
   },
   betriebAnlegen: {
     methode: 'POST',
@@ -894,6 +980,17 @@ export const ENDPUNKTE = register({
     status: 201,
     konflikte: ['BEREITS_VORHANDEN'],
   },
+  betriebDatevSetzen: {
+    methode: 'PUT',
+    pfad: `${M}/betriebe/:betriebId/datev`,
+    recht: 'verwalten',
+    stp: 'FIBU_SETTINGS',
+    params: mandantPfadMit('betriebId'),
+    body: BetriebDatevBodySchema,
+    antwort: BetriebAntwortSchema,
+    konflikte: ['STATUS_UNPASSEND'],
+    statusUrsachen: ['BETRIEB_INAKTIV'],
+  },
   wirtschaftsjahrAnlegen: {
     methode: 'POST',
     pfad: `${M}/wirtschaftsjahre`,
@@ -903,6 +1000,7 @@ export const ENDPUNKTE = register({
     antwort: WirtschaftsjahrAntwortSchema,
     status: 201,
     konflikte: ['BEREITS_VORHANDEN', 'STATUS_UNPASSEND'],
+    statusUrsachen: ['BETRIEB_INAKTIV'],
   },
   wirtschaftsjahrSperren: {
     methode: 'POST',
@@ -912,6 +1010,7 @@ export const ENDPUNKTE = register({
     body: WirtschaftsjahrSperreBodySchema,
     antwort: LeerSchema,
     konflikte: ['STATUS_UNPASSEND'],
+    statusUrsachen: ['JAHR_SCHON_GESPERRT', 'BEGINNMONAT_ABWEICHEND'],
   },
   umsatzsteuerjahrSetzen: {
     methode: 'PUT',
@@ -929,6 +1028,7 @@ export const ENDPUNKTE = register({
     body: KontenstammBodySchema,
     antwort: KontenstammAntwortSchema,
     konflikte: ['BEREITS_VORHANDEN', 'STATUS_UNPASSEND'],
+    statusUrsachen: ['STEUERSCHLUESSEL_ANDERE_REGEL'],
   },
   uebersichtLesen: {
     methode: 'GET',
@@ -948,6 +1048,7 @@ export const ENDPUNKTE = register({
     antwort: StapelAnlegenAntwortSchema,
     status: 201,
     konflikte: ['ZEITRAUM_GESPERRT', 'BEREITS_VORHANDEN', 'STATUS_UNPASSEND'],
+    statusUrsachen: ['BETRIEB_INAKTIV'],
     zeitlimitMs: LANGES_ZEITLIMIT_MS,
   },
   stapelListeLesen: {
@@ -964,6 +1065,8 @@ export const ENDPUNKTE = register({
     recht: 'lesen',
     params: stapelPfad,
     antwort: StapelDetailAntwortSchema,
+    zeitlimitMs: LANGES_ZEITLIMIT_MS,
+    antwortMaxBytes: MAX_ANTWORT_BYTES,
   },
   stapelBefuellen: {
     methode: 'POST',
@@ -973,6 +1076,7 @@ export const ENDPUNKTE = register({
     body: StapelBefuellenBodySchema,
     antwort: StapelBefuellenAntwortSchema,
     konflikte: ['ZWISCHENZEITLICH_GEAENDERT', 'STATUS_UNPASSEND', 'ZEITRAUM_GESPERRT'],
+    statusUrsachen: ['STAPEL_FESTGESCHRIEBEN'],
     zeitlimitMs: LANGES_ZEITLIMIT_MS,
   },
   stapelLoeschen: {
@@ -983,6 +1087,12 @@ export const ENDPUNKTE = register({
     body: StapelVersionBodySchema,
     antwort: LeerSchema,
     konflikte: ['ZWISCHENZEITLICH_GEAENDERT', 'STATUS_UNPASSEND'],
+    statusUrsachen: [
+      'STAPEL_FESTGESCHRIEBEN',
+      'STAPEL_KEIN_ENTWURF',
+      'STAPEL_ENTHAELT_BUCHUNGEN',
+      'GELDTRANSIT_FESTGESCHRIEBEN',
+    ],
     zeitlimitMs: LANGES_ZEITLIMIT_MS,
   },
   vorgangBuchen: {
@@ -993,6 +1103,13 @@ export const ENDPUNKTE = register({
     body: VorgangsbuchungBodySchema,
     antwort: VorgangsbuchungAntwortSchema,
     konflikte: ['ZWISCHENZEITLICH_GEAENDERT', 'STATUS_UNPASSEND', 'ZEITRAUM_GESPERRT'],
+    statusUrsachen: [
+      'STAPEL_FESTGESCHRIEBEN',
+      'POSITION_GEBUCHT',
+      'POSITION_ANDERE_BUCHUNG',
+      'QUELLE_SCHON_GEBUCHT',
+      'GELDTRANSIT_SYSTEMBUCHUNG',
+    ],
   },
   arbeitspositionAuslagern: {
     methode: 'POST',
@@ -1002,6 +1119,7 @@ export const ENDPUNKTE = register({
     body: StapelVersionBodySchema,
     antwort: ArbeitspositionAuslagernAntwortSchema,
     konflikte: ['ZWISCHENZEITLICH_GEAENDERT', 'STATUS_UNPASSEND', 'ZEITRAUM_GESPERRT'],
+    statusUrsachen: ['STAPEL_FESTGESCHRIEBEN', 'POSITION_GEBUCHT', 'GELDTRANSIT_POSITION'],
   },
   buchungErfassen: {
     methode: 'POST',
@@ -1017,6 +1135,13 @@ export const ENDPUNKTE = register({
       'ZEITRAUM_GESPERRT',
       'NICHT_AUSGEGLICHEN',
     ],
+    statusUrsachen: [
+      'BETRIEB_INAKTIV',
+      'STAPEL_FESTGESCHRIEBEN',
+      'STAPEL_ANDERES_WIRTSCHAFTSJAHR',
+      'QUELLE_SCHON_GEBUCHT',
+      'QUELLE_IST_ARBEITSPOSITION',
+    ],
   },
   buchungLoeschen: {
     methode: 'POST',
@@ -1026,6 +1151,11 @@ export const ENDPUNKTE = register({
     body: StapelVersionBodySchema,
     antwort: StapelZustandAntwortSchema,
     konflikte: ['ZWISCHENZEITLICH_GEAENDERT', 'STATUS_UNPASSEND'],
+    statusUrsachen: [
+      'STAPEL_FESTGESCHRIEBEN',
+      'GELDTRANSIT_SYSTEMBUCHUNG',
+      'STORNO_HAT_NEUBUCHUNG',
+    ],
   },
   stapelEinreichen: {
     methode: 'POST',
@@ -1035,6 +1165,7 @@ export const ENDPUNKTE = register({
     body: StapelVersionBodySchema,
     antwort: StapelZustandAntwortSchema,
     konflikte: ['ZWISCHENZEITLICH_GEAENDERT', 'STATUS_UNPASSEND', 'NICHT_AUSGEGLICHEN'],
+    statusUrsachen: ['STAPEL_FESTGESCHRIEBEN', 'STAPEL_KEIN_ENTWURF'],
     zeitlimitMs: LANGES_ZEITLIMIT_MS,
   },
   stapelZurueckgeben: {
@@ -1045,6 +1176,7 @@ export const ENDPUNKTE = register({
     body: StapelVersionBodySchema,
     antwort: StapelZustandAntwortSchema,
     konflikte: ['ZWISCHENZEITLICH_GEAENDERT', 'STATUS_UNPASSEND'],
+    statusUrsachen: ['STAPEL_FESTGESCHRIEBEN', 'STAPEL_NICHT_IN_PRUEFUNG'],
     zeitlimitMs: LANGES_ZEITLIMIT_MS,
   },
   stapelFestschreiben: {
@@ -1063,6 +1195,12 @@ export const ENDPUNKTE = register({
       'ZEITRAUM_GESPERRT',
       'BERICHTIGUNG_NOETIG',
     ],
+    statusUrsachen: [
+      'STAPEL_FESTGESCHRIEBEN',
+      'STORNO_NICHT_FESTGESCHRIEBEN',
+      'STEUERSCHLUESSEL_NEU_BELEGT',
+      'BEGINNMONAT_ABWEICHEND',
+    ],
     zeitlimitMs: LANGES_ZEITLIMIT_MS,
   },
   berichtigungBestaetigen: {
@@ -1074,6 +1212,7 @@ export const ENDPUNKTE = register({
     body: BerichtigungBodySchema,
     antwort: BerichtigungAntwortSchema,
     konflikte: ['ZWISCHENZEITLICH_GEAENDERT', 'STATUS_UNPASSEND'],
+    statusUrsachen: ['STAPEL_FESTGESCHRIEBEN'],
   },
   buchungStornieren: {
     methode: 'POST',
@@ -1085,6 +1224,7 @@ export const ENDPUNKTE = register({
     body: StornoBodySchema,
     antwort: StornoAntwortSchema,
     konflikte: ['BEREITS_STORNIERT', 'STATUS_UNPASSEND', 'ZEITRAUM_GESPERRT'],
+    statusUrsachen: ['BUCHUNG_NICHT_FESTGESCHRIEBEN', 'BUCHUNG_IST_STORNO'],
   },
   buchungskatalogLesen: {
     methode: 'GET',
@@ -1151,6 +1291,7 @@ export const ENDPUNKTE = register({
       'BERICHTIGUNG_NOETIG',
       'ZWISCHENZEITLICH_GEAENDERT',
     ],
+    statusUrsachen: ['BETRIEB_INAKTIV', 'BELEG_ALS_AUFWAND_GEBUCHT'],
   },
   anlageAendern: {
     methode: 'PUT',
@@ -1168,6 +1309,14 @@ export const ENDPUNKTE = register({
       'BERICHTIGUNG_NOETIG',
       'ZWISCHENZEITLICH_GEAENDERT',
     ],
+    statusUrsachen: [
+      'ABGANG_ERFASST',
+      'ANLAGE_STILLGELEGT',
+      'ANLAGE_GEBUCHT',
+      'BELEG_ALS_AUFWAND_GEBUCHT',
+      'AFA_GEBUCHT',
+      'SAMMELPOSTEN_AFA_GEBUCHT',
+    ],
   },
   anlageLoeschen: {
     methode: 'POST',
@@ -1177,12 +1326,19 @@ export const ENDPUNKTE = register({
     stpBedingung: berichtigtZeitraum,
     params: anlagePfad,
     body: AnlageLoeschenBodySchema,
-    antwort: LeerSchema,
+    antwort: AnlageLoeschenAntwortSchema,
     konflikte: [
       'STATUS_UNPASSEND',
       'ZEITRAUM_GESPERRT',
       'BERICHTIGUNG_NOETIG',
       'ZWISCHENZEITLICH_GEAENDERT',
+    ],
+    statusUrsachen: [
+      'ABGANG_ERFASST',
+      'ANLAGE_STILLGELEGT',
+      'ANLAGE_GEBUCHT',
+      'AFA_GEBUCHT',
+      'SAMMELPOSTEN_AFA_GEBUCHT',
     ],
   },
   anlageAbgangErfassen: {
@@ -1201,6 +1357,12 @@ export const ENDPUNKTE = register({
       'BERICHTIGUNG_NOETIG',
       'ZWISCHENZEITLICH_GEAENDERT',
     ],
+    statusUrsachen: [
+      'ABGANG_ERFASST',
+      'ANLAGE_STILLGELEGT',
+      'ANLAGE_PRUEFPFLICHTIG',
+      'AFA_GEBUCHT',
+    ],
   },
   anlageAbgangWiderrufen: {
     methode: 'POST',
@@ -1217,6 +1379,7 @@ export const ENDPUNKTE = register({
       'BERICHTIGUNG_NOETIG',
       'ZWISCHENZEITLICH_GEAENDERT',
     ],
+    statusUrsachen: ['ABGANG_FEHLT', 'AFA_GEBUCHT'],
   },
   // Gesellschafter bzw. Inhaber (FP-A4-03, FIBU-EUER-001).
   gesellschafterLesen: {
@@ -1244,6 +1407,7 @@ export const ENDPUNKTE = register({
     body: GesellschafterAendernBodySchema,
     antwort: GesellschafterSichtSchema,
     konflikte: ['BEREITS_VORHANDEN', 'STATUS_UNPASSEND', 'ZWISCHENZEITLICH_GEAENDERT'],
+    statusUrsachen: ['GESELLSCHAFTER_GEBUCHT', 'AUSTRITT_EINGETRAGEN'],
   },
   gesellschafterAustragen: {
     methode: 'POST',
@@ -1253,6 +1417,7 @@ export const ENDPUNKTE = register({
     body: GesellschafterAustrittBodySchema,
     antwort: GesellschafterSichtSchema,
     konflikte: ['STATUS_UNPASSEND', 'ZWISCHENZEITLICH_GEAENDERT'],
+    statusUrsachen: ['BUCHUNG_NACH_AUSTRITT', 'AUSTRITT_EINGETRAGEN', 'GESELLSCHAFTER_GEBUCHT'],
   },
 
   // ---- Abgaben und ELSTER (Kanzlei) ------------------------------------------
@@ -1265,6 +1430,7 @@ export const ENDPUNKTE = register({
     antwort: AuftragAntwortSchema,
     status: 201,
     konflikte: ['STATUS_UNPASSEND'],
+    statusUrsachen: ['BETRIEB_INAKTIV'],
   },
   abgabeLesen: {
     methode: 'GET',
@@ -1280,6 +1446,7 @@ export const ENDPUNKTE = register({
     params: abgabePfad,
     antwort: PruefvermerkAntwortSchema,
     konflikte: ['ZWISCHENZEITLICH_GEAENDERT', 'STATUS_UNPASSEND', 'ZEITRAUM_NICHT_BEENDET'],
+    statusUrsachen: ['ENTWURF_ABGESCHLOSSEN'],
   },
   elsterVorgangEroeffnen: {
     methode: 'POST',
@@ -1291,6 +1458,7 @@ export const ENDPUNKTE = register({
     antwort: ElsterVorgangAntwortSchema,
     status: 201,
     konflikte: ['ZEITRAUM_NICHT_BEENDET', 'STATUS_UNPASSEND'],
+    statusUrsachen: ['ENTWURF_ABGESCHLOSSEN', 'ENTWURF_UEBERHOLT'],
   },
   elsterErgebnisMelden: {
     methode: 'POST',
@@ -1317,6 +1485,39 @@ export const ENDPUNKTE = register({
     query: JahrQuerySchema,
     antwort: SteuerUebersichtAntwortSchema,
   },
+  gestattungErfassen: {
+    methode: 'POST',
+    pfad: `${M}/ust-gestattungen`,
+    recht: 'verwalten',
+    stp: 'FIBU_SETTINGS',
+    params: MandantPfadSchema,
+    body: GestattungBodySchema,
+    antwort: GestattungSichtSchema,
+    status: 201,
+    konflikte: ['STATUS_UNPASSEND'],
+    statusUrsachen: ['GESTATTUNG_UEBERSCHNEIDET', 'GESTATTUNG_UMSATZ_FESTGESCHRIEBEN'],
+  },
+  gestattungBeenden: {
+    methode: 'PUT',
+    pfad: `${M}/ust-gestattungen/:gestattungId/ende`,
+    recht: 'verwalten',
+    stp: 'FIBU_SETTINGS',
+    params: mandantPfadMit('gestattungId'),
+    body: GestattungEndeBodySchema,
+    antwort: GestattungSichtSchema,
+    konflikte: ['STATUS_UNPASSEND'],
+    statusUrsachen: ['GESTATTUNG_BEENDET', 'GESTATTUNG_UMSATZ_FESTGESCHRIEBEN'],
+  },
+  gestattungNachweisErgaenzen: {
+    methode: 'PUT',
+    pfad: `${M}/ust-gestattungen/:gestattungId/nachweis`,
+    recht: 'verwalten',
+    stp: 'FIBU_SETTINGS',
+    params: mandantPfadMit('gestattungId'),
+    body: GestattungNachweisBodySchema,
+    antwort: GestattungSichtSchema,
+    konflikte: ['BEREITS_VORHANDEN'],
+  },
   jahresabschlussLesen: {
     methode: 'GET',
     pfad: `${M}/jahresabschluss`,
@@ -1336,6 +1537,7 @@ export const ENDPUNKTE = register({
     antwort: ExportAnfordernAntwortSchema,
     status: 201,
     konflikte: ['STATUS_UNPASSEND'],
+    statusUrsachen: ['BETRIEB_INAKTIV', 'PRUEFBESTAND_OFFEN', 'PRUEFBESTAND_ENTFERNT'],
   },
   exporteLesen: {
     methode: 'GET',
@@ -1383,6 +1585,7 @@ export const ENDPUNKTE = register({
     body: FreigabeWiderrufenBodySchema,
     antwort: FreigabeWiderrufenAntwortSchema,
     konflikte: ['STATUS_UNPASSEND'],
+    statusUrsachen: ['FREIGABE_WIDERRUFEN'],
   },
   prueferfreigabenLesen: {
     methode: 'GET',
@@ -1418,6 +1621,7 @@ export const ENDPUNKTE = register({
     body: ShopEntsperrenBodySchema,
     antwort: ShopEntsperrenAntwortSchema,
     konflikte: ['STATUS_UNPASSEND'],
+    statusUrsachen: ['SHOP_NICHT_GESPERRT'],
   },
   shopAbrufAnfordern: {
     methode: 'POST',
@@ -1428,6 +1632,7 @@ export const ENDPUNKTE = register({
     antwort: AuftragAntwortSchema,
     status: 201,
     konflikte: ['SHOP_GESPERRT', 'STATUS_UNPASSEND'],
+    statusUrsachen: ['SHOP_DEAKTIVIERT'],
   },
   shopStandLesen: {
     methode: 'GET',
@@ -1531,9 +1736,10 @@ export const ENDPUNKTE = register({
     recht: 'verwalten',
     params: MandantPfadSchema,
     body: BankkontoBodySchema,
-    antwort: IdAntwortSchema,
+    antwort: BankkontoAntwortSchema,
     // STATUS_UNPASSEND: `businessUnitId` nennt einen nicht aktiven Betrieb.
     konflikte: ['BEREITS_VORHANDEN', 'STATUS_UNPASSEND'],
+    statusUrsachen: ['BETRIEB_INAKTIV'],
   },
   bankkontoGeldkontoSetzen: {
     methode: 'PUT',

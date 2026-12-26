@@ -29,7 +29,7 @@
 // =============================================================================
 
 import { z } from 'zod';
-import { gueltigerDateiname } from '../basis/zeichen';
+import { einzeilig, gueltigerDateiname } from '../basis/zeichen';
 import {
   DateiKopfSchema,
   DokumentReferenzSchema,
@@ -70,6 +70,12 @@ export const BelegQuerySchema = z
     dateiname: DateinameSchema,
     mime: MimeSchema,
     zweck: z.enum(BELEG_ZWECKE),
+    /**
+     * Titel oder Referenz, unter der die Kanzlei den Beleg führt; `belegeLesen` nennt und
+     * durchsucht sie (`logicalReference`). Die erste Angabe bleibt. Ein Beleg ohne
+     * Bezeichnung bekommt sie, wenn die Konsole dieselbe Version noch einmal einreicht.
+     */
+    bezeichnung: einzeilig(1, 200).optional(),
     /** Wer die Datei in der Konsole hochgeladen hat. */
     vonArt: z.enum(['KANZLEI', 'MANDANT']),
     vonId: UuidSchema,
@@ -121,6 +127,12 @@ export const BelegAntwortSchema = z.discriminatedUnion('zweck', [
       neu: z.boolean(),
       importiert: z.number().int().min(0),
       duplikate: z.number().int().min(0),
+      /**
+       * Übernommene Buchungen, die vielleicht schon ein anderer Auszug gebracht hat; dazu
+       * fragt der Kontoabgleich. In `importiert` enthalten. Fehlt in Ergebnissen, die fibu
+       * vor dem 23. Dezember 2026 gespeichert hat.
+       */
+      vermutlichDoppelt: z.number().int().min(0).optional(),
       /**
        * Als Kontoauszug erkannt, aber nicht übernommen (FP-A7-17): Es liegt an der Datei,
        * `hinweis` ist der Text für die Mandantin. Fehlt bei einem gelesenen Auszug.

@@ -21,8 +21,10 @@
 // =============================================================================
 
 import { z } from 'zod';
+import { StapelStatusSchema } from './buchen';
 import {
   BetragEingabeSchema,
+  CodeSchema,
   DezimalSchema,
   einzeilig,
   freitext,
@@ -163,6 +165,9 @@ const AfaZeileSchema = z
     amount: DezimalSchema,
     /** Verknüpfte AfA-Buchung (Entwurf oder festgeschrieben); `null`: buchbar. */
     bookingEntryId: UuidSchema.nullable(),
+    /** Stapel dieser Buchung und sein Status; `null` ohne Buchung. */
+    bookingBatchId: UuidSchema.nullable(),
+    bookingStatus: StapelStatusSchema.nullable(),
   })
   .strict();
 
@@ -215,6 +220,21 @@ export const AnlageSichtSchema = z
      * (`anlageLoeschen`): ohne AfA-Plan und nicht mehr buchbar.
      */
     retiredAt: ZeitpunktSchema.nullable(),
+    /**
+     * Anlagekonto für die nächste Buchung (Zugang oder AfA): Alle Buchungen eines
+     * Anlageguts stehen auf demselben, ein anderes weist der Dienst ab
+     * (ANLAGEKONTO_ABWEICHEND). Maßgeblich sind die Zugänge, ohne Zugang die AfA; Entwürfe
+     * zählen mit. `null`: frei wählbar, weil noch nichts gebucht ist, oder Zugänge stehen
+     * auf mehreren Konten (`deviatingAccountCodes`).
+     */
+    assetAccountCode: CodeSchema.nullable(),
+    /** Vorschlag für das AfA-Konto (Soll); `null`: Der Katalog nennt keines eindeutig. */
+    depreciationAccountCode: CodeSchema.nullable(),
+    /**
+     * Anlagekonten älterer Buchungen, die von `assetAccountCode` abweichen; leer im
+     * Normalfall. Berichtigt wird durch Storno und Neubuchung.
+     */
+    deviatingAccountCodes: z.array(CodeSchema).max(50),
     /** Festgeschriebene Zugänge auf Anlagekonten (ohne AfA, Stornos abgezogen). */
     postedAcquisition: DezimalSchema,
     depreciationTotal: DezimalSchema,
@@ -229,6 +249,15 @@ export const AnlageSichtSchema = z
 export const AnlageDetailSchema = AnlageSichtSchema.extend({
   lines: z.array(AfaZeileSchema).max(1300),
 }).strict();
+
+/**
+ * Ergebnis von `anlageLoeschen`: `DELETED` entfernt ein Anlagegut ohne Buchungen
+ * (danach 404), `RETIRED` legt eines still, dessen Buchungen alle storniert sind; es
+ * bleibt mit `retiredAt` lesbar.
+ */
+export const AnlageLoeschenAntwortSchema = z
+  .object({ outcome: z.enum(['DELETED', 'RETIRED']) })
+  .strict();
 
 export const AnlagenAntwortSchema = z
   .object({ assets: z.array(AnlageSichtSchema).max(20000) })

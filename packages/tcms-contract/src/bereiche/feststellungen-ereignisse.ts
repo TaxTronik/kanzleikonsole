@@ -20,6 +20,7 @@
 // =============================================================================
 
 import { z } from 'zod';
+import { KalendertagSchema, MonatSchema } from '../datum';
 import { VERWEIGERUNG_GRUENDE } from '../fehler';
 import {
   BearbeitenRechteSchema,
@@ -37,8 +38,11 @@ import {
 /** IDs von Tax-CMS-Objekten (cuid2, ältere Objekte cuid v1; Kleinbuchstaben und Ziffern). */
 export const ObjektIdSchema = z.string().regex(/^[a-z0-9]{16,40}$/, 'Ungültige ID');
 
-/** Kalendertag `YYYY-MM-DD` (nur gültige Tage). */
+/** Gespeicherter Kalendertag in Antworten; Eingaben nutzen `KalendertagSchema`. */
 export const TagSchema = z.iso.date();
+
+/** Ländercode (ISO 3166-1 alpha-2). */
+export const LandCodeSchema = z.string().regex(/^[A-Z]{2}$/);
 
 // Freitexte (`freitext`) und einzeilige Texte (`einzeilig`) kommen aus
 // lesepfade.ts: eine Text-Basisregel für den ganzen Vertrag (RT4-T-08).
@@ -103,6 +107,8 @@ export const AnzeigeStatusSchema = z.enum([
  * Person, der eine Aufgabe zugewiesen wird (Maßnahme, Folge). `art` sagt, ob
  * die ID ein Mitarbeiter (KANZLEI) oder ein Mandantenkontakt (MANDANT) der
  * kanzleikonsole ist; Mandantenkontakte prüft der Dienst gegen ihre aktive Rolle.
+ * Ein Kontakt des Mandanten (aktive oder frühere Rolle) mit der Art KANZLEI
+ * ergibt UNGUELTIG; andere unbekannte IDs prüft die kanzleikonsole.
  */
 export const PersonZuweisungSchema = z
   .object({ id: z.uuid(), art: z.enum(['KANZLEI', 'MANDANT']) })
@@ -147,18 +153,36 @@ export const FeststellungWeiterBodySchema = z
 export const FeststellungWeiterSchema = FeststellungWeiterBodySchema.extend(feststellung).strict();
 
 // ---- §-153-Würdigung ----
-export const P153BodySchema = z
-  .object({
-    /** Pflicht, ohne Standardwert (AGENTS.md Regel 5). */
-    entscheidung: P153EntscheidungSchema,
-    begruendung: freitext(30, 4000),
-    /** Pflicht bei Berichtigung und weiterer Klärung; sonst ohne Wirkung. */
-    frist: TagSchema.optional(),
-    /** Bisherige Entscheidung, die der Aufrufer gesehen hat (null = keine); Abweichung → KONFLIKT. */
-    bisher: P153EntscheidungSchema.nullable(),
-  })
-  .strict();
-export const P153Schema = P153BodySchema.extend(feststellung).strict();
+/** Nur Berichtigung und weitere Klärung haben eine Frist (Pflicht, erzeugt eine Wiedervorlage). */
+export function p153HatFrist(entscheidung: z.infer<typeof P153EntscheidungSchema>): boolean {
+  return entscheidung === 'BERICHTIGUNG' || entscheidung === 'WEITERE_KLAERUNG';
+}
+/** Eine Frist ohne Wirkung wird abgewiesen, nicht still verworfen (Befund 62). */
+function fristNurMitWirkung(
+  e: { entscheidung: z.infer<typeof P153EntscheidungSchema>; frist?: string | undefined },
+  ctx: z.RefinementCtx,
+): void {
+  if (e.frist !== undefined && !p153HatFrist(e.entscheidung))
+    ctx.addIssue({
+      code: 'custom',
+      path: ['frist'],
+      message: 'Diese Entscheidung hat keine Frist. Bitte das Datum entfernen.',
+    });
+}
+const p153 = {
+  /** Pflicht, ohne Standardwert (AGENTS.md Regel 5). */
+  entscheidung: P153EntscheidungSchema,
+  begruendung: freitext(30, 4000),
+  /** Pflicht bei Berichtigung und weiterer Klärung, sonst unzulässig (`p153HatFrist`). */
+  frist: KalendertagSchema.optional(),
+  /** Bisherige Entscheidung, die der Aufrufer gesehen hat (null = keine); Abweichung → KONFLIKT. */
+  bisher: P153EntscheidungSchema.nullable(),
+};
+export const P153BodySchema = z.object(p153).strict().superRefine(fristNurMitWirkung);
+export const P153Schema = z
+  .object({ ...p153, ...feststellung })
+  .strict()
+  .superRefine(fristNurMitWirkung);
 
 // ---- Würdigungsangaben ----
 export const WuerdigungBodySchema = z
@@ -166,6 +190,18 @@ export const WuerdigungBodySchema = z
     schwere: SchwereSchema,
     auswirkung: AuswirkungSchema,
     ursache: freitext(0, 2000).nullable().optional(),
+    /**
+     * Angaben, die der Aufrufer im Detail gesehen hat (`ursache` null = keine).
+     * Hat sie inzwischen jemand geändert, antwortet der Dienst `409`: Ein
+     * veraltetes Formular setzt keine spätere Einstufung zurück (TS-05).
+     */
+    bisher: z
+      .object({
+        schwere: SchwereSchema,
+        auswirkung: AuswirkungSchema,
+        ursache: freitext(0, 2000).nullable(),
+      })
+      .strict(),
   })
   .strict();
 export const WuerdigungSchema = WuerdigungBodySchema.extend(feststellung).strict();
@@ -173,13 +209,18 @@ export const WuerdigungSchema = WuerdigungBodySchema.extend(feststellung).strict
 // ---- Betroffene Erklärung ----
 /** Spalte DECIMAL(14,2): Beträge betragsmäßig unter 10^12. */
 export const MAX_BETRAG_EUR = 999_999_999_999.99;
-// Steuerart, Land und Zeitraum sind Bezeichnungen (Tabellenspalten, Audit):
-// einzeilig wie Titel (tcms-s10). Gespeicherte Erklärungen liest der Vertrag
-// weiter ohne Zeichenregel (Altbestand, `FeststellungDetailSchema`).
+// Steuerart und Zeitraum sind Bezeichnungen (Tabellenspalten, Audit): einzeilig
+// wie Titel (tcms-s10). Gespeicherte Erklärungen liest der Vertrag weiter ohne
+// Zeichenregel und mit ausgeschriebenem Land (Altbestand, `FeststellungDetailSchema`).
 export const ErklaerungBodySchema = z
   .object({
     steuerart: einzeilig(2, 120),
-    land: einzeilig(2, 40),
+    /** Ländercode (auch klein geschrieben): ordnet die Feststellung im Länder-Monitor zu. */
+    land: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .regex(/^[A-Z]{2}$/, 'Bitte das Land als Ländercode angeben (z. B. FR).'),
     zeitraum: einzeilig(2, 40),
     /** Geschätzte Auswirkung in EUR; null = noch zu klären. */
     auswirkungEur: z.number().min(-MAX_BETRAG_EUR).max(MAX_BETRAG_EUR).nullable().optional(),
@@ -192,7 +233,7 @@ export const MassnahmeBodySchema = z
   .object({
     beschreibung: freitext(5, 500),
     verantwortlich: PersonZuweisungSchema,
-    frist: TagSchema,
+    frist: KalendertagSchema,
   })
   .strict();
 export const MassnahmeSchema = MassnahmeBodySchema.extend(feststellung).strict();
@@ -207,7 +248,7 @@ export const MassnahmeAktionSchema = z.object({ ...mandant, massnahmeId: ObjektI
 
 // ---- Nachkontrolle ----
 export const NachkontrolleBodySchema = z
-  .object({ kontrolleId: ObjektIdSchema, faelligAm: TagSchema })
+  .object({ kontrolleId: ObjektIdSchema, faelligAm: KalendertagSchema })
   .strict();
 export const NachkontrolleSchema = NachkontrolleBodySchema.extend(feststellung).strict();
 
@@ -393,8 +434,17 @@ export const FeststellungDetailSchema = z.discriminatedUnion('maskiert', [
           titel: z.string(),
           periodeLabel: z.string(),
           faelligAm: TagSchema,
+          /** Maßgeblicher Stand: der des jüngsten (oder offenen) Nachtrags, sonst der eigene. */
           anzeige: AnzeigeStatusSchema,
           ausserplanmaessig: z.boolean(),
+          /** Maßgeblicher Nachtrag zu dieser Nachkontrolle. */
+          nachtrag: z.object({ id: z.string(), periodeLabel: z.string() }).strict().nullable(),
+          /** Nach ihrer Ausführung wurde eine Maßnahme angelegt oder erledigt. */
+          ueberholt: z.boolean(),
+          /** Ohne Befund, gegengezeichnet und nicht überholt: erlaubt das Schließen. */
+          ohneBefund: z.boolean(),
+          /** Eine neue Nachkontrolle darf an ihre Stelle treten (offene Feststellung vorausgesetzt). */
+          ersetzbar: z.boolean(),
         })
         .strict()
         .nullable(),
@@ -498,7 +548,7 @@ export const FolgeAnlegenSchema = z
     folgeId: ObjektIdSchema,
     zustaendig: PersonZuweisungSchema.nullable().optional(),
     /** Pflicht bei außerplanmäßiger Kontrolle (Fälligkeit). */
-    frist: TagSchema.nullable().optional(),
+    frist: KalendertagSchema.nullable().optional(),
     /** Pflicht bei „Feststellung anlegen". „NEIN" nur mit Würdigungsrecht (TS-04). */
     feststellung: z
       .object({
@@ -561,7 +611,7 @@ export const EreignisErfassenBodySchema = z
     quelle: z.enum(['MANUELL', 'KONTROLLE', 'STAMMDATEN', 'RSS']),
     titel: einzeilig(5, 200),
     beschreibung: freitext(10, 4000),
-    datum: TagSchema,
+    datum: KalendertagSchema,
   })
   .strict();
 export const EreignisErfassenSchema = EreignisErfassenBodySchema.extend(mandant).strict();
@@ -635,7 +685,7 @@ export const PortalMeldungBodySchema = z
     typ: EreignistypCodeSchema,
     titel: einzeilig(5, 200),
     beschreibung: freitext(10, 4000),
-    datum: TagSchema,
+    datum: KalendertagSchema,
     anlagen: z
       .array(AnlageVerweisSchema)
       .max(PORTAL_MAX_ANLAGEN)
@@ -925,7 +975,6 @@ export const PortalMeldungenSchema = z
 
 /** Spalte DECIMAL(14,2), fachliche Obergrenze wie bisher (100 Mrd. EUR). */
 export const MAX_LAND_EUR = 100_000_000_000;
-export const LandCodeSchema = z.string().regex(/^[A-Z]{2}$/);
 
 export const LandEingabeSchema = z
   .object({
@@ -933,14 +982,11 @@ export const LandEingabeSchema = z
     fernverkaeufeLfdEur: z.number().min(0).max(MAX_LAND_EUR),
     fernverkaeufeVorjahrEur: z.number().min(0).max(MAX_LAND_EUR),
     /** Monat `YYYY-MM`, ab dem ein Lager besteht. */
-    lagerSeit: z
-      .string()
-      .regex(/^\d{4}-(0[1-9]|1[0-2])$/)
-      .nullable(),
+    lagerSeit: MonatSchema.nullable(),
     oss: z.boolean(),
     lokaleUstNr: z.boolean(),
     zmRelevant: z.boolean(),
-    steuersaetzeGeprueftAm: TagSchema.nullable(),
+    steuersaetzeGeprueftAm: KalendertagSchema.nullable(),
   })
   .strict();
 
@@ -962,7 +1008,7 @@ export const LandStandEingabeSchema = LandEingabeSchema.extend({
  */
 export const LandStaendeBodySchema = z
   .object({
-    datenstand: TagSchema,
+    datenstand: KalendertagSchema,
     laender: z
       .array(LandStandEingabeSchema)
       .min(1)
@@ -973,7 +1019,7 @@ export const LandStaendeBodySchema = z
 export const LandStaendeSchema = LandStaendeBodySchema.extend(mandant).strict();
 
 export const LandHinzufuegenBodySchema = z
-  .object({ datenstand: TagSchema, land: LandEingabeSchema })
+  .object({ datenstand: KalendertagSchema, land: LandEingabeSchema })
   .strict();
 export const LandHinzufuegenSchema = LandHinzufuegenBodySchema.extend(mandant).strict();
 
@@ -1004,7 +1050,16 @@ export const LaenderSchema = z
     /** Länder aufnehmen und Stände erfassen: wie die Schreiboperationen (`kannBearbeiten`). */
     rechte: BearbeitenRechteSchema,
     /** Stände je Land bis zum Stichtag, neueste zuerst. */
-    historie: z.array(z.object({ land: z.string(), staende: z.array(LandStandSchema) }).strict()),
+    historie: z.array(
+      z
+        .object({
+          land: z.string(),
+          /** Kein Stand im Kalenderjahr des Stichtags (der jüngste gilt einem früheren Jahr). */
+          nichtAktuell: z.boolean(),
+          staende: z.array(LandStandSchema),
+        })
+        .strict(),
+    ),
     /**
      * Feststellungen mit Länderbezug; vertrauliche nur für die Kanzleileitung
      * (Admins/Partner, tcms-s12), für alle anderen nie (RT-01).

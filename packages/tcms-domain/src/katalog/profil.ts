@@ -72,6 +72,19 @@ export const LAND_NAME: Record<string, string> = {
   TR: 'Türkei',
 };
 
+const CODE_ZUM_NAMEN = new Map(
+  Object.entries(LAND_NAME).map(([code, name]) => [name.toUpperCase(), code]),
+);
+
+/**
+ * Ländercode zu einer gespeicherten Landesangabe: Code oder Landesname des
+ * Katalogs (Schreibweise egal). Unbekannte Angaben bleiben unverändert.
+ */
+export function landCode(angabe: string): string {
+  const x = angabe.trim().toUpperCase();
+  return CODE_ZUM_NAMEN.get(x) ?? (Object.hasOwn(LAND_NAME, x) ? x : angabe);
+}
+
 export const MARKTPLAETZE = ['Amazon', 'eBay', 'Kaufland', 'Otto', 'Etsy', 'Sonstige'] as const;
 export const ZAHLUNGSWEGE = [
   'PayPal',

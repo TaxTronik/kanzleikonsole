@@ -4,6 +4,7 @@ export * from './kennzahlen';
 export * from './bewertung';
 export * from './kalender';
 export * from './status';
+export * from './nachkontrolle';
 export * from './phasen';
 export * from './grundelemente';
 export * from './schwelle';

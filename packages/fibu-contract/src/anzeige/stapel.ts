@@ -71,14 +71,17 @@ export interface Neubuchung {
 }
 
 /**
- * Neubuchung aus einem Storno: Belegnummer und Text ohne die Kennzeichen, die
- * der Dienst beim Storno setzt (`ST-<Belegnummer>`, `Storno: <Text> – <Grund>`).
+ * Neubuchung aus einem Storno: die Belegnummer ohne das Kennzeichen, das der Dienst
+ * beim Storno setzt (`ST-<Belegnummer>`), und der Text des Originals. Aus dem Text
+ * des Stornos (`Storno: <Text> – <Grund>`) lässt er sich nicht herauslösen: Text
+ * und Grund können selbst „ – “ enthalten, und lange Texte sind gekürzt (NP-30).
  */
 export function neubuchungNachStorno(
   storno: Pick<
     Buchung,
     | 'reference'
     | 'description'
+    | 'reversalOfDescription'
     | 'postingDate'
     | 'documentDate'
     | 'serviceDate'
@@ -87,14 +90,13 @@ export function neubuchungNachStorno(
   >,
 ): Neubuchung {
   const beleg = storno.reference.replace(/^ST-/, '');
-  const text = storno.description.replace(/^Storno:\s*/, '');
-  const grundAb = text.lastIndexOf(' – ');
+  const text = storno.reversalOfDescription ?? storno.description;
   return {
     reference: `${beleg}-N`.slice(0, 100),
     postingDate: storno.postingDate,
     documentDate: storno.documentDate,
     serviceDate: storno.serviceDate,
-    description: `Neubuchung: ${grundAb > 0 ? text.slice(0, grundAb) : text}`.slice(0, 500),
+    description: `Neubuchung: ${text}`.slice(0, 500),
     paymentDate:
       storno.euerRecognitionRule === 'REGULAR_CASH_DATE' && storno.paymentDate
         ? storno.paymentDate

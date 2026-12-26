@@ -1,3 +1,6 @@
+import { kalenderjahr } from './kalender';
+import { istEuAusland } from './katalog/profil';
+
 // EU-Lieferschwelle für innergemeinschaftliche Fernverkäufe (vgl. § 3c Abs. 4 UStG).
 // Beträge werden in Cent (ganzzahlig) verglichen und summiert: Summen von
 // Dezimalbeträgen als Gleitkommazahl liegen an der Grenze binär knapp daneben
@@ -28,6 +31,44 @@ export function summeEur(betraege: Iterable<number>): number {
   let cent = 0;
   for (const b of betraege) cent += inCent(b);
   return cent / 100;
+}
+
+/** Umsätze eines Landes aus seinem jüngsten Stand (Datenstand `stand`, Kalendertag). */
+export interface LandUmsatz {
+  land: string;
+  lfd: number;
+  vorjahr: number;
+  stand: Date;
+}
+
+/** Hat das Land für `jahr` noch keinen Stand? Seine Angabe „laufendes Jahr“ meint ein früheres. */
+export function standNichtAktuell(stand: Date, jahr: number): boolean {
+  return kalenderjahr(stand) < jahr;
+}
+
+/**
+ * EU-Fernverkäufe (EU ohne Deutschland) bezogen auf ein Kalenderjahr, auf den
+ * Cent genau. „Laufendes Jahr“ und „Vorjahr“ eines Stands gelten für das Jahr
+ * seines Datenstands: Ein Stand aus dem Vorjahr zählt mit seinem laufenden Wert
+ * als Vorjahr und mit 0 für das laufende Jahr, ein noch älterer sagt über beide
+ * Jahre nichts aus. Erwartet höchstens einen Stand je Land, keinen nach `jahr`.
+ */
+export function fernverkaeufeImJahr(
+  jahr: number,
+  staende: Iterable<LandUmsatz>,
+): { lfd: number; vorjahr: number } {
+  const lfd: number[] = [];
+  const vorjahr: number[] = [];
+  for (const s of staende) {
+    if (!istEuAusland(s.land)) continue;
+    if (!standNichtAktuell(s.stand, jahr)) {
+      lfd.push(s.lfd);
+      vorjahr.push(s.vorjahr);
+    } else if (!standNichtAktuell(s.stand, jahr - 1)) {
+      vorjahr.push(s.lfd);
+    }
+  }
+  return { lfd: summeEur(lfd), vorjahr: summeEur(vorjahr) };
 }
 
 /** Die Schwelle gilt als überschritten, wenn sie im Vorjahr oder im laufenden Jahr überschritten ist. */

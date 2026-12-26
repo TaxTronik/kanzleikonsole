@@ -287,6 +287,14 @@ export const BankkontoBodySchema = z
   })
   .strict();
 
+/**
+ * `hinweise` nur, wenn etwas zu prüfen ist: Schon eingelesene Kontoauszüge des Kontos nennen
+ * eine andere IBAN als die gerade gespeicherte.
+ */
+export const BankkontoAntwortSchema = z
+  .object({ id: UuidSchema, hinweise: z.array(gespeichert(500)).max(5).optional() })
+  .strict();
+
 // ------------------------------------------------------ Antworten mit IDs
 
 export const BelegNummerAntwortSchema = z

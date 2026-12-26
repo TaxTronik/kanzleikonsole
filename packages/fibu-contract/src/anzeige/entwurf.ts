@@ -304,6 +304,7 @@ function regelnAus(katalog: Entwurfskatalog, codes: readonly string[]) {
  * Lieferung und Erwerb nicht an, und der Stapel ließ sich nicht einreichen.
  */
 const ANGABEN_JE_WIRKUNG: Readonly<Record<string, readonly string[]>> = {
+  INPUT_VAT: ['invoiceReceivedDate'],
   OSS: ['customerCountry', 'destinationCountry'],
   INTRA_EU_SUPPLY: ['customerCountry', 'customerVatId', 'zmCategory', 'invoiceDate'],
   INTRA_EU_SERVICE: ['customerCountry', 'customerVatId'],
@@ -315,8 +316,8 @@ const ANGABEN_JE_WIRKUNG: Readonly<Record<string, readonly string[]>> = {
 
 /**
  * Pflichtangaben der gewählten Steuerregeln (Rechnungsangaben,
- * FIBU-TAX-KEY-001). Bei Vorsteuer zusätzlich das Eingangsdatum der Rechnung:
- * Ohne es lehnt das Festschreiben den Steuerzeitpunkt ab (FIBU-TAX-FACT-001).
+ * FIBU-TAX-KEY-001). Bei Vorsteuer gehört das Eingangsdatum der Rechnung dazu:
+ * Ohne es steht der Steuerzeitpunkt nicht fest (FIBU-TAX-FACT-001).
  */
 export function pflichtangabenDerRegeln(
   katalog: Entwurfskatalog,
@@ -326,7 +327,6 @@ export function pflichtangabenDerRegeln(
   for (const regel of regelnAus(katalog, regelCodes)) {
     for (const feld of regel.requiredFields) felder.add(feld);
     for (const feld of ANGABEN_JE_WIRKUNG[regel.effect] ?? []) felder.add(feld);
-    if (regel.effect === 'INPUT_VAT') felder.add('invoiceReceivedDate');
   }
   return [...felder];
 }

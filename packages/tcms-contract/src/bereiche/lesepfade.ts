@@ -10,14 +10,15 @@
 import { z } from 'zod';
 import { AKTEUR_ARTEN } from '../akteur';
 import { MAX_LISTENEINTRAEGE_JE_ANFRAGE, MAX_MANDANTEN_JE_ANFRAGE } from '../fehler';
+import { KalendertagSchema, MonatGespeichertSchema } from '../datum';
 import { einzeilig } from '../zeichen';
 
 /**
- * Stichtag `YYYY-MM-DD` (nur gültige Kalendertage). Gemeinsam für alle Leser
+ * Stichtag `YYYY-MM-DD` (nur gültige Kalendertage ab 1990). Gemeinsam für alle Leser
  * mit `?stand=` (ADR 0001 §7); schreibende Operationen nehmen keinen Stichtag
  * an (TS-07).
  */
-export const StandSchema = z.iso.date();
+export const StandSchema = KalendertagSchema;
 
 /**
  * Tax-CMS-Kontext eines Mandanten lesen. Ohne `stand` gilt „heute" der Uhr;
@@ -174,6 +175,12 @@ const durchfuehrungSicht = z
     mindestNachweise: z.number().int(),
     gt: governanceTyp.nullable(),
     schluessel: z.boolean(),
+    /**
+     * Nur im historischen Stand `true`: am Stichtag geplant, später durch eine Neuplanung
+     * entfernt; aus deren Audit zurückgerechnet (Fälligkeit und Inhalt aus dem damals
+     * gültigen Kontrollstand). `id` ist dann keine Durchführungs-ID: Ein Detail gibt es nicht.
+     */
+    entfernt: z.boolean(),
   })
   .strict();
 
@@ -190,6 +197,7 @@ const risikoSicht = z
     freigegebenVon: personId.nullable(),
     freigegebenAm: zeitpunkt.nullable(),
     ownerId: personId.nullable(),
+    /** Kennzeichen von heute (auch im historischen Stand; nicht versioniert). */
     neuBewerten: z.boolean(),
     vorschlagsgrund: text(2000).nullable(),
     standId: objektId,
@@ -302,8 +310,19 @@ const kontrolleSicht = z
     frequenz,
     gt: governanceTyp.nullable(),
     betrieb: betriebsStand,
+    /**
+     * Turnus seit der letzten planmäßigen Periode verstrichen, ohne dass eine
+     * weitere Durchführung geplant war: Fälligkeit der ersten fehlenden, sonst
+     * `null`. Ein früheres „ohne Befund“ zählt dann nicht mehr (`betrieb: KEINE`).
+     */
+    turnusVerstrichenSeit: zeitpunkt.nullable(),
     letzte: durchfuehrungSicht.nullable(),
     naechste: durchfuehrungSicht.nullable(),
+    /**
+     * Nur im historischen Stand `true`: Der Plan wurde nach dem Stichtag geändert, ohne dass
+     * das Audit die Perioden lesbar nennt – die Durchführungen zeigen insoweit den heutigen Plan.
+     */
+    planUnvollstaendig: z.boolean(),
     pflichtattributeOk: z.boolean(),
     /** Fehlende Pflichtattribute; leer genau bei `pflichtattributeOk`. */
     pflichtattributeLuecken: z.array(PflichtattributLueckeSchema),
@@ -416,6 +435,12 @@ const landSicht = z
     quelle: z.enum(['MANUELL', 'CSV']),
     erfasstVon: personId.nullable(),
     registrierung: z.enum(['VOLLSTAENDIG', 'FEHLT', 'PRUEFEN']),
+    /**
+     * Kein Stand im Kalenderjahr des Stichtags: „laufendes Jahr“ und „Vorjahr“ des Landes meinen
+     * das Jahr von `stand`. Die Summen (`fernverkaeufeLfd`, `fernverkaeufeVorjahr`, `schwelle`)
+     * beziehen sich immer auf das Kalenderjahr des Stichtags.
+     */
+    nichtAktuell: z.boolean(),
   })
   .strict();
 
@@ -443,7 +468,7 @@ const beschreibungSicht = z
 
 const prueflastSicht = z
   .object({
-    monat: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
+    monat: MonatGespeichertSchema,
     FP: z.number().int(),
     FF: z.number().int(),
     IN: z.number().int(),
@@ -506,6 +531,7 @@ export const KontextAntwortSchema = z
       })
       .strict(),
     rechte: kontextRechte,
+    /** Rollen von heute (auch im historischen Stand; nicht versioniert, ohne Stichtag). */
     kontaktRollen: z.array(
       z
         .object({ kontaktId: personId, rolle: mandantRolle, funktion: text(200).nullable() })
@@ -553,10 +579,12 @@ export const KontextAntwortSchema = z
     profil: z.record(z.string(), z.json()).nullable(),
     profilGueltigAb: zeitpunkt.nullable(),
     risiken: z.array(risikoSicht),
+    /** Offene Vorschläge des gültigen Profils und begründete Ablehnungen. */
     vorschlaege: z.array(
       z
         .object({
-          id: objektId,
+          /** Risikozeile; `null`, solange über den Vorschlag nicht entschieden ist. */
+          id: objektId.nullable(),
           code: text(50),
           grund: text(2000).nullable(),
           entscheidung: z.enum(['VORGESCHLAGEN', 'ABGELEHNT']),

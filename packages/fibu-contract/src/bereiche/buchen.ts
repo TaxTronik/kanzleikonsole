@@ -34,6 +34,8 @@ import {
 
 const version = z.number().int().positive();
 const STAPEL_STATUS = ['DRAFT', 'REVIEW', 'POSTED'] as const;
+/** Status eines Stapels und damit seiner Buchungen. */
+export const StapelStatusSchema = z.enum(STAPEL_STATUS);
 
 // ------------------------------------------------------------------ Eingaben
 
@@ -364,7 +366,13 @@ const StapelZeileFelder = {
   label: gespeichert(160),
   status: z.enum(STAPEL_STATUS),
   version,
+  businessUnitId: UuidSchema,
   businessUnitName: gespeichert(160),
+  /**
+   * Automatischer Stapel seines Zeitraums. Je Betrieb und Zeitraum ist höchstens einer
+   * offen; steht daneben ein festgeschriebener, ist der offene ein Nachtragsstapel.
+   */
+  autoPopulate: z.boolean(),
   fiscalYear: JahrSchema.nullable(),
   periodFrom: IsoDatumSchema.nullable(),
   periodTo: IsoDatumSchema.nullable(),
@@ -471,6 +479,8 @@ const BuchungSichtSchema = z
     euerRecognitionRule: gespeichert(40).nullable(),
     journalNumber: z.number().int().positive().nullable(),
     reversalOfId: UuidSchema.nullable(),
+    /** Text des Originals bei einem Storno, ohne Kennzeichen und Grund (NP-30); sonst `null`. */
+    reversalOfDescription: gespeichert(500).nullable(),
     reversedById: UuidSchema.nullable(),
     correctionOfId: UuidSchema.nullable(),
     systemTransit: z.boolean(),
@@ -521,6 +531,9 @@ const ArbeitspostenSchema = z
             /** Nummer und Leistungsdatum der ausgeglichenen Rechnung, soweit bekannt. */
             invoiceNumber: gespeichert(100).nullable().optional(),
             serviceDate: IsoDatumSchema.nullable().optional(),
+            /** Rechnungsdatum; bei einer Eingangsrechnung auch der Lieferant, wie erfasst. */
+            invoiceDate: IsoDatumSchema.nullable().optional(),
+            supplierName: gespeichert(200).nullable().optional(),
           })
           .strict(),
       )
@@ -543,7 +556,6 @@ export const StapelDetailAntwortSchema = z
     batch: z
       .object({
         ...StapelZeileFelder,
-        businessUnitId: UuidSchema,
         fiscalYearId: UuidSchema.nullable(),
         fiscalYearLocked: z.boolean(),
         reviewedAt: ZeitpunktSchema.nullable(),
@@ -627,6 +639,9 @@ export const BuchungskatalogAntwortSchema = z
 /** Ohne Angabe das Wirtschaftsjahr, in dem heute (Berlin) liegt. */
 export const KontenQuerySchema = z.object({ wirtschaftsjahrId: UuidSchema.optional() }).strict();
 
+/** Konten einer Kontenliste; darüber hinaus gibt es nur noch das Kontoblatt je Konto. */
+export const KONTENLISTE_HOECHSTZAHL = 20_000;
+
 export const KontenAntwortSchema = z
   .object({
     /**
@@ -659,7 +674,10 @@ export const KontenAntwortSchema = z
           })
           .strict(),
       )
-      .max(20000),
+      .max(KONTENLISTE_HOECHSTZAHL),
+    /** Konten des Jahres insgesamt und ob `accounts` nicht alle davon enthält. */
+    total: SEITENUMFANG.total,
+    truncated: SEITENUMFANG.truncated,
   })
   .strict();
 
@@ -719,7 +737,11 @@ export const KontoblattAntwortSchema = z
   })
   .strict();
 
-/** Belegsuche: Referenz (Teiltext) und Eingangstag in Berlin, seitenweise. */
+/**
+ * Belegsuche nach Eingangstag in Berlin und Teiltext, seitenweise. Der Text gilt der
+ * Bezeichnung, dem Dateinamen der Einreichung und bei Dateien, die fibu ausgestellt hat, der
+ * Nummer der Rechnung oder Abrechnung.
+ */
 export const BelegeQuerySchema = z
   .object({
     suche: z.string().trim().min(1).max(200).optional(),
@@ -729,7 +751,11 @@ export const BelegeQuerySchema = z
   })
   .strict();
 
-/** Belege, die fibu kennt (Referenzen); Titel und Ablage zeigt die Konsole. */
+/**
+ * Belege, die fibu kennt; die Dateien hat die Konsole. `beleg` nennt Dokument und jüngste
+ * Fassung. Bei Dateien, die fibu ausgestellt hat, vergibt fibu beide: Die Fassung ist die ID
+ * der Abholung, zugeordnet wird mit der Dokument-ID.
+ */
 export const BelegeAntwortSchema = z
   .object({
     ...SEITENUMFANG,
@@ -739,6 +765,7 @@ export const BelegeAntwortSchema = z
           .object({
             beleg: DokumentReferenzSchema,
             documentType: gespeichert(40),
+            /** Bezeichnung aus der Einreichung bzw. „Rechnung RE-…“ bei ausgestellten Dateien. */
             logicalReference: gespeichert(200).nullable(),
             receivedAt: ZeitpunktSchema,
             allocations: z.number().int().min(0),

@@ -31,6 +31,7 @@ export const ExportAnfordernBodySchema = z
     exportType: z.enum(EXPORT_ARTEN),
     periodFrom: IsoDatumSchema,
     periodTo: IsoDatumSchema,
+    /** Ohne Angabe alle Betriebe des Mandanten; Pflicht nur bei DATEV_EXTF. */
     businessUnitId: UuidSchema.optional(),
     snapshotId: UuidSchema.optional(),
   })
@@ -79,6 +80,42 @@ export const PruefungAnfordernAntwortSchema = z
   .object({ triggerReference: z.string().min(1).max(100) })
   .strict();
 
+const datensaetze = z.number().int().min(0).nullable();
+
+/**
+ * Prüfungsbestand eines Falls. Zeitraum und Umfang (`mode`) stehen am Fall; für ein
+ * Prüfdossier wählbar ist er mit `content: 'AVAILABLE'`, wenn der Zeitraum des Falls
+ * ganz im Exportzeitraum liegt.
+ */
+const PruefungsbestandSchema = z
+  .object({
+    /** `snapshotId` in `exportAnfordern`. */
+    id: UuidSchema,
+    createdAt: ZeitpunktSchema,
+    /** Stichtag der Daten; `null`, solange die Prüfung läuft. */
+    asOf: ZeitpunktSchema.nullable(),
+    /** Letzter geprüfter Tag, höchstens `periodTo` des Falls; `null` wie `asOf`. */
+    effectiveTo: IsoDatumSchema.nullable(),
+    /**
+     * PENDING: Prüfung läuft noch. AVAILABLE: Datei in fibu. PURGED: Inhalt nach der
+     * Aufbewahrungsfrist entfernt, die Datei liegt nur noch in der Konsole.
+     */
+    content: z.enum(['PENDING', 'AVAILABLE', 'PURGED']),
+    /** Gelesene Datensätze je Quelle; `null`: Diese Prüfung hat die Quelle nicht gelesen. */
+    sourceCoverage: z
+      .object({
+        journalEntries: datensaetze,
+        sourceRecords: datensaetze,
+        documents: datensaetze,
+        taxFacts: datensaetze,
+        returnSnapshots: datensaetze,
+        assets: datensaetze,
+      })
+      .strict()
+      .nullable(),
+  })
+  .strict();
+
 export const PruefungenAntwortSchema = z
   .object({
     ...SEITENUMFANG,
@@ -94,6 +131,8 @@ export const PruefungenAntwortSchema = z
             mode: gespeichert(20).nullable(),
             createdAt: ZeitpunktSchema,
             snapshots: z.number().int().min(0),
+            /** Bestände des Falls, neueste zuerst, höchstens 50; alle zählt `snapshots`. */
+            snapshotList: z.array(PruefungsbestandSchema).max(50),
             findings: z
               .array(
                 z
@@ -110,7 +149,10 @@ export const PruefungenAntwortSchema = z
                   .strict(),
               )
               .max(1000),
+            /** Mögliche Steuerwirkung aller Hinweise, auch der erledigten. */
             potentialTaxTotal: DezimalSchema,
+            /** Nur der offenen, wie `openFindings` der Übersicht (OPEN, CONFIRMED). */
+            openPotentialTaxTotal: DezimalSchema,
           })
           .strict(),
       )
@@ -169,6 +211,16 @@ export const ArbeitslisteAntwortSchema = z
             openWorkItems: z.number().int().min(0),
             /** Eingelesene Umsätze, die in keinem Stapel stehen (FIBU-SOURCE-IMPORT-001). */
             freeTransactions: z.number().int().min(0).optional(),
+            /**
+             * Umsätze, die vielleicht schon in einem anderen Auszug standen und auf die Antwort
+             * der Mandantin warten; nicht in `freeTransactions` (FIBU-BANK-001).
+             */
+            possibleDuplicates: z.number().int().min(0).optional(),
+            /**
+             * Gestattungen der Ist-Versteuerung ohne Nachweis. Umsätze in ihrem Zeitraum lassen sich
+             * erst festschreiben, wenn er ergänzt ist (`gestattungNachweisErgaenzen`, FIBU-CASH-VAT-001).
+             */
+            cashVatApprovalsWithoutEvidence: z.number().int().min(0).optional(),
             failedExports: z.number().int().min(0),
             /** Von der Konsole abgewiesene Dateien der Abholtabelle (nichts verschwindet still). */
             rejectedPickups: z.number().int().min(0),

@@ -16,6 +16,7 @@
 import { z } from 'zod';
 import { FreieUmsaetzeSchema } from './buchen';
 import {
+  DezimalSchema,
   einzeilig,
   freitext,
   gespeichert,
@@ -115,6 +116,18 @@ const BetriebFelder = {
 };
 
 export const BetriebBodySchema = z.object(BetriebFelder).strict();
+
+/**
+ * DATEV-Angaben eines bestehenden Betriebs (FIBU-EXPORT-DATEV-001). Beraternummer 1001 bis
+ * 9999999, Mandantennummer 1 bis 99999; ohne `datevAccountLength` bleibt die Sachkontenlänge.
+ */
+export const BetriebDatevBodySchema = z
+  .object({
+    datevConsultantNumber: einzeilig(1, 10),
+    datevClientNumber: einzeilig(1, 10),
+    datevAccountLength: BetriebFelder.datevAccountLength,
+  })
+  .strict();
 
 /**
  * Erneute Anmeldung nur, wenn DATEV-Berater- oder Mandantennummer gesetzt
@@ -282,6 +295,12 @@ export const UebersichtAntwortSchema = z
             year: JahrSchema,
             filingMode: gespeichert(20),
             durationExtension: z.boolean(),
+            /**
+             * Eingetragene Vorjahressumme für die Sondervorauszahlung
+             * (`umsatzsteuerjahrSetzen`); `null`: keine eingetragen.
+             */
+            specialPrepaymentBase: DezimalSchema.nullable(),
+            specialPrepaymentBaseNote: gespeichert(2000).nullable(),
           })
           .strict(),
       )
@@ -301,6 +320,11 @@ export const UebersichtAntwortSchema = z
      * Arbeitspositionen gibt es erst im Stapel (FIBU-SOURCE-IMPORT-001).
      */
     freeTransactions: FreieUmsaetzeSchema.optional(),
+    /**
+     * Gestattungen der Ist-Versteuerung ohne Nachweis. Umsätze in ihrem Zeitraum lassen sich
+     * erst festschreiben, wenn er ergänzt ist (`gestattungNachweisErgaenzen`, FIBU-CASH-VAT-001).
+     */
+    cashVatApprovalsWithoutEvidence: z.number().int().min(0).optional(),
     documents: z.number().int().min(0),
     openFindings: z.number().int().min(0),
     failedJobs: z.number().int().min(0),

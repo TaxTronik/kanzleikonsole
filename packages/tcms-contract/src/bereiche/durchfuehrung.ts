@@ -136,7 +136,7 @@ export const NachweiseJeDokumentSchema = z
 export type NachweiseJeDokument = z.infer<typeof NachweiseJeDokumentSchema>;
 
 // ---------------------------------------------------------------------------
-// Ziel ohne Body (beginnen, bestätigen); Einreichen und Entfallen freigeben mit gesehenem Stand
+// Ziel ohne Body (beginnen); Einreichen und Entfallen freigeben mit gesehenem Stand
 // ---------------------------------------------------------------------------
 
 export const DurchfuehrungZielSchema = z.object(ziel).strict();
@@ -303,15 +303,34 @@ export const GegenzeichnungFeststellungSchema = z
     klasse: FeststellungKlasseSchema,
     schwere: KlasseSchema,
     auswirkung: AuswirkungSchema,
+    /**
+     * Betroffene Risiken der Kontrolle. Leer nur, wenn mit der Kontrolle kein übernommenes
+     * Risiko verknüpft ist (z. B. K-EC-22); das prüft der Dienst (sonst `400`).
+     */
     risikoIds: z
       .array(RisikoIdSchema)
-      .min(1, 'mindestens ein betroffenes Risiko wählen')
       .max(50)
       .refine((r) => new Set(r).size === r.length, 'Risiko doppelt'),
   })
   .strict();
 
-const gegenzeichnenFelder = { feststellung: GegenzeichnungFeststellungSchema.optional() };
+/**
+ * Gegenzeichnen (Kanzlei) und Bestätigen (zweite Person beim Mandanten): `bisher` ist das
+ * Merkmal `fassung` der Einreichung, die die Person geprüft hat (Detail bzw. Kontrollaufgabe).
+ * Wurde die Durchführung inzwischen zurückgewiesen und mit anderem Inhalt oder anderen
+ * Nachweisen erneut eingereicht → `409` (TS-05), statt Ungesehenes abzuzeichnen.
+ */
+const geprueftFelder = { bisher: GesehenSchema };
+export const DurchfuehrungBestaetigenBodySchema = z.object(geprueftFelder).strict();
+export const DurchfuehrungBestaetigenEingabeSchema = z
+  .object({ ...ziel, ...geprueftFelder })
+  .strict();
+export type DurchfuehrungBestaetigenEingabe = z.infer<typeof DurchfuehrungBestaetigenEingabeSchema>;
+
+const gegenzeichnenFelder = {
+  ...geprueftFelder,
+  feststellung: GegenzeichnungFeststellungSchema.optional(),
+};
 export const GegenzeichnenBodySchema = z.object(gegenzeichnenFelder).strict();
 export const GegenzeichnenEingabeSchema = z.object({ ...ziel, ...gegenzeichnenFelder }).strict();
 export type GegenzeichnenEingabe = z.infer<typeof GegenzeichnenEingabeSchema>;
@@ -521,6 +540,11 @@ const aufgabeFelder = {
    */
   inhalt: z.string(),
   /**
+   * Merkmal der Fassung, die geprüft wird: `inhalt` und die aktiven Nachweise (Dokument,
+   * Dateiname, SHA-256); immer der aktuelle Stand – `bisher` beim Gegenzeichnen und Bestätigen.
+   */
+  fassung: z.string(),
+  /**
    * Schritte, Werte, Ergebnis und Kommentar: zuletzt gespeicherte Fassung
    * (Zwischenstände werden nicht versioniert). Im historischen Stand nur, wenn
    * die Durchführung zum Stichtag begonnen war, sonst leer; ebenso
@@ -619,7 +643,10 @@ export const DurchfuehrungDetailSchema = z
   .strict();
 export type DurchfuehrungDetail = z.infer<typeof DurchfuehrungDetailSchema>;
 
-/** Kontrollaufgabe im Portal (P2): ohne Kanzlei-Interna (Verlauf, Feststellungen, Risiken). */
+/**
+ * Kontrollaufgabe im Portal (P2): ohne Kanzlei-Interna (Verlauf, Feststellungen,
+ * Risiken); auch die Periodenbezeichnung einer Nachkontrolle nennt keine Nummer.
+ */
 export const KontrollaufgabeSchema = z
   .object({ ...aufgabeFelder, kontrolle: z.object(kontrolleFelder).strict() })
   .strict();

@@ -161,12 +161,83 @@ export const EUER_ERFASSUNG: Texte = {
   NON_CASH_RECOGNIZED: 'unbar, angesetzt',
 };
 
-/** Summenschlüssel der Erklärungs-Snapshots als Bezeichnung. */
+/** Summenschlüssel der Erklärungs-Snapshots als Bezeichnung (`totals`, je Art einmal). */
 export const SUMME: Texte = {
+  // Voranmeldung und Jahreserklärung
+  outputTax: 'Umsatzsteuer',
+  inputTax: 'Vorsteuer',
+  annualLiability: 'Umsatzsteuer abzüglich Vorsteuer',
+  advancePayment: 'Vorauszahlung vor Anrechnung',
+  specialPrepaymentCredit: 'Anrechnung Sondervorauszahlung',
+  remainingAdvancePayment: 'Verbleibende Vorauszahlung',
+  roundingDifference: 'Rundungsdifferenz zur gebuchten Steuer',
+  // Sondervorauszahlung
+  base: 'Bemessungsgrundlage (Vorjahressumme)',
+  computedBase: 'Gerechnete Vorjahressumme',
+  amount: 'Sondervorauszahlung',
+  // OSS, VOEC und ZM
+  totalNet: 'Bemessungsgrundlage',
+  totalTax: 'Steuer',
+  totalBaseNok: 'Bemessungsgrundlage in NOK',
+  totalTaxNok: 'Steuer in NOK',
+  totalAmount: 'Summe der Bemessungsgrundlagen',
+  // EÜR
   profit: 'Gewinn/Verlust',
   operatingIncome: 'Betriebseinnahmen',
   operatingExpenses: 'Betriebsausgaben',
   nonDeductibleExpenses: 'nicht abziehbar',
+};
+
+/** Art eines Steuerfakts (`taxKind`, FIBU-TAX-FACT-001). */
+export const STEUERART: Texte = {
+  DOMESTIC_OUTPUT: 'Umsatzsteuer im Inland',
+  DOMESTIC_INPUT: 'Vorsteuer im Inland',
+  INTRA_COMMUNITY_ACQUISITION_OUTPUT: 'Innergemeinschaftlicher Erwerb, Steuer',
+  INTRA_COMMUNITY_ACQUISITION_INPUT: 'Innergemeinschaftlicher Erwerb, Vorsteuer',
+  INTRA_COMMUNITY_SUPPLY: 'Innergemeinschaftliche Lieferung',
+  INTRA_COMMUNITY_SERVICE: 'Sonstige Leistung an EU-Unternehmer',
+  REVERSE_CHARGE_OUTPUT: 'Leistung nach § 13b UStG, Steuer',
+  REVERSE_CHARGE_INPUT: 'Leistung nach § 13b UStG, Vorsteuer',
+  REVERSE_CHARGE_THIRD_COUNTRY_OUTPUT: 'Leistung nach § 13b UStG aus dem Drittland, Steuer',
+  REVERSE_CHARGE_THIRD_COUNTRY_INPUT: 'Leistung nach § 13b UStG aus dem Drittland, Vorsteuer',
+  THIRD_COUNTRY_OUTPUT: 'Umsatz mit dem Drittland (frühere Zuordnung)',
+  THIRD_COUNTRY_EXPORT_OUTPUT: 'Steuerfreie Ausfuhrlieferung',
+  THIRD_COUNTRY_NOT_TAXABLE_OUTPUT: 'Im Inland nicht steuerbarer Umsatz',
+  OSS_OUTPUT: 'OSS-Umsatz',
+  VOEC_OUTPUT: 'VOEC-Umsatz',
+};
+
+/**
+ * Steuerangabe einer Buchungszeile (`taxCode`, FIBU-TAX-KEY-001): der DATEV-Steuerschlüssel
+ * oder, ohne ihn, die Steuerregel. Texte wie im Steuerkatalog des Dienstes, für Ansichten,
+ * die den Buchungskatalog des Mandanten nicht laden (Prüferzugang).
+ */
+export const STEUERSCHLUESSEL: Texte = {
+  '2': 'Umsatzsteuer 7 %',
+  '3': 'Umsatzsteuer 19 %',
+  '8': 'Vorsteuer 7 %',
+  '9': 'Vorsteuer 19 %',
+  '10': 'Nicht steuerbar in Deutschland - Steuerpflicht im anderen EU-Land',
+  '40': 'Aufhebung der Automatik',
+  '44': 'Im anderen EU-Land steuerpflichtige elektronische Dienstleistung (OSS)',
+  '401': 'Vorsteuer (voller Steuersatz)',
+  NO_TAX: 'Nicht steuerbar / ohne Automatik',
+  DE_INPUT_7: 'Abziehbare Vorsteuer 7 %',
+  DE_INPUT_19: 'Abziehbare Vorsteuer 19 %',
+  DE_OUTPUT_7: 'Umsatzsteuer 7 %',
+  DE_OUTPUT_19: 'Umsatzsteuer 19 %',
+  OSS_EU_DESTINATION_RATE: 'OSS-Fernverkauf - Steuersatz des Bestimmungslands',
+  OSS_EU_SERVICE_DESTINATION_RATE:
+    'OSS - sonstige (elektronische) Leistung, Steuersatz des Verbrauchslands',
+  INTRA_EU_ACQ_19: 'Innergemeinschaftlicher Erwerb 19 %',
+  INTRA_EU_SUPPLY: 'Steuerfreie innergemeinschaftliche Lieferung',
+  EU_B2B_SERVICE_OUT:
+    'Sonstige Leistung an EU-Unternehmer, Steuerschuld des Empfängers (§ 3a Abs. 2 UStG)',
+  REVERSE_CHARGE_19: 'Leistung eines im Ausland ansässigen Unternehmers nach § 13b UStG 19 %',
+  REVERSE_CHARGE_THIRD_COUNTRY_19:
+    'Leistung eines im Drittland ansässigen Unternehmers nach § 13b Abs. 2 Nr. 1 UStG 19 %',
+  EXPORT_EXEMPT_4_1A: 'Steuerfreie Ausfuhrlieferung (§ 4 Nr. 1 Buchst. a, § 6 UStG)',
+  NOT_TAXABLE_ABROAD: 'Im Inland nicht steuerbarer Umsatz, Leistungsort im Drittland',
 };
 
 /** Summe eines Snapshots als „Bezeichnung: Wert“. */

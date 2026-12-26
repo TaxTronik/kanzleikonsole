@@ -3,7 +3,7 @@
   "quelle": {
     "repo": "fibu",
     "pfad": "packages/contract/src",
-    "commit": "db92ce296a94d980a231dc97a9b4d5a6b031386f"
+    "commit": "4dfb2b340466bec7ff66e69856d69f2f48384008"
   },
   "dateien": [
     {
@@ -12,11 +12,11 @@
     },
     {
       "pfad": "anzeige/bezeichnungen.ts",
-      "sha256": "cf9b37a6774fd561225d2d929a00c7ce77cb1db6f014d6324dbe611dc344904b"
+      "sha256": "988854376226f121290b67fc15b4c035d14fd4fc6f58f65d403bf0218b72e977"
     },
     {
       "pfad": "anzeige/entwurf.ts",
-      "sha256": "60aac158b66ab97a2e0dd19a2b4ab65e927857d96b42f0fbc71eb0bcc1a0606b"
+      "sha256": "3333a2191d6e4562bfabd03816d2565a6d7ca2893ab30287157612c005e7dc62"
     },
     {
       "pfad": "anzeige/format.ts",
@@ -32,7 +32,7 @@
     },
     {
       "pfad": "anzeige/stapel.ts",
-      "sha256": "2b657b691e0f022b8077bf0b3daa19ac1a0c8a62e9f96ffe5f2328703a95085c"
+      "sha256": "ec92745b39f6af3950766bb492527ccc57739c48d160d9370144c28021e517fc"
     },
     {
       "pfad": "anzeige/zeitraeume.ts",
@@ -60,23 +60,23 @@
     },
     {
       "pfad": "bereiche/abgaben.ts",
-      "sha256": "b7c2eaedf238b4cbb5e5432b30d5261c2579a71634689b46ace954bb6f80f031"
+      "sha256": "042ac5b677f1348b08d8cb12fd37cc362e84d82f1814fd6edbf56530a2d7395b"
     },
     {
       "pfad": "bereiche/anlagen.ts",
-      "sha256": "c6569d0368a5716bf45e8cbfba75a827c2537f76d92e7b1db8857e85ba4d9248"
+      "sha256": "dd603fe9062fed644cdfd3b8680f6d2c97f2557ad3b9da1ebd316b1f2ce925b0"
     },
     {
       "pfad": "bereiche/auswertungen.ts",
-      "sha256": "6cbd03456474d1a519adbb655bdf412767d7fe1e06f2870fb09c8dbe7e1facd5"
+      "sha256": "e028dc4b04bb54cbf798bf10ade65d68cbdf7a92b5a165f6a72cddf73b8799d5"
     },
     {
       "pfad": "bereiche/buchen.ts",
-      "sha256": "265747cc16d13a9b69d9d144b06a0e321348a5e2d52781e2ce7be42d788ed95e"
+      "sha256": "b7a80cb459990598904303d0c6d0ae8b6d2d4e6250fa215d7e20917078707e24"
     },
     {
       "pfad": "bereiche/einrichtung.ts",
-      "sha256": "68b45d90e7e137394eb4c41e731b9b2874e38c7b91d5389440f90ae75ab15e64"
+      "sha256": "ce2b22731bae96e514697f50a959336a93e171bbccd61816d35ac94f730f15a8"
     },
     {
       "pfad": "bereiche/gemeinsam.ts",
@@ -88,7 +88,7 @@
     },
     {
       "pfad": "bereiche/prueferzugang.ts",
-      "sha256": "32d6980786ad06d8019275fad753c46432838fbedd182560383763474b3defa5"
+      "sha256": "57608b47fe505b89b7c26d2b4027422070669832a36e6aa85e599b00495b48a9"
     },
     {
       "pfad": "bereiche/shop-feed.ts",
@@ -96,11 +96,11 @@
     },
     {
       "pfad": "bereiche/system.ts",
-      "sha256": "7b8c18b2ede2767f62c7c3cd339e138cb8467c2c43480131f7e2f92f98327b72"
+      "sha256": "2f139a86b40332be67cff3bbe3ae31675b1e478c2f8dec088f46490567ca1f3c"
     },
     {
       "pfad": "bereiche/taxone.ts",
-      "sha256": "6bcf96802d4f32cc5d84c2a1fdc099a826e0b883ffac5fce85c5506234111e01"
+      "sha256": "ee87695d1e849326f053a233251fb8dc130e5c983227d32c8ac007502dca6cd4"
     },
     {
       "pfad": "betrag.ts",
@@ -108,7 +108,7 @@
     },
     {
       "pfad": "endpunkte.ts",
-      "sha256": "e7ca6a314553c63a19f675a20f075d5af696b72b3929da80aa98302ca066df6e"
+      "sha256": "ee4fe0d275923908d2337089ce3a355f6be0d2ef81068c5eff16c35212ca665d"
     },
     {
       "pfad": "erneute-anmeldung.ts",
@@ -116,7 +116,7 @@
     },
     {
       "pfad": "fehler.ts",
-      "sha256": "bacac275c2f4528db6682d6ec57740afae4c617e3778c6c3d9be201db5a00542"
+      "sha256": "3c0cb877a5b183b44d3982edeb20eb5e5a6be1b93e72da5be601429c5b18c176"
     },
     {
       "pfad": "index.ts",

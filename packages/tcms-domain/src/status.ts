@@ -5,7 +5,9 @@
 // =============================================================================
 
 import type { BetriebsStand } from './bewertung';
+import type { Turnus } from './frequenz';
 import { nachTag } from './kalender';
+import { addTage, perioden } from './perioden';
 
 /** Gespeicherter Status einer Kontrolldurchführung. */
 export type DurchfuehrungStatus =
@@ -115,7 +117,7 @@ export function istAbgeschlossen(s: AnzeigeStatus): boolean {
   return s === 'OHNE_BEFUND' || s === 'MIT_BEFUND';
 }
 
-/** Durchführung mit den Feldern, die ihre Reihenfolge im Betriebsstand festlegen. */
+/** Durchführung mit den Feldern, die ihre Stellung im Betriebsstand festlegen. */
 export interface DurchfuehrungImBetrieb extends DurchfuehrungZeit {
   id: string;
   periodeVon: Date;
@@ -123,47 +125,161 @@ export interface DurchfuehrungImBetrieb extends DurchfuehrungZeit {
   nachtragZuId: string | null;
   /** Zeitpunkt der Anlage. */
   angelegtAm: Date;
+  /** Zusatz- oder Nachkontrolle; bei einem Nachtrag zählt die Einordnung seines Originals. */
+  ausserplanmaessig: boolean;
+  /**
+   * Nachkontrolle (Durchführungs-ID) je nicht verworfener Feststellung aus dieser
+   * Durchführung, `null` ohne verknüpfte Nachkontrolle.
+   */
+  nachkontrollen: readonly (string | null)[];
 }
 
 /**
- * Betriebsstand einer Kontrolle für Netto (Betrieb): maßgeblich ist die
- * jüngste Durchführung, die entweder abgeschlossen oder überfällig ist.
- * Eingereichte, noch nicht fällige Durchführungen werden übersprungen.
- * „Jüngste" = späteste Periode; in derselben Periode geht ein Nachtrag seinem
- * Original vor (Korrektur, AGENTS.md Regel 3; auch Nachträge zu Nachträgen),
- * danach die zuletzt angelegte, zuletzt die ID – das Ergebnis hängt nie von der
- * Reihenfolge der Eingabe ab.
+ * Durchführung samt ihren Nachträgen: Es gilt die letzte abgeschlossene oder
+ * überfällige Korrektur (Nachtrag vor Original, auch Nachträge zu Nachträgen).
+ */
+interface Vorgang {
+  original: DurchfuehrungImBetrieb;
+  massgeblich: DurchfuehrungImBetrieb;
+  status: 'OHNE_BEFUND' | 'MIT_BEFUND' | 'UEBERFAELLIG';
+}
+
+const nachId = (a: { id: string }, b: { id: string }) => (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
+
+/**
+ * Abgeschlossene und überfällige Vorgänge zum Stichtag, jüngste zuerst: späteste
+ * Periode, dann zuletzt angelegt, zuletzt die ID – unabhängig von der
+ * Reihenfolge der Eingabe.
+ */
+function vorgaenge(durchfuehrungen: readonly DurchfuehrungImBetrieb[], stand: Date): Vorgang[] {
+  const jeId = new Map(durchfuehrungen.map((d) => [d.id, d]));
+  /** Original und Zahl der Nachtragsstufen (begrenzt, falls Daten einen Kreis bilden). */
+  const herkunft = (d: DurchfuehrungImBetrieb) => {
+    let original = d;
+    let stufe = 0;
+    for (; original.nachtragZuId && stufe < jeId.size; stufe++) {
+      const vorgaenger = jeId.get(original.nachtragZuId);
+      if (!vorgaenger) break;
+      original = vorgaenger;
+    }
+    return { original, stufe };
+  };
+  const jeOriginal = new Map<string, Vorgang & { stufe: number }>();
+  for (const d of durchfuehrungen) {
+    const status = statusAm(d, stand);
+    if (status !== 'OHNE_BEFUND' && status !== 'MIT_BEFUND' && status !== 'UEBERFAELLIG') continue;
+    const { original, stufe } = herkunft(d);
+    const bisher = jeOriginal.get(original.id);
+    const spaeter =
+      !bisher ||
+      (stufe - bisher.stufe ||
+        d.angelegtAm.getTime() - bisher.massgeblich.angelegtAm.getTime() ||
+        nachId(bisher.massgeblich, d)) > 0;
+    if (spaeter) jeOriginal.set(original.id, { original, massgeblich: d, status, stufe });
+  }
+  return [...jeOriginal.values()].sort(
+    (a, b) =>
+      b.original.periodeVon.getTime() - a.original.periodeVon.getTime() ||
+      b.original.angelegtAm.getTime() - a.original.angelegtAm.getTime() ||
+      nachId(a.original, b.original),
+  );
+}
+
+/**
+ * Betriebsstand einer Kontrolle für Netto (Betrieb). Maßgeblich ist die jüngste
+ * planmäßige Durchführung (samt Nachträgen), die abgeschlossen oder überfällig
+ * ist; eingereichte, noch nicht fällige werden übersprungen.
+ *
+ * Außerplanmäßige Durchführungen verbessern den Stand nie: Eine Nachkontrolle
+ * ohne Befund hebt nur den Befund der Durchführung auf, zu deren Feststellung
+ * sie gehört. Eine Zusatzkontrolle mit Befund oder in Verzug verschlechtert ihn,
+ * bis sie selbst nachkontrolliert ist oder eine planmäßige Durchführung, deren
+ * Periode ihren Tag erreicht, danach ohne Befund abgeschlossen wurde.
+ *
+ * Kontrollen ohne planmäßige Durchführung (nur ereignisbezogen) bewertet ihre
+ * jüngste Durchführung.
+ *
+ * Ist der Turnus verstrichen, ohne dass eine weitere Durchführung geplant war
+ * (`turnusVerstrichen`, aus `turnusVerstrichenSeit`), trägt das frühere
+ * Ergebnis ohne Befund nicht mehr: `KEINE`.
+ *
+ * `alle` sind die Durchführungen, unter denen Nachkontrollen gesucht werden
+ * (eine Nachkontrolle kann an einer anderen Kontrolle liegen).
  */
 export function betriebsStand(
-  durchfuehrungen: readonly DurchfuehrungImBetrieb[],
+  eigene: readonly DurchfuehrungImBetrieb[],
   stand: Date,
+  alle: readonly DurchfuehrungImBetrieb[] = eigene,
+  turnusVerstrichen = false,
 ): BetriebsStand {
-  const jeId = new Map(durchfuehrungen.map((d) => [d.id, d]));
-  /** Zahl der Nachtragsstufen bis zum Original (begrenzt, falls Daten einen Kreis bilden). */
-  const stufe = (d: DurchfuehrungImBetrieb): number => {
-    let n = 0;
-    for (let x = d; x.nachtragZuId && n < jeId.size; n++) {
-      const original = jeId.get(x.nachtragZuId);
-      if (!original) return n + 1;
-      x = original;
-    }
-    return n;
-  };
-  const relevante = durchfuehrungen
-    .map((d) => ({ d, s: statusAm(d, stand), stufe: stufe(d) }))
-    .filter(({ s }) => s === 'OHNE_BEFUND' || s === 'MIT_BEFUND' || s === 'UEBERFAELLIG')
-    .sort(
-      (a, b) =>
-        b.d.periodeVon.getTime() - a.d.periodeVon.getTime() ||
-        b.stufe - a.stufe ||
-        b.d.angelegtAm.getTime() - a.d.angelegtAm.getTime() ||
-        (a.d.id < b.d.id ? 1 : a.d.id > b.d.id ? -1 : 0),
+  const ergebnis = ausDurchfuehrungen(eigene, stand, alle);
+  return ergebnis === 'OK' && turnusVerstrichen ? 'KEINE' : ergebnis;
+}
+
+/**
+ * Fälligkeit der ersten Durchführung, die nach der letzten planmäßigen Periode
+ * anstünde, aber nicht geplant ist – etwa nach dem Ende des
+ * Wirksamkeitszeitraums. `null`, solange sie nicht überfällig wäre, ohne Turnus
+ * und ohne planmäßige Durchführung (dann zählen nur Ereignisse).
+ */
+export function turnusVerstrichenSeit(
+  planmaessig: readonly { periodeBis: Date }[],
+  plan: { turnus: Turnus; faelligNachTagen: number },
+  stand: Date,
+): Date | null {
+  if (planmaessig.length === 0) return null;
+  const letzte = new Date(Math.max(...planmaessig.map((d) => d.periodeBis.getTime())));
+  const naechste = perioden(plan.turnus, addTage(letzte, 1), stand)[0];
+  if (!naechste) return null;
+  const faellig = addTage(naechste.bis, plan.faelligNachTagen);
+  return nachTag(stand, faellig) ? faellig : null;
+}
+
+function ausDurchfuehrungen(
+  eigene: readonly DurchfuehrungImBetrieb[],
+  stand: Date,
+  alle: readonly DurchfuehrungImBetrieb[],
+): BetriebsStand {
+  let ohneBefund: Set<string> | null = null;
+  const nachkontrolliert = (id: string | null) => {
+    ohneBefund ??= new Set(
+      vorgaenge(alle, stand)
+        .filter((v) => v.status === 'OHNE_BEFUND')
+        .map((v) => v.original.id),
     );
-  const letzte = relevante[0];
-  if (!letzte) return 'KEINE';
-  if (letzte.s === 'OHNE_BEFUND') return 'OK';
-  if (letzte.s === 'MIT_BEFUND') return 'MIT_BEFUND';
-  return 'UEBERFAELLIG';
+    return id != null && ohneBefund.has(id);
+  };
+  const zustand = (v: Vorgang): BetriebsStand => {
+    if (v.status === 'OHNE_BEFUND') return 'OK';
+    if (v.status === 'UEBERFAELLIG') return 'UEBERFAELLIG';
+    const nk = v.massgeblich.nachkontrollen;
+    return nk.length > 0 && nk.every(nachkontrolliert) ? 'OK' : 'MIT_BEFUND';
+  };
+
+  const liste = vorgaenge(eigene, stand);
+  const nurEreignisse = eigene.every((d) => d.ausserplanmaessig);
+  const massgeblich = nurEreignisse ? liste[0] : liste.find((v) => !v.original.ausserplanmaessig);
+  const ergebnis = massgeblich ? zustand(massgeblich) : 'KEINE';
+  if (nurEreignisse || ergebnis === 'MIT_BEFUND' || ergebnis === 'UEBERFAELLIG') return ergebnis;
+
+  /** Zeitpunkt, ab dem der Zustand des Vorgangs feststand. */
+  const seit = (v: Vorgang) =>
+    (v.status === 'UEBERFAELLIG'
+      ? v.massgeblich.faelligAm
+      : (v.massgeblich.abgeschlossenAm ?? v.massgeblich.faelligAm)
+    ).getTime();
+  const ueberholt = (z: Vorgang) =>
+    liste.some(
+      (v) =>
+        !v.original.ausserplanmaessig &&
+        v.status === 'OHNE_BEFUND' &&
+        v.original.periodeBis.getTime() >= z.original.periodeBis.getTime() &&
+        seit(v) >= seit(z),
+    );
+  const zusatz = liste.find(
+    (v) => v.original.ausserplanmaessig && zustand(v) !== 'OK' && !ueberholt(v),
+  );
+  return zusatz ? zustand(zusatz) : ergebnis;
 }
 
 export { OFFEN as OFFENE_GESPEICHERTE_STATUS };
@@ -288,7 +404,10 @@ export interface FeststellungFakten {
   p153Entschieden: boolean;
   massnahmen: number;
   massnahmenOffen: number;
+  /** Aus `nachkontrolleLage`: ohne Befund, gegengezeichnet und nicht überholt. */
   nachkontrolleOhneBefund: boolean;
+  /** Aus `nachkontrolleLage`: nennt den Grund der Sperre genauer. */
+  nachkontrolleUeberholt?: boolean;
 }
 
 /** Nächster zulässiger Status und, falls blockiert, der Grund. */
@@ -317,7 +436,9 @@ export function naechsterFeststellungsschritt(f: FeststellungFakten): {
       if (!f.nachkontrolleOhneBefund) {
         return {
           ziel: 'GESCHLOSSEN',
-          blockiert: 'Nachkontrolle ohne Befund und gegengezeichnet fehlt',
+          blockiert: f.nachkontrolleUeberholt
+            ? 'erneute Nachkontrolle fehlt (nach der letzten Nachkontrolle wurde eine Maßnahme angelegt oder erledigt)'
+            : 'Nachkontrolle ohne Befund und gegengezeichnet fehlt',
         };
       }
       return { ziel: 'GESCHLOSSEN', blockiert: null };

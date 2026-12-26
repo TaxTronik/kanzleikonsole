@@ -68,7 +68,9 @@ export type VerweigerungGrund = (typeof VERWEIGERUNG_GRUENDE)[number];
  *                               schreibenden Endpunkt für Personen möglich (der
  *                               Systemakteur bekommt dafür 503 ZEITLIMIT)
  *   STATUS_UNPASSEND            Objekt steht nicht im Status, den die Aktion
- *                               verlangt (z. B. Stapel nicht in Prüfung)
+ *                               verlangt (z. B. Stapel nicht in Prüfung);
+ *                               `felder.ursache` nennt den Code aus
+ *                               `STATUS_URSACHEN`
  *   NICHT_AUSGEGLICHEN          Soll ≠ Haben oder leerer Stapel
  *                               (FIBU-POST-BALANCE-001)
  *   ZEITRAUM_GESPERRT           Wirtschaftsjahr oder Zeitraum gesperrt
@@ -76,7 +78,9 @@ export type VerweigerungGrund = (typeof VERWEIGERUNG_GRUENDE)[number];
  *   BERICHTIGUNG_NOETIG         geprüfte oder abgegebene Erklärung oder gesperrtes
  *                               Umsatzsteuerjahr betroffen; erst die Berichtigung
  *                               bestätigen. `felder.conflictKeys` nennt die
- *                               Schlüssel für `berichtigungBestaetigen`
+ *                               Schlüssel für `berichtigungBestaetigen`; bei
+ *                               Anlagegütern die betroffenen Zeiträume, bestätigt
+ *                               wird dort mit `correctionReason` in der Anfrage
  *   BEREITS_VORHANDEN           eindeutiger Wert schon vergeben (Betrieb,
  *                               Wirtschaftsjahr, Konto)
  *   BEREITS_STORNIERT           Buchung ist schon storniert
@@ -120,6 +124,132 @@ export const KONFLIKT_GRUENDE = [
 ] as const;
 
 export type KonfliktGrund = (typeof KONFLIKT_GRUENDE)[number];
+
+/**
+ * Ursache eines `409 STATUS_UNPASSEND` (feste Liste, nie Freitext). Sie steht als einziger
+ * Eintrag in `felder.ursache` (`statusUrsache` liest sie); welche ein Endpunkt nennt, steht im
+ * Register (`statusUrsachen`). Betrifft sie einzelne Buchungen des Stapels, nennt zusätzlich
+ * `buchungen.<Buchungs-ID>` jede davon mit demselben Code, wie bei UNGUELTIG. Neue Fälle
+ * bekommen einen neuen Code; ein Code wird nie umgedeutet.
+ */
+export const STATUS_URSACHEN = [
+  // ---- Stapel -------------------------------------------------------------------------
+  /** Der Stapel ist festgeschrieben und unveränderlich (FIBU-POST-IMMUTABLE-001). */
+  'STAPEL_FESTGESCHRIEBEN',
+  /** Der Stapel ist kein Entwurf, sondern in Prüfung; zuerst zurückgeben. */
+  'STAPEL_KEIN_ENTWURF',
+  /** Der Stapel ist nicht in Prüfung, also nichts zurückzugeben. */
+  'STAPEL_NICHT_IN_PRUEFUNG',
+  /** Der Stapel enthält Buchungen; zuerst die Buchungen löschen. */
+  'STAPEL_ENTHAELT_BUCHUNGEN',
+  /** Der Stapel gehört zu einem anderen Wirtschaftsjahr als die Buchung. */
+  'STAPEL_ANDERES_WIRTSCHAFTSJAHR',
+  // ---- Buchung, Storno und Neubuchung ----------------------------------------------------
+  /** Storno verlangt eine festgeschriebene Buchung; einen Entwurf direkt ändern. */
+  'BUCHUNG_NICHT_FESTGESCHRIEBEN',
+  /** Die Buchung ist selbst ein Storno und wird nicht erneut storniert. */
+  'BUCHUNG_IST_STORNO',
+  /** Neubuchung vor ihrem Storno: zuerst das Storno festschreiben. */
+  'STORNO_NICHT_FESTGESCHRIEBEN',
+  /** Auf dem Storno baut eine Neubuchung auf; zuerst die Neubuchung löschen. */
+  'STORNO_HAT_NEUBUCHUNG',
+  /** Steuerschlüssel seit dem Erfassen neu belegt; Buchung prüfen und neu speichern. */
+  'STEUERSCHLUESSEL_NEU_BELEGT',
+  // ---- Umsatz und Arbeitsposition --------------------------------------------------------
+  /** Die Arbeitsposition ist schon gebucht. */
+  'POSITION_GEBUCHT',
+  /** Die Arbeitsposition gehört zu einer anderen Buchung als der genannten. */
+  'POSITION_ANDERE_BUCHUNG',
+  /** Umsatz oder Quelldatensatz steht schon in einer anderen Buchung. */
+  'QUELLE_SCHON_GEBUCHT',
+  /** Der Quelldatensatz ist eine offene Arbeitsposition; dort buchen. */
+  'QUELLE_IST_ARBEITSPOSITION',
+  // ---- Geldtransit -----------------------------------------------------------------------
+  /** Position eines bestätigten Geldtransits bleibt in ihrem Stapel. */
+  'GELDTRANSIT_POSITION',
+  /** Systembuchung eines Geldtransits; sie wird nicht geändert und entfällt nur mit ihrem Stapel. */
+  'GELDTRANSIT_SYSTEMBUCHUNG',
+  /** Die Gegenbuchung des Geldtransits ist schon festgeschrieben. */
+  'GELDTRANSIT_FESTGESCHRIEBEN',
+  // ---- Mandant, Betrieb und Wirtschaftsjahr ------------------------------------------------
+  /** Der Mandant ist anonymisiert. */
+  'MANDANT_ANONYMISIERT',
+  /** Der Betrieb ist nicht aktiv. */
+  'BETRIEB_INAKTIV',
+  /** Das Wirtschaftsjahr beginnt nicht im Beginnmonat des Betriebs (FIBU-UNIT-001). */
+  'BEGINNMONAT_ABWEICHEND',
+  /** Das Wirtschaftsjahr ist schon gesperrt. */
+  'JAHR_SCHON_GESPERRT',
+  /** Offene Revision des Steuerschlüssels mit einer anderen Regel (FIBU-TAX-KEY-001). */
+  'STEUERSCHLUESSEL_ANDERE_REGEL',
+  // ---- Anlagen (FIBU-AFA-001) --------------------------------------------------------------
+  /** Der Abgang ist schon erfasst; war er ein Irrtum, zuerst widerrufen. */
+  'ABGANG_ERFASST',
+  /** Es ist kein Abgang erfasst. */
+  'ABGANG_FEHLT',
+  /** Das Anlagegut ist stillgelegt. */
+  'ANLAGE_STILLGELEGT',
+  /** Buchungen nennen das Anlagegut; zuerst löschen oder stornieren. */
+  'ANLAGE_GEBUCHT',
+  /** Beweglichkeit oder selbständige Nutzbarkeit ist noch anzugeben. */
+  'ANLAGE_PRUEFPFLICHTIG',
+  /** Die Änderung betrifft gebuchte AfA; zuerst deren Buchung stornieren oder löschen. */
+  'AFA_GEBUCHT',
+  /** Die AfA des Sammelpostens ist ganz gebucht und lässt sich nicht neu verteilen. */
+  'SAMMELPOSTEN_AFA_GEBUCHT',
+  /** Der Beleg ist schon als Aufwand gebucht und wäre mit AfA doppelt abgezogen. */
+  'BELEG_ALS_AUFWAND_GEBUCHT',
+  // ---- Gesellschafter -----------------------------------------------------------------------
+  /** Eine Buchung nennt die Person; änderbar ist nur noch der Austritt. */
+  'GESELLSCHAFTER_GEBUCHT',
+  /** Eine Buchung nach dem angegebenen Austritt nennt die Person. */
+  'BUCHUNG_NACH_AUSTRITT',
+  /** Der Austritt ist schon eingetragen. */
+  'AUSTRITT_EINGETRAGEN',
+  // ---- Ist-Versteuerung (FIBU-CASH-VAT-001) --------------------------------------------------
+  /** Der Zeitraum überschneidet sich mit einer schon erfassten Gestattung. */
+  'GESTATTUNG_UEBERSCHNEIDET',
+  /** Das Ende der Gestattung ist schon eingetragen. */
+  'GESTATTUNG_BEENDET',
+  /**
+   * Festgeschriebene Umsätze im Zeitraum müssten zu einem anderen Tag versteuert werden; zuerst
+   * stornieren und danach neu buchen, oder einen anderen Tag wählen.
+   */
+  'GESTATTUNG_UMSATZ_FESTGESCHRIEBEN',
+  // ---- Abgaben, Prüfung und Freigaben --------------------------------------------------------
+  /** Der Entwurf ist geprüft, abgegeben oder abgelöst. */
+  'ENTWURF_ABGESCHLOSSEN',
+  /** Eine jüngere Revision oder spätere Buchung hat den Entwurf überholt; neu berechnen. */
+  'ENTWURF_UEBERHOLT',
+  /** Der Prüfungsbestand ist noch nicht abgeschlossen. */
+  'PRUEFBESTAND_OFFEN',
+  /** Der Inhalt des Prüfungsbestands ist nach der Aufbewahrungsfrist entfernt. */
+  'PRUEFBESTAND_ENTFERNT',
+  /** Die Prüferfreigabe ist schon widerrufen. */
+  'FREIGABE_WIDERRUFEN',
+  // ---- Shop-Feed -------------------------------------------------------------------------------
+  /** Der Shop-Feed ist nicht gesperrt. */
+  'SHOP_NICHT_GESPERRT',
+  /** Die Shop-Anbindung ist deaktiviert. */
+  'SHOP_DEAKTIVIERT',
+] as const;
+
+export type StatusUrsache = (typeof STATUS_URSACHEN)[number];
+
+/** Feldname der Ursache in `felder` eines `409 STATUS_UNPASSEND`. */
+export const URSACHE_FELD = 'ursache';
+
+/** Ursache eines `409 STATUS_UNPASSEND`; `undefined`, wenn keine bekannte genannt ist. */
+export function statusUrsache(
+  fehler: Readonly<{
+    konflikt?: string | undefined;
+    felder?: Readonly<Record<string, readonly string[]>> | undefined;
+  }>,
+): StatusUrsache | undefined {
+  if (fehler.konflikt !== 'STATUS_UNPASSEND') return undefined;
+  const genannt = fehler.felder?.[URSACHE_FELD]?.[0];
+  return STATUS_URSACHEN.find((ursache) => ursache === genannt);
+}
 
 /**
  * Prüfcode eines `400 UNGUELTIG` (feste Liste, nie Freitext; E3, 18.12.2026, Prüfbericht
@@ -213,6 +343,11 @@ export const UNGUELTIG_GRUENDE = [
   'SAMMELPOSTEN_KONTO_ABWEICHEND',
   /** Habenzeile auf einem Anlagekonto, die weder AfA noch Storno ist. */
   'ANLAGEKONTO_HABEN_UNZULAESSIG',
+  /**
+   * Anlagekonto weicht von dem ab, auf dem das Anlagegut gebucht ist (`assetAccountCode`
+   * in `anlageLesen`); beim Festschreiben an jeder betroffenen Buchung.
+   */
+  'ANLAGEKONTO_ABWEICHEND',
   /** Zugänge des Anlageguts übersteigen mit dieser Zeile die Anschaffungskosten. */
   'ZUGANG_UEBER_ANSCHAFFUNGSKOSTEN',
   // ---- Buchen: Steuer ----

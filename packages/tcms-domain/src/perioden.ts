@@ -62,6 +62,18 @@ export function jahresPeriode(jahr: number): Periode {
   return { von: utc(jahr, 1, 1), bis: utc(jahr, 12, 31), label: `Geschäftsjahr ${jahr}` };
 }
 
+/** Periode zu ihrer Bezeichnung (Umkehrung der Bezeichnungen oben), sonst `null`. */
+export function periodeAusLabel(label: string): Periode | null {
+  const jahr = Number(/ (\d{4})$/.exec(label)?.[1]);
+  if (!Number.isInteger(jahr)) return null;
+  const kandidaten = [
+    ...MONATE.map((_, i) => monatsPeriode(jahr, i + 1)),
+    ...[1, 2, 3, 4].map((q) => quartalsPeriode(jahr, q)),
+    jahresPeriode(jahr),
+  ];
+  return kandidaten.find((p) => p.label === label) ?? null;
+}
+
 /** Alle Perioden des Turnus, deren Ende in [von, bis] liegt. */
 export function perioden(turnus: Turnus, von: Date, bis: Date): Periode[] {
   const out: Periode[] = [];

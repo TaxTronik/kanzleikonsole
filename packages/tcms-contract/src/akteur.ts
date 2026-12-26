@@ -3,13 +3,17 @@
 //
 // Die kanzleikonsole signiert je Anfrage ein kurzlebiges Ed25519-Token; der
 // Dienst prüft es und leitet daraus den Akteur ab. Dieses Modul ist der
-// gemeinsame Vertrag beider Seiten: Claims-Schema (strikt) und Akteurstyp.
-// Signieren und Prüfen (node:crypto) liegen in `signatur.ts`, damit beide
-// Seiten denselben Code nutzen.
+// gemeinsame Vertrag beider Seiten: Claims-Schema (strikt) und Akteurstyp des
+// Tax-CMS. Header, Anfragebindung, Signieren und Prüfen sind unabhängig vom
+// Dienst und liegen in `akteur-jws.ts`; `signatur.ts` bindet sie an dieses
+// Profil, damit beide Seiten denselben Code nutzen.
 // =============================================================================
 
 import { z } from 'zod';
+import { AnfrageBindungSchema, akteurHeaderSchema, base64urlSchema } from './akteur-jws';
 import { einzeilig } from './zeichen';
+
+export { AnfrageBindungSchema };
 
 export const AKTEUR_HEADER = 'x-tcms-akteur';
 export const AKTEUR_TYP = 'tcms-akteur+jwt';
@@ -57,35 +61,7 @@ const TenantSchema = uuid.refine((s) => s !== NIL_UUID, 'Nil-UUID ist kein Tenan
  */
 export const AkteurNameSchema = einzeilig(1, 200);
 
-const base64url = (min: number, max: number) =>
-  z
-    .string()
-    .min(min)
-    .max(max)
-    .regex(/^[A-Za-z0-9_-]+$/);
-
-export const AkteurHeaderSchema = z
-  .object({
-    alg: z.literal('EdDSA'),
-    typ: z.literal(AKTEUR_TYP),
-    kid: z
-      .string()
-      .min(1)
-      .max(64)
-      .regex(/^[A-Za-z0-9._-]+$/),
-  })
-  .strict();
-
-export const AnfrageBindungSchema = z
-  .object({
-    /** HTTP-Methode in Großbuchstaben. */
-    m: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']),
-    /** Pfad inklusive Query, wie der Dienst ihn empfängt (z. B. `/v1/mandanten/…?stand=2026-10-16`). */
-    p: z.string().min(1).max(2048).startsWith('/'),
-    /** base64url(SHA-256(Body)); bei leerem Body der Hash des leeren Strings. */
-    b: base64url(43, 43),
-  })
-  .strict();
+export const AkteurHeaderSchema = akteurHeaderSchema(AKTEUR_TYP);
 
 export const AkteurClaimsSchema = z
   .object({
@@ -93,7 +69,7 @@ export const AkteurClaimsSchema = z
     aud: z.literal(AKTEUR_AUDIENCE),
     iat: z.number().int().positive(),
     exp: z.number().int().positive(),
-    jti: base64url(22, 64),
+    jti: base64urlSchema(22, 64),
     tnt: TenantSchema,
     sub: uuid,
     knd: z.enum(AKTEUR_ARTEN),

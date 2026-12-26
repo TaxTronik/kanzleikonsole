@@ -259,7 +259,8 @@ export const PrueferKontenAntwortSchema = z
 /**
  * Kontoblatt einer Seite. `totalDebit`, `totalCredit` und `balance` umfassen
  * alle Zeilen im Umfang und Filter; der laufende Saldo der Zeilen setzt den der
- * vorigen Seiten fort (FP-A3-08).
+ * vorigen Seiten fort (FP-A3-08). Ein Konto ohne Buchung im Umfang ist 404 wie ein
+ * unbekanntes; trifft nur der Filter keine Zeile, ist das Blatt leer.
  */
 export const PrueferKontoblattAntwortSchema = z
   .object({
@@ -288,27 +289,48 @@ export const PrueferKontoblattAntwortSchema = z
   })
   .strict();
 
+/**
+ * Woher der Betrag eines Belegs an einer Buchungszeile stammt, und warum er fehlt:
+ *
+ *   RECORDED            mit der Buchung erfasst; `taxAmount` ist die Steuer der Zeile
+ *   LINE                einziger Beleg, Zeile ohne Steuerregel: `grossAmount` ist der
+ *                       Betrag der Zeile, `taxAmount` bleibt `null` (nicht erfasst)
+ *   MULTIPLE_DOCUMENTS  mehrere Belege an der Buchung (Sammelzahlung), Anteile nicht
+ *                       erfasst; beide Beträge `null`
+ *   UNDETERMINED        einziger Beleg, aber die Buchung enthält Umsatzsteuer ohne
+ *                       Steuerregel: brutto oder netto ist offen; beide `null`
+ */
+export const BELEGBETRAG_STATUS = [
+  'RECORDED',
+  'LINE',
+  'MULTIPLE_DOCUMENTS',
+  'UNDETERMINED',
+] as const;
+
+const belegbetrag = {
+  amountStatus: z.enum(BELEGBETRAG_STATUS),
+  grossAmount: DezimalSchema.nullable(),
+  taxAmount: DezimalSchema.nullable(),
+};
+export type Belegbetrag = z.input<z.ZodObject<typeof belegbetrag>>;
+
 const PrueferBelegSchema = z
   .object({
     beleg: DokumentReferenzSchema,
     documentType: gespeichert(40),
     logicalReference: gespeichert(200).nullable(),
-    allocations: z
-      .array(
-        z
-          .object({
-            reference: gespeichert(100),
-            postingDate: IsoDatumSchema,
-            position: z.number().int().min(0),
-            // null bei einer Sammelzahlung mehrerer Belege: Der Betrag je
-            // Beleg ist nicht erfasst.
-            grossAmount: DezimalSchema.nullable(),
-            taxAmount: DezimalSchema.nullable(),
-            taxCode: gespeichert(20).nullable(),
-          })
-          .strict(),
-      )
-      .max(10000),
+    // Ohne Höchstzahl: Ein Sammelbeleg steht an beliebig vielen Buchungen.
+    allocations: z.array(
+      z
+        .object({
+          reference: gespeichert(100),
+          postingDate: IsoDatumSchema,
+          position: z.number().int().min(0),
+          ...belegbetrag,
+          taxCode: gespeichert(20).nullable(),
+        })
+        .strict(),
+    ),
   })
   .strict();
 

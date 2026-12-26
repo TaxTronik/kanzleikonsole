@@ -20,6 +20,7 @@
 import { z } from 'zod';
 import {
   DezimalSchema,
+  einzeilig,
   gespeichert,
   IsoDatumSchema,
   JahrSchema,
@@ -147,17 +148,37 @@ const VoranmeldungSnapshotSchema = z
     submittedAt: ZeitpunktSchema.nullable(),
     /** Kz 83 (Voranmeldung) bzw. Kz 39 der Sondervorauszahlung. */
     amount: DezimalSchema.nullable(),
-    /** Ohne sperrende Abweichungen und nicht überholt (`entriesSinceCutoff`). */
+    /**
+     * Ohne sperrende Abweichungen und nicht überholt (`entriesSinceCutoff`,
+     * `cashVatEndedSinceCutoff`).
+     */
     transmittable: z.boolean(),
     correction: z.boolean(),
     warningCount: z.number().int().min(0),
     /**
-     * Nach dem Stichtag festgeschriebene Buchungen mit Steuer oder Umsatz in
-     * diesem Zeitraum, auch ohne Steuerschlüssel. Größer 0: Die Fassung ist
-     * überholt, nicht übermittelbar und neu zu berechnen (FIBU-USTVA-001).
-     * Fehlt bei der Sondervorauszahlung.
+     * Buchungen mit Steuer oder Umsatz, auch ohne Steuerschlüssel, die nach dem
+     * Stichtag in diesem Zeitraum festgeschrieben oder durch eine geänderte
+     * Gestattung hinein oder heraus verschoben wurden (`entriesMovedSinceCutoff`).
+     * Größer 0: Die Fassung ist überholt, nicht übermittelbar und neu zu berechnen
+     * (FIBU-USTVA-001). Bei der Sondervorauszahlung zählen die Voranmeldungen des Vorjahres, aus
+     * denen sie gerechnet ist; sie bleibt übermittelbar. Fehlt, wenn die
+     * Vorjahressumme von Hand erfasst ist.
      */
     entriesSinceCutoff: z.number().int().min(0).optional(),
+    /**
+     * Davon Buchungen, die keine neuen sind: Eine nach dem Stichtag erfasste,
+     * beendete oder mit Nachweis ergänzte Gestattung der Ist-Versteuerung zählt sie
+     * in einem anderen Zeitraum (FIBU-CASH-VAT-001). Fehlt bei 0.
+     */
+    entriesMovedSinceCutoff: z.number().int().positive().optional(),
+    /**
+     * Unter Ist-Versteuerung gerechnet, die Gestattung endete danach und deckt den
+     * Zeitraum nicht mehr ganz ab: überholt und nicht übermittelbar, auch wenn
+     * `entriesSinceCutoff` 0 ist. Die Beträge stimmen noch, es fehlt der Hinweis auf
+     * nicht gebuchte Ausgangsrechnungen (FIBU-CASH-VAT-001). Fehlt sonst, bei der
+     * Sondervorauszahlung immer.
+     */
+    cashVatEndedSinceCutoff: z.literal(true).optional(),
   })
   .strict();
 
@@ -307,6 +328,16 @@ export const VoranmeldungDetailAntwortSchema = z
   })
   .strict();
 
+/** Summe eines Arbeitsstands; ein Geldbetrag steht zusätzlich getrennt von seiner Währung. */
+const SummeSchema = z
+  .object({
+    key: gespeichert(80),
+    value: gespeichert(80),
+    amount: DezimalSchema.optional(),
+    currency: gespeichert(3).optional(),
+  })
+  .strict();
+
 const SnapshotZeileSchema = z
   .object({
     id: UuidSchema,
@@ -317,10 +348,60 @@ const SnapshotZeileSchema = z
     businessUnitName: gespeichert(160).nullable(),
     createdAt: ZeitpunktSchema,
     createdBy: PersonVerweisSchema.nullable(),
-    totals: z.array(wertPaar).max(100),
+    totals: z.array(SummeSchema).max(100),
     /** Hinweise der Berechnung, etwa Umsätze oder Steuern ohne Steuerfakt (FIBU-USTVA-001). */
     warnings: z.array(gespeichert(1000)).max(20).optional(),
+    /**
+     * Buchungen, die diese Fassung seit dem Stichtag ändern: danach festgeschrieben
+     * oder verschoben (`entriesMovedSinceCutoff`; FIBU-USTVA-001). Größer 0: überholt; der erste Eintrag in `warnings` sagt
+     * es für die Anzeige. Nur bei der jüngsten Revision je Zeitraum und Betrieb.
+     */
+    entriesSinceCutoff: z.number().int().min(0).optional(),
+    /** Davon durch eine geänderte Gestattung verschoben, wie bei der Voranmeldung. Fehlt bei 0. */
+    entriesMovedSinceCutoff: z.number().int().positive().optional(),
+    /** Gestattung seither beendet, wie bei der Voranmeldung; auch bei der Jahreserklärung. */
+    cashVatEndedSinceCutoff: z.literal(true).optional(),
   })
+  .strict();
+
+/** Gestattung der Ist-Versteuerung (FIBU-CASH-VAT-001). */
+export const GestattungSichtSchema = z
+  .object({
+    id: UuidSchema.optional(),
+    validFrom: IsoDatumSchema,
+    validTo: IsoDatumSchema.nullable(),
+    /** Bescheid oder Aktenzeichen; leer nur im Altbestand (`gestattungNachweisErgaenzen`). */
+    authorityReference: gespeichert(200),
+    grantedOn: IsoDatumSchema,
+  })
+  .strict();
+
+/**
+ * Erfasst eine Gestattung mit Nachweis. Erster und letzter Tag gehören zum Zeitraum, ohne
+ * `validTo` ist sie unbefristet. Zeiträume überschneiden sich nicht, und bereits
+ * festgeschriebene Umsätze behalten ihren Steuerzeitpunkt: Müsste sich einer ändern, ist die
+ * Antwort 409 (`GESTATTUNG_UMSATZ_FESTGESCHRIEBEN`). Ändern und Löschen gibt es nicht.
+ */
+export const GestattungBodySchema = z
+  .object({
+    validFrom: IsoDatumSchema,
+    validTo: IsoDatumSchema.nullable().optional(),
+    /** Bescheid oder Aktenzeichen. */
+    authorityReference: einzeilig(1, 200),
+    /** Tag, an dem die Gestattung erteilt wurde; nicht in der Zukunft. */
+    grantedOn: IsoDatumSchema,
+  })
+  .strict();
+
+/** Letzter Tag einer unbefristeten Gestattung; lässt sich einmal eintragen. */
+export const GestattungEndeBodySchema = z.object({ validTo: IsoDatumSchema }).strict();
+
+/**
+ * Trägt den fehlenden Nachweis einer Gestattung nach, einmalig: Nennt sie schon einen, ist die
+ * Antwort 409 BEREITS_VORHANDEN.
+ */
+export const GestattungNachweisBodySchema = z
+  .object({ authorityReference: einzeilig(1, 200) })
   .strict();
 
 export const SteuerUebersichtAntwortSchema = z
@@ -346,18 +427,7 @@ export const SteuerUebersichtAntwortSchema = z
     olderSnapshotsOmitted: z.number().int().positive().optional(),
     /** Umsätze des Kalenderjahres. */
     unpostedTransactions: OffeneUmsaetzeSchema.optional(),
-    cashVatApprovals: z
-      .array(
-        z
-          .object({
-            validFrom: IsoDatumSchema,
-            validTo: IsoDatumSchema.nullable(),
-            authorityReference: gespeichert(200),
-            grantedOn: IsoDatumSchema,
-          })
-          .strict(),
-      )
-      .max(100),
+    cashVatApprovals: z.array(GestattungSichtSchema).max(100),
   })
   .strict();
 

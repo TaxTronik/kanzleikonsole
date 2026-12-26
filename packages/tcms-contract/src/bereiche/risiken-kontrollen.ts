@@ -26,9 +26,11 @@ import {
   einzeilig,
   mitTextBasis,
   PflichtattributLueckeSchema,
+  sichtbareLaenge,
   StandSchema,
 } from './lesepfade';
 import { FreigabeZustellungSchema } from './zustellung';
+import { KalendertagSchema, MonatGespeichertSchema, MonatSchema } from '../datum';
 
 // -----------------------------------------------------------------------------
 // Bausteine
@@ -77,12 +79,15 @@ const RisikoCodeSchema = z.string().regex(/^EC-[A-Z]{3}-\d{2}$/);
 const zeitpunkt = z.iso.datetime();
 const kalendertag = z.iso.date();
 
-/** Ablehnungen brauchen eine Begründung (≥ 30 Zeichen); Freigaben nicht. */
+/** Ablehnungen brauchen eine Begründung (≥ 30 sichtbare Zeichen); Freigaben nicht. */
 function ablehnungBegruendet(
   e: { entscheidung: 'FREIGEBEN' | 'ABLEHNEN'; begruendung?: string | undefined },
   ctx: z.RefinementCtx,
 ) {
-  if (e.entscheidung === 'ABLEHNEN' && (e.begruendung ?? '').length < MIN_BEGRUENDUNG_ZEICHEN) {
+  if (
+    e.entscheidung === 'ABLEHNEN' &&
+    sichtbareLaenge(e.begruendung ?? '') < MIN_BEGRUENDUNG_ZEICHEN
+  ) {
     ctx.addIssue({
       code: 'custom',
       path: ['begruendung'],
@@ -230,8 +235,17 @@ const abweichung = {
 export const AbweichungBeantragenBodySchema = z.object(abweichung).strict();
 export const AbweichungBeantragenSchema = z.object({ ...kontrolle, ...abweichung }).strict();
 
-/** Entscheidung über genau den gesehenen Antrag (Stand mit der offenen Abweichung). */
-const abweichungEntscheiden = { standId, ...entscheiden };
+/**
+ * Entscheidung über genau den gesehenen Antrag (Stand mit der offenen Abweichung).
+ * `mindestBisher` ist die gesehene Mindestfrequenz (`ableitung.mindest`): Eine
+ * Neubewertung ändert sie, ohne den Kontrollstand zu ändern; beim Freigeben ergibt
+ * eine Abweichung KONFLIKT, der Antrag bleibt bestehen (Befund 18).
+ */
+const abweichungEntscheiden = {
+  standId,
+  mindestBisher: z.object({ turnus: TurnusSchema, anlass: z.boolean() }).strict(),
+  ...entscheiden,
+};
 export const AbweichungEntscheidenBodySchema = z
   .object(abweichungEntscheiden)
   .strict()
@@ -298,7 +312,6 @@ export const VerantwortlicheAendernSchema = z
 
 // --- Geschäftsprofil ---------------------------------------------------------
 
-const monat = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/);
 const land = z.string().regex(/^[A-Z]{2}$/);
 const betrag = z.number().finite().min(0).max(1e12);
 type Bezeichnung = (max?: number) => z.ZodType<string, string>;
@@ -307,8 +320,8 @@ const bezeichnung: Bezeichnung = (max = 120) => einzeilig(0, max);
 /** Gespeicherte Bezeichnung: nur Länge, damit Profile vor RT4-T-03 lesbar bleiben. */
 const bezeichnungGespeichert: Bezeichnung = (max = 120) => z.string().trim().max(max);
 
-/** Geschäftsprofil P1–P12 (Fachkonzept §4) mit der Regel `text` für Bezeichnungen. */
-function profilSchema(text: Bezeichnung) {
+/** Geschäftsprofil P1–P12 (Fachkonzept §4) mit den Regeln für Bezeichnungen und Monate. */
+function profilSchema(text: Bezeichnung, monat: z.ZodType<string, string>) {
   return z
     .object({
       p1: z
@@ -393,13 +406,16 @@ function profilSchema(text: Bezeichnung) {
  * Shop-System und Marktplätze erscheinen als Kanäle in eingefrorenen
  * Beschreibungen).
  */
-export const ProfilAntwortenSchema = profilSchema(bezeichnung);
+export const ProfilAntwortenSchema = profilSchema(bezeichnung, MonatSchema);
 /**
  * Gespeichertes Geschäftsprofil (Antworten, gespeicherte Entwürfe, Lesen im
- * Dienst): dieselbe Struktur, Bezeichnungen nur mit Längengrenze, damit vor
- * RT4-T-03 gespeicherte Profile lesbar bleiben.
+ * Dienst): dieselbe Struktur, Bezeichnungen nur mit Längengrenze und Monate
+ * ohne Untergrenze, damit früher gespeicherte Profile lesbar bleiben.
  */
-export const ProfilAntwortenGespeichertSchema = profilSchema(bezeichnungGespeichert);
+export const ProfilAntwortenGespeichertSchema = profilSchema(
+  bezeichnungGespeichert,
+  MonatGespeichertSchema,
+);
 
 export type ProfilAntworten = z.infer<typeof ProfilAntwortenSchema>;
 
@@ -413,7 +429,7 @@ const profilAendern = {
   /** Offener Profilstand, auf dem die Änderung beruht (sonst KONFLIKT). */
   profilStandId: ObjektIdSchema,
   profil: ProfilAntwortenSchema,
-  gueltigAb: kalendertag,
+  gueltigAb: KalendertagSchema,
   ereignisseAnlegen: z.boolean(),
 };
 export const ProfilAendernBodySchema = z.object(profilAendern).strict();
@@ -458,6 +474,30 @@ const aufnehmen = {
 export const RisikoAufnehmenBodySchema = z.object(aufnehmen).strict();
 export const RisikoAufnehmenSchema = z.object({ mandantId, ...aufnehmen }).strict();
 
+/**
+ * Lehnt einen offenen Vorschlag nach Version 1 begründet ab (Befund 21).
+ * `profilStandId` ist der Profilstand, aus dem der gesehene Vorschlag stammt
+ * (heute gültig oder im Voraus erfasst), sonst KONFLIKT.
+ */
+const vorschlagAblehnen = {
+  profilStandId: ObjektIdSchema,
+  code: RisikoCodeSchema,
+  begruendung: BegruendungSchema,
+};
+export const RisikoAblehnenBodySchema = z.object(vorschlagAblehnen).strict();
+export const RisikoAblehnenSchema = z.object({ mandantId, ...vorschlagAblehnen }).strict();
+
+// --- Wirksamkeitszeitraum ------------------------------------------------------
+
+/**
+ * Setzt den Wirksamkeitszeitraum fort (Befund 19): `bisher` ist das gesehene
+ * Ende (sonst KONFLIKT), `wirksamBis` das neue – nach dem bisherigen, höchstens
+ * drei Jahre später. Der Beginn bleibt.
+ */
+const fortsetzen = { bisher: KalendertagSchema, wirksamBis: KalendertagSchema };
+export const WirksamkeitszeitraumFortsetzenBodySchema = z.object(fortsetzen).strict();
+export const WirksamkeitszeitraumFortsetzenSchema = z.object({ mandantId, ...fortsetzen }).strict();
+
 export type RisikenLesen = z.infer<typeof RisikenLesenSchema>;
 export type RisikoLesen = z.infer<typeof RisikoLesenSchema>;
 export type KontrollenLesen = z.infer<typeof KontrollenLesenSchema>;
@@ -479,6 +519,8 @@ export type AbweichungAufheben = z.infer<typeof AbweichungAufhebenSchema>;
 export type VerantwortlicheAendern = z.infer<typeof VerantwortlicheAendernSchema>;
 export type ProfilAendern = z.infer<typeof ProfilAendernSchema>;
 export type RisikoAufnehmen = z.infer<typeof RisikoAufnehmenSchema>;
+export type RisikoAblehnen = z.infer<typeof RisikoAblehnenSchema>;
+export type WirksamkeitszeitraumFortsetzen = z.infer<typeof WirksamkeitszeitraumFortsetzenSchema>;
 
 // -----------------------------------------------------------------------------
 // Antworten: Bausteine
@@ -498,7 +540,9 @@ export const KontrollNeuplanungSchema = z
     turnusNachher: TurnusSchema,
     /** Periodenlabels der entfernten (nur geplante, unberührte) Durchführungen. */
     entfernt: z.array(z.string()),
+    /** Neu angelegt, auch schon verstrichene Teilperioden der entfernten. */
     angelegt: z.array(z.string()),
+    /** Unberührte, die bleiben (gleiche Periode oder vom neuen Turnus nicht abgedeckt). */
     behalten: z.array(z.string()),
     /** Planungshorizont (Kalendertag). */
     bis: kalendertag,
@@ -839,6 +883,11 @@ export const KontrollDurchfuehrungSchema = z
         z.object({ maskiert: z.literal(true), id: z.string(), nummer: z.string() }).strict(),
       ])
       .nullable(),
+    /**
+     * Nur im historischen Stand `true`: am Stichtag geplant, später durch eine Neuplanung
+     * entfernt (aus deren Audit zurückgerechnet). `id` ist dann keine Durchführungs-ID.
+     */
+    entfernt: z.boolean(),
   })
   .strict();
 
@@ -897,8 +946,16 @@ export const KontrolleEintragSchema = z
     frequenz: FrequenzSchema,
     gt: GovernanceTypSchema.nullable(),
     betrieb: z.enum(['OK', 'MIT_BEFUND', 'UEBERFAELLIG', 'KEINE']),
+    /**
+     * Turnus seit der letzten planmäßigen Periode verstrichen, ohne dass eine
+     * weitere Durchführung geplant war: Fälligkeit der ersten fehlenden, sonst
+     * `null`. Ein früheres „ohne Befund“ zählt dann nicht mehr (`betrieb: KEINE`).
+     */
+    turnusVerstrichenSeit: zeitpunkt.nullable(),
     letzte: KontrollDurchfuehrungSchema.nullable(),
     naechste: KontrollDurchfuehrungSchema.nullable(),
+    /** Nur im historischen Stand `true`: spätere Neuplanung ohne lesbare Perioden im Audit. */
+    planUnvollstaendig: z.boolean(),
     pflichtattributeOk: z.boolean(),
     /** Fehlende Pflichtattribute (feste Texte); leer genau bei `pflichtattributeOk`. */
     pflichtattributeLuecken: z.array(PflichtattributLueckeSchema),
@@ -1032,8 +1089,19 @@ export const ProfilGeaendertSchema = z
     neuBewerten: z.array(z.object({ code: z.string(), grund: z.string() }).strict()),
     /** Nummern der angelegten Ereignisse. */
     ereignisse: z.array(z.string()),
-    /** Neu vorgeschlagene, noch nicht übernommene Katalogrisiken. */
+    /** Offene Vorschläge des neuen Stands: weder übernommen noch begründet abgelehnt. */
     neuVorgeschlagen: z.array(z.string()),
+  })
+  .strict();
+
+export const WirksamkeitszeitraumFortgesetztSchema = z
+  .object({
+    programmId: z.string(),
+    wirksamAb: kalendertag,
+    bisher: kalendertag,
+    wirksamBis: kalendertag,
+    /** Aktive Kontrollen, deren Plan sich geändert hat. */
+    neuplanungen: z.array(KontrollNeuplanungSchema),
   })
   .strict();
 
@@ -1057,6 +1125,8 @@ export const RisikoAufgenommenSchema = z
     durchfuehrungen: z.number().int(),
   })
   .strict();
+
+export const RisikoAbgelehntSchema = z.object({ risikoId: z.string(), code: z.string() }).strict();
 
 export type KontrollFrequenz = z.infer<typeof FrequenzSchema>;
 export type KontrollNeuplanung = z.infer<typeof KontrollNeuplanungSchema>;
@@ -1083,3 +1153,5 @@ export type KontrolleGeaendert = z.infer<typeof KontrolleGeaendertSchema>;
 export type ProfilDaten = z.infer<typeof ProfilDatenSchema>;
 export type ProfilGeaendert = z.infer<typeof ProfilGeaendertSchema>;
 export type RisikoAufgenommen = z.infer<typeof RisikoAufgenommenSchema>;
+export type RisikoAbgelehnt = z.infer<typeof RisikoAbgelehntSchema>;
+export type WirksamkeitszeitraumFortgesetzt = z.infer<typeof WirksamkeitszeitraumFortgesetztSchema>;

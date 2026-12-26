@@ -75,6 +75,12 @@ export const NachrichtZweckSchema = z.enum(NACHRICHT_ZWECKE);
 export type NachrichtZweck = z.infer<typeof NachrichtZweckSchema>;
 export const MAX_NACHRICHTEN_JE_ABRUF = 100;
 
+/**
+ * Abruf offener Nachrichten: Bestätigungscodes zuerst, dann die übrigen, jeweils älteste
+ * zuerst. `nach` (optional) ist die ID der letzten Nachricht des vorigen Abrufs und setzt
+ * dahinter fort; damit verdecken Nachrichten ohne Rückmeldung keine neueren. Jeder Lauf
+ * beginnt ohne `nach`; eine leere Liste ist sein Ende.
+ */
 export const NachrichtenOffenQuerySchema = z
   .object({
     limit: z
@@ -83,10 +89,14 @@ export const NachrichtenOffenQuerySchema = z
       .transform(Number)
       .pipe(z.number().int().min(1).max(MAX_NACHRICHTEN_JE_ABRUF))
       .optional(),
+    nach: objektId.optional(),
   })
   .strict();
 export const NachrichtenOffenEingabeSchema = z
-  .object({ limit: z.number().int().min(1).max(MAX_NACHRICHTEN_JE_ABRUF).optional() })
+  .object({
+    limit: z.number().int().min(1).max(MAX_NACHRICHTEN_JE_ABRUF).optional(),
+    nach: objektId.optional(),
+  })
   .strict();
 export type NachrichtenOffenEingabe = z.infer<typeof NachrichtenOffenEingabeSchema>;
 
@@ -728,6 +738,8 @@ const LAND_FELDER = {
   lokaleUstNr: z.boolean(),
   registrierung: z.enum(['VOLLSTAENDIG', 'FEHLT', 'PRUEFEN']),
 };
+/** Kein Stand im Kalenderjahr des Stichtags: `fernverkaeufeLfdEur` gilt einem früheren Jahr. */
+const LAND_NEU = { nichtAktuell: z.boolean() };
 const FESTSTELLUNG_FELDER = {
   nummer: z.string(),
   titel: z.string(),
@@ -766,7 +778,10 @@ export const BausteinSatzSchema = z
       })
       .strict(),
     LAENDER: z
-      .object({ ...LAENDER_FELDER, laender: z.array(z.object(LAND_FELDER).strict()) })
+      .object({
+        ...LAENDER_FELDER,
+        laender: z.array(z.object({ ...LAND_FELDER, ...LAND_NEU }).strict()),
+      })
       .strict(),
     FESTSTELLUNGEN: z
       .object({ feststellungen: z.array(z.object(FESTSTELLUNG_FELDER).strict()) })
@@ -777,7 +792,7 @@ export type BausteinSatzDaten = z.infer<typeof BausteinSatzSchema>;
 
 /**
  * Bausteine eines eingefrorenen Inhalts (tolerant): dieselben Felder, die
- * später ergänzten (`…_NEU`: Personen-IDs, `gegenzeichnungMandant`) optional.
+ * später ergänzten (`…_NEU`: Personen-IDs, `gegenzeichnungMandant`, `nichtAktuell`) optional.
  * Fehlt `gegenzeichnungMandant`, steht die Endung „ (Mandant)" noch im Namen
  * (`gegenzeichnung`); die Oberfläche zeigt den Namen dann unverändert.
  */
@@ -801,7 +816,10 @@ export const BausteinSatzSnapshotSchema = z.object({
       z.object({ ...VERANTWORTUNG_FELDER, ...z.object(VERANTWORTUNG_NEU).partial().shape }),
     ),
   }),
-  LAENDER: z.object({ ...LAENDER_FELDER, laender: z.array(z.object(LAND_FELDER)) }),
+  LAENDER: z.object({
+    ...LAENDER_FELDER,
+    laender: z.array(z.object({ ...LAND_FELDER, ...z.object(LAND_NEU).partial().shape })),
+  }),
   FESTSTELLUNGEN: z.object({ feststellungen: z.array(z.object(FESTSTELLUNG_FELDER)) }),
 });
 export type BausteinSatzSnapshotDaten = z.infer<typeof BausteinSatzSnapshotSchema>;
@@ -845,7 +863,7 @@ export const BeschreibungVersionViewSchema = z
     nummer: z.string(),
     /** gespeicherter (aktueller) Status */
     status: beschreibungStatus,
-    /** Status zum Stichtag (aus den Zeitstempeln abgeleitet; aktuell = status) */
+    /** Status zum Stichtag (aus Zeitstempeln und Audit zurückgerechnet; aktuell = status) */
     anzeige: beschreibungStatus,
     abschnitte: z.array(BeschreibungAbschnittSchema),
     /**
@@ -879,6 +897,13 @@ export const BeschreibungVersionViewSchema = z
      * Kanzlei-Review nennt ihn als gesehenen Stand (TS-05); im historischen Stand `null`.
      */
     abschnitteSha256: z.string().nullable(),
+    /**
+     * SHA-256 je Abschnitt, wie ihn die Antwort zeigt (kanonisches JSON): `bisher` beim
+     * Speichern dieses Abschnitts (TS-05); im historischen Stand `null`.
+     */
+    abschnittMerkmale: z
+      .array(z.object({ key: BeschreibungAbschnittKeySchema, sha256: z.string() }).strict())
+      .nullable(),
   })
   .strict();
 export type BeschreibungVersionView = z.infer<typeof BeschreibungVersionViewSchema>;
@@ -942,24 +967,41 @@ export const BeschreibungViewSchema = z
 export type BeschreibungView = z.infer<typeof BeschreibungViewSchema>;
 
 const versionPfad = { mandantId: uuid, versionId: objektId };
+/** SHA-256 (hex, klein) eines gesehenen Texts (TS-05). */
+const gesehenSha256 = z.string().regex(/^[0-9a-f]{64}$/);
 
 export const BeschreibungVersionAnlegenEingabeSchema = z.object({ mandantId: uuid }).strict();
 export const BeschreibungVersionAnlegenErgebnisSchema = z
   .object({ versionId: z.string(), nummer: z.string(), basis: z.string().nullable() })
   .strict();
 
+/**
+ * Abschnitt eines Entwurfs speichern (ersetzt ihn vollständig): `bisher` ist der SHA-256 des
+ * Abschnitts, auf dem die Eingabe beruht (`abschnittMerkmale` aus dem Lesen bzw. `sha256` des
+ * letzten Speicherns). Unter der Sperre der Version verglichen; hat eine andere Person den
+ * Abschnitt inzwischen geändert, antwortet der Dienst `KONFLIKT` statt deren Text zu
+ * überschreiben (TS-05). Änderungen an anderen Abschnitten stören nicht.
+ */
 export const AbschnittSpeichernBodySchema = z
   .object({
     key: BeschreibungAbschnittKeySchema,
     bloecke: z.array(BeschreibungBlockSchema).min(1).max(BESCHREIBUNG_MAX_BLOECKE),
+    bisher: gesehenSha256,
   })
   .strict();
 export const AbschnittSpeichernEingabeSchema =
   AbschnittSpeichernBodySchema.extend(versionPfad).strict();
 export type AbschnittSpeichernEingabe = z.infer<typeof AbschnittSpeichernEingabeSchema>;
 export const AbschnittSpeichernErgebnisSchema = z
-  .object({ versionId: z.string(), nummer: z.string(), geaendert: z.boolean() })
+  .object({
+    versionId: z.string(),
+    nummer: z.string(),
+    geaendert: z.boolean(),
+    /** SHA-256 des nun gespeicherten Abschnitts (`bisher` beim nächsten Speichern). */
+    sha256: z.string(),
+  })
   .strict();
+export type AbschnittSpeichernErgebnis = z.infer<typeof AbschnittSpeichernErgebnisSchema>;
 
 export const BeschreibungVersionAktionEingabeSchema = z.object(versionPfad).strict();
 export type BeschreibungVersionAktionEingabe = z.infer<
@@ -970,9 +1012,7 @@ export type BeschreibungVersionAktionEingabe = z.infer<
  * Lesen). Unter der Sperre der Version verglichen; weicht der Text ab (z. B. zurückgewiesen,
  * geändert und erneut zur Review gegeben), antwortet der Dienst `KONFLIKT`.
  */
-export const ReviewAbschliessenBodySchema = z
-  .object({ abschnitteSha256: z.string().regex(/^[0-9a-f]{64}$/) })
-  .strict();
+export const ReviewAbschliessenBodySchema = z.object({ abschnitteSha256: gesehenSha256 }).strict();
 export const ReviewAbschliessenEingabeSchema =
   ReviewAbschliessenBodySchema.extend(versionPfad).strict();
 export type ReviewAbschliessenEingabe = z.infer<typeof ReviewAbschliessenEingabeSchema>;
