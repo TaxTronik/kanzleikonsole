@@ -236,3 +236,6 @@ Nach Commit `d9954437` geprüft; der Scanner- und Renovate-Teil folgt in einem e
 
 **Nachtrag vom 22. Dezember 2026:** Was von den offenen Punkten dieses Berichts inzwischen erledigt
 ist, steht im [Abgleich früherer Berichte](2026-12-21-vollpruefung-nachweise/fruehere-berichte.md).
+
+**Nachtrag vom 27. Dezember 2026:** Traefik ist auf 3.8.3 aktualisiert, siehe
+[Prüfung](2026-12-27-traefik-3-8-3.md). SeaweedFS, AWS-CLI und Alpine sind dort nicht geprüft.

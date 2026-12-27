@@ -3755,6 +3755,10 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Sicherheit
 
+- Verwaltetes Traefik von 3.7.19 auf 3.8.3 aktualisiert. Das schließt zehn Sicherheitsmeldungen des
+  Herstellers; mit der ausgelieferten Konfiguration war keine davon erreichbar. HIGH-Paketbefunde im
+  Image: 19 → 3. Wer einen eigenen Traefik betreibt, aktualisiert ihn selbst
+  ([Prüfung](docs/reviews/2026-12-27-traefik-3-8-3.md)).
 - **[Scope]** Anmeldung bei erschöpftem Passwortkontingent: Bestehende und unbekannte Konten
   durchlaufen denselben Hashvergleich und sind an der Antwortzeit nicht zu unterscheiden.
 - **[Scope]** Rücksprungziele nach der Anmeldung prüft eine gemeinsame Funktion für Kanzlei und
