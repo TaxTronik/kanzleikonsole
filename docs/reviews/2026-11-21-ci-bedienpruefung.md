@@ -123,6 +123,8 @@ Hostmetriken zur Ursache der Verzögerung liegen für diesen Lauf nicht vor.
       Job pro Runner vor. Der Betreiberabgleich der wirksamen
       `runner.capacity` und der Zuordnung zu den Docker-Daemons steht aus.
       [Betriebsverfahren](../development/entwicklungsverfahren.md)
+      Nachtrag 27.12.2026: Die Vorgabe entfällt, die Läufe warten aufeinander, siehe
+      [Portkonflikt bei gleichzeitigen CI-Läufen](2026-12-27-ci-portkonflikt.md).
 
 ## Nachprüfung auf Forgejo am 21. November 2026
 

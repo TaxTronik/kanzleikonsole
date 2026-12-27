@@ -97,6 +97,8 @@ ihrer Quelle offen.
       der Kanzlei und Abgleich des produktiven Bestands. [Berliner Kalendertag](2026-11-21-berliner-kalendertag.md#bestehende-utc-konventionen-und-offene-punkte)
 - [ ] Runner-Kapazität im Betrieb. Die heutigen Dienststartfehler sind ein weiterer Hinweis, kein
       Nachweis. [CI-Bedienprüfung](2026-11-21-ci-bedienpruefung.md#nachtrag-zum-ersten-forgejo-lauf)
+      Nachtrag 27.12.2026: Läufe der Konsole warten jetzt aufeinander, siehe
+      [Portkonflikt bei gleichzeitigen CI-Läufen](2026-12-27-ci-portkonflikt.md).
 - [ ] TCMS-Upgrade mit Zielstand und sechs Aufrufern, Umsetzung der Extraktionen, Grenze der
       TCMS-Fehlerlisten, Update im laufenden Betrieb und weitere Renovate-Schritte.
       [Ausgangsbericht](2026-11-21-tcms-integration-und-imagepflege.md)

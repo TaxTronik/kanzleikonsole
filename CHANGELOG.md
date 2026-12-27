@@ -1829,6 +1829,10 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 - CI: Die Datenbanktests des Jobs „Migrations, RLS, Drift“ warten nicht mehr auf die Platte des
   Runners. Ist sie ausgelastet, können Tests mit vielen kleinen Transaktionen sonst an ihrer
   Zeitgrenze scheitern. Das Produktverhalten bleibt gleich ([Prüfbericht](docs/reviews/2026-12-27-ci-lauf-1859.md)).
+- CI: „Quality“ und „Release Images“ laufen nacheinander statt gleichzeitig. Bisher fand derselbe Job
+  eines zweiten Laufs seinen Port auf dem Runner belegt und scheiterte vor dem ersten Schritt. Ein
+  neuer Push bricht den älteren Lauf desselben Zweigs nicht mehr ab. Reste eines abgebrochenen Laufs
+  vom fibu-Dienst entfernt der nächste Lauf selbst ([Prüfbericht](docs/reviews/2026-12-27-ci-portkonflikt.md)).
 - Finanzbuchführung: Vermerkt die Kanzlei einen abgelehnten Beleg als erledigt, geht er nicht mehr
   an die Finanzbuchführung, auch wenn noch eine Wiederholung aussteht oder das Nachreichen gerade
   läuft. Bisher konnte er danach trotzdem übergeben und das Dokument wieder gesperrt werden

@@ -379,6 +379,8 @@ Uhr, nachdem in beiden Repositories nichts mehr lief.
 - [ ] **Knapp, nicht geändert:** Typecheck brauchte in 2342 12,6 von 15 Minuten; der DB-Job 27,4 von 35. Beobachten.
 - [ ] **Ursache der Dauer:** Runner-Kapazität und gleichzeitige Jobs je Host bleiben eine Frage
       des Betriebs (Rey), wie oben.
+      Nachtrag 27.12.2026: Läufe der Konsole warten jetzt aufeinander, siehe
+      [Portkonflikt bei gleichzeitigen CI-Läufen](2026-12-27-ci-portkonflikt.md).
 
 **Nachtrag vom 22. Dezember 2026:** Was von den offenen Punkten dieses Berichts inzwischen erledigt
 ist, steht im [Abgleich früherer Berichte](2026-12-21-vollpruefung-nachweise/fruehere-berichte.md).

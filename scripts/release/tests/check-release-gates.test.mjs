@@ -173,17 +173,19 @@ assert.throws(
   /Manifest-Aufruf ohne --worker-image-digest/,
 );
 
-assert.throws(
-  () =>
-    checkReleaseGates({
-      ...workflows,
-      release: workflows.release.replace(
-        'group: release-promotion',
-        'group: release-${{ github.ref }}',
-      ),
-    }),
-  /globale, nicht-abbrechende Release-Serialisierung fehlt/,
-);
+// Quality und Release teilen sich eine Gruppe ohne Ref und ohne Abbruch.
+for (const name of ['release', 'ci']) {
+  for (const [from, to] of [
+    ['  group: ci-dienste', '  group: ci-dienste-${{ github.ref }}'],
+    ['  cancel-in-progress: false', '  cancel-in-progress: true'],
+  ]) {
+    assert.ok(workflows[name].includes(from), `${name}: ${from}`);
+    assert.throws(
+      () => checkReleaseGates({ ...workflows, [name]: workflows[name].replace(from, to) }),
+      new RegExp(`${name}\\.yml: gemeinsame, nicht-abbrechende Serialisierung`),
+    );
+  }
+}
 
 assert.throws(
   () =>
