@@ -146,6 +146,32 @@ test('meldet einen Glob-Schritt ohne DB_TESTS, mit Bedingung, vor den Migratione
   );
 });
 
+test('meldet einen db-Job, dessen Commits auf die Platte des Runners warten', () => {
+  const fsyncStep = (workflow) =>
+    workflow.jobs.db.steps.find((step) => (step.run ?? '').includes('SET fsync = off'));
+  const cases = [
+    (workflow, step) => workflow.jobs.db.steps.splice(workflow.jobs.db.steps.indexOf(step), 1),
+    (workflow, step) => {
+      const { steps } = workflow.jobs.db;
+      steps.push(...steps.splice(steps.indexOf(step), 1));
+    },
+    (_, step) => (step.if = "github.event_name == 'push'"),
+    (_, step) => (step['continue-on-error'] = true),
+    (_, step) => (step.run = step.run.replace(" -c 'SELECT pg_reload_conf()'", '')),
+    (_, step) => (step.run = `# ${step.run}`),
+    (_, step) => (step.run = `${step.run.trim()} || true`),
+    (_, step) => (step.run = `if false; then\n${step.run}fi\n`),
+    (_, step) => (step.env = { PGPORT: '15434' }),
+  ];
+  for (const mutate of cases) {
+    const workflow = freshWorkflow();
+    mutate(workflow, fsyncStep(workflow));
+    const problems = checkDbSuiteWiring({ workflow, files, read });
+    assert.equal(problems.length, 1, problems.join('\n'));
+    assert.match(problems[0], /vor den Migrationen ohne Bedingung .*SET fsync = off/);
+  }
+});
+
 test('meldet DB_TESTS ausserhalb des db-Jobs und isolierte Suiten ohne eigenen Schritt', () => {
   const unitJob = freshWorkflow();
   unitJob.jobs['unit-tests'].env = { ...unitJob.jobs['unit-tests'].env, DB_TESTS: '1' };

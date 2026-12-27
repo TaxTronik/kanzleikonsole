@@ -1826,6 +1826,9 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 - CI: Der Test zum TCMS-Restore mit beschädigter Datenbank scheitert nicht mehr, wenn PostgreSQL die
   Testtabelle im selben Moment aufräumt; das Produktverhalten bleibt gleich
   ([Prüfbericht](docs/reviews/2026-12-26-ci-fehler.md#nachtrag-vom-27-dezember-2026-ci-lauf-1843)).
+- CI: Die Datenbanktests des Jobs „Migrations, RLS, Drift“ warten nicht mehr auf die Platte des
+  Runners. Ist sie ausgelastet, können Tests mit vielen kleinen Transaktionen sonst an ihrer
+  Zeitgrenze scheitern. Das Produktverhalten bleibt gleich ([Prüfbericht](docs/reviews/2026-12-27-ci-lauf-1859.md)).
 - Finanzbuchführung: Vermerkt die Kanzlei einen abgelehnten Beleg als erledigt, geht er nicht mehr
   an die Finanzbuchführung, auch wenn noch eine Wiederholung aussteht oder das Nachreichen gerade
   läuft. Bisher konnte er danach trotzdem übergeben und das Dokument wieder gesperrt werden

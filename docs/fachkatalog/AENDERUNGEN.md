@@ -1,5 +1,21 @@
 ---
 exceptions:
+  - id: FK-EXC-20261227-001
+    date: '2026-12-27'
+    paths:
+      - .forgejo/workflows/ci.yml
+    rule_ids:
+      - ASSURANCE-RELEASE-EVIDENCE-001
+    reason: >-
+      Der Job db betreibt seinen Wegwerf-Server ohne fsync, wie es der fibu-Test
+      im Job restore schon tut. Mit fsync warten die Commits der Tests auf die
+      Platte des Runners und können bei hoher Last an der Zeitgrenze scheitern.
+      Kein Test des Jobs prüft, ob Daten einen Absturz des Servers überstehen.
+      Suiten, Zeitgrenzen, übrige Schritte und Pflichtjobs sind unverändert.
+      Keine fachliche Freigabe.
+    tests:
+      - scripts/tests/db-suites-ci.test.mjs
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
   - id: FK-EXC-20261226-007
     date: '2026-12-26'
     paths:

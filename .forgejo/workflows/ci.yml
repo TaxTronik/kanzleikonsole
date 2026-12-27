@@ -242,6 +242,14 @@ jobs:
       - name: Setup (Abhängigkeiten, Prisma-Client, PostgreSQL-Client, Bootstrap)
         run: bash scripts/ci/setup.sh install prisma pg-client pg-bootstrap
 
+      # Wegwerf-Server: kein Test prueft, ob Daten einen Absturz ueberstehen.
+      # Mit fsync wartet jeder Commit auf die Platte. Ist sie durch parallele Jobs
+      # ausgelastet, brechen Suiten mit vielen kleinen Transaktionen an ihrer
+      # Zeitgrenze ab (Lauf 1859).
+      - name: PostgreSQL des Jobs ohne fsync betreiben
+        run: |
+          psql -X -q -d postgres -v ON_ERROR_STOP=1 -c 'ALTER SYSTEM SET fsync = off' -c 'SELECT pg_reload_conf()'
+
       - name: Create shadow database
         run: |
           PGPASSWORD=taxtronik psql -h localhost -U taxtronik -d postgres \
