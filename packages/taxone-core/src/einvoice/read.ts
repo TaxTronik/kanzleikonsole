@@ -325,23 +325,36 @@ function valueReader() {
     },
     /** Ein Name; mit einem verlorenen Buchstaben hieße jemand anders. */
     name: (what: UnclearValue, value: string): string => (lost(value) ? doubt(what, '') : value),
-    /** Dreistelliger Code nach ISO 4217; ohne Angabe Euro. */
-    currency(value: string): string {
-      const code = value.trim().toUpperCase() || 'EUR';
-      return /^[A-Z]{3}$/.test(code) ? code : doubt('currency', 'EUR');
+    /**
+     * Dreistelliger Code nach ISO 4217. Fehlt er, gilt die eine Währung, die an den
+     * Beträgen steht. Nennen auch sie keine oder verschiedene, ist die Währung unklar,
+     * nicht Euro.
+     */
+    currency(value: string, amounts: XmlNode[]): string {
+      const stated = value.trim().toUpperCase();
+      const codes = stated ? [stated] : [...new Set(amounts.map(currencyAt).filter(Boolean))];
+      const [code = ''] = codes;
+      return codes.length === 1 && /^[A-Z]{3}$/.test(code) ? code : doubt('currency', 'EUR');
+    },
+    /** Steht an einem Betrag eine andere Währung als die der Rechnung, ist sie unklar. */
+    sameCurrency(currency: string, amounts: (XmlNode | undefined)[]): void {
+      if (amounts.some((node) => (currencyAt(node) || currency) !== currency))
+        doubt('currency', null);
     },
     vatGroups(
       groups: { category: string; rate: string; net: string; vat: string }[],
     ): InboundVatGroup[] {
       if (groups.length > MAX_VAT_GROUPS) return doubt('vatRate', []);
+      // Ein Steuerblock nennt Nettobetrag und Steuer (BT-116, BT-117); fehlt etwas, ist es nicht null.
+      const required = (value: string) => cents(value) ?? doubt('amounts', 0);
       return groups.map((group) => {
-        const vatCents = cents(group.vat) ?? 0;
+        const vatCents = required(group.vat);
         const known = group.category.length <= 10 && !lost(group.category);
         const category = known ? group.category : doubt('vatRate', '');
         return {
           category,
           ratePercent: rate(group.rate, category, vatCents),
-          netCents: cents(group.net) ?? 0,
+          netCents: required(group.net),
           vatCents,
         };
       });
@@ -369,9 +382,27 @@ function valueReader() {
   };
 }
 
-/** Eine Währung an einem Betrag (`currencyID`), auch klein geschrieben, ist die der Rechnung. */
-const inCurrency = (node: XmlNode | undefined, currency: string): boolean =>
-  node?.getAttribute?.('currencyID')?.trim().toUpperCase() === currency;
+/** Die Währung an einem Betrag (`currencyID`), auch klein geschrieben; leer ohne Angabe. */
+const currencyAt = (node: XmlNode | undefined): string =>
+  node?.getAttribute?.('currencyID')?.trim().toUpperCase() ?? '';
+
+/**
+ * Die Steuersumme der Rechnung. Sie steht je Währung einmal; maßgeblich ist die in
+ * Rechnungswährung (BT-110), nicht die in der Währung für die Steuer (BT-111, `taxCurrency`).
+ */
+const taxTotalOf = (
+  totals: XmlNode[],
+  amountOf: (total: XmlNode) => XmlNode | undefined,
+  currency: string,
+  taxCurrency: string,
+): XmlNode | undefined => {
+  const own = (total: XmlNode) => currencyAt(amountOf(total));
+  return (
+    totals.find((total) => own(total) === currency) ??
+    totals.find((total) => !own(total)) ??
+    totals.find((total) => own(total) !== taxCurrency.toUpperCase())
+  );
+};
 
 /** CII-Datum im Format 102 (JJJJMMTT). */
 function ciiDateOf(node: XmlNode | undefined): IsoDate | null {
@@ -417,10 +448,27 @@ function readCii(root: XmlNode): ReadInvoice {
     text(registrations.find((id) => id?.getAttribute?.('schemeID') === scheme));
 
   const values = valueReader();
-  // BT-110 steht je Währung einmal; maßgeblich ist der Betrag in Rechnungswährung.
-  const currency = values.currency(text(settlement, 'InvoiceCurrencyCode'));
+  const taxes = children(settlement, 'ApplicableTradeTax');
+  const amounts = [
+    ...['TaxBasisTotalAmount', 'GrandTotalAmount', 'DuePayableAmount'].flatMap((name) =>
+      children(sums, name),
+    ),
+    ...['BasisAmount', 'CalculatedAmount'].flatMap((name) =>
+      taxes.flatMap((tax) => children(tax, name)),
+    ),
+  ];
   const taxTotals = children(sums, 'TaxTotalAmount');
-  const taxTotal = taxTotals.find((entry) => inCurrency(entry, currency)) ?? taxTotals[0];
+  const currency = values.currency(text(settlement, 'InvoiceCurrencyCode'), [
+    ...amounts,
+    ...taxTotals,
+  ]);
+  const taxTotal = taxTotalOf(
+    taxTotals,
+    (total) => total,
+    currency,
+    text(settlement, 'TaxCurrencyCode'),
+  );
+  values.sameCurrency(currency, [...amounts, taxTotal]);
 
   const typeCode = text(document, 'TypeCode');
   const invoice = optional({
@@ -455,7 +503,7 @@ function readCii(root: XmlNode): ReadInvoice {
     grossCents: values.cents(text(sums, 'GrandTotalAmount')),
     payableCents: values.cents(text(sums, 'DuePayableAmount')),
     vatGroups: values.vatGroups(
-      children(settlement, 'ApplicableTradeTax').map((tax) => ({
+      taxes.map((tax) => ({
         category: text(tax, 'CategoryCode'),
         rate: text(tax, 'RateApplicablePercent'),
         net: text(tax, 'BasisAmount'),
@@ -475,8 +523,6 @@ function readUbl(root: XmlNode, credit: boolean): ReadInvoice {
   const supplier = at(root, 'AccountingSupplierParty', 'Party');
   const customer = at(root, 'AccountingCustomerParty', 'Party');
   const totals = at(root, 'LegalMonetaryTotal');
-  const values = valueReader();
-  const currency = values.currency(text(root, 'DocumentCurrencyCode'));
 
   // BT-31 USt-IdNr. (Steuerschema VAT) und BT-32 Steuernummer (jedes andere Schema).
   const taxIds = children(supplier, 'PartyTaxScheme').map((entry) => ({
@@ -484,9 +530,29 @@ function readUbl(root: XmlNode, credit: boolean): ReadInvoice {
     scheme: text(entry, 'TaxScheme', 'ID').toUpperCase(),
   }));
 
+  const values = valueReader();
+  const amounts = ['TaxExclusiveAmount', 'TaxInclusiveAmount', 'PayableAmount'].flatMap((name) =>
+    children(totals, name),
+  );
+  const amountsOf = (total: XmlNode | undefined) => [
+    ...children(total, 'TaxAmount'),
+    ...children(total, 'TaxSubtotal').flatMap((tax) => [
+      ...children(tax, 'TaxableAmount'),
+      ...children(tax, 'TaxAmount'),
+    ]),
+  ];
   const taxTotals = children(root, 'TaxTotal');
-  const taxTotal =
-    taxTotals.find((entry) => inCurrency(at(entry, 'TaxAmount'), currency)) ?? taxTotals[0];
+  const currency = values.currency(text(root, 'DocumentCurrencyCode'), [
+    ...amounts,
+    ...taxTotals.flatMap(amountsOf),
+  ]);
+  const taxTotal = taxTotalOf(
+    taxTotals,
+    (total) => at(total, 'TaxAmount'),
+    currency,
+    text(root, 'TaxCurrencyCode'),
+  );
+  values.sameCurrency(currency, [...amounts, ...amountsOf(taxTotal)]);
 
   const typeCode =
     text(root, credit ? 'CreditNoteTypeCode' : 'InvoiceTypeCode') || (credit ? '381' : '380');

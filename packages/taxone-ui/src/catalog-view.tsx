@@ -155,9 +155,7 @@ export function CatalogView({
                   .map((item) => (
                     <li key={item.id} className="tx1-row flex-wrap">
                       <div className="min-w-0 flex-1 basis-52">
-                        <p
-                          className={`tx1-row-title ${item.active ? '' : 'line-through opacity-60'}`}
-                        >
+                        <p className={`tx1-row-title ${item.active ? '' : 'is-inactive'}`}>
                           {item.name}
                         </p>
                         <p className="tx1-row-sub">

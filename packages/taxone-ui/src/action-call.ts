@@ -55,3 +55,19 @@ export function useActions<A extends object | undefined>(actions: A): A {
 export function useAction<F extends AnyAction>(action: F): F {
   return useMemo(() => guardAction(action), [action]);
 }
+
+/**
+ * Lädt die Seite nach einem Aufruf neu, auch nach einer Ablehnung, aber nicht ohne
+ * Antwort vom Server (`lost`). Scheitert der Abruf von `router.refresh()`, lädt Next
+ * die ganze Seite hart neu: Ohne Verbindung stünde dort die Fehlerseite des Browsers,
+ * Meldung, Ergebnis und Eingaben wären weg. Dasselbe gilt bei abgelaufener Anmeldung
+ * (`signedOut`): Dann führte das Nachladen zur Anmeldung.
+ * `refresh-after-failure.test.ts` prüft am Quelltext, dass keine Ansicht nach einem
+ * Fehlschlag ungeprüft nachlädt.
+ */
+export function refreshAfterAnswer(
+  router: { refresh: () => void },
+  result: { ok?: boolean; lost?: boolean; signedOut?: boolean },
+): void {
+  if (!result.lost && !result.signedOut) router.refresh();
+}

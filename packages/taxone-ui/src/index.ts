@@ -10,7 +10,7 @@ export {
   type TravelPages,
 } from './list-search';
 export type { ActionFailure, ActionResult, TaxoneActions } from './actions';
-export { useAction, useActions } from './action-call';
+export { refreshAfterAnswer, useAction, useActions } from './action-call';
 export { TaxoneSubNav } from './sub-nav';
 export { HomeView } from './home-view';
 export { DocumentEditor } from './document-editor';

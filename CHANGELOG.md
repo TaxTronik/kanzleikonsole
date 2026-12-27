@@ -1782,6 +1782,15 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Behoben
 
+- taxone („Mein Betrieb“): Kern und Oberfläche sind auf dem Stand von taxone `c7e6848`, der Kern ist
+  gleich mit dem in fibu (NP-23 bis NP-29,
+  [Prüfbericht](docs/reviews/2026-12-27-taxone-uebernahme.md); FIBU-PORTAL-001, FIBU-AKTEUR-001).
+  - Scheitert eine Antwort auf dem Belegstapel, steht die Frage mit allen Eingaben wieder da.
+  - Ohne Antwort vom Server und bei abgelaufener Anmeldung lädt keine Ansicht im Portal mehr neu.
+    Meldung, Ergebnis und Eingaben bleiben stehen, auch wenn die Person sich auf einem anderen Gerät
+    abgemeldet hat.
+  - Zeilen, Namen und Sätze brechen auf schmalen Bildschirmen um, statt abgeschnitten zu werden. Die
+    Bereichsleiste führt zusätzlich „Fragen“ und „Hilfe“.
 - CI: Typecheck von `db` und Worker läuft nicht mehr in die Speichergrenze von Node. Der
   Secret-Scan hält Regelkennungen des Fachkatalogs in Kommentaren nicht mehr für Schlüssel. Zwei
   Ops-Tests und der Test der Herstellerabfrage laufen auch auf Ubuntu 22.04.

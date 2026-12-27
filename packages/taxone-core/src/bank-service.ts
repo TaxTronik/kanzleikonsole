@@ -762,11 +762,56 @@ function nearRanges(entries: readonly BankTransaction[]): Period[] {
 }
 
 /**
+ * Die zahlbaren Rechnungen und Eingänge, die eine der Buchungen meinen kann: Der
+ * offene Betrag ist ihrer, oder sie nennt die Nummer oder die Bankverbindung. Mehr
+ * sieht die Beurteilung nicht an (`poolOf`, `partTargetsOf`, `noteFinder`). Eine
+ * Neuschrift kommt immer dazu: Wer in Raten zahlt, nennt oft noch die alte Nummer.
+ */
+async function payableFor(
+  tx: StoreTx,
+  open: readonly BankTransaction[],
+): Promise<{ payable: Document[]; inbound: InboundInvoice[] }> {
+  if (open.length === 0) return { payable: [], inbound: [] };
+  const periods = nearRanges(open);
+  const amounts = new Set(open.map(({ amountCents }) => amountCents));
+  const [invoices, received] = [
+    await tx.listPayableInvoices(periods),
+    await tx.listPayableInbound(periods),
+  ];
+  /** Was die Buchungen dieser Richtung nennen. */
+  const named = <T>(items: readonly T[], numberOf: (item: T) => string | null, income: boolean) => {
+    const find = numberIndex(items, (item) => [numberOf(item)]);
+    const asked = open.filter(({ amountCents }) => amountCents > 0 === income);
+    return new Set(asked.flatMap(({ purpose }) => find(purposeKey(purpose))));
+  };
+  const byNumber = named(invoices, ({ number }) => number, true);
+  const byInvoiceNumber = named(received, ({ invoiceNumber }) => invoiceNumber, false);
+  const ibans = new Set(open.map(({ counterpartyIban }) => ibanKey(counterpartyIban)));
+  const ids = invoices.flatMap((doc) =>
+    doc.replacesDocumentId || byNumber.has(doc) || amounts.has(invoiceDueCents(withoutTaken(doc)))
+      ? [doc.id]
+      : [],
+  );
+  const inboundIds = received.flatMap((invoice) => {
+    const iban = ibanKey(invoice.iban);
+    return byInvoiceNumber.has(invoice) ||
+      (iban && ibans.has(iban)) ||
+      amounts.has(-(inboundDueCents(invoice) ?? 0))
+      ? [invoice.id]
+      : [];
+  });
+  return {
+    payable: ids.length > 0 ? await tx.findDocuments({ by: 'ids', ids }) : [],
+    inbound: inboundIds.length > 0 ? await tx.findInbound({ by: 'ids', ids: inboundIds }) : [],
+  };
+}
+
+/**
  * Was nötig ist, um die Buchungen `open` zu beurteilen und die erledigten `shown`
  * zu benennen, mit demselben Ergebnis wie aus dem ganzen Bestand:
  *   - Belege, die infrage kommen: offene und solche, die um den Tag einer der
- *     Buchungen als bezahlt vermerkt sind (`payable`), dazu die an einer der
- *     Buchungen;
+ *     Buchungen als bezahlt vermerkt sind, soweit eine der Buchungen sie meinen
+ *     kann (`payableFor`), dazu die an einer der Buchungen;
  *   - alle Rechnungen, zwischen denen deren Geld gewandert ist (`moneyFamilies`):
  *     Eine mit dem Geld einer stornierten ist nicht mehr frei;
  *   - die Buchungen, die an einem dieser Belege hängen oder zu denen die Nutzerin
@@ -818,10 +863,8 @@ async function openState(
     const ids = missingRefs('inbound', known);
     return ids.length > 0 ? tx.findInbound({ by: 'ids', ids }) : [];
   };
-  const periods = nearRanges(open);
-  const payable = open.length > 0 ? await tx.findDocuments({ by: 'payable', periods }) : [];
+  const { payable, inbound } = await payableFor(tx, open);
   let documents = await moneyFamilies(tx, [...payable, ...(await invoicesAt(payable))]);
-  const inbound = open.length > 0 ? await tx.findInbound({ by: 'payable', periods }) : [];
   inbound.push(...(await inboundAt(inbound)));
   const refIds = [...documents, ...inbound].map(({ id }) => id);
   if (refIds.length > 0) add(await tx.findBankTransactions({ by: 'refs', refIds }));
@@ -1818,6 +1861,49 @@ export async function bankQuestionCount(
   return open.length === 0 ? 0 : questionCountOf(await openState(tx, settings, open), range);
 }
 
+// ----- Geld an einem Beleg -----------------------------------------------------------
+
+/** Von diesen Buchungen die, die an dem Beleg hängen, die älteste zuerst. */
+const linksIn = (entries: readonly BankTransaction[], { kind, refId }: LinkedDocument) =>
+  entries
+    .flatMap((entry) => {
+      const link = linkOf(entry);
+      return link?.kind === kind && link.refId === refId ? [{ entry, link }] : [];
+    })
+    .sort((a, b) => byBooking(a.entry, b.entry));
+
+/** Teilzahlungen und Skonto, wie sie aus den Buchungen an einem Beleg folgen. */
+function moneyOf(links: ReturnType<typeof linksIn>): ReceivedMoney {
+  const parts = links
+    .filter(({ link }) => link.part)
+    .map(({ entry }) => ({ date: entry.bookingDate, cents: Math.abs(entry.amountCents) }));
+  const discountCents = links.find(({ link }) => link.discountCents)?.link.discountCents;
+  return {
+    ...(parts.length > 0 ? { partPayments: parts } : {}),
+    ...(discountCents ? { discountCents } : {}),
+  };
+}
+
+/** Ob an beiden dieselben Teilzahlungen und dasselbe Skonto stehen. */
+function sameReceived(a: ReceivedMoney, b: ReceivedMoney): boolean {
+  const [own, others] = [a.partPayments ?? [], b.partPayments ?? []];
+  return (
+    a.discountCents === b.discountCents &&
+    own.length === others.length &&
+    own.every(({ date, cents }, at) => date === others[at]!.date && cents === others[at]!.cents)
+  );
+}
+
+/** Die zugeordneten Buchungen je Beleg. */
+function bookingsByRef(entries: readonly BankTransaction[]): Map<string, BankTransaction[]> {
+  const byRef = new Map<string, BankTransaction[]>();
+  for (const entry of entries) {
+    const link = linkOf(entry);
+    if (link) addTo(byRef, link.refId, entry);
+  }
+  return byRef;
+}
+
 // ----- Service -------------------------------------------------------------------
 
 interface BankContext {
@@ -1884,9 +1970,12 @@ function advisorText(entry: BankTransaction): string {
   ].join('');
 }
 
-/** Die Nutzerin sagt, was die Buchung ist: Der Verdacht, sie sei doppelt, ist damit weg. */
-function ownBooking({ duplicateOf: _duplicateOf, ...entry }: BankTransaction): BankTransaction {
-  return entry;
+/**
+ * Die Nutzerin sagt, was die Buchung ist: Der Verdacht, sie sei doppelt, ist damit
+ * weg. Wovon sie verschieden ist, bleibt vermerkt (`sortArrivals`).
+ */
+function ownBooking({ duplicateOf, ...entry }: BankTransaction): BankTransaction {
+  return duplicateOf ? { ...entry, distinctFrom: duplicateOf } : entry;
 }
 
 const isTaken = ({ takenOver }: PartPayment) => !!takenOver;
@@ -1967,14 +2056,8 @@ export function createBankService(ctx: BankContext) {
   }
 
   /** Die Buchungen, die an dem Beleg hängen, die älteste zuerst. */
-  async function linksOf(tx: StoreTx, { kind, refId }: LinkedDocument) {
-    return (await tx.findBankTransactions({ by: 'refs', refIds: [refId] }))
-      .flatMap((entry) => {
-        const link = linkOf(entry);
-        return link?.kind === kind && link.refId === refId ? [{ entry, link }] : [];
-      })
-      .sort((a, b) => byBooking(a.entry, b.entry));
-  }
+  const linksOf = async (tx: StoreTx, of: LinkedDocument) =>
+    linksIn(await tx.findBankTransactions({ by: 'refs', refIds: [of.refId] }), of);
 
   /**
    * Schreibt Teilzahlungen und Skonto an den Beleg, immer aus den Buchungen, die
@@ -1984,14 +2067,8 @@ export function createBankService(ctx: BankContext) {
    */
   async function noteMoney(tx: StoreTx, of: LinkedDocument): Promise<void> {
     const links = await linksOf(tx, of);
-    const parts = links
-      .filter(({ link }) => link.part)
-      .map(({ entry }) => ({ date: entry.bookingDate, cents: Math.abs(entry.amountCents) }));
-    const discountCents = links.find(({ link }) => link.discountCents)?.link.discountCents;
-    const money: ReceivedMoney = {
-      ...(parts.length > 0 ? { partPayments: parts } : {}),
-      ...(discountCents ? { discountCents } : {}),
-    };
+    const money = moneyOf(links);
+    const { partPayments: parts = [], discountCents } = money;
     const updatedAt = ctx.stamp();
     if (of.kind === 'invoice') {
       const doc = await tx.getDocument(of.refId);
@@ -2142,14 +2219,28 @@ export function createBankService(ctx: BankContext) {
   }
 
   /**
-   * Ob die Zuordnung nur Vermerk, Buchung und Protokoll ändert. Mit Teilzahlungen,
-   * übernommenen Raten oder einem abgegebenen Beleg gehört mehr dazu.
+   * Ob die Zuordnung nur Vermerk, Buchung und Protokoll ändert. Mit übernommenen
+   * Raten oder einem abgegebenen Beleg gehört mehr dazu. Der Rest nach
+   * Teilzahlungen ändert nicht mehr, wenn er die letzte Zahlung ist und am Beleg
+   * schon steht, was `noteMoney` aus den Buchungen daran schriebe (`joined`).
    */
-  function isPlain({ kind, refId, open, gotCents }: Candidate, state: BankState): boolean {
-    if (gotCents > 0) return false;
-    return kind === 'invoice'
-      ? open || !state.takers.has(refId)
-      : !state.inbound.get(refId)?.handedOver;
+  function isPlain(
+    entry: BankTransaction,
+    { kind, refId, open, gotCents }: Candidate,
+    state: BankState,
+    bookings: ReadonlyMap<string, BankTransaction[]>,
+  ): boolean {
+    if (kind === 'inbound' && state.inbound.get(refId)?.handedOver) return false;
+    if (kind === 'invoice' && state.takers.has(refId) && (gotCents > 0 || !open)) return false;
+    if (gotCents === 0) return true;
+    const links = linksIn(bookings.get(refId) ?? [], { kind, refId });
+    const money: ReceivedMoney | undefined = (
+      kind === 'invoice' ? state.documents : state.inbound
+    ).get(refId);
+    return (
+      links.every((link) => link.entry.bookingDate <= entry.bookingDate) &&
+      sameReceived(moneyOf(links), money ?? {})
+    );
   }
 
   /**
@@ -2629,7 +2720,10 @@ export function createBankService(ctx: BankContext) {
           if (!state) return { matched: 0 };
           const plan = planOf(state);
           const { bundle } = ctx;
-          const plain = plan.filter(({ candidate }) => !!bundle && isPlain(candidate, state));
+          const bookings = bookingsByRef(state.entries);
+          const plain = plan.filter(
+            ({ entry, candidate }) => !!bundle && isPlain(entry, candidate, state, bookings),
+          );
           let matched = bundle ? await attachAll(tx, bundle, state, plain) : 0;
           const bundled = new Set(plain);
           const single = plan.filter((step) => !bundled.has(step)).slice(0, MAX_SINGLE_STEPS);

@@ -49,9 +49,11 @@ Dienste liefen als gebaute bzw. direkt gestartete Node-Prozesse aus den genannte
 
 ## Offen
 
-- [ ] **taxone in der Konsole.** fibu führt den Kern aus taxone `592dee7`, die Konsole Kern und Oberfläche
+- [x] **taxone in der Konsole.** fibu führt den Kern aus taxone `592dee7`, die Konsole Kern und Oberfläche
       aus `0084326`. NP-23 bis NP-29 fehlen damit in den Kopien der Konsole. Die Vertragstests bestehen; ein Lauf der
       taxone-Oberfläche gegen fibu fehlt.
+      **Nachtrag vom 27. Dezember 2026:** Kern und Oberfläche sind [übernommen](2026-12-27-taxone-uebernahme.md), der Kern ist gleich
+      mit dem in fibu. Die neue Oberfläche besteht `27-fibu-taxone` gegen fibu `4dfb2b3`.
 - [ ] **Gemeinsam ausrollen:** Konsole, fibu ab `4dfb2b3` und Tax-CMS ab `84fc031`. Ein älterer fibu-Stand
       zeigte in der Prüferansicht Nummer und Namen von Konten außerhalb des Umfangs.
 - [x] **E2E-Suite, Image-Bau und Upgrade-Pfad:** am 26. Dezember lokal nachgeholt, alle grün, ebenso der

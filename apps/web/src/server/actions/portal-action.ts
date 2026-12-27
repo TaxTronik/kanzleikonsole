@@ -29,7 +29,7 @@ import {
   ModuleDisabledError,
   type BooleanModuleKey,
 } from '@/server/settings/modules';
-import { PROFILE_SWITCHED } from '@/lib/shown-client';
+import { NOT_SIGNED_IN, PROFILE_SWITCHED } from '@/lib/shown-client';
 
 // Domänen-Fehler mit UI-tauglicher Message — im withPortalContext-Callback werfen.
 export { ActionError };
@@ -68,7 +68,7 @@ export type WithPortalOptions = PortalGuardOptions & { revalidate?: string | str
  */
 export async function portalActionGuard(opts: PortalGuardOptions = {}): Promise<PortalGuardResult> {
   const session = await portalAuth();
-  if (!session?.user) return { ok: false, error: 'Nicht eingeloggt.' };
+  if (!session?.user) return { ok: false, error: NOT_SIGNED_IN };
   const { tenantId, contactId, clientId } = session.user;
   const { shownClientId = clientId, shownContactId = contactId } = opts;
   if (shownClientId !== clientId || shownContactId !== contactId) {

@@ -43,7 +43,8 @@ Fachkatalog.
 
 ## Stand der Kopie
 
-Quell-Commit steht in `packages/taxone-core/VENDOR.json`. Am 16.12.2026 ist das der lokale
-taxone-Branch `konsole-k0-platzhalter` (Commit `20cd880`, auf `konsole-m5-einvoice` und
-`konsole-m6-store-contract`); taxone hat kein Remote. Werden diese Branches in taxone umgeschrieben,
-ist die Kopie neu zu übertragen.
+Der Quell-Commit steht in `packages/taxone-core/VENDOR.json` und `packages/taxone-ui/VENDOR.json`. Seit
+dem 27.12.2026 ist das `c7e6848` auf `main` von taxone; taxone hat kein Remote. Der Kern ist in allen
+Dateien gleich mit der Kopie in fibu (dort Quell-Commit `592dee7`, der in taxone nicht mehr vorhanden
+ist). Herkunft und Nachweise: [Übernahme vom 27.12.2026](../../reviews/2026-12-27-taxone-uebernahme.md). Wird
+`main` in taxone umgeschrieben, ist die Kopie neu zu übertragen.

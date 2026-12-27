@@ -58,6 +58,12 @@ export type ActionFailure = {
    * Setzt nur die Oberfläche selbst (./action-call.ts), nie die Host-Anwendung.
    */
   lost?: true;
+  /**
+   * Die Anmeldung ist abgelaufen, und `error` sagt, wie es hier weitergeht (etwa in
+   * einem anderen Tab anmelden). Setzt die Host-Anwendung. Nachladen führte dann zur
+   * Anmeldung und nähme Meldung und Eingaben mit (`refreshAfterAnswer`).
+   */
+  signedOut?: true;
 };
 
 export type ActionResult<T = undefined> =
@@ -80,7 +86,9 @@ export type BankFetchStep =
  * keine Action) lädt die Oberfläche selbst neu.
  *
  * Eine Ansicht ruft ihre Actions nie unmittelbar auf, sondern über `useActions`
- * (./action-call.ts): Ohne Antwort vom Server lehnt Next den Aufruf ab.
+ * (./action-call.ts): Ohne Antwort vom Server lehnt Next den Aufruf ab. Soll sie
+ * auch nach einer Ablehnung den Stand von jetzt zeigen, nimmt sie dafür
+ * `refreshAfterAnswer` und nie `router.refresh()`.
  */
 export interface TaxoneActions {
   saveDraft(input: DraftInput): Promise<ActionResult<{ id: string }>>;

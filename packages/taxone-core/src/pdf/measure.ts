@@ -66,7 +66,7 @@ export class Ruler {
       const char = pdfText(raw);
       if (char === '') continue;
       const wasGap = gap;
-      gap = char !== raw;
+      gap = char === ' ' && raw !== ' ';
       if (gap && wasGap) continue;
       if (greek === null && !NO_SCRIPT.test(char)) greek = GREEK.test(char);
       if (LINKED.test(group.slice(-1) + char)) {

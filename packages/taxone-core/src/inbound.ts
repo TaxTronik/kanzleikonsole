@@ -912,7 +912,7 @@ export function signedForDocType(docType: InboundInvoice['docType'], cents: Cent
 }
 
 /** Ob der Beleg auf eine andere Währung als Euro lautet. */
-export function inboundForeign(invoice: InboundInvoice): boolean {
+export function inboundForeign(invoice: Pick<InboundInvoice, 'currency'>): boolean {
   const code = invoice.currency.trim().toUpperCase();
   return code !== '' && code !== 'EUR';
 }
@@ -933,12 +933,18 @@ export function fmtInboundAmount(cents: Cents, currency: string): string {
     : `${twoDecimals.format(cents / 100)}\u00a0${code}`;
 }
 
+/** Woraus sich ergibt, was an einem Beleg zu zahlen ist. */
+export type InboundAmount = Pick<
+  InboundInvoice,
+  'currency' | 'grossCents' | 'payableCents' | 'euroCents'
+>;
+
 /**
  * Was in Euro zu zahlen ist, mit dem Vorzeichen des Belegs, aber ohne das der
  * Gutschrift: in Euro der Zahlbetrag der E-Rechnung bzw. der Betrag, bei fremder
  * Währung der eingetragene Betrag in Euro. `null`, solange er fehlt.
  */
-export function inboundEuroCents(invoice: InboundInvoice): Cents | null {
+export function inboundEuroCents(invoice: InboundAmount): Cents | null {
   const amount = invoice.payableCents ?? invoice.grossCents;
   if (!inboundForeign(invoice)) return amount;
   if (invoice.euroCents === undefined) return null;
@@ -946,7 +952,9 @@ export function inboundEuroCents(invoice: InboundInvoice): Cents | null {
 }
 
 /** Wie `inboundEuroCents`, ohne das, was mit Teilzahlungen schon bezahlt ist (TX1-BNK-001). */
-export function inboundDueCents(invoice: InboundInvoice): Cents | null {
+export function inboundDueCents(
+  invoice: InboundAmount & Pick<InboundInvoice, 'partPayments'>,
+): Cents | null {
   const cents = inboundEuroCents(invoice);
   return cents === null ? null : restCents(cents, invoice);
 }

@@ -29,6 +29,8 @@ import {
   inboundPage,
   inboundWork,
   invoiceSums,
+  payableInbound,
+  payableInvoice,
   travelStatementMatches,
   travelStatementPage,
   tripPage,
@@ -253,6 +255,12 @@ export function createMemoryStore(): Store {
       },
       findDocuments: async (query) =>
         copy([...s.documents.values()].filter(documentMatches(query, [...s.documents.values()]))),
+      listPayableInvoices: async (periods) => {
+        const all = [...s.documents.values()];
+        return copy(
+          all.filter(documentMatches({ by: 'payable', periods }, all)).map(payableInvoice),
+        );
+      },
       getDocumentOverview: async (selection) =>
         copy(documentOverview([...s.documents.values()], selection)),
       sumInvoices: async (selection) => copy(invoiceSums([...s.documents.values()], selection)),
@@ -355,6 +363,12 @@ export function createMemoryStore(): Store {
       listInbound: async () => copy([...s.inbound.values()]),
       listInboundPage: async (selection) => copy(inboundPage([...s.inbound.values()], selection)),
       findInbound: async (query) => copy([...s.inbound.values()].filter(inboundFilter(query, s))),
+      listPayableInbound: async (periods) =>
+        copy(
+          [...s.inbound.values()]
+            .filter(inboundFilter({ by: 'payable', periods }, s))
+            .map(payableInbound),
+        ),
       getInbound: async (id) => copy(s.inbound.get(id) ?? null),
       insertInbound: async (invoice) => {
         if (s.inbound.has(invoice.id)) throw new Error('Eingang existiert bereits.');

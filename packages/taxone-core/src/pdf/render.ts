@@ -3,7 +3,7 @@
 // Stornobelegen wird die E-Rechnungs-XML eingebettet (ZUGFeRD/Factur-X).
 // =============================================================================
 
-import { giroCodePayload, qrMatrix } from './girocode';
+import { invoiceGiroCode, qrMatrix } from './girocode';
 import { rgb, type PDFDocument, type PDFImage } from 'pdf-lib';
 import { fmtDate } from '../dates';
 import {
@@ -479,12 +479,10 @@ function drawClosing(c: Canvas, data: InvoiceData, look: Look): void {
     const { seller } = data;
     if (seller.iban) {
       // GiroCode: Die Banking-App liest Empfänger, IBAN, Betrag und Rechnungsnummer ein.
-      const payload = giroCodePayload({
-        name: seller.ownerName || seller.name,
-        iban: seller.iban,
-        bic: seller.bic,
-        amountCents: data.totals.grossCents,
-        reference: data.number,
+      const payload = invoiceGiroCode({
+        seller,
+        number: data.number,
+        grossCents: data.totals.grossCents,
       });
       const code = payload ? qrMatrix(payload) : null;
       const side = 62;

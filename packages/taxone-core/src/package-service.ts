@@ -20,7 +20,7 @@ import {
 } from './inbound';
 import type { LedgerExportRow } from './ledger';
 import { fmtEUR, type Cents } from './money';
-import { partPaidCents, receivedCents, type ReceivedMoney } from './payments';
+import { paidWithin, partPaidCents, receivedCents, type ReceivedMoney } from './payments';
 import {
   isMonth,
   monthEnd,
@@ -269,7 +269,8 @@ export function createPackageService(ctx: PackageContext) {
         const monthReceipts = received.filter(
           (invoice) =>
             invoice.status !== 'rejected' &&
-            (inMonth(invoice.invoiceDate) || inMonth(invoice.paidAt)),
+            // Auch der Tag einer Teilzahlung ist ein Zahlungstag, wie in den Konten (NP-27).
+            (inMonth(invoice.invoiceDate) || paidWithin(invoice, [{ start, end }])),
         );
         const receipts = monthReceipts
           .sort((a, b) =>
@@ -379,6 +380,7 @@ export function createPackageService(ctx: PackageContext) {
             invoice.status !== 'rejected' &&
             !invoice.invoiceDate &&
             !invoice.paidAt &&
+            !invoice.partPayments &&
             dayInGermany(invoice.receivedAt) <= end,
         );
         const undatedWaiting = undated.filter((invoice) => inboundWaiting(invoice)).length;
@@ -403,7 +405,11 @@ export function createPackageService(ctx: PackageContext) {
             `${plural(noAccount.length, 'bezahlter Beleg liegt', 'bezahlte Belege liegen')} in keinem Konto.`,
           );
         }
-        const unpaid = issued.filter((doc) => doc.kind === 'invoice' && doc.state === 'offen');
+        // Nach dem Status, nicht nach dem Anzeigetext: Der nennt bei einer Teilzahlung mehr als „offen".
+        const openIds = new Set(
+          issuedInMonth.filter((doc) => doc.status === 'open').map((doc) => doc.id),
+        );
+        const unpaid = issued.filter((doc) => doc.kind === 'invoice' && openIds.has(doc.id));
         if (unpaid.length > 0) {
           missing.push(
             `${plural(unpaid.length, 'Rechnung des Monats ist', 'Rechnungen des Monats sind')} noch nicht bezahlt: ${unpaid

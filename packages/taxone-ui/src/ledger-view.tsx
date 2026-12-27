@@ -228,22 +228,22 @@ function AccountRow({
       <span className="avatar" aria-hidden>
         <Icon className="h-4 w-4" />
       </span>
-      <span className="min-w-0 flex-1">
-        <span className="tx1-row-title flex items-center gap-2">
-          <span className="truncate">{account.name}</span>
-          {advisor && account.ledgerNumber ? (
-            <span className="badge-gray shrink-0">{account.ledgerNumber}</span>
-          ) : null}
-          {advisor && account.origin === 'user' && !account.ledgerNumber ? (
-            <span className="badge-yellow shrink-0">ohne Kontonummer</span>
-          ) : null}
+      <span className="tx1-row-body">
+        <span className="tx1-row-text">
+          <span className="tx1-row-title flex flex-wrap items-center gap-x-2">
+            <span className="min-w-0">{account.name}</span>
+            {advisor && account.ledgerNumber ? (
+              <span className="badge-gray shrink-0">{account.ledgerNumber}</span>
+            ) : null}
+            {advisor && account.origin === 'user' && !account.ledgerNumber ? (
+              <span className="badge-yellow shrink-0">ohne Kontonummer</span>
+            ) : null}
+          </span>
+          <span className="tx1-row-sub block">{account.note ?? sub.join(' · ')}</span>
+          {account.note ? <span className="tx1-row-sub block">{sub.join(' · ')}</span> : null}
         </span>
-        <span className="tx1-row-sub block truncate">{account.note ?? sub.join(' · ')}</span>
-        {account.note ? (
-          <span className="tx1-row-sub block truncate">{sub.join(' · ')}</span>
-        ) : null}
+        <span className="tx1-amount shrink-0">{fmtEUR(account.paidCents)}</span>
       </span>
-      <span className="tx1-amount shrink-0">{fmtEUR(account.paidCents)}</span>
       <ChevronRight className="h-4 w-4 shrink-0 text-disabled" aria-hidden />
     </Link>
   );
@@ -480,8 +480,8 @@ function BookingRow({
   const day = booking.date ?? booking.documentDate;
   const text = (
     <>
-      <span className="tx1-row-title block truncate">{booking.text || 'Noch ohne Angaben'}</span>
-      <span className="tx1-row-sub block truncate">
+      <span className="tx1-row-title block">{booking.text || 'Noch ohne Angaben'}</span>
+      <span className="tx1-row-sub block">
         {[day ? fmtDate(day) : '', booking.reference].filter(Boolean).join(' · ')}
       </span>
     </>
@@ -501,18 +501,22 @@ function BookingRow({
   if (assign) {
     return (
       <div className="tx1-row flex-wrap">
-        <Link href={href} className="min-w-[9rem] flex-1 hover:underline">
-          {text}
-        </Link>
-        {amount}
+        <div className="tx1-row-body">
+          <Link href={href} className="tx1-row-text hover:underline">
+            {text}
+          </Link>
+          {amount}
+        </div>
         <div className="w-full sm:w-56">{assign}</div>
       </div>
     );
   }
   return (
     <Link href={href} className="tx1-row">
-      <span className="min-w-0 flex-1">{text}</span>
-      {amount}
+      <span className="tx1-row-body">
+        <span className="tx1-row-text">{text}</span>
+        {amount}
+      </span>
       <ChevronRight className="h-4 w-4 shrink-0 text-disabled" aria-hidden />
     </Link>
   );

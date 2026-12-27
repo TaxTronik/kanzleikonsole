@@ -31,7 +31,7 @@ import {
   type InboundSupplement,
   type IsoDate,
 } from '@taxone/core/client';
-import { useActions } from './action-call';
+import { refreshAfterAnswer, useActions } from './action-call';
 import type { ActionResult, TaxoneActions } from './actions';
 import { useAssistantFocus } from './assistant';
 import { Dialog, ErrorNote, Field, FindingRow, LevelIcon, Segmented, UnitBadge } from './bits';
@@ -281,7 +281,7 @@ export function InboundDetail({
     const sent = form.fields;
     const result = await actions.saveInbound(data);
     if (result.ok) setForm((current) => inboundFormSaved(current, sent));
-    else if (!result.lost) router.refresh();
+    else refreshAfterAnswer(router, result);
     return result;
   };
 
@@ -528,34 +528,34 @@ export function InboundDetail({
             </div>
             <ul className="divide-y divide-border-subtle">
               {files.map((file) => (
-                <li key={file.id} className="flex items-center gap-3 px-[18px] py-3">
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium text-primary">
-                      {file.fileName}
-                    </span>
+                <li key={file.id} className="tx1-row-body px-[18px] py-3">
+                  <span className="tx1-row-text">
+                    <span className="block text-sm font-medium text-primary">{file.fileName}</span>
                     <span className="block text-xs text-muted">
                       {file.role === 'attachment' ? 'Anlage · ' : ''}
                       {fileSize(file.size)}
                     </span>
                   </span>
-                  <a
-                    href={paths.inboundFile(invoice.id, file.id)}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="btn-secondary"
-                    aria-label={`${file.fileName} öffnen`}
-                  >
-                    <ExternalLink className="h-4 w-4" aria-hidden />
-                    <span className="hidden sm:inline">Öffnen</span>
-                  </a>
-                  <a
-                    href={paths.inboundFile(invoice.id, file.id, true)}
-                    className="btn-secondary"
-                    aria-label={`${file.fileName} sichern`}
-                  >
-                    <Download className="h-4 w-4" aria-hidden />
-                    <span className="hidden sm:inline">Sichern</span>
-                  </a>
+                  <span className="flex gap-3">
+                    <a
+                      href={paths.inboundFile(invoice.id, file.id)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="btn-secondary"
+                      aria-label={`${file.fileName} öffnen`}
+                    >
+                      <ExternalLink className="h-4 w-4" aria-hidden />
+                      <span className="hidden sm:inline">Öffnen</span>
+                    </a>
+                    <a
+                      href={paths.inboundFile(invoice.id, file.id, true)}
+                      className="btn-secondary"
+                      aria-label={`${file.fileName} sichern`}
+                    >
+                      <Download className="h-4 w-4" aria-hidden />
+                      <span className="hidden sm:inline">Sichern</span>
+                    </a>
+                  </span>
                 </li>
               ))}
             </ul>
@@ -647,8 +647,9 @@ export function InboundDetail({
               </>
             ) : reading ? (
               <p className="alert-info-sm mb-2 mt-1" role="status">
-                {product} liest den Beleg gerade. Was es findet, steht gleich hier. Was Sie selbst
-                eintragen, bleibt stehen.
+                {tooLong
+                  ? 'Das Lesen dauert länger als sonst. Tragen Sie die Angaben selbst ein, oder laden Sie die Seite später neu.'
+                  : `${product} liest den Beleg gerade. Was es findet, steht gleich hier. Was Sie selbst eintragen, bleibt stehen.`}
               </p>
             ) : invoice.machineRead ? (
               <p className="mb-2 mt-1 text-xs text-muted">

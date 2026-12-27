@@ -19,7 +19,7 @@ import { useRouter } from 'next/navigation';
 import { useState, useTransition } from 'react';
 import type { MonthlyDraft, MonthlyIssued, MonthlyOutcome, MonthlyRun } from '@taxone/core';
 import { fmtDate, fmtEUR } from '@taxone/core/client';
-import { useActions } from './action-call';
+import { refreshAfterAnswer, useActions } from './action-call';
 import type { ActionResult, TaxoneActions } from './actions';
 import { Dialog, Empty, ErrorNote } from './bits';
 import { runInBlocks, type BlockProgress } from './block-run';
@@ -131,15 +131,17 @@ export function MonthlyView({
   // Kästchen, Text und Betrag bilden ein label: Am Handy trifft jeder Tipp auf die Zeile.
   // „Öffnen" steht daneben, außerhalb des label. „!items-start": .tx1-row setzt
   // align-items außerhalb jeder Ebene und schlüge die Utility; „Öffnen" bliebe mittig.
+  // Mit den Grundbreiten rutschen „Öffnen" und der Betrag am Handy unter den Text;
+  // sonst blieben ihm dort nur 91 px (bei 320 px Breite 56).
   const row = (draft: MonthlyDraft) => {
     // Probleme und Hinweise liest der Vorleser zum Kästchen mit vor.
     const notesId = `tx1-monthly-notes-${draft.id}`;
     const hasNotes = !draft.ready || overBudget(draft) || draft.warnings.length > 0;
     const others = otherWarnings(draft);
     return (
-      <li key={draft.id} className="tx1-row !items-start">
+      <li key={draft.id} className="tx1-row flex-wrap !items-start">
         <label
-          className={`flex min-w-0 flex-1 items-start gap-3 ${draft.ready ? 'cursor-pointer' : ''}`}
+          className={`flex min-w-0 flex-1 basis-64 flex-wrap items-start gap-x-3 gap-y-1 ${draft.ready ? 'cursor-pointer' : ''}`}
         >
           <input
             type="checkbox"
@@ -155,7 +157,7 @@ export function MonthlyView({
                 : setSkipped((list) => toggle(list, draft.id))
             }
           />
-          <span className="min-w-0 flex-1">
+          <span className="min-w-0 flex-1 basis-40">
             <span className="tx1-row-title block break-words">{draftTitle(draft)}</span>
             <span className="tx1-row-sub block break-words">
               {`${draft.period} · ${count(draft.positions, 'Position', 'Positionen')} · Rechnungsdatum ${fmtDate(draft.issueDate)}`}
@@ -186,9 +188,9 @@ export function MonthlyView({
               </span>
             ) : null}
           </span>
-          <span className="tx1-amount shrink-0">{fmtEUR(draft.grossCents)}</span>
+          <span className="tx1-amount ml-auto shrink-0">{fmtEUR(draft.grossCents)}</span>
         </label>
-        <Link href={paths.editDocument(draft.id)} className="tx1-btn-ghost shrink-0">
+        <Link href={paths.editDocument(draft.id)} className="tx1-btn-ghost ml-auto shrink-0">
           Öffnen
         </Link>
       </li>
@@ -214,11 +216,12 @@ export function MonthlyView({
           setOutcome({ title: titles.done, data: run.outcome, of: run.of });
         }
         setError(run.error);
+        // Auch nach einem Fehler neu laden: Was schon verschickt ist, soll kein zweiter Tipp noch einmal schicken.
+        // Nicht ohne Antwort: Ergebnis und Meldung bleiben stehen, und Erledigtes erkennt der Fachkern.
+        refreshAfterAnswer(router, run);
       } finally {
         setProgress(null);
       }
-      // Auch nach einem Fehler neu laden: Was schon verschickt ist, soll kein zweiter Tipp noch einmal schicken.
-      router.refresh();
     });
   }
 
@@ -337,47 +340,49 @@ export function MonthlyView({
           <ul className="divide-y divide-border-subtle">
             {run.series.map((series) => (
               <li key={series.id} className="tx1-row">
-                <span className="min-w-0 flex-1">
-                  <span className="tx1-row-title block truncate">
-                    {series.projectLabel
-                      ? `${series.projectLabel} · ${series.customerName}`
-                      : series.customerName}
+                <span className="tx1-row-body">
+                  <span className="tx1-row-text">
+                    <span className="tx1-row-title block">
+                      {series.projectLabel
+                        ? `${series.projectLabel} · ${series.customerName}`
+                        : series.customerName}
+                    </span>
+                    <span className="tx1-row-sub block">{series.summary}</span>
                   </span>
-                  <span className="tx1-row-sub block truncate">{series.summary}</span>
+                  <span className={series.done ? 'badge-gray' : 'badge-brand'}>
+                    {series.done
+                      ? 'vorbereitet'
+                      : series.missing.length > 1
+                        ? `${series.missing.length} Monate fehlen`
+                        : 'fehlt noch'}
+                  </span>
+                  {stopping === series.id ? (
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      disabled={pending}
+                      onClick={() => {
+                        setStopping(null);
+                        setError(null);
+                        startTransition(async () => {
+                          const result = await actions.stopSeries(series.id);
+                          if (!result.ok) return setError(result.error);
+                          router.refresh();
+                        });
+                      }}
+                    >
+                      Wirklich beenden
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="tx1-btn-ghost"
+                      onClick={() => setStopping(series.id)}
+                    >
+                      Beenden
+                    </button>
+                  )}
                 </span>
-                <span className={series.done ? 'badge-gray' : 'badge-brand'}>
-                  {series.done
-                    ? 'vorbereitet'
-                    : series.missing.length > 1
-                      ? `${series.missing.length} Monate fehlen`
-                      : 'fehlt noch'}
-                </span>
-                {stopping === series.id ? (
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    disabled={pending}
-                    onClick={() => {
-                      setStopping(null);
-                      setError(null);
-                      startTransition(async () => {
-                        const result = await actions.stopSeries(series.id);
-                        if (!result.ok) return setError(result.error);
-                        router.refresh();
-                      });
-                    }}
-                  >
-                    Wirklich beenden
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="tx1-btn-ghost"
-                    onClick={() => setStopping(series.id)}
-                  >
-                    Beenden
-                  </button>
-                )}
               </li>
             ))}
           </ul>
@@ -453,10 +458,10 @@ export function MonthlyView({
         ) : (
           <ul className="divide-y divide-border-subtle">
             {run.unsent.map((entry) => (
-              <li key={entry.id} className="tx1-row !items-start">
+              <li key={entry.id} className="tx1-row flex-wrap !items-start">
                 {/* Mit Versand: Kästchen, Text und Betrag als ein label, „PDF" daneben. */}
                 <MailRow
-                  className={`flex min-w-0 flex-1 items-start gap-3 ${run.mailReady && entry.email ? 'cursor-pointer' : ''}`}
+                  className={`flex min-w-0 flex-1 basis-64 flex-wrap items-start gap-x-3 gap-y-1 ${run.mailReady && entry.email ? 'cursor-pointer' : ''}`}
                 >
                   {run.mailReady ? (
                     <input
@@ -468,21 +473,21 @@ export function MonthlyView({
                       onChange={() => setSkippedMail((list) => toggle(list, entry.id))}
                     />
                   ) : null}
-                  <span className="min-w-0 flex-1">
+                  <span className="min-w-0 flex-1 basis-40">
                     <span className="tx1-row-title block break-words">{`${issuedTitle(entry)} · ${entry.customerName}`}</span>
-                    <span className="tx1-row-sub block break-all">
+                    <span className="tx1-row-sub block break-words">
                       {fmtDate(entry.issueDate)}
                       {entry.paid ? ' · bezahlt' : ''} ·{' '}
                       {entry.email ?? 'ohne E-Mail-Adresse ausgestellt'}
                     </span>
                   </span>
-                  <span className="tx1-amount shrink-0">{fmtEUR(entry.grossCents)}</span>
+                  <span className="tx1-amount ml-auto shrink-0">{fmtEUR(entry.grossCents)}</span>
                 </MailRow>
                 <a
                   href={paths.file(entry.id, 'pdf')}
                   target="_blank"
                   rel="noreferrer"
-                  className="tx1-btn-ghost shrink-0"
+                  className="tx1-btn-ghost ml-auto shrink-0"
                 >
                   PDF
                 </a>

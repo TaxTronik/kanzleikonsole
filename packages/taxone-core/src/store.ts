@@ -69,6 +69,8 @@ import type {
   TripSlice,
   InvoiceSums,
   OverviewSelection,
+  PayableInbound,
+  PayableInvoice,
 } from './pages';
 import type {
   BusinessUnit,
@@ -216,6 +218,13 @@ export interface StoreTx {
    */
   findDocuments(query: DocumentQuery): Promise<Document[]>;
   /**
+   * Die Rechnungen aus `findDocuments({ by: 'payable', periods })` in derselben
+   * Reihenfolge, aber nur mit dem, woran eine Buchung sie erkennt (`payableInvoice`
+   * in ./pages.ts): Bei tausenden offenen Rechnungen liest der Abgleich so nur die
+   * wenigen ganz, die eine Buchung meinen kann (TX1-BNK-001).
+   */
+  listPayableInvoices(periods: readonly Period[]): Promise<PayableInvoice[]>;
+  /**
    * Für Übersicht und Einrichtung: der Anfang jeder Liste mit ihrer Länge. Ergebnis
    * wie `documentOverview` (./pages.ts) über den ganzen Bestand.
    */
@@ -322,6 +331,8 @@ export interface StoreTx {
    * sie kann einige tausend Werte lang sein, dann fragt der Adapter in Blöcken.
    */
   findInbound(query: InboundQuery): Promise<InboundInvoice[]>;
+  /** Wie `listPayableInvoices`, für die Eingänge aus `findInbound({ by: 'payable', periods })`. */
+  listPayableInbound(periods: readonly Period[]): Promise<PayableInbound[]>;
   getInbound(id: string): Promise<InboundInvoice | null>;
   insertInbound(invoice: InboundInvoice): Promise<void>;
   updateInbound(invoice: InboundInvoice): Promise<void>;

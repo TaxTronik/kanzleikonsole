@@ -31,7 +31,13 @@ import {
   type InboundInvoice,
   type InboundStoredFile,
 } from '../inbound';
-import type { InboundSelection, TravelSelection, TravelStatementQuery } from '../pages';
+import {
+  payableInbound,
+  payableInvoice,
+  type InboundSelection,
+  type TravelSelection,
+  type TravelStatementQuery,
+} from '../pages';
 import type { AdvisorQuestion } from '../questions';
 import type { AuditEntry, BankQuery, InboundQuery, Store, StoreTx } from '../store';
 import type { Place, TravelStatement, Trip } from '../travel';
@@ -644,11 +650,13 @@ export function storeContract(
         ).rejects.toThrow();
       }
 
-      // Ja, dieselbe: erledigt, der Verweis bleibt. Nein, zwei Buchungen: Er fällt weg.
+      // Ja, dieselbe: erledigt, der Verweis bleibt. Nein, zwei Buchungen: Er wird zu
+      // `distinctFrom`, damit dieselbe Datei nicht noch einmal fragt (NP-26).
       const resolved: BankTransaction = { ...second, resolution: { kind: 'duplicate', at: NOW } };
       await store.transaction((tx) => tx.updateBankTransaction(resolved));
       expect(await current()).toEqual(resolved);
-      const { duplicateOf: _duplicateOf, ...own } = second;
+      const { duplicateOf: _duplicateOf, ...rest } = second;
+      const own: BankTransaction = { ...rest, distinctFrom: first.id };
       await store.transaction((tx) => tx.updateBankTransaction(own));
       expect(await current()).toEqual(own);
       expect(await current()).not.toHaveProperty('duplicateOf');
@@ -1003,7 +1011,14 @@ export function storeContract(
         checkedAt: NOW,
       };
       const waiting = await invoiceOf({ source: 'mail', mail, awaitsReading: { attempts: 0 } });
-      const checked = await invoiceOf({ ...full, status: 'checked' });
+      const checked = await invoiceOf({
+        ...full,
+        status: 'checked',
+        currency: 'USD',
+        payableCents: 4000,
+        euroCents: 3700,
+        iban: 'DE02120300000000202051',
+      });
       const early = await invoiceOf({ ...full, status: 'paid', paidAt: '2027-01-10' });
       const late = await invoiceOf({
         ...full,
@@ -1035,6 +1050,23 @@ export function storeContract(
       expect(await payable(['2027-01-01', '2027-01-08'], ['2027-01-10', '2027-01-10'])).toEqual(
         ids(early, late),
       );
+      // Dieselben nur mit dem, woran eine Buchung sie erkennt (TX1-BNK-001).
+      for (const periods of [[], [{ start: '2027-01-01', end: '2027-01-10' }]]) {
+        const [listed, whole] = await read(store, async (tx) => [
+          await tx.listPayableInbound(periods),
+          await tx.findInbound({ by: 'payable', periods }),
+        ]);
+        expect(listed).toEqual(whole.map(payableInbound));
+      }
+      expect(await read(store, (tx) => tx.listPayableInbound([]))).toContainEqual({
+        id: checked.id,
+        invoiceNumber: '4711',
+        currency: 'USD',
+        grossCents: 4500,
+        payableCents: 4000,
+        euroCents: 3700,
+        iban: 'DE02120300000000202051',
+      });
       expect(await found({ by: 'reading' })).toEqual(ids(waiting));
       expect(await found({ by: 'ids', ids: [rejected.id, newId()] })).toEqual(ids(rejected));
       expect(await found({ by: 'files', sha256: [checked.files[0]!.sha256] })).toEqual(
@@ -1648,6 +1680,7 @@ export function storeContract(
         status: 'paid',
         paidAt: '2027-03-05',
         partPayments: [{ date: '2027-02-05', cents: 100 }],
+        totals: { lines: [], groups: [], netCents: 336, vatCents: 64, grossCents: 400 },
       };
       await store.transaction((tx) => tx.insertDocument(partly));
       const day = (start: string, end = start) => ({ start, end });
@@ -1663,6 +1696,19 @@ export function storeContract(
       expect(
         await payable(day('2027-03-05', '2027-03-31'), day('2027-01-19', '2027-01-21')),
       ).toEqual([sent.id, rewritten.id, early.id, partly.id]);
+      // Dieselben nur mit dem, woran eine Buchung sie erkennt (TX1-BNK-001).
+      for (const periods of [[], [day('2027-02-01', '2027-02-05'), day('2027-01-20')]]) {
+        const listed = await read(store, (tx) => tx.listPayableInvoices(periods));
+        expect(listed).toEqual((await found({ by: 'payable', periods })).map(payableInvoice));
+      }
+      expect(await read(store, (tx) => tx.listPayableInvoices([day('2027-02-05')]))).toContainEqual(
+        {
+          id: partly.id,
+          number: 'RE-2027-0006',
+          partPayments: [{ date: '2027-02-05', cents: 100 }],
+          totals: { grossCents: 400 },
+        },
+      );
 
       for (const empty of [
         { by: 'ids', ids: [] },

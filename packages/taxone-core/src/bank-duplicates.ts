@@ -613,8 +613,10 @@ export function sortArrivals(
 
   const countedIn = new Map(repeated.map(({ id, counted }) => [id, counted]));
   const renumbers = sources.some(({ counted }) => counted.has('renumbered'));
-  /** Dazu ist schon gefragt: Dieselbe Datei noch einmal stellt die Frage nicht noch einmal. */
-  const asked = new Set(stored.flatMap(({ duplicateOf }) => (duplicateOf ? [duplicateOf] : [])));
+  /** Dazu ist schon gefragt: Dieselbe Datei noch einmal stellt die Frage nicht noch einmal, auch nach dem Nein. */
+  const asked = new Set(
+    stored.flatMap(({ duplicateOf, distinctFrom }) => duplicateOf ?? distinctFrom ?? []),
+  );
 
   const lines = arrivals.map((arrival): Sorted => {
     const pair = byArrival.get(arrival);
@@ -625,7 +627,8 @@ export function sortArrivals(
     const certain = wholeDays && sameAccount(arrival.line, entry);
     const isKnown: Record<Why, boolean> = {
       same: true,
-      equal: counts || certain || asked.has(entry.id) || !!entry.duplicateOf,
+      equal:
+        counts || certain || asked.has(entry.id) || !!entry.duplicateOf || !!entry.distinctFrom,
       renumbered: counts && wholeDays,
       text: (counts && (certain || otherFormat(arrival.line, entry))) || !!entry.duplicateOf,
       similar: !!entry.duplicateOf,

@@ -11,7 +11,7 @@
 
 import { inPeriods, type IsoDate, type Period } from './dates';
 import type { Cents } from './money';
-import type { Document } from './types';
+import type { Document, Totals } from './types';
 
 /** Eine Zahlung über einen Teil des Betrags: der Buchungstag und der Betrag, nie negativ. */
 export interface PartPayment {
@@ -40,8 +40,9 @@ export const restCents = (total: Cents, money: ReceivedMoney): Cents =>
   money.partPayments ? Math.max(0, total - partPaidCents(money)) : total;
 
 /** Was an einer offenen Rechnung noch offen ist: der Rechnungsbetrag ohne die Teilzahlungen. */
-export const invoiceDueCents = (doc: Pick<Document, 'totals'> & ReceivedMoney): Cents =>
-  restCents(doc.totals?.grossCents ?? 0, doc);
+export const invoiceDueCents = (
+  doc: { totals?: Pick<Totals, 'grossCents'> } & ReceivedMoney,
+): Cents => restCents(doc.totals?.grossCents ?? 0, doc);
 
 /**
  * Das Geld zu einer bezahlten oder nach der Zahlung stornierten Rechnung: ihr

@@ -23,26 +23,28 @@ export function DocumentRow({ doc }: { doc: DocumentSummary }) {
   const { paths } = useTaxone();
   return (
     <Link href={documentHref(doc, paths)} className="tx1-row">
-      <div className="min-w-0 flex-1">
-        <p className="tx1-row-title truncate">{doc.customerName}</p>
-        <p className="tx1-row-sub truncate">
-          {doc.projectLabel ? `${doc.projectLabel} · ` : ''}
-          {doc.number ?? 'Entwurf'} · {fmtDate(doc.issueDate)}
-          {doc.kind === 'invoice' && doc.status === 'open' && doc.dueDate
-            ? ` · fällig ${fmtDate(doc.dueDate)}`
-            : ''}
-        </p>
-      </div>
-      <div className="flex shrink-0 flex-col items-end gap-1">
-        <span className="tx1-amount">{fmtEUR(doc.grossCents)}</span>
-        {/* Mit Teilzahlungen vom Konto ist weniger offen, als auf der Rechnung steht. */}
-        {doc.dueCents !== undefined ? (
-          <span className="text-xs text-muted tabular-nums">{openRestText(doc)}</span>
-        ) : null}
-        {doc.unitShare ? (
-          <span className="text-xs text-muted tabular-nums">{unitShareText(doc.unitShare)}</span>
-        ) : null}
-        <StatusBadge kind={doc.kind} status={doc.status} overdue={doc.overdue} />
+      <div className="tx1-row-body">
+        <div className="tx1-row-text">
+          <p className="tx1-row-title">{doc.customerName}</p>
+          <p className="tx1-row-sub">
+            {doc.projectLabel ? `${doc.projectLabel} · ` : ''}
+            {doc.number ?? 'Entwurf'} · {fmtDate(doc.issueDate)}
+            {doc.kind === 'invoice' && doc.status === 'open' && doc.dueDate
+              ? ` · fällig ${fmtDate(doc.dueDate)}`
+              : ''}
+          </p>
+        </div>
+        <div className="flex shrink-0 flex-col items-end gap-1">
+          <span className="tx1-amount">{fmtEUR(doc.grossCents)}</span>
+          {/* Mit Teilzahlungen vom Konto ist weniger offen, als auf der Rechnung steht. */}
+          {doc.dueCents !== undefined ? (
+            <span className="text-xs text-muted tabular-nums">{openRestText(doc)}</span>
+          ) : null}
+          {doc.unitShare ? (
+            <span className="text-xs text-muted tabular-nums">{unitShareText(doc.unitShare)}</span>
+          ) : null}
+          <StatusBadge kind={doc.kind} status={doc.status} overdue={doc.overdue} />
+        </div>
       </div>
       <ChevronRight className="h-4 w-4 shrink-0 text-disabled" aria-hidden />
     </Link>
@@ -117,7 +119,7 @@ export function DocumentList({ kind, page }: { kind: 'invoice' | 'offer'; page: 
               aria-current={state === value ? 'page' : undefined}
             >
               {label}
-              <span className="opacity-60">{fmtCount(counts[value ?? 'all'])}</span>
+              <span className="tx1-chip-count">{fmtCount(counts[value ?? 'all'])}</span>
             </Link>
           ))}
         </nav>

@@ -126,17 +126,19 @@ export function CustomerList({
                   <span className="avatar" aria-hidden>
                     {customer.name.slice(0, 1).toUpperCase()}
                   </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="tx1-row-title block truncate">{customer.name}</span>
-                    <span className="tx1-row-sub block truncate">
-                      {[customer.street, `${customer.postalCode} ${customer.city}`.trim()]
-                        .filter(Boolean)
-                        .join(', ') || 'Anschrift fehlt noch'}
-                      {projectNote(customer)}
+                  <span className="tx1-row-body">
+                    <span className="tx1-row-text">
+                      <span className="tx1-row-title block">{customer.name}</span>
+                      <span className="tx1-row-sub block">
+                        {[customer.street, `${customer.postalCode} ${customer.city}`.trim()]
+                          .filter(Boolean)
+                          .join(', ') || 'Anschrift fehlt noch'}
+                        {projectNote(customer)}
+                      </span>
                     </span>
-                  </span>
-                  <span className={customer.kind === 'private' ? 'badge-gray' : 'badge-brand'}>
-                    {KIND_LABEL[customer.kind]}
+                    <span className={customer.kind === 'private' ? 'badge-gray' : 'badge-brand'}>
+                      {KIND_LABEL[customer.kind]}
+                    </span>
                   </span>
                   <ChevronRight className="h-4 w-4 shrink-0 text-disabled" aria-hidden />
                 </Link>
