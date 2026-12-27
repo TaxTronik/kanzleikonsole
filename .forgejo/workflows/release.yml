@@ -19,8 +19,11 @@ permissions:
 
 # Derselbe Versions-Tag darf nie parallel publiziert werden. Nicht abbrechen:
 # der erste Lauf muss seinen Manifest-Commit sauber beenden koennen.
+# Gemeinsame Gruppe mit ci.yml: full-ci und der Release-Smoke belegen dieselben
+# Host-Ports und Containernamen wie ein Quality-Lauf (siehe Kopf von ci.yml).
+# Der Release wartet deshalb, bis aeltere Laeufe fertig sind.
 concurrency:
-  group: release-promotion
+  group: ci-dienste
   cancel-in-progress: false
 
 jobs:

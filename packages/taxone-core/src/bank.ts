@@ -21,7 +21,7 @@
 import { create } from 'xmlbuilder2';
 import { dayInGermany, isIsoDate, type IsoDate } from './dates';
 import { xmlWithinLimits } from './einvoice/read';
-import { declaredEncoding, plainText, utf16Of } from './encoding';
+import { declaredEncoding, plainText, singleByteEncoding, utf16Of } from './encoding';
 import type { Cents } from './money';
 
 export const MAX_STATEMENT_BYTES = 5 * 1024 * 1024;
@@ -144,10 +144,16 @@ export interface BankTransaction extends BankLine {
   /**
    * Vielleicht dieselbe Buchung aus einem anderen Auszug: die Kennung der
    * gespeicherten (`sortArrivals`). Solange die Nutzerin nicht geantwortet hat,
-   * ordnet taxone sie nichts zu. Ein Nein nimmt den Verdacht weg, ein Ja erledigt
-   * sie als `duplicate`.
+   * ordnet taxone sie nichts zu. Ein Nein macht daraus `distinctFrom`, ein Ja
+   * erledigt sie als `duplicate`.
    */
   duplicateOf?: string;
+  /**
+   * Die Buchung aus `duplicateOf`, nachdem die Nutzerin gesagt hat, dass es nicht
+   * dieselbe ist: Kommt eine der beiden Dateien noch einmal, fragt taxone nicht
+   * wieder und legt nichts an.
+   */
+  distinctFrom?: string;
   /** Belege, zu denen die Buchung nicht gehört: Die Nutzerin hat den Vorschlag abgelehnt. */
   declined?: string[];
   /**
@@ -182,9 +188,9 @@ function decodeText(bytes: Uint8Array, cut = false): string {
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes, options);
   } catch {
-    // Viele Banken liefern die Umsatzliste noch in der Windows-Kodierung.
+    // Viele Banken liefern die Umsatzliste noch mit einem Byte je Zeichen.
     const declared = declaredEncoding(bytes);
-    const other = declared === null || declared === 'utf-8' ? 'windows-1252' : declared;
+    const other = declared === null || declared === 'utf-8' ? singleByteEncoding(bytes) : declared;
     return new TextDecoder(other).decode(bytes, options);
   }
 }
@@ -963,8 +969,9 @@ const compact = (text: string) => text.toUpperCase().replace(/[^A-Z0-9]/g, '');
 
 /**
  * Steht die Rechnungsnummer im Verwendungszweck? Trennzeichen spielen keine
- * Rolle. Eine reine Ziffernfolge muss für sich stehen, damit „1234" nicht in
- * einer Kontonummer gefunden wird. Zwischen ihren Ziffernblöcken darf im Zweck
+ * Rolle. Beginnt oder endet sie mit einer Ziffer, darf dort keine weitere
+ * anschließen: „RG-1234" nennt nicht RG-123. Eine reine Ziffernfolge muss für
+ * sich stehen, damit „1234" nicht in einer Kontonummer gefunden wird. Zwischen ihren Ziffernblöcken darf im Zweck
  * ein Bindestrich, Schrägstrich, Punkt oder Leerzeichen stehen oder nichts:
  * „2026-5512" passt zu „2026/5512" und „20265512", „12-34" aber nicht zum Betrag „12,34".
  */
@@ -995,7 +1002,13 @@ export function numberFinder(number: string): ((purpose: PurposeKey) => boolean)
     const pattern = new RegExp(`(?<!\\d)${blocks.join('[-/. ]?')}(?!\\d)`);
     return (purpose) => pattern.test(purpose.text);
   }
-  return (purpose) => purpose.compact.includes(wanted);
+  // Zwischen den Zeichen darf jedes Trennzeichen stehen. An eine Ziffer am Rand darf keine
+  // weitere anschließen: „RG-1234" nennt nicht RG-123. Eine neue Zahl nach einem Leerzeichen
+  // („RG-123 2027-02-19") gehört nicht dazu; darum entscheidet der Text, nicht `compact`.
+  const before = /^[0-9]/.test(wanted) ? '(?<![0-9])' : '';
+  const after = /[0-9]$/.test(wanted) ? '(?![0-9])' : '';
+  const pattern = new RegExp(`${before}${[...wanted].join('[^A-Z0-9]*')}${after}`);
+  return (purpose) => purpose.compact.includes(wanted) && pattern.test(purpose.text.toUpperCase());
 }
 
 /**

@@ -29,6 +29,8 @@ fibu_vendor_commit() {
 }
 
 # Prüft Commit und Präfix; setzt FIBU_PG_IMAGE aus dem Dockerfile des Commits.
+# Entfernt dann Reste desselben Präfixes: Bricht jemand einen CI-Lauf ab, läuft
+# dessen Aufräumschritt nicht, und Netz und Port blieben belegt.
 fibu_vorbereiten() {
   local fibu=$1 commit=$2 praefix=$3
   [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "fibu-dienst: Commit muss vollständig sein" >&2; return 64; }
@@ -38,6 +40,7 @@ fibu_vorbereiten() {
   FIBU_PG_IMAGE="$(git -C "$fibu" show "$commit:Dockerfile" | sed -n 's/^ARG POSTGRES_IMAGE=//p')"
   [[ $FIBU_PG_IMAGE == postgres:18-alpine@sha256:* ]] ||
     { echo "fibu-dienst: POSTGRES_IMAGE nicht im Dockerfile von fibu" >&2; return 1; }
+  fibu_aufraeumen "$praefix" "$commit"
 }
 
 # Name des Images eines Ziels (api, migrate, worker) für Präfix und Commit.

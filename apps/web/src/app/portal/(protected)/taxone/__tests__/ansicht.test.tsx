@@ -15,15 +15,16 @@ import type * as ui from '@taxone/ui';
 import type * as browserdaten from '@/components/browser-data';
 import type * as angezeigt from '@/components/shown-client';
 import { BROWSER_OWNER_KEY } from '@/lib/browser-data';
-import { PROFILE_SWITCHED } from '@/lib/shown-client';
+import { NOT_SIGNED_IN, PROFILE_SWITCHED } from '@/lib/shown-client';
 import type * as huelle from '../_components/ansicht';
 
+const { nachladen } = vi.hoisted(() => ({ nachladen: vi.fn() }));
 vi.mock('next/navigation', () => ({
   notFound: vi.fn(),
   unstable_rethrow: (fehler: unknown) => {
     if (fehler instanceof Error && fehler.message === 'NEXT_REDIRECT') throw fehler;
   },
-  useRouter: () => ({ push: vi.fn(), refresh: vi.fn(), replace: vi.fn() }),
+  useRouter: () => ({ push: vi.fn(), refresh: nachladen, replace: vi.fn() }),
   usePathname: () => '/portal/taxone/rechnungen/neu',
 }));
 
@@ -35,7 +36,7 @@ vi.mock('next/navigation', () => ({
 type Tab = Pick<typeof angezeigt, 'ShownClientPage' | 'ShownClientProvider'> &
   Pick<typeof browserdaten, 'BrowserDataOwner'> &
   Pick<typeof huelle, 'TaxoneAnsicht' | 'TaxoneEditor' | 'TaxonePortalProvider'> &
-  Pick<typeof ui, 'SettingsForm' | 'uploadInbound' | 'useTaxone'>;
+  Pick<typeof ui, 'MonthlyView' | 'SettingsForm' | 'uploadInbound' | 'useTaxone'>;
 /** Tab dieses Tests, frisch geladen. */
 let TAB: Tab;
 
@@ -197,6 +198,74 @@ describe('Aktionen und Adressen', () => {
       expect(await screen.findByText(/Verbindung ist abgebrochen/)).toBeTruthy();
       expect(screen.queryByText(/Ihre Anmeldung ist abgelaufen/)).toBeNull();
     }
+  });
+
+  // NP-29: Der Monatslauf lädt auch nach einem Fehlschlag nach. Bei abgelaufener Anmeldung
+  // führte das zur Anmeldeseite, und die Meldung mit dem Ausweg wäre weg.
+  it('abgelaufene Anmeldung: der Monatslauf lädt nicht nach, nach einer Ablehnung schon', async () => {
+    const prepareMonth = vi.fn();
+    const seite = window.location.href;
+    vi.stubGlobal('fetch', async () => ({
+      redirected: true,
+      url: new URL('/portal/login?returnTo=x', seite).href,
+    }));
+    render(
+      portal(
+        'mandant-a',
+        <TAB.TaxoneAnsicht
+          ansicht={TAB.MonthlyView}
+          run={{
+            month: '2027-01',
+            label: 'Januar 2027',
+            previous: '2026-12',
+            next: null,
+            series: [
+              {
+                id: 'serie-1',
+                customerName: 'Beispiel GmbH',
+                summary: '1 × Beratung',
+                done: false,
+                missing: ['Januar 2027'],
+              },
+            ],
+            dueCount: 1,
+            dueLabel: 'Januar 2027',
+            drafts: [],
+            unsent: [],
+            mailReady: false,
+          }}
+          actions={{
+            prepareMonth,
+            issueDrafts: vi.fn(),
+            sendDocuments: vi.fn(),
+            stopSeries: vi.fn(),
+          }}
+        />,
+      ),
+    );
+    const vorbereiten = async () => {
+      const knopf = screen.getByRole<HTMLButtonElement>('button', { name: /vorbereiten/i });
+      await waitFor(() => expect(knopf.disabled).toBe(false));
+      fireEvent.click(knopf);
+    };
+    prepareMonth.mockRejectedValueOnce(
+      new Error('An unexpected response was received from the server.'),
+    );
+    await vorbereiten();
+    expect(await screen.findByText(/Ihre Anmeldung ist abgelaufen/)).toBeTruthy();
+    expect(prepareMonth.mock.calls[0]?.[0]).toBe('mandant-a');
+    // Auf einem anderen Gerät abgemeldet: Das Cookie ist noch da, die Aktion selbst lehnt ab.
+    prepareMonth.mockResolvedValueOnce({ ok: false, error: NOT_SIGNED_IN });
+    await vorbereiten();
+    await waitFor(() => expect(prepareMonth).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText(/Ihre Anmeldung ist abgelaufen/)).toBeTruthy();
+    expect(screen.queryByText(NOT_SIGNED_IN)).toBeNull();
+    expect(nachladen).not.toHaveBeenCalled();
+    // Gegenprobe: Eine Ablehnung des Servers bringt den Stand von jetzt.
+    prepareMonth.mockResolvedValueOnce({ ok: false, error: 'Der Monat ist schon vorbereitet.' });
+    await vorbereiten();
+    expect(await screen.findByText('Der Monat ist schon vorbereitet.')).toBeTruthy();
+    await waitFor(() => expect(nachladen).toHaveBeenCalledOnce());
   });
 
   it('Hochladen und Dateien laufen über den Pfad des angezeigten Mandanten', async () => {

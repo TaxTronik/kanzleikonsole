@@ -345,6 +345,9 @@ Keine Freigabe und keine Fachentscheidung durch KI.
       und F7). Konsole, fibu und Tax-CMS teilen die Runner. Beobachtet: fibu-Läufe 2055 und 2057
       (Port 15434), Konsole-Läufe 2131, 2134, 2137, 2144 und 2160 (Dienst-Container nicht gesund,
       kein Test gelaufen).
+      Nachtrag 27.12.2026: Läufe der Konsole warten jetzt aufeinander, siehe
+      [Portkonflikt bei gleichzeitigen CI-Läufen](2026-12-27-ci-portkonflikt.md). fibu und Tax-CMS
+      brauchen weiter eigene Ports.
 - [ ] **K-T16 Image-Scan von `security.yml`** ([K0](2026-12-16-konsole-erechnung-elster-namen.md#nachtrag-ci-auf-ff313224-merge-nach-main-und-n8n-entscheidung-16-dezember-2026);
       [F6](2026-12-17-fibu-oberflaeche.md#nachtrag-ci-des-pull-requests-28-17-dezember-2026)): rot
       durch `n8nio/n8n:3.4.5` (zwei behebbare CRITICAL), auch in Lauf 2167 auf `81a943f9`. Rey
@@ -682,6 +685,8 @@ kanzleikonsole#32 mitnehmen, damit ein CI-Lauf beides abdeckt.
         Punkte bleiben offen.
   - [ ] **K-T18** unverändert offen: `e2e-dienst.sh` nutzt weiter das feste Präfix ohne Aufräumen
         vor dem Start.
+        Nachtrag 27.12.2026: Aufräumen vor dem Start umgesetzt, E2E-Lauf auf dem Runner steht aus, siehe
+        [Portkonflikt bei gleichzeitigen CI-Läufen](2026-12-27-ci-portkonflikt.md#befunde).
   - [ ] **K-T19:** `apps/worker/src/fibu/uebernahme/ablegen.ts` ist mit der Operator-Funktion
         entfernt; sechs Dateien mit Kommentaren und die Testdaten bleiben.
 

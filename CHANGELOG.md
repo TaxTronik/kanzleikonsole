@@ -1782,6 +1782,15 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Behoben
 
+- taxone („Mein Betrieb“): Kern und Oberfläche sind auf dem Stand von taxone `c7e6848`, der Kern ist
+  gleich mit dem in fibu (NP-23 bis NP-29,
+  [Prüfbericht](docs/reviews/2026-12-27-taxone-uebernahme.md); FIBU-PORTAL-001, FIBU-AKTEUR-001).
+  - Scheitert eine Antwort auf dem Belegstapel, steht die Frage mit allen Eingaben wieder da.
+  - Ohne Antwort vom Server und bei abgelaufener Anmeldung lädt keine Ansicht im Portal mehr neu.
+    Meldung, Ergebnis und Eingaben bleiben stehen, auch wenn die Person sich auf einem anderen Gerät
+    abgemeldet hat.
+  - Zeilen, Namen und Sätze brechen auf schmalen Bildschirmen um, statt abgeschnitten zu werden. Die
+    Bereichsleiste führt zusätzlich „Fragen“ und „Hilfe“.
 - CI: Typecheck von `db` und Worker läuft nicht mehr in die Speichergrenze von Node. Der
   Secret-Scan hält Regelkennungen des Fachkatalogs in Kommentaren nicht mehr für Schlüssel. Zwei
   Ops-Tests und der Test der Herstellerabfrage laufen auch auf Ubuntu 22.04.
@@ -1817,6 +1826,13 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 - CI: Der Test zum TCMS-Restore mit beschädigter Datenbank scheitert nicht mehr, wenn PostgreSQL die
   Testtabelle im selben Moment aufräumt; das Produktverhalten bleibt gleich
   ([Prüfbericht](docs/reviews/2026-12-26-ci-fehler.md#nachtrag-vom-27-dezember-2026-ci-lauf-1843)).
+- CI: Die Datenbanktests des Jobs „Migrations, RLS, Drift“ warten nicht mehr auf die Platte des
+  Runners. Ist sie ausgelastet, können Tests mit vielen kleinen Transaktionen sonst an ihrer
+  Zeitgrenze scheitern. Das Produktverhalten bleibt gleich ([Prüfbericht](docs/reviews/2026-12-27-ci-lauf-1859.md)).
+- CI: „Quality“ und „Release Images“ laufen nacheinander statt gleichzeitig. Bisher fand derselbe Job
+  eines zweiten Laufs seinen Port auf dem Runner belegt und scheiterte vor dem ersten Schritt. Ein
+  neuer Push bricht den älteren Lauf desselben Zweigs nicht mehr ab. Reste eines abgebrochenen Laufs
+  vom fibu-Dienst entfernt der nächste Lauf selbst ([Prüfbericht](docs/reviews/2026-12-27-ci-portkonflikt.md)).
 - Finanzbuchführung: Vermerkt die Kanzlei einen abgelehnten Beleg als erledigt, geht er nicht mehr
   an die Finanzbuchführung, auch wenn noch eine Wiederholung aussteht oder das Nachreichen gerade
   läuft. Bisher konnte er danach trotzdem übergeben und das Dokument wieder gesperrt werden

@@ -169,13 +169,13 @@ das [Release-Rehearsal](release-rehearsal.md) auf einem frischen
 Wegwerf-System durchgeführt.
 
 **Einmaliges Forgejo-Setup:** Actions-Runner mit Docker-Zugriff (existiert für
-build-images.yml bereits). Jeder Runner wird mit `runner.capacity: 1` in seiner
-`config.yaml` betrieben: Die Service-Container der CI-Jobs laufen im Host-Netz
-mit festen Ports je Job, zwei gleichzeitige Läufe desselben Jobs auf einem
-Docker-Daemon kollidieren sonst („address already in use"). Mehrere Runner
-dürfen parallel laufen, wenn jeder einen eigenen Docker-Daemon mit eigenem
-Host-Netz hat (eigener Host, eigene VM oder Docker-in-Docker); Begründung in
-der [Entwicklungsverfahrensbeschreibung](../development/entwicklungsverfahren.md),
+build-images.yml bereits). Der Runner darf mehrere Jobs gleichzeitig annehmen.
+Die Service-Container laufen im Host-Netz mit festen Ports je Job, deshalb
+laufen „Quality“ und „Release Images“ nacheinander: Ein Release-Lauf wartet, bis
+ältere Läufe fertig sind, auch der von `main` zum selben Commit. In der
+`app.ini` von Forgejo darf `CONCURRENCY_GROUP_QUEUE_ENABLED` im Abschnitt
+`[actions]` nicht auf `false` stehen (Vorgabe `true`). Begründung in der
+[Entwicklungsverfahrensbeschreibung](../development/entwicklungsverfahren.md),
 Abschnitt 4. Falls der Actions-Auto-Token keine Pakete schreiben
 darf, einen PAT mit `write:package` als Secrets `REGISTRY_USER` +
 `REGISTRY_TOKEN` im Repo hinterlegen. Optional Repo-Variable `REGISTRY`, wenn

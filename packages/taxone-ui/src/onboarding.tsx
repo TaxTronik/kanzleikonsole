@@ -55,7 +55,7 @@ export function PageIntro({
       <span className="tx1-intro-icon" aria-hidden>
         <Icon className="h-5 w-5" />
       </span>
-      <div className="min-w-0 flex-1">
+      <div className="tx1-intro-text">
         <p className="tx1-intro-eyebrow">Kurz erklärt</p>
         <p className="tx1-intro-title">{title}</p>
         <ul className="tx1-intro-list">
@@ -166,7 +166,7 @@ function slidesOf(advisorLabel: string, mailboxAddress: string | null, product: 
               </span>
             ))}
           </div>
-          <div className="mt-3 flex items-center justify-center gap-2 text-sm font-semibold opacity-90">
+          <div className="mt-3 flex items-center justify-center gap-2 text-sm font-semibold">
             <ArrowRight className="h-4 w-4 rotate-90" aria-hidden />
             <Inbox className="h-5 w-5" aria-hidden />
             Belege
@@ -437,21 +437,21 @@ function StepRow({
     </>
   );
   return (
-    <li className="flex items-center gap-2 pr-3">
+    <li className="flex flex-wrap items-center gap-x-2 pr-3">
       {href ? (
-        <Link href={href} className="tx1-row min-w-0 flex-1">
+        <Link href={href} className="tx1-row min-w-0 flex-1 basis-56">
           {body}
           {!step.manual ? (
             <ChevronRight className="h-4 w-4 shrink-0 text-disabled" aria-hidden />
           ) : null}
         </Link>
       ) : (
-        <div className="tx1-row min-w-0 flex-1">{body}</div>
+        <div className="tx1-row min-w-0 flex-1 basis-56">{body}</div>
       )}
       {step.manual && onCheck ? (
         <button
           type="button"
-          className="btn-secondary shrink-0"
+          className="btn-secondary my-2 ml-auto shrink-0"
           disabled={pending}
           aria-pressed={step.done}
           onClick={() => onCheck(!step.done)}

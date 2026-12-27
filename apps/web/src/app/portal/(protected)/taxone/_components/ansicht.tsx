@@ -27,7 +27,10 @@
 //
 // Ist die Anmeldung abgelaufen, leitet der Proxy die Aktion zur Anmeldeseite um, und
 // Next lehnt den Aufruf ab. @taxone/ui hält das für eine abgebrochene Verbindung;
-// `binde` fragt deshalb nach und nennt die abgelaufene Anmeldung.
+// `binde` fragt deshalb nach und nennt die abgelaufene Anmeldung. `signedOut` hält die
+// Ansicht davon ab, danach neu zu laden: Das führte zur Anmeldeseite, ohne die Meldung.
+// Dasselbe gilt, wenn die Sitzung auf einem anderen Gerät beendet wurde: Das Cookie ist noch
+// da, der Proxy leitet nicht um, und die Aktion antwortet mit NOT_SIGNED_IN.
 // =============================================================================
 
 import {
@@ -46,7 +49,7 @@ import {
   useShownContactId,
 } from '@/components/shown-client';
 import { BROWSER_OWNER_KEY, takenOverByOtherTab } from '@/lib/browser-data';
-import { PROFILE_SWITCHED } from '@/lib/shown-client';
+import { NOT_SIGNED_IN, PROFILE_SWITCHED } from '@/lib/shown-client';
 import { taxonePortalApi } from '@/server/fibu/taxone/pfade';
 
 /** Server Action: der angezeigte Mandant vor den Argumenten der Oberfläche. */
@@ -76,14 +79,17 @@ async function abgemeldet(): Promise<boolean> {
   }
 }
 
+const ANMELDUNG_FEHLT = { ok: false, error: ABGEMELDET, signedOut: true };
+
 function binde(wert: unknown, shownClientId: string): unknown {
   if (typeof wert !== 'function') return wert;
   return async (...argumente: unknown[]) => {
     try {
-      return (await wert(shownClientId, ...argumente)) as unknown;
+      const ergebnis = (await wert(shownClientId, ...argumente)) as { error?: string } | undefined;
+      return ergebnis?.error === NOT_SIGNED_IN ? ANMELDUNG_FEHLT : ergebnis;
     } catch (fehler) {
       unstable_rethrow(fehler);
-      if (await abgemeldet()) return { ok: false, error: ABGEMELDET };
+      if (await abgemeldet()) return ANMELDUNG_FEHLT;
       throw fehler;
     }
   };

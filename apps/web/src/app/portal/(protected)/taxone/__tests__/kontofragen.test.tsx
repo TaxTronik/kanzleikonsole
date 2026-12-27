@@ -1,19 +1,20 @@
 // @vitest-environment jsdom
 // Fachkatalog: FIBU-PORTAL-001
-// Vertrag fd8688c, taxone 0084326 (f8 6, 8, 15, 16; TX1-BNK-001, TX1-LST-001): Was
+// Seit Vertrag fd8688c und taxone 0084326 (f8 6, 8, 15, 16; TX1-BNK-001, TX1-LST-001): Was
 // fibu auf der Belegseite liefert, kommt durch die Hülle des Portals bei der
 // Mandantin an, und ihre Antwort nennt den angezeigten Mandanten. Echte Oberfläche
 // aus @taxone/ui; ersetzt sind nur die Aktionen.
 import type { ComponentProps } from 'react';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BankQuestion, InboundSummary } from '@taxone/core';
-import { InboundView } from '@taxone/ui';
+import { InboundDetail, InboundView } from '@taxone/ui';
 import { ShownClientPage, ShownClientProvider } from '@/components/shown-client';
 import { TaxoneAnsicht, TaxonePortalProvider } from '../_components/ansicht';
 
 vi.mock('next/navigation', () => ({
   notFound: vi.fn(),
+  unstable_rethrow: vi.fn(),
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn(), replace: vi.fn() }),
   usePathname: () => '/portal/taxone/eingang',
 }));
@@ -22,11 +23,12 @@ const MANDANT = 'mandant-a';
 const KONTAKT = 'kontakt-a';
 type Eingang = ComponentProps<typeof InboundView>;
 
-/** Jede Aktion der Ansicht gibt es; geprüft werden die beiden der Kontofragen und die Suche. */
+/** Jede Aktion der Ansicht gibt es; geprüft werden die Kontofragen, die Suche und die Angaben. */
 const aktionen = {
   answerBank: vi.fn(),
   undoBank: vi.fn(),
   findInbound: vi.fn(),
+  fillInboundBasics: vi.fn(),
 };
 
 const FRAGE: BankQuestion = {
@@ -180,7 +182,142 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+// NP-28 (TX1-EIN-010): Die Antwort gilt sofort, die Frage samt Feldern verschwindet dabei.
+describe('Belegstapel', () => {
+  const offen = { supplierName: '', grossCents: null, invoiceDate: null, needsData: true };
+  const neuerBeleg = (id: string): Stapelbeleg => ({
+    ...eRechnung([]),
+    id,
+    format: 'image',
+    ...offen,
+  });
+  const feld = (name: RegExp) => screen.getByLabelText<HTMLInputElement>(name);
+  const klick = async (name: RegExp) => {
+    const knopf = await screen.findByRole<HTMLButtonElement>('button', { name });
+    await waitFor(() => expect(knopf.disabled).toBe(false));
+    fireEvent.click(knopf);
+  };
+  const eintragen = async () => {
+    fireEvent.change(feld(/Von wem ist der Beleg/), { target: { value: 'Hofladen Beispiel' } });
+    await klick(/^Weiter$/);
+    fireEvent.change(feld(/Wie viel steht drauf/), { target: { value: '42,80' } });
+    await klick(/^Weiter$/);
+    await klick(/^Gestern/);
+  };
+  const gerollt = () => vi.mocked(Element.prototype.scrollIntoView).mock.contexts as Element[];
+  beforeEach(() => {
+    vi.stubGlobal('fetch', async () => ({ redirected: false, url: window.location.href }));
+  });
+
+  it('ohne Verbindung stehen die eingetragenen Angaben wieder in der Frage', async () => {
+    belegseite({ stapel: [neuerBeleg('beleg-1')] });
+    aktionen.fillInboundBasics.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await eintragen();
+    const meldung = await screen.findByText(/Ihre Eingaben stehen noch da/);
+    // Sie steht über dem Beleg und rollt ins Bild: „Fertig“ liegt oft weit darunter.
+    expect(gerollt()[0]?.contains(meldung)).toBe(true);
+    expect(feld(/Oder ein anderer Tag/).value).toBe('2027-01-14');
+
+    // Der zweite Versuch schickt alles, ohne dass sie etwas neu eintippt.
+    aktionen.fillInboundBasics.mockResolvedValueOnce({ ok: true });
+    await klick(/^Fertig$/);
+    await waitFor(() =>
+      expect(aktionen.fillInboundBasics).toHaveBeenLastCalledWith(MANDANT, 'beleg-1', {
+        supplierName: 'Hofladen Beispiel',
+        grossCents: 4280,
+        invoiceDate: '2027-01-14',
+      }),
+    );
+    expect(screen.queryByText(/Ihre Eingaben stehen noch da/)).toBeNull();
+  });
+
+  it('rollt nicht weg, wenn sie schon beim nächsten Beleg tippt', async () => {
+    const fertig = { accountId: 'konto-1', status: 'paid' as const };
+    belegseite({ stapel: [{ ...neuerBeleg('beleg-1'), ...fertig }, neuerBeleg('beleg-2')] });
+    let scheitern: (grund: Error) => void = () => {};
+    aktionen.fillInboundBasics.mockReturnValueOnce(
+      new Promise((_erledigt, ablehnen) => {
+        scheitern = ablehnen;
+      }),
+    );
+    await eintragen();
+    const naechster = await screen.findByLabelText<HTMLInputElement>(/Von wem ist der Beleg/);
+    naechster.focus();
+    fireEvent.change(naechster, { target: { value: 'Bäckerei' } });
+    scheitern(new TypeError('Failed to fetch'));
+    expect(await screen.findByText(/^Zu „rechnung.xml": Die Verbindung/)).toBeTruthy();
+    expect(gerollt()).toHaveLength(0);
+    expect(document.activeElement).toBe(naechster);
+    expect(naechster.value).toBe('Bäckerei');
+  });
+});
+
+describe('Seite eines Belegs', () => {
+  it('verspricht nach langem Warten nicht länger, dass das Gelesene gleich dasteht (NP-29)', async () => {
+    vi.useFakeTimers();
+    // Anmeldung abgelaufen: Die Nachfrage landet auf der Anmeldeseite, neu geladen wird nicht.
+    const nachfrage = vi.fn(async () => ({ redirected: true, status: 200 }));
+    vi.stubGlobal('fetch', nachfrage);
+    const zeit = '2027-01-14T09:00:00.000Z';
+    render(
+      <ShownClientProvider clientId={MANDANT} contactId={KONTAKT}>
+        <ShownClientPage clientId={MANDANT} contactId={KONTAKT}>
+          <TaxonePortalProvider
+            basePath="/portal/taxone"
+            advisorLabel="Ihre Kanzlei"
+            hints={{ dismissed: [], dismiss: vi.fn() }}
+          >
+            <TaxoneAnsicht
+              ansicht={InboundDetail}
+              view={{
+                invoice: {
+                  id: 'beleg-1',
+                  status: 'new',
+                  source: 'upload',
+                  format: 'image',
+                  receivedAt: zeit,
+                  businessUnitId: null,
+                  supplierName: '',
+                  invoiceNumber: '',
+                  invoiceDate: null,
+                  dueDate: null,
+                  docType: 'invoice',
+                  currency: 'EUR',
+                  netCents: null,
+                  vatCents: null,
+                  grossCents: null,
+                  extracted: false,
+                  awaitsReading: { attempts: 0 },
+                  files: [],
+                  createdAt: zeit,
+                  updatedAt: zeit,
+                },
+                businessUnits: [],
+                findings: [],
+                overdue: false,
+                missing: [],
+                accounts: [],
+                suggestedAccountId: null,
+                lockAccounts: false,
+                bankBookingDate: null,
+                today: '2027-01-15',
+              }}
+              actions={aktionen as never}
+            />
+          </TaxonePortalProvider>
+        </ShownClientPage>
+      </ShownClientProvider>,
+    );
+    expect(screen.getByText(/liest den Beleg gerade/)).toBeTruthy();
+    for (let i = 0; i < 20; i += 1) await act(() => vi.advanceTimersByTimeAsync(2500));
+    expect(nachfrage).toHaveBeenCalledTimes(14);
+    expect(screen.queryByText(/liest den Beleg gerade/)).toBeNull();
+    expect(screen.getByText(/Das Lesen dauert länger als sonst/)).toBeTruthy();
+  });
 });
 
 describe('Kontofragen', () => {

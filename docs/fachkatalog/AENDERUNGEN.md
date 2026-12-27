@@ -1,5 +1,42 @@
 ---
 exceptions:
+  - id: FK-EXC-20261227-002
+    date: '2026-12-27'
+    paths:
+      - .forgejo/workflows/ci.yml
+      - .forgejo/workflows/release.yml
+      - scripts/release/check-release-gates.mjs
+      - scripts/release/tests/check-release-gates.test.mjs
+    rule_ids:
+      - ASSURANCE-RELEASE-EVIDENCE-001
+    reason: >-
+      Quality und Release Images teilen sich die Gruppe ci-dienste und laufen
+      nacheinander, weil ihre Jobs feste Ports auf dem Runner belegen. Läufe
+      warten, statt gleichzeitig zu starten oder ältere abzubrechen. Das
+      Release-Gate verlangt diese Einstellung jetzt in beiden Workflows. Der
+      Vertragstest mit fibu entfernt vorher Reste eines abgebrochenen Laufs.
+      Neu ist ein Prüfschritt im Job quality. Pflichtjobs, übrige Schritte,
+      Zeitgrenzen und Nachweise sind unverändert. Keine fachliche Freigabe.
+    tests:
+      - scripts/tests/ci-laeufe.test.mjs
+      - scripts/release/tests/check-release-gates.test.mjs
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
+  - id: FK-EXC-20261227-001
+    date: '2026-12-27'
+    paths:
+      - .forgejo/workflows/ci.yml
+    rule_ids:
+      - ASSURANCE-RELEASE-EVIDENCE-001
+    reason: >-
+      Der Job db betreibt seinen Wegwerf-Server ohne fsync, wie es der fibu-Test
+      im Job restore schon tut. Mit fsync warten die Commits der Tests auf die
+      Platte des Runners und können bei hoher Last an der Zeitgrenze scheitern.
+      Kein Test des Jobs prüft, ob Daten einen Absturz des Servers überstehen.
+      Suiten, Zeitgrenzen, übrige Schritte und Pflichtjobs sind unverändert.
+      Keine fachliche Freigabe.
+    tests:
+      - scripts/tests/db-suites-ci.test.mjs
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
   - id: FK-EXC-20261226-007
     date: '2026-12-26'
     paths:

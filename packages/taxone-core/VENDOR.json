@@ -3,12 +3,12 @@
   "quelle": {
     "repo": "taxone",
     "pfad": "packages/core/src",
-    "commit": "0084326492d2cc2af0d6bd6e36d4ea45ca572c85"
+    "commit": "c7e6848a665bf84c9a05abb2466af62d4d2c9870"
   },
   "dateien": [
     {
       "pfad": "__tests__/store-contract.ts",
-      "sha256": "119b1ba5c76048425246e5b1a37bfad9e71fff4a16208b6335a08046d5b99ded"
+      "sha256": "a2e4c1b20e448036b6bfb7215b250d26a389887a94bf0ae907f7d94b2cb16aab"
     },
     {
       "pfad": "assistant-types.ts",
@@ -20,7 +20,7 @@
     },
     {
       "pfad": "bank-duplicates.ts",
-      "sha256": "6371225d44b8731be2a6a93b47900096090b840cd1cd39fa41c5c5d74d923934"
+      "sha256": "6ab131d6e50d13e4c9de3f8bde8660e42f7a320e03762412e44e6089c7fbdf48"
     },
     {
       "pfad": "bank-page.ts",
@@ -28,11 +28,11 @@
     },
     {
       "pfad": "bank-service.ts",
-      "sha256": "49e259fad8f7b9057c64b5b0291f11e1cf3053f60a9c4cb02e58417174850749"
+      "sha256": "7e15e80d73bac269cff6663acf6fe53e926f11b547e5c41b1facc9dc270cb22a"
     },
     {
       "pfad": "bank.ts",
-      "sha256": "45456606cc8e2fd48dc1eb2dcf07deece7f54cdf96740fc18d89d8485b7c4679"
+      "sha256": "9c6227687ef7bf3724cb6c04b8822594d72a2e0d2e75ed3c576ab26db3cadad7"
     },
     {
       "pfad": "brand.ts",
@@ -88,15 +88,19 @@
     },
     {
       "pfad": "einvoice/read.ts",
-      "sha256": "d7a6d7bf232c5fa4a8c83ffa775de27a4cd1f5450ef68d8b0e432be2eb356dc9"
+      "sha256": "e0ab227bd4f17ead680278e17c8ed0d94ede7e00a18f0e3409d4f03b7c1ff4a4"
     },
     {
       "pfad": "encoding.ts",
-      "sha256": "142e92e14abf64466eda19af5247bf1c640b03dec882476540110e2058a83c04"
+      "sha256": "8257c0f3bc980c499e756353b75003394aba6843ac644db61f8e23fc50af08c6"
     },
     {
       "pfad": "errors.ts",
       "sha256": "d562ef4303b68e23923ff9e2562f056d3ae65ad078c9a22ab446fdb427566cb6"
+    },
+    {
+      "pfad": "giro-payload.ts",
+      "sha256": "1b862c550cbcfef5eb511ef7727aaa87bac035dfaf609c2d8fd2a72b8e26e670"
     },
     {
       "pfad": "hash.ts",
@@ -116,7 +120,7 @@
     },
     {
       "pfad": "inbound.ts",
-      "sha256": "fd72afb94977ad840630275c33d4fac6a88313f88a34d0f8638fa026327f5686"
+      "sha256": "5dec7fbaf5b982d9299d75518ada34239299f9ea4b3adcc10babe40c11589988"
     },
     {
       "pfad": "index.ts",
@@ -136,7 +140,7 @@
     },
     {
       "pfad": "memory-store.ts",
-      "sha256": "77502d0b0f737df5b11253ee90f7733cdfbcb89ecb237298eca018697e8450f2"
+      "sha256": "12f86b6bf6c44e91bcddf666a81a8e868b3cd9b11d1001deec9bf8ea37d30e8e"
     },
     {
       "pfad": "money.ts",
@@ -144,7 +148,7 @@
     },
     {
       "pfad": "monthly-service.ts",
-      "sha256": "76845381063daea7d71f6e57c7a7d8f60cb20182e9b948fa260872a3978003c5"
+      "sha256": "a6b46944c2d0b91260d446d8dc2556c9cec08a51bd6de309f525df593af92d30"
     },
     {
       "pfad": "monthly.ts",
@@ -160,23 +164,23 @@
     },
     {
       "pfad": "package-service.ts",
-      "sha256": "4d6b87e1802718e3c51b9a5e8240b7a381fbb658ec472a0636889e1afc0c7871"
+      "sha256": "7cfbfeeeedff09e58c108d22c7a1e67d86dd4656285507f14b86bf7846bcc34b"
     },
     {
       "pfad": "pages.ts",
-      "sha256": "4c72d5799fe0648dca55b2a4b59dbb17cfebfd990e1ddcb06c91a1830d403c2b"
+      "sha256": "66d001a56dceb87d613542d079dc3a21afb11a24db9ab674b751d4e4483e90fe"
     },
     {
       "pfad": "payments.ts",
-      "sha256": "e7476abb1d417db24dd262e963615931f48b8712df6825ee97da0d808ed80262"
+      "sha256": "58a312248c4383770be5f377a358369f2b0ce9116eeced9aa1844a18d93c48ed"
     },
     {
       "pfad": "pdf-charset.ts",
-      "sha256": "780db121afc5d898f7b0d34790e71c71a1b10dfbd5797688cb5de946fa4deb0d"
+      "sha256": "9fb168acff0150d6f9d69af707790e0aa07b3ec3b4ecf0d9052a0c31cc291ceb"
     },
     {
       "pfad": "pdf/canvas.ts",
-      "sha256": "9f6b740803e2005c6a75bc44c7ba3f0aa2ed9b476479815ef152f2612de80b04"
+      "sha256": "9ef98dee8d7d83abf06d5c4455cc39762f5f9ed5215c43c89390cdd5f87b2046"
     },
     {
       "pfad": "pdf/embedded.ts",
@@ -192,7 +196,7 @@
     },
     {
       "pfad": "pdf/girocode.ts",
-      "sha256": "1196a407518f3d68c059a3cde79657ba1abf0358a087d4ae98bca196b046bc20"
+      "sha256": "88afcd973832c11a59bac3de4e61dda569a78b3dda00137d04a6c165a94f464d"
     },
     {
       "pfad": "pdf/guard.ts",
@@ -208,7 +212,7 @@
     },
     {
       "pfad": "pdf/measure.ts",
-      "sha256": "f4336f75e0f82af7375ab890fa0cf141428f3970fc969165fab87d6f99000b2f"
+      "sha256": "42481cf4844434087fde2a908d651f53a3b8cb1d853bfe9f0183863ade9ec184"
     },
     {
       "pfad": "pdf/record.ts",
@@ -216,7 +220,7 @@
     },
     {
       "pfad": "pdf/render.ts",
-      "sha256": "e1a075055191adeb24ce8246febb1455d0bb1d18e738a281a2f996f022aa4e7c"
+      "sha256": "0d2b2c07e691701b3aaf9dddadd8aafc05a679667af2c4d06f8122db9869f220"
     },
     {
       "pfad": "pdf/travel.ts",
@@ -240,7 +244,7 @@
     },
     {
       "pfad": "service.ts",
-      "sha256": "449598b22ad4143cf3b61322a2d42f6601ec015e7e75b0d1b068b19a637ffcc7"
+      "sha256": "c739b0c64670745aca383de84a5cd8975a12b177f14ebc242d6f74d3ece46b6e"
     },
     {
       "pfad": "steer.ts",
@@ -248,7 +252,7 @@
     },
     {
       "pfad": "store.ts",
-      "sha256": "4ca088f3a32da831b11e009dc0bbb13f5486e74f1e90c92c26c88889d25e640f"
+      "sha256": "3f8595b30381bf1786d9f7ab89c12b25be50a13cbf0e45675caf77c8183a7c0a"
     },
     {
       "pfad": "tax.ts",

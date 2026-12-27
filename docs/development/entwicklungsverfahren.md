@@ -156,20 +156,30 @@ zusätzliche Diff-Gate ordnet Änderungen an überwachten Fach- und Prisma-Pfade
 konkret einer geänderten Regel oder einer strukturierten, unveränderlichen
 Ausnahme zu (`pnpm fachkatalog:diff`).
 
-**CI-Runner (Kapazität 1):** Forgejos `act_runner` startet die
-Service-Container (PostgreSQL, Redis, MailHog, ClamAV) im Host-Netz. Jeder Job
-mit Services nutzt eigene Host-Ports, sodass `db`, `restore`, `upgrade-path`
-und `e2e-paranoid` eines Laufs parallel laufen; zwei gleichzeitige Läufe
-desselben Jobs (zwei Pull Requests, Release-Aufruf neben einem Push) würden auf
-einem Host aber dieselben Ports belegen. Ein Workflow kann keinen Port je Lauf
-berechnen. Entscheidung (Entscheidung 7, Welle 15): Jeder Runner nimmt
-höchstens einen Job gleichzeitig an (`runner.capacity: 1` in seiner
-`config.yaml`, vom Betreiber außerhalb des Repositorys gesetzt, siehe
-[Release-Prozess](../operations/release.md)). Mehr Durchsatz entsteht durch
-mehrere Runner, die parallel laufen dürfen, sofern jeder einen eigenen
-Docker-Daemon mit eigenem Host-Netz hat (eigener Host, eigene VM oder
-Docker-in-Docker); zwei Runner an einem gemeinsamen Daemon kollidieren wie
-zwei Läufe auf einem Host. Der Kopf von `.forgejo/workflows/ci.yml` hält dieselbe Regel fest.
+**CI-Läufe nacheinander:** Der Forgejo-Runner startet die Service-Container
+(PostgreSQL, Redis, MailHog, ClamAV) im Host-Netz. Jeder Job mit Services nutzt
+eigene, feste Host-Ports, sodass die Jobs eines Laufs parallel laufen. Zwei
+Läufe (zwei Pull Requests, Release neben einem Push) würden dieselben Ports
+belegen. Deshalb teilen sich „Quality“ und „Release Images“ die Gruppe
+`ci-dienste` mit `cancel-in-progress: false`: Es läuft nur einer dieser Läufe,
+weitere warten, der älteste zuerst. Diese Entscheidung
+vom 27. Dezember 2026 löst Entscheidung 7 der Welle 15 (`runner.capacity: 1`)
+ab; ein Runner darf mehrere Jobs gleichzeitig annehmen.
+
+- Ein neuer Push bricht den älteren Lauf desselben Zweigs nicht mehr ab. Ist er
+  überholt, in Forgejo von Hand abbrechen, am besten solange er noch wartet.
+- Wird ein laufender Lauf abgebrochen, startet der nächste sofort und kann einen
+  Port noch belegt finden. Rote Jobs mit „is not healthy“ dann neu starten.
+- Ein Lauf, der hängt oder auf Freigabe wartet (Pull Request eines Kontos ohne
+  Vertrauen), hält alle späteren auf. Was 24 Stunden gewartet hat, bricht Forgejo
+  ab (`ABANDONED_JOB_TIMEOUT` in der `app.ini`).
+- Es gilt die Fassung von `ci.yml` im jeweiligen Zweig. Ältere Zweige reihen
+  sich erst ein, wenn sie `main` übernommen haben.
+- Die Gruppe wirkt nur innerhalb dieses Repositorys. Andere Repositories am
+  selben Runner brauchen eigene Ports.
+- Neue Workflows mit festen Ports gehören in dieselbe Gruppe.
+  `scripts/tests/ci-laeufe.test.mjs` prüft das für `services:` und für Aufrufe
+  von `ci.yml` und `release.yml`, nicht für `docker run`.
 
 **Typprüfung und Turbo-Cache:** `pnpm typecheck` prüft jedes Paket mit
 `tsc --noEmit`; in `apps/web` erzeugt `next typegen` vorher die Routentypen.

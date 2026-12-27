@@ -162,6 +162,28 @@ function migrationIndex(workflow) {
 }
 
 /**
+ * Befehl des Schritts, der fsync am Wegwerf-Server des db-Jobs abschaltet.
+ * Sonst wartet jeder Commit auf die Platte des Runners, und Suiten mit vielen
+ * kleinen Transaktionen brechen unter Last an ihrer Zeitgrenze ab.
+ */
+const FSYNC_OFF_STEP =
+  "psql -X -q -d postgres -v ON_ERROR_STOP=1 -c 'ALTER SYSTEM SET fsync = off' -c 'SELECT pg_reload_conf()'";
+
+/** Laeuft genau dieser Befehl vor den Migrationen, ohne Bedingung und am Server des Jobs? */
+function fsyncOffBeforeMigrations(workflow) {
+  const steps = workflow?.jobs?.db?.steps ?? [];
+  return steps
+    .slice(0, Math.max(migrationIndex(workflow), 0))
+    .some(
+      (step) =>
+        step.if === undefined &&
+        !step['continue-on-error'] &&
+        step.env === undefined &&
+        step.run?.trim() === FSYNC_OFF_STEP,
+    );
+}
+
+/**
  * Prueft eine DB-Suite: Wache in der Datei und genau ein Schritt des db-Jobs,
  * der sie nach den Migrationen ohne Bedingung ausfuehrt und protokolliert.
  * `read(pfad)` liefert Dateiinhalte relativ zum Repository.
@@ -245,6 +267,11 @@ export function checkDbSuiteWiring({ workflow, files, read }) {
   }
   if (migrationIndex(workflow) < 0) {
     problems.push(`ci.yml: db-Job ohne Schritt "${MIGRATION_STEP}"`);
+  }
+  if (!fsyncOffBeforeMigrations(workflow)) {
+    problems.push(
+      `ci.yml: db-Job braucht vor den Migrationen ohne Bedingung den Schritt "${FSYNC_OFF_STEP}"`,
+    );
   }
   if (uploadedDbLogs(workflow).length === 0) {
     problems.push('ci.yml: db-Job laedt testbericht-db nicht mit if: always() hoch');

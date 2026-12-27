@@ -23,12 +23,13 @@ import {
   inboundNeedsAccount,
   inboundOnPile,
   inboundWaiting,
+  type InboundAmount,
   type InboundInvoice,
 } from './inbound';
 import type { Cents } from './money';
 import { invoiceDueCents, paidWithin, paymentsOf } from './payments';
 import type { TravelStatement, Trip } from './travel';
-import type { Customer, Document, DocumentKind, DocumentStatus } from './types';
+import type { Customer, Document, DocumentKind, DocumentStatus, Totals } from './types';
 
 /** So viele Zeilen hat eine Seite. */
 export const LIST_PAGE = 50;
@@ -273,6 +274,44 @@ export function documentMatches(
           : doc.kind === 'cancellation' && doc.status === 'final');
   }
 }
+
+// ----- Zahlbare Belege zu einer Buchung ------------------------------------------------
+
+/**
+ * Woran eine Buchung vom Konto eine zahlbare Rechnung erkennt, ohne Positionen und
+ * Parteien (`listPayableInvoices` in ./store.ts, TX1-BNK-001). Welche davon sie
+ * meinen kann, entscheidet der Fachkern; nur diese liest er dann ganz.
+ */
+export type PayableInvoice = Pick<Document, 'id' | 'number'> &
+  Pick<Partial<Document>, 'replacesDocumentId' | 'partPayments'> & {
+    totals?: Pick<Totals, 'grossCents'>;
+  };
+
+/** Dasselbe zu einem zahlbaren Eingang (`listPayableInbound`). */
+export type PayableInbound = Pick<
+  InboundInvoice,
+  'id' | 'invoiceNumber' | 'iban' | 'partPayments'
+> &
+  InboundAmount;
+
+export const payableInvoice = (doc: Document): PayableInvoice => ({
+  id: doc.id,
+  number: doc.number,
+  ...(doc.replacesDocumentId ? { replacesDocumentId: doc.replacesDocumentId } : {}),
+  ...(doc.partPayments ? { partPayments: doc.partPayments } : {}),
+  ...(doc.totals ? { totals: { grossCents: doc.totals.grossCents } } : {}),
+});
+
+export const payableInbound = (invoice: InboundInvoice): PayableInbound => ({
+  id: invoice.id,
+  invoiceNumber: invoice.invoiceNumber,
+  currency: invoice.currency,
+  grossCents: invoice.grossCents,
+  ...(invoice.payableCents === undefined ? {} : { payableCents: invoice.payableCents }),
+  ...(invoice.euroCents === undefined ? {} : { euroCents: invoice.euroCents }),
+  ...(invoice.iban ? { iban: invoice.iban } : {}),
+  ...(invoice.partPayments ? { partPayments: invoice.partPayments } : {}),
+});
 
 // ----- Zahlen der Übersicht ---------------------------------------------------------
 

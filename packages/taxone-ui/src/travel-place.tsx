@@ -226,20 +226,22 @@ export function PlacesView({
                   <span className="avatar" aria-hidden>
                     {place.isBase ? <Home className="h-4 w-4" /> : <MapPin className="h-4 w-4" />}
                   </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="tx1-row-title block truncate">{place.name}</span>
-                    <span className="tx1-row-sub block truncate">
-                      {place.address || 'Ohne Anschrift'}
-                      {place.position ? ' · Standort gemerkt' : ''}
+                  <span className="tx1-row-body">
+                    <span className="tx1-row-text">
+                      <span className="tx1-row-title block">{place.name}</span>
+                      <span className="tx1-row-sub block">
+                        {place.address || 'Ohne Anschrift'}
+                        {place.position ? ' · Standort gemerkt' : ''}
+                      </span>
                     </span>
+                    {place.isBase ? (
+                      <span className="badge-brand">Ausgangsort</span>
+                    ) : (
+                      <span className="tx1-amount">
+                        {meters ? fmtKm(meters) : 'Entfernung fehlt'}
+                      </span>
+                    )}
                   </span>
-                  {place.isBase ? (
-                    <span className="badge-brand">Ausgangsort</span>
-                  ) : (
-                    <span className="tx1-amount">
-                      {meters ? fmtKm(meters) : 'Entfernung fehlt'}
-                    </span>
-                  )}
                   <button
                     type="button"
                     className="icon-action"

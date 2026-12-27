@@ -33,7 +33,7 @@ import {
   todayInGermany,
   xrechnungSellerGaps,
 } from '@taxone/core/client';
-import { useActions } from './action-call';
+import { refreshAfterAnswer, useActions } from './action-call';
 import type { ActionFailure, ActionResult, TaxoneActions } from './actions';
 import { Dialog, ErrorNote, Field, StatusBadge } from './bits';
 import { useTaxone } from './config';
@@ -506,7 +506,7 @@ export function DocumentDetail({
               <div className="min-w-0">
                 <p className="eyebrow">{noun}</p>
                 <h1 className="tx1-h1">{doc.number}</h1>
-                <p className="tx1-lead truncate">{buyer?.name}</p>
+                <p className="tx1-lead break-words">{buyer?.name}</p>
               </div>
               <div className="text-right">
                 <StatusBadge kind={doc.kind} status={doc.status} overdue={view.overdue} />
@@ -1131,8 +1131,8 @@ export function DocumentDetail({
                   router.refresh();
                 },
                 // Ist sie anderswo schon storniert, zeigt die Seite dahinter danach den Stand von jetzt.
-                () => {
-                  router.refresh();
+                (failure) => {
+                  refreshAfterAnswer(router, failure);
                   return false;
                 },
               )

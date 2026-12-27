@@ -47,11 +47,11 @@ export function HealthView({ report }: { report: HealthReport }) {
 
   return (
     <div className="tx1-page tx1-page-narrow">
-      <div className="card tx1-rise flex items-center gap-4 p-5 sm:p-6">
+      <div className="card tx1-rise flex flex-wrap items-center gap-4 p-5 sm:p-6">
         <span className={`tx1-orb tx1-orb-${report.status} tx1-pop-in`} aria-hidden>
           <OrbIcon className="h-7 w-7" strokeWidth={2.4} />
         </span>
-        <div>
+        <div className="min-w-0 flex-1 basis-52">
           <h1 className="tx1-h1">{report.headline}</h1>
           <p className="tx1-lead">{report.lead}</p>
         </div>

@@ -10,6 +10,7 @@ import { asIssuedOn, checkDocument, projectHours } from './checks';
 import { addDays, dayInGermany, fmtDate, type IsoDate } from './dates';
 import { linesAtCatalog } from './editor-lines';
 import { TaxoneError } from './errors';
+import { invoiceGiroCode } from './giro-payload';
 import { fmtEUR, type Cents } from './money';
 import {
   MAX_CATCH_UP,
@@ -31,6 +32,7 @@ import {
   type InvoiceSeries,
   type Month,
 } from './monthly';
+import { invoiceDueCents, partPaidCents } from './payments';
 import { customPriceInMode, defaultPriceMode } from './pricing';
 import { customersOf } from './reads';
 import type { Store, StoreTx } from './store';
@@ -243,13 +245,40 @@ function summaryOf(series: InvoiceSeries, itemName: ReadonlyMap<string, string>)
 /**
  * Was die E-Mail zu einer Rechnung über die Zahlung sagt. Zur Überweisung
  * fordert sie nur bei einer offenen Rechnung auf; wer schon bezahlt hat oder
- * eine stornierte Rechnung bekommt, soll nicht ein zweites Mal zahlen.
+ * eine stornierte Rechnung bekommt, soll nicht ein zweites Mal zahlen. Nach einer
+ * Teilzahlung bittet sie nur um den Rest (NP-25). Die PDF bleibt, wie sie
+ * ausgestellt wurde; dass sie den vollen Betrag nennt, steht dann dabei.
  */
 function paymentNote(doc: Document): string[] {
   if (doc.status === 'paid') return ['Der Betrag ist bereits bezahlt. Vielen Dank.'];
   if (doc.status === 'cancelled')
     return ['Diese Rechnung ist storniert. Zu zahlen ist dafür nichts.'];
-  if (doc.status === 'open' && doc.dueDate) {
+  if (doc.status !== 'open') return [];
+  const paid = partPaidCents(doc);
+  const rest = invoiceDueCents(doc);
+  if (paid > 0) {
+    const code = doc.sellerSnapshot
+      ? invoiceGiroCode({
+          seller: doc.sellerSnapshot,
+          number: doc.number ?? '',
+          grossCents: doc.totals?.grossCents ?? 0,
+        })
+      : null;
+    return [
+      `${fmtEUR(paid)} sind schon bezahlt. Vielen Dank.`,
+      ...(rest > 0
+        ? [
+            doc.dueDate
+              ? `Bitte überweisen Sie den Rest von ${fmtEUR(rest)} bis zum ${fmtDate(doc.dueDate)}.`
+              : `Offen ist noch der Rest von ${fmtEUR(rest)}.`,
+            code
+              ? 'Die PDF und ihr GiroCode nennen noch den vollen Rechnungsbetrag.'
+              : 'Die PDF nennt noch den vollen Rechnungsbetrag.',
+          ]
+        : []),
+    ];
+  }
+  if (doc.dueDate) {
     return [`Bitte überweisen Sie den Betrag bis zum ${fmtDate(doc.dueDate)}.`];
   }
   return [];

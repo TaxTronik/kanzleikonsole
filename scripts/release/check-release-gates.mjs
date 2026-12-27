@@ -164,19 +164,22 @@ export function checkReleaseGates({ release, ci, security, smoke, composeCi, tri
   requireWorkflowCall(ci, 'ci.yml');
   requireWorkflowCall(security, 'security.yml');
   invariant(
-    /group: quality-\$\{\{ github\.ref \}\}/.test(ci),
-    'ci.yml: eigener Concurrency-Präfix fehlt',
-  );
-  invariant(
     /group: security-\$\{\{ github\.ref \}\}/.test(security),
     'security.yml: eigener Concurrency-Präfix fehlt',
   );
-  const releaseConcurrency = topLevelBlock(release, 'concurrency');
-  invariant(
-    /^ {2}group: release-promotion\s*$/m.test(releaseConcurrency) &&
-      /^ {2}cancel-in-progress: false\s*$/m.test(releaseConcurrency),
-    'release.yml: globale, nicht-abbrechende Release-Serialisierung fehlt',
-  );
+  // Eine Gruppe fuer beide: Ein Release darf weder neben einem zweiten Release
+  // noch neben einem Quality-Lauf mit denselben Host-Ports laufen.
+  for (const [name, workflow] of [
+    ['release.yml', release],
+    ['ci.yml', ci],
+  ]) {
+    const concurrency = topLevelBlock(workflow, 'concurrency');
+    invariant(
+      /^ {2}group: ci-dienste\s*$/m.test(concurrency) &&
+        /^ {2}cancel-in-progress: false\s*$/m.test(concurrency),
+      `${name}: gemeinsame, nicht-abbrechende Serialisierung mit der Gruppe ci-dienste fehlt`,
+    );
+  }
   invariant(
     /grep -vx "\$CURRENT_TAG"/.test(ci),
     'ci.yml: Upgrade-Pfad schließt den aktuellen Release-Tag nicht aus',

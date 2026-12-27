@@ -130,9 +130,10 @@ export function LevelIcon({ level }: { level: FindingLevel }) {
 
 export function FindingRow({ finding, action }: { finding: Finding; action?: ReactNode }) {
   return (
-    <div className="tx1-check">
+    // Am schmalen Handy rutscht der Knopf unter den Text, statt ihm die Breite zu nehmen.
+    <div className="tx1-check flex-wrap">
       <LevelIcon level={finding.level} />
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1 basis-40">
         <p className="tx1-check-text">{finding.message}</p>
         {finding.hint ? <p className="tx1-check-hint">{finding.hint}</p> : null}
       </div>
@@ -235,7 +236,7 @@ export function Empty({
 // ----- Fokus beim Schrittwechsel ----------------------------------------------
 
 /** Felder, in denen der Fokus bleibt: Der neue Schritt hat sie selbst fokussiert (autoFocus), oder sie tippt gerade. */
-const KEEPS_FOCUS = 'input, textarea, select, [contenteditable]';
+export const KEEPS_FOCUS = 'input, textarea, select, [contenteditable]';
 
 /**
  * Fokus für Frageblöcke, die Schritt für Schritt fragen (Heute, Unterwegs, der

@@ -15,6 +15,10 @@ export interface BlockRun {
   of: number;
   /** Warum der Lauf vorzeitig endete; `null`, wenn er durch ist. */
   error: string | null;
+  /** Der letzte Aufruf blieb ohne Antwort: Dann die Seite nicht neu laden (`refreshAfterAnswer`). */
+  lost: boolean;
+  /** Beim letzten Aufruf war die Anmeldung abgelaufen: Auch dann nicht neu laden. */
+  signedOut?: true;
 }
 
 /**
@@ -22,7 +26,7 @@ export interface BlockRun {
  * schadet nicht: Der Fachkern erkennt, was schon erledigt ist (TX1-MON-001).
  */
 export const RUN_LOST =
-  'Die Verbindung ist abgebrochen. Bitte versuchen Sie es noch einmal. Was schon erledigt ist, geschieht nicht doppelt.';
+  'Die Verbindung ist abgebrochen. Bitte versuchen Sie es noch einmal. Was schon erledigt ist, geschieht nicht doppelt. Klappt es wieder nicht, laden Sie die Seite neu.';
 
 /** Ein Aufruf brachte nichts voran: Ohne Halt liefe der Lauf endlos. */
 const STALLED = 'Der Lauf kommt nicht weiter. Bitte laden Sie die Seite neu.';
@@ -48,8 +52,9 @@ export async function runInBlocks(
   for (;;) {
     const result = await call(open);
     if (!result.ok) {
-      const error = result.lost ? RUN_LOST : result.error;
-      return { outcome, of: passed + left, error };
+      const lost = result.lost === true;
+      const error = lost ? RUN_LOST : result.error;
+      return { outcome, of: passed + left, error, lost, signedOut: result.signedOut };
     }
     const { data } = result;
     outcome.results.push(...data.results);
@@ -59,8 +64,12 @@ export async function runInBlocks(
     left = rest.length + waiting.length;
     passed += ids || before > 0 ? before - left : data.results.length;
     // `halted`: Nach einem Fehler schickt der Fachkern nichts mehr; das gilt auch für die Wartenden.
-    if (left === 0 || data.halted) return { outcome, of: passed + left, error: null };
-    if (before > 0 && left >= before) return { outcome, of: passed + left, error: STALLED };
+    if (left === 0 || data.halted) {
+      return { outcome, of: passed + left, error: null, lost: false };
+    }
+    if (before > 0 && left >= before) {
+      return { outcome, of: passed + left, error: STALLED, lost: false };
+    }
     onProgress({ passed, of: passed + left });
     open = [...rest, ...waiting].slice(0, MAX_RUN_IDS);
     waiting = [...rest, ...waiting].slice(MAX_RUN_IDS);

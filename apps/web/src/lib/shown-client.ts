@@ -26,5 +26,8 @@ export function shownContactOf(form: FormData): FormDataEntryValue | null {
   return form.get(SHOWN_CONTACT_FIELD);
 }
 
+/** Absage jeder Portalaktion ohne gültige Sitzung (server/actions/portal-action.ts). */
+export const NOT_SIGNED_IN = 'Nicht eingeloggt.';
+
 export const PROFILE_SWITCHED =
   'Das Mandantenprofil wurde inzwischen gewechselt. Es wurde nichts gespeichert. Bitte laden Sie die Seite neu.';

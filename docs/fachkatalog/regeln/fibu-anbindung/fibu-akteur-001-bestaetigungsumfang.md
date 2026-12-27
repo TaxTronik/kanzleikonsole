@@ -387,7 +387,10 @@ zeigt danach weiter den früheren Mandanten, seine Aufrufe liefen aber für den 
   zu laden, und nach dem Rückwechsel zum Speichern (Stand 23. Dezember 2026, ungeprüfter Entwurf).
   Die Absage selbst bleibt bis zum nächsten Speichern stehen; sie sagt deshalb, was beim Speichern
   galt. Ist die Anmeldung abgelaufen, leitet der Proxy eine Aktion zur Anmeldeseite um. Die Ansichten
-  nennen dann die abgelaufene Anmeldung statt einer abgebrochenen Verbindung.
+  nennen dann die abgelaufene Anmeldung statt einer abgebrochenen Verbindung. Sie laden danach nicht
+  neu (`signedOut`, 27. Dezember 2026): Das führte zur Anmeldeseite, und die Meldung mit dem Ausweg
+  über einen anderen Tab wäre weg. Ebenso, wenn die Sitzung auf einem anderen Gerät beendet wurde:
+  Dann antwortet das Gate selbst mit `NOT_SIGNED_IN`.
 - **Kanzleiseite.** In der Mandantenakte kommt der Mandant aus der Adresse der Seite und ist an die
   Aktionen gebunden; ein Profil gibt es dort nicht.
 

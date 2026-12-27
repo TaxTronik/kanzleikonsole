@@ -74,6 +74,8 @@ Aus der [Prüfcheckliste des fibu-Dienstes](https://git.hirschmann-koxha.de/TaxT
       dieser Stufe ruft die Bridge noch nicht.
 - [ ] **Runner-Kapazität** (fibu und K0): unverändert offen; die Konsole bekommt mit F5 weitere
       Tests in bestehenden Jobs, keinen neuen Job.
+      Nachtrag 27.12.2026: Läufe der Konsole warten jetzt aufeinander, siehe
+      [Portkonflikt bei gleichzeitigen CI-Läufen](2026-12-27-ci-portkonflikt.md).
 
 Alle übrigen offenen Punkte der fibu-Checkliste (Dienst, Übernahme F7, Shop- und BillBee-Fragen)
 und des K0-Berichts bleiben unverändert offen; F5 berührt sie nicht.

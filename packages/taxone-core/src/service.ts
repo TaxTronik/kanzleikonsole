@@ -1841,8 +1841,15 @@ export function createService(deps: ServiceDeps) {
    * im Kontoauszug, auch an der Kette oder an einer Rechnung, deren Geld ihr
    * zugeordnet ist, kam es. Trug die Rechnung das Geld einer stornierten
    * (`assignPayment`), fällt diese Zuordnung weg: Dann fragt taxone dort wieder.
+   * `closing`: Nur eine Buchung, die sie ganz oder mit dem Rest bezahlt, hält sie
+   * fest (`reopenAssigned`). Eigene Teilzahlungen bleiben stehen; an einer
+   * stornierten Rechnung ohne Zahlungstag fragt der Kontoauszug neu nach ihnen.
    */
-  async function unpayInvoice(tx: StoreTx, id: string): Promise<Document> {
+  async function unpayInvoice(
+    tx: StoreTx,
+    id: string,
+    { closing = false } = {},
+  ): Promise<Document> {
     const doc = await tx.getDocument(id);
     const cancelledPaid = doc?.kind === 'invoice' && doc.status === 'cancelled' && !!doc.paidAt;
     if (!doc || doc.kind !== 'invoice' || (doc.status !== 'paid' && !cancelledPaid)) {
@@ -1851,7 +1858,7 @@ export function createService(deps: ServiceDeps) {
     const invoices = await moneyInvoices(tx, doc);
     if (cancelledPaid) {
       const { chain, assigned } = sameMoney(invoices, doc);
-      const booking = await bookingOf(tx, [doc, ...chain, ...assigned]);
+      const booking = await bookingOf(tx, [doc, ...chain, ...assigned], { closing });
       if (booking) {
         throw new TaxoneError(
           `Das Geld steht im Kontoauszug vom ${fmtDate(booking.bookingDate)}. Ist es zurückgezahlt, bitte „Zurückgezahlt am …" wählen.`,
@@ -1860,13 +1867,12 @@ export function createService(deps: ServiceDeps) {
       const {
         paidAt: _paid,
         keptCents: _keptCents,
-        partPayments: _parts,
         discountCents: _discount,
         refundedAt: _refunded,
         paymentToDocumentId: _to,
         paymentToMarkedPaid: _marked,
         ...kept
-      } = doc;
+      } = withoutTaken(doc);
       const unpaid: Document = { ...kept, updatedAt: stamp() };
       await tx.updateDocument(unpaid);
       await audit(tx, 'invoice:unpaid', id, { number: doc.number });
@@ -1874,10 +1880,9 @@ export function createService(deps: ServiceDeps) {
         const {
           paidAt: _same,
           keptCents: _keptSame,
-          partPayments: _partsSame,
           discountCents: _discountSame,
           ...rest
-        } = entry;
+        } = withoutTaken(entry);
         await tx.updateDocument({ ...rest, updatedAt: stamp() });
         await audit(tx, 'invoice:unpaid', entry.id, { number: entry.number });
       }
@@ -1928,7 +1933,7 @@ export function createService(deps: ServiceDeps) {
     const undo = await assignedUndo(tx, before);
     if (!undo) return;
     if ('blocked' in undo) throw new TaxoneError(undo.blocked);
-    await unpayInvoice(tx, undo.unpay.id);
+    await unpayInvoice(tx, undo.unpay.id, { closing: true });
   }
 
   /**
@@ -1943,7 +1948,8 @@ export function createService(deps: ServiceDeps) {
    * Rechnung zugeordnet); erst dort zurücknehmen, sonst zählte es doppelt. Eine
    * Neuschrift mit eigenem Geld (an einem anderen Tag bezahlt) trägt es nicht und
    * bleibt bezahlt. `null`: Sie
-   * bleibt, wie sie ist, etwa mit anderem Zahlungstag oder einer Buchung vom Konto.
+   * bleibt, wie sie ist, etwa mit anderem Zahlungstag oder einer Buchung vom Konto,
+   * die sie ganz oder mit dem Rest bezahlt. Eine eigene Teilzahlung bezahlt sie nicht.
    */
   async function assignedUndo(
     tx: StoreTx,
@@ -1953,7 +1959,7 @@ export function createService(deps: ServiceDeps) {
     const target = await tx.getDocument(before.paymentToDocumentId);
     if (target?.kind !== 'invoice' || target.paidAt !== before.paidAt) return null;
     if (target.status !== 'paid' && target.status !== 'cancelled') return null;
-    // Eine eigene Teilzahlung bezahlt sie nicht: Ohne dieses Geld ist der Rest wieder offen.
+    // Ohne dieses Geld ist der Rest neben einer eigenen Teilzahlung wieder offen.
     if (target.status === 'paid')
       return (await bookingOf(tx, [target], { closing: true })) ? null : { unpay: target };
     const invoices = await moneyInvoices(tx, target);
@@ -1962,9 +1968,9 @@ export function createService(deps: ServiceDeps) {
     if (family.some((entry) => entry.id === before.id)) return null;
     const { chain, assigned } = sameMoney(invoices, target);
     const held = [target, ...chain, ...assigned].filter((entry) => entry.id !== before.id);
-    if (await bookingOf(tx, held)) return null;
+    if (await bookingOf(tx, held, { closing: true })) return null;
     // Träger ist eine bezahlte Rechnung, die dieses Geld mit „Ja, am …" übernommen hat: mit seinem Tag.
-    // An Ziel, Kette und Zuordnungen hängt keine Buchung (oben); eine Buchung an ihr mit diesem Tag ist
+    // Ziel, Kette und Zuordnungen bezahlt keine Buchung (oben); eine Buchung an ihr mit diesem Tag ist
     // darum eben dieses Geld, nachträglich vom Kontoauszug angehängt. Eigenes Geld zeigt hier nur ein
     // anderer Tag (anders als `carrierOf` im Kontoauszug, wo die stornierte selbst eine Buchung hat).
     const carrier = family.find(
@@ -3229,6 +3235,13 @@ export function createService(deps: ServiceDeps) {
     // Abgleich gleich die Kontobuchung, die noch daran hängt; sie steht dann
     // wieder als Frage da. Die Bank selbst nutzt die Fassungen ohne Abgleich.
     markUnpaid: thenSettle(core.markUnpaid),
+    // Ebenso nach „Zurücknehmen" einer Zuordnung: Die andere Rechnung ist wieder offen oder,
+    // storniert, ohne Zahlungstag; dann fragt taxone neu nach ihrer Teilzahlung.
+    assignPayment: async (id: string, invoiceId: string | null): Promise<Document> => {
+      const doc = await core.assignPayment(id, invoiceId);
+      if (invoiceId === null) await settle();
+      return doc;
+    },
     unmarkInboundPaid: thenSettle(core.unmarkInboundPaid),
     withdrawQuestion: thenSettle(core.withdrawQuestion),
     finalize: thenSettle(core.finalize),

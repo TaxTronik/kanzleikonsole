@@ -38,6 +38,8 @@ Aus dem E-Rechnungs-Bericht `docs/reviews/2026-12-16-fibu-modul-erechnung.md` un
       offen und erweitert um `konsole-k0-platzhalter`. Reproduzierbar ist die Kopie erst, wenn Rey
       die Branches in taxone übernimmt; werden sie umgeschrieben, ist neu zu übertragen.
 - [ ] **Runner-Kapazität** (Standprüfung 1.12.): nicht lokal messbar; CI-Laufzeiten im Nachtrag.
+      Nachtrag 27.12.2026: Läufe der Konsole warten jetzt aufeinander, siehe
+      [Portkonflikt bei gleichzeitigen CI-Läufen](2026-12-27-ci-portkonflikt.md).
 - [ ] **Fachliche Freigabe** der geänderten `INV-*`-Regeln und der neuen Regel: offen.
 - [ ] **PDF/A-3 widerspricht ADR 0008** (E-Rechnungs-Bericht, Befunde): unverändert offen,
       datierter Nachtrag in ADR 0008 übernommen.

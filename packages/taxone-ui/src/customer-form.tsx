@@ -2,20 +2,14 @@
 
 import { Plus, X } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useState, useTransition } from 'react';
+import { useId, useRef, useState, useTransition } from 'react';
 import type { CustomerInput } from '@taxone/core';
-import {
-  MAX_BUDGET_HOURS,
-  fmtQuantity,
-  parseHours,
-  parseQuantity,
-  type Customer,
-  type CustomerKind,
-} from '@taxone/core/client';
+import type { Customer, CustomerKind } from '@taxone/core/client';
 import { useAction } from './action-call';
 import type { TaxoneActions } from './actions';
 import { ErrorNote, Field, Segmented } from './bits';
 import { useTaxone } from './config';
+import { projectRows, readProjects, type ProjectIssue, type ProjectRow } from './customer-projects';
 
 const KINDS: ReadonlyArray<{ value: CustomerKind; label: string }> = [
   { value: 'private', label: 'Privatperson' },
@@ -37,38 +31,6 @@ function initial(customer?: Customer | null): CustomerInput {
     vatId: customer?.vatId ?? '',
     buyerReference: customer?.buyerReference ?? '',
   };
-}
-
-/** Eine Zeile der Projektliste; `key` hält die Zeile beim Tippen fest. */
-interface ProjectRow {
-  key: string;
-  id?: string;
-  label: string;
-  reference: string;
-  archived: boolean;
-  /** Bewilligte Stunden als Text, wie getippt; leer heißt kein Kontingent. */
-  budget: string;
-}
-
-/**
- * Eine getippte Stundenzahl über dem Höchstwert, etwa „150.000" oder „200000 Std.".
- * `parseHours` nimmt sie nicht an; die Meldung soll dann die Grenze nennen statt
- * um eine Zahl zu bitten. Gelesen wird dafür nur, was nach Ziffern aussieht.
- */
-function overHourLimit(text: string): boolean {
-  const hours = parseQuantity(text.replace(/[^\d.,]/g, ''));
-  return hours !== null && hours > MAX_BUDGET_HOURS;
-}
-
-function projectRows(customer?: Customer | null): ProjectRow[] {
-  return (customer?.projects ?? []).map((project) => ({
-    key: project.id,
-    id: project.id,
-    label: project.label,
-    reference: project.reference ?? '',
-    archived: project.archived ?? false,
-    budget: project.budgetHours ? String(project.budgetHours).replace('.', ',') : '',
-  }));
 }
 
 /**
@@ -94,45 +56,39 @@ export function CustomerFields({
   const [form, setForm] = useState<CustomerInput>(() => initial(customer));
   const [projects, setProjects] = useState<ProjectRow[]>(() => projectRows(customer));
   const [error, setError] = useState<string | null>(null);
+  // Was an einem Projekt fehlt, steht an seiner Zeile.
+  const [projectIssue, setProjectIssue] = useState<ProjectIssue | null>(null);
+  const projectIssueId = useId();
+  const projectList = useRef<HTMLFieldSetElement>(null);
   const [pending, startTransition] = useTransition();
   const set = <K extends keyof CustomerInput>(key: K, value: CustomerInput[K]) =>
     setForm((current) => ({ ...current, [key]: value }));
   const business = form.kind !== 'private';
-  const patchProject = (key: string, patch: Partial<ProjectRow>) =>
+  const patchProject = (key: string, patch: Partial<ProjectRow>) => {
     setProjects((rows) => rows.map((row) => (row.key === key ? { ...row, ...patch } : row)));
+    setProjectIssue((issue) => (issue?.key === key ? null : issue));
+  };
+  const markIssue = (row: ProjectRow, field: ProjectIssue['field']) =>
+    projectIssue?.key === row.key && projectIssue.field === field
+      ? { 'aria-invalid': true, 'aria-describedby': projectIssueId }
+      : {};
 
   function submit(event: React.FormEvent) {
     event.preventDefault();
     event.stopPropagation();
     setError(null);
-    // Die bewilligten Stunden lesen wie getippt („40", „40 Std.", „12,5 h"). Was
-    // sich nicht lesen lässt, wird nicht still zu „kein Kontingent".
-    const hoursOf = new Map<string, number>();
-    for (const [index, row] of projects.entries()) {
-      const text = row.budget.trim();
-      if (!text) continue;
-      const hours = parseHours(text);
-      if (hours === null) {
-        setError(
-          overHourLimit(text)
-            ? `Projekt ${index + 1}: Bitte die bewilligten Stunden prüfen, höchstens ${fmtQuantity(MAX_BUDGET_HOURS)}.`
-            : `Projekt ${index + 1}: Bitte die bewilligten Stunden als Zahl eingeben, zum Beispiel 40.`,
-        );
-        return;
-      }
-      hoursOf.set(row.key, hours);
+    const read = readProjects(projects);
+    setProjectIssue(read.issue);
+    if (read.issue) {
+      const at = projects.findIndex((row) => row.key === read.issue.key);
+      projectList.current
+        ?.querySelectorAll<HTMLInputElement>(`input[data-project="${read.issue.field}"]`)
+        [at]?.focus();
+      return;
     }
     startTransition(async () => {
-      // Die Projekte gehen immer als ganze Liste mit; leere Zeilen fallen weg.
-      const result = await saveCustomer({
-        ...form,
-        projects: projects
-          .filter((row) => row.label.trim() || row.reference.trim())
-          .map(({ key, budget: _budget, ...row }) => {
-            const hours = hoursOf.get(key);
-            return { ...row, ...(hours !== undefined ? { budgetHours: hours } : {}) };
-          }),
-      });
+      // Die Projekte gehen immer als ganze Liste mit.
+      const result = await saveCustomer({ ...form, projects: read.projects });
       if (result.ok) onSaved(result.data);
       else setError(result.error);
     });
@@ -234,7 +190,7 @@ export function CustomerFields({
         </Field>
       ) : null}
       {business || projects.length > 0 ? (
-        <fieldset className="space-y-3">
+        <fieldset ref={projectList} className="space-y-3">
           <legend className="label">Projekte (freiwillig)</legend>
           <p className="text-xs text-muted">
             Rechnet dieser Kunde je Fall ab, etwa ein Jugendamt je Kind? Dann legen Sie jeden Fall
@@ -248,6 +204,8 @@ export function CustomerFields({
             >
               <input
                 className="input col-span-2"
+                data-project="label"
+                {...markIssue(row, 'label')}
                 aria-label={`Projekt ${index + 1}: Bezeichnung`}
                 placeholder="Bezeichnung, z. B. Hilfe für M. B."
                 value={row.label}
@@ -288,6 +246,8 @@ export function CustomerFields({
               )}
               <input
                 className="input col-span-2"
+                data-project="budget"
+                {...markIssue(row, 'budget')}
                 aria-label={`Projekt ${index + 1}: bewilligte Stunden`}
                 placeholder="Bewilligte Stunden (freiwillig)"
                 inputMode="decimal"
@@ -295,6 +255,11 @@ export function CustomerFields({
                 onChange={(event) => patchProject(row.key, { budget: event.target.value })}
                 autoComplete="off"
               />
+              {projectIssue?.key === row.key ? (
+                <p id={projectIssueId} role="alert" className="alert-error-sm col-span-2">
+                  {projectIssue.message}
+                </p>
+              ) : null}
             </div>
           ))}
           <button

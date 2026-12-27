@@ -1102,25 +1102,23 @@ function EditorForm({
                 <span className="avatar" aria-hidden>
                   {customer.name.slice(0, 1).toUpperCase()}
                 </span>
-                <div className="min-w-0">
-                  <p className="tx1-row-title truncate">{customer.name}</p>
-                  <p className="tx1-row-sub truncate">
-                    {[customer.street, `${customer.postalCode} ${customer.city}`.trim()]
-                      .filter(Boolean)
-                      .join(', ') || 'Anschrift fehlt noch'}
-                  </p>
+                <div className="tx1-row-body">
+                  <div className="tx1-row-text">
+                    <p className="tx1-row-title">{customer.name}</p>
+                    <p className="tx1-row-sub">
+                      {[customer.street, `${customer.postalCode} ${customer.city}`.trim()]
+                        .filter(Boolean)
+                        .join(', ') || 'Anschrift fehlt noch'}
+                    </p>
+                  </div>
+                  <span className={customer.kind === 'private' ? 'badge-gray' : 'badge-brand'}>
+                    {customer.kind === 'private'
+                      ? 'Privat'
+                      : customer.kind === 'business'
+                        ? 'Firma'
+                        : 'Behörde'}
+                  </span>
                 </div>
-                <span
-                  className={
-                    customer.kind === 'private' ? 'badge-gray ml-auto' : 'badge-brand ml-auto'
-                  }
-                >
-                  {customer.kind === 'private'
-                    ? 'Privat'
-                    : customer.kind === 'business'
-                      ? 'Firma'
-                      : 'Behörde'}
-                </span>
               </div>
             ) : (
               <div className="space-y-3">

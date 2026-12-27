@@ -764,7 +764,7 @@ export function AssistantDrawer({
         {focus ? (
           <p className="tx1-chat-focus">
             <Paperclip className="h-3.5 w-3.5 shrink-0" aria-hidden />
-            <span className="truncate">Es geht um: {focus.label}</span>
+            <span className="min-w-0 break-words">Es geht um: {focus.label}</span>
           </p>
         ) : null}
         <form className="tx1-chat-form" onSubmit={submit}>
@@ -821,7 +821,7 @@ export function AssistantButton({ unseen = 0 }: { unseen?: number }) {
   const content = (
     <>
       <MessagesSquare className="h-4 w-4" aria-hidden />
-      Fragen
+      <span className="tx1-ask-pill-label">Fragen</span>
       {unseen > 0 ? <span className="tx1-dot" aria-hidden /> : null}
     </>
   );

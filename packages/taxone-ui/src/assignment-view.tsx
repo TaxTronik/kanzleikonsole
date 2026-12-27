@@ -24,7 +24,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import Link from 'next/link';
-import { useEffect, useState, useTransition, type ReactNode } from 'react';
+import { useEffect, useRef, useState, useTransition, type ReactNode } from 'react';
 import type { AssignmentItem, AssignmentList, InboundBasics } from '@taxone/core';
 import {
   addDays,
@@ -40,28 +40,37 @@ import {
   type LedgerAccount,
 } from '@taxone/core/client';
 import { useActions } from './action-call';
-import type { ActionFailure, TaxoneActions } from './actions';
+import type { TaxoneActions } from './actions';
 import { openAssistant, useAssistantFocus } from './assistant';
-import { Empty, ErrorNote, UnitBadge, useStepFocus } from './bits';
+import { Empty, ErrorNote, KEEPS_FOCUS, UnitBadge, useStepFocus } from './bits';
 import { useTaxone } from './config';
 import { AccountDialog } from './ledger-view';
 import { PageIntro } from './onboarding';
+import {
+  changesData,
+  dataForm,
+  dropDraft,
+  EMPTY_PILE,
+  failureText,
+  giveAnswer,
+  hasInput,
+  keepDraft,
+  openData,
+  paidForm,
+  pileItems,
+  questionOf,
+  reasonOf,
+  sendAnswer,
+  settleAnswer,
+  typeInto,
+  type DataDraft,
+  type DataStep,
+  type Outcome,
+  type PaidDraft,
+  type PileDraft,
+  type Question,
+} from './pile-draft';
 import { useReadingPoll } from './reading-poll';
-
-/** `paid`: zum ersten Mal gefragt. `pay`: liegt schon als „noch zu bezahlen" auf dem Stapel. */
-type Question = 'mail' | 'data' | 'unit' | 'account' | 'paid' | 'pay';
-
-/** Die eine Frage, die zu einem Beleg als Nächstes offen ist; `null`, wenn er fertig ist. */
-function questionOf(item: AssignmentItem): Question | null {
-  if (item.mailOnly) return 'mail';
-  if (item.needsData) return 'data';
-  if (item.needsUnit) return 'unit';
-  // Eine Gutschrift an den Betrieb ist keine Ausgabe und braucht kein Konto.
-  if (!item.accountId && !item.selfBilled) return 'account';
-  if (item.status === 'new') return 'paid';
-  if (item.status === 'checked') return 'pay';
-  return null;
-}
 
 const nameOf = (item: AssignmentItem) =>
   item.supplierName || item.mailSubject || item.fileName || 'Beleg ohne Angaben';
@@ -86,11 +95,15 @@ const fixedByEInvoice = (item: AssignmentItem) =>
   item.format === 'einvoice' &&
   !item.warnings.some((warning) => warning.ruleId === 'TX1-EIN-016-UNKLAR');
 
-type Outcome = { ok: true } | ActionFailure;
-
 interface Notice {
   text: string;
   undo?: () => void;
+}
+
+/** Ein gescheiterter Aufruf und der Beleg, zu dem er gehört. */
+interface Failure {
+  item: AssignmentItem;
+  text: string;
 }
 
 /**
@@ -133,25 +146,24 @@ export function AssignmentView({
   const { paths, assistant, product } = useTaxone();
   const [accounts, setAccounts] = useState<LedgerAccount[]>(list.accounts);
   // Antworten gelten sofort: Die nächste Frage erscheint, ohne auf den Server zu warten.
-  const [patches, setPatches] = useState<Record<string, Partial<AssignmentItem>>>({});
+  // Scheitert der Aufruf, kommt die Frage samt Eingaben wieder (pile-draft.ts).
+  const [pile, setPile] = useState(EMPTY_PILE);
   const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
   const [later, setLater] = useState<readonly string[]>([]);
   // „Noch nicht bezahlt": für diesen Besuch erledigt; beim nächsten Mal liegt der Beleg wieder da.
   const [parked, setParked] = useState<ReadonlySet<string>>(new Set());
   const [activeId, setActiveId] = useState<string | null>(initialId);
-  const [editing, setEditing] = useState<string | null>(null);
   // Belege, bei denen sie nicht auf das Lesen warten will oder das Warten zu lange dauert.
   const [noWait, setNoWait] = useState<ReadonlySet<string>>(new Set());
   const [creating, setCreating] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Failure | null>(null);
   const [pending, startTransition] = useTransition();
 
   // Ein Stapel: erst, wozu Antworten fehlen, dann, was noch zu bezahlen ist.
-  const open = [...list.items, ...list.toPay]
-    .filter((item) => !gone.has(item.id) && !parked.has(item.id))
-    .map((item): AssignmentItem => ({ ...item, ...patches[item.id] }))
-    .filter((item) => questionOf(item) !== null || editing === item.id);
+  const open = pileItems(pile, [...list.items, ...list.toPay]).filter(
+    (item) => !gone.has(item.id) && !parked.has(item.id) && questionOf(item, pile) !== null,
+  );
   // „Später" rückt einen Beleg ans Ende; sonst bleibt die Reihenfolge nach Datum.
   const items = [
     ...open.filter((item) => !later.includes(item.id)),
@@ -160,30 +172,53 @@ export function AssignmentView({
   const active = items.find((item) => item.id === activeId) ?? items[0];
   // Solange taxone den Beleg liest, wartet die Frage einen Augenblick.
   const readingId =
-    active && active.reading && editing !== active.id && !noWait.has(active.id) ? active.id : null;
+    active && active.reading && !changesData(pile, active) && !noWait.has(active.id)
+      ? active.id
+      : null;
   const question: Question | 'reading' | null = !active
     ? null
     : readingId
       ? 'reading'
-      : editing === active.id
-        ? 'data'
-        : questionOf(active);
+      : questionOf(active, pile);
   // Mit der Antwort verschwindet der Knopf; die nächste Frage bekommt den Fokus. Der Block
   // ist die ganze Ansicht: Auch nach einer Zeile unter „Danach" oder nach „Rückgängig" in
   // der Meldung geht der Fokus auf die Frage, die jetzt oben liegt.
   const stepRef = useStepFocus<HTMLDivElement>(
     active && question ? `${active.id}:${question}` : 'leer',
   );
+  // Die Meldung steht über dem Beleg. Wer weiter unten auf „Fertig" tippte, sähe sie nicht.
+  // Tippt sie gerade woanders, etwa schon beim nächsten Beleg, bleibt die Seite stehen.
+  const errorRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!error) return;
+    const field = document.activeElement?.closest(KEEPS_FOCUS) ?? null;
+    const own = error.item.id === active?.id && stepRef.current?.contains(field);
+    if (!field || own) errorRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [error]);
 
   // Ein Beleg, der gerade hereinkam, rückt nach oben.
   useEffect(() => {
     if (initialId) setActiveId(initialId);
   }, [initialId]);
 
+  /**
+   * Was sie einträgt, hält der Stapel zu diesem Beleg fest. Er bleibt dabei oben,
+   * auch wenn inzwischen die Antwort zu einem anderen scheitert.
+   */
+  function keep(item: AssignmentItem, draft: PileDraft) {
+    setActiveId(item.id);
+    setPile((current) => keepDraft(current, item.id, draft));
+  }
+
+  /** Der Beleg liegt wieder oben, außer sie ist schon mit einem anderen beschäftigt. */
+  function failed(item: AssignmentItem, text: string) {
+    setError({ item, text });
+    setActiveId((current) => current ?? item.id);
+  }
+
   /** „Noch nicht bezahlt": Der Beleg bleibt liegen und kommt beim nächsten Mal wieder. */
   function notYet(item: AssignmentItem) {
     setError(null);
-    setEditing(null);
     setActiveId(null);
     setParked((current) => new Set(current).add(item.id));
     setNotice({
@@ -204,7 +239,7 @@ export function AssignmentView({
           return next;
         });
         setNotice(null);
-        setError(result.error);
+        failed(item, reasonOf(result, false));
       }
     });
   }
@@ -216,28 +251,24 @@ export function AssignmentView({
    */
   function willDebit(item: AssignmentItem) {
     setError(null);
-    setEditing(null);
     setActiveId(null);
-    const previous = patches[item.id];
-    setPatches((current) => ({
-      ...current,
-      [item.id]: { ...current[item.id], status: 'checked', directDebit: true },
-    }));
+    const sent = sendAnswer(item, { status: 'checked', directDebit: true });
+    setPile((current) => giveAnswer(current, sent));
     setParked((current) => new Set(current).add(item.id));
     setNotice({
       text: `Wird abgebucht: ${nameOf(item)}. Sie überweisen nichts; ${product} fragt später, ob abgebucht ist.`,
     });
     startTransition(async () => {
       const result = await actions.setInboundDirectDebit(item.id);
+      setPile((current) => settleAnswer(current, sent, result));
       if (!result.ok) {
-        setPatches((current) => ({ ...current, [item.id]: previous ?? {} }));
         setParked((current) => {
           const next = new Set(current);
           next.delete(item.id);
           return next;
         });
         setNotice(null);
-        setError(result.error);
+        failed(item, reasonOf(result, false));
       }
     });
   }
@@ -247,8 +278,10 @@ export function AssignmentView({
    * falls genannt. Mit dem Betrag gleicht taxone mit dem Konto ab und hängt eine
    * passende Abbuchung an den bezahlten Beleg. Andersherum vermerkte schon der
    * Abgleich die Zahlung, und „bezahlt" scheiterte danach mit einer Meldung.
+   * Scheitert nur der Betrag, bleibt die Zahlung vermerkt, und gefragt wird
+   * allein noch nach ihm.
    */
-  function paid(item: AssignmentItem, paidAt: string, euroCents?: number) {
+  function paid(item: AssignmentItem, draft: PaidDraft, paidAt: string, euroCents?: number) {
     answer(
       item,
       {
@@ -258,16 +291,15 @@ export function AssignmentView({
           : {}),
       },
       async () => {
-        const result = await actions.markInboundPaid(item.id, paidAt);
-        if (!result.ok || euroCents === undefined) return result;
+        if (item.status !== 'paid') {
+          const result = await actions.markInboundPaid(item.id, paidAt);
+          if (!result.ok) return result;
+        }
+        if (euroCents === undefined) return { ok: true };
         const euro = await actions.setInboundEuroAmount(item.id, euroCents);
-        return euro.ok
-          ? euro
-          : {
-              ...euro,
-              error: `Als bezahlt vermerkt; der Betrag in Euro fehlt noch. ${euro.error}`,
-            };
+        return euro.ok ? euro : { ...euro, kept: { status: 'paid' } };
       },
+      draft,
     );
   }
 
@@ -287,25 +319,26 @@ export function AssignmentView({
     if (readingId) setNoWait((current) => new Set(current).add(readingId));
   });
 
+  /** `draft`: ihre Eingaben zu dieser Antwort; scheitert der Aufruf, stehen sie wieder da. */
   function answer(
     item: AssignmentItem,
     patch: Partial<AssignmentItem>,
     call: () => Promise<Outcome>,
+    draft?: PileDraft,
   ) {
     setError(null);
-    const previous = patches[item.id];
-    setPatches((current) => ({ ...current, [item.id]: { ...current[item.id], ...patch } }));
-    setEditing(null);
+    const sent = sendAnswer(item, patch, draft);
+    setPile((current) => giveAnswer(current, sent));
     const finished = questionOf({ ...item, ...patch }) === null;
     setNotice(finished ? { text: `Erledigt: ${nameOf({ ...item, ...patch })}` } : null);
     if (finished) setActiveId(null);
     // Die Seite lädt die Action selbst neu (siehe TaxoneActions); kein zweites Rendern.
     startTransition(async () => {
       const result = await call();
+      setPile((current) => settleAnswer(current, sent, result));
       if (!result.ok) {
-        setPatches((current) => ({ ...current, [item.id]: previous ?? {} }));
         setNotice(null);
-        setError(result.error);
+        failed(item, reasonOf(result, hasInput(draft)));
       }
     });
   }
@@ -313,7 +346,6 @@ export function AssignmentView({
   /** Aussortieren oder abgeben: Der Beleg verschwindet, lässt sich aber gleich zurückholen. */
   function putAside(item: AssignmentItem, how: 'reject' | 'handOver') {
     setError(null);
-    setEditing(null);
     setActiveId(null);
     setGone((current) => new Set(current).add(item.id));
     const back = () =>
@@ -329,7 +361,7 @@ export function AssignmentView({
           : await actions.handOverInbound(item.id);
       if (!result.ok) {
         back();
-        setError(result.error);
+        failed(item, reasonOf(result, false));
         return;
       }
       setNotice({
@@ -344,7 +376,7 @@ export function AssignmentView({
               how === 'reject'
                 ? await actions.restoreInbound(item.id)
                 : await actions.takeBackInbound(item.id);
-            if (!undone.ok) return setError(undone.error);
+            if (!undone.ok) return setError({ item, text: undone.error });
             back();
             setActiveId(item.id);
           });
@@ -439,8 +471,10 @@ export function AssignmentView({
         ) : null}
       </div>
       {error ? (
-        <div className="mt-4">
-          <ErrorNote message={error} />
+        <div ref={errorRef} className="mt-4 scroll-mt-20">
+          <ErrorNote
+            message={failureText(nameOf(error.item), error.text, error.item.id === active?.id)}
+          />
         </div>
       ) : null}
 
@@ -484,13 +518,14 @@ export function AssignmentView({
               account={accounts.find((account) => account.id === active.accountId)}
               fileUrl={fileUrl}
               thumb={!viewer}
+              disabled={pending}
               onEdit={
                 question !== 'data' &&
                 question !== 'mail' &&
                 question !== 'reading' &&
                 !fixedByEInvoice(active) &&
                 active.status !== 'paid'
-                  ? () => setEditing(active.id)
+                  ? () => keep(active, openData(active, true))
                   : null
               }
             />
@@ -578,7 +613,7 @@ export function AssignmentView({
                   onThrowIn={onThrowIn}
                   onInvoice={() => {
                     setError(null);
-                    setEditing(active.id);
+                    keep(active, openData(active, true));
                   }}
                   onHandOver={() => putAside(active, 'handOver')}
                   onReject={() => putAside(active, 'reject')}
@@ -588,13 +623,13 @@ export function AssignmentView({
               {question === 'data' ? (
                 <DataQuestion
                   key={active.id}
-                  item={active}
-                  all={editing === active.id}
+                  form={dataForm(pile, active)}
                   suppliers={list.suppliers}
                   today={list.today}
                   disabled={pending}
-                  onCancel={editing === active.id ? () => setEditing(null) : null}
-                  onSubmit={(basics) =>
+                  onForm={(form) => keep(active, form)}
+                  onCancel={() => setPile((current) => dropDraft(current, active.id, 'data'))}
+                  onSubmit={(basics, form) =>
                     answer(
                       active,
                       {
@@ -606,6 +641,7 @@ export function AssignmentView({
                         mailOnly: false,
                       },
                       () => actions.fillInboundBasics(active.id, basics),
+                      form,
                     )
                   }
                 />
@@ -676,14 +712,17 @@ export function AssignmentView({
                 </>
               ) : null}
 
-              {question === 'paid' || question === 'pay' ? (
+              {question === 'paid' || question === 'pay' || question === 'euro' ? (
                 <PaidQuestion
                   key={active.id}
                   item={active}
+                  form={paidForm(pile, active.id, list.today)}
                   today={list.today}
                   again={question === 'pay'}
+                  noted={question === 'euro'}
                   disabled={pending}
-                  onPaid={(paidAt, euroCents) => paid(active, paidAt, euroCents)}
+                  onForm={(form) => keep(active, form)}
+                  onPaid={(form, paidAt, euroCents) => paid(active, form, paidAt, euroCents)}
                   onDebit={() => willDebit(active)}
                   onOpen={() => notYet(active)}
                 />
@@ -697,7 +736,8 @@ export function AssignmentView({
                   {product} fragen
                 </button>
               ) : null}
-              {question !== 'mail' ? (
+              {/* Fehlt nur der Betrag in Euro, ist der Beleg bezahlt und nicht mehr abzugeben. */}
+              {question !== 'mail' && question !== 'euro' ? (
                 <button
                   type="button"
                   className="tx1-ask-link"
@@ -726,7 +766,6 @@ export function AssignmentView({
                   onClick={() => {
                     setLater((current) => [...current.filter((id) => id !== active.id), active.id]);
                     setActiveId(null);
-                    setEditing(null);
                     setNotice(null);
                   }}
                 >
@@ -757,7 +796,6 @@ export function AssignmentView({
                       className="tx1-queue-row"
                       onClick={() => {
                         setActiveId(item.id);
-                        setEditing(null);
                         setNotice(null);
                         window.scrollTo({ top: 0, behavior: 'smooth' });
                       }}
@@ -765,10 +803,12 @@ export function AssignmentView({
                       <span className="w-20 shrink-0 text-xs font-semibold tabular-nums text-muted">
                         {fmtDate(item.invoiceDate ?? dayInGermany(item.receivedAt))}
                       </span>
-                      <span className="min-w-0 flex-1 truncate text-sm font-semibold text-primary">
-                        {nameOf(item)}
+                      <span className="tx1-row-body">
+                        <span className="tx1-row-text text-sm font-semibold text-primary">
+                          {nameOf(item)}
+                        </span>
+                        <span className="tx1-amount text-sm">{amountOf(item)}</span>
                       </span>
-                      <span className="tx1-amount shrink-0 text-sm">{amountOf(item)}</span>
                       <ArrowRight className="h-4 w-4 shrink-0 text-muted" aria-hidden />
                     </button>
                   </li>
@@ -850,6 +890,7 @@ function DocHead({
   account,
   fileUrl,
   thumb = true,
+  disabled,
   onEdit,
 }: {
   item: AssignmentItem;
@@ -858,6 +899,7 @@ function DocHead({
   fileUrl: string | null;
   /** Kleines Vorschaubild zeigen; entfällt, wenn der Beleg daneben groß zu sehen ist. */
   thumb?: boolean;
+  disabled: boolean;
   onEdit: (() => void) | null;
 }) {
   const { product } = useTaxone();
@@ -918,7 +960,7 @@ function DocHead({
             </span>
           ) : null}
           {onEdit && known ? (
-            <button type="button" className="tx1-ask-link" onClick={onEdit}>
+            <button type="button" className="tx1-ask-link" disabled={disabled} onClick={onEdit}>
               <Pencil className="h-3 w-3" aria-hidden />
               Stimmt nicht? Ändern
             </button>
@@ -940,55 +982,43 @@ function DocHead({
   );
 }
 
-type DataStep = 'who' | 'amount' | 'date';
-
 /**
  * Was taxone nicht lesen konnte, in einzelnen Fragen: von wem, wie viel, von
  * wann. Gefragt wird nur, was fehlt; beim Ändern alle drei.
  */
 function DataQuestion({
-  item,
-  all,
+  form,
   suppliers,
   today,
   disabled,
+  onForm,
   onCancel,
   onSubmit,
 }: {
-  item: AssignmentItem;
-  all: boolean;
+  /** Was in den Feldern steht; der Stapel hält es je Beleg fest. */
+  form: DataDraft;
   suppliers: string[];
   today: string;
   disabled: boolean;
-  onCancel: (() => void) | null;
-  onSubmit: (basics: InboundBasics) => void;
+  onForm: (form: DataDraft) => void;
+  /** Nur beim Ändern: zurück zur Frage davor. */
+  onCancel: () => void;
+  onSubmit: (basics: InboundBasics, form: DataDraft) => void;
 }) {
-  const [steps] = useState<DataStep[]>(() =>
-    (['who', 'amount', 'date'] as const).filter(
-      (step) =>
-        all ||
-        (step === 'who'
-          ? !item.supplierName.trim()
-          : step === 'amount'
-            ? item.grossCents === null
-            : !item.invoiceDate),
-    ),
-  );
-  const [index, setIndex] = useState(0);
-  const [who, setWho] = useState(item.supplierName);
-  const [amount, setAmount] = useState(
-    item.grossCents === null ? '' : (Math.abs(item.grossCents) / 100).toFixed(2).replace('.', ','),
-  );
-  const [date, setDate] = useState<string>(item.invoiceDate ?? '');
+  const { steps, index, who, amount, date } = form;
   const [problem, setProblem] = useState<string | null>(null);
   const step = steps[index] ?? 'who';
   const yesterday = addDays(today, -1);
   // Jeder Schritt baut das Formular neu auf; ohne Feld mit autoFocus bekommt die Frage den Fokus.
   const box = useStepFocus<HTMLFormElement>(step);
 
-  function next(given: { who?: string; date?: string } = {}) {
-    const name = (given.who ?? who).trim();
-    const day = given.date ?? date;
+  const type = (into: DataStep, value: string) => onForm(typeInto(form, into, value));
+
+  /** `answer`: ein Tipp auf einen Vorschlag statt einer Eingabe im Feld. */
+  function next(answer?: string) {
+    const filled = answer === undefined ? form : typeInto(form, step, answer);
+    const name = filled.who.trim();
+    const day = filled.date;
     const cents = parseEuro(amount);
     if (step === 'who' && !name) return setProblem('Bitte eintragen, von wem der Beleg ist.');
     if (step === 'amount' && (cents === null || cents < 0)) {
@@ -998,11 +1028,12 @@ function DataQuestion({
       return setProblem('Bitte einen Tag bis heute wählen.');
     }
     setProblem(null);
-    if (given.who !== undefined) setWho(given.who);
-    if (given.date !== undefined) setDate(given.date);
-    if (index < steps.length - 1) return setIndex(index + 1);
-    if (!name || cents === null || !isIsoDate(day)) return setProblem('Da fehlt noch eine Angabe.');
-    onSubmit({ supplierName: name, grossCents: cents, invoiceDate: day });
+    if (index < steps.length - 1) return onForm({ ...filled, index: index + 1 });
+    if (!name || cents === null || !isIsoDate(day)) {
+      onForm(filled);
+      return setProblem('Da fehlt noch eine Angabe.');
+    }
+    onSubmit({ supplierName: name, grossCents: cents, invoiceDate: day }, filled);
   }
 
   const last = index === steps.length - 1;
@@ -1035,7 +1066,7 @@ function DataQuestion({
                   type="button"
                   className="tx1-chip"
                   disabled={disabled}
-                  onClick={() => next({ who: name })}
+                  onClick={() => next(name)}
                 >
                   {name}
                 </button>
@@ -1046,7 +1077,7 @@ function DataQuestion({
             id="tx1-ask-who"
             className="input tx1-ask-input mt-3"
             value={who}
-            onChange={(event) => setWho(event.target.value)}
+            onChange={(event) => type('who', event.target.value)}
             placeholder="Geschäft oder Firma"
             maxLength={200}
             autoComplete="off"
@@ -1066,7 +1097,7 @@ function DataQuestion({
               id="tx1-ask-amount"
               className="input tx1-ask-input pr-10 text-right tabular-nums"
               value={amount}
-              onChange={(event) => setAmount(event.target.value)}
+              onChange={(event) => type('amount', event.target.value)}
               inputMode="decimal"
               placeholder="0,00"
               autoComplete="off"
@@ -1087,13 +1118,13 @@ function DataQuestion({
               title="Heute"
               sub={fmtDate(today)}
               disabled={disabled}
-              onClick={() => next({ date: today })}
+              onClick={() => next(today)}
             />
             <Answer
               title="Gestern"
               sub={fmtDate(yesterday)}
               disabled={disabled}
-              onClick={() => next({ date: yesterday })}
+              onClick={() => next(yesterday)}
             />
           </div>
           <label className="mt-4 block">
@@ -1103,7 +1134,7 @@ function DataQuestion({
               className="input tx1-ask-input max-w-56"
               value={date}
               max={today}
-              onChange={(event) => setDate(event.target.value)}
+              onChange={(event) => type('date', event.target.value)}
             />
           </label>
         </>
@@ -1128,12 +1159,12 @@ function DataQuestion({
             className="tx1-btn-ghost"
             onClick={() => {
               setProblem(null);
-              setIndex(index - 1);
+              onForm({ ...form, index: index - 1 });
             }}
           >
             Zurück
           </button>
-        ) : onCancel ? (
+        ) : form.all ? (
           <button type="button" className="tx1-btn-ghost" onClick={onCancel}>
             Abbrechen
           </button>
@@ -1150,20 +1181,28 @@ function DataQuestion({
  */
 function PaidQuestion({
   item,
+  form,
   today,
   again,
+  noted,
   disabled,
+  onForm,
   onPaid,
   onDebit,
   onOpen,
 }: {
   item: AssignmentItem;
+  /** Was sie eingetragen hat und wie weit sie ist; der Stapel hält es je Beleg fest. */
+  form: PaidDraft;
   today: string;
   /** Der Beleg liegt schon als „noch zu bezahlen" da; gefragt wird, ob er es inzwischen ist. */
   again: boolean;
+  /** Die Zahlung ist schon vermerkt; gefragt wird nur noch der Betrag in Euro. */
+  noted: boolean;
   disabled: boolean;
+  onForm: (form: PaidDraft) => void;
   /** `euroCents`: bei fremder Währung der Betrag in Euro, ohne Vorzeichen; fehlt, wenn sie ihn nicht weiß. */
-  onPaid: (paidAt: string, euroCents?: number) => void;
+  onPaid: (form: PaidDraft, paidAt: string, euroCents?: number) => void;
   /** „Wird abgebucht": Der Lieferant zieht den Betrag per Lastschrift ein. */
   onDebit: () => void;
   onOpen: () => void;
@@ -1172,18 +1211,14 @@ function PaidQuestion({
   const credit = creditOf(item);
   const debit = item.directDebit && !credit;
   const askEuro = !!item.currency && item.euroCents === undefined;
-  const [asking, setAsking] = useState(false);
-  const [date, setDate] = useState(today);
-  // Bei fremder Währung: der Tag der Zahlung, solange noch der Betrag in Euro gefragt ist.
-  const [paidOn, setPaidOn] = useState<string | null>(null);
-  const [euro, setEuro] = useState('');
+  const { asking, date, paidOn, euro } = form;
   const [problem, setProblem] = useState<string | null>(null);
   const valid = isIsoDate(date) && date <= today;
   // Teilschritte innerhalb der Frage: Mit dem Knopf verschwindet der Fokus, die neue Frage bekommt ihn.
   const box = useStepFocus<HTMLDivElement>(paidOn ? 'euro' : asking ? 'tag' : 'frage');
   const wrap = (step: ReactNode) => <div ref={box}>{step}</div>;
 
-  const done = (day: string) => (askEuro ? setPaidOn(day) : onPaid(day));
+  const done = (day: string) => (askEuro ? onForm({ ...form, paidOn: day }) : onPaid(form, day));
 
   if (paidOn) {
     return wrap(
@@ -1196,7 +1231,7 @@ function PaidQuestion({
             return setProblem('Bitte den Betrag in Euro eintragen, zum Beispiel 42,80.');
           }
           setProblem(null);
-          onPaid(paidOn, cents);
+          onPaid(form, paidOn, cents);
         }}
       >
         <h2 className="tx1-ask-q">
@@ -1216,7 +1251,7 @@ function PaidQuestion({
             id="tx1-ask-euro"
             className="input tx1-ask-input pr-10 text-right tabular-nums"
             value={euro}
-            onChange={(event) => setEuro(event.target.value)}
+            onChange={(event) => onForm({ ...form, euro: event.target.value })}
             inputMode="decimal"
             placeholder="0,00"
             autoComplete="off"
@@ -1240,20 +1275,22 @@ function PaidQuestion({
             type="button"
             className="btn-secondary tx1-btn-lg"
             disabled={disabled}
-            onClick={() => onPaid(paidOn)}
+            onClick={() => onPaid(form, paidOn)}
           >
             Weiß ich noch nicht
           </button>
-          <button
-            type="button"
-            className="tx1-btn-ghost"
-            onClick={() => {
-              setProblem(null);
-              setPaidOn(null);
-            }}
-          >
-            Zurück
-          </button>
+          {!noted ? (
+            <button
+              type="button"
+              className="tx1-btn-ghost"
+              onClick={() => {
+                setProblem(null);
+                onForm({ ...form, paidOn: null });
+              }}
+            >
+              Zurück
+            </button>
+          ) : null}
         </div>
       </form>,
     );
@@ -1286,14 +1323,18 @@ function PaidQuestion({
           className="input tx1-ask-input mt-3 max-w-56"
           value={date}
           max={today}
-          onChange={(event) => setDate(event.target.value)}
+          onChange={(event) => onForm({ ...form, date: event.target.value })}
         />
         <div className="mt-4 flex flex-wrap items-center gap-2">
           <button type="submit" className="btn-primary tx1-btn-lg" disabled={disabled || !valid}>
             Fertig
             <ArrowRight className="h-4 w-4" aria-hidden />
           </button>
-          <button type="button" className="tx1-btn-ghost" onClick={() => setAsking(false)}>
+          <button
+            type="button"
+            className="tx1-btn-ghost"
+            onClick={() => onForm({ ...form, asking: false })}
+          >
             Zurück
           </button>
         </div>
@@ -1340,7 +1381,7 @@ function PaidQuestion({
             title="Ja, ist angekommen"
             sub="Tag des Geldeingangs angeben"
             disabled={disabled}
-            onClick={() => setAsking(true)}
+            onClick={() => onForm({ ...form, asking: true })}
           />
         ) : debit ? (
           <Answer
@@ -1348,7 +1389,7 @@ function PaidQuestion({
             title="Ja, abgebucht"
             sub="Tag der Abbuchung angeben"
             disabled={disabled}
-            onClick={() => setAsking(true)}
+            onClick={() => onForm({ ...form, asking: true })}
           />
         ) : (
           <>
@@ -1376,7 +1417,7 @@ function PaidQuestion({
               title="Ja, an einem anderen Tag"
               sub="Tag der Zahlung angeben"
               disabled={disabled}
-              onClick={() => setAsking(true)}
+              onClick={() => onForm({ ...form, asking: true })}
             />
             {/* Auch beim zweiten Mal: Wer erst jetzt sieht, dass abgebucht wird, überweist sonst doppelt. */}
             {!item.selfBilled ? (

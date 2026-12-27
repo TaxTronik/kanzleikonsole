@@ -129,6 +129,8 @@ Ops-Skripte, Upgrade-Pfad, UI in Chromium und Firefox und fibu-Vertrag (echter D
       10:28 bis 10:46 Uhr). Die Jobs laufen im Host-Netz mit festen Ports (Postgres 15433 bis
       15436, Redis 6379, `.forgejo/workflows/ci.yml`) und kollidieren zwischen gleichzeitigen
       Läufen. Kein Bezug zu diesem Stand. Ausstehend: ein Lauf ohne parallele CI (dieser Commit).
+      Nachtrag 27.12.2026: Läufe der Konsole warten jetzt aufeinander, siehe
+      [Portkonflikt bei gleichzeitigen CI-Läufen](2026-12-27-ci-portkonflikt.md).
 - [x] **Security / Produktionsimages und ClamAV-Engine** (Task 7719): wieder `n8nio/n8n:3.4.5`
       mit „blockierend=2“, wie auf `main`; ausgenommen wie oben.
 - [x] **Lokal vor dem Push** auf `39e1855c`: Prüfläufe im Linux-Container mit denselben Zahlen wie

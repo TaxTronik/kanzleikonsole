@@ -38,10 +38,13 @@ export interface BankUpload {
  * `status` im Fehlerfall, wenn der Grund sicher ist: 401 heißt neu anmelden
  * (auch nach einer Weiterleitung, etwa zur Anmeldeseite), 413 zu groß. Sonst der
  * Status der Antwort, soweit es einer für einen Fehler ist.
+ * `lost`: Es kam keine Antwort, oder bei mehreren Vorgängen endete der letzte so,
+ * dass die Seite stehen bleiben soll (`keepsPage`); dann nicht neu laden
+ * (`refreshAfterAnswer`). Setzt nur die Oberfläche selbst.
  */
 export type UploadOutcome =
-  | { ok: true; data: UploadResult }
-  | { ok: false; error: string; status?: number };
+  | { ok: true; data: UploadResult; lost?: true }
+  | { ok: false; error: string; status?: number; lost?: true };
 
 const FAILED = 'Das Hochladen hat nicht geklappt. Bitte versuchen Sie es noch einmal.';
 const SIGN_IN = 'Bitte melden Sie sich neu an und versuchen Sie es noch einmal.';
@@ -55,7 +58,11 @@ export async function uploadInbound(url: string, files: Iterable<File>): Promise
   try {
     response = await fetch(url, { method: 'POST', body: form, credentials: 'same-origin' });
   } catch {
-    return { ok: false, error: 'Keine Verbindung. Bitte später noch einmal versuchen.' };
+    return {
+      ok: false,
+      error: 'Keine Verbindung. Bitte später noch einmal versuchen.',
+      lost: true,
+    };
   }
   const type = response.headers.get('content-type') ?? '';
   const status = response.status >= 400 ? { status: response.status } : {};
@@ -64,8 +71,10 @@ export async function uploadInbound(url: string, files: Iterable<File>): Promise
     try {
       const body = (await response.json()) as UploadOutcome;
       return body.ok ? body : { ok: false, error: body.error || FAILED, ...status };
-    } catch {
-      return { ok: false, error: FAILED, ...status };
+    } catch (error) {
+      // Kein JSON ist eine Antwort; alles andere heißt, dass die Verbindung mittendrin abriss.
+      const lost = error instanceof SyntaxError ? {} : { lost: true as const };
+      return { ok: false, error: FAILED, ...status, ...lost };
     }
   }
   // Ohne JSON heißt nur eine Weiterleitung (zur Anmeldeseite) oder 401 „neu anmelden“.
@@ -110,26 +119,73 @@ export function mergeUploadResults(first: UploadResult, second: UploadResult): U
   };
 }
 
+/** Ein Vorgang ohne Ergebnis und seine Dateien. */
+export interface FailedUpload {
+  fileNames: readonly string[];
+  error: string;
+  status?: number;
+  lost?: true;
+}
+
+const skippedIn = ({ fileNames, error }: FailedUpload) =>
+  fileNames.map((fileName) => ({ fileName, reason: error }));
+
+/**
+ * Was zu mehreren Vorgängen ohne Ergebnis zu sagen ist, in ihrer Reihenfolge. Derselbe Fehler
+ * steht einmal da. Eine Meldung ohne Fehlerstatus gilt nur für ihren Vorgang: Eine
+ * Host-Anwendung, die Belege erst später auswertet, meldet so auch Angekommenes
+ * („2 Dateien sind angekommen"). „Keine Verbindung" und „Bitte neu anmelden" sagen nicht,
+ * worum es geht; neben anderen Meldungen stehen deshalb die Dateien dabei.
+ */
+function failedText(failures: readonly FailedUpload[]): string {
+  const told: FailedUpload[] = [];
+  for (const failure of failures) {
+    const certain = failure.lost || failure.status !== undefined;
+    const at = certain ? told.findIndex((entry) => entry.error === failure.error) : -1;
+    const same = told[at];
+    if (same) told[at] = { ...same, fileNames: [...same.fileNames, ...failure.fileNames] };
+    else told.push(failure);
+  }
+  if (told.length === 1) return told[0]!.error;
+  return told
+    .map((entry, at) => {
+      const text = keepsPage({ ok: false, ...entry })
+        ? inboundSkippedText(skippedIn(entry))
+        : entry.error;
+      return at === 0 ? text : `Zu den nächsten Dateien: ${text}`;
+    })
+    .join(' ');
+}
+
 /**
  * Mehrere Hochlade-Vorgänge als ein Ergebnis, etwa wenn während des Hochladens
- * weitere Dateien dazukamen. Ging gar nichts durch, bleibt es beim Fehler; sonst
+ * weitere Dateien dazukamen. Kam kein Ergebnis, stehen alle Meldungen da. Sonst
  * stehen die Dateien eines gescheiterten Vorgangs mit dem Grund bei dem, was
- * nicht angekommen ist.
+ * nicht angekommen ist. `stay`: Nach dem letzten Vorgang die Seite nicht neu laden (`keepsPage`).
  */
 export function combineUploads(
   results: readonly UploadResult[],
-  failures: readonly { fileNames: readonly string[]; error: string }[],
+  failures: readonly FailedUpload[],
+  stay = false,
 ): UploadOutcome {
-  if (results.length === 0) return { ok: false, error: failures[0]?.error ?? FAILED };
+  const lost = stay ? { lost: true as const } : {};
+  if (results.length === 0) return { ok: false, error: failedText(failures) || FAILED, ...lost };
   const failed = failures.map(
     (failure): UploadResult => ({
       created: [],
       duplicates: [],
-      skipped: failure.fileNames.map((fileName) => ({ fileName, reason: failure.error })),
+      skipped: skippedIn(failure),
     }),
   );
-  return { ok: true, data: [...results, ...failed].reduce(mergeUploadResults) };
+  return { ok: true, data: [...results, ...failed].reduce(mergeUploadResults), ...lost };
 }
+
+/**
+ * Nach diesem Vorgang die Seite nicht neu laden: Es kam keine Antwort, oder die
+ * Anmeldung ist abgelaufen. Die Meldung dazu ginge sonst verloren.
+ */
+export const keepsPage = (outcome: UploadOutcome): boolean =>
+  outcome.lost === true || (!outcome.ok && outcome.status === 401);
 
 const count = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
 
@@ -191,18 +247,20 @@ export function plainDuplicates(result: UploadResult): { count: number; name: st
   return { count: plain, name };
 }
 
-/** Ein Satz dazu, was mit den Dateien geschehen ist: zuerst das Gute, dann die Ausnahmen. */
-export function uploadSummary(result: UploadResult, product: string): string {
+/**
+ * Ein Satz dazu, was mit den Dateien geschehen ist: zuerst das Gute, dann die Ausnahmen.
+ * `stale`: Die Seite lädt danach nicht neu und zeigt das Neue also noch nicht.
+ */
+export function uploadSummary(result: UploadResult, product: string, stale = false): string {
   const parts: string[] = [];
   if (result.bank) parts.push(bankSummary(result.bank, product));
   if (result.created.length > 0) {
     parts.push(`${count(result.created.length, 'Beleg ist', 'Belege sind')} angekommen.`);
-    parts.push(
-      result.created.length === 1
-        ? 'Er liegt jetzt oben auf dem Stapel.'
-        : 'Der erste liegt jetzt oben auf dem Stapel.',
-    );
+    const first = result.created.length === 1 ? 'Er' : 'Der erste';
+    if (!stale) parts.push(`${first} liegt jetzt oben auf dem Stapel.`);
   }
+  if (stale && (result.created.length > 0 || (result.bank?.added ?? 0) > 0))
+    parts.push('Das Neue sehen Sie, sobald Sie die Seite neu laden.');
   const plain = plainDuplicates(result);
   if (plain.count > 0) {
     parts.push(

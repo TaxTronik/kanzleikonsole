@@ -225,54 +225,60 @@ function InboundRow({ item, overview }: { item: InboundSummary; overview: Inboun
       <span className="avatar" aria-hidden>
         <Icon className="h-4 w-4" />
       </span>
-      <span className="min-w-0 flex-1">
-        <span className="tx1-row-title flex items-center gap-2">
-          <span className="truncate">
-            {item.supplierName ||
-              // Eine E-Mail ohne Anhang erkennt man am Betreff, nicht an „nachricht.txt".
-              (item.format === 'text' ? item.mailSubject || 'E-Mail ohne Anhang' : item.fileName) ||
-              'Noch ohne Angaben'}
+      <span className="tx1-row-body">
+        <span className="tx1-row-text">
+          <span className="tx1-row-title flex items-center gap-2">
+            <span className="min-w-0">
+              {item.supplierName ||
+                // Eine E-Mail ohne Anhang erkennt man am Betreff, nicht an „nachricht.txt".
+                (item.format === 'text'
+                  ? item.mailSubject || 'E-Mail ohne Anhang'
+                  : item.fileName) ||
+                'Noch ohne Angaben'}
+            </span>
+            {item.warnings > 0 ? (
+              <AlertTriangle
+                className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400"
+                aria-label="Bitte genau ansehen"
+              />
+            ) : null}
           </span>
-          {item.warnings > 0 ? (
-            <AlertTriangle
-              className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400"
-              aria-label="Bitte genau ansehen"
-            />
+          <span className="tx1-row-sub block">{sub.join(' · ')}</span>
+        </span>
+        {overview.businessUnits.length > 1 ? (
+          <span className="hidden sm:inline-flex">
+            <UnitBadge unit={unit} />
+          </span>
+        ) : null}
+        <span className="text-right">
+          <span className="tx1-amount block">
+            {item.grossCents !== null
+              ? `${sign}${fmtInboundAmount(item.grossCents, item.currency)}`
+              : '—'}
+          </span>
+          {/* Fremde Währung: darunter klein der eingetragene Betrag in Euro. */}
+          {foreign && item.euroCents !== undefined ? (
+            <span className="block text-xs text-muted">
+              {/* Wie im Kern: Eine Korrekturrechnung mit negativem Betrag ist es auch in Euro. */}
+              {`${sign}${fmtEUR(item.grossCents !== null && item.grossCents < 0 ? -Math.abs(item.euroCents) : item.euroCents)}`}
+            </span>
           ) : null}
-        </span>
-        <span className="tx1-row-sub block truncate">{sub.join(' · ')}</span>
-      </span>
-      {overview.businessUnits.length > 1 ? (
-        <span className="hidden sm:inline-flex">
-          <UnitBadge unit={unit} />
-        </span>
-      ) : null}
-      <span className="text-right">
-        <span className="tx1-amount block">
-          {item.grossCents !== null
-            ? `${sign}${fmtInboundAmount(item.grossCents, item.currency)}`
-            : '—'}
-        </span>
-        {/* Fremde Währung: darunter klein der eingetragene Betrag in Euro. */}
-        {foreign && item.euroCents !== undefined ? (
-          <span className="block text-xs text-muted">
-            {/* Wie im Kern: Eine Korrekturrechnung mit negativem Betrag ist es auch in Euro. */}
-            {`${sign}${fmtEUR(item.grossCents !== null && item.grossCents < 0 ? -Math.abs(item.euroCents) : item.euroCents)}`}
+          {/* Mit Teilzahlungen vom Konto: was davon noch zu zahlen ist. */}
+          {item.dueCents !== undefined ? (
+            <span className="block text-xs text-muted">{inboundRestText(item)}</span>
+          ) : null}
+          <span className="mt-0.5 block">
+            <InboundStatusBadge
+              status={item.status}
+              overdue={item.overdue}
+              directDebit={item.directDebit && item.docType === 'invoice'}
+              selfBilled={item.selfBilled}
+              docType={item.docType}
+              credit={
+                item.docType === 'credit' || (item.grossCents !== null && item.grossCents < 0)
+              }
+            />
           </span>
-        ) : null}
-        {/* Mit Teilzahlungen vom Konto: was davon noch zu zahlen ist. */}
-        {item.dueCents !== undefined ? (
-          <span className="block text-xs text-muted">{inboundRestText(item)}</span>
-        ) : null}
-        <span className="mt-0.5 block">
-          <InboundStatusBadge
-            status={item.status}
-            overdue={item.overdue}
-            directDebit={item.directDebit && item.docType === 'invoice'}
-            selfBilled={item.selfBilled}
-            docType={item.docType}
-            credit={item.docType === 'credit' || (item.grossCents !== null && item.grossCents < 0)}
-          />
         </span>
       </span>
       <ChevronRight className="h-4 w-4 shrink-0 text-disabled" aria-hidden />
@@ -388,11 +394,14 @@ export function InboundView({
   const uploads = useInboundUploads(paths.inboundUpload, (outcome) => {
     if (!outcome.ok) return setError(outcome.error);
     // Hineinwerfen genügt: kein Formular. Der neue Beleg liegt oben auf dem Stapel.
-    setMessage(uploadSummary(outcome.data, product));
+    setMessage(uploadSummary(outcome.data, product, outcome.lost));
     setSetAside(outcome.data.setAside ?? []);
     const fresh = outcome.data.created[0]?.id ?? null;
     setTopId(fresh);
     setTab('open');
+    // Riss die Verbindung bei den letzten Dateien ab, bleibt die Meldung dazu stehen: Ein
+    // Seitenwechsel oder Neuladen (siehe `refreshAfterAnswer`) scheiterte und nähme sie mit.
+    if (outcome.lost) return;
     // Der jüngste Beleg liegt sonst ganz unten: Auf einem langen Stapel fehlte er auf der Seite.
     if (fresh && assignment.total + outcome.data.created.length > assignment.limit)
       router.replace(paths.pile(assignment.limit, fresh), { scroll: false });

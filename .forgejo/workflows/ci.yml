@@ -1,17 +1,15 @@
 # Quality-Workflow: Gates und Ablauf in docs/development/entwicklungsverfahren.md,
 # Abschnitt 4.
 #
-# Runner-Kapazitaet 1 (Entscheidung 7, Welle 15): Jeder Forgejo-Runner, der
-# diesen Workflow ausfuehrt, nimmt hoechstens einen Job gleichzeitig an
-# (`runner.capacity: 1` in der config.yaml des Runners; Einstellung ausserhalb
-# des Repositorys durch den Betreiber). Grund: act_runner startet die
-# Service-Container im Host-Netz. Die Jobs nutzen je eigene Host-Ports (siehe
-# Kommentar ueber `db:`), zwei gleichzeitige Laeufe DESSELBEN Jobs auf einem
-# Host belegen aber dieselben Ports und scheitern mit "address already in use".
-# Mehrere Runner duerfen parallel laufen, wenn jeder einen eigenen
-# Docker-Daemon mit eigenem Host-Netz hat (eigener Host, eigene VM oder
-# Docker-in-Docker); zwei Runner an einem gemeinsamen Daemon kollidieren wie
-# zwei Laeufe auf einem Host.
+# Ein Lauf nach dem anderen: Quality und Release Images teilen sich die Gruppe
+# `ci-dienste` (concurrency unten und in release.yml). Der Runner startet die
+# Service-Container im Host-Netz, und jeder Job hat feste Host-Ports. Die Jobs
+# EINES Laufs nutzen verschiedene Ports und laufen parallel (siehe Kommentar
+# ueber `db:`). Derselbe Job eines zweiten Laufs faende seinen Port belegt; im
+# Protokoll steht dann nur "container health check ... is not healthy".
+# Weitere Laeufe warten; ein neuer Push bricht den aelteren Lauf desselben
+# Zweigs nicht mehr ab. Abbruch von Hand und Grenzen der Warteschlange:
+# entwicklungsverfahren.md, Abschnitt 4.
 name: Quality
 
 on:
@@ -24,11 +22,12 @@ permissions:
   contents: read
 
 concurrency:
-  # Fester Präfix statt github.workflow: in einem wiederverwendbaren Workflow
-  # kann github.workflow den Namen des Callers tragen. Ohne eigenen Präfix
-  # würden sich Quality und Security im Release-Lauf gegenseitig abbrechen.
-  group: quality-${{ github.ref }}
-  cancel-in-progress: true
+  # Fester Name ohne github.ref, sonst wartet ein PR nicht auf main (siehe Kopf).
+  # Ruft release.yml diesen Workflow auf, wertet Forgejo 17 nur dessen Block aus.
+  # `concurrency` an einem einzelnen Job ignoriert Forgejo ohne Meldung.
+  # Prüfung: scripts/tests/ci-laeufe.test.mjs
+  group: ci-dienste
+  cancel-in-progress: false
 
 env:
   NODE_ENV: test
@@ -129,6 +128,11 @@ jobs:
       - name: Guard DB-Suiten im db-Job
         run: node --test scripts/tests/db-suites-ci.test.mjs
 
+      # Quality und Release laufen nacheinander, weil sie dieselben Host-Ports
+      # belegen (siehe Kopf dieser Datei).
+      - name: Guard CI-Läufe nacheinander
+        run: node --test scripts/tests/ci-laeufe.test.mjs
+
       # B-07: keine Schein-Builds; typecheck/test hängen über transit an ihren
       # Abhängigkeiten, test nie aus dem Cache, externe Importe als Eingaben.
       - name: Guard Turbo-Pipeline
@@ -189,11 +193,9 @@ jobs:
   # upgrade-path und e2e-paranoid parallel (ohne needs, ab Laufbeginn), ohne
   # dass sich ihre Services auf demselben Runner-Host ins Gehege kommen. Die Eindeutigkeit
   # der Host-Ports prueft scripts/release/check-release-gates.mjs.
-  # Zwei Laeufe desselben Jobs (z. B. zwei Pull Requests oder Release-Aufruf
-  # neben einem Push) auf demselben Runner-Host belegen dieselben Ports, und
-  # Workflow-Ausdruecke koennen keinen Port je Lauf berechnen. Entschieden
-  # (B-03, Entscheidung 7): Runner-Kapazitaet 1 je Docker-Daemon, siehe Kopf
-  # dieser Datei und docs/operations/release.md.
+  # Zwei Laeufe (z. B. zwei Pull Requests oder Release neben einem Push) wuerden
+  # dieselben Ports belegen; sie laufen deshalb nacheinander, siehe Kopf dieser
+  # Datei.
   db:
     name: Migrations, RLS, Drift
     runs-on: ubuntu-latest
@@ -241,6 +243,14 @@ jobs:
       # Rollen/Extensions der Job-DB: gemeinsames Setup aller DB-Jobs.
       - name: Setup (Abhängigkeiten, Prisma-Client, PostgreSQL-Client, Bootstrap)
         run: bash scripts/ci/setup.sh install prisma pg-client pg-bootstrap
+
+      # Wegwerf-Server: kein Test prueft, ob Daten einen Absturz ueberstehen.
+      # Mit fsync wartet jeder Commit auf die Platte. Ist sie durch parallele Jobs
+      # ausgelastet, brechen Suiten mit vielen kleinen Transaktionen an ihrer
+      # Zeitgrenze ab (Lauf 1859).
+      - name: PostgreSQL des Jobs ohne fsync betreiben
+        run: |
+          psql -X -q -d postgres -v ON_ERROR_STOP=1 -c 'ALTER SYSTEM SET fsync = off' -c 'SELECT pg_reload_conf()'
 
       - name: Create shadow database
         run: |
@@ -1688,8 +1698,9 @@ jobs:
   # startet PostgreSQL, Migrationsläufer und API mit Geheimnissen nur als
   # Dateien und prüft den Transport-Client der Konsole dagegen
   # (scripts/fibu/vertragstest.sh). Die API veröffentlicht nur auf 127.0.0.1
-  # (Port 33390, kein Service-Container); Container, Volume und Netz tragen die
-  # Lauf-ID und werden am Ende entfernt. Die volle E2E-Suite mit laufendem fibu
+  # (Port 33390, kein Service-Container). Container, Volume und Netz haben feste
+  # Namen, damit der nächste Lauf Reste eines abgebrochenen findet und entfernt;
+  # zwei Läufe gleichzeitig gibt es nicht (Kopf dieser Datei). Die volle E2E-Suite mit laufendem fibu
   # folgt mit F6.
   # ===========================================================================
   fibu-vertrag:
@@ -1717,5 +1728,5 @@ jobs:
 
       - name: Vertragstest gegen fibu-api
         env:
-          FIBU_VERTRAG_PRAEFIX: fibu-vertrag-${{ github.run_id }}
+          FIBU_VERTRAG_PRAEFIX: fibu-vertrag-ci
         run: bash scripts/fibu/vertragstest.sh "$RUNNER_TEMP/fibu"

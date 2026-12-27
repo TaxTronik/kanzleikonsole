@@ -9,8 +9,11 @@
 //
 // Steuerzeichen, wie sie beim Kopieren aus Word entstehen, sind kein Fehler:
 // Umbrüche und Vorschübe werden zu einem Leerzeichen, die übrigen unsichtbaren
-// Steuerzeichen fallen weg. Sichtbare Zeichen ohne Glyphe (etwa Emojis) werden
-// nie still entfernt, sie werden gemeldet.
+// Steuerzeichen fallen weg. Zerlegt geschriebene Buchstaben (ein „u" und zwei
+// Punkte als eigenes Zeichen, etwa aus Dateinamen eines Mac) werden zu einem
+// zusammengesetzt (NFC): So kennt sie die Schrift, und der Akzent sitzt richtig.
+// Sichtbare Zeichen ohne Glyphe (etwa Emojis) werden nie still entfernt, sie
+// werden gemeldet.
 // =============================================================================
 
 /** Codepunkte der Noto Sans; Regular und Bold haben denselben Zeichensatz. */
@@ -107,9 +110,12 @@ export function inPdfFont(codePoint: number): boolean {
   return false;
 }
 
-/** Text in einer Zeile, wie ihn die PDF zeichnet: ohne Steuerzeichen, Umbrüche als Leerzeichen. */
+/**
+ * Text in einer Zeile, wie ihn die PDF zeichnet: ohne Steuerzeichen, Umbrüche als
+ * Leerzeichen, zerlegte Buchstaben zusammengesetzt.
+ */
 export function pdfText(text: string): string {
-  return text.replace(CONTROL, '').replace(SPACE_LIKE, ' ');
+  return text.replace(CONTROL, '').replace(SPACE_LIKE, ' ').normalize('NFC');
 }
 
 /** Zeichen eines Textes, die die PDF nicht darstellen kann, jedes einmal. Leer, wenn alles passt. */
@@ -125,7 +131,8 @@ export function charLabel(char: string): string {
 
 /** Meldung zu Zeichen, die sich nicht drucken lassen, mit der Stelle, an der das erste steht. */
 export function unprintableMessage(chars: readonly string[], text: string): string {
-  const all = [...text];
+  // Wie `unprintable`: Gemeldet ist das zusammengesetzte Zeichen.
+  const all = [...text.normalize('NFC')];
   const at = Math.max(0, all.indexOf(chars[0] ?? ''));
   const start = Math.max(0, at - 25);
   const end = Math.min(all.length, at + 26);

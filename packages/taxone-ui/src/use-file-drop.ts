@@ -9,6 +9,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   combineUploads,
+  type FailedUpload,
+  keepsPage,
   uploadInbound,
   type UploadOutcome,
   type UploadResult,
@@ -164,17 +166,20 @@ export function useInboundUploads(
       setUploading(true);
       void (async () => {
         const results: UploadResult[] = [];
-        const failures: { fileNames: string[]; error: string }[] = [];
+        const failures: FailedUpload[] = [];
+        // Es zählt der letzte Vorgang: Danach lässt sich die Seite neu laden oder nicht (`keepsPage`).
+        let stay = false;
         while (queue.current.length > 0) {
           const batch = queue.current.splice(0);
           setWaiting(0);
           const outcome = await uploadInbound(url, batch);
+          stay = keepsPage(outcome);
           if (outcome.ok) results.push(outcome.data);
-          else failures.push({ fileNames: batch.map((file) => file.name), error: outcome.error });
+          else failures.push({ ...outcome, fileNames: batch.map((file) => file.name) });
         }
         busy.current = false;
         setUploading(false);
-        done.current(combineUploads(results, failures));
+        done.current(combineUploads(results, failures, stay));
       })();
     },
     [url],

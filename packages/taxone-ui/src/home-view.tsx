@@ -151,7 +151,7 @@ export function HomeView({
                 ? 'Ihre Frage ist beantwortet'
                 : `${overview.questions.unseenCount} Fragen sind beantwortet`}
             </span>
-            <span className="block truncate text-sm text-muted">
+            <span className="block break-words text-sm text-muted">
               Antippen, um die Antwort zu lesen.
             </span>
           </span>
@@ -216,7 +216,7 @@ export function HomeView({
                 ? '1 Rechnung zu bezahlen'
                 : `${overview.inbound.toPayCount} Rechnungen zu bezahlen`}
             </span>
-            <span className="block truncate text-sm text-muted">
+            <span className="block break-words text-sm text-muted">
               {`${toPaySum}${
                 overview.inbound.overdueCount > 0
                   ? `, davon ${overview.inbound.overdueCount} überfällig`

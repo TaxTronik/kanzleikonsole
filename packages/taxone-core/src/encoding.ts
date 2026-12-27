@@ -40,6 +40,22 @@ export function declaredEncoding(bytes: Uint8Array): string | null {
 }
 
 /**
+ * Die Kodierung eines Textes, der kein UTF-8 ist und keine nennt: Windows-1252
+ * oder ISO-8859-15. Beide unterscheiden sich nur an wenigen Stellen, und nur zwei
+ * davon sagen etwas:
+ *   - 0x80 bis 0x9F sind in ISO-8859-15 Steuerzeichen, in Windows-1252 etwa „€",
+ *     Gedankenstrich und Anführungszeichen. Kommt eines vor, ist es Windows-1252.
+ *   - 0xA4 ist sonst das „€" aus ISO-8859-15. In Windows-1252 wäre es „¤", das
+ *     Zeichen für irgendeine Währung; mit ihm schreibt keine Bank einen Betrag.
+ * Ohne beides bleibt es bei Windows-1252. Ob 0xB4 dann ein „´" oder ein „Ž" ist,
+ * gibt der Text nicht her.
+ */
+export function singleByteEncoding(bytes: Uint8Array): 'windows-1252' | 'iso-8859-15' {
+  const windows = bytes.some((byte) => byte >= 0x80 && byte <= 0x9f);
+  return !windows && bytes.includes(0xa4) ? 'iso-8859-15' : 'windows-1252';
+}
+
+/**
  * Ohne Zeichen, die kein Speicher annimmt und XML nicht erlaubt, etwa aus `&#0;`:
  * Ein Steuerzeichen wird ein Leerzeichen, ein halbes Zeichenpaar das Ersatzzeichen.
  * Umbrüche und Tabulatoren bleiben.

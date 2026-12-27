@@ -206,12 +206,13 @@ Hinweise zu den Läufen: Die Datenbanktests liefen verteilt auf 43 eigene Postgr
       **Tritt ein:** Position mit eigenem Preis oder freie Position, und die Kundenart wurde nach Anlage des Entwurfs oder der kopierten Rechnung geändert. Der neue Betrag ist im Editor sichtbar, aber nicht als geändert gekennzeichnet.
       **Vorschlag:** Beim Aufbau von lines, freeLines und beim Zurückholen des Browser-Stands customPriceInMode(preis, zeile, existing.priceMode, priceMode) anwenden und priceHints setzen. Tests für beide Richtungen, eine freie Position und 'Noch einmal so'. Änderung in der taxone-Quelle, danach neu vendoren. In der taxone-Quelle zu beheben.
       **Nachweis:** mit eigener Probe des Gegenprüfers wiederholt; [Einzelnachweis](2026-12-21-fibu-anbindung-pruefung-nachweise/einzelnachweise.md#fp-l1-n01).
-- [ ] **FP-L1-N04 (mittel) Verbindungsabbruch in den meisten Portalmasken führt auf die Fehlerseite und verwirft alle Eingaben** (`packages/taxone-ui/src/drive-view.tsx:285`).
+- [x] **FP-L1-N04 (mittel) Verbindungsabbruch in den meisten Portalmasken führt auf die Fehlerseite und verwirft alle Eingaben** (`packages/taxone-ui/src/drive-view.tsx:285`).
       Reißt beim Absenden einer der meisten taxone-Masken im Portal die Verbindung ab, erscheint die Fehlerseite des Portals statt einer Meldung. 'Erneut versuchen' baut die Maske leer neu auf, alles Eingegebene ist weg. Meldet dagegen der Dienst einen Fehler, bleiben Eingaben und Meldung stehen.
       **Ursache:** Die Masken rufen await actions.… in einer asynchronen startTransition ohne catch auf. Next 16.4.6 wirft einen gescheiterten fetch der Server Action unverändert weiter (server-action-reducer.js); der Offline-Weg greift nur mit \_\_NEXT_USE_OFFLINE, das next.config nicht einschaltet. React gibt den Fehler an die Fehlergrenze apps/web/src/app/portal/(protected)/error.tsx.
       **Tritt ein:** Verbindung fehlt genau beim Absenden, am Handy naheliegend. Bereits gespeicherte Daten gehen nicht verloren.
       **Vorschlag:** Gemeinsamen Helfer in taxone-ui einführen, der abgewiesene Aufrufe in { ok: false, error } umwandelt, und alle Aufrufe in startTransition darauf umstellen; dazu einen Strukturtest gegen Aufrufe ohne diesen Helfer. Änderung in der taxone-Quelle. In der taxone-Quelle zu beheben.
       **Nachweis:** mit eigener Probe des Gegenprüfers wiederholt; [Einzelnachweis](2026-12-21-fibu-anbindung-pruefung-nachweise/einzelnachweise.md#fp-l1-n04).
+      **Nachtrag vom 27. Dezember 2026:** mit NP-28 und NP-29 auch im Belegstapel behoben, [Nachweis](2026-12-27-taxone-uebernahme.md#befunde).
 - [x] **FP-L1-N07 (niedrig) Eingangsbeleg zeigt „Von taxone gelesen“ mit leeren Feldern; „Nur speichern“ löscht die gelesenen Werte** (`packages/taxone-ui/src/inbound-detail.tsx:151`).
       Wird ein Beleg geöffnet, bevor der KI-Lesedienst fertig ist, behält das Formular seine leeren Felder. 'Nur speichern' überschreibt danach den inzwischen gelesenen Lieferanten, das Datum und den Betrag mit leeren Werten, und der Beleg wird nicht erneut gelesen.
       **Vorschlag:** updatedAt des Belegs in saveInbound mitgeben und bei Abweichung ablehnen, wie beim Entwurf (baseUpdatedAt). Felder nach dem Lesen neu vorbelegen, solange nichts geändert ist, und in der Einzelansicht zeigen, dass der Beleg noch gelesen wird. In der taxone-Quelle zu beheben.
@@ -287,7 +288,7 @@ Hinweise zu den Läufen: Die Datenbanktests liefen verteilt auf 43 eigene Postgr
 
 ## Offen
 
-- [ ] FP-L1-N04: im Belegstapel nicht behoben ([Nachprüfung, NP-28](2026-12-26-nachpruefung.md#offene-befunde-aus-übernommenem-code)). FP-L1-N01 und FP-L1-N07 sind dort belegt. Die übrigen Befunde sind seit dem [26. Dezember](#nachtrag-vom-26-dezember-2026) abgehakt.
+- [x] FP-L1-N04: seit dem [27. Dezember](2026-12-27-taxone-uebernahme.md) auch im Belegstapel behoben, davor offen ([Nachprüfung, NP-28](2026-12-26-nachpruefung.md#offene-befunde-aus-übernommenem-code)). FP-L1-N01 und FP-L1-N07 sind dort belegt. Die übrigen Befunde sind seit dem [26. Dezember](#nachtrag-vom-26-dezember-2026) abgehakt.
 - [ ] Nicht gelaufen: Browserbedienung, E2E, Web-Typecheck, Image-Bau, Restore und Deploy mit den echten Containern. Aussagen zur Oberfläche stammen aus dem Code oder aus Proben der Komponenten in jsdom.
 - [ ] `packages/taxone-ui` wurde nicht vollständig gelesen; offen sind vor allem Assistent, Einrichtung, Startseite, Gestaltung, Katalog, Hilfe und die Listen für Belege und Kunden.
 - [ ] Die Migration `20261218150100` (Schutz der Prüferkonten) weicht im Text von der kanonischen SQL-Datei ab. Ob sich das Verhalten unterscheidet, ist nicht geprüft.

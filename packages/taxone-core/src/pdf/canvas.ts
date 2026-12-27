@@ -106,10 +106,12 @@ export class Canvas {
   wrap(text: string, maxWidth: number, options: TextOptions = {}): string[] {
     // Ein Zeichen ohne Glyphe wird mit dem ganzen Text gemeldet, nicht mit einem Wort daraus.
     this.clean(text);
+    // Zusammengesetzt wie gezeichnet (`pdfText`), bevor es Zeichen für Zeichen weitergeht.
+    const composed = text.normalize('NFC');
     const ruler = this.ruler(options);
     const fits = (line: Measured) => ruler.width(line, options.size ?? 9.5) <= maxWidth;
     const lines: string[] = [];
-    for (const paragraph of text.split(/\r?\n/)) {
+    for (const paragraph of composed.split(/\r?\n/)) {
       let line = '';
       let measured = NOTHING;
       for (const word of paragraph.split(/\s+/).filter(Boolean)) {
@@ -159,7 +161,7 @@ export class Canvas {
 
   /** Kürzt `text`, bis er mit „…" in `maxWidth` passt. */
   ellipsis(text: string, maxWidth: number, options: TextOptions = {}): string {
-    const whole = text.trimEnd();
+    const whole = text.normalize('NFC').trimEnd();
     this.clean(`${whole}…`);
     const ruler = this.ruler(options);
     let kept = '';
@@ -266,12 +268,20 @@ export function drawLetterhead(
   c.rule(c.y + 1.1, LEFT + 34);
 }
 
+/**
+ * Ohne die Merkmale, die Akzente zum Kombinieren an Buchstaben ausrichten: Gezeichnet
+ * werden nur die Glyphen, pdf-lib übergeht ihre Position. fontkit bricht beim Ausrichten
+ * aber ab, wo die Schrift keinen Ansatzpunkt nennt (griechische Großbuchstaben, „a" mit
+ * Durchstreichung), und der Beleg ließe sich nicht ausstellen.
+ */
+const FONT_OPTIONS = { subset: true, features: { mark: false, mkmk: false } };
+
 /** Leeres Dokument mit eingebetteten Schriften und einer ersten Seite. */
 export async function createCanvas(fonts: PdfFonts): Promise<Canvas> {
   const doc = await PDFDocument.create();
   doc.registerFontkit(fontkit);
   return new Canvas(doc, {
-    regular: await doc.embedFont(fonts.regular, { subset: true }),
-    bold: await doc.embedFont(fonts.bold, { subset: true }),
+    regular: await doc.embedFont(fonts.regular, FONT_OPTIONS),
+    bold: await doc.embedFont(fonts.bold, FONT_OPTIONS),
   });
 }

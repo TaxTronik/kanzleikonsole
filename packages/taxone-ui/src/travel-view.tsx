@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation';
 import { useState, useTransition } from 'react';
 import type { TravelOverview, TravelStatementView, TripView } from '@taxone/core';
 import { fmtDate, fmtEUR, fmtKm, fmtRate, type Place } from '@taxone/core/client';
-import { useActions } from './action-call';
+import { refreshAfterAnswer, useActions } from './action-call';
 import type { TaxoneActions } from './actions';
 import { Dialog, Empty, ErrorNote, Pager, fmtCount } from './bits';
 import { useTaxone } from './config';
@@ -28,26 +28,28 @@ function TripRow({ trip }: { trip: TripView }) {
       <span className="avatar" aria-hidden>
         <Car className="h-4 w-4" />
       </span>
-      <span className="min-w-0 flex-1">
-        <span className="tx1-row-title block truncate">{trip.to.name}</span>
-        <span className="tx1-row-sub block truncate">
-          {fmtDate(trip.date)} · {trip.purpose}
+      <span className="tx1-row-body">
+        <span className="tx1-row-text">
+          <span className="tx1-row-title block">{trip.to.name}</span>
+          <span className="tx1-row-sub block">
+            {fmtDate(trip.date)} · {trip.purpose}
+          </span>
         </span>
+        <span className="text-right">
+          <span className="tx1-amount block">
+            {trip.amountCents !== null ? fmtEUR(trip.amountCents) : fmtKm(trip.meters)}
+          </span>
+          <span className="tx1-row-sub block">
+            {trip.amountCents !== null ? `${fmtKm(trip.meters)} · ` : ''}
+            {trip.roundTrip ? 'hin und zurück' : 'eine Strecke'}
+          </span>
+        </span>
+        {trip.statementNumber ? (
+          <span className="badge-gray hidden sm:inline-flex">{trip.statementNumber}</span>
+        ) : (
+          <span className="badge-yellow hidden sm:inline-flex">offen</span>
+        )}
       </span>
-      <span className="text-right">
-        <span className="tx1-amount block">
-          {trip.amountCents !== null ? fmtEUR(trip.amountCents) : fmtKm(trip.meters)}
-        </span>
-        <span className="tx1-row-sub block">
-          {trip.amountCents !== null ? `${fmtKm(trip.meters)} · ` : ''}
-          {trip.roundTrip ? 'hin und zurück' : 'eine Strecke'}
-        </span>
-      </span>
-      {trip.statementNumber ? (
-        <span className="badge-gray hidden sm:inline-flex">{trip.statementNumber}</span>
-      ) : (
-        <span className="badge-yellow hidden sm:inline-flex">offen</span>
-      )}
       <ChevronRight className="h-4 w-4 shrink-0 text-disabled" aria-hidden />
     </>
   );
@@ -101,7 +103,7 @@ export function TravelView({
       });
       if (!result.ok) {
         setError(result.error);
-        router.refresh();
+        refreshAfterAnswer(router, result);
         return;
       }
       setConfirm(false);
@@ -318,15 +320,18 @@ export function TravelView({
                   <span className="avatar" aria-hidden>
                     <FileText className="h-4 w-4" />
                   </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="tx1-row-title block truncate">{statement.number}</span>
-                    <span className="tx1-row-sub block truncate">
-                      {periodText(statement.period)} · {count(statement.trips, 'Fahrt', 'Fahrten')}
+                  <span className="tx1-row-body">
+                    <span className="tx1-row-text">
+                      <span className="tx1-row-title block">{statement.number}</span>
+                      <span className="tx1-row-sub block">
+                        {periodText(statement.period)} ·{' '}
+                        {count(statement.trips, 'Fahrt', 'Fahrten')}
+                      </span>
                     </span>
-                  </span>
-                  <span className="text-right">
-                    <span className="tx1-amount block">{fmtEUR(statement.amountCents)}</span>
-                    <span className="tx1-row-sub block">{fmtKm(statement.meters)}</span>
+                    <span className="text-right">
+                      <span className="tx1-amount block">{fmtEUR(statement.amountCents)}</span>
+                      <span className="tx1-row-sub block">{fmtKm(statement.meters)}</span>
+                    </span>
                   </span>
                   <ChevronRight className="h-4 w-4 shrink-0 text-disabled" aria-hidden />
                 </Link>
@@ -445,18 +450,20 @@ export function TravelStatementDetail({ view }: { view: TravelStatementView }) {
               .filter((trip) => trip.businessUnitId === group.businessUnitId)
               .map((trip) => (
                 <li key={trip.id} className="tx1-row">
-                  <span className="min-w-0 flex-1">
-                    <span className="tx1-row-title block truncate">
-                      {trip.from.name} – {trip.to.name}
+                  <span className="tx1-row-body">
+                    <span className="tx1-row-text">
+                      <span className="tx1-row-title block">
+                        {trip.from.name} – {trip.to.name}
+                      </span>
+                      <span className="tx1-row-sub block">
+                        {fmtDate(trip.date)} · {trip.purpose}
+                      </span>
                     </span>
-                    <span className="tx1-row-sub block truncate">
-                      {fmtDate(trip.date)} · {trip.purpose}
-                    </span>
-                  </span>
-                  <span className="text-right">
-                    <span className="tx1-amount block">{fmtEUR(trip.amountCents)}</span>
-                    <span className="tx1-row-sub block">
-                      {fmtKm(trip.meters)} · {trip.roundTrip ? 'hin und zurück' : 'eine Strecke'}
+                    <span className="text-right">
+                      <span className="tx1-amount block">{fmtEUR(trip.amountCents)}</span>
+                      <span className="tx1-row-sub block">
+                        {fmtKm(trip.meters)} · {trip.roundTrip ? 'hin und zurück' : 'eine Strecke'}
+                      </span>
                     </span>
                   </span>
                 </li>

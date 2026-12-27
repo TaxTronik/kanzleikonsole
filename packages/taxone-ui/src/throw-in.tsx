@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useRef, useState } from 'react';
 import { inboundSkippedText } from '@taxone/core/client';
+import { refreshAfterAnswer } from './action-call';
 import { ErrorNote } from './bits';
 import { useTaxone } from './config';
 import { bankSummary, plainDuplicates, type UploadResult } from './inbound-upload';
@@ -65,7 +66,8 @@ export function ThrowIn({ className = '' }: { className?: string }) {
   const uploads = useInboundUploads(paths.inboundUpload, (outcome) => {
     if (!outcome.ok) return setError(outcome.error);
     setResult(outcome.data);
-    router.refresh();
+    // Riss die Verbindung bei den letzten Dateien ab, bleibt die Meldung dazu stehen.
+    refreshAfterAnswer(router, outcome);
   });
   const { uploading, waiting } = uploads;
 

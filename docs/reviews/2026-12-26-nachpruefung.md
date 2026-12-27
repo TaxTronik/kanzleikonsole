@@ -103,20 +103,27 @@ Die Nachprüfung fand 30 weitere Fehler: 9 mittlere und 21 niedrige, keinen hohe
 
 `packages/taxone-core`, `packages/taxone-ui` und `packages/fibu-contract` sind geprüfte Kopien. Die Behebung gehört in die Quelle, danach wird neu übernommen.
 
-- [ ] **NP-23 (mittel, schon auf `main`) Bankabgleich vermerkt den falschen Beleg als bezahlt** (`packages/taxone-core/src/bank.ts:998`).
+- [x] **NP-23 (mittel, schon auf `main`) Bankabgleich vermerkt den falschen Beleg als bezahlt** (`packages/taxone-core/src/bank.ts:998`).
       RG-123 gilt als genannt, wenn im Verwendungszweck RG-1234 steht. Bei gleichem Betrag wird ohne Rückfrage zugeordnet, auch bei fremder IBAN. Vorschlag: In `numberFinder` darf an eine Ziffer am Rand der Nummer keine weitere Ziffer anschließen.
-- [ ] **NP-24 (niedrig, neu seit `main`) Monatspaket: teilweise bezahlte Rechnung fehlt unter „Was noch fehlt“** (`packages/taxone-core/src/package-service.ts:406`).
+      **Nachtrag vom 27. Dezember 2026:** behoben, [Nachweis](2026-12-27-taxone-uebernahme.md#befunde).
+- [x] **NP-24 (niedrig, neu seit `main`) Monatspaket: teilweise bezahlte Rechnung fehlt unter „Was noch fehlt“** (`packages/taxone-core/src/package-service.ts:406`).
       Der Filter vergleicht den Anzeigetext. Vorschlag: nach Belegart und Status filtern.
-- [ ] **NP-25 (niedrig, neu seit `main`) Versand-Mail fordert nach einer Teilzahlung weiter den ganzen Betrag** (`packages/taxone-core/src/monthly-service.ts:253`).
+      **Nachtrag vom 27. Dezember 2026:** behoben, [Nachweis](2026-12-27-taxone-uebernahme.md#befunde).
+- [x] **NP-25 (niedrig, neu seit `main`) Versand-Mail fordert nach einer Teilzahlung weiter den ganzen Betrag** (`packages/taxone-core/src/monthly-service.ts:253`).
       Vorschlag: gezahlten Betrag und Rest nennen. Dabei klären, ob PDF und GiroCode beim vollen Betrag bleiben.
-- [ ] **NP-26 (niedrig, neu seit `main`) Nach „Nein“ zur Doppelfrage legt dieselbe Datei die Buchung erneut an** (`packages/taxone-core/src/bank-duplicates.ts:617`).
+      **Nachtrag vom 27. Dezember 2026:** behoben, [Nachweis](2026-12-27-taxone-uebernahme.md#befunde).
+- [x] **NP-26 (niedrig, neu seit `main`) Nach „Nein“ zur Doppelfrage legt dieselbe Datei die Buchung erneut an** (`packages/taxone-core/src/bank-duplicates.ts:617`).
       Belegt für Dateien mit einer Zeile und ohne Kontospalte. Vorschlag: Das Nein dauerhaft vermerken; das betrifft auch die Ablage in fibu.
-- [ ] **NP-27 (niedrig, neu seit `main`) Monatspaket: Beleg mit Teilzahlung im Monat fehlt in der Belegtabelle** (`packages/taxone-core/src/package-service.ts:269`).
+      **Nachtrag vom 27. Dezember 2026:** behoben, [Nachweis](2026-12-27-taxone-uebernahme.md#befunde).
+- [x] **NP-27 (niedrig, neu seit `main`) Monatspaket: Beleg mit Teilzahlung im Monat fehlt in der Belegtabelle** (`packages/taxone-core/src/package-service.ts:269`).
       Teilweise bestätigt: Das Verhalten steht fest, TX1-MON-004 sagt aber nicht, ob der Tag einer Teilzahlung als Zahlungstag gilt. Zuerst die Regel klären.
-- [ ] **NP-28 (niedrig, schon auf `main`) Belegstapel verliert Eingaben nach Verbindungsabbruch** (`packages/taxone-ui/src/assignment-view.tsx:306`).
+      **Nachtrag vom 27. Dezember 2026:** behoben, [Nachweis](2026-12-27-taxone-uebernahme.md#befunde).
+- [x] **NP-28 (niedrig, schon auf `main`) Belegstapel verliert Eingaben nach Verbindungsabbruch** (`packages/taxone-ui/src/assignment-view.tsx:306`).
       Lücke in FP-L1-N04. Vorschlag: Entwurf je Beleg halten und bei einem Fehlschlag wieder einsetzen.
-- [ ] **NP-29 (niedrig, neu seit `main`) Ansichten laden auch ohne Serverantwort nach, die Meldung geht verloren** (`packages/taxone-ui/src/monthly-view.tsx:221`).
+      **Nachtrag vom 27. Dezember 2026:** behoben, [Nachweis](2026-12-27-taxone-uebernahme.md#befunde).
+- [x] **NP-29 (niedrig, neu seit `main`) Ansichten laden auch ohne Serverantwort nach, die Meldung geht verloren** (`packages/taxone-ui/src/monthly-view.tsx:221`).
       Weitere Stellen: `travel-view.tsx:104`, `document-detail.tsx:1131`, `reading-poll.ts:55`. Vorschlag: nur nachladen, wenn der Server geantwortet hat.
+      **Nachtrag vom 27. Dezember 2026:** behoben, [Nachweis](2026-12-27-taxone-uebernahme.md#befunde).
 - [ ] **NP-30 (niedrig, schon auf `main`) Neubuchung übernimmt einen Teil der Stornobegründung in den Buchungstext** (`packages/fibu-contract/src/anzeige/stapel.ts:91`).
       Tritt ein, wenn die Begründung einen Gedankenstrich enthält. Vorschlag: fibu liefert Originaltext oder Grund als eigenes Feld.
       **Nachtrag vom 26. Dezember 2026:** behoben mit dem Vertrag von fibu `4dfb2b3`, Nachweis in der
@@ -129,7 +136,8 @@ Die Tests aus taxone liefen am übernommenen Stand `0084326`: Kern 932 und Oberf
 
 - [x] **FP-L1-N01:** `editor-lines.test.ts`, `editor-price-mode.test.ts`, `editor-stash.test.ts`; zusätzlich eine eigene Probe mit Öffnen, Speichern und Zurückholen.
 - [x] **FP-L1-N07:** `inbound-base.test.ts`, `inbound-form.test.ts`; zusätzlich eine eigene Probe.
-- [ ] **FP-L1-N04:** `action-call.test.ts` besteht, im Belegstapel gehen Eingaben aber weiter verloren (NP-28).
+- [x] **FP-L1-N04:** `action-call.test.ts` besteht, im Belegstapel gehen Eingaben aber weiter verloren (NP-28).
+      **Nachtrag vom 27. Dezember 2026:** behoben, [Nachweis](2026-12-27-taxone-uebernahme.md#befunde).
 
 ## Prüfläufe am behobenen Stand
 

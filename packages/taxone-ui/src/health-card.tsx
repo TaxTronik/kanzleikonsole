@@ -55,7 +55,7 @@ export function HealthCard({
               ? 'Die Prüfung ließ sich nicht abschließen'
               : 'Alles in Ordnung?'}
         </span>
-        <span className="block truncate text-sm text-muted">
+        <span className="block break-words text-sm text-muted">
           {health
             ? detailOf(health)
             : state === 'pending'
