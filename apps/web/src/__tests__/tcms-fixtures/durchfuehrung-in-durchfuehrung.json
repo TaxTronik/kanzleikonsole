@@ -170,17 +170,20 @@
     {
       "id": "cmvf9pzxy003hfu7d353rnf3j",
       "periodeLabel": "August 2026",
-      "anzeige": "OHNE_BEFUND"
+      "anzeige": "OHNE_BEFUND",
+      "entfernt": false
     },
     {
       "id": "cmvf9pzxu003ffu7dzqewsk10",
       "periodeLabel": "Juli 2026",
-      "anzeige": "OHNE_BEFUND"
+      "anzeige": "OHNE_BEFUND",
+      "entfernt": false
     },
     {
       "id": "cmvf9pzxq003dfu7dj6t7dgri",
       "periodeLabel": "Juni 2026",
-      "anzeige": "OHNE_BEFUND"
+      "anzeige": "OHNE_BEFUND",
+      "entfernt": false
     }
   ],
   "nachtraege": [],

@@ -77,7 +77,7 @@ export function periodeAusLabel(label: string): Periode | null {
 /** Alle Perioden des Turnus, deren Ende in [von, bis] liegt. */
 export function perioden(turnus: Turnus, von: Date, bis: Date): Periode[] {
   const out: Periode[] = [];
-  if (turnus === 'KEIN') return out;
+  if (turnus === 'KEIN' || von.getTime() > bis.getTime()) return out;
   for (let jahr = von.getUTCFullYear() - 1; jahr <= bis.getUTCFullYear(); jahr++) {
     const kandidaten =
       turnus === 'MONATLICH'
@@ -96,9 +96,4 @@ export function perioden(turnus: Turnus, von: Date, bis: Date): Periode[] {
 export function monatSchluessel(d: Date): string {
   const t = kalendertagVon(d);
   return `${String(t.getUTCFullYear()).padStart(4, '0')}-${String(t.getUTCMonth() + 1).padStart(2, '0')}`;
-}
-
-export function monatLabel(d: Date): string {
-  const t = kalendertagVon(d);
-  return `${MONATE[t.getUTCMonth()]} ${t.getUTCFullYear()}`;
 }

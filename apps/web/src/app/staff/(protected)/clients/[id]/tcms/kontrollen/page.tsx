@@ -35,7 +35,7 @@ import {
 } from '@/components/tcms/bereich-b/seite';
 import { TcmsPflichthinweis } from '@/components/tcms/disclaimer';
 import { KontrolleDetailBereich } from '@/components/tcms/kontrollen/detail';
-import { kontrolleAuditPersonen } from '@/components/tcms/kontrollen/labels';
+import { kontrolleAuditPersonen, ohnePlan } from '@/components/tcms/kontrollen/labels';
 import { KontrollMatrix, KontrollTabelle } from '@/components/tcms/kontrollen/liste';
 import type { PersonOption } from '@/components/tcms/kontrollen/zustaendigkeit';
 import { TcmsKopf } from '@/components/tcms/kopf';
@@ -234,6 +234,7 @@ export default async function TcmsKontrollenPage({
                 risikoCode={new Map(ctx.risiken.map((r) => [r.id, r.code]))}
                 namen={namen}
                 wirksamAb={liste.wirksamAb}
+                ohnePlan={(k) => ohnePlan(ctx, k)}
                 detailHref={detailHref}
                 risikoHref={risikoHref}
                 feststellungHref={(fid) =>

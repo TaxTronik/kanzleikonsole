@@ -361,6 +361,7 @@ Einen kanzleiweiten Hinweis liest jede Person für sich (`notification_read`,
 | Rücksprungziel nach der Anmeldung, beide Seiten   | lib/return-to + auth/login-path            | `return-to.test.ts` + `login-return-to.test.ts` + `staff-page.test.ts` + `anmeldeziel-guard.test.ts`              |
 | GwG-Sperre Portal-Zugang                          | DB-Trigger + Session-Check                 | `gwg-allow-active.test.ts` + portal.ts-Revalidierung                                                              |
 | Alle Actions geguarded                            | AST-Scan                                   | `server-action-authz.test.ts`                                                                                     |
+| Mandantenzugriff in Actions und Routen            | Bestand der Prüfungen aus dem Syntaxbaum   | `mandantenzugriff-authz.test.ts`                                                                                  |
 | Inbox-RLS und Rechteentzug                        | Inbox-Policies + Safe-Projection           | `portal-inbox-rls.test.ts`                                                                                        |
 
 ## Autorisierungsidentische Suche

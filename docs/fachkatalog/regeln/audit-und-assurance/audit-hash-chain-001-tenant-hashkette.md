@@ -92,6 +92,7 @@ test_refs:
   - packages/evidence/src/__tests__/hash-chain.test.ts
   - packages/evidence/src/__tests__/canonical-json.property.test.ts
   - packages/evidence/src/__tests__/canonical-json-keys.test.ts
+  - packages/evidence/src/__tests__/pruefkette-format.test.ts
   - packages/evidence/src/__tests__/chain-walk.test.ts
   - packages/evidence/src/__tests__/verify-checkpoint-db.test.ts
   - packages/evidence/src/__tests__/record-isolation-db.test.ts
@@ -267,6 +268,12 @@ Aufzeichnung, Onlineprüfung und Archivprüfung verwenden weiterhin dieselbe
 korrigierte Abbildung; ein stiller Rückfall auf die fehlerhafte Abbildung
 findet nicht statt.
 
+Die kanonische Reihenfolge ist nicht rein alphabetisch: Ganzzahlige Schlüssel
+wie Kennzahlen stehen zuerst und nach ihrem Wert, alle übrigen folgen nach
+UTF-16-Einheiten. Das vollständige Format steht in
+`docs/development/module/audit-protokollierung.md`; feste Vektoren halten es
+fest. Vorhandene Hashes sind davon nicht berührt.
+
 Inbox-Call-Sites sollen technische Ressourcen-IDs, Statusmerkmale und Zähler
 protokollieren, jedoch keine Nachrichtentexte, Betreffe, Originaldateinamen,
 Mandantennamen, Suchbegriffe, Scannerdiagnosen oder freien Ablehnungstexte.
@@ -431,6 +438,12 @@ JSON-Datenmodell, in dem auch `jsonb` speichert; dazu erzeugt er ausdrücklich
 `-0`. Deterministische Tests belegen, dass `-0` und `0` identisch kanonisiert
 und gehasht werden und `record()` den Wert als `0` speichert und genau den
 gespeicherten Wert hasht.
+
+`pruefkette-format.test.ts` prüft Kanonisierung, Startwert, Ereignishash und ein
+Archivsegment gegen feste Vektoren. `test_pruefkette_format.py` rechnet dieselben
+Vektoren in Python nach, ohne Code des Produkts und nach der Formatbeschreibung
+geschrieben. Damit fällt eine unbeabsichtigte Formatänderung auf. Den Text der
+Beschreibung liest kein Test.
 
 `admin-break-glass.test.ts` belegt, dass der ADMIN-Owner-Reset das Audit vor
 der Credential-Ausgabe schreibt, erst danach committen darf und bei einem

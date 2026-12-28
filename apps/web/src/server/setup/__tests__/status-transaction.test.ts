@@ -6,6 +6,7 @@ import type { TenantContext } from '@taxtronik/db';
 const m = vi.hoisted(() => ({
   withTenantContext: vi.fn(),
   settings: new Map<string, unknown>(),
+  settingRead: vi.fn(),
   contactCount: vi.fn(),
   clientCount: vi.fn(),
 }));
@@ -14,7 +15,7 @@ vi.mock('@taxtronik/db', () => ({ withTenantContext: m.withTenantContext }));
 vi.mock('@taxtronik/db/tenant-context', () => ({ withTenantContext: m.withTenantContext }));
 vi.mock('@/server/db/prisma-owner', () => ({ prismaOwner: {} }));
 
-import { getSetupStatus } from '../status';
+import { getSetupStatus, getVisibleSetupStatus } from '../status';
 import { SETUP_DISMISSED_SETTING_KEY } from '../constants';
 import { invalidateBrandingCache } from '@/server/settings/layout-settings';
 
@@ -30,6 +31,7 @@ const tx = {
       select: { value?: true; tenantId?: true };
     }) => {
       const key = where.tenantId_key.key;
+      m.settingRead(key);
       if (!m.settings.has(key)) return null;
       return select.tenantId ? { tenantId: 'tenant-a' } : { value: m.settings.get(key) };
     },
@@ -100,4 +102,29 @@ describe('getSetupStatus', () => {
     expect(status.dismissed).toBe(true);
     expect(m.withTenantContext).toHaveBeenCalledTimes(1);
   });
+});
+
+describe('getVisibleSetupStatus', () => {
+  it('fragt bei ausgeblendeter Checkliste nur diese Einstellung ab', async () => {
+    m.settings.delete('modules');
+    m.settings.set(SETUP_DISMISSED_SETTING_KEY, { dismissed: true });
+
+    expect(await getVisibleSetupStatus(CTX)).toBeNull();
+    expect(m.settingRead.mock.calls).toEqual([[SETUP_DISMISSED_SETTING_KEY]]);
+    expect(m.contactCount).not.toHaveBeenCalled();
+    expect(m.clientCount).not.toHaveBeenCalled();
+    expect(m.withTenantContext).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([undefined, { dismissed: false }, { dismissed: 'true' }])(
+    'liefert bei Einstellung %j dasselbe wie die Administration',
+    async (value) => {
+      m.settings.delete('modules');
+      if (value) m.settings.set(SETUP_DISMISSED_SETTING_KEY, value);
+
+      const status = await getVisibleSetupStatus(CTX);
+      expect(status).toEqual(await getSetupStatus(CTX));
+      expect(status).toMatchObject({ allDone: false, dismissed: false });
+    },
+  );
 });

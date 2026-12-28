@@ -53,6 +53,7 @@ const VIER_AUGEN: Readonly<Record<VierAugenArt, { label: string; icon: LucideIco
   FREQUENZ: { label: 'Frequenzabweichung', icon: CalendarClock },
   ENTFALLEN: { label: 'Entfallen', icon: CalendarClock },
   VERWERFEN: { label: 'Verwerfen', icon: Ban },
+  EREIGNIS_VERWERFEN: { label: 'Verwerfen', icon: Ban },
   RISIKOFREIGABE: { label: 'Inventarfreigabe', icon: UserCheck },
 };
 
@@ -69,6 +70,8 @@ function vierAugenHref(v: Korb['vierAugen'][number]): string {
       return objekt ? `${b}/kontrollen?kontrolle=${objekt}` : `${b}/kontrollen`;
     case 'VERWERFEN':
       return objekt ? `${b}/feststellungen/${objekt}` : `${b}/feststellungen`;
+    case 'EREIGNIS_VERWERFEN':
+      return objekt ? `${b}/ereignisse?e=${objekt}` : `${b}/ereignisse`;
     case 'ENTFALLEN':
       return objekt ? `${b}/durchfuehrungen/${objekt}` : `${b}/durchfuehrungen`;
     case 'RISIKOFREIGABE':

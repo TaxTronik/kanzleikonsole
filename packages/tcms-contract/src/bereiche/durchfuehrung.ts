@@ -16,7 +16,13 @@
 
 import { z } from 'zod';
 import { VERWEIGERUNG_GRUENDE } from '../fehler';
-import { einzeilig, gueltigerDateiname, mitTextBasis, StandSchema } from './lesepfade';
+import {
+  einzeilig,
+  GesehenSchema,
+  gueltigerDateiname,
+  mitTextBasis,
+  StandSchema,
+} from './lesepfade';
 
 // ---------------------------------------------------------------------------
 // Grenzen und Bausteine
@@ -65,9 +71,6 @@ const ziel = {
   mandantId: MandantIdSchema,
   durchfuehrungId: DurchfuehrungIdSchema,
 };
-
-/** SHA-256 (hex, klein) eines gesehenen Stands (Inhalt bzw. Antrag, TS-05). */
-const GesehenSchema = z.string().regex(/^[0-9a-f]{64}$/, 'Ungültiges Stand-Merkmal');
 
 // ---------------------------------------------------------------------------
 // Lesen
@@ -594,6 +597,11 @@ export const DurchfuehrungDetailSchema = z
     kontrolle: z
       .object({
         ...kontrolleFelder,
+        /**
+         * Designbeurteilung der Kontrolle, nicht des geplanten Stands (`version`): bei
+         * offenen Durchführungen die zum Stichtag gültige, bei abgeschlossenen und
+         * entfallenen die beim Abschluss gültige.
+         */
         design: z.enum(['ANGEMESSEN', 'NICHT_BEURTEILT', 'MANGEL']),
         designVon: PersonId.nullable(),
         designAm: Zeitpunkt.nullable(),
@@ -634,7 +642,16 @@ export const DurchfuehrungDetailSchema = z
       ]),
     ),
     risiken: z.array(z.object({ id: z.string(), code: z.string(), titel: z.string() }).strict()),
-    letzte: z.array(DurchfuehrungKurzSchema),
+    /** Bis zu drei frühere Perioden derselben Kontrolle, jüngste zuerst. */
+    letzte: z.array(
+      DurchfuehrungKurzSchema.extend({
+        /**
+         * Nur im historischen Stand `true`: am Stichtag geplant, später durch eine Neuplanung
+         * entfernt (wie im Kontext). `id` ist dann keine Durchführungs-ID.
+         */
+        entfernt: z.boolean(),
+      }),
+    ),
     nachtraege: z.array(DurchfuehrungKurzSchema),
     verlauf: z.array(DurchfuehrungVerlaufSchema),
     /** Personen, die an der Durchführung mitgewirkt haben (dürfen nicht gegenzeichnen). */

@@ -12,8 +12,16 @@
 # Die Image-Referenz muss der des worker-Dienstes in
 # infra/compose/docker-compose.app.yml entsprechen (Test in
 # scripts/tests/ops-lib.test.sh).
+#
+# Beide Profile laufen ohne Bind-Mounts: Die Pruefung liest nur die Umgebung
+# und Compose-Secrets (fibu), laeuft aber vor backup-dir-init. Mit dem
+# restore-drill-Mount des Workers scheiterte sie dort, wo Docker das
+# Verzeichnis auf der Ablage nicht selbst anlegen darf (NFS mit root_squash).
 # =============================================================================
 
 services:
   app:
     image: ${TAXTRONIK_IMAGE_PREFIX:-taxtronik}/worker:${TAXTRONIK_VERSION:-dev}${TAXTRONIK_WORKER_DIGEST_SUFFIX:-}
+    volumes: !override []
+  worker:
+    volumes: !override []

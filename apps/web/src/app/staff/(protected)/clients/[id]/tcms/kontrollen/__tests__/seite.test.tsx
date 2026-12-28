@@ -286,6 +286,36 @@ describe('Kontrollmatrix – Detail', () => {
     expect(detail.textContent).toContain('nach dem Stichtag durch eine Neuplanung entfernt');
   });
 
+  it('mit Turnus nie planmäßig geplant: Hinweis, auch nach einer Zusatzkontrolle ohne Befund', async () => {
+    const daten = tcmsFixtures.kontrolleKEc08();
+    const eintrag = liste.kontrollen.find((k) => k.code === 'K-EC-08')!;
+    for (const k of [daten.kontrolle, eintrag]) {
+      Object.assign(k, { betrieb: 'KEINE', turnusVerstrichenSeit: null });
+    }
+    const vorlage = kontext.durchfuehrungen[0]!;
+    const zusatz = { ...vorlage, kontrolleId: eintrag.id, ausserplanmaessig: true };
+    const zeige = async (durchfuehrungen: (typeof kontext)['durchfuehrungen']) => {
+      kontext.durchfuehrungen = durchfuehrungen;
+      antworten({ detail: ok(daten) });
+      document.body.innerHTML = '';
+      await renderServer(TcmsKontrollenPage(mit({ kontrolle: eintrag.id })));
+      return screen.getByRole('region', { name: /^K-EC-08 · / }).textContent;
+    };
+    const HINWEIS = 'Ohne planmäßige Durchführung: Im Wirksamkeitszeitraum ist keine';
+    const inDerListe = () =>
+      screen
+        .queryAllByText('ohne planmäßige Durchführung')
+        .some((x) => x.closest('tr')?.textContent?.includes('K-EC-08'));
+    expect(await zeige([zusatz])).toContain(HINWEIS);
+    expect(inDerListe()).toBe(true);
+    expect(await zeige([zusatz, { ...zusatz, ausserplanmaessig: false }])).not.toContain(HINWEIS);
+    expect(inDerListe()).toBe(false);
+    // Ohne festgelegten Zeitraum plant der Dienst noch nichts; das ist keine Lücke.
+    kontext.programm!.wirksamAb = null;
+    expect(await zeige([zusatz])).not.toContain(HINWEIS);
+    expect(inDerListe()).toBe(false);
+  });
+
   it('freigegebene Abweichung: Aufheben statt Entscheiden', async () => {
     await renderServer(TcmsKontrollenPage(mit({ kontrolle: idVon('K-EC-08') })));
     const detail = screen.getByRole('region', { name: /^K-EC-08 · / });

@@ -2,13 +2,17 @@
 // Struktur-Guardrail: geschuetzte API-Routes muessen das passende Auth-Primitiv
 // referenzieren. UI-/Server-Action-Tests reichen nicht fuer direkte API-Zugriffe:
 // eine neue route.ts unter /api/staff oder /api/portal darf nicht versehentlich
-// ohne staffAuth/portalAuth entstehen.
+// ohne staffAuth/portalAuth entstehen. Namen in Kommentaren und Strings zaehlen
+// nicht. Die uebrigen Routen, jeden einzelnen Handler und den Mandantenzugriff
+// prueft mandantenzugriff-authz.test.ts.
 // =============================================================================
 
 import { describe, expect, it } from 'vitest';
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { readdirSync, statSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import * as ts from 'typescript';
+import { bezeichner, parseSource } from './use-server-sources';
 
 const APP_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'app');
 
@@ -27,6 +31,11 @@ const protectedRouteFiles = walk(join(APP_DIR, 'api')).filter((file) => {
   return rel.startsWith('api/staff/') || rel.startsWith('api/portal/');
 });
 
+const ohneKommentare = (quelle: ts.SourceFile): string =>
+  ts.createPrinter({ removeComments: true }).printFile(quelle);
+const ruft = (quelle: ts.SourceFile, name: string): boolean =>
+  bezeichner(quelle).split(' ').includes(`${name}(`);
+
 interface AlternativeAuth {
   reason: string;
   validate: (source: string) => boolean;
@@ -40,8 +49,7 @@ const validatesKnowledgeStaffActionGuard = (source: string): boolean =>
 /** Genau die Weitergabe von `/api/live`, sonst nichts. */
 const LIVENESS_ONLY: AlternativeAuth = {
   reason: 'reine Prozess-Liveness ohne Daten; lib/reachable-refresh.ts fragt sie vor dem Nachladen',
-  validate: (source) =>
-    source.replace(/^\/\/.*$/gmu, '').trim() === "export { GET } from '@/app/api/live/route';",
+  validate: (source) => source.trim() === "export { GET } from '@/app/api/live/route';",
 };
 
 const ALTERNATIVE_AUTH: Record<string, AlternativeAuth> = {
@@ -177,15 +185,22 @@ describe('geschuetzte API-Routes sind autorisiert (Struktur-Guardrail)', () => {
     expect(einstiegAlternative('api/portal/fibu-export/route.ts')).toBeUndefined();
   });
 
+  it('zaehlt Namen in Kommentaren und Strings nicht', () => {
+    const quelle = (text: string) => parseSource('route.ts', text);
+    expect(ruft(quelle('const s = await staffAuth();'), 'staffAuth')).toBe(true);
+    expect(ruft(quelle("/* staffAuth() */ log('staffAuth()');"), 'staffAuth')).toBe(false);
+    expect(ohneKommentare(quelle('// await staffAuth()\nf();')).trim()).toBe('f();');
+  });
+
   for (const file of protectedRouteFiles) {
     const rel = relative(APP_DIR, file).replace(/\\/g, '/');
-    const source = readFileSync(file, 'utf8');
+    const quelle = parseSource(file);
     const expectedPrimitive = rel.startsWith('api/staff/') ? 'staffAuth' : 'portalAuth';
     const alternative = ALTERNATIVE_AUTH[rel] ?? einstiegAlternative(rel);
 
     it(`${rel}: referenziert ${expectedPrimitive} oder dokumentierte Alternative`, () => {
-      const hasExpected = source.includes(expectedPrimitive);
-      const hasAlternative = alternative?.validate(source) ?? false;
+      const hasExpected = ruft(quelle, expectedPrimitive);
+      const hasAlternative = alternative?.validate(ohneKommentare(quelle)) ?? false;
       expect(
         hasExpected || hasAlternative,
         `${rel} muss ${expectedPrimitive} oder eine explizit dokumentierte Alternative nutzen` +

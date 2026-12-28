@@ -3532,6 +3532,38 @@ test_run_backup_uses_resolved_host_path() {
   pass "host backup maps the compose backup directory instead of using the container path"
 }
 
+# Regel BACKUP-DRILL-INTEGRITY-001: Der Worker bindet nur restore-drill ein. Darf
+# backup-dir-init auf der Ablage nichts anlegen (NFS mit root_squash), entsteht das
+# Verzeichnis durch den Operator; ein vorhandenes bleibt samt Inhalt. Docker hat dort
+# ebenso wenig Rechte und braucht den Durchgang, auch nach spaeteren Sicherungen.
+test_backup_dir_init_prepares_the_worker_drill_directory() {
+  local root="$TMP_DIR/drill-ablage" out="$TMP_DIR/drill-ablage.out" lauf
+  mkdir -p "$root/infra/compose"
+  for lauf in erster zweiter; do
+    (
+      ROOT="$root" BACKUP_HOST_DIR="../../sicherung"
+      docker() { :; }
+      compose() { return 1; }
+      run_backup_dir_init
+    ) >"$out" 2>&1 || test_fail "$lauf Lauf: a failing backup-dir-init stopped the start"
+    assert_contains "$out" "backup-dir-init konnte den Bind-Mount nicht korrigieren"
+    [[ "$(file_mode "$root/sicherung/restore-drill")" == "700" ]] || test_fail "$lauf Lauf: restore-drill is not private"
+    [[ "$lauf" == erster ]] || [[ -e "$root/sicherung/restore-drill/laufkopie" ]] || test_fail "restore-drill was replaced"
+    : >"$root/sicherung/restore-drill/laufkopie"
+    ( ROOT="$root" BACKUP_HOST_DIR="../../sicherung"; prepare_backup_host_dir ) >/dev/null 2>&1
+    [[ "$(file_mode "$root/sicherung")" == "771" ]] || test_fail "$lauf Lauf: docker cannot reach restore-drill"
+  done
+  rm -rf -- "$root/sicherung"
+  (
+    ROOT="$root" BACKUP_HOST_DIR="../../sicherung"
+    docker() { :; }
+    compose() { :; }
+    run_backup_dir_init
+  ) >"$out" 2>&1 || test_fail "backup-dir-init failed"
+  [[ "$(file_mode "$root/sicherung")" == "770" ]] || test_fail "the backup directory is open without need"
+  pass "the drill directory of the worker exists before the worker starts"
+}
+
 test_run_backup_respects_explicit_staging_path() {
   local root="$TMP_DIR/run-backup-staging-root"
   local staging="$TMP_DIR/run-backup-staging"
@@ -6542,6 +6574,7 @@ run_test test_pre_migration_backup_requires_a_proven_first_deploy
 run_test test_backup_manifest_detects_tampering
 run_test test_host_tool_deps_refresh_stale_checkout
 run_test test_run_backup_uses_resolved_host_path
+run_test test_backup_dir_init_prepares_the_worker_drill_directory
 run_test test_n8n_dump_publishes_only_a_complete_archive
 run_test test_object_export_propagates_bucket_failure
 run_test test_object_export_has_a_complete_manifest_or_none

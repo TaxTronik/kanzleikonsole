@@ -75,3 +75,33 @@ export function VertraulichBadge() {
     </span>
   );
 }
+
+/**
+ * Kennzeichen „vertraulich“ zum Stichtag. Weicht der heutige Wert ab, steht er
+ * daneben: Er entscheidet mit, wer die Feststellung im Rückblick sieht.
+ */
+export function VertraulichStand({
+  vertraulich,
+  aktuell,
+}: {
+  vertraulich: boolean;
+  aktuell: boolean;
+}) {
+  return (
+    <>
+      {vertraulich ? <VertraulichBadge /> : null}
+      {vertraulich !== aktuell ? (
+        <span
+          className="badge-gray"
+          title={
+            aktuell
+              ? 'Zum Stichtag nicht vertraulich; heute nur für Beteiligte sichtbar'
+              : 'Zum Stichtag vertraulich; heute nicht mehr'
+          }
+        >
+          heute: {aktuell ? 'vertraulich' : 'nicht vertraulich'}
+        </span>
+      ) : null}
+    </>
+  );
+}

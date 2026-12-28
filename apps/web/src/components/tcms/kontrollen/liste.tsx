@@ -76,6 +76,7 @@ interface ZeilenKontext {
   risikoCode: ReadonlyMap<string, string>;
   namen: TcmsNamen;
   wirksamAb: string | null;
+  ohnePlan: (k: KontrolleEintrag) => boolean;
   detailHref: (kontrolleId: string) => string;
   risikoHref: (risikoId: string) => string;
   feststellungHref: (feststellungId: string) => string;
@@ -172,7 +173,7 @@ function LetzteZelle({ k, z }: { k: KontrolleEintrag; z: ZeilenKontext }) {
   );
 }
 
-function NaechsteZelle({ k, wirksamAb }: { k: KontrolleEintrag; wirksamAb: string | null }) {
+function NaechsteZelle({ k, z }: { k: KontrolleEintrag; z: ZeilenKontext }) {
   const n = k.naechste;
   let inhalt;
   if (n) {
@@ -188,7 +189,7 @@ function NaechsteZelle({ k, wirksamAb }: { k: KontrolleEintrag; wirksamAb: strin
     );
   } else if (k.frequenz.turnus === 'KEIN') {
     inhalt = <span className="text-secondary">nach Ereignis</span>;
-  } else if (!wirksamAb) {
+  } else if (!z.wirksamAb) {
     inhalt = (
       <span
         className="text-xs text-muted"
@@ -216,6 +217,14 @@ function NaechsteZelle({ k, wirksamAb }: { k: KontrolleEintrag; wirksamAb: strin
           title={turnusVerstrichenText(k.turnusVerstrichenSeit)}
         >
           Turnus verstrichen
+        </span>
+      ) : null}
+      {z.ohnePlan(k) ? (
+        <span
+          className="badge-yellow mt-1 block w-fit"
+          title="Im Wirksamkeitszeitraum ist keine Durchführung geplant; Zusatzkontrollen ohne Befund zählen im Netto (Betrieb) nicht."
+        >
+          ohne planmäßige Durchführung
         </span>
       ) : null}
     </td>
@@ -281,7 +290,7 @@ function KontrollZeile({
         />
       </td>
       <LetzteZelle k={k} z={z} />
-      <NaechsteZelle k={k} wirksamAb={z.wirksamAb} />
+      <NaechsteZelle k={k} z={z} />
     </tr>
   );
 }
@@ -291,6 +300,7 @@ export function KontrollTabelle({
   risikoCode,
   namen,
   wirksamAb,
+  ohnePlan,
   detailHref,
   risikoHref,
   feststellungHref,
@@ -300,6 +310,7 @@ export function KontrollTabelle({
   risikoCode: ReadonlyMap<string, string>;
   namen: TcmsNamen;
   wirksamAb: string | null;
+  ohnePlan: (k: KontrolleEintrag) => boolean;
   detailHref: (kontrolleId: string) => string;
   risikoHref: (risikoId: string) => string;
   feststellungHref: (feststellungId: string) => string;
@@ -353,7 +364,15 @@ export function KontrollTabelle({
             <KontrollZeile
               key={k.id}
               k={k}
-              z={{ risikoCode, namen, wirksamAb, detailHref, risikoHref, feststellungHref }}
+              z={{
+                risikoCode,
+                namen,
+                wirksamAb,
+                ohnePlan,
+                detailHref,
+                risikoHref,
+                feststellungHref,
+              }}
               ausgewaehlt={ausgewaehlt === k.id}
             />
           ))}

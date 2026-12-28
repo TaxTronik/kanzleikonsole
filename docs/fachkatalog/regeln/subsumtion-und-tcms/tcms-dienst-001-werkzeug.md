@@ -58,6 +58,7 @@ code_refs:
   - apps/web/src/components/tcms/formular.ts
   - apps/web/src/server/tcms/bereich-b/laender-formular.ts
   - apps/web/src/components/tcms/feststellung.tsx
+  - apps/web/src/components/tcms/badges.tsx
   - apps/web/src/components/tcms/disclaimer.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/tcms/cockpit.tsx
   - apps/web/src/lib/navigation-registry.ts
@@ -106,6 +107,10 @@ code_refs:
   - apps/web/src/server/tcms/durchfuehrung/formular.ts
   - apps/web/src/components/tcms/durchfuehrung/formulare.tsx
   - apps/web/src/components/tcms/durchfuehrung/durchfuehrung-link.tsx
+  - apps/web/src/components/tcms/durchfuehrung/karten.tsx
+  - apps/web/src/components/tcms/ereignisse/folgen.tsx
+  - apps/web/src/components/tcms/kontrollen/labels.ts
+  - apps/web/src/components/tcms/kontrollen/liste.tsx
   - apps/web/src/components/tcms/kontrollen/detail.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/tcms/actions.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/tcms/zeitraum-fortsetzen.tsx
@@ -318,8 +323,9 @@ die Auswirkung, im Review den Abschnittshash. Länder und Risiken übermitteln
 die angezeigte Stand-ID je Eintrag. Der Assistent sendet die vor der
 Bearbeitung gelesene Revisionsnummer. Abschnitte der Beschreibung senden den
 SHA-256 des angezeigten Abschnitts (nach dem Speichern den der eigenen
-Speicherantwort), Würdigungsangaben einer Feststellung die angezeigten Werte
-von Schwere, Auswirkung und Ursache. Der Dienst vergleicht beides unter seiner
+Speicherantwort), Würdigungsangaben einer Feststellung das Merkmal, das der
+Dienst zu Schwere, Auswirkung und Ursache mitliefert (`wuerdigungMerkmal`); im
+historischen Stand fehlt es, und der Dialog bleibt gesperrt. Der Dienst vergleicht beides unter seiner
 Sperre; die kanzleikonsole liest dafür nichts mehr nach. Kontaktrollen
 nimmt der Dienst ohne gesehenen Stand an. Die kanzleikonsole liest ihn deshalb
 vor dem Speichern neu und weist ab, wenn er nicht mehr dem Formular
@@ -366,7 +372,23 @@ Cockpit setzt den Wirksamkeitszeitraum vom angezeigten Ende aus fort. Ist der
 Turnus einer Kontrolle ohne weitere Planung verstrichen
 (`turnusVerstrichenSeit`) oder der Plan eines Rückblicks unvollständig
 (`planUnvollstaendig`), sagt die Kontrollmatrix das. Durchführungen, die eine
-Neuplanung nach dem Stichtag entfernt hat, erscheinen ohne Verweis.
+Neuplanung nach dem Stichtag entfernt hat, erscheinen ohne Verweis, auch unter
+den früheren Durchführungen einer Kontrolle.
+
+Hat eine Kontrolle mit Turnus im Wirksamkeitszeitraum keine planmäßige
+Durchführung, nennt der Dienst keinen verstrichenen Turnus. Die Kontrollmatrix
+liest den Grund aus den gelieferten Durchführungen ab und sagt, dass der Abschlag
+im Netto (Betrieb) auch nach einer Zusatzkontrolle fehlt.
+
+Ein Rückblick zeigt das Kennzeichen „vertraulich“ zum Stichtag und daneben den
+heutigen Wert, wenn er abweicht: Die heutige Vertraulichkeit entscheidet mit, wer
+die Feststellung sieht. Markierungen „neu bewerten“ stehen im Rückblick als
+heutige Angabe.
+
+Schließt der Dienst ein Ereignis nicht ab, weil keine erledigte Folge einen
+Nachweis hat, nennt die Triage den Weg über das Verwerfen mit zweiter Person und
+die Folgen ohne dokumentierte Neubewertung (`neubewertet`). Den Antrag findet die
+zweite Person im Arbeitskorb (`EREIGNIS_VERWERFEN`).
 
 Freitexte kürzt die kanzleikonsole nie. Zeilenumbrüche der Formularübertragung
 zählen wie im Eingabefeld als ein Zeichen (`server/actions/form-data.ts`); ein
@@ -393,6 +415,11 @@ Differenzen und Toleranzlage in `pruefung.kennzahlen`. Die Seite übergibt die
 gespeicherten Eingabewerte als Liste an den Editor. Dort werden sie für die
 Anzeige nach Schlüssel erschlossen.
 
+Dienst und Konsole brauchen denselben Vertragsstand. Fehlt der Konsole ein Feld
+oder kennt sie eines nicht, erscheint die Seite als „derzeit nicht erreichbar“;
+geraten wird nichts. Welche Aufrufe das zwischen zwei Ständen trifft, steht in
+`docs/development/tcms-anbindung.md`, Abschnitt 1.
+
 ## Fachliche Prüffragen
 
 - Sind die festen Meldungen bei fehlender Berechtigung für Anwender
@@ -405,7 +432,8 @@ Anzeige nach Schlüssel erschlossen.
 `navigation-registry.test.ts`, `protected-layouts.test.tsx` und
 `page-streaming.test.tsx` belegen, dass Menüpunkte und Reiter ohne
 konfigurierten Dienst fehlen. `zustand.test.ts` belegt jede Abbildung einschließlich offener Ausgänge (auch 5xx) und
-fehlender Rohtexte in Meldung und Log; `seite.test.ts` und `aktion.test.ts`
+fehlender Rohtexte in Meldung und Log sowie Antworten eines älteren
+Vertragsstands; `seite.test.ts` und `aktion.test.ts`
 die Anwendung in Seiten und Aktionen. Die Render-Tests der Seiten zeigen die
 maskierte Feststellung ohne Titel, Zustände statt Daten und die Übernahme der
 Rechte-Kennzeichen des Dienstes. Der Rendertest der Durchführungen prüft auch
@@ -431,7 +459,16 @@ Die Aktions- und Rendertests der TCMS-Bereiche prüfen die Bindung an die
 Formulardaten und die Kennzeichnung überholter Bewertungen. Die Live-Tests
 in `bereich-b-live.test.tsx`, `bereich-c-live.test.tsx`,
 `bereich-d-live.test.tsx` und `programm-live.test.tsx` verwenden den
-signierten Transport und die Antwort des echten Dienstes.
+signierten Transport und die Antwort des echten Dienstes. Der CI-Job
+`tcms-vertrag` führt `vertrag.contract.test.ts` gegen den Dienst aus dem Commit
+des vendorten Vertrags aus.
+
+`feststellungen/__tests__/seiten.test.tsx` und `ereignisse-seite.test.tsx` belegen
+die Vertraulichkeit im Rückblick, die Folge ohne Neubewertung und den Hinweis auf
+die zweite Person, `kontrollen/__tests__/seite.test.tsx` die Kontrolle ohne
+planmäßige Durchführung in Liste und Detail, `beschreibung/__tests__/seite.test.tsx` die Lücke bei
+unsichtbarem Freitext und `arbeitskorb/__tests__/seite.test.tsx` den Verweis auf
+den Antrag, ein Ereignis zu verwerfen.
 
 Die Aktionstests der Durchführungen, Kontrollen und Kontrollaufgaben prüfen die
 gesendete Fassung bzw. Mindestfrequenz und die Meldung ohne gesehenen Stand,

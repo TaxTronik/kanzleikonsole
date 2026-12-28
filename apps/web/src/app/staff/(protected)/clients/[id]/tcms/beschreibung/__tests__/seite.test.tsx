@@ -455,6 +455,24 @@ describe('CMS-Beschreibung', () => {
     expect(within(abschnitt()).queryByRole('link', { name: /Bearbeiten/ })).toBeNull();
   });
 
+  it('Gliederung: Freitext nur aus unsichtbaren Zeichen bleibt eine Lücke (TCMS-DIENST-001)', async () => {
+    const { b } = daten();
+    const luecken = async (text: string) => {
+      for (const v of b.versionen) {
+        v.abschnitte = [{ key: 'teilbereich', bloecke: [{ typ: 'text', text }] }];
+      }
+      document.body.innerHTML = '';
+      await rendern();
+      const nav = screen.getByRole('navigation', { name: 'Gliederung der CMS-Beschreibung' });
+      return [
+        within(nav).getAllByText('(Lücke)').length,
+        within(nav).getByText(/^Lücken \(/).textContent,
+      ];
+    };
+    expect(await luecken('Umsatzsteuer')).toEqual([8, 'Lücken (8)']);
+    expect(await luecken('\u200b\u2800\u2060')).toEqual([9, 'Lücken (9)']);
+  });
+
   it('Freigabeverlauf: ältere Schritte bleiben hinter „Ältere Schritte“ erreichbar', async () => {
     const { b } = daten();
     b.zurueckweisungen = Array.from({ length: 12 }, (_, i) => ({

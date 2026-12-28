@@ -7,9 +7,14 @@
 // nicht importiert werden duerfen, sowie Betraege als Formel und als Text.
 // =============================================================================
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { zipSync, strToU8 } from 'fflate';
-import { parseDatevBwaXlsx } from '../datev-parser';
+
+vi.mock('node:worker_threads', async (original) =>
+  (await import('@/__tests__/worker-aus-quelle')).mitTsx(await original()),
+);
+import { parseDatevBwaXlsx as parseDirekt } from '../datev-parser';
+import { parseDatevBwaImThread } from '../datev-thread';
 
 interface Row {
   cells: (string | number | null)[];
@@ -103,7 +108,11 @@ const FIXTURE: Row[] = [
   },
 ];
 
-describe('parseDatevBwaXlsx', () => {
+// Die Action liest im Worker-Thread. Beide Wege müssen dieselben Sollwerte liefern.
+describe.each([
+  ['parseDatevBwaXlsx', parseDirekt],
+  ['parseDatevBwaImThread', parseDatevBwaImThread],
+])('%s', (_weg, parseDatevBwaXlsx) => {
   it('importiert nur Hauptpositionen und erkennt Monats- und Jahresspalten', async () => {
     const result = await parseDatevBwaXlsx(buildBwaXlsx(FIXTURE));
 
@@ -238,5 +247,46 @@ describe('parseDatevBwaXlsx', () => {
     expect(result.warnings).toEqual([
       '2 Beträge sind nicht lesbar und fehlen im Import, z. B. „1,234.56“ (Position 1060, 01/2026).',
     ]);
+  });
+});
+
+describe('Übergabe aus dem Worker-Thread', () => {
+  it('ändert weder Werte noch Typen', async () => {
+    const mappen = [
+      buildBwaXlsx(FIXTURE),
+      // Zahlen als Datumszellen: die Bezeichnung wird zum ISO-Text, Beträge entfallen.
+      buildBwaXlsx(
+        [...FIXTURE, { index: 9, cells: ['1300', null, 45_992.25, '10,00', 20] }],
+        'yyyy\\-mm\\-dd',
+      ),
+      buildBwaXlsx([
+        { index: 1, cells: ['Zeile', 'Konto', 'Bezeichnung', 'Mrz/2024', 'Feb/2023 - Jan/2024'] },
+        { index: 2, cells: ['1020', null, 'Erlöse “Bäckerei” 😀 e\u0301', 0.1 + 0.2, -1e-7] },
+        { index: 3, cells: [1060, null, 45_992.25, 9_007_199_254_740_991, '-0,00'] },
+        { index: 4, cells: ['1280', null, 'Kosten', 0, '1,234.56'] },
+      ]),
+      buildBwaXlsx([]),
+    ];
+    for (const mappe of mappen) {
+      const direkt = await parseDirekt(mappe);
+      const thread = await parseDatevBwaImThread(mappe);
+      expect(thread).toStrictEqual(direkt);
+      for (const { fromDate, toDate } of thread.periods) {
+        expect(fromDate).toBeInstanceOf(Date);
+        expect(toDate).toBeInstanceOf(Date);
+      }
+    }
+  });
+
+  it('nennt bei einem Absturz des Parsers die Art des Fehlers', async () => {
+    // Seriennummer außerhalb des Datumsbereichs: Die Bezeichnung hat keinen ISO-Text.
+    const mappe = buildBwaXlsx(
+      [FIXTURE[1]!, { index: 9, cells: ['1300', null, 1e12, '10,00'] }],
+      'yyyy\\-mm\\-dd',
+    );
+    await expect(parseDirekt(mappe)).rejects.toThrow(RangeError);
+    await expect(parseDatevBwaImThread(mappe)).rejects.toThrow(
+      'DATEV-BWA: Worker-Thread ohne Ergebnis (RangeError)',
+    );
   });
 });

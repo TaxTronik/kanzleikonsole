@@ -21,7 +21,13 @@ import {
 } from '../filter';
 import { FreigabeAuswahl } from '../freigabe-auswahl';
 import { klasseErhoehtNotiz } from '../inventar';
-import { freigabeAuswahl, kurzName, risikoAuditPersonen, risikoAuditText } from '../labels';
+import {
+  freigabeAuswahl,
+  kurzName,
+  RISIKO_AUDIT_LABEL,
+  risikoAuditPersonen,
+  risikoAuditText,
+} from '../labels';
 
 type Aktion = (vorher: TcmsAktionsErgebnis | null, fd: FormData) => Promise<TcmsAktionsErgebnis>;
 
@@ -162,6 +168,13 @@ describe('Audit-Texte und Namen', () => {
     expect(risikoAuditPersonen(detail)).toEqual([DEMO.leon, DEMO.anna]);
     // Unerwartete Typen werden ignoriert.
     expect(risikoAuditText({ sicht: 'X', klasse: 1, beantragtVon: 5 }, name)).toBe('');
+  });
+
+  it('Markierung „neu bewerten“: gesetzt und ohne Neubewertung aufgehoben sind beschriftet', () => {
+    for (const aktion of ['aufgenommen', 'neu_bewerten_markiert', 'markierung_aufgehoben']) {
+      expect(RISIKO_AUDIT_LABEL[`tcms.risiko.${aktion}`], aktion).toBeTruthy();
+    }
+    expect(RISIKO_AUDIT_LABEL['tcms.risiko.markierung_aufgehoben']).toContain('ohne Neubewertung');
   });
 
   it('kurzName für Tabellen', () => {

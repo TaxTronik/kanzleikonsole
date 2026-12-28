@@ -3,17 +3,17 @@
 // aus der Demo components/kontrollen/labels.ts). Ohne I/O.
 // =============================================================================
 
-import type { KontrolleEintrag } from '@taxtronik/tcms-contract';
+import type { KontextAntwort, KontrolleEintrag } from '@taxtronik/tcms-contract';
 import { isoDatumText } from '../format';
 import type { BadgeKlasse } from '../ton';
 
 export type BetriebsStand = KontrolleEintrag['betrieb'];
 
 export const BETRIEB_LABEL: Readonly<Record<BetriebsStand, string>> = {
-  OK: 'letzte fällige Durchführung ohne Befund, gegengezeichnet',
-  MIT_BEFUND: 'letzte fällige Durchführung mit Befund',
+  OK: 'maßgebliche Durchführung ohne Befund, gegengezeichnet',
+  MIT_BEFUND: 'maßgebliche Durchführung mit Befund',
   UEBERFAELLIG: 'Durchführung überfällig',
-  KEINE: 'keine aktuelle Durchführung: noch keine fällig oder Turnus verstrichen',
+  KEINE: 'keine maßgebliche Durchführung',
 };
 
 export const BETRIEB_KURZ: Readonly<Record<BetriebsStand, string>> = {
@@ -39,12 +39,31 @@ export function turnusVerstrichenText(seit: string): string {
   return `Turnus verstrichen: Die nächste Durchführung wäre am ${isoDatumText(seit)} fällig gewesen, ist aber nicht geplant. Ein früheres Ergebnis „ohne Befund“ zählt deshalb nicht mehr für Netto (Betrieb).`;
 }
 
+/**
+ * Kontrolle mit Turnus ohne jede planmäßige Durchführung, obwohl der
+ * Wirksamkeitszeitraum feststeht (etwa nach seinem Ende aufgenommen). Der Dienst
+ * lässt den Betriebsstand dann bei „keine Durchführung“ und nennt keinen
+ * verstrichenen Turnus; der Grund ergibt sich nur aus den Durchführungen.
+ */
+export function ohnePlan(
+  ctx: Pick<KontextAntwort, 'programm' | 'durchfuehrungen'>,
+  k: Pick<KontrolleEintrag, 'id' | 'frequenz' | 'planUnvollstaendig'>,
+): boolean {
+  return (
+    !!ctx.programm?.wirksamAb &&
+    k.frequenz.turnus !== 'KEIN' &&
+    !k.planUnvollstaendig &&
+    !ctx.durchfuehrungen.some((d) => d.kontrolleId === k.id && !d.ausserplanmaessig)
+  );
+}
+
 /** Audit-Aktionen zu Kontrollen (Historie im Detailbereich). */
 export const KONTROLL_AUDIT_LABEL: Readonly<Record<string, string>> = {
   'tcms.kontrolle.design': 'Designbeurteilung erfasst',
   'tcms.kontrolle.abweichung_beantragt': 'Frequenzabweichung beantragt',
   'tcms.kontrolle.abweichung_freigegeben': 'Frequenzabweichung freigegeben (Vier-Augen)',
   'tcms.kontrolle.abweichung_abgelehnt': 'Frequenzabweichung abgelehnt',
+  'tcms.kontrolle.abweichung_zurueckgezogen': 'Antrag auf Frequenzabweichung zurückgezogen',
   'tcms.kontrolle.abweichung_aufgehoben': 'Frequenzabweichung aufgehoben',
   'tcms.kontrolle.frequenz_geaendert': 'Frequenz geändert (Ableitung)',
   'tcms.kontrolle.neu_geplant': 'Künftige Durchführungen neu geplant',

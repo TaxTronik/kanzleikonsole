@@ -74,6 +74,7 @@ code_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/[analysisId]/page.tsx
   - apps/web/src/server/absences/coverage.ts
   - apps/web/src/app/staff/(protected)/reports/data.ts
+  - apps/web/src/app/staff/(protected)/workflows/stats/page.tsx
   - apps/web/src/server/db/assert-tenant.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/_data.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/_guard.ts
@@ -123,6 +124,7 @@ test_refs:
   - apps/web/src/server/absences/__tests__/coverage.test.ts
   - apps/web/src/app/staff/(protected)/reports/__tests__/top-clients-access.test.ts
   - apps/web/src/app/staff/(protected)/reports/__tests__/top-clients-db.test.ts
+  - apps/web/src/app/staff/(protected)/workflows/stats/__tests__/page-db.test.tsx
   - apps/web/src/__tests__/personenlisten-nur-personal.test.ts
   - apps/web/src/server/db/__tests__/nur-personal-db.test.ts
   - apps/web/src/server/tcms/feststellungen/__tests__/personen.test.ts
@@ -140,6 +142,7 @@ test_refs:
   - apps/web/src/__tests__/audit-client-scope-coverage.test.ts
   - apps/web/src/server/dashboard/__tests__/document-count.test.ts
   - apps/web/src/server/db/__tests__/listenzaehler-db.test.tsx
+  - apps/web/src/__tests__/mandantenzugriff-authz.test.ts
 feature_refs:
   - FEATURES.md
   - docs/development/module/zugriffsschutz.md
@@ -311,6 +314,11 @@ Mandantengleichheit, den Archivstatus und das Schreibrecht
 (`RISK-ARCHIVE-SNAPSHOT-001`). Ein Mitarbeiter mit Mandantenzugriff ohne
 Schreibrecht an der Subsumtion kann dort deshalb nicht mehr hochladen.
 
+Die Workflow-Auswertung zählt seit dem 28. Dezember 2026 nur Vorgänge zugänglicher
+Mandanten. Vorher nannte ihre Spalte „Engpass-Schritt“ allen Mitarbeitenden den Titel
+eines Schritts aus der ganzen Kanzlei, auch den frei eingegebenen Titel eines
+Einzelschritts bei einem vertraulichen Mandanten.
+
 ### Prüferkonten (Nachtrag 17. Dezember 2026, F6 der fibu-Anbindung)
 
 Prüferkonten (`staff_user.account_kind = FIBU_AUDITOR`, `FIBU-AKTEUR-001`) melden
@@ -348,9 +356,12 @@ Der Auswahlfilter wurde ergänzt; Rollen, Zuständigkeiten und Aktionsrechte
 wurden nicht erweitert. Ein negativer Gegenlauf ohne diesen Filter zeigt
 die früheren unzulässigen Anzeigen mit echten PostgreSQL-Daten.
 
-Keine bekannte Abweichung innerhalb der zentralen Wahrheitstabelle. Die Tests
-beweisen aber nicht, dass jeder heutige und zukünftige Austrittspfad das Gate
-korrekt aufruft. OPEN ist außerdem keine gesetzliche Freigabe sämtlicher
+Keine bekannte Abweichung innerhalb der zentralen Wahrheitstabelle. Seit Dezember
+2026 hält `mandantenzugriff-authz.test.ts` fest, welche Funktion welche Prüfung
+aufruft, und meldet Einstiege mit Mandantenbezug ohne Prüfung. Er belegt nicht, dass
+der richtige Mandant geprüft wird, dass die Prüfung vor dem Zugriff steht und dass
+eine Ablehnung wirkt; das zeigen nur die Datenbanktests, die noch nicht für jede
+Action bestehen. OPEN ist außerdem keine gesetzliche Freigabe sämtlicher
 kanzleiinterner Zugriffe; die Kanzlei muss Modus, Vertraulichkeitsflags,
 Beschäftigtenverpflichtung und Kollisionskontrollen organisatorisch festlegen.
 
@@ -364,6 +375,12 @@ Bis zum 22. Dezember 2026 verlangte auch das Beenden eines laufenden Timers den
 Mandantenzugriff, und ein Test schrieb das fest. Entfiel der Zugriff während des
 Laufs, ließ sich der Eintrag nicht mehr beenden und kein neuer Timer starten,
 auch keiner ohne Mandant.
+
+Drei Seiten zählen weiter kanzleiweit, auch Vorgänge gesperrter Mandanten: die
+Kennzahlen zu Anforderungen unter „Auswertungen“ sowie die Anzahl der Vorgänge je
+Workflow-Vorlage und der Anfragen je Formularvorlage. Sie nennen weder Mandant noch
+Titel, lassen bei kleinen Zahlen aber erkennen, dass es einen Vorgang gibt. Ob das
+gewollt ist, ist nicht entschieden; die Dashboard-Kacheln filtern.
 
 Ebenfalls bis zum 22. Dezember 2026 nannte die Doppelwarnung der Schnellanlage den
 Namen eines vertraulichen Mandanten auch Personen ohne Zugriff, sofern sie dessen
@@ -382,6 +399,7 @@ Mandanten.
 - Welche Mandanten oder Sachverhalte müssen unabhängig von Zuständigkeiten vertraulich sein?
 - Reichen die zwei zugriffsbegründenden Zuordnungsrollen aus?
 - Soll ein ungültiges Setting weiterhin auf OPEN statt RESTRICTED fallen?
+- Dürfen Anzahlen ohne Mandantennamen kanzleiweit gezeigt werden?
 
 ## Technische Nachweise
 
@@ -392,6 +410,20 @@ Wahrheits- und Property-Tests belegen Admin-Override, OPEN, RESTRICTED,
 Vertraulichkeit und Zuordnung. RBAC-Tests belegen Einzel- und Batchfilter. Sie
 belegen weder die organisatorische Angemessenheit noch die vollständige
 Abdeckung aller Call-Sites.
+
+`mandantenzugriff-authz.test.ts` liest den Syntaxbaum; Kommentare und Strings zählen
+nicht. `mandantenzugriff.bestand.txt` nennt je Funktion unter `apps/web/src` die
+aufgerufenen Prüfungen, auch das Gate für ADMIN/PARTNER (`requireAdmin`). Entfällt
+eine Prüfung oder kommt eine dazu, schlägt der Test fehl, bis die Datei bewusst
+aktualisiert ist; im PR steht dann genau diese Zeile. Jede Server Action und jeder
+Route-Handler, der Modelle mit Mandantenbezug berührt oder unter `clients/[id]` liegt,
+muss eine Prüfung erreichen oder mit Grund in `mandantenzugriff.ausnahmen.ts` stehen
+(Token-Abläufe, n8n-Rückkanal, eigene und kanzleiweite Datensätze, der laufende Timer).
+Dafür genügt auch `requireAdmin`, im Portal die Sitzung; ob die Portalabfrage auf den
+Mandanten der Sitzung begrenzt ist, prüft der Test nicht. Neue Seiten ohne Prüfung
+meldet er nicht. Prüfungen ohne `await` und verworfene Ja/Nein-Ergebnisse meldet er
+ebenfalls. Für Routen außerhalb von `api/staff` und `api/portal` nennt der Bestand auch
+Token-, Signatur- und Sitzungsprüfung samt den Abbrüchen des Handlers.
 
 Route-Regressionen führen den DOCX- und PDF-Download mit chinesischen und
 kyrillischen Titelzeichen durch die echte `NextResponse`-/`Headers`-Erzeugung
@@ -433,7 +465,8 @@ Logarchivierung.
 Die Regressionen `page-access.test.tsx`, `route-analysis-access.test.ts`,
 `coverage.test.ts` und `top-clients-access.test.ts` scheiterten vor der
 Korrektur und bestehen danach. `top-clients-db.test.ts` prüft die Auswertung
-gegen PostgreSQL für OPEN und RESTRICTED.
+gegen PostgreSQL für OPEN und RESTRICTED, `workflows/stats/__tests__/page-db.test.tsx`
+ebenso die Workflow-Auswertung.
 
 Seit F6 prüft `nur-personal-db.test.ts` gegen PostgreSQL über die App-Rolle,
 dass ein aktives Prüferkonto ohne Rollen im Modus OPEN bei einem nicht

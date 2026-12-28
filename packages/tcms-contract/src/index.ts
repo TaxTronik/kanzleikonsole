@@ -2,6 +2,7 @@ export * from './akteur';
 export * from './datum';
 export * from './fehler';
 export * from './json';
+export * from './meldung';
 export * from './signatur';
 export * from './bereiche/durchfuehrung';
 export * from './bereiche/risiken-kontrollen';

@@ -24,7 +24,6 @@ import {
   ObjektIdSchema,
   P153EntscheidungSchema,
   p153HatFrist,
-  parseJsonStrikt,
   SchwereSchema,
   WuerdigungBodySchema,
 } from '@taxtronik/tcms-contract';
@@ -226,11 +225,10 @@ const WuerdigungFormular = z.object({
   schwere: SchwereSchema,
   auswirkung: AuswirkungSchema,
   ursache: z.preprocess(leerAlsNull, freitext(0, 2000).nullable()),
-  /** Gesehene Angaben als JSON (Zeilenenden bleiben erhalten); nie nachgelesen. */
+  /** Merkmal der gesehenen Angaben (`wuerdigungMerkmal`); nie nachgelesen. */
   bisher: z.unknown().transform((wert, ctx) => {
-    const json = typeof wert === 'string' ? parseJsonStrikt(new TextEncoder().encode(wert)) : null;
-    const gesehen = json?.ok ? WuerdigungBodySchema.shape.bisher.safeParse(json.wert) : null;
-    if (gesehen?.success) return gesehen.data;
+    const gesehen = WuerdigungBodySchema.shape.bisher.safeParse(wert);
+    if (gesehen.success) return gesehen.data;
     ctx.addIssue({
       code: 'custom',
       message: 'Der angezeigte Stand fehlt. Bitte laden Sie die Seite neu.',

@@ -24,6 +24,7 @@
 import { totalmem } from 'node:os';
 import { crc32 } from 'node:zlib';
 import { berlinOffsetMs, fmtBytes } from '@/lib/fmt';
+import { createSlotPool } from '@/server/util/slot-pool';
 
 export interface ZipEntry {
   name: string; // Dateiname im Archiv (UTF-8, Vorwärts-Slashes)
@@ -100,8 +101,6 @@ export class ZipTooLargeError extends Error {
  */
 const ZIP_MAX_PARALLEL_BUILDS = 2;
 export const ZIP_MAX_PARALLEL_STREAMS = 4;
-const ZIP_SLOT_WAIT_MS = 10_000;
-const ZIP_SLOT_POLL_MS = 250;
 
 export class ZipBusyError extends Error {
   constructor() {
@@ -113,30 +112,15 @@ export class ZipBusyError extends Error {
   }
 }
 
-function createZipSlotPool(maxParallel: number): () => Promise<() => void> {
-  let active = 0;
-  return async () => {
-    const deadline = Date.now() + ZIP_SLOT_WAIT_MS;
-    while (active >= maxParallel) {
-      if (Date.now() >= deadline) throw new ZipBusyError();
-      await new Promise((resolve) => setTimeout(resolve, ZIP_SLOT_POLL_MS));
-    }
-    active += 1;
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      active -= 1;
-    };
-  };
-}
-
 /**
  * Reserviert einen Slot für einen gepufferten ZIP-Build. Gibt die Release-
  * Funktion zurück — der Aufrufer MUSS sie in einem `finally` aufrufen. Wirft
  * ZipBusyError, wenn nach kurzem Warten kein Slot frei wird.
  */
-export const acquireZipBuildSlot = createZipSlotPool(ZIP_MAX_PARALLEL_BUILDS);
+export const acquireZipBuildSlot = createSlotPool(
+  ZIP_MAX_PARALLEL_BUILDS,
+  () => new ZipBusyError(),
+);
 
 /**
  * Reserviert einen Slot für einen gestreamten Export (eigener Pool, s. o.). Die
@@ -144,7 +128,10 @@ export const acquireZipBuildSlot = createZipSlotPool(ZIP_MAX_PARALLEL_BUILDS);
  * gar nicht erst entsteht, gibt der Aufrufer selbst frei. Wirft ZipBusyError,
  * wenn nach kurzem Warten kein Slot frei wird.
  */
-export const acquireZipStreamSlot = createZipSlotPool(ZIP_MAX_PARALLEL_STREAMS);
+export const acquireZipStreamSlot = createSlotPool(
+  ZIP_MAX_PARALLEL_STREAMS,
+  () => new ZipBusyError(),
+);
 
 /**
  * P-03: Größengrenze für gepufferte Builds (buildZip), aus dem Speicherlimit des

@@ -11,7 +11,7 @@ import {
   filterDashboardLayoutByModules,
   parseLayout,
 } from '@/server/dashboard/widgets';
-import { getSetupStatus, type SetupStatus } from '@/server/setup/status';
+import { getVisibleSetupStatus } from '@/server/setup/status';
 import { readModules } from '@/server/settings/modules';
 import { readPortalFeatures } from '@/server/settings/portal-features';
 import { renderWidget } from './widgets';
@@ -93,7 +93,7 @@ export default async function DashboardPage() {
   // Onboarding: solange die Inbetriebnahme-Checkliste offen ist, sehen Admins
   // sie direkt nach dem Login — nicht erst beim Besuch der Administration.
   // Erledigt sich von selbst oder kann vom Admin bewusst ausgeblendet werden.
-  const setup: SetupStatus | null = isAdmin ? await getSetupStatus(ctx) : null;
+  const setup = isAdmin ? await getVisibleSetupStatus(ctx) : null;
 
   return (
     <div className="p-4 sm:p-8">
@@ -102,7 +102,7 @@ export default async function DashboardPage() {
         <p className="text-muted mt-1">Willkommen, {session.user.fullName}</p>
       </div>
 
-      {setup && !setup.allDone && !setup.dismissed && (
+      {setup && !setup.allDone && (
         <Link
           href="/staff/admin"
           className="card p-4 mb-4 flex items-center gap-3 border-l-4 border-l-yellow-500 dark:border-l-yellow-400 hover:bg-gray-50 group"

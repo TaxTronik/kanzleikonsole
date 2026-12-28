@@ -8,7 +8,9 @@
 // Kanzlei-Endpunkt, manipulierter Body, Replay). Das Größenlimit prüft ein
 // lokaler Testserver.
 //
-// Start (eigene TCMS-Kopie, nur lesen; Pfade wie in der Entwicklungsumgebung):
+// Mit Docker, wie der CI-Job tcms-vertrag:
+//   bash scripts/tcms/vertragstest.sh <tcms-checkout>
+// Ohne Docker (eigene TCMS-Kopie, nur lesen; Pfade wie in der Entwicklungsumgebung):
 //   git -C /home/claude/tcms worktree add --detach /home/claude/wt/tcms-kkct main
 //   cd /home/claude/wt/tcms-kkct && pnpm install --frozen-lockfile && pnpm db:generate
 //   bash /home/claude/work/tcms-mkdb.sh tcms_kkct /home/claude/wt/tcms-kkct
@@ -198,6 +200,65 @@ async function fehlerVon(p: Promise<unknown>): Promise<TcmsFehler> {
     expect(erfolgreich).toBeGreaterThan(10);
   });
 
+  it.each([undefined, '2026-10-01'])(
+    'Register: Details aller Objektarten antworten vertragsgemäß (Stand %s)',
+    async (stand) => {
+      const ziel = { akteur: mitMandant(TALWIND), query: stand ? { stand } : {} };
+      const params = { mandantId: TALWIND };
+      const { daten: ctx } = await rufeEndpunkt(client, ENDPUNKTE.kontextLesen, {
+        ...ziel,
+        params,
+      });
+      const { daten: eingang } = await rufeEndpunkt(client, ENDPUNKTE.ereignisseLesen, {
+        ...ziel,
+        params,
+      });
+      // Je Status eine Durchführung: Die Antworten unterscheiden sich nach ihm.
+      const durchfuehrungen = [
+        ...new Map(
+          ctx.durchfuehrungen.filter((d) => !d.entfernt).map((d) => [d.anzeige, d]),
+        ).values(),
+      ];
+      const aufrufe = [
+        ...durchfuehrungen.map(({ id }) =>
+          rufeEndpunkt(client, ENDPUNKTE.durchfuehrungLesen, {
+            ...ziel,
+            params: { ...params, durchfuehrungId: id },
+          }),
+        ),
+        ...ctx.feststellungen.map(({ id }) =>
+          rufeEndpunkt(client, ENDPUNKTE.feststellungLesen, {
+            ...ziel,
+            params: { ...params, feststellungId: id },
+          }),
+        ),
+        ...eingang.ereignisse.map(({ id }) =>
+          rufeEndpunkt(client, ENDPUNKTE.ereignisLesen, {
+            ...ziel,
+            params: { ...params, ereignisId: id },
+          }),
+        ),
+        ...ctx.risiken.map(({ id }) =>
+          rufeEndpunkt(client, ENDPUNKTE.risikoLesen, {
+            ...ziel,
+            params: { ...params, risikoId: id },
+          }),
+        ),
+        ...ctx.kontrollen.map(({ id }) =>
+          rufeEndpunkt(client, ENDPUNKTE.kontrolleLesen, {
+            ...ziel,
+            params: { ...params, kontrolleId: id },
+          }),
+        ),
+      ];
+      for (const liste of [durchfuehrungen, ctx.feststellungen, eingang.ereignisse, ctx.risiken]) {
+        expect(liste.length).toBeGreaterThan(0);
+      }
+      expect((await Promise.all(aufrufe)).every((a) => a.status === 200)).toBe(true);
+    },
+    60_000,
+  );
+
   it('negativ: falscher Schlüssel, unbekannte kid, falsches Token → 401', async () => {
     const fremd = generateKeyPairSync('ed25519').privateKey;
     for (const zusatz of [
@@ -294,15 +355,86 @@ async function fehlerVon(p: Promise<unknown>): Promise<TcmsFehler> {
     expect(f).toMatchObject({ grund: 'ANTWORT_ZU_GROSS' });
   });
 
+  const leon: TcmsAkteurAngaben = {
+    ...KANZLEI,
+    sub: 'b1000000-0000-4000-8000-000000000002',
+    nam: 'Leon Mustermann',
+    rol: { adm: false, bt: false },
+    cli: { id: TALWIND, bt: false, hb: true },
+  };
+
+  it('Arbeitskorb: nennt den Antrag auf Verwerfen eines Ereignisses der zweiten Person', async () => {
+    const { daten: neu } = await rufeEndpunkt(client, ENDPUNKTE.ereignisErfassen, {
+      params: { mandantId: TALWIND },
+      akteur: leon,
+      body: {
+        typ: 'T-01',
+        quelle: 'MANUELL',
+        titel: 'Ereignis zur Prüfung des Arbeitskorbs',
+        beschreibung: 'Synthetische Prüfung der Vier-Augen-Liste.',
+        datum: '2026-10-16',
+      },
+    });
+    const ziel = { params: { mandantId: TALWIND, ereignisId: neu.id }, akteur: leon };
+    await rufeEndpunkt(client, ENDPUNKTE.ereignisVerwerfenBeantragen, {
+      ...ziel,
+      body: { begruendung: 'Synthetischer Antrag zur Prüfung des Arbeitskorbs.' },
+    });
+    const { daten: korb } = await rufeEndpunkt(client, ENDPUNKTE.arbeitskorbLesen, {
+      params: {},
+      akteur: KANZLEI,
+      body: { mandantIds: ALLE, bt: [TALWIND], hb: [] },
+    });
+    expect(korb.vierAugen).toContainEqual(
+      expect.objectContaining({
+        art: 'EREIGNIS_VERWERFEN',
+        objektId: neu.id,
+        beantragtVon: [leon.sub],
+      }),
+    );
+    await rufeEndpunkt(client, ENDPUNKTE.ereignisVerwerfenAblehnen, ziel);
+  });
+
+  it('Würdigungsangaben: nur mit dem Merkmal des gelesenen Stands', async () => {
+    const akteur = mitMandant(TALWIND);
+    const { daten: neu } = await rufeEndpunkt(client, ENDPUNKTE.feststellungErfassen, {
+      params: { mandantId: TALWIND },
+      akteur,
+      body: {
+        titel: 'Feststellung zur Prüfung der Würdigungsangaben',
+        sachverhalt: 'Synthetische Prüfung des gesehenen Stands.',
+        quelle: 'STICHPROBE',
+        quelleText: 'Vertragstest',
+        klasse: 'HINWEIS',
+        schwere: 'GERING',
+        auswirkung: 'NEIN',
+      },
+    });
+    const ziel = { params: { mandantId: TALWIND, feststellungId: neu.id }, akteur };
+    const lesen = async () => {
+      const { daten } = await rufeEndpunkt(client, ENDPUNKTE.feststellungLesen, ziel);
+      if (daten.maskiert) throw new Error('eigene Feststellung maskiert');
+      return daten;
+    };
+    const wuerdigen = (bisher: string) =>
+      rufeEndpunkt(client, ENDPUNKTE.wuerdigungAktualisieren, {
+        ...ziel,
+        body: { schwere: 'MITTEL', auswirkung: 'NEIN', ursache: 'Stammdaten', bisher },
+      });
+    const gelesen = await lesen();
+    expect(gelesen.wuerdigungMerkmal).toMatch(/^[a-f0-9]{64}$/);
+    expect(await wuerdigen(gelesen.wuerdigungMerkmal!)).toMatchObject({ status: 200 });
+    await expect(wuerdigen(gelesen.wuerdigungMerkmal!)).rejects.toMatchObject({
+      status: 409,
+      code: 'KONFLIKT',
+    });
+    const danach = await lesen();
+    expect(danach).toMatchObject({ schwere: 'MITTEL', ursache: 'Stammdaten' });
+    expect(danach.wuerdigungMerkmal).not.toBe(gelesen.wuerdigungMerkmal);
+  });
+
   describe('Gesehener Stand einer Durchführung (TCMS-DIENST-001)', () => {
     const anna = mitMandant(TALWIND);
-    const leon: TcmsAkteurAngaben = {
-      ...KANZLEI,
-      sub: 'b1000000-0000-4000-8000-000000000002',
-      nam: 'Leon Mustermann',
-      rol: { adm: false, bt: false },
-      cli: { id: TALWIND, bt: false, hb: true },
-    };
     const murat: TcmsAkteurAngaben = {
       ...PORTAL,
       sub: 'b1000000-0000-4000-8000-000000000012',

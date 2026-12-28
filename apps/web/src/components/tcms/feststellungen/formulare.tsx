@@ -413,7 +413,7 @@ export function WuerdigungDialog({
   /** Nach dokumentierter §-153-Würdigung ist die Auswirkung nicht mehr änderbar. */
   auswirkungFest: boolean;
   ursache: string | null;
-  /** Gesehene Angaben als JSON `{schwere, auswirkung, ursache}` (Vertrag: `bisher`). */
+  /** Merkmal der gesehenen Angaben (`wuerdigungMerkmal`, Vertrag: `bisher`). */
   bisher: string;
 }) {
   return (

@@ -471,6 +471,43 @@ let F_VERTRAULICH = '';
     }
   });
 
+  it('Würdigungsangaben: gespeichert wird nur zum gelesenen Stand', async () => {
+    anna();
+    const { wuerdigungAction } =
+      await import('@/app/staff/(protected)/clients/[id]/tcms/feststellungen/actions');
+    const { tcmsLesen, tcmsMandantSeite } = await import('@/server/tcms/seite');
+    const lesen = async () => {
+      const seite = await tcmsMandantSeite(DEMO.talwind);
+      if (!seite.ok) throw new Error(seite.zustand.art);
+      const f = await tcmsLesen(seite, ENDPUNKTE.feststellungLesen, {
+        params: { feststellungId: F_P153 },
+      });
+      if (!f.ok || f.daten.maskiert) throw new Error('Feststellung nicht lesbar');
+      return f.daten;
+    };
+    const speichern = (ursache: string, bisher: string) => {
+      const fd = new FormData();
+      fd.set('schwere', vorher.schwere);
+      fd.set('auswirkung', vorher.auswirkung);
+      fd.set('ursache', ursache);
+      fd.set('bisher', bisher);
+      return wuerdigungAction(DEMO.talwind, F_P153, null, fd);
+    };
+    const vorher = await lesen();
+    expect(await speichern('Neue Ursache im Live-Test', vorher.wuerdigungMerkmal!)).toMatchObject({
+      ok: true,
+    });
+    expect(await speichern('Veralteter Stand', vorher.wuerdigungMerkmal!)).toMatchObject({
+      ok: false,
+      errorCode: 'CONFLICT',
+    });
+    const nachher = await lesen();
+    expect(nachher.ursache).toBe('Neue Ursache im Live-Test');
+    expect(await speichern(vorher.ursache ?? '', nachher.wuerdigungMerkmal!)).toMatchObject({
+      ok: true,
+    });
+  });
+
   it.each(['Feststellung', 'Ereignis'] as const)(
     '%s: bestätigt nur den am Bildschirm gelesenen Antrag',
     async (art) => {

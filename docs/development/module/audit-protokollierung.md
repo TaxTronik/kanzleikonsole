@@ -18,7 +18,8 @@ Tagesversiegelung und unveränderlicher Langzeit-Archivierung.
    (Welle 15, P-11, `TCMS-SAMPLE-PROOF-001`); die Audit-Zeile selbst ändert
    er nicht.
 2. Kanonisierung deterministisch (`canonical-json.ts`, BigInt/Decimal-
-   Normalisierung); IP/User-Agent bewusst außerhalb des Hashes.
+   Normalisierung, [Format](#format-der-prüfkette)); IP/User-Agent bewusst
+   außerhalb des Hashes.
 3. Rolling-Verankerung (`anchorLatest`): Der Worker stempelt außerhalb der
    Fachtransaktion einen committeten Präfix. Der Anchor-Payload bindet lokalen
    ID-Bereich, rekonstruierten Spitzen-Hash und vorheriges TSA-Token; ein
@@ -88,6 +89,46 @@ Tagesversiegelung und unveränderlicher Langzeit-Archivierung.
    RFC-3161-Tokens werden gegen den tatsächlichen Datei-Hash und konfigurierte
    Trust-Roots geprüft; ein fehlender Token bleibt sichtbar, statt als
    erfolgreicher TSA-Nachweis zu gelten.
+
+### Format der Prüfkette
+
+Wer die Kette ohne TaxTronik nachrechnen will, braucht nur diese Angaben.
+
+**Kettenwert.** `this_hash = SHA-256(prev_hash ‖ Inhalt)`. `prev_hash` geht mit
+seinen 32 rohen Bytes ein, der Inhalt als UTF-8. Vor dem ersten Ereignis einer
+Kanzlei steht `SHA-256("taxtronik-genesis:" ‖ tenantId)`.
+
+**Inhalt.** Ein JSON-Objekt mit genau den Feldern `tenantId`, `occurredAt`,
+`actorType`, `actorId`, `action`, `resourceType`, `resourceId`, `before` und
+`after`. Leere Felder stehen als `null`. `occurredAt` ist UTC mit drei
+Nachkommastellen (`2026-01-05T08:00:00.000Z`). IP-Adresse, User-Agent und ID
+gehören nicht dazu.
+
+**Kanonisches JSON**, auf jeder Ebene:
+
+- Kein Leerraum zwischen den Zeichen. Listen behalten ihre Reihenfolge.
+- Schlüssel, die eine ganze Zahl von 0 bis 2^32-2 ohne führende Null
+  darstellen, stehen zuerst, nach ihrem Wert (`"9"` vor `"10"`). Danach folgen
+  alle übrigen, verglichen nach UTF-16-Einheiten (`"B"` vor `"a"` vor `"ä"`).
+- Zahlen stehen in der kürzesten Schreibweise des Double-Werts wie in
+  JavaScript (`19.9`, `1e-7`, `1e+21`); `-0` ist `0`.
+- In Texten sind nur `"`, `\` und Zeichen unter U+0020 maskiert: `\b`, `\f`,
+  `\n`, `\r`, `\t`, sonst `\u00xx` mit kleinen Hexziffern. Texte und Schlüssel
+  gehen unverändert ein, auch ohne Unicode-Normalisierung. Einzelne Surrogate
+  kommen nicht vor, `jsonb` lehnt sie ab.
+
+**Archivsegment.** Je Ereignis eine Zeile kanonisches JSON mit Zeilenumbruch am
+Ende. Zusätzlich zu den neun Feldern enthält sie `id`, `ip`, `userAgent`,
+`prevHash` und `thisHash`. `id` ist ein Text aus Ziffern, Hashes stehen als
+`hex:` und 64 kleine Hexziffern. Die Zeilen steigen nach `id` auf. In den
+Kettenwert gehen auch hier nur die neun Felder ein.
+
+`pruefkette-format.json` (Fixtures von `packages/evidence`) enthält feste
+Vektoren. `pruefkette-format.test.ts` prüft den Code dagegen,
+`scripts/tests/test_pruefkette_format.py` ist ein Nachbau nach dieser
+Beschreibung und rechnet sie ohne Code des Produkts nach. Den Text selbst liest
+kein Test; wer ihn ändert, prüft den Nachbau mit. Vektoren werden ergänzt, nie angepasst: Eine Abweichung
+hieße, dass gespeicherte Hashes nicht mehr nachrechenbar sind.
 
 ## Betrieb / Oberflächen
 

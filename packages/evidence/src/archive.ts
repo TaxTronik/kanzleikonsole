@@ -13,8 +13,8 @@
 //     "before":..., "after":..., "ip":..., "userAgent":...,
 //     "prevHash":"hex:...", "thisHash":"hex:..." }
 //
-// Reihenfolge: aufsteigend nach `id`. Leere optionale Felder (null/undefined)
-// werden ausgelassen — siehe canonicalJson.
+// Reihenfolge: aufsteigend nach `id`. Jede Zeile enthält alle Felder; leere
+// stehen als null.
 // =============================================================================
 
 import { createHash } from 'node:crypto';
@@ -108,11 +108,8 @@ export function serializeArchive(rows: ArchiveAuditRow[]): ArchiveSerializeResul
 }
 
 /**
- * Liest eine Archiv-NDJSON-Datei zurück. Validiert pro Zeile, dass:
- *   - prev_hash dem this_hash der Vorgängerzeile entspricht
- *   - file_sha256 zum Buffer passt (vom Aufrufer separat zu prüfen)
- *
- * Wenn ok: gibt die deserialisierten Rows zurück.
+ * Zeile einer Archiv-NDJSON-Datei. parseArchive liest nur ein; Verkettung und
+ * Zeilenhashes prüft verifyArchiveChain, file_sha256 der Aufrufer.
  */
 export interface ParsedArchiveRow {
   id: bigint;

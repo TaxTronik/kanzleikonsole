@@ -16,6 +16,7 @@
 // dieselbe Person weist der Dienst ohnehin ab (TCMS_KEIN_RECHT.VIER_AUGEN).
 // =============================================================================
 
+import { Fragment } from 'react';
 import Link from 'next/link';
 import { FileText, History, Info, Lock, Plus } from 'lucide-react';
 import type { EreignisDetailSchema, KontextAntwort } from '@taxtronik/tcms-contract';
@@ -38,7 +39,12 @@ import {
   TcmsFormDialog,
   TcmsFormular,
 } from '@/components/tcms/ereignisse/aktionen';
-import { FolgeZeile, VorschlagZeile, type PersonOption } from '@/components/tcms/ereignisse/folgen';
+import {
+  FolgeZeile,
+  titelDerFolge,
+  VorschlagZeile,
+  type PersonOption,
+} from '@/components/tcms/ereignisse/folgen';
 import { quelleText, typInfo, typKurz } from '@/components/tcms/ereignisse/texte';
 import type { TcmsNamen } from '@/server/tcms/namen';
 import { keinRechtText, type TcmsKeinRechtGrund } from '@/server/tcms/zustand';
@@ -168,7 +174,18 @@ function BetroffenBlock({ e, ctx, link }: { e: EreignisDetail; ctx: KontextAntwo
                 ) : (
                   <span className="text-xs text-muted">nicht aktiv</span>
                 )}
-                {r?.neuBewerten ? <span className="badge-yellow">neu bewerten</span> : null}
+                {r?.neuBewerten ? (
+                  <span
+                    className="badge-yellow"
+                    title={
+                      ctx.historisch
+                        ? 'Heutige Markierung; ob sie zum Stichtag bestand, ist nicht dokumentiert'
+                        : undefined
+                    }
+                  >
+                    {ctx.historisch ? 'heute: neu bewerten' : 'neu bewerten'}
+                  </span>
+                ) : null}
               </span>
             );
           })}
@@ -423,13 +440,46 @@ function abschliessenZustand(e: EreignisDetail): string {
   if (!ereignisErledigt(e.folgen)) {
     return 'Erst wenn jede Folge erledigt oder begründet verworfen ist.';
   }
-  return e.folgen.some((f) => f.status === 'ERLEDIGT')
-    ? 'Der Abschluss ist auf dem aktuellen Stand nicht möglich. Bitte laden Sie die Seite neu.'
-    : 'Keine Folge erledigt – bitte „Verwerfen …“ (Bestätigung durch eine zweite Person).';
+  return 'Keine erledigte Folge mit Nachweis – bitte „Verwerfen …“ (Bestätigung durch eine zweite Person).';
 }
 
 function abschliessenGesperrt(e: EreignisDetail, sperre: string | null): string | null {
   return sperre ?? ereignisSperre(e.rechte.abschliessen, 'BEARBEITEN', abschliessenZustand(e));
+}
+
+/**
+ * Jede Folge ist erledigt oder verworfen, aber keine mit Nachweis: Der Dienst
+ * lässt dann nur das Verwerfen mit zweiter Person zu. Ein fehlendes Recht
+ * (`verweigerung`) ist ein anderer Fall und steht am gesperrten Knopf.
+ */
+function ZweitePersonHinweis({ e }: { e: EreignisDetail }) {
+  const { erlaubt, verweigerung } = e.rechte.abschliessen;
+  if (erlaubt || verweigerung !== null || e.verwerfenAntrag || !ereignisErledigt(e.folgen)) {
+    return null;
+  }
+  const ohneNeubewertung = e.folgen.filter((f) => f.neubewertet === false);
+  return (
+    <p className="alert-info text-sm" role="note">
+      <strong>Zweite Person nötig:</strong>{' '}
+      {ohneNeubewertung.length ? (
+        <>
+          Ohne dokumentierte Neubewertung erledigt:{' '}
+          {ohneNeubewertung.map((f, i) => (
+            <Fragment key={f.id}>
+              {i > 0 ? ', ' : ''}„<TcmsText>{titelDerFolge(f)}</TcmsText>“
+            </Fragment>
+          ))}
+          . Keine andere erledigte Folge hat einen Nachweis.
+        </>
+      ) : (
+        'Keine erledigte Folge hat einen Nachweis (Durchführung, Feststellung oder Neubewertung).'
+      )}{' '}
+      Bitte „Verwerfen …“ beantragen; eine zweite Person bestätigt.
+      {ohneNeubewertung.length
+        ? ' Alternativ das Risiko über eine weitere Folge „Risiko neu bewerten“ bewerten.'
+        : ''}
+    </p>
+  );
 }
 
 function FussAktionen({ mandantId, e, sperre }: PanelBasis) {
@@ -442,7 +492,7 @@ function FussAktionen({ mandantId, e, sperre }: PanelBasis) {
           ausloeser="Verwerfen …"
           ausloeserKlasse="btn-danger-outline"
           titel={`Ereignis ${e.nummer} verwerfen`}
-          hinweis="Nur ohne angelegte Folgen. Eine zweite Person bestätigt; offene Vorschläge werden dann mit verworfen."
+          hinweis="Nur, solange keine Folge mit Nachweis (Durchführung, Feststellung, Neubewertung) angelegt oder erledigt ist. Eine zweite Person bestätigt; offene Vorschläge werden dann mit verworfen."
           bestaetigen="Verwerfen beantragen"
           gefahr
           begruendung={{
@@ -602,6 +652,7 @@ export function TriagePanel({
             </p>
           </div>
         ) : null}
+        {panelSperre === null ? <ZweitePersonHinweis e={e} /> : null}
         {abgeschlossen ? <AbschlussInfo e={e} namen={namen} /> : <FussAktionen {...basisProps} />}
         <VerlaufBlock e={e} namen={namen} />
       </div>

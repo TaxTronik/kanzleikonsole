@@ -29,7 +29,7 @@ import {
   type FeststellungStatus,
 } from '@taxtronik/tcms-domain';
 import type { z } from 'zod';
-import { AnzeigeBadge, GtBadge, KlasseBadge, VertraulichBadge } from '@/components/tcms/badges';
+import { AnzeigeBadge, GtBadge, KlasseBadge, VertraulichStand } from '@/components/tcms/badges';
 import { TcmsPflichthinweis } from '@/components/tcms/disclaimer';
 import {
   AktionsKnopf,
@@ -259,7 +259,7 @@ function Kopf({ l }: { l: Lage }) {
             <FeststellungBezeichnung f={f} />
           </h2>
           <KlasseBadge klasse={f.schwere} title="Schwere" />
-          {f.vertraulich ? <VertraulichBadge /> : null}
+          <VertraulichStand vertraulich={f.vertraulich} aktuell={f.vertraulichAktuell} />
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <span className={badgeKlasse(AUSWIRKUNG_BADGE[f.auswirkung])}>
@@ -399,12 +399,8 @@ function Sachverhalt({ l }: { l: Lage }) {
             auswirkung={f.auswirkung}
             auswirkungFest={f.p153 !== null}
             ursache={f.ursache}
-            // Gesehener Stand; als JSON, damit Zeilenenden erhalten bleiben.
-            bisher={JSON.stringify({
-              schwere: f.schwere,
-              auswirkung: f.auswirkung,
-              ursache: f.ursache,
-            })}
+            // Im historischen Stand ohne Merkmal; dort ist der Dialog gesperrt.
+            bisher={f.wuerdigungMerkmal ?? ''}
           />
         ) : null
       }

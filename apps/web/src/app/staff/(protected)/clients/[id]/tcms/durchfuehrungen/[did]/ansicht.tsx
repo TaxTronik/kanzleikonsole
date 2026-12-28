@@ -322,8 +322,8 @@ function StatusHinweise({ l }: { l: Lage }) {
         <div className="alert-error" role="alert">
           <Zeile icon={icon(TriangleAlert)}>
             <strong>Überfällig.</strong> Fälligkeit {isoDatumText(d.faelligAm)} überschritten —
-            Eskalation an {l.bt}. Netto (Betrieb) der verknüpften Risiken steigt, bis die
-            Durchführung nachgeholt ist.
+            Eskalation an {l.bt}. Steht die Kontrolle dadurch auf „überfällig“, entfällt ihr
+            Abschlag im Netto (Betrieb).
           </Zeile>
         </div>
       ) : null}

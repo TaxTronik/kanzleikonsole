@@ -23,7 +23,9 @@ export async function neuerNachtrag(
       params: { mandantId, durchfuehrungId: original.id },
       akteur,
     });
-    if (detail.nachtraege.some((n) => !abgeschlossen.includes(n.anzeige))) continue;
+    // Nach einem früheren Lauf trägt das Original schon einen Nachtrag; ob noch
+    // einer zulässig ist, sagt der Dienst.
+    if (!detail.rechte.nachtrag.erlaubt) continue;
     const { daten: neu } = await rufeEndpunkt(client, ENDPUNKTE.nachtragAnlegen, {
       params: { mandantId, durchfuehrungId: original.id },
       body: {

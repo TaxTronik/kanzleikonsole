@@ -90,7 +90,7 @@ Das manuell gestartete Backup ist der zusätzliche Betreiber-Nachweis. Auch
 weiteres Backup mit dem noch installierten Release.
 
 `./taxtronik backup` schreibt den Dump zuerst lokal unter `backups/` (bzw.
-`BACKUP_HOST_DIR`/`BACKUP_LOCAL_DIR`) und lädt dieselbe Datei danach in den
+`BACKUP_HOST_DIR`) und lädt dieselbe Datei danach in den
 S3-Backup-Bucket. Ist der Object Store gestört, entstehen die lokalen Dumps
 trotzdem, auch die von Tax-CMS und fibu. Der Lauf endet dann mit Fehler und nennt
 die gescheiterten Teile. Vor einem Update oder einer Migration gilt das weiterhin
@@ -102,6 +102,19 @@ lokale Kopie; die lokale Kopie unter `backups/` entsteht nur mit
 `./taxtronik backup` auf dem Server. Vollständige Datenbank-Dumps sind in der
 Admin-Übersicht absichtlich nicht herunterladbar; Download und Restore bleiben
 Operator-Aufgaben am Host/S3.
+
+Das Verzeichnis `backups/` gehört der CLI auf dem Host. Der Webdienst bindet es
+nicht ein und enthält keinen PostgreSQL-Client; der Worker sieht nur
+`backups/restore-drill/`, die Ablage für die Laufkopie des monatlichen
+Restore-Drills. `deploy` und `update` legen dieses Unterverzeichnis mit den
+passenden Rechten an. Kann der Rechte-Container auf der Ablage nichts ändern
+(NFS mit `root_squash`), warnt die CLI, legt es selbst an und setzt auf
+`backups/` zusätzlich `o+x`: Docker braucht den Durchgang, sonst startet der
+Worker nicht. Auflisten lässt sich das Verzeichnis damit nicht. Wurde
+`restore-drill` im laufenden Betrieb gelöscht, scheitert der nächste Drill mit
+einer Meldung an die Admins; `./taxtronik deploy` stellt es wieder her. Die
+tägliche Sicherung hängt nicht davon ab. Eine Zeile `BACKUP_LOCAL_DIR` aus einer
+älteren `.env` wertet `./taxtronik` nicht aus; sie kann entfallen.
 
 Die normalen DB-Dumps aus `backup`/Tagesjob werden von TaxTronik nicht selbst
 verschlüsselt. `backups` hat eine 90-Tage-Lifecycle-Regel, aber keinen Object

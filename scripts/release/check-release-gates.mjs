@@ -198,6 +198,7 @@ export function checkReleaseGates({ release, ci, security, smoke, composeCi, tri
     'unit-tests',
     'ops',
     'fibu-vertrag',
+    'tcms-vertrag',
   ];
   for (const job of ciJobs) jobBlock(ci, job);
   requireIsolatedServicePorts(ci, ciJobs);

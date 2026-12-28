@@ -23,6 +23,15 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Hinzugefügt
 
+- Tax-CMS (TCMS-DIENST-001): Der Arbeitskorb zeigt der zweiten Person Anträge, ein Ereignis zu
+  verwerfen, und führt direkt zum Ereignis. Der Rückblick auf Feststellungen nennt die heutige
+  Vertraulichkeit, wenn sie vom Stichtag abweicht. Die Triage kennzeichnet Folgen ohne dokumentierte
+  Neubewertung, die Kontrollmatrix Kontrollen ohne planmäßige Durchführung.
+- **[Scope]** Das Format der Prüfkette ist mit festen Testvektoren und einem unabhängigen
+  Python-Skript festgeschrieben; Code und bestehende Hashes sind unverändert (AUDIT-HASH-CHAIN-001,
+  AUDIT-ARCHIVE-001).
+- CI: Der Job `tcms-vertrag` prüft den Tax-CMS-Client gegen den Dienst aus dem Commit des vendorten
+  Vertrags. Renovate kann über `RENOVATE_WEITERE_REPOS` weitere Repositories mitführen.
 - Benutzerverwaltung: Beim Deaktivieren eines Kontos stehen offene Wiedervorlagen,
   Workflow-Schritte, Telefonzettel, Termine, Markierungen und Mandatszuständigkeiten mit Link zum
   Umverteilen.
@@ -609,6 +618,23 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Geändert
 
+- Tax-CMS: Vertrag und Domain auf Stand `2467b23`. **Konsole und Dienst müssen gemeinsam ausgerollt
+  werden**; bei gemischten Ständen melden Cockpit, Feststellungen, Durchführungen und Ereignisse
+  „derzeit nicht erreichbar“. Beim Speichern der Würdigungsangaben sendet die Konsole das Merkmal
+  des gelesenen Stands statt der bisherigen Werte (TCMS-DIENST-001;
+  [Prüfbericht](docs/reviews/2026-12-28-umbau-etappe-1.md)).
+- **[Scope]** `deploy` und `update` legen `backups/restore-drill` mit den Rechten des Workers an.
+  Kann `backup-dir-init` die Rechte der Ablage nicht setzen (NFS mit `root_squash`), legt die CLI
+  das Verzeichnis selbst an und setzt auf dem Sicherungsverzeichnis `o+x`, damit der Worker startet.
+  Eine Zeile `BACKUP_LOCAL_DIR` in einer bestehenden `.env` kann entfallen
+  (BACKUP-DRILL-INTEGRITY-001).
+- **[Scope]** ZUGFeRD-PDFs mit vielen Positionen entstehen etwa doppelt so schnell, weil der
+  Zeilenumbruch jedes Wort nur einmal misst. Umbruch und Inhalt sind unverändert
+  (INV-ARCHIVE-EINVOICE-001).
+- Das Dashboard liest den Einrichtungsstand für Admins nicht mehr, wenn die Checkliste zur
+  Inbetriebnahme ausgeblendet ist.
+- Typecheck: Der Datenbank-Client hat einen einfachen, nicht generischen Typ. Die Typprüfung der
+  Pakete, die ihn nutzen, läuft dadurch deutlich schneller.
 - **[Scope]** Passwörter und Backup-Codes der Kanzleikonten werden nur noch im Hash-Pool berechnet.
   Die TOTP-Einrichtung blockiert den Web-Prozess nicht mehr.
 - Die Formularliste im Portal lädt nur angezeigte Angaben und blättert erledigte Formulare.
@@ -1782,6 +1808,12 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Behoben
 
+- Der Import einer DATEV-BWA hält den Webprozess nicht mehr sekundenlang an: Die XLSX wird in einem
+  eigenen Thread mit Zeit- und Speichergrenze gelesen. Werte und bisherige Meldungen bleiben gleich;
+  neu sind Meldungen für zu umfangreiche Dateien und für gleichzeitige Importe
+  (BWA-IMPORT-MAPPING-001).
+- Tax-CMS: Entfernte frühere Durchführungen haben keinen Link mehr ins Leere, Abschnitte nur aus
+  unsichtbaren Zeichen gelten als leer, und Links mit Anker behalten den gewählten Stichtag.
 - taxone („Mein Betrieb“): Kern und Oberfläche sind auf dem Stand von taxone `c7e6848`, der Kern ist
   gleich mit dem in fibu (NP-23 bis NP-29,
   [Prüfbericht](docs/reviews/2026-12-27-taxone-uebernahme.md); FIBU-PORTAL-001, FIBU-AKTEUR-001).
@@ -3771,6 +3803,24 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Sicherheit
 
+- **[Scope]** Der Webdienst sieht die lokalen Sicherungen nicht mehr: Das Sicherungsverzeichnis,
+  `BACKUP_LOCAL_DIR` und der PostgreSQL-Client im Web-Image entfallen. Der Worker bindet nur noch das
+  Unterverzeichnis `restore-drill` ein. `./taxtronik backup` und `restore` laufen unverändert auf dem
+  Host (BACKUP-DRILL-INTEGRITY-001; [Prüfbericht](docs/reviews/2026-12-28-umbau-etappe-1.md)).
+- Ein Test hält fest, welche Server Action, Route und Hilfsfunktion welche Prüfung des
+  Mandantenzugriffs aufruft. Entfällt eine Prüfung oder fehlt sie an einem neuen Einstieg, wird die
+  CI rot. Bisher fiel das kaum auf (ACCESS-CLIENT-MODE-001;
+  [Prüfbericht](docs/reviews/2026-12-28-umbau-etappe-1.md)).
+- **[Scope]** Die Workflow-Auswertung zählt nur noch Vorgänge zugänglicher Mandanten. Vorher konnte
+  ihr Engpass-Schritt den Titel eines Schritts bei einem vertraulichen Mandanten nennen
+  (ACCESS-CLIENT-MODE-001; [Prüfbericht](docs/reviews/2026-12-28-umbau-etappe-1.md)).
+- **[Scope]** Mandantenportal: Eine Antwort auf eine Anforderung nimmt nur freigegebene, nicht
+  gelöschte Dokumente an, und die Seite nennt den Titel nur, solange die Freigabe besteht
+  (DOC-PORTAL-SHARING-001; [Prüfbericht](docs/reviews/2026-12-28-umbau-etappe-1.md)).
+- Der ungenutzte Bildendpunkt `/_next/image` antwortet mit 404, und die Bildbibliothek sharp samt
+  libvips ist nicht mehr im Web-Paket enthalten.
+- Threads, die hochgeladene PDF-, DOCX- und XLSX-Dateien lesen, bekommen keine Umgebungsvariablen
+  des Prozesses mehr.
 - Verwaltetes Traefik von 3.7.19 auf 3.8.3 aktualisiert. Das schließt zehn Sicherheitsmeldungen des
   Herstellers; mit der ausgelieferten Konfiguration war keine davon erreichbar. HIGH-Paketbefunde im
   Image: 19 → 3. Wer einen eigenen Traefik betreibt, aktualisiert ihn selbst

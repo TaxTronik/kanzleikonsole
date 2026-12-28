@@ -68,6 +68,8 @@ describe('Links', () => {
     expect(mitStand('/a', null)).toBe('/a');
     expect(mitStand('/a', '2026-06-30')).toBe('/a?stand=2026-06-30');
     expect(mitStand('/a?x=1', '2026-06-30')).toBe('/a?x=1&stand=2026-06-30');
+    expect(mitStand('/a#b', '2026-06-30')).toBe('/a?stand=2026-06-30#b');
+    expect(mitStand('/a?x=1#b', '2026-06-30')).toBe('/a?x=1&stand=2026-06-30#b');
   });
 });
 

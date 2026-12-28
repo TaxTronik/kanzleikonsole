@@ -78,6 +78,11 @@ const NAMEN: Record<string, string> = {
   [DEMO.thomas]: 'Thomas Probe',
 };
 const VERTRAULICHER_TITEL = 'Erstattungen FR/IT';
+/** Merkmal der Würdigungsangaben laut Dienst, je Schwere ein anderes. */
+const MERKMAL: Readonly<Record<string, string>> = {
+  MITTEL: '1a'.repeat(32),
+  HOCH: '2b'.repeat(32),
+};
 
 let kontext = tcmsFixtures.kontextTalwind();
 
@@ -155,6 +160,30 @@ describe('Feststellungen – Liste', () => {
     expect(zellen[1]!.textContent).toBe('vertraulich');
     expect(zellen[3]!.textContent).toBe('—');
     expect(h.namen.mock.calls[0]![1]).not.toContain(undefined);
+  });
+
+  it('Rückblick: weicht „vertraulich“ heute vom Stichtag ab, stehen beide Werte da', async () => {
+    const daten = tcmsFixtures.feststellungenTalwind();
+    const [a, b, c] = daten.feststellungen;
+    Object.assign(a!, { vertraulich: false, vertraulichAktuell: true });
+    Object.assign(b!, { vertraulich: true, vertraulichAktuell: false });
+    Object.assign(c!, { vertraulich: true, vertraulichAktuell: true });
+    await liste(daten);
+    const karte = screen.getByRole('region', { name: 'Feststellungen' });
+    const zeile = (nummer: string) =>
+      within(karte)
+        .getAllByRole('row')
+        .find((r) => r.textContent?.includes(nummer))!;
+    const heuteVertraulich = within(zeile(a!.nummer)).getByText('heute: vertraulich');
+    expect(heuteVertraulich.getAttribute('title')).toBe(
+      'Zum Stichtag nicht vertraulich; heute nur für Beteiligte sichtbar',
+    );
+    expect(within(zeile(a!.nummer)).queryByText('vertraulich')).toBeNull();
+    expect(within(zeile(b!.nummer)).getByText('vertraulich')).toBeTruthy();
+    expect(
+      within(zeile(b!.nummer)).getByText('heute: nicht vertraulich').getAttribute('title'),
+    ).toBe('Zum Stichtag vertraulich; heute nicht mehr');
+    expect(within(zeile(c!.nummer)).queryByText(/^heute:/)).toBeNull();
   });
 
   it('Filter per GET: offen blendet geschlossene aus; maskierte fallen bei Klassenfilter heraus', async () => {
@@ -317,6 +346,20 @@ describe('Feststellung – Detail', () => {
     leer();
   });
 
+  it('historischer Stand ohne Merkmal: Würdigung gesperrt, heutige Vertraulichkeit genannt', async () => {
+    kontext.historisch = true;
+    await detail({
+      ...tcmsFixtures.feststellungP153(),
+      historisch: true,
+      wuerdigungMerkmal: null,
+      vertraulich: false,
+      vertraulichAktuell: true,
+    });
+    const knopf = screen.getByRole('button', { name: 'Würdigung bearbeiten' });
+    expect((knopf as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText('heute: vertraulich')).toBeTruthy();
+  });
+
   it('Würdigungsangaben: sendet den angezeigten Stand, auch nach neu geladenen Werten', async () => {
     // Vollprüfung 2026-12-21 (S2): Der Dialog ersetzt drei Angaben auf einmal.
     const mit = (schwere: string) => ({
@@ -326,6 +369,7 @@ describe('Feststellung – Detail', () => {
       schwere,
       auswirkung: 'UNKLAR',
       ursache: 'Stammdaten',
+      wuerdigungMerkmal: MERKMAL[schwere],
     });
     const { rerender } = await detail(mit('MITTEL'));
     fireEvent.click(screen.getByRole('button', { name: 'Würdigung bearbeiten' }));
@@ -338,8 +382,12 @@ describe('Feststellung – Detail', () => {
     fireEvent.submit(screen.getByRole('dialog').querySelector('form')!);
     await waitFor(() => expect(wuerdigungAction).toHaveBeenCalledOnce());
     const gesendet = Object.fromEntries(vi.mocked(wuerdigungAction).mock.calls[0]![3]);
-    const angezeigt = { schwere: 'HOCH', auswirkung: 'UNKLAR', ursache: 'Stammdaten' };
-    expect(gesendet).toEqual({ ...angezeigt, bisher: JSON.stringify(angezeigt) });
+    expect(gesendet).toEqual({
+      schwere: 'HOCH',
+      auswirkung: 'UNKLAR',
+      ursache: 'Stammdaten',
+      bisher: MERKMAL.HOCH,
+    });
   });
 
   it('Würdigungsangaben: bei offenen Eingaben bleibt der gesehene Stand der geöffnete', async () => {
@@ -350,6 +398,7 @@ describe('Feststellung – Detail', () => {
       schwere,
       auswirkung: 'UNKLAR',
       ursache: 'Stammdaten',
+      wuerdigungMerkmal: MERKMAL[schwere],
     });
     const { rerender } = await detail(mit('MITTEL'));
     fireEvent.click(screen.getByRole('button', { name: 'Würdigung bearbeiten' }));
@@ -371,7 +420,7 @@ describe('Feststellung – Detail', () => {
     fireEvent.submit(dialog.querySelector('form')!);
     expect(await within(dialog).findByText(/wurden inzwischen geändert/)).toBeTruthy();
     const gesendet = vi.mocked(wuerdigungAction).mock.calls[0]![3];
-    expect(JSON.parse(gesendet.get('bisher') as string)).toMatchObject({ schwere: 'MITTEL' });
+    expect(gesendet.get('bisher')).toBe(MERKMAL.MITTEL);
     // 409 verliert die Eingabe nicht.
     expect((within(dialog).getByLabelText('Ursache') as HTMLTextAreaElement).value).toBe(
       'Eigener Text',

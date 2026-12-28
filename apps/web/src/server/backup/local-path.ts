@@ -5,9 +5,10 @@ const DEVELOPMENT_BACKUP_DIR = '../../backups';
 
 /**
  * Produktion verlangt einen expliziten Operator-Pfad. In der Entwicklung ist
- * der statische Workspace-Pfad erlaubt, damit CLI (`./taxtronik backup`) und
- * Browser-Trigger denselben Ort verwenden. Eine Dateisystemsuche nach dem
- * Monorepo-Root gibt es bewusst nicht: sie ließ Next den Quellbaum tracen.
+ * der statische Workspace-Pfad erlaubt. Nur der Runner auf dem Host nutzt das
+ * Verzeichnis; `./taxtronik backup` setzt den Pfad, der Webdienst erhält keinen.
+ * Eine Dateisystemsuche nach dem Monorepo-Root gibt es bewusst nicht: sie ließ
+ * Next den Quellbaum tracen.
  */
 export function backupLocalDir(): string {
   const configured = process.env['BACKUP_LOCAL_DIR']?.trim();

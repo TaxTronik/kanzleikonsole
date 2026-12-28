@@ -31,12 +31,15 @@ code_refs:
   - apps/worker/src/jobs/backup-drill.ts
   - apps/worker/src/jobs/backup-drill-file.ts
   - packages/evidence/src/verify-segments.ts
+  - scripts/ops/backup.sh
+  - scripts/release/smoke-release-images.sh
 test_refs:
   - apps/web/src/server/backup/__tests__/restore.test.ts
   - apps/worker/src/jobs/__tests__/backup-drill.test.ts
   - apps/worker/src/jobs/__tests__/backup-drill-file.test.ts
   - apps/worker/src/jobs/__tests__/backup-drill-integrity.test.ts
   - apps/worker/src/jobs/__tests__/backup-drill-verify-db.test.ts
+  - scripts/tests/backup-rechte-compose.test.mjs
 feature_refs:
   - docs/development/module/backup-restore.md
 related_rules:
@@ -111,9 +114,11 @@ SHA-Vergleich schlägt fehl und pg_restore wird nicht gestartet.
 ## Umsetzung in TaxTronik
 
 `backup-drill-file.ts` koppelt Streaming, Größenlimit, SHA-Vergleich, private
-Datei und Cleanup. Unter POSIX trägt der Laufordner Modus 0700 und die Datei 0600. Compose bindet den bestehenden Backup-Hostpfad auch in den Worker ein,
-wartet auf dessen Rechteinitialisierung und legt den Spool außerhalb des
-64-MB-tmpfs ab. Das Ergebnis wird weiterhin tenantgebunden protokolliert.
+Datei und Cleanup. Unter POSIX trägt der Laufordner Modus 0700 und die Datei 0600. Compose bindet in den Worker nur das Unterverzeichnis `restore-drill` des
+Backup-Hostpfads ein, wartet auf dessen Rechteinitialisierung und legt den Spool
+außerhalb des 64-MB-tmpfs ab. Die übrigen lokalen Sicherungen sieht der Worker
+nicht. Der Webdienst bindet das Verzeichnis nicht ein, und sein Image enthält
+keinen PostgreSQL-Client. Das Ergebnis wird weiterhin tenantgebunden protokolliert.
 Ein äußerer Cleanup-Block versucht den Drop der eigenen Drill-Datenbank auch
 bei fehlerhafter Ergebnispersistierung, Auditfehler oder Disconnect-Fehler.
 
@@ -165,6 +170,12 @@ Prozessstart sind dort simuliert.
 Zusätzliche Fehlerfälle prüfen den Drop nach Restorefehler mit Auditfehler,
 nach Auditfehler beim erfolgreichen Lauf und nach fehlerhaftem Disconnect.
 Ein S3-Ergebnis ohne Body wird vor CREATE/Restore verständlich abgewiesen.
+`backup-rechte-compose.test.mjs` prüft über alle Compose-Dateien, dass nur der
+Worker (allein `restore-drill`) und die einmalige Rechteinitialisierung das
+Sicherungsverzeichnis einbinden, dass der Drill-Spool in diesem Mount liegt und
+dass nur das Worker-Image den PostgreSQL-Client enthält.
+`smoke-release-images.sh` startet den Webdienst vor jedem Release ohne dieses
+Verzeichnis und verlangt seine Bereitschaft.
 Weitere Fälle belegen das Scheitern des Jobs bei Abbruch, den Hinweis erst nach
 dem letzten Versuch und die sofortige Meldung eines Befunds am Inhalt, auch wenn
 die Prüfung einer anderen Kanzlei abbricht.

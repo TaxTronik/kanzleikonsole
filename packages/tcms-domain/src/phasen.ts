@@ -39,7 +39,10 @@ export interface PhasenFakten {
 export interface GateBedingung {
   text: string;
   erfuellt: boolean;
-  /** Relativer Link innerhalb des Mandanten-TCMS, z. B. „risiken". */
+  /**
+   * Relativer Link innerhalb des Mandanten-TCMS, z. B. „risiken"; ein Anker
+   * („profil#vorschlaege") steht am Ende, Query-Parameter gehören davor.
+   */
   link?: string;
 }
 
@@ -65,7 +68,7 @@ export function bewertePhasen(f: PhasenFakten): { phasen: PhasenInfo[]; aktiv: n
       {
         text: 'Alle Vorschläge übernommen oder begründet abgelehnt',
         erfuellt: f.vorschlaegeOffen === 0,
-        link: 'risiken',
+        link: 'profil#vorschlaege',
       },
       {
         text: 'Bruttobewertung vollständig',

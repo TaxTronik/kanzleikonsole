@@ -58,6 +58,7 @@ import {
   BETRIEB_LABEL,
   KONTROLL_AUDIT_LABEL,
   kontrolleAuditText,
+  ohnePlan,
   PLAN_UNVOLLSTAENDIG,
   turnusVerstrichenText,
 } from './labels';
@@ -699,25 +700,35 @@ function DurchfuehrungZeile({ t, d }: { t: Teil; d: Durchfuehrung }) {
   );
 }
 
-/** Lücken der Planung laut Dienst: verstrichener Turnus und unvollständiger Rückblick. */
+/** Lücken der Planung laut Dienst: verstrichener Turnus, nie geplant, unvollständiger Rückblick. */
 function PlanHinweise({ t }: { t: Teil }) {
   const { k } = t;
   const ende = t.ctx.programm?.wirksamBis?.slice(0, 10);
+  const fortsetzung =
+    ende && ende < t.ctx.stand ? (
+      <>
+        {' '}
+        Der Wirksamkeitszeitraum endete am {isoDatumText(ende)}; fortgesetzt wird er im{' '}
+        <Link className="underline" href={t.link(t.basis)}>
+          Cockpit
+        </Link>
+        .
+      </>
+    ) : null;
   return (
     <>
       {k.turnusVerstrichenSeit ? (
         <p className="alert-warning text-xs" role="note">
           {turnusVerstrichenText(k.turnusVerstrichenSeit)}
-          {ende && ende < t.ctx.stand ? (
-            <>
-              {' '}
-              Der Wirksamkeitszeitraum endete am {isoDatumText(ende)}; fortgesetzt wird er im{' '}
-              <Link className="underline" href={t.link(t.basis)}>
-                Cockpit
-              </Link>
-              .
-            </>
-          ) : null}
+          {fortsetzung}
+        </p>
+      ) : null}
+      {ohnePlan(t.ctx, k) ? (
+        <p className="alert-warning text-xs" role="note">
+          <strong>Ohne planmäßige Durchführung:</strong> Im Wirksamkeitszeitraum ist keine
+          Durchführung geplant. Netto (Betrieb) der verknüpften Risiken ohne Abschlag dieser
+          Kontrolle, auch nach einer Zusatzkontrolle ohne Befund.
+          {fortsetzung}
         </p>
       ) : null}
       {k.planUnvollstaendig ? (

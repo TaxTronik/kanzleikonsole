@@ -24,6 +24,7 @@ import { AnzeigeBadge } from '@/components/tcms/badges';
 import { isoDatumText, isoZeitText } from '@/components/tcms/format';
 import { KartenKopf } from '@/components/tcms/karten-kopf';
 import type { TcmsNamen } from '@/server/tcms/namen';
+import { DurchfuehrungLink } from './durchfuehrung-link';
 import {
   NachweisAuswahl,
   NachweisEntfernenKnopf,
@@ -153,11 +154,13 @@ export function KontrollbeschreibungKarte({
           Periodenende
         </span>
         <span className="text-xs text-muted">
-          Version v{k.version} · gültig ab {isoDatumText(k.gueltigAb)} ·{' '}
+          Version v{k.version} · gültig ab {isoDatumText(k.gueltigAb)}
+        </span>
+        <span className="text-xs text-muted">
           {k.design === 'ANGEMESSEN'
             ? `Designbeurteilung: angemessen · ${namen.name(k.designVon)} · ${isoDatumText(k.designAm)}`
             : k.design === 'MANGEL'
-              ? `Designbeurteilung: Mangel · ${namen.name(k.designVon)}`
+              ? `Designbeurteilung: Mangel · ${namen.name(k.designVon)} · ${isoDatumText(k.designAm)}`
               : `Designbeurteilung: ${DESIGN_LABEL[k.design]}`}
         </span>
       </div>
@@ -204,15 +207,16 @@ export function LetzteKarte({ d, href }: { d: DurchfuehrungDetail; href: (id: st
         <ul>
           {d.letzte.map((x) => (
             <li key={x.id} className="border-b border-default last:border-b-0">
-              <Link
+              <DurchfuehrungLink
+                entfernt={x.entfernt}
                 href={href(x.id)}
-                className="flex items-center justify-between gap-2 px-6 py-2.5 hover:bg-surface-raised"
+                className={`flex items-center justify-between gap-2 px-6 py-2.5 ${x.entfernt ? '' : 'hover:bg-surface-raised'}`}
               >
                 <span className="text-sm text-primary">
                   <TcmsText>{x.periodeLabel}</TcmsText>
                 </span>
                 <AnzeigeBadge status={x.anzeige} />
-              </Link>
+              </DurchfuehrungLink>
             </li>
           ))}
         </ul>

@@ -7,6 +7,7 @@
 // =============================================================================
 
 import type { Prisma } from '@prisma/client';
+import type { PrismaClientInstance } from '../prisma-client';
 
 type Transaktion = Pick<Prisma.TransactionClient, '$queryRaw'>;
 
@@ -28,4 +29,18 @@ export async function mitZugriffen<T>(
   const vorher = await scans(tx, tabelle);
   const result = await work();
   return { result, zugriffe: (await scans(tx, tabelle)) - vorher };
+}
+
+/**
+ * Meldet jede Abfrage eines Clients, der mit `log: [{ emit: 'event', level: 'query' }]`
+ * angelegt ist. `PrismaClient` aus prisma-client.ts ist absichtlich nicht
+ * generisch; der Ereignistyp steht deshalb nur hier.
+ */
+export function beiAbfrage(
+  client: PrismaClientInstance,
+  melde: (ereignis: Prisma.QueryEvent) => void,
+): void {
+  (
+    client as unknown as { $on(typ: 'query', melde: (ereignis: Prisma.QueryEvent) => void): void }
+  ).$on('query', melde);
 }

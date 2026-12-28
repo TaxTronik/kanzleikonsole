@@ -301,6 +301,10 @@ Stände und Historie.
 - **Turnus verstrichen:** Die nächste Durchführung wäre fällig gewesen, ist
   aber nicht geplant, etwa nach dem Ende des Wirksamkeitszeitraums. Ein
   früheres „ohne Befund“ zählt dann nicht mehr für Netto (Betrieb).
+- **Ohne planmäßige Durchführung:** Für eine Kontrolle mit Turnus ist im
+  Wirksamkeitszeitraum nichts geplant, etwa weil sie erst nach dessen Ende
+  hinzukam. Eine Zusatzkontrolle ohne Befund zählt dann nicht für Netto
+  (Betrieb).
 - **Designbeurteilung** „angemessen“ oder „Mangel“ mit Begründung; sie legt
   einen neuen Kontrollstand an.
 - **Pflichtattribute:** Fehlt einer Kontrolle ein Pflichtattribut (Ziel,
@@ -332,7 +336,7 @@ _Tax-CMS → Prüfung_ fasst zusammen, was eine Prüfung braucht:
 Prüfungsgegenstand (Angemessenheit zum Stichtag, Wirksamkeit über den
 Zeitraum), **Lückenanalyse** (Zahlen aus dem Tax-CMS; „n. a.“, solange der
 Wirksamkeitszeitraum nicht begonnen hat; darunter wiederkehrende Kontrollen
-ohne Durchführung im Zeitraum mit ihren Codes), die sieben Grundelemente, die
+ohne planmäßige Durchführung im Zeitraum mit ihren Codes), die sieben Grundelemente, die
 freigegebenen Versionen der CMS-Beschreibung mit Hash und die Durchführungen
 im Zeitraum (auch dokumentierte Nachweise und entfallene Durchführungen; diese
 zählen nicht als „ohne Befund“). Alle Zahlen zählt das Tax-CMS. Das
@@ -452,15 +456,17 @@ Tax-CMS-Rolle), Nachkontrolle und schalten den Status weiter.
 - **Verwerfen:** mit Begründung beantragen; eine zweite Person bestätigt.
 - **Vertraulich:** markiert die zuständige Berufsträgerin bzw. der zuständige
   Berufsträger; Nicht-Beteiligte sehen dann nur „<Nummer> · Vertrauliche
-  Feststellung“.
+  Feststellung“. Im Rückblick auf einen früheren Stichtag steht „heute:
+  vertraulich“ bzw. „heute: nicht vertraulich“ daneben, wenn sich das Kennzeichen
+  seitdem geändert hat.
 
 ### Arbeitskorb
 
 Der Arbeitskorb des Tax-CMS (_Mandatsarbeit → Tax-CMS-Arbeitskorb_) sammelt Ihre offenen
 Aufgaben über alle Mandanten: eigene Durchführungen, Gegenzeichnungen,
-Vier-Augen-Bestätigungen, §-153-Würdigungen, neue Ereignisse und
-Beschreibungen im Kanzlei-Review. Ein Klick führt in den Bereich des
-Mandanten.
+Vier-Augen-Bestätigungen (auch Anträge, ein Ereignis zu verwerfen),
+§-153-Würdigungen, neue Ereignisse und Beschreibungen im Kanzlei-Review. Ein
+Klick führt in den Bereich des Mandanten.
 
 | Meldung                                                        | Bedeutung und was zu tun ist                                                                                                                               |
 | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -511,10 +517,13 @@ Klick öffnet die Triage:
   §-153-Würdigung vorbehalten; ohne dieses Recht legt das Tax-CMS die
   Feststellung mit „unklar“ an und TaxTronik weist darauf hin.
 - **Abschließen** geht, wenn jede Folge erledigt oder begründet verworfen und
-  mindestens eine erledigt ist; ein Ereignis ganz ohne erledigte Folge wird
-  verworfen.
-- **Verwerfen** (nur ohne angelegte Folgen) braucht eine Begründung und die
-  Bestätigung durch eine **zweite Person**. Wer den Antrag gestellt hat, kann
+  mindestens eine erledigt ist. Wurde eine Folge verworfen oder „Risiko neu
+  bewerten“ ohne neue Bewertung erledigt (Vermerk „ohne dokumentierte
+  Neubewertung“), braucht außerdem eine erledigte Folge einen Nachweis:
+  Durchführung, Feststellung oder Neubewertung des Risikos. Fehlt er, bleibt nur
+  das Verwerfen mit zweiter Person; die Triage weist darauf hin.
+- **Verwerfen** (nur, solange keine Folge mit Nachweis angelegt oder erledigt
+  ist) braucht eine Begründung und die Bestätigung durch eine **zweite Person**. Wer den Antrag gestellt hat, kann
   ihn nur zurückziehen; andere bestätigen oder lehnen ab.
 - Ob Sie **abschließen**, **Verwerfen beantragen** oder **Verwerfen
   bestätigen** dürfen, sagt das Tax-CMS; ein gesperrter Knopf bleibt sichtbar

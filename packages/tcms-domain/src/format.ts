@@ -10,7 +10,6 @@ const EUR_GANZ = new Intl.NumberFormat('de-DE', {
   currency: 'EUR',
   maximumFractionDigits: 0,
 });
-const ZAHL = new Intl.NumberFormat('de-DE');
 const DATUM_ZEIT = new Intl.DateTimeFormat('de-DE', {
   timeZone: ZEITZONE,
   day: '2-digit',
@@ -26,10 +25,6 @@ export function fmtEur(n: number | null | undefined): string {
 
 export function fmtEurGanz(n: number | null | undefined): string {
   return n == null ? '—' : EUR_GANZ.format(n);
-}
-
-export function fmtZahl(n: number): string {
-  return ZAHL.format(n);
 }
 
 function p2(n: number): string {

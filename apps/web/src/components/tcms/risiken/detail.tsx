@@ -583,8 +583,8 @@ function HerleitungAbschnitt({ t }: { t: Teil }) {
       )}
       <p className="text-xs text-muted">
         Netto (Design): Abschlag bei angemessen beurteilten Kontrollen; Netto (Betrieb): Abschlag
-        nur bei letzter fälliger Durchführung ohne Befund und gegengezeichnet. Die Klassen berechnet
-        das Tax-CMS.{' '}
+        nur bei maßgeblicher Durchführung ohne Befund und gegengezeichnet. Die Klassen berechnet das
+        Tax-CMS.{' '}
         {t.betriebAktiv
           ? 'Für den Risikoappetit gilt Netto (Betrieb).'
           : 'Vor Beginn des Wirksamkeitszeitraums gilt für den Risikoappetit Netto (Design).'}

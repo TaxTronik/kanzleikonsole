@@ -46,6 +46,8 @@ aktueller Einarbeitungs- und Übergabepfad in
   müssen. Voraussetzungen (Bot-Konto, Secret `RENOVATE_TOKEN`, Variable
   `RENOVATE_ENABLED`, digest-gepinntes `RENOVATE_IMAGE`) stehen im Kopf des
   Workflows. Jedes Update durchläuft dieselben CI-Gates wie andere Änderungen.
+  Die Repositories der Dienste (tcms, eric-bridge) bringen nur ihre Regeln mit;
+  derselbe Lauf bearbeitet sie, sobald sie in `RENOVATE_WEITERE_REPOS` stehen.
 - **Programmierstandards werden maschinell erzwungen**, nicht nur empfohlen:
   TypeScript strict (`tsconfig.base.json`), ESLint (`eslint.config.mjs`),
   Prettier (`.prettierrc`), EditorConfig und shellcheck (`.shellcheckrc`) für
@@ -137,6 +139,7 @@ CI-Pipeline (`.forgejo/workflows/ci.yml`), läuft bei Pull Requests, Pushes auf
 | `ui-browser`       | Zusätzliche Formularprüfungen in Chromium und Firefox bei unterschiedlichen Browserzeiten und Fensterbreiten. Vorbelegung vor Eingabe, Bedienung und übergebene Werte werden am echten Formular geprüft.                                                                                         |
 | `e2e-paranoid`     | vollständige Playwright-Suite (inkl. Smoke) gegen die gebaute App: Auth/RBAC, Tenant-Isolation, Compliance, Differential, Concurrency und Upload-Fuzz                                                                                                                                            |
 | `fibu-vertrag`     | Vertragstest gegen einen echten fibu-Dienst: baut fibu-api, fibu-migrate und fibu-worker aus dem Commit des vendorten Vertrags (`packages/fibu-contract/VENDOR.json`) und prüft den Transport-Client und die Prüferansicht dagegen (`scripts/fibu/vertragstest.sh`)                              |
+| `tcms-vertrag`     | Vertragstest gegen einen echten TCMS-Dienst: baut tcms-api und tcms-migrate aus dem Commit des vendorten Vertrags (`packages/tcms-contract/VENDOR.json`), spielt die Demodaten ein und prüft den Transport-Client dagegen (`scripts/tcms/vertragstest.sh`)                                       |
 | `security.yml`     | Täglich und bei PRs/Pushes auf `main`/`develop`. Dependency-Audit (Produktion ab moderate und gesamter Graph ab high sperren, Vollbericht aller Schweregrade), Gitleaks, Fremdimages (CRITICAL mit Fix sperrt außer dem geprüften gosu-Befund), ClamAV-Herstellervergleich und Berichtsartefakte |
 | `build-images.yml` | Validierung der Produktions-Image-Builds                                                                                                                                                                                                                                                         |
 

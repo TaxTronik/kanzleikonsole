@@ -23,32 +23,49 @@ resolve_backup_host_dir() {
 }
 
 prepare_backup_host_dir() {
-  local dir
+  local dir mode=0770
   dir="$(resolve_backup_host_dir)"
   info "Backup-Verzeichnis vorbereiten: $dir"
   mkdir -p "$dir" || die "Backup-Verzeichnis konnte nicht angelegt werden: $dir"
-  chmod 0770 "$dir" 2>/dev/null || warn "chmod 0770 fuer $dir fehlgeschlagen."
+  # Das Durchgangsrecht aus run_backup_dir_init bleibt, sonst startete der Worker
+  # nach dem naechsten Neustart des Hosts nicht mehr.
+  [[ "$(stat -c '%a' "$dir" 2>/dev/null || stat -f '%Lp' "$dir")" != *771 ]] || mode=0771
+  chmod "$mode" "$dir" 2>/dev/null || warn "chmod $mode fuer $dir fehlgeschlagen."
   # Linux-Prod: node-User im Container hat UID/GID 1000. Wenn der Operator kein
   # chown darf, korrigiert backup-dir-init den Bind-Mount im Container.
   chown 1000:1000 "$dir" 2>/dev/null || true
 }
 
 run_backup_dir_init() {
+  local dir drill
   prepare_backup_host_dir
-  info "Backup-Bind-Mount fuer App-Container berechtigen"
+  # Der Worker bindet nur dieses Unterverzeichnis ein. Kann backup-dir-init es nicht
+  # anlegen (NFS mit root_squash), koennte Docker es auch nicht: Der Worker startete
+  # nicht. Anlegen darf es dort der Operator.
+  dir="$(resolve_backup_host_dir)"
+  drill="$dir/restore-drill"
+  if [[ ! -d "$drill" ]] && mkdir -m 0700 "$drill" 2>/dev/null; then
+    chown 1000:1000 "$drill" 2>/dev/null || true
+  fi
+  info "Backup-Bind-Mount fuer den Worker berechtigen"
   docker rm -f taxtronik-backup-dir-init >/dev/null 2>&1 || true
-  compose run --rm --no-deps backup-dir-init >/dev/null || \
-    warn "backup-dir-init konnte den Bind-Mount nicht korrigieren. Pruefe BACKUP_HOST_DIR-Rechte, falls Browser-Backups EACCES liefern."
+  compose run --rm --no-deps backup-dir-init >/dev/null || {
+    warn "backup-dir-init konnte den Bind-Mount nicht korrigieren. Pruefe BACKUP_HOST_DIR-Rechte, falls der Worker nicht startet oder sein Restore-Drill mit EACCES scheitert."
+    # Bei root_squash fehlt auch Docker der Durchgang zu restore-drill. o+x erlaubt nur
+    # ihn, kein Auflisten; Dumps (0600) und Exporte (0700) bleiben durch eigene Rechte
+    # geschuetzt. Gelingt backup-dir-init, setzt es wieder 0770.
+    chmod o+x "$dir" 2>/dev/null || true
+  }
 }
 
 run_backup() {
   local backup_dir="${1:-}"
   require_cmd pnpm
   info "Backup starten"
-  # Der Runner laeuft hier als Host-Prozess, nicht im App-Container. Daher ist
-  # dessen Produktionspfad /app/backups ungeeignet. Normale CLI-/Update-Laeufe
-  # verwenden den zum Compose-Bind-Mount gehoerenden Host-Pfad; Full-Backups
-  # koennen weiterhin ein isoliertes Staging-Verzeichnis explizit uebergeben.
+  # Der Runner laeuft als Host-Prozess. Ein BACKUP_LOCAL_DIR aus einer aelteren
+  # .env nennt einen Containerpfad (/app/backups) und gilt hier nicht. Normale
+  # CLI-/Update-Laeufe verwenden BACKUP_HOST_DIR; Full-Backups koennen weiterhin
+  # ein isoliertes Staging-Verzeichnis explizit uebergeben.
   if [[ -z "$backup_dir" ]]; then
     backup_dir="$(resolve_backup_host_dir)" || return $?
   fi

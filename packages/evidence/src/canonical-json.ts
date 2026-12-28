@@ -5,7 +5,9 @@
 // haben — sonst bricht die Hash-Chain bei Re-Verifikation.
 //
 // Regeln:
-//   - Objekt-Keys alphabetisch sortiert
+//   - Objekt-Keys: zuerst ganzzahlige (0 bis 2^32-2) nach Wert, danach die
+//     übrigen nach UTF-16-Einheiten ("9" vor "10" vor "B" vor "a"). Die Folge
+//     der ganzzahligen gibt JavaScript vor; sort() ändert sie nicht.
 //   - Keine Whitespaces zwischen Tokens
 //   - Strings UTF-8, JSON-escaped
 //   - Numbers als JS-Zahlen (Vorsicht bei großen Ints — wir verwenden BigInt-IDs)
@@ -15,6 +17,10 @@
 //
 // Diese Implementierung ist bewusst minimal und ohne externe Abhängigkeit
 // (jede Abhängigkeit ist ein Compliance-Risiko).
+//
+// Das Format ist festgeschrieben: Beschreibung für einen Nachbau in
+// docs/development/module/audit-protokollierung.md, feste Vektoren in
+// __tests__/fixtures/pruefkette-format.json.
 // =============================================================================
 
 type JsonPrimitive = string | number | boolean | null;

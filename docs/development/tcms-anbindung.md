@@ -74,7 +74,7 @@ Quell-Commit und je Datei den SHA-256 fest.
   [Domain](../../packages/tcms-domain/VENDOR.json). Beide Pakete und die
   eingesetzte Dienstversion müssen zusammenpassen. Die hier beschriebenen
   Formulare integrieren die Vertragsänderungen bis zum Quellstand
-  `84fc0315`. Eine Dienstbereitstellung benötigt ein aus demselben Stand
+  `2467b23f`. Eine Dienstbereitstellung benötigt ein aus demselben Stand
   gebautes und gemeinsam geprüftes Image. Der Quellstand bezeichnet keine
   freigegebene Image-Version. Stufe 4: Akteursarten `KANZLEI`, `MANDANT`, `SYSTEM` mit
   `akteure` je Endpunkt, strukturierter Postausgang; Härtungen s5/s6:
@@ -107,10 +107,33 @@ Quell-Commit und je Datei den SHA-256 fest.
   `kopf.hash` nullbar). s12: Die Kanzleileitung (`rol.adm`, in der
   kanzleikonsole Admin und Partner) liest vertrauliche Inhalte auf allen
   Lesepfaden unabhängig von Beteiligung und Mandatsbezug; das Audit liefert ihr
-  keine maskierten Einträge (Schema unverändert). Vertrag und Dienst nur gemeinsam
-  ausrollen: Die Schemas sind strikt, ein 403 ohne Grund ist für diesen
-  Vertrag ein Protokollfehler. Die Zeichenregel folgt der Unicode-Version der
+  keine maskierten Einträge (Schema unverändert). Stand `2467b23f`: Rückblicke
+  auf Feststellungen nennen die heutige Vertraulichkeit (`vertraulichAktuell`),
+  die Würdigungsangaben tragen ein Merkmal statt der Klartextwerte
+  (`wuerdigungMerkmal`, gesendet als `bisher`), frühere Durchführungen das
+  Kennzeichen `entfernt`, Folgen eines Ereignisses `neubewertet`; der
+  Arbeitskorb nennt Anträge auf Verwerfen eines Ereignisses
+  (`EREIGNIS_VERWERFEN`). Die Zeichenregel folgt der Unicode-Version der
   Laufzeit: kanzleikonsole und Dienst auf derselben Node-Hauptversion (24).
+
+- **Vertrag und Dienst nur gemeinsam ausrollen.** Die Schemas sind strikt: Ein
+  fehlendes und ein unbekanntes Feld sind beide ein Protokollfehler, ebenso ein
+  403 ohne Grund. Zwischen den Ständen `84fc0315` und `2467b23f` scheitern
+  (gemessen an beiden Diensten mit den Demodaten):
+
+  - **Alter Dienst, neue Konsole:** Als „derzeit nicht erreichbar“ erscheinen Kontext
+    (Cockpit und alle Bereiche, die ihn lesen) und Feststellungen, sobald der
+    Mandant eine Feststellung hat, außerdem Durchführungen mit früheren
+    Durchführungen und Ereignisse mit Folgen. Das Speichern der
+    Würdigungsangaben endet mit 400, gespeichert wird nichts.
+  - **Neuer Dienst, alte Konsole:** dieselben Aufrufe, dazu der Arbeitskorb,
+    sobald ein Ereignis zum Verwerfen beantragt ist.
+
+  `deploy` und `update` wechseln im Modus `managed` zuerst `tcms-api`, dann app
+  und worker; dazwischen gilt kurz der zweite Fall. Bei `external` beide im
+  selben Wartungsfenster wechseln, in derselben Reihenfolge. Ein Rückweg ist
+  möglich: Der Dienst `84fc0315` arbeitet auf dem Schema von `2467b23f`,
+  ebenfalls nur zusammen mit der dazu passenden Konsole.
 
 Schreibende Formulare bringen das beim Anzeigen gelesene Merkmal mit.
 Durchführungen in Kanzlei und Portal speichern mit dem ursprünglichen
@@ -119,8 +142,8 @@ erfolgreichen Speicherantwort. Die Freigabe des Entfallens bestätigt den
 konkreten Antrag. Das Verwerfen bestätigt die Antrags-ID und bei
 Feststellungen zusätzlich die gesehene Auswirkung. Der Beschreibungsreview
 bestätigt den Hash der geprüften Abschnitte. Das Speichern eines Abschnitts
-sendet dessen angezeigten SHA-256, das Speichern der Würdigungsangaben die
-angezeigten Werte (`bisher`). Der Länder-Monitor gibt die
+sendet dessen angezeigten SHA-256, das Speichern der Würdigungsangaben das
+Merkmal der angezeigten Werte (`wuerdigungMerkmal` als `bisher`). Der Länder-Monitor gibt die
 betrachtete Stand-ID je Land mit, die Risikofreigabe die Bewertungs-ID je
 ausgewähltem Risiko und der Assistent die angezeigte Entwurfsrevision. Der
 Dienst entscheidet über den Konflikt. Das Formular darf einen veralteten
@@ -324,7 +347,8 @@ Fehlversuche Dritter einer angemeldeten Person das TCMS sperren.
 
 `packages/tcms-client/src/__tests__/vertrag.contract.test.ts` läuft nur mit
 `TCMS_CONTRACT_TESTS=1` über `pnpm --filter @taxtronik/tcms-client test:contract`
-(eigene Vitest-Konfiguration, nicht im Unit-Lauf und nicht in CI). Er prüft
+(eigene Vitest-Konfiguration, nicht im Unit-Lauf). In der CI führt ihn der Job
+`tcms-vertrag` gegen den Dienst aus dem Commit des vendorten Vertrags aus. Er prüft
 gegen eine laufende TCMS-API: Health; signierter
 `GET /v1/mandanten/:id/kontext` (Demo-Mandant „Talwind“, Demo-Kanzleiperson
 „Anna Muster“, UUIDs aus `packages/db/seeds/demo.ts` des TCMS); `POST
@@ -340,7 +364,20 @@ falscher Schlüssel, unbekannte kid und falsches Token (401), fremder Mandant
 (401 mit `Connection: close`), Größenlimit gegen eine echte Antwort und gegen
 einen lokalen Testserver (8 MiB).
 
-Start mit einer eigenen, nur gelesenen TCMS-Kopie (Pfade der
+Mit Docker genügt ein Aufruf; er baut den Dienst aus dem vendorten Commit,
+spielt die Demodaten ein und räumt danach auf. Ein zweites Argument wählt einen
+anderen Commit, etwa den neuesten Stand vor der nächsten Übernahme:
+
+```bash
+bash scripts/tcms/vertragstest.sh /pfad/zu/tcms [<vollständiger SHA>]
+```
+
+Der Job belegt, dass der Client zum vendorten Vertrag passt. Ob das eingesetzte
+Dienst-Image denselben Stand hat und ob das TCMS-Repository inzwischen
+weiter ist, prüft er nicht. Er klont das TCMS-Repository ohne Anmeldung; der
+Runner braucht dafür Lesezugriff auf das Repository.
+
+Ohne Docker: Start mit einer eigenen, nur gelesenen TCMS-Kopie (Pfade der
 Entwicklungsumgebung; `main` ist im Haupt-Checkout ausgecheckt, deshalb
 `--detach`):
 

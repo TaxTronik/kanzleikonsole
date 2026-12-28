@@ -7,6 +7,12 @@
 import type { BetriebsStand } from './bewertung';
 import type { Turnus } from './frequenz';
 import { nachTag } from './kalender';
+import {
+  abschlussDerFassung,
+  nachkontrolleLage,
+  type MassnahmeZurNachkontrolle,
+  type NachkontrolleZeile,
+} from './nachkontrolle';
 import { addTage, perioden } from './perioden';
 
 /** Gespeicherter Status einer Kontrolldurchführung. */
@@ -68,6 +74,11 @@ export interface DurchfuehrungZeit {
    * Spalte entstanden sind (dann gilt die Zurückweisung ab `eingereichtAm`).
    */
   zurueckgewiesenAm: Date | null;
+  /**
+   * Zeitpunkte einer früheren Prüfrunde aus dem Audit: `status` nennt dann nicht, welcher
+   * der beiden Schritte der letzte war.
+   */
+  frueherePruefrunde?: boolean;
   abgeschlossenAm?: Date | null;
   entfallenAm?: Date | null;
 }
@@ -79,10 +90,11 @@ const OFFEN: readonly DurchfuehrungStatus[] = ['GEPLANT', 'IN_DURCHFUEHRUNG', 'Z
  * `stand` = heute. Zustände gelten ab dem Kalendertag (Europe/Berlin) ihres
  * Zeitstempels (`kalendertagVon`).
  *
- * Grenze: Gespeichert sind nur die letzte Einreichung und die letzte
- * Zurückweisung. Für Stichtage vor der letzten Zurückweisung einer erneut
- * eingereichten Durchführung (frühere Prüfrunden) gilt der Stand vor der
- * Einreichung (in Durchführung bzw. überfällig).
+ * Gespeichert sind nur die letzte Einreichung und die letzte Zurückweisung. Liegen beide
+ * bis zum Stichtag, nennt der gespeicherte Status den letzten Schritt – nie die Uhrzeit:
+ * Am festen Tag der Demo läuft sie über Mitternacht zurück. Für Stichtage in früheren
+ * Prüfrunden setzt der Dienst deren Zeitpunkte aus dem Audit ein (`pruefrundeZumStand`,
+ * kern/rueckrechnung-durchfuehrung.ts); nur dort zählt der spätere der beiden Schritte.
  */
 export function statusAm(d: DurchfuehrungZeit, stand: Date): AnzeigeStatus {
   const vor = (x: Date | null | undefined) => x != null && !nachTag(x, stand);
@@ -90,17 +102,18 @@ export function statusAm(d: DurchfuehrungZeit, stand: Date): AnzeigeStatus {
     return d.status;
   }
   if (d.status === 'ENTFALLEN' && vor(d.entfallenAm)) return 'ENTFALLEN';
-  const zurueckgewiesen = () => (nachTag(stand, d.faelligAm) ? 'UEBERFAELLIG' : 'ZURUECKGEWIESEN');
-  if (d.status === 'ZURUECKGEWIESEN') {
-    // Zurückgewiesen ab der Zurückweisung, davor (ab der Einreichung) zur Gegenzeichnung.
-    if (vor(d.zurueckgewiesenAm ?? d.eingereichtAm)) return zurueckgewiesen();
-    if (vor(d.eingereichtAm)) return 'ZUR_GEGENZEICHNUNG';
+  if (d.status !== 'GEPLANT' && d.status !== 'IN_DURCHFUEHRUNG') {
+    // Altbestand ohne Zeitpunkt der Zurückweisung: zurückgewiesen ab der Einreichung. Eine
+    // eingereichte Durchführung entfällt nur nach einer Zurückweisung.
+    const zurueckZuletzt = d.status === 'ZURUECKGEWIESEN' || d.status === 'ENTFALLEN';
+    const zurueckAm = d.zurueckgewiesenAm ?? (zurueckZuletzt ? d.eingereichtAm : null);
+    const eingereicht = vor(d.eingereichtAm);
+    const erneutEingereicht =
+      eingereicht && (d.frueherePruefrunde ? d.eingereichtAm! > zurueckAm! : !zurueckZuletzt);
+    if (vor(zurueckAm) && !erneutEingereicht)
+      return nachTag(stand, d.faelligAm) ? 'UEBERFAELLIG' : 'ZURUECKGEWIESEN';
+    if (eingereicht) return 'ZUR_GEGENZEICHNUNG';
   }
-  const eingereicht =
-    d.status === 'ZUR_GEGENZEICHNUNG' || d.status === 'OHNE_BEFUND' || d.status === 'MIT_BEFUND';
-  if (eingereicht && vor(d.eingereichtAm)) return 'ZUR_GEGENZEICHNUNG';
-  // Erneut eingereicht: zwischen Zurückweisung und erneuter Einreichung zurückgewiesen.
-  if (eingereicht && vor(d.zurueckgewiesenAm)) return zurueckgewiesen();
   if (nachTag(stand, d.faelligAm)) return 'UEBERFAELLIG';
   const begonnen = vor(d.begonnenAm) && d.status !== 'GEPLANT';
   if (begonnen) return 'IN_DURCHFUEHRUNG';
@@ -127,21 +140,30 @@ export interface DurchfuehrungImBetrieb extends DurchfuehrungZeit {
   angelegtAm: Date;
   /** Zusatz- oder Nachkontrolle; bei einem Nachtrag zählt die Einordnung seines Originals. */
   ausserplanmaessig: boolean;
+  gegengezeichnetVon: string | null;
   /**
-   * Nachkontrolle (Durchführungs-ID) je nicht verworfener Feststellung aus dieser
-   * Durchführung, `null` ohne verknüpfte Nachkontrolle.
+   * Je nicht verworfener Feststellung aus dieser Durchführung: ihre Nachkontrolle
+   * (Durchführungs-ID, `null` ohne) und ihre Maßnahmen, beides zum Stichtag.
    */
-  nachkontrollen: readonly (string | null)[];
+  nachkontrollen: readonly {
+    id: string | null;
+    massnahmen: readonly MassnahmeZurNachkontrolle[];
+  }[];
+  /** IDs aller je zu ihren Feststellungen angelegten Nachkontrollen (auch ersetzter und verworfener). */
+  eigeneNachkontrollen: readonly string[];
 }
 
 /**
- * Durchführung samt ihren Nachträgen: Es gilt die letzte abgeschlossene oder
- * überfällige Korrektur (Nachtrag vor Original, auch Nachträge zu Nachträgen).
+ * Durchführung samt ihren Nachträgen: Es gilt die zuletzt abgeschlossene oder eine
+ * überfällige Korrektur (Nachtrag vor Original, auch Nachträge zu Nachträgen;
+ * Reihenfolge wie `nachkontrolleLage`).
  */
 interface Vorgang {
   original: DurchfuehrungImBetrieb;
   massgeblich: DurchfuehrungImBetrieb;
   status: 'OHNE_BEFUND' | 'MIT_BEFUND' | 'UEBERFAELLIG';
+  /** Original und alle Nachträge, auch offene. */
+  fassungen: readonly DurchfuehrungImBetrieb[];
 }
 
 const nachId = (a: { id: string }, b: { id: string }) => (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
@@ -165,17 +187,23 @@ function vorgaenge(durchfuehrungen: readonly DurchfuehrungImBetrieb[], stand: Da
     return { original, stufe };
   };
   const jeOriginal = new Map<string, Vorgang & { stufe: number }>();
+  const fassungenJe = new Map<string, DurchfuehrungImBetrieb[]>();
   for (const d of durchfuehrungen) {
+    const { original, stufe } = herkunft(d);
+    const fassungen = fassungenJe.get(original.id) ?? [];
+    fassungenJe.set(original.id, fassungen);
+    fassungen.push(d);
     const status = statusAm(d, stand);
     if (status !== 'OHNE_BEFUND' && status !== 'MIT_BEFUND' && status !== 'UEBERFAELLIG') continue;
-    const { original, stufe } = herkunft(d);
     const bisher = jeOriginal.get(original.id);
     const spaeter =
       !bisher ||
-      (stufe - bisher.stufe ||
+      (abschlussDerFassung(d, jeId) - abschlussDerFassung(bisher.massgeblich, jeId) ||
+        stufe - bisher.stufe ||
         d.angelegtAm.getTime() - bisher.massgeblich.angelegtAm.getTime() ||
         nachId(bisher.massgeblich, d)) > 0;
-    if (spaeter) jeOriginal.set(original.id, { original, massgeblich: d, status, stufe });
+    if (spaeter)
+      jeOriginal.set(original.id, { original, massgeblich: d, status, fassungen, stufe });
   }
   return [...jeOriginal.values()].sort(
     (a, b) =>
@@ -190,37 +218,53 @@ function vorgaenge(durchfuehrungen: readonly DurchfuehrungImBetrieb[], stand: Da
  * planmäßige Durchführung (samt Nachträgen), die abgeschlossen oder überfällig
  * ist; eingereichte, noch nicht fällige werden übersprungen.
  *
- * Außerplanmäßige Durchführungen verbessern den Stand nie: Eine Nachkontrolle
- * ohne Befund hebt nur den Befund der Durchführung auf, zu deren Feststellung
- * sie gehört. Eine Zusatzkontrolle mit Befund oder in Verzug verschlechtert ihn,
- * bis sie selbst nachkontrolliert ist oder eine planmäßige Durchführung, deren
- * Periode ihren Tag erreicht, danach ohne Befund abgeschlossen wurde.
+ * Außerplanmäßige Durchführungen verbessern den Stand mit Turnus nie: Eine
+ * Nachkontrolle hebt nur den Befund der Durchführung auf, zu deren Feststellung sie
+ * gehört, und nur, solange sie auch das Schließen der Feststellung erlaubt
+ * (`nachkontrolleLage`: ohne Befund, gegengezeichnet, kein offener Nachtrag, nicht
+ * durch spätere Maßnahmen überholt). Eine Zusatzkontrolle mit Befund oder in Verzug
+ * verschlechtert ihn, bis sie selbst nachkontrolliert ist oder eine planmäßige
+ * Durchführung, deren Periode ihren Tag erreicht, danach ohne Befund
+ * abgeschlossen wurde.
  *
- * Kontrollen ohne planmäßige Durchführung (nur ereignisbezogen) bewertet ihre
- * jüngste Durchführung.
+ * Ohne Turnus (nur ereignisbezogen, auch nach einem Wechsel vom Turnus) zählt die
+ * jüngste Prüfung, planmäßig oder nicht: Ein Befund oder Verzug gilt, bis eine
+ * Prüfung ohne Befund über einen mindestens ebenso späten Tag danach abgeschlossen
+ * wurde. Ein später festgestellter Befund (auch aus einem Nachtrag) oder
+ * eingetretener Verzug bleibt also sichtbar; ein Nachtrag ohne Befund berichtigt nur
+ * und prüft nicht neu. Eine Nachkontrolle löst den Befund, zu dem sie gehört, nur nach
+ * `nachkontrolleLage` ab. Ist die letzte planmäßige überfällig, bleibt es dabei, bis
+ * sie erledigt ist.
+ *
+ * Mit Turnus, aber ohne Plan (etwa nach dem Ende des Wirksamkeitszeitraums
+ * aufgenommen), fehlt die planmäßige Durchführung: Der Stand bleibt `KEINE`, bis
+ * eine geplant und abgeschlossen ist; Befund und Verzug einer Zusatzkontrolle
+ * zählen trotzdem.
  *
  * Ist der Turnus verstrichen, ohne dass eine weitere Durchführung geplant war
- * (`turnusVerstrichen`, aus `turnusVerstrichenSeit`), trägt das frühere
+ * (`plan.verstrichen`, aus `turnusVerstrichenSeit`), trägt das frühere
  * Ergebnis ohne Befund nicht mehr: `KEINE`.
  *
+ * `plan.turnus` ist der zum Stichtag geltende Turnus der Kontrolle.
  * `alle` sind die Durchführungen, unter denen Nachkontrollen gesucht werden
  * (eine Nachkontrolle kann an einer anderen Kontrolle liegen).
  */
 export function betriebsStand(
   eigene: readonly DurchfuehrungImBetrieb[],
   stand: Date,
+  plan: { turnus: Turnus; verstrichen: boolean },
   alle: readonly DurchfuehrungImBetrieb[] = eigene,
-  turnusVerstrichen = false,
 ): BetriebsStand {
-  const ergebnis = ausDurchfuehrungen(eigene, stand, alle);
-  return ergebnis === 'OK' && turnusVerstrichen ? 'KEINE' : ergebnis;
+  const ergebnis = ausDurchfuehrungen(eigene, stand, plan.turnus, alle);
+  return ergebnis === 'OK' && plan.verstrichen ? 'KEINE' : ergebnis;
 }
 
 /**
  * Fälligkeit der ersten Durchführung, die nach der letzten planmäßigen Periode
  * anstünde, aber nicht geplant ist – etwa nach dem Ende des
  * Wirksamkeitszeitraums. `null`, solange sie nicht überfällig wäre, ohne Turnus
- * und ohne planmäßige Durchführung (dann zählen nur Ereignisse).
+ * und ohne planmäßige Durchführung (es gibt keinen Beginn, von dem aus sie
+ * anstünde; `betriebsStand` rechnet dann ohne Abschlag).
  */
 export function turnusVerstrichenSeit(
   planmaessig: readonly { periodeBis: Date }[],
@@ -238,16 +282,28 @@ export function turnusVerstrichenSeit(
 function ausDurchfuehrungen(
   eigene: readonly DurchfuehrungImBetrieb[],
   stand: Date,
+  turnus: Turnus,
   alle: readonly DurchfuehrungImBetrieb[],
 ): BetriebsStand {
-  let ohneBefund: Set<string> | null = null;
-  const nachkontrolliert = (id: string | null) => {
-    ohneBefund ??= new Set(
-      vorgaenge(alle, stand)
-        .filter((v) => v.status === 'OHNE_BEFUND')
-        .map((v) => v.original.id),
+  let zeilen: Map<string, NachkontrolleZeile> | null = null;
+  const nachkontrolliert = (n: DurchfuehrungImBetrieb['nachkontrollen'][number]) => {
+    if (n.id === null) return false;
+    zeilen ??= new Map(
+      alle.map((d) => [
+        d.id,
+        {
+          id: d.id,
+          nachtragZuId: d.nachtragZuId,
+          status: statusAm(d, stand),
+          gegengezeichnetVon: d.gegengezeichnetVon,
+          eingereichtAm: d.eingereichtAm ?? null,
+          abgeschlossenAm: d.abgeschlossenAm ?? null,
+          angelegtAm: d.angelegtAm,
+        },
+      ]),
     );
-    return id != null && ohneBefund.has(id);
+    const nk = zeilen.get(n.id);
+    return !!nk && nachkontrolleLage(nk, [...zeilen.values()], n.massnahmen).ohneBefund;
   };
   const zustand = (v: Vorgang): BetriebsStand => {
     if (v.status === 'OHNE_BEFUND') return 'OK';
@@ -257,29 +313,41 @@ function ausDurchfuehrungen(
   };
 
   const liste = vorgaenge(eigene, stand);
-  const nurEreignisse = eigene.every((d) => d.ausserplanmaessig);
-  const massgeblich = nurEreignisse ? liste[0] : liste.find((v) => !v.original.ausserplanmaessig);
-  const ergebnis = massgeblich ? zustand(massgeblich) : 'KEINE';
-  if (nurEreignisse || ergebnis === 'MIT_BEFUND' || ergebnis === 'UEBERFAELLIG') return ergebnis;
-
+  const ohneTurnus = turnus === 'KEIN';
   /** Zeitpunkt, ab dem der Zustand des Vorgangs feststand. */
   const seit = (v: Vorgang) =>
     (v.status === 'UEBERFAELLIG'
       ? v.massgeblich.faelligAm
       : (v.massgeblich.abgeschlossenAm ?? v.massgeblich.faelligAm)
     ).getTime();
+  const nachkontrolleZu = (z: Vorgang, v: Vorgang) =>
+    z.fassungen.some((d) => d.eigeneNachkontrollen.includes(v.original.id));
+  /** Wurde `v` (ohne Befund) abgeschlossen, nachdem der Zustand von `z` feststand? */
+  const danach = (v: Vorgang, z: Vorgang) => {
+    if (!ohneTurnus) return seit(v) >= seit(z);
+    const geprueft = v.original.abgeschlossenAm ?? v.massgeblich.faelligAm;
+    // In Verzug ist `z` erst nach dem Tag der Fälligkeit (`statusAm`).
+    return z.status === 'UEBERFAELLIG'
+      ? nachTag(geprueft, z.massgeblich.faelligAm)
+      : geprueft.getTime() >= seit(z);
+  };
   const ueberholt = (z: Vorgang) =>
     liste.some(
       (v) =>
-        !v.original.ausserplanmaessig &&
+        (!v.original.ausserplanmaessig || (ohneTurnus && !nachkontrolleZu(z, v))) &&
         v.status === 'OHNE_BEFUND' &&
         v.original.periodeBis.getTime() >= z.original.periodeBis.getTime() &&
-        seit(v) >= seit(z),
+        danach(v, z),
     );
-  const zusatz = liste.find(
-    (v) => v.original.ausserplanmaessig && zustand(v) !== 'OK' && !ueberholt(v),
+
+  const planmaessig = liste.find((v) => !v.original.ausserplanmaessig);
+  const ergebnis = planmaessig ? zustand(planmaessig) : 'KEINE';
+  if (ergebnis === 'UEBERFAELLIG' || (ergebnis === 'MIT_BEFUND' && !ohneTurnus)) return ergebnis;
+  const offen = liste.find(
+    (v) => (ohneTurnus || v.original.ausserplanmaessig) && zustand(v) !== 'OK' && !ueberholt(v),
   );
-  return zusatz ? zustand(zusatz) : ergebnis;
+  if (offen) return zustand(offen);
+  return ohneTurnus && liste.length > 0 ? 'OK' : ergebnis;
 }
 
 export { OFFEN as OFFENE_GESPEICHERTE_STATUS };

@@ -2,8 +2,10 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, extname, relative, resolve, sep } from 'node:path';
+import { basename, dirname, extname, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Worker } from 'node:worker_threads';
+import { strToU8, zipSync } from 'fflate';
 
 const webRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = resolve(webRoot, '../..');
@@ -125,7 +127,42 @@ if (
 ) {
   throw new Error('[standalone-trace] bcryptjs fehlt im Standalone-Paket (Passwort-Pool).');
 }
+// Der DATEV-BWA-Import (server/bwa/datev-thread.ts) startet einen eigenen, von
+// Turbopack gebündelten Einstieg. Erkennt Turbopack die Schreibweise nicht, liegt
+// dort ohne Build-Fehler die unübersetzte Quelle. Deshalb hier eine kleine BWA
+// vom Thread aus dem Standalone-Paket lesen lassen.
+const datevWorker = regularFilesBelow(resolve(standaloneAppRoot, '.next/server/chunks')).find(
+  (path) => basename(path).startsWith('[worker thread]') && basename(path).includes('datev-worker'),
+);
+if (!datevWorker) {
+  throw new Error('[standalone-trace] Einstieg des DATEV-BWA-Threads fehlt im Standalone-Paket.');
+}
+const datevZeile = (cells) =>
+  `<row>${cells.map((text) => `<c t="inlineStr"><is><t>${text}</t></is></c>`).join('')}</row>`;
+const datevMappe = zipSync({
+  'xl/workbook.xml': strToU8('<workbook><sheets><sheet name="BWA"/></sheets></workbook>'),
+  'xl/worksheets/sheet1.xml': strToU8(
+    `<worksheet><sheetData>${datevZeile(['Zeile', 'Konto', 'Bezeichnung', 'Jan/2026'])}` +
+      `${datevZeile(['1020', '-', 'Umsatzerlöse', '1.234,56'])}</sheetData></worksheet>`,
+  ),
+});
+const datevAntwort = await new Promise((done, failed) => {
+  const worker = new Worker(datevWorker, { workerData: { bytes: datevMappe }, env: {} });
+  worker.once('message', (message) => {
+    done(message);
+    void worker.terminate();
+  });
+  worker.once('error', failed);
+  worker.once('exit', () => failed(new Error('[standalone-trace] DATEV-BWA-Thread ohne Antwort.')));
+});
+if (datevAntwort.bwa?.periods[0]?.positions[0]?.amount !== 1234.56) {
+  throw new Error('[standalone-trace] DATEV-BWA-Thread liest die Probe-BWA nicht richtig.');
+}
 const forbiddenStandaloneFiles = [
+  // Ein Muster in outputFileTracingExcludes, das nicht trifft, meldet Next nicht.
+  ...['sharp', '@img'].flatMap((name) =>
+    regularFilesBelow(resolve(standaloneRoot, 'node_modules', name)),
+  ),
   ...regularFilesBelow(resolve(standaloneRoot, 'backups')),
   ...regularFilesBelow(resolve(standaloneRoot, 'apps/web/src')).filter((path) =>
     ['.ts', '.tsx'].includes(extname(path)),
@@ -167,7 +204,7 @@ const violations = [...new Set([...forbiddenTraceEntries, ...forbiddenStandalone
 if (violations.length > 0) {
   const details = violations.map((path) => `  - ${relative(repoRoot, path)}`).join('\n');
   throw new Error(
-    `[standalone-trace] Backup-, Quell- oder Build-Konfigurationsdateien wurden getraced:\n${details}`,
+    `[standalone-trace] Backup-, Quell-, Build-Konfigurations- oder sharp-Dateien wurden getraced:\n${details}`,
   );
 }
 

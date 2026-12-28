@@ -50,6 +50,8 @@ code_refs:
   - apps/web/src/app/portal/(protected)/bwa/plan/new/page.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/bwa/plans/new/page.tsx
   - apps/web/src/server/bwa/datev-parser.ts
+  - apps/web/src/server/bwa/datev-thread.ts
+  - apps/web/src/server/bwa/datev-worker.ts
   - apps/web/src/server/bwa/addison-parser.ts
   - apps/web/src/server/bwa/import-betrag.ts
   - apps/web/src/server/bwa/plan-basis.ts
@@ -61,6 +63,7 @@ test_refs:
   - apps/web/src/components/bwa/__tests__/plan-page-basis.test.tsx
   - apps/e2e/tests/21-bwa-basis-state.spec.ts
   - apps/web/src/server/bwa/__tests__/datev-parser.test.ts
+  - apps/web/src/server/bwa/__tests__/datev-thread.test.ts
   - apps/web/src/server/bwa/__tests__/addison-parser.test.ts
   - apps/web/src/server/bwa/__tests__/import-betrag.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/bwa/__tests__/import-db.test.tsx
@@ -270,6 +273,13 @@ Rechtecks. Ein leeres Blatt verbraucht keine Rasterzellen. Überschreitet das
 nächste Blatt das verbleibende Budget, endet der Import mit einer Fehlermeldung
 vor der Anlage dieses Rasters.
 
+Die DATEV-XLSX liest `datev-thread.ts` vollständig in einem Worker-Thread; zurück
+kommt nur die erkannte BWA. Früher stand der Webprozess während des Lesens für
+alle Nutzer still. Zuordnung, Werte und Meldungen ändern sich dadurch nicht. Je
+Webprozess liest ein Thread, weitere Importe warten bis zu zehn Sekunden. Nach
+30 Sekunden oder bei zu hohem Speicherbedarf endet der Import mit einer eigenen
+Meldung, bevor etwas gespeichert ist.
+
 Manuelle BWA-Daten (`MANUAL`) besitzen keine dokumentierte automatische Positionszuordnung. Die Planbasis bleibt daher vollständig unbekannt und kann nur manuell erfasst werden; sie wird nicht still als Addison- oder DATEV-Schema behandelt. Beide Planseiten transportieren diesen Zustand unverändert in den Assistenten.
 
 ## Bekannte Abweichungen und Grenzen
@@ -354,3 +364,11 @@ Nachweise betreffen die
 technisch richtige Quellzuordnung, keine fachliche Freigabe des BWA-Mappings.
 Ein Mehrblatttest prüft mit kleinem Zellbudget die exakte Grenze, eine
 Überschreitung um eine Zelle und ein leeres Blatt.
+
+`datev-parser.test.ts` führt jeden DATEV-Fall direkt und über den Worker-Thread
+aus und vergleicht beide Ergebnisse feldgenau, einschließlich Datumswerten.
+`datev-thread.test.ts` prüft Lesefehler, Zeit- und Speichergrenze, unerwartete
+Abbrüche und die Wartezeit bei gleichzeitigen Importen. Das Build-Skript der
+Web-App, auch in der CI, lässt eine kleine BWA vom Thread des Standalone-Pakets
+lesen (`verify-standalone-trace.mjs`). `Dockerfile.web` ruft `next build` direkt
+auf und führt diese Probe nicht aus.

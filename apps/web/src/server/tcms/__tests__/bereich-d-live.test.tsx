@@ -280,6 +280,16 @@ const ZEIT = 60_000;
         sitzung.staff = staffSitzung(DEMO.anna, ['ADMIN']);
         const andere = await rendern(Seite({ params, searchParams: Promise.resolve({ e: id }) }));
         expect(andere.screen.getByRole('button', { name: 'Verwerfen bestätigen' })).toBeTruthy();
+
+        // Der Arbeitskorb der zweiten Person führt zum Antrag.
+        const { default: Arbeitskorb } =
+          await import('@/app/staff/(protected)/tcms/arbeitskorb/page');
+        const korb = await rendern(Arbeitskorb());
+        const antrag = korb.container.querySelector(
+          `a[href="/staff/clients/${DEMO.talwind}/tcms/ereignisse?e=${id}"]`,
+        );
+        expect(antrag?.textContent).toContain('Verwerfen');
+        expect(antrag?.textContent).toContain('Beantragt von Leon Mustermann');
       } finally {
         sitzung.staff = staffSitzung(DEMO.leon, ['EMPLOYEE']);
         expect(

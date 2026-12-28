@@ -38,7 +38,7 @@ const KLASSEN = Object.keys(FESTSTELLUNG_KLASSE_LABEL) as FeststellungKlasse[];
 const SCHWEREN: Klasse[] = ['GERING', 'MITTEL', 'HOCH', 'KRITISCH'];
 const AUSWIRKUNGEN: Auswirkung[] = ['JA', 'NEIN', 'UNKLAR'];
 
-function titelDerFolge(f: Pick<FolgeDetail, 'art' | 'ziel'>): string {
+export function titelDerFolge(f: Pick<FolgeDetail, 'art' | 'ziel'>): string {
   return `${FOLGE_LABEL[f.art]}${f.ziel ? ` ${f.ziel}` : ''}`;
 }
 
@@ -237,6 +237,14 @@ function FolgeVerknuepfungen({ f, link }: { f: FolgeDetail; link: (pfad: string)
         >
           <TcmsText>{f.ziel}</TcmsText>
         </Link>
+      ) : null}
+      {f.neubewertet === false ? (
+        <span
+          className="badge-yellow"
+          title="Kein neuer Risikostand zu dieser Folge; sie ersetzt beim Abschließen die zweite Person nicht"
+        >
+          ohne dokumentierte Neubewertung
+        </span>
       ) : null}
       {f.art === 'PROFIL_AENDERN' && f.status === 'ANGELEGT' ? (
         <Link href={link('/profil')} className="text-xs hover:underline">

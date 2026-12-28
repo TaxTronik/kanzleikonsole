@@ -1,7 +1,13 @@
 // Fachkatalog: INV-ARCHIVE-EINVOICE-001
 // Fachkatalog: INV-STORNO-REFERENCE-001
 import { describe, it, expect } from 'vitest';
-import { extractFacturXXml, generateZugferdPdf, UnsupportedInvoiceTextError } from '../zugferd';
+import {
+  embedInvoiceFonts,
+  extractFacturXXml,
+  generateZugferdPdf,
+  UnsupportedInvoiceTextError,
+  wrapToWidth,
+} from '../zugferd';
 import { generateXRechnungCii, type XRechnungBuyer, type XRechnungInvoice } from '../xrechnung';
 import type { SellerInfo } from '@/server/settings/tenant-settings';
 import type { LetterheadConfig } from '@/server/settings/letterhead';
@@ -318,5 +324,47 @@ describe('generateZugferdPdf — Ablehnung nennt Zeichen und Feld (C5)', () => {
     const { text } = await extractText(await getDocumentProxy(bytes), { mergePages: true });
     expect(text).toContain('Briefkopf-Kanzlei');
     expect(text).toContain('Beratung Steuer');
+  });
+});
+
+// Der Umbruch zählt Wortbreiten zusammen. Er muss so ausfallen, als wäre jede Zeile
+// im Ganzen gemessen: Sie passt, und das nächste Wort (Graphem) hätte nicht gepasst.
+describe('wrapToWidth — Umbruch wie bei ganz gemessenen Zeilen (INV-ARCHIVE-EINVOICE-001)', () => {
+  const ueberlang = `https://example.test/${'offiziell-Aff\u0301'.repeat(12)}`;
+  const text = [
+    'Tätigkeit im AV-Vertrag: To Va T. V. „Prüfung“ der Stofflieferung, 12.500,00 EUR',
+    `Dr.\u00a0Muster\u00a0&\u00a0Partner a\u0308 \u0308 o\u0302\u0323 z.\u202fB. ${ueberlang} Ta 1\u20442 AVATAR`,
+    '',
+    'Łódź Ελληνικά Привет soft\u00adtrennung Auflage fi ffl  WAWAWA',
+  ].join('\r\n');
+  const kern = (zeichen: Iterable<string>) => [...zeichen].join('').replace(/\s+/g, '');
+
+  it.each([
+    [9, false],
+    [16, true],
+  ])('Schriftgröße %s, fett: %s', async (size, bold) => {
+    const fonts = await embedInvoiceFonts(await PDFDocument.create());
+    const font = fonts.get(bold ? 'NotoSans-Bold.ttf' : 'NotoSans-Regular.ttf')!;
+    const breite = (zeile: string) => font.widthOfTextAtSize(zeile, size);
+    const absaetze = text.split('\r\n');
+    // Auch Spalten, in die ein Zeilenanfang genau hineinpasst.
+    const genau = [2, 4, 5].map((n) => breite(absaetze[0]!.split(' ').slice(0, n).join(' ')));
+
+    for (const spalte of [60, 113.7, 182, 495, ...genau]) {
+      for (const absatz of absaetze) {
+        const zeilen = wrapToWidth(fonts, absatz, spalte, size, bold);
+        expect(kern(zeilen)).toBe(kern(absatz));
+        zeilen.forEach((zeile, index) => {
+          expect(breite(zeile)).toBeLessThanOrEqual(spalte);
+          const folgende = zeilen[index + 1];
+          if (folgende === undefined) return;
+          const wort = folgende.split(' ')[0]!;
+          const zerlegt = !absatz.split(/\s+/).includes(wort);
+          const [erstes] = new Intl.Segmenter('und').segment(wort);
+          const mehr = [`${zeile} ${wort}`, ...(zerlegt ? [zeile + erstes!.segment] : [])];
+          expect(Math.max(...mehr.map(breite))).toBeGreaterThan(spalte);
+        });
+      }
+    }
   });
 });

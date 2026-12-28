@@ -8,7 +8,7 @@ const h = vi.hoisted(() => ({
   staffActionGuard: vi.fn(),
   withTenantContext: vi.fn(),
   assertClientAccessTx: vi.fn(),
-  parseDatevBwaXlsx: vi.fn(),
+  parseDatevBwaImThread: vi.fn(),
   evidenceRecord: vi.fn(),
   revalidatePath: vi.fn(),
 }));
@@ -20,7 +20,7 @@ vi.mock('@/server/bwa/addison-parser', () => ({
   parseAddisonBwaCsv: vi.fn(),
   parseAddisonBwaCompactCsv: vi.fn(),
 }));
-vi.mock('@/server/bwa/datev-parser', () => ({ parseDatevBwaXlsx: h.parseDatevBwaXlsx }));
+vi.mock('@/server/bwa/datev-thread', () => ({ parseDatevBwaImThread: h.parseDatevBwaImThread }));
 vi.mock('@/server/auth/rbac', async () => {
   const { ActionError } = await vi.importActual<typeof import('@/server/actions/action-error')>(
     '@/server/actions/action-error',
@@ -93,7 +93,7 @@ describe('importDatevXlsxAction — binärer Upload an der Grenze (F-09)', () =>
     tx.client.findUnique.mockResolvedValue({ id: CLIENT_ID });
     tx.bwaPeriod.findFirst.mockResolvedValue(null);
     tx.bwaPeriod.create.mockResolvedValue({ id: 'period-1' });
-    h.parseDatevBwaXlsx.mockResolvedValue({
+    h.parseDatevBwaImThread.mockResolvedValue({
       periods: [
         {
           type: 'MONTH',
@@ -114,7 +114,7 @@ describe('importDatevXlsxAction — binärer Upload an der Grenze (F-09)', () =>
     await expect(importDatevXlsxAction({ clientId: CLIENT_ID }, xlsxUpload(size))).resolves.toEqual(
       { ok: true, imported: 1, skipped: 0, warnings: [] },
     );
-    const buffer = h.parseDatevBwaXlsx.mock.calls[0]![0] as Buffer;
+    const buffer = h.parseDatevBwaImThread.mock.calls[0]![0] as Buffer;
     expect(buffer.length).toBe(size);
     expect(tx.bwaPeriod.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ sourceRef: 'mandant_2025_Vorjahresvergleich.xlsx' }),
@@ -126,7 +126,7 @@ describe('importDatevXlsxAction — binärer Upload an der Grenze (F-09)', () =>
       importDatevXlsxAction({ clientId: CLIENT_ID }, xlsxUpload(LIMIT + 1)),
     ).resolves.toEqual({ ok: false, error: 'Datei zu groß (max. 20 MB).' });
     expect(h.withTenantContext).not.toHaveBeenCalled();
-    expect(h.parseDatevBwaXlsx).not.toHaveBeenCalled();
+    expect(h.parseDatevBwaImThread).not.toHaveBeenCalled();
   });
 
   it('prüft die Mandanten-ID, bevor Dateibytes gelesen werden', async () => {

@@ -67,3 +67,16 @@ export function serverActionSourceFiles(dir: string): string[] {
     .filter((file) => hasUseServerDirective(parseSource(file)))
     .sort();
 }
+
+/** Bezeichner unter `node`, Aufrufe mit `(`: Kommentare und Strings zählen nicht. */
+export function bezeichner(node: ts.Node): string {
+  if (ts.isIdentifier(node)) {
+    const ruft = ts.isCallExpression(node.parent) && node.parent.expression === node;
+    return ruft ? `${node.text}(` : node.text;
+  }
+  const namen: string[] = [];
+  ts.forEachChild(node, (kind) => {
+    namen.push(bezeichner(kind));
+  });
+  return namen.join(' ');
+}

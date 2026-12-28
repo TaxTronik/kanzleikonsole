@@ -83,13 +83,13 @@ export function brutto(s: Schaden, w: Wahrscheinlichkeit, r: Reichweite): Brutto
   return { klasse, punkte, basis, angehoben, erklaerung: teil + zusatz };
 }
 
-/** Stand der letzten fälligen Durchführung einer Kontrolle (für Netto Betrieb). */
+/** Stand der maßgeblichen Durchführung einer Kontrolle (`betriebsStand`, für Netto Betrieb). */
 export type BetriebsStand =
   /** abgeschlossen ohne Befund und gegengezeichnet */
   | 'OK'
   | 'MIT_BEFUND'
   | 'UEBERFAELLIG'
-  /** keine aktuelle Durchführung: noch keine fällige oder der Turnus ist seither verstrichen */
+  /** keine aktuelle Durchführung: noch keine fällige, trotz Turnus keine geplant oder Turnus seither verstrichen */
   | 'KEINE';
 
 export interface KontrolleFuerNetto {
@@ -147,9 +147,9 @@ export function nettoDesign(b: Klasse, kontrollen: readonly KontrolleFuerNetto[]
 
 /**
  * Netto (Betrieb): wie Design, aber der Abschlag einer Kontrolle zählt nur,
- * wenn ihre letzte fällige planmäßige Durchführung ohne Befund abgeschlossen und
- * gegengezeichnet ist (`betriebsStand`). Überfällig oder mit Befund → Abschlag
- * entfällt.
+ * wenn ihre letzte fällige planmäßige Durchführung (ohne Turnus: ihre jüngste) ohne
+ * Befund abgeschlossen und gegengezeichnet ist (`betriebsStand`). Überfällig oder mit
+ * Befund → Abschlag entfällt.
  */
 export function nettoBetrieb(b: Klasse, kontrollen: readonly KontrolleFuerNetto[]): NettoErgebnis {
   const zaehlend = kontrollen.filter((k) => k.design === 'ANGEMESSEN' && k.betrieb === 'OK');

@@ -2,8 +2,10 @@
 // Jede Abbildung hat einen Fall; Texte des Dienstes erreichen weder die
 // Oberfläche noch das Log.
 // Fachkatalog: TCMS-DIENST-001, TCMS-AKTEUR-001
+import { generateKeyPairSync } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  ENDPUNKTE,
   KONFLIKT_GRUENDE,
   TEXT_UNZULAESSIG_MELDUNG,
   VERWEIGERUNG_GRUENDE,
@@ -15,6 +17,8 @@ vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));
 
 import {
+  rufeEndpunkt,
+  TcmsClient,
   TcmsKonflikt,
   TcmsNichtAuthentifiziert,
   TcmsNichtBerechtigt,
@@ -23,6 +27,7 @@ import {
   TcmsProtokollFehler,
   TcmsUngueltig,
 } from '@taxtronik/tcms-client';
+import { DEMO, tcmsFixtures } from '@/__tests__/tcms-fixtures';
 import { TcmsAkteurVerweigert } from '../akteur';
 import { TcmsInaktivError } from '../dienst';
 import { TcmsPersonUnzulaessig } from '../personen';
@@ -76,6 +81,105 @@ describe('seitenZustandAus', () => {
     ]) {
       expect(seitenZustandAus(fehler)).toEqual({ art: 'ANFRAGE_UNGUELTIG', requestId: 'req-3' });
     }
+  });
+
+  // Die Schemas sind streng: Konsole und Dienst müssen denselben Vertragsstand haben.
+  describe('Dienst mit älterem Vertragsstand', () => {
+    const { feststellungP153, durchfuehrungFaellig, ereignis0345 } = tcmsFixtures;
+    const mandantId = DEMO.talwind;
+    const ohne = <T extends object>(objekt: T, feld: keyof T): T => {
+      const kopie = { ...objekt };
+      delete kopie[feld];
+      return kopie;
+    };
+    const lesen = (
+      endpunkt: (typeof ENDPUNKTE)[keyof typeof ENDPUNKTE],
+      params: object,
+      daten: unknown,
+    ) =>
+      rufeEndpunkt(
+        new TcmsClient({
+          config: {
+            url: 'http://tcms.test',
+            serviceToken: 'test',
+            actorKeyId: 'kk-test',
+            actorPrivateKey: generateKeyPairSync('ed25519').privateKey,
+          },
+          fetchImpl: async () => Response.json({ ok: true, daten }),
+        }),
+        endpunkt,
+        {
+          params: { mandantId, ...params },
+          akteur: {
+            tnt: DEMO.tenant,
+            sub: DEMO.anna,
+            knd: 'KANZLEI',
+            nam: 'Anna Muster',
+            rol: { adm: true, bt: true },
+            cli: { id: mandantId, bt: true, hb: false },
+          },
+        } as never,
+      );
+    const kontext = tcmsFixtures.kontextTalwind();
+    const liste = tcmsFixtures.feststellungenTalwind();
+    const ereignis = ereignis0345();
+    const durchfuehrung = durchfuehrungFaellig();
+
+    it.each([
+      {
+        endpunkt: ENDPUNKTE.kontextLesen,
+        params: {},
+        neu: kontext,
+        alt: {
+          ...kontext,
+          feststellungen: kontext.feststellungen.map((f) => ohne(f, 'vertraulichAktuell' as never)),
+        },
+        pfad: 'daten.feststellungen.0.vertraulichAktuell',
+      },
+      {
+        endpunkt: ENDPUNKTE.feststellungenLesen,
+        params: {},
+        neu: liste,
+        alt: {
+          ...liste,
+          feststellungen: liste.feststellungen.map((f) => ohne(f, 'vertraulichAktuell' as never)),
+        },
+        pfad: 'daten.feststellungen.0.vertraulichAktuell',
+      },
+      {
+        endpunkt: ENDPUNKTE.feststellungLesen,
+        params: { feststellungId: feststellungP153().id },
+        neu: feststellungP153(),
+        alt: ohne(feststellungP153(), 'wuerdigungMerkmal' as never),
+        pfad: 'daten.wuerdigungMerkmal',
+      },
+      {
+        endpunkt: ENDPUNKTE.durchfuehrungLesen,
+        params: { durchfuehrungId: durchfuehrung.id },
+        neu: durchfuehrung,
+        alt: { ...durchfuehrung, letzte: durchfuehrung.letzte.map((x) => ohne(x, 'entfernt')) },
+        pfad: 'daten.letzte.0.entfernt',
+      },
+      {
+        endpunkt: ENDPUNKTE.ereignisLesen,
+        params: { ereignisId: ereignis.id },
+        neu: ereignis,
+        alt: { ...ereignis, folgen: ereignis.folgen.map((x) => ohne(x, 'neubewertet')) },
+        pfad: 'daten.folgen.0.neubewertet',
+      },
+    ])(
+      '$endpunkt.name: Protokollfehler mit Feldpfad, Seite „nicht erreichbar“',
+      async ({ endpunkt, params, neu, alt, pfad }) => {
+        await expect(lesen(endpunkt, params, neu)).resolves.toMatchObject({ status: 200 });
+        const fehler: unknown = await lesen(endpunkt, params, alt).catch((e: unknown) => e);
+        expect(fehler).toMatchObject({
+          name: 'TcmsProtokollFehler',
+          grund: 'SCHEMA',
+          pfade: expect.arrayContaining([pfad]),
+        });
+        expect(seitenZustandAus(fehler)).toMatchObject({ art: 'NICHT_ERREICHBAR' });
+      },
+    );
   });
 
   it('verschluckt keine fremden Fehler und zeigt keine fremd geformte requestId', () => {

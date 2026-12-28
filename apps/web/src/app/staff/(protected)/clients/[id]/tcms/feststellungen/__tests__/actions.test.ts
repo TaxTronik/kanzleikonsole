@@ -615,7 +615,7 @@ describe('Erfassen, Würdigung, Erklärung, Nachkontrolle', () => {
 
   // Vollprüfung 2026-12-21 (S2): Den Vergleich macht der Dienst unter der Zeilensperre.
   it('überschreibt keine inzwischen geänderten Würdigungsangaben', async () => {
-    const gesehen = { schwere: 'MITTEL', auswirkung: 'UNKLAR', ursache: 'Zeile 1\nZeile 2' };
+    const gesehen = '0d'.repeat(32);
     await aktionen.wuerdigungAction(
       MANDANT,
       FID,
@@ -624,7 +624,7 @@ describe('Erfassen, Würdigung, Erklärung, Nachkontrolle', () => {
         ['schwere', 'HOCH'],
         ['auswirkung', 'UNKLAR'],
         ['ursache', ''],
-        ['bisher', JSON.stringify(gesehen)],
+        ['bisher', gesehen],
       ]),
     );
     const daten = geparst();
@@ -641,7 +641,7 @@ describe('Erfassen, Würdigung, Erklärung, Nachkontrolle', () => {
     });
   });
 
-  it.each([null, '', '{}', '{"schwere":"HOCH","auswirkung":"JA"}'])(
+  it.each([null, '', '{"schwere":"HOCH","auswirkung":"JA","ursache":null}', '0D'.repeat(32)])(
     'Würdigungsangaben ohne gesehenen Stand (%j): Hinweis zum Neuladen, kein Dienstaufruf',
     async (bisher) => {
       await aktionen.wuerdigungAction(
@@ -670,7 +670,7 @@ describe('Erfassen, Würdigung, Erklärung, Nachkontrolle', () => {
         ['schwere', 'HOCH'],
         ['auswirkung', 'JA'],
         ['ursache', ''],
-        ['bisher', '{"schwere":"MITTEL","auswirkung":"UNKLAR","ursache":null}'],
+        ['bisher', '0d'.repeat(32)],
       ]),
     );
     let d = dienst({ id: FID, nummer: 'F', status: 'IN_WUERDIGUNG' });
@@ -681,7 +681,7 @@ describe('Erfassen, Würdigung, Erklärung, Nachkontrolle', () => {
         schwere: 'HOCH',
         auswirkung: 'JA',
         ursache: null,
-        bisher: { schwere: 'MITTEL', auswirkung: 'UNKLAR', ursache: null },
+        bisher: '0d'.repeat(32),
       },
     });
     await aktionen.nachkontrolleAction(

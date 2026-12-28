@@ -87,7 +87,11 @@ async function PortalRequestDetailPage({ params }: { params: Promise<{ id: strin
         include: {
           responses: {
             orderBy: { createdAt: 'asc' },
-            include: { document: true },
+            include: {
+              document: {
+                select: { title: true, clientId: true, deletedAt: true, sharedWithClientAt: true },
+              },
+            },
           },
           formSubmission: {
             select: { id: true, name: true, status: true, submittedAt: true },
@@ -208,7 +212,12 @@ async function PortalRequestDetailPage({ params }: { params: Promise<{ id: strin
                 <p className="text-sm text-primary whitespace-pre-wrap">{r.message}</p>
                 {r.document && (
                   <p className="mt-2 text-xs text-muted">
-                    Beigefügtes Dokument: {r.document.title}
+                    Beigefügtes Dokument:{' '}
+                    {r.document.clientId === clientId &&
+                    r.document.sharedWithClientAt &&
+                    !r.document.deletedAt
+                      ? r.document.title
+                      : 'nicht mehr freigegeben'}
                   </p>
                 )}
               </div>

@@ -139,6 +139,13 @@ unverändert. Zwei Folgen des Rollouts nennt die CLI als Warnung:
   Zeilen nur lesend zählen und an die TCMS-Betreuung geben:
   `docker exec taxtronik-tcms-db psql -X -U tcms -d tcms -tAc 'SELECT count(*) FROM "Nachricht" WHERE "verworfenAm" IS NOT NULL AND ("zugestelltAm" IS NOT NULL OR "unzustellbarAm" IS NOT NULL)'`.
 
+**Passender Vertragsstand.** Dienst und Konsole müssen denselben Vertragsstand
+haben. `doctor` und die Digest-Prüfung stellen eine Abweichung nicht fest: Die
+Verbindungsprüfung bleibt grün, einzelne Seiten melden „derzeit nicht
+erreichbar“. Welche Aufrufe dann scheitern und wie bei `external` gewechselt
+wird, steht in
+[Anbindung, Abschnitt 1](../development/tcms-anbindung.md#1-vendorte-pakete-vertrag-und-domain).
+
 **rollback.** Das Ziel muss das verwaltete Tax-CMS kennen (sonst Abbruch vor
 jeder Wirkung mit dem Hinweis auf `tcms disable`). Im Release-Kanal gelten die
 Pins des signiert verifizierten Ziel-Commits; beide Images werden vor dem

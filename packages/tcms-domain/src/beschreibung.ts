@@ -63,8 +63,16 @@ export interface Abschnitt {
   bloecke: Block[];
 }
 
-export function abschnittHatText(a: Abschnitt | undefined): boolean {
-  return !!a && a.bloecke.some((b) => b.typ === 'text' && b.text.trim().length > 0);
+/**
+ * Enthält der Abschnitt lesbaren Freitext? Unsichtbare Zeichen füllen ihn nicht.
+ * `sichtbareLaenge` ist die Zählregel des Vertrags (`@tcms/contract/basis`), von
+ * dem dieses Paket nicht abhängt; der Aufrufer übergibt sie, damit es nur eine gibt.
+ */
+export function abschnittHatText(
+  a: Abschnitt | undefined,
+  sichtbareLaenge: (text: string) => number,
+): boolean {
+  return !!a && a.bloecke.some((b) => b.typ === 'text' && sichtbareLaenge(b.text) > 0);
 }
 
 /** Nächste Versionsnummer: 1.3 → 1.4. */

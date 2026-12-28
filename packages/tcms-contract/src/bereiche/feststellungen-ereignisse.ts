@@ -27,6 +27,7 @@ import {
   DATEINAME_GESPEICHERT_UNZULAESSIG,
   einzeilig,
   freitext,
+  GesehenSchema,
   gueltigerDateiname,
   StandSchema,
 } from './lesepfade';
@@ -157,7 +158,7 @@ export const FeststellungWeiterSchema = FeststellungWeiterBodySchema.extend(fest
 export function p153HatFrist(entscheidung: z.infer<typeof P153EntscheidungSchema>): boolean {
   return entscheidung === 'BERICHTIGUNG' || entscheidung === 'WEITERE_KLAERUNG';
 }
-/** Eine Frist ohne Wirkung wird abgewiesen, nicht still verworfen (Befund 62). */
+/** Eine Frist ohne Wirkung wird abgewiesen, nicht still verworfen. */
 function fristNurMitWirkung(
   e: { entscheidung: z.infer<typeof P153EntscheidungSchema>; frist?: string | undefined },
   ctx: z.RefinementCtx,
@@ -191,17 +192,13 @@ export const WuerdigungBodySchema = z
     auswirkung: AuswirkungSchema,
     ursache: freitext(0, 2000).nullable().optional(),
     /**
-     * Angaben, die der Aufrufer im Detail gesehen hat (`ursache` null = keine).
-     * Hat sie inzwischen jemand geändert, antwortet der Dienst `409`: Ein
-     * veraltetes Formular setzt keine spätere Einstufung zurück (TS-05).
+     * Merkmal der gesehenen Angaben (`wuerdigungMerkmal` aus dem Detail). Hat sie
+     * inzwischen jemand geändert, antwortet der Dienst `409`: Ein veraltetes
+     * Formular setzt keine spätere Einstufung zurück (TS-05). Ein Merkmal statt der
+     * Angaben selbst: So lässt sich auch eine gespeicherte Ursache ersetzen, die
+     * heute unzulässig wäre.
      */
-    bisher: z
-      .object({
-        schwere: SchwereSchema,
-        auswirkung: AuswirkungSchema,
-        ursache: freitext(0, 2000).nullable(),
-      })
-      .strict(),
+    bisher: GesehenSchema,
   })
   .strict();
 export const WuerdigungSchema = WuerdigungBodySchema.extend(feststellung).strict();
@@ -346,7 +343,10 @@ export const FeststellungListenEintragSchema = z.discriminatedUnion('maskiert', 
       auswirkung: AuswirkungSchema,
       /** Status zum Stichtag. */
       status: FeststellungStatusSchema,
+      /** Vertraulich zum Stichtag. */
       vertraulich: z.boolean(),
+      /** Vertraulich heute (unabhängig vom Stichtag). */
+      vertraulichAktuell: z.boolean(),
       erfasstVon: z.string(),
       erfasstAm: iso,
       durchfuehrungId: z.string().nullable(),
@@ -363,7 +363,7 @@ export const FeststellungListenEintragSchema = z.discriminatedUnion('maskiert', 
     .strict(),
   z
     .object({
-      /** Vertrauliche Feststellung, Akteur nicht beteiligt (Fachkonzept §13). */
+      /** Vertraulich heute oder zum Stichtag, Akteur nicht beteiligt (Fachkonzept §13). */
       maskiert: z.literal(true),
       id: z.string(),
       nummer: z.string(),
@@ -407,6 +407,11 @@ export const FeststellungDetailSchema = z.discriminatedUnion('maskiert', [
       schwere: SchwereSchema,
       auswirkung: AuswirkungSchema,
       ursache: z.string().nullable(),
+      /**
+       * Merkmal (SHA-256) von Schwere, Auswirkung und Ursache für `bisher` beim Ändern;
+       * im historischen Stand `null` (keine Änderungen).
+       */
+      wuerdigungMerkmal: z.string().nullable(),
       status: FeststellungStatusSchema,
       /** Vertraulich zum Stichtag. */
       vertraulich: z.boolean(),
@@ -801,6 +806,12 @@ export const FolgeDetailSchema = z
     status: FolgeStatusSchema,
     erledigtAm: iso.nullable(),
     objektId: z.string().nullable(),
+    /**
+     * Erledigte Risikofolge (`RISIKO_NEU_BEWERTEN`, `RISIKO_AKTIVIEREN`): Verweist
+     * sie auf einen neuen Risikostand? `false`: Sie ersetzt beim Abschließen die
+     * zweite Person nicht. `null` bei anderen und nicht erledigten Folgen.
+     */
+    neubewertet: z.boolean().nullable(),
     durchfuehrung: z
       .object({
         id: z.string(),

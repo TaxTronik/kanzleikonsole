@@ -44,6 +44,8 @@ code_refs:
   - apps/web/src/components/document-preview.tsx
   - apps/web/src/components/document-preview-kind.ts
   - apps/web/src/app/portal/(protected)/documents/page.tsx
+  - apps/web/src/app/portal/(protected)/requests/[id]/actions.ts
+  - apps/web/src/app/portal/(protected)/requests/[id]/page.tsx
   - apps/web/src/server/inbox/accept-attachment.ts
   - apps/web/src/server/inbox/attachment-delivery.ts
   - packages/db/prisma/migrations/20260901001000_portal_inbox/migration.sql
@@ -60,6 +62,7 @@ test_refs:
   - apps/web/src/components/__tests__/document-preview-security.test.ts
   - apps/web/src/components/__tests__/document-preview-text.test.tsx
   - apps/web/src/app/portal/(protected)/__tests__/list-ux.test.ts
+  - apps/web/src/app/portal/(protected)/requests/[id]/__tests__/antwort-dokument-db.test.tsx
   - packages/db/src/__tests__/portal-inbox-rls.test.ts
   - apps/web/src/server/inbox/__tests__/accept-attachment.test.ts
   - apps/web/src/server/inbox/__tests__/attachment-delivery.test.ts
@@ -158,6 +161,12 @@ Mandanten ohne Meldung zurück. Geprüfte Bescheide zeigt die Portalseite nach
 dem Vorzeichen des erfassten Betrags als Nachzahlung oder Erstattung; zuvor stand
 eine Erstattung dort als negative Nachzahlung.
 
+Die Antwort auf eine Anforderung nimmt nur ein freigegebenes, nicht gelöschtes
+Dokument des Mandanten an, und die Anforderungsseite nennt dessen Titel nur, solange
+das so bleibt. Bis zum 28. Dezember 2026 prüfte beides nur den Mandanten: Wer die ID
+eines internen Dokuments des eigenen Mandanten kannte, konnte dessen Titel lesen,
+nicht aber den Inhalt.
+
 Bei akzeptierten Inbox-Anlagen gilt dieselbe Abschlussprüfung für die neueste
 Version des verknüpften Archivdokuments. Der frühere saubere Staging-Status
 allein öffnet keinen Download einer inzwischen gesperrten Archivfassung.
@@ -225,5 +234,6 @@ bewerten keine Dokumentinhalte und keine fachliche Freigabeentscheidung.
 `freigabe-db.test.ts` vergleicht für Erklärung und Bescheid den Link der
 Portalseite mit dem Ergebnis der echten Download-Route (nicht freigegeben,
 freigegeben, gelöscht, Prüfung läuft).
+`antwort-dokument-db.test.tsx` prüft Annahme und Anzeige an einer Portalantwort.
 Die Inbox-Delivery-Regression belegt die Version-ID-Weitergabe und die erneute
 Scanstatusprüfung akzeptierter Dokumente für Staff und Portal.

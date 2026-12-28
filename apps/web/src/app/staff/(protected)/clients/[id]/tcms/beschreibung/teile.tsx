@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import {
   REVIEW_MIN_BEGRUENDUNG,
+  sichtbareLaenge,
   type BeschreibungAbschnitt,
   type BeschreibungView,
 } from '@taxtronik/tcms-contract';
@@ -425,7 +426,7 @@ function GliederungsEintrag({ m, a }: { m: BeschreibungModell; a: AbschnittVorla
       >
         {a.nr !== 'A' ? <span className="w-4 font-mono text-muted">{a.nr}</span> : null}
         <span className="grow">{a.nr === 'A' ? 'Anhang' : a.titel}</span>
-        {!abschnittHatText(ab) ? (
+        {!abschnittHatText(ab, sichtbareLaenge) ? (
           <span className="status-dot dot-amber" title="Kein Freitext – Lücke">
             <span className="sr-only">(Lücke)</span>
           </span>
@@ -443,7 +444,9 @@ function GliederungsEintrag({ m, a }: { m: BeschreibungModell; a: AbschnittVorla
 }
 
 export function Gliederung({ m }: { m: BeschreibungModell }) {
-  const luecken = ABSCHNITTE.filter((a) => !abschnittHatText(abschnittFuer(m.abschnitte, a.key)));
+  const luecken = ABSCHNITTE.filter(
+    (a) => !abschnittHatText(abschnittFuer(m.abschnitte, a.key), sichtbareLaenge),
+  );
   return (
     <nav className="card p-3 xl:col-span-3" aria-label="Gliederung der CMS-Beschreibung">
       <p className="text-xs font-semibold uppercase tracking-wide text-muted mb-2">Inhalt</p>

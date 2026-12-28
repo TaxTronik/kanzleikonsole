@@ -53,6 +53,12 @@
 //     Durchführungen und Kontrollaufgabe von Hand ergänzt, nicht abgerufen:
 //     `fassung` synthetisch, `entfernt` und `planUnvollstaendig` false,
 //     `turnusVerstrichenSeit` null, `nichtAktuell` false (aktueller Stand).
+//   - Felder aus dem Vendoring 2467b23 von Hand ergänzt, nicht abgerufen:
+//     `vertraulichAktuell` gleich `vertraulich` und `letzte[].entfernt` false
+//     (aktueller Stand), `wuerdigungMerkmal` nach der Regel des Dienstes aus
+//     Schwere, Auswirkung und Ursache gerechnet, `neubewertet` null, nur bei der
+//     erledigten Risikofolge von 2026-T-0329 true; deren `objektId` (Risikostand)
+//     ist synthetisch.
 // Für die älteren Antwortbeispiele dienen synthetische SHA-256-Werte als
 // Merkmale des gesehenen Stands. Bei den damaligen Risiko- und Beschreibungs-
 // Beispielen wird ein Stand ohne nachträgliche Aufhebung oder Änderung angenommen.

@@ -122,8 +122,7 @@ cat >"$OVERRIDE" <<'EOF'
 services:
   app:
     image: ${TAXTRONIK_SMOKE_WEB_IMAGE:?web smoke image missing}
-    volumes: !override
-      - smoke_backups:/app/backups
+    volumes: !override []
   worker:
     image: ${TAXTRONIK_SMOKE_WORKER_IMAGE:?worker smoke image missing}
   migrate:

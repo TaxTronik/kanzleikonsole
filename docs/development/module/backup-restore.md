@@ -9,10 +9,11 @@ monatlich per Restore-Drill (Art. 32 Abs. 1 lit. d DSGVO).
 
 ## Komponenten
 
-- **Manueller Runner** (`apps/web/src/server/backup/runner.ts`): `pg_dump`
+- **Manueller Runner** (`apps/web/src/server/backup/runner.ts`, läuft als
+  Host-Prozess der Operator-CLI, nie im Web-Container): `pg_dump`
   (custom-Format, komprimiert; Passwort via PGPASSWORD, nie in Prozess-Args)
   → lokale Operator-Kopie unter `BACKUP_LOCAL_DIR` (in Produktion Pflicht;
-  Development-Default `backups/`) →
+  `./taxtronik` setzt es auf `BACKUP_HOST_DIR`; Development-Default `backups/`) →
   Streaming-Upload in den `backups`-Bucket; SHA-256/Größe stammen aus
   demselben Dump. `BackupRecord` je Tenant (RUNNING→SUCCESS/FAILED, Hash, Key)
   - Audit `backup.run` in derselben Tx.
@@ -77,7 +78,8 @@ monatlich per Restore-Drill (Art. 32 Abs. 1 lit. d DSGVO).
   optionaler Smoke-Test (Tenants/Audit-Zählung).
 - **Restore-Drill** (Worker, monatlich 1., 05:00 UTC): letztes
   SUCCESS-Backup → private lokale Kopie unter `BACKUP_DRILL_TMP_DIR`
-  (Compose: `/app/backups/restore-drill`, gemeinsamer Backup-Hostmount) →
+  (Compose: `/app/backups/restore-drill`, eigener Bind-Mount nur dieses
+  Unterverzeichnisses) →
   vollständiger SHA-256- und Größenvergleich mit `BackupRecord` →
   `pg_restore` genau dieser Datei in eine je Lauf zufällig benannte Wegwerf-DB →
   Vollprüfung der Audit-Kette je Tenant auf der **wiederhergestellten** DB
@@ -118,6 +120,21 @@ monatlich per Restore-Drill (Art. 32 Abs. 1 lit. d DSGVO).
   spielt S3- oder lokale Dump-Quellen zurück; Deploy/Update sichern automatisch
   vor jeder Migration; DR-Runbook mit Rollback-Pfaden.
 
+## Zugriff auf das Sicherungsverzeichnis
+
+`BACKUP_HOST_DIR` enthält alle lokalen Sicherungen: Dumps, Dateiexporte und
+Full-Backups. Vollen Zugriff hat nur die Operator-CLI auf dem Host.
+
+| Dienst            | Mount                             | PostgreSQL-Client | Zweck                                                   |
+| ----------------- | --------------------------------- | ----------------- | ------------------------------------------------------- |
+| `app`             | keiner                            | nein              | reiht nur den Worker-Job `backup-run` ein               |
+| `worker`          | nur `restore-drill/`              | ja                | Tagesjob streamt nach S3; Drill legt dort Laufkopie ab  |
+| `backup-dir-init` | ganzes Verzeichnis, einmalig root | (Worker-Image)    | legt `restore-drill/` an und setzt Eigentümer und Modus |
+
+`scripts/tests/backup-rechte-compose.test.mjs` hält diese Aufteilung über alle
+Compose-Dateien und beide Dockerfiles fest. Den Bucket `backups` trennt sie
+nicht: App und Worker nutzen denselben S3-Zugang.
+
 ## Traceability
 
 | Anforderung                             | Implementierung                                                                                         | Test/Nachweis                                                                                                                                            |
@@ -129,6 +146,7 @@ monatlich per Restore-Drill (Art. 32 Abs. 1 lit. d DSGVO).
 | Backup und Drill ohne Superuser (S-01)  | `pg_dump` als `taxtronik_owner`, Drill als `taxtronik_drill` ohne `DEFAULT ACL`                         | `owner-role-privileges.test.ts`, `backup-drill*.test.ts`, CI-Job `restore` (Schritt „Worker backup and restore drill without superuser“)                 |
 | Migration nie ohne Backup               | ops-lib `backup_before_migrations`                                                                      | ./taxtronik deploy/update                                                                                                                                |
 | Vollständiger Recovery Point sicherbar  | quiesziertes, age-verschlüsseltes `backup-full` + Cold-Volumes + signiertes Inventar                    | Manipulationstest; Betreiber-Vollsystem-Drill                                                                                                            |
+| Webdienst ohne lokale Sicherungen       | kein Mount, keine Variable, kein PostgreSQL-Client im Web-Image; Worker nur `restore-drill/`            | `backup-rechte-compose.test.mjs` (`pnpm test:ops`)                                                                                                       |
 | Sichtbarkeit ohne Dump-Zugriff          | Admin-Backup-Karte + Drill-Ergebnis; Trigger und Download nur durch Operator                            | Route-Tests + manuelle Abnahme                                                                                                                           |
 
 ## Bekannte Grenzen

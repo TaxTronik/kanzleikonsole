@@ -5,10 +5,15 @@
 //   - Anzahl laufender + abgeschlossener Instanzen
 //   - Durchschnittliche Durchlaufzeit (Start → COMPLETED) in Tagen
 //   - Engpass: Item-Position mit längster Liegezeit (open-time)
+//
+// Alles nur über Vorgänge zugänglicher Mandanten (ACCESS-CLIENT-MODE-001): Der
+// Engpass nennt den Titel eines Schritts, und der kann freier Text sein.
 // =============================================================================
 
 import Link from 'next/link';
 import { ArrowLeft, Workflow, Clock, AlertTriangle } from 'lucide-react';
+import { clientAccessFilter } from '@/server/auth/client-access-filter';
+import { accessibleClientsWhereFor } from '@/server/auth/rbac';
 import { requireStaffPage } from '@/server/auth/staff-page';
 import { requireModulePage } from '@/server/settings/module-page';
 import { Prisma, withTenantContext } from '@taxtronik/db';
@@ -34,6 +39,14 @@ export default async function WorkflowStatsPage() {
   const data = await withTenantContext(
     { tenantId, actorId: staffId, actorType: 'STAFF' },
     async (tx) => {
+      const access = await accessibleClientsWhereFor(tx, session);
+      const visibleClient = clientAccessFilter(access);
+      // Das SQL unten kennt den Prisma-Filter nicht; es bekommt die Mandanten als ein Array.
+      let visibleSql = Prisma.empty;
+      if (visibleClient.client) {
+        const clients = await tx.client.findMany({ where: access, select: { id: true } });
+        visibleSql = Prisma.sql`AND instance."client_id" = ANY(${clients.map((c) => c.id)}::uuid[])`;
+      }
       const [templates, instanceCounts, durations, bottlenecks] = await Promise.all([
         tx.workflowTemplate.findMany({
           where: { tenantId },
@@ -42,7 +55,7 @@ export default async function WorkflowStatsPage() {
         }),
         tx.workflowInstance.groupBy({
           by: ['templateId', 'status'],
-          where: { tenantId, templateId: { not: null } },
+          where: { tenantId, templateId: { not: null }, ...visibleClient },
           _count: { _all: true },
         }),
         tx.$queryRaw<WorkflowDurationAggregate[]>(Prisma.sql`
@@ -56,6 +69,7 @@ export default async function WorkflowStatsPage() {
             AND instance."template_id" IS NOT NULL
             AND instance."status" = 'COMPLETED'
             AND instance."completed_at" IS NOT NULL
+            ${visibleSql}
           GROUP BY instance."template_id"
         `),
         tx.$queryRaw<WorkflowBottleneckAggregate[]>(Prisma.sql`
@@ -72,6 +86,7 @@ export default async function WorkflowStatsPage() {
             WHERE instance."tenant_id" = ${tenantId}::uuid
               AND instance."template_id" IS NOT NULL
               AND item."done_at" IS NOT NULL
+              ${visibleSql}
             GROUP BY instance."template_id", item."position"
           ), ranked AS (
             SELECT
@@ -233,6 +248,7 @@ export default async function WorkflowStatsPage() {
       <p className="text-xs text-muted mt-4">
         Durchlaufzeit zählt nur abgeschlossene Instanzen (vom Start bis zum Abschluss).
         Engpass-Analyse nur erledigte Items pro Position über alle Instanzen einer Vorlage.
+        Berücksichtigt sind Mandanten, auf die Sie Zugriff haben.
       </p>
     </div>
   );

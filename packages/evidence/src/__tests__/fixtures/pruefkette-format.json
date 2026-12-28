@@ -1,0 +1,151 @@
+{
+  "kanonisch": [
+    {
+      "name": "Schlüssel nach UTF-16-Einheiten, nicht nach Alphabet",
+      "eingabe": { "b": 1, "a": 2, "B": 3, "ä": 4, "Z": 5, "_": 6, "aa": 7, "": 8 },
+      "ausgabe": "{\"\":8,\"B\":3,\"Z\":5,\"_\":6,\"a\":2,\"aa\":7,\"b\":1,\"ä\":4}"
+    },
+    {
+      "name": "ganzzahlige Schlüssel zuerst und nach Wert",
+      "eingabe": { "b": 1, "10": 2, "9": 3, "a": 4, "0": 5, "100": 6 },
+      "ausgabe": "{\"0\":5,\"9\":3,\"10\":2,\"100\":6,\"a\":4,\"b\":1}"
+    },
+    {
+      "name": "ähnliche Schlüssel sind keine Ganzzahlen",
+      "eingabe": { "01": 1, "-1": 2, "1.5": 3, "1e3": 4, " 1": 5, "+1": 6, "2": 7 },
+      "ausgabe": "{\"2\":7,\" 1\":5,\"+1\":6,\"-1\":2,\"01\":1,\"1.5\":3,\"1e3\":4}"
+    },
+    {
+      "name": "Grenze der ganzzahligen Schlüssel bei 2^32-2",
+      "eingabe": { "4294967296": 1, "4294967295": 2, "4294967294": 3, "4294967293": 4, "5": 5 },
+      "ausgabe": "{\"5\":5,\"4294967293\":4,\"4294967294\":3,\"4294967295\":2,\"4294967296\":1}"
+    },
+    {
+      "name": "ab 2^32-1 gilt die Textfolge",
+      "eingabe": { "4294967295": 1, "10000000000": 2, "4294967294": 3, " x": 4 },
+      "ausgabe": "{\"4294967294\":3,\" x\":4,\"10000000000\":2,\"4294967295\":1}"
+    },
+    {
+      "name": "Zeichen außerhalb der BMP vor U+E000 bis U+FFFF",
+      "eingabe": { "\uffee": 1, "\ud83d\ude00": 2, "\ue000": 3 },
+      "ausgabe": "{\"😀\":2,\"\ue000\":3,\"\uffee\":1}"
+    },
+    {
+      "name": "Schlüssel __proto__ bleibt erhalten",
+      "eingabe": { "a": 1, "__proto__": { "b": 2, "a": 1 } },
+      "ausgabe": "{\"__proto__\":{\"a\":1,\"b\":2},\"a\":1}"
+    },
+    {
+      "name": "Reihenfolge gilt auf jeder Ebene, Listen bleiben unverändert",
+      "eingabe": { "liste": [{ "z": 1, "a": 2 }, [3, 1, 2], []], "leer": {}, "nichts": null },
+      "ausgabe": "{\"leer\":{},\"liste\":[{\"a\":2,\"z\":1},[3,1,2],[]],\"nichts\":null}"
+    },
+    {
+      "name": "Zeichen in Texten",
+      "eingabe": { "t": "\"\\/\b\f\n\r\t\u0000\u001f\u007f\u2028\u2029äß€😀" },
+      "ausgabe": "{\"t\":\"\\\"\\\\/\\b\\f\\n\\r\\t\\u0000\\u001f\u007f\u2028\u2029äß€😀\"}"
+    },
+    {
+      "name": "zerlegte Umlaute bleiben zerlegt",
+      "eingabe": { "a\u0308": "u\u0308", "\u00e4": "\u00fc" },
+      "ausgabe": "{\"a\u0308\":\"u\u0308\",\"\u00e4\":\"\u00fc\"}"
+    },
+    {
+      "name": "Wahrheitswerte und null",
+      "eingabe": [true, false, null],
+      "ausgabe": "[true,false,null]"
+    },
+    {
+      "name": "ganze Zahlen",
+      "eingabe": [0, -0, 1, -1, 1.0, 100, 9007199254740991, -9007199254740991],
+      "ausgabe": "[0,0,1,-1,1,100,9007199254740991,-9007199254740991]"
+    },
+    {
+      "name": "ganze Zahlen über 2^53 werden als Double gerundet",
+      "eingabe": [
+        9007199254740993, 12345678901234567890, 100000000000000000000, 1000000000000000000000,
+        123456789012345680000000
+      ],
+      "ausgabe": "[9007199254740992,12345678901234567000,100000000000000000000,1e+21,1.2345678901234569e+23]"
+    },
+    {
+      "name": "Dezimalzahlen in kürzester Schreibweise",
+      "eingabe": [0.1, 19.9, 1234.5678, -0.5, 0.30000000000000004, 3.141592653589793],
+      "ausgabe": "[0.1,19.9,1234.5678,-0.5,0.30000000000000004,3.141592653589793]"
+    },
+    {
+      "name": "kleine und große Zahlen mit Exponent",
+      "eingabe": [
+        0.000001, 0.0000001, 0.00000123, 1.5e-9, 1e21, 1.7976931348623157e308, 5e-324, -2.5e30
+      ],
+      "ausgabe": "[0.000001,1e-7,0.00000123,1.5e-9,1e+21,1.7976931348623157e+308,5e-324,-2.5e+30]"
+    }
+  ],
+  "startwert": {
+    "tenantId": "11111111-1111-4111-8111-111111111111",
+    "sha256": "7048893267d1bbe2fd078d339bcfd6a2b5b03aad7171356714236d5620f81120"
+  },
+  "ereignisse": [
+    {
+      "name": "erstes Ereignis nach dem Startwert",
+      "vorgaenger": "7048893267d1bbe2fd078d339bcfd6a2b5b03aad7171356714236d5620f81120",
+      "ereignis": {
+        "tenantId": "11111111-1111-4111-8111-111111111111",
+        "actorType": "STAFF",
+        "actorId": "22222222-2222-4222-8222-222222222222",
+        "occurredAt": "2026-01-05T08:00:00.000Z",
+        "action": "client.create",
+        "resourceType": "client",
+        "resourceId": "33333333-3333-4333-8333-333333333333",
+        "before": null,
+        "after": { "name": "Muster GmbH", "nummer": 10042, "aktiv": true }
+      },
+      "sha256": "a994c313c328b864115d5f3b8e4d998b82557c574b53e18d768e0c8ed3e20739"
+    },
+    {
+      "name": "Systemereignis ohne Akteur und Ressource",
+      "vorgaenger": "a994c313c328b864115d5f3b8e4d998b82557c574b53e18d768e0c8ed3e20739",
+      "ereignis": {
+        "tenantId": "11111111-1111-4111-8111-111111111111",
+        "actorType": "SYSTEM",
+        "actorId": null,
+        "occurredAt": "2026-01-05T23:30:00.123Z",
+        "action": "audit.verify",
+        "resourceType": "audit_log",
+        "resourceId": null,
+        "before": null,
+        "after": null
+      },
+      "sha256": "52d4764546f028ff14d12c3f72dccb48c8c4c77fe52f9144fd756835d3f10066"
+    },
+    {
+      "name": "ganzzahlige Schlüssel im Nachherzustand",
+      "vorgaenger": "52d4764546f028ff14d12c3f72dccb48c8c4c77fe52f9144fd756835d3f10066",
+      "ereignis": {
+        "tenantId": "11111111-1111-4111-8111-111111111111",
+        "actorType": "STAFF",
+        "actorId": "22222222-2222-4222-8222-222222222222",
+        "occurredAt": "2026-03-29T01:00:00.000Z",
+        "action": "ustva.update",
+        "resourceType": "ustva",
+        "resourceId": "Größe/1",
+        "before": { "kennzahlen": { "9": 5, "66": 50.5, "81": 1000 } },
+        "after": {
+          "kennzahlen": { "9": 5, "66": 50.5, "81": 1200, "100": 0.1 },
+          "hinweis": "geändert: „netto“"
+        }
+      },
+      "sha256": "24cc1faa63037d2c42a0389d663e976d2f71ba2943c8842dc1f6de0857ca40a1"
+    }
+  ],
+  "archiv": {
+    "ersterVorgaenger": "7048893267d1bbe2fd078d339bcfd6a2b5b03aad7171356714236d5620f81120",
+    "letzterHash": "24cc1faa63037d2c42a0389d663e976d2f71ba2943c8842dc1f6de0857ca40a1",
+    "dateiSha256": "1a34226cfc8c29e0405bf342c060ddb506ef77738601e586d5a520b569111cb8",
+    "zeilen": [
+      "{\"action\":\"client.create\",\"actorId\":\"22222222-2222-4222-8222-222222222222\",\"actorType\":\"STAFF\",\"after\":{\"aktiv\":true,\"name\":\"Muster GmbH\",\"nummer\":10042},\"before\":null,\"id\":\"1\",\"ip\":\"192.0.2.10\",\"occurredAt\":\"2026-01-05T08:00:00.000Z\",\"prevHash\":\"hex:7048893267d1bbe2fd078d339bcfd6a2b5b03aad7171356714236d5620f81120\",\"resourceId\":\"33333333-3333-4333-8333-333333333333\",\"resourceType\":\"client\",\"tenantId\":\"11111111-1111-4111-8111-111111111111\",\"thisHash\":\"hex:a994c313c328b864115d5f3b8e4d998b82557c574b53e18d768e0c8ed3e20739\",\"userAgent\":null}",
+      "{\"action\":\"audit.verify\",\"actorId\":null,\"actorType\":\"SYSTEM\",\"after\":null,\"before\":null,\"id\":\"2\",\"ip\":null,\"occurredAt\":\"2026-01-05T23:30:00.123Z\",\"prevHash\":\"hex:a994c313c328b864115d5f3b8e4d998b82557c574b53e18d768e0c8ed3e20739\",\"resourceId\":null,\"resourceType\":\"audit_log\",\"tenantId\":\"11111111-1111-4111-8111-111111111111\",\"thisHash\":\"hex:52d4764546f028ff14d12c3f72dccb48c8c4c77fe52f9144fd756835d3f10066\",\"userAgent\":null}",
+      "{\"action\":\"ustva.update\",\"actorId\":\"22222222-2222-4222-8222-222222222222\",\"actorType\":\"STAFF\",\"after\":{\"hinweis\":\"geändert: „netto“\",\"kennzahlen\":{\"9\":5,\"66\":50.5,\"81\":1200,\"100\":0.1}},\"before\":{\"kennzahlen\":{\"9\":5,\"66\":50.5,\"81\":1000}},\"id\":\"3\",\"ip\":null,\"occurredAt\":\"2026-03-29T01:00:00.000Z\",\"prevHash\":\"hex:52d4764546f028ff14d12c3f72dccb48c8c4c77fe52f9144fd756835d3f10066\",\"resourceId\":\"Größe/1\",\"resourceType\":\"ustva\",\"tenantId\":\"11111111-1111-4111-8111-111111111111\",\"thisHash\":\"hex:24cc1faa63037d2c42a0389d663e976d2f71ba2943c8842dc1f6de0857ca40a1\",\"userAgent\":null}"
+    ]
+  }
+}

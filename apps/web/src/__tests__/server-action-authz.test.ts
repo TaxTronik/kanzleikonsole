@@ -6,7 +6,8 @@
 //
 // Das ist ein PRÄSENZ-Check, kein Korrektheits-Beweis (richtiger Tenant/Owner
 // prüfen die RLS-/Action-Tests). Aber er verhindert die häufigste Regression:
-// eine Action, die gar nicht mehr autorisiert.
+// eine Action, die gar nicht mehr autorisiert. Ob sie den Zugriff auf den
+// bearbeiteten Mandanten prüft, sagt mandantenzugriff-authz.test.ts.
 //
 // Geprüft wird JEDE Datei unter src/, deren Direktiven-Prolog 'use server'
 // enthält (gemeinsame Erkennung mit action-result-contract.test.ts), und darin
@@ -19,7 +20,12 @@ import { readFileSync, statSync } from 'node:fs';
 import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as ts from 'typescript';
-import { hasUseServerDirective, serverActionSourceFiles } from './use-server-sources';
+import {
+  bezeichner,
+  hasUseServerDirective,
+  parseSource,
+  serverActionSourceFiles,
+} from './use-server-sources';
 
 const SRC_DIR = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -206,12 +212,12 @@ function isExported(node: ts.Node): boolean {
   );
 }
 
-/** Top-Level-Funktionen (Declarations + arrow/function-consts) mit Body-Text. */
+/** Top-Level-Funktionen (Declarations + arrow/function-consts) mit den Bezeichnern ihres Rumpfs. */
 function topLevelFns(src: ts.SourceFile): Fn[] {
   const fns: Fn[] = [];
   src.forEachChild((node) => {
     if (ts.isFunctionDeclaration(node) && node.name && node.body) {
-      fns.push({ name: node.name.text, exported: isExported(node), body: node.body.getText(src) });
+      fns.push({ name: node.name.text, exported: isExported(node), body: bezeichner(node.body) });
     } else if (ts.isVariableStatement(node)) {
       const exported = isExported(node);
       for (const d of node.declarationList.declarations) {
@@ -220,7 +226,7 @@ function topLevelFns(src: ts.SourceFile): Fn[] {
           d.initializer &&
           (ts.isArrowFunction(d.initializer) || ts.isFunctionExpression(d.initializer))
         ) {
-          fns.push({ name: d.name.text, exported, body: d.initializer.getText(src) });
+          fns.push({ name: d.name.text, exported, body: bezeichner(d.initializer) });
         }
       }
     }
@@ -488,6 +494,14 @@ describe('Server-Actions sind autorisiert (Struktur-Guardrail)', () => {
     expect(pruefe(fremderImport)).toEqual([
       'fibuKanzleiAktion: gibt nicht staffAction(…) aus @/server/actions/staff-action zurück',
     ]);
+  });
+
+  it('zählt Namen in Kommentaren und Strings nicht', () => {
+    const quelle = parseSource(
+      'a.ts',
+      "const a = () => { /* staffAuth() */ return 'staffAuth()'; };",
+    );
+    expect(PRIMITIVE.test(topLevelFns(quelle)[0]!.body)).toBe(false);
   });
 
   it('findet die Server-Action-Fläche', () => {

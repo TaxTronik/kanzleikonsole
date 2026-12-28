@@ -1,3 +1,4 @@
+import { Worker } from 'node:worker_threads';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { runBoundedWorker, type BoundedWorkerLimits } from '../bounded-worker';
 
@@ -33,6 +34,20 @@ describe('runBoundedWorker', () => {
       ok: true,
       value: 42,
     });
+  });
+
+  it('gibt dem Thread keine Umgebungsvariablen, auch bei eigenem Einstieg', async () => {
+    expect(process.env.PATH).toBeTruthy();
+    const umgebung =
+      "const t = require('node:worker_threads'); t.parentPort.postMessage([t.workerData, process.env]);";
+    const einstieg = new URL(
+      `data:text/javascript,${encodeURIComponent(
+        "import t from 'node:worker_threads'; t.parentPort.postMessage([t.workerData, process.env]);",
+      )}`,
+    );
+    for (const program of [umgebung, (options: object) => new Worker(einstieg, options)]) {
+      expect(await runBoundedWorker(program, 7, LIMITS)).toEqual({ ok: true, value: [7, {}] });
+    }
   });
 
   // CI-Lauf 3785: Die Antwort eines Threads wurde vor dem 1-ms-Timer

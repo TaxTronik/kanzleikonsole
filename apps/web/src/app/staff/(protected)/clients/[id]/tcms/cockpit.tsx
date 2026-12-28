@@ -33,6 +33,7 @@ import {
   relativTage,
 } from '@taxtronik/tcms-domain';
 import { AnzeigeBadge } from '@/components/tcms/badges';
+import { mitStand, standFuerLinks } from '@/components/tcms/bereich-b/seite';
 import { TcmsPflichthinweis } from '@/components/tcms/disclaimer';
 import { DurchfuehrungLink } from '@/components/tcms/durchfuehrung/durchfuehrung-link';
 import { FeststellungBezeichnung, VERTRAULICH_HINWEIS } from '@/components/tcms/feststellung';
@@ -180,8 +181,7 @@ export function Cockpit({
     mandantId: seite.mandantId,
     ctx,
     basis: seite.basis,
-    mitStand: (href) =>
-      ctx.historisch ? `${href}${href.includes('?') ? '&' : '?'}stand=${ctx.stand}` : href,
+    mitStand: (href) => mitStand(href, standFuerLinks(ctx)),
   };
   return (
     <>

@@ -547,6 +547,49 @@ describe('Kontrolldurchführung', () => {
     expect(h.tenantLesen).toHaveBeenCalledOnce();
   });
 
+  it('letzte Durchführungen: im Rückblick entfernte Periode ohne Link, mit Grund', async () => {
+    const d = tcmsFixtures.durchfuehrungFaellig();
+    const [entfernt, vorhanden] = d.letzte;
+    entfernt!.entfernt = true;
+    durchfuehrung(d);
+    await detail(d.id);
+    const karte = screen.getByRole('region', { name: 'Letzte Durchführungen' });
+    const zeilen = within(karte).getAllByRole('listitem');
+    expect(within(zeilen[0]!).queryByRole('link')).toBeNull();
+    expect(zeilen[0]!.textContent).toContain('nach dem Stichtag durch eine Neuplanung entfernt');
+    expect(within(zeilen[1]!).getByRole('link').getAttribute('href')).toBe(
+      `${BASIS}/durchfuehrungen/${vorhanden!.id}`,
+    );
+  });
+
+  it.each([
+    ['ANGEMESSEN', 'Designbeurteilung: angemessen · StB Dr. Anna Muster · 14.10.2026'],
+    ['MANGEL', 'Designbeurteilung: Mangel · StB Dr. Anna Muster · 14.10.2026'],
+  ] as const)(
+    'Designbeurteilung %s: Person und Tag, getrennt von der Version',
+    async (design, text) => {
+      const d = tcmsFixtures.durchfuehrungFaellig();
+      Object.assign(d.kontrolle, {
+        design,
+        designVon: DEMO.anna,
+        designAm: '2026-10-14T09:00:00.000Z',
+      });
+      durchfuehrung(d);
+      await detail(d.id);
+      expect(screen.getByText(text)).toBeTruthy();
+    },
+  );
+
+  it('überfällig: Abschlag entfällt nur, wenn die Kontrolle dadurch überfällig ist', async () => {
+    const d = tcmsFixtures.durchfuehrungFaellig();
+    d.anzeige = 'UEBERFAELLIG';
+    durchfuehrung(d);
+    await detail(d.id);
+    expect(screen.getByRole('alert').textContent).toContain(
+      'Steht die Kontrolle dadurch auf „überfällig“, entfällt ihr Abschlag im Netto (Betrieb).',
+    );
+  });
+
   it('ungültige Durchführungs-ID: 404 ohne Dienstaufruf', async () => {
     await expect(detail('../x')).rejects.toThrow('NEXT_NOT_FOUND');
     expect(h.lesen).not.toHaveBeenCalled();

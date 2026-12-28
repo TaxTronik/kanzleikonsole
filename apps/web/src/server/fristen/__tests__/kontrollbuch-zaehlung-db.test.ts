@@ -11,6 +11,7 @@ import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '@taxtronik/db/prisma-adapter';
 import type { TxClient } from '@taxtronik/db';
 import { analysiere } from '@taxtronik/db/testing/admin-verbindung';
+import { beiAbfrage } from '@taxtronik/db/testing/zugriffe';
 import type { StaffSession } from '@/server/auth/staff';
 import { loadKontrollbuch, loadKontrollbuchSeite } from '../kontrollbuch';
 import { createVerifiedLegalEntityGwgFixture } from '../../../../../../packages/db/src/__tests__/gwg-test-fixture';
@@ -44,7 +45,7 @@ interface Abfrage {
     log: [{ emit: 'event', level: 'query' }],
   });
   const abfragen: Abfrage[] = [];
-  app.$on('query', (e) => abfragen.push({ query: e.query, params: e.params }));
+  beiAbfrage(app, (e) => abfragen.push({ query: e.query, params: e.params }));
   let tenantId = '';
   let staffId = '';
   let clientId = '';

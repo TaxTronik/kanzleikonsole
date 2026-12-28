@@ -45,6 +45,7 @@ code_refs:
 test_refs:
   - packages/evidence/src/__tests__/archive.test.ts
   - packages/evidence/src/__tests__/canonical-json-keys.test.ts
+  - packages/evidence/src/__tests__/pruefkette-format.test.ts
   - packages/evidence/src/__tests__/cli-verify-db.test.ts
   - apps/worker/src/jobs/__tests__/audit-rotate.test.ts
   - apps/worker/src/jobs/__tests__/audit-rotate-isolation-db.test.ts
@@ -216,6 +217,10 @@ Eigene JSON-Schlüssel einschließlich `__proto__` werden beim NDJSON-Export
 vollständig erhalten. Die gemeinsame Kanonisierung verwendet dafür ein
 Objekt ohne geerbte Setter. Eine Änderung allein in einem solchen Feld führt
 bei der erneuten Zeilenprüfung zum Hashfehler (`AUDIT-HASH-CHAIN-001`).
+
+Jede Zeile enthält alle Felder, leere stehen als `null`. Das Format steht in
+`docs/development/module/audit-protokollierung.md`; ein Segment als fester
+Vektor wird in TypeScript geprüft und in Python unabhängig nachgerechnet.
 
 ## Bekannte Abweichungen und Grenzen
 

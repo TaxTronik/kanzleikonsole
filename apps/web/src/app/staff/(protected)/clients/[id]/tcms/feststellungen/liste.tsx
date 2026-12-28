@@ -19,7 +19,7 @@ import {
   type FeststellungStatus,
 } from '@taxtronik/tcms-domain';
 import type { z } from 'zod';
-import { KlasseBadge, VertraulichBadge } from '@/components/tcms/badges';
+import { KlasseBadge, VertraulichBadge, VertraulichStand } from '@/components/tcms/badges';
 import { TcmsPflichthinweis } from '@/components/tcms/disclaimer';
 import {
   FeststellungBezeichnung,
@@ -213,7 +213,7 @@ function Zeile({ f, href, heute }: { f: Eintrag; href: string; heute: string }) 
           <FeststellungBezeichnung f={f} />
         </Link>
         <span className="ml-1.5 inline-flex flex-wrap gap-1">
-          {f.vertraulich ? <VertraulichBadge /> : null}
+          <VertraulichStand vertraulich={f.vertraulich} aktuell={f.vertraulichAktuell} />
           {f.verwerfenOffen ? (
             <span className="badge-yellow" title="Antrag auf Verwerfen wartet auf zweite Person">
               Verwerfen beantragt

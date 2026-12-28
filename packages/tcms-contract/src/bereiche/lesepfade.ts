@@ -21,6 +21,12 @@ import { einzeilig } from '../zeichen';
 export const StandSchema = KalendertagSchema;
 
 /**
+ * Merkmal (SHA-256, hex, klein) eines gesehenen Stands: Der Leser liefert es, die Änderung
+ * sendet es zurück, der Dienst vergleicht es unter der Zeilensperre (sonst `409`, TS-05).
+ */
+export const GesehenSchema = z.string().regex(/^[0-9a-f]{64}$/, 'Ungültiges Stand-Merkmal');
+
+/**
  * Tax-CMS-Kontext eines Mandanten lesen. Ohne `stand` gilt „heute" der Uhr;
  * ein Stand ab heute ist der aktuelle Stand (nicht historisch).
  */
@@ -177,7 +183,7 @@ const durchfuehrungSicht = z
     schluessel: z.boolean(),
     /**
      * Nur im historischen Stand `true`: am Stichtag geplant, später durch eine Neuplanung
-     * entfernt; aus deren Audit zurückgerechnet (Fälligkeit und Inhalt aus dem damals
+     * entfernt; aus deren Audit zurückgerechnet (Periode, Fälligkeit; Inhalt aus dem damals
      * gültigen Kontrollstand). `id` ist dann keine Durchführungs-ID: Ein Detail gibt es nicht.
      */
     entfernt: z.boolean(),
@@ -314,6 +320,8 @@ const kontrolleSicht = z
      * Turnus seit der letzten planmäßigen Periode verstrichen, ohne dass eine
      * weitere Durchführung geplant war: Fälligkeit der ersten fehlenden, sonst
      * `null`. Ein früheres „ohne Befund“ zählt dann nicht mehr (`betrieb: KEINE`).
+     * Auch ohne jede planmäßige Durchführung `null`: Mit Turnus bleibt der Stand
+     * dann `KEINE`, eine Zusatzkontrolle ohne Befund ändert ihn nicht.
      */
     turnusVerstrichenSeit: zeitpunkt.nullable(),
     letzte: durchfuehrungSicht.nullable(),
@@ -352,7 +360,13 @@ const feststellungLesbar = z
     schwere: klasse,
     auswirkung: z.enum(['JA', 'NEIN', 'UNKLAR']),
     status: feststellungStatus,
+    /** Vertraulich zum Stichtag. */
     vertraulich: z.boolean(),
+    /**
+     * Vertraulich heute (unabhängig vom Stichtag). Wer Feststellungen weitergibt oder druckt,
+     * lässt aus, was heute oder zum Stichtag vertraulich ist (wie die CMS-Beschreibung).
+     */
+    vertraulichAktuell: z.boolean(),
     beteiligte: z.array(personId),
     p153Entscheidung: z
       .enum(['BERICHTIGUNG', 'KEINE_PFLICHT', 'WEITERE_KLAERUNG', 'UEBERGABE'])
@@ -649,9 +663,11 @@ export const KontextAntwortSchema = z
         fehlendeNachweise: z.number().int(),
         /**
          * Codes wiederkehrender Kontrollen (Turnus ≠ KEIN) ohne jede – auch
-         * geplante – nicht entfallene Durchführung mit Fälligkeit im
-         * Wirksamkeitszeitraum (+ 60 Tage Nachlauf); leer, solange der
-         * Zeitraum zum Stand nicht begonnen hat (Oberfläche: „n. a.").
+         * geplante – nicht entfallene planmäßige Durchführung mit Fälligkeit
+         * im Wirksamkeitszeitraum (+ 60 Tage Nachlauf) oder darin endender
+         * Periode; Zusatz- und Nachkontrollen und Nachträge schließen die
+         * Lücke nicht. Leer, solange der Zeitraum zum Stand nicht begonnen hat
+         * (Oberfläche: „n. a.").
          */
         ohneDurchfuehrung: z.array(text(50)),
         /** Summe der Nachweise abgeschlossener Durchführungen (ohne/mit Befund) im Zeitraum. */
@@ -827,11 +843,19 @@ export const ArbeitskorbAntwortSchema = z
       z
         .object({
           mandant: mandantKurz,
-          art: z.enum(['UEBERSTEUERUNG', 'FREQUENZ', 'VERWERFEN', 'RISIKOFREIGABE', 'ENTFALLEN']),
+          /** VERWERFEN: Feststellung; EREIGNIS_VERWERFEN: Ereignis. */
+          art: z.enum([
+            'UEBERSTEUERUNG',
+            'FREQUENZ',
+            'VERWERFEN',
+            'EREIGNIS_VERWERFEN',
+            'RISIKOFREIGABE',
+            'ENTFALLEN',
+          ]),
           key: text(200),
           /**
            * Objekt, auf das sich die Bestätigung bezieht (Risiko, Kontrolle,
-           * Feststellung; bei ENTFALLEN die Durchführung).
+           * Feststellung, Ereignis; bei ENTFALLEN die Durchführung).
            */
           objektId: objektId.nullable(),
           titel: text(1000),

@@ -110,7 +110,7 @@ const INVOICE_FONT_FACES: readonly PdfFontFace[] = ['NotoSans-Regular.ttf', 'Not
 const PDF_LIB_LINE_HEIGHT = 24;
 const graphemes = new Intl.Segmenter('und', { granularity: 'grapheme' });
 
-async function embedInvoiceFonts(doc: PDFDocument): Promise<InvoiceFonts> {
+export async function embedInvoiceFonts(doc: PDFDocument): Promise<InvoiceFonts> {
   doc.registerFontkit(fontkit);
   const fonts = new Map<PdfFontFace, PDFFont>();
   for (const face of INVOICE_FONT_FACES)
@@ -466,10 +466,28 @@ function drawInvoiceBuyer(ctx: PageContext, buyer: XRechnungBuyer): void {
   }
 }
 
+/** Breiten der Wörter eines Dokuments in 1/1000 der Schriftgröße. */
+const wordUnits = new WeakMap<InvoiceFonts, Map<string, number>>();
+
+/**
+ * Breite eines Wortes, je Dokument und Schnitt einmal gemessen. pdf-lib summiert
+ * die Dickten der Glyphen ohne Kerning; in Noto Sans (1000 Einheiten je Geviert)
+ * sind das ganze Zahlen, und kein Leerzeichen verändert seine Nachbarn. Die Summe
+ * der Wörter ist deshalb genau die Breite der Zeile.
+ */
+function measureWord(fonts: InvoiceFonts, word: string, bold: boolean): number {
+  let known = wordUnits.get(fonts);
+  if (!known) wordUnits.set(fonts, (known = new Map()));
+  const key = `${bold ? 'b' : 'r'}:${word}`;
+  let units = known.get(key);
+  if (units === undefined) known.set(key, (units = textWidth(fonts, word, 1000, bold)));
+  return units;
+}
+
 /** Preserve the full text, including long source URLs, inside its column.
  * No truncation or overlap with amounts. Widths are measured per font run;
  * overlong words split between graphemes only. */
-function wrapToWidth(
+export function wrapToWidth(
   fonts: InvoiceFonts,
   text: string,
   width: number,
@@ -477,15 +495,23 @@ function wrapToWidth(
   bold = false,
 ): string[] {
   const lines: string[] = [];
+  const fits = (units: number) => units * (size / 1000) <= width;
+  const space = measureWord(fonts, ' ', bold);
   for (const words of paragraphWords(text)) {
     let line = '';
+    let lineUnits = 0;
     for (const word of words) {
-      const candidate = line ? `${line} ${word}` : word;
-      if (textWidth(fonts, candidate, size, bold) <= width) {
-        line = candidate;
+      const units = measureWord(fonts, word, bold);
+      if (line && fits(lineUnits + space + units)) {
+        line += ` ${word}`;
+        lineUnits += space + units;
         continue;
       }
       if (line) lines.push(line);
+      line = word;
+      lineUnits = units;
+      if (fits(units)) continue;
+      // Innerhalb eines Wortes gilt die Summe nicht (Ligaturen): jeden Anfang messen.
       line = '';
       for (const { segment: character } of graphemes.segment(word)) {
         if (textWidth(fonts, line + character, size, bold) > width) {
@@ -494,6 +520,7 @@ function wrapToWidth(
         }
         line += character;
       }
+      lineUnits = textWidth(fonts, line, 1000, bold);
     }
     lines.push(line);
   }

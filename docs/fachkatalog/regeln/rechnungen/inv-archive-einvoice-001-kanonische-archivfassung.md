@@ -138,7 +138,10 @@ Ausstellung sind die geteilten Object-Lock-Versionen die maßgebliche Quelle.
 Lange Positionsbeschreibungen werden bei neu erzeugten PDF-Fassungen anhand
 der Schriftbreite innerhalb der Beschreibungsspalte und bei Bedarf über
 mehrere Seiten umgebrochen. Rechen-/Quellenangaben dürfen dabei nicht
-abgeschnitten werden oder die Betragsspalten überlagern.
+abgeschnitten werden oder die Betragsspalten überlagern. Der Umbruch misst jedes
+Wort je Dokument einmal und zählt die Breiten zusammen; nur Wörter, die breiter
+als die Spalte sind, misst er Zeichen für Zeichen. Die Zeilen sind dieselben wie
+beim Messen ganzer Zeilen.
 
 Stand E-Rechnung – 16.12.2026: Die XML schreibt der Generator aus taxone
 (`packages/taxone-core/src/einvoice/cii.ts`, vendorte Kopie, taxone
@@ -207,7 +210,9 @@ Die Storage-Regression zu `DOC-VERSION-IMMUTABILITY-001` prüft verschiedene
 Bytes für den aktuellen Key und die gebundene Version sowie das Ausbleiben
 eines Fallbacks bei fehlender Version.
 Der PDF-Test prüft auch lange, mehrseitige Positionsbeschreibungen durch
-Textextraktion und die Koordinaten der tatsächlich gezeichneten Zeilen.
+Textextraktion und die Koordinaten der tatsächlich gezeichneten Zeilen. Ein
+weiterer Fall misst die umgebrochenen Zeilen in den eingebetteten Schriften nach:
+Jede passt in die Spalte, und das nächste Wort hätte nicht mehr gepasst.
 Der Test der Detailseite prüft den Hinweis auf fehlende Angaben je Format und
 Status. `zugferd-beleginhalt.test.ts` prüft Betreffumbruch und Summenblock mit 10 bis 45
 Positionen und vergleicht den ausgelesenen Text der PDF mit der XML.

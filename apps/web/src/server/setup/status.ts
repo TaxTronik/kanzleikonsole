@@ -11,7 +11,7 @@
 // =============================================================================
 
 import { withTenantContext } from '@taxtronik/db';
-import type { TenantContext } from '@taxtronik/db';
+import type { TenantContext, TxClient } from '@taxtronik/db';
 import { readTenantSettingValue } from '@taxtronik/db/tenant-settings';
 import { readSellerInfoTx } from '@/server/settings/tenant-settings';
 import { readBrandingTx } from '@/server/settings/branding';
@@ -32,49 +32,53 @@ export interface SetupStatus {
   dismissed: boolean;
 }
 
+async function readDismissedTx(tx: TxClient, tenantId: string): Promise<boolean> {
+  const value = await readTenantSettingValue(tx, tenantId, SETUP_DISMISSED_SETTING_KEY);
+  return (value as { dismissed?: unknown } | null | undefined)?.dismissed === true;
+}
+
+/**
+ * Für die Administration: vollständig auch bei ausgeblendeter Checkliste. Nur
+ * offene Punkte bieten dort an, sie wieder einzublenden.
+ */
 export async function getSetupStatus(ctx: TenantContext): Promise<SetupStatus> {
   // P-06: EINE Transaktion statt sieben paralleler (je eigene Pool-Verbindung).
+  return withTenantContext(ctx, async (tx) =>
+    loadSetupStatusTx(tx, ctx.tenantId, await readDismissedTx(tx, ctx.tenantId)),
+  );
+}
+
+/**
+ * Für das Dashboard: null, wenn die Checkliste ausgeblendet ist. Dann genügt
+ * eine Abfrage statt des ganzen Einrichtungsstands bei jedem Aufruf.
+ */
+export async function getVisibleSetupStatus(ctx: TenantContext): Promise<SetupStatus | null> {
+  return withTenantContext(ctx, async (tx) =>
+    (await readDismissedTx(tx, ctx.tenantId)) ? null : loadSetupStatusTx(tx, ctx.tenantId, false),
+  );
+}
+
+async function loadSetupStatusTx(
+  tx: TxClient,
+  tenantId: string,
+  dismissed: boolean,
+): Promise<SetupStatus> {
+  const seller = await readSellerInfoTx(tx, tenantId);
   // Branding kommt aus dem kurzen Prozess-Cache (layout-settings.ts), sonst aus
   // derselben Transaktion.
-  const { seller, branding, region, smtp, privacyConfig, legal, counts } = await withTenantContext(
-    ctx,
-    async (tx) => {
-      const seller = await readSellerInfoTx(tx, ctx.tenantId);
-      const branding = await readBrandingTx(tx, ctx.tenantId);
-      const region = (await readTaxRegionSettingTx(tx, ctx.tenantId)).region;
-      const smtp = await getSmtpStatusTx(tx, ctx.tenantId);
-      const privacyConfig = await readPrivacyConfigTx(tx, ctx.tenantId);
-      const legal = await readLegalTx(tx, ctx.tenantId);
-      const contactCount = await tx.clientContact.count({ where: { active: true } });
-      const activeClientCount = await tx.client.count({ where: { allowActive: true } });
-      // readModules liefert Defaults, wenn nie gespeichert wurde — für die
-      // Checkliste zählt die BEWUSSTE Entscheidung, also die Setting-Zeile.
-      const modulesRow = await tx.tenantSetting.findUnique({
-        where: { tenantId_key: { tenantId: ctx.tenantId, key: 'modules' } },
-        select: { tenantId: true },
-      });
-      const dismissedValue = await readTenantSettingValue(
-        tx,
-        ctx.tenantId,
-        SETUP_DISMISSED_SETTING_KEY,
-      );
-      const dismissed = dismissedValue as { dismissed?: unknown } | null | undefined;
-      return {
-        seller,
-        branding,
-        region,
-        smtp,
-        privacyConfig,
-        legal,
-        counts: {
-          contactCount,
-          activeClientCount,
-          modulesConfigured: modulesRow !== null,
-          dismissed: dismissed?.dismissed === true,
-        },
-      };
-    },
-  );
+  const branding = await readBrandingTx(tx, tenantId);
+  const region = (await readTaxRegionSettingTx(tx, tenantId)).region;
+  const smtp = await getSmtpStatusTx(tx, tenantId);
+  const privacyConfig = await readPrivacyConfigTx(tx, tenantId);
+  const legal = await readLegalTx(tx, tenantId);
+  const contactCount = await tx.clientContact.count({ where: { active: true } });
+  const activeClientCount = await tx.client.count({ where: { allowActive: true } });
+  // readModules liefert Defaults, wenn nie gespeichert wurde — für die
+  // Checkliste zählt die BEWUSSTE Entscheidung, also die Setting-Zeile.
+  const modulesRow = await tx.tenantSetting.findUnique({
+    where: { tenantId_key: { tenantId, key: 'modules' } },
+    select: { tenantId: true },
+  });
 
   const items = buildSetupItems({
     brandingComplete: Boolean(branding.displayName) && Boolean(branding.logoDataUrl),
@@ -85,10 +89,10 @@ export async function getSetupStatus(ctx: TenantContext): Promise<SetupStatus> {
     // meldet, während die E-Rechnungs-Erzeugung noch verweigert.
     sellerComplete: isSellerSetupComplete(seller),
     smtpConfigured: smtp.configured,
-    modulesConfigured: counts.modulesConfigured,
+    modulesConfigured: modulesRow !== null,
     privacyComplete: isPrivacyConfigComplete(privacyConfig) && legal.privacyUrl !== '',
-    activeClientCount: counts.activeClientCount,
-    contactCount: counts.contactCount,
+    activeClientCount,
+    contactCount,
   });
 
   const doneCount = items.filter((i) => i.done).length;
@@ -97,6 +101,6 @@ export async function getSetupStatus(ctx: TenantContext): Promise<SetupStatus> {
     doneCount,
     totalCount: items.length,
     allDone: doneCount === items.length,
-    dismissed: counts.dismissed,
+    dismissed,
   };
 }

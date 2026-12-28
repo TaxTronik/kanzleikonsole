@@ -3,7 +3,8 @@
 // Regel für einzeilige Texte und Dateinamen (`UNZULAESSIGE_ZEICHEN`,
 // `DATEINAME_UNZULAESSIG`) und die Basisregel der Freitexte (`TEXT_UNZULAESSIG`).
 //
-// Eigenes Modul ohne weitere Abhängigkeiten, damit auch die Akteursbestätigung
+// Eigenes Modul, das nur `basis.ts` braucht (Zählung sichtbarer Zeichen, auch
+// für den Browser), damit auch die Akteursbestätigung
 // (`akteur.ts`, Claim `nam`) dieselbe Regel nutzt, ohne einen Importzyklus mit
 // `bereiche/lesepfade.ts` (das die Akteursarten braucht). `bereiche/lesepfade.ts`
 // exportiert alles hier unverändert weiter; Vertrag, Dienst und Demo
@@ -11,6 +12,9 @@
 // =============================================================================
 
 import { z } from 'zod';
+import { sichtbareLaenge } from './basis';
+
+export { sichtbareLaenge };
 
 /**
  * Zeichenregel: Zeichen, die in einzeiligen Texten (Stammdaten, Titel, Namen,
@@ -47,30 +51,6 @@ export const UNZULAESSIG_KLASSE = String.raw`\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_
 export const UNZULAESSIGE_ZEICHEN = new RegExp(`[${UNZULAESSIG_KLASSE}]`, 'u');
 
 /**
- * Zeichen ohne sichtbaren Beitrag, nur für die Zählung sichtbarer Zeichen
- * (`sichtbareLaenge`): standardmäßig Unsichtbares und Formatzeichen (wie in der
- * Zeichenregel) sowie die zwei Platzhalter, die gerendert leer bzw. als bloßer
- * Kasten erscheinen: U+2800 (Braille-Leerzeichen, Kategorie So) und U+FFFC
- * (Objektersatzzeichen, So). Keine Zeichenregel – diese Zeichen bleiben in
- * Texten erlaubt, zählen aber nicht zur Mindestlänge.
- */
-const OHNE_SICHTBAREN_BEITRAG = /[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Cs}\u2800\ufffc]/gu;
-const LEERRAUM_FOLGE = /\p{White_Space}+/gu;
-
-/**
- * Zahl der sichtbaren Zeichen (Code Points) eines Texts: ohne unsichtbare
- * Zeichen und Platzhalter, Leerraumfolgen zählen als ein Zeichen, Leerraum am
- * Rand gar nicht. Damit erfüllt „a“ + 28 × ZWSP + „b“ oder 30 × U+2800 keine
- * Mindestlänge von 30 Zeichen (Begründungen, AGENTS.md Regel 2 und 4).
- */
-export function sichtbareLaenge(s: string): number {
-  const rest = s.replace(OHNE_SICHTBAREN_BEITRAG, '').replace(LEERRAUM_FOLGE, ' ').trim();
-  let n = 0;
-  for (const _ of rest) n += 1;
-  return n;
-}
-
-/**
  * Mindestlänge in sichtbaren Zeichen (nur bei Mindestlänge ab 1; ein
  * optionaler Text darf leer bleiben). Greift erst, wenn die Längenprüfung von
  * zod bestanden ist, sonst stünde dieselbe Ursache doppelt in den Meldungen.
@@ -82,6 +62,16 @@ function sichtbarGenug(t: string, min: number): boolean {
   if (codePoints < min) return true;
   return sichtbareLaenge(t) >= min;
 }
+
+const ZAHL = new Intl.NumberFormat('de-DE');
+/** Zahl einer Meldung in deutscher Schreibweise („4.000“). */
+export const zahl = (n: number | bigint): string => ZAHL.format(n);
+
+/** Meldungen der Längengrenzen; dieselben Texte nutzt `eingabeMeldung` (`meldung.ts`). */
+export const mindestensZeichen = (min: number | bigint): string =>
+  Number(min) <= 1 ? 'Pflichtfeld.' : `Mindestens ${zahl(min)} Zeichen.`;
+export const hoechstensZeichen = (max: number | bigint): string =>
+  `Höchstens ${zahl(max)} Zeichen.`;
 
 const meldungSichtbar = (min: number) =>
   min > 1 ? `Mindestens ${min} sichtbare Zeichen` : 'Mindestens ein sichtbares Zeichen';
@@ -171,7 +161,9 @@ export function mitTextBasis(s: z.ZodString): z.ZodString {
 
 /** Freitext (mehrzeilig): getrimmt, Längengrenzen, mit Basisregel (ohne Steuerzeichen). */
 export function freitext(min: number, max: number) {
-  return mitTextBasis(z.string().trim().min(min).max(max));
+  return mitTextBasis(
+    z.string().trim().min(min, mindestensZeichen(min)).max(max, hoechstensZeichen(max)),
+  );
 }
 
 /** Dateiname: dieselben Zeichen und zusätzlich keine Pfadtrenner (`/`, Backslash). */
@@ -240,8 +232,8 @@ export function einzeilig(min: number, max: number, meldungMin?: string) {
   return z
     .string()
     .trim()
-    .min(min, meldungMin)
-    .max(max)
+    .min(min, meldungMin ?? mindestensZeichen(min))
+    .max(max, hoechstensZeichen(max))
     .refine((s) => !UNZULAESSIGE_ZEICHEN.test(s) && !ZEICHENSTAPEL.test(s), 'Unzulässige Zeichen')
     .refine((s) => sichtbarGenug(s, min), meldungMin ?? meldungSichtbar(min));
 }

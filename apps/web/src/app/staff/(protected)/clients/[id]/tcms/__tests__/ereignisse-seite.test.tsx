@@ -263,6 +263,109 @@ describe('Ereigniseingang', () => {
     expect(knopf('Verwerfen …').disabled).toBe(true);
   });
 
+  describe('Abschluss ohne Nachweis: nur mit zweiter Person (TCMS-DIENST-001)', () => {
+    const NEIN = { erlaubt: false, verweigerung: null };
+    const folge = (aenderung: Partial<(typeof ereignis)['folgen'][number]> = {}) => ({
+      ...tcmsFixtures.ereignis0345().folgen.find((f) => f.art === 'RISIKO_NEU_BEWERTEN')!,
+      ziel: 'EC-UST-02',
+      status: 'ERLEDIGT' as const,
+      erledigtAm: '2026-10-15T09:00:00.000Z',
+      neubewertet: false,
+      ...aenderung,
+    });
+    const hinweis = () =>
+      screen.queryAllByRole('note').find((n) => n.textContent?.startsWith('Zweite Person nötig:'));
+    const beschreibung = (name: string) => {
+      const knopf = screen.getByRole('button', { name }) as HTMLButtonElement;
+      expect(knopf.disabled).toBe(true);
+      return document.getElementById(knopf.getAttribute('aria-describedby') ?? '')?.textContent;
+    };
+
+    beforeEach(() => {
+      ereignis.status = 'IN_TRIAGE';
+      ereignis.rechte.abschliessen = NEIN;
+      ereignis.rechte.verwerfen.beantragen = { erlaubt: true, verweigerung: null };
+    });
+
+    it('Risikofolge ohne Neubewertung: gekennzeichnet, mit dem Weg über das Verwerfen', async () => {
+      ereignis.folgen = [folge()];
+      await seite();
+      expect(screen.getByText('ohne dokumentierte Neubewertung').getAttribute('title')).toBe(
+        'Kein neuer Risikostand zu dieser Folge; sie ersetzt beim Abschließen die zweite Person nicht',
+      );
+      expect(hinweis()!.textContent).toContain(
+        'Ohne dokumentierte Neubewertung erledigt: „Risiko neu bewerten EC-UST-02“. Keine andere erledigte Folge hat einen Nachweis. Bitte „Verwerfen …“ beantragen; eine zweite Person bestätigt.',
+      );
+      expect(beschreibung('Ereignis abschließen')).toContain(
+        'Keine erledigte Folge mit Nachweis – bitte „Verwerfen …“',
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Verwerfen …' }));
+      expect(screen.getByRole('dialog').textContent).toContain(
+        'Nur, solange keine Folge mit Nachweis (Durchführung, Feststellung, Neubewertung) angelegt oder erledigt ist.',
+      );
+    });
+
+    it('nur wirkungslose Folgen: nennt den fehlenden Nachweis', async () => {
+      ereignis.folgen = [folge({ art: 'HINWEIS', ziel: null, neubewertet: null })];
+      await seite();
+      expect(screen.queryByText('ohne dokumentierte Neubewertung')).toBeNull();
+      expect(hinweis()!.textContent).toContain('Keine erledigte Folge hat einen Nachweis');
+      expect(hinweis()!.textContent).not.toContain('weitere Folge');
+    });
+
+    it.each([
+      ['Neubewertung dokumentiert', () => (ereignis.folgen = [folge({ neubewertet: true })])],
+      ['Folge offen', () => (ereignis.folgen = [folge({ status: 'ANGELEGT', neubewertet: null })])],
+      [
+        'fehlendes Recht',
+        () => {
+          ereignis.folgen = [folge()];
+          ereignis.rechte.abschliessen = { erlaubt: false, verweigerung: 'BEARBEITEN' };
+        },
+      ],
+      [
+        'Antrag liegt schon vor',
+        () => {
+          ereignis.folgen = [folge()];
+          ereignis.verwerfenAntrag = {
+            antragId: '01234567-aaaa-4444-8444-0123456789ab',
+            vonId: DEMO.anna,
+            am: '2026-10-19T09:00:00.000Z',
+            begruendung: BEGRUENDUNG,
+          };
+        },
+      ],
+      [
+        'historischer Stand',
+        () => {
+          ereignis.folgen = [folge()];
+          kontext.historisch = true;
+        },
+      ],
+    ])('kein Hinweis: %s', async (fall, vorbereiten) => {
+      vorbereiten();
+      if (fall === 'Neubewertung dokumentiert') {
+        ereignis.rechte.abschliessen = { erlaubt: true, verweigerung: null };
+      }
+      await seite();
+      expect(hinweis()).toBeUndefined();
+    });
+  });
+
+  it('„neu bewerten“ am betroffenen Risiko: im Rückblick als heutiger Wert gekennzeichnet', async () => {
+    ereignis.folgen[0]!.ziel = kontext.risiken[0]!.code;
+    for (const r of kontext.risiken) r.neuBewerten = r === kontext.risiken[0];
+    await seite();
+    expect(screen.getByText('neu bewerten')).toBeTruthy();
+    document.body.innerHTML = '';
+    kontext.historisch = true;
+    await seite();
+    expect(screen.queryByText('neu bewerten')).toBeNull();
+    expect(screen.getByText('heute: neu bewerten').getAttribute('title')).toBe(
+      'Heutige Markierung; ob sie zum Stichtag bestand, ist nicht dokumentiert',
+    );
+  });
+
   it('ohne Bearbeitungsrecht laut Kontext: Aktionen gesperrt mit Grund, keine Personenabfrage', async () => {
     kontext.rechte.bearbeiten = false;
     await seite();

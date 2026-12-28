@@ -61,10 +61,12 @@ export function standFuerLinks(antwort: { historisch: boolean; stand: string }):
   return antwort.historisch ? antwort.stand : null;
 }
 
-/** Hängt einen historischen Stichtag an einen Link an. */
+/** Hängt einen historischen Stichtag an einen Link an; ein Anker bleibt am Ende. */
 export function mitStand(href: string, stand: string | null): string {
   if (!stand) return href;
-  return `${href}${href.includes('?') ? '&' : '?'}stand=${stand}`;
+  const [pfad = '', anker] = href.split('#', 2);
+  const ziel = `${pfad}${pfad.includes('?') ? '&' : '?'}stand=${stand}`;
+  return anker === undefined ? ziel : `${ziel}#${anker}`;
 }
 
 export const NUR_AKTUELL = 'Historischer Stand – Änderungen sind nur am aktuellen Stand möglich.';

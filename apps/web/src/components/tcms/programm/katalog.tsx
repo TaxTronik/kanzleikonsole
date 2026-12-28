@@ -463,9 +463,8 @@ export function MatrixTab() {
           <div>
             <dt className="font-medium">Netto (Betrieb)</dt>
             <dd className="text-xs text-secondary mt-1">
-              Wie Design, der Abschlag zählt aber nur, wenn die letzte fällige Durchführung ohne
-              Befund abgeschlossen und gegengezeichnet ist. Überfällig oder mit Befund → Abschlag
-              entfällt.
+              Wie Design, der Abschlag zählt aber nur, wenn die maßgebliche Durchführung ohne Befund
+              abgeschlossen und gegengezeichnet ist. Überfällig oder mit Befund → Abschlag entfällt.
             </dd>
           </div>
           <div>

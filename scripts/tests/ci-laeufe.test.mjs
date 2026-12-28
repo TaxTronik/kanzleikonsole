@@ -6,10 +6,10 @@
 // die ci.yml oder release.yml aufrufen, teilen sich deshalb eine Gruppe ohne
 // github.ref. Mit `cancel-in-progress: false` und gesetzter Gruppe reiht Forgejo
 // weitere Läufe ein; ohne den Schlüssel oder mit `true` bricht er die anderen ab.
-// Bricht jemand einen Lauf von Hand ab, bleiben die fibu-Container stehen; der
-// nächste Lauf muss sie entfernen.
+// Bricht jemand einen Lauf von Hand ab, bleiben die Container von fibu und TCMS
+// stehen; der nächste Lauf muss sie entfernen.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
@@ -110,18 +110,21 @@ test('meldet Aufrufe von ci.yml und release.yml ohne die Gruppe und concurrency 
   ]);
 });
 
-test('der fibu-Dienst entfernt vor dem Start Reste eines abgebrochenen Laufs', () => {
-  // Nur ein fester Name trifft die Reste des vorigen Laufs.
-  const schritt = lies('ci.yml').jobs['fibu-vertrag'].steps.find(
-    ({ env }) => env?.FIBU_VERTRAG_PRAEFIX,
-  );
-  assert.equal(schritt.env.FIBU_VERTRAG_PRAEFIX, 'fibu-vertrag-ci');
-
+/** Dienst-Quelle mit Dockerfile und Ersatz für docker und pnpm, der die Aufrufe protokolliert. */
+function mitDockerErsatz(pruefe) {
   const tmp = mkdtempSync(join(tmpdir(), 'ci-laeufe-'));
   try {
-    const [bin, quelle, protokoll] = ['bin', 'fibu', 'docker.log'].map((name) => join(tmp, name));
+    const [bin, quelle, protokoll] = ['bin', 'quelle', 'docker.log'].map((name) => join(tmp, name));
     mkdirSync(bin);
-    writeFileSync(join(bin, 'docker'), '#!/bin/sh\necho "$*" >> "$PROTOKOLL"\n', { mode: 0o755 });
+    for (const [name, code] of [
+      ['docker', 'echo "$*" >> "$PROTOKOLL"\n[ "$1" != inspect ] || echo "running healthy"'],
+      [
+        'pnpm',
+        'echo "WERTE $TCMS_SERVICE_TOKEN $TCMS_ACTOR_PRIVATE_KEY" >> "$PROTOKOLL"\nexit "$PNPM_ENDE"',
+      ],
+    ]) {
+      writeFileSync(join(bin, name), `#!/bin/sh\n${code}\n`, { mode: 0o755 });
+    }
     const git = (...args) =>
       execFileSync('git', ['-c', 'user.name=x', '-c', 'user.email=x@example.test', ...args], {
         encoding: 'utf8',
@@ -131,12 +134,24 @@ test('der fibu-Dienst entfernt vor dem Start Reste eines abgebrochenen Laufs', (
     git('-C', quelle, 'add', '.');
     git('-C', quelle, 'commit', '-qm', 'x');
     const commit = git('-C', quelle, 'rev-parse', 'HEAD');
+    const PATH = `${bin}${delimiter}${process.env.PATH}`;
+    pruefe({ quelle, commit, protokoll, env: { ...process.env, PATH, PROTOKOLL: protokoll } });
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+test('der fibu-Dienst entfernt vor dem Start Reste eines abgebrochenen Laufs', () => {
+  // Nur ein fester Name trifft die Reste des vorigen Laufs.
+  const schritt = lies('ci.yml').jobs['fibu-vertrag'].steps.find(
+    ({ env }) => env?.FIBU_VERTRAG_PRAEFIX,
+  );
+  assert.equal(schritt.env.FIBU_VERTRAG_PRAEFIX, 'fibu-vertrag-ci');
+
+  mitDockerErsatz(({ quelle, commit, env, protokoll }) => {
     const aufruf = 'source "$1"; fibu_vorbereiten "$2" "$3" rest';
     const lib = join(ROOT, 'scripts/fibu/dienst-lib.sh');
-    const PATH = `${bin}${delimiter}${process.env.PATH}`;
-    execFileSync('bash', ['-euo', 'pipefail', '-c', aufruf, '-', lib, quelle, commit], {
-      env: { ...process.env, PATH, PROTOKOLL: protokoll },
-    });
+    execFileSync('bash', ['-euo', 'pipefail', '-c', aufruf, '-', lib, quelle, commit], { env });
     const befehle = readFileSync(protokoll, 'utf8');
     for (const erwartet of [
       /^rm -f(?=.* rest-api\b)(?=.* rest-worker\b)(?=.* rest-db\b)(?=.* rest-migrate\b)/m,
@@ -145,7 +160,38 @@ test('der fibu-Dienst entfernt vor dem Start Reste eines abgebrochenen Laufs', (
     ]) {
       assert.match(befehle, erwartet);
     }
-  } finally {
-    rmSync(tmp, { recursive: true, force: true });
-  }
+  });
+});
+
+test('der TCMS-Vertragstest räumt vorher und nachher auf und nennt keine Geheimnisse', () => {
+  const schritt = lies('ci.yml').jobs['tcms-vertrag'].steps.find(
+    ({ env }) => env?.TCMS_VERTRAG_PRAEFIX,
+  );
+  assert.equal(schritt.env.TCMS_VERTRAG_PRAEFIX, 'tcms-vertrag-ci');
+
+  mitDockerErsatz(({ quelle, commit, env, protokoll }) => {
+    const skript = join(ROOT, 'scripts/tcms/vertragstest.sh');
+    const lauf = (pnpm) =>
+      spawnSync('bash', [skript, quelle, commit], {
+        env: { ...env, ...schritt.env, PNPM_ENDE: pnpm },
+        encoding: 'utf8',
+      });
+    const rest = String.raw`rm -f -v(?=.*-ci-api\b)(?=.*-ci-seed\b)(?=.*-ci-migrate\b)(?=.*-ci-db\b).*\nnetwork rm tcms-vertrag-ci-netz\nimage rm .*\n`;
+    for (const [pnpm, status] of [
+      ['0', 0],
+      ['1', 1],
+    ]) {
+      const { status: ende, stderr } = lauf(pnpm);
+      assert.equal(ende, status, stderr);
+      const befehle = readFileSync(protokoll, 'utf8');
+      assert.match(befehle, new RegExp(`^${rest}build `));
+      assert.match(befehle, new RegExp(`\n${rest}$`));
+      assert.match(befehle, /^run .*-p 127\.0\.0\.1:33290:3200 .*tcms-vertrag-ci-api:/m);
+      const werte = /^WERTE (\S+) (\S+)$/m.exec(befehle);
+      assert.ok(werte && werte[1].length >= 32 && werte[2].length >= 32);
+      for (const wert of werte.slice(1)) assert.equal(befehle.split(wert).length, 2);
+      assert.doesNotMatch(befehle, /PASSWORD|postgresql:/);
+      rmSync(protokoll);
+    }
+  });
 });

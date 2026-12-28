@@ -187,7 +187,7 @@ export const RisikenFreigabeSchrittBodySchema = z.object(freigabeSchritt).strict
 export const RisikenFreigabeSchrittSchema = z.object({ mandantId, ...freigabeSchritt }).strict();
 
 /**
- * Freigeben: je Risiko der gesehene Risikostand (TS-05, Befund 20). Die zweite
+ * Freigeben: je Risiko der gesehene Risikostand (TS-05). Die zweite
  * Person gibt nur die Bewertung frei, die sie gesehen hat; ist inzwischen ein
  * anderer Stand gültig, überspringt der Dienst das Risiko.
  */
@@ -239,7 +239,7 @@ export const AbweichungBeantragenSchema = z.object({ ...kontrolle, ...abweichung
  * Entscheidung über genau den gesehenen Antrag (Stand mit der offenen Abweichung).
  * `mindestBisher` ist die gesehene Mindestfrequenz (`ableitung.mindest`): Eine
  * Neubewertung ändert sie, ohne den Kontrollstand zu ändern; beim Freigeben ergibt
- * eine Abweichung KONFLIKT, der Antrag bleibt bestehen (Befund 18).
+ * eine Abweichung KONFLIKT, der Antrag bleibt bestehen.
  */
 const abweichungEntscheiden = {
   standId,
@@ -475,7 +475,7 @@ export const RisikoAufnehmenBodySchema = z.object(aufnehmen).strict();
 export const RisikoAufnehmenSchema = z.object({ mandantId, ...aufnehmen }).strict();
 
 /**
- * Lehnt einen offenen Vorschlag nach Version 1 begründet ab (Befund 21).
+ * Lehnt einen offenen Vorschlag nach Version 1 begründet ab.
  * `profilStandId` ist der Profilstand, aus dem der gesehene Vorschlag stammt
  * (heute gültig oder im Voraus erfasst), sonst KONFLIKT.
  */
@@ -490,7 +490,7 @@ export const RisikoAblehnenSchema = z.object({ mandantId, ...vorschlagAblehnen }
 // --- Wirksamkeitszeitraum ------------------------------------------------------
 
 /**
- * Setzt den Wirksamkeitszeitraum fort (Befund 19): `bisher` ist das gesehene
+ * Setzt den Wirksamkeitszeitraum fort: `bisher` ist das gesehene
  * Ende (sonst KONFLIKT), `wirksamBis` das neue – nach dem bisherigen, höchstens
  * drei Jahre später. Der Beginn bleibt.
  */
@@ -636,7 +636,7 @@ export const UebersteuerungEintragSchema = z
     /**
      * Freigegeben, aber gegen einen anderen berechneten Wert als den heutigen
      * (Neubewertung, Designbeurteilung, Betrieb der Kontrollen): nicht wirksam,
-     * es gilt der berechnete Wert (Befund 4).
+     * es gilt der berechnete Wert.
      */
     ueberholt: z.boolean(),
   })
@@ -664,7 +664,7 @@ export const RisikoakzeptanzEintragSchema = z
     erledigtAm: zeitpunkt.nullable(),
     /**
      * Erteilt vor der heute gültigen Bewertung des Risikos: Die Akzeptanz galt
-     * laut Text nur bis zur nächsten Neubewertung (Befund 61).
+     * laut Text nur bis zur nächsten Neubewertung.
      */
     ueberholt: z.boolean(),
     /** Zustellung der jüngsten Nachricht an den aktuellen Empfänger (historisch: null). */
@@ -685,6 +685,7 @@ export const RisikoEintragSchema = z
     freigegebenVon: personRef,
     freigegebenAm: zeitpunkt.nullable(),
     ownerId: personRef,
+    /** Kennzeichen von heute (auch im historischen Stand; nicht versioniert). */
     neuBewerten: z.boolean(),
     vorschlagsgrund: z.string().nullable(),
     standId: z.string(),
@@ -950,6 +951,8 @@ export const KontrolleEintragSchema = z
      * Turnus seit der letzten planmäßigen Periode verstrichen, ohne dass eine
      * weitere Durchführung geplant war: Fälligkeit der ersten fehlenden, sonst
      * `null`. Ein früheres „ohne Befund“ zählt dann nicht mehr (`betrieb: KEINE`).
+     * Auch ohne jede planmäßige Durchführung `null`: Mit Turnus bleibt der Stand
+     * dann `KEINE`, eine Zusatzkontrolle ohne Befund ändert ihn nicht.
      */
     turnusVerstrichenSeit: zeitpunkt.nullable(),
     letzte: KontrollDurchfuehrungSchema.nullable(),

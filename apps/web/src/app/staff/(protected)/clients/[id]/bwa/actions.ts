@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
 import { withTenantContext } from '@taxtronik/db';
 import { parseAddisonBwaCsv, parseAddisonBwaCompactCsv } from '@/server/bwa/addison-parser';
-import { parseDatevBwaXlsx } from '@/server/bwa/datev-parser';
+import { parseDatevBwaImThread } from '@/server/bwa/datev-thread';
 import { speichereBwaPeriodenTx } from '@/server/bwa/import-perioden';
 import { toActionError, assertClientAccessTx } from '@/server/auth/rbac';
 import { pruefeCsvText } from '@/lib/csv-text';
@@ -140,9 +140,9 @@ export async function importDatevXlsxAction(
       // Der Reader wirft bei defektem Container, fehlender Arbeitsmappe (z. B. eine
       // in .xlsx umbenannte .xls) oder gesprengtem Zellbudget. Ungeklammert kaeme
       // das als generischer Server-Action-Fehler an statt als lesbarer Hinweis.
-      let result: Awaited<ReturnType<typeof parseDatevBwaXlsx>>;
+      let result: Awaited<ReturnType<typeof parseDatevBwaImThread>>;
       try {
-        result = await parseDatevBwaXlsx(buffer);
+        result = await parseDatevBwaImThread(buffer);
       } catch (e) {
         return {
           ok: false,

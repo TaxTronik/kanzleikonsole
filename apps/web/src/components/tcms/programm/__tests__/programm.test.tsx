@@ -342,6 +342,26 @@ describe('BeschreibungFassung (Kanzlei und Portal, Integration Stufe 3)', () => 
     // Kanzlei-Gesamtansicht: Lückenhinweis für Abschnitte ohne Freitext.
     expect(screen.getAllByText(/Lücke in diesem Abschnitt/).length).toBe(8);
   });
+
+  it('Freitext nur aus unsichtbaren Zeichen bleibt eine Lücke (TCMS-DIENST-001)', () => {
+    const mitText = (text: string) => [
+      { key: 'teilbereich' as const, bloecke: [{ typ: 'text' as const, text }] },
+    ];
+    const luecken = (text: string) => {
+      const { container, unmount } = render(
+        <BeschreibungFassung
+          abschnitte={mitText(text)}
+          quelle={{ modus: 'live', stand: null, satz: null, namen: {} }}
+          snapshotSha256={null}
+        />,
+      );
+      const anzahl = container.textContent!.split('Lücke in diesem Abschnitt').length - 1;
+      unmount();
+      return anzahl;
+    };
+    expect(luecken('Umsatzsteuer der Talwind GmbH.')).toBe(8);
+    expect(luecken('\u200b\u2800\u2060')).toBe(9);
+  });
 });
 
 describe('ProfilAnzeige', () => {

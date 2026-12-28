@@ -17,7 +17,7 @@
 # Gemeinsame, digest-gepinnte Basis fuer Builder und Runtime von Web UND
 # Worker; der Wert muss in Dockerfile.worker identisch sein (Guard:
 # scripts/check-docker-bases-pinned.mjs), Node-Version im Tag wie .nvmrc.
-# Alpine 3.24: postgresql18-client liegt erst ab 3.23 in main, und Node
+# Alpine 3.24: postgresql18-client (Worker) liegt erst ab 3.23 in main, und Node
 # 24.24.0 gibt es offiziell nur für Alpine 3.24/3.25.
 ARG NODE_BASE_IMAGE=node:24.24.0-alpine3.24@sha256:0a86784c21bbebb1d901d01fcfb06659da580c0d7e81a712d93e4fa2fb3a89f0
 
@@ -118,7 +118,9 @@ LABEL org.opencontainers.image.title="taxtronik-web" \
 # mit; ~270 KB Overhead sind gegenüber dem Operability-Gewinn vernachlässigbar.
 # tzdata: ohne zoneinfo kann musl libc TZ=Europe/Berlin nicht auflösen, Date-
 # Lokalzeit bliebe UTC (Intl funktioniert dank Node-ICU unabhängig davon).
-RUN apk add --no-cache openssl wget postgresql18-client tzdata 'zlib>=1.4-r0' && \
+# Kein PostgreSQL-Client: pg_dump/pg_restore laufen im Worker und in der CLI auf
+# dem Host, nie im Webprozess.
+RUN apk add --no-cache openssl wget tzdata 'zlib>=1.4-r0' && \
     rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn-* && \
     rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
       /usr/local/bin/yarn /usr/local/bin/yarnpkg

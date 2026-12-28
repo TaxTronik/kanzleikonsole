@@ -17,11 +17,12 @@
 
 import type { ReactNode } from 'react';
 import { KeyRound, Lock, TriangleAlert } from 'lucide-react';
-import type {
-  BausteinSatzDaten,
-  BausteinSatzSnapshotDaten,
-  BeschreibungAbschnitt,
-  BeschreibungVersionView,
+import {
+  sichtbareLaenge,
+  type BausteinSatzDaten,
+  type BausteinSatzSnapshotDaten,
+  type BeschreibungAbschnitt,
+  type BeschreibungVersionView,
 } from '@taxtronik/tcms-contract';
 import {
   ABSCHNITTE,
@@ -607,7 +608,7 @@ export function AbschnittAnsicht({
   /** Präfix der Element-IDs (mehrere Fassungen auf einer Seite, z. B. im Portal). */
   idPraefix?: string;
 }) {
-  const hatText = abschnittHatText(abschnitt);
+  const hatText = abschnittHatText(abschnitt, sichtbareLaenge);
   const titelId = `${idPraefix}-${abschnitt.key}-titel`;
   return (
     <section

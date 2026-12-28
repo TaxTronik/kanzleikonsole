@@ -54,10 +54,17 @@ export async function addPortalResponseAction(formData: FormData): Promise<Actio
         // H7: Document-Owner-Check. Ohne diese Prüfung könnte ein Portal-User
         // per geratener Document-UUID ein fremdes Dokument an die eigene
         // Anfrage hängen — UUID-Raten ist zwar unwahrscheinlich, aber die
-        // Prüfung kostet eine Zeile und schließt die Lücke definitiv.
+        // Prüfung kostet eine Zeile und schließt die Lücke definitiv. Freigabe und
+        // Löschung zählen wie beim Download (DOC-PORTAL-SHARING-001); der eigene
+        // Upload ist beim Anlegen bereits freigegeben.
         if (documentId) {
           const doc = await tx.document.findFirst({
-            where: { id: documentId, clientId },
+            where: {
+              id: documentId,
+              clientId,
+              deletedAt: null,
+              sharedWithClientAt: { not: null },
+            },
             select: { id: true },
           });
           if (!doc) throw new ActionError('Dokument nicht gefunden.');

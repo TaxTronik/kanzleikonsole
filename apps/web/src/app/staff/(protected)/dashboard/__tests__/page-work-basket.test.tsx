@@ -21,7 +21,7 @@ vi.mock('@/server/auth/rbac', () => ({
 }));
 vi.mock('@/server/settings/modules', () => ({ readModules: m.readModules }));
 vi.mock('@/server/settings/portal-features', () => ({ readPortalFeatures: m.readPortalFeatures }));
-vi.mock('@/server/setup/status', () => ({ getSetupStatus: vi.fn() }));
+vi.mock('@/server/setup/status', () => ({ getVisibleSetupStatus: vi.fn() }));
 vi.mock('../widgets', () => ({ renderWidget: m.renderWidget }));
 vi.mock('../dashboard-grid', () => ({ DashboardGrid: () => null }));
 

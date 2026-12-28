@@ -129,6 +129,34 @@ describe('Arbeitskorb', () => {
     );
   });
 
+  it('TCMS-DIENST-001: Antrag auf Verwerfen eines Ereignisses führt in die Triage', async () => {
+    const korb = tcmsFixtures.arbeitskorbAnna();
+    const mandant = korb.durchfuehrungen[0]!.mandant;
+    const antrag = (key: string, objektId: string | null) => ({
+      art: 'EREIGNIS_VERWERFEN' as const,
+      key,
+      objektId,
+      mandant,
+      titel: `2026-T-0345 · ${key}`,
+      detail: 'Verwerfen des Ereignisses',
+      begruendung: 'Doppelte Meldung, bereits als 2026-T-0342 in Bearbeitung genommen.',
+      beantragtVon: [DEMO.leon],
+      beantragtAm: '2026-10-19T13:00:00.000Z',
+    });
+    korb.vierAugen = [antrag('mit Ziel', 'cmvf9ned0008hdy7dereignis1'), antrag('ohne Ziel', null)];
+    // Der Dienst liefert genau diese Art; ein unbekannter Wert wäre ein Schemafehler.
+    expect(ENDPUNKTE.arbeitskorbLesen.antwortSchema.safeParse(korb).success).toBe(true);
+    h.lesen.mockResolvedValue({ ok: true, daten: korb, requestId: 'r' });
+    await renderServer(TcmsArbeitskorbPage());
+    const region = screen.getByRole('region', { name: 'Vier-Augen-Bestätigungen' });
+    const [mit, ohne] = within(region).getAllByRole('link');
+    const ziel = `/staff/clients/${mandant.id}/tcms/ereignisse`;
+    expect(mit!.getAttribute('href')).toBe(`${ziel}?e=cmvf9ned0008hdy7dereignis1`);
+    expect(ohne!.getAttribute('href')).toBe(ziel);
+    expect(within(mit!).getByText('Verwerfen')).toBeTruthy();
+    expect(mit!.textContent).toContain('Beantragt von Leon Mustermann');
+  });
+
   it('vertrauliche Feststellung im Korb ohne Titel', async () => {
     const korb = tcmsFixtures.arbeitskorbAnna();
     const titel = korb.p153[1]!.titel;

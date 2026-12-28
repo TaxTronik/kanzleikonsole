@@ -1,5 +1,65 @@
 ---
 exceptions:
+  - id: FK-EXC-20261228-003
+    date: '2026-12-28'
+    paths:
+      - apps/web/src/server/fristen/__tests__/kontrollbuch-zaehlung-db.test.ts
+      - packages/evidence/src/__tests__/fixtures/pruefkette-format.json
+    rule_ids:
+      - AUDIT-ARCHIVE-001
+      - AUDIT-HASH-CHAIN-001
+      - TAX-CONTROL-STATUS-001
+    reason: >-
+      Nur Testdateien. Der Zähltest des Kontrollbuchs folgt der vereinfachten
+      Typangabe des Datenbank-Clients; geprüfte Sollwerte und Abfragen bleiben
+      gleich. Neu sind feste Vektoren für das Format der Prüfkette, die Code und
+      ein unabhängiges Python-Skript gleich berechnen müssen. Hashes und
+      Produktverhalten sind unverändert. Keine fachliche Freigabe.
+    tests:
+      - apps/web/src/server/fristen/__tests__/kontrollbuch-zaehlung-db.test.ts
+      - packages/evidence/src/__tests__/pruefkette-format.test.ts
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
+  - id: FK-EXC-20261228-002
+    date: '2026-12-28'
+    paths:
+      - apps/web/next.config.mjs
+      - apps/web/scripts/verify-standalone-trace.mjs
+      - apps/web/src/app/staff/(protected)/dashboard/page.tsx
+    rule_ids:
+      - INV-DUE-OVERDUE-001
+      - INV-STORNO-REFERENCE-001
+      - MAIL-INBOX-001
+      - PORTAL-INBOX-SUBMISSION-001
+    reason: >-
+      Technische Änderungen ohne Regelwirkung. Next bietet /_next/image nicht
+      mehr an, und sharp fehlt im Standalone-Paket; die App nutzt next/image
+      nicht. Die Prüfung des Pakets startet zusätzlich den Thread des
+      BWA-Imports. Das Dashboard liest zuerst, ob die Checkliste zur
+      Inbetriebnahme ausgeblendet ist, und lässt dann ihre übrigen Abfragen weg;
+      sichtbar ist dasselbe. Rechnungsanzeige, Portal-Eingang und Mail-Eingang
+      sind nicht berührt. Keine fachliche Freigabe.
+    tests:
+      - apps/web/src/server/setup/__tests__/status-transaction.test.ts
+      - apps/web/src/app/staff/(protected)/dashboard/__tests__/page-work-basket.test.tsx
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
+  - id: FK-EXC-20261228-001
+    date: '2026-12-28'
+    paths:
+      - .forgejo/workflows/ci.yml
+      - scripts/release/check-release-gates.mjs
+    rule_ids:
+      - ASSURANCE-RELEASE-EVIDENCE-001
+    reason: >-
+      Neuer Pflichtjob tcms-vertrag: Er baut den TCMS-Dienst aus dem Commit des
+      vendorten Vertrags und führt den vorhandenen Vertragstest des Clients
+      dagegen aus, aufgebaut wie fibu-vertrag. Das Release-Gate verlangt ihn.
+      shellcheck prüft zusätzlich die Skripte unter scripts/tcms. Übrige Jobs,
+      Zeitgrenzen und Nachweise sind unverändert. Keine fachliche Freigabe.
+    tests:
+      - packages/tcms-client/src/__tests__/vertrag.contract.test.ts
+      - scripts/tests/ci-laeufe.test.mjs
+      - scripts/release/tests/check-release-gates.test.mjs
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
   - id: FK-EXC-20261227-002
     date: '2026-12-27'
     paths:

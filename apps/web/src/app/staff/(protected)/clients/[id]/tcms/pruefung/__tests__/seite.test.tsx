@@ -93,14 +93,16 @@ describe('Prüfungsvorbereitung', () => {
     expect(werte['entfallen (zählen nicht als „ohne Befund“)']).toBe('0');
   });
 
-  it('Kontrollen ohne Durchführung im Zeitraum: Codes und Zahl aus dem Dienst (TCMS s7)', async () => {
+  it('Kontrollen ohne planmäßige Durchführung im Zeitraum: Codes und Zahl aus dem Dienst (TCMS s7)', async () => {
     kontext.zeitraum!.ohneDurchfuehrung = ['K-EC-12', 'K-EC-19'];
     kontext.zeitraum!.nachweise = 12;
     kontext.zeitraum!.entfallen = 2;
     await renderServer(TcmsPruefungPage(mit({})));
-    expect(luecke('Kontrollen ohne Durchführung im Zeitraum')).toBe('2');
+    expect(luecke('Kontrollen ohne planmäßige Durchführung im Zeitraum')).toBe('2');
     const karte = screen.getByRole('region', { name: 'Lückenanalyse' });
-    const zeile = within(karte).getByRole('link', { name: /^Kontrollen ohne Durchführung/ });
+    const zeile = within(karte).getByRole('link', {
+      name: /^Kontrollen ohne planmäßige Durchführung/,
+    });
     expect(zeile.textContent).toContain('K-EC-12, K-EC-19');
     expect(zeile.getAttribute('href')).toBe(`${BASIS}/kontrollen`);
     const zr = screen.getByRole('region', { name: 'Durchführungen im Zeitraum' });
@@ -135,7 +137,9 @@ describe('Prüfungsvorbereitung', () => {
     kontext.programm!.wirksamBis = '2027-12-31T00:00:00.000Z';
     await renderServer(TcmsPruefungPage(mit({})));
     expect(luecke('Durchführungen ohne Gegenzeichnung')).toContain('nicht anwendbar');
-    expect(luecke('Kontrollen ohne Durchführung im Zeitraum')).toContain('nicht anwendbar');
+    expect(luecke('Kontrollen ohne planmäßige Durchführung im Zeitraum')).toContain(
+      'nicht anwendbar',
+    );
     expect(luecke('Überfällige Durchführungen')).not.toContain('nicht anwendbar');
     expect(screen.getByRole('region', { name: 'Prüfungsgegenstand' }).textContent).toContain(
       'beginnt 01.01.2027',

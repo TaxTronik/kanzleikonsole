@@ -30,8 +30,15 @@ function readPrismaExport<K extends keyof PrismaClientNamespace>(
     : undefined;
 }
 
-export const PrismaClient = readPrismaExport(
-  'PrismaClient',
-) as PrismaClientNamespace['PrismaClient'];
 export const Prisma = readPrismaExport('Prisma') as PrismaClientNamespace['Prisma'];
-export type PrismaClientInstance = InstanceType<typeof PrismaClient>;
+export type PrismaClientInstance = prismaClientNamespace.Prisma.DefaultPrismaClient;
+
+// Nicht generisch: Der generische Konstruktor des generierten Clients leitet je
+// Aufruf Optionen, Log-Ebenen und Erweiterungen ab und erzeugt damit den
+// größten Teil der Typinstanzen im Typecheck. Ein globales `omit` ändert den
+// Ergebnistyp deshalb nicht; `$on` braucht beiAbfrage (testing/zugriffe.ts).
+type PrismaClientConstructor = new (
+  options: ConstructorParameters<PrismaClientNamespace['PrismaClient']>[0],
+) => PrismaClientInstance;
+
+export const PrismaClient = readPrismaExport('PrismaClient') as unknown as PrismaClientConstructor;

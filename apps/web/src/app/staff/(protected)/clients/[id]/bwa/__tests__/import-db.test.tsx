@@ -12,6 +12,9 @@ import type { PrismaClient } from '@taxtronik/db';
 
 const m = vi.hoisted(() => ({ staff: null as unknown, portal: null as unknown }));
 vi.mock('server-only', () => ({}));
+vi.mock('node:worker_threads', async (original) =>
+  (await import('@/__tests__/worker-aus-quelle')).mitTsx(await original()),
+);
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('next/navigation', async (importOriginal) => ({
   ...(await importOriginal<typeof import('next/navigation')>()),

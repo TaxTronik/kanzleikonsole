@@ -89,6 +89,7 @@ const nextConfig = {
   // source/config/backup data must never be traced for it. A post-build
   // verifier guards this contract against future broadening.
   outputFileTracingExcludes: {
+    'next-server': ['../../node_modules/sharp/**/*', '../../node_modules/@img/**/*'],
     '/api/staff/admin/backups/run': [
       'src/**/*',
       'next.config.mjs',
@@ -138,6 +139,11 @@ const nextConfig = {
   // Same for bcryptjs: every bcrypt computation runs in a worker-thread pool
   // (server/auth/password-hash-pool.ts) that requires the real module.
   serverExternalPackages: ['pdfkit', 'pdf-lib', 'unpdf', 'mammoth', 'bcryptjs'],
+
+  // Die App nutzt next/image nicht. Ohne diese Zeile nähme /_next/image trotzdem
+  // Anfragen an und gäbe Bilder an sharp/libvips weiter. Next nimmt sharp auch
+  // dann in den Server-Trace auf; outputFileTracingExcludes lässt es weg.
+  images: { unoptimized: true },
 
   // Reaktivität strenger.
   reactStrictMode: true,

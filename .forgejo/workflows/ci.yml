@@ -1610,7 +1610,7 @@ jobs:
             bash scripts/ci/apt.sh install -y --no-install-recommends shellcheck
           fi
           shellcheck --version
-          shellcheck taxtronik scripts/*.sh scripts/ops/*.sh scripts/ci/*.sh scripts/release/*.sh scripts/fibu/*.sh infra/scripts/*.sh packages/db/scripts/*.sh
+          shellcheck taxtronik scripts/*.sh scripts/ops/*.sh scripts/ci/*.sh scripts/release/*.sh scripts/fibu/*.sh scripts/tcms/*.sh infra/scripts/*.sh packages/db/scripts/*.sh
 
       # S-04: Die Signaturtests des Source-Updates brauchen ssh-keygen
       # (openssh-client) und sind in CI Pflicht.
@@ -1622,8 +1622,9 @@ jobs:
           fi
           ssh-keygen -V 2>/dev/null || command -v ssh-keygen
 
-      # test:signal-llm (Laden des Signal-Sprachmodells) braucht nur python3 und
-      # dessen Standardbibliothek; das Runner-Image bringt es in der Regel mit.
+      # test:signal-llm (Laden des Signal-Sprachmodells) und
+      # test:pruefkette-format brauchen nur python3 und dessen
+      # Standardbibliothek; das Runner-Image bringt es in der Regel mit.
       - name: python3 installieren
         run: |
           if ! command -v python3 >/dev/null 2>&1; then
@@ -1730,3 +1731,37 @@ jobs:
         env:
           FIBU_VERTRAG_PRAEFIX: fibu-vertrag-ci
         run: bash scripts/fibu/vertragstest.sh "$RUNNER_TEMP/fibu"
+
+  # ===========================================================================
+  # Vertragstest gegen einen echten TCMS-Dienst, aufgebaut wie fibu-vertrag:
+  # baut tcms-api und tcms-migrate aus genau dem Commit des vendorten Vertrags
+  # (packages/tcms-contract/VENDOR.json), spielt die Demodaten des TCMS ein und
+  # prüft den Transport-Client der Konsole dagegen
+  # (scripts/tcms/vertragstest.sh; Port 33290 auf 127.0.0.1, feste Namen wie
+  # oben). Dass Vertrag und eingesetztes Dienst-Image denselben Stand haben,
+  # belegt der Job nicht.
+  # ===========================================================================
+  tcms-vertrag:
+    name: TCMS-Vertrag (echter Dienst)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Setup (Abhängigkeiten)
+        run: bash scripts/ci/setup.sh install
+
+      - name: TCMS-Quelle des vendorten Vertrags holen
+        run: bash scripts/tcms/quelle-holen.sh "$RUNNER_TEMP/tcms"
+
+      - name: Vertragstest gegen tcms-api
+        env:
+          TCMS_VERTRAG_PRAEFIX: tcms-vertrag-ci
+        run: bash scripts/tcms/vertragstest.sh "$RUNNER_TEMP/tcms"

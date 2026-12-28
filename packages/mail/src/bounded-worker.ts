@@ -1,6 +1,6 @@
 import { performance } from 'node:perf_hooks';
 import { memoryUsage } from 'node:process';
-import { Worker } from 'node:worker_threads';
+import { Worker, type WorkerOptions } from 'node:worker_threads';
 
 /**
  * Grenzen für das Parsen nicht vertrauenswürdiger Dateien in einem Worker-Thread.
@@ -22,22 +22,31 @@ export type BoundedWorkerResult<T> =
   { ok: true; value: T } | { ok: false; reason: BoundedWorkerFailure };
 
 /**
+ * Startet den Thread selbst mit den übergebenen Optionen. Für eigenen Code als
+ * Einstieg: Turbopack bündelt ihn nur bei `new Worker(new URL('…', import.meta.url))`
+ * im Quelltext der Anwendung.
+ */
+export type BoundedWorkerStart = (options: WorkerOptions) => Worker;
+
+/**
  * Führt ein festes Programm (`program`, nie die Eingabedaten) in einem eigenen
  * Thread aus und liefert dessen erste Nachricht. Der Thread wird nach Ergebnis,
  * Fehler, Frist oder Speicherüberschreitung beendet. Parser-Diagnosen können
  * nicht vertrauenswürdige Inhalte enthalten und werden nie weitergereicht.
+ * Er bekommt keine Umgebungsvariablen: So stehen die Geheimnisse des Prozesses
+ * nicht in `process.env` des Parsers. Eine Isolation ist das nicht.
  */
 export async function runBoundedWorker<T>(
-  program: string,
+  program: string | BoundedWorkerStart,
   workerData: unknown,
   limits: BoundedWorkerLimits,
 ): Promise<BoundedWorkerResult<T>> {
   const baselineRss = memoryUsage.rss();
   let worker: Worker;
   try {
-    worker = new Worker(program, {
-      eval: true,
+    const options: WorkerOptions = {
       workerData,
+      env: {},
       resourceLimits: {
         maxOldGenerationSizeMb: limits.maxOldGenerationSizeMb,
         maxYoungGenerationSizeMb: limits.maxYoungGenerationSizeMb,
@@ -45,7 +54,11 @@ export async function runBoundedWorker<T>(
       },
       stdout: true,
       stderr: true,
-    });
+    };
+    worker =
+      typeof program === 'string'
+        ? new Worker(program, { ...options, eval: true })
+        : program(options);
   } catch {
     return { ok: false, reason: 'spawn' };
   }

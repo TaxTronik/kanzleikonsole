@@ -3,7 +3,7 @@
   "quelle": {
     "repo": "tcms",
     "pfad": "packages/contract/src",
-    "commit": "84fc03151af5cb1207bc1c4bd31a3d7415331be0"
+    "commit": "2467b23f3736e2b63ce30ed4b7a54860e34ae335"
   },
   "dateien": [
     {
@@ -15,24 +15,28 @@
       "sha256": "8e095a2da35b7523f5885d03cbe17c3ed8fbcce4e51e27ea02a86cca7397e96a"
     },
     {
+      "pfad": "basis.ts",
+      "sha256": "4b1b0138d00efc787d03d793229d8806555da6dbc06d21380a90943c88d6fa8b"
+    },
+    {
       "pfad": "bereiche/durchfuehrung.ts",
-      "sha256": "454619e1c3edd3c8e6bff4054a14d1053d55e5f8a1396c1107fe42e577b1fdb5"
+      "sha256": "1a883d6c47e09bf19d278732a14559c56e54401b9ecdc99ed1cbaa4244ccde94"
     },
     {
       "pfad": "bereiche/feststellungen-ereignisse.ts",
-      "sha256": "898af559d3b209b1f2a3224d9720224d06c28995b73701e15418ada73921a61b"
+      "sha256": "717c56375989f544d88f3d76946c3c5ec99f5c1565b54efb99c8023c127a6a3a"
     },
     {
       "pfad": "bereiche/lesepfade.ts",
-      "sha256": "6d122bac5b5826c59fa53019a0bbf36f411cfa5ac30c377342c3c14597febfa0"
+      "sha256": "0e96f7cf22d629f9985d7b82f420c53d374ab5682f8fd55ad76db9f5d0fb46f5"
     },
     {
       "pfad": "bereiche/programm-beschreibung.ts",
-      "sha256": "45fdb0fae1308b2b2291f89ea9ff4ea5a8dc4afeca9ac321e4c30b77708df6ce"
+      "sha256": "364f08558e71a2ac3735946c9b54899531ee76c5af05f0465bbf886adc2cc2f5"
     },
     {
       "pfad": "bereiche/risiken-kontrollen.ts",
-      "sha256": "b4c06826c6dd13041faeaff78e5baa4d32013fc911a465782899ea130dd5ec20"
+      "sha256": "1d324b0a3c8ab2f1bffbd191f0c59327dc99dbcc54f6f59b214cddf39d4e1e53"
     },
     {
       "pfad": "bereiche/zustellung.ts",
@@ -40,7 +44,7 @@
     },
     {
       "pfad": "datum.ts",
-      "sha256": "d0b0f8d1043e7c591ae20d7c393ea68daa8bdff0652735848f9cdc6c5d270a8b"
+      "sha256": "52c9d2b588814edae788fed652d4fc65e9464c0346cc1084b75a70802c8824f1"
     },
     {
       "pfad": "endpunkte.ts",
@@ -52,15 +56,19 @@
     },
     {
       "pfad": "fehler.ts",
-      "sha256": "ecadf831e10fc089983b05632eda0aa51e230c3030f180e00754a5e4433a0772"
+      "sha256": "9d952aa676bca119090d86bb8db75fcff378abb81034ec5d18221da47d73b019"
     },
     {
       "pfad": "index.ts",
-      "sha256": "ee23a85fc7ac5c23d0ee931d544a07451447e09160ad67d225348febe79c6600"
+      "sha256": "956801636207335fb16e22ad2469e3645b485e1ad2c1afd79c3ec19550c94ea0"
     },
     {
       "pfad": "json.ts",
       "sha256": "8bebba9fea4599875b4bb0fedf7b9555cc1afb4f17ad5a809adb82f2dd2cbb8c"
+    },
+    {
+      "pfad": "meldung.ts",
+      "sha256": "0bace62620fd9598ec086036d1d9d5a957d5e4356c58307af5395d44079f01da"
     },
     {
       "pfad": "signatur.ts",
@@ -68,7 +76,7 @@
     },
     {
       "pfad": "zeichen.ts",
-      "sha256": "c49dfafe1a75e1312d6669399d6c8369d200b47bab2bddf84489d495e44e64f3"
+      "sha256": "660dc93d14c4412b59b4345aa8dbe48fb72a12b4a02b88ff83fe360f19565367"
     }
   ]
 }

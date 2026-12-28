@@ -7,7 +7,7 @@ ausfällt? Dieses Runbook beschreibt den Wiederherstellungs-Pfad.
 > Dump direkt im S3-Backup-Bucket und liefert erfolgreiche `BackupRecord`-
 > Einträge. `./taxtronik backup` erzeugt bei Bedarf einen zusätzlichen
 > manuellen Dump in S3 **und** lokal unter `backups/` bzw.
-> `BACKUP_LOCAL_DIR`. Der automatische
+> `BACKUP_HOST_DIR`. Der automatische
 > Tagesjob besitzt dagegen keine lokale Kopie. Audit-Archive werden wöchentlich
 > vom Worker gerollt (siehe `audit-rotate`).
 >
@@ -197,7 +197,7 @@ wird dann [ersetzt](#gefüllte-zieldatenbank):
 
 ### Schritt 3.4 — Lokale Kopie statt S3
 
-Wenn der lokale Dump aus `backups/` bzw. `BACKUP_LOCAL_DIR` genutzt werden
+Wenn der lokale Dump aus `backups/` bzw. `BACKUP_HOST_DIR` genutzt werden
 soll, läuft der Restore bewusst ohne S3-Preflight. Startet der Object Store
 nicht, meldet der Wrapper das und startet nur die Datenbank:
 

@@ -23,6 +23,9 @@
 #      für *_IMAGE in renovate.json).
 #   5. Repository-Variable RENOVATE_ENABLED=true setzen. Ohne sie wird der Job
 #      übersprungen, statt ohne Bot-Konto rot zu laufen.
+#   6. Optional: Repository-Variable RENOVATE_WEITERE_REPOS mit weiteren
+#      Repositories dieses Servers, durch Komma getrennt (owner/tcms,...).
+#      Der Bot braucht dort Schreibrecht, das Repository eine renovate.json.
 # Manuell starten (workflow_dispatch) verarbeitet u. a. Freigaben aus dem
 # Dependency Dashboard entsprechend den Paketregeln.
 # =============================================================================
@@ -61,6 +64,7 @@ jobs:
         env:
           RENOVATE_TOKEN: ${{ secrets.RENOVATE_TOKEN }}
           GITHUB_COM_TOKEN: ${{ secrets.RENOVATE_GITHUB_COM_TOKEN }}
+          WEITERE_REPOS: ${{ vars.RENOVATE_WEITERE_REPOS }}
         run: |
           set -euo pipefail
           if [ -z "$RENOVATE_TOKEN" ]; then
@@ -70,7 +74,7 @@ jobs:
           docker run --rm --network host \
             -e RENOVATE_PLATFORM=forgejo \
             -e RENOVATE_ENDPOINT="${GITHUB_SERVER_URL%/}/api/v1" \
-            -e RENOVATE_REPOSITORIES="$GITHUB_REPOSITORY" \
+            -e RENOVATE_REPOSITORIES="$GITHUB_REPOSITORY${WEITERE_REPOS:+,$WEITERE_REPOS}" \
             -e RENOVATE_REQUIRE_CONFIG=required \
             -e RENOVATE_ONBOARDING=false \
             -e RENOVATE_TOKEN \

@@ -56,8 +56,6 @@ services:
       # Schema muss aktuell sein, bevor die App startet (one-shot, s. u.).
       migrate:
         condition: service_completed_successfully
-      backup-dir-init:
-        condition: service_completed_successfully
     environment:
       NODE_ENV: production
       # Der Proxy soll eine ungenutzte Verbindung zuerst aus seinem Pool nehmen.
@@ -100,7 +98,6 @@ services:
       S3_ACCESS_KEY: ${S3_ACCESS_KEY}
       S3_SECRET_KEY: ${S3_SECRET_KEY}
       S3_BUCKET_BACKUPS: backups
-      BACKUP_LOCAL_DIR: ${BACKUP_LOCAL_DIR:-/app/backups}
       # B-1: gwg-Bucket explizit setzen — Default-Zod-Wert ist 'gwg', aber
       # für Doku/Override-Transparenz besser hier sichtbar.
       S3_BUCKET_GWG: gwg
@@ -197,10 +194,9 @@ services:
       dienste: {}
       proxy: {}
     volumes:
-      # Lokale Operator-Kopien im Repo-Root unter ./backups, im read-only
-      # Container als gezielt schreibbares Volume. Seit P-22 reiht der
-      # Browser-Button nur den Worker-Job backup-run ein (ohne lokale Kopie).
-      - ${BACKUP_HOST_DIR:-../../backups}:/app/backups
+      # Kein Sicherungsverzeichnis: Der öffentliche Webprozess soll die lokalen
+      # Dumps weder lesen noch ändern können. Er reiht nur den Worker-Job
+      # backup-run ein; lokale Kopien schreibt ./taxtronik backup auf dem Host.
       - ${TSA_TRUSTED_ROOTS_HOST_DIR:-./tsa-roots}:/etc/taxtronik/tsa-roots:ro
       - ${ELSTER_NOTICE_HOST_DIR:-./elster-notice}:/etc/taxtronik/elster-notice:ro
 
@@ -218,12 +214,14 @@ services:
       - sh
       - -c
       - >-
-        mkdir -p /app/backups &&
-        chown 1000:1000 /app/backups &&
-        chmod 0770 /app/backups
+        mkdir -p /app/backups/restore-drill &&
+        chown 1000:1000 /app/backups /app/backups/restore-drill &&
+        chmod 0770 /app/backups &&
+        chmod 0700 /app/backups/restore-drill
     volumes:
-      # Gleicher Bind-Mount wie app. Korrigiert Host-Pfade, die Docker vorher
-      # root-owned angelegt hat; danach kann der node-User der App schreiben.
+      # Korrigiert Host-Pfade, die Docker vorher root-owned angelegt hat, und legt
+      # restore-drill für den node-User des Workers an. Das ganze Verzeichnis sieht
+      # nur dieser einmalige Lauf mit festem Befehl.
       - ${BACKUP_HOST_DIR:-../../backups}:/app/backups
 
   worker:
@@ -360,7 +358,9 @@ services:
       n8n: {}
       dienste: {}
     volumes:
-      - ${BACKUP_HOST_DIR:-../../backups}:/app/backups
+      # Nur die Laufkopien des Restore-Drills. backup-run streamt ohne lokale Kopie
+      # nach S3; die übrigen Sicherungen auf dem Host braucht der Worker nicht.
+      - ${BACKUP_HOST_DIR:-../../backups}/restore-drill:/app/backups/restore-drill
       - ${TSA_TRUSTED_ROOTS_HOST_DIR:-./tsa-roots}:/etc/taxtronik/tsa-roots:ro
 
   # ===========================================================================

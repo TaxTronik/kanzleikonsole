@@ -82,6 +82,9 @@ export const AKZEPTANZ_STATUS_BADGE: Readonly<Record<AkzeptanzStatus, BadgeKlass
 
 /** Audit-Aktionen zu Risiken in lesbarer Form (Historie im Detailbereich). */
 export const RISIKO_AUDIT_LABEL: Readonly<Record<string, string>> = {
+  'tcms.risiko.aufgenommen': 'Risiko aufgenommen',
+  'tcms.risiko.neu_bewerten_markiert': 'Zur Neubewertung markiert',
+  'tcms.risiko.markierung_aufgehoben': 'Markierung „neu bewerten“ aufgehoben (ohne Neubewertung)',
   'tcms.risiko.neu_bewertet': 'Risiko neu bewertet',
   'tcms.risiko.bewertung_bestaetigt': 'Bewertung bestätigt (unverändert)',
   'tcms.risiko.zur_freigabe': 'Zur Freigabe eingereicht',
@@ -94,8 +97,10 @@ export const RISIKO_AUDIT_LABEL: Readonly<Record<string, string>> = {
   'tcms.risiko.uebersteuerung_aufgehoben': 'Übersteuerung aufgehoben',
   'tcms.risiko.akzeptanz_zurueckgezogen': 'Risikoakzeptanz nach Neubewertung zurückgezogen',
   'tcms.risiko.akzeptanz_angefordert': 'Risikoakzeptanz beim Mandanten angefordert',
-  'tcms.risiko.uebernommen': 'Risiko übernommen',
   'tcms.risiko.abgelehnt': 'Vorschlag abgelehnt',
+  // Schreibt der Dienst nicht mehr, steht aber im Audit älterer Risiken.
+  'tcms.risiko.neubewertung_erledigt': 'Folge „Risiko neu bewerten“ erledigt',
+  'tcms.risiko.uebernommen': 'Risiko übernommen',
 };
 
 const KLASSEN: readonly string[] = ['GERING', 'MITTEL', 'HOCH', 'KRITISCH'];

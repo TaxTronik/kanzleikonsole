@@ -7,7 +7,7 @@
 // Dienst; die Lückenanalyse zählt nur Einträge nach dem Status, den der Dienst
 // liefert (Auswahl, keine eigene Regel).
 //
-// „Kontrollen ohne Durchführung im Zeitraum“, „Nachweise dokumentiert“ und
+// „Kontrollen ohne planmäßige Durchführung im Zeitraum“, „Nachweise dokumentiert“ und
 // „entfallen“ zählt seit TCMS s7 der Dienst (`zeitraum.ohneDurchfuehrung`,
 // `nachweise`, `entfallen`; Zeitfenster bis 60 Tage nach Zeitraumende wie in
 // der Demo); die Seite zeigt nur diese Zahlen. Ein Prüfurteil trifft das
@@ -91,8 +91,9 @@ function lueckenAus(ctx: KontextMitProgramm): Luecke[] {
   ).length;
   return [
     {
-      // Wiederkehrende Kontrollen ohne (auch geplante) Durchführung im Zeitraum (TCMS s7).
-      text: 'Kontrollen ohne Durchführung im Zeitraum',
+      // Wiederkehrende Kontrollen ohne jede (auch künftige) planmäßige Durchführung im
+      // Zeitraum; Zusatzkontrollen und Nachträge schließen die Lücke nicht.
+      text: 'Kontrollen ohne planmäßige Durchführung im Zeitraum (auch keine künftige)',
       anzahl: zr?.ohneDurchfuehrung.length ?? 0,
       ziel: 'kontrollen',
       nurZeitraum: true,

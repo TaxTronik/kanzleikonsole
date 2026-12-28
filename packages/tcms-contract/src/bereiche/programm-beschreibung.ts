@@ -20,7 +20,7 @@
 // =============================================================================
 
 import { z } from 'zod';
-import { einzeilig, mitTextBasis, StandSchema } from './lesepfade';
+import { einzeilig, GesehenSchema, mitTextBasis, StandSchema } from './lesepfade';
 import { ProfilAntwortenGespeichertSchema, ProfilAntwortenSchema } from './risiken-kontrollen';
 import { FreigabeZustellungSchema, NachrichtUnzustellbarGrundSchema } from './zustellung';
 
@@ -967,8 +967,6 @@ export const BeschreibungViewSchema = z
 export type BeschreibungView = z.infer<typeof BeschreibungViewSchema>;
 
 const versionPfad = { mandantId: uuid, versionId: objektId };
-/** SHA-256 (hex, klein) eines gesehenen Texts (TS-05). */
-const gesehenSha256 = z.string().regex(/^[0-9a-f]{64}$/);
 
 export const BeschreibungVersionAnlegenEingabeSchema = z.object({ mandantId: uuid }).strict();
 export const BeschreibungVersionAnlegenErgebnisSchema = z
@@ -986,7 +984,7 @@ export const AbschnittSpeichernBodySchema = z
   .object({
     key: BeschreibungAbschnittKeySchema,
     bloecke: z.array(BeschreibungBlockSchema).min(1).max(BESCHREIBUNG_MAX_BLOECKE),
-    bisher: gesehenSha256,
+    bisher: GesehenSchema,
   })
   .strict();
 export const AbschnittSpeichernEingabeSchema =
@@ -1012,7 +1010,7 @@ export type BeschreibungVersionAktionEingabe = z.infer<
  * Lesen). Unter der Sperre der Version verglichen; weicht der Text ab (z. B. zurückgewiesen,
  * geändert und erneut zur Review gegeben), antwortet der Dienst `KONFLIKT`.
  */
-export const ReviewAbschliessenBodySchema = z.object({ abschnitteSha256: gesehenSha256 }).strict();
+export const ReviewAbschliessenBodySchema = z.object({ abschnitteSha256: GesehenSchema }).strict();
 export const ReviewAbschliessenEingabeSchema =
   ReviewAbschliessenBodySchema.extend(versionPfad).strict();
 export type ReviewAbschliessenEingabe = z.infer<typeof ReviewAbschliessenEingabeSchema>;

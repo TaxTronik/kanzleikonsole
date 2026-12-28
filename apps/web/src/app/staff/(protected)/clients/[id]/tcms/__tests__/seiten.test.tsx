@@ -109,6 +109,26 @@ describe('Cockpit', () => {
     expect(within(faellig).getAllByRole('row').length).toBeGreaterThan(1);
   });
 
+  it('Gate mit Anker des Dienstes: Der Stichtag steht vor dem Anker', async () => {
+    const kontext = tcmsFixtures.kontextTalwind();
+    kontext.aktivePhase = 2;
+    const phase = kontext.phasen.find((p) => p.nr === 2)!;
+    phase.bedingungen = [
+      { text: 'Vorschläge entschieden', erfuellt: false, link: 'profil#vorschlaege' },
+    ];
+    for (const historisch of [false, true]) {
+      Object.assign(kontext, { historisch, stand: '2026-09-30' });
+      h.lesenOptional.mockResolvedValue({ ok: true, daten: kontext, requestId: 'r' });
+      document.body.innerHTML = '';
+      await renderServer(TcmsCockpitPage({ params, searchParams: Promise.resolve({}) }));
+      expect(
+        screen
+          .getByRole('link', { name: 'Vorschläge entschieden', hidden: true })
+          .getAttribute('href'),
+      ).toBe(`${BASIS}/profil${historisch ? '?stand=2026-09-30' : ''}#vorschlaege`);
+    }
+  });
+
   it('Wirksamkeitszeitraum: beendet mit Hinweis; Fortsetzen sendet das gesehene Ende', async () => {
     const kontext = tcmsFixtures.kontextTalwind();
     kontext.programm!.wirksamBis = '2026-09-30T00:00:00.000Z';

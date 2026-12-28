@@ -13,6 +13,7 @@
   "schwere": "HOCH",
   "auswirkung": "JA",
   "ursache": "Automatische Lagerverteilung durch PAN-EU ohne Meldung an die Kanzlei",
+  "wuerdigungMerkmal": "abcb1a517a7fbe6aabc35e3ed3288004082b032beaf92590c023703ef5ddccdf",
   "status": "IN_WUERDIGUNG",
   "vertraulich": false,
   "vertraulichAktuell": false,
